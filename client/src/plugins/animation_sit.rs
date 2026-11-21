@@ -17,14 +17,14 @@
 //!
 //! Only the state lives here: the three ids, the phase, and the toggle as a
 //! total function of it. The two seams it is built for already exist on their
-//! own side — the action window sends command 1000
-//! (`hud::action`, `CharacterActionRequest::sit_stand()`) and the key map
-//! carries `KeySitStand` (3014) — and the driver that turns a phase into a
-//! played clip belongs in `plugins::player`, next to `advance_knockdowns`,
-//! which is this tree's existing multi-phase chain (fall -> prone -> get up,
-//! driven by `AnimationPlayer::all_finished()` over resolved node indices).
-//! Until that driver exists the key map's own list says so
-//! (`settings::keymap`: "KeySitStand — no sit/stand chain yet").
+//! own side — the action window's command 1000 and the key map's
+//! `KeySitStand` (3014) both raise [`SitStandToggle`], which `hud::action`
+//! sends as `CharacterActionRequest::sit_stand()` — and the driver that turns
+//! a phase into a played clip belongs in `plugins::player`, next to
+//! `advance_knockdowns`, which is this tree's existing multi-phase chain
+//! (fall -> prone -> get up, driven by `AnimationPlayer::all_finished()` over
+//! resolved node indices). Until that driver exists the toggle reaches the
+//! server and no clip changes.
 
 use bevy::prelude::*;
 
