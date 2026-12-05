@@ -8,6 +8,8 @@ use crate::assets::textdata::Textdata;
 /// asset server; only the collection resource is duplicated because the
 /// old one lives in a private module.
 #[derive(AssetCollection, Resource)]
+// Lets test apps run the observers that read it without loading any asset.
+#[cfg_attr(test, derive(Default))]
 #[allow(dead_code)]
 pub struct IntroV2Assets {
     // Windows
