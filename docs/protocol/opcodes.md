@@ -312,7 +312,8 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0x3040` | InventoryItemUpdate | S→C | wired | **byte 1 is a bitmask, not an updateType** — 8 bit-gated blocks, source-verified from ; the shipped struct models 2 of 8 |
 | `0x3092` | InventoryCapacityUpdate | S→C | wired | fixed 2 bytes, source-verified from : byte 0 is a **target kind** (1 inventory / 2 storage), not a success flag — there is no failure tail |
 | `0x704C` | ItemUseRequest | C→S | experimental | CLIENT_ITEM_USE; SPEC-derived, capture-pending |
-| `0xB04C` | ItemUseResponse | S→C | experimental | SPEC-derived, capture-pending |
+| `0xB04C` | ItemUseResponse | S→C | wired | the vSRO shape: 18 of 18 successes echo slot and type, refusals are 3 bytes |
+| `0x305C` | ItemUseEffect | S→C | wired | entity uid + itemdata ref, right after every successful item use (vSRO, 18 of 18) |
 
 ## NPC interaction (talk / teleport / storage / repair)
 
