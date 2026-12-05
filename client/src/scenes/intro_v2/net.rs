@@ -11,9 +11,11 @@ use packets::Packet;
 
 use crate::net::connection::{PendingConnection, SilkroadConnection};
 use crate::plugins::config::division::DivisionInfo;
+use crate::plugins::config::ClientConfig;
 use crate::plugins::net::agent::AgentConnectionBundle;
+use crate::plugins::net::gateway::systems::init_gateway_service;
 use crate::plugins::net::gateway::{GatewayConnection, GatewayConnectionStatus};
-use crate::plugins::net::plugin::NetworkState;
+use crate::plugins::net::plugin::{networking_enabled, NetworkState};
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::ClientUiStrings;
 
@@ -57,8 +59,23 @@ pub fn reenable_connect_button(
     }
 }
 
+/// The original's row for a gateway connection that has ended
+/// (`textuisystem.txt:97`), and its shipped English for a player without the
+/// data.
+const GATEWAY_ENDED_KEY: &str = "UILM_MSG_SERVICE_GATEWAY_CONNECT";
+const GATEWAY_ENDED_FALLBACK: &str = "Connection to the server has ended. Please try again later.";
+
+/// Our own words: no `textuisystem.txt` row asks for a server —
+/// `UIIT_STT_SERVER_SELECT` (`:5337`) is an unfilled `0`.
+const SELECT_A_SERVER_FIRST: &str = "Select a server first (the Server row's list button).";
+
 /// `Activate` observer of the Connect button: sends the gateway login
 /// request. Port of the old `on_connect_button_clicked_system`.
+///
+/// A click that cannot be sent says what it lacks. The original leaves it
+/// silent, and a button that does nothing at all was the playtest report
+/// (deliberate deviation, ADR 0009). The gateway comes first: without it no
+/// shard list arrives, so asking for a server would point at an empty list.
 pub fn on_connect_activate(
     activate: On<Activate>,
     id_query: Query<&EditableText, With<IdInput>>,
@@ -69,6 +86,8 @@ pub fn on_connect_activate(
     assets: Res<IntroV2Assets>,
     division: Res<DivisionInfo>,
     options: Res<GameOptions>,
+    ui_strings: Res<ClientUiStrings>,
+    config: Option<Res<ClientConfig>>,
     mut commands: Commands,
 ) {
     let Ok(id_input) = id_query.single() else {
@@ -81,7 +100,23 @@ pub fn on_connect_activate(
     let username = id_input.value().to_string().trim().to_string();
     let password = pw_input.value().to_string().trim().to_string();
 
+    // When the server drops the gateway socket (seen in a playtest after an
+    // `already connected` refusal), nothing rebuilds it while the player stays
+    // here: `init_gateway_service` runs on entering this screen. So the click
+    // starts it again. It returns early while a connection or a connect in
+    // flight exists, and it is gated like its `OnEnter` call in `mod.rs`.
+    let Ok(connection) = gateway_query.single() else {
+        info_text_writer.write(InfoTextV2Update(
+            ui_strings.get_message_or(GATEWAY_ENDED_KEY, GATEWAY_ENDED_FALLBACK),
+        ));
+        if networking_enabled(config) {
+            commands.run_system_cached(init_gateway_service);
+        }
+        return;
+    };
+
     let Some(shard_id) = selected_shard.0 else {
+        info_text_writer.write(InfoTextV2Update(SELECT_A_SERVER_FIRST.to_string()));
         return;
     };
 
@@ -90,10 +125,6 @@ pub fn on_connect_activate(
         username: username.clone(),
         password: password.clone(),
     });
-
-    let Ok(connection) = gateway_query.single() else {
-        return;
-    };
 
     info!("[Login] user = {}, shard_id = {}", username, shard_id);
     // Also clear Pressed: the button's release observer won't remove it once
@@ -385,5 +416,170 @@ mod login_deadend_test {
         assert_eq!(describe_agent_auth_error(4), "server full");
         assert_eq!(describe_agent_auth_error(5), "IP limit reached");
         assert_eq!(describe_agent_auth_error(2), "unknown error");
+    }
+}
+
+#[cfg(test)]
+mod connect_click_test {
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::{Arc, Mutex, RwLock};
+
+    use bevy::ecs::message::Messages;
+    use sro_net::security::SilkroadSecurityState;
+
+    use super::*;
+
+    /// `textuisystem.txt:97` in the file's own format, with a sentence of its
+    /// own: the line can only have come through the key.
+    const GATEWAY_ROW: &str =
+        "1\tUILM_MSG_SERVICE_GATEWAY_CONNECT\t\t\t\t\t\t\t\tThe gateway row, from the data.\r\n";
+    const GATEWAY_LINE: &str = "The gateway row, from the data.";
+
+    /// The login form as the click sees it, without a gateway; each test adds
+    /// the connection state it is about.
+    fn login_form(shard: Option<u16>, networking: bool) -> (App, Entity) {
+        let mut config = ClientConfig::from_file(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../config.example")
+                .to_str()
+                .expect("the example path is utf-8"),
+        )
+        .expect("config.example.yaml matches ClientConfig");
+        config.network_settings.enabled = networking;
+        // Fails while parsing, without DNS or a socket, so a connect the click
+        // starts never leaves the test.
+        config.network_settings.gateway_address = Some("not-an-addr".to_string());
+
+        let mut app = App::new();
+        app.add_message::<InfoTextV2Update>()
+            .init_resource::<IntroV2Assets>()
+            .init_resource::<GameOptions>()
+            .init_resource::<DivisionInfo>()
+            .init_resource::<GatewayConnectionStatus>()
+            .insert_resource(ClientUiStrings::from_tsv(GATEWAY_ROW))
+            .insert_resource(SelectedShardV2(shard))
+            .insert_resource(config);
+        app.world_mut()
+            .spawn((IdInput, EditableText::new("admin4")));
+        app.world_mut().spawn((PwInput, EditableText::new("1234")));
+        let connect = app
+            .world_mut()
+            .spawn(ConnectButton)
+            .observe(on_connect_activate)
+            .id();
+        (app, connect)
+    }
+
+    /// A gateway whose connection is live as far as the click can tell: a
+    /// loopback socket nobody reads, and the channels `establish` makes. The
+    /// listener is handed back so the peer stays open while the test runs.
+    fn spawn_live_gateway(world: &mut World) -> (Entity, TcpListener) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
+        let stream = TcpStream::connect(listener.local_addr().expect("listener addr"))
+            .expect("connect to the loopback listener");
+        let (i_sender, i_receiver) = crossbeam::channel::unbounded();
+        let (o_sender, o_receiver) = crossbeam::channel::unbounded();
+        let (dc_sender, dc_receiver) = crossbeam::channel::bounded(1);
+        let connection = SilkroadConnection {
+            security: Arc::new(RwLock::new(SilkroadSecurityState::new())),
+            i_receiver,
+            i_sender,
+            o_receiver,
+            o_sender,
+            dc_receiver,
+            dc_sender,
+            stream: Arc::new(Mutex::new(stream)),
+            read_buf: Vec::new(),
+            write_buf: Vec::new(),
+            peer: String::new(),
+        };
+        (world.spawn((connection, GatewayConnection)).id(), listener)
+    }
+
+    /// Clicks Connect and applies what the observer queued.
+    fn click(app: &mut App, connect: Entity) {
+        app.world_mut().trigger(Activate { entity: connect });
+        app.world_mut().flush();
+    }
+
+    fn lines(app: &App) -> Vec<String> {
+        app.world()
+            .resource::<Messages<InfoTextV2Update>>()
+            .iter_current_update_messages()
+            .map(|line| line.0.clone())
+            .collect()
+    }
+
+    fn gateways(app: &mut App) -> usize {
+        let mut query = app
+            .world_mut()
+            .query_filtered::<(), With<GatewayConnection>>();
+        query.iter(app.world()).count()
+    }
+
+    fn connecting(app: &App) -> bool {
+        matches!(
+            app.world().resource::<GatewayConnectionStatus>(),
+            GatewayConnectionStatus::Connecting
+        )
+    }
+
+    /// The playtest report: the gateway socket is gone, the player clicks
+    /// Connect and nothing happens at all. Now the click names the missing
+    /// connection and starts the connect again — with or without a server,
+    /// because without a gateway no shard list arrives to pick one from.
+    #[test]
+    fn a_click_without_a_gateway_says_so_and_reconnects() {
+        for shard in [None, Some(64)] {
+            let (mut app, connect) = login_form(shard, true);
+            click(&mut app, connect);
+            assert_eq!(lines(&app), [GATEWAY_LINE], "shard {shard:?}");
+            assert_eq!(gateways(&mut app), 1, "no connect started, shard {shard:?}");
+            assert!(connecting(&app), "shard {shard:?}");
+        }
+
+        // Networking off: still said, but nothing started. The poller ships
+        // with `GatewayPlugin`, so the status would hang on `Connecting`.
+        let (mut app, connect) = login_form(Some(64), false);
+        click(&mut app, connect);
+        assert_eq!(lines(&app), [GATEWAY_LINE]);
+        assert_eq!(gateways(&mut app), 0);
+        assert!(!connecting(&app));
+    }
+
+    /// The line `server_select` and `mod.rs` quote, which nothing wrote.
+    #[test]
+    fn a_click_without_a_server_says_so() {
+        let (mut app, connect) = login_form(None, true);
+        let _gateway = spawn_live_gateway(app.world_mut());
+        click(&mut app, connect);
+        assert_eq!(lines(&app), [SELECT_A_SERVER_FIRST]);
+        assert_eq!(gateways(&mut app), 1);
+        assert!(!connecting(&app));
+    }
+
+    /// Negative control: with gateway and server the click says neither line,
+    /// starts no connect, and the login request is what leaves.
+    #[test]
+    fn a_click_with_gateway_and_server_only_sends_the_login() {
+        let (mut app, connect) = login_form(Some(64), true);
+        let (gateway, _peer) = spawn_live_gateway(app.world_mut());
+        click(&mut app, connect);
+        let lines = lines(&app);
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line == GATEWAY_LINE || line == SELECT_A_SERVER_FIRST),
+            "{lines:?}"
+        );
+        assert_eq!(gateways(&mut app), 1);
+        assert!(!connecting(&app));
+        let sent = app
+            .world()
+            .get::<SilkroadConnection>(gateway)
+            .expect("the gateway is still live")
+            .o_receiver
+            .try_recv();
+        assert!(sent.is_ok(), "the login request was not sent");
     }
 }
