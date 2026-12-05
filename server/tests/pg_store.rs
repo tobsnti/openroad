@@ -74,6 +74,7 @@ fn hero() -> Character {
         },
         equipment: Vec::new(),
         avatar: Vec::new(),
+        bag: Vec::new(),
     }
 }
 
