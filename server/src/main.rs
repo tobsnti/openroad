@@ -315,11 +315,11 @@ fn gateway(agent: SocketAddr) -> Gateway {
     }
 }
 
-/// The fixture's character `key`. What the fixture does not name is set to
-/// what the captured vSRO records carry [V capture, peer vSRO: 243 records]:
-/// height and build 0x22 for this model, 109 inventory slots, the seven
-/// Chinese masteries at level 0. It wears its `ausruestung` and `avatar`
-/// ([`worn`]); its bag (`tasche`) waits for the inventory.
+/// The fixture's character `key`. What the fixture does not name is set to what
+/// the captured vSRO records carry (243 records) [V capture, peer vSRO]: height
+/// and build 0x22 for this model, 109 inventory slots, the seven Chinese
+/// masteries at level 0. It wears its `ausruestung` and `avatar` ([`worn`]);
+/// its bag (`tasche`) waits for the inventory.
 fn character(
     c: &Value,
     key: &str,
@@ -355,9 +355,9 @@ fn character(
 /// (`platz`) and an itemdata code name (`codename`). No list wears nothing. A
 /// code name the user's itemdata does not hold, an item that is no equipment,
 /// or a slot out of `slots` or taken twice ends the server, naming the entry.
-/// Inventory slots end at 7, the last the lobby and the spawn show [V capture,
-/// peer vSRO], so that each item worn can be seen; avatar slots at 4, the
-/// last of the five the record announces.
+/// Inventory slots end at 7, the last the lobby and the spawn show
+/// [V capture, peer vSRO], so that each item worn can be seen; avatar slots at
+/// 4, the last of the five the record announces.
 fn worn(
     c: &Value,
     key: &str,

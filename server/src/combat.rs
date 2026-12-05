@@ -1,12 +1,13 @@
 //! Attacking a monster (0x7074). As on the vSRO server, the server runs the
 //! swings: one request starts an attack, and the server swings at the target
-//! until it dies or the client cancels [V capture, peer vSRO: 47 swings for one
-//! request]. A swing lasts its basic attack's Action_ActionDuration and three
-//! steps more, and the next one starts when it ends [V capture, peer vSRO: the
-//! median time between two swings is that duration plus 94 to 118 ms, for the
-//! fist, the sword and the spear]. A request while a swing runs waits behind
-//! it: 0xB074 `01 02`, then `02 01` when the swing ends [V capture, peer vSRO:
-//! `02 01` 1.07 to 1.57 s after the last sword swing, 65 times].
+//! until it dies or the client cancels (47 swings for one request)
+//! [V capture, peer vSRO]. A swing lasts its basic attack's
+//! Action_ActionDuration and three steps more, and the next one starts when it
+//! ends (the median time between two swings is that duration plus 94 to 118 ms,
+//! for the fist, the sword and the spear) [V capture, peer vSRO]. A request
+//! while a swing runs waits behind it: 0xB074 `01 02`, then `02 01` when the
+//! swing ends (`02 01` 1.07 to 1.57 s after the last sword swing, 65 times)
+//! [V capture, peer vSRO].
 //!
 //! The attacker first walks into reach. The monster stands while it is
 //! attacked and does not hit back yet (decision 0020, E4); what a hit deals is
@@ -39,7 +40,7 @@ pub struct Attack {
 }
 
 /// The inventory slot of the weapon, where the vSRO server's 0x3013 lists it
-/// [V capture, peer vSRO: 24 characters with a weapon, all in slot 6].
+/// (24 characters with a weapon, all in slot 6) [V capture, peer vSRO].
 const WEAPON_SLOT: u8 = 6;
 
 /// The pause after a swing's duration (100 ms, see the module).
@@ -55,12 +56,12 @@ const BODIES: f32 = 10.0;
 /// vSRO: 4754 of 4754]; its meaning is open [U].
 const SWING_WORD: u16 = 0x3002;
 
-/// 0x7074. Attacking a living monster the client knows is answered `01 01`
-/// and runs, or waits as `01 02` behind a running attack; picking up an item
-/// on the ground the client knows is answered the same way and runs in
+/// 0x7074. Attacking a living monster the client knows is answered `01 01` and
+/// runs, or waits as `01 02` behind a running attack; picking up an item on the
+/// ground the client knows is answered the same way and runs in
 /// [`crate::ground`]. A cancel ends either with `02 00`, twice while a swing
-/// runs [V capture, peer vSRO: 4 of 4 cancels during a swing, 3 of 3 outside
-/// one]. Other actions are not handled yet.
+/// runs (4 of 4 cancels during a swing, 3 of 3 outside one)
+/// [V capture, peer vSRO]. Other actions are not handled yet.
 pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
     let Packet::ObjectActionRequest(request) = packet else {
         unreachable!("0x7074 decodes to ObjectActionRequest");
@@ -259,10 +260,10 @@ pub(crate) fn approach(world: &mut World, uid: u32, here: Point, there: Point, s
 }
 
 /// One swing of `uid` at `target`: its hits are rolled and taken off the
-/// monster's HP, the hit that kills is marked (0x80) and the hits after it
-/// land on nothing (arm 8) [V capture, peer vSRO: 57 of 57 two-hit swings
-/// that killed with the first]. Who sees both is told the swing (0xB070), who
-/// has the monster selected its HP (0x3057), who sees it its death (0x30BF).
+/// monster's HP, the hit that kills is marked (0x80) and the hits after it land
+/// on nothing (arm 8) (57 of 57 two-hit swings that killed with the first)
+/// [V capture, peer vSRO]. Who sees both is told the swing (0xB070), who has
+/// the monster selected its HP (0x3057), who sees it its death (0x30BF).
 fn swing(world: &mut World, uid: u32, target: u32, basic: BasicAttack) {
     let now = world.steps();
     let instance = world.next_action();

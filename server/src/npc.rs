@@ -1,7 +1,7 @@
 //! NPCs stand where the user's data puts them: the server places one per NPC
 //! row of `npcpos.txt` when it starts. The vSRO server does the same; every NPC
-//! measured in its captures stands at its `npcpos.txt` row
-//! [V capture, peer vSRO: 0x3019, refs 2003-2014 in region 25000].
+//! measured in its captures stands at its `npcpos.txt` row (0x3019, refs
+//! 2003-2014 in region 25000) [V capture, peer vSRO].
 //!
 //! The file places more than NPCs: of its 12,367 rows in the user's data,
 //! 12,110 are monsters and 12 name models that are not in the client's data

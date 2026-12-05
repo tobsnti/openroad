@@ -142,8 +142,8 @@ impl RefData {
 
     /// The gold a monster of `level` drops, at least and at most. The vSRO
     /// server's 154 piles of the Mangnyang (level 1), the Yeoha (10) and the
-    /// Chakji (20) all held an amount in the range of their level [V capture,
-    /// peer vSRO: 29 to 53, 60 to 124 and 95 to 197].
+    /// Chakji (20) all held an amount in the range of their level (29 to 53, 60
+    /// to 124 and 95 to 197) [V capture, peer vSRO].
     pub fn gold_at(&self, level: u8) -> Option<RangeInclusive<u32>> {
         self.level_gold.get(&level).cloned()
     }
@@ -152,8 +152,8 @@ impl RefData {
     /// (DecayTime, ms): of the gold items, the one with the largest Param1 not
     /// above the amount. Param1 is 1, 1000 and 10000 for ITEM_ETC_GOLD_01 to
     /// _03 (itemdata_5000.txt:1-3), and the vSRO server dropped _01 for 29 to
-    /// 197 gold and _02 for 2850 to 5910 [V capture, peer vSRO: 168 and 276
-    /// piles].
+    /// 197 gold and _02 for 2850 to 5910 (168 and 276 piles)
+    /// [V capture, peer vSRO].
     pub fn gold_pile(&self, amount: u32) -> Option<(u32, u32)> {
         let piles = self.items.0.iter().filter(|(_, row)| row.is_gold());
         let fitting = piles.filter_map(|(id, row)| {
@@ -173,8 +173,8 @@ impl RefData {
 
     /// The durability a new item of `ref_id` carries: the lower bound of its
     /// itemdata range, 0 where it has none, as the vSRO server sends an item
-    /// without variance [V capture, peer vSRO: 2205 of 2358 such worn items
-    /// in 240 records, the rest worn below it].
+    /// without variance (2205 of 2358 such worn items in 240 records, the rest
+    /// worn below it) [V capture, peer vSRO].
     pub fn new_durability(&self, ref_id: u32) -> u32 {
         let row = i32::try_from(ref_id)
             .ok()
@@ -195,10 +195,10 @@ impl RefData {
 
     /// The basic attack of a character holding `weapon` (an itemdata ref), or
     /// bare-handed. It is the player skill (`SKILL_`) of level 1 that is cast,
-    /// stays out of the skill book (tab 255), needs no mastery level, and
-    /// names the weapon's type (TypeID4) among its cast weapons; bare hands
-    /// are type 1, which only the punch names. The user's data holds exactly
-    /// one such skill for each of the 15 types [S].
+    /// stays out of the skill book (tab 255), needs no mastery level, and names
+    /// the weapon's type (TypeID4) among its cast weapons; bare hands are type
+    /// 1, which only the punch names. The user's data holds exactly one such
+    /// skill for each of the 15 types [U].
     ///
     /// Its damage is a deliberate simplification [U], decision 0020: the
     /// weapon's white attack (the lower bounds of its itemdata ranges) times

@@ -38,10 +38,10 @@ pub struct GroundItem {
     pub decays: u64,
 }
 
-/// A normal monster drops gold in two throws, each a pile with chance one
-/// half (decision 0021 E2) [S]. That follows the vSRO server over 164 kills of
-/// the Mangnyang, the Yeoha and the Chakji [V capture, peer vSRO]: no pile in
-/// 53 (32 %), one in 68 (41 %), two in 43 (26 %), where two throws at one half
+/// A normal monster drops gold in two throws, each a pile with chance one half
+/// (decision 0021 E2). That follows the vSRO server over 164 kills of the
+/// Mangnyang, the Yeoha and the Chakji [V capture, peer vSRO]: no pile in 53
+/// (32 %), one in 68 (41 %), two in 43 (26 %), where two throws at one half
 /// give 25, 50 and 25 %. By monster it differed, which this rule does not
 /// follow [U]: the Mangnyang (level 1) dropped two piles in none of its 55
 /// kills, and the Chakji (level 20) dropped none in 3 of its 42.
@@ -156,8 +156,8 @@ pub(crate) fn tend(world: &mut World) {
 const PICK_REACH: f32 = 10.0;
 const PICK_STOP: f32 = 1.9;
 
-/// The slot 0xB034 names for gold [V capture, peer vSRO: 81 of 81 gold
-/// pickups].
+/// The slot 0xB034 names for gold (81 of 81 gold pickups)
+/// [V capture, peer vSRO].
 const GOLD_SLOT: u8 = 0xFE;
 
 /// Each step: a character that is to pick an item up and does not attack
@@ -195,11 +195,11 @@ fn fetch(world: &mut World, uid: u32, item: u32) {
 }
 
 /// Character `uid` picks up the gold of pile `item`. As from the vSRO server
-/// [V capture, peer vSRO: 73 gold pickups], its client is told the new total
+/// (73 gold pickups) [V capture, peer vSRO], its client is told the new total
 /// (0x304E 1) first; the clients that know the pile see it go (0x3016), those
-/// that know the character see it bend down (0x3036, facing the pile), and
-/// its client is told the pickup (0xB034 `01 06 FE <amount>`) and the end of
-/// the action (`02 00`).
+/// that know the character see it bend down (0x3036, facing the pile), and its
+/// client is told the pickup (0xB034 `01 06 FE <amount>`) and the end of the
+/// action (`02 00`).
 fn pick_up(world: &mut World, uid: u32, item: u32, pile: GroundItem) {
     let player = world.player_mut(uid).expect("a picker is a player");
     player.pickup = None;
