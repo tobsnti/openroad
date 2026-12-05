@@ -11,7 +11,7 @@
 use packets::Packet;
 
 use crate::world::{Reason, SessionId, World};
-use crate::{chat, combat, consignment, join, lobby, movement, npc};
+use crate::{bag, chat, combat, consignment, join, lobby, movement, npc};
 
 pub enum Handling {
     Locked {
@@ -38,6 +38,7 @@ pub fn handling(opcode: u16) -> Option<Handling> {
             refusal: npc::talk_refusal,
         },
         0x704B => Handling::Answer(npc::close),
+        0x704C => Handling::Answer(bag::use_item),
         0x750E => Handling::Answer(consignment::list),
         _ => return None,
     })
