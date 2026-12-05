@@ -141,6 +141,11 @@ pub struct ShopGood {
     /// What [`Self::price`] is denominated in. Not always gold: 140 packages
     /// have no gold row at all.
     pub currency: ShopCurrency,
+    /// The package row's Data (`refscrapofpackageitem` column 6). The original
+    /// client reads a buy of a stack whose Data is 0 as one inventory slot and
+    /// one rent block, of anything else as one of each per piece
+    /// [V original handler].
+    pub data: u32,
 }
 
 impl ShopTable {
@@ -235,13 +240,14 @@ impl ShopTable {
                     .push((slot, row[3].clone()));
             }
         }
-        // package -> (item codename, opt level)
-        // (refscrapofpackageitem: svc|country|package|item|opt|...)
-        let mut item_of_package: HashMap<String, (String, u8)> = HashMap::new();
+        // package -> (item codename, opt level, data)
+        // (refscrapofpackageitem: svc|country|package|item|opt|variance|data|...)
+        let mut item_of_package: HashMap<String, (String, u8, u32)> = HashMap::new();
         for row in rows(scrap) {
             if row.len() > 4 {
                 let opt = row[4].parse().unwrap_or(0);
-                item_of_package.insert(row[2].clone(), (row[3].clone(), opt));
+                let data = row.get(6).and_then(|d| d.parse().ok()).unwrap_or(0);
+                item_of_package.insert(row[2].clone(), (row[3].clone(), opt, data));
             }
         }
         // package -> price (refpricepolicyofitem:
@@ -288,7 +294,8 @@ impl ShopTable {
                         goods: Vec::new(),
                     };
                     for (slot, package) in goods_of_tab.get(tab_codename).into_iter().flatten() {
-                        let Some((item_codename, opt_level)) = item_of_package.get(package) else {
+                        let Some((item_codename, opt_level, data)) = item_of_package.get(package)
+                        else {
                             continue;
                         };
                         let (price, currency) =
@@ -299,6 +306,7 @@ impl ShopTable {
                             opt_level: *opt_level,
                             price,
                             currency,
+                            data: *data,
                         });
                     }
                     tab.goods.sort_by_key(|good| good.slot);
@@ -529,6 +537,13 @@ mod test {
             prices,
         );
         table.get("NPC_X").unwrap().pages[0].tabs[0].goods[0].clone()
+    }
+
+    /// The package row's Data column (6) travels with the good: the helper's
+    /// package row carries 1 there.
+    #[test]
+    fn a_goods_package_data_is_read() {
+        assert_eq!(assemble_one_good("1\t15\tPACKAGE_X\t1\t0\t890\n").data, 1);
     }
 
     /// refpricepolicyofitem col 3 is a currency bitflag, and a package carries
