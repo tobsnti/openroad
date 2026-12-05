@@ -13,13 +13,13 @@ use packets::agent::ingame::{
     ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
 };
 use packets::agent::prelude::{
-    AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, MovementRequest, MovementResponse,
-    SelectEntityRequest, TalkRequest,
+    AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, ItemUseEffect, ItemUseRequest,
+    ItemUseResponse, MovementRequest, MovementResponse, SelectEntityRequest, TalkRequest,
 };
 use packets::region::{sector, REGION_SIZE};
 use packets::Packet;
 use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Store};
+use server::store::{login, BagItem, Character, MemoryStore, Position, Store};
 use server::world::{Phase, Point, SessionId, World};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::itemdata::ItemData;
@@ -1466,4 +1466,87 @@ fn a_fixed_gold_chance_drops_one_pile_or_none() {
         world.ground_items().count()
     };
     assert_eq!((piles(1000), piles(0)), (1, 0));
+}
+
+/// The hero with the bag the bench fixture fills, less the horse scrolls: two
+/// HP potions in slot 13, five return scrolls in 14 and a quest item in 15
+/// (TypeIDs as the user's itemdata has them: 3/3/1/1, 3/3/3/1, 3/3/9/0).
+fn carrying() -> (World, Arc<MemoryStore>) {
+    let mut refdata = hero_model();
+    for (id, tid) in [
+        ("4", ["3", "3", "1", "1"]),
+        ("10382", ["3", "3", "3", "1"]),
+        ("5914", ["3", "3", "9", "0"]),
+    ] {
+        let mut values = vec![(1, id)];
+        values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
+        refdata.add_items(&row(160, &values));
+    }
+    let stack = |slot, ref_id, count| BagItem {
+        slot,
+        ref_id,
+        count,
+    };
+    let hero = Character {
+        bag: vec![stack(13, 4, 2), stack(14, 10382, 5), stack(15, 5914, 1)],
+        ..hero()
+    };
+    let mut store = MemoryStore::default();
+    store.add_account("a", "a", vec![hero]);
+    let store = Arc::new(store);
+    (World::seeded(store.clone(), refdata, 19), store)
+}
+
+/// The uses the bench's Z5 makes, answered as the vSRO server answers them: a
+/// potion with its slot, what is left and the request's type word, then its
+/// effect on the hero (0x305C); a worn slot and one past the bag with 0x1806,
+/// an empty slot with 0x1809, a return scroll and a quest item with 0x183E
+/// (decision 0023 E4). The last potion empties its slot.
+#[test]
+fn a_potion_is_used_and_other_uses_are_refused() {
+    let mut shard = carrying();
+    let (s, uid) = enter(&mut shard);
+    let world = &mut shard.0;
+    let uses = [
+        (13, 0x08EC),
+        (0, 0x0000),
+        (14, 0x09EC),
+        (20, 0x08EC),
+        (0xFF, 0x08EC),
+        (15, 0x0000),
+        (13, 0x08EC),
+        (13, 0x08EC),
+    ];
+    for (slot, type_id) in uses {
+        let request = ItemUseRequest::Simple { slot, type_id };
+        send(world, s, Packet::ItemUseRequest(request));
+    }
+    let used = |remaining| {
+        Packet::ItemUseResponse(ItemUseResponse::Success {
+            slot: 13,
+            remaining,
+            type_id: 0x08EC,
+        })
+    };
+    let effect = || {
+        Packet::ItemUseEffect(ItemUseEffect {
+            unique_id: uid,
+            ref_id: 4,
+        })
+    };
+    let refused = |code| Packet::ItemUseResponse(ItemUseResponse::Error { code });
+    let expected = vec![
+        used(1),
+        effect(),
+        refused(0x1806),
+        refused(0x183E),
+        refused(0x1809),
+        refused(0x1806),
+        refused(0x183E),
+        used(0),
+        effect(),
+        refused(0x1809),
+    ];
+    let expected: Vec<(u16, Bytes)> = expected.into_iter().map(Packet::into_serialize).collect();
+    assert_eq!(frames(world, s), expected);
 }
