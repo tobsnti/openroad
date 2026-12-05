@@ -679,8 +679,8 @@ pub struct RecoveredItemBody {
 /// An item section's result: what was decoded, plus where it stopped if a
 /// record could not be decoded.
 ///
-/// Idea (#455): the original client asserts `cursor != end` only in a debug
-/// build (`MsgStreamBuffer.h:0xba`); a shipping build force-consumes the
+/// Idea (#455): the original client checks the read cursor against the end
+/// only in a debug build; a shipping build force-consumes the
 /// remainder and carries on. So consuming fewer bytes than the body is the
 /// original's own behaviour, and a section that cannot derive one record's
 /// width must return the records it *did* read rather than nothing (#425: an

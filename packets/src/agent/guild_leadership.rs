@@ -10,7 +10,7 @@
 //! so neither is guessed.
 //!
 //! The `0xB501` record's leading `u32` is a **`time_t`**: the original feeds it
-//! to `FUN_00b46dd4`, which is the CRT's `_localtime32_s` (it memsets a `tm`,
+//! to the CRT's `_localtime32_s`, recognised by its body (it memsets a `tm`,
 //! calls `___tzset`/`__gmtime32_s` and does the `tm_year + 1900` fix-ups). That
 //! is what settles "date or amount" for the two `u32`s in the row.
 //!
@@ -29,16 +29,15 @@ use sro_macro_derive::*;
 
 /// The one election error code recovered from the binary: the original answers
 /// it with `UIIT_MSG_MRELEASEERR_NOTVOTETIME` instead of the generic error box
-/// (`FUN_008857b0`). "MRELEASE" is *master release* — the impeachment vote.
+/// [V original handler]. "MRELEASE" is *master release* — the impeachment vote.
 pub const GUILD_ELECTION_NOT_VOTE_TIME: u16 = 0x4C33;
 
 // --- C->S -------------------------------------------------------------------
 
-/// 0x7103 — hand the guild master role over. Builder `FUN_0081fe80@23`,
-/// body `b4 b4`.
+/// 0x7103 — hand the guild master role over, body `b4 b4` [V original builder].
 ///
 /// Its ack shows the original's own name for this: the only `UIIT_*` strings in
-/// `FUN_00889680` are `UIIT_MSG_MLEAVE_SUCCESS` (master *leave*) and the
+/// its handler are `UIIT_MSG_MLEAVE_SUCCESS` (master *leave*) and the
 /// message-box title. Which of the two `u32`s is the successor is [U] — the
 /// builder shows two four-byte fields and no formatting site names either.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
@@ -50,7 +49,7 @@ pub struct GuildMasterTransferRequest {
 }
 
 /// 0x7105 — start the master-release (impeachment) vote.
-/// Builder `FUN_0081ff50@23`, body `b4`.
+/// Body `b4` [V original builder].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildElectionStartRequest {
     /// [U] — verbatim.
@@ -58,14 +57,14 @@ pub struct GuildElectionStartRequest {
 }
 
 /// 0x7106 — stand as a candidate / join the vote.
-/// Builder `FUN_00820010@23`, body `b4`.
+/// Body `b4` [V original builder].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildElectionParticipateRequest {
     /// [U] — verbatim.
     pub unk_u32_00: u32,
 }
 
-/// 0x7107 — cast a vote. Builder `FUN_008200d0@23`, body `b4 b4 b1`.
+/// 0x7107 — cast a vote. Body `b4 b4 b1` [V original builder].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildElectionVoteRequest {
     /// [U] — verbatim.
@@ -77,7 +76,7 @@ pub struct GuildElectionVoteRequest {
 }
 
 /// 0x7501 — ask for the GP contribution history.
-/// Builder `FUN_008206c0@23`, body `b4`.
+/// Body `b4` [V original builder].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildGpHistoryRequest {
     /// [U] — verbatim.
@@ -87,7 +86,7 @@ pub struct GuildGpHistoryRequest {
 // --- S->C -------------------------------------------------------------------
 
 guild_op_ack! {
-    /// 0xB103 — ack for [`GuildMasterTransferRequest`], handler `FUN_00889680`.
+    /// 0xB103 — ack for [`GuildMasterTransferRequest`] [V original handler].
     ///
     /// The success arm carries **no** successor id: any roster change arrives
     /// through `0x38F5`/`0x3100`, so a consumer must not expect one here.
@@ -95,15 +94,15 @@ guild_op_ack! {
 }
 
 guild_op_ack! {
-    /// 0xB105 — ack for [`GuildElectionStartRequest`], handler `FUN_008857b0`.
+    /// 0xB105 — ack for [`GuildElectionStartRequest`] [V original handler].
     /// [`GUILD_ELECTION_NOT_VOTE_TIME`] is the one code it special-cases.
     GuildElectionStartAck when "result == 2"
 }
 
 guild_op_ack! {
-    /// 0xB107 — ack for [`GuildElectionVoteRequest`], handler `FUN_00881d80`.
+    /// 0xB107 — ack for [`GuildElectionVoteRequest`] [V original handler].
     ///
-    /// Note the VA: `guild-alliance.md` misattributes this handler to `0xB0FB`.
+    /// Note: `guild-alliance.md` misattributes this handler to `0xB0FB`.
     /// Its error box uses category `0x15`, shared only with 0xB106 — the
     /// binary's own grouping of the election subsystem.
     GuildElectionVoteAck when "result == 2"
@@ -118,14 +117,12 @@ pub struct GuildElectionEntry {
     pub flag: u8,
 }
 
-/// 0xB106 — ack for [`GuildElectionParticipateRequest`], handler `FUN_00881d00`.
+/// 0xB106 — ack for [`GuildElectionParticipateRequest`] [V original handler].
 ///
-/// The only ack in the guild family with a repeating record, and the one whose
-/// source module is named by an assert in its callee:
-/// `CharacterDependentData_Vote.cpp`. On success the original builds the UI
-/// literally called `"GuildMasterElection"`.
+/// The only ack in the guild family with a repeating record. On success the
+/// original builds the UI literally called `"GuildMasterElection"`.
 ///
-/// Field-for-field agreement with the server writer `FUN_005e7f00 @5e7f29`:
+/// Field-for-field agreement with the server writer [V original server]:
 /// `u8 result=1`, `u32`, then the tail writer emits `u32`, `u8 count`, and per
 /// entry `u32` + `u8`. `vote_value` is [U] — deadline or tally.
 #[derive(Message, Clone, Debug, PartialEq)]
@@ -200,20 +197,20 @@ impl From<GuildElectionRoster> for Bytes {
 
 /// One GP-contribution row.
 ///
-/// `timestamp` is a 32-bit `time_t`: the original passes it to `FUN_00b46dd4`,
-/// which the corpus shows to be the CRT's `_localtime32_s`. That is what
+/// `timestamp` is a 32-bit `time_t`: the original passes it to the CRT's
+/// `_localtime32_s` [V original handler]. That is what
 /// distinguishes it from `gp`, the amount.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuildGpHistoryEntry {
     pub timestamp: u32,
     pub member_name: String,
     pub gp: u32,
-    /// [U] — an index into a client-side label table (`FUN_005b96a0`), i.e. a
+    /// [U] — an index into a client-side label table, i.e. a
     /// textdata artefact rather than a decompile one.
     pub reason: u8,
 }
 
-/// 0xB501 — the GP contribution log, handler `FUN_00885c20`; the per-row
+/// 0xB501 — the GP contribution log [V original handler]; the per-row
 /// formatter resolves `UIIT_MSG_GUILD_GP_HISTORY`, which is what names it.
 ///
 /// Stated deviation (ADR-0009): openroad always reads the entries the count
