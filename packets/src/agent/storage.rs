@@ -18,7 +18,9 @@ use crate::Message;
 use bytes::{BufMut, Bytes, BytesMut};
 use std::io::Cursor;
 
-use crate::agent::character_data::{parse_item_section, ItemClassResolver, ItemSection};
+use crate::agent::character_data::{
+    parse_item_section, write_item_section, InventoryItem, ItemClassResolver, ItemSection,
+};
 
 use sro_macro::ByteSize;
 use sro_macro::Deserialize;
@@ -139,6 +141,19 @@ pub fn parse_storage_items(
     parse_item_section(&mut cursor, resolver)
 }
 
+/// The item section of a storage push (0x3049) as [`parse_storage_items`]
+/// reads it: the storage's slot capacity, then its items in the record's
+/// shape. `None` when an item's data does not fit its class.
+pub fn write_storage_items(
+    size: u8,
+    items: &[InventoryItem],
+    resolver: &impl ItemClassResolver,
+) -> Option<Bytes> {
+    let mut buf = BytesMut::new();
+    write_item_section(&mut buf, size, items, resolver)?;
+    Some(buf.freeze())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,6 +206,33 @@ mod tests {
         fn item_class(&self, _ref_id: u32) -> ItemClass {
             ItemClass::Expendable { tid3: 0, tid4: 0 }
         }
+    }
+
+    /// The vSRO server's storage section of 2026-08-25 (`packet_dump/0x3049.log`):
+    /// 150 slots, 470 arrows (ref 62, TypeID 3/3/4/1), a body armour (1080) and
+    /// a ring (1799), both equipment. It reads and writes back byte for byte.
+    #[test]
+    fn a_captured_storage_section_is_written_back_byte_for_byte() {
+        struct Captured;
+        impl ItemClassResolver for Captured {
+            fn item_class(&self, ref_id: u32) -> ItemClass {
+                match ref_id {
+                    62 => ItemClass::Expendable { tid3: 4, tid4: 1 },
+                    _ => ItemClass::Equipment,
+                }
+            }
+        }
+        let captured = Bytes::from_static(&[
+            0x96, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3E, 0x00, 0x00, 0x00, 0xD6, 0x01, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x38, 0x04, 0x00, 0x00, 0x00, 0x16, 0x89, 0x95, 0x0C, 0x00,
+            0x00, 0x00, 0x00, 0x3A, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x02, 0x00,
+            0x00, 0x00, 0x00, 0x07, 0x07, 0x00, 0x00, 0x00, 0x85, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00,
+        ]);
+        let section = parse_storage_items(&captured, &Captured).unwrap();
+        assert_eq!((section.size, section.items.len()), (150, 3));
+        let written = write_storage_items(section.size, &section.items, &Captured);
+        assert_eq!(written, Some(captured));
     }
 
     /// Routes the one ref the warehouse body carries and nothing else — the

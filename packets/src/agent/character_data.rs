@@ -1433,17 +1433,8 @@ pub fn write_character_info(
         ),
     ] {
         let items = need(items, stage)?;
-        buf.put_u8(*need(size, stage)?);
-        buf.put_u8(count(items.len()));
-        for item in items {
-            buf.put_u8(item.slot);
-            item.rent.serialize_to(&mut buf);
-            buf.put_u32_le(item.ref_id);
-            let class = resolver.item_class(item.ref_id);
-            item.data
-                .write_body(&mut buf, class)
-                .ok_or(MissingSection(stage))?;
-        }
+        write_item_section(&mut buf, *need(size, stage)?, items, resolver)
+            .ok_or(MissingSection(stage))?;
     }
     let [unk_begin, unk_mid] = *need(&info.mastery_skill_unknown, "masteries")?;
     MasterySkillSection {
@@ -1485,6 +1476,28 @@ pub fn write_character_info(
     need(&info.job, "job")?.serialize_to(&mut buf);
     need(&info.extras, "extras")?.serialize_to(&mut buf);
     Ok(buf.freeze())
+}
+
+/// An item section as [`parse_item_section`] reads it: the slot capacity, the
+/// count, then each item's slot, rent, ref id and the body its class selects.
+/// The record has two (inventory and avatar), the storage push one (0x3049).
+/// `None` when an item's data does not fit its class.
+pub fn write_item_section(
+    buf: &mut BytesMut,
+    size: u8,
+    items: &[InventoryItem],
+    resolver: &impl ItemClassResolver,
+) -> Option<()> {
+    buf.put_u8(size);
+    buf.put_u8(count(items.len()));
+    for item in items {
+        buf.put_u8(item.slot);
+        item.rent.serialize_to(buf);
+        buf.put_u32_le(item.ref_id);
+        item.data
+            .write_body(buf, resolver.item_class(item.ref_id))?;
+    }
+    Some(())
 }
 
 /// A list length as the record's one-byte count.
