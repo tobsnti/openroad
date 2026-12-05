@@ -27,7 +27,7 @@ use packets::Packet;
 use crate::clock::{game_time, server_time};
 use crate::refdata::{CharacterRef, RefData};
 use crate::sight;
-use crate::store::{AccountId, Character};
+use crate::store::{AccountId, BagItem, Character};
 use crate::world::{Event, Phase, Player, Reason, SessionId, World};
 
 /// The client words 0x40D as "Invalid character name." [V original handler];
@@ -159,6 +159,22 @@ fn worn_item(slot: u8, ref_id: u32, refdata: &RefData) -> InventoryItem {
     }
 }
 
+/// A bag item as the original reads a stack (itemdata TypeID 3/3): no rent,
+/// then its count [V original handler]. The assimilation byte of stones and the
+/// options of cards are left out, as the fixture loader takes neither.
+fn bag_item(item: &BagItem) -> InventoryItem {
+    InventoryItem {
+        slot: item.slot,
+        rent: RentInfo::default(),
+        ref_id: item.ref_id,
+        data: ItemTypeData::Expendable {
+            stack_count: item.count,
+            assimilation_prob: None,
+            mag_params: Vec::new(),
+        },
+    }
+}
+
 fn record(
     c: &Character,
     uid: u32,
@@ -261,7 +277,12 @@ fn record(
     ParsedCharacterInfo {
         stats: Some(stats),
         inventory_size: Some(c.inventory_size),
-        inventory: Some(worn(&c.equipment)),
+        inventory: Some(
+            worn(&c.equipment)
+                .into_iter()
+                .chain(c.bag.iter().map(bag_item))
+                .collect(),
+        ),
         avatar_inventory_size: Some(5), // 243 of 243
         avatar_items: Some(worn(&c.avatar)),
         masteries: Some(

@@ -45,7 +45,7 @@ use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
 use server::refdata::RefData;
 use server::runtime::{self, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE};
-use server::store::{Character, MemoryStore, Position, Store};
+use server::store::{BagItem, Character, MemoryStore, Position, Store, BAG_START};
 use server::transport::Broken;
 use server::world::{Event, Phase, Reason, World};
 
@@ -318,8 +318,8 @@ fn gateway(agent: SocketAddr) -> Gateway {
 /// The fixture's character `key`. What the fixture does not name is set to what
 /// the captured vSRO records carry (243 records) [V capture, peer vSRO]: height
 /// and build 0x22 for this model, 109 inventory slots, the seven Chinese
-/// masteries at level 0. It wears its `ausruestung` and `avatar` ([`worn`]);
-/// its bag (`tasche`) waits for the inventory.
+/// masteries at level 0. It wears its `ausruestung` and `avatar` ([`worn`])
+/// and carries its `tasche` ([`bag`]).
 fn character(
     c: &Value,
     key: &str,
@@ -348,7 +348,63 @@ fn character(
         position,
         equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
+        bag: bag(c, key, refdata)?,
     })
+}
+
+/// The bag of the fixture's character `key` (`tasche`): each entry a bag index
+/// (`fach`), an itemdata ref (`ref`) and a count (`anzahl`). No list carries
+/// nothing. Only stacks are taken, without the stones and cards whose records
+/// carry more than a count (see `join::bag_item`); an index past the 109 slots,
+/// one taken twice, a ref the user's itemdata does not hold or a count above
+/// the item's MaxStack ends the server, naming the entry.
+fn bag(c: &Value, key: &str, refdata: &RefData) -> Result<Vec<BagItem>, String> {
+    let Some(list) = c.get("tasche") else {
+        return Ok(Vec::new());
+    };
+    let list = list
+        .as_array()
+        .ok_or(format!("BENCH_FIXTURE {key}.tasche is not a list"))?;
+    let mut bag: Vec<BagItem> = Vec::new();
+    for (i, entry) in list.iter().enumerate() {
+        let at = format!("{key}.tasche[{i}]");
+        let index: u8 = number(entry, &at, "fach")?;
+        let slot = BAG_START
+            .checked_add(index)
+            .filter(|slot| *slot < 109 && bag.iter().all(|item| item.slot != *slot))
+            .ok_or(format!(
+                "BENCH_FIXTURE {at}.fach {index} is no free bag slot"
+            ))?;
+        let ref_id: u32 = number(entry, &at, "ref")?;
+        let plain_stack = match refdata.items().item_class(ref_id) {
+            ItemClass::Expendable { tid3, tid4 } => {
+                tid3 != 14 && !(tid3 == 11 && (tid4 == 1 || tid4 == 2))
+            }
+            _ => false,
+        };
+        if !plain_stack {
+            return Err(format!(
+                "BENCH_FIXTURE {at}.ref {ref_id} is no stack in the user's itemdata"
+            ));
+        }
+        let count: u16 = number(entry, &at, "anzahl")?;
+        let most = i32::try_from(ref_id)
+            .ok()
+            .and_then(|id| refdata.items().get(&id))
+            .and_then(|row| row.max_stack())
+            .unwrap_or(0);
+        if count == 0 || u32::from(count) > most {
+            return Err(format!(
+                "BENCH_FIXTURE {at}.anzahl {count} is not 1 to its MaxStack {most}"
+            ));
+        }
+        bag.push(BagItem {
+            slot,
+            ref_id,
+            count,
+        });
+    }
+    Ok(bag)
 }
 
 /// The items the fixture's character `key` wears under `field`: each a slot
@@ -496,5 +552,53 @@ fn address_or(name: &str, default: SocketAddr) -> Result<SocketAddr, String> {
             .parse()
             .map_err(|_| format!("{name} is not an address: {address}")),
         Err(_) => Ok(default),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A user's itemdata holding the HP potion (a stack of up to 1000) and a
+    /// sword, in the columns the reader takes.
+    fn potion_and_sword() -> RefData {
+        let row = |id: u32, code: &str, tid: [u32; 4], most: u32| {
+            let mut cols = vec![String::from("0"); 70];
+            (cols[1], cols[2], cols[57]) = (id.to_string(), code.to_owned(), most.to_string());
+            for (i, t) in tid.iter().enumerate() {
+                cols[9 + i] = t.to_string();
+            }
+            cols.join("\t")
+        };
+        let mut refdata = RefData::default();
+        refdata.add_items(&row(4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], 1000));
+        refdata.add_items(&row(71, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2], 1));
+        refdata
+    }
+
+    #[test]
+    fn the_bag_puts_each_bag_index_behind_the_worn_slots() {
+        let c = serde_json::json!({ "tasche": [
+            { "fach": 0, "ref": 4, "anzahl": 50 },
+            { "fach": 2, "ref": 4, "anzahl": 1000 }
+        ] });
+        let stack = |slot, count| BagItem {
+            slot,
+            ref_id: 4,
+            count,
+        };
+        let bag = bag(&c, "charakter", &potion_and_sword());
+        assert_eq!(bag, Ok(vec![stack(13, 50), stack(15, 1000)]));
+    }
+
+    #[test]
+    fn a_bag_entry_that_is_no_stack_or_too_many_ends_the_server() {
+        let refused = |entry: Value| {
+            let c = serde_json::json!({ "tasche": [entry] });
+            bag(&c, "charakter", &potion_and_sword()).is_err()
+        };
+        let sword = serde_json::json!({ "fach": 0, "ref": 71, "anzahl": 1 });
+        let too_many = serde_json::json!({ "fach": 0, "ref": 4, "anzahl": 1001 });
+        assert!(refused(sword) && refused(too_many));
     }
 }

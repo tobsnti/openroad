@@ -174,6 +174,7 @@ fn read_characters(
                     heading: wire(r.get::<_, i32>("heading")),
                 },
                 equipment: Vec::new(),
+                bag: Vec::new(),
                 avatar: Vec::new(),
             }
         })

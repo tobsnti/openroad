@@ -48,6 +48,21 @@ pub struct Character {
     /// them.
     pub equipment: Vec<(u8, u32)>,
     pub avatar: Vec<(u8, u32)>,
+    /// What the bag holds. The PostgreSQL store does not keep it yet.
+    pub bag: Vec<BagItem>,
+}
+
+/// The first inventory slot of the bag: the thirteen before it are worn, as
+/// the original numbers a bag index plus 13 on the wire [V original builder].
+pub const BAG_START: u8 = 13;
+
+/// An item in the bag: its inventory slot (from [`BAG_START`] on), its
+/// itemdata ref and how many the stack holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BagItem {
+    pub slot: u8,
+    pub ref_id: u32,
+    pub count: u16,
 }
 
 impl Character {
@@ -252,6 +267,7 @@ mod tests {
             },
             equipment: Vec::new(),
             avatar: Vec::new(),
+            bag: Vec::new(),
         }
     }
 

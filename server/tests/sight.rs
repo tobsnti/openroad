@@ -48,6 +48,7 @@ fn character(name: &str, region: u16) -> Character {
         },
         equipment: Vec::new(),
         avatar: Vec::new(),
+        bag: Vec::new(),
     }
 }
 
