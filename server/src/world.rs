@@ -29,7 +29,7 @@ use crate::outbox::{Frame, Outbox};
 use crate::refdata::RefData;
 use crate::registry::{handling, Handling};
 use crate::sight;
-use crate::store::{AccountId, Changes, Character, Position, Store};
+use crate::store::{AccountId, Changes, Character, Position, Storage, Store};
 use crate::tick::{fires, AI_STEPS, STEPS_PER_SECOND};
 use crate::wirelog::{Dir, WireLog};
 
@@ -128,6 +128,7 @@ pub(crate) struct Ticket {
     pub account: AccountId,
     pub username: String,
     pub characters: Vec<Character>,
+    pub storage: Storage,
 }
 
 struct Session {
@@ -140,6 +141,10 @@ struct Session {
     known: BTreeSet<u32>,
     /// The account's characters, from its ticket on.
     characters: Vec<Character>,
+    /// The account's storage, from its ticket on, and whether its client was
+    /// sent it in this session.
+    storage: Storage,
+    storage_sent: bool,
     /// The entity its client selected last.
     selected: Option<u32>,
 }
@@ -418,6 +423,7 @@ impl World {
         account: AccountId,
         username: &str,
         characters: Vec<Character>,
+        storage: Storage,
     ) -> Option<u32> {
         if self.connected(account) {
             return None;
@@ -426,6 +432,7 @@ impl World {
             account,
             username: username.to_owned(),
             characters,
+            storage,
         };
         loop {
             let token = OsRng.next_u32();
@@ -446,6 +453,8 @@ impl World {
             since: self.step,
             known: BTreeSet::new(),
             characters: Vec::new(),
+            storage: Storage::default(),
+            storage_sent: false,
             selected: None,
         };
         self.sessions.insert(id, session);
@@ -726,6 +735,19 @@ impl World {
         if let Some(s) = self.sessions.get_mut(&session) {
             s.characters = characters;
         }
+    }
+
+    pub(crate) fn hold_storage(&mut self, session: SessionId, storage: Storage) {
+        if let Some(s) = self.sessions.get_mut(&session) {
+            s.storage = storage;
+        }
+    }
+
+    /// The storage of `session`'s account, if its client was not sent it yet
+    /// in this session; from then on it counts as sent.
+    pub(crate) fn storage_to_send(&mut self, session: SessionId) -> Option<Storage> {
+        let s = self.sessions.get_mut(&session)?;
+        (!std::mem::replace(&mut s.storage_sent, true)).then(|| s.storage.clone())
     }
 
     pub(crate) fn store(&self) -> &dyn Store {

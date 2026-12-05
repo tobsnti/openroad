@@ -47,6 +47,7 @@ pub(crate) fn login(world: &mut World, session: SessionId, packet: Packet) -> Re
     let (result, error_code, phase) = match world.take_ticket(request.token) {
         Some(ticket) if ticket.username == request.username => {
             world.hold_characters(session, ticket.characters);
+            world.hold_storage(session, ticket.storage);
             (1, None, Phase::Lobby(ticket.account))
         }
         _ => (2, Some(1), Phase::Closed),

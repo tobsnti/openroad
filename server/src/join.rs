@@ -15,8 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use packets::agent::character_data::{
     write_character_info, CharacterStats, CollectionBook, EntityMovement, EntityState,
-    EquipmentData, InventoryItem, ItemTypeData, JobInfo, Mastery, ParsedCharacterData,
-    ParsedCharacterInfo, PlayerExtras, RentInfo,
+    EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, JobInfo, Mastery,
+    ParsedCharacterData, ParsedCharacterInfo, PlayerExtras, RentInfo,
 };
 use packets::agent::prelude::{
     CelestialPosition, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
@@ -27,7 +27,7 @@ use packets::Packet;
 use crate::clock::{game_time, server_time};
 use crate::refdata::{CharacterRef, RefData};
 use crate::sight;
-use crate::store::{AccountId, BagItem, Character};
+use crate::store::{AccountId, Character, Item};
 use crate::world::{Event, Phase, Player, Reason, SessionId, World};
 
 /// The client words 0x40D as "Invalid character name." [V original handler];
@@ -159,10 +159,14 @@ fn worn_item(slot: u8, ref_id: u32, refdata: &RefData) -> InventoryItem {
     }
 }
 
-/// A bag item as the original reads a stack (itemdata TypeID 3/3): no rent,
-/// then its count [V original handler]. The assimilation byte of stones and the
-/// options of cards are left out, as the fixture loader takes neither.
-fn bag_item(item: &BagItem) -> InventoryItem {
+/// An item of the bag or the storage as the original reads it: equipment as a
+/// new item of its kind ([`worn_item`]), anything else as a stack, no rent and
+/// then its count [V original handler]. The assimilation byte of stones and
+/// the options of cards are left out, as the fixture loader takes neither.
+pub(crate) fn held_item(item: &Item, refdata: &RefData) -> InventoryItem {
+    if refdata.items().item_class(item.ref_id) == ItemClass::Equipment {
+        return worn_item(item.slot, item.ref_id, refdata);
+    }
     InventoryItem {
         slot: item.slot,
         rent: RentInfo::default(),
@@ -280,7 +284,7 @@ fn record(
         inventory: Some(
             worn(&c.equipment)
                 .into_iter()
-                .chain(c.bag.iter().map(bag_item))
+                .chain(c.bag.iter().map(|item| held_item(item, refdata)))
                 .collect(),
         ),
         avatar_inventory_size: Some(5), // 243 of 243

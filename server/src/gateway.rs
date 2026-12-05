@@ -62,7 +62,8 @@ impl Shard for World {
 
     fn admit(&mut self, account: AccountId, username: &str) -> Option<u32> {
         let characters = self.store().characters(account);
-        World::admit(self, account, username, characters)
+        let storage = self.store().storage(account);
+        World::admit(self, account, username, characters, storage)
     }
 }
 

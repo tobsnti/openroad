@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use packets::agent::character_data::{EntityMovement, EntityState, SpawnPosition};
+use packets::agent::character_data::{EntityMovement, EntityState, ItemTypeData, SpawnPosition};
 use packets::agent::entity_spawn::{
     parse_group_spawn, parse_single_spawn, Interaction, SingleTail, SpawnKind, SpawnedEntity,
 };
@@ -16,10 +16,11 @@ use packets::agent::prelude::{
     AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, ItemUseEffect, ItemUseRequest,
     ItemUseResponse, MovementRequest, MovementResponse, SelectEntityRequest, TalkRequest,
 };
+use packets::agent::storage::{parse_storage_items, StorageDataRequest};
 use packets::region::{sector, REGION_SIZE};
 use packets::Packet;
 use server::refdata::RefData;
-use server::store::{login, BagItem, Character, MemoryStore, Position, Store};
+use server::store::{login, Character, Item, MemoryStore, Position, Storage, Store};
 use server::world::{Phase, Point, SessionId, World};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::itemdata::ItemData;
@@ -188,7 +189,12 @@ fn send(world: &mut World, session: SessionId, packet: Packet) {
 fn enter((world, store): &mut (World, Arc<MemoryStore>)) -> (SessionId, u32) {
     let account = login(store.as_ref(), "a", "a").unwrap();
     let token = world
-        .admit(account, "a", store.characters(account))
+        .admit(
+            account,
+            "a",
+            store.characters(account),
+            store.storage(account),
+        )
         .unwrap();
     let s = world.connect();
     let login = AgentLoginRequest {
@@ -1482,7 +1488,7 @@ fn carrying() -> (World, Arc<MemoryStore>) {
         values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
         refdata.add_items(&row(160, &values));
     }
-    let stack = |slot, ref_id, count| BagItem {
+    let stack = |slot, ref_id, count| Item {
         slot,
         ref_id,
         count,
@@ -1549,4 +1555,70 @@ fn a_potion_is_used_and_other_uses_are_refused() {
     ];
     let expected: Vec<(u16, Bytes)> = expected.into_iter().map(Packet::into_serialize).collect();
     assert_eq!(frames(world, s), expected);
+}
+
+/// The quest item and the sword of the bench fixture's storage, as the user's
+/// itemdata types them (3/3/9/0, 3/1/6/2).
+fn storage_items(refdata: &mut RefData) {
+    for (id, tid) in [("5914", ["3", "3", "9", "0"]), ("71", ["3", "1", "6", "2"])] {
+        let mut values = vec![(1, id)];
+        values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
+        refdata.add_items(&row(160, &values));
+    }
+}
+
+/// At the warehouse, the account's storage comes as the vSRO server sends it:
+/// its gold (0x3047), its 150 slots with their items (0x3049), the end
+/// (0x3048). Asked again in the session, it is refused with `02 0E1C`, and not
+/// answered at all when the request's byte is 1 (A6).
+#[test]
+fn the_storage_is_opened_once_at_the_warehouse() {
+    let mut refdata = refdata();
+    storage_items(&mut refdata);
+    let mut store = MemoryStore::default();
+    let account = store.add_account("a", "a", vec![hero()]);
+    let one = |slot, ref_id| Item {
+        slot,
+        ref_id,
+        count: 1,
+    };
+    let stored = Storage {
+        gold: 1234,
+        items: vec![one(0, 5914), one(1, 71)],
+    };
+    store.set_storage(account, stored);
+    let store = Arc::new(store);
+    let mut shard = (World::seeded(store.clone(), refdata, 19), store);
+    let (s, _) = enter(&mut shard);
+    let world = &mut shard.0;
+    frames(world, s);
+    let warehouse = uid_of(world, 2013);
+    let open = |unknown| {
+        Packet::StorageDataRequest(StorageDataRequest {
+            npc_unique_id: warehouse,
+            unknown,
+        })
+    };
+    send(world, s, open(0));
+    let out = frames(world, s);
+    let opcodes: Vec<u16> = out.iter().map(|(opcode, _)| *opcode).collect();
+    assert_eq!(opcodes, vec![0x3047, 0x3049, 0x3048]);
+    assert_eq!(out[0].1, Bytes::copy_from_slice(&1234u64.to_le_bytes()));
+    let mut types = RefData::default();
+    storage_items(&mut types);
+    let section = parse_storage_items(&out[1].1, types.items()).expect("a storage section");
+    assert!(section.stopped_at.is_none());
+    let held: Vec<(u8, u32)> = section.items.iter().map(|i| (i.slot, i.ref_id)).collect();
+    assert_eq!((section.size, held), (150, vec![(0, 5914), (1, 71)]));
+    let stack = &section.items[0].data;
+    assert!(matches!(
+        stack,
+        ItemTypeData::Expendable { stack_count: 1, .. }
+    ));
+    assert!(matches!(section.items[1].data, ItemTypeData::Equipment(_)));
+
+    send(world, s, open(0));
+    send(world, s, open(1));
+    let refused = (0xB03C, Bytes::from_static(&[0x02, 0x0E, 0x1C]));
+    assert_eq!(frames(world, s), vec![refused]);
 }

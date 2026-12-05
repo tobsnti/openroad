@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use postgres::{Client, Config, GenericClient, NoTls};
 
-use crate::store::{hash_password, AccountId, Changes, Character, Position, Store};
+use crate::store::{hash_password, AccountId, Changes, Character, Position, Storage, Store};
 
 /// The migrations in order. A version once applied is never edited; a change
 /// is a new version.
@@ -79,6 +79,11 @@ impl Store for PgStore {
         let mut client = self.client.lock().expect("no store user panicked");
         read_characters(&mut *client, account)
             .unwrap_or_else(|e| failed("characters", e, Vec::new()))
+    }
+
+    /// Not kept yet (S9): every account opens an empty storage.
+    fn storage(&self, _account: AccountId) -> Storage {
+        Storage::default()
     }
 
     /// One transaction: every changed character's row and masteries, or none
