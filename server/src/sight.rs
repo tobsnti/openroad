@@ -54,8 +54,8 @@ pub(crate) fn update(world: &mut World, uid: u32) {
         }
     }
     // NPCs and monsters are only seen, and come and go in groups, as the vSRO
-    // server sends them [V capture, peer vSRO: every NPC and monster record
-    // in 0x3019].
+    // server sends them (every NPC and monster record in 0x3019)
+    // [V capture, peer vSRO].
     let near: BTreeSet<u32> = around(me.character.position.region)
         .into_iter()
         .flat_map(|region| world.placed_in(region).to_vec())
@@ -148,8 +148,8 @@ fn show_alone(world: &mut World, uid: u32, region: u16, raw: Bytes) {
 
 /// Placed monster `uid` alone, as a single spawn (0x3015). Its last byte
 /// follows its movement, 1 standing and 4 walking, as behind every monster the
-/// vSRO server spawned alone [V capture, peer vSRO: 878 of 878 standing, 446
-/// of 446 walking]; what the byte means is [U].
+/// vSRO server spawned alone (878 of 878 standing, 446 of 446 walking)
+/// [V capture, peer vSRO]; what the byte means is [U].
 fn alone(world: &World, uid: u32) -> Bytes {
     let m = world.monster(uid).expect("a placed monster");
     let data = world.refdata().monster(m.ref_id);
@@ -227,8 +227,8 @@ pub(crate) fn standing(heading: u16) -> EntityMovement {
 /// The single spawn (0x3015) of a character, with the items it wears as
 /// [`crate::store::Character::shown_equipment`] lists them. What the server
 /// holds no state for yet is empty (mask, mount, guild, stall) or carries what
-/// the vSRO server sends for an ordinary player [V capture, peer vSRO: 0x3015
-/// player records]: alive, Hwan speed 100, 5 avatar slots; before the
+/// the vSRO server sends for an ordinary player (0x3015 player records)
+/// [V capture, peer vSRO]: alive, Hwan speed 100, 5 avatar slots; before the
 /// equipment the model's scale, three bytes 0 and the inventory size; behind
 /// the name 0, 1 and 0; PK flag 0xFF; last byte 1.
 fn spawn(world: &World, uid: u32, p: &Player) -> Packet {

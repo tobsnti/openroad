@@ -51,11 +51,11 @@ pub struct Character {
 }
 
 impl Character {
-    /// The worn items the lobby list (0xB007) and the spawn (0x3015) show,
-    /// with their plus: the inventory slots 0 to 7 in slot order, as the vSRO
-    /// server lists them [V capture, peer vSRO: 323 lobby characters and 117
-    /// player spawns, 6 to 8 items each, none from slot 8 or above]. A static
-    /// item has plus 0.
+    /// The worn items the lobby list (0xB007) and the spawn (0x3015) show, with
+    /// their plus: the inventory slots 0 to 7 in slot order, as the vSRO server
+    /// lists them (323 lobby characters and 117 player spawns, 6 to 8 items
+    /// each, none from slot 8 or above) [V capture, peer vSRO]. A static item
+    /// has plus 0.
     pub fn shown_equipment(&self) -> Vec<(u32, u8)> {
         let mut worn: Vec<(u8, u32)> = self
             .equipment

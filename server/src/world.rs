@@ -176,7 +176,7 @@ pub struct World {
     /// The world's chance: the monsters' wander steps and rests, the damage.
     chance: fastrand::Rng,
     /// The last action instance (0xB070), counted up per swing as the vSRO
-    /// server does [V capture, peer vSRO: 5853 to 5899 over 47 swings].
+    /// server does (5853 to 5899 over 47 swings) [V capture, peer vSRO].
     last_action: u32,
     /// Dead monsters, oldest first, with the step their bodies go.
     pub(crate) bodies: VecDeque<(u64, u32)>,
@@ -259,9 +259,9 @@ impl World {
     }
 
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at
-    /// its walk speed; the clients that know it are told where (0xB021), as
-    /// for a character [V capture, peer vSRO: 4417 of 18164 monster moves
-    /// carry no start position]. False when there is no such monster, or it
+    /// its walk speed; the clients that know it are told where (0xB021), as for
+    /// a character (4417 of 18164 monster moves carry no start position)
+    /// [V capture, peer vSRO]. False when there is no such monster, or it
     /// stands in a dungeon, whose coordinates are outside the region grid.
     pub fn walk_monster(&mut self, uid: u32, to: Point) -> bool {
         let Some(monster) = self.monsters.get_mut(&uid) else {

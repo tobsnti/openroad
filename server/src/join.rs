@@ -107,11 +107,11 @@ pub(crate) fn game_ready(world: &mut World, session: SessionId, _: Packet) -> Re
     Ok(())
 }
 
-/// The character's values (0x303D), which the vSRO server sends after the
-/// entry [V capture, peer vSRO: 388 frames]; without them the original
-/// client shows its HP and MP as 0/0. There are no items and no formulas for
-/// attack, defence, hit and parry yet, so these are 0 [U], and the maximum HP
-/// and MP are the stored ones, as if the character entered in full [U].
+/// The character's values (0x303D), which the vSRO server sends after the entry
+/// (388 frames) [V capture, peer vSRO]; without them the original client shows
+/// its HP and MP as 0/0. There are no items and no formulas for attack,
+/// defence, hit and parry yet, so these are 0 [U], and the maximum HP and MP
+/// are the stored ones, as if the character entered in full [U].
 fn values(c: &Character) -> CharacterStatsUpdate {
     CharacterStatsUpdate {
         phys_attack_min: 0,
@@ -137,10 +137,10 @@ fn refusal(code: u16) -> Packet {
     Packet::CharacterJoinResponse(refused)
 }
 
-/// A worn item as a new one of its kind, as the vSRO server sends such an
-/// item [V capture, peer vSRO: 2751 worn items in 240 records]: no rent (all),
-/// plus 0, variance 0 and no magic options (most), the durability its
-/// itemdata starts it with, and the two binding lists empty (all).
+/// A worn item as a new one of its kind, as the vSRO server sends such an item
+/// (2751 worn items in 240 records) [V capture, peer vSRO]: no rent (all), plus
+/// 0, variance 0 and no magic options (most), the durability its itemdata
+/// starts it with, and the two binding lists empty (all).
 fn worn_item(slot: u8, ref_id: u32, refdata: &RefData) -> InventoryItem {
     InventoryItem {
         slot,
@@ -236,8 +236,8 @@ fn record(
         in_combat: 0,
         transport_id: None,
         pvp_flag: 255,  // 243 of 243
-        guide_flag: 0,  // no guide seen yet [S]
-        jid: account.0, // the account; the captures carry 1 to 8 [S]
+        guide_flag: 0,  // no guide seen yet [U]
+        jid: account.0, // the account; the captures carry 1 to 8 [U]
         gm: false,
         activation_flag: 7, // 234 of 243, meaning unknown
         hotkeys: Vec::new(),
