@@ -885,19 +885,23 @@ impl InventoryOperationResult {
     }
 
     /// A store buy's answer in the shape [`Self::bought`] reads: the store `tab`
-    /// and `slot`, the inventory slots the goods landed in, the quantity, and a
-    /// u32 that is 0 in every captured buy [U]. `packet_dump/0xb034.log` of
-    /// 2026-08-18 holds `01 08 00 00 01 17 0300 00000000`, three pieces from
-    /// tab 0, slot 0 into slot 0x17, which is `buy(0, 0, &[0x17], 3)`
-    /// [V capture, peer vSRO].
+    /// and `slot`, the inventory slots the goods landed in, the quantity, then
+    /// one rent block per slot, rent type 0. The original reads one such block
+    /// for a stack that lands in one slot and one per piece otherwise, each
+    /// for its slot [V original handler]; the u32 is 0 in every captured buy.
+    /// `packet_dump/0xb034.log` of 2026-08-18 holds
+    /// `01 08 00 00 01 17 0300 00000000`, three pieces from tab 0, slot 0 into
+    /// slot 0x17, which is `buy(0, 0, &[0x17], 3)` [V capture, peer vSRO].
     pub fn buy(tab: u8, slot: u8, destinations: &[u8], quantity: u16) -> Self {
-        let mut tail = BytesMut::with_capacity(9 + destinations.len());
+        let mut tail = BytesMut::with_capacity(5 + 5 * destinations.len());
         tail.put_u8(tab);
         tail.put_u8(slot);
         tail.put_u8(destinations.len() as u8);
         tail.put_slice(destinations);
         tail.put_u16_le(quantity);
-        tail.put_u32_le(0);
+        for _ in destinations {
+            tail.put_u32_le(0);
+        }
         Self::Buy {
             tail: tail.freeze(),
         }
@@ -2596,6 +2600,17 @@ mod tests {
         assert_eq!(built, captured);
         let read = InventoryOperationResponse::try_from(captured).unwrap();
         assert_eq!(read.operation.unwrap().bought(), Some((vec![0x17], 3)));
+
+        // two pieces in two slots: a block for each
+        let InventoryOperationResult::Buy { tail } =
+            InventoryOperationResult::buy(0, 6, &[0x0E, 0x0F], 2)
+        else {
+            unreachable!("buy builds a Buy");
+        };
+        assert_eq!(
+            &tail[..],
+            &[0, 6, 2, 0x0E, 0x0F, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
     }
 
     #[test]
