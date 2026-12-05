@@ -600,14 +600,26 @@ pub fn item_use_error_message(code: u16) -> Option<&'static str> {
     }
 }
 
+/// 0x305C — an entity used an item, and whoever sees it is shown the item's
+/// effect: the entity and the item's itemdata row. The vSRO server sends it
+/// right after every successful item use, 18 of 18 in `packet_dump/`
+/// [V capture, peer vSRO]; the original reads exactly these eight bytes and
+/// fails on a ref without an itemdata row [V original handler].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ItemUseEffect {
+    pub unique_id: u32,
+    pub ref_id: u32,
+}
+
 /// 0xB04C — server → client item-use result. `result == 1` is success (the used
 /// `slot`, the NEW stack count, and the echoed `type_id`); anything else is a
 /// u16 error code (§1.5, e.g. [`ITEM_USE_ERROR_REUSE_DELAY`]). The "else = error"
 /// discrimination is not a clean value tag, so the wire impls are hand-written
 /// (`docs/re/DRAFT_LAYOUTS.md` §1.6).
 ///
-/// EXPERIMENTAL / SPEC-derived (`docs/re/DRAFT_LAYOUTS.md` §1.2) — capture group
-/// C verifies the wire order.
+/// The vSRO server answers in this shape: 18 of 18 successes in
+/// `packet_dump/0xb04c.log` echo the slot and the type, and every refusal is
+/// three bytes [V capture, peer vSRO].
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum ItemUseResponse {
     Success {
@@ -731,9 +743,9 @@ pub enum InventoryOperationResult {
     /// type-dependent (skrillax `ItemPickupData`), kept raw with the
     /// best-effort accessors below until live captures pin it.
     Pickup { slot: u8, tail: Bytes },
-    /// Op 8 — a store buy succeeded. EXPERIMENTAL: kept raw (assumed shape
-    /// `count u8, slot u8 × count, quantity u16`, see [`Self::bought`])
-    /// until live captures pin it.
+    /// Op 8 — a store buy succeeded: `tab, slot, count, slot × count,
+    /// quantity u16, u32`, read by [`Self::bought`] and built by
+    /// [`Self::buy`]. Kept as bytes; three captured vSRO buys show the shape.
     Buy { tail: Bytes },
     /// Op 9 — a store sell succeeded. EXPERIMENTAL: kept raw (shape
     /// `slot u8, quantity u16, npc_model u32, slot_buyback u8`, see
@@ -872,6 +884,25 @@ impl InventoryOperationResult {
         let quantity =
             u16::from_le_bytes(tail.get(quantity_at..quantity_at + 2)?.try_into().unwrap());
         Some((slots, quantity))
+    }
+
+    /// A store buy's answer in the shape [`Self::bought`] reads: the store `tab`
+    /// and `slot`, the inventory slots the goods landed in, the quantity, and a
+    /// u32 that is 0 in every captured buy [U]. `packet_dump/0xb034.log` of
+    /// 2026-08-18 holds `01 08 00 00 01 17 0300 00000000`, three pieces from
+    /// tab 0, slot 0 into slot 0x17, which is `buy(0, 0, &[0x17], 3)`
+    /// [V capture, peer vSRO].
+    pub fn buy(tab: u8, slot: u8, destinations: &[u8], quantity: u16) -> Self {
+        let mut tail = BytesMut::with_capacity(9 + destinations.len());
+        tail.put_u8(tab);
+        tail.put_u8(slot);
+        tail.put_u8(destinations.len() as u8);
+        tail.put_slice(destinations);
+        tail.put_u16_le(quantity);
+        tail.put_u32_le(0);
+        Self::Buy {
+            tail: tail.freeze(),
+        }
     }
 
     /// A store sell's source slot + stack size (`slot u8, quantity u16`);
@@ -2551,5 +2582,38 @@ mod tests {
             success(ok(&[33, 0xf4, 0x01, 0, 0, 0, 0, 0, 0])),
             InventoryOperationResult::GuildStorageGoldToInventory { amount: 500 }
         );
+    }
+
+    #[test]
+    fn a_buy_answer_is_built_in_the_captured_shape() {
+        // packet_dump/0xb034.log, 2026-08-18 (vSRO)
+        let captured = Bytes::from_static(&[
+            0x01, 0x08, 0x00, 0x00, 0x01, 0x17, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ]);
+        let built: Bytes = InventoryOperationResponse {
+            result: 1,
+            operation: Some(InventoryOperationResult::buy(0, 0, &[0x17], 3)),
+            error: None,
+        }
+        .into();
+        assert_eq!(built, captured);
+        let read = InventoryOperationResponse::try_from(captured).unwrap();
+        assert_eq!(read.operation.unwrap().bought(), Some((vec![0x17], 3)));
+    }
+
+    #[test]
+    fn an_item_use_effect_is_eight_bytes() {
+        // packet_dump/0x305c.log, 2026-08-17 (vSRO): HP potion ref 4
+        let captured = Bytes::from_static(&[0x1C, 0xEB, 0x01, 0x00, 0x04, 0x00, 0x00, 0x00]);
+        let effect = ItemUseEffect::try_from(captured.clone()).unwrap();
+        assert_eq!(
+            effect,
+            ItemUseEffect {
+                unique_id: 0x0001_EB1C,
+                ref_id: 4
+            }
+        );
+        let back: Bytes = effect.into();
+        assert_eq!(back, captured);
     }
 }

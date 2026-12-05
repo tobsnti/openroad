@@ -303,9 +303,8 @@ packets! {
 
     // Entity events (docs/net-entity-events-0x3011.md). Only the two with
     // evidence are wired: 0x3011 is source- and capture-verified, 0x304D rests
-    // on a single capture. Their two siblings stay documented-only until a
-    // capture exists — 0x305C ENTITY_DISPLAY_EFFECT (level-up glow, transform
-    // and buff visuals). 0x3091 EMOTE_USE is wired below in the inbound/outbound
+    // on a single capture. Their sibling 0x305C names an item and is wired with
+    // item use below. 0x3091 EMOTE_USE is wired below in the inbound/outbound
     // sections: it is aliased in both directions AND carries a different body
     // each way, which is exactly what those sections are for.
     0x3011 => CharacterDied,
@@ -606,10 +605,11 @@ packets! {
 
     // Item use (0x704C = CLIENT_ITEM_USE per SilkroadDoc). The request body is
     // switched on the item's class — three variants read off the original's two
-    // builders (#454); the 0xB04C response is still SPEC-derived and capture
-    // group C is pending. See agent/inventory.rs.
+    // builders (#454). The 0xB04C response and the 0x305C effect after it have
+    // the shape of the vSRO server's answers. See agent/inventory.rs.
     0x704C => ItemUseRequest,
     0xB04C => ItemUseResponse,
+    0x305C => ItemUseEffect,
 
     // Storage (capture-verified 2026-08-08/10 — layouts from xBot-WinForms;
     // see agent/storage.rs and docs/net-storage-0x3047-0x3049.md). The push
