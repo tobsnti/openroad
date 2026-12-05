@@ -53,7 +53,7 @@ pub mod npcpos;
 pub mod optionalteleport;
 pub mod quest;
 pub mod questreward;
-pub mod shops;
+pub use sro_textdata::shops;
 pub mod siegefortress;
 pub mod siegefortressreward;
 pub use sro_textdata::skilldata;
