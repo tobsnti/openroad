@@ -42,6 +42,7 @@ use packets::agent::prelude::{CharacterActionRequest, EmoteRequest};
 use packets::Packet;
 
 use crate::net::connection::SilkroadConnection;
+use crate::plugins::animation_sit::SitStandToggle;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::exchange::ui::spawn_subframe;
@@ -483,6 +484,21 @@ fn send_self(
     }
 }
 
+/// Command 1000 on the wire for both of its entry points, the sit slot and
+/// `KeySitStand`. `0x704F` is a true toggle, so nothing local is read.
+fn send_sit_stand(
+    mut toggles: MessageReader<SitStandToggle>,
+    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+) {
+    for _ in toggles.read() {
+        send_self(
+            &conn,
+            Packet::from(CharacterActionRequest::sit_stand()),
+            ACTION_COMMAND_SIT_STAND,
+        );
+    }
+}
+
 /// Run a slot's verb.
 ///
 /// Every verb is routed to a sender that already exists, so this window adds
@@ -508,6 +524,7 @@ fn on_slot_activate(
     conn: Query<&SilkroadConnection, With<AgentConnection>>,
     mut menu: MenuRowTargets,
     mut unavailable: MessageWriter<Unavailable>,
+    mut sit_stand: MessageWriter<SitStandToggle>,
 ) {
     let Ok(slot) = slots.get(activate.entity) else {
         return;
@@ -524,14 +541,19 @@ fn on_slot_activate(
     let verb = match verb_for(id) {
         SlotVerb::OnSelf(verb) => {
             // Both are 0x704F on the player's own character, so there is no
-            // selection to resolve and no order message to go through — this
-            // is the only verb family the window owns outright.
+            // selection to resolve — this is the only verb family the window
+            // owns outright.
             let request = match verb {
                 SelfVerb::Emote(emote) => {
                     send_self(&conn, Packet::from(EmoteRequest { emote }), id);
                     return;
                 }
-                SelfVerb::SitStand => CharacterActionRequest::sit_stand(),
+                // `KeySitStand` asks for the same, so both raise one toggle
+                // and `send_sit_stand` is its only sender.
+                SelfVerb::SitStand => {
+                    sit_stand.write(SitStandToggle);
+                    return;
+                }
                 // `walking` is the gait the server last put us in; the button
                 // asks for the other one.
                 SelfVerb::Gait => CharacterActionRequest::gait(
@@ -867,7 +889,8 @@ mod test {
             .add_message::<TargetMenuAction>()
             .add_message::<AttackOrder>()
             .add_message::<PickupOrder>()
-            .add_message::<Unavailable>();
+            .add_message::<Unavailable>()
+            .add_message::<SitStandToggle>();
         init_row_targets(&mut app);
         let target = if select {
             let e = app.world_mut().spawn_empty().id();
@@ -1047,6 +1070,7 @@ impl Plugin for ActionPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<ActionWindowState>()
+            .add_message::<SitStandToggle>()
             .add_systems(OnEnter(SceneState::GameWorld), spawn_action_window)
             .add_systems(OnExit(SceneState::GameWorld), cleanup_action_window)
             // built on enter, shown on demand
@@ -1059,6 +1083,7 @@ impl Plugin for ActionPlugin {
                     toggle_action_window
                         .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
                     apply_action_window_visibility,
+                    send_sit_stand,
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             );
