@@ -73,7 +73,7 @@ fn panic_naming_the_system(mut error: BevyError, ctx: ErrorContext) {
 }
 
 /// The HUD as the game runs it, one frame into `GameWorld`.
-fn hud_app() -> App {
+pub(super) fn hud_app() -> App {
     let mut config = ClientConfig::from_file(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../config.example")

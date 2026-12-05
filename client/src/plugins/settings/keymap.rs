@@ -361,6 +361,16 @@ pub const KEY_COS_AI_TYPE: u16 = 3021;
 /// `hud::player_mini_info::berserk_hotkey`, which sends the same `0x70A7` the
 /// ring button sends and applies the original's own gate (a full gauge).
 pub const KEY_BERSERKER_MODE: u16 = 3009;
+/// Opens the community window (`hud::community`).
+pub const KEY_COMMUNITY: u16 = 3007;
+/// Opens the help book (`hud::game_guide`).
+pub const KEY_HELP: u16 = 3011;
+/// Sits down or stands up, as the action panel's sit/stand slot does.
+pub const KEY_SIT_STAND: u16 = 3014;
+/// Opens the chat input addressed to the last whisper's sender.
+pub const KEY_REPLY_WHISPER: u16 = 3023;
+/// Opens the academy panel (`hud::academy`).
+pub const KEY_ACADEMY: u16 = 3033;
 
 /// Win32 VK code ↔ [`KeyCode`]. One table, both directions, so they cannot drift.
 ///
@@ -546,32 +556,27 @@ mod tests {
     fn every_bound_key_is_either_consumed_or_declared_unwired() {
         /// Ids whose consumer does not exist yet. Every entry is a row the
         /// pane draws without effect; removing one means wiring it.
-        const NOT_YET_WIRED: [(u16, &str); 9] = [
-            (3007, "KeyCommunity — no community window yet"),
-            (3011, "KeyHelp — no help window yet"),
+        const NOT_YET_WIRED: [(u16, &str); 3] = [
             (3013, "KeyMouseQuickSlot — no mouse quick-slot mode yet"),
-            (3014, "KeySitStand — no sit/stand chain yet"),
             (3015, "KeyAutoPickup — pickup is click/loot driven"),
-            (3023, "KeyReplyWhisper — no whisper-reply shortcut yet"),
             (
                 3025,
                 "KeyCOSSelection — bound (0x57) since the .dat was read; \
                     there is no COS cycling/selection action yet",
             ),
-            (3026, "KeyPartyMatch — no party-matching window yet"),
-            (3033, "KeyAcademy — no academy panel yet"),
         ];
 
         let sources = client_sources();
+        let consts = key_consts();
         let consumed = |id: u16| {
             let needle = format!("key_for({id}");
             // A call site may name the constant with any path prefix
             // (`KEY_COMMUNITY`, `keymap::KEY_COMMUNITY`, the full path), so the
             // constant's *name* is what is searched for, outside this file.
-            let by_const = KEY_CONSTS
+            let by_const = consts
                 .iter()
                 .find(|(const_id, _)| *const_id == id)
-                .map(|(_, name)| *name);
+                .map(|(_, name)| name.as_str());
             sources.iter().any(|text| {
                 if text.contains("pub const KEY_ACTIONS") {
                     return false; // this file defines them; it does not consume them
@@ -620,29 +625,22 @@ mod tests {
         );
     }
 
-    /// The `pub const KEY_*` names a call site may use instead of a literal id.
-    /// A missing entry is not cosmetic: `consumed()` falls back to searching for
-    /// `key_for(<id>`, which a site calling `pressed(KEY_COS_RIDE)` never
-    /// matches.
-    const KEY_CONSTS: [(u16, &str); 17] = [
-        (3001, "KEY_CHARACTER"),
-        (3002, "KEY_INVENTORY"),
-        (3004, "KEY_ACTION_PANEL"),
-        (3003, "KEY_SKILL"),
-        (3005, "KEY_PARTY"),
-        (3006, "KEY_QUEST"),
-        (3009, "KEY_BERSERKER_MODE"),
-        (3008, "KEY_WORLD_MAP"),
-        (3012, "KEY_VIEW_DROP_ITEM"),
-        (3016, "KEY_COS_INFO"),
-        (3017, "KEY_COS_RIDE"),
-        (3018, "KEY_COS_RELEASE"),
-        (3019, "KEY_COS_FOLLOW"),
-        (3020, "KEY_COS_ATTACK"),
-        (3021, "KEY_COS_AI_TYPE"),
-        (3024, "KEY_AUTO_POTION"),
-        (3027, "KEY_ALCHEMY"),
-    ];
+    /// The `pub const KEY_*: u16` names a call site may use instead of a literal
+    /// id, read off this file's own declarations. A missing name is not
+    /// cosmetic: `consumed()` falls back to searching for `key_for(<id>`, which
+    /// a site calling `pressed(KEY_COS_RIDE)` never matches. A hand-kept copy
+    /// of this list lacked `KEY_PARTY_MATCH`, so the stale check could not see
+    /// 3026 being read.
+    fn key_consts() -> Vec<(u16, String)> {
+        shipping_code(include_str!("keymap.rs"))
+            .lines()
+            .filter_map(|line| {
+                let declaration = line.trim().strip_prefix("pub const ")?;
+                let (name, id) = declaration.split_once(": u16 = ")?;
+                Some((id.strip_suffix(';')?.parse::<u16>().ok()?, name.to_string()))
+            })
+            .collect()
+    }
 
     /// Every `.rs` file of the client crate.
     /// Only the code that *runs in the client* counts as a consumer.

@@ -70,6 +70,7 @@ pub mod quest_reward_confirm;
 pub mod quick_party;
 pub mod region_banner;
 pub mod scale;
+pub mod shortcuts;
 pub mod skill_window;
 pub mod stall;
 pub mod stall_network;
@@ -206,6 +207,8 @@ impl Plugin for HudPlugin {
                 // Not a window: the one reader that tells the player a control
                 // does nothing in openroad yet.
                 unavailable::UnavailablePlugin,
+                // Not a window: the Key Map keys whose targets other modules own.
+                shortcuts::ShortcutsPlugin,
             ),
         ));
     }
