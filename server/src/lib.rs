@@ -29,6 +29,7 @@ pub mod registry;
 mod reward;
 pub mod runtime;
 mod sight;
+mod storage;
 pub mod store;
 pub mod tick;
 pub mod transport;

@@ -166,7 +166,7 @@ pub(crate) fn close(world: &mut World, session: SessionId, packet: Packet) -> Re
 
 /// The model of NPC `uid`, if the client of `session` is in the game and
 /// was shown it.
-fn shown(world: &World, session: SessionId, uid: u32) -> Option<u32> {
+pub(crate) fn shown(world: &World, session: SessionId, uid: u32) -> Option<u32> {
     let npc = world.npc(uid)?;
     sees(world, session, uid).then_some(npc.ref_id)
 }
