@@ -13,8 +13,9 @@ use packets::agent::ingame::{
     ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
 };
 use packets::agent::prelude::{
-    AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, ItemUseEffect, ItemUseRequest,
-    ItemUseResponse, MovementRequest, MovementResponse, SelectEntityRequest, TalkRequest,
+    AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, InventoryOperationRequest,
+    ItemUseEffect, ItemUseRequest, ItemUseResponse, MovementRequest, MovementResponse,
+    SelectEntityRequest, TalkRequest,
 };
 use packets::agent::storage::{parse_storage_items, StorageDataRequest};
 use packets::region::{sector, REGION_SIZE};
@@ -1620,5 +1621,100 @@ fn the_storage_is_opened_once_at_the_warehouse() {
     send(world, s, open(0));
     send(world, s, open(1));
     let refused = (0xB03C, Bytes::from_static(&[0x02, 0x0E, 0x1C]));
+    assert_eq!(frames(world, s), vec![refused]);
+}
+
+/// The user's potion seller near the start (NPC_CH_POTION, 1/2/2), its store
+/// as the seven ref-shop tables hold it, reduced to the MP potion at tab 0,
+/// slot 5 for 60 gold (refshopgoods.txt:329, refpricepolicyofitem.txt:1062 of
+/// the user's data), and the MP potion's itemdata row (3/3/1/2, MaxStack 1000).
+fn potion_seller() -> RefData {
+    let mut refdata = hero_model();
+    let mut npc_row = vec![String::from("0"); 60];
+    (npc_row[1], npc_row[2], npc_row[9], npc_row[10], npc_row[11]) = (
+        "2005".into(),
+        "NPC_CH_POTION".into(),
+        "1".into(),
+        "2".into(),
+        "2".into(),
+    );
+    refdata.add_characters(&npc_row.join("\t"));
+    refdata.add_npcs("2005\t25000\t990.0\t0.0\t1419.0\r\n");
+    let potion = [(1, "11"), (2, "ITEM_ETC_MP_POTION_01"), (9, "3"), (10, "3")];
+    refdata.add_items(&row(
+        160,
+        &[&potion[..], &[(11, "1"), (12, "2"), (57, "1000")]].concat(),
+    ));
+    refdata.add_shops([
+        "1\t15\t981\tGROUP_STORE_CH_POTION\tNPC_CH_POTION",
+        "1\t15\tGROUP_STORE_CH_POTION\tSTORE_CH_POTION",
+        "1\t15\tSTORE_CH_POTION\tSTORE_CH_POTION_GROUP1",
+        "1\t15\t1\tSTORE_CH_POTION_TAB1\tSTORE_CH_POTION_GROUP1\tSN_STORE_CH_POTION_TAB1",
+        "1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_ITEM_ETC_MP_POTION_01\t5",
+        "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\tITEM_ETC_MP_POTION_01\t0\t0\t0",
+        "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\t1\t0\t60",
+    ]);
+    refdata
+}
+
+/// With 100 gold and one MP potion in slot 13, a buy before the store is open
+/// (a talk with option 01) is not answered. Two potions cost 120, more than
+/// the 100, and are refused with 0x180F. Then one MP potion of tab 0, slot 5
+/// is bought as the vSRO server sells: the new gold (0x304E, 40) before the
+/// buy (0xB034), the potion in its own stack in slot 14, the first free one
+/// (decision 0023 E2). A second costs more than the 40 left and is refused,
+/// as K08 and K19 expect.
+#[test]
+fn a_potion_is_bought_and_a_second_without_the_gold_is_refused() {
+    let mut store = MemoryStore::default();
+    let one_potion = Item {
+        slot: 13,
+        ref_id: 11,
+        count: 1,
+    };
+    let buyer = Character {
+        gold: 100,
+        bag: vec![one_potion],
+        ..hero()
+    };
+    store.add_account("a", "a", vec![buyer]);
+    let store = Arc::new(store);
+    let mut shard = (World::seeded(store.clone(), potion_seller(), 19), store);
+    let (s, _) = enter(&mut shard);
+    let world = &mut shard.0;
+    frames(world, s);
+    let seller = uid_of(world, 2005);
+    let buy = |quantity| {
+        Packet::InventoryOperationRequest(InventoryOperationRequest::Buy {
+            tab: 0,
+            slot: 5,
+            quantity,
+            npc_unique_id: seller,
+        })
+    };
+    send(world, s, buy(1));
+    assert!(frames(world, s).is_empty(), "no store is open yet");
+    let open = TalkRequest {
+        unique_id: seller,
+        talk_flag: 0x01,
+    };
+    send(world, s, Packet::TalkRequest(open));
+    frames(world, s);
+    let refused = (0xB034, Bytes::from_static(&[0x02, 0x0F, 0x18]));
+    send(world, s, buy(2));
+    assert_eq!(frames(world, s), vec![refused.clone()]);
+    send(world, s, buy(1));
+    let gold = CharacterPointsUpdate::Gold {
+        amount: 40,
+        display: 0,
+    };
+    let bought = Bytes::from_static(&[0x01, 0x08, 0x00, 0x05, 0x01, 0x0E, 0x01, 0x00, 0, 0, 0, 0]);
+    let expected = vec![
+        Packet::CharacterPointsUpdate(gold).into_serialize(),
+        (0xB034, bought),
+    ];
+    assert_eq!(frames(world, s), expected);
+
+    send(world, s, buy(1));
     assert_eq!(frames(world, s), vec![refused]);
 }

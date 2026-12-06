@@ -6,11 +6,35 @@
 //! (arc 2), no character loses HP.
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
-use packets::agent::prelude::{ItemUseEffect, ItemUseResponse, ITEM_USE_ERROR_ITEM_GONE};
+use packets::agent::prelude::{
+    InventoryOperationRequest, ItemUseEffect, ItemUseResponse, ITEM_USE_ERROR_ITEM_GONE,
+};
 use packets::Packet;
 
+use crate::shop;
 use crate::store::BAG_START;
 use crate::world::{Phase, Reason, SessionId, World};
+
+/// 0x7034, the inventory's operations. Only buying at a store is done yet
+/// ([`shop::buy`]); the others are reported.
+pub(crate) fn operation(
+    world: &mut World,
+    session: SessionId,
+    packet: Packet,
+) -> Result<(), Reason> {
+    let Packet::InventoryOperationRequest(request) = packet else {
+        unreachable!("0x7034 decodes to InventoryOperationRequest");
+    };
+    match request {
+        InventoryOperationRequest::Buy {
+            tab,
+            slot,
+            quantity,
+            npc_unique_id,
+        } => shop::buy(world, session, (tab, slot, quantity, npc_unique_id)),
+        _ => Err(Reason::NotHandled),
+    }
+}
 
 /// The client's refusal for a slot outside the bag. The vSRO server sent it
 /// for slots 0x00, 0x06 and 0xFF [V capture, peer vSRO]; the client shows no

@@ -28,6 +28,7 @@ pub mod refdata;
 pub mod registry;
 mod reward;
 pub mod runtime;
+mod shop;
 mod sight;
 mod storage;
 pub mod store;
