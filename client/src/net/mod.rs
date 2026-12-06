@@ -5,6 +5,7 @@ use sro_net::frame::SilkroadFrame;
 
 pub mod connection;
 mod handshake;
+pub mod response_lock;
 
 fn module_identification_frame() -> SilkroadFrame {
     let payload: Bytes = ModuleIdentification::client().into();
