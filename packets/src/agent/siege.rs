@@ -1,10 +1,9 @@
 //! Fortress war (siege) wire opcode `0x385F`.
 //!
 //! Idea: `0x385F` is not one message but a **`u8` sub-command family** — the
-//! original's handler `FUN_00895BB0` accepts sub-commands `0x00..=0x34` and
-//! dispatches them through a **byte index table** at `0x008980A4` into 28 arms
-//! at `0x00898034` (`0f b6 88 a4 80 89 00` / `ff 24 8d 34 80 89 00` at
-//! `0x00895C0F`). The table is not 0x35 arms: subs `0x17..=0x30` all land on
+//! original's handler accepts sub-commands `0x00..=0x34` and dispatches them
+//! through a **byte index table** into 28 arms [V original handler]. The
+//! table is not 0x35 arms: subs `0x17..=0x30` all land on
 //! the default arm `0x1B`, and only `0x00..=0x16` plus `0x31..=0x34` have one
 //! of their own.
 //!
@@ -14,8 +13,7 @@
 //! is peacetime and has no frame of either. Every other arm keeps its bytes.
 //!
 //! That the opcode is ours is not an assumption either: the client registers
-//! the pair itself at `0x0089853A`, `MOV [ESP+0xC], 0x385F` immediately before
-//! `MOV [ESP+0x10], 0x00895BB0`.
+//! the pair itself, the opcode `0x385F` stored right next to this handler.
 //!
 //! Sub 0's record is what makes this wireable without a wartime capture: the
 //! arithmetic closes exactly on the captured body,
@@ -42,9 +40,9 @@ pub const SIEGE_FORTRESS_LIST: u8 = 0x00;
 /// Sub-command 0x34: the application period ended. Empty body — captured on the
 /// full hour, which is what identifies it as a scheduled period transition.
 pub const SIEGE_APPLICATION_PERIOD_END: u8 = 0x34;
-/// Sub-command 0x0E, arm `0x008972B6`.
+/// Sub-command 0x0E.
 pub const SIEGE_RANK: u8 = 0x0E;
-/// Sub-command 0x11, arm `0x00897549`.
+/// Sub-command 0x11.
 pub const SIEGE_SCORE: u8 = 0x11;
 
 /// One fortress in the sub-0 list. Minimum 28 bytes: `4 + 2 + 4 + 2 + 2 + 4 + 4
@@ -62,7 +60,7 @@ pub const SIEGE_SCORE: u8 = 0x11;
 /// are empty, which a fortress name could not be while a peacetime owner-side
 /// string is exactly that.
 ///
-/// The three strings are therefore owner-side. Their individual labels are [S],
+/// The three strings are therefore owner-side. Their individual labels are [U],
 /// from two filled frames of two unrelated private servers (guild, master,
 /// notice); our own capture cannot separate them, because peacetime sends
 /// nothing in any of the three.
@@ -72,18 +70,18 @@ pub struct FortressStatus {
     /// `textdata/siegefortress.txt` lists (Jangan, Hotan, Bijeokdan). The
     /// fortress *name* comes from that file, not from this record.
     pub fortress_id: u32,
-    /// [S] — the holding guild. Empty in every captured (peacetime) record.
+    /// [U] — the holding guild. Empty in every captured (peacetime) record.
     pub owning_guild: String,
-    /// [S] — read as the guild's number by the filled frames; [U] for us.
+    /// Read as the guild's number by the filled frames; [U] for us.
     pub guild_number: u32,
-    /// [S] — the guild master. Empty in every captured record.
+    /// [U] — the guild master. Empty in every captured record.
     pub owning_guild_master: String,
-    /// [S] — a holder-authored notice. Empty in every captured record, and the
+    /// [U] — a holder-authored notice. Empty in every captured record, and the
     /// field this struct had no slot for at all before.
     pub notice: String,
     /// [U] — verified width only.
     pub unk_u32_01: u32,
-    /// [S] — read as `100 - tax percent` by the filled frames (80 at 20 %);
+    /// Read as `100 - tax percent` by the filled frames (80 at 20 %);
     /// [U] for us, since every captured record has it at 0.
     pub item_price_percent: u32,
     /// [U] — verified width only.
@@ -110,14 +108,14 @@ pub enum SiegeUpdate {
     },
     /// Sub 0x34, empty body.
     ApplicationPeriodEnd,
-    /// Sub 0x0E. The shape is measured in the original's own arm at
-    /// `0x008972B6`: a `u8`, then — **only when that byte is zero** — a
+    /// Sub 0x0E. The shape is measured in the original's own arm
+    /// [V original handler]: a `u8`, then — **only when that byte is zero** — a
     /// length-prefixed string, then a `u8` that the arm formats into a
-    /// localized line through the same string table sub 0 uses (`0x00EEDF08`).
-    /// The gate is ours: `cmp byte ptr [esp+0x14], 0` / `jne` at `0x0089733C`
+    /// localized line through the same string table sub 0 uses.
+    /// The gate is ours: a compare of that byte against zero
     /// skips the string read.
     ///
-    /// The *meaning* is [S], not measured. An external AGPL-3.0 project
+    /// The *meaning* is [U], not measured. An external AGPL-3.0 project
     /// (v1.150 client, read as behaviour only — no code and no text taken)
     /// describes this arm as a rank announcement carrying a local flag, an
     /// optional name and a rank byte. Our own capture is peacetime and holds no
@@ -127,12 +125,11 @@ pub enum SiegeUpdate {
         name: Option<String>,
         value: u8,
     },
-    /// Sub 0x11, arm `0x00897549`: three `u32`, nothing else. The second and
+    /// Sub 0x11 [V original handler]: three `u32`, nothing else. The second and
     /// third are stored into **adjacent** fields of the siege window object,
-    /// `+0x20C0` and `+0x20C4` (`0x009D4DA0`, `0x009D4DC0`), and a UI refresh
-    /// follows; the first is read and not consumed by this arm.
+    /// and a UI refresh follows; the first is read and not consumed by this arm.
     ///
-    /// [S] for the same reason as [`SiegeUpdate::Rank`]: the external source
+    /// [U] for the same reason as [`SiegeUpdate::Rank`]: the external source
     /// calls the three fortress, kills and deaths. Three `u32` is what our
     /// disassembly confirms — which of them is which, it does not.
     Score {
@@ -470,7 +467,7 @@ mod tests {
     }
 
     /// Sub 0x0E with the flag clear: the original reads the string only on that
-    /// branch (`0x0089733C`), so a body with a name must decode and come back
+    /// branch, so a body with a name must decode and come back
     /// byte for byte.
     #[test]
     fn the_rank_arm_reads_its_name_only_when_the_flag_is_zero() {
@@ -537,26 +534,11 @@ mod tests {
     }
 
     /// The record order, nailed to the original's own read sequence so a later
-    /// relabel cannot quietly move a field. `FUN_00895BB0`'s sub-0 arm calls
-    /// the byte reader (`0x004F7220`, with the count pushed) and the
-    /// length-prefixed string reader (`0x004F7A70`) in exactly this order:
-    ///
-    /// ```text
-    /// 00895cb5  PUSH 4 .. CALL 0x4F7220     fortress_id
-    /// 00895cd3  LEA/PUSH .. CALL 0x4F7A70   string 1
-    /// 00895ce2  PUSH 4 .. CALL 0x4F7220     u32
-    /// 00895cf3  LEA/PUSH .. CALL 0x4F7A70   string 2
-    /// 00895d02  LEA/PUSH .. CALL 0x4F7A70   string 3
-    /// 00895d11  PUSH 4 .. CALL 0x4F7220     u32
-    /// 00895d22  PUSH 4 .. CALL 0x4F7220     u32
-    /// 00895d33  PUSH 4 .. CALL 0x4F7220     u32
-    /// 00895d44  PUSH 1 .. CALL 0x4F7220     flag_a
-    /// 00895d7b  CMP BYTE [ESP+0x14], 1 / JNE 0x895d90
-    /// 00895d82  PUSH 4 .. CALL 0x4F7220     flag_a's u32, only when flag == 1
-    /// 00895d90  PUSH 1 .. CALL 0x4F7220     flag_b
-    /// 00895d9e  CMP BYTE [ESP+0x14], 1 / JNE 0x895db3
-    /// 00895da5  PUSH 4 .. CALL 0x4F7220     flag_b's u32, same gate
-    /// ```
+    /// relabel cannot quietly move a field. The handler's sub-0 arm reads, in
+    /// this order [V original handler]: `fortress_id` (`u32`), string 1, a `u32`,
+    /// strings 2 and 3, three `u32`s, the byte `flag_a` and its `u32` only when
+    /// that byte is 1, then the byte `flag_b` and its `u32` behind the same gate,
+    /// each fixed width through one reader and each string through another.
     ///
     /// Two things follow that the arithmetic alone never showed. The flag gate
     /// is a comparison against **1**, not "non-zero" — and there is no version

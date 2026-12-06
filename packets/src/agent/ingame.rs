@@ -57,11 +57,10 @@ pub struct CharacterDataEnd;
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug)]
 pub struct CelestialPosition {
     pub unique_id: u32,
-    /// `m_wDay`, the in-game **day counter** — not a moon phase. The original's
+    /// The in-game **day counter** — not a moon phase. The original's
     /// handler feeds this `u16` straight into
-    /// `m_LocalTime.InitTimer(pM->dwRealTime, pM->m_wDay, pM->m_byHour,
-    /// pM->m_byMin, 0)`, the source expression carried in its own assert
-    /// (`corpus/client-handlers/008a6dc0_FUN_008a6dc0.c:16-31`). The capture
+    /// its in-game clock as the day, next to the hour and minute
+    /// [V original handler]. The capture
     /// agrees: `packet_dump/0x3020.log` gives 471 then 503 across ~15 h of wall
     /// clock, which no phase index would do.
     pub day: u16,
@@ -72,9 +71,9 @@ pub struct CelestialPosition {
 /// 0x3027 — periodic celestial (time-of-day) update. No unique id.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug)]
 pub struct CelestialUpdate {
-    /// `m_wDay`, the in-game day counter — see [`CelestialPosition::day`]. The
+    /// The in-game day counter — see [`CelestialPosition::day`]. The
     /// `0x3027` handler reads the same three fields without the leading `u32`
-    /// (`corpus/client-handlers/008a6e80_FUN_008a6e80.c:20-22`).
+    /// [V original handler].
     pub day: u16,
     pub hour: u8,
     pub minute: u8,
@@ -86,7 +85,7 @@ pub struct CelestialUpdate {
 /// `tm` and `mktime`.
 ///
 /// The bit layout is read straight off the handler
-/// (`corpus/client-handlers/0089a250_FUN_0089a250.c`), which is a single
+/// [V original handler], which is a single
 /// 4-byte read followed by:
 ///
 /// ```text
@@ -509,7 +508,7 @@ pub const BARS_FLAG_UNKNOWN16: u8 = 0x08;
 
 /// Which [`EntityBarsUpdate::bad_status`] bits carry a trailing `u8` level.
 ///
-/// Recovered from the original's `FUN_009d2220`, which reads one level byte per
+/// [V original handler]: the original reads one level byte per
 /// set bit that also lies in this mask (`docs/re/net/inbound/entity.md`). The
 /// level-less bits are exactly the six elemental/DoT states plus Petrify —
 /// which is independent corroboration of the SPEC bit ORDER in [`BadStatus`],
@@ -519,8 +518,8 @@ pub const BAD_STATUS_LEVELED: u32 = 0x017F_EFC0;
 /// 0x3057 — server → client vitals update for one entity. Values are absolute,
 /// not deltas.
 ///
-/// **`flag` is a BITMASK, not an enum.** The original's `FUN_008a9e30` runs
-/// four independent `if ((flag & bit) != 0)` blocks in this order: `0x01` HP
+/// **`flag` is a BITMASK, not an enum** [V original handler]: the original runs
+/// four independent bit tests in this order: `0x01` HP
 /// u32, `0x02` MP u32, `0x08` u16, `0x04` bad-status `u32` mask followed by
 /// `popcount(mask & `[`BAD_STATUS_LEVELED`]`)` level bytes
 /// (`docs/re/net/inbound/entity.md`).
@@ -657,7 +656,7 @@ impl ByteSize for EntityBarsUpdate {
 
 /// The 0x3057 abnormal-state bitmask.
 ///
-/// **The bit → ailment mapping is `[S]` SPEC-derived**, from ducksoup's
+/// **The bit → ailment mapping is `[U]`, SPEC-derived**, from ducksoup's
 /// `GlobalEnums.cs` (`docs/re/notes/death-resurrect.md`,
 /// `docs/re/DRAFT_LAYOUTS.md`). Only **Burn (`0x8`) is capture-confirmed** —
 /// see the [`EntityBarsUpdate`] doc. The ordering is independently corroborated
@@ -937,11 +936,10 @@ pub struct FriendListInfo {
 
 /// One friend roster entry: `u32, u16 len + ASCII, u32, u8` — **four** fields.
 ///
-/// Read straight off the original's parser `FUN_009993b0`
-/// (`docs/re/net/inbound/chat-social.md`, 0x3305): it reads id (`:50`), name
-/// length (`:51`), the name bytes (`:63`), then a `u32` (`:64`) and a `u8`
-/// (`:65`), and hands exactly those four to the roster ctor
-/// `FUN_009971c0(id, name, u32, u8)` (`:68`). The roster node it builds is
+/// Read straight off the original's parser [V original handler]
+/// (`docs/re/net/inbound/chat-social.md`, 0x3305): it reads id, name length,
+/// the name bytes, then a `u32` and a `u8`, and hands exactly those four to
+/// the roster's constructor. The roster node it builds is
 /// 0x28 bytes with slots for precisely those four, and no fifth.
 ///
 /// This used to carry a `group_id: u16` taken from skrillax' community record.
@@ -951,9 +949,9 @@ pub struct FriendListInfo {
 /// roster and nothing in `client/src` consumes the list yet.
 ///
 /// UNKNOWN: the *names* of the two trailing scalars. The parser names neither
-/// and `FUN_009971c0` is not in the corpus; a model/ref-object id and an
-/// online flag are the obvious reading (and the node's `+0x24` is mutated by
-/// the status setter `FUN_00997350`), but that is inference, so the layout is
+/// and the roster constructor is not in the corpus; a model/ref-object id and an
+/// online flag are the obvious reading (and the original's status setter
+/// changes one of the node's fields), but that is inference, so the layout is
 /// closed while the semantics are not.
 #[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct FriendEntry {
@@ -1012,14 +1010,9 @@ pub struct SelectEntityRequest {
 ///
 /// **The monster tail is mandatory, and the original client proves it.** On
 /// 2026-11-06 a stub answered a real selection with just `result` + `unique_id`
-/// — five bytes — and `sro_client.exe` v1.188 asserted one second later:
-///
-/// ```text
-/// MsgStreamBuffer.h:247
-/// MSGID:0xB045,R(5),W(5),T(1)      ("wants to read more than was put in")
-/// ```
-///
-/// Five written, five read, one more wanted. So the header alone is a short
+/// — five bytes — and `sro_client.exe` v1.188 failed its own read check on
+/// 0xB045 one second later: five bytes written, five read, one more wanted.
+/// So the header alone is a short
 /// read, and the earlier phrasing — that this packet is "optional enrichment,
 /// never a gate" — holds only for *not sending it at all* (the NPC case), never
 /// for sending a truncated one.
@@ -1112,7 +1105,7 @@ pub enum ActionCommand {
     /// "Trace" — follow the target until it is out of range or the player
     /// moves. The same envelope as `Attack` and `Pickup` with discriminant 3:
     /// the original's own frame is `0x7074 01 03 01 <u32 uid>`
-    /// (`sro_client.exe@00793bc3`, `push 0x7074` at `:00793bf5`). No separate
+    /// [V original builder]. No separate
     /// opcode and no separate ack — whatever `0xB074`/`0xB070` say about an
     /// attack they say about this.
     #[sro_packet(value = 3)]
@@ -1138,7 +1131,7 @@ pub enum ActionTarget {
 ///
 /// ⚠️ These are **not** the codes this server sends. The original reads the
 /// failure field as a `u16` and hands it straight to its message-box helper
-/// (`FUN_008a5fd0:179-180`, `FUN_00880b60:12-14`), and our own captures carry
+/// [V original handler], and our own captures carry
 /// `0x3006`, `0x3010` (0xB070) and `0x4004` (0xB074) — string/notice ids, not
 /// small ordinals. The low byte of `0x3006` coinciding with `0x06` here is
 /// suggestive but **UNVERIFIED**; nothing maps the two encodings yet, so these
@@ -1154,9 +1147,9 @@ pub const ACTION_ERROR_INVALID_DISTANCE: u16 = 0x07;
 /// then per-command **typed** args. Only the account-privileged commands the
 /// server honours do anything; a normal account gets a failure [`GmResponse`].
 ///
-/// The original binds each command *name* to its own builder in a registry at
-/// `0x00558e00`–`0x00559100`, and each builder writes its fields individually
-/// through `FUN_00508fe0(&value, size)`. There is no generic
+/// The original binds each command *name* to its own builder in a registry,
+/// and each builder writes its fields individually,
+/// one sized write at a time [V original builder]. There is no generic
 /// "`u16` + ASCII message" envelope — xBot's `SendGMCommand` writes one, but
 /// that is a bot-side helper, not this client, and the `docs/re` builder census
 /// agrees: 34 distinct 0x7010 builders, every one `{u16 sub_id, …typed args}`
@@ -1167,16 +1160,15 @@ pub const ACTION_ERROR_INVALID_DISTANCE: u16 = 0x07;
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum GmCommand {
     /// `/loadmonster` (0x06) — spawn `count` of `ref_id` at the caller.
-    /// Builder `0x00547eb0`, 8-byte body `{u16, u32, u8, u8}`. [V]
+    /// 8-byte body `{u16, u32, u8, u8}` [V original builder].
     ///
     /// This sub-id is why [`GmCommand::MakeItem`] must not use it: 0x06 was
     /// wrongly assigned to MakeItem here (a skrillax-derived `[U]` guess), so
     /// every "make item" we sent was a *monster spawn* one byte short of its
     /// own layout.
     LoadMonster { ref_id: u32, count: u8, rarity: u8 },
-    /// `/makeitem` (0x07) — create an item in the GM's inventory. Builder
-    /// `0x005483c0`, 7-byte body `{u16, u32, u8}` written at
-    /// `0x00548507`–`0x0054853a`. [V]
+    /// `/makeitem` (0x07) — create an item in the GM's inventory, 7-byte body
+    /// `{u16, u32, u8}` [V original builder].
     ///
     /// `value` stays a neutral name because the one byte means two different
     /// things by item class. The original parses argument 2 with
@@ -1194,9 +1186,8 @@ pub enum GmCommand {
     /// the item ref-object table by codename and puts the resulting u32 on the
     /// wire, so a codename never reaches the server.
     MakeItem { ref_id: u32, value: u8 },
-    /// `/zoe` **and** `/zoe2` (0x0C) — spawn `count` of a monster. Builders
-    /// `0x005481c0` (Zoe) and `0x005516f0` (Zoe2), 7-byte body `{u16,u32,u8}`.
-    /// [V]
+    /// `/zoe` **and** `/zoe2` (0x0C) — spawn `count` of a monster. Both
+    /// builders write the 7-byte body `{u16,u32,u8}` [V original builder].
     ///
     /// **Both commands emit this one sub-id.** `Zoe2` is not a distinct packet:
     /// it is a client-side batching wrapper that splits a large count into
@@ -1211,18 +1202,18 @@ pub enum GmCommand {
     /// builds this body. The suggestion comes from the drain routine's own log
     /// strings (`[CF Kill]`), which is not proof.
     Zoe { ref_id: u32, count: u8 },
-    /// `/invisible` (0x0E) — toggle GM invisibility. Builder `0x0053dd80`,
-    /// 2-byte body. [V], and the only sub-command we have ever captured
+    /// `/invisible` (0x0E) — toggle GM invisibility, 2-byte body
+    /// [V original builder], and the only sub-command we have ever captured
     /// (`packet_dump/c2s/0x7010.log`).
     Invisible,
-    /// `/invincible` (0x0F) — toggle GM invincibility. Builder `0x0053dea0`,
-    /// 2-byte body. [V]
+    /// `/invincible` (0x0F) — toggle GM invincibility, 2-byte body
+    /// [V original builder].
     Invincible,
 }
 
 impl GmCommand {
     /// The u16 sub-command selector. Sourced from the original's own command
-    /// registry, not from a bot table — see the variant docs for each VA.
+    /// registry, not from a bot table — see the variant docs.
     pub fn code(&self) -> u16 {
         match self {
             GmCommand::LoadMonster { .. } => 0x06,
@@ -1290,7 +1281,7 @@ impl From<GmCommand> for Bytes {
     }
 }
 
-/// 0xB010 — server → client GM command result (`FUN_008743a0`;
+/// 0xB010 — server → client GM command result ([V original handler];
 /// `docs/re/net/inbound/misc-debug.md` §0xb010).
 ///
 /// `result` is 1 = ok / 2 = fail, and the `u16` after it is an **echo of the
@@ -1456,7 +1447,7 @@ impl From<ObjectActionResponse> for Bytes {
 /// as an ordinary hit on the way back out.
 ///
 /// Both fields come out of a single packed little-endian `u32`
-/// (`FUN_00a55e00:29, :66-67`): the low byte is this `kind` (the original's
+/// [V original handler]: the low byte is this `kind` (the original's
 /// "damage state"), the upper **24 bits** are the amount. Reading the byte
 /// and then a full `u32` agrees only while the following unnamed field is
 /// zero, which it is in every capture we hold.
@@ -1471,7 +1462,7 @@ pub struct DamageValue {
 impl DamageValue {
     /// Wire kind for an ordinary hit.
     pub const KIND_NORMAL: u8 = 1;
-    /// Wire kind for a critical hit ([S]: skrillax `combat.rs`, and the only
+    /// Wire kind for a critical hit ([U]: skrillax `combat.rs`, and the only
     /// non-1 value in our captures).
     pub const KIND_CRITICAL: u8 = 2;
 
@@ -1488,7 +1479,7 @@ impl DamageValue {
 }
 
 /// The 14-byte position tail carried by hit arms 4 and 5
-/// (`FUN_00a55e00:41-45` / `:51-57`): a region id plus three `i32`
+/// [V original handler]: a region id plus three `i32`
 /// coordinates the original converts to floats at read time. Kept as the
 /// wire's integers — no capture of these arms exists yet, so any scaling
 /// would be a guess.
@@ -1502,8 +1493,8 @@ pub struct HitPosition {
 
 /// The payload of one hit record, selected by `flags & 0x7F`.
 ///
-/// The original is a `switch (flags & 0x7f)` over four listed arms plus a
-/// catch-all (`FUN_00a55e00:26-34`), not a set of bit tests: arms 0 and 7 are
+/// The original switches on `flags & 0x7f` over four listed arms plus a
+/// catch-all [V original handler], not a set of bit tests: arms 0 and 7 are
 /// 9 bytes, arms 4 and 5 are 23, and every other value reads nothing at all.
 /// A bit test on `0x08` agrees with the catch-all only by luck and reads
 /// arms 4/5 fourteen bytes short, desynchronising the rest of the packet
@@ -1516,7 +1507,7 @@ pub enum HitEffect {
     Damage { value: DamageValue, unknown: u32 },
     /// Arms 4 and 5 — arm 0 plus a position tail (knockback / knockdown).
     /// The original stores the two arms in *different* record slots
-    /// (`rec+0x1c` vs `rec+0x2c`), so which arm it was is preserved; what
+    /// [V original handler], so which arm it was is preserved; what
     /// distinguishes them is UNKNOWN.
     Displaced {
         arm: u8,
@@ -1525,20 +1516,20 @@ pub enum HitEffect {
         pos: HitPosition,
     },
     /// Arm 7 — the packed damage word plus two unnamed `u16`s. The original
-    /// force-clears its killing-blow flag on this arm (`:63`).
+    /// force-clears its killing-blow flag on this arm [V original handler].
     Arm7 {
         value: DamageValue,
         unknown_a: u16,
         unknown_b: u16,
     },
     /// Any other arm: the record is the flag byte alone, no damage is read
-    /// and the original zeroes its damage field (`:32-34`).
+    /// and the original zeroes its damage field.
     NoPayload { arm: u8 },
 }
 
 /// One hit against one entity: the `0x80` bit of the flag byte plus the arm
 /// payload it selects. The original keeps exactly this split — `0x80` goes to
-/// a separate bool at `rec+8` (`FUN_00a55e00:16-24`) while `flags & 0x7F`
+/// a separate bool [V original handler] while `flags & 0x7F`
 /// drives the switch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SkillPartDamage {
@@ -1589,7 +1580,7 @@ impl SkillPartDamage {
 
 /// Hit arm 2 — **the defender took no damage**. The record is the flag byte
 /// alone; the original reads no damage word and zeroes its damage field
-/// (`FUN_00a55e00:32-34`).
+/// [V original handler].
 ///
 /// `[V]` from the whole of `packet_dump/0xb070.log` (1121 lines, 987 hit
 /// records): 95 arm-2 records, **every one of them on a player-class defender**
@@ -1673,7 +1664,7 @@ pub enum ObjectActionUpdate {
     },
     /// `02 <error u16>` — the action failed and the original pops a message
     /// box. The handler's non-success branch is a single 2-byte read followed
-    /// by `FUN_00778190(4, error, ...)` (`FUN_008a5fd0:178-181`), so the tail
+    /// by the message-box call [V original handler], so the tail
     /// is exactly one `u16` — which is why the captured `02 06 30` / `02 10 30`
     /// used to fall into `Unknown` against the old 1-byte model (#232).
     Failure { error: u16 },
@@ -1733,7 +1724,7 @@ impl ObjectActionUpdate {
         })
     }
 
-    /// One hit record — `FUN_00a55e00`. The flag byte splits into a
+    /// One hit record [V original handler]. The flag byte splits into a
     /// killing-blow bit (`0x80`) and an arm selector (`flags & 0x7F`) whose
     /// arms have four different lengths.
     fn parse_hit(r: &mut Reader) -> Option<SkillPartDamage> {
@@ -1986,8 +1977,8 @@ impl From<SkillEnd> for Bytes {
 // --- Skill / mastery learning (0x70A1/0x70A2) -------------------------------
 //
 // Skill/mastery learning. No longer EXPERIMENTAL (#125, 2026-08-15): the two
-// requests are read off the original's builders (0x70A1 `@0081dc60`, 0x70A2
-// `@0081dd20`) and both acks are capture-dated (2026-08-05). Only the ERROR
+// requests are read off the original's builders [V original builder] and
+// both acks are capture-dated (2026-08-05). Only the ERROR
 // shapes stay assumed — no capture has produced a non-`01` result, so those
 // paths keep their bytes raw and warn.
 
@@ -2127,8 +2118,8 @@ impl From<MasteryLearnResponse> for Bytes {
 // --- Server notice push (0x300C) --------------------------------------------
 //
 // The discriminator is **one u16**, not `u8 type` + `u8 unk01`. The original's
-// handler `FUN_00874ea0` does a single read at `:53` and then
-// `switch (code & 0xffff)` over eighteen `0x0Cxx` labels; xBot's second "unk01"
+// handler [V original handler] does a single read and then switches on
+// its low 16 bits over eighteen `0x0Cxx` labels; xBot's second "unk01"
 // byte is simply that u16's high byte, constant `0x0C` in every sample — which
 // is why it looked like a stable but meaningless field. The capture pins it:
 // `05 0c 43 95 00 00` is six bytes, so u16 `0x0C05` + u32 ref id, and a u32
@@ -2157,7 +2148,7 @@ pub const NOTICE_0C18: u16 = 0x0C18;
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum NoticeUpdate {
     /// [`NOTICE_UNIQUE_APPEARED`] — `ref_id` is a ref-data object id, not a
-    /// model id: the original hands it to `FUN_0093f630()`, the ref-data
+    /// model id: the original hands it to the ref-data
     /// lookup. Capture-verified: `05 0c 43 95 00 00` → 38211.
     UniqueAppeared { ref_id: u32 },
     /// [`NOTICE_UNIQUE_KILLED`] — same lookup plus the killer's name.
@@ -2244,8 +2235,8 @@ impl From<NoticeUpdate> for Bytes {
 
 // --- Mastery / skill level-DOWN (0x7202/0x7203, 0xB202/0xB203) --------------
 //
-// Both responses are [V] — read statically from the original's parsers — and so
-// are both requests: the original builds them when a reset item is used, and they
+// Both responses are [V original handler] and both requests [V original builder]:
+// the original builds the requests when a reset item is used, and they
 // are not the level-UP siblings' shapes (see each request).
 //
 // The response enums reuse the level-UP shapes verbatim, including the
@@ -2650,9 +2641,9 @@ impl From<TeleportResponse> for Bytes {
 
 /// 0x705B — client → server "abort the cast I am in the middle of". Empty body.
 ///
-/// The cancel behind `GDR_DI_CANCEL`, the button on the cast/delay gauge. `[V]`
-/// from the original client: `FUN_0081ee60` builds it twice, both times
-/// `FUN_00841780(0x705b, 0)` with no payload, and the surrounding UI strings are
+/// The cancel behind `GDR_DI_CANCEL`, the button on the cast/delay gauge.
+/// `[V original builder]`: the original builds it in two places, both times
+/// opening 0x705B with no payload, and the surrounding UI strings are
 /// `UIIT_STT_TRANSITION_CANCEL` (the button) and
 /// `UIIT_MSG_TRANSITION_CANCEL_RESULT` (the ack's message). See
 /// `docs/re/net/outbound/progression-teleport.md`.
@@ -2669,7 +2660,7 @@ empty_packet!(TransitionCastingCancelRequest);
 
 /// 0xB05B — server → client: result of [`TransitionCastingCancelRequest`].
 ///
-/// `[V]` from the original's handler `FUN_008727a0`: `result == 1` is bare and
+/// `[V original handler]`: `result == 1` is bare and
 /// shows `UIIT_MSG_TRANSITION_CANCEL_RESULT`; `result == 2` carries a `u16` the
 /// original reads but never displays. Same shape as [`LogoutCancelResponse`],
 /// which is the other "cancel a pending countdown" pair.
@@ -2722,7 +2713,7 @@ pub const MOTION_STATE_RUN: u8 = 3;
 /// `packet_dump/0x30bf.log` bodies), goes `1` when a fight starts, and whose
 /// `→ 0` transition lands in the same millisecond as a death in 6 of 8 cases —
 /// i.e. at every captured death. Read as the in-combat flag the spawn record
-/// also carries; `[S]` inference, see `docs/net-death-resurrect.md` §4.
+/// also carries; `[S meaning from timing]`, see `docs/net-death-resurrect.md` §4.
 pub const STATE_KIND_COMBAT: u8 = 8;
 
 /// Body-state values (kind 4), from skrillax's `BodyState`. The three that
@@ -2794,14 +2785,13 @@ pub struct BuffAdd {
 /// 0xB0BD's counterpart, 0xB072 — buffs removed by instance id. The leading
 /// byte is a **COUNT, not a result**: the body is a list.
 ///
-/// Read from the original's handler (`sro_client.exe@008a4de0`, table A):
-/// `FUN_004f7220(&param_1,1)` takes one byte, then
-/// `cVar3 = (char)param_1; while (cVar3 != 0) { cVar3--; FUN_004f7220(&uStack_4,4); … }`
+/// Read from the original's handler [V original handler]: it takes one byte,
+/// then counts that byte down to zero, so it
 /// consumes exactly that many u32 ids, resolving each to its ref skill id
-/// locally (`FUN_00a56620`). The server writer agrees: `0059ecd0` derives the
-/// byte from a vector size (`(*(int *)(p+0x2a0) - *(int *)(p+0x29c)) >> 2`)
+/// locally. The server writer agrees [V original server]: it derives the
+/// byte from the size of a vector
 /// and writes one u32 per element, while the five single-removal writers
-/// (`0059bfe0`, `0059f020`, `0059f8b0`, `005a16c0`, `005a1ce0`) hard-code it to 1.
+/// hard-code it to 1.
 ///
 /// Every captured line so far is a one-element list (`packet_dump/0xb072.log`,
 /// 6 lines 2026-08-11/2026-08-15, e.g. `01 8c030000`) — which is exactly why the
@@ -2925,16 +2915,15 @@ impl From<BuffRemainTime> for Bytes {
 /// 0x704F — client → server: the character's own posture and gait, one byte.
 ///
 /// The action window's two toggle slots send it (`actionwnddata.txt` 1000
-/// `UIIT_CTL_TOG_SIT_STAND_TT`, 1001 `UIIT_CTL_TOG_RUN_WALK_TT`). Builder
-/// `sro_client.exe@0081e750`, which opens the packet at `:0081e777`
-/// (`push 0x704f`) and writes a single byte.
+/// `UIIT_CTL_TOG_SIT_STAND_TT`, 1001 `UIIT_CTL_TOG_RUN_WALK_TT`). Its builder
+/// opens the packet and writes a single byte [V original builder].
 ///
 /// Value evidence, separated by how strong it is:
-/// - `4` sit/stand toggle — **[V]**, 7 frames captured off the **original**
+/// - `4` sit/stand toggle — **[V capture, peer original client]**, 7 frames of the
 ///   1.188 client through the proxy chain documented in
 ///   `capture-orig/STATE.md` (`dump/S1-alchemy`, `dump/S2-progress`,
 ///   2026-09-29). Every one of those seven is `04`.
-/// - `2` walk — **[S]**, two one-byte `02` frames in two other `c2s/0x704f.log`
+/// - `2` walk — **[U]**, two one-byte `02` frames in two other `c2s/0x704f.log`
 ///   copies whose capture session is not documented. The value agrees with
 ///   [`MOTION_STATE_WALK`], which is what makes it credible rather than the
 ///   frame alone.
@@ -2984,8 +2973,8 @@ impl CharacterActionRequest {
 
 /// 0x3091 — client → server: play an emote. **One byte, the emote code.**
 ///
-/// Builder `sro_client.exe@00794278`, which opens the packet at `:0079428e`
-/// (`push 0x3091`) and writes a single byte. The action window's seven emote
+/// The original's builder opens the packet and writes a single byte
+/// [V original builder]. The action window's seven emote
 /// slots are its only caller (`actionwnddata.txt` 4000..=4006).
 ///
 /// Direction caveat, the same one [`GetUpRequest`] carries: 0x3091 sits in the
@@ -3006,10 +2995,9 @@ pub struct EmoteRequest {
 /// **No frame of this exists in any dump tree here** — `0x3091` has no capture
 /// in either direction. What *is* measured is that the direction exists at
 /// all: the original registers a handler for 0x3091 in its first dispatch
-/// table (`sro_client.exe@008A7950`, registered at `:00870311`, source-file
-/// string `NetProcessInObject.cpp`). A client that parses an opcode receives
-/// it. The field order below is read off that handler and is therefore `[S]`,
-/// not `[V]`; one captured emote from another character settles it.
+/// table [V original handler]. A client that parses an opcode receives
+/// it. The field order below is read off that handler but stays `[U]` until
+/// a frame exists; one captured emote from another character settles it.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct EmoteUpdate {
     pub unique_id: u32,
@@ -3023,13 +3011,13 @@ pub struct EmoteUpdate {
 /// Reading `4000 + n` off the icon row, which is what the window's layout
 /// invites, would send five of the seven wrong.
 pub const EMOTE_CODES: [(u32, u8); 7] = [
-    (4000, 0), // 인사 greeting — @00794278
-    (4001, 6), // 웃음 laugh — @007943ac
-    (4002, 1), // 포권 pokun — @007944b8 (writes `bl`, which is 1)
-    (4003, 5), // 네 yes — @007945c3
-    (4004, 2), // 돌진 rush — @0079453d
-    (4005, 3), // 아자 joy — @00794326
-    (4006, 4), // 아니오 no — @00794432
+    (4000, 0), // 인사 greeting
+    (4001, 6), // 웃음 laugh
+    (4002, 1), // 포권 pokun
+    (4003, 5), // 네 yes
+    (4004, 2), // 돌진 rush
+    (4005, 3), // 아자 joy
+    (4006, 4), // 아니오 no
 ];
 
 impl EmoteRequest {
@@ -3044,10 +3032,8 @@ impl EmoteRequest {
 
 /// 0x70A7 — client → server: the hwan (jahwan / berserk) activation request.
 ///
-/// One byte. The original's builder writes exactly one
-/// (`sro_client.exe@0081e690`: `FUN_00841780(0x70a7,…)` opens the packet at
-/// `:21` and `FUN_00508fe0(&stack0x00000004,1)` at `:30` writes the byte it was
-/// handed by its caller).
+/// One byte. The original's builder writes exactly one: it opens the packet
+/// and writes the byte its caller handed it [V original builder].
 ///
 /// **The value is now measured, not inferred.** Eleven captured frames across
 /// four dump trees, every one of them the single byte `01` — including two
@@ -3058,7 +3044,7 @@ impl EmoteRequest {
 /// superseded — the original sends it.
 ///
 /// What stays `[U]` is the *value space*: the corpus has no caller of
-/// `FUN_0081e690`, so nothing bounds the byte from above, and every captured
+/// that builder, so nothing bounds the byte from above, and every captured
 /// frame is an activation. A second hwan verb, if one exists, has never been
 /// seen.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
@@ -3066,8 +3052,8 @@ pub struct HwanActionRequest {
     pub action: u8,
 }
 
-/// Activate berserk. `[V]`: the only value in all eleven captured 0x70A7
-/// frames, two of them from the original client itself.
+/// Activate berserk. `[V capture, peer original client]`: the only value in
+/// all eleven captured 0x70A7 frames, two of them from the original client itself.
 pub const HWAN_ACTION_BERSERK: u8 = 1;
 
 impl HwanActionRequest {
@@ -3080,9 +3066,9 @@ impl HwanActionRequest {
 
 /// 0xB0A7 — the server's answer to 0x70A7.
 ///
-/// The handler (`sro_client.exe@008a7a20`) reads one byte, and **only when it
+/// The handler [V original handler] reads one byte, and **only when it
 /// is not `1`** reads a `u16` and hands it to the message box
-/// (`FUN_00778190(0x1a, code, …)`). So the error code is conditional, not a
+/// as its code. So the error code is conditional, not a
 /// fixed trailer: a success body is a single byte.
 ///
 /// The conditional shape is confirmed by traffic: six captured frames across
@@ -3111,8 +3097,8 @@ impl HwanActionResponse {
 
 /// 0x30DF — server → client HWANLEVEL: an entity's hwan level changed.
 ///
-/// `sro_client.exe@008a7630` reads a `u32` and a `u8` (`:8-9`), then resolves
-/// the `u32` through the object registry (`NetProcessInObject.cpp:0xa7d`)
+/// The handler [V original handler] reads a `u32` and a `u8`, then resolves
+/// the `u32` through the object registry
 /// before applying the byte — so the `u32` is a unique id and the `u8` is the
 /// level. What the level drives visually (the hwan aura tier) is not modelled
 /// on our side yet.
@@ -3202,11 +3188,11 @@ impl EntityStateUpdate {
 /// Two option values are now sourced:
 ///
 /// - `2` [V] present resurrection point — xBot `PacketBuilder.cs:498-503`.
-/// - `1` [S] return to the designated resurrection point (town) — the vSRO
+/// - `1` [U] return to the designated resurrection point (town) — the vSRO
 ///   clientless bot "Vsro Multi Tool" answers the post-death `0x30D2` push with
 ///   `new Packet(0x3053); WriteUInt8(1)` under the comment *"ress pvp or back
 ///   to town if dead"* (`tools/Vsro Multi Tool/Clientless_login/Agent.cs:135-141`).
-///   Single source, behavioural rather than symbolic, hence [S] not [V] — but it
+///   Single source, behavioural rather than symbolic, hence [U] — but it
 ///   is the only always-available option, and it is what the present-point value
 ///   is not: `packet_dump/c2s/0x3053.log` shows five `02` sends on 2026-08-15
 ///   at 10:50:00–10:50:11 that the live server answered with *nothing*, because
@@ -3730,7 +3716,7 @@ mod test {
 
     /// #213: `0x34BE` was captured six times and never decoded. It is the
     /// real-world server clock packed into one `u32`, per the handler
-    /// (`0089a250_FUN_0089a250.c`). Fixture = every line of
+    /// [V original handler]. Fixture = every line of
     /// `packet_dump/0x34be.log` (2026-08-10), which is what proves the layout:
     /// the decoded minute/second track the dump's own timestamps exactly, ten
     /// minutes apart, across an hour rollover.
@@ -3796,7 +3782,7 @@ mod test {
     /// `01 <discr> 01 <u32 uid>`.
     ///
     /// Discriminant 3 (Trace) appears in **none** of them — it is decompile-
-    /// sourced only (`sro_client.exe@00793bc3`), which is why it is pinned by
+    /// sourced only [V original builder], which is why it is pinned by
     /// the hand-built frame above rather than by a capture.
     /// The one byte, against the frames themselves. The seven `04` lines come
     /// off the **original** 1.188 client (`capture-orig/STATE.md` documents the
@@ -3943,7 +3929,7 @@ mod test {
 
         // Trace on an entity, the frame the original builds verbatim:
         // 01 (execute) 03 (trace) 01 (entity) uid LE
-        // (`sro_client.exe@00793bc3`, `push 0x7074` at `:00793bf5`).
+        // [V original builder].
         let packet = ObjectActionRequest::Execute(ActionCommand::Trace(ActionTarget::Entity {
             unique_id: 0x0A0B0C0D,
         }));
@@ -4097,7 +4083,7 @@ mod test {
     }
 
     /// The capture cannot separate `{result, id}` from `{count, [id]}` — every
-    /// captured line removes exactly one buff. `008a4de0` can: it loops the
+    /// captured line removes exactly one buff. The handler can: it loops the
     /// leading byte. Pin the multi-element case, which is the one the old
     /// reading silently dropped.
     #[test]
@@ -4326,7 +4312,7 @@ mod test {
 
     /// #547 — the per-hit record is a tagged record whose damage is a `u24`
     /// packed behind a state byte, and whose arm is `flags & 0x7F`, not a bit
-    /// test (`FUN_00a55e00`, `docs/re/net/inbound/skill-combat.md` 0xB070).
+    /// test ([V original handler], `docs/re/net/inbound/skill-combat.md` 0xB070).
     #[test]
     fn hit_record_damage_is_a_u24_behind_a_state_byte() {
         // real packet_dump/0xb071.log line: one hit, state 1, damage 0x5F = 95
@@ -5221,7 +5207,7 @@ mod test {
 
     /// Only one 0x304D sample exists, so a longer real body is possible. The
     /// decode must ignore a tail rather than fail, leaving the unique id
-    /// usable (docs/net-entity-events-0x3011.md marks this [S], not [V]).
+    /// usable; with one sample the layout is [U].
     #[test]
     fn drop_unlocked_tolerates_an_unknown_tail() {
         let body = Bytes::from_static(&[0xAA, 0x60, 0x01, 0x00, 0xDE, 0xAD]);
@@ -5689,14 +5675,14 @@ mod test {
     /// Measured, both sides. `sro_proxy --replace-s2c 3809:probeB.hex` feeds a
     /// single `0x01` where the body is two bytes; v1.188 (`sro_client.exe`,
     /// display "Ver 1.208", Windows 10.0 build 19045) then dies with
-    /// `0xc0000005 ACCESS_VIOLATION`, **writing to `0x00000000`**, at
-    /// `0x00830dda` (`FUN_00830da0+0x3a`) — minidumps `capture-orig/probeA.dmp`
+    /// `0xc0000005 ACCESS_VIOLATION`, **writing to `0x00000000`** — minidumps
+    /// `capture-orig/probeA.dmp`
     /// and `probeA2.dmp`, bit-identical in EIP and access kind, so the probe
     /// reproduces.
     ///
     /// Same shape as the login half (`login::tests::
-    /// a_refusal_without_its_counters_is_refused_not_trusted`, crash at
-    /// `0x004b3bc1`): read a field the body does not carry, write through the
+    /// a_refusal_without_its_counters_is_refused_not_trusted`): read a field
+    /// the body does not carry, write through the
     /// resulting null. **Stated deviation (ADR-0009):** we refuse the frame.
     /// The three-byte case is in the same test because the same experiment
     /// fed it (`probeA.hex` = `01b400`) and a reader that accepts trailing
@@ -5723,7 +5709,7 @@ mod test {
     }
 
     /// The record the original's parser reads is `u32, u16 len + ASCII, u32,
-    /// u8` — four fields (`FUN_009993b0`, `docs/re/net/inbound/chat-social.md`
+    /// u8` — four fields ([V original handler], `docs/re/net/inbound/chat-social.md`
     /// §0x3305). We modelled a fifth (`group_id: u16`) that is not on the
     /// wire, so from the *second* entry onwards everything shifted by two
     /// bytes (#546). Two entries is the smallest roster that shows it, which
@@ -6022,7 +6008,7 @@ mod test {
         }
     }
     /// 0x70A7 is one byte — the original's builder writes exactly one
-    /// (`0081e690:21,30`).
+    /// [V original builder].
     #[test]
     fn hwan_action_request_is_a_single_byte() {
         let wire: Bytes = HwanActionRequest::berserk().into();
@@ -6033,7 +6019,7 @@ mod test {
         );
     }
 
-    /// 0xB0A7's error code is conditional: `008a7a20` reads the `u16` only when
+    /// 0xB0A7's error code is conditional: the handler reads the `u16` only when
     /// the result byte is not `1`, so a success body is a lone byte and a
     /// failure body carries the code.
     #[test]
@@ -6051,7 +6037,7 @@ mod test {
         assert_eq!(&back[..], &[0x02, 0x34, 0x12]);
     }
 
-    /// 0x30DF is `{ u32 unique id, u8 level }` — `008a7630:8-9`, the u32 goes
+    /// 0x30DF is `{ u32 unique id, u8 level }` [V original handler]; the u32 goes
     /// through the object registry before the byte is applied.
     #[test]
     fn hwan_level_update_is_an_id_and_a_level() {
