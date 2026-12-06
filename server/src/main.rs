@@ -453,11 +453,7 @@ fn held(entry: &Value, at: &str, refdata: &RefData, equipment: bool) -> Result<(
         }
     }
     let count: u16 = number(entry, at, "anzahl")?;
-    let most = i32::try_from(ref_id)
-        .ok()
-        .and_then(|id| refdata.items().get(&id))
-        .and_then(|row| row.max_stack())
-        .unwrap_or(0);
+    let most = refdata.max_stack(ref_id);
     if count == 0 || u32::from(count) > most {
         return Err(format!(
             "BENCH_FIXTURE {at}.anzahl {count} is not 1 to its MaxStack {most}"

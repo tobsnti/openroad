@@ -9,12 +9,37 @@ use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::path::Path;
 
+use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, StatRange};
 use sro_textdata::npcpos::{self, NpcPos};
+use sro_textdata::shops::{ShopCurrency, ShopTable};
 use sro_textdata::siegefortress::FortressTable;
 use sro_textdata::skilldata::SkillData;
 use sro_textdata::spawn::SpawnTables;
+
+/// The tables of the stores, as the client's store window reads them: NPC to
+/// shop group, group to store, store to tab groups, tabs, goods, packages and
+/// prices (`sro_textdata::shops`).
+pub const SHOP_FILES: [&str; 7] = [
+    "refshopgroup.txt",
+    "refmappingshopgroup.txt",
+    "refmappingshopwithtab.txt",
+    "refshoptab.txt",
+    "refshopgoods.txt",
+    "refscrapofpackageitem.txt",
+    "refpricepolicyofitem.txt",
+];
+
+/// A good a store sells for gold: its item, its price, and whether a buy of it
+/// lands piece by piece, one slot each, which is anything but a stack whose
+/// package row has Data 0 (`sro_textdata::shops::ShopGood::data`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Good {
+    pub item: u32,
+    pub price: u64,
+    pub per_piece: bool,
+}
 
 /// What the server takes from a characterdata row.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,6 +85,7 @@ pub struct RefData {
     npcs: Vec<NpcPos>,
     fortresses: FortressTable,
     skills: SkillData,
+    shops: ShopTable,
 }
 
 impl Default for RefData {
@@ -71,16 +97,18 @@ impl Default for RefData {
             npcs: Vec::new(),
             fortresses: FortressTable::default(),
             skills: SkillData(HashMap::new()),
+            shops: ShopTable::default(),
         }
     }
 }
 
 impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain
-    /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`
-    /// and `levelgold.txt`.
+    /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`,
+    /// `levelgold.txt` and the seven files of the stores ([`SHOP_FILES`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
+        let mut shops: [String; 7] = Default::default();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
             let name = path
@@ -100,9 +128,52 @@ impl RefData {
                 data.add_level_gold(&text(&std::fs::read(&path)?));
             } else if name.starts_with("skilldata_") && !name.ends_with("enc.txt") {
                 data.add_skills(&text(&std::fs::read(&path)?));
+            } else if let Some(at) = SHOP_FILES.iter().position(|file| *file == name) {
+                shops[at] = text(&std::fs::read(&path)?);
             }
         }
+        data.add_shops(shops.each_ref().map(String::as_str));
         Ok(data)
+    }
+
+    /// The stores, from the seven tables of [`SHOP_FILES`] in that order.
+    pub fn add_shops(&mut self, tables: [&str; 7]) {
+        let [group, mapping_group, mapping_tab, tab, goods, scrap, prices] = tables;
+        self.shops =
+            ShopTable::assemble(group, mapping_group, mapping_tab, tab, goods, scrap, prices);
+    }
+
+    /// What NPC `npc`'s store sells for gold at tab `tab` (counted across its
+    /// pages, as the buy request counts) and slot `slot`. Goods sold at a plus
+    /// or for another currency, or whose item the user's itemdata lacks, are
+    /// not sold here.
+    pub fn shop_good(&self, npc: u32, tab: u8, slot: u8) -> Option<Good> {
+        let layout = self.shops.get(self.row(npc)?.code_name())?;
+        let mut tabs = layout.pages.iter().flat_map(|page| &page.tabs);
+        let good = tabs
+            .nth(usize::from(tab))?
+            .goods
+            .iter()
+            .find(|good| good.slot == slot)?;
+        if good.currency != ShopCurrency::Gold || good.opt_level != 0 {
+            return None;
+        }
+        let item = self.item_named(&good.item_codename)?;
+        let stack = matches!(self.items.item_class(item), ItemClass::Expendable { .. });
+        Some(Good {
+            item,
+            price: good.price,
+            per_piece: !stack || good.data != 0,
+        })
+    }
+
+    /// How many of item `ref_id` one stack holds (MaxStack), 0 for an item
+    /// the user's itemdata lacks.
+    pub fn max_stack(&self, ref_id: u32) -> u32 {
+        let row = i32::try_from(ref_id)
+            .ok()
+            .and_then(|id| self.items.0.get(&id));
+        row.and_then(|row| row.max_stack()).unwrap_or(0)
     }
 
     /// The rows of one characterdata table, read by the client's loader: a
@@ -334,6 +405,57 @@ mod tests {
             row[*at] = value;
         }
         row.join("\t")
+    }
+
+    /// A store at NPC_CH_POTION selling, at tab 0, the MP potion in slot 5
+    /// (a stack, package Data 0), an alchemy recipe in slot 6 (a stack whose
+    /// package row has Data 1, as the user's _B recipes have) and a sword in
+    /// slot 7. Only the potion lands as one stack; the recipe and the sword
+    /// land piece by piece.
+    #[test]
+    fn a_good_lands_piece_by_piece_unless_it_is_a_stack_of_package_data_0() {
+        let mut data = RefData::default();
+        data.add_characters(&row(60, &[(1, "2005"), (2, "NPC_CH_POTION")]));
+        for (id, code, tid) in [
+            ("11", "ITEM_ETC_MP_POTION_01", ["3", "3", "1", "2"]),
+            (
+                "3800",
+                "ITEM_ETC_ARCHEMY_REINFORCE_RECIPE_WEAPON_B",
+                ["3", "3", "10", "1"],
+            ),
+            ("3632", "ITEM_CH_SWORD_01_A_DEF", ["3", "1", "6", "2"]),
+        ] {
+            let mut values = vec![(1, id), (2, code)];
+            values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
+            data.add_items(&row(160, &values));
+        }
+        data.add_shops([
+            "1\t15\t981\tGROUP_STORE_CH_POTION\tNPC_CH_POTION",
+            "1\t15\tGROUP_STORE_CH_POTION\tSTORE_CH_POTION",
+            "1\t15\tSTORE_CH_POTION\tSTORE_CH_POTION_GROUP1",
+            "1\t15\t1\tSTORE_CH_POTION_TAB1\tSTORE_CH_POTION_GROUP1\tSN_STORE_CH_POTION_TAB1",
+            "1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_MP\t5\n\
+             1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_RECIPE\t6\n\
+             1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_SWORD\t7",
+            "1\t15\tPACKAGE_MP\tITEM_ETC_MP_POTION_01\t0\t0\t0\n\
+             1\t15\tPACKAGE_RECIPE\tITEM_ETC_ARCHEMY_REINFORCE_RECIPE_WEAPON_B\t0\t0\t1\n\
+             1\t15\tPACKAGE_SWORD\tITEM_CH_SWORD_01_A_DEF\t0\t0\t0",
+            "1\t15\tPACKAGE_MP\t1\t0\t60\n\
+             1\t15\tPACKAGE_RECIPE\t1\t0\t10\n\
+             1\t15\tPACKAGE_SWORD\t1\t0\t890",
+        ]);
+        let good = |item, price, per_piece| Good {
+            item,
+            price,
+            per_piece,
+        };
+        let sold = [5, 6, 7].map(|slot| data.shop_good(2005, 0, slot));
+        let expected = [
+            Some(good(11, 60, false)),
+            Some(good(3800, 10, true)),
+            Some(good(3632, 890, true)),
+        ];
+        assert_eq!(sold, expected);
     }
 
     /// A basic attack's skilldata row: level 1, cast (activity 2), out of the

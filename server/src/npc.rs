@@ -141,6 +141,7 @@ pub(crate) fn talk(world: &mut World, session: SessionId, packet: Packet) -> Pac
         0x0C => Bytes::from_static(&[0x0C, 0x00]),
         _ => Bytes::copy_from_slice(&[option]),
     };
+    world.set_talk(session, Some((request.unique_id, option)));
     Packet::TalkResponse(TalkResponse::Success { tail })
 }
 
@@ -157,6 +158,7 @@ pub(crate) fn close(world: &mut World, session: SessionId, packet: Packet) -> Re
         unreachable!("0x704B decodes to CloseTalkRequest");
     };
     shown(world, session, request.unique_id).ok_or(Reason::NotHandled)?;
+    world.set_talk(session, None);
     world.send(
         session,
         Packet::CloseTalkResponse(CloseTalkResponse::Success),

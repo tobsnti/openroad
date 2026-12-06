@@ -38,6 +38,7 @@ pub fn handling(opcode: u16) -> Option<Handling> {
             refusal: npc::talk_refusal,
         },
         0x704B => Handling::Answer(npc::close),
+        0x7034 => Handling::Answer(bag::operation),
         0x704C => Handling::Answer(bag::use_item),
         0x703C => Handling::Answer(storage::open),
         0x750E => Handling::Answer(consignment::list),
