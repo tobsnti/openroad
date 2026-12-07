@@ -542,7 +542,7 @@ impl GameOptions {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     /// A key the options pane offers must actually do something — or be
     /// listed here as knowingly unwired.
@@ -653,7 +653,7 @@ mod tests {
     /// plentiful (`hud/autopotion/model.rs`, `hud/underbar/menu_popup.rs`). So
     /// line comments are blanked and everything from the first `#[cfg(test)]`
     /// is cut off (test modules sit at file end throughout this crate).
-    fn shipping_code(text: &str) -> String {
+    pub(crate) fn shipping_code(text: &str) -> String {
         let body = text
             .split_once("#[cfg(test)]")
             .map_or(text, |(shipping, _)| shipping);
@@ -684,7 +684,7 @@ mod tests {
         assert!(!code.contains("KEY_HELP"), "a test is not a call site");
     }
 
-    fn client_sources() -> Vec<String> {
+    pub(crate) fn client_sources() -> Vec<String> {
         fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
             for entry in std::fs::read_dir(dir).expect("src is readable").flatten() {
                 let path = entry.path();
