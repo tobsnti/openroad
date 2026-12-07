@@ -39,6 +39,20 @@ impl ResponseLock {
         true
     }
 
+    /// Whether `opcode` is the request of one of the pairs.
+    pub fn is_request(opcode: u16) -> bool {
+        PAIRS.iter().any(|&(request, _)| request == opcode)
+    }
+
+    /// Whether `opcode` is a request that went out and still waits for its
+    /// answer, so the send path would hold it back now.
+    pub fn held(&self, opcode: u16) -> bool {
+        PAIRS
+            .iter()
+            .position(|&(request, _)| request == opcode)
+            .is_some_and(|pair| self.sent[pair].is_some())
+    }
+
     /// A received answer frees its request, whatever its result.
     pub fn release(&mut self, opcode: u16) {
         if let Some(pair) = PAIRS.iter().position(|&(_, answer)| answer == opcode) {

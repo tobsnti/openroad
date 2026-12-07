@@ -62,6 +62,7 @@ use packets::login::{
 use packets::Packet;
 
 use crate::net::connection::SilkroadConnection;
+use crate::net::response_lock::ResponseLock;
 use crate::plugins::assets::sro::open_media_pk2;
 use crate::plugins::config::division::DivisionInfo;
 use crate::plugins::config::ClientConfig;
@@ -1097,6 +1098,50 @@ fn netcheck_log_action_responses(
 mod tests {
     use super::*;
 
+    /// Probe frames go out in order, and a talk ends a batch: the frames behind
+    /// it wait until the lock frees the talk, by its answer or after two
+    /// seconds, and a talk waits while the game's own talk is held. So the lock
+    /// holds none of them back, and nothing passes a talk it may need (a buy
+    /// before its shop talk). Each frame sent is admitted as `send_packets`
+    /// would admit it.
+    #[test]
+    fn probe_frames_wait_behind_a_held_request() {
+        fn send(probe: &mut OpcodeProbe, lock: &mut ResponseLock, now: Duration) -> Vec<(u16, u8)> {
+            let ready = probe.take_ready(lock);
+            for (opcode, _) in &ready {
+                assert!(lock.admit(*opcode, now), "{opcode:#06X} would be held back");
+            }
+            ready
+                .into_iter()
+                .map(|(opcode, body)| (opcode, body[0]))
+                .collect()
+        }
+        let mut probe = OpcodeProbe {
+            frames: [(0x7046, 1), (0x7034, 2), (0x7046, 3), (0x7046, 4)]
+                .into_iter()
+                .map(|(opcode, tag)| (opcode, Bytes::from(vec![tag])))
+                .collect(),
+            ..OpcodeProbe::default()
+        };
+        let mut lock = ResponseLock::default();
+        let t0 = Duration::from_secs(10);
+
+        // the game's own talk is out: the probe's first talk waits for it
+        assert!(lock.admit(0x7046, t0));
+        assert_eq!(send(&mut probe, &mut lock, t0), []);
+        lock.release(0xB046);
+        assert_eq!(send(&mut probe, &mut lock, t0), [(0x7046, 1)]);
+        // the buy behind the talk waits for the talk's answer
+        assert_eq!(send(&mut probe, &mut lock, t0), []);
+        lock.release(0xB046);
+        assert_eq!(send(&mut probe, &mut lock, t0), [(0x7034, 2), (0x7046, 3)]);
+        // no answer this time: the lock gives the talk back after two seconds
+        let later = t0 + Duration::from_secs(2);
+        assert_eq!(lock.expire(later), Some(0x7046));
+        assert_eq!(send(&mut probe, &mut lock, later), [(0x7046, 4)]);
+        assert!(probe.frames.is_empty());
+    }
+
     /// Build `[u32 id][u16 region][f32 x][f32 y][f32 z][u16 heading]`.
     fn id_and_position(id: u32, region: u16, x: f32, y: f32, z: f32) -> Vec<u8> {
         let mut v = Vec::new();
@@ -1315,18 +1360,21 @@ mod tests {
 // no handler for at all), so this sends a frame built by hand: opcode + body
 // bytes, encryption flag 0, exactly like the original's FUN_00841780(op, 0).
 //
-// It fires once, `NETCHECK_PROBE_DELAY` seconds after the world join (default
-// 5), and logs the wire bytes with a millisecond timestamp so the send can be
-// lined up against the dumps and against a connection reset.
+// It starts `NETCHECK_PROBE_DELAY` seconds after the world join (default 5),
+// sends the frames in order, and logs the wire bytes with a millisecond
+// timestamp so the send can be lined up against the dumps and against a
+// connection reset.
 // ---------------------------------------------------------------------------
 
 /// One parsed `opcode:body` probe plus the schedule state for firing it.
 #[derive(Resource, Default)]
 struct OpcodeProbe {
+    /// The frames not sent yet, in order.
     frames: Vec<(u16, Bytes)>,
     delay: f64,
     due: Option<f64>,
-    sent: bool,
+    /// The paired request the rest waits behind, once it went out.
+    waiting_on: Option<u16>,
 }
 
 impl OpcodeProbe {
@@ -1361,15 +1409,44 @@ impl OpcodeProbe {
             ..Self::default()
         }
     }
+
+    /// The frames to send now, in order: up to and including the next request
+    /// of a pair the connection's [`ResponseLock`] holds, and none while that
+    /// request still waits for its answer. A frame whose own request is held
+    /// waits too.
+    fn take_ready(&mut self, lock: &ResponseLock) -> Vec<(u16, Bytes)> {
+        if self.waiting_on.is_some_and(|request| lock.held(request)) {
+            return Vec::new();
+        }
+        self.waiting_on = None;
+        let mut ready = Vec::new();
+        while let Some(&(opcode, _)) = self.frames.first() {
+            if lock.held(opcode) {
+                break;
+            }
+            ready.push(self.frames.remove(0));
+            if ResponseLock::is_request(opcode) {
+                self.waiting_on = Some(opcode);
+                break;
+            }
+        }
+        ready
+    }
 }
 
-/// Fire the configured probe frames once, after the join has settled.
+/// Fire the configured probe frames after the join has settled, in order.
+///
+/// A talk (`0x7046`) or a stall leave (`0x70B5`) ends a batch: the frames
+/// behind it wait until the lock frees it, by its answer or after two seconds,
+/// as they would behind the original's own send path. Fired all at once, the
+/// lock held back every further talk, and a buy went out before the talk it
+/// needs.
 fn netcheck_fire_probe(
     mut probe: ResMut<OpcodeProbe>,
     time: Res<Time>,
     conn: Query<&SilkroadConnection, With<AgentConnection>>,
 ) {
-    if probe.sent || probe.frames.is_empty() {
+    if probe.frames.is_empty() {
         return;
     }
     let Ok(conn) = conn.single() else {
@@ -1381,8 +1458,15 @@ fn netcheck_fire_probe(
     if now < due {
         return;
     }
-    probe.sent = true;
-    let frames = std::mem::take(&mut probe.frames);
+    let frames = probe.take_ready(&conn.response_lock);
+    if let (Some(request), false) = (probe.waiting_on, frames.is_empty()) {
+        if !probe.frames.is_empty() {
+            info!(
+                "netcheck: PROBE holds {} frame(s) until {request:#06x} is answered",
+                probe.frames.len()
+            );
+        }
+    }
     for (opcode, data) in frames {
         info!(
             "netcheck: PROBE sending opcode {:#06x} body [{}] ({} bytes)",
