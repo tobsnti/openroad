@@ -8,6 +8,7 @@ use bevy::prelude::Component;
 use crossbeam::channel::{Receiver, Sender, TryRecvError};
 use packets::global::ModuleIdentification;
 
+use crate::net::response_lock::ResponseLock;
 use crate::net::{handshake, module_identification_frame};
 use sro_net::frame::SilkroadFrame;
 use sro_net::security::SilkroadSecurityState;
@@ -36,6 +37,8 @@ pub struct SilkroadConnection {
     pub write_buf: Vec<u8>,
     /// `peer=<addr> module=<announced name>`, for the dump's session line.
     pub peer: String,
+    /// Requests sent and still waiting for their answer.
+    pub response_lock: ResponseLock,
 }
 
 impl SilkroadConnection {
@@ -123,6 +126,7 @@ impl SilkroadConnection {
             o_sender,
             o_receiver,
             stream: Arc::new(Mutex::new(stream)),
+            response_lock: ResponseLock::default(),
         })
     }
 

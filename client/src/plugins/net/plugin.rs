@@ -4,6 +4,7 @@ use bevy::prelude::{
     warn, Added, Commands, Entity, Local, Message, MessageReader, MessageWriter, Query, Res,
     ResMut, Resource, Time, Timer, TimerMode, Update, With,
 };
+use bevy::time::Real;
 use bytes::Bytes;
 use std::collections::HashSet;
 
@@ -12,7 +13,9 @@ use packets::judge::{judge_decoded, Verdict};
 use packets::{NetworkExt, Packet, PacketError};
 
 use crate::net::connection::SilkroadConnection;
+use crate::net::response_lock::ANSWER_WAIT;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::gateway::plugin::GatewayPlugin;
 use crate::plugins::net::gateway::GatewayConnection;
@@ -232,6 +235,9 @@ fn receive_packets(
                     consumed: n,
                     encrypted,
                 } => {
+                    // An answer frees its request before it is decoded, so an
+                    // error result or an unreadable body frees it too.
+                    conn.response_lock.release(opcode);
                     if let Some(dump) = dump.as_mut() {
                         dump.dump(opcode, &data, encrypted);
                     }
@@ -287,13 +293,7 @@ pub(crate) fn carries_credentials(opcode: u16) -> bool {
 /// summarised instead of dumped; the on-disk `packet_dump/` is unaffected,
 /// since offline payload analysis is its whole point.
 fn outbound_trace_line(frame: &SilkroadFrame) -> String {
-    let opcode = match frame {
-        SilkroadFrame::Packet { opcode, .. } | SilkroadFrame::MassiveHeader { opcode, .. } => {
-            Some(*opcode)
-        }
-        SilkroadFrame::MassivePayload { .. } => None,
-    };
-    match opcode {
+    match frame_opcode(frame) {
         Some(opcode) if carries_credentials(opcode) => {
             format!("{opcode:#06X} [redacted: carries credentials]")
         }
@@ -301,13 +301,49 @@ fn outbound_trace_line(frame: &SilkroadFrame) -> String {
     }
 }
 
+/// The opcode of a frame; a massive packet's continuation chunks carry none.
+fn frame_opcode(frame: &SilkroadFrame) -> Option<u16> {
+    match frame {
+        SilkroadFrame::Packet { opcode, .. } | SilkroadFrame::MassiveHeader { opcode, .. } => {
+            Some(*opcode)
+        }
+        SilkroadFrame::MassivePayload { .. } => None,
+    }
+}
+
+/// Our own sentence: textuisystem has no row for an unanswered request, since
+/// the original never stops waiting for one.
+const UNANSWERED_LINE: &str = "The server did not answer. Please try again.";
+
+/// A request given back without its answer: the opcode to the log, and one
+/// line to the chat log when there is one. `ChatHistory` is a HUD resource and
+/// this is the net layer, hence optional (see `party::report_ack`).
+fn report_unanswered(history: &mut Option<ResMut<ChatHistory>>, request: u16) {
+    warn!(
+        "network: {request:#06X} got no answer within {ANSWER_WAIT:?}, sending it again is allowed"
+    );
+    if let Some(history) = history {
+        history.push(ChatLine::system(UNANSWERED_LINE));
+    }
+}
+
+/// Every outbound frame passes here, whichever system queued it, so the
+/// connection's [`ResponseLock`](crate::net::response_lock::ResponseLock)
+/// is applied here and nowhere else.
 fn send_packets(
     mut query: Query<(Entity, &mut SilkroadConnection)>,
     mut commands: Commands,
     mut dump: Option<ResMut<PacketDump>>,
     encrypt_outbound: Option<Res<OutboundEncryption>>,
+    // Wall-clock time, so a stalled frame does not stretch the answer wait.
+    time: Res<Time<Real>>,
+    mut history: Option<ResMut<ChatHistory>>,
 ) {
+    let now = time.elapsed();
     for (entity, mut conn) in query.iter_mut() {
+        while let Some(request) = conn.response_lock.expire(now) {
+            report_unanswered(&mut history, request);
+        }
         if conn.o_receiver.is_empty() && conn.write_buf.is_empty() {
             continue;
         }
@@ -319,6 +355,13 @@ fn send_packets(
         let security = conn.get_security();
         let outbound = conn.o_receiver.clone();
         for mut frame in outbound.try_iter() {
+            if let Some(opcode) = frame_opcode(&frame) {
+                if !conn.response_lock.admit(opcode, now) {
+                    // dropped as quietly as the original drops it
+                    debug!("network: {opcode:#06X} still waits for its answer, not sent");
+                    continue;
+                }
+            }
             // Full outbound-frame dump for the headless net-check client.
             trace!(target: "packets_out", "send {}", outbound_trace_line(&frame));
             // Mirror of the inbound dump, taken before `serialize` so the
@@ -445,6 +488,16 @@ fn on_gateway_disconnected(
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::{Arc, Mutex, RwLock};
+    use std::time::Duration;
+
+    use bevy::prelude::MinimalPlugins;
+    use bevy::time::TimeUpdateStrategy;
+    use crossbeam::channel::Sender;
+    use sro_net::security::SilkroadSecurityState;
+
     use super::*;
 
     /// `0x2110` is received and dropped by the original without reading its body
@@ -519,5 +572,131 @@ mod tests {
         let line = outbound_trace_line(&outbound_packet(0x7021, &[0x01, 0x02, 0x03]));
         assert!(line.contains("Packet"), "{line}");
         assert!(!line.contains("redacted"), "{line}");
+    }
+
+    /// A connection over loopback, live as far as the two systems can tell,
+    /// and the peer end that reads what was sent.
+    fn loopback_connection() -> (SilkroadConnection, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
+        let stream = TcpStream::connect(listener.local_addr().expect("listener addr"))
+            .expect("connect to the loopback listener");
+        stream
+            .set_nonblocking(true)
+            .expect("non-blocking, as `establish` leaves it");
+        let (peer, _) = listener.accept().expect("accept the loopback client");
+        peer.set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("peer read timeout");
+        let (i_sender, i_receiver) = crossbeam::channel::unbounded();
+        let (o_sender, o_receiver) = crossbeam::channel::unbounded();
+        let (dc_sender, dc_receiver) = crossbeam::channel::bounded(1);
+        let connection = SilkroadConnection {
+            security: Arc::new(RwLock::new(SilkroadSecurityState::new())),
+            i_receiver,
+            i_sender,
+            o_receiver,
+            o_sender,
+            dc_receiver,
+            dc_sender,
+            stream: Arc::new(Mutex::new(stream)),
+            read_buf: Vec::new(),
+            write_buf: Vec::new(),
+            peer: String::new(),
+            response_lock: Default::default(),
+        };
+        (connection, peer)
+    }
+
+    /// The two systems every frame passes, on a clock that moves only when a
+    /// test steps it.
+    fn wire_app(connection: SilkroadConnection) -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ChatHistory>()
+            .add_message::<Packet>()
+            .add_systems(PreUpdate, receive_packets)
+            .add_systems(PostUpdate, send_packets);
+        let entity = app.world_mut().spawn(connection).id();
+        (app, entity)
+    }
+
+    fn step(app: &mut App, advance: Duration) {
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(advance));
+        app.update();
+    }
+
+    fn queue(sender: &Sender<SilkroadFrame>, opcodes: &[u16]) {
+        for &opcode in opcodes {
+            sender
+                .send(outbound_packet(opcode, &[]))
+                .expect("queue the frame");
+        }
+    }
+
+    /// The opcodes of the next `n` frames the peer reads, in wire order.
+    fn next_opcodes(peer: &mut TcpStream, n: usize) -> Vec<u16> {
+        (0..n)
+            .map(|_| {
+                let mut header = [0u8; 6];
+                peer.read_exact(&mut header)
+                    .expect("a frame within the timeout");
+                let mut body = vec![0u8; usize::from(u16::from_le_bytes([header[0], header[1]]))];
+                peer.read_exact(&mut body).expect("the frame's body");
+                u16::from_le_bytes([header[2], header[3]])
+            })
+            .collect()
+    }
+
+    /// One unencrypted frame as the server writes it: size, opcode, count, crc.
+    fn wire_frame(opcode: u16, body: &[u8]) -> Vec<u8> {
+        let mut frame = (body.len() as u16).to_le_bytes().to_vec();
+        frame.extend(opcode.to_le_bytes());
+        frame.extend([0, 0]);
+        frame.extend(body);
+        frame
+    }
+
+    fn chat_lines(app: &App) -> Vec<String> {
+        app.world()
+            .resource::<ChatHistory>()
+            .iter()
+            .map(|line| line.text.clone())
+            .collect()
+    }
+
+    /// A held request is not sent again until its answer, an error answer
+    /// included, or until two seconds passed, which says one line. Read off the
+    /// wire: TCP keeps order, so a resend that went out would arrive before
+    /// the unpaired `0x7034` queued behind it.
+    #[test]
+    fn a_held_request_waits_for_its_answer_or_two_seconds() {
+        for (request, answer) in [(0x7046u16, 0xB046u16), (0x70B5, 0xB0B5)] {
+            let (connection, mut peer) = loopback_connection();
+            let sender = connection.get_sender();
+            let (mut app, entity) = wire_app(connection);
+
+            queue(&sender, &[request, request, 0x7034, 0x7034]);
+            step(&mut app, Duration::ZERO);
+            assert_eq!(next_opcodes(&mut peer, 3), [request, 0x7034, 0x7034]);
+
+            // result 2 plus a code: an error answer frees the request too
+            app.world_mut()
+                .get_mut::<SilkroadConnection>(entity)
+                .expect("the connection")
+                .read_buf
+                .extend(wire_frame(answer, &[2, 0x1C, 0x0B]));
+            queue(&sender, &[request, 0x7034]);
+            step(&mut app, Duration::ZERO);
+            assert_eq!(next_opcodes(&mut peer, 2), [request, 0x7034]);
+
+            queue(&sender, &[request, 0x7034]);
+            step(&mut app, Duration::from_millis(1900));
+            assert_eq!(next_opcodes(&mut peer, 1), [0x7034]);
+            assert!(chat_lines(&app).is_empty(), "{:?}", chat_lines(&app));
+
+            queue(&sender, &[request, 0x7034]);
+            step(&mut app, Duration::from_millis(200));
+            assert_eq!(next_opcodes(&mut peer, 2), [request, 0x7034]);
+            assert_eq!(chat_lines(&app), [UNANSWERED_LINE], "{request:#06X}");
+        }
     }
 }

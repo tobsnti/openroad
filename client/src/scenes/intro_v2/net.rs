@@ -492,6 +492,7 @@ mod connect_click_test {
             read_buf: Vec::new(),
             write_buf: Vec::new(),
             peer: String::new(),
+            response_lock: Default::default(),
         };
         (world.spawn((connection, GatewayConnection)).id(), listener)
     }
