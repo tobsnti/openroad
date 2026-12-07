@@ -11,10 +11,12 @@
 //! monsters stand with their own record ([`crate::monster`]), and the rest is
 //! counted and skipped.
 
-use bytes::{BufMut, Bytes, BytesMut};
+use bytes::{BufMut, BytesMut};
 use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
-use packets::agent::prelude::{CloseTalkResponse, SelectEntityResponse, TalkResponse};
+use packets::agent::prelude::{
+    CloseTalkResponse, SelectEntityResponse, TalkResponse, TALK_OPTION_WITH_EXTRA,
+};
 use packets::Packet;
 
 use crate::store::Position;
@@ -137,12 +139,11 @@ pub(crate) fn talk(world: &mut World, session: SessionId, packet: Packet) -> Pac
     if !offered {
         return talk_refusal();
     }
-    let tail = match option {
-        0x0C => Bytes::from_static(&[0x0C, 0x00]),
-        _ => Bytes::copy_from_slice(&[option]),
-    };
     world.set_talk(session, Some((request.unique_id, option)));
-    Packet::TalkResponse(TalkResponse::Success { tail })
+    Packet::TalkResponse(TalkResponse::Success {
+        talk_id: option,
+        extra: (option == TALK_OPTION_WITH_EXTRA).then_some(0),
+    })
 }
 
 /// Code 0, which the client words as "invalid target" [V original handler].

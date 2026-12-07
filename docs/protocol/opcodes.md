@@ -322,7 +322,7 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7046` | TalkRequest | C→S | wired |  |
-| `0xB046` | TalkResponse | S→C | wired |  |
+| `0xB046` | TalkResponse | S→C | wired | `01` + the talk option (+1 byte for option 0x0C only), `02` + u16 code, anything else alone; the dialog is not in it |
 | `0x704B` | CloseTalkRequest | C→S | wired |  |
 | `0xB04B` | CloseTalkResponse | S→C | wired |  |
 | `0x705A` | TeleportRequest | C→S | wired |  |
