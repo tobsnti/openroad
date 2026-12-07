@@ -1346,14 +1346,49 @@ pub struct PlayerPickupAnimation {
     pub rotation: u8,
 }
 
-/// 0x3038 — server → client: an entity equipped an item into `slot`.
-#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+/// 0x3038 — server → client: an entity equipped an item into `slot`. The
+/// original reads a last byte only when the item is equipment, TypeID 3/1
+/// [V original handler]. A frame shows that by its length alone, so the byte
+/// is read when one is left.
+#[derive(Message, Clone, Debug, PartialEq)]
 pub struct EntityEquip {
     pub unique_id: u32,
     pub slot: u8,
     pub ref_id: u32,
-    /// go-sro sends whether the item is a one-handed weapon (animation hint).
-    pub one_handed: u8,
+    /// Equipment only. go-sro sends whether the item is a one-handed weapon
+    /// (animation hint).
+    pub one_handed: Option<u8>,
+}
+
+impl TryFrom<Bytes> for EntityEquip {
+    type Error = SerializationError;
+    fn try_from(mut value: Bytes) -> Result<Self, SerializationError> {
+        if value.remaining() < 9 {
+            return Err(SerializationError::IoError(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "0x3038 body too short",
+            )));
+        }
+        Ok(Self {
+            unique_id: value.get_u32_le(),
+            slot: value.get_u8(),
+            ref_id: value.get_u32_le(),
+            one_handed: value.has_remaining().then(|| value.get_u8()),
+        })
+    }
+}
+
+impl From<EntityEquip> for Bytes {
+    fn from(p: EntityEquip) -> Self {
+        let mut buf = BytesMut::with_capacity(10);
+        buf.put_u32_le(p.unique_id);
+        buf.put_u8(p.slot);
+        buf.put_u32_le(p.ref_id);
+        if let Some(one_handed) = p.one_handed {
+            buf.put_u8(one_handed);
+        }
+        buf.freeze()
+    }
 }
 
 /// 0x3039 — server → client: an entity removed the item from `slot`.
@@ -1576,6 +1611,31 @@ mod tests {
 
     use super::*;
     use crate::agent::character_data::{ItemClass, ItemTypeData};
+
+    /// 0x3038 reads its last byte only when one is left: the original reads it
+    /// for equipment alone. The captured frame (`packet_dump/0x3038.log`,
+    /// 2026-08-20, vSRO) carries it; the same frame without it is a whole
+    /// body too. Each writes back as read.
+    #[test]
+    fn entity_equip_reads_its_last_byte_only_when_it_is_there() {
+        let equipment = Bytes::from_static(&[0x82, 0x9B, 0x02, 0x00, 0x06, 0x4F, 0, 0, 0, 0x00]);
+        let other = equipment.slice(..9);
+        for (body, one_handed) in [(equipment, Some(0)), (other, None)] {
+            let read = EntityEquip::try_from(body.clone()).unwrap();
+            assert_eq!(
+                read,
+                EntityEquip {
+                    unique_id: 0x0002_9B82,
+                    slot: 6,
+                    ref_id: 0x4F,
+                    one_handed,
+                }
+            );
+            let back: Bytes = read.into();
+            assert_eq!(back, body);
+        }
+        assert!(EntityEquip::try_from(Bytes::from_static(&[0; 8])).is_err());
+    }
 
     /// The revive class's body is **four** bytes. Without a 4-byte arm in the
     /// length switch it falls through to `WithName` and dies reading a `u16`
@@ -2132,7 +2192,7 @@ mod tests {
         assert_eq!(equip.unique_id, 0x539);
         assert_eq!(equip.slot, 6);
         assert_eq!(equip.ref_id, 3713);
-        assert_eq!(equip.one_handed, 1);
+        assert_eq!(equip.one_handed, Some(1));
 
         let unequip =
             EntityUnequip::try_from(Bytes::from_static(&[0x39, 0x05, 0, 0, 6, 0x81, 0x0E, 0, 0]))
