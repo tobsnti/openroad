@@ -9,17 +9,22 @@ use std::sync::Mutex;
 
 use postgres::{Client, Config, GenericClient, NoTls};
 
-use crate::store::{hash_password, AccountId, Changes, Character, Position, Store};
+use crate::store::{
+    hash_password, AccountId, Changes, Character, Item, Position, Storage, Store, BAG_START,
+};
 
 /// The migrations in order. A version once applied is never edited; a change
 /// is a new version.
-const MIGRATIONS: [(i32, &str); 1] = [(
-    1,
-    include_str!("../migrations/0001_accounts_and_characters.sql"),
-)];
+const MIGRATIONS: [(i32, &str); 2] = [
+    (
+        1,
+        include_str!("../migrations/0001_accounts_and_characters.sql"),
+    ),
+    (2, include_str!("../migrations/0002_items_and_storage.sql")),
+];
 
-/// It does not keep the items a character wears yet: a character read back
-/// from it wears nothing.
+/// Characters with their items, and each account's storage. Nothing changes a
+/// storage yet, so it is only read.
 pub struct PgStore {
     /// One connection: the store is asked at the pace of logins, not steps.
     client: Mutex<Client>,
@@ -81,8 +86,14 @@ impl Store for PgStore {
             .unwrap_or_else(|e| failed("characters", e, Vec::new()))
     }
 
-    /// One transaction: every changed character's row and masteries, or none
-    /// (a transaction dropped before its commit is rolled back).
+    fn storage(&self, account: AccountId) -> Storage {
+        let mut client = self.client.lock().expect("no store user panicked");
+        read_storage(&mut *client, account)
+            .unwrap_or_else(|e| failed("a storage", e, Storage::default()))
+    }
+
+    /// One transaction: every changed character's row, masteries and items,
+    /// or none (a transaction dropped before its commit is rolled back).
     fn commit(&self, changes: &Changes) -> Result<(), String> {
         let mut client = self.client.lock().expect("no store user panicked");
         let mut tx = client.transaction().map_err(|e| e.to_string())?;
@@ -142,11 +153,29 @@ fn read_characters(
          WHERE c.account_id = $1 ORDER BY m.character_id, m.mastery_id",
         &[&account],
     )?;
+    let items = client.query(
+        "SELECT i.character_id, i.avatar, i.slot, i.ref_id, i.count
+         FROM character_items i JOIN characters c ON c.id = i.character_id
+         WHERE c.account_id = $1 ORDER BY i.character_id, i.avatar, i.slot",
+        &[&account],
+    )?;
     Ok(rows
         .iter()
         .map(|r| {
             let id: i32 = r.get("id");
             let of_this = masteries.iter().filter(|m| m.get::<_, i32>(0) == id);
+            let carried = |avatar: bool| {
+                items
+                    .iter()
+                    .filter(move |i| i.get::<_, i32>(0) == id && i.get::<_, bool>(1) == avatar)
+                    .map(|i| Item {
+                        slot: wire(i.get::<_, i16>(2)),
+                        ref_id: wire(i.get::<_, i64>(3)),
+                        count: wire(i.get::<_, i32>(4)),
+                    })
+            };
+            let worn = |items: Vec<Item>| items.iter().map(|i| (i.slot, i.ref_id)).collect();
+            let (equipment, bag) = carried(false).partition(|i| i.slot < BAG_START);
             Character {
                 id: wire(id),
                 name: r.get("name"),
@@ -173,11 +202,38 @@ fn read_characters(
                     z: r.get("z"),
                     heading: wire(r.get::<_, i32>("heading")),
                 },
-                equipment: Vec::new(),
-                avatar: Vec::new(),
+                equipment: worn(equipment),
+                avatar: worn(carried(true).collect()),
+                bag,
             }
         })
         .collect())
+}
+
+fn read_storage(
+    client: &mut impl GenericClient,
+    account: AccountId,
+) -> Result<Storage, postgres::Error> {
+    let account = i32::try_from(account.0).expect("account ids come from an INTEGER identity");
+    let gold = client.query_opt(
+        "SELECT gold FROM storages WHERE account_id = $1",
+        &[&account],
+    )?;
+    let items = client.query(
+        "SELECT slot, ref_id, count FROM storage_items WHERE account_id = $1 ORDER BY slot",
+        &[&account],
+    )?;
+    Ok(Storage {
+        gold: gold.map_or(0, |row| wire(row.get::<_, i64>(0))),
+        items: items
+            .iter()
+            .map(|i| Item {
+                slot: wire(i.get::<_, i16>(0)),
+                ref_id: wire(i.get::<_, i64>(1)),
+                count: wire(i.get::<_, i32>(2)),
+            })
+            .collect(),
+    })
 }
 
 fn insert_character(
@@ -218,7 +274,8 @@ fn insert_character(
             ],
         )?
         .get(0);
-    insert_masteries(tx, id, &c.masteries)
+    insert_masteries(tx, id, &c.masteries)?;
+    insert_items(tx, id, c)
 }
 
 /// Writes a character's row and replaces its masteries; false when the store
@@ -259,7 +316,39 @@ fn update_character(tx: &mut impl GenericClient, c: &Character) -> Result<bool, 
     let id: i32 = row.get(0);
     tx.execute("DELETE FROM masteries WHERE character_id = $1", &[&id])?;
     insert_masteries(tx, id, &c.masteries)?;
+    tx.execute(
+        "DELETE FROM character_items WHERE character_id = $1",
+        &[&id],
+    )?;
+    insert_items(tx, id, c)?;
     Ok(true)
+}
+
+/// A character's worn items, its bag and its avatar items, each worn item and
+/// avatar item one of its kind.
+fn insert_items(
+    tx: &mut impl GenericClient,
+    character: i32,
+    c: &Character,
+) -> Result<(), postgres::Error> {
+    let one = |avatar: bool, &(slot, ref_id): &(u8, u32)| (avatar, slot, ref_id, 1);
+    let rows = c.equipment.iter().map(|worn| one(false, worn));
+    let rows = rows.chain(c.avatar.iter().map(|worn| one(true, worn)));
+    let rows = rows.chain(c.bag.iter().map(|i| (false, i.slot, i.ref_id, i.count)));
+    for (avatar, slot, ref_id, count) in rows {
+        tx.execute(
+            "INSERT INTO character_items (character_id, avatar, slot, ref_id, count)
+             VALUES ($1, $2, $3, $4, $5)",
+            &[
+                &character,
+                &avatar,
+                &i16::from(slot),
+                &i64::from(ref_id),
+                &i32::from(count),
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 fn insert_masteries(

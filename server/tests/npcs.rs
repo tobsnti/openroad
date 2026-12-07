@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use packets::agent::character_data::{EntityMovement, EntityState, SpawnPosition};
+use packets::agent::character_data::{EntityMovement, EntityState, ItemTypeData, SpawnPosition};
 use packets::agent::entity_spawn::{
     parse_group_spawn, parse_single_spawn, Interaction, SingleTail, SpawnKind, SpawnedEntity,
 };
@@ -13,13 +13,15 @@ use packets::agent::ingame::{
     ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
 };
 use packets::agent::prelude::{
-    AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, MovementRequest, MovementResponse,
+    AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, InventoryOperationRequest,
+    ItemUseEffect, ItemUseRequest, ItemUseResponse, MovementRequest, MovementResponse,
     SelectEntityRequest, TalkRequest,
 };
+use packets::agent::storage::{parse_storage_items, StorageDataRequest};
 use packets::region::{sector, REGION_SIZE};
 use packets::Packet;
 use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Store};
+use server::store::{login, Character, Item, MemoryStore, Position, Storage, Store};
 use server::world::{Phase, Point, SessionId, World};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::itemdata::ItemData;
@@ -89,6 +91,7 @@ fn hero() -> Character {
         },
         equipment: Vec::new(),
         avatar: Vec::new(),
+        bag: Vec::new(),
     }
 }
 
@@ -187,7 +190,12 @@ fn send(world: &mut World, session: SessionId, packet: Packet) {
 fn enter((world, store): &mut (World, Arc<MemoryStore>)) -> (SessionId, u32) {
     let account = login(store.as_ref(), "a", "a").unwrap();
     let token = world
-        .admit(account, "a", store.characters(account))
+        .admit(
+            account,
+            "a",
+            store.characters(account),
+            store.storage(account),
+        )
         .unwrap();
     let s = world.connect();
     let login = AgentLoginRequest {
@@ -1465,4 +1473,248 @@ fn a_fixed_gold_chance_drops_one_pile_or_none() {
         world.ground_items().count()
     };
     assert_eq!((piles(1000), piles(0)), (1, 0));
+}
+
+/// The hero with the bag the bench fixture fills, less the horse scrolls: two
+/// HP potions in slot 13, five return scrolls in 14 and a quest item in 15
+/// (TypeIDs as the user's itemdata has them: 3/3/1/1, 3/3/3/1, 3/3/9/0).
+fn carrying() -> (World, Arc<MemoryStore>) {
+    let mut refdata = hero_model();
+    for (id, tid) in [
+        ("4", ["3", "3", "1", "1"]),
+        ("10382", ["3", "3", "3", "1"]),
+        ("5914", ["3", "3", "9", "0"]),
+    ] {
+        let mut values = vec![(1, id)];
+        values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
+        refdata.add_items(&row(160, &values));
+    }
+    let stack = |slot, ref_id, count| Item {
+        slot,
+        ref_id,
+        count,
+    };
+    let hero = Character {
+        bag: vec![stack(13, 4, 2), stack(14, 10382, 5), stack(15, 5914, 1)],
+        ..hero()
+    };
+    let mut store = MemoryStore::default();
+    store.add_account("a", "a", vec![hero]);
+    let store = Arc::new(store);
+    (World::seeded(store.clone(), refdata, 19), store)
+}
+
+/// The uses the bench's Z5 makes, answered as the vSRO server answers them: a
+/// potion with its slot, what is left and the request's type word, then its
+/// effect on the hero (0x305C); a worn slot and one past the bag with 0x1806,
+/// an empty slot with 0x1809, a return scroll and a quest item with 0x183E
+/// (decision 0023 E4). The last potion empties its slot.
+#[test]
+fn a_potion_is_used_and_other_uses_are_refused() {
+    let mut shard = carrying();
+    let (s, uid) = enter(&mut shard);
+    let world = &mut shard.0;
+    let uses = [
+        (13, 0x08EC),
+        (0, 0x0000),
+        (14, 0x09EC),
+        (20, 0x08EC),
+        (0xFF, 0x08EC),
+        (15, 0x0000),
+        (13, 0x08EC),
+        (13, 0x08EC),
+    ];
+    for (slot, type_id) in uses {
+        let request = ItemUseRequest::Simple { slot, type_id };
+        send(world, s, Packet::ItemUseRequest(request));
+    }
+    let used = |remaining| {
+        Packet::ItemUseResponse(ItemUseResponse::Success {
+            slot: 13,
+            remaining,
+            type_id: 0x08EC,
+        })
+    };
+    let effect = || {
+        Packet::ItemUseEffect(ItemUseEffect {
+            unique_id: uid,
+            ref_id: 4,
+        })
+    };
+    let refused = |code| Packet::ItemUseResponse(ItemUseResponse::Error { code });
+    let expected = vec![
+        used(1),
+        effect(),
+        refused(0x1806),
+        refused(0x183E),
+        refused(0x1809),
+        refused(0x1806),
+        refused(0x183E),
+        used(0),
+        effect(),
+        refused(0x1809),
+    ];
+    let expected: Vec<(u16, Bytes)> = expected.into_iter().map(Packet::into_serialize).collect();
+    assert_eq!(frames(world, s), expected);
+}
+
+/// The quest item and the sword of the bench fixture's storage, as the user's
+/// itemdata types them (3/3/9/0, 3/1/6/2).
+fn storage_items(refdata: &mut RefData) {
+    for (id, tid) in [("5914", ["3", "3", "9", "0"]), ("71", ["3", "1", "6", "2"])] {
+        let mut values = vec![(1, id)];
+        values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
+        refdata.add_items(&row(160, &values));
+    }
+}
+
+/// At the warehouse, the account's storage comes as the vSRO server sends it:
+/// its gold (0x3047), its 150 slots with their items (0x3049), the end
+/// (0x3048). Asked again in the session, it is refused with `02 0E1C`, and not
+/// answered at all when the request's byte is 1 (A6).
+#[test]
+fn the_storage_is_opened_once_at_the_warehouse() {
+    let mut refdata = refdata();
+    storage_items(&mut refdata);
+    let mut store = MemoryStore::default();
+    let account = store.add_account("a", "a", vec![hero()]);
+    let one = |slot, ref_id| Item {
+        slot,
+        ref_id,
+        count: 1,
+    };
+    let stored = Storage {
+        gold: 1234,
+        items: vec![one(0, 5914), one(1, 71)],
+    };
+    store.set_storage(account, stored);
+    let store = Arc::new(store);
+    let mut shard = (World::seeded(store.clone(), refdata, 19), store);
+    let (s, _) = enter(&mut shard);
+    let world = &mut shard.0;
+    frames(world, s);
+    let warehouse = uid_of(world, 2013);
+    let open = |unknown| {
+        Packet::StorageDataRequest(StorageDataRequest {
+            npc_unique_id: warehouse,
+            unknown,
+        })
+    };
+    send(world, s, open(0));
+    let out = frames(world, s);
+    let opcodes: Vec<u16> = out.iter().map(|(opcode, _)| *opcode).collect();
+    assert_eq!(opcodes, vec![0x3047, 0x3049, 0x3048]);
+    assert_eq!(out[0].1, Bytes::copy_from_slice(&1234u64.to_le_bytes()));
+    let mut types = RefData::default();
+    storage_items(&mut types);
+    let section = parse_storage_items(&out[1].1, types.items()).expect("a storage section");
+    assert!(section.stopped_at.is_none());
+    let held: Vec<(u8, u32)> = section.items.iter().map(|i| (i.slot, i.ref_id)).collect();
+    assert_eq!((section.size, held), (150, vec![(0, 5914), (1, 71)]));
+    let stack = &section.items[0].data;
+    assert!(matches!(
+        stack,
+        ItemTypeData::Expendable { stack_count: 1, .. }
+    ));
+    assert!(matches!(section.items[1].data, ItemTypeData::Equipment(_)));
+
+    send(world, s, open(0));
+    send(world, s, open(1));
+    let refused = (0xB03C, Bytes::from_static(&[0x02, 0x0E, 0x1C]));
+    assert_eq!(frames(world, s), vec![refused]);
+}
+
+/// The user's potion seller near the start (NPC_CH_POTION, 1/2/2), its store
+/// as the seven ref-shop tables hold it, reduced to the MP potion at tab 0,
+/// slot 5 for 60 gold (refshopgoods.txt:329, refpricepolicyofitem.txt:1062 of
+/// the user's data), and the MP potion's itemdata row (3/3/1/2, MaxStack 1000).
+fn potion_seller() -> RefData {
+    let mut refdata = hero_model();
+    let mut npc_row = vec![String::from("0"); 60];
+    (npc_row[1], npc_row[2], npc_row[9], npc_row[10], npc_row[11]) = (
+        "2005".into(),
+        "NPC_CH_POTION".into(),
+        "1".into(),
+        "2".into(),
+        "2".into(),
+    );
+    refdata.add_characters(&npc_row.join("\t"));
+    refdata.add_npcs("2005\t25000\t990.0\t0.0\t1419.0\r\n");
+    let potion = [(1, "11"), (2, "ITEM_ETC_MP_POTION_01"), (9, "3"), (10, "3")];
+    refdata.add_items(&row(
+        160,
+        &[&potion[..], &[(11, "1"), (12, "2"), (57, "1000")]].concat(),
+    ));
+    refdata.add_shops([
+        "1\t15\t981\tGROUP_STORE_CH_POTION\tNPC_CH_POTION",
+        "1\t15\tGROUP_STORE_CH_POTION\tSTORE_CH_POTION",
+        "1\t15\tSTORE_CH_POTION\tSTORE_CH_POTION_GROUP1",
+        "1\t15\t1\tSTORE_CH_POTION_TAB1\tSTORE_CH_POTION_GROUP1\tSN_STORE_CH_POTION_TAB1",
+        "1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_ITEM_ETC_MP_POTION_01\t5",
+        "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\tITEM_ETC_MP_POTION_01\t0\t0\t0",
+        "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\t1\t0\t60",
+    ]);
+    refdata
+}
+
+/// With 100 gold and one MP potion in slot 13, a buy before the store is open
+/// (a talk with option 01) is not answered. Two potions cost 120, more than
+/// the 100, and are refused with 0x180F. Then one MP potion of tab 0, slot 5
+/// is bought as the vSRO server sells: the new gold (0x304E, 40) before the
+/// buy (0xB034), the potion in its own stack in slot 14, the first free one
+/// (decision 0023 E2). A second costs more than the 40 left and is refused,
+/// as K08 and K19 expect.
+#[test]
+fn a_potion_is_bought_and_a_second_without_the_gold_is_refused() {
+    let mut store = MemoryStore::default();
+    let one_potion = Item {
+        slot: 13,
+        ref_id: 11,
+        count: 1,
+    };
+    let buyer = Character {
+        gold: 100,
+        bag: vec![one_potion],
+        ..hero()
+    };
+    store.add_account("a", "a", vec![buyer]);
+    let store = Arc::new(store);
+    let mut shard = (World::seeded(store.clone(), potion_seller(), 19), store);
+    let (s, _) = enter(&mut shard);
+    let world = &mut shard.0;
+    frames(world, s);
+    let seller = uid_of(world, 2005);
+    let buy = |quantity| {
+        Packet::InventoryOperationRequest(InventoryOperationRequest::Buy {
+            tab: 0,
+            slot: 5,
+            quantity,
+            npc_unique_id: seller,
+        })
+    };
+    send(world, s, buy(1));
+    assert!(frames(world, s).is_empty(), "no store is open yet");
+    let open = TalkRequest {
+        unique_id: seller,
+        talk_flag: 0x01,
+    };
+    send(world, s, Packet::TalkRequest(open));
+    frames(world, s);
+    let refused = (0xB034, Bytes::from_static(&[0x02, 0x0F, 0x18]));
+    send(world, s, buy(2));
+    assert_eq!(frames(world, s), vec![refused.clone()]);
+    send(world, s, buy(1));
+    let gold = CharacterPointsUpdate::Gold {
+        amount: 40,
+        display: 0,
+    };
+    let bought = Bytes::from_static(&[0x01, 0x08, 0x00, 0x05, 0x01, 0x0E, 0x01, 0x00, 0, 0, 0, 0]);
+    let expected = vec![
+        Packet::CharacterPointsUpdate(gold).into_serialize(),
+        (0xB034, bought),
+    ];
+    assert_eq!(frames(world, s), expected);
+
+    send(world, s, buy(1));
+    assert_eq!(frames(world, s), vec![refused]);
 }

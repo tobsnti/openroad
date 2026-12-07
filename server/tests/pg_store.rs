@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use postgres::{Client, Config, NoTls};
 use server::pg_store::PgStore;
-use server::store::{login, Changes, Character, Position, Store};
+use server::store::{login, Changes, Character, Item, Position, Storage, Store};
 
 const NEEDS: &str = "DATABASE_URL names the database to test against";
 
@@ -72,8 +72,13 @@ fn hero() -> Character {
             z: 1419.75,
             heading: 0x4000,
         },
-        equipment: Vec::new(),
-        avatar: Vec::new(),
+        equipment: vec![(1, 3637), (6, 3632)],
+        avatar: vec![(0, 5893)],
+        bag: vec![Item {
+            slot: 13,
+            ref_id: 4,
+            count: 50,
+        }],
     }
 }
 
@@ -112,10 +117,10 @@ fn opening_twice_and_seeding_twice_change_nothing() {
     assert_eq!(login(&second, "admin", "secret"), Some(admin));
     let sql = format!("SELECT count(*) FROM {}.schema_migrations", scratch.schema);
     let applied: i64 = scratch.admin.query_one(&sql, &[]).unwrap().get(0);
-    assert_eq!(applied, 1);
+    assert_eq!(applied, 2);
 }
 
-/// A commit writes the character, masteries included, in one transaction:
+/// A commit writes the character, masteries and items included, in one transaction:
 /// one character the store does not know undoes the other's change too.
 #[test]
 #[ignore = "needs a database: DATABASE_URL=<url> cargo test -p server --test pg_store -- --ignored"]
@@ -127,6 +132,12 @@ fn a_commit_writes_all_of_it_or_nothing() {
     moved.position.x = 1119.0;
     moved.gold = 1;
     moved.masteries = vec![(259, 2)];
+    moved.bag[0].count = 49;
+    moved.bag.push(Item {
+        slot: 14,
+        ref_id: 11,
+        count: 1,
+    });
     let mut nobody = hero();
     nobody.name = "Nobody".to_owned();
     let both = Changes {
@@ -139,4 +150,34 @@ fn a_commit_writes_all_of_it_or_nothing() {
     };
     assert_eq!(store.commit(&one), Ok(()));
     assert_eq!(store.characters(admin), [moved]);
+}
+
+/// An account's storage is read from its rows; an account without rows has an
+/// empty one.
+#[test]
+#[ignore = "needs a database: DATABASE_URL=<url> cargo test -p server --test pg_store -- --ignored"]
+fn an_accounts_storage_is_read_from_its_rows() {
+    let mut scratch = Scratch::new();
+    let store = PgStore::open(&scratch.config).expect("the store opens");
+    let admin = store.seed_account("admin", "secret", &[hero()]).unwrap();
+    assert_eq!(store.storage(admin), Storage::default());
+    let schema = &scratch.schema;
+    scratch
+        .admin
+        .batch_execute(&format!(
+            "INSERT INTO {schema}.storages VALUES ({id}, 1234);
+             INSERT INTO {schema}.storage_items VALUES ({id}, 0, 5914, 1), ({id}, 1, 71, 1);",
+            id = admin.0
+        ))
+        .unwrap();
+    let item = |slot, ref_id| Item {
+        slot,
+        ref_id,
+        count: 1,
+    };
+    let stored = Storage {
+        gold: 1234,
+        items: vec![item(0, 5914), item(1, 71)],
+    };
+    assert_eq!(store.storage(admin), stored);
 }

@@ -76,8 +76,8 @@ impl Handshake {
     /// [`Self::open`] with the sequence and CRC seeds given. Both are bytes:
     /// the original client keeps only the low byte of the CRC seed
     /// (`sro_net::crc`), and the stub sends both as bytes, noting that the
-    /// original server does [S]. A seed of 0 is legal; the client and
-    /// `sro_net` map it the same way.
+    /// original server does [U]. A seed of 0 is legal; the client and `sro_net`
+    /// map it the same way.
     pub fn seeded(sequence_seed: u8, crc_seed: u8) -> (Handshake, Bytes) {
         let draw31 = || OsRng.next_u32() & 0x7FFF_FFFF;
         let (generator, prime, private) = (draw31(), draw31(), draw31());

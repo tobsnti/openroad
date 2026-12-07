@@ -29,7 +29,7 @@ use crate::outbox::{Frame, Outbox};
 use crate::refdata::RefData;
 use crate::registry::{handling, Handling};
 use crate::sight;
-use crate::store::{AccountId, Changes, Character, Position, Store};
+use crate::store::{AccountId, Changes, Character, Position, Storage, Store};
 use crate::tick::{fires, AI_STEPS, STEPS_PER_SECOND};
 use crate::wirelog::{Dir, WireLog};
 
@@ -128,6 +128,7 @@ pub(crate) struct Ticket {
     pub account: AccountId,
     pub username: String,
     pub characters: Vec<Character>,
+    pub storage: Storage,
 }
 
 struct Session {
@@ -140,8 +141,15 @@ struct Session {
     known: BTreeSet<u32>,
     /// The account's characters, from its ticket on.
     characters: Vec<Character>,
+    /// The account's storage, from its ticket on, and whether its client was
+    /// sent it in this session.
+    storage: Storage,
+    storage_sent: bool,
     /// The entity its client selected last.
     selected: Option<u32>,
+    /// The NPC its client talks to and the option it chose, from an answered
+    /// talk (0x7046) until it closes it (0x704B).
+    talk: Option<(u32, u8)>,
 }
 
 /// The original client sends the agent login right after the handshake, 0.05
@@ -176,7 +184,7 @@ pub struct World {
     /// The world's chance: the monsters' wander steps and rests, the damage.
     chance: fastrand::Rng,
     /// The last action instance (0xB070), counted up per swing as the vSRO
-    /// server does [V capture, peer vSRO: 5853 to 5899 over 47 swings].
+    /// server does (5853 to 5899 over 47 swings) [V capture, peer vSRO].
     last_action: u32,
     /// Dead monsters, oldest first, with the step their bodies go.
     pub(crate) bodies: VecDeque<(u64, u32)>,
@@ -259,9 +267,9 @@ impl World {
     }
 
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at
-    /// its walk speed; the clients that know it are told where (0xB021), as
-    /// for a character [V capture, peer vSRO: 4417 of 18164 monster moves
-    /// carry no start position]. False when there is no such monster, or it
+    /// its walk speed; the clients that know it are told where (0xB021), as for
+    /// a character (4417 of 18164 monster moves carry no start position)
+    /// [V capture, peer vSRO]. False when there is no such monster, or it
     /// stands in a dungeon, whose coordinates are outside the region grid.
     pub fn walk_monster(&mut self, uid: u32, to: Point) -> bool {
         let Some(monster) = self.monsters.get_mut(&uid) else {
@@ -383,6 +391,17 @@ impl World {
     }
 
     /// The sessions whose clients have `uid` selected.
+    pub(crate) fn set_talk(&mut self, session: SessionId, talk: Option<(u32, u8)>) {
+        if let Some(s) = self.sessions.get_mut(&session) {
+            s.talk = talk;
+        }
+    }
+
+    /// The NPC the client of `session` talks to, and the option it chose.
+    pub(crate) fn talk(&self, session: SessionId) -> Option<(u32, u8)> {
+        self.sessions.get(&session)?.talk
+    }
+
     pub(crate) fn selecting(&self, uid: u32) -> Vec<SessionId> {
         let selects = |(_, s): &(&SessionId, &Session)| s.selected == Some(uid);
         self.sessions
@@ -418,6 +437,7 @@ impl World {
         account: AccountId,
         username: &str,
         characters: Vec<Character>,
+        storage: Storage,
     ) -> Option<u32> {
         if self.connected(account) {
             return None;
@@ -426,6 +446,7 @@ impl World {
             account,
             username: username.to_owned(),
             characters,
+            storage,
         };
         loop {
             let token = OsRng.next_u32();
@@ -446,7 +467,10 @@ impl World {
             since: self.step,
             known: BTreeSet::new(),
             characters: Vec::new(),
+            storage: Storage::default(),
+            storage_sent: false,
             selected: None,
+            talk: None,
         };
         self.sessions.insert(id, session);
         id
@@ -726,6 +750,19 @@ impl World {
         if let Some(s) = self.sessions.get_mut(&session) {
             s.characters = characters;
         }
+    }
+
+    pub(crate) fn hold_storage(&mut self, session: SessionId, storage: Storage) {
+        if let Some(s) = self.sessions.get_mut(&session) {
+            s.storage = storage;
+        }
+    }
+
+    /// The storage of `session`'s account, if its client was not sent it yet
+    /// in this session; from then on it counts as sent.
+    pub(crate) fn storage_to_send(&mut self, session: SessionId) -> Option<Storage> {
+        let s = self.sessions.get_mut(&session)?;
+        (!std::mem::replace(&mut s.storage_sent, true)).then(|| s.storage.clone())
     }
 
     pub(crate) fn store(&self) -> &dyn Store {

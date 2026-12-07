@@ -48,14 +48,42 @@ pub struct Character {
     /// them.
     pub equipment: Vec<(u8, u32)>,
     pub avatar: Vec<(u8, u32)>,
+    /// What the bag holds. The PostgreSQL store does not keep it yet.
+    pub bag: Vec<Item>,
 }
 
+/// The first inventory slot of the bag: the thirteen before it are worn, as
+/// the original numbers a bag index plus 13 on the wire [V original builder].
+pub const BAG_START: u8 = 13;
+
+/// An item in the bag or in the storage: its slot there (the bag's from
+/// [`BAG_START`] on, the storage's from 0), its itemdata ref and how many the
+/// stack holds (1 for an item that does not stack).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub slot: u8,
+    pub ref_id: u32,
+    pub count: u16,
+}
+
+/// The storage of an account: its gold and its items. The vSRO database keeps
+/// it per account, not per character (decision 0023 E5) [U].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Storage {
+    pub gold: u64,
+    pub items: Vec<Item>,
+}
+
+/// The storage's slots, as the vSRO server announced them in both captured
+/// openings (0x3049 starting `96`) [V capture, peer vSRO].
+pub const STORAGE_SIZE: u8 = 150;
+
 impl Character {
-    /// The worn items the lobby list (0xB007) and the spawn (0x3015) show,
-    /// with their plus: the inventory slots 0 to 7 in slot order, as the vSRO
-    /// server lists them [V capture, peer vSRO: 323 lobby characters and 117
-    /// player spawns, 6 to 8 items each, none from slot 8 or above]. A static
-    /// item has plus 0.
+    /// The worn items the lobby list (0xB007) and the spawn (0x3015) show, with
+    /// their plus: the inventory slots 0 to 7 in slot order, as the vSRO server
+    /// lists them (323 lobby characters and 117 player spawns, 6 to 8 items
+    /// each, none from slot 8 or above) [V capture, peer vSRO]. A static item
+    /// has plus 0.
     pub fn shown_equipment(&self) -> Vec<(u32, u8)> {
         let mut worn: Vec<(u8, u32)> = self
             .equipment
@@ -110,6 +138,8 @@ pub trait Store {
     fn account(&self, username: &str) -> Option<(AccountId, String)>;
     /// The characters of `account`, in the order the lobby lists them.
     fn characters(&self, account: AccountId) -> Vec<Character>;
+    /// The storage of `account`.
+    fn storage(&self, account: AccountId) -> Storage;
     /// Writes `changes` in one go; on an error nothing of it was written.
     fn commit(&self, changes: &Changes) -> Result<(), String>;
 }
@@ -140,6 +170,7 @@ struct Account {
     username: String,
     password_hash: String,
     characters: Vec<Character>,
+    storage: Storage,
 }
 
 impl MemoryStore {
@@ -164,8 +195,18 @@ impl MemoryStore {
             username: username.to_owned(),
             password_hash: hash_password(password),
             characters,
+            storage: Storage::default(),
         });
         AccountId(accounts.len() as u32)
+    }
+
+    /// Fill the storage of `account`, as the bench does from its fixture.
+    pub fn set_storage(&mut self, account: AccountId, storage: Storage) {
+        let accounts = self.accounts.get_mut().expect("no store user panicked");
+        let index = account.0.checked_sub(1).map(|i| i as usize);
+        if let Some(a) = index.and_then(|i| accounts.get_mut(i)) {
+            a.storage = storage;
+        }
     }
 
     fn accounts(&self) -> MutexGuard<'_, Vec<Account>> {
@@ -187,6 +228,15 @@ impl Store for MemoryStore {
         index
             .and_then(|i| accounts.get(i))
             .map(|a| a.characters.clone())
+            .unwrap_or_default()
+    }
+
+    fn storage(&self, account: AccountId) -> Storage {
+        let index = account.0.checked_sub(1).map(|i| i as usize);
+        let accounts = self.accounts();
+        index
+            .and_then(|i| accounts.get(i))
+            .map(|a| a.storage.clone())
             .unwrap_or_default()
     }
 
@@ -252,6 +302,7 @@ mod tests {
             },
             equipment: Vec::new(),
             avatar: Vec::new(),
+            bag: Vec::new(),
         }
     }
 

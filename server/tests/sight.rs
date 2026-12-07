@@ -10,7 +10,7 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Store};
+use server::store::{login, Character, MemoryStore, Position, Storage, Store};
 use server::world::{Event, Phase, Reason, SessionId, World};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::itemdata::ItemData;
@@ -48,6 +48,7 @@ fn character(name: &str, region: u16) -> Character {
         },
         equipment: Vec::new(),
         avatar: Vec::new(),
+        bag: Vec::new(),
     }
 }
 
@@ -118,7 +119,7 @@ fn enter(shard: &mut (World, Arc<MemoryStore>), user: &str, name: &str) -> (Sess
 fn loading((world, store): &mut (World, Arc<MemoryStore>), user: &str, name: &str) -> SessionId {
     let account = login(store.as_ref(), user, user).unwrap();
     let token = world
-        .admit(account, user, store.characters(account))
+        .admit(account, user, store.characters(account), Storage::default())
         .unwrap();
     let s = world.connect();
     let login = AgentLoginRequest {

@@ -15,8 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use packets::agent::character_data::{
     write_character_info, CharacterStats, CollectionBook, EntityMovement, EntityState,
-    EquipmentData, InventoryItem, ItemTypeData, JobInfo, Mastery, ParsedCharacterData,
-    ParsedCharacterInfo, PlayerExtras, RentInfo,
+    EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, JobInfo, Mastery,
+    ParsedCharacterData, ParsedCharacterInfo, PlayerExtras, RentInfo,
 };
 use packets::agent::prelude::{
     CelestialPosition, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
@@ -27,7 +27,7 @@ use packets::Packet;
 use crate::clock::{game_time, server_time};
 use crate::refdata::{CharacterRef, RefData};
 use crate::sight;
-use crate::store::{AccountId, Character};
+use crate::store::{AccountId, Character, Item};
 use crate::world::{Event, Phase, Player, Reason, SessionId, World};
 
 /// The client words 0x40D as "Invalid character name." [V original handler];
@@ -107,11 +107,11 @@ pub(crate) fn game_ready(world: &mut World, session: SessionId, _: Packet) -> Re
     Ok(())
 }
 
-/// The character's values (0x303D), which the vSRO server sends after the
-/// entry [V capture, peer vSRO: 388 frames]; without them the original
-/// client shows its HP and MP as 0/0. There are no items and no formulas for
-/// attack, defence, hit and parry yet, so these are 0 [U], and the maximum HP
-/// and MP are the stored ones, as if the character entered in full [U].
+/// The character's values (0x303D), which the vSRO server sends after the entry
+/// (388 frames) [V capture, peer vSRO]; without them the original client shows
+/// its HP and MP as 0/0. There are no items and no formulas for attack,
+/// defence, hit and parry yet, so these are 0 [U], and the maximum HP and MP
+/// are the stored ones, as if the character entered in full [U].
 fn values(c: &Character) -> CharacterStatsUpdate {
     CharacterStatsUpdate {
         phys_attack_min: 0,
@@ -137,10 +137,10 @@ fn refusal(code: u16) -> Packet {
     Packet::CharacterJoinResponse(refused)
 }
 
-/// A worn item as a new one of its kind, as the vSRO server sends such an
-/// item [V capture, peer vSRO: 2751 worn items in 240 records]: no rent (all),
-/// plus 0, variance 0 and no magic options (most), the durability its
-/// itemdata starts it with, and the two binding lists empty (all).
+/// A worn item as a new one of its kind, as the vSRO server sends such an item
+/// (2751 worn items in 240 records) [V capture, peer vSRO]: no rent (all), plus
+/// 0, variance 0 and no magic options (most), the durability its itemdata
+/// starts it with, and the two binding lists empty (all).
 fn worn_item(slot: u8, ref_id: u32, refdata: &RefData) -> InventoryItem {
     InventoryItem {
         slot,
@@ -156,6 +156,26 @@ fn worn_item(slot: u8, ref_id: u32, refdata: &RefData) -> InventoryItem {
             elixir_tag: 2,
             adv_elixirs: Vec::new(),
         }),
+    }
+}
+
+/// An item of the bag or the storage as the original reads it: equipment as a
+/// new item of its kind ([`worn_item`]), anything else as a stack, no rent and
+/// then its count [V original handler]. The assimilation byte of stones and
+/// the options of cards are left out, as the fixture loader takes neither.
+pub(crate) fn held_item(item: &Item, refdata: &RefData) -> InventoryItem {
+    if refdata.items().item_class(item.ref_id) == ItemClass::Equipment {
+        return worn_item(item.slot, item.ref_id, refdata);
+    }
+    InventoryItem {
+        slot: item.slot,
+        rent: RentInfo::default(),
+        ref_id: item.ref_id,
+        data: ItemTypeData::Expendable {
+            stack_count: item.count,
+            assimilation_prob: None,
+            mag_params: Vec::new(),
+        },
     }
 }
 
@@ -236,8 +256,8 @@ fn record(
         in_combat: 0,
         transport_id: None,
         pvp_flag: 255,  // 243 of 243
-        guide_flag: 0,  // no guide seen yet [S]
-        jid: account.0, // the account; the captures carry 1 to 8 [S]
+        guide_flag: 0,  // no guide seen yet [U]
+        jid: account.0, // the account; the captures carry 1 to 8 [U]
         gm: false,
         activation_flag: 7, // 234 of 243, meaning unknown
         hotkeys: Vec::new(),
@@ -261,7 +281,12 @@ fn record(
     ParsedCharacterInfo {
         stats: Some(stats),
         inventory_size: Some(c.inventory_size),
-        inventory: Some(worn(&c.equipment)),
+        inventory: Some(
+            worn(&c.equipment)
+                .into_iter()
+                .chain(c.bag.iter().map(|item| held_item(item, refdata)))
+                .collect(),
+        ),
         avatar_inventory_size: Some(5), // 243 of 243
         avatar_items: Some(worn(&c.avatar)),
         masteries: Some(

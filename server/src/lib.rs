@@ -9,6 +9,7 @@
 //! drive the same world in-process, without sockets, one step at a time
 //! ([`tick`]).
 
+mod bag;
 mod chat;
 pub mod clock;
 pub mod combat;
@@ -27,7 +28,9 @@ pub mod refdata;
 pub mod registry;
 mod reward;
 pub mod runtime;
+mod shop;
 mod sight;
+mod storage;
 pub mod store;
 pub mod tick;
 pub mod transport;

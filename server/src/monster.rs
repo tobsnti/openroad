@@ -32,11 +32,11 @@ pub struct Monster {
     pub rest_until: u64,
 }
 
-/// A calm monster's wander step and the time from one step's start to the
-/// next, as the vSRO server moves them [V capture, peer vSRO: 1947 calm moves
-/// of monsters near their `npcpos.txt` row, the middle half of each; studio
-/// note 2026-11-20-monster-wander-messung]: 63 to 111 units, every 9.2 to
-/// 16.3 s.
+/// A calm monster's wander step and the time from one step's start to the next,
+/// as the vSRO server moves them (1947 calm moves of monsters near their
+/// `npcpos.txt` row, the middle half of each; studio note
+/// 2026-11-20-monster-wander-messung) [V capture, peer vSRO]: 63 to 111 units,
+/// every 9.2 to 16.3 s.
 const STEP_LENGTH: RangeInclusive<f32> = 63.0..=111.0;
 const REST_STEPS: RangeInclusive<u64> = 276..=489;
 
@@ -46,13 +46,13 @@ const REST_STEPS: RangeInclusive<u64> = 276..=489;
 /// of their model (same note); one monster per row stays within that.
 const HOME_RADIUS: f32 = 250.0;
 
-/// The talk option every monster offers in its record and its selection, as
-/// the vSRO server sends it [V capture, peer vSRO: 4323 of 4323 monster
-/// records, 73 of 73 selections]. Its meaning and source are open [U].
+/// The talk option every monster offers in its record and its selection, as the
+/// vSRO server sends it (4323 of 4323 monster records, 73 of 73 selections)
+/// [V capture, peer vSRO]. Its meaning and source are open [U].
 const OPTIONS: [u8; 1] = [0x05];
 
 /// The monster as its record in a group spawn shows it, for the spawn writer,
-/// as the vSRO server sends one [V capture, peer vSRO: 4323 monster records]:
+/// as the vSRO server sends one (4323 monster records) [V capture, peer vSRO]:
 /// alive, the walk and run speeds and the rarity of its characterdata row (all
 /// records but the champions, which the server makes from normal ones at run
 /// time), Hwan speed 100, no buffs, no name, and interaction flag 2 with its
@@ -100,7 +100,7 @@ pub(crate) fn entity(uid: u32, monster: &Monster, data: MonsterRef) -> SpawnedEn
 }
 
 /// The answer to selecting the monster (0x7045), as the vSRO server sends it
-/// [V capture, peer vSRO: 73 of 73]: the vital mask 1 and the monster's HP,
+/// (73 of 73) [V capture, peer vSRO]: the vital mask 1 and the monster's HP,
 /// then its option. A monster at full HP showed its characterdata maximum in
 /// every capture (66 of 66, e.g. MOB_CH_MANGNYANG 54, MOB_CH_YEOHA 249).
 pub(crate) fn selection(uid: u32, monster: &Monster) -> SelectEntityResponse {
@@ -117,8 +117,8 @@ pub(crate) fn selection(uid: u32, monster: &Monster) -> SelectEntityResponse {
 }
 
 /// A dead monster's body lies 5 s, then it is taken away (0x3016), as on the
-/// vSRO server [V capture, peer vSRO: 4.89 to 5.67 s after the killing swing,
-/// median 5.008, for 173 of 173 kills].
+/// vSRO server (4.89 to 5.67 s after the killing swing, median 5.008, for 173
+/// of 173 kills) [V capture, peer vSRO].
 const BODY_STEPS: u64 = 150;
 
 /// The monster of the row comes back 14 to 17 s after the death, under a new

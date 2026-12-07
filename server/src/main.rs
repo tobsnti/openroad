@@ -45,7 +45,9 @@ use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
 use server::refdata::RefData;
 use server::runtime::{self, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE};
-use server::store::{Character, MemoryStore, Position, Store};
+use server::store::{
+    Character, Item, MemoryStore, Position, Storage, Store, BAG_START, STORAGE_SIZE,
+};
 use server::transport::Broken;
 use server::world::{Event, Phase, Reason, World};
 
@@ -123,7 +125,8 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// Every `konto<suffix>` of the fixture with its `charakter<suffix>`.
+/// Every `konto<suffix>` of the fixture with its `charakter<suffix>` and its
+/// `lager<suffix>`.
 fn accounts(fixture: &Value, start: Position, refdata: &RefData) -> Result<MemoryStore, String> {
     let entries = fixture
         .as_object()
@@ -136,7 +139,8 @@ fn accounts(fixture: &Value, start: Position, refdata: &RefData) -> Result<Memor
         let entry = laid_over(entries, "charakter", &name)?;
         let character = character(&entry, &name, start, refdata)?;
         let user = text(&account, key, "name")?;
-        store.add_account(user, text(&account, key, "passwort")?, vec![character]);
+        let id = store.add_account(user, text(&account, key, "passwort")?, vec![character]);
+        store.set_storage(id, storage(entries, suffix, refdata)?);
     }
     Ok(store)
 }
@@ -315,11 +319,11 @@ fn gateway(agent: SocketAddr) -> Gateway {
     }
 }
 
-/// The fixture's character `key`. What the fixture does not name is set to
-/// what the captured vSRO records carry [V capture, peer vSRO: 243 records]:
-/// height and build 0x22 for this model, 109 inventory slots, the seven
-/// Chinese masteries at level 0. It wears its `ausruestung` and `avatar`
-/// ([`worn`]); its bag (`tasche`) waits for the inventory.
+/// The fixture's character `key`. What the fixture does not name is set to what
+/// the captured vSRO records carry (243 records) [V capture, peer vSRO]: height
+/// and build 0x22 for this model, 109 inventory slots, the seven Chinese
+/// masteries at level 0. It wears its `ausruestung` and `avatar` ([`worn`])
+/// and carries its `tasche` ([`bag`]).
 fn character(
     c: &Value,
     key: &str,
@@ -348,16 +352,123 @@ fn character(
         position,
         equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
+        bag: bag(c, key, refdata)?,
     })
+}
+
+/// The bag of the fixture's character `key` (`tasche`): each entry a bag index
+/// (`fach`) and a stack ([`held`]). No list carries nothing. An index past the
+/// 109 slots or one taken twice ends the server, naming the entry.
+fn bag(c: &Value, key: &str, refdata: &RefData) -> Result<Vec<Item>, String> {
+    let Some(list) = c.get("tasche") else {
+        return Ok(Vec::new());
+    };
+    let list = list
+        .as_array()
+        .ok_or(format!("BENCH_FIXTURE {key}.tasche is not a list"))?;
+    let mut bag: Vec<Item> = Vec::new();
+    for (i, entry) in list.iter().enumerate() {
+        let at = format!("{key}.tasche[{i}]");
+        let index: u8 = number(entry, &at, "fach")?;
+        let slot = BAG_START
+            .checked_add(index)
+            .filter(|slot| *slot < 109 && bag.iter().all(|item| item.slot != *slot))
+            .ok_or(format!(
+                "BENCH_FIXTURE {at}.fach {index} is no free bag slot"
+            ))?;
+        let (ref_id, count) = held(entry, &at, refdata, false)?;
+        bag.push(Item {
+            slot,
+            ref_id,
+            count,
+        });
+    }
+    Ok(bag)
+}
+
+/// The storage of the account `konto<suffix>`: the fixture's `lager<suffix>`
+/// with its `gold` and its `inhalt`, each entry a slot (`fach`) and an item
+/// ([`held`], equipment too). Without such an entry the storage is empty. The
+/// fixture's `faecher` is the stub's; the size is the vSRO server's
+/// ([`STORAGE_SIZE`]). A slot past it or one taken twice ends the server,
+/// naming the entry.
+fn storage(
+    entries: &Map<String, Value>,
+    suffix: &str,
+    refdata: &RefData,
+) -> Result<Storage, String> {
+    let key = format!("lager{suffix}");
+    let Some(entry) = entries.get(&key) else {
+        return Ok(Storage::default());
+    };
+    let list = match entry.get("inhalt") {
+        Some(list) => list
+            .as_array()
+            .ok_or(format!("BENCH_FIXTURE {key}.inhalt is not a list"))?
+            .as_slice(),
+        None => &[],
+    };
+    let mut items: Vec<Item> = Vec::new();
+    for (i, item) in list.iter().enumerate() {
+        let at = format!("{key}.inhalt[{i}]");
+        let slot: u8 = number(item, &at, "fach")?;
+        if slot >= STORAGE_SIZE || items.iter().any(|taken| taken.slot == slot) {
+            return Err(format!(
+                "BENCH_FIXTURE {at}.fach {slot} is no free storage slot"
+            ));
+        }
+        let (ref_id, count) = held(item, &at, refdata, true)?;
+        items.push(Item {
+            slot,
+            ref_id,
+            count,
+        });
+    }
+    let gold = number(entry, &key, "gold")?;
+    Ok(Storage { gold, items })
+}
+
+/// The item of the fixture entry `at`: an itemdata ref (`ref`) and, for a
+/// stack, its count (`anzahl`, 1 to the item's MaxStack). Where `equipment` is
+/// allowed, an item with a plus (`plus`, only 0 is kept) counts one. Only
+/// plain stacks are taken, not the stones and cards whose records carry more
+/// than a count (see `join::held_item`); anything else ends the server.
+fn held(entry: &Value, at: &str, refdata: &RefData, equipment: bool) -> Result<(u32, u16), String> {
+    let ref_id: u32 = number(entry, at, "ref")?;
+    match refdata.items().item_class(ref_id) {
+        ItemClass::Equipment if equipment => {
+            let plus: u8 = number(entry, at, "plus")?;
+            return match plus {
+                0 => Ok((ref_id, 1)),
+                _ => Err(format!(
+                    "BENCH_FIXTURE {at}.plus {plus}: only plus 0 is kept"
+                )),
+            };
+        }
+        ItemClass::Expendable { tid3, tid4 } if tid3 != 14 && !(tid3 == 11 && tid4 <= 2) => {}
+        _ => {
+            return Err(format!(
+                "BENCH_FIXTURE {at}.ref {ref_id} is no item the server keeps there"
+            ))
+        }
+    }
+    let count: u16 = number(entry, at, "anzahl")?;
+    let most = refdata.max_stack(ref_id);
+    if count == 0 || u32::from(count) > most {
+        return Err(format!(
+            "BENCH_FIXTURE {at}.anzahl {count} is not 1 to its MaxStack {most}"
+        ));
+    }
+    Ok((ref_id, count))
 }
 
 /// The items the fixture's character `key` wears under `field`: each a slot
 /// (`platz`) and an itemdata code name (`codename`). No list wears nothing. A
 /// code name the user's itemdata does not hold, an item that is no equipment,
 /// or a slot out of `slots` or taken twice ends the server, naming the entry.
-/// Inventory slots end at 7, the last the lobby and the spawn show [V capture,
-/// peer vSRO], so that each item worn can be seen; avatar slots at 4, the
-/// last of the five the record announces.
+/// Inventory slots end at 7, the last the lobby and the spawn show
+/// [V capture, peer vSRO], so that each item worn can be seen; avatar slots at
+/// 4, the last of the five the record announces.
 fn worn(
     c: &Value,
     key: &str,
@@ -496,5 +607,72 @@ fn address_or(name: &str, default: SocketAddr) -> Result<SocketAddr, String> {
             .parse()
             .map_err(|_| format!("{name} is not an address: {address}")),
         Err(_) => Ok(default),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A user's itemdata holding the HP potion (a stack of up to 1000) and a
+    /// sword, in the columns the reader takes.
+    fn potion_and_sword() -> RefData {
+        let row = |id: u32, code: &str, tid: [u32; 4], most: u32| {
+            let mut cols = vec![String::from("0"); 70];
+            (cols[1], cols[2], cols[57]) = (id.to_string(), code.to_owned(), most.to_string());
+            for (i, t) in tid.iter().enumerate() {
+                cols[9 + i] = t.to_string();
+            }
+            cols.join("\t")
+        };
+        let mut refdata = RefData::default();
+        refdata.add_items(&row(4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], 1000));
+        refdata.add_items(&row(71, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2], 1));
+        refdata
+    }
+
+    #[test]
+    fn the_bag_puts_each_bag_index_behind_the_worn_slots() {
+        let c = serde_json::json!({ "tasche": [
+            { "fach": 0, "ref": 4, "anzahl": 50 },
+            { "fach": 2, "ref": 4, "anzahl": 1000 }
+        ] });
+        let stack = |slot, count| Item {
+            slot,
+            ref_id: 4,
+            count,
+        };
+        let bag = bag(&c, "charakter", &potion_and_sword());
+        assert_eq!(bag, Ok(vec![stack(13, 50), stack(15, 1000)]));
+    }
+
+    #[test]
+    fn the_storage_takes_stacks_and_equipment_at_plus_0() {
+        let entries = serde_json::json!({ "lager": { "gold": 1234, "inhalt": [
+            { "fach": 0, "ref": 4, "anzahl": 1 },
+            { "fach": 1, "ref": 71, "plus": 0 }
+        ] } });
+        let entries = entries.as_object().unwrap();
+        let item = |slot, ref_id| Item {
+            slot,
+            ref_id,
+            count: 1,
+        };
+        let expected = Storage {
+            gold: 1234,
+            items: vec![item(0, 4), item(1, 71)],
+        };
+        assert_eq!(storage(entries, "", &potion_and_sword()), Ok(expected));
+    }
+
+    #[test]
+    fn a_bag_entry_that_is_no_stack_or_too_many_ends_the_server() {
+        let refused = |entry: Value| {
+            let c = serde_json::json!({ "tasche": [entry] });
+            bag(&c, "charakter", &potion_and_sword()).is_err()
+        };
+        let sword = serde_json::json!({ "fach": 0, "ref": 71, "anzahl": 1 });
+        let too_many = serde_json::json!({ "fach": 0, "ref": 4, "anzahl": 1001 });
+        assert!(refused(sword) && refused(too_many));
     }
 }

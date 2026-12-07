@@ -2,11 +2,11 @@
 //!
 //! The server opens the security handshake ([`crate::handshake`]). From the
 //! client's first answer on, every client frame carries a sequence byte and a
-//! CRC derived from seeds the server drew, and a frame whose bytes do not
-//! match ends the connection: they prove the frame comes from the client that
-//! took part in the handshake. Client frames the client encrypted are
-//! decrypted with the session key. Server frames carry neither byte and go out
-//! in clear, as the Silkroad security protocol has the server role do [S].
+//! CRC derived from seeds the server drew, and a frame whose bytes do not match
+//! ends the connection: they prove the frame comes from the client that took
+//! part in the handshake. Client frames the client encrypted are decrypted with
+//! the session key. Server frames carry neither byte and go out in clear, as
+//! the Silkroad security protocol has the server role do [U].
 //!
 //! The two opcodes the original client reads only from a 0x600D multi-part
 //! (0xA100, 0xA104) are wrapped here, so no handler can send them bare: a bare

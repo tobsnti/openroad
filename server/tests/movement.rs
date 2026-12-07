@@ -9,7 +9,7 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position};
+use server::store::{login, Character, MemoryStore, Position, Storage};
 use server::tick::STEPS_PER_SECOND;
 use server::world::{Event, Phase, Reason, SessionId, World};
 
@@ -42,6 +42,7 @@ fn hero() -> Character {
         },
         equipment: Vec::new(),
         avatar: Vec::new(),
+        bag: Vec::new(),
     }
 }
 
@@ -68,7 +69,9 @@ fn joined(ready: bool) -> (World, SessionId, u32) {
     );
     refdata.add_characters(&row.join("\t"));
     let mut world = World::new(Arc::new(store), refdata);
-    let token = world.admit(account, "admin", vec![hero()]).unwrap();
+    let token = world
+        .admit(account, "admin", vec![hero()], Storage::default())
+        .unwrap();
     let s = world.connect();
     let login = AgentLoginRequest {
         token,

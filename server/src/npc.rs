@@ -1,7 +1,7 @@
 //! NPCs stand where the user's data puts them: the server places one per NPC
 //! row of `npcpos.txt` when it starts. The vSRO server does the same; every NPC
-//! measured in its captures stands at its `npcpos.txt` row
-//! [V capture, peer vSRO: 0x3019, refs 2003-2014 in region 25000].
+//! measured in its captures stands at its `npcpos.txt` row (0x3019, refs
+//! 2003-2014 in region 25000) [V capture, peer vSRO].
 //!
 //! The file places more than NPCs: of its 12,367 rows in the user's data,
 //! 12,110 are monsters and 12 name models that are not in the client's data
@@ -139,6 +139,7 @@ pub(crate) fn talk(world: &mut World, session: SessionId, packet: Packet) -> Pac
     if !offered {
         return talk_refusal();
     }
+    world.set_talk(session, Some((request.unique_id, option)));
     Packet::TalkResponse(TalkResponse::Success {
         talk_id: option,
         extra: (option == TALK_OPTION_WITH_EXTRA).then_some(0),
@@ -158,6 +159,7 @@ pub(crate) fn close(world: &mut World, session: SessionId, packet: Packet) -> Re
         unreachable!("0x704B decodes to CloseTalkRequest");
     };
     shown(world, session, request.unique_id).ok_or(Reason::NotHandled)?;
+    world.set_talk(session, None);
     world.send(
         session,
         Packet::CloseTalkResponse(CloseTalkResponse::Success),
@@ -167,7 +169,7 @@ pub(crate) fn close(world: &mut World, session: SessionId, packet: Packet) -> Re
 
 /// The model of NPC `uid`, if the client of `session` is in the game and
 /// was shown it.
-fn shown(world: &World, session: SessionId, uid: u32) -> Option<u32> {
+pub(crate) fn shown(world: &World, session: SessionId, uid: u32) -> Option<u32> {
     let npc = world.npc(uid)?;
     sees(world, session, uid).then_some(npc.ref_id)
 }
