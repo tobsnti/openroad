@@ -60,6 +60,9 @@ fn start_with(name: &str, fixture: &Path, textdata: Option<&Path>, env: &[(&str,
         row("1933", ["1", "2", "1"], ("8", "22"), "54"),
     ];
     std::fs::write(own.join("characterdata_test.txt"), rows.join("\n")).unwrap();
+    // The user's rows for levels 10 and 11 (`leveldata.txt:10-11`).
+    let levels = "10\t23500\t9\r\n11\t34898\t12\r\n";
+    std::fs::write(own.join("leveldata.txt"), levels).unwrap();
     let (events, admin) = (dir.join("events.jsonl"), dir.join("admin.sock"));
     let child = Command::new(env!("CARGO_BIN_EXE_openroad-server"))
         .env("BENCH_FIXTURE", fixture)
@@ -212,6 +215,14 @@ fn the_bench_sees_a_character_enter_and_its_rejected_frames() {
     assert_eq!(player["uid"], joined["uid"]);
     let at = (&player["region"], &player["x"], &player["z"]);
     assert_eq!(at, (&json!(25000), &json!(969.0), &json!(1419.0)));
+    // The precondition of the bench's stat chains: a grant across level 10,
+    // which asks 23500, then one within level 11.
+    let grant = |exp| admin(&server.admin, &format!("grant-exp {} {exp}", joined["uid"]));
+    let risen = json!({"ok": true, "leveled_up": true, "level": 11});
+    assert_eq!(
+        (grant(23500), grant(1)["leveled_up"].clone()),
+        (risen, json!(false))
+    );
     assert_eq!(
         admin(&server.admin, "loot"),
         json!({"ok": true, "drops": []})

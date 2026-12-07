@@ -212,8 +212,8 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
     assert_eq!(info.stats.map(|stats| stats.level), Some(hero().level));
 
     world.receive(s, 0x3012, Bytes::new());
-    // Then only the character's values: no items and formulas yet, the
-    // stored HP and MP as the maximum.
+    // Then only the character's values: no items yet, the maximum HP and MP
+    // of level 10 with STR and INT 29, which the stored 489 enters as.
     let values = CharacterStatsUpdate {
         phys_attack_min: 0,
         phys_attack_max: 0,
@@ -223,8 +223,8 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
         mag_defense: 0,
         hit_rate: 0,
         parry_rate: 0,
-        max_hp: 489,
-        max_mp: 489,
+        max_hp: 346,
+        max_mp: 346,
         strength: 29,
         intelligence: 29,
     };

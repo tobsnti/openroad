@@ -12,6 +12,7 @@ use std::path::Path;
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, StatRange};
+use sro_textdata::leveldata::LevelData;
 use sro_textdata::npcpos::{self, NpcPos};
 use sro_textdata::shops::{ShopCurrency, ShopTable};
 use sro_textdata::siegefortress::FortressTable;
@@ -82,6 +83,7 @@ pub struct RefData {
     items: ItemData,
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
+    levels: LevelData,
     npcs: Vec<NpcPos>,
     fortresses: FortressTable,
     skills: SkillData,
@@ -94,6 +96,7 @@ impl Default for RefData {
             characters: CharacterData(HashMap::new()),
             items: ItemData(HashMap::new()),
             level_gold: HashMap::new(),
+            levels: LevelData::default(),
             npcs: Vec::new(),
             fortresses: FortressTable::default(),
             skills: SkillData(HashMap::new()),
@@ -105,7 +108,8 @@ impl Default for RefData {
 impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain
     /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`,
-    /// `levelgold.txt` and the seven files of the stores ([`SHOP_FILES`]).
+    /// `levelgold.txt`, `leveldata.txt` and the seven files of the stores
+    /// ([`SHOP_FILES`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
@@ -126,6 +130,8 @@ impl RefData {
                 data.add_fortresses(&text(&std::fs::read(&path)?));
             } else if name == "levelgold.txt" {
                 data.add_level_gold(&text(&std::fs::read(&path)?));
+            } else if name == "leveldata.txt" {
+                data.add_levels(&text(&std::fs::read(&path)?));
             } else if name.starts_with("skilldata_") && !name.ends_with("enc.txt") {
                 data.add_skills(&text(&std::fs::read(&path)?));
             } else if let Some(at) = SHOP_FILES.iter().position(|file| *file == name) {
@@ -233,6 +239,15 @@ impl RefData {
         });
         let (_, ref_id, decay_ms) = fitting.max_by_key(|(least, ..)| *least)?;
         Some((ref_id, decay_ms))
+    }
+
+    pub fn add_levels(&mut self, table: &str) {
+        self.levels = LevelData::parse(table);
+    }
+
+    /// The EXP each level needs and what raising a mastery costs.
+    pub fn levels(&self) -> &LevelData {
+        &self.levels
     }
 
     /// The ref id of the item whose code name is `code`.
