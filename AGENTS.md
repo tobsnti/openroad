@@ -76,16 +76,25 @@
 | **MIT** | Veykril/pk2 crate, JMX-File-Editor (C# — structures portable), NVMTerrainExtractor, SRO-2DT-Editor, SR_Db2Media (skilldata cipher), JellyBitz/SilkroadLauncher (C# — launcher opcode names and download flow) | Depend on / port code and structures |
 | **GPL-3.0 / GPL-3.0-or-later** | lobot (GitLab, vSRO 1.188 bot), Mgunbatti/xSilkroad-blender-plugin | Depend on / port code and structures; name the source and its licence in the PR |
 | **GPL-2.0-only** | *(none catalogued yet)* | Treat as **No license** below: GPL-2.0-only cannot be combined into a GPL-3.0 work, so facts and field layouts only |
-| **DBAD** | florian0/SRO_DevKit, go-sro | Read/reference only for GPL-3.0 purposes |
-| **No license** (all-rights-reserved by default) | SilkroadDoc wiki, sr_formats, Silkroad-Effect-Viewer, both Blender importers, NVMEditor, threejs-pyside6, srodevs-docs, devtekve Security.cs | Learn facts and field layouts; **never copy code or text** |
-| **AGPL-3.0** | skrillax (server), RSBot | Behavior/spec reference only; **no code porting** |
+| **DBAD** | florian0/SRO_DevKit, go-sro, kahme247/AegisCore-SRO | Port code and structures, with the origin header line below |
+| **No license** (all-rights-reserved by default) | SilkroadDoc wiki, sr_formats, Silkroad-Effect-Viewer, both Blender importers, NVMEditor, threejs-pyside6, srodevs-docs, devtekve Security.cs | Use its facts (opcodes, field orders, enums, constants, formulas, behaviour), marked as below; **never copy code or text** |
+| **AGPL-3.0** | skrillax (server), RSBot, OasisBot | Port code and structures, with the origin header line below. GPL-3.0 §13 permits the combination; the AGPL's network clause then applies to it |
 | **Same-owner workspace** | sibling `sro-rs-client` docs, scripts, stub server | Adopt freely (verify headers when porting code) |
 | **Proprietary** | "Silkroad Origin" mobile remake data | Static inspection of a user-supplied install only; never redistribute, never commit; **not** v1.188 ground truth |
 
 - Same table in `CONTRIBUTING.md`, which is the source of truth for source classes.
-- The easy mistakes: **AGPL-3.0** sources are observed, never ported; **no license**
-  sources are all-rights-reserved — learn facts and field layouts, never copy code or text;
-  and **GPL-2.0-only** looks as free as GPL-3.0 but cannot be combined into this project.
+- Ported code opens with a header line naming repository, commit, file and licence, and
+  still keeps out what "What must not enter the repository" lists (the original's
+  addresses, hooks and decompiled text, SRO_DevKit's included). A header line naming a
+  class of the original takes a deliberate line in `FOREIGN_SOURCES`
+  (`scripts/check_re_addresses.py`).
+- AGPL code: the file starts with `// SPDX-License-Identifier: AGPL-3.0-only` (or the
+  source's version), its crate declares `license = "GPL-3.0-or-later AND AGPL-3.0-only"`,
+  and `deny.toml` allows that licence; every other crate stays GPL-3.0-or-later.
+- A fact from outside is a basis, not proof: mark it `[F <source>, <version>]` until a
+  capture or the original client confirms it.
+- One limit stays: code that no licence allows in a GPL-3.0 work (no licence,
+  GPL-2.0-only, decompiled from the original) is never copied; only its facts are used.
 
 ## What must not enter the repository
 - Decompiler output and everything shaped by it: pseudocode, function addresses, the

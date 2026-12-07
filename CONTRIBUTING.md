@@ -1,9 +1,10 @@
 # Contributing to OpenRoad
 
 OpenRoad is a cross-platform Rust/Bevy **clone** of the Silkroad Online v1.188 client.
-Every crate is **GPL-3.0-or-later** (`LICENSE`). That licence is why the table below
-is a merge gate rather than tribal knowledge: a single AGPL or all-rights-reserved
-copy-paste would contaminate the whole tree.
+Every crate is **GPL-3.0-or-later** (`LICENSE`); a crate with ported AGPL code adds
+AGPL-3.0 (see below). That licence is why the table below
+is a merge gate rather than tribal knowledge: one copy-paste from a source without a
+licence puts the whole tree at risk, and ported code has to say where it came from.
 
 Third-party material carries its own obligations regardless — record it in
 `THIRD-PARTY.md`, keep the upstream notice with the code, and put the licence text in
@@ -68,21 +69,37 @@ class in the PR**. The class decides what you are allowed to do with it:
 | **MIT** | Veykril/pk2 crate, JMX-File-Editor (C# — structures portable), NVMTerrainExtractor, SRO-2DT-Editor, SR_Db2Media (skilldata cipher), JellyBitz/SilkroadLauncher (C# — launcher opcode names and download flow) | Depend on / port code and structures |
 | **GPL-3.0 / GPL-3.0-or-later** | lobot (GitLab, vSRO 1.188 bot), Mgunbatti/xSilkroad-blender-plugin | Depend on / port code and structures; name the source and its licence in the PR |
 | **GPL-2.0-only** | *(none catalogued yet)* | Treat as **No license** below: GPL-2.0-only cannot be combined into a GPL-3.0 work, so facts and field layouts only |
-| **DBAD** | florian0/SRO_DevKit, go-sro | Read/reference only for GPL-3.0 purposes |
-| **No license** (all-rights-reserved by default) | SilkroadDoc wiki, sr_formats, Silkroad-Effect-Viewer, both Blender importers, NVMEditor, threejs-pyside6, srodevs-docs, devtekve Security.cs | Learn facts and field layouts; **never copy code or text** |
-| **AGPL-3.0** | skrillax (server), RSBot | Behavior/spec reference only; **no code porting** |
+| **DBAD** | florian0/SRO_DevKit, go-sro, kahme247/AegisCore-SRO | Port code and structures, with the origin header line below |
+| **No license** (all-rights-reserved by default) | SilkroadDoc wiki, sr_formats, Silkroad-Effect-Viewer, both Blender importers, NVMEditor, threejs-pyside6, srodevs-docs, devtekve Security.cs | Use its facts (opcodes, field orders, enums, constants, formulas, behaviour), marked as below; **never copy code or text** |
+| **AGPL-3.0** | skrillax (server), RSBot, OasisBot | Port code and structures, with the origin header line below. GPL-3.0 §13 permits the combination; the AGPL's network clause then applies to it |
 | **Same-owner workspace** | sibling `sro-rs-client` docs, scripts, stub server | Adopt freely (verify headers when porting code) |
 | **Proprietary** | "Silkroad Origin" mobile remake data | Static inspection of a user-supplied install only; never redistribute, never commit; **not** v1.188 ground truth |
 
 This table is the source of truth for source classes; the same table appears in
 `AGENTS.md` for agent sessions.
 
-Three classes are worth restating because they are the easy mistakes: **AGPL-3.0** sources
-(skrillax, RSBot) may be *observed*, never ported — describe behaviour in your own words
-from your own captures. **No license** sources are all-rights-reserved by default: you may
-learn a fact or a field layout from them, but you may not copy their code or their text.
-And **GPL-2.0-only** reads as free as GPL-3.0 while being the one GPL version that cannot be
-combined into this project, so it is handled like *No license*.
+**Ported code says where it came from.** A file that takes code from another project
+opens with a header line naming the repository, the commit, the file and the licence, and
+the source is recorded in `THIRD-PARTY.md` as above. Ported code follows "What this
+repository does not publish" like our own: the original's addresses, hooks and decompiled
+text do not come along with it, SRO_DevKit's included (`make addresses` counts the
+addresses). A header line that names a class of the original, as SRO_DevKit's file names
+do, takes a deliberate line in `FOREIGN_SOURCES` of `scripts/check_re_addresses.py`.
+
+**AGPL code changes its crate's licence.** A file with ported AGPL-3.0 code starts with
+`// SPDX-License-Identifier: AGPL-3.0-only` (or the source's version), its crate declares
+`license = "GPL-3.0-or-later AND AGPL-3.0-only"`, and `deny.toml` allows that licence.
+Every other crate stays GPL-3.0-or-later.
+
+**A fact from outside is a basis, not proof.** Opcodes, field orders, enums, constants,
+formulas and behaviour may be taken from any source, one without a licence included. Mark
+such a fact `[F <source>, <version>]` until a capture or the original client confirms it:
+sources written for 1.150 are often off for 1.188.
+
+**One limit stays: code that no licence allows in a GPL-3.0 work is never copied** — code
+from a source **without a licence**, under **GPL-2.0-only**, or decompiled from the
+original. Its facts may be used; its text may not, and the public repository would
+otherwise risk a takedown.
 
 ## What this repository does not publish
 
