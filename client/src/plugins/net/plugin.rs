@@ -20,6 +20,7 @@ use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::gateway::plugin::GatewayPlugin;
 use crate::plugins::net::gateway::GatewayConnection;
 use crate::plugins::net::packet_dump::PacketDump;
+use crate::plugins::net::unread::report_unread;
 use sro_net::frame::SilkroadFrame;
 use sro_net::stream::{flush_pending, next_packet, read_available, FrameStep, ReadEnd};
 
@@ -153,10 +154,15 @@ const KNOWN_IGNORED_OPCODES: &[u16] = &[0x2110, 0x3C81];
 /// invisible while a test pinned it. Reading stays lenient — the client
 /// survives where the original would not — but the first short read of each
 /// opcode warns with both lengths ([`judge_decoded`]).
+///
+/// A packet that decodes but that nothing reads is lost further on, just as
+/// quietly. This is the one place that still holds its opcode and length, so
+/// [`report_unread`] names it here; `unread` keeps its own first sightings.
 fn dispatch_packet(
     opcode: u16,
     data: Bytes,
     reported: &mut HashSet<u16>,
+    unread: &mut HashSet<u16>,
     packets: &mut MessageWriter<Packet>,
 ) {
     let len = data.len();
@@ -173,6 +179,7 @@ fn dispatch_packet(
                     );
                 }
             }
+            report_unread(opcode, len, unread);
             packets.write(packet);
         }
         Err(PacketError::UnknownOpcode(opcode)) if KNOWN_IGNORED_OPCODES.contains(&opcode) => {
@@ -210,6 +217,7 @@ fn receive_packets(
     mut packets: MessageWriter<Packet>,
     mut dump: Option<ResMut<PacketDump>>,
     mut reported: Local<HashSet<u16>>,
+    mut unread: Local<HashSet<u16>>,
 ) {
     for (entity, mut conn) in query.iter_mut() {
         let stream = conn.stream.clone();
@@ -241,7 +249,7 @@ fn receive_packets(
                     if let Some(dump) = dump.as_mut() {
                         dump.dump(opcode, &data, encrypted);
                     }
-                    dispatch_packet(opcode, data, &mut reported, &mut packets);
+                    dispatch_packet(opcode, data, &mut reported, &mut unread, &mut packets);
                     consumed += n;
                 }
                 FrameStep::Skip { consumed: n } => consumed += n,
@@ -502,6 +510,7 @@ mod tests {
     use sro_net::security::SilkroadSecurityState;
 
     use super::*;
+    use crate::plugins::net::unread::DECODED_UNREAD;
 
     /// `0x2110` is received and dropped by the original without reading its body
     /// (`00842ff0:90-92`), so it must be listed as known-and-ignored rather than
@@ -666,8 +675,8 @@ mod tests {
             .collect()
     }
 
-    /// The lines `run` logs on this thread at `info` and above.
-    fn info_lines(run: impl FnOnce()) -> Vec<String> {
+    /// The lines `run` logs on this thread at `level` and above.
+    fn log_lines(level: bevy::log::Level, run: impl FnOnce()) -> Vec<String> {
         #[derive(Clone, Default)]
         struct Lines(Arc<Mutex<Vec<u8>>>);
         impl std::io::Write for Lines {
@@ -682,7 +691,7 @@ mod tests {
         let lines = Lines::default();
         let writer = lines.clone();
         let subscriber = fmt()
-            .with_max_level(bevy::log::Level::INFO)
+            .with_max_level(level)
             .with_ansi(false)
             .with_writer(move || writer.clone())
             .finish();
@@ -705,7 +714,7 @@ mod tests {
         world.init_resource::<Time<Real>>();
         world.spawn(connection);
         queue(&sender, &[0x7046, 0x7046]);
-        let lines = info_lines(|| {
+        let lines = log_lines(bevy::log::Level::INFO, || {
             world
                 .run_system_once(send_packets)
                 .expect("send_packets runs");
@@ -715,6 +724,41 @@ mod tests {
             .filter(|line| line.contains("0x7046") && line.contains("not sent"))
             .count();
         assert_eq!(held_back, 1, "{lines:?}");
+    }
+
+    /// A decoded packet that nothing reads says so on `warn` once, with its
+    /// type and length, and only on `debug` after that. `run_system_once`
+    /// keeps the system on this thread, where the capture is.
+    #[test]
+    fn a_decoded_packet_nothing_reads_warns_once_then_drops_to_debug() {
+        // 0x34BE ServerTime is a packed u32, so any four bytes decode.
+        assert!(
+            DECODED_UNREAD.contains(&(0x34BE, "ServerTime")),
+            "0x34BE has a reader now; take another listed opcode here"
+        );
+        let (mut connection, _peer) = loopback_connection();
+        for _ in 0..2 {
+            connection.read_buf.extend(wire_frame(0x34BE, &[0; 4]));
+        }
+        let mut app = App::new();
+        app.add_message::<Packet>();
+        app.world_mut().spawn(connection);
+        let lines = log_lines(bevy::log::Level::DEBUG, || {
+            app.world_mut()
+                .run_system_once(receive_packets)
+                .expect("receive_packets runs");
+        });
+        let unread: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.contains("nothing reads"))
+            .collect();
+        assert_eq!(unread.len(), 2, "{lines:?}");
+        assert!(unread[0].contains("WARN"), "{lines:?}");
+        assert!(
+            unread[0].contains("0x34BE ServerTime (4 bytes)"),
+            "{lines:?}"
+        );
+        assert!(unread[1].contains("DEBUG"), "{lines:?}");
     }
 
     /// A held request is not sent again until its answer, an error answer
