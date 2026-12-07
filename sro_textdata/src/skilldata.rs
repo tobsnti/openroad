@@ -48,9 +48,12 @@ enum SkilldataFields {
     TargetSelectDeadBody = 33,
     ReqMastery1 = 34,
     ReqMasteryLevel1 = 36,
+    ReqStr = 38,
+    ReqInt = 39,
     ReqSkillGroup1 = 40,
     ReqSkillLevel1 = 43,
     ReqLearnSp = 46,
+    ReqLearnRace = 47,
     ReqCastWeapon1 = 50,
     ReqCastWeapon2 = 51,
     ConsumeHp = 52,
@@ -286,6 +289,17 @@ impl SkillDataRow {
     /// SP cost to learn this level (col 46).
     pub fn sp_cost(&self) -> u32 {
         self.number(SkilldataFields::ReqLearnSp as usize) as u32
+    }
+
+    /// STR and INT a character needs to learn this level (cols 38/39).
+    pub fn stat_reqs(&self) -> (u32, u32) {
+        let at = |field: SkilldataFields| self.number(field as usize) as u32;
+        (at(SkilldataFields::ReqStr), at(SkilldataFields::ReqInt))
+    }
+
+    /// Who may learn it (col 47): 0 Chinese, 1 European, 3 both.
+    pub fn race(&self) -> u8 {
+        self.number(SkilldataFields::ReqLearnRace as usize) as u8
     }
 
     /// Weapon classes (item tid4) the skill can be cast with — cols 50/51,
@@ -582,6 +596,15 @@ mod test {
         assert_eq!(row().code_name(), "SKILL_CH_COLD_BINGBYEOK_B_01");
     }
 
+    /// SKILL_CH_COLD_SHIELD_B_01 asks INT 150 (`skilldata_10000.txt:2384`);
+    /// a European row says race 1.
+    #[test]
+    fn learning_asks_stats_and_a_race() {
+        let mut shield = row();
+        (shield.0[39], shield.0[47]) = (String::from("150"), String::from("1"));
+        assert_eq!((shield.stat_reqs(), shield.race()), ((0, 150), 1));
+    }
+
     #[test]
     fn activity_classes() {
         assert!(row().is_castable());
@@ -602,6 +625,7 @@ mod test {
         assert!(row.is_learnable_root());
         assert_eq!(row.mastery_req(), Some((273, 7)));
         assert_eq!(row.sp_cost(), 2);
+        assert_eq!((row.stat_reqs(), row.race()), ((0, 0), 0));
         assert_eq!(row.skill_prereq(), None);
         assert_eq!(row.casting_time_ms(), 411);
         assert_eq!(row.reuse_delay_ms(), 3000);
