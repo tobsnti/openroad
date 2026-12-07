@@ -435,7 +435,8 @@ fn on_teleport_line(
     let request = TeleportRequest {
         npc_unique_id: line.npc_id,
         kind: 2,
-        destination_id: line.destination_id,
+        destination_id: Some(line.destination_id),
+        extra: None,
     };
     state.open_for = None;
     let Ok(conn) = conn.single() else {

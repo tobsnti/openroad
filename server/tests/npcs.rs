@@ -953,8 +953,8 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
                 died = Some(*step);
             }
             Packet::ReceiveExperience(exp) => {
-                let read = (exp.exp_origin, exp.experience, exp.sp_exp, exp.unknown);
-                assert_eq!((read, exp.tail.is_empty()), ((mob, 24, 24, 0), true));
+                let read = (exp.exp_origin, exp.experience, exp.sp_exp, exp.flags);
+                assert_eq!((read, exp.stat_points), ((mob, 24, 24, 0), None));
                 assert_eq!(Some(*step), died);
                 gained += 1;
             }
