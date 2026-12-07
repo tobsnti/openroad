@@ -14,7 +14,7 @@
 
 use bevy::prelude::*;
 
-use packets::agent::prelude::{CloseTalkRequest, TalkResponse};
+use packets::agent::prelude::{CloseTalkRequest, CloseTalkResponse, TalkResponse};
 use packets::Packet;
 
 use crate::net::connection::SilkroadConnection;
@@ -108,6 +108,22 @@ pub fn on_talk_response(mut acks: MessageReader<TalkResponse>) {
             }
             TalkResponse::Other(result) => {
                 warn!("npc talk: 0xB046 with result {result:#04x}, which the original reads as nothing more");
+            }
+        }
+    }
+}
+
+/// Log the 0xB04B answer to a close: `01`, or `02` and a u16 code, as the
+/// original reads it [V original handler].
+pub fn on_close_talk_response(mut acks: MessageReader<CloseTalkResponse>) {
+    for ack in acks.read() {
+        match ack {
+            CloseTalkResponse::Success => debug!("npc talk: 0xB04B close acknowledged"),
+            CloseTalkResponse::Failure(code) => {
+                debug!("npc talk: 0xB04B close refused (code {code:#06x})");
+            }
+            CloseTalkResponse::Unknown { result, .. } => {
+                warn!("npc talk: 0xB04B with result {result:#04x}, which the original reads as nothing more");
             }
         }
     }

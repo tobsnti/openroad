@@ -28,6 +28,7 @@ impl Plugin for NpcDialogPlugin {
                 (
                     model::on_talk_started,
                     model::on_talk_response,
+                    model::on_close_talk_response,
                     model::close_on_deselect,
                     model::close_on_walk_away,
                     ui::sync_dialog_window,
