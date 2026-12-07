@@ -8,7 +8,6 @@
 //! frame names the monster as the origin, and every full 400 SP-EXP turns into
 //! a skill point, which the client is told [V capture, peer vSRO].
 
-use bytes::Bytes;
 use packets::agent::ingame::{CharacterPointsUpdate, ReceiveExperience};
 use packets::Packet;
 
@@ -42,8 +41,10 @@ pub(crate) fn killed(world: &mut World, killer: u32, uid: u32) {
         exp_origin: uid,
         experience: i64::from(exp),
         sp_exp: u64::from(exp),
-        unknown: 0,
-        tail: Bytes::new(),
+        flags: 0,
+        cumulated: None,
+        accumulated: None,
+        stat_points: None,
     };
     world.send(session, Packet::ReceiveExperience(gained));
     if points > 0 {

@@ -109,7 +109,7 @@ pub fn on_experience_stat_points(
     mut stats: ResMut<PlayerStats>,
 ) {
     for msg in reader.read() {
-        if let Some(points) = msg.stat_points() {
+        if let Some(points) = msg.stat_points {
             if stats.stat_points != points {
                 stats.stat_points = points;
             }

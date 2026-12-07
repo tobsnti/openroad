@@ -317,7 +317,7 @@ pub fn on_experience_gain(
         // Saturating: a large/bogus server EXP value must never panic the client
         // (debug overflow-checks) — the display just clamps. See #218.
         progress.exp_offset = progress.exp_offset.saturating_add_signed(msg.experience);
-        let leveled_up = msg.stat_points().is_some();
+        let leveled_up = msg.stat_points.is_some();
         let (level, exp_offset) = apply_exp_gain(
             progress.level,
             progress.exp_offset,
@@ -478,7 +478,6 @@ mod tests {
 mod test {
     use super::*;
     use crate::assets::textdata::leveldata::LevelData;
-    use bytes::Bytes;
     use std::collections::HashMap;
 
     /// Both captured deaths happened at level 17; leveldata.txt col 1 for 17
@@ -513,8 +512,10 @@ mod test {
             exp_origin: 0x1AB80,
             experience: -3235,
             sp_exp: 0,
-            unknown: 0,
-            tail: Default::default(),
+            flags: 0,
+            cumulated: None,
+            accumulated: None,
+            stat_points: None,
         });
         app.update();
 
@@ -534,8 +535,10 @@ mod test {
             exp_origin: 0x1AB80,
             experience: -3235,
             sp_exp: 0,
-            unknown: 0,
-            tail: Default::default(),
+            flags: 0,
+            cumulated: None,
+            accumulated: None,
+            stat_points: None,
         });
         app.update();
 
@@ -555,8 +558,10 @@ mod test {
             exp_origin: 0x1AB9C,
             experience: 1_000,
             sp_exp: 23,
-            unknown: 0,
-            tail: Bytes::copy_from_slice(&51u16.to_le_bytes()),
+            flags: 0,
+            cumulated: None,
+            accumulated: None,
+            stat_points: Some(51),
         });
         app.update();
 

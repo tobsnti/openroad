@@ -2568,17 +2568,20 @@ impl From<TeleportRecallResponse> for Bytes {
     }
 }
 
-/// 0x705A — client → server "teleport me via this teleporter" (per
-/// SilkroadDoc AGENT_TELEPORT_USE). The `kind` discriminator is 2 for a
-/// designated-destination teleport; the destination is the teleportdata id as
-/// a **u32** — the 2026-08-06 playtest proved the u16 guess wrong the hard
-/// way: the server read 2 bytes past the 7-byte body and reset the
-/// connection without any 0xB05A.
+/// 0x705A — client → server "teleport me via this teleporter": the
+/// teleporter's unique id and a kind, then a u32 for kind 2 (the teleportdata
+/// id of the destination) and a u8 for kinds 3 and 5; any other kind carries
+/// nothing more [V original builder]. The original client sent kind 1 as
+/// these 5 bytes alone, `0900000001` [V capture, peer original client]. What
+/// kinds 3 and 5 and their byte mean is [U].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct TeleportRequest {
     pub npc_unique_id: u32,
     pub kind: u8,
-    pub destination_id: u32,
+    #[sro_packet(when = "kind == 2")]
+    pub destination_id: Option<u32>,
+    #[sro_packet(when = "kind == 3 || kind == 5")]
+    pub extra: Option<u8>,
 }
 
 /// 0xB05A — server → client ack for [`TeleportRequest`]. `01` is success; the
@@ -3271,13 +3274,14 @@ pub struct DropUnlocked {
 }
 
 /// 0x3056 — server → client experience delta: a gain from a kill, or the
-/// negative EXP penalty charged on death (see [`Self::experience`]). Verified against
-/// live vSRO 1.188 captures (21-byte bodies, empty tail); a level-up appends
-/// a trailing u16 that is the character's **total stat points**, NOT the new
-/// level — the values seen (3, 6, 9, 12) are 3×(level-1), i.e. the 3
-/// stat-points-per-level award (skrillax mislabels it `new_level`). The level
-/// itself is derived from the exp curve (leveldata), so this is exposed only
-/// as the stat-point total.
+/// negative EXP penalty charged on death (see [`Self::experience`]). The
+/// original reads `u32 i64 u64 u8:flags`, then a u32 when the low nibble of
+/// the flags is 1 and two when the high nibble is 1, and last the free stat
+/// points as a u16 when the gain takes the character past a level by the
+/// client's own leveldata [V original handler]. That last condition is the
+/// client's, so a frame shows it only by its length: the u16 is read when
+/// exactly two bytes are left. The vSRO server sends 21 bytes, or 23 on a
+/// level-up, with flags 0 in all 147 captured frames [V capture, peer vSRO].
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct ReceiveExperience {
     /// Unique id of the entity that provided the experience.
@@ -3289,34 +3293,51 @@ pub struct ReceiveExperience {
     pub experience: i64,
     /// Skill-experience points gained (400 sp-exp = 1 SP).
     pub sp_exp: u64,
-    /// Flag for extra trailing data (0 in all captures so far).
-    pub unknown: u8,
-    /// Raw remainder, see [`Self::stat_points`].
-    pub tail: Bytes,
-}
-
-impl ReceiveExperience {
-    /// The character's total stat points, present only when this gain caused
-    /// a level-up (its presence therefore also flags "a level-up happened").
-    /// The client applies this to the stat-point wallet in
-    /// `character_info::model::on_experience_stat_points` — required because
-    /// some servers (e.g. the reference vSRO) never send a 0x304E `StatPoints`
-    /// refresh, so without it the wallet would freeze at the login value.
-    pub fn stat_points(&self) -> Option<u16> {
-        (self.tail.len() >= 2).then(|| u16::from_le_bytes(self.tail[0..2].try_into().unwrap()))
-    }
+    /// Which of the two optional parts follow: low nibble 1 for
+    /// [`Self::cumulated`], high nibble 1 for [`Self::accumulated`].
+    pub flags: u8,
+    pub cumulated: Option<u32>,
+    /// A character id and a size.
+    pub accumulated: Option<(u32, u32)>,
+    /// The character's free stat points, present only when this gain caused
+    /// a level-up — not the new level, as skrillax names it; the captured
+    /// values are 3×(level−1). The client applies it to the stat-point wallet
+    /// (`character_info::model::on_experience_stat_points`), since the
+    /// reference vSRO never sends a 0x304E `StatPoints` refresh.
+    pub stat_points: Option<u16>,
 }
 
 impl TryFrom<Bytes> for ReceiveExperience {
     type Error = SerializationError;
     fn try_from(value: Bytes) -> Result<Self, Self::Error> {
         let mut r = Reader::new(&value);
+        let exp_origin = r.u32()?;
+        let experience = r.i64()?;
+        let sp_exp = r.u64()?;
+        let flags = r.u8()?;
+        let cumulated = ((flags & 0x0F) == 1).then(|| r.u32()).transpose()?;
+        let accumulated = match (flags & 0xF0) == 0x10 {
+            true => Some((r.u32()?, r.u32()?)),
+            false => None,
+        };
+        let stat_points = match value.len() - r.pos {
+            0 => None,
+            2 => Some(r.u16()?),
+            _ => {
+                return Err(SerializationError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "0x3056: neither nothing nor the u16 of stat points left",
+                )))
+            }
+        };
         Ok(ReceiveExperience {
-            exp_origin: r.u32()?,
-            experience: r.i64()?,
-            sp_exp: r.u64()?,
-            unknown: r.u8()?,
-            tail: value.slice(r.pos..),
+            exp_origin,
+            experience,
+            sp_exp,
+            flags,
+            cumulated,
+            accumulated,
+            stat_points,
         })
     }
 }
@@ -3327,8 +3348,17 @@ impl From<ReceiveExperience> for Bytes {
         buf.put_u32_le(p.exp_origin);
         buf.put_i64_le(p.experience);
         buf.put_u64_le(p.sp_exp);
-        buf.put_u8(p.unknown);
-        buf.extend_from_slice(&p.tail);
+        buf.put_u8(p.flags);
+        if let Some(cumulated) = p.cumulated {
+            buf.put_u32_le(cumulated);
+        }
+        if let Some((character, size)) = p.accumulated {
+            buf.put_u32_le(character);
+            buf.put_u32_le(size);
+        }
+        if let Some(points) = p.stat_points {
+            buf.put_u16_le(points);
+        }
         buf.freeze()
     }
 }
@@ -5258,7 +5288,7 @@ mod test {
         assert_eq!(decoded.exp_origin, 0x147A8);
         assert_eq!(decoded.experience, 23);
         assert_eq!(decoded.sp_exp, 119);
-        assert_eq!(decoded.stat_points(), None);
+        assert_eq!(decoded.stat_points, None);
         let back: Bytes = decoded.into();
         assert_eq!(back, wire);
 
@@ -5267,7 +5297,75 @@ mod test {
             1, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0,
         ]);
         let decoded: ReceiveExperience = wire.try_into().unwrap();
-        assert_eq!(decoded.stat_points(), Some(12));
+        assert_eq!(decoded.stat_points, Some(12));
+    }
+
+    /// A captured level-up (`packet_dump/0x3056.log`, 2026-08-12): 23 exp,
+    /// 119 sp-exp and 3 free stat points; it writes back as read.
+    #[test]
+    fn receive_experience_reads_a_captured_level_up() {
+        let wire = Bytes::from_static(&[
+            0xC0, 0x2A, 0x01, 0x00, 0x17, 0, 0, 0, 0, 0, 0, 0, 0x77, 0, 0, 0, 0, 0, 0, 0, 0, 0x03,
+            0x00,
+        ]);
+        let decoded: ReceiveExperience = wire.clone().try_into().unwrap();
+        assert_eq!(decoded.stat_points, Some(3));
+        let back: Bytes = decoded.into();
+        assert_eq!(back, wire);
+    }
+
+    /// Flags 0x11 bring both optional parts, read in the original's order
+    /// before the stat points: a u32, then a character id and a size.
+    #[test]
+    fn receive_experience_reads_both_flagged_parts_before_the_stat_points() {
+        let gain = ReceiveExperience {
+            exp_origin: 7,
+            experience: 100,
+            sp_exp: 50,
+            flags: 0x11,
+            cumulated: Some(0x0A0B_0C0D),
+            accumulated: Some((0x0102_0304, 0x0506_0708)),
+            stat_points: Some(9),
+        };
+        let wire: Bytes = gain.clone().into();
+        assert_eq!(wire.len(), 21 + 4 + 8 + 2);
+        assert_eq!(&wire[21..25], &[0x0D, 0x0C, 0x0B, 0x0A]);
+        assert_eq!(&wire[25..33], &[4, 3, 2, 1, 8, 7, 6, 5]);
+        assert_eq!(ReceiveExperience::try_from(wire).unwrap(), gain);
+    }
+
+    /// One byte left after the flagged parts is neither form the original
+    /// reads.
+    #[test]
+    fn receive_experience_refuses_a_stray_byte() {
+        let mut wire = vec![0u8; 21];
+        wire.push(0x03);
+        assert!(ReceiveExperience::try_from(Bytes::from(wire)).is_err());
+    }
+
+    /// 0x705A in the original's shapes: kind 1 alone (the original client's
+    /// captured 5 bytes), kind 2 with a u32 destination, kinds 3 and 5 with a
+    /// byte. Each reads to its end and writes back as read.
+    #[test]
+    fn a_teleport_request_carries_what_its_kind_brings() {
+        let request = |kind, destination_id, extra| TeleportRequest {
+            npc_unique_id: 9,
+            kind,
+            destination_id,
+            extra,
+        };
+        let cases: [(&[u8], TeleportRequest); 4] = [
+            (&[9, 0, 0, 0, 1], request(1, None, None)),
+            (&[9, 0, 0, 0, 2, 0x2A, 0, 0, 0], request(2, Some(42), None)),
+            (&[9, 0, 0, 0, 3, 7], request(3, None, Some(7))),
+            (&[9, 0, 0, 0, 5, 1], request(5, None, Some(1))),
+        ];
+        for (wire, expected) in cases {
+            let wire = Bytes::copy_from_slice(wire);
+            assert_eq!(TeleportRequest::try_from(wire.clone()).unwrap(), expected);
+            let back: Bytes = expected.into();
+            assert_eq!(back, wire);
+        }
     }
 
     #[test]
@@ -5284,7 +5382,7 @@ mod test {
         assert_eq!(decoded.exp_origin, 0x1AB80);
         assert_eq!(decoded.experience, -3235);
         assert_eq!(decoded.sp_exp, 0);
-        assert_eq!(decoded.stat_points(), None);
+        assert_eq!(decoded.stat_points, None);
         let back: Bytes = decoded.into();
         assert_eq!(back, wire);
     }
@@ -6132,6 +6230,6 @@ mod test {
         let decoded = ReceiveExperience::try_from(body).expect("decodes");
         assert_eq!(decoded.exp_origin, 109_440);
         assert_eq!(decoded.experience, -3235);
-        assert_eq!(decoded.stat_points(), None, "no level-up tail on a death");
+        assert_eq!(decoded.stat_points, None, "no level-up tail on a death");
     }
 }
