@@ -357,8 +357,9 @@ fn send_packets(
         for mut frame in outbound.try_iter() {
             if let Some(opcode) = frame_opcode(&frame) {
                 if !conn.response_lock.admit(opcode, now) {
-                    // dropped as quietly as the original drops it
-                    debug!("network: {opcode:#06X} still waits for its answer, not sent");
+                    // The original drops it without a word; the log says so,
+                    // so a capture shows what did not go out.
+                    info!("network: {opcode:#06X} still waits for its answer, not sent");
                     continue;
                 }
             }
@@ -493,7 +494,9 @@ mod tests {
     use std::sync::{Arc, Mutex, RwLock};
     use std::time::Duration;
 
-    use bevy::prelude::MinimalPlugins;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::log::tracing_subscriber::fmt;
+    use bevy::prelude::{MinimalPlugins, World};
     use bevy::time::TimeUpdateStrategy;
     use crossbeam::channel::Sender;
     use sro_net::security::SilkroadSecurityState;
@@ -661,6 +664,57 @@ mod tests {
             .iter()
             .map(|line| line.text.clone())
             .collect()
+    }
+
+    /// The lines `run` logs on this thread at `info` and above.
+    fn info_lines(run: impl FnOnce()) -> Vec<String> {
+        #[derive(Clone, Default)]
+        struct Lines(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Lines {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().expect("lines").extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let lines = Lines::default();
+        let writer = lines.clone();
+        let subscriber = fmt()
+            .with_max_level(bevy::log::Level::INFO)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        // `with_default` rather than `set_default`: the latter also installs the
+        // process-wide `log` bridge, and `game_scene`'s test owns the logger.
+        bevy::log::tracing::subscriber::with_default(subscriber, run);
+        let text = String::from_utf8(lines.0.lock().expect("lines").clone()).expect("utf-8");
+        text.lines().map(str::to_string).collect()
+    }
+
+    /// A frame the lock holds back is logged on `info` with its opcode. The
+    /// original drops it without a word, but a capture has to show what did
+    /// not go out: four probes once vanished from the wire and from the log.
+    /// `run_system_once` keeps the system on this thread, where the capture is.
+    #[test]
+    fn a_held_back_frame_is_logged_on_info() {
+        let (connection, _peer) = loopback_connection();
+        let sender = connection.get_sender();
+        let mut world = World::new();
+        world.init_resource::<Time<Real>>();
+        world.spawn(connection);
+        queue(&sender, &[0x7046, 0x7046]);
+        let lines = info_lines(|| {
+            world
+                .run_system_once(send_packets)
+                .expect("send_packets runs");
+        });
+        let held_back = lines
+            .iter()
+            .filter(|line| line.contains("0x7046") && line.contains("not sent"))
+            .count();
+        assert_eq!(held_back, 1, "{lines:?}");
     }
 
     /// A held request is not sent again until its answer, an error answer
