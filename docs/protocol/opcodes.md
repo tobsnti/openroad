@@ -266,9 +266,9 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0x70A2` | MasteryLearnRequest | C→S | wired | AGENT_SKILL_MASTERY_LEARN |
 | `0xB0A2` | MasteryLearnResponse | S→C | wired |  |
 | `0x7202` | SkillLevelDownRequest | C→S | wired | reset item ref `u32`, skill `u32`, new level `u8` (9 B) — the original's builder |
-| `0xB202` | MasterySkillLevelDownResponse | S→C | experimental | success returns the new (lower) skill id; failure shape [U] |
+| `0xB202` | MasterySkillLevelDownResponse | S→C | wired | success returns the new (lower) skill id; `02` + u16 code on failure |
 | `0x7203` | MasteryLevelDownRequest | C→S | wired | reset item ref `u32`, mastery `u32`, new level `u8` (9 B) — the original's builder |
-| `0xB203` | MasteryLevelDownResponse | S→C | experimental | exact mirror of 0xB0A2; failure shape [U] |
+| `0xB203` | MasteryLevelDownResponse | S→C | wired | exact mirror of 0xB0A2; `02` + u16 code on failure |
 | `0xB0BD` | BuffAdd | S→C | wired |  |
 | `0xB072` | BuffRemove | S→C | wired |  |
 | `0x3206` | BuffRemainTime | S→C | wired | `u8` sub-type: 0 = the player's own character, 8 = a named entity ([U], no body seen); any other sub-type, and any body that does not end where its fields do, is kept whole |
@@ -329,7 +329,7 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0xB05A` | TeleportResponse | S→C | wired |  |
 | `0x705B` | TransitionCastingCancelRequest | C→S | wired | cancels a teleport/transition cast in progress |
 | `0xB05B` | TransitionCastingCancelResponse | S→C | wired | ack for the cancel above |
-| `0x7059` | TeleportRecallRequest | C→S | experimental | designate a teleporter as the recall point |
+| `0x7059` | TeleportRecallRequest | C→S | wired | designate a teleporter as the recall point |
 | `0xB059` | TeleportRecallResponse | S→C | experimental | body kept whole — no parser exists in any source |
 | `0x34B5` | GameReset | S→C | wired | teleport handshake |
 | `0x34B6` | GameResetComplete | C→S | wired | client ack of 0x34B5 |
@@ -493,23 +493,23 @@ column below says per opcode which of the two it is.
 |---|---|---|---|---|
 | `0x3065` | PartyData | S→C | wired | full roster; the header is `u8 presence mask` + `u32 number` + *conditional* `u32 master_jid`/`u8 setup` — resolved against a capture: go-sro's split is right and xBot's is wrong ( |
 | `0x3864` | PartyUpdate | S→C | wired | delta, 153 frames captured; type 3 for *our own* JID means we left (the roster dismisses itself, see `net/party.rs`); type 9 (new master) body unknown |
-| `0x306E` | PartyMatchJoinResponse | C→S | experimental | C→S despite the 0x3xxx range |
-| `0x7060` | PartyCreationRequest | C→S | experimental | `unique_id` invitee-vs-self is [U] |
-| `0x7061` | PartyLeave | C→S | experimental | empty body |
-| `0x7063` | PartyKickRequest | C→S | experimental |  |
-| `0x7069` | PartyMatchCreationRequest | C→S | experimental | second u32 always 0, purpose [U] |
-| `0x706A` | PartyMatchEditedRequest | C→S | experimental | **SPEC only** — no original-client builder |
-| `0x706B` | PartyMatchDeleteRequest | C→S | experimental |  |
-| `0x706C` | PartyMatchListRequest | C→S | experimental | number shared with CLIENT_PET_DESTROY |
-| `0x706D` | PartyMatchJoinNotify | S→C | experimental | bidirectional opcode; only the S→C notify is registered |
-| `0xB069` | PartyMatchCreationResponse | S→C | experimental | **SPEC only** — no original-client parser |
-| `0xB06A` | PartyMatchEditedResponse | S→C | experimental | **SPEC only** — no original-client parser |
-| `0xB06B` | PartyMatchDeleteResponse | S→C | experimental | number present only on success |
-| `0xB06C` | PartyMatchListResponse | S→C | experimental | `race_type` semantics [U] |
+| `0x306E` | PartyMatchJoinResponse | C→S | wired | C→S despite the 0x3xxx range |
+| `0x7060` | PartyCreationRequest | C→S | wired | `unique_id` invitee-vs-self is [U] |
+| `0x7061` | PartyLeave | C→S | wired | empty body |
+| `0x7063` | PartyKickRequest | C→S | wired |  |
+| `0x7069` | PartyMatchCreationRequest | C→S | wired | second u32 always 0, purpose [U] |
+| `0x706A` | PartyMatchEditedRequest | C→S | wired | the 0x7069 body with a real party number |
+| `0x706B` | PartyMatchDeleteRequest | C→S | wired |  |
+| `0x706C` | PartyMatchListRequest | C→S | wired | number shared with CLIENT_PET_DESTROY |
+| `0x706D` | PartyMatchJoinNotify | S→C | wired | bidirectional opcode; only the S→C notify is registered |
+| `0xB069` | PartyMatchCreationResponse | S→C | wired | `01` + the match record, `02` + u16 code |
+| `0xB06A` | PartyMatchEditedResponse | S→C | wired | same shape as `0xB069` |
+| `0xB06B` | PartyMatchDeleteResponse | S→C | wired | number present only on success |
+| `0xB06C` | PartyMatchListResponse | S→C | wired | `race_type` semantics [U] |
 | `0x3068` | PartyDistribution | S→C | experimental | item handed to a member; the tail's width is the ITEM's class, read behind a resolver |
-| `0xB060` | PartyCreateResponse | S→C | experimental | the **create** ack (not the invite ack — attribution corrected); JID on success, `u16` code on failure |
-| `0xB062` | PartyInviteResponse | S→C | experimental | the invite ack; empty on success, the invitation itself is `0x3080` |
-| `0xB06D` | PartyMatchJoinAck | S→C | experimental | branches on `result == 1`, not `== 2` — both tails are `u16` |
+| `0xB060` | PartyCreateResponse | S→C | wired | the **create** ack (not the invite ack — attribution corrected); JID on success, `u16` code on failure |
+| `0xB062` | PartyInviteResponse | S→C | wired | the invite ack; empty on success, the invitation itself is `0x3080` |
+| `0xB06D` | PartyMatchJoinAck | S→C | wired | branches on `result == 1`, not `== 2` — both tails are `u16` |
 | `0xB067` | PartyJoinResponse | S→C | wired | the join ack, 11 frames captured; same shape as `0xB060`, and its success tail is **our own JID** — the id every `0x3864` delta names us by |
 
 ## Quest marks (wire only — the quest system itself is #37)
@@ -642,18 +642,18 @@ still missing from `InventoryOperationRequest`.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x3085` | ExchangeStarted | S→C | experimental | window opened; partner uid |
-| `0x3086` | ExchangePlayerConfirmed | S→C | experimental | empty body |
-| `0x3087` | ExchangeCompleted | S→C | experimental | empty body |
+| `0x3085` | ExchangeStarted | S→C | wired | window opened; partner uid |
+| `0x3086` | ExchangePlayerConfirmed | S→C | wired | empty body |
+| `0x3087` | ExchangeCompleted | S→C | wired | empty body |
 | `0x3088` | ExchangeCanceled | S→C | wired | **fixed 2 bytes, not empty**: `u16 reason` — the original *does* read it and renders it as an exchange-failed message; the server writes exactly one field. A lost field, not a decode failure. [V] |
 | `0x3089` | ExchangeGoldUpdate | S→C | wired | the leading byte is a **mode discriminator**, not an unknown: `1` = a staged **item** (`u8 slot` + the shared item block), `2` = staged **gold** (`u64`); other modes read nothing; decoded per mode (`Gold`, `Item`, `Other`). [V] |
 | `0x308C` | ExchangeItemsUpdate | S→C | experimental | partner's staged items; raw tail, resolver-decoded |
-| `0x7082` | ExchangeConfirmRequest | C→S | experimental | empty body |
-| `0x7083` | ExchangeApproveRequest | C→S | experimental | empty body |
-| `0x7084` | ExchangeExitRequest | C→S | experimental | empty body **inferred** — no original builder |
-| `0xB082` | ExchangeConfirmResponse | S→C | experimental |  |
-| `0xB083` | ExchangeApproveResponse | S→C | experimental |  |
-| `0xB084` | ExchangeExitResponse | S→C | experimental |  |
+| `0x7082` | ExchangeConfirmRequest | C→S | wired | empty body |
+| `0x7083` | ExchangeApproveRequest | C→S | wired | empty body |
+| `0x7084` | ExchangeExitRequest | C→S | wired | empty body |
+| `0xB082` | ExchangeConfirmResponse | S→C | wired |  |
+| `0xB083` | ExchangeApproveResponse | S→C | wired |  |
+| `0xB084` | ExchangeExitResponse | S→C | wired |  |
 
 ## Not yet wired
 

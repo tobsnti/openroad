@@ -207,10 +207,8 @@ pub struct ExchangeConfirmRequest;
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct ExchangeApproveRequest;
 
-/// 0x7084 — client → server: back out of the window.
-///
-/// Empty body is **inferred** — the original has no builder for this opcode.
-/// It matches its siblings, but a capture is what settles it.
+/// 0x7084 — client → server: back out of the window. Empty body, as the
+/// original builds it `[V original builder]`.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct ExchangeExitRequest;
 

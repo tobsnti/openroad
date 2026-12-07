@@ -359,11 +359,8 @@ pub struct PartyMatchCreationRequest {
     pub title: String,
 }
 
-/// 0x706A — client → server: edit an existing match entry.
-///
-/// **SPEC, unverified**: the original client has an enum entry but no builder,
-/// so this shape comes from go-sro's `matching_update_handler` alone. It is the
-/// 0x7069 body with a real party number. Resolve with `packet_dump/0x706A.log`.
+/// 0x706A — client → server: edit an existing match entry. The 0x7069 body
+/// with a real party number, as the original builds it `[V original builder]`.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PartyMatchEditedRequest {
     pub party_number: u32,
