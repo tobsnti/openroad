@@ -11,7 +11,7 @@
 use packets::Packet;
 
 use crate::world::{Reason, SessionId, World};
-use crate::{bag, chat, combat, consignment, join, lobby, movement, npc, storage};
+use crate::{bag, chat, combat, consignment, join, lobby, movement, npc, progress, storage};
 
 pub enum Handling {
     Locked {
@@ -41,6 +41,7 @@ pub fn handling(opcode: u16) -> Option<Handling> {
         0x7034 => Handling::Answer(bag::operation),
         0x704C => Handling::Answer(bag::use_item),
         0x703C => Handling::Answer(storage::open),
+        0x7050 | 0x7051 => Handling::Answer(progress::raise_stat),
         0x750E => Handling::Answer(consignment::list),
         _ => return None,
     })

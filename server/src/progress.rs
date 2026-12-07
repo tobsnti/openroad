@@ -16,13 +16,14 @@
 
 use packets::agent::ingame::{
     CharacterPointsUpdate, CharacterStatsUpdate, EntityBarsUpdate, EntityLevelUp,
-    ReceiveExperience, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_LEVEL_UP,
+    IncreaseIntResponse, IncreaseStrResponse, ReceiveExperience, BARS_FLAG_HP, BARS_FLAG_MP,
+    BARS_SOURCE_LEVEL_UP,
 };
 use packets::Packet;
 use sro_textdata::leveldata::{max_hp_or_mp, LevelData};
 
 use crate::store::Character;
-use crate::world::World;
+use crate::world::{Phase, Reason, SessionId, World};
 
 /// The highest level: the original's 0x3056 builder compares the level with
 /// 110 [V original server].
@@ -35,6 +36,10 @@ const STAT_POINTS_PER_LEVEL: u16 = 3;
 /// SP-EXP per skill point (0x304E 2 followed exactly the 68 of 147 EXP frames
 /// that took the SP-EXP past a multiple of 400) [V capture, peer vSRO].
 const SP_EXP_PER_POINT: u32 = 400;
+
+/// The original server's answer to a stat point when none is free (decision
+/// 0005) [V original handler].
+const NO_STAT_POINT: u16 = 0x7406;
 
 /// A gain worked out: the EXP of each 0x3056 and whether it ends in a level-up,
 /// and the level and EXP the character has afterwards.
@@ -157,6 +162,52 @@ pub fn gain(world: &mut World, uid: u32, origin: u32, exp: u32, sp_exp: u32) -> 
 pub fn grant(world: &mut World, uid: u32, exp: u32) -> Option<(bool, u8)> {
     let risen = gain(world, uid, uid, exp, 0)?;
     Some((risen, world.player(uid)?.character.level))
+}
+
+/// 0x7050 and 0x7051: a free stat point on STR or INT. The vSRO server sends
+/// the new values (0x303D) and then a bare `01`, 15 and 21 ms later (2 of 2,
+/// both STR) [V capture, peer vSRO]. HP and MP stay where they are; only their
+/// maximum grows. Without a free point the answer is `02` with 0x7406.
+pub(crate) fn raise_stat(
+    world: &mut World,
+    session: SessionId,
+    packet: Packet,
+) -> Result<(), Reason> {
+    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
+        return Err(Reason::NotHandled);
+    };
+    let strength = matches!(packet, Packet::IncreaseStrRequest(_));
+    let c = &mut world
+        .player_mut(uid)
+        .expect("a character in the game has a player")
+        .character;
+    let raised = (c.stat_points > 0).then(|| {
+        c.stat_points -= 1;
+        if strength {
+            c.strength += 1;
+        } else {
+            c.intellect += 1;
+        }
+        values(c)
+    });
+    let ok = raised.is_some();
+    if let Some(values) = raised {
+        world.send(session, Packet::CharacterStatsUpdate(values));
+    }
+    world.send(
+        session,
+        match (strength, ok) {
+            (true, true) => Packet::IncreaseStrResponse(IncreaseStrResponse::Success),
+            (true, false) => {
+                Packet::IncreaseStrResponse(IncreaseStrResponse::Failure(NO_STAT_POINT))
+            }
+            (false, true) => Packet::IncreaseIntResponse(IncreaseIntResponse::Success),
+            (false, false) => {
+                Packet::IncreaseIntResponse(IncreaseIntResponse::Failure(NO_STAT_POINT))
+            }
+        },
+    );
+    Ok(())
 }
 
 /// The character's maximum HP and MP ([`max_hp_or_mp`]).
