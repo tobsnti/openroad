@@ -22,6 +22,7 @@ fn hero() -> Character {
         ref_id: 1907,
         scale: 0x22,
         level: 10,
+        max_level: 10,
         exp: 0,
         skill_exp: 0,
         gold: 0,
