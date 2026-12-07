@@ -293,6 +293,13 @@ fn a_wrong_fixture_value_ends_the_server_with_its_key() {
     wrong["charakter_b"]["ref"] = json!("x");
     let stderr = ended_by("wrong", &wrong);
     assert!(stderr.contains("charakter_b.ref"), "{stderr}");
+    let mut foreign = bench_fixture();
+    foreign["charakter"]["meisterschaften"] = json!([{"id": 13, "stufe": 1}]);
+    let stderr = ended_by("foreign-mastery", &foreign);
+    assert!(
+        stderr.contains("charakter.meisterschaften[0].id 13"),
+        "{stderr}"
+    );
 }
 
 /// The log names the seed of the world's chance, the one `BENCH_WORLD_SEED`

@@ -4,13 +4,14 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use packets::agent::ingame::{
-    CharacterStatsUpdate, IncreaseIntRequest, IncreaseStrRequest, IncreaseStrResponse,
+    CharacterPointsUpdate, CharacterStatsUpdate, IncreaseIntRequest, IncreaseStrRequest,
+    IncreaseStrResponse, MasteryLearnRequest, MasteryLearnResponse,
 };
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
 use packets::Packet;
 use server::refdata::RefData;
 use server::store::{login, Character, MemoryStore, Position, Store};
-use server::world::{Phase, SessionId, World};
+use server::world::{Event, Phase, Reason, SessionId, World};
 
 /// Level 10 with STR and INT 20 and one free stat point.
 fn hero() -> Character {
@@ -45,9 +46,11 @@ fn hero() -> Character {
 }
 
 /// `hero` in the game, in a world that knows its model (1907, a player's,
-/// with its speeds); what its client was sent so far is dropped.
-fn entered(hero: Character) -> (World, SessionId, u32) {
+/// with its speeds) and the leveldata rows `levels`; what its client was sent
+/// and what was reported so far is dropped.
+fn entered(hero: Character, levels: &str) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
+    refdata.add_levels(levels);
     let mut row = vec![String::from("0"); 48];
     (row[1], row[9], row[10], row[46], row[47]) = (
         "1907".into(),
@@ -86,6 +89,7 @@ fn entered(hero: Character) -> (World, SessionId, u32) {
     send(&mut world, s, Packet::CharacterJoinRequest(join));
     world.receive(s, 0x3012, Bytes::new());
     world.take_frames(s);
+    world.take_events();
     let Some(Phase::Game { uid, .. }) = world.phase(s) else {
         panic!("Hero is in the game");
     };
@@ -113,7 +117,7 @@ fn wire(packet: Packet) -> (u16, Vec<u8>) {
 /// is answered `02` with the original's 0x7406 and nothing else.
 #[test]
 fn a_free_point_raises_str_and_then_none_is_left() {
-    let (mut world, s, uid) = entered(hero());
+    let (mut world, s, uid) = entered(hero(), "");
     send(
         &mut world,
         s,
@@ -149,4 +153,78 @@ fn a_free_point_raises_str_and_then_none_is_left() {
         (c.strength, c.intellect, c.stat_points, c.hp),
         (21, 20, 0, 239)
     );
+}
+
+fn raise(
+    world: &mut World,
+    session: SessionId,
+    mastery_id: u32,
+    amount: u8,
+) -> Vec<(u16, Vec<u8>)> {
+    let request = MasteryLearnRequest { mastery_id, amount };
+    send(world, session, Packet::MasteryLearnRequest(request));
+    frames(world, session)
+}
+
+fn mastery_refused(code: u16) -> Vec<(u16, Vec<u8>)> {
+    vec![wire(Packet::MasteryLearnResponse(
+        MasteryLearnResponse::Failure(code),
+    ))]
+}
+
+/// The original's rules for a mastery level [V original server], at level 10
+/// with 5 SP: Bicheon (257) from 5 to 6 costs 4 (`leveldata.txt:6`) and leaves
+/// 1, too few for 7 (5, `leveldata.txt:7`); 258 at 10 may not pass the level;
+/// 0x0D is none of the character's; a request for two levels is refused
+/// unread.
+#[test]
+fn a_mastery_rises_one_level_by_the_originals_rules() {
+    let hero = Character {
+        skill_points: 5,
+        masteries: vec![(257, 5), (258, 10), (259, 0)],
+        ..hero()
+    };
+    let (mut world, s, uid) = entered(hero, "6\t5640\t4\r\n7\t9048\t5\r\n");
+    let sp = CharacterPointsUpdate::Sp {
+        amount: 1,
+        display: 0,
+    };
+    let up = MasteryLearnResponse::Success {
+        mastery_id: 257,
+        new_level: 6,
+    };
+    let raised = [
+        wire(Packet::CharacterPointsUpdate(sp)),
+        wire(Packet::MasteryLearnResponse(up)),
+    ];
+    assert_eq!(raise(&mut world, s, 257, 1), raised);
+    assert_eq!(raise(&mut world, s, 257, 1), mastery_refused(0x3802));
+    assert_eq!(raise(&mut world, s, 258, 1), mastery_refused(0x3804));
+    assert_eq!(raise(&mut world, s, 0x0D, 1), mastery_refused(0x3801));
+    assert_eq!(raise(&mut world, s, 259, 2), []);
+    let unread = Event::Rejected {
+        session: s,
+        opcode: 0x70A2,
+        len: 5,
+        reason: Reason::NotHandled,
+    };
+    assert_eq!(world.take_events(), [unread]);
+    let c = &world.player(uid).unwrap().character;
+    assert_eq!(
+        (c.skill_points, &c.masteries[..]),
+        (1, &[(257, 6), (258, 10), (259, 0)][..])
+    );
+}
+
+/// A Chinese character's masteries add up to 330 at most [V original server].
+#[test]
+fn the_masteries_of_a_chinese_character_add_up_to_330_at_most() {
+    let hero = Character {
+        level: 110,
+        skill_points: 1000,
+        masteries: vec![(257, 110), (258, 110), (259, 110), (273, 0)],
+        ..hero()
+    };
+    let (mut world, s, _) = entered(hero, "1\t118\t1\r\n");
+    assert_eq!(raise(&mut world, s, 273, 1), mastery_refused(0x3805));
 }
