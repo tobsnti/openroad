@@ -94,26 +94,20 @@ pub fn on_talk_started(mut started: MessageReader<TalkStarted>, mut state: ResMu
     }
 }
 
-/// Log the 0xB046 ack. Known codes on the reference server (capture-verified
-/// 2026-08-06): success `01 01` (tail = echoed talk flag), `02 0500` = too
-/// far away, `02 0b1c` = a talk session is already open server-side.
+/// Log the 0xB046 answer. The vSRO server answers `01 01` (the echoed option),
+/// `02 0500` (too far away) or `02 0b1c` (a talk is already open server-side)
+/// [V capture, peer vSRO].
 pub fn on_talk_response(mut acks: MessageReader<TalkResponse>) {
     for ack in acks.read() {
         match ack {
-            TalkResponse::Success { tail } => {
-                debug!(
-                    "npc talk: 0xB046 success (tail {})",
-                    packets::hexdump(tail, 16)
-                );
+            TalkResponse::Success { talk_id, extra } => {
+                debug!("npc talk: 0xB046 success (option {talk_id:#04x}, extra {extra:?})");
             }
             TalkResponse::Failure(code) => {
                 debug!("npc talk: 0xB046 rejection (code {code:#06x})");
             }
-            TalkResponse::Unknown { result, tail } => {
-                warn!(
-                    "npc talk: unknown 0xB046 shape result={result:#04x} tail={} — capture for decode",
-                    packets::hexdump(tail, 16)
-                );
+            TalkResponse::Other(result) => {
+                warn!("npc talk: 0xB046 with result {result:#04x}, which the original reads as nothing more");
             }
         }
     }

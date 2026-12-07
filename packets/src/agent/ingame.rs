@@ -2466,10 +2466,10 @@ stat_ack_wire!(IncreaseIntResponse);
 
 // --- NPC talk (0x7046/0xB046, 0x704B/0xB04B) --------------------------------
 //
-// 0x7046 and 0x704B capture-VERIFIED on vSRO 1.188 (2026-08-06): the talk
-// acks `01` plus the echoed talk flag, with errors `02 0500` (out of range /
-// unselected) and `02 0b1c` (session already open — cleared by sending the
-// close first); the close acks a bare `01` (docs/net-npc-talk-0x7046.md).
+// The vSRO server acks a talk with `01` and the echoed talk option, refuses it
+// with `02 0500` (out of range or not selected) or `02 0b1c` (a talk is
+// already open; closing it first clears that), and acks the close with a bare
+// `01` [V capture, peer vSRO].
 
 /// 0x7046 — client → server "start talking to this NPC" (flag 1 = open the
 /// talk dialog).
@@ -2479,35 +2479,36 @@ pub struct TalkRequest {
     pub talk_flag: u8,
 }
 
-/// 0xB046 — server → client ack for [`TalkRequest`]. Only the result byte is
-/// interpreted; a success' payload (if any) stays raw until captured.
+/// Talk option 0x0C, the one whose success carries a byte more.
+pub const TALK_OPTION_WITH_EXTRA: u8 = 0x0C;
+
+/// 0xB046 — server → client answer to [`TalkRequest`], read as the original
+/// reads it [V original handler]: result 1 is followed by the talk option and,
+/// for option 0x0C only, one byte more; result 2 by a u16 code; any other
+/// result by nothing. The dialog itself is not in this answer. What the extra
+/// byte means is [U].
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum TalkResponse {
-    Success { tail: Bytes },
+    Success { talk_id: u8, extra: Option<u8> },
     Failure(u16),
-    Unknown { result: u8, tail: Bytes },
+    Other(u8),
 }
 
 impl TryFrom<Bytes> for TalkResponse {
     type Error = SerializationError;
     fn try_from(value: Bytes) -> Result<Self, Self::Error> {
         let mut r = Reader::new(&value);
-        let result = r.u8()?;
-        Ok(match result {
-            1 => TalkResponse::Success {
-                tail: value.slice(1..),
-            },
-            2 => match r.u16() {
-                Ok(code) if r.pos == value.len() => TalkResponse::Failure(code),
-                _ => TalkResponse::Unknown {
-                    result,
-                    tail: value.slice(1..),
-                },
-            },
-            _ => TalkResponse::Unknown {
-                result,
-                tail: value.slice(1..),
-            },
+        Ok(match r.u8()? {
+            1 => {
+                let talk_id = r.u8()?;
+                let extra = match talk_id {
+                    TALK_OPTION_WITH_EXTRA => Some(r.u8()?),
+                    _ => None,
+                };
+                TalkResponse::Success { talk_id, extra }
+            }
+            2 => TalkResponse::Failure(r.u16()?),
+            result => TalkResponse::Other(result),
         })
     }
 }
@@ -2516,18 +2517,18 @@ impl From<TalkResponse> for Bytes {
     fn from(p: TalkResponse) -> Self {
         let mut buf = BytesMut::new();
         match p {
-            TalkResponse::Success { tail } => {
+            TalkResponse::Success { talk_id, extra } => {
                 buf.put_u8(1);
-                buf.extend_from_slice(&tail);
+                buf.put_u8(talk_id);
+                if let Some(extra) = extra {
+                    buf.put_u8(extra);
+                }
             }
             TalkResponse::Failure(code) => {
                 buf.put_u8(2);
                 buf.put_u16_le(code);
             }
-            TalkResponse::Unknown { result, tail } => {
-                buf.put_u8(result);
-                buf.extend_from_slice(&tail);
-            }
+            TalkResponse::Other(result) => buf.put_u8(result),
         }
         buf.freeze()
     }
@@ -3695,6 +3696,38 @@ empty_packet!(GroupEntitySpawnEnd);
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// 0xB046 in the original's shapes: a success echoes the option, and only
+    /// option 0x0C carries a byte more; a refusal is a u16; any other result
+    /// is the byte alone. Each frame reads to its end and writes back as read.
+    #[test]
+    fn a_talk_answer_reads_as_the_original_reads_it() {
+        for (body, want) in [
+            (
+                &[0x01, 0x01][..],
+                TalkResponse::Success {
+                    talk_id: 1,
+                    extra: None,
+                },
+            ),
+            (
+                &[0x01, 0x0C, 0x00][..],
+                TalkResponse::Success {
+                    talk_id: 0x0C,
+                    extra: Some(0),
+                },
+            ),
+            (&[0x02, 0x00, 0x05][..], TalkResponse::Failure(0x0500)),
+            (&[0x03][..], TalkResponse::Other(3)),
+        ] {
+            let read = TalkResponse::try_from(Bytes::copy_from_slice(body)).unwrap();
+            assert_eq!(read, want, "{body:02x?}");
+            let back: Bytes = read.into();
+            assert_eq!(back.as_ref(), body);
+        }
+        // option 0x0C without its byte is short, as the original would read past it
+        assert!(TalkResponse::try_from(Bytes::from_static(&[0x01, 0x0C])).is_err());
+    }
 
     #[test]
     fn celestial_position_roundtrips() {
