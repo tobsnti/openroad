@@ -46,8 +46,8 @@ pub struct LoginError {
 }
 
 /// The `0xA102` failure reasons, named from the login-UI pump's switch
-/// (`corpus/client-dec/0086bfc0_FUN_0086bfc0.c:236-443`). The pump switches on
-/// an internal id that is the wire `error_code` **+ 1** `[S]`, anchored by the
+/// [V original handler]. The pump switches on
+/// an internal id that is the wire `error_code` **+ 1** `[U]`, anchored by the
 /// three arms we already modelled: arm 2 is the password error (wire `1`), arm
 /// 3 the blocked/ban arm (wire `2`), arm 4 `UIO_MSG_ERROR_OVERLAP` — "already
 /// connected" — (wire `3`). See `docs/net-login-gateway.md` for the full table
@@ -69,7 +69,7 @@ pub enum LoginFailure {
     AlreadyConnected,
     /// `4`, `6`, `7`, `8`, `9` — five distinct server-connect failures that
     /// share one UI string. The client renders the raw id alongside it
-    /// (`FUN_00861890(..., 0x43, id)`, `:415`), so the code is kept.
+    /// [V original handler], so the code is kept.
     ServerConnect(u8),
     /// `5` — the server is busy.
     ServerBusy,
@@ -90,7 +90,7 @@ pub enum LoginFailure {
     Unknown(u8),
 }
 
-/// The `block_type` of an `error_code == 2` failure (`:257-403`). Only `1`
+/// The `block_type` of an `error_code == 2` failure [V original handler]. Only `1`
 /// carries a payload.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AccountBlock {
@@ -242,7 +242,7 @@ pub fn login_error_text(code: u8) -> Option<(&'static str, &'static str)> {
 /// `02 01 06 00 00 00 01 00 00 00` — `result 2`, `error_code 1`, then **two
 /// `u32`s, max before cur**, which is the layout below. The binary only shows
 /// the *internal* form — one `u32` split `lo16`/`hi16` into the two format
-/// arguments (`FUN_0086bfc0:243-255`) — so that form is not what travels, and
+/// arguments [V original handler] — so that form is not what travels, and
 /// the open question in #465 is answered rather than guessed at.
 #[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct WrongAttempt {
@@ -349,14 +349,13 @@ mod tests {
     /// `WrongAttempt` fields without checking that the body carries them. Fed
     /// a two-byte `0x0201` through `sro_proxy --replace-s2c`, v1.188
     /// (`sro_client.exe`, display "Ver 1.208", Windows 10.0 build 19045) dies
-    /// with `0xc0000005 ACCESS_VIOLATION`, **writing to `0x00000000`**, at
-    /// `0x004b3bc1` (`FUN_004b3ba0+0x21`) — minidump
+    /// with `0xc0000005 ACCESS_VIOLATION`, **writing to `0x00000000`** — minidump
     /// `capture-orig/a102-form-d.dmp`, one minute after the frame at
     /// 07:43:07 UTC on 2026-09-29.
     ///
     /// It is not one bad branch either: the same shape sits behind the weather
     /// opcode, where a one-byte `0x3809` body kills the same build at
-    /// `0x00830dda` (`FUN_00830da0+0x3a`, also a write to null — minidumps
+    /// another site (also a write to null — minidumps
     /// `probeA.dmp` / `probeA2.dmp`, bit-identical). See
     /// `agent::ingame::tests::a_short_weather_body_is_refused` for that half.
     ///
@@ -422,7 +421,7 @@ mod tests {
 
     /// #465: the client modelled `1` and `2` and nothing else, so `3`..=`0xF`
     /// rendered nothing. All 15 codes from the UI pump's switch
-    /// (`FUN_0086bfc0:236-443`) are now named, and anything else degrades to
+    /// [V original handler] are now named, and anything else degrades to
     /// `Unknown` instead of being silently dropped.
     #[test]
     fn every_login_error_code_is_classified() {
@@ -500,7 +499,7 @@ mod tests {
     }
 
     /// The payload-bearing arms keep their sub-struct, and the three
-    /// no-payload block types (`:382-403`) are represented.
+    /// no-payload block types are represented.
     #[test]
     fn block_types_and_payload_arms_survive_classification() {
         let attempt = WrongAttempt {

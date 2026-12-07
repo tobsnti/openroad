@@ -26,15 +26,15 @@ use sro_macro_derive::*;
 /// The one guild-war error code recovered from both sides of the wire: the
 /// client special-cases it with `UIIT_CTL_GUILDWAR_NOTCOMPENSATION` and the
 /// server writes it when the compensation value is `<= 0`
-/// (`FUN_005c72a0 @5c72d2`).
+/// [V original server].
 pub const GUILD_WAR_NO_COMPENSATION: u16 = 0x4C45;
 
 /// 0x30EF — server → client: add or remove a guild from the client's
 /// **guild-relation set**.
 ///
-/// Despite the inherited name "entity update", the handler `FUN_0088a770` keys a
+/// Despite the inherited name "entity update", the original handler keys a
 /// global red-black tree by *guild id*, not by entity uid: the same set is
-/// queried elsewhere as `FUN_00469e00(it, guild + 0x30)`, and `+0x30` is where
+/// queried elsewhere with one field of the guild object, and that field is where
 /// the guild id lives (it is the `%u` in the `"G%u_%u_%u.crb"` crest filename).
 /// So one packet affects every member of that guild.
 ///
@@ -55,7 +55,7 @@ impl GuildRelationUpdate {
 }
 
 /// 0x70FF — client → server: update a member's siege authority.
-/// Builder `FUN_0081f9e0@23`, body `b4 b1`.
+/// Body `b4 b1` [V original builder].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct SiegeAuthorityUpdateRequest {
     /// [U] — verbatim; the builder gives the width, nothing names it.
@@ -65,7 +65,7 @@ pub struct SiegeAuthorityUpdateRequest {
 }
 
 /// 0x7110 — client → server: declare a guild war.
-/// Builder `FUN_00824a30@45`, body `strS b1 b4 b1 b4`.
+/// Body `strS b1 b4 b1 b4` [V original builder].
 ///
 /// The only request in the guild family with a mixed body, and the only one that
 /// names anything: the string is the opposing guild, which is how the original's
@@ -83,7 +83,7 @@ pub struct GuildWarStartRequest {
     pub unk_u32_01: u32,
 }
 
-/// 0x7112 — client → server: end a guild war. Builder `FUN_00820540@23`, `b4`.
+/// 0x7112 — client → server: end a guild war. Body `b4` [V original builder].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildWarEndRequest {
     /// [U] — verbatim.
@@ -91,7 +91,7 @@ pub struct GuildWarEndRequest {
 }
 
 /// 0x7114 — client → server: claim the war compensation.
-/// Builder `FUN_00820600@23`, `b4`.
+/// Body `b4` [V original builder].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildWarRewardRequest {
     /// [U] — verbatim.
@@ -99,7 +99,7 @@ pub struct GuildWarRewardRequest {
 }
 
 guild_op_ack! {
-    /// 0xB110 — ack for [`GuildWarStartRequest`], handler `FUN_00881ec0`.
+    /// 0xB110 — ack for [`GuildWarStartRequest`] [V original handler].
     ///
     /// Its tail runs **unconditionally**: the war-declaration dialog is torn
     /// down whether the request succeeded or failed. A consumer should close the
@@ -108,17 +108,17 @@ guild_op_ack! {
 }
 
 guild_op_ack! {
-    /// 0xB112 — ack for [`GuildWarEndRequest`], handler `FUN_00881f30`.
+    /// 0xB112 — ack for [`GuildWarEndRequest`] [V original handler].
     GuildWarEndAck when "result == 2"
 }
 
-/// 0xB114 — ack for [`GuildWarRewardRequest`], handler `FUN_00885ae0`.
+/// 0xB114 — ack for [`GuildWarRewardRequest`] [V original handler].
 ///
 /// The one war ack with a payload, and the one field in this family that a
-/// server decompile names outright: `FUN_005c72a0` loads the compensation value,
+/// server of the original names outright: it loads the compensation value,
 /// refuses with [`GUILD_WAR_NO_COMPENSATION`] when it is `<= 0`, and otherwise
 /// writes `u8 result = 1` followed by that `u32`. Reader and writer agree,
-/// including the error constant.
+/// including the error constant [V original server].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildWarRewardAck {
     pub result: u8,
@@ -152,12 +152,11 @@ impl GuildWarRewardAck {
 /// decoder that reads a fixed record length loses the rest of the list.
 ///
 /// Measured in our own binary. The client registers the pair itself
-/// (`MOV [ESP+0xC], 0x3109` at `0x008713C3`, `MOV [ESP+0x10], 0x0087FD90` right
-/// after), the handler hands the stream to `0x0099AB20`, and that reads the
-/// `u8` count and then calls the record reader `0x0087FF10` once per entry. The
-/// gate is explicit in both halves: `CMP DWORD [ESI], 0` / `JE` ends the record
-/// reader after its first `u32`, and `CMP [ESP+0x1C], EBX` / `JNE` in the
-/// caller is what decides whether the name is read at all.
+/// (opcode 0x3109 next to its handler), the handler hands the stream to a
+/// list reader, and that reads the `u8` count and then calls the record
+/// reader once per entry. The gate is explicit in both halves: a test of the
+/// leading `u32` against zero ends the record reader after it, and a test in
+/// the caller is what decides whether the name is read at all.
 ///
 /// Field *meanings* are not readable from the reader — it stores the record and
 /// hands it on whole — so everything but the structural count keeps an `unk_*`
