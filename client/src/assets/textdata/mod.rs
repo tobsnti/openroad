@@ -42,7 +42,7 @@ pub mod effectsound;
 pub mod gameguide;
 pub use sro_textdata::itemdata;
 pub mod job;
-pub mod leveldata;
+pub use sro_textdata::leveldata;
 pub mod magicoption;
 pub mod magicoptionassign;
 pub mod mallmenu;
@@ -426,26 +426,7 @@ impl AssetLoader for TextdataLoader {
         } else if file_stem.starts_with("skillgroup") {
             Ok(Textdata::SkillGroups(SkillGroupTable::parse(&content)))
         } else if file_stem.starts_with("leveldata") {
-            // level \t exp-to-advance-from-this-level \t mastery-up SP cost
-            // \t <job/pet columns ...> (first row is level 1; see LevelData
-            // for the keying)
-            let mut data = LevelData::default();
-            for l in content
-                .lines()
-                .map(|l| l.split("\t").map(String::from).collect::<Vec<String>>())
-                .filter(|l| l.len() > 2)
-            {
-                let Ok(level) = l[0].parse::<u8>() else {
-                    continue;
-                };
-                if let Ok(exp) = l[1].parse::<u64>() {
-                    data.exp.insert(level, exp);
-                }
-                if let Ok(sp) = l[2].parse::<u32>() {
-                    data.mastery_sp.insert(level, sp);
-                }
-            }
-            Ok(Textdata::LevelData(data))
+            Ok(Textdata::LevelData(LevelData::parse(&content)))
         } else if file_stem.starts_with("magicoptionassign") {
             // Before the `magicoption` arm on purpose: that one is a prefix of
             // this name, so the shorter test would eat this file and parse its
