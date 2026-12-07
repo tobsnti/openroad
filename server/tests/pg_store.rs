@@ -65,6 +65,7 @@ fn hero() -> Character {
         mp: 512,
         inventory_size: 45,
         masteries: vec![(257, 1), (258, 0), (273, 4)],
+        skills: Vec::new(),
         position: Position {
             region: 25000,
             x: 969.25,

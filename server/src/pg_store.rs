@@ -195,6 +195,7 @@ fn read_characters(
                 masteries: of_this
                     .map(|m| (wire(m.get::<_, i64>(1)), wire(m.get::<_, i16>(2))))
                     .collect(),
+                skills: Vec::new(),
                 position: Position {
                     region: wire(r.get::<_, i32>("region")),
                     x: r.get("x"),

@@ -39,6 +39,7 @@ fn character(name: &str, region: u16) -> Character {
         mp: 1000,
         inventory_size: 109,
         masteries: Vec::new(),
+        skills: Vec::new(),
         position: Position {
             region,
             x: 969.0,
