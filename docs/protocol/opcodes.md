@@ -216,10 +216,10 @@ shapes are unverified (see the struct docs in `agent/ingame.rs`).
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x3153` | SilkUpdate | S→C | experimental | account silks `{own, gift, point}` (u32×3); capture-verified; kept in `net::silk::SilkBalance` and reported as a chat line when it changes. The original's surface is the mall's My-Info pane (`resinfo/ifitemmallmyinfo.txt:120,139,158`); that window waits on a purchase opcode, which is [U] |
+| `0x3153` | SilkUpdate | S→C | wired | account silks `{own, gift, point}` (u32×3); capture-verified; kept in `net::silk::SilkBalance` and reported as a chat line when it changes. The original's surface is the mall's My-Info pane (`resinfo/ifitemmallmyinfo.txt:120,139,158`); that window waits on a purchase opcode, which is [U] |
 | `0x3809` | WeatherUpdate | S→C | experimental | `{weather_type, intensity}` (u8×2); EP-27 (environment/weather) |
-| `0x3305` | FriendListInfo | S→C | experimental | friend roster; captured empty; EP-32 / #154 (social) |
-| `0x3077` | CharacterFinished | S→C | experimental | join-time cooldown replay (item + skill lists); captured empty; EP-07 |
+| `0x3305` | FriendListInfo | S→C | wired | friend roster; captured empty; EP-32 / #154 (social) |
+| `0x3077` | CharacterFinished | S→C | wired | join-time cooldown replay (item + skill lists); captured empty; EP-07 |
 
 ## Invites & petitions
 
@@ -269,7 +269,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0xB202` | MasterySkillLevelDownResponse | S→C | wired | success returns the new (lower) skill id; `02` + u16 code on failure |
 | `0x7203` | MasteryLevelDownRequest | C→S | wired | reset item ref `u32`, mastery `u32`, new level `u8` (9 B) — the original's builder |
 | `0xB203` | MasteryLevelDownResponse | S→C | wired | exact mirror of 0xB0A2; `02` + u16 code on failure |
-| `0xB0BD` | BuffAdd | S→C | wired |  |
+| `0xB0BD` | BuffAdd | S→C | wired | target, skill, instance id, then by the skill's params an u8 (`efta`), an u32 (`getv` + `RPBU`/`STDU`/`DTDR`) and an u32 (`hitm`); kept whole |
 | `0xB072` | BuffRemove | S→C | wired |  |
 | `0x3206` | BuffRemainTime | S→C | wired | `u8` sub-type: 0 = the player's own character, 8 = a named entity ([U], no body seen); any other sub-type, and any body that does not end where its fields do, is kept whole |
 
@@ -372,7 +372,7 @@ The record arrives chunked (BEGIN → DATA… → END) and is parsed once assemb
 | `0x30FF` | GuildPlayerLog | S→C | wired | **the original does have a parser** — : `u32 gid`, `u32 guild_id`, `u16+N guild name`, then **only if the name length ≠ 0** (`:80`) `u16+M grant name`, `u32 crest rev`, `u32 union id`, `u32 union crest rev`, `u8 fortress position` (a **bit-valued** enum: 1 commander, 2 sub-commander, 4 battle-manager, 8 product-manager, 0x10 trainer-manager, 0x20 engineer) and `u8 relation flag`. It is a guild-tag update, not an activity log. [V] |
 | `0x38F5` | GuildUpdate | S→C | experimental | `update_type` only; per-type payload raw |
 | `0xB0F0` | GuildCreatedData | S→C | experimental | success + the same record inline |
-| `0x70F9` | GuildNoticeEditRequest | C→S | experimental | title + message |
+| `0x70F9` | GuildNoticeEditRequest | C→S | wired | title + message |
 
 ### Guild lifecycle & membership
 
@@ -387,20 +387,20 @@ original's reader *and* writer; no `packet_dump/` sample exists, so all are
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x3100` | EntityGuildRemove | S→C | experimental | bare `u32` entity id; one per member while disbanding |
-| `0xB0F1` | GuildDisbandAck | S→C | experimental | shared ack form; disband vs leave is [S], see the doc |
-| `0xB0F2` | GuildLeaveAck | S→C | experimental | shared ack form |
-| `0xB0F3` | GuildInviteAck | S→C | experimental | shared ack form; success arm inert by design |
-| `0xB0F4` | GuildKickAck | S→C | experimental | shared ack form |
-| `0xB0F6` | GuildDonateAck | S→C | experimental | the one exception: `u32` donated GP on success |
-| `0xB0F9` | GuildNoticeEditAck | S→C | experimental | the ack for the `0x70F9` we already send |
-| `0xB0FA` | GuildPromoteAck | S→C | experimental | shared ack form |
-| `0xB104` | GuildPermissionUpdateAck | S→C | experimental | shared ack form; the mask itself travels in the record |
-| `0x70F0` | GuildCreateRequest | C→S | experimental | `u32` npc id + guild name |
-| `0x70F1` | GuildDisbandRequest | C→S | experimental | `u32` from the guild window's `+0x628` slot ([U]) |
-| `0x70F2` | GuildLeaveRequest | C→S | experimental | same accessor, same width |
-| `0x70F4` | GuildKickRequest | C→S | experimental | **by name**, not by member id |
-| `0x70FA` | GuildPromoteRequest | C→S | experimental | one `u32` ([U]: target or grade) |
+| `0x3100` | EntityGuildRemove | S→C | wired | bare `u32` entity id; one per member while disbanding |
+| `0xB0F1` | GuildDisbandAck | S→C | wired | shared ack form; disband vs leave is [U], see the doc |
+| `0xB0F2` | GuildLeaveAck | S→C | wired | shared ack form |
+| `0xB0F3` | GuildInviteAck | S→C | wired | shared ack form; success arm inert by design |
+| `0xB0F4` | GuildKickAck | S→C | wired | shared ack form |
+| `0xB0F6` | GuildDonateAck | S→C | wired | the one exception: `u32` donated GP on success |
+| `0xB0F9` | GuildNoticeEditAck | S→C | wired | the ack for the `0x70F9` we already send |
+| `0xB0FA` | GuildPromoteAck | S→C | wired | shared ack form |
+| `0xB104` | GuildPermissionUpdateAck | S→C | wired | shared ack form; the mask itself travels in the record |
+| `0x70F0` | GuildCreateRequest | C→S | wired | `u32` npc id + guild name |
+| `0x70F1` | GuildDisbandRequest | C→S | wired | `u32` from the guild window's `+0x628` slot ([U]) |
+| `0x70F2` | GuildLeaveRequest | C→S | wired | same accessor, same width |
+| `0x70F4` | GuildKickRequest | C→S | wired | **by name**, not by member id |
+| `0x70FA` | GuildPromoteRequest | C→S | wired | one `u32` ([U]: target or grade) |
 | `0x7104` | GuildPermissionUpdateRequest | C→S | experimental | one `u8`; inlined ctor |
 
 ### Guild union / alliance
@@ -412,12 +412,12 @@ unwired — its record was never decoded. No `packet_dump/` sample exists.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x70FB` | UnionInviteRequest | C→S | experimental | target-addressed `u32`, like the guild invite |
-| `0x70FC` | UnionLeaveRequest | C→S | experimental | **empty body** — a real layout, not a missing one |
-| `0x70FD` | UnionExpelRequest | C→S | experimental | one `u32` ([U]: guild or its master) |
-| `0xB0FB` | UnionInviteAck | S→C | experimental | shared guild ack form |
-| `0xB0FC` | UnionLeaveAck | S→C | experimental | shared guild ack form |
-| `0xB0FD` | UnionExpelAck | S→C | experimental | shared guild ack form |
+| `0x70FB` | UnionInviteRequest | C→S | wired | target-addressed `u32`, like the guild invite |
+| `0x70FC` | UnionLeaveRequest | C→S | wired | **empty body** — a real layout, not a missing one |
+| `0x70FD` | UnionExpelRequest | C→S | wired | one `u32` ([U]: guild or its master) |
+| `0xB0FB` | UnionInviteAck | S→C | wired | shared guild ack form |
+| `0xB0FC` | UnionLeaveAck | S→C | wired | shared guild ack form |
+| `0xB0FD` | UnionExpelAck | S→C | wired | shared guild ack form |
 
 ### Guild leadership (transfer, elections, GP history)
 
@@ -429,15 +429,15 @@ Details: .
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7103` | GuildMasterTransferRequest | C→S | experimental | `u32`, `u32` |
-| `0x7105` | GuildElectionStartRequest | C→S | experimental | `u32` |
-| `0x7106` | GuildElectionParticipateRequest | C→S | experimental | `u32` |
-| `0x7107` | GuildElectionVoteRequest | C→S | experimental | `u32`, `u32`, `u8` |
-| `0x7501` | GuildGpHistoryRequest | C→S | experimental | `u32` |
-| `0xB103` | GuildMasterTransferAck | S→C | experimental | shared ack form; carries no successor id |
-| `0xB105` | GuildElectionStartAck | S→C | experimental | shared ack form; `0x4C33` = "not vote time" |
+| `0x7103` | GuildMasterTransferRequest | C→S | wired | `u32`, `u32` |
+| `0x7105` | GuildElectionStartRequest | C→S | wired | `u32` |
+| `0x7106` | GuildElectionParticipateRequest | C→S | wired | `u32` |
+| `0x7107` | GuildElectionVoteRequest | C→S | wired | `u32`, `u32`, `u8` |
+| `0x7501` | GuildGpHistoryRequest | C→S | wired | `u32` |
+| `0xB103` | GuildMasterTransferAck | S→C | wired | shared ack form; carries no successor id |
+| `0xB105` | GuildElectionStartAck | S→C | wired | shared ack form; `0x4C33` = "not vote time" |
 | `0xB106` | GuildElectionRoster | S→C | experimental | `10 + 5*N`; matches the server writer field for field |
-| `0xB107` | GuildElectionVoteAck | S→C | experimental | shared ack form (error category `0x15`) |
+| `0xB107` | GuildElectionVoteAck | S→C | wired | shared ack form (error category `0x15`) |
 | `0xB501` | GuildGpHistoryResponse | S→C | experimental | `{time_t, name, gp, reason}` rows |
 
 ### Guild war & siege authority
@@ -455,14 +455,14 @@ carried as `unk_*`. `0x7113` stays unwired.
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x3109` | GuildWarInfo | S→C | experimental | `u8` count, entries of variable length; field names `[U]` |
-| `0x30EF` | GuildRelationUpdate | S→C | experimental | `u8 flag, u32 guild_id`; set polarity `[U]` |
-| `0x70FF` | SiegeAuthorityUpdateRequest | C→S | experimental | `u32`, `u8` |
-| `0x7110` | GuildWarStartRequest | C→S | experimental | opposing guild name + four scalars |
-| `0x7112` | GuildWarEndRequest | C→S | experimental | `u32` |
-| `0x7114` | GuildWarRewardRequest | C→S | experimental | `u32` |
-| `0xB110` | GuildWarStartAck | S→C | experimental | shared ack form; tears down the dialog on **both** arms |
-| `0xB112` | GuildWarEndAck | S→C | experimental | shared ack form |
-| `0xB114` | GuildWarRewardAck | S→C | experimental | `u32` compensation on success |
+| `0x30EF` | GuildRelationUpdate | S→C | wired | `u8 flag, u32 guild_id`; set polarity `[U]` |
+| `0x70FF` | SiegeAuthorityUpdateRequest | C→S | wired | `u32`, `u8` |
+| `0x7110` | GuildWarStartRequest | C→S | wired | opposing guild name + four scalars |
+| `0x7112` | GuildWarEndRequest | C→S | wired | `u32` |
+| `0x7114` | GuildWarRewardRequest | C→S | wired | `u32` |
+| `0xB110` | GuildWarStartAck | S→C | wired | shared ack form; tears down the dialog on **both** arms |
+| `0xB112` | GuildWarEndAck | S→C | wired | shared ack form |
+| `0xB114` | GuildWarRewardAck | S→C | wired | `u32` compensation on success |
 
 ## Fortress war (wire only — no consumer yet, see #156)
 
@@ -538,20 +538,20 @@ resolver-taking accessors — no derive list mode can express either half.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
-| `0x70B1` | StallCreateRequest | C→S | experimental | title only; the original's 63-char cap is UI policy, not wire framing |
-| `0x70B2` | StallDestroyRequest | C→S | experimental | empty body |
-| `0x70B4` | StallBuyRequest | C→S | experimental | one slot byte |
-| `0x70B5` | StallLeaveRequest | C→S | experimental | empty body |
-| `0x70BA` | StallUpdateRequest | C→S | experimental | derived enum over the update type; trailing `unknown0` on the item types and State only |
-| `0xB0B1` | StallCreateResponse | S→C | experimental | `result == 2` carries a u16 error code |
-| `0xB0B2` | StallDestroyResponse | S→C | experimental | same result/error shape |
-| `0xB0B4` | StallBuyResponse | S→C | experimental | slot on success, u16 error otherwise (branches on `!= 1`) |
-| `0xB0B5` | StallLeaveResponse | S→C | experimental | same result/error shape; the leading byte is [S] (go-sro emits, xBot ignores) |
+| `0x70B1` | StallCreateRequest | C→S | wired | title only; the original's 63-char cap is UI policy, not wire framing |
+| `0x70B2` | StallDestroyRequest | C→S | wired | empty body |
+| `0x70B4` | StallBuyRequest | C→S | wired | one slot byte |
+| `0x70B5` | StallLeaveRequest | C→S | wired | empty body |
+| `0x70BA` | StallUpdateRequest | C→S | wired | derived enum over the update type; trailing `unknown0` on the item types and State only |
+| `0xB0B1` | StallCreateResponse | S→C | wired | `result == 2` carries a u16 error code |
+| `0xB0B2` | StallDestroyResponse | S→C | wired | same result/error shape |
+| `0xB0B4` | StallBuyResponse | S→C | wired | slot on success, u16 error otherwise (branches on `!= 1`) |
+| `0xB0B5` | StallLeaveResponse | S→C | wired | the result byte, then the code after `02` |
 | `0xB0BA` | StallUpdateResponse | S→C | experimental | per-type body; add/remove carry the whole listing as raw rows |
 | `0x30B7` | StallEntityAction | S→C | experimental | enter/exit carry a viewer id; buy carries the buyer and the remaining listing |
-| `0x30B8` | EntityStallCreate | S→C | experimental | uid + title + decoration id |
-| `0x30B9` | EntityStallDestroy | S→C | experimental | trailing u16 is [S] (go-sro emits, xBot comments it out) |
-| `0x30BB` | EntityStallTitleUpdate | S→C | experimental | title edits arrive here, not on 0xB0BA |
+| `0x30B8` | EntityStallCreate | S→C | wired | uid + title + decoration id |
+| `0x30B9` | EntityStallDestroy | S→C | wired | uid, then a u16 the original reads too |
+| `0x30BB` | EntityStallTitleUpdate | S→C | wired | title edits arrive here, not on 0xB0BA |
 | `0xB0B3` | StallTalkResponse | S→C | experimental | the viewer's snapshot on entering a stall: header, the listing as raw rows, then the viewer id list (#759) |
 
 Not wired, with the reason written down rather than a guessed layout (#759,
@@ -573,8 +573,8 @@ inventory of the rest (`0x70E2`/`0xB0E2` have the same shapes but an unknown act
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
 | `0x70EA` | GameGuideFlagRequest | C→S | wired | eight bytes written as one blob (`0081eda0`: `FUN_00508fe0(&stack0x00000004, 8)`), carrying one `u64` flag word (the `0xB0EA` handler `00881690` reads it with a single 8-byte read at `008816c3` and shifts it with `__allshr`; the upper half is zero in all 177 captured frames). **Nine** forms, and in every one the word has **exactly one bit set** — 2^0, 2^1, 2^4, 2^6, 2^8, 2^9, 2^16, 2^21 and 2^24, counted as **independent** observations rather than frames: 13/11/2/33/22/41/3/11/33 = 169 of 177. The four low bits were added 2026-10-29: this row used to say byte 0 is never non-zero, which was a property of the sample (all established characters), not of the field — a freshly created character sends them. **It wants an answer**: unanswered the client repeats the same bit (14x in one session), answered with `0xB0EA` every bit goes exactly once. Which bit means which topic is [U]: the caller supplies the mask and `0081eda0` has no caller in this binary |
-| `0x70E6` | JobNpcRequest | C→S | experimental | one `u32`, captured twice (`00000000`, `57010000`); the same four bytes are the whole body of the selection request `0x7045`, and 343 resolves through `0x3019` to an NPC's `unique_id` (ref 2037). What it asks of the NPC is `[U]` — both captures were refused |
-| `0xB0E6` | JobNpcResponse | S→C | experimental | `u8 result` + `u16` code on the error arm; both captured frames are `02 03 00`, 43–51 ms after their request. Code 3 is **not** "no target" (a real NPC's gid got it too) and the success tail is unknown, so nothing is decoded past the code |
+| `0x70E6` | JobNpcRequest | C→S | wired | one `u32`, captured twice (`00000000`, `57010000`); the same four bytes are the whole body of the selection request `0x7045`, and 343 resolves through `0x3019` to an NPC's `unique_id` (ref 2037). What it asks of the NPC is `[U]` — both captures were refused |
+| `0xB0E6` | JobNpcResponse | S→C | wired | `u8 result` + `u16` code on the error arm; both captured frames are `02 03 00`, 43–51 ms after their request. Code 3 is **not** "no target" (a real NPC's gid got it too) and the success tail is unknown, so nothing is decoded past the code |
 
 ## Mail/memo + consignment (wire only — no consumer yet, see EP-17)
 
@@ -584,7 +584,7 @@ for each unknown: .
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
-| `0x750E` | ConsignmentListRequest | C→S | experimental | empty body |
+| `0x750E` | ConsignmentListRequest | C→S | wired | empty body |
 | `0xB50E` | ConsignmentListResponse | S→C | experimental | the answer to `0x750E`; 41-byte rows in the original client's reading order, field meanings open; the vSRO server answered both captured requests with `01 00` |
 | `0xB508` | ConsignmentRegisterResponse | S→C | experimental | fixed 30-byte listing rows; `result == 2` carries a u16 error code |
 | `0xB509` | ConsignmentUnregisterResponse | S→C | experimental | records are variable-length and itemdata-dependent, so the list stays raw behind a resolver-taking accessor |
@@ -613,19 +613,19 @@ implemented from the binaries alone — CAPTURE_LIST F5/F8/F9.
 |---|---|---|---|---|
 | `0x30C8` | PetData | S→C | experimental | header only; the tail layout is chosen by the model's `tid4`, which is not in the body — read through `PetData::body` |
 | `0x30C9` | PetUpdate | S→C | experimental | all seven arms modelled (`PetUpdatePayload`). Arm 3 is `{i64 exp_delta, u32 source_uid}` — **signed**, a death subtracts. Arm 2's item records need the itemdata resolver, so they are read through `PetUpdate::bag_items` |
-| `0x30E7` | StuckDistanceWarning | S→C | experimental | one reason byte; not COS-only (1 = job trade cart, 2 = quest monster). The distances the original prints are its own literals |
+| `0x30E7` | StuckDistanceWarning | S→C | wired | one reason byte; not COS-only (1 = job trade cart, 2 = quest monster). The distances the original prints are its own literals |
 | `0xB0C5` | PetActionResponse | S→C | experimental | 0x70C5 ack. The error code sits **between** the action echo and the uid, so the uid's offset moves with `result`; `item_gid` only on action 8 |
-| `0xB0C6` | PetTerminateResponse | S→C | experimental | success body empty; the guard is `result != 1`, not `== 2` |
+| `0xB0C6` | PetTerminateResponse | S→C | wired | success body empty; the guard is `result != 1`, not `== 2` |
 | `0xB0CB` | PetPlayerMounted | S→C | experimental | mount/dismount ack. `riding_unique_id` is **unconditional** — a dismount is 10 bytes, and gating it on `is_mounting` (an xBot error) consumed 6 |
-| `0xB116` | PetUnsummonResponse | S→C | experimental | success body empty; COS error category `0x0C` |
-| `0xB117` | PetRenameResponse | S→C | experimental | success body empty — the new name arrives as `0x30C9` arm 5, so nothing is applied optimistically |
+| `0xB116` | PetUnsummonResponse | S→C | wired | success body empty; COS error category `0x0C` |
+| `0xB117` | PetRenameResponse | S→C | wired | success body empty — the new name arrives as `0x30C9` arm 5, so nothing is applied optimistically |
 | `0xB420` | PetSettingsChangeResponse | S→C | experimental | `settings` is present on **both** `settings_type` arms (1 = gold pet, 2 = cash pet), not just type 1 |
 | `0x70C5` | PetActionRequest | C→S | experimental | three builder shapes: `Movement`, `Turn` (`u16` heading), and the 9-byte `Attack`/`ItemPickUp`. Actions 2 and 8 are [V] from the server's own writer; `Follow` (9) is **[S]** from Hyperbot — 0xB0C5 echoes the action byte, which is what will settle it. Unknown codes keep a raw tail |
-| `0x70C6` | PetTerminateRequest | C→S | experimental | `{u32}`. Distinct from unsummon |
-| `0x70CB` | PetMountRequest | C→S | experimental | `{u8 mount_state, u32 cos_unique_id}` — **byte first**. Previously wired as a `[U]` 4-byte guess, which was wrong in both width and order; `packet_dump/c2s/0x70cb.log` recorded those probes |
-| `0x7116` | PetUnsummonRequest | C→S | experimental | `{u32}` |
-| `0x7117` | PetRenameRequest | C→S | experimental | `{u32, string}` (`IFCOSInfo.cpp`) |
-| `0x7420` | PetSettingsChangeRequest | C→S | experimental | shape from the vSRO server's own reader (`u32, u8, u32`), not from a client builder |
+| `0x70C6` | PetTerminateRequest | C→S | wired | `{u32}`. Distinct from unsummon |
+| `0x70CB` | PetMountRequest | C→S | wired | `{u8 mount_state, u32 cos_unique_id}` — **byte first**. Previously wired as a `[U]` 4-byte guess, which was wrong in both width and order; `packet_dump/c2s/0x70cb.log` recorded those probes |
+| `0x7116` | PetUnsummonRequest | C→S | wired | `{u32}` |
+| `0x7117` | PetRenameRequest | C→S | wired | `{u32, string}` (`IFCOSInfo.cpp`) |
+| `0x7420` | PetSettingsChangeRequest | C→S | wired | shape from the vSRO server's own reader (`u32, u8, u32`), not from a client builder |
 
 Deliberately **not** wired: `0x30CA` and `0xB0C7` have [V] layouts but [U]
 semantics, so nothing could drive them honestly; `0x70C0`/`0x70C7` likewise.

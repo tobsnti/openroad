@@ -2773,17 +2773,49 @@ pub fn hidden_render(body_state: u8, viewer_is_gm: bool) -> HiddenRender {
     }
 }
 
-/// 0xB0BD — server → client: a buff landed on an entity. Capture-verified
-/// vSRO 1.188 (`packet_dump/0xb0bd.log`, fixed 12-byte payloads; the server
-/// self-casts skill 39110 on every join and announces it here). No duration
-/// on the wire — the client derives it from skilldata's `'dura'` param.
-#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+/// 0xB0BD — server → client: a buff landed on an entity. The original reads
+/// the target, the skill and the buff's instance id, then up to three more
+/// fields that the skill's skilldata row decides [V original handler]: an u8
+/// when one of its params Param2..Param50 is `efta`, an u32 when one is
+/// `getv` followed by `RPBU`, `STDU` or `DTDR`, and an u32 when one is
+/// `hitm`, in that order. Without the skill row a reader cannot tell them
+/// apart, so they are kept as they came. The vSRO server sends none for the
+/// skill 39110 it self-casts on every join (`packet_dump/0xb0bd.log`, 12-byte
+/// bodies) [V capture, peer vSRO]. No duration on the wire — the client
+/// derives it from skilldata's `'dura'` param.
+#[derive(Message, Clone, Debug, PartialEq)]
 pub struct BuffAdd {
     /// Unique id of the entity the buff applies to.
     pub unique_id: u32,
     pub ref_skill_id: u32,
     /// Instance id echoed by the (assumed) 0xB072 removal.
     pub buff_instance_id: u32,
+    /// The skill-dependent fields behind the instance id, as they came.
+    pub skill_fields: Bytes,
+}
+
+impl TryFrom<Bytes> for BuffAdd {
+    type Error = SerializationError;
+    fn try_from(value: Bytes) -> Result<Self, Self::Error> {
+        let mut r = Reader::new(&value);
+        Ok(BuffAdd {
+            unique_id: r.u32()?,
+            ref_skill_id: r.u32()?,
+            buff_instance_id: r.u32()?,
+            skill_fields: value.slice(r.pos..),
+        })
+    }
+}
+
+impl From<BuffAdd> for Bytes {
+    fn from(p: BuffAdd) -> Self {
+        let mut buf = BytesMut::with_capacity(12 + p.skill_fields.len());
+        buf.put_u32_le(p.unique_id);
+        buf.put_u32_le(p.ref_skill_id);
+        buf.put_u32_le(p.buff_instance_id);
+        buf.extend_from_slice(&p.skill_fields);
+        buf.freeze()
+    }
 }
 
 /// 0xB0BD's counterpart, 0xB072 — buffs removed by instance id. The leading
@@ -4656,6 +4688,22 @@ mod test {
         ));
     }
 
+    /// The fields a skill adds behind the instance id (an u8 and two u32 at
+    /// most) are kept whole and written back as they came.
+    #[test]
+    fn buff_add_keeps_the_skill_fields() {
+        let mut body = vec![
+            0x90, 0x89, 0x05, 0x00, 0xC6, 0x98, 0x00, 0x00, 0x27, 0x06, 0x00, 0x00,
+        ];
+        body.extend([0x01, 0x10, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00]);
+        let body = Bytes::from(body);
+        let read = BuffAdd::try_from(body.clone()).unwrap();
+        assert_eq!(read.buff_instance_id, 0x627);
+        assert_eq!(read.skill_fields.len(), 9);
+        let back: Bytes = read.into();
+        assert_eq!(back, body);
+    }
+
     #[test]
     fn buff_add_decodes_live_capture() {
         // real packet_dump/0xb0bd.log line: join-time auto-buff, skill 39110
@@ -4669,6 +4717,7 @@ mod test {
                 unique_id: 0x058990,
                 ref_skill_id: 39110,
                 buff_instance_id: 0x627,
+                skill_fields: Bytes::new(),
             }
         );
         let back: Bytes = decoded.into();
