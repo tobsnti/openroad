@@ -75,12 +75,6 @@ yanked = "deny"
 # file exists to police. Vulnerabilities stay denied at every depth.
 unmaintained = "workspace"
 ignore = [
-    # ruzstd 0.8.3, decompression bomb (DoS only, no corruption). It arrives
-    # through bevy_image 0.20, which pins `^0.8`, so 0.9.1 is unreachable
-    # without a bevy bump. Exposure here is the KTX2/zstd texture path on
-    # assets the user supplies themselves, not on anything from the network.
-    # REMOVE when bevy_image moves to ruzstd 0.9.
-    "RUSTSEC-2026-0344",
     # encoding 0.2.33, last released 2016. This one IS ours: bevy_pk2 and the
     # client depend on it directly for CP949 (WINDOWS_949) and UTF-16 text.
     # encoding_rs is the replacement and the swap is four files
@@ -100,9 +94,3 @@ ignore = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# The one git dependency in the tree, and it is temporary: bevy_tweening 0.16.0
-# on crates.io still requires bevy ^0.19, while upstream `main` carries the
-# finished 0.20 migration (djeedai/bevy_tweening#176). REMOVE THIS ENTRY
-# together with the pin in client/Cargo.toml as soon as bevy_tweening 0.17 is
-# published.
-allow-git = ["https://github.com/djeedai/bevy_tweening"]
