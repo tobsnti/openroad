@@ -899,9 +899,10 @@ const SIGHT_RANGE_STEPS: [f32; 4] = [150.0, 300.0, 600.0, 0.0];
 /// Render-scale steps. 1.0 is the native default and sits in the middle: the
 /// two below it buy frames, the two above spend them on supersampling.
 const RENDER_SCALE_STEPS: [f32; 5] = [0.5, 0.75, 1.0, 1.5, 2.0];
-const PRESET_STEPS: [Option<QualityPreset>; 6] = [
+const PRESET_STEPS: [Option<QualityPreset>; 7] = [
     None,
     Some(QualityPreset::Auto),
+    Some(QualityPreset::Minimal),
     Some(QualityPreset::Low),
     Some(QualityPreset::Medium),
     Some(QualityPreset::High),

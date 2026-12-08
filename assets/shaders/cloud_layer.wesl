@@ -8,7 +8,7 @@
 // at night), since an unlit cloud would otherwise glow through the night.
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
-import bevy_core_pipeline::tonemapping::tone_mapping;
+@if(TONEMAP_IN_SHADER) import bevy_core_pipeline::tonemapping::tone_mapping;
 
 struct CloudSettings {
     tint: vec4<f32>,

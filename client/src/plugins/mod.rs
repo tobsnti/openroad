@@ -8,6 +8,7 @@ pub mod audio_events;
 pub mod camera;
 pub mod combat;
 pub mod diagnostics;
+pub mod dynamic_resolution;
 pub mod environment;
 /// A server refusal resolved to the original's text, one way for every feature.
 pub mod error_text;

@@ -224,6 +224,12 @@ fn setup_ui_camera(mut commands: Commands, config: Res<ClientConfig>) {
                 ..default()
             },
             RenderLayers::from_layers(&CameraLayers::get_2d_layers()),
+            // Bevy 0.20 defaults `Camera2d` to `Tonemapping::Linear`, which counts as
+            // enabled: it would add a second tonemapping pass over the 3d camera's
+            // already-tonemapped frame, which shares this target. The UI wants its
+            // sRGB colours written through untouched, which is 0.19's default and
+            // 0.20's `None`.
+            bevy::render::view::Tonemapping::None,
         ))
         .id();
 
@@ -804,14 +810,18 @@ fn apply_render_scale(
     scaled: Query<Entity, With<RenderScaled>>,
     mut ui_camera: Query<&mut Camera, (With<Camera2d>, Without<Camera3d>)>,
     mut blit: Query<(&mut Sprite, &mut Transform), With<RenderScaleBlit>>,
+    dynamic: Option<Res<crate::plugins::dynamic_resolution::DynamicRenderScale>>,
 ) {
-    // The live panel/BRP value wins once seeded; config is the fallback for the
-    // frames before `seed_terrain_settings_from_config` has run, and for any
-    // build without the resource at all.
+    // Dynamic resolution, while on, decides. Otherwise the live panel/BRP
+    // value wins once seeded; config is the fallback for the frames before
+    // `seed_terrain_settings_from_config` has run, and for any build without
+    // the resource at all.
     let requested = crate::plugins::config::graphics::RenderScale(
-        settings
-            .map(|s| s.render_scale)
-            .unwrap_or(config.graphics.render_scale.0),
+        dynamic.and_then(|dynamic| dynamic.0).unwrap_or_else(|| {
+            settings
+                .map(|s| s.render_scale)
+                .unwrap_or(config.graphics.render_scale.0)
+        }),
     );
 
     let Ok(window) = windows.single() else {
@@ -1008,11 +1018,13 @@ fn main_view_render_settings(
     config: &ClientConfig,
 ) -> (
     bevy::light::ShadowFilteringMethod,
-    bevy::core_pipeline::tonemapping::Tonemapping,
+    bevy::render::view::Tonemapping,
+    bevy::render::view::DebandDither,
 ) {
     (
         config.graphics.shadows.filtering.to_method(),
         config.graphics.tonemapping.to_tonemapping(),
+        config.graphics.tonemapping.to_deband_dither(),
     )
 }
 
@@ -1072,6 +1084,12 @@ fn apply_window_camera_msaa(
                 commands
                     .entity(entity)
                     .insert(bevy::core_pipeline::prepass::DepthPrepass);
+                // `graphics.occlusion_culling` reads the prepass's depth
+                if config.graphics.occlusion_culling {
+                    commands
+                        .entity(entity)
+                        .insert(bevy::render::occlusion_culling::OcclusionCulling);
+                }
             }
             // `graphics.sky_reflections`: the spawn sites always attach the sky
             // environment map; without it no lit pixel samples it at all.
@@ -1341,9 +1359,16 @@ fn switch_camera(
         return;
     };
 
+    // Compared first: a `Camera` write marks it changed, and Bevy's
+    // `camera_system` then recomputes both cameras' projection and target
+    // info, every frame for a flag that flips only on the debug hotkey.
     let is_debug_mode = *app_mode.get() == AppMode::DebugMode;
-    fly_cam.is_active = is_debug_mode;
-    player_cam.is_active = !is_debug_mode;
+    if fly_cam.is_active != is_debug_mode {
+        fly_cam.is_active = is_debug_mode;
+    }
+    if player_cam.is_active == is_debug_mode {
+        player_cam.is_active = !is_debug_mode;
+    }
 }
 
 pub fn despawn_cinematic_camera<T>(
