@@ -2683,8 +2683,8 @@ pub struct CloseTalkRequest {
     pub unique_id: u32,
 }
 
-/// 0xB04B — server → client ack for [`CloseTalkRequest`] (assumed the common
-/// `01` / `02 <code u16>` shape).
+/// 0xB04B — server → client ack for [`CloseTalkRequest`]: `01`, or `02` and a
+/// u16 code [V original handler].
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum CloseTalkResponse {
     Success,

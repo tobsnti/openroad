@@ -22,10 +22,10 @@ use bevy::ui::UiTargetCamera;
 use bytes::Bytes;
 
 use packets::agent::prelude::{
-    CelestialPosition, CelestialUpdate, CharacterDataBody, CharacterDataEnd, EntitySpeedUpdate,
-    GameReady, GameReset, GameResetComplete, MovementAngleResponse, MovementPositionUpdate,
-    MovementRequest, MovementResponse, SingleEntityDespawn, SingleEntitySpawn, TeleportResponse,
-    GROUP_SPAWN, MOTION_STATE_WALK,
+    CelestialPosition, CelestialUpdate, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
+    EntitySpeedUpdate, GameReady, GameReset, GameResetComplete, MovementAngleResponse,
+    MovementPositionUpdate, MovementRequest, MovementResponse, SingleEntityDespawn,
+    SingleEntitySpawn, TeleportResponse, GROUP_SPAWN, MOTION_STATE_WALK,
 };
 use packets::Packet;
 
@@ -119,6 +119,9 @@ impl Plugin for GameScenePlugin {
                 (
                     on_celestial_position,
                     on_celestial_update,
+                    // 0x34A5 opens the stream that 0x3013 fills, and both can
+                    // land in one frame
+                    on_character_data_begin.before(on_character_data),
                     on_character_data,
                     // before on_speed_update: the CHARACTER_DATA state block
                     // carries BASE speeds — if it and a buffed 0x30D0 land in
@@ -864,6 +867,19 @@ fn on_celestial_update(mut reader: MessageReader<CelestialUpdate>, tod: Option<R
         if let Some(tod) = tod.as_mut() {
             tod.t = time_of_day_fraction(msg.hour, msg.minute);
         }
+    }
+}
+
+/// `CharacterDataBegin` (0x34A5): a character-data stream starts, so a body
+/// still buffered from an earlier one is dropped. That is all the original
+/// does with this empty frame: it resets its character-data buffer
+/// [V original handler].
+fn on_character_data_begin(
+    mut reader: MessageReader<CharacterDataBegin>,
+    mut local: ResMut<LocalPlayer>,
+) {
+    for _ in reader.read() {
+        local.pending_character_data = None;
     }
 }
 
@@ -1759,6 +1775,43 @@ mod test {
 
     use super::*;
     use crate::plugins::map::terrain::TerrainId;
+
+    /// 0x34A5 drops a body left from an earlier stream, as the original
+    /// resets its buffer, and runs before 0x3013 when both land in one frame,
+    /// so the new body survives.
+    #[test]
+    fn character_data_begin_resets_the_buffer_before_the_body() {
+        let mut app = App::new();
+        app.add_message::<CharacterDataBegin>()
+            .add_message::<CharacterDataBody>()
+            .insert_resource(LocalPlayer {
+                pending_character_data: Some(Bytes::from_static(b"stale")),
+                ..default()
+            })
+            .add_systems(
+                Update,
+                (
+                    on_character_data_begin.before(on_character_data),
+                    on_character_data,
+                ),
+            );
+        app.world_mut().write_message(CharacterDataBegin);
+        app.update();
+        assert_eq!(
+            app.world().resource::<LocalPlayer>().pending_character_data,
+            None
+        );
+
+        app.world_mut().write_message(CharacterDataBegin);
+        app.world_mut().write_message(CharacterDataBody {
+            raw: Bytes::from_static(b"new"),
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<LocalPlayer>().pending_character_data,
+            Some(Bytes::from_static(b"new"))
+        );
+    }
 
     /// #628: the world-entry overlay used to invent an English caption
     /// string exactly where the original bakes the 144x20 `nowloading.ddj`
