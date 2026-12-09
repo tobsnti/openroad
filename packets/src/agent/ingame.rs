@@ -3437,6 +3437,16 @@ impl InvitePetition {
     }
 }
 
+/// The party error a party petition is declined with: when the player's
+/// options refuse it, the original answers a creation invite (type 2) with
+/// `02 0C 2C` and a join invite (type 3) with `02 17 2C` [V original handler];
+/// its error table names the two codes CREATE_PARTY_REFUSED and
+/// JOIN_PARTY_REFUSED. That the box's own decline sends the same is [U]: which
+/// builder the box calls is not read.
+pub const PARTY_CREATION_REFUSED: u16 = 0x2C0C;
+/// See [`PARTY_CREATION_REFUSED`].
+pub const PARTY_JOIN_REFUSED: u16 = 0x2C17;
+
 /// The invitee's answer. The wire carries no echoed id or type — the server
 /// correlates by session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3445,11 +3455,9 @@ pub enum InviteResponse {
     Accept,
     /// `01 00`
     Decline,
-    /// `02 0C 2C` — the party-specific decline.
-    ///
-    /// UNKNOWN whether `0x2C0C` is a constant or a reason parameter
-    /// (docs/net-invite-0x3080.md §7).
-    DeclineParty,
+    /// `02` and a party error code: [`PARTY_CREATION_REFUSED`] or
+    /// [`PARTY_JOIN_REFUSED`].
+    DeclineParty(u16),
 }
 
 /// 0x3080 — the shared invite/petition popup.
@@ -3501,8 +3509,9 @@ impl From<GameInvite> for Bytes {
         match p {
             GameInvite::Response(InviteResponse::Accept) => buf.extend_from_slice(&[0x01, 0x01]),
             GameInvite::Response(InviteResponse::Decline) => buf.extend_from_slice(&[0x01, 0x00]),
-            GameInvite::Response(InviteResponse::DeclineParty) => {
-                buf.extend_from_slice(&[0x02, 0x0C, 0x2C])
+            GameInvite::Response(InviteResponse::DeclineParty(code)) => {
+                buf.put_u8(2);
+                buf.put_u16_le(code);
             }
             // Round-trip only: the client never sends a petition.
             GameInvite::Petition(invite) => {
@@ -5235,15 +5244,19 @@ mod test {
     }
 
     /// C->S: the answer carries no echoed id or type; the server correlates by
-    /// session. Party decline has its own three-byte form.
+    /// session. A party decline carries the code of its petition.
     #[test]
     fn invite_responses_serialize_to_the_original_bytes() {
         let accept: Bytes = GameInvite::Response(InviteResponse::Accept).into();
         assert_eq!(&accept[..], &[0x01, 0x01]);
         let decline: Bytes = GameInvite::Response(InviteResponse::Decline).into();
         assert_eq!(&decline[..], &[0x01, 0x00]);
-        let party: Bytes = GameInvite::Response(InviteResponse::DeclineParty).into();
-        assert_eq!(&party[..], &[0x02, 0x0C, 0x2C]);
+        let creation: Bytes =
+            GameInvite::Response(InviteResponse::DeclineParty(PARTY_CREATION_REFUSED)).into();
+        assert_eq!(&creation[..], &[0x02, 0x0C, 0x2C]);
+        let join: Bytes =
+            GameInvite::Response(InviteResponse::DeclineParty(PARTY_JOIN_REFUSED)).into();
+        assert_eq!(&join[..], &[0x02, 0x17, 0x2C]);
     }
 
     /// The four funnel requests are a bare target uid.
