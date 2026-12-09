@@ -3674,8 +3674,8 @@ empty_packet!(LogoutSuccess);
 //
 // After the self-spawn stream, the agent server streams every *other* nearby
 // entity (remote players, NPCs, monsters, item drops) as a batch: a
-// `GroupEntitySpawnBegin` marker (spawn vs despawn + entity count), one
-// `GroupEntitySpawnData` packet carrying all `count` records, then a
+// `GroupEntitySpawnBegin` marker (spawn vs despawn + entity count), one or more
+// `GroupEntitySpawnData` packets that together carry all `count` records, then a
 // `GroupEntitySpawnEnd` marker. (0x3018 is the empty end and 0x3019 the data —
 // verified against a live capture.) The per-record layout is version- and
 // itemdata-dependent (a player's equipment list writes an extra byte only for
@@ -3698,8 +3698,9 @@ pub struct GroupEntitySpawnBegin {
     pub count: u16,
 }
 
-/// 0x3019 — the group spawn/despawn payload: `count` records (per
-/// [`GroupEntitySpawnBegin`]). For a spawn each record is a full entity; for a
+/// 0x3019 — one part of a group's payload [V original handler]: the parts,
+/// joined, are its `count` records (per [`GroupEntitySpawnBegin`]), and a record
+/// may straddle two parts. For a spawn each record is a full entity; for a
 /// despawn each record is a bare `u32` unique id. Carried unparsed; the client
 /// decodes it with itemdata (see `packets/src/agent/entity_spawn.rs`).
 #[derive(Message, Clone, Debug)]
