@@ -11,8 +11,7 @@
 //! See `docs/formats/textdata-encoding.md`. Encrypted skilldata (`0xE2 0xB0`
 //! header, Joymax cipher) is out of scope here and tracked in EP-09.
 
-use encoding::all::{UTF_16BE, UTF_16LE, WINDOWS_949};
-use encoding::{DecoderTrap, Encoding};
+use encoding_rs::{EUC_KR, UTF_16BE, UTF_16LE};
 
 /// Decode raw textdata bytes into a `String`.
 ///
@@ -22,13 +21,12 @@ use encoding::{DecoderTrap, Encoding};
 /// sequences become U+FFFD rather than failing, matching the previous
 /// `from_utf16_lossy` behaviour.
 pub fn decode_textdata(bytes: &[u8]) -> String {
-    match bytes {
-        [0xFF, 0xFE, rest @ ..] => UTF_16LE.decode(rest, DecoderTrap::Replace),
-        [0xFE, 0xFF, rest @ ..] => UTF_16BE.decode(rest, DecoderTrap::Replace),
-        _ => WINDOWS_949.decode(bytes, DecoderTrap::Replace),
-    }
-    // `DecoderTrap::Replace` never errors; keep the lossy string on the Err arm.
-    .unwrap_or_else(|cow| cow.into_owned())
+    let (encoding, rest) = match bytes {
+        [0xFF, 0xFE, rest @ ..] => (UTF_16LE, rest),
+        [0xFE, 0xFF, rest @ ..] => (UTF_16BE, rest),
+        _ => (EUC_KR, bytes),
+    };
+    encoding.decode_without_bom_handling(rest).0.into_owned()
 }
 
 #[cfg(test)]

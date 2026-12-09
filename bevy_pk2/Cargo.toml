@@ -15,7 +15,7 @@ license.workspace = true
 byteorder = { workspace = true }
 bevy = { workspace = true }
 bytes = { workspace = true }
-encoding = {version = "0.2"}
+encoding_rs = "0.8"
 futures = { workspace = true }
 # Reading the user-supplied archive key out of their local config.yaml
 # (see src/pk2/key.rs); already in the workspace tree via `client`.

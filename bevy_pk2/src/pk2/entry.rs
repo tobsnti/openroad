@@ -1,9 +1,6 @@
 use std::fmt::{Display, Formatter};
 use std::path::PathBuf;
 
-use encoding::label::encoding_from_whatwg_label;
-use encoding::DecoderTrap;
-
 use crate::pk2::constants::ENTRY_SIZE;
 use crate::pk2::util::{as_u32_le, as_u64_le};
 
@@ -102,8 +99,9 @@ impl Entry {
     }
 
     pub fn path_buf(&self) -> PathBuf {
-        let korean = encoding_from_whatwg_label("euc-kr").unwrap();
-        let name = korean.decode(&self.name, DecoderTrap::Replace).unwrap();
+        let name = encoding_rs::EUC_KR
+            .decode_without_bom_handling(&self.name)
+            .0;
         let p = PathBuf::from(name.trim_end_matches("\x00"));
         return p;
     }
