@@ -57,9 +57,9 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::exchange::ExchangeCanceled;
 use packets::agent::ingame::{
-    GameInvite, InvitePetition, InviteResponse, PETITION_ACADEMY, PETITION_EXCHANGE,
-    PETITION_GUILD, PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION, PETITION_RESURRECTION,
-    PETITION_UNION,
+    GameInvite, InvitePetition, InviteResponse, PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED,
+    PETITION_ACADEMY, PETITION_EXCHANGE, PETITION_GUILD, PETITION_PARTY_CREATION,
+    PETITION_PARTY_INVITATION, PETITION_RESURRECTION, PETITION_UNION,
 };
 use packets::Packet;
 
@@ -504,8 +504,8 @@ fn message_rect(index: usize) -> (f32, f32, f32, f32) {
 
 /// Yes/No: answer on the same opcode and close.
 ///
-/// The decline encoding is arm-dependent — party declines with `02 0C 2C`, not
-/// the generic `01 00` (`docs/net-invite-0x3080.md` §2) — which is the only
+/// The decline encoding is arm-dependent — a party arm declines with `02` and
+/// its own error code, not the generic `01 00` — which is the only
 /// reason the pending petition's `kind` is remembered at all: the response
 /// itself carries neither id nor type.
 fn on_petition_answer(
@@ -534,13 +534,13 @@ fn on_petition_answer(
     }
 }
 
-/// Accept is `01 01` for every arm; decline branches on the arm.
+/// Accept is `01 01` for every arm; decline branches on the arm, and each
+/// party arm declines with its own code.
 pub fn petition_response(petition: u8, accept: bool) -> GameInvite {
     GameInvite::Response(match (accept, petition) {
         (true, _) => InviteResponse::Accept,
-        (false, PETITION_PARTY_CREATION | PETITION_PARTY_INVITATION) => {
-            InviteResponse::DeclineParty
-        }
+        (false, PETITION_PARTY_CREATION) => InviteResponse::DeclineParty(PARTY_CREATION_REFUSED),
+        (false, PETITION_PARTY_INVITATION) => InviteResponse::DeclineParty(PARTY_JOIN_REFUSED),
         (false, _) => InviteResponse::Decline,
     })
 }
@@ -663,7 +663,7 @@ mod test {
         };
         assert_eq!(
             bytes(petition_response(PETITION_PARTY_INVITATION, false)),
-            (0x3080, vec![0x02, 0x0C, 0x2C])
+            (0x3080, vec![0x02, 0x17, 0x2C])
         );
         assert_eq!(
             bytes(petition_response(PETITION_PARTY_CREATION, false)),
@@ -759,7 +759,7 @@ mod test {
         );
         assert_eq!(
             auto_refusal(PETITION_PARTY_INVITATION, &off(2002)).map(bytes),
-            Some(vec![0x02, 0x0C, 0x2C])
+            Some(vec![0x02, 0x17, 0x2C])
         );
         assert_eq!(
             auto_refusal(PETITION_EXCHANGE, &off(2003)).map(bytes),
