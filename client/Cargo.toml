@@ -28,7 +28,7 @@ byteorder = { workspace = true }
 bytemuck = "1.13.1"
 config = { version = "0.14", features = ["yaml"] }
 ddsfile = "0.6.0"
-encoding = {version = "0.2"}
+encoding_rs = "0.8"
 futures = "0.3"
 futures-lite = "2.5"
 iyes_progress = "0.18"
