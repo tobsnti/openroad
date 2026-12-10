@@ -8,7 +8,7 @@ use bevy::prelude::info;
 use bytes::Bytes;
 
 use crate::pk2::blowfish::Blowfish;
-use crate::pk2::constants::{HEADER_SIZE, MAX_CHAIN_BLOCKS, MAX_DIR_DEPTH};
+use crate::pk2::constants::{BLOCK_SIZE, HEADER_SIZE, MAX_DIR_DEPTH};
 use crate::pk2::entry::Entry;
 use crate::pk2::errors::Error;
 use crate::pk2::util::{read_block, CursorExt};
@@ -42,9 +42,16 @@ impl Directory {
     /// hostile or corrupt archive can point a subdirectory back at an ancestor,
     /// which used to recurse until the stack died. An already-expanded position
     /// is skipped, and errors propagate instead of `unwrap`-ing.
+    ///
+    /// The number of directories is bounded by the archive's own size: every
+    /// directory lists its entries in a block of its own, so an archive of N
+    /// blocks holds at most N directories. A tree that names more is corrupt
+    /// or hostile. (It was bounded by the per-chain block cap, which a real
+    /// archive with 5361 directories exceeds.)
     pub fn expand(&mut self, cursor: &mut Cursor<Bytes>, blowfish: &Blowfish) -> Result<(), Error> {
         let mut visited = HashSet::new();
-        self.expand_guarded(cursor, blowfish, &mut visited, 0)
+        let max_directories = cursor.get_ref().len() / BLOCK_SIZE;
+        self.expand_guarded(cursor, blowfish, &mut visited, max_directories, 0)
     }
 
     fn expand_guarded(
@@ -52,13 +59,14 @@ impl Directory {
         cursor: &mut Cursor<Bytes>,
         blowfish: &Blowfish,
         visited: &mut HashSet<u64>,
+        max_directories: usize,
         depth: usize,
     ) -> Result<(), Error> {
         if depth >= MAX_DIR_DEPTH {
             return Err(Error::DirectoryTooDeep(self.entry.position));
         }
-        if visited.len() >= MAX_CHAIN_BLOCKS {
-            return Err(Error::ChainLoop(self.entry.position));
+        if visited.len() >= max_directories {
+            return Err(Error::TooManyDirectories(self.entry.position));
         }
         if !visited.insert(self.entry.position) {
             // already expanded from this block - a cycle in the tree
@@ -82,7 +90,7 @@ impl Directory {
             .collect();
 
         for d in dirs.values_mut() {
-            d.expand_guarded(cursor, blowfish, visited, depth + 1)?;
+            d.expand_guarded(cursor, blowfish, visited, max_directories, depth + 1)?;
         }
 
         self.directories.extend(dirs);
@@ -104,10 +112,11 @@ impl Directory {
         Ok(root_dir)
     }
 
-    /// File-backed counterpart of [`Self::expand`], with the same cycle guard.
+    /// File-backed counterpart of [`Self::expand`], with the same guards.
     pub fn expand_from_file(&mut self, file: &mut File, blowfish: &Blowfish) -> Result<(), Error> {
         let mut visited = HashSet::new();
-        self.expand_from_file_guarded(file, blowfish, &mut visited, 0)
+        let max_directories = file.metadata().map_err(Error::IO)?.len() as usize / BLOCK_SIZE;
+        self.expand_from_file_guarded(file, blowfish, &mut visited, max_directories, 0)
     }
 
     fn expand_from_file_guarded(
@@ -115,13 +124,14 @@ impl Directory {
         file: &mut File,
         blowfish: &Blowfish,
         visited: &mut HashSet<u64>,
+        max_directories: usize,
         depth: usize,
     ) -> Result<(), Error> {
         if depth >= MAX_DIR_DEPTH {
             return Err(Error::DirectoryTooDeep(self.entry.position));
         }
-        if visited.len() >= MAX_CHAIN_BLOCKS {
-            return Err(Error::ChainLoop(self.entry.position));
+        if visited.len() >= max_directories {
+            return Err(Error::TooManyDirectories(self.entry.position));
         }
         if !visited.insert(self.entry.position) {
             return Ok(());
@@ -149,7 +159,7 @@ impl Directory {
             .collect();
 
         for d in dirs.values_mut() {
-            d.expand_from_file_guarded(file, blowfish, visited, depth + 1)?;
+            d.expand_from_file_guarded(file, blowfish, visited, max_directories, depth + 1)?;
         }
 
         self.directories.extend(dirs);
@@ -272,8 +282,8 @@ mod tests {
     }
 
     /// A tree nested deeper than `MAX_DIR_DEPTH` has to be an error rather
-    /// than a stack overflow. `MAX_CHAIN_BLOCKS` cannot catch it: every block
-    /// here has a unique offset, so the visited set never fills — but every
+    /// than a stack overflow. The directory bound cannot catch it: every block
+    /// here has a unique offset and is a directory of its own — but every
     /// level is one more stack frame.
     #[test]
     fn a_tree_deeper_than_the_cap_is_rejected() {
@@ -297,6 +307,71 @@ mod tests {
             root.expand(&mut cursor, &blowfish),
             Err(Error::DirectoryTooDeep(_))
         ));
+    }
+
+    /// One encrypted block of directory entries, `prefix` plus their index as
+    /// names, each pointing at its own child block.
+    fn dirs_block(prefix: u8, children: &[u64], blowfish: &Blowfish) -> Vec<u8> {
+        let mut buf = [0u8; BLOCK_SIZE];
+        for (i, child) in children.iter().enumerate() {
+            let mut e = dir_entry_bytes(*child);
+            e[1..4].copy_from_slice(&[prefix, b'0' + (i / 10) as u8, b'0' + (i % 10) as u8]);
+            buf[i * ENTRY_SIZE..(i + 1) * ENTRY_SIZE].copy_from_slice(&e);
+        }
+        blowfish.encrypt(&mut buf);
+        buf.to_vec()
+    }
+
+    fn count_directories(dir: &Directory) -> usize {
+        dir.directories.len()
+            + dir
+                .directories
+                .values()
+                .map(count_directories)
+                .sum::<usize>()
+    }
+
+    /// An archive with more directories than one chain may have blocks
+    /// indexes, through the shipped file path: a user's Media.pk2 holds 5361
+    /// directories, and the tree walk used to count them against the
+    /// per-chain cap of 4096 and refuse the archive as a chain loop. This one
+    /// holds 4820, in three levels of 20, 20 and 11.
+    #[test]
+    fn an_archive_with_more_than_4096_directories_indexes() {
+        let blowfish = test_cipher();
+        let block = |index: usize| (HEADER_SIZE + index * BLOCK_SIZE) as u64;
+        // block 0: the "." entry; 1: the root's listing; then 20 + 400 listings
+        // and 4400 empty leaves
+        let (first_b, first_c, first_leaf) = (2, 22, 422);
+        let mut bytes = vec![0u8; HEADER_SIZE];
+        let mut dot = dir_entry_bytes(block(1));
+        dot[1] = b'.';
+        let mut dot_block = [0u8; BLOCK_SIZE];
+        dot_block[..ENTRY_SIZE].copy_from_slice(&dot);
+        blowfish.encrypt(&mut dot_block);
+        bytes.extend_from_slice(&dot_block);
+        let a: Vec<u64> = (0..20).map(|i| block(first_b + i)).collect();
+        bytes.extend(dirs_block(b'a', &a, &blowfish));
+        for i in 0..20 {
+            let b: Vec<u64> = (0..20).map(|j| block(first_c + i * 20 + j)).collect();
+            bytes.extend(dirs_block(b'b', &b, &blowfish));
+        }
+        for i in 0..400 {
+            let c: Vec<u64> = (0..11).map(|j| block(first_leaf + i * 11 + j)).collect();
+            bytes.extend(dirs_block(b'c', &c, &blowfish));
+        }
+        for _ in 0..4400 {
+            bytes.extend(empty_block(&blowfish));
+        }
+        let path = std::env::temp_dir().join(format!("bevy_pk2_dirs_{}.pk2", std::process::id()));
+        std::fs::write(&path, &bytes).expect("write the fixture archive");
+        let indexed = File::open(&path)
+            .map_err(Error::IO)
+            .and_then(|mut file| Directory::index(&mut file, &blowfish));
+        std::fs::remove_file(&path).ok();
+
+        let root = indexed.expect("the archive indexes");
+        assert_eq!(count_directories(&root), 20 + 20 * 20 + 20 * 20 * 11);
     }
 
     /// The counter-test: a tree shallower than the cap still expands. Without
