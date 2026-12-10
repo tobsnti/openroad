@@ -45,7 +45,8 @@ use crate::plugins::config::ClientConfig;
 use crate::plugins::environment::celestial::CelestialBody;
 use crate::plugins::map::assets::{MapsAssets, TileAssets};
 use crate::plugins::map::terrain::{
-    load_terrain_dynamically, load_terrain_system, TerrainLoadState, TerrainOnlyBenchmark,
+    drain_unloading_regions, load_terrain_dynamically, load_terrain_system, RegionUnloading,
+    TerrainLoadState, TerrainOnlyBenchmark,
 };
 use crate::plugins::skybox::Skybox;
 use crate::plugins::world_origin::WorldOrigin;
@@ -165,6 +166,13 @@ impl Plugin for TerrainBenchmarkPlugin {
                 )
                     .chain()
                     .run_if(in_state(GameState::Game)),
+            )
+            // The streamer only hides a region that leaves the window and marks
+            // it `RegionUnloading`; this despawns it. `MapPlugin` registers it
+            // for the game, and this scene builds its own app.
+            .add_systems(
+                Update,
+                drain_unloading_regions.run_if(any_with_component::<RegionUnloading>),
             )
             .add_systems(
                 Update,
@@ -303,5 +311,39 @@ fn strip_distance_fog(
 ) {
     for entity in &fogged_cameras {
         commands.entity(entity).remove::<DistanceFog>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The streamer only hides a departing region and marks it
+    /// `RegionUnloading`; `drain_unloading_regions` does the despawning, and
+    /// `MapPlugin` is where the game registers it. This scene builds its own
+    /// app, so without its own registration every region the camera left
+    /// stayed alive, hidden, for the rest of the benchmark.
+    #[test]
+    fn the_benchmark_despawns_departed_regions() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .add_plugins(TerrainBenchmarkPlugin {
+                terrain_pipeline: TerrainPipeline::Material,
+            });
+        let region = app.world_mut().spawn(RegionUnloading).id();
+        let block = app.world_mut().spawn(ChildOf(region)).id();
+
+        // `Update` alone: the rest of a frame drives asset loading and render
+        // setup that a unit test has no data for.
+        app.world_mut().run_schedule(Update);
+
+        assert!(
+            app.world().get_entity(block).is_err(),
+            "the departed region's subtree is despawned"
+        );
+        assert!(
+            app.world().get_entity(region).is_err(),
+            "and then the region root itself"
+        );
     }
 }
