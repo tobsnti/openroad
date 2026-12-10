@@ -54,6 +54,10 @@ test = false
 name = "play"
 test = false
 
+[[bin]]
+name = "worldmap_ncc"
+test = false
+
 [dependencies]
 regex = "1"
 lazy_static = "1"
