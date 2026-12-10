@@ -9,7 +9,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use packets::agent::ingame::{GROUP_DESPAWN, GROUP_SPAWN};
 use packets::agent::prelude::{
     GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementResponse,
@@ -31,6 +31,7 @@ use crate::registry::{handling, Handling};
 use crate::sight;
 use crate::store::{AccountId, Changes, Character, Position, Storage, Store};
 use crate::tick::{fires, AI_STEPS, STEPS_PER_SECOND};
+use crate::transport::MAX_BODY;
 use crate::wirelog::{Dir, WireLog};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -193,6 +194,8 @@ pub struct World {
     /// The chance of a gold pile per kill in per mille, when the bench fixes
     /// it ([`World::fix_gold_drop`]).
     gold_drop: Option<u16>,
+    /// The most record bytes one 0x3019 of a group carries ([`World::group`]).
+    group_part: usize,
 }
 
 impl World {
@@ -224,6 +227,7 @@ impl World {
             bodies: VecDeque::new(),
             returning: Vec::new(),
             gold_drop: None,
+            group_part: MAX_BODY,
         };
         for row in placed {
             let Ok(ref_id) = u32::try_from(row.ref_id) else {
@@ -366,6 +370,12 @@ impl World {
 
     pub(crate) fn gold_drop(&self) -> Option<u16> {
         self.gold_drop
+    }
+
+    /// One 0x3019 of a group carries at most `bytes` of records, so that a
+    /// small world sends a group over several; the bench's test knob.
+    pub fn limit_group_parts(&mut self, bytes: usize) {
+        self.group_part = bytes;
     }
 
     pub(crate) fn chance(&mut self) -> &mut fastrand::Rng {
@@ -591,7 +601,7 @@ impl World {
             .filter(|(uid, _)| s.known.insert(*uid))
             .map(|(_, record)| record)
             .collect();
-        self.group(session, GROUP_SPAWN, new.len(), new.concat());
+        self.group(session, GROUP_SPAWN, new);
     }
 
     /// Takes the entities `uids` back from `session`, those it was shown, as
@@ -600,19 +610,39 @@ impl World {
         let Some(s) = self.sessions.get_mut(&session) else {
             return;
         };
-        let gone: Vec<u32> = uids.into_iter().filter(|uid| s.known.remove(uid)).collect();
-        let raw: Vec<u8> = gone.iter().flat_map(|uid| uid.to_le_bytes()).collect();
-        self.group(session, GROUP_DESPAWN, gone.len(), raw);
+        let gone = uids.into_iter().filter(|uid| s.known.remove(uid));
+        let records = gone
+            .map(|uid| Bytes::copy_from_slice(&uid.to_le_bytes()))
+            .collect();
+        self.group(session, GROUP_DESPAWN, records);
     }
 
-    fn group(&mut self, session: SessionId, kind: u8, count: usize, raw: Vec<u8>) {
-        if count == 0 {
+    /// A group: its kind and count (0x3017), its records, and its end
+    /// (0x3018). The vSRO server sent every group's records in one 0x3019
+    /// (2161 of 2161 captured groups) [V capture, peer vSRO], and so does this
+    /// server while they fit one frame. Past that it splits them at record
+    /// boundaries over several 0x3019, which the original client joins
+    /// [V original handler]; what the vSRO server does then, no capture shows
+    /// [U]. Before, such a group ended the simulation thread at the frame's
+    /// size limit.
+    fn group(&mut self, session: SessionId, kind: u8, records: Vec<Bytes>) {
+        if records.is_empty() {
             return;
         }
-        let count = u16::try_from(count).expect("a group counts in u16");
+        let count = u16::try_from(records.len()).expect("a group counts in u16");
         let begin = GroupEntitySpawnBegin { kind, count };
         self.send(session, Packet::GroupEntitySpawnBegin(begin));
-        let data = GroupEntitySpawnData { raw: raw.into() };
+        let mut part = BytesMut::new();
+        for record in records {
+            if !part.is_empty() && part.len() + record.len() > self.group_part {
+                let data = GroupEntitySpawnData {
+                    raw: part.split().freeze(),
+                };
+                self.send(session, Packet::GroupEntitySpawnData(data));
+            }
+            part.extend_from_slice(&record);
+        }
+        let data = GroupEntitySpawnData { raw: part.freeze() };
         self.send(session, Packet::GroupEntitySpawnData(data));
         self.send(session, Packet::GroupEntitySpawnEnd(GroupEntitySpawnEnd));
     }

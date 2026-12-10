@@ -27,7 +27,7 @@ use crate::handshake::{Handshake, Refused, Step};
 const MULTI_PART: [u16; 2] = [0xA100, 0xA104];
 
 /// The largest body one frame carries: the size field has 15 bits.
-const MAX_BODY: usize = 0x7FFF;
+pub const MAX_BODY: usize = 0x7FFF;
 
 /// Why a connection ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

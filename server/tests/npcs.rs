@@ -301,6 +301,32 @@ fn a_character_entering_sees_the_npcs_around_it_in_one_group() {
     assert_eq!(group(&frames(world, s)), (1, expected));
 }
 
+/// Past what one 0x3019 may carry (here 100 bytes, the bench's knob), a
+/// group goes out over several: the smith's record (52 bytes, four options)
+/// and the warehouse's (50) do not fit one together. Each part holds whole
+/// records, and joined they are the group one 0x3019 carries otherwise.
+#[test]
+fn a_group_past_a_part_goes_out_in_whole_records() {
+    let mut shard = world();
+    shard.0.limit_group_parts(100);
+    let (s, _) = enter(&mut shard);
+    let world = &mut shard.0;
+    let seen = frames(world, s);
+    let codes: Vec<u16> = seen.iter().map(|f| f.0).collect();
+    assert_eq!(codes, [0x3017, 0x3019, 0x3019, 0x3018]);
+    let refdata = refdata();
+    let tables = refdata.spawn_tables();
+    for (_, part) in &seen[1..3] {
+        let parsed = parse_group_spawn(part, true, 1, &tables);
+        assert!(parsed.notes.is_empty(), "{:?}", parsed.notes);
+        assert_eq!((parsed.spawns.len(), parsed.end), (1, part.len()));
+    }
+    let joined = Bytes::from([&seen[1].1[..], &seen[2].1[..]].concat());
+    let one = [seen[0].clone(), (0x3019, joined), seen[3].clone()];
+    let expected = vec![uid_of(world, 2003), uid_of(world, 2013)];
+    assert_eq!(group(&one), (1, expected));
+}
+
 /// The group comes from the shared writer: the spawn reader in `packets`
 /// reads it back as the NPCs, with their options, to its last byte.
 #[test]

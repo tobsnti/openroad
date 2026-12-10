@@ -29,6 +29,9 @@
 //! - `BENCH_GOLD_DROP_PERMILLE`: 0 to 1000, the chance of the one pile of
 //!   gold a kill then drops (the contract's test knob); unset, a kill drops
 //!   gold as measured on the vSRO server.
+//! - `BENCH_GROUP_PART_BYTES`: 1 to 32767, the most record bytes one 0x3019
+//!   of a group carries, so that a small world sends a group over several
+//!   (the contract's test knob); unset, a group is split only past one frame.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -48,7 +51,7 @@ use server::runtime::{self, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HA
 use server::store::{
     Character, Item, MemoryStore, Position, Storage, Store, BAG_START, STORAGE_SIZE,
 };
-use server::transport::Broken;
+use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
 
 fn main() -> ExitCode {
@@ -90,6 +93,9 @@ fn run() -> Result<(), String> {
         gateway_idle: GATEWAY_IDLE,
     };
     let mut world = World::seeded(store.clone(), refdata, world_seed()?);
+    if let Some(bytes) = group_part()? {
+        world.limit_group_parts(bytes);
+    }
     if let Some(permille) = gold_drop()? {
         world.fix_gold_drop(permille);
     }
@@ -632,6 +638,19 @@ fn gold_drop() -> Result<Option<u16>, String> {
     ))?;
     eprintln!("gold drop: one pile per kill at {permille} per mille (BENCH_GOLD_DROP_PERMILLE)");
     Ok(Some(permille))
+}
+
+/// `BENCH_GROUP_PART_BYTES`, when set; the log names it.
+fn group_part() -> Result<Option<usize>, String> {
+    let Ok(value) = std::env::var("BENCH_GROUP_PART_BYTES") else {
+        return Ok(None);
+    };
+    let bytes = value.parse().ok().filter(|b| (1..=MAX_BODY).contains(b));
+    let bytes = bytes.ok_or(format!(
+        "BENCH_GROUP_PART_BYTES is not 1 to {MAX_BODY}: {value}"
+    ))?;
+    eprintln!("group parts: at most {bytes} bytes of records per 0x3019 (BENCH_GROUP_PART_BYTES)");
+    Ok(Some(bytes))
 }
 
 fn var(name: &str) -> Result<String, String> {
