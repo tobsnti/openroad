@@ -22,7 +22,7 @@ is local and it is `make ci`:
 
 ```
 make ci   # check-target-dir + fmt-check + warnings (builds the workspace)
-          # + opcodes + re-tools + reference-data + deny + test
+          # + opcodes + addresses + re-tools + reference-data + deny + test
 ```
 
 Run it before opening a PR, on the toolchain `rust-toolchain.toml` pins (currently **stable**,
