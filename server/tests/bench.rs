@@ -341,6 +341,15 @@ fn a_gold_chance_above_1000_ends_the_server() {
     assert!(wrong.contains(named), "{wrong}");
 }
 
+/// A group part of 0 bytes ends the server with its key.
+#[test]
+fn a_group_part_of_0_bytes_ends_the_server() {
+    let env = [("BENCH_GROUP_PART_BYTES", "0")];
+    let wrong = ended_with("bad-part", &bench_fixture(), &env);
+    let named = "BENCH_GROUP_PART_BYTES is not 1 to 32767: 0";
+    assert!(wrong.contains(named), "{wrong}");
+}
+
 /// A monster entry whose model is no monster's ends the server the same way.
 #[test]
 fn a_mob_that_is_no_monster_ends_the_server_with_its_key() {
