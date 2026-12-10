@@ -31,6 +31,7 @@ mod reward;
 pub mod runtime;
 mod shop;
 mod sight;
+mod skills;
 mod storage;
 pub mod store;
 pub mod tick;
