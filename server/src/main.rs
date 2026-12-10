@@ -363,6 +363,7 @@ fn character(
         mp: number(c, key, "mp")?,
         inventory_size: 109,
         masteries: masteries(c, key)?,
+        skills: Vec::new(),
         position,
         equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,

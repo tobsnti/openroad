@@ -6,7 +6,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use packets::agent::character_data::{
     parse_character_info, EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData,
-    RentInfo,
+    KnownSkill, RentInfo,
 };
 use packets::agent::prelude::*;
 use packets::global::{KeepAlive, ModuleIdentification};
@@ -39,6 +39,7 @@ fn hero() -> Character {
         masteries: [257, 258, 259, 273, 274, 275, 276]
             .map(|id| (id, 0))
             .to_vec(),
+        skills: vec![3],
         position: Position {
             region: 25000,
             x: 969.0,
@@ -210,6 +211,8 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
     assert!(info.fully_parsed, "failed at {:?}", info.failed_stage);
     assert_eq!(info.name.as_deref(), Some("Hero"));
     assert_eq!(info.stats.map(|stats| stats.level), Some(hero().level));
+    let known = KnownSkill { id: 3, enabled: 1 };
+    assert_eq!(info.skills, Some(vec![known]));
 
     world.receive(s, 0x3012, Bytes::new());
     // Then only the character's values: no items yet, the maximum HP and MP

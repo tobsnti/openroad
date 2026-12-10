@@ -15,8 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use packets::agent::character_data::{
     write_character_info, CharacterStats, CollectionBook, EntityMovement, EntityState,
-    EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, JobInfo, Mastery,
-    ParsedCharacterData, ParsedCharacterInfo, PlayerExtras, RentInfo,
+    EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, JobInfo, KnownSkill,
+    Mastery, ParsedCharacterData, ParsedCharacterInfo, PlayerExtras, RentInfo,
 };
 use packets::agent::prelude::{
     CelestialPosition, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
@@ -278,7 +278,13 @@ fn record(
                 .map(|&(id, level)| Mastery { id, level })
                 .collect(),
         ),
-        skills: Some(Vec::new()),
+        // Each enabled, the value of live servers (`KnownSkill::enabled`).
+        skills: Some(
+            c.skills
+                .iter()
+                .map(|&id| KnownSkill { id, enabled: 1 })
+                .collect(),
+        ),
         mastery_skill_unknown: Some([0, 0]), // 243 of 243
         completed_quests: Some(Vec::new()),
         // Active quests and buffs stay out until their layout is read [U].

@@ -16,7 +16,7 @@ use sro_textdata::leveldata::LevelData;
 use sro_textdata::npcpos::{self, NpcPos};
 use sro_textdata::shops::{ShopCurrency, ShopTable};
 use sro_textdata::siegefortress::FortressTable;
-use sro_textdata::skilldata::SkillData;
+use sro_textdata::skilldata::{SkillData, SkillDataRow};
 use sro_textdata::spawn::SpawnTables;
 
 /// The tables of the stores, as the client's store window reads them: NPC to
@@ -239,6 +239,11 @@ impl RefData {
         });
         let (_, ref_id, decay_ms) = fitting.max_by_key(|(least, ..)| *least)?;
         Some((ref_id, decay_ms))
+    }
+
+    /// The skilldata row of skill `id`.
+    pub fn skill(&self, id: u32) -> Option<&SkillDataRow> {
+        self.skills.get(&i32::try_from(id).ok()?)
     }
 
     pub fn add_levels(&mut self, table: &str) {
