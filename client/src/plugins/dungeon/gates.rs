@@ -230,7 +230,11 @@ pub fn trigger_gates(
             enter.write(EnterDungeon {
                 region_id: destination.region,
                 // Dungeon rows carry raw dungeon-local coordinates.
-                arrival: Some(destination.position),
+                arrival: Some(Vec3::new(
+                    destination.position.x,
+                    destination.position.y,
+                    destination.position.z,
+                )),
             });
         } else {
             leave.write(LeaveDungeon {
@@ -248,7 +252,7 @@ pub fn trigger_gates(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::assets::textdata::teleport::{TeleportInfo, TeleportLink};
+    use crate::assets::textdata::teleport::{Point, TeleportInfo, TeleportLink};
 
     fn info(owner_ref: i32, region: u16) -> TeleportInfo {
         TeleportInfo {
@@ -256,7 +260,7 @@ mod test {
             name_key: String::new(),
             owner_ref,
             region,
-            position: Vec3::ZERO,
+            position: Point::default(),
             radius: 50.0,
         }
     }
