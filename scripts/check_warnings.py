@@ -32,6 +32,12 @@ CHECK_CMD = [
 # consume yet.
 ALLOWED_CODES = {"dead_code"}
 
+# Linker notes that say nothing about the code. `cargo build` links the
+# binaries, which `cargo check` never did, and on macOS ld64 then notes that
+# the client binary's unwind table is too large for its compact encoding: a
+# fact about the binary's size that no source change addresses.
+ALLOWED_LINKER_NOTES = ("__eh_frame section too large",)
+
 
 def main() -> int:
     proc = subprocess.run(CHECK_CMD, capture_output=True, text=True)
@@ -58,6 +64,8 @@ def main() -> int:
             continue
         code = (message.get("code") or {}).get("code") or ""
         if code in ALLOWED_CODES:
+            continue
+        if code == "linker_messages" and any(note in rendered for note in ALLOWED_LINKER_NOTES):
             continue
         if rendered not in seen:
             seen.add(rendered)
