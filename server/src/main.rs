@@ -209,7 +209,19 @@ fn answer(command: &str, running: &Running) -> Value {
             });
             json!({"ok": true, "drops": drops.unwrap_or_default()})
         }
-        Some("grant-exp") => json!({"ok": false, "error": "not yet"}),
+        Some("grant-exp") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(uid)), Some(Ok(exp)), None) = (args.next(), args.next(), args.next())
+            else {
+                return json!({"ok": false, "error": "usage: grant-exp <uid> <exp>"});
+            };
+            match running.act(move |world| server::progress::grant(world, uid, exp)) {
+                Some(Some((leveled_up, level))) => {
+                    json!({"ok": true, "leveled_up": leveled_up, "level": level})
+                }
+                _ => json!({"ok": false, "error": "no such player"}),
+            }
+        }
         _ => json!({"ok": false, "error": "unknown command"}),
     }
 }
@@ -322,38 +334,68 @@ fn gateway(agent: SocketAddr) -> Gateway {
 /// The fixture's character `key`. What the fixture does not name is set to what
 /// the captured vSRO records carry (243 records) [V capture, peer vSRO]: height
 /// and build 0x22 for this model, 109 inventory slots, the seven Chinese
-/// masteries at level 0. It wears its `ausruestung` and `avatar` ([`worn`])
-/// and carries its `tasche` ([`bag`]).
+/// masteries at level 0 but those of `meisterschaften` ([`masteries`]), and no
+/// skill points but its `sp`. It wears its `ausruestung` and `avatar`
+/// ([`worn`]) and carries its `tasche` ([`bag`]).
 fn character(
     c: &Value,
     key: &str,
     position: Position,
     refdata: &RefData,
 ) -> Result<Character, String> {
+    let level = number(c, key, "level")?;
     Ok(Character {
         id: 0,
         name: text(c, key, "name")?.to_owned(),
         ref_id: number(c, key, "ref")?,
         scale: 0x22,
-        level: number(c, key, "level")?,
+        level,
+        max_level: level,
         exp: number(c, key, "exp")?,
         skill_exp: 0,
         gold: number(c, key, "gold")?,
-        skill_points: 0,
+        skill_points: match c.get("sp") {
+            Some(_) => number(c, key, "sp")?,
+            None => 0,
+        },
         strength: number(c, key, "str")?,
         intellect: number(c, key, "int")?,
         stat_points: number(c, key, "statuspunkte")?,
         hp: number(c, key, "hp")?,
         mp: number(c, key, "mp")?,
         inventory_size: 109,
-        masteries: [257, 258, 259, 273, 274, 275, 276]
-            .map(|id| (id, 0))
-            .to_vec(),
+        masteries: masteries(c, key)?,
+        skills: Vec::new(),
         position,
         equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,
     })
+}
+
+/// The seven Chinese masteries, at the levels `meisterschaften` names (`id`
+/// and `stufe`) and at 0 else. Another mastery ends the server, naming the
+/// entry.
+fn masteries(c: &Value, key: &str) -> Result<Vec<(u32, u8)>, String> {
+    let mut masteries = [257, 258, 259, 273, 274, 275, 276]
+        .map(|id| (id, 0))
+        .to_vec();
+    let Some(list) = c.get("meisterschaften") else {
+        return Ok(masteries);
+    };
+    let list = list
+        .as_array()
+        .ok_or(format!("BENCH_FIXTURE {key}.meisterschaften is not a list"))?;
+    for (i, entry) in list.iter().enumerate() {
+        let at = format!("{key}.meisterschaften[{i}]");
+        let id: u32 = number(entry, &at, "id")?;
+        let mastery = masteries
+            .iter_mut()
+            .find(|(m, _)| *m == id)
+            .ok_or(format!("BENCH_FIXTURE {at}.id {id} is no Chinese mastery"))?;
+        mastery.1 = number(entry, &at, "stufe")?;
+    }
+    Ok(masteries)
 }
 
 /// The bag of the fixture's character `key` (`tasche`): each entry a bag index
