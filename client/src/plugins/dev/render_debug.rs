@@ -489,7 +489,13 @@ fn on_settings_changed(
             Without<MapObject>,
         ),
     >,
-    mut object_query: Query<(&mut Visibility, Option<&NoAutomaticBatching>), With<MapObject>>,
+    mut object_query: Query<
+        (&mut Visibility, Option<&NoAutomaticBatching>),
+        (
+            With<MapObject>,
+            Without<crate::plugins::map::objects::CollisionOnly>,
+        ),
+    >,
     mut effect_query: Query<
         &mut Visibility,
         (
