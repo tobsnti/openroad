@@ -14,4 +14,8 @@ pub enum Error {
     /// *new stack frame*, so a chain of unique offsets overflows the stack
     /// long before the count is reached.
     DirectoryTooDeep(u64),
+    /// The tree named more directories than the archive has blocks. Every
+    /// directory lists its entries in a block of its own, so only a corrupt
+    /// or hostile archive gets here.
+    TooManyDirectories(u64),
 }
