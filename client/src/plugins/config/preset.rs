@@ -430,8 +430,9 @@ mod tests {
         }
     }
 
-    /// `high` is what the client looked like before presets existed: its
-    /// layer must not move anything away from the built-in defaults.
+    /// `high` is the built-in look: its layer must not move anything away from
+    /// the built-in defaults (single-sampled since the defaults went to
+    /// `msaa: 1`).
     #[test]
     fn high_is_the_unpreset_look() {
         let high = layer(QualityPreset::High);

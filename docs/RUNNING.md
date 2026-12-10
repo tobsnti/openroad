@@ -145,7 +145,7 @@ picks one from your GPU and your machine at startup and logs the choice
 | `minimal` | the oldest supported GPUs (GeForce 600/700, Radeon HD 7000, Intel HD Graphics 500-era) on a dual-core with 4 GB | 5x5 regions streamed (1920 view), 3D at 50% resolution, model and ground textures at a quarter, trees and grass end at 800 and half of them are left out, smaller props culled sooner, no rim light or metallic sheen, 4 dungeon lights, and everything `low` gives up |
 | `low` | old discrete cards, or any GPU on a dual-core or 4 GB machine | 7x7 regions streamed (2880 view), short fog, no MSAA/FXAA/bloom, low water, 3D at 75% resolution, trees and grass end at 1200 and 30% of them are left out, model and ground textures at half resolution, distant terrain at a quarter and a sixteenth of its triangles, no rim light or metallic sheen, departed areas freed after 10 s |
 | `medium` | integrated GPUs | 3840 view, no MSAA/bloom, low water, trees and grass end at 2000, coarser distant terrain |
-| `high` | discrete GPUs | nothing: the full look, as the client always shipped |
+| `high` | discrete GPUs | nothing of the original look: single-sampled with FXAA, as the original presents (4x MSAA is `ultra`'s) |
 | `ultra` | strong machines, never picked automatically | draws further than the original (7680, 11x11 regions) |
 
 `auto` reads the GPU's type, and its name for the generations in the first row:

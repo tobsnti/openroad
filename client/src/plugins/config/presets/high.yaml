@@ -1,6 +1,7 @@
 # graphics.preset: high — the look the client shipped with before presets
-# existed, for current discrete GPUs. Every key here is a default that
-# config.yaml can override; see plugins/config/preset.rs.
+# existed, but single-sampled (msaa 1 with FXAA; ultra keeps 4x), for current
+# discrete GPUs. Every key here is a default that config.yaml can override; see
+# plugins/config/preset.rs.
 graphics:
   view:
     view_distance: 5760.0
@@ -62,6 +63,8 @@ graphics:
   # The coupling in graphics.rs is NOT optional: with the depth prepass on as
   # well, the crown's sky share jumps 40.65 % -> 69.85 % and the foliage
   # disintegrates — measured, same tree, frozen time.
+  # A2C also needs MSAA, which this preset no longer runs (msaa: 1), so here
+  # the switch is inert either way; ultra is the preset it can act in.
   foliage_alpha_to_coverage: false
   shadows:
     enabled: true
