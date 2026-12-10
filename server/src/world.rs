@@ -117,6 +117,10 @@ pub enum Phase {
     Lobby(AccountId),
     /// The character record is sent; the client is loading the world.
     Joining { account: AccountId, uid: u32 },
+    /// The client was told the character leaves for another place (0x34B5)
+    /// and resets its world; the record follows its 0x34B6
+    /// ([`crate::teleport`]).
+    Teleporting { account: AccountId, uid: u32 },
     /// In the world as the entity `uid`.
     Game { account: AccountId, uid: u32 },
     /// Closed by the server; nothing more is acted on.
@@ -820,6 +824,26 @@ impl World {
         self.players.insert(uid, player);
     }
 
+    pub(crate) fn remove_player(&mut self, uid: u32) -> Option<Player> {
+        self.players.remove(&uid)
+    }
+
+    /// The ids `session`'s client was shown and still knows.
+    pub(crate) fn known(&self, session: SessionId) -> Vec<u32> {
+        self.sessions
+            .get(&session)
+            .map(|s| s.known.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
+    /// `session`'s client selects nothing and talks to no one: its world was
+    /// reset.
+    pub(crate) fn forget_interactions(&mut self, session: SessionId) {
+        if let Some(s) = self.sessions.get_mut(&session) {
+            (s.selected, s.talk) = (None, None);
+        }
+    }
+
     /// Characters in the game.
     pub fn online(&self) -> usize {
         let in_game = |s: &&Session| matches!(s.phase, Phase::Game { .. });
@@ -831,6 +855,7 @@ impl World {
         self.sessions.values().any(|s| match s.phase {
             Phase::Lobby(a)
             | Phase::Joining { account: a, .. }
+            | Phase::Teleporting { account: a, .. }
             | Phase::Game { account: a, .. } => a == account,
             Phase::Title | Phase::Closed => false,
         })

@@ -251,6 +251,21 @@ fn the_bench_sees_a_character_enter_and_its_rejected_frames() {
     let token_b = token(address(&ready, "gateway"), "test2", "test2");
     let mut client_b = enter_agent(address(&ready, "agent"), token_b, "test2");
     assert_eq!(listed(&mut client_b), ["Enkidu"]);
+
+    // A teleport from the admin socket: the client is told the region, and
+    // after its 0x34B6 and 0x3012 the character stands there under a new uid
+    // (0x303D comes after the server took the 0x3012).
+    let to = format!("teleport {} 25000 976 -6 1834", joined["uid"]);
+    assert_eq!(admin(&server.admin, &to), json!({"ok": true}));
+    while client.recv().0 != 0x34B5 {}
+    client.send(0x34B6, &[], false);
+    let reload: Vec<u16> = (0..4).map(|_| client.recv().0).collect();
+    assert_eq!(reload, [0x34A5, 0x3013, 0x34A6, 0x3020]);
+    client.send(0x3012, &[], false);
+    assert_eq!(client.recv().0, 0x303D);
+    let there = &admin(&server.admin, "players")["players"][0];
+    assert_ne!(there["uid"], joined["uid"]);
+    assert_eq!((&there["x"], &there["z"]), (&json!(976.0), &json!(1834.0)));
     let _ = std::fs::remove_file(fixture);
 }
 

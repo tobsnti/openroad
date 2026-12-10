@@ -215,6 +215,30 @@ fn answer(command: &str, running: &Running) -> Value {
             });
             json!({"ok": true, "drops": drops.unwrap_or_default()})
         }
+        Some("teleport") => {
+            let mut args = command.split_whitespace().skip(1);
+            let mut next = || args.next().map(str::to_owned);
+            let parsed = (|| {
+                let uid = next()?.parse::<u32>().ok()?;
+                let region = next()?.parse::<u16>().ok()?;
+                let [x, y, z] = [next()?, next()?, next()?].map(|v| v.parse::<f32>());
+                let at = Position {
+                    region,
+                    x: x.ok()?,
+                    y: y.ok()?,
+                    z: z.ok()?,
+                    heading: 0,
+                };
+                next().is_none().then_some((uid, at))
+            })();
+            let Some((uid, at)) = parsed else {
+                return json!({"ok": false, "error": "usage: teleport <uid> <region> <x> <y> <z>"});
+            };
+            match running.act(move |world| server::teleport::start(world, uid, at)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
+        }
         Some("grant-exp") => {
             let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
             let (Some(Ok(uid)), Some(Ok(exp)), None) = (args.next(), args.next(), args.next())
@@ -262,7 +286,11 @@ impl Events {
                 reason,
             } => {
                 let uid = match world.phase(session) {
-                    Some(Phase::Joining { uid, .. } | Phase::Game { uid, .. }) => Some(uid),
+                    Some(
+                        Phase::Joining { uid, .. }
+                        | Phase::Teleporting { uid, .. }
+                        | Phase::Game { uid, .. },
+                    ) => Some(uid),
                     _ => None,
                 };
                 let reason = match reason {
