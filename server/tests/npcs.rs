@@ -9,8 +9,9 @@ use packets::agent::entity_spawn::{
     parse_group_spawn, parse_single_spawn, Interaction, SingleTail, SpawnKind, SpawnedEntity,
 };
 use packets::agent::ingame::{
-    ActionCommand, ActionKind, ActionTarget, CharacterPointsUpdate, EntityBarsUpdate, HitEffect,
-    ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
+    ActionCommand, ActionKind, ActionTarget, CharacterPointsUpdate, CharacterStatsUpdate,
+    EntityBarsUpdate, HitEffect, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
+    ReceiveExperience, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_LEVEL_UP,
 };
 use packets::agent::prelude::{
     AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, InventoryOperationRequest,
@@ -1157,6 +1158,98 @@ fn a_kill_gives_the_monsters_exp_and_400_sp_exp_make_a_skill_point() {
     assert_eq!((exp, points), (vec![(mob, 24, 24)], vec![sp]));
     let c = &world.player(uid).unwrap().character;
     assert_eq!((c.exp, c.skill_exp, c.skill_points), (124, 14, 8));
+}
+
+/// The values follow from level, STR and INT (decision 0025 E2). A kill that
+/// takes the EXP past the level's need (118 at level 1,
+/// `leveldata.txt:1`) is one 0x3056 with the 3 free stat points, then 0x3054
+/// with the hero's uid, the values of level 2 (STR and INT 21, max HP and MP
+/// 214) and HP and MP filled (0x3057, source 0x80), as the vSRO server's
+/// level-up of 2026-08-12 [V capture, peer vSRO].
+#[test]
+fn a_kill_past_the_levels_need_raises_the_level() {
+    let hero = Character {
+        level: 1,
+        exp: 100,
+        mp: 150,
+        ..hero()
+    };
+    let mut refdata = monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n");
+    refdata.add_levels("1\t118\t1\r\n2\t470\t1\r\n");
+    let mut shard = armed(refdata, hero);
+    let (s, uid) = enter(&mut shard);
+    let world = &mut shard.0;
+    let mob = world.monsters().next().unwrap().0;
+    // At level 1 with STR and INT 20 the maximum is 200: the stored HP of
+    // 1000 enters as it, the MP of 150 as it is.
+    let entered = world
+        .take_frames(s)
+        .into_iter()
+        .find(|f| f.opcode == 0x303D);
+    let Ok(Packet::CharacterStatsUpdate(entry)) =
+        Packet::deserialize(0x303D, entered.unwrap().body)
+    else {
+        panic!("0x303D decodes");
+    };
+    let c = &world.player(uid).unwrap().character;
+    assert_eq!(
+        (entry.max_hp, entry.max_mp, c.hp, c.mp),
+        (200, 200, 200, 150)
+    );
+    send(world, s, attack(mob));
+    let (mut order, mut exp, mut shown, mut values, mut bars) =
+        (vec![], vec![], vec![], vec![], vec![]);
+    for _ in 0..60 * 30 {
+        world.step();
+        for f in world.take_frames(s) {
+            match Packet::deserialize(f.opcode, f.body).unwrap() {
+                Packet::ReceiveExperience(p) => exp.push(p),
+                Packet::EntityLevelUp(p) => shown.push(p.unique_id),
+                Packet::CharacterStatsUpdate(p) => values.push(p),
+                Packet::EntityBarsUpdate(p) if p.unique_id == uid => bars.push(p),
+                _ => continue,
+            }
+            order.push(f.opcode);
+        }
+    }
+    assert_eq!(order, [0x3056, 0x3054, 0x303D, 0x3057]);
+    let up = ReceiveExperience {
+        exp_origin: mob,
+        experience: 24,
+        sp_exp: 24,
+        flags: 0,
+        cumulated: None,
+        accumulated: None,
+        stat_points: Some(3),
+    };
+    assert_eq!((exp, shown), (vec![up], vec![uid]));
+    let level_2 = CharacterStatsUpdate {
+        phys_attack_min: 0,
+        phys_attack_max: 0,
+        mag_attack_min: 0,
+        mag_attack_max: 0,
+        phys_defense: 0,
+        mag_defense: 0,
+        hit_rate: 0,
+        parry_rate: 0,
+        max_hp: 214,
+        max_mp: 214,
+        strength: 21,
+        intelligence: 21,
+    };
+    let filled = EntityBarsUpdate {
+        unique_id: uid,
+        source: BARS_SOURCE_LEVEL_UP,
+        flag: BARS_FLAG_HP | BARS_FLAG_MP,
+        hp: Some(214),
+        mp: Some(214),
+        unknown16: None,
+        bad_status: None,
+        bad_status_levels: Vec::new(),
+    };
+    assert_eq!((values, bars), (vec![level_2], vec![filled]));
+    let c = &world.player(uid).unwrap().character;
+    assert_eq!((c.level, c.exp, c.stat_points), (2, 6, 3));
 }
 
 /// The gold piles as the user's data holds them (itemdata_5000.txt:1-3):

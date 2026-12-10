@@ -209,7 +209,19 @@ fn answer(command: &str, running: &Running) -> Value {
             });
             json!({"ok": true, "drops": drops.unwrap_or_default()})
         }
-        Some("grant-exp") => json!({"ok": false, "error": "not yet"}),
+        Some("grant-exp") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(uid)), Some(Ok(exp)), None) = (args.next(), args.next(), args.next())
+            else {
+                return json!({"ok": false, "error": "usage: grant-exp <uid> <exp>"});
+            };
+            match running.act(move |world| server::progress::grant(world, uid, exp)) {
+                Some(Some((leveled_up, level))) => {
+                    json!({"ok": true, "leveled_up": leveled_up, "level": level})
+                }
+                _ => json!({"ok": false, "error": "no such player"}),
+            }
+        }
         _ => json!({"ok": false, "error": "unknown command"}),
     }
 }
