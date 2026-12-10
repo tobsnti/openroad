@@ -343,12 +343,14 @@ fn character(
     position: Position,
     refdata: &RefData,
 ) -> Result<Character, String> {
+    let level = number(c, key, "level")?;
     Ok(Character {
         id: 0,
         name: text(c, key, "name")?.to_owned(),
         ref_id: number(c, key, "ref")?,
         scale: 0x22,
-        level: number(c, key, "level")?,
+        level,
+        max_level: level,
         exp: number(c, key, "exp")?,
         skill_exp: 0,
         gold: number(c, key, "gold")?,

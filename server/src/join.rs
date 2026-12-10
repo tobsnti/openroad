@@ -179,8 +179,7 @@ fn record(
         ref_id: c.ref_id,
         scale: c.scale,
         level: c.level,
-        // The highest level reached; the store keeps no other yet.
-        max_level: c.level,
+        max_level: c.max_level,
         exp: c.exp,
         skill_exp: c.skill_exp,
         gold: c.gold,

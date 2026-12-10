@@ -25,6 +25,7 @@ fn hero() -> Character {
         ref_id: 1907,
         scale: 34,
         level: 10,
+        max_level: 12,
         exp: 120,
         skill_exp: 0,
         gold: 1000,
@@ -210,7 +211,8 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
     let info = parse_character_info(&out[2].1, Some(uid), &NoItems);
     assert!(info.fully_parsed, "failed at {:?}", info.failed_stage);
     assert_eq!(info.name.as_deref(), Some("Hero"));
-    assert_eq!(info.stats.map(|stats| stats.level), Some(hero().level));
+    let levels = info.stats.map(|stats| (stats.level, stats.max_level));
+    assert_eq!(levels, Some((10, 12)));
     let known = KnownSkill { id: 3, enabled: 1 };
     assert_eq!(info.skills, Some(vec![known]));
 

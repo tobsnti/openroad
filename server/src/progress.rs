@@ -99,6 +99,7 @@ pub fn gain(world: &mut World, uid: u32, origin: u32, exp: u32, sp_exp: u32) -> 
     let risen = u16::from(rise.level - level);
     let c = &mut world.player_mut(uid)?.character;
     (c.level, c.exp) = (rise.level, rise.exp);
+    c.max_level = c.max_level.max(c.level);
     c.strength += risen;
     c.intellect += risen;
     c.stat_points += STAT_POINTS_PER_LEVEL * risen;

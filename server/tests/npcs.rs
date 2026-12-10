@@ -72,6 +72,7 @@ fn hero() -> Character {
         ref_id: 1907,
         scale: 0x22,
         level: 10,
+        max_level: 10,
         exp: 0,
         skill_exp: 0,
         gold: 0,
@@ -1171,6 +1172,7 @@ fn a_kill_gives_the_monsters_exp_and_400_sp_exp_make_a_skill_point() {
 fn a_kill_past_the_levels_need_raises_the_level() {
     let hero = Character {
         level: 1,
+        max_level: 1,
         exp: 100,
         mp: 150,
         ..hero()
@@ -1250,7 +1252,7 @@ fn a_kill_past_the_levels_need_raises_the_level() {
     };
     assert_eq!((values, bars), (vec![level_2], vec![filled]));
     let c = &world.player(uid).unwrap().character;
-    assert_eq!((c.level, c.exp, c.stat_points), (2, 6, 3));
+    assert_eq!((c.level, c.max_level, c.exp, c.stat_points), (2, 2, 6, 3));
 }
 
 /// The gold piles as the user's data holds them (itemdata_5000.txt:1-3):
