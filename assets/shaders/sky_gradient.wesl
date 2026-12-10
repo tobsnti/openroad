@@ -10,7 +10,7 @@
 // matches the StandardMaterial-based look it replaces.
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
-import bevy_core_pipeline::tonemapping::tone_mapping;
+@if(TONEMAP_IN_SHADER) import bevy_core_pipeline::tonemapping::tone_mapping;
 
 struct SkyGradient {
     top_color: vec4<f32>,

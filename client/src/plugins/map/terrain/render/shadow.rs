@@ -221,13 +221,13 @@ pub(super) fn specialize_terrain_shadows(
         let Ok(shadow_map_visible_entities) = shadow_map_visible_entities.get(*light_entity) else {
             continue;
         };
-        let Some(visible_entities) = shadow_map_visible_entities
+        let Some((_, visible_entities)) = shadow_map_visible_entities
             .subviews
             .get(&extracted_view.retained_view_entity)
         else {
             continue;
         };
-        let Some(mesh_entities) = visible_entities.1.get::<Mesh3d>() else {
+        let Some(mesh_entities) = visible_entities.get::<Mesh3d>() else {
             continue;
         };
         let view_cache = cache
@@ -294,13 +294,13 @@ pub(super) fn queue_terrain_shadows(
             else {
                 break 'collect;
             };
-            let Some(visible_entities) = shadow_map_visible_entities
+            let Some((_, visible_entities)) = shadow_map_visible_entities
                 .subviews
                 .get(&extracted_view.retained_view_entity)
             else {
                 break 'collect;
             };
-            let Some(mesh_entities) = visible_entities.1.get::<Mesh3d>() else {
+            let Some(mesh_entities) = visible_entities.get::<Mesh3d>() else {
                 break 'collect;
             };
             for (render_entity, main_entity) in mesh_entities.iter_visible() {

@@ -16,7 +16,7 @@ graphics:
   # scale upscale softens edges anyway
   msaa: 1
   fxaa: false
-  # hardest of the four: this preset is the only one whose image is upscaled
+  # hardest, with minimal: the two presets whose image is upscaled
   # (render_scale 0.75 below), and the sharpening happens before that stretch
   sharpening: 0.8
   # model textures and ground tiles one mip level down: ~1/4 of their VRAM
@@ -45,8 +45,14 @@ graphics:
     nature_density: 0.7
     # swaying trees, flags and lamps (Dynamic Animation)
     animate: false
-  # the 3D view renders at 75% and is upscaled; the HUD stays native
+  # the 3D view starts at 75% and is upscaled (the HUD stays native); it
+  # follows the frame time between 50% and full while the GPU is the limit
   render_scale: 0.75
+  dynamic_resolution:
+    enabled: true
+    target_fps: 30.0
+    min_scale: 0.5
+    max_scale: 1.0
   # free departed areas sooner on a 4 GB machine
   streaming:
     residency_grace_secs: 10.0
@@ -61,6 +67,12 @@ graphics:
   foliage_alpha_to_coverage: false
   # PBR mode only; vanilla lighting draws no shadow maps at all
   shadows:
+    enabled: false
+  # plain StandardMaterial for characters and equipment: no rim term, no
+  # chrome probe or +N glow (selection highlighting is separate and stays)
+  rim:
+    enabled: false
+  sheen:
     enabled: false
   # particle caps (Effect Quality) and the sun's lens flare
   effect_quality: low

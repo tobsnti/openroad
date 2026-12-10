@@ -1,27 +1,25 @@
-import bevy_pbr::render::pbr_types::{
-    STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT,
-    STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT,
-    pbr_input_new,
-    PbrInput,
+import bevy_pbr::render::{
+    pbr_types::{
+        STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT,
+        STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT,
+        pbr_input_new,
+        PbrInput
+    },
+    mesh_functions::{get_world_from_local, mesh_normal_local_to_world, mesh_position_local_to_world, mesh_tangent_local_to_world},
+    view_transformations::position_world_to_clip,
+    forward_io::{Vertex, VertexOutput, FragmentOutput},
+    pbr_functions::{
+        apply_pbr_lighting,
+        alpha_discard,
+        calculate_view,
+        main_pass_post_lighting_processing,
+        prepare_world_normal
+    },
+    mesh_view_bindings::{view, lights},
+    mesh_bindings::mesh,
 };
-import bevy_pbr::prepass::utils as prepass_utils;
-import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_normal_local_to_world, mesh_position_local_to_world, mesh_tangent_local_to_world};
-import bevy_pbr::render::skinning::{skin_model, skin_normals};
-import bevy_pbr::render::morph::morph;
-import bevy_pbr::render::view_transformations::position_world_to_clip;
-import bevy_pbr::render::forward_io::{Vertex, VertexOutput, FragmentOutput};
-import bevy_pbr::render::pbr_functions::{
-    apply_normal_mapping,
-    apply_pbr_lighting,
-    alpha_discard,
-    calculate_view,
-    main_pass_post_lighting_processing,
-    prepare_world_normal,
-    calculate_tbn_mikktspace,
-};
-import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import bevy_pbr::render::mesh_bindings::mesh;
-import bevy_core_pipeline::tonemapping::tone_mapping;
+@if(SKINNED) import bevy_pbr::render::skinning::{skin_model, skin_normals};
+@if(LOAD_PREPASS_NORMALS) import bevy_pbr::prepass::utils as prepass_utils;
 
 @vertex
 fn vertex(
@@ -29,20 +27,16 @@ fn vertex(
     vertex_no_morph: Vertex
 ) -> VertexOutput {
     var out: VertexOutput;
-    @if(MORPH_TARGETS)
-    var vertex = morph_vertex(vertex_no_morph);
-    @if(!MORPH_TARGETS)
+    // Terrain meshes never carry morph targets, skinning or compressed attributes (the
+    // `Mesh::compress_attributes` opt-in stays off), so the `Vertex` fields are read as-is
+    // instead of going through Bevy's `decompress_vertex`/`morph_vertex`.
     var vertex = vertex_no_morph;
 
     @if(SKINNED)
-    var model = skin_model(
-        vertex.joint_indices,
-        vertex.joint_weights,
-        vertex_no_morph.instance_index,
-    );
+    var model = skin_model(vertex.joint_indices, vertex.joint_weights, vertex_no_morph.instance_index);
+    @else
     // Use vertex_no_morph.instance_index instead of vertex.instance_index to work around a wgpu dx12 bug.
     // See https://github.com/gfx-rs/naga/issues/2416 .
-    @if(!SKINNED)
     var model = get_world_from_local(vertex_no_morph.instance_index);
 
     @if(VERTEX_NORMALS && SKINNED)
@@ -55,12 +49,13 @@ fn vertex(
         vertex_no_morph.instance_index
     );
 
-    @if(VERTEX_POSITIONS)
-    out.world_position = mesh_position_local_to_world(model, vec4<f32>(vertex.position, 1.0));
-    @if(VERTEX_POSITIONS)
-    out.position = position_world_to_clip(out.world_position.xyz);
+    @if(VERTEX_POSITIONS) {
+        out.world_position = mesh_position_local_to_world(model, vec4<f32>(vertex.position, 1.0));
+        out.position = position_world_to_clip(out.world_position.xyz);
+    }
 
-    @if(VERTEX_UVS)
+    // `VertexOutput::uv` exists under VERTEX_UVS_A (UV channel 0), not the looser VERTEX_UVS.
+    @if(VERTEX_UVS_A)
     out.uv = vertex.uv;
 
     @if(VERTEX_TANGENTS)
@@ -75,9 +70,9 @@ fn vertex(
     @if(VERTEX_COLORS)
     out.color = vertex.color;
 
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     // Use vertex_no_morph.instance_index instead of vertex.instance_index to work around a wgpu dx12 bug.
     // See https://github.com/gfx-rs/naga/issues/2416
-    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex_no_morph.instance_index;
     return out;
 }
