@@ -40,10 +40,10 @@ use packets::agent::character_data::parse_character_data;
 use packets::agent::prelude::{
     ActionCommand, ActionTarget, CelestialPosition, CharacterDataBody, CharacterDataEnd,
     CharacterJoinRequest, CharacterJoinResponse, CharacterSelectionAction,
-    CharacterSelectionActionRequest, CharacterSelectionActionResponse, GameReady,
-    GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementRequest,
-    MovementResponse, ObjectActionRequest, ObjectActionResponse, SelectEntityRequest,
-    SelectEntityResponse, SingleEntitySpawn,
+    CharacterSelectionActionRequest, CharacterSelectionActionResponse, GameReady, GameReset,
+    GameResetComplete, GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd,
+    MovementRequest, MovementResponse, ObjectActionRequest, ObjectActionResponse,
+    SelectEntityRequest, SelectEntityResponse, SingleEntitySpawn,
 };
 
 use crate::assets::textdata::characterdata::CharacterData;
@@ -369,25 +369,44 @@ fn netcheck_on_join_response(mut reader: MessageReader<CharacterJoinResponse>) {
 }
 
 /// After the character-data stream ends, send `GameReady` so the server proceeds
-/// to stream the surrounding entities. Fires once.
+/// to stream the surrounding entities, once per stream.
+///
+/// A teleport restarts the stream, as in the game scene's `on_game_reset`: the
+/// server sends `GameReset` (0x34B5) and waits for `GameResetComplete`
+/// (0x34B6), then replays the character data with a new unique id and waits
+/// for a second `GameReady` (vSRO capture: `0x34b5.log:1`, `c2s/0x34b6.log:1`,
+/// `c2s/0x3012.log:51`).
 fn netcheck_game_ready(
-    mut fired: Local<bool>,
-    mut reader: MessageReader<CharacterDataEnd>,
+    mut sent: Local<bool>,
+    mut resets: MessageReader<GameReset>,
+    mut ends: MessageReader<CharacterDataEnd>,
     conn: Query<&SilkroadConnection, With<AgentConnection>>,
 ) {
-    if reader.read().count() == 0 || *fired {
-        return;
-    }
     let Ok(conn) = conn.single() else {
         return;
     };
+    for reset in resets.read() {
+        let frame = Packet::from(GameResetComplete).into();
+        if let Err(e) = conn.get_sender().send(frame) {
+            error!("netcheck: failed to send GameResetComplete: {}", e.0);
+            continue;
+        }
+        info!(
+            "netcheck: GAME_RESET (0x34B5) to region {:#06x}; sent GameResetComplete (0x34B6)",
+            reset.region
+        );
+        *sent = false;
+    }
+    if ends.read().count() == 0 || *sent {
+        return;
+    }
     let frame = Packet::from(GameReady).into();
     if let Err(e) = conn.get_sender().send(frame) {
         error!("netcheck: failed to send GameReady: {}", e.0);
         return;
     }
     info!("netcheck: sent GameReady (0x3012)");
-    *fired = true;
+    *sent = true;
 }
 
 /// Explicitly surface the group-spawn packets we are verifying, hex-dumping the
@@ -1140,6 +1159,42 @@ mod tests {
         assert_eq!(lock.expire(later), Some(0x7046));
         assert_eq!(send(&mut probe, &mut lock, later), [(0x7046, 4)]);
         assert!(probe.frames.is_empty());
+    }
+
+    /// A teleport is acknowledged, and the character data the server replays
+    /// after it gets a second `GameReady`; without a teleport there is no
+    /// second one. The order is the vSRO capture's (see `netcheck_game_ready`).
+    #[test]
+    fn a_teleport_is_acknowledged_and_its_replayed_stream_gets_a_second_game_ready() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let out = connection.o_receiver.clone();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<GameReset>()
+            .add_message::<CharacterDataEnd>()
+            .add_systems(Update, netcheck_game_ready);
+        app.world_mut()
+            .spawn(crate::plugins::net::agent::AgentConnectionBundle::new(
+                connection,
+            ));
+        let sent = |app: &mut App| -> Vec<u16> {
+            app.update();
+            out.try_iter()
+                .filter_map(|frame| match frame {
+                    SilkroadFrame::Packet { opcode, .. } => Some(opcode),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        app.world_mut().write_message(CharacterDataEnd);
+        assert_eq!(sent(&mut app), [0x3012]);
+        app.world_mut().write_message(GameReset { region: 0x6a63 });
+        assert_eq!(sent(&mut app), [0x34B6]);
+        app.world_mut().write_message(CharacterDataEnd);
+        assert_eq!(sent(&mut app), [0x3012]);
+        app.world_mut().write_message(CharacterDataEnd);
+        assert_eq!(sent(&mut app), Vec::<u16>::new());
     }
 
     /// Build `[u32 id][u16 region][f32 x][f32 y][f32 z][u16 heading]`.
