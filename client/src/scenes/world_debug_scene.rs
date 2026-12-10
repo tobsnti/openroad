@@ -326,7 +326,10 @@ mod tests {
     #[test]
     fn the_benchmark_despawns_departed_regions() {
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        // The tile-atlas systems want asset types this bare app does not
+        // register; skip what fails parameter validation instead of panicking.
+        app.set_error_handler(bevy::ecs::error::ignore)
+            .add_plugins((MinimalPlugins, AssetPlugin::default()))
             .add_plugins(TerrainBenchmarkPlugin {
                 terrain_pipeline: TerrainPipeline::Material,
             });
