@@ -6,6 +6,7 @@
 
 pub mod characterdata;
 pub mod itemdata;
+pub mod leveldata;
 pub mod npcpos;
 pub mod shops;
 pub mod siegefortress;
