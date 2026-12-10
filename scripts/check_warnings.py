@@ -7,8 +7,14 @@ fields, methods and variants on purpose (many already carry an explicit
 `#[allow(dead_code)]`). This gate is about compiler warnings only; clippy's
 style lints are a separate, non-blocking `make clippy` by project convention.
 
-Runs `cargo check` over the workspace's shipped targets (lib + bins). Test
-targets are compiled and checked by the `cargo test` step instead.
+Runs `cargo build` (not `cargo check`) over the workspace's shipped targets
+(lib + bins), so this one pass is both the warning gate and the gate's build
+step. `cargo check` writes metadata-only artifacts that neither `cargo build`
+nor `cargo test` can reuse, so a separate check pass recompiled the whole
+dependency tree once more (measured: ~4 min of a cold `make ci` on 4 cores).
+Cargo replays cached diagnostics for crates that are already built, so a warm
+run still sees every warning. Test targets are compiled and checked by the
+`cargo test` step instead.
 """
 
 import json
@@ -17,7 +23,7 @@ import sys
 
 CHECK_CMD = [
     "cargo",
-    "check",
+    "build",
     "--workspace",
     "--message-format=json",
 ]
@@ -25,6 +31,12 @@ CHECK_CMD = [
 # The single carve-out: intentional dead code for SRO data we parse but do not
 # consume yet.
 ALLOWED_CODES = {"dead_code"}
+
+# Linker notes that say nothing about the code. `cargo build` links the
+# binaries, which `cargo check` never did, and on macOS ld64 then notes that
+# the client binary's unwind table is too large for its compact encoding: a
+# fact about the binary's size that no source change addresses.
+ALLOWED_LINKER_NOTES = ("__eh_frame section too large",)
 
 
 def main() -> int:
@@ -53,6 +65,8 @@ def main() -> int:
         code = (message.get("code") or {}).get("code") or ""
         if code in ALLOWED_CODES:
             continue
+        if code == "linker_messages" and any(note in rendered for note in ALLOWED_LINKER_NOTES):
+            continue
         if rendered not in seen:
             seen.add(rendered)
             rejected.append(rendered)
@@ -67,7 +81,7 @@ def main() -> int:
         for rendered in errors:
             print(rendered)
         sys.stderr.write(proc.stderr)
-        print(f"check_warnings: cargo check failed (exit {proc.returncode})")
+        print(f"check_warnings: cargo build failed (exit {proc.returncode})")
         return proc.returncode
 
     if rejected:

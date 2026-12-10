@@ -379,16 +379,18 @@ before pushing:
 make ci
 ```
 
-That runs the full gate: `cargo fmt --all --check`, the Rust warning policy
-(`scripts/check_warnings.py` — rejects every compiler warning except unread
-struct-field diagnostics retained for parsed but not yet consumed SRO data), the
-opcode-ledger check, the `scripts/re/` tool tests, the reference-data column check
+That runs the full gate: `cargo fmt --all --check`, the workspace build with the
+Rust warning policy (`scripts/check_warnings.py` — rejects every compiler warning
+except unread struct-field diagnostics retained for parsed but not yet consumed SRO
+data; it reads the diagnostics of `cargo build`, so it is also the build step), the
+opcode-ledger check, the address ratchet (`scripts/check_re_addresses.py` — the
+original binary's addresses and source-file names still in the tree may only go
+down, per directory), the `scripts/re/` tool tests, the reference-data column check
 (`scripts/re/check_reference_data.py` — asserts our textdata column indices against
 the SQL `SELECT` order in `SR_Db2Media/Settings.cs`; skips with exit 0 unless
-`SRO_REFS_PATH` or `<refs>` holds that checkout), `cargo test --workspace`, and
-the client build. The pieces are also available individually as `make fmt-check`,
-`make warnings`, `make opcodes`, `make re-tools`, `make reference-data`,
-`make test`, `make build`.
+`SRO_REFS_PATH` or `<refs>` holds that checkout), and `cargo test --workspace`. The pieces are also available individually as `make fmt-check`,
+`make warnings`, `make opcodes`, `make addresses`, `make re-tools`,
+`make reference-data`, `make test`, `make build`.
 
 The gate starts with `make check-target-dir`, which refuses to run when
 `CARGO_TARGET_DIR` points at a dir a *different* git worktree of this repo already
