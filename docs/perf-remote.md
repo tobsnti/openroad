@@ -850,13 +850,14 @@ that can skip evaluation without losing time.
 
 ### Render-world-only object meshes
 
-**Idea.** `.bms` meshes keep a CPU copy (`RenderAssetUsages::default()`) for
-raycasts. Dropping it for map objects would free RAM on a 4 GB machine.
+**Idea.** `.bms` map-object meshes keep a CPU copy (`RenderAssetUsages::default()`)
+for raycasts. Dropping it would free RAM on a 4 GB machine.
 
 **Why not now.** Nameplate occlusion raycasts the map-object meshes to hide
 labels behind buildings, and the navmesh cannot stand in for them because it
-has no walls. Only the terrain is render-world-only today, which is why
-labels are never hidden by hills.
+has no walls. The terrain is render-world-only, which is why labels are never
+hidden by hills; skinned meshes (characters, monsters, worn equipment) and
+effect meshes are too, because nothing raycasts them.
 
 ### Trimming Bevy's default cargo features
 
