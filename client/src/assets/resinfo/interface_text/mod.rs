@@ -12,6 +12,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub mod layout;
 pub mod loader;
 
 #[derive(Serialize, Deserialize, Asset, TypePath)]

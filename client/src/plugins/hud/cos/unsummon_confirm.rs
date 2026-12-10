@@ -14,13 +14,15 @@
 //! `textdata/textuisystem.txt`, cited with their line:
 //! `UIIT_MSG_COS_CLEAN_CONFIRM1` **L531**, `UIIT_MSG_COS_CLEAN_CONFIRM2`
 //! **L532**, `UIIT_CTL_YES` **L434**, `UIIT_CTL_NO` **L435**. The geometry is
-//! the original's generic yes/no box `MsgBoxSimple`
-//! (`resinfo/ifmessagebox.txt:27`): message `0,52,240,14`, Yes `72,99,76,24`,
-//! No `152,99,76,24` on `com_button.ddj`, FontColor `255,254,251,216`, over
-//! `GDR_MSGBOX_BG` `16,40,284,122`. The plate's outer size is **derived**: the
-//! box is code-created, so no rect states it, and the background sits exactly
-//! at the `msgbox2_window_` insets that `modal_dialog::modal_interior` inverts —
-//! hence a test instead of a literal.
+//! the original's generic yes/no box `MsgBoxSimple` over `GDR_MSGBOX_BG`, and
+//! it is **read at runtime** from the player's own `resinfo/ifmessagebox.txt`
+//! ([`Layout`]): message `0,52,240,14`, Yes `72,99,76,24`, No `152,99,76,24`
+//! on `com_button.ddj`, background `16,40,284,122` are what the tests expect
+//! that file to say. FontColor `255,254,251,216` is still transcribed. The
+//! plate's outer size is **derived**: the box is code-created, so no rect
+//! states it, and the background sits exactly at the `msgbox2_window_` insets
+//! that `modal_dialog::modal_interior` inverts — hence a test instead of a
+//! literal.
 //!
 //! Chrome, plate and scrim come from [`crate::plugins::hud::modal_dialog`]
 //! rather than being laid out here: that helper **tiles** the two side pieces
@@ -39,7 +41,8 @@ use bevy::text::LineHeight;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
-use crate::assets::resinfo::interface_text::font_index_px;
+use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
+use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText};
 use crate::assets::FontAssets;
 use crate::plugins::cos::{ActiveCosList, CosCommand};
 use crate::plugins::hud::cos::state::Cos;
@@ -49,21 +52,43 @@ use crate::plugins::hud::modal_dialog::{
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::ClientUiStrings;
 
-/// `GDR_MSGBOX_BG:CIFNormalTile` `16,40,284,122` (`ifmessagebox.txt` `Create`).
-const BG_RECT: (f32, f32, f32, f32) = (16.0, 40.0, 284.0, 122.0);
-/// Plate size derived from that background plus the `msgbox2_window_` insets —
-/// see [`plate_is_the_authored_background_plus_the_measured_insets`].
-const PLATE: (f32, f32) = (
-    BG_RECT.2 + 2.0 * MODAL_SIDE,
-    BG_RECT.1 + BG_RECT.3 + MODAL_BOTTOM,
-);
-/// `GDR_SIMPLE_TEXTBOX_MESSAGE` `0,52,240,14`, `HAlign=1`. The height is ours:
-/// two lines instead of one (see the module note).
-const MESSAGE_RECT: (f32, f32, f32, f32) = (0.0, 52.0, 240.0, 14.0);
+/// The player's own copy of the original's message-box layouts.
+const RESINFO: &str = "media://resinfo/ifmessagebox.txt";
+/// How the warning names this box when its rects cannot be read.
+const WINDOW: &str = "COS unsummon confirm";
+
+/// The four rects the box draws, read from [`RESINFO`] when it opens:
+/// `GDR_MSGBOX_BG` from `Create`, the message and both buttons from
+/// `MsgBoxSimple`. There is no fallback: a file without them leaves the box
+/// undrawn.
+struct Layout {
+    bg: (f32, f32, f32, f32),
+    message: (f32, f32, f32, f32),
+    yes: (f32, f32, f32, f32),
+    no: (f32, f32, f32, f32),
+}
+
+impl Layout {
+    fn read(file: &InterfaceText) -> Result<Self, MissingRect> {
+        Ok(Self {
+            bg: file.rect("Create", "GDR_MSGBOX_BG")?,
+            message: file.rect("MsgBoxSimple", "GDR_SIMPLE_TEXTBOX_MESSAGE")?,
+            yes: file.rect("MsgBoxSimple", "GDR_SIMPLE_BTN_OK")?,
+            no: file.rect("MsgBoxSimple", "GDR_SIMPLE_BTN_CANCEL")?,
+        })
+    }
+
+    /// The plate: the background plus the `msgbox2_window_` insets — see
+    /// [`plate_is_the_authored_background_plus_the_measured_insets`].
+    fn plate(&self) -> (f32, f32) {
+        let (_, y, w, h) = self.bg;
+        (w + 2.0 * MODAL_SIDE, y + h + MODAL_BOTTOM)
+    }
+}
+
+/// The message box is one 14 px line (`HAlign=1`); this dialog shows two rows,
+/// so it grows downward by this factor (see the module note).
 const MESSAGE_LINES: f32 = 2.0;
-/// `GDR_SIMPLE_BTN_OK` `72,99,76,24` and `GDR_SIMPLE_BTN_CANCEL` `152,99,76,24`.
-const YES_RECT: (f32, f32, f32, f32) = (72.0, 99.0, 76.0, 24.0);
-const NO_RECT: (f32, f32, f32, f32) = (152.0, 99.0, 76.0, 24.0);
 /// `FontColor=COLOR,"255,254,251,216"` on both buttons.
 const BUTTON_TEXT: Color = Color::srgb_u8(254, 251, 216);
 
@@ -115,9 +140,13 @@ fn plate_node((x, y, w, h): (f32, f32, f32, f32), s: f32) -> Node {
     }
 }
 
-/// Spawn/despawn the dialog to match [`CosUnsummonConfirm`].
+/// Spawn/despawn the dialog to match [`CosUnsummonConfirm`]. A box that should
+/// be up but is not is retried each frame: on its first opening the player's
+/// resinfo file may still be loading.
+#[allow(clippy::too_many_arguments)]
 pub fn sync_cos_unsummon_confirm(
     confirm: Res<CosUnsummonConfirm>,
+    mut resinfo: WindowResinfo,
     ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -125,15 +154,19 @@ pub fn sync_cos_unsummon_confirm(
     open: Query<Entity, With<CosUnsummonDialog>>,
     mut commands: Commands,
 ) {
-    if !confirm.is_changed() {
+    if confirm.is_changed() {
+        for entity in open.iter() {
+            commands.entity(entity).despawn();
+        }
+    } else if !open.is_empty() {
         return;
-    }
-    for entity in open.iter() {
-        commands.entity(entity).despawn();
     }
     if confirm.pending.is_none() {
         return;
     }
+    let Some(layout) = resinfo.read(WINDOW, RESINFO, Layout::read) else {
+        return;
+    };
     let Some(camera) = cameras.iter().next() else {
         return;
     };
@@ -159,12 +192,13 @@ pub fn sync_cos_unsummon_confirm(
             modal_scrim_node(),
         ))
         .with_children(|scrim| {
+            let (plate_w, plate_h) = layout.plate();
             scrim
-                .spawn(modal_plate_node(PLATE.0, PLATE.1, s))
+                .spawn(modal_plate_node(plate_w, plate_h, s))
                 .with_children(|plate| {
-                    spawn_modal_frame(plate, &asset_server, PLATE.0, PLATE.1, s);
+                    spawn_modal_frame(plate, &asset_server, plate_w, plate_h, s);
                     plate.spawn((
-                        plate_node(BG_RECT, s),
+                        plate_node(layout.bg, s),
                         ImageNode {
                             image: asset_server
                                 .load(format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj")),
@@ -180,7 +214,7 @@ pub fn sync_cos_unsummon_confirm(
                         ui_strings.get_or(CONFIRM_LINE_1.0, CONFIRM_LINE_1.1),
                         ui_strings.get_or(CONFIRM_LINE_2.0, CONFIRM_LINE_2.1),
                     );
-                    let (mx, my, mw, mh) = MESSAGE_RECT;
+                    let (mx, my, mw, mh) = layout.message;
                     plate.spawn((
                         Text::new(message),
                         text_font.clone(),
@@ -192,7 +226,7 @@ pub fn sync_cos_unsummon_confirm(
                     ));
 
                     for (rect, label, yes) in
-                        [(YES_RECT, YES_LABEL, true), (NO_RECT, NO_LABEL, false)]
+                        [(layout.yes, YES_LABEL, true), (layout.no, NO_LABEL, false)]
                     {
                         let mut button = plate.spawn((
                             Button,
@@ -269,25 +303,232 @@ pub fn cleanup_cos_unsummon_confirm(
 
 #[cfg(test)]
 mod test {
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use bevy::asset::io::memory::{Dir, MemoryAssetReader};
+    use bevy::asset::io::AssetSourceBuilder;
+    use bevy::asset::LoadState;
+    use bevy::ecs::system::SystemId;
+    use bevy::log::tracing_subscriber::fmt;
+
     use super::*;
+    use crate::assets::resinfo::interface_text::loader::InterfaceTextLoader;
     use crate::plugins::cos::CosStatus;
     use crate::plugins::hud::modal_dialog::modal_interior;
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
     use packets::agent::pet::{CosBody, CosKind};
+
+    /// What the player's `ifmessagebox.txt` states for the four blocks (`:15`,
+    /// `:76`, `:57`, `:38`). The box drew these from constants until it read
+    /// the file; now they are what it must draw from a file that says them.
+    const BG_RECT: (f32, f32, f32, f32) = (16.0, 40.0, 284.0, 122.0);
+    const MESSAGE_RECT: (f32, f32, f32, f32) = (0.0, 52.0, 240.0, 14.0);
+    const YES_RECT: (f32, f32, f32, f32) = (72.0, 99.0, 76.0, 24.0);
+    const NO_RECT: (f32, f32, f32, f32) = (152.0, 99.0, 76.0, 24.0);
+
+    fn authored() -> Layout {
+        Layout {
+            bg: BG_RECT,
+            message: MESSAGE_RECT,
+            yes: YES_RECT,
+            no: NO_RECT,
+        }
+    }
+
+    /// A resinfo file with only what [`Layout::read`] needs — two sections,
+    /// four blocks, one `Rect` each — written here, not copied from the game.
+    fn excerpt(layout: &Layout) -> String {
+        let block = |name: &str, (x, y, w, h): (f32, f32, f32, f32)| {
+            format!("{name}\n{{\nRect=RECT,\"{x},{y},{w},{h}\"\n}}\n")
+        };
+        format!(
+            "Interface Text\nSection = Create,\"0,0,0,0\",\"0\"\n{{\n{}}}\n\
+             Section = MsgBoxSimple,\"0,0,0,0\",\"0\"\n{{\n{}{}{}}}\n",
+            block("GDR_MSGBOX_BG:CIFNormalTile", layout.bg),
+            block("GDR_SIMPLE_TEXTBOX_MESSAGE:CIFTextBox", layout.message),
+            block("GDR_SIMPLE_BTN_OK:CIFButton", layout.yes),
+            block("GDR_SIMPLE_BTN_CANCEL:CIFButton", layout.no),
+        )
+    }
+
+    /// The box, asked open, on an asset server whose `media` source holds
+    /// `file` (if any) where the box looks. Its system is registered rather
+    /// than scheduled, so the tests run it on this thread and it keeps its
+    /// state between runs. The first run asks for the file; frames then run
+    /// until the asset server has answered.
+    fn open_box(file: Option<String>) -> (App, SystemId) {
+        let dir = Dir::default();
+        if let Some(text) = file {
+            dir.insert_asset_text(Path::new("resinfo/ifmessagebox.txt"), &text);
+        }
+        let mut app = App::new();
+        app.register_asset_source(
+            "media",
+            AssetSourceBuilder::new(move || Box::new(MemoryAssetReader { root: dir.clone() })),
+        );
+        // #665: the pool plugin before the asset plugin
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .init_asset::<InterfaceText>()
+        .init_asset_loader::<InterfaceTextLoader>()
+        .init_resource::<ClientUiStrings>()
+        .insert_resource(FontAssets {
+            one: default(),
+            two: default(),
+            three: default(),
+            nine: default(),
+        })
+        .insert_resource(CosUnsummonConfirm { pending: Some(7) });
+        app.world_mut().spawn(Camera2d);
+        let system = app.world_mut().register_system(sync_cos_unsummon_confirm);
+        app.world_mut()
+            .run_system(system)
+            .expect("the box's system runs");
+        for _ in 0..400 {
+            app.update();
+            let server = app.world().resource::<AssetServer>();
+            let state = server
+                .get_handle::<InterfaceText>(RESINFO)
+                .map(|file| server.load_state(&file));
+            if matches!(state, Some(LoadState::Loaded | LoadState::Failed(_))) {
+                return (app, system);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the asset server never answered for {RESINFO}");
+    }
+
+    /// The warnings `run` logs on this thread. `with_default`, never
+    /// `set_default`: that also installs the process-wide `log` bridge.
+    fn warnings(run: impl FnOnce()) -> Vec<String> {
+        #[derive(Clone, Default)]
+        struct Lines(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Lines {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().expect("lines").extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let lines = Lines::default();
+        let writer = lines.clone();
+        let subscriber = fmt()
+            .with_max_level(bevy::log::Level::WARN)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        bevy::log::tracing::subscriber::with_default(subscriber, run);
+        let text = String::from_utf8(lines.0.lock().expect("lines").clone()).expect("utf-8");
+        text.lines().map(str::to_string).collect()
+    }
+
+    /// The box draws the rects its file states: the player's values give
+    /// exactly what the constants used to say, and moved values move the box,
+    /// so neither a transcribed rect nor a misread field (width for height)
+    /// can hide behind data that agrees with the code.
+    #[test]
+    fn the_box_draws_the_rects_its_resinfo_states() {
+        let shift = |(x, y, w, h): (f32, f32, f32, f32)| (x + 1.0, y + 2.0, w + 3.0, h + 4.0);
+        let moved = Layout {
+            bg: shift(BG_RECT),
+            message: shift(MESSAGE_RECT),
+            yes: shift(YES_RECT),
+            no: shift(NO_RECT),
+        };
+        for layout in [authored(), moved] {
+            let (mut app, system) = open_box(Some(excerpt(&layout)));
+            let world = app.world_mut();
+            world.run_system(system).expect("the box's system runs");
+            let mut nodes = world.query::<&Node>();
+            let drawn: Vec<[Val; 4]> = nodes
+                .iter(world)
+                .filter(|node| node.position_type == PositionType::Absolute)
+                .map(|node| [node.left, node.top, node.width, node.height])
+                .collect();
+            let s = hud_scale();
+            let (mx, my, mw, mh) = layout.message;
+            let message = (mx, my, mw, mh * MESSAGE_LINES);
+            for (x, y, w, h) in [layout.bg, message, layout.yes, layout.no] {
+                let want = [x, y, w, h].map(|v| Val::Px(v * s));
+                assert!(drawn.contains(&want), "{want:?} not drawn: {drawn:?}");
+            }
+        }
+    }
+
+    /// Without its rects the box stays undrawn and says so once, naming itself
+    /// and what is missing: the section when the file lacks it, the file when
+    /// there is none.
+    #[test]
+    fn without_its_rects_the_box_warns_once_and_draws_nothing() {
+        let no_section = excerpt(&authored()).replace("MsgBoxSimple", "MsgBoxOther");
+        for (file, missing) in [
+            (Some(no_section), "no section MsgBoxSimple"),
+            (None, "Path not found"),
+        ] {
+            let (mut app, system) = open_box(file);
+            let world = app.world_mut();
+            let lines = warnings(|| {
+                for _ in 0..2 {
+                    world.run_system(system).expect("the box's system runs");
+                }
+            });
+            assert!(
+                lines.len() == 1 && lines[0].contains(WINDOW) && lines[0].contains(missing),
+                "{lines:?}"
+            );
+            let mut boxes = world.query::<&CosUnsummonDialog>();
+            assert_eq!(boxes.iter(world).count(), 0, "drawn without its rects");
+        }
+    }
+
+    /// The expectations above are what the player's own file says, read from
+    /// Media.pk2 through our parser.
+    #[test]
+    #[ignore = "reads the user's Media.pk2; run with: cargo test -p client the_players_messagebox -- --ignored"]
+    fn the_players_messagebox_states_the_expected_rects() {
+        let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("the workspace root")
+            .join("assets");
+        let archive = bevy_pk2::prelude::Archive::configured(assets.join("Media.pk2"));
+        let bytes = archive
+            .read_file_bytes(Path::new("resinfo/ifmessagebox.txt"))
+            .expect("resinfo/ifmessagebox.txt in Media.pk2");
+        // the loader checks the `Interface Text` header line and parses the rest
+        let lines: Vec<String> = String::from_utf8_lossy(&bytes)
+            .lines()
+            .skip(1)
+            .map(|line| line.trim().to_string())
+            .collect();
+        let layout = Layout::read(&InterfaceText::from(lines)).expect("the four blocks");
+        assert_eq!(
+            [layout.bg, layout.message, layout.yes, layout.no],
+            [BG_RECT, MESSAGE_RECT, YES_RECT, NO_RECT]
+        );
+    }
 
     /// The plate is derived from the authored background and the measured
     /// `msgbox2_window_` insets — if either moves, this fails instead of the
     /// dialog silently drifting.
     #[test]
     fn plate_is_the_authored_background_plus_the_measured_insets() {
-        assert_eq!(PLATE, (316.0, 178.0));
-        assert_eq!(modal_interior(PLATE.0, PLATE.1), BG_RECT);
+        let plate = authored().plate();
+        assert_eq!(plate, (316.0, 178.0));
+        assert_eq!(modal_interior(plate.0, plate.1), BG_RECT);
     }
 
     /// Every authored control stays inside the plate, the two buttons are the
     /// art's own 76x24, and they do not overlap.
     #[test]
     fn the_authored_controls_fit_the_plate_and_the_buttons_are_art_sized() {
+        let plate = authored().plate();
         for (x, y, w, h) in [
             BG_RECT,
             (
@@ -299,8 +540,8 @@ mod test {
             YES_RECT,
             NO_RECT,
         ] {
-            assert!(x + w <= PLATE.0, "{x}+{w} wider than the plate");
-            assert!(y + h <= PLATE.1, "{y}+{h} taller than the plate");
+            assert!(x + w <= plate.0, "{x}+{w} wider than the plate");
+            assert!(y + h <= plate.1, "{y}+{h} taller than the plate");
         }
         assert_eq!((YES_RECT.2, YES_RECT.3), (76.0, 24.0));
         assert_eq!((NO_RECT.2, NO_RECT.3), (76.0, 24.0));

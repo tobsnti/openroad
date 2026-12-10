@@ -27,19 +27,21 @@ use bevy::state::app::StatesPlugin;
 use bevy::window::PrimaryWindow;
 
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
+use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::death::PlayerDeath;
 use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
 use super::HudPlugin;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::dof::JMXVDOF;
+use crate::assets::resinfo::interface_text::InterfaceText;
 use crate::assets::resinfo::item_rare::ItemRareTable;
 use crate::assets::textdata::Textdata;
 use crate::assets::twodt::JMXV2DT;
 use crate::assets::FontAssets;
 use crate::plugins::combat::{AttackOrder, DamagePopup, LocalAttackLanded, PickupOrder};
 use crate::plugins::config::ClientConfig;
-use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, RiderState};
+use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, CosStatus, RiderState};
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::gm::SlashCommand;
@@ -104,6 +106,7 @@ pub(super) fn hud_app() -> App {
         .init_asset::<SroResource>()
         .init_asset::<Textdata>()
         .init_asset::<ItemRareTable>()
+        .init_asset::<InterfaceText>()
         // InputDispatchPlugin
         .init_resource::<InputFocus>()
         // PickingPlugin
@@ -234,6 +237,32 @@ fn death() {
             death.set_alive();
         }
     });
+}
+
+/// The unsummon confirm reads its rects from the player's resinfo. There is no
+/// PK2 here, so opening it takes the error path: no panic, no box, and the
+/// request still standing — the box was asked for and refused to invent one.
+#[test]
+fn cos_unsummon_confirm_without_its_resinfo() {
+    let mut app = hud_app();
+    let world = app.world_mut();
+    world.resource_mut::<ActiveCosList>().0.push(CosStatus {
+        unique_id: 7,
+        ref_id: 1,
+        kind: packets::agent::pet::CosKind::Transport,
+        name: None,
+        hp: 1,
+        hp_max: 1,
+        local_only: true,
+    });
+    world.resource_mut::<CosUnsummonConfirm>().pending = Some(7);
+    for _ in 0..3 {
+        app.update();
+    }
+    let world = app.world_mut();
+    let mut boxes = world.query::<&CosUnsummonDialog>();
+    assert_eq!(boxes.iter(world).count(), 0, "drawn without its resinfo");
+    assert_eq!(world.resource::<CosUnsummonConfirm>().pending, Some(7));
 }
 
 /// The reward picker opens on a quest id, as the offline preview opens it —

@@ -22,10 +22,10 @@ use bevy::ui::UiTargetCamera;
 use bytes::Bytes;
 
 use packets::agent::prelude::{
-    CelestialPosition, CelestialUpdate, CharacterDataBody, CharacterDataEnd, EntitySpeedUpdate,
-    GameReady, GameReset, GameResetComplete, MovementAngleResponse, MovementPositionUpdate,
-    MovementRequest, MovementResponse, SingleEntityDespawn, SingleEntitySpawn, TeleportResponse,
-    GROUP_SPAWN, MOTION_STATE_WALK,
+    CelestialPosition, CelestialUpdate, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
+    EntitySpeedUpdate, GameReady, GameReset, GameResetComplete, MovementAngleResponse,
+    MovementPositionUpdate, MovementRequest, MovementResponse, SingleEntityDespawn,
+    SingleEntitySpawn, TeleportResponse, GROUP_SPAWN, MOTION_STATE_WALK,
 };
 use packets::Packet;
 
@@ -119,6 +119,9 @@ impl Plugin for GameScenePlugin {
                 (
                     on_celestial_position,
                     on_celestial_update,
+                    // 0x34A5 opens the stream that 0x3013 fills, and both can
+                    // land in one frame
+                    on_character_data_begin.before(on_character_data),
                     on_character_data,
                     // before on_speed_update: the CHARACTER_DATA state block
                     // carries BASE speeds — if it and a buffed 0x30D0 land in
@@ -867,6 +870,19 @@ fn on_celestial_update(mut reader: MessageReader<CelestialUpdate>, tod: Option<R
     }
 }
 
+/// `CharacterDataBegin` (0x34A5): a character-data stream starts, so a body
+/// still buffered from an earlier one is dropped. That is all the original
+/// does with this empty frame: it resets its character-data buffer
+/// [V original handler].
+fn on_character_data_begin(
+    mut reader: MessageReader<CharacterDataBegin>,
+    mut local: ResMut<LocalPlayer>,
+) {
+    for _ in reader.read() {
+        local.pending_character_data = None;
+    }
+}
+
 /// `CharacterData` (0x3013): buffer the raw body for
 /// [`apply_pending_character_data`]. The spawn position is located by anchoring
 /// on the player's unique id, which is embedded in this blob but at a
@@ -1176,18 +1192,60 @@ fn on_game_reset(
     }
 }
 
+/// One group spawn/despawn, read as the original reads it [V original handler]:
+/// 0x3017 opens a group with its kind and record count, each 0x3019 appends its
+/// whole body to one buffer, and 0x3018 reads that buffer once. The records are
+/// one stream across the data packets and differ in length, so a record may
+/// straddle two packets; a packet read on its own loses that record and every
+/// one behind it. Groups do not nest: a begin starts a new buffer.
+#[derive(Default)]
+struct GroupSpawnBuffer {
+    /// The open group's (spawning, count), from its begin to its end.
+    open: Option<(bool, u16)>,
+    data: Vec<u8>,
+}
+
+impl GroupSpawnBuffer {
+    /// Take the next packet in wire order; at a group's end, its (spawning,
+    /// count, joined data) for `parse_group_spawn`.
+    fn read(&mut self, packet: &Packet) -> Option<(bool, u16, &[u8])> {
+        match packet {
+            Packet::GroupEntitySpawnBegin(begin) => {
+                self.open = Some((begin.kind == GROUP_SPAWN, begin.count));
+                self.data.clear();
+            }
+            Packet::GroupEntitySpawnData(data) => {
+                if self.open.is_some() {
+                    self.data.extend_from_slice(&data.raw);
+                } else {
+                    warn!("network: GroupEntitySpawnData without a preceding begin; ignoring");
+                }
+            }
+            Packet::GroupEntitySpawnEnd(_) => {
+                let Some((spawning, count)) = self.open.take() else {
+                    warn!("network: GroupEntitySpawnEnd without a preceding begin; ignoring");
+                    return None;
+                };
+                return Some((spawning, count, self.data.as_slice()));
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
 /// Decode the group spawn/despawn batches (0x3017 begin / 0x3019 data / 0x3018
 /// end). Reads the ordered `Packet` stream rather than the fanned-out per-type
 /// messages, because one network read can deliver several begin→data→end triples
-/// in a single frame; processing them in wire order keeps each data packet paired
-/// with its own begin's kind/count. Parsing is fail-safe (see `packets::agent::entity_spawn`),
-/// so a malformed record just truncates that batch rather than crashing.
+/// in a single frame; [`GroupSpawnBuffer`] joins each group's data in wire order
+/// and hands it over at its end. Parsing is fail-safe (see
+/// `packets::agent::entity_spawn`), so a malformed record just truncates that
+/// batch rather than crashing.
 #[allow(clippy::too_many_arguments)]
 fn on_group_spawn(
     mut packets: MessageReader<Packet>,
-    // The active batch's (spawning, count), set by a begin until its end marker.
-    // A `Local` so a batch split across frames stays paired.
-    mut batch: Local<Option<(bool, u16)>>,
+    // A `Local` so a group split across frames stays whole.
+    mut group: Local<GroupSpawnBuffer>,
     origin: Res<WorldOrigin>,
     local: Res<LocalPlayer>,
     entities: Res<NetworkEntities>,
@@ -1203,63 +1261,50 @@ fn on_group_spawn(
     mut commands: Commands,
 ) {
     for packet in packets.read() {
-        match packet {
-            Packet::GroupEntitySpawnBegin(begin) => {
-                *batch = Some((begin.kind == GROUP_SPAWN, begin.count));
-            }
-            Packet::GroupEntitySpawnEnd(_) => {
-                *batch = None;
-            }
-            Packet::GroupEntitySpawnData(data) => {
-                let Some((spawning, count)) = *batch else {
-                    warn!("network: GroupEntitySpawnData without a preceding begin; ignoring");
-                    continue;
-                };
-                let resolver = TextdataResolver {
-                    char_data: &char_data,
-                    item_data: &item_data,
-                    teleport: &teleport,
-                };
-                let parsed = parse_group_spawn(&data.raw, spawning, count, &resolver);
-                log_spawn_notes(&parsed);
-                info!(
-                    "network: group {} — {} spawns, {} despawns",
-                    if spawning { "spawn" } else { "despawn" },
-                    parsed.spawns.len(),
-                    parsed.despawns.len(),
-                );
+        let Some((spawning, count, raw)) = group.read(packet) else {
+            continue;
+        };
+        let resolver = TextdataResolver {
+            char_data: &char_data,
+            item_data: &item_data,
+            teleport: &teleport,
+        };
+        let parsed = parse_group_spawn(raw, spawning, count, &resolver);
+        log_spawn_notes(&parsed);
+        info!(
+            "network: group {} — {} spawns, {} despawns",
+            if spawning { "spawn" } else { "despawn" },
+            parsed.spawns.len(),
+            parsed.despawns.len(),
+        );
 
-                for uid in parsed.despawns {
-                    if Some(uid) == local.unique_id {
-                        continue; // never despawn the local player
-                    }
-                    if let Some(entity) = entities.get(uid) {
-                        despawn_or_die(entity, &death_check, &mut died, &mut commands);
-                    }
-                }
-
-                for entity in parsed.spawns {
-                    // skip ourselves and anything already spawned
-                    if Some(entity.unique_id) == local.unique_id
-                        || entities.get(entity.unique_id).is_some()
-                    {
-                        continue;
-                    }
-                    spawn_remote_entity(
-                        &mut commands,
-                        &asset_server,
-                        &char_data,
-                        &item_data,
-                        &rare_effects,
-                        &names,
-                        &ui_strings,
-                        &teleport,
-                        &origin,
-                        entity,
-                    );
-                }
+        for uid in parsed.despawns {
+            if Some(uid) == local.unique_id {
+                continue; // never despawn the local player
             }
-            _ => {}
+            if let Some(entity) = entities.get(uid) {
+                despawn_or_die(entity, &death_check, &mut died, &mut commands);
+            }
+        }
+
+        for entity in parsed.spawns {
+            // skip ourselves and anything already spawned
+            if Some(entity.unique_id) == local.unique_id || entities.get(entity.unique_id).is_some()
+            {
+                continue;
+            }
+            spawn_remote_entity(
+                &mut commands,
+                &asset_server,
+                &char_data,
+                &item_data,
+                &rare_effects,
+                &names,
+                &ui_strings,
+                &teleport,
+                &origin,
+                entity,
+            );
         }
     }
 }
@@ -1756,9 +1801,50 @@ mod test {
     use std::time::Duration;
 
     use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::entity_spawn::{RefResolver, RefType};
+    use packets::agent::prelude::{
+        GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, GROUP_DESPAWN,
+    };
 
     use super::*;
     use crate::plugins::map::terrain::TerrainId;
+
+    /// 0x34A5 drops a body left from an earlier stream, as the original
+    /// resets its buffer, and runs before 0x3013 when both land in one frame,
+    /// so the new body survives.
+    #[test]
+    fn character_data_begin_resets_the_buffer_before_the_body() {
+        let mut app = App::new();
+        app.add_message::<CharacterDataBegin>()
+            .add_message::<CharacterDataBody>()
+            .insert_resource(LocalPlayer {
+                pending_character_data: Some(Bytes::from_static(b"stale")),
+                ..default()
+            })
+            .add_systems(
+                Update,
+                (
+                    on_character_data_begin.before(on_character_data),
+                    on_character_data,
+                ),
+            );
+        app.world_mut().write_message(CharacterDataBegin);
+        app.update();
+        assert_eq!(
+            app.world().resource::<LocalPlayer>().pending_character_data,
+            None
+        );
+
+        app.world_mut().write_message(CharacterDataBegin);
+        app.world_mut().write_message(CharacterDataBody {
+            raw: Bytes::from_static(b"new"),
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<LocalPlayer>().pending_character_data,
+            Some(Bytes::from_static(b"new"))
+        );
+    }
 
     /// #628: the world-entry overlay used to invent an English caption
     /// string exactly where the original bakes the 144x20 `nowloading.ddj`
@@ -2134,5 +2220,82 @@ mod test {
     #[test]
     fn distant_travel_during_an_engagement_is_still_travel() {
         assert!(!is_attack_approach(400.0, 180.0));
+    }
+
+    const GATE: u32 = 2094;
+
+    /// Tables that know one gate building and nothing else.
+    struct OneGate;
+
+    impl RefResolver for OneGate {
+        fn resolve(&self, ref_id: u32) -> RefType {
+            if ref_id == GATE {
+                RefType::Structure
+            } else {
+                RefType::Unknown
+            }
+        }
+        fn item_is_equipment(&self, _: u32) -> bool {
+            false
+        }
+    }
+
+    /// A gate-building record, the one of fixed width (36 bytes): ref id,
+    /// unique id, then position and tail, left zero.
+    fn gate(uid: u32) -> Vec<u8> {
+        let mut record = GATE.to_le_bytes().to_vec();
+        record.extend_from_slice(&uid.to_le_bytes());
+        record.resize(36, 0);
+        record
+    }
+
+    /// The packets of one group whose data the server sent in `parts`.
+    fn group(kind: u8, count: u16, parts: &[&[u8]]) -> Vec<Packet> {
+        let mut packets = vec![Packet::GroupEntitySpawnBegin(GroupEntitySpawnBegin {
+            kind,
+            count,
+        })];
+        packets.extend(parts.iter().map(|part| {
+            Packet::GroupEntitySpawnData(GroupEntitySpawnData {
+                raw: Bytes::copy_from_slice(part),
+            })
+        }));
+        packets.push(Packet::GroupEntitySpawnEnd(GroupEntitySpawnEnd));
+        packets
+    }
+
+    /// Read the packets as `on_group_spawn` does: the unique ids each group
+    /// they end comes out with, in wire order.
+    fn read_groups(packets: &[Packet]) -> Vec<Vec<u32>> {
+        let mut buffer = GroupSpawnBuffer::default();
+        packets
+            .iter()
+            .filter_map(|packet| {
+                let (spawning, count, raw) = buffer.read(packet)?;
+                let parsed = parse_group_spawn(raw, spawning, count, &OneGate);
+                let spawned = parsed.spawns.iter().map(|entity| entity.unique_id);
+                Some(parsed.despawns.iter().copied().chain(spawned).collect())
+            })
+            .collect()
+    }
+
+    /// The defect: each 0x3019 was read on its own with the whole group's
+    /// count, so a cut inside a record lost that record and the rest.
+    #[test]
+    fn a_record_split_across_two_data_packets_is_read_whole() {
+        let uids: [u8; 12] = [1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0];
+        // the cut falls inside the second uid
+        let packets = group(GROUP_DESPAWN, 3, &[&uids[..6], &uids[6..]]);
+        assert_eq!(read_groups(&packets), [vec![1, 2, 3]]);
+    }
+
+    /// A begin starts a new buffer, so a group reads none of the last one's
+    /// bytes; the spawn group is cut inside its second record.
+    #[test]
+    fn each_group_reads_only_its_own_data() {
+        let gates = [gate(1), gate(2), gate(3)].concat();
+        let mut packets = group(GROUP_DESPAWN, 1, &[&[7, 0, 0, 0]]);
+        packets.extend(group(GROUP_SPAWN, 3, &[&gates[..54], &gates[54..]]));
+        assert_eq!(read_groups(&packets), [vec![7], vec![1, 2, 3]]);
     }
 }
