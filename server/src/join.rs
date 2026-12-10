@@ -61,16 +61,30 @@ pub(crate) fn join(world: &mut World, session: SessionId, packet: Packet) -> Res
     let mut character = character.clone();
     let (max_hp, max_mp) = progress::maxima(&character);
     (character.hp, character.mp) = (character.hp.min(max_hp), character.mp.min(max_mp));
-    let uid = world.next_uid();
-    let info = record(&character, uid, speeds, account, world.refdata());
-    let raw = write_character_info(&info, world.refdata().items())
-        .expect("the record has every section, and the bench lets only equipment be worn");
-    let (day, hour, minute) = game_time(world.steps());
     let joined = CharacterJoinResponse {
         result: 1,
         error: None,
     };
     world.send(session, Packet::CharacterJoinResponse(joined));
+    load(world, session, account, character, speeds);
+    Ok(())
+}
+
+/// The character record as the client reads it (0x34A5, 0x3013, 0x34A6) and
+/// the in-game time (0x3020), under a new unique id; the client then loads
+/// the world and says so with 0x3012. The join and a teleport end here.
+pub(crate) fn load(
+    world: &mut World,
+    session: SessionId,
+    account: AccountId,
+    character: Character,
+    speeds: CharacterRef,
+) {
+    let uid = world.next_uid();
+    let info = record(&character, uid, speeds, account, world.refdata());
+    let raw = write_character_info(&info, world.refdata().items())
+        .expect("the record has every section, and the bench lets only equipment be worn");
+    let (day, hour, minute) = game_time(world.steps());
     world.send(session, Packet::CharacterDataBegin(CharacterDataBegin));
     world.send(
         session,
@@ -96,7 +110,6 @@ pub(crate) fn join(world: &mut World, session: SessionId, packet: Packet) -> Res
     };
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });
-    Ok(())
 }
 
 /// 0x3012: the client has loaded the world.

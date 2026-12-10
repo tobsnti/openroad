@@ -34,6 +34,7 @@ mod sight;
 mod skills;
 mod storage;
 pub mod store;
+pub mod teleport;
 pub mod tick;
 pub mod transport;
 pub mod wirelog;
