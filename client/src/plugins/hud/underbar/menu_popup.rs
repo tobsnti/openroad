@@ -46,7 +46,7 @@ use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::party::model::PartyWindowState;
 use crate::plugins::hud::party_matching::model::PartyMatchState;
-use crate::plugins::hud::quest::QuestWindowState;
+use crate::plugins::hud::quest::model::QuestWindowState;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::hud::stall::owner::OpenStallCommand;
 use crate::plugins::hud::unavailable::Unavailable;
@@ -233,7 +233,7 @@ const GUILD_ROW_ID: u32 = 96;
 /// "Auto Potion (T)" — the panel already bound to `KeyAutoPotion` (3024), whose
 /// own doc names this row as vanilla's opener for it.
 pub const AUTO_POTION_ROW_ID: u32 = 123;
-/// "Quest ( Q )" — the quest list, the state `KeyQuest` toggles.
+/// "Quest ( Q )" — the quest window, the state `KeyQuest` toggles.
 const QUEST_ROW_ID: u32 = 111;
 /// `UIIT_CTL_OPEN_STORE` — "Stall". Opening your own stall is a request
 /// (`0x70B1`), not a window flag, so the row sends what `/Stall` sends.

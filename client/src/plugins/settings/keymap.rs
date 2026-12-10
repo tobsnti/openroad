@@ -322,7 +322,7 @@ pub const KEY_COS_INFO: u16 = 3016;
 /// Opens the action/emote panel (`hud::action`). `A` by default, and the
 /// panel's own caption says so ("Action ( A )", `textuisystem.txt:2254`).
 pub const KEY_ACTION_PANEL: u16 = 3004;
-/// Opens the quest list (`hud::quest`). `Q` by default, and the caption says
+/// Opens the quest window (`hud::quest`). `Q` by default, and the caption says
 /// so ("Quest ( Q )", `textuisystem.txt:2262`). `Q` is also in
 /// [`crate::plugins::dev::DEV_HOTKEY_COLLISIONS`] — the clash exists only with
 /// `dev_tools` on, which is what that list is for.

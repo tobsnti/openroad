@@ -32,9 +32,7 @@ use crate::scenes::testing::particles::ParticleTestingScenePlugin;
 use crate::scenes::testing::party_matching_ui::PartyMatchingUiPreviewPlugin;
 use crate::scenes::testing::party_ui::PartyUiPreviewPlugin;
 use crate::scenes::testing::preview_player::PreviewPlayerPlugin;
-use crate::scenes::testing::quest_detail_ui::QuestDetailPreviewPlugin;
 use crate::scenes::testing::quest_reward_ui::QuestRewardUiPreviewPlugin;
-use crate::scenes::testing::quest_ui::QuestUiPreviewPlugin;
 use crate::scenes::testing::skill_window_ui::SkillWindowUiPreviewPlugin;
 use crate::scenes::testing::skills::SkillsScenePlugin;
 use crate::scenes::testing::stall_ui::StallUiPreviewPlugin;
@@ -213,12 +211,6 @@ fn add_ui_previews(app: &mut App) {
     if wanted("npc_dialog") {
         app.add_plugins(NpcDialogUiPreviewPlugin);
     }
-    if wanted("quest") {
-        app.add_plugins(QuestUiPreviewPlugin);
-    }
-    if wanted("quest_detail") {
-        app.add_plugins(QuestDetailPreviewPlugin);
-    }
     if wanted("quest_reward") {
         app.add_plugins(QuestRewardUiPreviewPlugin);
     }
@@ -258,22 +250,19 @@ fn add_ui_previews(app: &mut App) {
 }
 
 /// The previews that read the local `Player`: the portrait rig shoots it, both
-/// maps place their arrow on it, the inventory window reads its bag and the
-/// quest list reads its `CharacterInfo`.
-const PLAYER_PREVIEWS: [&str; 7] = [
+/// maps place their arrow on it and the inventory window reads its bag.
+const PLAYER_PREVIEWS: [&str; 5] = [
     "mini_info",
     "minimap",
     "world_map",
     "inventory",
-    "quest",
-    "quest_detail",
     // the character window's job strip reads the player's `CharacterInfo`
     "character_info",
 ];
 
 /// Every name [`add_ui_previews`] knows, for the gallery runner and for the
 /// test that keeps the two in step.
-pub const UI_PREVIEW_NAMES: [&str; 21] = [
+pub const UI_PREVIEW_NAMES: [&str; 19] = [
     "char_select",
     "mini_info",
     "minimap",
@@ -284,8 +273,6 @@ pub const UI_PREVIEW_NAMES: [&str; 21] = [
     "character_info",
     "party",
     "npc_dialog",
-    "quest",
-    "quest_detail",
     "quest_reward",
     "choice_confirm",
     "world_map",
