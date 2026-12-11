@@ -89,6 +89,10 @@ pub struct Player {
     /// The item on the ground the character is to pick up; while it attacks,
     /// the pickup waits behind the running swing.
     pub pickup: Option<u32>,
+    /// The character died and has not risen ([`crate::death`]). The original
+    /// keeps this apart from HP: a character enters the world alive, with HP
+    /// 0 too (atlas 8.12b) [V original server].
+    pub dead: bool,
     /// The character came back from death; it lives again once its client
     /// has loaded the world ([`crate::death`]).
     pub rising: bool,

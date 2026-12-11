@@ -3,8 +3,9 @@
 //! A character dies only by the admin's `kill` for now; monsters strike back
 //! with arc 2b. Its client is told as the vSRO server told it at each of six
 //! captured deaths [V capture, peer vSRO], and the original client then shows
-//! its death window. A character without HP is dead; the server keeps no other
-//! mark of it.
+//! its death window. The dead are marked ([`crate::world::Player::dead`]):
+//! HP 0 alone is no death, for the original lets a character enter the world
+//! alive with HP 0 (atlas 8.12b) [V original server].
 //!
 //! Of the window's options the server takes 1, the return point: a teleport
 //! there with HP and MP full [F aegiscore, 076c63663]. Once its client has
@@ -48,7 +49,7 @@ fn state(uid: u32, kind: u8, value: u8) -> Packet {
 /// (2026-08-12 13:58:23; the board came 0.05 to 0.22 s after the rest, 7 of
 /// 7). Whether there was such a player.
 pub fn kill(world: &mut World, uid: u32) -> bool {
-    let alive = world.player(uid).filter(|p| p.character.hp > 0);
+    let alive = world.player(uid).filter(|p| !p.dead);
     let Some(session) = alive.map(|p| p.session) else {
         return false;
     };
@@ -57,6 +58,7 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     }
     let player = world.player_mut(uid).expect("checked above");
     player.character.hp = 0;
+    player.dead = true;
     (player.walk, player.attack, player.queued, player.pickup) = (None, None, None, None);
     let died = CharacterDied { death_cause: CAUSE };
     world.send(session, Packet::CharacterDied(died));
@@ -87,7 +89,7 @@ pub(crate) fn get_up(world: &mut World, session: SessionId, packet: Packet) -> R
     let Some(Phase::Game { uid, .. }) = world.phase(session) else {
         return Err(Reason::NotHandled);
     };
-    let dead = world.player(uid).is_some_and(|p| p.character.hp == 0);
+    let dead = world.player(uid).is_some_and(|p| p.dead);
     let to = teleport::return_point(world.refdata().teleports());
     let (true, GetUpRequest::RETURN_TO_TOWN, Some(to)) = (dead, request.option, to) else {
         return Err(Reason::NotHandled);
