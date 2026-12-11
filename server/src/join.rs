@@ -25,6 +25,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::clock::{game_time, server_time};
+use crate::death;
 use crate::progress;
 use crate::refdata::{CharacterRef, RefData};
 use crate::sight;
@@ -66,19 +67,21 @@ pub(crate) fn join(world: &mut World, session: SessionId, packet: Packet) -> Res
         error: None,
     };
     world.send(session, Packet::CharacterJoinResponse(joined));
-    load(world, session, account, character, speeds);
+    load(world, session, account, character, speeds, false);
     Ok(())
 }
 
 /// The character record as the client reads it (0x34A5, 0x3013, 0x34A6) and
 /// the in-game time (0x3020), under a new unique id; the client then loads
-/// the world and says so with 0x3012. The join and a teleport end here.
+/// the world and says so with 0x3012. The join and a teleport end here, a
+/// teleport `rising` from death among them ([`crate::death`]).
 pub(crate) fn load(
     world: &mut World,
     session: SessionId,
     account: AccountId,
     character: Character,
     speeds: CharacterRef,
+    rising: bool,
 ) {
     let uid = world.next_uid();
     let info = record(&character, uid, speeds, account, world.refdata());
@@ -107,6 +110,8 @@ pub(crate) fn load(
         attack: None,
         queued: None,
         pickup: None,
+        rising,
+        untouchable_until: None,
     };
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });
@@ -122,6 +127,7 @@ pub(crate) fn game_ready(world: &mut World, session: SessionId, _: Packet) -> Re
         world.send(session, Packet::CharacterStatsUpdate(values));
     }
     sight::update(world, uid);
+    death::arrived(world, uid);
     world.report(Event::Joined { session, uid });
     Ok(())
 }

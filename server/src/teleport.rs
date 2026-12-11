@@ -42,9 +42,9 @@ const NPC_TELEPORTER_REACH: f32 = 300.0;
 /// of the character with 20, likely its level [S].
 const FREE_UP_TO_LEVEL: u8 = 20;
 
-/// Where kind 1 sends a character: its return point. Until a character keeps
-/// one, that is Jangan's gate (teleportdata id 1), the start town of the
-/// Chinese characters (decision 0028 E5) [U].
+/// Where kind 1 and the death window send a character: its return point.
+/// Until a character keeps one, that is Jangan's gate (teleportdata id 1),
+/// the start town of the Chinese characters (decision 0028 E5) [U].
 const RETURN_POINT: u32 = 1;
 
 /// Player `uid`, in the game, leaves for `destination` (its heading stays).
@@ -99,7 +99,14 @@ pub(crate) fn reset_complete(
         walk_speed: player.walk_speed,
         run_speed: player.run_speed,
     };
-    join::load(world, session, account, player.character, speeds);
+    join::load(
+        world,
+        session,
+        account,
+        player.character,
+        speeds,
+        player.rising,
+    );
     Ok(())
 }
 
@@ -179,6 +186,12 @@ pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> 
     world.send(session, Packet::TeleportResponse(TeleportResponse::Success));
     start(world, uid, to);
     Ok(())
+}
+
+/// Where the return point puts a character (kind 1 and the death window), if
+/// the user's data places it.
+pub(crate) fn return_point(table: &TeleportTable) -> Option<Position> {
+    arrival(table, RETURN_POINT)
 }
 
 /// Where teleport point `id` puts a character, by the user's data; `start`

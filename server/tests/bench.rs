@@ -266,6 +266,13 @@ fn the_bench_sees_a_character_enter_and_its_rejected_frames() {
     let there = &admin(&server.admin, "players")["players"][0];
     assert_ne!(there["uid"], joined["uid"]);
     assert_eq!((&there["x"], &there["z"]), (&json!(976.0), &json!(1834.0)));
+
+    // The admin's kill: the client hears of the death first (0x3011), and
+    // the dead die once.
+    let kill = format!("kill {}", there["uid"]);
+    assert_eq!(admin(&server.admin, &kill), json!({"ok": true}));
+    while client.recv().0 != 0x3011 {}
+    assert_eq!(admin(&server.admin, &kill)["ok"], false);
     let _ = std::fs::remove_file(fixture);
 }
 
