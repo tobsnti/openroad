@@ -21,6 +21,7 @@ use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
 use crate::combat::{self, Attack};
+use crate::death;
 use crate::ground::{self, GroundItem};
 use crate::monster::{self, Monster};
 use crate::movement;
@@ -88,6 +89,11 @@ pub struct Player {
     /// The item on the ground the character is to pick up; while it attacks,
     /// the pickup waits behind the running swing.
     pub pickup: Option<u32>,
+    /// The character came back from death; it lives again once its client
+    /// has loaded the world ([`crate::death`]).
+    pub rising: bool,
+    /// The step its untouchability after rising ends.
+    pub untouchable_until: Option<u64>,
 }
 
 /// A walk in world coordinates (it may cross regions): from where, to where,
@@ -729,6 +735,7 @@ impl World {
         ground::step(self);
         monster::tend(self);
         ground::tend(self);
+        death::tend(self);
         if fires(self.step, AI_STEPS) {
             monster::think(self);
         }

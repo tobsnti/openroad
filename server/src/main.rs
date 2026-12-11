@@ -239,6 +239,16 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "no such player in the game"}),
             }
         }
+        Some("kill") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(uid)), None) = (args.next(), args.next()) else {
+                return json!({"ok": false, "error": "usage: kill <uid>"});
+            };
+            match running.act(move |world| server::death::kill(world, uid)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such living player in the game"}),
+            }
+        }
         Some("grant-exp") => {
             let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
             let (Some(Ok(uid)), Some(Ok(exp)), None) = (args.next(), args.next(), args.next())
