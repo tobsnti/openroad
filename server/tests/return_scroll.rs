@@ -1,0 +1,233 @@
+//! The return scroll in-process (studio decision 0028 E7): used from the bag,
+//! it works for its `Param1` and then takes its user to the return point.
+
+use std::sync::Arc;
+
+use bytes::Bytes;
+use packets::agent::ingame::TeleportRequest;
+use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, ItemUseRequest};
+use packets::Packet;
+use server::refdata::RefData;
+use server::store::{login, Character, Item, MemoryStore, Position, Store};
+use server::world::{Event, Phase, Reason, SessionId, World};
+
+/// Jangan's gate, the return point, and the soldier EM1
+/// (`teleportdata.txt:1,36`).
+const TELEPORTERS: &str = "1\t1\tGATE_CH\t2094\tSN_ZONE_22001\t25000\t969\t0\t1369\t150\t1\t0\t1\n\
+     1\t42\tGATE_NPC_CH_SOLDIER_EM1\t2031\tSN_ZONE_13002\t25000\t976\t-6\t1834\t60\t0\t0\t1\n";
+
+/// Where the user's data puts the soldier EM1 (`npcpos.txt:7`).
+const NPCPOS: &str = "2031\t25000\t1009.54\t0.0\t1902.64\r\n";
+
+/// The fixture's scroll, `ITEM_ETC_SCROLL_RETURN_NEWBIE_01`
+/// (`itemdata_15000.txt:15`): five of them in the bag.
+const SCROLL: u32 = 10382;
+const SLOT: u8 = 14;
+
+/// The scroll's itemdata row as far as the server reads it: TypeID 3/3/3/1,
+/// `Param1` 30000 and `RESURRECT` beside `Param3`.
+fn scroll_row() -> String {
+    let mut row = vec![String::from("0"); 126];
+    (row[0], row[1], row[2]) = ("1".into(), SCROLL.to_string(), "SCROLL".into());
+    for (at, tid) in [(9, "3"), (10, "3"), (11, "3"), (12, "1")] {
+        row[at] = tid.into();
+    }
+    (row[118], row[123]) = ("30000".into(), "RESURRECT".into());
+    row.join("\t")
+}
+
+/// Hero by the soldier EM1 with the scrolls, in the game; what its client was
+/// sent so far is dropped.
+fn entered() -> (World, SessionId, u32) {
+    let mut refdata = RefData::default();
+    let model = |id: u32, tid: [&str; 3], speeds: [&str; 2]| {
+        let mut row = vec![String::from("0"); 60];
+        (row[1], row[9], row[10], row[11]) =
+            (id.to_string(), tid[0].into(), tid[1].into(), tid[2].into());
+        (row[46], row[47]) = (speeds[0].into(), speeds[1].into());
+        row.join("\t")
+    };
+    refdata.add_characters(&model(1907, ["1", "1", "0"], ["16", "50"]));
+    refdata.add_characters(&model(2031, ["1", "2", "2"], ["0", "0"]));
+    refdata.add_npcs(NPCPOS);
+    refdata.add_teleports([TELEPORTERS, "", ""]);
+    refdata.add_items(&scroll_row());
+    let hero = Character {
+        id: 0,
+        name: "Hero".to_owned(),
+        ref_id: 1907,
+        scale: 0x22,
+        level: 10,
+        max_level: 10,
+        exp: 0,
+        skill_exp: 0,
+        gold: 0,
+        skill_points: 0,
+        strength: 20,
+        intellect: 20,
+        stat_points: 0,
+        hp: 239,
+        mp: 239,
+        inventory_size: 109,
+        masteries: Vec::new(),
+        skills: Vec::new(),
+        position: Position {
+            region: 25000,
+            x: 976.0,
+            y: -6.0,
+            z: 1834.0,
+            heading: 0,
+        },
+        equipment: Vec::new(),
+        avatar: Vec::new(),
+        bag: vec![Item {
+            slot: SLOT,
+            ref_id: SCROLL,
+            count: 5,
+        }],
+    };
+    let mut store = MemoryStore::default();
+    store.add_account("a", "a", vec![hero]);
+    let store = Arc::new(store);
+    let mut world = World::seeded(store.clone(), refdata, 19);
+    let account = login(store.as_ref(), "a", "a").unwrap();
+    let characters = store.characters(account);
+    let token = world
+        .admit(account, "a", characters, store.storage(account))
+        .unwrap();
+    let s = world.connect();
+    let login = AgentLoginRequest {
+        token,
+        username: "a".to_owned(),
+        password: String::new(),
+        content_id: 22,
+        mac_address: [0; 6],
+    };
+    send(&mut world, s, Packet::AgentLoginRequest(login));
+    world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
+    let join = CharacterJoinRequest {
+        character_name: "Hero".to_owned(),
+    };
+    send(&mut world, s, Packet::CharacterJoinRequest(join));
+    world.receive(s, 0x3012, Bytes::new());
+    world.take_frames(s);
+    world.take_events();
+    let Some(Phase::Game { uid, .. }) = world.phase(s) else {
+        panic!("Hero is in the game");
+    };
+    (world, s, uid)
+}
+
+fn send(world: &mut World, session: SessionId, packet: Packet) {
+    let (opcode, body) = packet.into_serialize();
+    world.receive(session, opcode, body);
+}
+
+fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    let frames = world.take_frames(session).into_iter();
+    frames.map(|f| (f.opcode, f.body.to_vec())).collect()
+}
+
+/// A body that opens with `uid`.
+fn of(uid: u32, rest: &[u8]) -> Vec<u8> {
+    [&uid.to_le_bytes()[..], rest].concat()
+}
+
+/// Hero uses a scroll, with the type word of the vSRO capture's.
+fn use_scroll(world: &mut World, session: SessionId) {
+    let request = ItemUseRequest::Simple {
+        slot: SLOT,
+        type_id: 0x09EC,
+    };
+    send(world, session, Packet::ItemUseRequest(request));
+}
+
+fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
+    frames.iter().map(|f| f.0).collect()
+}
+
+/// As at the vSRO server (2026-08-17 14:57:51, `0x30bf.log:292`,
+/// `0xb04c.log:25`, `0x305c.log:6`): scroll state 1, the use with the four
+/// left, the effect; and 30000 ms (900 steps) later the teleport to Jangan's
+/// gate, which begins with the state board.
+#[test]
+fn a_return_scroll_takes_its_user_home_after_its_param1() {
+    let (mut world, s, uid) = entered();
+    use_scroll(&mut world, s);
+    let used = [
+        (0x30BF, of(uid, &[11, 1])),
+        (0xB04C, vec![1, SLOT, 4, 0, 0xEC, 0x09]),
+        (0x305C, of(uid, &SCROLL.to_le_bytes())),
+    ];
+    assert_eq!(frames(&mut world, s), used);
+    for _ in 0..899 {
+        world.step();
+    }
+    assert!(!opcodes(&frames(&mut world, s)).contains(&0x34B5));
+    world.step();
+    let left = frames(&mut world, s);
+    let ends = (left.first().unwrap(), left.last().unwrap());
+    assert_eq!((ends.0 .0, ends.1 .0), (0x30D2, 0x34B5));
+    assert_eq!(ends.1 .1, 25000u16.to_le_bytes());
+}
+
+/// While the scroll works, a teleporter answers 0x1C14, the original's code
+/// for it [V original server], and a second scroll is refused [U].
+#[test]
+fn a_working_scroll_bars_a_teleporter_and_a_second_scroll() {
+    let (mut world, s, _) = entered();
+    use_scroll(&mut world, s);
+    frames(&mut world, s);
+    let soldier = world.npcs().find(|(_, n)| n.ref_id == 2031).unwrap().0;
+    let request = TeleportRequest {
+        npc_unique_id: soldier,
+        kind: 2,
+        destination_id: Some(42),
+        extra: None,
+    };
+    send(&mut world, s, Packet::TeleportRequest(request));
+    assert_eq!(frames(&mut world, s), [(0xB05A, vec![2, 0x14, 0x1C])]);
+    use_scroll(&mut world, s);
+    assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x3E, 0x18])]);
+}
+
+/// The cast gauge's 0x705B stops the scroll: `01` and scroll state 0, no
+/// teleport after its time, and the scroll stays used. A second cancel finds
+/// nothing working.
+#[test]
+fn the_cast_gauges_cancel_stops_the_scroll() {
+    let (mut world, s, uid) = entered();
+    use_scroll(&mut world, s);
+    frames(&mut world, s);
+    world.receive(s, 0x705B, Bytes::new());
+    let stopped = [(0xB05B, vec![1]), (0x30BF, of(uid, &[11, 0]))];
+    assert_eq!(frames(&mut world, s), stopped);
+    for _ in 0..900 {
+        world.step();
+    }
+    assert!(frames(&mut world, s).is_empty());
+    let bag = &world.player(uid).unwrap().character.bag;
+    assert_eq!(bag[0].count, 4);
+    world.take_events();
+    world.receive(s, 0x705B, Bytes::new());
+    let refused = Event::Rejected {
+        session: s,
+        opcode: 0x705B,
+        len: 0,
+        reason: Reason::NotHandled,
+    };
+    assert_eq!(world.take_events(), [refused]);
+}
+
+/// A death stops the scroll: no teleport after its time.
+#[test]
+fn a_death_stops_the_scroll() {
+    let (mut world, s, uid) = entered();
+    use_scroll(&mut world, s);
+    assert!(server::death::kill(&mut world, uid));
+    frames(&mut world, s);
+    for _ in 0..900 {
+        world.step();
+    }
+    assert!(!opcodes(&frames(&mut world, s)).contains(&0x34B5));
+}

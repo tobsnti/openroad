@@ -30,6 +30,7 @@ pub mod refdata;
 pub mod registry;
 mod reward;
 pub mod runtime;
+mod scroll;
 mod shop;
 mod sight;
 mod skills;
