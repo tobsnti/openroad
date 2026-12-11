@@ -25,7 +25,7 @@ use packets::agent::prelude::{
     CelestialPosition, CelestialUpdate, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
     EntitySpeedUpdate, GameReady, GameReset, GameResetComplete, MovementAngleResponse,
     MovementPositionUpdate, MovementRequest, MovementResponse, SingleEntityDespawn,
-    SingleEntitySpawn, TeleportResponse, GROUP_SPAWN, MOTION_STATE_WALK,
+    SingleEntitySpawn, TeleportResponse, MOTION_STATE_WALK,
 };
 use packets::Packet;
 
@@ -35,7 +35,7 @@ use packets::hexdump;
 
 use crate::assets::bmt::sheen::ShineColor;
 use crate::net::connection::SilkroadConnection;
-use crate::net::{log_spawn_notes, read_single_spawn};
+use crate::net::{log_spawn_notes, read_single_spawn, GroupSpawnBuffer};
 use crate::plugins::camera::{
     despawn_cinematic_camera, spawn_game_camera, CinematicCamera, CinematicCamera2, PlayerCamera,
 };
@@ -1192,48 +1192,6 @@ fn on_game_reset(
     }
 }
 
-/// One group spawn/despawn, read as the original reads it [V original handler]:
-/// 0x3017 opens a group with its kind and record count, each 0x3019 appends its
-/// whole body to one buffer, and 0x3018 reads that buffer once. The records are
-/// one stream across the data packets and differ in length, so a record may
-/// straddle two packets; a packet read on its own loses that record and every
-/// one behind it. Groups do not nest: a begin starts a new buffer.
-#[derive(Default)]
-struct GroupSpawnBuffer {
-    /// The open group's (spawning, count), from its begin to its end.
-    open: Option<(bool, u16)>,
-    data: Vec<u8>,
-}
-
-impl GroupSpawnBuffer {
-    /// Take the next packet in wire order; at a group's end, its (spawning,
-    /// count, joined data) for `parse_group_spawn`.
-    fn read(&mut self, packet: &Packet) -> Option<(bool, u16, &[u8])> {
-        match packet {
-            Packet::GroupEntitySpawnBegin(begin) => {
-                self.open = Some((begin.kind == GROUP_SPAWN, begin.count));
-                self.data.clear();
-            }
-            Packet::GroupEntitySpawnData(data) => {
-                if self.open.is_some() {
-                    self.data.extend_from_slice(&data.raw);
-                } else {
-                    warn!("network: GroupEntitySpawnData without a preceding begin; ignoring");
-                }
-            }
-            Packet::GroupEntitySpawnEnd(_) => {
-                let Some((spawning, count)) = self.open.take() else {
-                    warn!("network: GroupEntitySpawnEnd without a preceding begin; ignoring");
-                    return None;
-                };
-                return Some((spawning, count, self.data.as_slice()));
-            }
-            _ => {}
-        }
-        None
-    }
-}
-
 /// Decode the group spawn/despawn batches (0x3017 begin / 0x3019 data / 0x3018
 /// end). Reads the ordered `Packet` stream rather than the fanned-out per-type
 /// messages, because one network read can deliver several begin→data→end triples
@@ -1804,6 +1762,7 @@ mod test {
     use packets::agent::entity_spawn::{RefResolver, RefType};
     use packets::agent::prelude::{
         GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, GROUP_DESPAWN,
+        GROUP_SPAWN,
     };
 
     use super::*;
