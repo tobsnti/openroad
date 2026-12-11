@@ -297,7 +297,11 @@ impl SkillDataRow {
         (at(SkilldataFields::ReqStr), at(SkilldataFields::ReqInt))
     }
 
-    /// Who may learn it (col 47): 0 Chinese, 1 European, 3 both.
+    /// Who may learn it (col 47): 0 Chinese, 1 European, 3 both. In the
+    /// user's data every learnable row with 0 is a `SKILL_CH_*` (2169) and
+    /// every one with 1 a `SKILL_EU_*` (3238); 3 is on 718, mostly item, mall,
+    /// fortress and quest skills. That 3 admits both races is
+    /// [F aegiscore, 076c63663].
     pub fn race(&self) -> u8 {
         self.number(SkilldataFields::ReqLearnRace as usize) as u8
     }
