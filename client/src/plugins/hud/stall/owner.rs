@@ -41,7 +41,7 @@ use packets::Packet;
 use crate::net::connection::SilkroadConnection;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::stall::model::{StallRow, StallState, StallTradingState};
-use crate::plugins::hud::stall::net::{item_name, rows_to_slots, send, stall_error_text};
+use crate::plugins::hud::stall::net::{item_name, report_refusal, rows_to_slots, send};
 use crate::plugins::hud::stall::ui::STALL_SLOTS;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::agent::AgentConnection;
@@ -108,16 +108,19 @@ pub fn on_stall_create_response(
     mut reader: MessageReader<StallCreateResponse>,
     mut state: ResMut<StallState>,
     mut requested: ResMut<RequestedStallTitle>,
+    ui: Res<ClientUiStrings>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
     for response in reader.read() {
         if response.result != 1 {
-            let text = match response.error_code {
-                Some(code) => stall_error_text(code),
-                None => "Stall: could not open the stall".to_string(),
-            };
-            warn!("stall: create refused — {text}");
-            toasts.write(ShowToast::new(ToastKind::Warning, text));
+            match response.error_code {
+                Some(code) => report_refusal("create", code, &ui, &mut toasts),
+                None => {
+                    let text = "Stall: could not open the stall";
+                    warn!("stall: create refused — {text}");
+                    toasts.write(ShowToast::new(ToastKind::Warning, text));
+                }
+            }
             requested.0 = None;
             continue;
         }
@@ -138,6 +141,7 @@ pub fn on_stall_create_response(
 pub fn on_stall_destroy_response(
     mut reader: MessageReader<StallDestroyResponse>,
     mut state: ResMut<StallState>,
+    ui: Res<ClientUiStrings>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
     for response in reader.read() {
@@ -146,12 +150,14 @@ pub fn on_stall_destroy_response(
             *state = StallState::default();
             continue;
         }
-        let text = match response.error_code {
-            Some(code) => stall_error_text(code),
-            None => "Stall: could not close the stall".to_string(),
-        };
-        warn!("stall: destroy refused — {text}");
-        toasts.write(ShowToast::new(ToastKind::Warning, text));
+        match response.error_code {
+            Some(code) => report_refusal("destroy", code, &ui, &mut toasts),
+            None => {
+                let text = "Stall: could not close the stall";
+                warn!("stall: destroy refused — {text}");
+                toasts.write(ShowToast::new(ToastKind::Warning, text));
+            }
+        }
     }
 }
 
@@ -239,6 +245,7 @@ pub fn on_stall_update_response(
     item_data: Res<ClientItemData>,
     names: Res<ClientTextNames>,
     mut state: ResMut<StallState>,
+    ui: Res<ClientUiStrings>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
     for response in reader.read() {
@@ -249,9 +256,7 @@ pub fn on_stall_update_response(
             _ => None,
         };
         if let Some(code) = apply_update_ack(&mut state, response, rows) {
-            let text = stall_error_text(code);
-            warn!("stall: edit refused — {text}");
-            toasts.write(ShowToast::new(ToastKind::Warning, text));
+            report_refusal("edit", code, &ui, &mut toasts);
         }
     }
 }
