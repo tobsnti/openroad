@@ -112,6 +112,7 @@ mod test {
         let gate = GateBuilding {
             codename: "STORE_CH_GATE".to_owned(),
             name_key: "SN_NPC_CH_GATE".to_owned(),
+            place: None,
         };
         let gates = HashMap::from([(2094, gate)]);
         let tables = SpawnTables {
