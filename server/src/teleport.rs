@@ -7,11 +7,11 @@
 //! as at the join, under a new unique id; 0x3012 then brings the values and
 //! the surroundings (studio decision 0028 E1, E2). Until the record begins
 //! the original client drops every frame but 0x34A5, 0x34B5 and 0xB05A
-//! [V original handler], so nothing else goes to it in between. The vSRO
-//! server also cleared the client's state board (0x30D2) before 0x34B5; this
-//! server sets no states yet, and sends it once 0x30D2 has its packets type.
+//! [V original handler], so nothing else goes to it in between. Ahead of it
+//! all, the vSRO server sent the client its state board (0x30D2) empty; so
+//! does this server, which sets no states yet.
 
-use packets::agent::ingame::{CharacterPointsUpdate, TeleportResponse};
+use packets::agent::ingame::{CharacterPointsUpdate, StateBoard, TeleportResponse};
 use packets::agent::prelude::GameReset;
 use packets::Packet;
 use sro_textdata::teleport::TeleportTable;
@@ -48,9 +48,9 @@ const FREE_UP_TO_LEVEL: u8 = 20;
 const RETURN_POINT: u32 = 1;
 
 /// Player `uid`, in the game, leaves for `destination` (its heading stays).
-/// Whoever sees the character is told it left (0x3016); its own client
-/// forgets what it knows and is sent 0x34B5. Whether there was such a player
-/// in the game.
+/// Whoever sees the character is told it left (0x3016); its own client is
+/// sent the empty state board, forgets what it knows and is sent 0x34B5.
+/// Whether there was such a player in the game.
 pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
     let Some(session) = world.player(uid).map(|p| p.session) else {
         return false;
@@ -63,6 +63,7 @@ pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
             world.hide(observer, uid);
         }
     }
+    world.send(session, Packet::StateBoard(StateBoard::default()));
     let known = world.known(session);
     world.hide_group(session, known);
     world.forget_interactions(session);

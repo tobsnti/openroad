@@ -206,7 +206,8 @@ fn arrived(world: &mut World, session: SessionId) -> Position {
 }
 
 /// The soldier EM1 links to SO1 for nothing: `02 01 00` and `01`, then the
-/// teleport (the client forgets what it knows, then 0x34B5), and after
+/// teleport (an empty state board, the client forgets what it knows, then
+/// 0x34B5), and after
 /// 0x34B6 the character stands at SO1's place (`teleportdata.txt:38`).
 #[test]
 fn a_soldier_sends_a_character_to_the_soldier_it_links_to() {
@@ -215,10 +216,10 @@ fn a_soldier_sends_a_character_to_the_soldier_it_links_to() {
     let frames = ask(&mut world, s, soldier, 2, Some(44), None);
     assert_eq!(
         opcodes(&frames),
-        [0xB05A, 0xB05A, 0x3017, 0x3019, 0x3018, 0x34B5]
+        [0xB05A, 0xB05A, 0x30D2, 0x3017, 0x3019, 0x3018, 0x34B5]
     );
     assert_eq!(frames[..2], accepted());
-    assert_eq!(frames[5].1, 25000u16.to_le_bytes());
+    assert_eq!(frames[6].1, 25000u16.to_le_bytes());
     let at = arrived(&mut world, s);
     assert_eq!((at.region, at.x, at.y, at.z), (25000, 983.0, 0.0, 77.0));
 }
