@@ -1,4 +1,6 @@
-//! Teleporter network, from `teleportdata.txt` + `teleportlink.txt`.
+//! Teleporter network, from `teleportdata.txt` + `teleportlink.txt`, shared
+//! by the client (teleport board, gates, world map) and the server (decision
+//! 0028 E10). The caller hands over the files already decoded from UTF-16.
 //!
 //! Idea: teleportdata declares every teleporter (an id, the characterdata ref
 //! id of the NPC or gate building that owns it, an `SN_ZONE_*` display key
@@ -24,8 +26,22 @@
 
 use std::collections::HashMap;
 
-use sro_textdata::teleportbuilding;
-pub use sro_textdata::teleportbuilding::GateBuilding;
+use crate::teleportbuilding;
+pub use crate::teleportbuilding::GateBuilding;
+
+/// A point in world units, region-local, as the tables write it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+impl Point {
+    pub fn new(x: f32, y: f32, z: f32) -> Point {
+        Point { x, y, z }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct TeleportTable {
@@ -53,7 +69,7 @@ pub struct TeleportInfo {
     pub region: u16,
     /// Placement/arrival point, region-local for overworld rows and raw
     /// dungeon-local for dungeon rows.
-    pub position: bevy::math::Vec3,
+    pub position: Point,
     /// Trigger radius of the circle area on the ground.
     pub radius: f32,
 }
@@ -103,7 +119,7 @@ impl TeleportTable {
                     name_key: fields[4].to_string(),
                     owner_ref: owner,
                     region,
-                    position: bevy::math::Vec3::new(coord(6), coord(7), coord(8)),
+                    position: Point::new(coord(6), coord(7), coord(8)),
                     radius: coord(9),
                 },
             );
@@ -182,7 +198,7 @@ mod test {
         assert_eq!(table.info[&3].name_key, "SN_ZONE_21002");
         // position + radius parse (row 1: 969/0/1369, r=150)
         let info = &table.info[&1];
-        assert_eq!(info.position, bevy::math::Vec3::new(969.0, 0.0, 1369.0));
+        assert_eq!(info.position, Point::new(969.0, 0.0, 1369.0));
         assert_eq!(info.radius, 150.0);
         assert_eq!(info.owner_ref, 2094);
         assert_eq!(table.info[&9].owner_ref, 0);
