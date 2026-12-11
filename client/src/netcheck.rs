@@ -50,7 +50,7 @@ use crate::assets::textdata::characterdata::CharacterData;
 use crate::assets::textdata::decode::decode_textdata;
 use crate::assets::textdata::itemdata::ItemData;
 use crate::assets::textdata::teleport::TeleportTable;
-use crate::net::{log_spawn_notes, read_single_spawn};
+use crate::net::{log_spawn_notes, read_single_spawn, GroupSpawnBuffer};
 use crate::plugins::textdata::TextdataResolver;
 use packets::agent::entity_spawn::{
     parse_group_spawn, RefResolver, RefType, SpawnKind, SpawnedEntity,
@@ -459,9 +459,6 @@ struct ActionDriver {
     /// Wall-clock (elapsed secs) at which the next move may be sent; `None`
     /// until the settle delay after position is known has been scheduled.
     next_move_at: Option<f64>,
-    /// Record count from the most recent spawn-kind `GroupEntitySpawnBegin`,
-    /// needed to parse the data packet that follows it.
-    group_count: Option<u16>,
     /// Every selectable entity seen so far: uid, region, x, z.
     candidates: Vec<(u32, u16, f32, f32)>,
     select_sent: bool,
@@ -791,8 +788,9 @@ fn nearest_candidate(
 fn netcheck_select_target(
     mut driver: ResMut<ActionDriver>,
     mut reader: MessageReader<SingleEntitySpawn>,
-    mut group_begins: MessageReader<GroupEntitySpawnBegin>,
-    mut group_datas: MessageReader<GroupEntitySpawnData>,
+    mut packets: MessageReader<Packet>,
+    // A `Local` so a group split across frames stays whole.
+    mut group: Local<GroupSpawnBuffer>,
     game_data: Res<GameData>,
     conn: Query<&SilkroadConnection, With<AgentConnection>>,
 ) {
@@ -806,21 +804,18 @@ fn netcheck_select_target(
     // 0x7045 -> 0xB045 -> 0x7074 -> 0xB074 chain this driver exists to prove
     // was silently skipped — the run still looked clean.
     //
-    // The begin packet carries the record count; keep the latest so the data
-    // packet that follows can be parsed, and only kind 1 (spawn) is a source of
-    // targets — kind 2 is the despawn batch.
-    for b in group_begins.read() {
-        driver.group_count = (b.kind == 1).then_some(b.count);
+    // Groups are read as the game scene reads them, through the buffer that
+    // joins a group's data packets (a record may straddle two); only a spawn
+    // group is a source of targets, not a despawn batch.
+    let resolver = game_data.resolver();
+    let mut group_spawns = Vec::new();
+    for packet in packets.read() {
+        if let Some((true, count, raw)) = group.read(packet) {
+            let parsed = parse_group_spawn(raw, true, count, &resolver);
+            log_spawn_notes(&parsed);
+            group_spawns.push(parsed);
+        }
     }
-    let group_spawns: Vec<_> = group_datas
-        .read()
-        .filter_map(|d| {
-            driver
-                .group_count
-                .map(|count| parse_group_spawn(&d.raw, true, count, &game_data.resolver()))
-        })
-        .inspect(log_spawn_notes)
-        .collect();
     // A single spawn is read with its own reader: its record has a tail the
     // group frame lacks, and without game data that tail is what tells an NPC
     // from a monster (read as a one-record batch, an NPC came out a monster).
@@ -1289,8 +1284,7 @@ mod tests {
     fn a_single_spawn_without_game_data_makes_only_the_monster_a_target() {
         let mut app = App::new();
         app.add_message::<SingleEntitySpawn>()
-            .add_message::<GroupEntitySpawnBegin>()
-            .add_message::<GroupEntitySpawnData>()
+            .add_message::<Packet>()
             .insert_resource(ActionDriver {
                 enabled: true,
                 ..Default::default()
@@ -1314,6 +1308,50 @@ mod tests {
             .map(|candidate| candidate.0)
             .collect();
         assert_eq!(targets, [106_615]);
+    }
+
+    /// A spawn group whose records straddle its two data packets, the second
+    /// one a frame later, gives the target step every monster in it. Read per
+    /// packet with the whole group's count, the step lost the record across the
+    /// cut and everything behind it, with one warning per part (qa-lab run
+    /// 03812bfd with `BENCH_GROUP_PART_BYTES=100`).
+    #[test]
+    fn a_group_split_across_packets_and_frames_gives_every_target() {
+        let mut app = App::new();
+        app.add_message::<SingleEntitySpawn>()
+            .add_message::<Packet>()
+            .insert_resource(ActionDriver {
+                enabled: true,
+                ..Default::default()
+            })
+            .insert_resource(GameData(None))
+            .add_systems(Update, netcheck_select_target);
+        let monsters = bytes(VSRO_MONSTERS);
+        // three records of 55 bytes; the cut is inside the second
+        let (first, second) = monsters.split_at(80);
+        app.world_mut()
+            .write_message(Packet::from(GroupEntitySpawnBegin { kind: 1, count: 3 }));
+        app.world_mut()
+            .write_message(Packet::from(GroupEntitySpawnData {
+                raw: Bytes::copy_from_slice(first),
+            }));
+        app.update();
+        app.world_mut()
+            .write_message(Packet::from(GroupEntitySpawnData {
+                raw: Bytes::copy_from_slice(second),
+            }));
+        app.world_mut()
+            .write_message(Packet::from(GroupEntitySpawnEnd));
+        app.update();
+
+        let targets: Vec<u32> = app
+            .world()
+            .resource::<ActionDriver>()
+            .candidates
+            .iter()
+            .map(|candidate| candidate.0)
+            .collect();
+        assert_eq!(targets, [106_615, 106_683, 106_705]);
     }
 
     /// #728's root cause, pinned: a CHARACTER_DATA body that offers more than
