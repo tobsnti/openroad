@@ -24,11 +24,8 @@
 //!   `docs/re/ui/hud-stall-window.md` §3h is therefore **not** wired here:
 //!   its binding is `[S]` (§9-U6/U7) and it has no field to fill on the wire.
 //!
-//! Error feedback: `docs/re/systems/stall.md` carries go-sro's complete
-//! 17-entry `StallErrorCode` table, which is the *enum names* — not localized
-//! sentences. We show the name and the code, and a code we do not have a name
-//! for shows the code alone. Writing an English sentence for an unnamed code
-//! would be an invented string in the user's UI.
+//! Error feedback: a refused request shows the original's line for its code,
+//! looked up in category 10 of [`error_text`], as a warning toast.
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
@@ -40,6 +37,7 @@ use packets::agent::stall::{
 use packets::Packet;
 
 use crate::net::connection::SilkroadConnection;
+use crate::plugins::error_text::{self, error_line};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::stall::model::{StallRow, StallState};
 use crate::plugins::hud::stall::stock::StallCarry;
@@ -48,39 +46,21 @@ use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientTextNames};
+use crate::plugins::textdata::{ClientItemData, ClientTextNames, ClientUiStrings};
 
-/// go-sro's `StallErrorCode` table, complete
-/// (`handler/stall/stall_handler.go:19-37`, transcribed in
-/// `docs/re/systems/stall.md` §3 "go-sro error table"). These are enum
-/// identifiers, not UI strings — see the module note.
-const STALL_ERRORS: [(u16, &str); 17] = [
-    (0x0005, "InvalidOperation"),
-    (0x3C08, "InvalidPrice"),
-    (0x3C0C, "NothingToSell"),
-    (0x3C0E, "MarketClosed"),
-    (0x3C11, "NotEnoughGold"),
-    (0x3C12, "InventoryFull"),
-    (0x3C15, "HostLeft"),
-    (0x3C16, "ImBusy"),
-    (0x3C17, "ClosedByHost"),
-    (0x3C18, "MarketFull"),
-    (0x3C2B, "InvalidHostState"),
-    (0x3C2C, "CustomerBanned"),
-    (0x3C34, "CannotOpenFromHorse"),
-    (0x3C38, "MarketnameNotAllowed"),
-    (0x3C39, "CannotOpenMarketMurderer"),
-    (0x3C3B, "NotUseJob"),
-    (0x3C41, "WareNetworkFail"),
-];
-
-/// What the UI says about an error code. A known code shows its name **and**
-/// the code; an unknown one shows only the code, never a guessed sentence
-/// (#780 acceptance point 4).
-pub fn stall_error_text(code: u16) -> String {
-    match STALL_ERRORS.iter().find(|(value, _)| *value == code) {
-        Some((_, name)) => format!("Stall: {name} (0x{code:04X})"),
-        None => format!("Stall: error 0x{code:04X}"),
+/// Show a refused stall request as the original does: the line category 10
+/// of [`error_text`] has for `code`, as a warning toast. A code without a line
+/// shows nothing, there as here; the log keeps every code.
+pub fn report_refusal(
+    request: &str,
+    code: u16,
+    ui: &ClientUiStrings,
+    toasts: &mut MessageWriter<ShowToast>,
+) {
+    let line = error_line(error_text::STALL, code, ui);
+    warn!("stall: {request} refused, error {code:#06X}: {line:?}");
+    if let Some(line) = line {
+        toasts.write(ShowToast::new(ToastKind::Warning, line));
     }
 }
 
@@ -249,6 +229,7 @@ pub fn on_stall_entity_action(
 /// arrives over the normal inventory paths (`docs/re/systems/stall.md` §3).
 pub fn on_stall_buy_response(
     mut reader: MessageReader<StallBuyResponse>,
+    ui: Res<ClientUiStrings>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
     for response in reader.read() {
@@ -256,11 +237,7 @@ pub fn on_stall_buy_response(
             BuyOutcome::Bought(slot) => {
                 info!("stall: bought slot {slot} (0xB0B4)");
             }
-            BuyOutcome::Failed(code) => {
-                let text = stall_error_text(code);
-                warn!("stall: buy refused — {text}");
-                toasts.write(ShowToast::new(ToastKind::Warning, text));
-            }
+            BuyOutcome::Failed(code) => report_refusal("buy", code, &ui, &mut toasts),
             BuyOutcome::Malformed => {
                 warn!("stall: 0xB0B4 carried neither a slot nor an error code — ignored");
             }
@@ -274,6 +251,7 @@ pub fn on_stall_buy_response(
 pub fn on_stall_leave_response(
     mut reader: MessageReader<StallLeaveResponse>,
     mut state: ResMut<StallState>,
+    ui: Res<ClientUiStrings>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
     for response in reader.read() {
@@ -283,11 +261,7 @@ pub fn on_stall_leave_response(
             continue;
         }
         match response.error_code {
-            Some(code) => {
-                let text = stall_error_text(code);
-                warn!("stall: leave refused — {text}");
-                toasts.write(ShowToast::new(ToastKind::Warning, text));
-            }
+            Some(code) => report_refusal("leave", code, &ui, &mut toasts),
             None => warn!("stall: leave refused with no error code (0xB0B5) — window stays open"),
         }
     }
@@ -491,18 +465,34 @@ mod test {
         );
     }
 
-    /// A code we have a name for shows the name; one we do not shows the code
-    /// and nothing else — never an invented sentence.
+    /// A refused buy shows the player's own line for its code, and a code the
+    /// original has no line for shows nothing. Runs the real system, so its
+    /// parameters are validated as in the app.
     #[test]
-    fn an_unknown_error_code_is_shown_as_a_code_not_a_sentence() {
-        assert_eq!(stall_error_text(0x3C11), "Stall: NotEnoughGold (0x3C11)");
-        assert_eq!(stall_error_text(0x3C12), "Stall: InventoryFull (0x3C12)");
-        let unknown = stall_error_text(0x1234);
-        assert_eq!(unknown, "Stall: error 0x1234");
-        assert!(
-            !unknown.contains(' ') || unknown.split(' ').count() == 3,
-            "the unknown branch must carry no prose: {unknown}"
-        );
+    fn a_refused_buy_shows_the_players_line_and_an_unlisted_code_nothing() {
+        let mut app = App::new();
+        app.add_message::<StallBuyResponse>()
+            .add_message::<ShowToast>()
+            .insert_resource(ClientUiStrings::from_rows(&[(
+                "UIIT_MSG_FLEAMARKET_ERR_NOT_ENOUGH_GOLD",
+                "row 3C11",
+            )]))
+            .add_systems(Update, on_stall_buy_response);
+        for code in [0x3C11, 0x1234] {
+            app.world_mut().write_message(StallBuyResponse {
+                result: 2,
+                stall_slot: None,
+                error_code: Some(code),
+            });
+        }
+        app.update();
+        let toasts: Vec<String> = app
+            .world_mut()
+            .resource_mut::<Messages<ShowToast>>()
+            .drain()
+            .map(|toast| toast.text)
+            .collect();
+        assert_eq!(toasts, ["row 3C11"]);
     }
 
     /// The broadcast reaches every viewer, so only OUR uid may open or close

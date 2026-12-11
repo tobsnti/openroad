@@ -28,6 +28,7 @@ fn character(name: &str, region: u16) -> Character {
         ref_id: 1907,
         scale: 0x22,
         level: 10,
+        max_level: 10,
         exp: 0,
         skill_exp: 0,
         gold: 0,
@@ -39,6 +40,7 @@ fn character(name: &str, region: u16) -> Character {
         mp: 1000,
         inventory_size: 109,
         masteries: Vec::new(),
+        skills: Vec::new(),
         position: Position {
             region,
             x: 969.0,

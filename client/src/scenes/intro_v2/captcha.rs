@@ -27,6 +27,7 @@ use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
 
 use super::assets::IntroV2Assets;
 use super::chrome::InfoTextV2Update;
+use super::fade::FADE_Z;
 use super::IntroV2Ui;
 
 /// Upper bound on the inflated bitmap we are willing to expand, so a hostile or
@@ -121,6 +122,12 @@ const ATTEMPTS_KEY: &str = "UIIT_STT_GLOBAL_AUTHENTICATION_INPUT_ERROR";
 
 /// Native size of the captcha box art (`ifconfirmbox.txt`'s plate). Unchanged
 /// by #664 — the shared shell owns the chrome, not this dialog's geometry.
+/// The box sits above the login form and every other pre-game window, which
+/// carry no `GlobalZIndex` of their own. With none on the box either, Bevy
+/// broke the tie between the equal roots by when each was spawned or last
+/// changed, and the box sometimes came up behind the form it blocks. It stays
+/// under the fade and the loading covers above it.
+const CAPTCHA_MODAL_Z: i32 = FADE_Z - 1;
 const CAPTCHA_BOX_W: f32 = 400.0;
 const CAPTCHA_BOX_H: f32 = 180.0;
 
@@ -233,6 +240,7 @@ fn captcha_modal(
         @modal_scrim()
         CaptchaModal
         Name("Captcha Modal V2")
+        GlobalZIndex(CAPTCHA_MODAL_Z)
         // MODAL tab group, not `TabGroup::new(0)`. Bevy's rule is explicit
         // (`bevy_input_focus::tab_navigation::TabGroup`): a non-modal group
         // tabs through *all* non-modal groups, so with `new(0)` a Tab in the
@@ -534,6 +542,48 @@ mod test {
     use libflate::zlib::Encoder;
 
     use super::*;
+
+    /// The box comes up above the login form and every other pre-game window
+    /// (none carries a `GlobalZIndex`), and under the fade. Without its own
+    /// index Bevy's tie-break between equal roots decided, and the box
+    /// sometimes lay behind the form. Built from the real scene, as
+    /// `spawn_captcha` builds it.
+    #[test]
+    fn the_captcha_box_is_above_the_login_form_and_under_the_fade() {
+        use bevy::app::TaskPoolPlugin;
+        use bevy::asset::AssetPlugin;
+        use bevy::scene::{ScenePlugin, WorldSceneExt};
+
+        let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            ScenePlugin,
+        ));
+        let fonts = FontAssets {
+            one: default(),
+            two: default(),
+            three: default(),
+            nine: default(),
+        };
+        let scene = captcha_modal(
+            Handle::default(),
+            &IntroV2Assets::default(),
+            &fonts,
+            &ClientUiStrings::default(),
+        );
+        let root = app
+            .world_mut()
+            .spawn_scene(scene)
+            .expect("the captcha scene must spawn")
+            .id();
+        let z = app
+            .world()
+            .get::<GlobalZIndex>(root)
+            .map(|z| z.0)
+            .expect("the captcha box carries its own GlobalZIndex");
+        assert!(0 < z && z < FADE_Z, "z {z}");
+    }
     use crate::assets::textdata::uisystem::UiSystemText;
     use crate::plugins::textdata::plain_text;
 

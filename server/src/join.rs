@@ -15,16 +15,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use packets::agent::character_data::{
     write_character_info, CharacterStats, CollectionBook, EntityMovement, EntityState,
-    EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, JobInfo, Mastery,
-    ParsedCharacterData, ParsedCharacterInfo, PlayerExtras, RentInfo,
+    EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, JobInfo, KnownSkill,
+    Mastery, ParsedCharacterData, ParsedCharacterInfo, PlayerExtras, RentInfo,
 };
 use packets::agent::prelude::{
     CelestialPosition, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
-    CharacterJoinResponse, CharacterStatsUpdate,
+    CharacterJoinResponse,
 };
 use packets::Packet;
 
 use crate::clock::{game_time, server_time};
+use crate::progress;
 use crate::refdata::{CharacterRef, RefData};
 use crate::sight;
 use crate::store::{AccountId, Character, Item};
@@ -55,8 +56,13 @@ pub(crate) fn join(world: &mut World, session: SessionId, packet: Packet) -> Res
         world.send(session, refusal(LOGIN_FAILED));
         return Ok(());
     };
+    // A stored HP or MP above the maximum, as the bench's 1000 at level 10,
+    // enters as the maximum (decision 0025 E2).
+    let mut character = character.clone();
+    let (max_hp, max_mp) = progress::maxima(&character);
+    (character.hp, character.mp) = (character.hp.min(max_hp), character.mp.min(max_mp));
     let uid = world.next_uid();
-    let info = record(character, uid, speeds, account, world.refdata());
+    let info = record(&character, uid, speeds, account, world.refdata());
     let raw = write_character_info(&info, world.refdata().items())
         .expect("the record has every section, and the bench lets only equipment be worn");
     let (day, hour, minute) = game_time(world.steps());
@@ -80,7 +86,7 @@ pub(crate) fn join(world: &mut World, session: SessionId, packet: Packet) -> Res
     world.send(session, Packet::CelestialPosition(time));
     let player = Player {
         session,
-        character: character.clone(),
+        character,
         walk_speed: speeds.walk_speed,
         run_speed: speeds.run_speed,
         walk: None,
@@ -99,34 +105,12 @@ pub(crate) fn game_ready(world: &mut World, session: SessionId, _: Packet) -> Re
         return Err(Reason::NotHandled);
     };
     world.enter(session, Phase::Game { account, uid });
-    if let Some(values) = world.player(uid).map(|p| values(&p.character)) {
+    if let Some(values) = world.player(uid).map(|p| progress::values(&p.character)) {
         world.send(session, Packet::CharacterStatsUpdate(values));
     }
     sight::update(world, uid);
     world.report(Event::Joined { session, uid });
     Ok(())
-}
-
-/// The character's values (0x303D), which the vSRO server sends after the entry
-/// (388 frames) [V capture, peer vSRO]; without them the original client shows
-/// its HP and MP as 0/0. There are no items and no formulas for attack,
-/// defence, hit and parry yet, so these are 0 [U], and the maximum HP and MP
-/// are the stored ones, as if the character entered in full [U].
-fn values(c: &Character) -> CharacterStatsUpdate {
-    CharacterStatsUpdate {
-        phys_attack_min: 0,
-        phys_attack_max: 0,
-        mag_attack_min: 0,
-        mag_attack_max: 0,
-        phys_defense: 0,
-        mag_defense: 0,
-        hit_rate: 0,
-        parry_rate: 0,
-        max_hp: c.hp,
-        max_mp: c.mp,
-        strength: c.strength,
-        intelligence: c.intellect,
-    }
 }
 
 fn refusal(code: u16) -> Packet {
@@ -195,8 +179,7 @@ fn record(
         ref_id: c.ref_id,
         scale: c.scale,
         level: c.level,
-        // The highest level reached; the store keeps no other yet.
-        max_level: c.level,
+        max_level: c.max_level,
         exp: c.exp,
         skill_exp: c.skill_exp,
         gold: c.gold,
@@ -294,7 +277,13 @@ fn record(
                 .map(|&(id, level)| Mastery { id, level })
                 .collect(),
         ),
-        skills: Some(Vec::new()),
+        // Each enabled, the value of live servers (`KnownSkill::enabled`).
+        skills: Some(
+            c.skills
+                .iter()
+                .map(|&id| KnownSkill { id, enabled: 1 })
+                .collect(),
+        ),
         mastery_skill_unknown: Some([0, 0]), // 243 of 243
         completed_quests: Some(Vec::new()),
         // Active quests and buffs stay out until their layout is read [U].

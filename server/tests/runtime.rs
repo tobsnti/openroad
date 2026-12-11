@@ -29,6 +29,7 @@ fn hero() -> Character {
         ref_id: 1907,
         scale: 34,
         level: 10,
+        max_level: 10,
         exp: 0,
         skill_exp: 0,
         gold: 100,
@@ -40,6 +41,7 @@ fn hero() -> Character {
         mp: 1000,
         inventory_size: 45,
         masteries: Vec::new(),
+        skills: Vec::new(),
         position: Position {
             region: 25000,
             x: 969.0,

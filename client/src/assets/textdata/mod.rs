@@ -60,7 +60,7 @@ pub use sro_textdata::skilldata;
 pub mod skilleffect;
 pub mod skillgroup;
 pub mod specialty;
-pub mod teleport;
+pub use sro_textdata::teleport;
 pub mod uisystem;
 pub mod worldmap;
 pub mod zonenames;

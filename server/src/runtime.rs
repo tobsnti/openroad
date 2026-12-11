@@ -104,11 +104,20 @@ impl Running {
         &self,
         ask: impl FnOnce(&World) -> T + Send + 'static,
     ) -> Option<T> {
+        self.act(move |world| ask(world))
+    }
+
+    /// [`Self::query`] for a change of the world, such as an admin grant;
+    /// what it sends leaves with the frames of that turn.
+    pub fn act<T: Send + 'static>(
+        &self,
+        change: impl FnOnce(&mut World) -> T + Send + 'static,
+    ) -> Option<T> {
         let (reply, answer) = mpsc::channel();
-        let ask = move |world: &World| {
-            let _ = reply.send(ask(world));
+        let change = move |world: &mut World| {
+            let _ = reply.send(change(world));
         };
-        self.commands.send(Command::Query(Box::new(ask))).ok()?;
+        self.commands.send(Command::Query(Box::new(change))).ok()?;
         answer.recv().ok()
     }
 }
@@ -181,7 +190,7 @@ enum Command {
         storage: Storage,
         reply: Sender<Option<u32>>,
     },
-    Query(Box<dyn FnOnce(&World) + Send>),
+    Query(Box<dyn FnOnce(&mut World) + Send>),
 }
 
 /// The storage thread: writes what the world commits, in order, so the

@@ -108,6 +108,100 @@ pub const SKILL_WRONG_WEAPON: u16 = 0x300D;
 pub const SKILL_NO_TARGET: u16 = 0x3011;
 pub const SKILL_NOT_ENOUGH_HP: u16 = 0x3013;
 
+/// Category 10 — a stall request refused: open, close, edit, buy or leave
+/// `[V original handler]`. The codes are the ones go-sro's stall handler
+/// refuses with `[F go-sro agent-server, 6f2b9a94]`; each key is the one the
+/// original's category table gives the code `[V original handler]`. That table
+/// maps twelve more codes, all above 0x3C41, which go-sro never sends.
+pub const STALL: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0005,
+        key: "UIIT_STT_ERR_COMMON_INVALID_OPERATION",
+        fallback: "Invalid command",
+    },
+    ErrorRow {
+        code: 0x3C08,
+        key: "UIIT_MSG_FLEAMARKET_ERR_INVALID_PRICE",
+        fallback: "Can set the value only from 1 to 1 billion gold.",
+    },
+    ErrorRow {
+        code: 0x3C0C,
+        key: "UIIT_MSG_FLEAMARKET_ERR_NOTHING_TO_SELL",
+        fallback: "Cannot open a new shop whithout the registered goods.",
+    },
+    ErrorRow {
+        code: 0x3C0E,
+        key: "UIIT_MSG_FLEAMARKET_ERR_MARKET_CLOSED",
+        fallback: "Closed the shop.",
+    },
+    ErrorRow {
+        code: 0x3C11,
+        key: "UIIT_MSG_FLEAMARKET_ERR_NOT_ENOUGH_GOLD",
+        fallback: "Cannot buy due to insufficient gold",
+    },
+    ErrorRow {
+        code: 0x3C12,
+        key: "UIIT_MSG_FLEAMARKET_ERR_INVENTORY_FULL",
+        fallback: "Cannot buy due to insufficient space in your inventory.",
+    },
+    ErrorRow {
+        code: 0x3C15,
+        key: "UIIT_MSG_FLEAMARKET_ERR_HOST_LEFT",
+        fallback: "The shop is closed.",
+    },
+    ErrorRow {
+        code: 0x3C16,
+        key: "UIIT_MSG_FLEAMARKET_ERR_IM_BUSY",
+        fallback: "You are in the status of being unable to open a new shop.",
+    },
+    ErrorRow {
+        code: 0x3C17,
+        key: "UIIT_MSG_FLEAMARKET_ERR_CLOSED_BY_HOST",
+        fallback: "The shop is closed.",
+    },
+    ErrorRow {
+        code: 0x3C18,
+        key: "UIIT_MSG_FLEAMARKET_ERR_MARKET_FULL",
+        fallback: "The member limit(8) has been reached.",
+    },
+    ErrorRow {
+        code: 0x3C2B,
+        key: "UIIT_MSG_FLEAMARKET_ERR_INVALID_HOST_STATE",
+        fallback: "The shop is under construction.",
+    },
+    ErrorRow {
+        code: 0x3C2C,
+        key: "UIIT_MSG_FLEAMARKET_ERR_CUSTOMER_BANNED",
+        fallback:
+            "Banned by the owner from the shop. This function is not yet supported. It is scheduled to be added later…",
+    },
+    ErrorRow {
+        code: 0x3C34,
+        key: "UIIT_MSG_FLEAMARKET_ERR_CANT_OPEN_MARKET_IN_RIDESTATE",
+        fallback: "Cannot open the shop while boarding the vehicle to move or transport.",
+    },
+    ErrorRow {
+        code: 0x3C38,
+        key: "UIIT_MSG_FLEAMARKET_ERR_NOT_ALLOWED_FMARKETNAME",
+        fallback: "Invalid letters are included. Invalid name for the shop.",
+    },
+    ErrorRow {
+        code: 0x3C39,
+        key: "UIIT_MSG_FLEAMARKET_ERR_CANT_OPEN_MARKET_MURDERER",
+        fallback: "Cannot open a new shop during murderer status.",
+    },
+    ErrorRow {
+        code: 0x3C3B,
+        key: "UIIT_MSG_FREEMARKET_NOTUSE_JOB",
+        fallback: "Cannot open a stall under job status.",
+    },
+    ErrorRow {
+        code: 0x3C41,
+        key: "UIIT_MSG_WARENETWORK_ERROR_FAIL",
+        fallback: "Registraion of item on stall network has failed.",
+    },
+];
+
 /// The line for `code` in `category`, or `None` where the original says
 /// nothing.
 pub fn error_line(category: &[ErrorRow], code: u16, ui: &ClientUiStrings) -> Option<String> {
@@ -118,6 +212,20 @@ pub fn error_line(category: &[ErrorRow], code: u16, ui: &ClientUiStrings) -> Opt
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// The stall's codes reach their keys by the original's table, not by name:
+    /// 0x0005 and 0x3C3B read keys that share no word with go-sro's names for
+    /// them (`InvalidOperation`, `NotUseJob`).
+    #[test]
+    fn a_stall_code_reads_the_key_of_the_originals_table() {
+        let ui = ClientUiStrings::from_rows(&[
+            ("UIIT_STT_ERR_COMMON_INVALID_OPERATION", "row 0005"),
+            ("UIIT_MSG_FREEMARKET_NOTUSE_JOB", "row 3C3B"),
+        ]);
+        assert_eq!(error_line(STALL, 0x0005, &ui).as_deref(), Some("row 0005"));
+        assert_eq!(error_line(STALL, 0x3C3B, &ui).as_deref(), Some("row 3C3B"));
+        assert_eq!(error_line(STALL, 0x3C42, &ui), None);
+    }
 
     /// A coded row reads through the player's data; a code the original shows
     /// no text for stays silent rather than getting one of ours.
