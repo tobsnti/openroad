@@ -29,6 +29,7 @@ pub fn handling(opcode: u16) -> Option<Handling> {
         0x2002 => Handling::Answer(lobby::keep_alive),
         0x3012 => Handling::Answer(join::game_ready),
         0x34B6 => Handling::Answer(teleport::reset_complete),
+        0x705A => Handling::Answer(teleport::request),
         0x6103 => Handling::Answer(lobby::login),
         0x7001 => Handling::Answer(join::join),
         0x7021 => Handling::Answer(movement::request),

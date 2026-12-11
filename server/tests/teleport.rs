@@ -152,8 +152,9 @@ fn uid_of(world: &World, ref_id: u32) -> u32 {
     world.npcs().find(|(_, n)| n.ref_id == ref_id).unwrap().0
 }
 
-/// Hero teleports two regions east. Its client is told the smith is gone
-/// (one despawn group), then 0x34B5 with the region, and nothing else until
+/// Hero teleports two regions east. Its client is sent the empty state board
+/// (0x30D2), is told the smith is gone (one despawn group), then 0x34B5 with
+/// the region, and nothing else until
 /// it reset: a walk in between is not answered. After 0x34B6 comes the
 /// record at the destination under a new uid, after 0x3012 the values and
 /// the warehouse there; the old uid is gone.
@@ -171,12 +172,13 @@ fn a_teleport_reloads_the_character_at_the_destination_under_a_new_uid() {
     };
     assert!(server::teleport::start(world, hero, destination));
     let left = frames(world, s);
-    assert_eq!(opcodes(&left), [0x3017, 0x3019, 0x3018, 0x34B5]);
+    assert_eq!(opcodes(&left), [0x30D2, 0x3017, 0x3019, 0x3018, 0x34B5]);
+    assert_eq!(&left[0].1[..], &[0, 0, 0, 0]);
     assert_eq!(
-        (left[0].1[0], &left[1].1[..]),
+        (left[1].1[0], &left[2].1[..]),
         (2, &uid_of(world, 2003).to_le_bytes()[..])
     );
-    assert_eq!(&left[3].1[..], &(REGION + 2).to_le_bytes());
+    assert_eq!(&left[4].1[..], &(REGION + 2).to_le_bytes());
     assert!(matches!(world.phase(s), Some(Phase::Teleporting { uid, .. }) if uid == hero));
 
     let walk = MovementRequest::ToLocation {
