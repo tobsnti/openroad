@@ -11,13 +11,41 @@
 //! server also cleared the client's state board (0x30D2) before 0x34B5; this
 //! server sets no states yet, and sends it once 0x30D2 has its packets type.
 
+use packets::agent::ingame::{CharacterPointsUpdate, TeleportResponse};
 use packets::agent::prelude::GameReset;
 use packets::Packet;
+use sro_textdata::teleport::TeleportTable;
 
+use crate::combat;
 use crate::join;
 use crate::refdata::CharacterRef;
-use crate::store::Position;
+use crate::store::{Character, Position};
 use crate::world::{Phase, Reason, SessionId, World};
+
+/// The original server's answers to 0x705A, by the re-team's reading of its
+/// GameServer [V original server] (decision 0028, addendum): 1 on the way to
+/// a teleport, the others refuse.
+const ACCEPTED: u16 = 1;
+const NO_TARGET: u16 = 2;
+const NO_TELEPORTER: u16 = 3;
+const TOO_FAR: u16 = 4;
+const SHORT_OF_GOLD: u16 = 0x1C07;
+const UNKNOWN_KIND: u16 = 0x1C0F;
+const OUT_OF_LEVEL: u16 = 0x1C15;
+const NO_SAVED_POINT: u16 = 0x1C21;
+
+/// How far a character may stand from an NPC teleporter [V original server].
+/// A gate building allows 320; this server does not show gate buildings yet.
+const NPC_TELEPORTER_REACH: f32 = 300.0;
+
+/// Up to this level a teleport costs nothing: the original compares a field
+/// of the character with 20, likely its level [S].
+const FREE_UP_TO_LEVEL: u8 = 20;
+
+/// Where kind 1 sends a character: its return point. Until a character keeps
+/// one, that is Jangan's gate (teleportdata id 1), the start town of the
+/// Chinese characters (decision 0028 E5) [U].
+const RETURN_POINT: u32 = 1;
 
 /// Player `uid`, in the game, leaves for `destination` (its heading stays).
 /// Whoever sees the character is told it left (0x3016); its own client
@@ -72,4 +100,153 @@ pub(crate) fn reset_complete(
     };
     join::load(world, session, account, player.character, speeds);
     Ok(())
+}
+
+/// 0x705A at an NPC teleporter, checked in the original's order
+/// [V original server]: an id that names nothing is not answered; anything
+/// but an NPC teleporter is 3, one out of reach 4. Then the kind:
+/// - 1 goes to the return point, for nothing.
+/// - 2 goes to a teleporter linked from this one (else 2), for the link's fee
+///   above level 20 (0x1C07 when the gold is short), within the link's level
+///   floor (0x1C15). The table carries no ceiling, and every type-1 link of
+///   the user's data allows up to 999. A fortress tax would add to the fee;
+///   no fortress has an owner here.
+/// - 3 needs a portal opened at the teleporter, which this server has none of
+///   (2); 5 needs a saved point, the last return point or the place of death
+///   (0x1C21 until a character keeps them, 2 for any other choice); any other
+///   kind is 0x1C0F.
+///
+/// A point that the user's data does not place is 2, as a missing target is
+/// in the original.
+///
+/// A teleport is answered as the original answers it [V original server]:
+/// its handler sends `02 01 00` itself, then `01` when the teleport job comes
+/// back, and then the character leaves ([`start`]); that `02 01 00` comes
+/// first follows from the job's way through the original's shard manager
+/// [S]. Neither frame shows anything in the client. A fee is taken with the
+/// `01`, its new gold (0x304E) before it [U].
+pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
+    let Packet::TeleportRequest(request) = packet else {
+        unreachable!("0x705A decodes to TeleportRequest");
+    };
+    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
+        return Err(Reason::NotHandled);
+    };
+    let Some(teleporter) = teleporter(world, request.npc_unique_id) else {
+        return Err(Reason::NotHandled);
+    };
+    let c = &world
+        .player(uid)
+        .expect("a character in the game has a player")
+        .character;
+    let table = world.refdata().teleports();
+    let route = match teleporter {
+        None => Err(NO_TELEPORTER),
+        Some((_, at)) if combat::distance(c.position, at) > NPC_TELEPORTER_REACH => Err(TOO_FAR),
+        Some((id, _)) => route(
+            table,
+            id,
+            c,
+            request.kind,
+            request.destination_id,
+            request.extra,
+        ),
+    };
+    let found = route.and_then(|(id, fee)| Ok((arrival(table, id).ok_or(NO_TARGET)?, fee)));
+    let (to, fee) = match found {
+        Ok(found) => found,
+        Err(code) => {
+            let refused = TeleportResponse::Status { code };
+            world.send(session, Packet::TeleportResponse(refused));
+            return Ok(());
+        }
+    };
+    let accepted = TeleportResponse::Status { code: ACCEPTED };
+    world.send(session, Packet::TeleportResponse(accepted));
+    if fee > 0 {
+        let c = &mut world
+            .player_mut(uid)
+            .expect("a character in the game has a player")
+            .character;
+        c.gold -= fee;
+        let gold = CharacterPointsUpdate::Gold {
+            amount: c.gold,
+            display: 0,
+        };
+        world.send(session, Packet::CharacterPointsUpdate(gold));
+    }
+    world.send(session, Packet::TeleportResponse(TeleportResponse::Success));
+    start(world, uid, to);
+    Ok(())
+}
+
+/// Where teleport point `id` puts a character, by the user's data; `start`
+/// keeps the character's heading.
+fn arrival(table: &TeleportTable, id: u32) -> Option<Position> {
+    let place = table.info.get(&id)?;
+    Some(Position {
+        region: place.region,
+        x: place.position.x,
+        y: place.position.y,
+        z: place.position.z,
+        heading: 0,
+    })
+}
+
+/// Entity `uid` as a teleporter: `Some(Some(..))` with its teleportdata id and
+/// place for an NPC that owns one, `Some(None)` for any other entity, `None`
+/// for an id that names nothing.
+fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position)>> {
+    if let Some(npc) = world.npc(uid) {
+        let owner = i32::try_from(npc.ref_id).ok();
+        let id = owner.and_then(|owner| world.refdata().teleports().by_owner_ref.get(&owner));
+        return Some(id.map(|id| (*id, npc.position)));
+    }
+    let named = world.monster(uid).is_some()
+        || world.player(uid).is_some()
+        || world.ground_item(uid).is_some();
+    named.then_some(None)
+}
+
+/// Where teleporter `id` sends character `c` for `kind` (and its destination
+/// or choice), and for how much gold; or the original's refusal.
+fn route(
+    table: &TeleportTable,
+    id: u32,
+    c: &Character,
+    kind: u8,
+    destination: Option<u32>,
+    choice: Option<u8>,
+) -> Result<(u32, u64), u16> {
+    match kind {
+        1 => Ok((RETURN_POINT, 0)),
+        2 => {
+            let destination = destination.expect("kind 2 carries its destination");
+            let link = table
+                .links
+                .get(&id)
+                .and_then(|links| links.iter().find(|link| link.destination == destination))
+                .filter(|_| table.info.contains_key(&destination))
+                .ok_or(NO_TARGET)?;
+            let fee = if c.level <= FREE_UP_TO_LEVEL {
+                0
+            } else {
+                link.fee
+            };
+            if c.gold < fee {
+                return Err(SHORT_OF_GOLD);
+            }
+            if link
+                .min_level
+                .is_some_and(|floor| u16::from(c.level) < floor)
+            {
+                return Err(OUT_OF_LEVEL);
+            }
+            Ok((destination, fee))
+        }
+        3 => Err(NO_TARGET),
+        5 if matches!(choice, Some(2 | 3)) => Err(NO_SAVED_POINT),
+        5 => Err(NO_TARGET),
+        _ => Err(UNKNOWN_KIND),
+    }
 }
