@@ -54,6 +54,8 @@ fn hero() -> Character {
         ref_id: 1907,
         scale: 34,
         level: 10,
+        // Above the level, as after a level lost at death.
+        max_level: 12,
         exp: 120,
         skill_exp: 7,
         gold: 9_876_543_210,
@@ -65,6 +67,7 @@ fn hero() -> Character {
         mp: 512,
         inventory_size: 45,
         masteries: vec![(257, 1), (258, 0), (273, 4)],
+        skills: vec![3, 291],
         position: Position {
             region: 25000,
             x: 969.25,
@@ -117,7 +120,7 @@ fn opening_twice_and_seeding_twice_change_nothing() {
     assert_eq!(login(&second, "admin", "secret"), Some(admin));
     let sql = format!("SELECT count(*) FROM {}.schema_migrations", scratch.schema);
     let applied: i64 = scratch.admin.query_one(&sql, &[]).unwrap().get(0);
-    assert_eq!(applied, 2);
+    assert_eq!(applied, 3);
 }
 
 /// A commit writes the character, masteries and items included, in one transaction:

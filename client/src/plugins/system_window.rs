@@ -1,5 +1,5 @@
-//! The in-game system window (Esc menu) and the logout flow behind its
-//! Exit/Restart buttons.
+//! The in-game system window (Esc menu), the logout flow behind its
+//! Exit/Restart buttons, and the box a dropped connection ends the session in.
 //!
 //! Idea: pressing Esc in `GameWorld` toggles a small centered window (layout
 //! transcribed from `Media.pk2/resinfo/ifsystemwnd.txt`) with Option / Help /
@@ -14,11 +14,15 @@
 //! The window uses the vanilla art: a 9-slice `mframe_wnd_*` frame, `sys_button`
 //! for the buttons (with focus/press states) and `com_windowclose` for the X.
 
+use std::time::Duration;
+
 use bevy::app::AppExit;
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::ecs::system::IntoObserverSystem;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
+use bevy::time::Real;
 use bevy::ui::{InteractionDisabled, Pressed, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button};
 
@@ -29,9 +33,16 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::assets::FontAssets;
 use crate::net::connection::SilkroadConnection;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::modal_dialog::{
+    modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
+};
+use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::agent::AgentConnection;
+use crate::plugins::net::plugin::AgentConnectionDisconnected;
 use crate::plugins::player::PlayerMoveOrder;
 use crate::plugins::small_popup::spawn_small_popup;
 use crate::plugins::textdata::ClientUiStrings;
@@ -95,6 +106,38 @@ const LOGOUT_CANCEL_FALLBACK: &str = "Logout countdown has been canceled.";
 const LOGOUT_REJECTED_KEY: &str = "UIIT_MSG_STRGERR_REQUESTED_JOB_BLOCKED_BY_QUEST";
 const LOGOUT_REJECTED_FALLBACK: &str = "The requested order cannot be carried out.";
 
+// A dropped game-server connection, as the original ends it: five seconds
+// later, if the connection is still gone, a message box titled
+// `textuisystem.txt` :1055 with the line :1592 and one button, :430, which
+// quits the game `[V original handler]`.
+const NET_OFF_TITLE_KEY: &str = "UIIT_STT_CONFIRM_BOX";
+const NET_OFF_TITLE_FALLBACK: &str = "Confirmation window";
+const NET_OFF_KEY: &str = "UIIT_MSG_MSGBOX_NETOFF";
+const NET_OFF_FALLBACK: &str = "You have been disconnected from the server.";
+const NET_OFF_CONFIRM_KEY: &str = "UIIT_CTL_CONFIRM";
+const NET_OFF_CONFIRM_FALLBACK: &str = "Confirm";
+const NET_OFF_DELAY: Duration = Duration::from_secs(5);
+/// The box is 308x148 `[V original handler]`, and a capture of the original
+/// matches it to the pixel. Its controls are `resinfo/ifmessagebox.txt`
+/// `Section = MsgBoxINIF`: the line `GDR_MBIN_STATIC_MESSAGE1` (:445) and
+/// `GDR_MBIN_BTN_CERTIFY` (:312), the one button the original leaves shown;
+/// both are `FontIndex` 0, the button in the same `FontColor` as this
+/// window's buttons (:308).
+const NET_OFF_PLATE: (f32, f32) = (308.0, 148.0);
+const NET_OFF_LINE: (f32, f32, f32, f32) = (0.0, 52.0, 300.0, 12.0);
+const NET_OFF_BUTTON: (f32, f32, f32, f32) = (112.0, 99.0, 76.0, 24.0);
+/// No rect places the title. On the capture its glyphs start 3 px below the
+/// top of their 12 px line, as the message's do below its authored y 52, so
+/// the title's line starts at 11.
+const NET_OFF_TITLE: (f32, f32, f32, f32) = (0.0, 11.0, NET_OFF_PLATE.0, 12.0);
+/// Ours, like every z here: above this window (150) and the countdown (160),
+/// since nothing else can be used once the connection is gone.
+const NET_OFF_Z: i32 = 170;
+/// The family's background tile (`Section = Create`, :10), over the shell's
+/// interior.
+const NET_OFF_BG_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
+const NET_OFF_BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
+
 /// Root marker of the system window.
 #[derive(Component)]
 pub(crate) struct SystemWindow;
@@ -137,6 +180,7 @@ impl Plugin for SystemWindowPlugin {
                 tick_logout_countdown,
                 on_logout_success,
                 on_logout_cancel_response,
+                notify_lost_connection,
             )
                 .run_if(in_state(SceneState::GameWorld)),
         )
@@ -646,9 +690,158 @@ fn on_logout_cancel_response(
     }
 }
 
+// --- Dropped connection -----------------------------------------------------
+
+/// The net layer only reports the drop; the original's reaction is here. After
+/// [`NET_OFF_DELAY`], and only if no connection has come back, a restart that
+/// is counting down goes on to the login screen, which the original does
+/// instead of the box `[V original handler]`; anything else, an exit counting
+/// down included, gets the box.
+#[allow(clippy::too_many_arguments)]
+fn notify_lost_connection(
+    mut dropped: MessageReader<AgentConnectionDisconnected>,
+    // Real time: a long frame must not stretch the wait.
+    time: Res<Time<Real>>,
+    mut due: Local<Option<Duration>>,
+    agents: Query<(), With<AgentConnection>>,
+    pending: Option<Res<LogoutPending>>,
+    overlay: Query<Entity, With<LogoutCountdown>>,
+    mut next_scene: ResMut<NextState<SceneState>>,
+    cameras: Query<Entity, With<Camera2d>>,
+    asset_server: Res<AssetServer>,
+    fonts: Res<FontAssets>,
+    ui_strings: Res<ClientUiStrings>,
+    mut commands: Commands,
+) {
+    if dropped.read().count() > 0 && due.is_none() {
+        *due = Some(time.elapsed() + NET_OFF_DELAY);
+    }
+    let Some(at) = *due else {
+        return;
+    };
+    if time.elapsed() < at {
+        return;
+    }
+    *due = None;
+    if !agents.is_empty() {
+        return;
+    }
+    if pending.is_some_and(|p| p.mode == LOGOUT_MODE_RESTART) {
+        for o in overlay.iter() {
+            commands.entity(o).despawn();
+        }
+        commands.remove_resource::<LogoutPending>();
+        next_scene.set(SceneState::IntroV2);
+        return;
+    }
+    let Some(camera) = cameras.iter().next() else {
+        warn!("system window: no 2d camera for the disconnect box");
+        return;
+    };
+    spawn_net_off_box(&mut commands, &asset_server, &fonts, &ui_strings, camera);
+}
+
+/// The original's box for a dropped connection, on the shared
+/// `msgbox2_window_` shell every dialog here uses.
+fn spawn_net_off_box(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    fonts: &FontAssets,
+    ui_strings: &ClientUiStrings,
+    camera: Entity,
+) {
+    let s = hud_scale();
+    let (w, h) = NET_OFF_PLATE;
+    let px = text_px(font_index_px(0), s);
+    let font = TextFont {
+        font: fonts.nine.clone().into(),
+        font_size: FontSize::Px(px),
+        ..default()
+    };
+    let line = |text: String, rect| {
+        (
+            Text::new(text),
+            font.clone(),
+            LineHeight::Px(px),
+            TextColor(Color::WHITE),
+            TextLayout::justify(Justify::Center),
+            abs_node(rect, s),
+            Pickable::IGNORE,
+        )
+    };
+    let title = line(
+        ui_strings
+            .get_or(NET_OFF_TITLE_KEY, NET_OFF_TITLE_FALLBACK)
+            .to_string(),
+        NET_OFF_TITLE,
+    );
+    let message = line(
+        ui_strings.get_message_or(NET_OFF_KEY, NET_OFF_FALLBACK),
+        NET_OFF_LINE,
+    );
+    let label = ui_strings
+        .get_or(NET_OFF_CONFIRM_KEY, NET_OFF_CONFIRM_FALLBACK)
+        .to_string();
+    commands
+        .spawn((
+            Name::from("Disconnected Box"),
+            UiTargetCamera(camera),
+            GlobalZIndex(NET_OFF_Z),
+            modal_scrim_node(),
+        ))
+        .with_children(|scrim| {
+            scrim
+                .spawn(modal_plate_node(w, h, s))
+                .with_children(|plate| {
+                    spawn_modal_frame(plate, asset_server, w, h, s);
+                    plate.spawn((
+                        abs_node(modal_interior(w, h), s),
+                        ImageNode {
+                            image: asset_server.load(NET_OFF_BG_DDJ),
+                            image_mode: NodeImageMode::Stretch,
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ));
+                    plate.spawn(title);
+                    plate.spawn(message);
+                    plate
+                        .spawn((
+                            Button,
+                            Hovered::default(),
+                            abs_node(NET_OFF_BUTTON, s),
+                            ImageNode::new(asset_server.load(NET_OFF_BUTTON_DDJ)),
+                        ))
+                        .observe(quit_on_confirm)
+                        .with_children(|button| {
+                            button.spawn((
+                                Text::new(label),
+                                font.clone(),
+                                LineHeight::Px(px),
+                                TextColor(BTN_LABEL_COLOR),
+                                TextLayout::justify(Justify::Center),
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    align_self: AlignSelf::Center,
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                            ));
+                        });
+                });
+        });
+}
+
+/// Confirm quits the game, as in the original `[V original handler]`.
+fn quit_on_confirm(_activate: On<Activate>, mut exit: MessageWriter<AppExit>) {
+    exit.write(AppExit::Success);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::state::app::StatesPlugin;
+    use bevy::time::TimeUpdateStrategy;
     // The shell's own extent constants are only read here now: the window
     // takes its size from the shell, and the test is what pins that the two
     // still agree.
@@ -811,5 +1004,111 @@ mod tests {
                 .all(|l| *l == vec![LOGOUT_REJECTED_FALLBACK.to_string()]),
             "all rejection codes share one notice: {lines:?}"
         );
+    }
+
+    /// The disconnect box with what it needs and nothing else of this window,
+    /// one frame after the drop, on a clock that only [`step`] moves.
+    fn dropped_app(ui_strings: ClientUiStrings) -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), StatesPlugin))
+            .init_asset::<Image>()
+            .init_state::<SceneState>()
+            .insert_resource(ui_strings)
+            .insert_resource(FontAssets {
+                one: default(),
+                two: default(),
+                three: default(),
+                nine: default(),
+            })
+            .add_message::<AgentConnectionDisconnected>()
+            .add_systems(Update, notify_lost_connection);
+        app.world_mut().spawn(Camera2d);
+        app.world_mut().write_message(AgentConnectionDisconnected);
+        step(&mut app, Duration::ZERO);
+        app
+    }
+
+    fn step(app: &mut App, advance: Duration) {
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(advance));
+        app.update();
+    }
+
+    /// Every text on screen, sorted; only the box shows any.
+    fn texts(app: &mut App) -> Vec<String> {
+        let mut texts = app.world_mut().query::<&Text>();
+        let mut lines: Vec<String> = texts.iter(app.world()).map(|t| t.0.clone()).collect();
+        lines.sort();
+        lines
+    }
+
+    /// The box reads the player's rows under the original's keys, and only
+    /// once five seconds have passed.
+    #[test]
+    fn a_dropped_connection_shows_the_box_after_five_seconds() {
+        let mut app = dropped_app(ClientUiStrings::from_rows(&[
+            (NET_OFF_TITLE_KEY, "title row"),
+            (NET_OFF_KEY, "line row"),
+            (NET_OFF_CONFIRM_KEY, "button row"),
+        ]));
+        step(&mut app, Duration::from_secs(4));
+        assert!(texts(&mut app).is_empty(), "{:?}", texts(&mut app));
+        step(&mut app, Duration::from_secs(1));
+        assert_eq!(texts(&mut app), ["button row", "line row", "title row"]);
+    }
+
+    /// Without those rows it falls back to the player's English lines, as
+    /// `error_text` does.
+    #[test]
+    fn without_the_rows_the_box_reads_the_english_lines() {
+        let mut app = dropped_app(ClientUiStrings::default());
+        step(&mut app, NET_OFF_DELAY);
+        assert_eq!(
+            texts(&mut app),
+            [
+                NET_OFF_CONFIRM_FALLBACK,
+                NET_OFF_TITLE_FALLBACK,
+                NET_OFF_FALLBACK
+            ]
+        );
+    }
+
+    /// Its one button quits the game.
+    #[test]
+    fn confirm_on_the_box_quits_the_game() {
+        let mut app = dropped_app(ClientUiStrings::default());
+        step(&mut app, NET_OFF_DELAY);
+        assert!(app.should_exit().is_none());
+        let mut buttons = app.world_mut().query_filtered::<Entity, With<Button>>();
+        let confirm = buttons.single(app.world()).expect("the box has one button");
+        app.world_mut().trigger(Activate { entity: confirm });
+        assert_eq!(app.should_exit(), Some(AppExit::Success));
+    }
+
+    /// A restart counting down goes on to the login screen instead of the box.
+    #[test]
+    fn a_restart_counting_down_goes_on_to_the_login_instead() {
+        let mut app = dropped_app(ClientUiStrings::default());
+        app.insert_resource(LogoutPending {
+            mode: LOGOUT_MODE_RESTART,
+            seconds_left: 3.0,
+        });
+        step(&mut app, NET_OFF_DELAY);
+        assert!(texts(&mut app).is_empty(), "{:?}", texts(&mut app));
+        assert!(app.world().get_resource::<LogoutPending>().is_none());
+        assert!(matches!(
+            app.world().resource::<NextState<SceneState>>(),
+            NextState::Pending(SceneState::IntroV2)
+        ));
+    }
+
+    /// A connection that is up again when the wait ends gets no box, as in the
+    /// original; it also keeps a wait left over from one session out of the
+    /// next.
+    #[test]
+    fn a_connection_up_again_when_the_wait_ends_gets_no_box() {
+        let mut app = dropped_app(ClientUiStrings::default());
+        app.world_mut().spawn(AgentConnection);
+        step(&mut app, NET_OFF_DELAY);
+        assert!(texts(&mut app).is_empty(), "{:?}", texts(&mut app));
     }
 }

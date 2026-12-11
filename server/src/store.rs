@@ -28,6 +28,9 @@ pub struct Character {
     pub ref_id: u32,
     pub scale: u8,
     pub level: u8,
+    /// The highest level it reached, which its record shows; the original's
+    /// STR balance reckons with it (decision 0025 E6).
+    pub max_level: u8,
     pub exp: u64,
     pub skill_exp: u32,
     pub gold: u64,
@@ -41,6 +44,8 @@ pub struct Character {
     pub inventory_size: u8,
     /// Mastery id and level.
     pub masteries: Vec<(u32, u8)>,
+    /// The skills it has learned, by skilldata id.
+    pub skills: Vec<u32>,
     pub position: Position,
     /// The items the character wears: inventory slot (0 to 12) and itemdata
     /// ref, and the avatar items it wears: avatar slot and ref. Static for
@@ -282,6 +287,7 @@ mod tests {
             ref_id: 1907,
             scale: 34,
             level: 1,
+            max_level: 1,
             exp: 0,
             skill_exp: 0,
             gold: 0,
@@ -293,6 +299,7 @@ mod tests {
             mp: 200,
             inventory_size: 45,
             masteries: Vec::new(),
+            skills: Vec::new(),
             position: Position {
                 region: 25000,
                 x: 969.0,
