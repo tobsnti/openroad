@@ -308,6 +308,7 @@ packets! {
     // sections: it is aliased in both directions AND carries a different body
     // each way, which is exactly what those sections are for.
     0x3011 => CharacterDied,
+    0x30D2 => StateBoard,
     0x304D => DropUnlocked,
 
     // Death / resurrect: the death window's "Return" button (0x3053 CLIENT_GETUP,
