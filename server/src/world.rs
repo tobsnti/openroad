@@ -29,6 +29,7 @@ use crate::npc::Npc;
 use crate::outbox::{Frame, Outbox};
 use crate::refdata::RefData;
 use crate::registry::{handling, Handling};
+use crate::scroll;
 use crate::sight;
 use crate::store::{AccountId, Changes, Character, Position, Storage, Store};
 use crate::tick::{fires, AI_STEPS, STEPS_PER_SECOND};
@@ -98,6 +99,9 @@ pub struct Player {
     pub rising: bool,
     /// The step its untouchability after rising ends.
     pub untouchable_until: Option<u64>,
+    /// The step its working return scroll takes it to the return point
+    /// ([`crate::scroll`]).
+    pub scroll_due: Option<u64>,
 }
 
 /// A walk in world coordinates (it may cross regions): from where, to where,
@@ -740,6 +744,7 @@ impl World {
         monster::tend(self);
         ground::tend(self);
         death::tend(self);
+        scroll::tend(self);
         if fires(self.step, AI_STEPS) {
             monster::think(self);
         }

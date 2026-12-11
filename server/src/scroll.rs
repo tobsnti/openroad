@@ -1,0 +1,76 @@
+//! The return scroll (studio decision 0028 E7): used from the bag, it works
+//! for its `Param1` in milliseconds and then takes its user to the return
+//! point.
+//!
+//! The vSRO server's one captured use, a high-speed scroll on 2026-08-17
+//! 14:57:51 [V capture, peer vSRO], set the user's state kind 11 to 1 before
+//! it answered the use (0x30BF, then 0xB04C and 0x305C). The teleport began
+//! 1.27 s later, for a `Param1` of 1000. Two points are
+//! [F aegiscore, 076c63663]: the cast gauge's 0x705B ends a working scroll
+//! with 0xB05B `01` and the state back at 0, and the scroll stays used [U].
+
+use packets::agent::ingame::{EntityStateUpdate, TransitionCastingCancelResponse};
+use packets::Packet;
+
+use crate::teleport;
+use crate::tick::STEPS_PER_SECOND;
+use crate::world::{Phase, Reason, SessionId, World};
+
+/// The state kind a working return scroll sets (`packet_dump/0x30bf.log:292`);
+/// AegisCore and skrillax both name it the scroll's
+/// [F skrillax, 881ab28fd].
+const STATE_KIND_SCROLL: u8 = 11;
+
+fn state(uid: u32, value: u8) -> Packet {
+    Packet::EntityStateUpdate(EntityStateUpdate {
+        unique_id: uid,
+        kind: STATE_KIND_SCROLL,
+        value,
+        unk_u8_00: None,
+    })
+}
+
+/// Player `uid` used a return scroll that works `ms`: whoever sees the
+/// character is told its scroll state is 1.
+pub(crate) fn start(world: &mut World, uid: u32, ms: u64) {
+    let due = world.steps() + (ms * STEPS_PER_SECOND).div_ceil(1000);
+    let player = world.player_mut(uid).expect("a user is a player");
+    player.scroll_due = Some(due);
+    let observers = world.observers(uid);
+    world.broadcast(&observers, state(uid, 1));
+}
+
+/// Sends each character whose scroll has worked to its return point.
+pub(crate) fn tend(world: &mut World) {
+    let now = world.steps();
+    let due: Vec<u32> = world
+        .players()
+        .filter(|(_, p)| p.scroll_due.is_some_and(|step| step <= now))
+        .map(|(uid, _)| uid)
+        .collect();
+    for uid in due {
+        world.player_mut(uid).expect("listed above").scroll_due = None;
+        if let Some(to) = teleport::return_point(world.refdata().teleports()) {
+            teleport::start(world, uid, to);
+        }
+    }
+}
+
+/// 0x705B, the cast gauge's cancel: a working scroll stops, its user is
+/// answered `01`, and whoever sees the character is told its scroll state
+/// is 0. Without a working scroll the request is not acted on.
+pub(crate) fn cancel(world: &mut World, session: SessionId, _: Packet) -> Result<(), Reason> {
+    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
+        return Err(Reason::NotHandled);
+    };
+    let working = world.player_mut(uid).filter(|p| p.scroll_due.is_some());
+    working.ok_or(Reason::NotHandled)?.scroll_due = None;
+    let stopped = TransitionCastingCancelResponse {
+        result: 1,
+        error: None,
+    };
+    world.send(session, Packet::TransitionCastingCancelResponse(stopped));
+    let observers = world.observers(uid);
+    world.broadcast(&observers, state(uid, 0));
+    Ok(())
+}

@@ -113,6 +113,7 @@ pub(crate) fn load(
         dead: false,
         rising,
         untouchable_until: None,
+        scroll_due: None,
     };
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });

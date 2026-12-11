@@ -60,6 +60,7 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     player.character.hp = 0;
     player.dead = true;
     (player.walk, player.attack, player.queued, player.pickup) = (None, None, None, None);
+    player.scroll_due = None;
     let died = CharacterDied { death_cause: CAUSE };
     world.send(session, Packet::CharacterDied(died));
     let observers = world.observers(uid);
