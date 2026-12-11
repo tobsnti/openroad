@@ -110,6 +110,7 @@ pub(crate) fn load(
         attack: None,
         queued: None,
         pickup: None,
+        dead: false,
         rising,
         untouchable_until: None,
     };

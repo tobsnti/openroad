@@ -54,6 +54,11 @@ fn character(name: &str, x: f32) -> Character {
 /// what their clients were sent and what was reported so far is dropped.
 /// Their sessions and Hero's uid.
 fn entered() -> (World, SessionId, SessionId, u32) {
+    entered_with(100)
+}
+
+/// [`entered`], Hero with `hp`.
+fn entered_with(hp: u32) -> (World, SessionId, SessionId, u32) {
     let mut refdata = RefData::default();
     let mut row = vec![String::from("0"); 60];
     (row[1], row[9], row[10], row[11], row[46], row[47]) = (
@@ -67,7 +72,11 @@ fn entered() -> (World, SessionId, SessionId, u32) {
     refdata.add_characters(&row.join("\t"));
     refdata.add_teleports([GATE, "", ""]);
     let mut store = MemoryStore::default();
-    store.add_account("a", "a", vec![character("Hero", 969.0)]);
+    let hero = Character {
+        hp,
+        ..character("Hero", 969.0)
+    };
+    store.add_account("a", "a", vec![hero]);
     store.add_account("b", "b", vec![character("Bystander", 979.0)]);
     let store = Arc::new(store);
     let mut world = World::seeded(store.clone(), refdata, 19);
@@ -212,4 +221,18 @@ fn the_death_window_acts_on_option_1_of_the_dead_only() {
     assert!(frames(&mut world, a).is_empty());
     assert_eq!(world.take_events(), [refused()]);
     assert!(world.player(hero).is_some_and(|p| p.character.hp == 0));
+}
+
+/// A character that enters with HP 0 is alive, as in the original (atlas
+/// 8.12b) [V original server]: it has no death window, and it can die.
+#[test]
+fn a_character_entering_with_no_hp_is_alive() {
+    let (mut world, a, _, hero) = entered_with(0);
+    send(
+        &mut world,
+        a,
+        Packet::GetUpRequest(GetUpRequest { option: 1 }),
+    );
+    assert!(frames(&mut world, a).is_empty());
+    assert!(server::death::kill(&mut world, hero));
 }
