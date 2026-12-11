@@ -3290,6 +3290,63 @@ pub struct CharacterDied {
     pub death_cause: u8,
 }
 
+/// 0x30D2 — server → client: the local character's state board, 32 slots.
+/// The original reads a u32 mask, then for each set bit, lowest first, the
+/// slot's u32, u16 and u16 [V original handler]. The vSRO server sent it
+/// empty, `00000000`, 0.02 s before its one captured teleport and 0.05 to
+/// 0.22 s after each of 7 deaths: 11 of 11 frames empty
+/// [V capture, peer vSRO]. What a slot holds is [U]; AegisCore reads the board
+/// as the abnormal-state vector [F aegiscore, 076c63663].
+#[derive(Message, Clone, Debug, Default, PartialEq)]
+pub struct StateBoard {
+    /// The filled slots, in slot order.
+    pub slots: Vec<StateSlot>,
+}
+
+/// A filled slot of the [`StateBoard`]: its index (0 to 31) and its values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StateSlot {
+    pub index: u8,
+    pub value: u32,
+    pub first: u16,
+    pub second: u16,
+}
+
+impl TryFrom<Bytes> for StateBoard {
+    type Error = SerializationError;
+    fn try_from(value: Bytes) -> Result<Self, Self::Error> {
+        let mut r = Reader::new(&value);
+        let mask = r.u32()?;
+        let mut slots = Vec::new();
+        for index in (0..32u8).filter(|i| mask & (1 << i) != 0) {
+            let slot = StateSlot {
+                index,
+                value: r.u32()?,
+                first: r.u16()?,
+                second: r.u16()?,
+            };
+            slots.push(slot);
+        }
+        Ok(StateBoard { slots })
+    }
+}
+
+impl From<StateBoard> for Bytes {
+    fn from(p: StateBoard) -> Self {
+        let mut slots = p.slots;
+        slots.sort_by_key(|slot| slot.index);
+        let mask = slots.iter().fold(0u32, |mask, slot| mask | 1 << slot.index);
+        let mut buf = BytesMut::new();
+        buf.put_u32_le(mask);
+        for slot in slots {
+            buf.put_u32_le(slot.value);
+            buf.put_u16_le(slot.first);
+            buf.put_u16_le(slot.second);
+        }
+        buf.freeze()
+    }
+}
+
 /// 0x304D — server → client: a dropped item's owner-lock has expired, so
 /// anyone may pick it up now. Body is the drop entity's unique id.
 ///
@@ -3348,9 +3405,10 @@ impl TryFrom<Bytes> for ReceiveExperience {
         let sp_exp = r.u64()?;
         let flags = r.u8()?;
         let cumulated = ((flags & 0x0F) == 1).then(|| r.u32()).transpose()?;
-        let accumulated = match (flags & 0xF0) == 0x10 {
-            true => Some((r.u32()?, r.u32()?)),
-            false => None,
+        let accumulated = if (flags & 0xF0) == 0x10 {
+            Some((r.u32()?, r.u32()?))
+        } else {
+            None
         };
         let stat_points = match value.len() - r.pos {
             0 => None,
@@ -5404,6 +5462,40 @@ mod test {
         let mut wire = vec![0u8; 21];
         wire.push(0x03);
         assert!(ReceiveExperience::try_from(Bytes::from(wire)).is_err());
+    }
+
+    /// The captured state board (`packet_dump/0x30d2.log`, 11 frames): empty,
+    /// and it writes back as read.
+    #[test]
+    fn a_state_board_reads_the_captured_empty_board() {
+        let wire = Bytes::from_static(&[0, 0, 0, 0]);
+        let board = StateBoard::try_from(wire.clone()).unwrap();
+        assert_eq!(board, StateBoard::default());
+        assert_eq!(Bytes::from(board), wire);
+    }
+
+    /// Bits 0 and 5 bring two slots, read lowest first.
+    #[test]
+    fn a_state_board_reads_its_slots_in_bit_order() {
+        let slot = |index, value, first, second| StateSlot {
+            index,
+            value,
+            first,
+            second,
+        };
+        let board = StateBoard {
+            slots: vec![slot(0, 7, 1, 2), slot(5, 0x0102_0304, 3, 4)],
+        };
+        let wire = Bytes::from(board.clone());
+        assert_eq!(&wire[..4], &[0x21, 0, 0, 0]);
+        assert_eq!(wire.len(), 4 + 2 * 8);
+        assert_eq!(StateBoard::try_from(wire).unwrap(), board);
+    }
+
+    /// A set bit without its slot is no board.
+    #[test]
+    fn a_state_board_refuses_a_missing_slot() {
+        assert!(StateBoard::try_from(Bytes::from_static(&[1, 0, 0, 0])).is_err());
     }
 
     /// 0x705A in the original's shapes: kind 1 alone (the original client's

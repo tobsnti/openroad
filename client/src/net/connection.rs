@@ -253,6 +253,40 @@ impl PendingConnection {
 }
 
 #[cfg(test)]
+impl SilkroadConnection {
+    /// A connection over a loopback socket, for tests that drive the systems
+    /// reading or writing it. The peer end is returned so a test can read
+    /// what went out or close it.
+    pub(crate) fn loopback() -> (SilkroadConnection, TcpStream) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
+        let stream = TcpStream::connect(listener.local_addr().expect("listener addr"))
+            .expect("connect to the loopback listener");
+        stream
+            .set_nonblocking(true)
+            .expect("non-blocking, as `establish` leaves it");
+        let (peer, _) = listener.accept().expect("accept the loopback client");
+        let (i_sender, i_receiver) = crossbeam::channel::unbounded();
+        let (o_sender, o_receiver) = crossbeam::channel::unbounded();
+        let (dc_sender, dc_receiver) = crossbeam::channel::bounded(1);
+        let connection = SilkroadConnection {
+            security: Arc::new(RwLock::new(SilkroadSecurityState::new())),
+            i_receiver,
+            i_sender,
+            o_receiver,
+            o_sender,
+            dc_receiver,
+            dc_sender,
+            stream: Arc::new(Mutex::new(stream)),
+            read_buf: Vec::new(),
+            write_buf: Vec::new(),
+            peer: String::new(),
+            response_lock: Default::default(),
+        };
+        (connection, peer)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::net::TcpListener;

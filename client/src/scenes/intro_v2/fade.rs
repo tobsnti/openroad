@@ -49,6 +49,9 @@ impl FadeToBlackTimer {
 #[derive(Message)]
 pub struct FadeToBlack;
 
+/// The fade covers every pre-game layer that may be up when it runs.
+pub(super) const FADE_Z: i32 = 100;
+
 pub fn fade_screen() -> impl Scene {
     bsn! {
         FadeScreenV2
@@ -57,7 +60,7 @@ pub fn fade_screen() -> impl Scene {
             width: percent(100),
             height: percent(100),
         }
-        GlobalZIndex(100)
+        GlobalZIndex(FADE_Z)
         BackgroundColor(Color::NONE)
         Pickable::IGNORE
     }
