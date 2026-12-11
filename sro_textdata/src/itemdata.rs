@@ -446,6 +446,22 @@ impl ItemDataRow {
         self.0.get(index)?.trim().parse().ok()
     }
 
+    /// The description beside `Param<n>` (1-based), field `119 + 2*(n - 1)`;
+    /// `None` when blank or `xxx`. The return scrolls (TypeID 3/3/3/1) name
+    /// their kind in `Param3`'s: `RESURRECT` on 9 of the 10 rows of the user's
+    /// data, `THIEFDEN` on the thieves' den scroll.
+    pub fn param_desc(&self, n: usize) -> Option<&str> {
+        self.field(ItemdataFields::Desc1 as usize + 2 * n.checked_sub(1)?)
+    }
+
+    /// A return scroll: TypeID 3/3/3/1 with `RESURRECT` beside `Param3`, the
+    /// pattern the original GameServer checks [F aegiscore, 076c63663]. It
+    /// takes its user to the return point `Param1` ms after use. The thieves'
+    /// den scroll shares the TypeID and goes to its own gate.
+    pub fn is_return_scroll(&self) -> bool {
+        self.type_ids() == Some((3, 3, 3, 1)) && self.param_desc(3) == Some("RESURRECT")
+    }
+
     // `Param<n>` on alchemy rows packs four values into one column, and the
     // paired `_Desc` names the indices: `MAGICSTONE_STR_01.Param2 = 169090560
     // = 0x0A141E00` -> `10,20,30,0` beside a `Desc` reading `"10, 20, 30, 0"`.
@@ -557,6 +573,61 @@ mod test {
                 unknown
             ]
         );
+    }
+
+    /// `ITEM_ETC_SCROLL_RETURN_01` (`itemdata_5000.txt:27`): TypeID 3/3/3/1,
+    /// and from `Param1` on 30000 ms, then `RESURRECT` beside `Param3`. With
+    /// `THIEFDEN` there it is the thieves' den scroll instead.
+    #[test]
+    fn a_return_scroll_says_resurrect_beside_param_3() {
+        let mut scroll = typed_row((3, 3, 3, 1));
+        scroll.0.resize(126, String::new());
+        let params = [
+            "30000",
+            "????",
+            "1",
+            "??????",
+            "-1",
+            "RESURRECT",
+            "-1",
+            "xxx",
+        ];
+        scroll.0[118..126].clone_from_slice(&params.map(String::from));
+        assert_eq!(scroll.param(1), Some(30000));
+        assert_eq!(scroll.param_desc(3), Some("RESURRECT"));
+        assert_eq!((scroll.param_desc(4), scroll.param_desc(0)), (None, None));
+        assert!(scroll.is_return_scroll());
+        scroll.0[123] = String::from("THIEFDEN");
+        assert!(!scroll.is_return_scroll());
+    }
+
+    /// Of the user's 10 rows with TypeID 3/3/3/1, all but the thieves' den
+    /// scroll are return scrolls.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, the textdata folder"]
+    fn the_users_return_scrolls_are_all_but_the_thieves_den_one() {
+        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").expect("OPENROAD_TEXTDATA_DIR");
+        let mut scrolls = Vec::new();
+        for entry in std::fs::read_dir(&dir).expect("the textdata folder") {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if !name.starts_with("itemdata_") || name.ends_with("enc.txt") {
+                continue;
+            }
+            let bytes = std::fs::read(std::path::Path::new(&dir).join(name)).unwrap();
+            let (pairs, _) = bytes[2..].as_chunks::<2>();
+            let units: Vec<u16> = pairs.iter().map(|p| u16::from_le_bytes(*p)).collect();
+            let shard = ItemData::parse_shard(&String::from_utf16_lossy(&units));
+            let typed = shard.0.into_values();
+            let typed = typed.filter(|row| row.type_ids() == Some((3, 3, 3, 1)));
+            scrolls.extend(typed.map(|row| (row.code_name().clone(), row.is_return_scroll())));
+        }
+        assert_eq!(scrolls.len(), 10);
+        let others: Vec<&str> = scrolls
+            .iter()
+            .filter(|(_, is_return)| !is_return)
+            .map(|(code, _)| code.as_str())
+            .collect();
+        assert_eq!(others, ["ITEM_ETC_SCROLL_RETURN_THIEFDEN_01"]);
     }
 
     #[test]
