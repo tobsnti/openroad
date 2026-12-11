@@ -40,17 +40,17 @@ use packets::agent::character_data::parse_character_data;
 use packets::agent::prelude::{
     ActionCommand, ActionTarget, CelestialPosition, CharacterDataBody, CharacterDataEnd,
     CharacterJoinRequest, CharacterJoinResponse, CharacterSelectionAction,
-    CharacterSelectionActionRequest, CharacterSelectionActionResponse, GameReady,
-    GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementRequest,
-    MovementResponse, ObjectActionRequest, ObjectActionResponse, SelectEntityRequest,
-    SelectEntityResponse, SingleEntitySpawn,
+    CharacterSelectionActionRequest, CharacterSelectionActionResponse, GameReady, GameReset,
+    GameResetComplete, GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd,
+    MovementRequest, MovementResponse, ObjectActionRequest, ObjectActionResponse,
+    SelectEntityRequest, SelectEntityResponse, SingleEntitySpawn,
 };
 
 use crate::assets::textdata::characterdata::CharacterData;
 use crate::assets::textdata::decode::decode_textdata;
 use crate::assets::textdata::itemdata::ItemData;
 use crate::assets::textdata::teleport::TeleportTable;
-use crate::net::{log_spawn_notes, read_single_spawn};
+use crate::net::{log_spawn_notes, read_single_spawn, GroupSpawnBuffer};
 use crate::plugins::textdata::TextdataResolver;
 use packets::agent::entity_spawn::{
     parse_group_spawn, RefResolver, RefType, SpawnKind, SpawnedEntity,
@@ -369,25 +369,44 @@ fn netcheck_on_join_response(mut reader: MessageReader<CharacterJoinResponse>) {
 }
 
 /// After the character-data stream ends, send `GameReady` so the server proceeds
-/// to stream the surrounding entities. Fires once.
+/// to stream the surrounding entities, once per stream.
+///
+/// A teleport restarts the stream, as in the game scene's `on_game_reset`: the
+/// server sends `GameReset` (0x34B5) and waits for `GameResetComplete`
+/// (0x34B6), then replays the character data with a new unique id and waits
+/// for a second `GameReady` (vSRO capture: `0x34b5.log:1`, `c2s/0x34b6.log:1`,
+/// `c2s/0x3012.log:51`).
 fn netcheck_game_ready(
-    mut fired: Local<bool>,
-    mut reader: MessageReader<CharacterDataEnd>,
+    mut sent: Local<bool>,
+    mut resets: MessageReader<GameReset>,
+    mut ends: MessageReader<CharacterDataEnd>,
     conn: Query<&SilkroadConnection, With<AgentConnection>>,
 ) {
-    if reader.read().count() == 0 || *fired {
-        return;
-    }
     let Ok(conn) = conn.single() else {
         return;
     };
+    for reset in resets.read() {
+        let frame = Packet::from(GameResetComplete).into();
+        if let Err(e) = conn.get_sender().send(frame) {
+            error!("netcheck: failed to send GameResetComplete: {}", e.0);
+            continue;
+        }
+        info!(
+            "netcheck: GAME_RESET (0x34B5) to region {:#06x}; sent GameResetComplete (0x34B6)",
+            reset.region
+        );
+        *sent = false;
+    }
+    if ends.read().count() == 0 || *sent {
+        return;
+    }
     let frame = Packet::from(GameReady).into();
     if let Err(e) = conn.get_sender().send(frame) {
         error!("netcheck: failed to send GameReady: {}", e.0);
         return;
     }
     info!("netcheck: sent GameReady (0x3012)");
-    *fired = true;
+    *sent = true;
 }
 
 /// Explicitly surface the group-spawn packets we are verifying, hex-dumping the
@@ -440,9 +459,6 @@ struct ActionDriver {
     /// Wall-clock (elapsed secs) at which the next move may be sent; `None`
     /// until the settle delay after position is known has been scheduled.
     next_move_at: Option<f64>,
-    /// Record count from the most recent spawn-kind `GroupEntitySpawnBegin`,
-    /// needed to parse the data packet that follows it.
-    group_count: Option<u16>,
     /// Every selectable entity seen so far: uid, region, x, z.
     candidates: Vec<(u32, u16, f32, f32)>,
     select_sent: bool,
@@ -772,8 +788,9 @@ fn nearest_candidate(
 fn netcheck_select_target(
     mut driver: ResMut<ActionDriver>,
     mut reader: MessageReader<SingleEntitySpawn>,
-    mut group_begins: MessageReader<GroupEntitySpawnBegin>,
-    mut group_datas: MessageReader<GroupEntitySpawnData>,
+    mut packets: MessageReader<Packet>,
+    // A `Local` so a group split across frames stays whole.
+    mut group: Local<GroupSpawnBuffer>,
     game_data: Res<GameData>,
     conn: Query<&SilkroadConnection, With<AgentConnection>>,
 ) {
@@ -787,21 +804,18 @@ fn netcheck_select_target(
     // 0x7045 -> 0xB045 -> 0x7074 -> 0xB074 chain this driver exists to prove
     // was silently skipped — the run still looked clean.
     //
-    // The begin packet carries the record count; keep the latest so the data
-    // packet that follows can be parsed, and only kind 1 (spawn) is a source of
-    // targets — kind 2 is the despawn batch.
-    for b in group_begins.read() {
-        driver.group_count = (b.kind == 1).then_some(b.count);
+    // Groups are read as the game scene reads them, through the buffer that
+    // joins a group's data packets (a record may straddle two); only a spawn
+    // group is a source of targets, not a despawn batch.
+    let resolver = game_data.resolver();
+    let mut group_spawns = Vec::new();
+    for packet in packets.read() {
+        if let Some((true, count, raw)) = group.read(packet) {
+            let parsed = parse_group_spawn(raw, true, count, &resolver);
+            log_spawn_notes(&parsed);
+            group_spawns.push(parsed);
+        }
     }
-    let group_spawns: Vec<_> = group_datas
-        .read()
-        .filter_map(|d| {
-            driver
-                .group_count
-                .map(|count| parse_group_spawn(&d.raw, true, count, &game_data.resolver()))
-        })
-        .inspect(log_spawn_notes)
-        .collect();
     // A single spawn is read with its own reader: its record has a tail the
     // group frame lacks, and without game data that tail is what tells an NPC
     // from a monster (read as a one-record batch, an NPC came out a monster).
@@ -1142,6 +1156,42 @@ mod tests {
         assert!(probe.frames.is_empty());
     }
 
+    /// A teleport is acknowledged, and the character data the server replays
+    /// after it gets a second `GameReady`; without a teleport there is no
+    /// second one. The order is the vSRO capture's (see `netcheck_game_ready`).
+    #[test]
+    fn a_teleport_is_acknowledged_and_its_replayed_stream_gets_a_second_game_ready() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let out = connection.o_receiver.clone();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<GameReset>()
+            .add_message::<CharacterDataEnd>()
+            .add_systems(Update, netcheck_game_ready);
+        app.world_mut()
+            .spawn(crate::plugins::net::agent::AgentConnectionBundle::new(
+                connection,
+            ));
+        let sent = |app: &mut App| -> Vec<u16> {
+            app.update();
+            out.try_iter()
+                .filter_map(|frame| match frame {
+                    SilkroadFrame::Packet { opcode, .. } => Some(opcode),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        app.world_mut().write_message(CharacterDataEnd);
+        assert_eq!(sent(&mut app), [0x3012]);
+        app.world_mut().write_message(GameReset { region: 0x6a63 });
+        assert_eq!(sent(&mut app), [0x34B6]);
+        app.world_mut().write_message(CharacterDataEnd);
+        assert_eq!(sent(&mut app), [0x3012]);
+        app.world_mut().write_message(CharacterDataEnd);
+        assert_eq!(sent(&mut app), Vec::<u16>::new());
+    }
+
     /// Build `[u32 id][u16 region][f32 x][f32 y][f32 z][u16 heading]`.
     fn id_and_position(id: u32, region: u16, x: f32, y: f32, z: f32) -> Vec<u8> {
         let mut v = Vec::new();
@@ -1234,8 +1284,7 @@ mod tests {
     fn a_single_spawn_without_game_data_makes_only_the_monster_a_target() {
         let mut app = App::new();
         app.add_message::<SingleEntitySpawn>()
-            .add_message::<GroupEntitySpawnBegin>()
-            .add_message::<GroupEntitySpawnData>()
+            .add_message::<Packet>()
             .insert_resource(ActionDriver {
                 enabled: true,
                 ..Default::default()
@@ -1259,6 +1308,50 @@ mod tests {
             .map(|candidate| candidate.0)
             .collect();
         assert_eq!(targets, [106_615]);
+    }
+
+    /// A spawn group whose records straddle its two data packets, the second
+    /// one a frame later, gives the target step every monster in it. Read per
+    /// packet with the whole group's count, the step lost the record across the
+    /// cut and everything behind it, with one warning per part (qa-lab run
+    /// 03812bfd with `BENCH_GROUP_PART_BYTES=100`).
+    #[test]
+    fn a_group_split_across_packets_and_frames_gives_every_target() {
+        let mut app = App::new();
+        app.add_message::<SingleEntitySpawn>()
+            .add_message::<Packet>()
+            .insert_resource(ActionDriver {
+                enabled: true,
+                ..Default::default()
+            })
+            .insert_resource(GameData(None))
+            .add_systems(Update, netcheck_select_target);
+        let monsters = bytes(VSRO_MONSTERS);
+        // three records of 55 bytes; the cut is inside the second
+        let (first, second) = monsters.split_at(80);
+        app.world_mut()
+            .write_message(Packet::from(GroupEntitySpawnBegin { kind: 1, count: 3 }));
+        app.world_mut()
+            .write_message(Packet::from(GroupEntitySpawnData {
+                raw: Bytes::copy_from_slice(first),
+            }));
+        app.update();
+        app.world_mut()
+            .write_message(Packet::from(GroupEntitySpawnData {
+                raw: Bytes::copy_from_slice(second),
+            }));
+        app.world_mut()
+            .write_message(Packet::from(GroupEntitySpawnEnd));
+        app.update();
+
+        let targets: Vec<u32> = app
+            .world()
+            .resource::<ActionDriver>()
+            .candidates
+            .iter()
+            .map(|candidate| candidate.0)
+            .collect();
+        assert_eq!(targets, [106_615, 106_683, 106_705]);
     }
 
     /// #728's root cause, pinned: a CHARACTER_DATA body that offers more than

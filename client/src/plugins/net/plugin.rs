@@ -1,8 +1,8 @@
 use bevy::app::{App, Plugin, PostUpdate, PreUpdate};
 use bevy::log::{debug, error, info, trace};
 use bevy::prelude::{
-    warn, Added, Commands, Entity, Local, Message, MessageReader, MessageWriter, Query, Res,
-    ResMut, Resource, Time, Timer, TimerMode, Update, With,
+    warn, Added, Commands, Entity, IntoScheduleConfigs, Local, Message, MessageReader,
+    MessageWriter, Query, Res, ResMut, Resource, Time, Timer, TimerMode, Update, With,
 };
 use bevy::time::Real;
 use bytes::Bytes;
@@ -85,7 +85,14 @@ impl Plugin for NetworkCorePlugin {
             .add_message::<AgentConnectionDisconnected>()
             .add_systems(
                 PreUpdate,
-                (record_sessions, receive_packets, fetch_disconnects),
+                (
+                    record_sessions,
+                    receive_packets,
+                    // In the same frame as `receive_packets`: it removes a
+                    // closed connection's component, and the drop signal
+                    // goes with it.
+                    fetch_disconnects.after_ignore_deferred(receive_packets),
+                ),
             )
             .add_systems(
                 Update,
@@ -510,6 +517,7 @@ mod tests {
     use sro_net::security::SilkroadSecurityState;
 
     use super::*;
+    use crate::plugins::net::agent::AgentConnectionBundle;
     use crate::plugins::net::unread::DECODED_UNREAD;
 
     /// `0x2110` is received and dropped by the original without reading its body
@@ -796,5 +804,46 @@ mod tests {
             assert_eq!(next_opcodes(&mut peer, 2), [request, 0x7034]);
             assert_eq!(chat_lines(&app), [UNANSWERED_LINE], "{request:#06X}");
         }
+    }
+
+    /// A game server that drops the connection is noticed by the net core
+    /// alone, as the headless net check runs it, without a HUD resource: the
+    /// connection is gone, `agent` is false and one disconnect is reported,
+    /// which is what the HUD shows its box for.
+    #[test]
+    fn a_dropped_agent_connection_is_reported_without_the_hud() {
+        #[derive(Resource, Default)]
+        struct Reported(usize);
+        fn count(mut drops: MessageReader<AgentConnectionDisconnected>, mut n: ResMut<Reported>) {
+            n.0 += drops.read().count();
+        }
+        let (connection, peer) = loopback_connection();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, NetworkCorePlugin))
+            .init_resource::<Reported>()
+            .add_systems(Update, count);
+        // the headless default dumps to `packet_dump/`; a test writes no files
+        app.world_mut().remove_resource::<PacketDump>();
+        app.world_mut().resource_mut::<NetworkState>().agent = true;
+        app.world_mut()
+            .spawn(AgentConnectionBundle::new(connection));
+
+        drop(peer);
+        // the peer's FIN reaches the socket on the kernel's time, not ours
+        for _ in 0..100 {
+            app.update();
+            if !app.world().resource::<NetworkState>().agent {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app.update();
+
+        assert!(!app.world().resource::<NetworkState>().agent);
+        let mut agents = app
+            .world_mut()
+            .query_filtered::<(), With<AgentConnection>>();
+        assert_eq!(agents.iter(app.world()).count(), 0);
+        assert_eq!(app.world().resource::<Reported>().0, 1);
     }
 }

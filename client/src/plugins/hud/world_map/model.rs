@@ -431,10 +431,10 @@ mod test {
     use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
     use crate::assets::textdata::names::TextdataNames;
     use crate::assets::textdata::npcpos::NpcPositions;
+    use crate::assets::textdata::teleport::Point;
     use crate::plugins::net::entities::NetworkId;
     use crate::plugins::net::party::tests::{core, party_data};
     use crate::plugins::net::quest::{on_quest_mark_add, on_quest_mark_remove};
-    use bevy::math::Vec3;
     use packets::agent::quest::{QuestMarkAdd, QuestMarkRemove, QUEST_MARK_NEW};
     use std::collections::HashMap;
 
@@ -739,7 +739,7 @@ mod test {
         ))
     }
 
-    fn info(name_key: &str, region: u16, position: Vec3) -> TeleportInfo {
+    fn info(name_key: &str, region: u16, position: Point) -> TeleportInfo {
         TeleportInfo {
             codename: "TP".to_string(),
             name_key: name_key.to_string(),
@@ -770,7 +770,7 @@ mod test {
         let markers = static_location_markers(
             &table(vec![(
                 1,
-                info("SN_ZONE_JANGAN", region, Vec3::new(100.0, 0.0, 200.0)),
+                info("SN_ZONE_JANGAN", region, Point::new(100.0, 0.0, 200.0)),
             )]),
             &ClientTextNames::default(),
         );
@@ -791,7 +791,11 @@ mod test {
         let markers = static_location_markers(
             &table(vec![(
                 2,
-                info("SN_ZONE_DUNGEON", dungeon, Vec3::new(-9000.0, 0.0, 12000.0)),
+                info(
+                    "SN_ZONE_DUNGEON",
+                    dungeon,
+                    Point::new(-9000.0, 0.0, 12000.0),
+                ),
             )]),
             &ClientTextNames::default(),
         );

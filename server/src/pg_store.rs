@@ -15,12 +15,16 @@ use crate::store::{
 
 /// The migrations in order. A version once applied is never edited; a change
 /// is a new version.
-const MIGRATIONS: [(i32, &str); 2] = [
+const MIGRATIONS: [(i32, &str); 3] = [
     (
         1,
         include_str!("../migrations/0001_accounts_and_characters.sql"),
     ),
     (2, include_str!("../migrations/0002_items_and_storage.sql")),
+    (
+        3,
+        include_str!("../migrations/0003_skills_and_max_level.sql"),
+    ),
 ];
 
 /// Characters with their items, and each account's storage. Nothing changes a
@@ -141,8 +145,8 @@ fn read_characters(
 ) -> Result<Vec<Character>, postgres::Error> {
     let account = i32::try_from(account.0).expect("account ids come from an INTEGER identity");
     let rows = client.query(
-        "SELECT id, name, ref_id, scale, level, exp, skill_exp, gold, skill_points,
-                strength, intellect, stat_points, hp, mp, inventory_size,
+        "SELECT id, name, ref_id, scale, level, max_level, exp, skill_exp, gold,
+                skill_points, strength, intellect, stat_points, hp, mp, inventory_size,
                 region, x, y, z, heading
          FROM characters WHERE account_id = $1 ORDER BY id",
         &[&account],
@@ -151,6 +155,12 @@ fn read_characters(
         "SELECT m.character_id, m.mastery_id, m.level
          FROM masteries m JOIN characters c ON c.id = m.character_id
          WHERE c.account_id = $1 ORDER BY m.character_id, m.mastery_id",
+        &[&account],
+    )?;
+    let skills = client.query(
+        "SELECT s.character_id, s.skill_id
+         FROM skills s JOIN characters c ON c.id = s.character_id
+         WHERE c.account_id = $1 ORDER BY s.character_id, s.skill_id",
         &[&account],
     )?;
     let items = client.query(
@@ -182,6 +192,7 @@ fn read_characters(
                 ref_id: wire(r.get::<_, i64>("ref_id")),
                 scale: wire(r.get::<_, i16>("scale")),
                 level: wire(r.get::<_, i16>("level")),
+                max_level: wire(r.get::<_, i16>("max_level")),
                 exp: wire(r.get::<_, i64>("exp")),
                 skill_exp: wire(r.get::<_, i64>("skill_exp")),
                 gold: wire(r.get::<_, i64>("gold")),
@@ -194,6 +205,11 @@ fn read_characters(
                 inventory_size: wire(r.get::<_, i16>("inventory_size")),
                 masteries: of_this
                     .map(|m| (wire(m.get::<_, i64>(1)), wire(m.get::<_, i16>(2))))
+                    .collect(),
+                skills: skills
+                    .iter()
+                    .filter(|s| s.get::<_, i32>(0) == id)
+                    .map(|s| wire(s.get::<_, i64>(1)))
                     .collect(),
                 position: Position {
                     region: wire(r.get::<_, i32>("region")),
@@ -246,9 +262,9 @@ fn insert_character(
         .query_one(
             "INSERT INTO characters (account_id, name, ref_id, scale, level, exp, skill_exp,
                  gold, skill_points, strength, intellect, stat_points, hp, mp,
-                 inventory_size, region, x, y, z, heading)
+                 inventory_size, region, x, y, z, heading, max_level)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-                 $16, $17, $18, $19, $20)
+                 $16, $17, $18, $19, $20, $21)
              RETURNING id",
             &[
                 &account,
@@ -271,10 +287,12 @@ fn insert_character(
                 &at.y,
                 &at.z,
                 &i32::from(at.heading),
+                &i16::from(c.max_level),
             ],
         )?
         .get(0);
     insert_masteries(tx, id, &c.masteries)?;
+    insert_skills(tx, id, &c.skills)?;
     insert_items(tx, id, c)
 }
 
@@ -286,7 +304,7 @@ fn update_character(tx: &mut impl GenericClient, c: &Character) -> Result<bool, 
         "UPDATE characters SET ref_id = $2, scale = $3, level = $4, exp = $5, skill_exp = $6,
              gold = $7, skill_points = $8, strength = $9, intellect = $10, stat_points = $11,
              hp = $12, mp = $13, inventory_size = $14, region = $15, x = $16, y = $17, z = $18,
-             heading = $19
+             heading = $19, max_level = $20
          WHERE name = $1 RETURNING id",
         &[
             &c.name,
@@ -308,6 +326,7 @@ fn update_character(tx: &mut impl GenericClient, c: &Character) -> Result<bool, 
             &at.y,
             &at.z,
             &i32::from(at.heading),
+            &i16::from(c.max_level),
         ],
     )?;
     let Some(row) = row else {
@@ -316,6 +335,8 @@ fn update_character(tx: &mut impl GenericClient, c: &Character) -> Result<bool, 
     let id: i32 = row.get(0);
     tx.execute("DELETE FROM masteries WHERE character_id = $1", &[&id])?;
     insert_masteries(tx, id, &c.masteries)?;
+    tx.execute("DELETE FROM skills WHERE character_id = $1", &[&id])?;
+    insert_skills(tx, id, &c.skills)?;
     tx.execute(
         "DELETE FROM character_items WHERE character_id = $1",
         &[&id],
@@ -360,6 +381,20 @@ fn insert_masteries(
         tx.execute(
             "INSERT INTO masteries (character_id, mastery_id, level) VALUES ($1, $2, $3)",
             &[&character, &i64::from(*mastery), &i16::from(*level)],
+        )?;
+    }
+    Ok(())
+}
+
+fn insert_skills(
+    tx: &mut impl GenericClient,
+    character: i32,
+    skills: &[u32],
+) -> Result<(), postgres::Error> {
+    for skill in skills {
+        tx.execute(
+            "INSERT INTO skills (character_id, skill_id) VALUES ($1, $2)",
+            &[&character, &i64::from(*skill)],
         )?;
     }
     Ok(())
