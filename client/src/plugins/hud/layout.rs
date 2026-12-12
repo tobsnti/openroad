@@ -39,6 +39,7 @@ use bevy::prelude::*;
 
 use crate::assets::resinfo::interface_text::{Element, InterfaceText, Properties, Section, Value};
 use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::scale::text_px;
 use crate::plugins::textdata::ClientUiStrings;
 
 /// Registers the layout cache and the systems that finish art-size-dependent
@@ -329,7 +330,7 @@ fn spawn_control(
 
 fn scaled_font_size(size: &bevy::text::FontSize, s: f32) -> bevy::text::FontSize {
     match size {
-        bevy::text::FontSize::Px(px) => bevy::text::FontSize::Px(px * s),
+        bevy::text::FontSize::Px(px) => bevy::text::FontSize::Px(text_px(*px, s)),
         other => other.clone(),
     }
 }
