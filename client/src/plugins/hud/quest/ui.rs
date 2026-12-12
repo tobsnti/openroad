@@ -26,7 +26,7 @@ use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::quest::model::{
     quest_detail, quest_title, QuestJournal, QuestTab, QuestWindowState,
 };
-use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::{
     ClientQuestRewards, ClientQuestTable, ClientSpeechText, ClientUiStrings,
 };
@@ -171,7 +171,7 @@ pub fn refresh_quest_board(
             Text::new(content),
             TextFont {
                 font: font.clone().into(),
-                font_size: FontSize::Px(FONT * s),
+                font_size: FontSize::Px(text_px(FONT, s)),
                 ..default()
             },
             TextColor(color),
