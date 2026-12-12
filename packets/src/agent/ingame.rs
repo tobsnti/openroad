@@ -2541,32 +2541,19 @@ pub struct TeleportRecallRequest {
     pub teleport_unique_id: u32,
 }
 
-/// 0xB059 — server → client ack for [`TeleportRecallRequest`].
-///
-/// **Entire body [U], so nothing is claimed about it.** The opcode is declared in
-/// the original's enum but has no dispatch case and no parser, and go-sro has no
-/// handler either — there is no source for a layout. The doc guesses
-/// `success u8 [+ tail]` "by family analogy"; that guess is not encoded here,
-/// because splitting a leading byte off an unknown body would also make an empty
-/// body fail to decode. Kept whole and log-only until
-/// `packet_dump/0xb059.log` exists.
+/// 0xB059 — server → client answer to [`TeleportRecallRequest`]: `01` alone
+/// when the recall point is set, else `02` and a u16 code. The original client
+/// reads a code after any result but 1 [V original handler], and the original
+/// server writes exactly these two forms [V original server]. No capture holds
+/// one.
 #[derive(Message, Clone, Debug, PartialEq)]
-pub struct TeleportRecallResponse {
-    pub raw: Bytes,
+pub enum TeleportRecallResponse {
+    Success,
+    Failure(u16),
+    Unknown { result: u8, tail: Bytes },
 }
 
-impl TryFrom<Bytes> for TeleportRecallResponse {
-    type Error = SerializationError;
-    fn try_from(value: Bytes) -> Result<Self, SerializationError> {
-        Ok(TeleportRecallResponse { raw: value })
-    }
-}
-
-impl From<TeleportRecallResponse> for Bytes {
-    fn from(p: TeleportRecallResponse) -> Self {
-        p.raw
-    }
-}
+stat_ack_wire!(TeleportRecallResponse);
 
 /// 0x705A — client → server "teleport me via this teleporter": the
 /// teleporter's unique id and a kind, then a u32 for kind 2 (the teleportdata
@@ -6278,19 +6265,28 @@ mod test {
         assert_eq!(TeleportRecallRequest::try_from(wire).unwrap(), req);
     }
 
-    /// 0xB059 has no parser in any source, so it must not claim a shape — any body,
-    /// including an empty one, round-trips untouched instead of failing to decode.
+    /// 0xB059: `01` alone, or `02` and the code; a body of another shape is
+    /// kept whole.
     #[test]
-    fn teleport_recall_response_keeps_any_body_whole() {
-        for body in [
-            Bytes::new(),
-            Bytes::from_static(&[1]),
-            Bytes::from_static(&[2, 0xAA, 0xBB]),
-        ] {
-            let decoded = TeleportRecallResponse::try_from(body.clone()).unwrap();
-            assert_eq!(decoded.raw, body);
-            let back: Bytes = decoded.into();
-            assert_eq!(back, body);
+    fn teleport_recall_response_is_a_result_and_a_code() {
+        let cases = [
+            (&[1][..], TeleportRecallResponse::Success),
+            (&[2, 0x04, 0x00], TeleportRecallResponse::Failure(4)),
+            (
+                &[1, 0xAA],
+                TeleportRecallResponse::Unknown {
+                    result: 1,
+                    tail: Bytes::from_static(&[0xAA]),
+                },
+            ),
+        ];
+        for (body, answer) in cases {
+            let body = Bytes::copy_from_slice(body);
+            assert_eq!(
+                TeleportRecallResponse::try_from(body.clone()).unwrap(),
+                answer
+            );
+            assert_eq!(Bytes::from(answer), body);
         }
     }
     /// 0x70A7 is one byte — the original's builder writes exactly one
