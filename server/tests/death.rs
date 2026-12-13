@@ -44,6 +44,7 @@ fn character(name: &str, x: f32) -> Character {
             z: 1419.0,
             heading: 0,
         },
+        return_point: 2094,
         equipment: Vec::new(),
         avatar: Vec::new(),
         bag: Vec::new(),

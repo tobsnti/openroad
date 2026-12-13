@@ -1,12 +1,14 @@
 //! Gate buildings in-process: they stand where `teleportbuilding.txt` places
 //! them, answer a selection, a talk and a close as the vSRO server answered at
-//! the Jangan gate, offer the services of their teleporter's row, and teleport
-//! within 320.
+//! the Jangan gate, offer the services of their teleporter's row, teleport
+//! within 320, and a town gate becomes a character's return point (0x7059).
 
 use std::sync::Arc;
 
 use bytes::Bytes;
-use packets::agent::ingame::{TeleportRequest, TeleportResponse};
+use packets::agent::ingame::{
+    GetUpRequest, TeleportRecallRequest, TeleportRequest, TeleportResponse,
+};
 use packets::agent::prelude::{
     AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, MovementRequest,
     SelectEntityRequest, TalkRequest,
@@ -84,6 +86,7 @@ fn hero(x: f32, z: f32) -> Character {
             z,
             heading: 0,
         },
+        return_point: 2094,
         equipment: Vec::new(),
         avatar: Vec::new(),
         bag: Vec::new(),
@@ -435,4 +438,71 @@ fn a_gate_teleports_within_320() {
         code: 4,
     }));
     assert_eq!(far, [too_far]);
+}
+
+/// The frames a 0x7059 for `building` brings.
+fn designate(world: &mut World, session: SessionId, building: u32) -> Vec<(u16, Vec<u8>)> {
+    let request = TeleportRecallRequest {
+        teleport_unique_id: building,
+    };
+    send(world, session, Packet::TeleportRecallRequest(request));
+    frames(world, session)
+}
+
+/// A character that designates Donwhang's gate is answered `01`; kind 1 and
+/// the death window then take it to Donwhang (region 26265), not to Jangan
+/// [V original server].
+#[test]
+fn a_designated_gate_is_where_the_character_returns() {
+    for dies in [false, true] {
+        let (mut world, s, hero, _) = entered(by_donwhang());
+        let donwhang = gate(&world, 2095);
+        assert_eq!(designate(&mut world, s, donwhang), [(0xB059, vec![1])]);
+        if dies {
+            server::death::kill(&mut world, hero);
+            let get_up = GetUpRequest {
+                option: GetUpRequest::RETURN_TO_TOWN,
+            };
+            send(&mut world, s, Packet::GetUpRequest(get_up));
+        } else {
+            let request = TeleportRequest {
+                npc_unique_id: donwhang,
+                kind: 1,
+                destination_id: None,
+                extra: None,
+            };
+            send(&mut world, s, Packet::TeleportRequest(request));
+        }
+        assert_eq!(
+            frames(&mut world, s).last().unwrap(),
+            &(0x34B5, 26265u16.to_le_bytes().to_vec())
+        );
+    }
+}
+
+/// 0x7059 is refused as the original refuses it [V original server]: 0 for
+/// an id that names nothing, 3 for the smith, 4 for the Jangan gate from 330
+/// away, and 3 for a building without service 7: `STORE_TD_GATE`, whose
+/// point offers 9, and the tomb's gate, which owns no point here. The Jangan
+/// gate from 310 away is taken.
+#[test]
+fn designating_wants_a_gate_building_in_reach() {
+    let refused = |code: u16| vec![(0xB059, [&[2][..], &code.to_le_bytes()].concat())];
+    let (mut world, s, _, _) = entered(hero(1254.0, 1374.0 - 330.0));
+    let smith = world.npcs().next().unwrap().0;
+    let jangan = gate(&world, JANGAN_GATE);
+    assert_eq!(designate(&mut world, s, 0xDEAD_BEEF), refused(0));
+    assert_eq!(designate(&mut world, s, smith), refused(3));
+    assert_eq!(designate(&mut world, s, jangan), refused(4));
+
+    let (mut world, s, _, _) = entered(hero(1254.0, 1374.0 - 310.0));
+    let jangan = gate(&world, JANGAN_GATE);
+    assert_eq!(designate(&mut world, s, jangan), [(0xB059, vec![1])]);
+
+    let (mut world, s, hero, _) = entered(by_the_tomb());
+    for building in [TD_GATE, TOMB_GATE] {
+        let uid = gate(&world, building);
+        assert_eq!(designate(&mut world, s, uid), refused(3));
+    }
+    assert_eq!(world.player(hero).unwrap().character.return_point, 2094);
 }

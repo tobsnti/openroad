@@ -51,6 +51,7 @@ use server::runtime::{self, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HA
 use server::store::{
     Character, Item, MemoryStore, Position, Storage, Store, BAG_START, STORAGE_SIZE,
 };
+use server::teleport;
 use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
 
@@ -384,7 +385,8 @@ fn gateway(agent: SocketAddr) -> Gateway {
 /// and build 0x22 for this model, 109 inventory slots, the seven Chinese
 /// masteries at level 0 but those of `meisterschaften` ([`masteries`]), and no
 /// skill points but its `sp`. It wears its `ausruestung` and `avatar`
-/// ([`worn`]) and carries its `tasche` ([`bag`]).
+/// ([`worn`]), carries its `tasche` ([`bag`]) and returns to the first
+/// return point.
 fn character(
     c: &Value,
     key: &str,
@@ -415,6 +417,7 @@ fn character(
         masteries: masteries(c, key)?,
         skills: Vec::new(),
         position,
+        return_point: teleport::FIRST_RETURN_POINT,
         equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,

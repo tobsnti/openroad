@@ -75,6 +75,7 @@ fn hero() -> Character {
             z: 1419.75,
             heading: 0x4000,
         },
+        return_point: 2095,
         equipment: vec![(1, 3637), (6, 3632)],
         avatar: vec![(0, 5893)],
         bag: vec![Item {
@@ -120,7 +121,7 @@ fn opening_twice_and_seeding_twice_change_nothing() {
     assert_eq!(login(&second, "admin", "secret"), Some(admin));
     let sql = format!("SELECT count(*) FROM {}.schema_migrations", scratch.schema);
     let applied: i64 = scratch.admin.query_one(&sql, &[]).unwrap().get(0);
-    assert_eq!(applied, 3);
+    assert_eq!(applied, 4);
 }
 
 /// A commit writes the character, masteries and items included, in one transaction:
@@ -133,6 +134,7 @@ fn a_commit_writes_all_of_it_or_nothing() {
     let admin = store.seed_account("admin", "secret", &[hero()]).unwrap();
     let mut moved = hero();
     moved.position.x = 1119.0;
+    moved.return_point = 2094;
     moved.gold = 1;
     moved.masteries = vec![(259, 2)];
     moved.bag[0].count = 49;

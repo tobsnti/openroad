@@ -31,6 +31,7 @@ pub fn handling(opcode: u16) -> Option<Handling> {
         0x3012 => Handling::Answer(join::game_ready),
         0x3053 => Handling::Answer(death::get_up),
         0x34B6 => Handling::Answer(teleport::reset_complete),
+        0x7059 => Handling::Answer(teleport::designate),
         0x705A => Handling::Answer(teleport::request),
         0x705B => Handling::Answer(scroll::cancel),
         0x6103 => Handling::Answer(lobby::login),
