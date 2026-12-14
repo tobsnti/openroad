@@ -28,6 +28,7 @@ use crate::monster::{self, Monster};
 use crate::movement;
 use crate::npc::Npc;
 use crate::outbox::{Frame, Outbox};
+use crate::recovery::{self, Cure};
 use crate::refdata::RefData;
 use crate::registry::{handling, Handling};
 use crate::scroll;
@@ -103,6 +104,13 @@ pub struct Player {
     /// The step its working return scroll takes it to the return point
     /// ([`crate::scroll`]).
     pub scroll_due: Option<u64>,
+    /// The step its own one-second timer started, the step it joined
+    /// ([`crate::recovery`]).
+    pub beat: u64,
+    /// The potions at work on it.
+    pub cures: Vec<Cure>,
+    /// The step from which it may drink the next HP and MP potion.
+    pub reuse_at: [u64; 2],
 }
 
 /// A walk in world coordinates (it may cross regions): from where, to where,
@@ -792,6 +800,7 @@ impl World {
         ground::tend(self);
         death::tend(self);
         scroll::tend(self);
+        recovery::tend(self);
         if fires(self.step, AI_STEPS) {
             monster::think(self);
         }
