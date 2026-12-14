@@ -42,9 +42,11 @@ fn character(name: &str, x: f32) -> Character {
             x,
             y: 0.0,
             z: 1419.0,
-            heading: 0,
+            heading: 0x4000,
         },
         return_point: 2094,
+        returned_from: None,
+        died_at: None,
         equipment: Vec::new(),
         avatar: Vec::new(),
         bag: Vec::new(),
@@ -148,6 +150,23 @@ fn a_killed_character_dies_as_on_the_vsro_server() {
     assert_eq!(frames(&mut world, b), states);
     assert_eq!(world.player(hero).unwrap().character.hp, 0);
     assert!(!server::death::kill(&mut world, hero));
+}
+
+/// The dead keep where they died, which kind 5 of 0x705A goes back to; the
+/// original likely keeps it before it sends 0x3011 [U].
+#[test]
+fn a_death_keeps_where_the_character_died() {
+    let (mut world, _, _, hero) = entered();
+    let stood = world.player(hero).unwrap().character.position;
+    assert!(server::death::kill(&mut world, hero));
+    let kept = world.player(hero).unwrap().character.died_at;
+    assert_eq!(
+        kept,
+        Some(Position {
+            heading: 0,
+            ..stood
+        })
+    );
 }
 
 /// Option 1 of the death window teleports Hero to Jangan's gate with HP and

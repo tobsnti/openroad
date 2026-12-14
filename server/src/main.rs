@@ -418,6 +418,8 @@ fn character(
         skills: Vec::new(),
         position,
         return_point: teleport::FIRST_RETURN_POINT,
+        returned_from: None,
+        died_at: None,
         equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,

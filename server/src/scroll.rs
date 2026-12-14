@@ -12,6 +12,7 @@
 use packets::agent::ingame::{EntityStateUpdate, TransitionCastingCancelResponse};
 use packets::Packet;
 
+use crate::store::Position;
 use crate::teleport;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{Phase, Reason, SessionId, World};
@@ -30,12 +31,17 @@ fn state(uid: u32, value: u8) -> Packet {
     })
 }
 
-/// Player `uid` used a return scroll that works `ms`: whoever sees the
-/// character is told its scroll state is 1.
+/// Player `uid` used a return scroll that works `ms`: the character keeps
+/// where it stands as the point it returned from (kind 5 of 0x705A). The
+/// original writes that point [V original server]; that the scroll does it,
+/// after its checks and before it works, is [U]. Whoever sees the character
+/// is told its scroll state is 1.
 pub(crate) fn start(world: &mut World, uid: u32, ms: u64) {
     let due = world.steps() + (ms * STEPS_PER_SECOND).div_ceil(1000);
     let player = world.player_mut(uid).expect("a user is a player");
     player.scroll_due = Some(due);
+    let at = player.character.position;
+    player.character.returned_from = Some(Position { heading: 0, ..at });
     let observers = world.observers(uid);
     world.broadcast(&observers, state(uid, 1));
 }

@@ -43,6 +43,8 @@ fn hero() -> Character {
             heading: 0,
         },
         return_point: 2094,
+        returned_from: None,
+        died_at: None,
         equipment: Vec::new(),
         avatar: Vec::new(),
         bag: Vec::new(),

@@ -77,9 +77,11 @@ fn entered() -> (World, SessionId, u32) {
             x: 976.0,
             y: -6.0,
             z: 1834.0,
-            heading: 0,
+            heading: 0x4000,
         },
         return_point: 2095,
+        returned_from: None,
+        died_at: None,
         equipment: Vec::new(),
         avatar: Vec::new(),
         bag: vec![Item {
@@ -171,6 +173,24 @@ fn a_return_scroll_takes_its_user_home_after_its_param1() {
     let ends = (left.first().unwrap(), left.last().unwrap());
     assert_eq!((ends.0 .0, ends.1 .0), (0x30D2, 0x34B5));
     assert_eq!(ends.1 .1, 26265u16.to_le_bytes());
+}
+
+/// The user keeps where it stood as the point it returned from, which kind 5
+/// of 0x705A goes back to; the original likely keeps it when the scroll is
+/// used [U].
+#[test]
+fn a_used_scroll_keeps_where_its_user_stood() {
+    let (mut world, s, uid) = entered();
+    let stood = world.player(uid).unwrap().character.position;
+    use_scroll(&mut world, s);
+    let kept = world.player(uid).unwrap().character.returned_from;
+    assert_eq!(
+        kept,
+        Some(Position {
+            heading: 0,
+            ..stood
+        })
+    );
 }
 
 /// While the scroll works, a teleporter answers 0x1C14, the original's code
