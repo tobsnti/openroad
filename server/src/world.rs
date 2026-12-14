@@ -319,6 +319,7 @@ impl World {
             walk: None,
             home: position,
             rest_until: self.step + monster::rest(&mut self.chance),
+            hurt_by: Vec::new(),
         };
         self.monsters.insert(uid, monster);
         Some(uid)

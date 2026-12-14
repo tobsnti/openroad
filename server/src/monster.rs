@@ -30,6 +30,19 @@ pub struct Monster {
     pub home: Position,
     /// The step from which it may start its next wander step.
     pub rest_until: u64,
+    /// The players that hurt it and their damage, in the order of their first
+    /// hit; each gains for its share when it dies ([`crate::reward`]).
+    pub hurt_by: Vec<(u32, u32)>,
+}
+
+impl Monster {
+    /// Notes `damage` by player `uid`.
+    pub(crate) fn hurt(&mut self, uid: u32, damage: u32) {
+        match self.hurt_by.iter_mut().find(|(by, _)| *by == uid) {
+            Some((_, sum)) => *sum += damage,
+            None => self.hurt_by.push((uid, damage)),
+        }
+    }
 }
 
 /// A calm monster's wander step and the time from one step's start to the next,
