@@ -36,7 +36,7 @@ const TOO_FAR: u16 = 4;
 const SHORT_OF_GOLD: u16 = 0x1C07;
 const UNKNOWN_KIND: u16 = 0x1C0F;
 const OUT_OF_LEVEL: u16 = 0x1C15;
-const NO_SAVED_POINT: u16 = 0x1C21;
+const OVER_LEVEL_20: u16 = 0x1C20;
 const SCROLL_WORKING: u16 = 0x1C14;
 
 /// How far a character may stand from an NPC teleporter [V original server].
@@ -61,9 +61,11 @@ const MOUNTAIN_GATE_POINT: u32 = 160;
 /// [V original server].
 const RETURN_POINT_SERVICE: u8 = 0x07;
 
-/// Up to this level a teleport costs nothing: the original compares a field
-/// of the character with 20, likely its level [S].
-const FREE_UP_TO_LEVEL: u8 = 20;
+/// Up to this level a character is new to the original: a teleport costs it
+/// nothing (kind 2), and it may go back to a saved point (kind 5, else
+/// 0x1C20). Both compare the highest level the character has reached
+/// (MaxLevel), not its level now, with 20 [V original server].
+const NEWBIE_LEVEL: u8 = 20;
 
 /// The return point of a character that has designated none: Jangan's gate
 /// building, in the start town of the Chinese characters (decision 0028 E5)
@@ -145,9 +147,12 @@ pub(crate) fn reset_complete(
 ///   the user's data allows up to 999. A fortress tax would add to the fee;
 ///   no fortress has an owner here.
 /// - 3 needs a portal opened at the teleporter, which this server has none of
-///   (2); 5 needs a saved point, the last return point or the place of death
-///   (0x1C21 until a character keeps them, 2 for any other choice); any other
-///   kind is 0x1C0F.
+///   (2).
+/// - 5 goes back to a saved point [V original server], for nothing [U]:
+///   choice 2 to the point a return scroll keeps, 3 to the place of death.
+///   An empty point or any other choice is 2; the original never sends
+///   0x1C21, though its client has a text for it.
+/// - Any other kind is 0x1C0F.
 ///
 /// A point that the user's data does not place is 2, as a missing target is
 /// in the original.
@@ -158,6 +163,12 @@ pub(crate) fn reset_complete(
 /// first follows from the job's way through the original's shard manager
 /// [S]. Neither frame shows anything in the client. A fee is taken with the
 /// `01`, its new gold (0x304E) before it [U].
+///
+/// When the job comes back the original checks kind 5 once more
+/// [V original server]: past level 20 ([`NEWBIE_LEVEL`]) 0x1C20 takes the
+/// place of the `01` and the teleport. Of its other checks there, a service
+/// of the character's own (3), a quest's flag (0x1C17) and a trade cart
+/// (0x1C10) have nothing to meet here.
 pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
     let Packet::TeleportRequest(request) = packet else {
         unreachable!("0x705A decodes to TeleportRequest");
@@ -173,8 +184,9 @@ pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> 
         .expect("a character in the game has a player")
         .character;
     let working = world.player(uid).is_some_and(|p| p.scroll_due.is_some());
+    let newbie = c.max_level <= NEWBIE_LEVEL;
     let table = world.refdata().teleports();
-    let route = match teleporter {
+    let found = match teleporter {
         _ if working => Err(SCROLL_WORKING),
         None => Err(NO_TELEPORTER),
         Some((_, at, reach, _)) if combat::distance(c.position, at) > reach => Err(TOO_FAR),
@@ -190,7 +202,6 @@ pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> 
             request.extra,
         ),
     };
-    let found = route.and_then(|(id, fee)| Ok((arrival(table, id).ok_or(NO_TARGET)?, fee)));
     let (to, fee) = match found {
         Ok(found) => found,
         Err(code) => {
@@ -201,6 +212,13 @@ pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> 
     };
     let accepted = TeleportResponse::Status { code: ACCEPTED };
     world.send(session, Packet::TeleportResponse(accepted));
+    if request.kind == 5 && !newbie {
+        let refused = TeleportResponse::Status {
+            code: OVER_LEVEL_20,
+        };
+        world.send(session, Packet::TeleportResponse(refused));
+        return Ok(());
+    }
     if fee > 0 {
         let c = &mut world
             .player_mut(uid)
@@ -352,17 +370,17 @@ fn route(
     kind: u8,
     destination: Option<u32>,
     choice: Option<u8>,
-) -> Result<(u32, u64), u16> {
+) -> Result<(Position, u64), u16> {
     match kind {
-        1 => Ok((point(table, c.return_point).ok_or(NO_TARGET)?, 0)),
+        1 => Ok((return_point(table, c).ok_or(NO_TARGET)?, 0)),
         2 => {
             let destination = destination.expect("kind 2 carries its destination");
             let link = id
                 .and_then(|id| table.links.get(&id))
                 .and_then(|links| links.iter().find(|link| link.destination == destination))
-                .filter(|_| table.info.contains_key(&destination))
                 .ok_or(NO_TARGET)?;
-            let fee = if c.level <= FREE_UP_TO_LEVEL {
+            let to = arrival(table, destination).ok_or(NO_TARGET)?;
+            let fee = if c.max_level <= NEWBIE_LEVEL {
                 0
             } else {
                 link.fee
@@ -376,11 +394,17 @@ fn route(
             {
                 return Err(OUT_OF_LEVEL);
             }
-            Ok((destination, fee))
+            Ok((to, fee))
         }
         3 => Err(NO_TARGET),
-        5 if matches!(choice, Some(2 | 3)) => Err(NO_SAVED_POINT),
-        5 => Err(NO_TARGET),
+        5 => {
+            let saved = match choice {
+                Some(2) => c.returned_from,
+                Some(3) => c.died_at,
+                _ => None,
+            };
+            Ok((saved.ok_or(NO_TARGET)?, 0))
+        }
         _ => Err(UNKNOWN_KIND),
     }
 }

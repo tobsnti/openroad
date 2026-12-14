@@ -7,7 +7,7 @@
 
 use std::sync::Mutex;
 
-use postgres::{Client, Config, GenericClient, NoTls};
+use postgres::{Client, Config, GenericClient, NoTls, Row};
 
 use crate::store::{
     hash_password, AccountId, Changes, Character, Item, Position, Storage, Store, BAG_START,
@@ -15,7 +15,7 @@ use crate::store::{
 
 /// The migrations in order. A version once applied is never edited; a change
 /// is a new version.
-const MIGRATIONS: [(i32, &str); 4] = [
+const MIGRATIONS: [(i32, &str); 5] = [
     (
         1,
         include_str!("../migrations/0001_accounts_and_characters.sql"),
@@ -26,6 +26,7 @@ const MIGRATIONS: [(i32, &str); 4] = [
         include_str!("../migrations/0003_skills_and_max_level.sql"),
     ),
     (4, include_str!("../migrations/0004_return_point.sql")),
+    (5, include_str!("../migrations/0005_saved_points.sql")),
 ];
 
 /// Characters with their items, and each account's storage. Nothing changes a
@@ -148,7 +149,8 @@ fn read_characters(
     let rows = client.query(
         "SELECT id, name, ref_id, scale, level, max_level, exp, skill_exp, gold,
                 skill_points, strength, intellect, stat_points, hp, mp, inventory_size,
-                region, x, y, z, heading, return_point
+                region, x, y, z, heading, return_point, returned_region, returned_x,
+                returned_y, returned_z, died_region, died_x, died_y, died_z
          FROM characters WHERE account_id = $1 ORDER BY id",
         &[&account],
     )?;
@@ -220,6 +222,11 @@ fn read_characters(
                     heading: wire(r.get::<_, i32>("heading")),
                 },
                 return_point: wire(r.get::<_, i64>("return_point")),
+                returned_from: saved(
+                    r,
+                    ["returned_region", "returned_x", "returned_y", "returned_z"],
+                ),
+                died_at: saved(r, ["died_region", "died_x", "died_y", "died_z"]),
                 equipment: worn(equipment),
                 avatar: worn(carried(true).collect()),
                 bag,
@@ -260,13 +267,17 @@ fn insert_character(
     c: &Character,
 ) -> Result<(), postgres::Error> {
     let at = c.position;
+    let returned = point_columns(c.returned_from);
+    let died = point_columns(c.died_at);
     let id: i32 = tx
         .query_one(
             "INSERT INTO characters (account_id, name, ref_id, scale, level, exp, skill_exp,
                  gold, skill_points, strength, intellect, stat_points, hp, mp,
-                 inventory_size, region, x, y, z, heading, max_level, return_point)
+                 inventory_size, region, x, y, z, heading, max_level, return_point,
+                 returned_region, returned_x, returned_y, returned_z,
+                 died_region, died_x, died_y, died_z)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-                 $16, $17, $18, $19, $20, $21, $22)
+                 $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
              RETURNING id",
             &[
                 &account,
@@ -291,6 +302,14 @@ fn insert_character(
                 &i32::from(at.heading),
                 &i16::from(c.max_level),
                 &i64::from(c.return_point),
+                &returned.0,
+                &returned.1,
+                &returned.2,
+                &returned.3,
+                &died.0,
+                &died.1,
+                &died.2,
+                &died.3,
             ],
         )?
         .get(0);
@@ -303,11 +322,15 @@ fn insert_character(
 /// has no character of that name.
 fn update_character(tx: &mut impl GenericClient, c: &Character) -> Result<bool, postgres::Error> {
     let at = c.position;
+    let returned = point_columns(c.returned_from);
+    let died = point_columns(c.died_at);
     let row = tx.query_opt(
         "UPDATE characters SET ref_id = $2, scale = $3, level = $4, exp = $5, skill_exp = $6,
              gold = $7, skill_points = $8, strength = $9, intellect = $10, stat_points = $11,
              hp = $12, mp = $13, inventory_size = $14, region = $15, x = $16, y = $17, z = $18,
-             heading = $19, max_level = $20, return_point = $21
+             heading = $19, max_level = $20, return_point = $21, returned_region = $22,
+             returned_x = $23, returned_y = $24, returned_z = $25, died_region = $26,
+             died_x = $27, died_y = $28, died_z = $29
          WHERE name = $1 RETURNING id",
         &[
             &c.name,
@@ -331,6 +354,14 @@ fn update_character(tx: &mut impl GenericClient, c: &Character) -> Result<bool, 
             &i32::from(at.heading),
             &i16::from(c.max_level),
             &i64::from(c.return_point),
+            &returned.0,
+            &returned.1,
+            &returned.2,
+            &returned.3,
+            &died.0,
+            &died.1,
+            &died.2,
+            &died.3,
         ],
     )?;
     let Some(row) = row else {
@@ -412,6 +443,23 @@ fn account_id(id: i32) -> AccountId {
 fn wire<T: TryFrom<S>, S: Copy + std::fmt::Display>(v: S) -> T {
     T::try_from(v)
         .unwrap_or_else(|_| panic!("{v} is out of its wire range, which the schema checks"))
+}
+
+/// A saved point from its region and coordinates; region 0 is none.
+fn saved(r: &Row, [region, x, y, z]: [&str; 4]) -> Option<Position> {
+    let region: u16 = wire(r.get::<_, i32>(region));
+    (region != 0).then(|| Position {
+        region,
+        x: r.get(x),
+        y: r.get(y),
+        z: r.get(z),
+        heading: 0,
+    })
+}
+
+/// A saved point's region and coordinates for its columns; none is region 0.
+fn point_columns(point: Option<Position>) -> (i32, f32, f32, f32) {
+    point.map_or((0, 0.0, 0.0, 0.0), |p| (i32::from(p.region), p.x, p.y, p.z))
 }
 
 /// A u64 for a BIGINT column; values beyond 2^63 are far above the game's.

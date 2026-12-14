@@ -22,6 +22,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{Phase, Reason, SessionId, World};
 use crate::{progress, teleport};
@@ -43,7 +44,9 @@ fn state(uid: u32, kind: u8, value: u8) -> Packet {
 }
 
 /// Player `uid`, in the game and alive, dies (the admin's `kill`), without
-/// an EXP penalty: its formula comes with arc 2b. Its client is sent 0x3011,
+/// an EXP penalty: its formula comes with arc 2b. It keeps where it died
+/// (kind 5 of 0x705A): the original writes that point [V original server];
+/// that the death does it, before 0x3011, is [U]. Its client is sent 0x3011,
 /// whoever sees the character its combat state 0 and life state 2, and its
 /// client HP 0 (0x3057) and the empty state board, in the vSRO server's order
 /// (2026-08-12 13:58:23; the board came 0.05 to 0.22 s after the rest, 7 of
@@ -61,6 +64,8 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     player.dead = true;
     (player.walk, player.attack, player.queued, player.pickup) = (None, None, None, None);
     player.scroll_due = None;
+    let at = player.character.position;
+    player.character.died_at = Some(Position { heading: 0, ..at });
     let died = CharacterDied { death_cause: CAUSE };
     world.send(session, Packet::CharacterDied(died));
     let observers = world.observers(uid);

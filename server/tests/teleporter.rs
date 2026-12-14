@@ -103,6 +103,8 @@ fn hero(level: u8, gold: u64, position: Position) -> Character {
         skills: Vec::new(),
         position,
         return_point: 2094,
+        returned_from: None,
+        died_at: None,
         equipment: Vec::new(),
         avatar: Vec::new(),
         bag: Vec::new(),
@@ -269,8 +271,8 @@ fn a_soldier_sends_a_character_to_the_soldier_it_links_to() {
 /// The original's checks, each with its code [V original server]: an id that
 /// names nothing is not answered; the smith, 772 away, is out of reach (4)
 /// before his services count; no link to Jangan's gate (2); below the link's
-/// level floor (0x1C15); no portal (2); no saved point (0x1C21) or no such
-/// choice (2); an unknown kind (0x1C0F).
+/// level floor (0x1C15); no portal (2); no saved point or no such choice (2,
+/// the original never sends 0x1C21); an unknown kind (0x1C0F).
 #[test]
 fn a_teleporter_refuses_as_the_original_does() {
     let (mut world, s, _) = entered(hero(30, 100, by_the_soldier()));
@@ -290,10 +292,8 @@ fn a_teleporter_refuses_as_the_original_does() {
         refused(0x1C15)
     );
     assert_eq!(ask(&mut world, s, soldier, 3, None, Some(0)), refused(2));
-    assert_eq!(
-        ask(&mut world, s, soldier, 5, None, Some(2)),
-        refused(0x1C21)
-    );
+    assert_eq!(ask(&mut world, s, soldier, 5, None, Some(2)), refused(2));
+    assert_eq!(ask(&mut world, s, soldier, 5, None, Some(3)), refused(2));
     assert_eq!(ask(&mut world, s, soldier, 5, None, Some(7)), refused(2));
     assert_eq!(ask(&mut world, s, soldier, 4, None, None), refused(0x1C0F));
     assert!(world.take_events().is_empty());
@@ -384,6 +384,72 @@ fn the_ferry_charges_its_fee_above_level_20() {
     let frames = ask(&mut world, s, ferry, 2, Some(4), None);
     assert_eq!(frames[..2], accepted());
     assert_eq!(world.player(uid).unwrap().character.gold, 100);
+}
+
+/// The fee waiver goes by the highest level the character has reached, not
+/// its level now [V original server]: at level 15 after 30 the ferry takes
+/// its 500.
+#[test]
+fn the_fee_goes_by_the_highest_level_reached() {
+    let fallen = Character {
+        level: 15,
+        ..hero(30, 1000, by_the_ferry())
+    };
+    let (mut world, s, uid) = entered(fallen);
+    let ferry = npc(&world, FERRY);
+    let frames = ask(&mut world, s, ferry, 2, Some(4), None);
+    assert_eq!(frames.last().unwrap().1, 25761u16.to_le_bytes());
+    assert_eq!(world.player(uid).unwrap().character.gold, 500);
+}
+
+/// Kind 5 goes back to a saved point [V original server], for nothing [U]:
+/// choice 2 to where the character last returned from with a return scroll,
+/// 3 to where it last died; `02 01 00` and `01`, then the teleport.
+#[test]
+fn kind_5_goes_back_to_a_saved_point() {
+    let returned = Position {
+        x: 1100.0,
+        z: 1500.0,
+        ..by_the_soldier()
+    };
+    for (choice, to) in [(2, returned), (3, by_the_ferry())] {
+        let newbie = Character {
+            returned_from: Some(returned),
+            died_at: Some(by_the_ferry()),
+            ..hero(20, 100, by_the_soldier())
+        };
+        let (mut world, s, uid) = entered(newbie);
+        let soldier = npc(&world, SOLDIER);
+        let frames = ask(&mut world, s, soldier, 5, None, Some(choice));
+        assert_eq!(
+            (&frames[..2], frames.last().unwrap().0),
+            (&accepted()[..], 0x34B5)
+        );
+        assert_eq!(world.player(uid).unwrap().character.gold, 100);
+        let at = arrived(&mut world, s);
+        assert_eq!((at.region, at.x, at.y, at.z), (to.region, to.x, to.y, to.z));
+    }
+}
+
+/// Past level 20 kind 5 is refused with 0x1C20 after `02 01 00`, as the
+/// original refuses it when the teleport job comes back [V original server].
+/// It goes by the highest level reached, so at level 15 after 30 too.
+#[test]
+fn kind_5_past_level_20_is_0x1c20() {
+    for level in [30, 15] {
+        let veteran = Character {
+            level,
+            returned_from: Some(by_the_ferry()),
+            ..hero(30, 100, by_the_soldier())
+        };
+        let (mut world, s, uid) = entered(veteran);
+        let soldier = npc(&world, SOLDIER);
+        let frames = ask(&mut world, s, soldier, 5, None, Some(2));
+        let [first, _] = accepted();
+        assert_eq!(frames, [vec![first], refused(0x1C20)].concat());
+        let at = world.player(uid).unwrap().character.position;
+        assert_eq!(at, by_the_soldier());
+    }
 }
 
 /// Kind 1 goes to the return point, Jangan's gate (`teleportdata.txt:1`),
