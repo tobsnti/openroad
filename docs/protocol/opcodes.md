@@ -331,7 +331,7 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0x705B` | TransitionCastingCancelRequest | C→S | wired | cancels a teleport/transition cast in progress |
 | `0xB05B` | TransitionCastingCancelResponse | S→C | wired | ack for the cancel above |
 | `0x7059` | TeleportRecallRequest | C→S | wired | designate a teleporter as the recall point |
-| `0xB059` | TeleportRecallResponse | S→C | experimental | body kept whole — no parser exists in any source |
+| `0xB059` | TeleportRecallResponse | S→C | wired | `01` alone, or `02` + u16 code (original reader and server) |
 | `0x34B5` | GameReset | S→C | wired | teleport handshake |
 | `0x34B6` | GameResetComplete | C→S | wired | client ack of 0x34B5 |
 | `0x703C` | StorageDataRequest | C→S | wired | NPC storage open |
