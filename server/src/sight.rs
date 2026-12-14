@@ -171,7 +171,7 @@ fn alone(world: &World, uid: u32) -> Bytes {
 /// The group spawn record of NPC, monster or item on the ground `uid`.
 fn placed_record(world: &World, uid: u32) -> Bytes {
     let entity = match (world.npc(uid), world.monster(uid), world.ground_item(uid)) {
-        (Some(npc), ..) => npc::entity(uid, npc),
+        (Some(npc), ..) => npc::entity(uid, npc, world.refdata()),
         (None, Some(m), _) => {
             let data = world.refdata().monster(m.ref_id);
             monster::entity(

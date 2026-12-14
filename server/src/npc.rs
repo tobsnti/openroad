@@ -19,9 +19,10 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
+use crate::refdata::RefData;
 use crate::store::Position;
 use crate::world::{Phase, Reason, SessionId, World};
-use crate::{monster, sight};
+use crate::{monster, sight, teleport};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Npc {
@@ -29,11 +30,11 @@ pub struct Npc {
     pub position: Position,
 }
 
-/// What a click on an NPC offers, as the vSRO server sends it in the NPC's
-/// spawn and in its selection (0xB045) [V capture, peer vSRO]. Where the
-/// original takes it from is open [U]: the shop groups of `refshopgroup.txt`
-/// fit option 02 for five of these but also name the warehouse, which has
-/// none. An NPC without a row offers nothing.
+/// What a click on these NPCs offers besides their teleport services, as the
+/// vSRO server sends it in the NPC's spawn and in its selection (0xB045)
+/// [V capture, peer vSRO]. Where the original takes it from is open [U]: the
+/// shop groups of `refshopgroup.txt` fit option 02 for five of these but also
+/// name the warehouse, which has none.
 const OPTIONS: [(u32, &[u8]); 10] = [
     (2003, &[0x01, 0x02, 0x04, 0x20]), // NPC_CH_SMITH
     (2004, &[0x01, 0x02, 0x04]),       // NPC_CH_ARMOR
@@ -47,19 +48,34 @@ const OPTIONS: [(u32, &[u8]); 10] = [
     (3861, &[0x02]),                   // NPC_CH_EVENT_KISAENG1, selection only
 ];
 
-pub(crate) fn options(ref_id: u32) -> &'static [u8] {
-    OPTIONS
-        .iter()
-        .find(|(id, _)| *id == ref_id)
-        .map_or(&[], |(_, options)| options)
+/// The NPCs the original server gives service 0x1E, the guides, by a part of
+/// their code name [V original server]: 2031 and 19497 in the user's data.
+const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
+const GUIDE_SERVICE: u8 = 0x1E;
+
+/// What NPC model `ref_id` offers, ascending, as the original writes an NPC's
+/// services [V original server]: the options of [`OPTIONS`], the services of
+/// the teleport point the model owns ([`teleport::services`]) and 0x1E for a
+/// guide. An NPC with none of these offers nothing.
+pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
+    let captured = OPTIONS.iter().find(|(id, _)| *id == ref_id);
+    let mut options = captured.map_or(Vec::new(), |(_, options)| options.to_vec());
+    options.extend(teleport::services(refdata.teleports(), ref_id));
+    let name = refdata.code_name(ref_id).unwrap_or_default();
+    if GUIDES.iter().any(|guide| name.contains(guide)) {
+        options.push(GUIDE_SERVICE);
+    }
+    options.sort_unstable();
+    options.dedup();
+    options
 }
 
 /// The NPC as its record in a group spawn shows it, for the spawn writer. A
 /// standing NPC as the vSRO server sends it [V capture, peer vSRO]: alive,
 /// speeds 0, 0 and 100, no buffs, and when it offers something, interaction
 /// flag 2 with its options. `npcpos.txt` has no heading; it is 0 [U].
-pub(crate) fn entity(uid: u32, npc: &Npc) -> SpawnedEntity {
-    let options = options(npc.ref_id);
+pub(crate) fn entity(uid: u32, npc: &Npc, refdata: &RefData) -> SpawnedEntity {
+    let options = options(refdata, npc.ref_id);
     let flags = if options.is_empty() { 0 } else { 2 };
     SpawnedEntity {
         ref_id: npc.ref_id,
@@ -79,7 +95,7 @@ pub(crate) fn entity(uid: u32, npc: &Npc) -> SpawnedEntity {
             buffs: Vec::new(),
         }),
         spawn_rarity: None,
-        talk_options: options.to_vec(),
+        talk_options: options,
         interaction: Some(Interaction {
             flags,
             ..Interaction::default()
@@ -107,11 +123,11 @@ pub(crate) fn select(world: &mut World, session: SessionId, packet: Packet) -> R
     }
     let ref_id = shown(world, session, uid).ok_or(Reason::NotHandled)?;
     world.select(session, uid);
-    let options = options(ref_id);
+    let options = options(world.refdata(), ref_id);
     let mut tail = BytesMut::new();
     tail.put_u8(0);
     tail.put_u8(u8::try_from(options.len()).expect("a handful of options"));
-    tail.put_slice(options);
+    tail.put_slice(&options);
     tail.put_u8(0);
     if world.refdata().in_listed_fortress(ref_id) {
         tail.put_u16_le(0);
@@ -135,7 +151,7 @@ pub(crate) fn talk(world: &mut World, session: SessionId, packet: Packet) -> Pac
     };
     let option = request.talk_flag;
     let offered = shown(world, session, request.unique_id)
-        .is_some_and(|ref_id| options(ref_id).contains(&option));
+        .is_some_and(|ref_id| options(world.refdata(), ref_id).contains(&option));
     if !offered {
         return talk_refusal();
     }

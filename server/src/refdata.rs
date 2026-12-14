@@ -223,6 +223,11 @@ impl RefData {
         self.characters.0.get(&i32::try_from(ref_id).ok()?)
     }
 
+    /// The code name of characterdata row `ref_id`.
+    pub fn code_name(&self, ref_id: u32) -> Option<&str> {
+        Some(self.row(ref_id)?.code_name().as_str())
+    }
+
     /// The rows of one itemdata table, read like a characterdata table.
     pub fn add_items(&mut self, table: &str) {
         self.items.0.extend(ItemData::parse_shard(table).0);

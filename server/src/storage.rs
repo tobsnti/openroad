@@ -29,7 +29,7 @@ pub(crate) fn open(world: &mut World, session: SessionId, packet: Packet) -> Res
         unreachable!("0x703C decodes to StorageDataRequest");
     };
     let warehouse = npc::shown(world, session, request.npc_unique_id)
-        .is_some_and(|ref_id| npc::options(ref_id).contains(&STORAGE_OPTION));
+        .is_some_and(|ref_id| npc::options(world.refdata(), ref_id).contains(&STORAGE_OPTION));
     if !warehouse {
         return Err(Reason::NotHandled);
     }

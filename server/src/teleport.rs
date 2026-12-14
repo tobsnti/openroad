@@ -18,6 +18,7 @@ use sro_textdata::teleport::TeleportTable;
 
 use crate::combat;
 use crate::join;
+use crate::npc;
 use crate::refdata::CharacterRef;
 use crate::store::{Character, Position};
 use crate::world::{Phase, Reason, SessionId, World};
@@ -38,6 +39,13 @@ const SCROLL_WORKING: u16 = 0x1C14;
 /// How far a character may stand from an NPC teleporter [V original server].
 /// A gate building allows 320; this server does not show gate buildings yet.
 const NPC_TELEPORTER_REACH: f32 = 300.0;
+
+/// An NPC takes 0x705A only with one of these services, the original's one
+/// check for NPCs and gate buildings [V original server]. The user's data
+/// gives 8 and 9 ([`services`]) and the two guides 0x1E ([`npc::options`]);
+/// 0x1C, which the original gives some teleporters [U], comes from nothing
+/// here.
+const TELEPORT_SERVICES: [u8; 4] = [0x08, 0x09, 0x1C, 0x1E];
 
 /// Up to this level a teleport costs nothing: the original compares a field
 /// of the character with 20, likely its level [S].
@@ -113,8 +121,9 @@ pub(crate) fn reset_complete(
 
 /// 0x705A at an NPC teleporter, checked in the original's order
 /// [V original server]: an id that names nothing is not answered; while the
-/// character's return scroll works it is 0x1C14; anything but an NPC
-/// teleporter is 3, one out of reach 4. Then the kind:
+/// character's return scroll works it is 0x1C14; anything but an NPC is 3,
+/// one out of reach 4, one without a teleport service ([`TELEPORT_SERVICES`])
+/// 3. Then the kind:
 /// - 1 goes to the return point, for nothing.
 /// - 2 goes to a teleporter linked from this one (else 2), for the link's fee
 ///   above level 20 (0x1C07 when the gold is short), within the link's level
@@ -154,10 +163,13 @@ pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> 
     let route = match teleporter {
         _ if working => Err(SCROLL_WORKING),
         None => Err(NO_TELEPORTER),
-        Some((_, at)) if combat::distance(c.position, at) > NPC_TELEPORTER_REACH => Err(TOO_FAR),
-        Some((id, _)) => route(
+        Some((_, at, _)) if combat::distance(c.position, at) > NPC_TELEPORTER_REACH => Err(TOO_FAR),
+        Some((.., services)) if !services.iter().any(|s| TELEPORT_SERVICES.contains(s)) => {
+            Err(NO_TELEPORTER)
+        }
+        Some((ref_id, ..)) => route(
             table,
-            id,
+            point(table, ref_id),
             c,
             request.kind,
             request.destination_id,
@@ -211,14 +223,46 @@ fn arrival(table: &TeleportTable, id: u32) -> Option<Position> {
     })
 }
 
-/// Entity `uid` as a teleporter: `Some(Some(..))` with its teleportdata id and
-/// place for an NPC that owns one, `Some(None)` for any other entity, `None`
-/// for an id that names nothing.
-fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position)>> {
+/// The services the teleport point of model `ref_id` gives it, ascending, as
+/// the original server gives them when it loads its teleport tables
+/// [V original server]: 7 for `can_be_resurrect_pos` (a return point a
+/// character may keep), 8 for a point with a link of its own, 9 for
+/// `can_goto_resurrect_pos`. For 8 the original also wants the point's
+/// BindInteractionMask to be 1, a column its teleport table has and the
+/// client's lacks. It is 1 at every NPC teleporter
+/// [V Shard, _RefTeleport.BindInteractionMask].
+pub(crate) fn services(table: &TeleportTable, ref_id: u32) -> Vec<u8> {
+    let Some(id) = point(table, ref_id) else {
+        return Vec::new();
+    };
+    let Some(info) = table.info.get(&id) else {
+        return Vec::new();
+    };
+    let linked = table.links.get(&id).is_some_and(|links| !links.is_empty());
+    let offered = [
+        (info.can_be_resurrect_pos, 0x07),
+        (linked, 0x08),
+        (info.can_goto_resurrect_pos, 0x09),
+    ];
+    offered
+        .into_iter()
+        .filter_map(|(offers, service)| offers.then_some(service))
+        .collect()
+}
+
+/// The teleport point model `ref_id` owns, if any.
+fn point(table: &TeleportTable, ref_id: u32) -> Option<u32> {
+    let owner = i32::try_from(ref_id).ok()?;
+    table.by_owner_ref.get(&owner).copied()
+}
+
+/// Entity `uid` as a teleporter: `Some(Some(..))` with its model, its place
+/// and its services for an NPC, `Some(None)` for any other entity, `None` for
+/// an id that names nothing.
+fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position, Vec<u8>)>> {
     if let Some(npc) = world.npc(uid) {
-        let owner = i32::try_from(npc.ref_id).ok();
-        let id = owner.and_then(|owner| world.refdata().teleports().by_owner_ref.get(&owner));
-        return Some(id.map(|id| (*id, npc.position)));
+        let services = npc::options(world.refdata(), npc.ref_id);
+        return Some(Some((npc.ref_id, npc.position, services)));
     }
     let named = world.monster(uid).is_some()
         || world.player(uid).is_some()
@@ -226,11 +270,12 @@ fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position)>> {
     named.then_some(None)
 }
 
-/// Where teleporter `id` sends character `c` for `kind` (and its destination
-/// or choice), and for how much gold; or the original's refusal.
+/// Where the teleporter that owns point `id` sends character `c` for `kind`
+/// (and its destination or choice), and for how much gold; or the original's
+/// refusal.
 fn route(
     table: &TeleportTable,
-    id: u32,
+    id: Option<u32>,
     c: &Character,
     kind: u8,
     destination: Option<u32>,
@@ -240,9 +285,8 @@ fn route(
         1 => Ok((RETURN_POINT, 0)),
         2 => {
             let destination = destination.expect("kind 2 carries its destination");
-            let link = table
-                .links
-                .get(&id)
+            let link = id
+                .and_then(|id| table.links.get(&id))
                 .and_then(|links| links.iter().find(|link| link.destination == destination))
                 .filter(|_| table.info.contains_key(&destination))
                 .ok_or(NO_TARGET)?;
