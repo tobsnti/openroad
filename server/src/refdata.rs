@@ -366,12 +366,11 @@ impl RefData {
     }
 
     /// The tables a spawn record's layout depends on, for the spawn writer.
-    /// The server sends no gate buildings yet, so their table is not read.
     pub fn spawn_tables(&self) -> SpawnTables<'_> {
         SpawnTables {
             characters: Some(&self.characters),
             items: Some(&self.items),
-            gates: None,
+            gates: Some(&self.teleports.buildings),
         }
     }
 
@@ -412,14 +411,21 @@ impl RefData {
 
     /// Whether the original client reads a fortress's two bytes when an
     /// entity of model `ref_id` is selected: for an NPC row and a TID1 4 row
-    /// whose fortress `siegefortress.txt` lists [V original handler].
+    /// whose fortress `siegefortress.txt` lists [V original handler]. The TID1
+    /// 4 rows of the user's data are the gate buildings of
+    /// `teleportbuilding.txt`.
     pub fn in_listed_fortress(&self, ref_id: u32) -> bool {
-        let Some(row) = self.row(ref_id) else {
-            return false;
-        };
-        let typed = matches!(row.type_ids(), Some((1, 2, 2, _) | (4, _, _, _)));
         let listed = |name: &str| self.fortresses.0.values().any(|f| f.codename == name);
-        typed && row.fortress().is_some_and(listed)
+        if let Some(row) = self.row(ref_id) {
+            let typed = matches!(row.type_ids(), Some((1, 2, 2, _) | (4, _, _, _)));
+            return typed && row.fortress().is_some_and(listed);
+        }
+        let building = i32::try_from(ref_id)
+            .ok()
+            .and_then(|owner| self.teleports.buildings.get(&owner));
+        building
+            .and_then(|b| b.fortress.as_deref())
+            .is_some_and(listed)
     }
 
     /// The characterdata row `ref_id` of a player's model, as far as the

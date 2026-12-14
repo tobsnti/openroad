@@ -22,7 +22,7 @@ use packets::Packet;
 use crate::refdata::RefData;
 use crate::store::Position;
 use crate::world::{Phase, Reason, SessionId, World};
-use crate::{monster, sight, teleport};
+use crate::{gate, monster, sight, teleport};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Npc {
@@ -109,14 +109,21 @@ pub(crate) fn entity(uid: u32, npc: &Npc, refdata: &RefData) -> SpawnedEntity {
 /// NPC's options, the NPC byte 0, and for an NPC of a listed fortress two
 /// more bytes, 0, as the vSRO server sent for the Jangan smith
 /// [V capture, peer vSRO]. A monster the client was shown answers with its HP
-/// ([`monster::selection`]). Selecting anything else is not handled yet.
+/// ([`monster::selection`]), a gate building with its options
+/// ([`gate::selection`]). Selecting anything else is not handled yet.
 pub(crate) fn select(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
     let Packet::SelectEntityRequest(request) = packet else {
         unreachable!("0x7045 decodes to SelectEntityRequest");
     };
     let uid = request.unique_id;
     let monster = world.monster(uid).filter(|_| sees(world, session, uid));
-    if let Some(answer) = monster.map(|m| monster::selection(uid, m)) {
+    let gate = world.gate(uid).filter(|_| sees(world, session, uid));
+    let answer = match (monster, gate) {
+        (Some(m), _) => Some(monster::selection(uid, m)),
+        (None, Some(gate)) => Some(gate::selection(world, uid, gate).ok_or(Reason::NotHandled)?),
+        (None, None) => None,
+    };
+    if let Some(answer) = answer {
         world.select(session, uid);
         world.send(session, Packet::SelectEntityResponse(answer));
         return Ok(());
@@ -144,11 +151,15 @@ pub(crate) fn select(world: &mut World, session: SessionId, packet: Packet) -> R
 /// 0x7046. Talking to an NPC the client was shown, about an option it offers,
 /// is answered `01` and the option, as the vSRO server answered
 /// [V capture, peer vSRO]; option 0x0C carries one byte more (A3). Anything
-/// else is refused.
+/// else is refused, at a gate building with its own code
+/// ([`gate::talk_refusal`]).
 pub(crate) fn talk(world: &mut World, session: SessionId, packet: Packet) -> Packet {
     let Packet::TalkRequest(request) = packet else {
         unreachable!("0x7046 decodes to TalkRequest");
     };
+    if shown_gate(world, session, request.unique_id) {
+        return gate::talk_refusal();
+    }
     let option = request.talk_flag;
     let offered = shown(world, session, request.unique_id)
         .is_some_and(|ref_id| options(world.refdata(), ref_id).contains(&option));
@@ -168,12 +179,17 @@ pub(crate) fn talk_refusal() -> Packet {
 }
 
 /// 0x704B. Closing the talk with an NPC the client was shown is answered
-/// `01`, as the vSRO server answered [V capture, peer vSRO]. Anything else is
-/// not handled yet.
+/// `01`, as the vSRO server answered [V capture, peer vSRO]; at a gate
+/// building, where no talk is open, as [`gate::close_answer`]. Anything else
+/// is not handled yet.
 pub(crate) fn close(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
     let Packet::CloseTalkRequest(request) = packet else {
         unreachable!("0x704B decodes to CloseTalkRequest");
     };
+    if shown_gate(world, session, request.unique_id) {
+        world.send(session, gate::close_answer());
+        return Ok(());
+    }
     shown(world, session, request.unique_id).ok_or(Reason::NotHandled)?;
     world.set_talk(session, None);
     world.send(
@@ -188,6 +204,11 @@ pub(crate) fn close(world: &mut World, session: SessionId, packet: Packet) -> Re
 pub(crate) fn shown(world: &World, session: SessionId, uid: u32) -> Option<u32> {
     let npc = world.npc(uid)?;
     sees(world, session, uid).then_some(npc.ref_id)
+}
+
+/// Whether `uid` is a gate building the client of `session` was shown.
+fn shown_gate(world: &World, session: SessionId, uid: u32) -> bool {
+    world.gate(uid).is_some() && sees(world, session, uid)
 }
 
 /// Whether the client of `session` is in the game and was shown `uid`.
