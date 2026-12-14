@@ -881,6 +881,12 @@ impl ClientQuestRewards {
 pub struct ClientQuestTable(Option<QuestTable>);
 
 impl ClientQuestTable {
+    /// Seed the resource directly, bypassing the asset pipeline (tests only).
+    #[cfg(test)]
+    pub(crate) fn from_table(table: QuestTable) -> Self {
+        Self(Some(table))
+    }
+
     /// The parsed table, `None` until `questdata.txt` has loaded. Read by the
     /// quest journal (`hud::quest`).
     pub fn table(&self) -> Option<&QuestTable> {
