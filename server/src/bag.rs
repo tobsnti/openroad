@@ -2,15 +2,17 @@
 //! way the vSRO server answers it: 0xB04C with the used slot, what is left of
 //! the stack and the request's type word, then the item's effect on the user
 //! (0x305C) for the clients that see it. HP and MP potions are used (decision
-//! 0023 E4), and they heal nothing yet: before monsters hit back (arc 2b), no
-//! character loses HP. So are return scrolls ([`crate::scroll`]).
+//! 0023 E4) and heal ([`crate::recovery`]); so are return scrolls
+//! ([`crate::scroll`]).
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::prelude::{
     InventoryOperationRequest, ItemUseEffect, ItemUseResponse, ITEM_USE_ERROR_ITEM_GONE,
+    ITEM_USE_ERROR_REUSE_DELAY,
 };
 use packets::Packet;
 
+use crate::recovery;
 use crate::scroll;
 use crate::shop;
 use crate::store::BAG_START;
@@ -46,10 +48,20 @@ const NOT_IN_BAG: u16 = 0x1806;
 /// vSRO server sends for an item that is not used is not recorded [U].
 const CANNOT_BE_USED: u16 = 0x183E;
 
+/// What a used item does.
+#[derive(Clone, Copy)]
+enum Use {
+    /// An HP or MP potion, by its itemdata TypeID4.
+    Potion(u32),
+    /// A return scroll, working its `Param1` in milliseconds.
+    Scroll(u64),
+}
+
 /// 0x704C. A potion or a return scroll in the bag loses one; anything else is
 /// refused with the client's code for it. A scroll starts working before the
-/// answer, as at the vSRO server. The effect goes to every client that knows
-/// the user; the captures show only the user's own [U].
+/// answer, a potion heals after the effect, as at the vSRO server
+/// (`0x305c.log:13`, `0x3057.log:724`). The effect goes to every client that
+/// knows the user; the captures show only the user's own [U].
 pub(crate) fn use_item(
     world: &mut World,
     session: SessionId,
@@ -63,8 +75,8 @@ pub(crate) fn use_item(
     };
     let (slot, type_id) = (request.slot(), request.type_id());
     match take(world, uid, slot) {
-        Ok((ref_id, remaining, scroll)) => {
-            if let Some(ms) = scroll {
+        Ok((ref_id, remaining, usage)) => {
+            if let Use::Scroll(ms) = usage {
                 scroll::start(world, uid, ms);
             }
             let used = ItemUseResponse::Success {
@@ -79,6 +91,9 @@ pub(crate) fn use_item(
             });
             let observers = world.observers(uid);
             world.broadcast(&observers, effect);
+            if let Use::Potion(kind) = usage {
+                recovery::drink(world, uid, ref_id, kind);
+            }
         }
         Err(code) => world.send(
             session,
@@ -89,11 +104,11 @@ pub(crate) fn use_item(
 }
 
 /// Takes one from the stack in `slot` of `uid`'s bag if it is an HP or MP
-/// potion (itemdata TypeID 3/3/1/1 or 3/3/1/2) or a return scroll while none
-/// works: the item's ref and what is left, the slot emptied at 0, and for a
-/// scroll its `Param1` in milliseconds; or the code of the refusal. A second
+/// potion (itemdata TypeID 3/3/1/1 or 3/3/1/2) whose kind may be drunk again
+/// or a return scroll while none works: the item's ref, what is left, the slot
+/// emptied at 0, and what it does; or the code of the refusal. A second
 /// scroll while one works is refused [U].
-fn take(world: &mut World, uid: u32, slot: u8) -> Result<(u32, u16, Option<u64>), u16> {
+fn take(world: &mut World, uid: u32, slot: u8) -> Result<(u32, u16, Use), u16> {
     let player = world.player(uid).ok_or(NOT_IN_BAG)?;
     let character = &player.character;
     if !(BAG_START..character.inventory_size).contains(&slot) {
@@ -102,21 +117,25 @@ fn take(world: &mut World, uid: u32, slot: u8) -> Result<(u32, u16, Option<u64>)
     let held = character.bag.iter().find(|item| item.slot == slot);
     let ref_id = held.ok_or(ITEM_USE_ERROR_ITEM_GONE)?.ref_id;
     let items = world.refdata().items();
-    let potion = matches!(
-        items.item_class(ref_id),
+    let potion = match items.item_class(ref_id) {
         ItemClass::Expendable {
             tid3: 1,
-            tid4: 1 | 2
-        }
-    );
+            tid4: kind @ (1 | 2),
+        } => Some(kind),
+        _ => None,
+    };
     let row = i32::try_from(ref_id).ok().and_then(|id| items.get(&id));
     let scroll = row
         .filter(|row| row.is_return_scroll())
         .and_then(|row| u64::try_from(row.param(1)?).ok());
-    let usable = potion || (scroll.is_some() && player.scroll_due.is_none());
-    if !usable {
-        return Err(CANNOT_BE_USED);
-    }
+    let usage = match (potion, scroll) {
+        (Some(kind), _) if !recovery::may_drink(player, kind, world.steps()) => {
+            return Err(ITEM_USE_ERROR_REUSE_DELAY);
+        }
+        (Some(kind), _) => Use::Potion(kind),
+        (None, Some(ms)) if player.scroll_due.is_none() => Use::Scroll(ms),
+        _ => return Err(CANNOT_BE_USED),
+    };
     let bag = &mut world.player_mut(uid).ok_or(NOT_IN_BAG)?.character.bag;
     let at = bag.iter().position(|item| item.slot == slot);
     let at = at.ok_or(ITEM_USE_ERROR_ITEM_GONE)?;
@@ -125,5 +144,5 @@ fn take(world: &mut World, uid: u32, slot: u8) -> Result<(u32, u16, Option<u64>)
     if remaining == 0 {
         bag.remove(at);
     }
-    Ok((ref_id, remaining, scroll))
+    Ok((ref_id, remaining, usage))
 }

@@ -27,6 +27,7 @@ pub mod npc;
 pub mod outbox;
 pub mod pg_store;
 pub mod progress;
+mod recovery;
 pub mod refdata;
 pub mod registry;
 mod reward;

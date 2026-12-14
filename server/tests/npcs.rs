@@ -23,6 +23,7 @@ use packets::region::{sector, REGION_SIZE};
 use packets::Packet;
 use server::refdata::RefData;
 use server::store::{login, Character, Item, MemoryStore, Position, Storage, Store};
+use server::tick::STEPS_PER_SECOND;
 use server::world::{Phase, Point, SessionId, World};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::itemdata::ItemData;
@@ -1708,7 +1709,8 @@ fn carrying() -> (World, Arc<MemoryStore>) {
 /// potion with its slot, what is left and the request's type word, then its
 /// effect on the hero (0x305C); a worn slot and one past the bag with 0x1806,
 /// an empty slot with 0x1809, a return scroll and a quest item with 0x183E
-/// (decision 0023 E4). The last potion empties its slot.
+/// (decision 0023 E4). The last potion, a second after the first, empties its
+/// slot.
 #[test]
 fn a_potion_is_used_and_other_uses_are_refused() {
     let mut shard = carrying();
@@ -1724,7 +1726,13 @@ fn a_potion_is_used_and_other_uses_are_refused() {
         (13, 0x08EC),
         (13, 0x08EC),
     ];
-    for (slot, type_id) in uses {
+    for (n, (slot, type_id)) in uses.into_iter().enumerate() {
+        // The next potion of a kind waits a second (`tests/recovery.rs`).
+        if n == 6 {
+            for _ in 0..STEPS_PER_SECOND {
+                world.step();
+            }
+        }
         let request = ItemUseRequest::Simple { slot, type_id };
         send(world, s, Packet::ItemUseRequest(request));
     }
