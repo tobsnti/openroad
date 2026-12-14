@@ -193,12 +193,21 @@ fn send(world: &mut World, session: SessionId, packet: Packet) {
 }
 
 /// Hero in the game; what the session was sent before 0x3012 is dropped.
-fn enter((world, store): &mut (World, Arc<MemoryStore>)) -> (SessionId, u32) {
-    let account = login(store.as_ref(), "a", "a").unwrap();
+fn enter(shard: &mut (World, Arc<MemoryStore>)) -> (SessionId, u32) {
+    enter_as(shard, "a", "Hero")
+}
+
+/// The character `name` of account `user` in the game, as [`enter`].
+fn enter_as(
+    (world, store): &mut (World, Arc<MemoryStore>),
+    user: &str,
+    name: &str,
+) -> (SessionId, u32) {
+    let account = login(store.as_ref(), user, user).unwrap();
     let token = world
         .admit(
             account,
-            "a",
+            user,
             store.characters(account),
             store.storage(account),
         )
@@ -206,7 +215,7 @@ fn enter((world, store): &mut (World, Arc<MemoryStore>)) -> (SessionId, u32) {
     let s = world.connect();
     let login = AgentLoginRequest {
         token,
-        username: "a".to_owned(),
+        username: user.to_owned(),
         password: String::new(),
         content_id: 22,
         mac_address: [0; 6],
@@ -214,13 +223,13 @@ fn enter((world, store): &mut (World, Arc<MemoryStore>)) -> (SessionId, u32) {
     send(world, s, Packet::AgentLoginRequest(login));
     world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
     let join = CharacterJoinRequest {
-        character_name: "Hero".to_owned(),
+        character_name: name.to_owned(),
     };
     send(world, s, Packet::CharacterJoinRequest(join));
     world.take_frames(s);
     world.receive(s, 0x3012, Bytes::new());
     let Some(Phase::Game { uid, .. }) = world.phase(s) else {
-        panic!("Hero is in the game");
+        panic!("{name} is in the game");
     };
     (s, uid)
 }
@@ -858,7 +867,13 @@ fn row(width: usize, values: &[(usize, &str)]) -> String {
 /// `hero` with the bench's sword, in a world of `refdata` and the sword and
 /// the basic attacks of the fist and the sword as the user's data holds them
 /// (itemdata_5000.txt:1683, skilldata_5000.txt:1 and :2).
-fn armed(mut refdata: RefData, hero: Character) -> (World, Arc<MemoryStore>) {
+fn armed(refdata: RefData, hero: Character) -> (World, Arc<MemoryStore>) {
+    armed_all(refdata, vec![("a", hero)])
+}
+
+/// [`armed`] for the characters of several accounts, each account's password
+/// its name.
+fn armed_all(mut refdata: RefData, heroes: Vec<(&str, Character)>) -> (World, Arc<MemoryStore>) {
     let sword = [
         (1, "3632"),
         (9, "3"),
@@ -892,11 +907,13 @@ fn armed(mut refdata: RefData, hero: Character) -> (World, Arc<MemoryStore>) {
         &sword_base,
     ));
     let mut store = MemoryStore::default();
-    let armed = Character {
-        equipment: vec![(6, 3632)],
-        ..hero
-    };
-    store.add_account("a", "a", vec![armed]);
+    for (user, hero) in heroes {
+        let armed = Character {
+            equipment: vec![(6, 3632)],
+            ..hero
+        };
+        store.add_account(user, user, vec![armed]);
+    }
     let store = Arc::new(store);
     (World::seeded(store.clone(), refdata, 19), store)
 }
@@ -991,8 +1008,10 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
                 died = Some(*step);
             }
             Packet::ReceiveExperience(exp) => {
+                // Level 10 against the level 1 Mangnyang gives the least, 1
+                // EXP; without leveldata there is no SP-EXP.
                 let read = (exp.exp_origin, exp.experience, exp.sp_exp, exp.flags);
-                assert_eq!((read, exp.stat_points), ((mob, 24, 24, 0), None));
+                assert_eq!((read, exp.stat_points), ((mob, 1, 0, 0), None));
                 assert_eq!(Some(*step), died);
                 gained += 1;
             }
@@ -1160,18 +1179,25 @@ fn a_killed_monster_is_taken_away_and_its_row_comes_back() {
     assert_eq!((&spawn[4..8], tail), (&new.to_le_bytes()[..], 1));
 }
 
-/// A kill gives the hero the Mangnyang's 24 EXP and 24 SP-EXP, the monster
-/// named as their origin. From 390 SP-EXP that makes a skill point, which its
-/// client is told (0x304E 2), with 14 SP-EXP left over.
+/// The first six columns of `leveldata.txt:1` and `:2`.
+const LEVELS: &str = "1\t118\t1\t0\t0\t24\r\n2\t470\t1\t0\t0\t47\r\n";
+
+/// A kill gives a level 1 hero without masteries the 23 EXP and 119 SP-EXP
+/// that the vSRO server gave for a Mangnyang (`packet_dump/0x3056.log:19`),
+/// the monster named as their origin. From 390 SP-EXP that makes a skill
+/// point, which its client is told (0x304E 2), with 109 SP-EXP left over.
 #[test]
-fn a_kill_gives_the_monsters_exp_and_400_sp_exp_make_a_skill_point() {
+fn a_kill_gives_exp_and_sp_exp_and_400_sp_exp_make_a_skill_point() {
     let hero = Character {
-        exp: 100,
+        level: 1,
+        max_level: 1,
         skill_exp: 390,
         skill_points: 7,
         ..hero()
     };
-    let mut shard = armed(monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n"), hero);
+    let mut refdata = monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n");
+    refdata.add_levels(LEVELS);
+    let mut shard = armed(refdata, hero);
     let (s, uid) = enter(&mut shard);
     let world = &mut shard.0;
     let mob = world.monsters().next().unwrap().0;
@@ -1192,28 +1218,71 @@ fn a_kill_gives_the_monsters_exp_and_400_sp_exp_make_a_skill_point() {
         amount: 8,
         display: 0,
     };
-    assert_eq!((exp, points), (vec![(mob, 24, 24)], vec![sp]));
+    assert_eq!((exp, points), (vec![(mob, 23, 119)], vec![sp]));
     let c = &world.player(uid).unwrap().character;
-    assert_eq!((c.exp, c.skill_exp, c.skill_points), (124, 14, 8));
+    assert_eq!((c.exp, c.skill_exp, c.skill_points), (23, 109, 8));
+}
+
+/// Two heroes hurt the Mangnyang, one from each side. When it dies, each gains
+/// for its share of the damage, the one that did not kill it too: less than
+/// the 23 EXP and 119 SP-EXP of a kill alone [V original server].
+#[test]
+fn whoever_hurt_a_monster_gains_for_its_share() {
+    let at = |name: &str, x| Character {
+        name: name.to_owned(),
+        level: 1,
+        max_level: 1,
+        position: Position {
+            x,
+            ..hero().position
+        },
+        ..hero()
+    };
+    let mut refdata = monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n");
+    refdata.add_levels(LEVELS);
+    let heroes = vec![("a", at("Hero", 969.0)), ("b", at("Second", 989.0))];
+    let mut shard = armed_all(refdata, heroes);
+    let (a, _) = enter_as(&mut shard, "a", "Hero");
+    let (b, _) = enter_as(&mut shard, "b", "Second");
+    let world = &mut shard.0;
+    let mob = world.monsters().next().unwrap().0;
+    send(world, a, attack(mob));
+    send(world, b, attack(mob));
+    let mut gained = Vec::new();
+    for _ in 0..60 * 30 {
+        world.step();
+        for s in [a, b] {
+            for (op, body) in frames(world, s) {
+                if let Packet::ReceiveExperience(p) = Packet::deserialize(op, body).unwrap() {
+                    gained.push((s, p.exp_origin, p.experience, p.sp_exp));
+                }
+            }
+        }
+    }
+    let sessions: Vec<SessionId> = gained.iter().map(|g| g.0).collect();
+    assert_eq!(sessions, [a, b], "{gained:?}");
+    for (_, origin, exp, sp_exp) in gained {
+        assert!(origin == mob && (1..23).contains(&exp) && (1..119).contains(&sp_exp));
+    }
 }
 
 /// The values follow from level, STR and INT (decision 0025 E2). A kill that
-/// takes the EXP past the level's need (118 at level 1,
-/// `leveldata.txt:1`) is one 0x3056 with the 3 free stat points, then 0x3054
-/// with the hero's uid, the values of level 2 (STR and INT 21, max HP and MP
-/// 214) and HP and MP filled (0x3057, source 0x80), as the vSRO server's
-/// level-up of 2026-08-12 [V capture, peer vSRO].
+/// takes the EXP past the level's need (115 + 23 against 118 at level 1, as
+/// at `packet_dump/0x3056.log:24`) is one 0x3056 with the 3 free stat points,
+/// then 0x3054 with the hero's uid, the values of level 2 (STR and INT 21,
+/// max HP and MP 214) and HP and MP filled (0x3057, source 0x80), as the vSRO
+/// server's level-up of 2026-08-12 [V capture, peer vSRO].
 #[test]
 fn a_kill_past_the_levels_need_raises_the_level() {
     let hero = Character {
         level: 1,
         max_level: 1,
-        exp: 100,
+        exp: 115,
         mp: 150,
         ..hero()
     };
     let mut refdata = monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n");
-    refdata.add_levels("1\t118\t1\r\n2\t470\t1\r\n");
+    refdata.add_levels(LEVELS);
     let mut shard = armed(refdata, hero);
     let (s, uid) = enter(&mut shard);
     let world = &mut shard.0;
@@ -1253,8 +1322,8 @@ fn a_kill_past_the_levels_need_raises_the_level() {
     assert_eq!(order, [0x3056, 0x3054, 0x303D, 0x3057]);
     let up = ReceiveExperience {
         exp_origin: mob,
-        experience: 24,
-        sp_exp: 24,
+        experience: 23,
+        sp_exp: 119,
         flags: 0,
         cumulated: None,
         accumulated: None,
@@ -1287,7 +1356,7 @@ fn a_kill_past_the_levels_need_raises_the_level() {
     };
     assert_eq!((values, bars), (vec![level_2], vec![filled]));
     let c = &world.player(uid).unwrap().character;
-    assert_eq!((c.level, c.max_level, c.exp, c.stat_points), (2, 2, 6, 3));
+    assert_eq!((c.level, c.max_level, c.exp, c.stat_points), (2, 2, 20, 3));
 }
 
 /// The gold piles as the user's data holds them (itemdata_5000.txt:1-3):

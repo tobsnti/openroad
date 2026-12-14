@@ -283,6 +283,7 @@ fn swing(world: &mut World, uid: u32, target: u32, basic: BasicAttack) {
             continue;
         }
         monster.hp = monster.hp.saturating_sub(amount);
+        monster.hurt(uid, amount);
         let value = DamageValue {
             kind: DamageValue::KIND_NORMAL,
             amount,
