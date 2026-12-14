@@ -22,6 +22,7 @@ use rand_core::{OsRng, RngCore};
 
 use crate::combat::{self, Attack};
 use crate::death;
+use crate::gate::Gate;
 use crate::ground::{self, GroundItem};
 use crate::monster::{self, Monster};
 use crate::movement;
@@ -184,12 +185,16 @@ pub struct World {
     players: BTreeMap<u32, Player>,
     /// NPCs by unique id, placed from the reference data at the start.
     npcs: BTreeMap<u32, Npc>,
+    /// Gate buildings by unique id, placed from the reference data at the
+    /// start, after the NPCs and monsters ([`crate::gate`]).
+    gates: BTreeMap<u32, Gate>,
     /// Monsters by unique id, placed from the reference data and the bench's
     /// fixture at the start.
     monsters: BTreeMap<u32, Monster>,
     /// Items on the ground by unique id.
     ground: BTreeMap<u32, GroundItem>,
-    /// The NPCs, monsters and items on the ground of each region, for sight.
+    /// The NPCs, monsters, gate buildings and items on the ground of each
+    /// region, for sight.
     placed_in: HashMap<u16, Vec<u32>>,
     /// Rows of `npcpos.txt` that name neither an NPC nor a monster model.
     skipped_npc_rows: usize,
@@ -230,6 +235,7 @@ impl World {
             sessions: BTreeMap::new(),
             players: BTreeMap::new(),
             npcs: BTreeMap::new(),
+            gates: BTreeMap::new(),
             monsters: BTreeMap::new(),
             ground: BTreeMap::new(),
             placed_in: HashMap::new(),
@@ -266,7 +272,37 @@ impl World {
                 world.skipped_npc_rows += 1;
             }
         }
+        world.place_gates();
         world
+    }
+
+    /// Places the gate buildings that `teleportbuilding.txt` places, in the
+    /// order of their ref ids, after the rows of `npcpos.txt`, so that the
+    /// NPCs and monsters keep their unique ids. The file names no heading; a
+    /// building faces 0, as the Jangan gate in the vSRO server's records
+    /// [V capture, peer vSRO].
+    fn place_gates(&mut self) {
+        let buildings = &self.refdata.teleports().buildings;
+        let mut placed: Vec<(u32, Position)> = buildings
+            .iter()
+            .filter_map(|(owner, building)| {
+                let (region, at) = building.place?;
+                let position = Position {
+                    region,
+                    x: at.x,
+                    y: at.y,
+                    z: at.z,
+                    heading: 0,
+                };
+                Some((u32::try_from(*owner).ok()?, position))
+            })
+            .collect();
+        placed.sort_by_key(|(ref_id, _)| *ref_id);
+        for (ref_id, position) in placed {
+            let uid = self.next_uid();
+            self.placed_in.entry(position.region).or_default().push(uid);
+            self.gates.insert(uid, Gate { ref_id, position });
+        }
     }
 
     /// Places a monster of model `ref_id` at `position`, at the full HP of its
@@ -451,7 +487,16 @@ impl World {
         self.npcs.iter().map(|(uid, npc)| (*uid, npc))
     }
 
-    /// The NPCs and monsters standing in `region`.
+    pub fn gate(&self, uid: u32) -> Option<&Gate> {
+        self.gates.get(&uid)
+    }
+
+    pub fn gates(&self) -> impl Iterator<Item = (u32, &Gate)> {
+        self.gates.iter().map(|(uid, gate)| (*uid, gate))
+    }
+
+    /// The NPCs, monsters, gate buildings and items on the ground standing in
+    /// `region`.
     pub(crate) fn placed_in(&self, region: u16) -> &[u32] {
         self.placed_in.get(&region).map_or(&[], Vec::as_slice)
     }
@@ -665,12 +710,13 @@ impl World {
         self.send(session, Packet::GroupEntitySpawnEnd(GroupEntitySpawnEnd));
     }
 
-    /// The entities `session`'s client was shown that are NPCs, monsters or
-    /// items on the ground.
+    /// The entities `session`'s client was shown that are NPCs, monsters, gate
+    /// buildings or items on the ground.
     pub(crate) fn shown_placed(&self, session: SessionId) -> Vec<u32> {
         let placed = |uid: &u32| {
             self.npcs.contains_key(uid)
                 || self.monsters.contains_key(uid)
+                || self.gates.contains_key(uid)
                 || self.ground.contains_key(uid)
         };
         self.sessions.get(&session).map_or(Vec::new(), |s| {

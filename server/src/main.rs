@@ -102,6 +102,10 @@ fn run() -> Result<(), String> {
     let (npcs, monsters) = (world.npcs().count(), world.monsters().count());
     let skipped = world.skipped_npc_rows();
     eprintln!("npcpos.txt: {npcs} NPCs and {monsters} monsters placed, {skipped} rows skipped (no model in the client's data)");
+    eprintln!(
+        "teleportbuilding.txt: {} gate buildings placed",
+        world.gates().count()
+    );
     place_mobs(&fixture, &mut world)?;
     let reporter = events.clone();
     let notices = events.clone();

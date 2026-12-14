@@ -378,7 +378,8 @@ fn walking_brings_npcs_into_sight_and_takes_them_back() {
 }
 
 /// With the user's data (OPENROAD_TEXTDATA_DIR): Hero enters at the bench's
-/// start point and is shown the NPCs and monsters around Jangan in one group.
+/// start point and is shown the NPCs and monsters around Jangan, and its gate,
+/// the one gate building in sight, in one group.
 /// Run it with OPENROAD_WIRE_LOG to have the reading contract check the real
 /// records.
 #[test]
@@ -410,8 +411,13 @@ fn the_users_npcs_around_the_start_point_come_in_one_group() {
         .spawns
         .iter()
         .filter(|e| world.monster(e.unique_id).is_some());
-    let (npcs, monsters) = (npcs.count(), monsters.count());
-    assert!(npcs > 0 && monsters > 0 && npcs + monsters == count as usize);
+    let gates = parsed
+        .spawns
+        .iter()
+        .filter(|e| world.gate(e.unique_id).is_some());
+    let (npcs, monsters, gates) = (npcs.count(), monsters.count(), gates.count());
+    assert!(npcs > 0 && monsters > 0 && gates == 1);
+    assert_eq!(npcs + monsters + gates, count as usize);
     // The smith of Jangan, selected, talked to and left, with the user's
     // characterdata and siegefortress.txt deciding the fortress bytes.
     let smith = uid_of(&shard.0, 2003);

@@ -37,15 +37,22 @@ const NO_SAVED_POINT: u16 = 0x1C21;
 const SCROLL_WORKING: u16 = 0x1C14;
 
 /// How far a character may stand from an NPC teleporter [V original server].
-/// A gate building allows 320; this server does not show gate buildings yet.
 const NPC_TELEPORTER_REACH: f32 = 300.0;
+/// How far a character may stand from a gate building [V original server].
+const GATE_REACH: f32 = 320.0;
 
-/// An NPC takes 0x705A only with one of these services, the original's one
-/// check for NPCs and gate buildings [V original server]. The user's data
+/// An NPC or a gate building takes 0x705A only with one of these services,
+/// the original's one check for both [V original server]. The user's data
 /// gives 8 and 9 ([`services`]) and the two guides 0x1E ([`npc::options`]);
 /// 0x1C, which the original gives some teleporters [U], comes from nothing
 /// here.
 const TELEPORT_SERVICES: [u8; 4] = [0x08, 0x09, 0x1C, 0x1E];
+
+/// `GATE_RC_MOUNTAIN_GATE`, the one point with a link whose
+/// BindInteractionMask is 0, so that the original gives it no 8
+/// [V Shard, _RefTeleport.BindInteractionMask]. The client's tables lack the
+/// column, so this one value stands here (studio decision 0029).
+const MOUNTAIN_GATE_POINT: u32 = 160;
 
 /// Up to this level a teleport costs nothing: the original compares a field
 /// of the character with 20, likely its level [S].
@@ -119,11 +126,11 @@ pub(crate) fn reset_complete(
     Ok(())
 }
 
-/// 0x705A at an NPC teleporter, checked in the original's order
+/// 0x705A at an NPC or a gate building, checked in the original's order
 /// [V original server]: an id that names nothing is not answered; while the
-/// character's return scroll works it is 0x1C14; anything but an NPC is 3,
-/// one out of reach 4, one without a teleport service ([`TELEPORT_SERVICES`])
-/// 3. Then the kind:
+/// character's return scroll works it is 0x1C14; anything but an NPC or a
+/// gate building is 3, one out of reach 4, one without a teleport service
+/// ([`TELEPORT_SERVICES`]) 3. Then the kind:
 /// - 1 goes to the return point, for nothing.
 /// - 2 goes to a teleporter linked from this one (else 2), for the link's fee
 ///   above level 20 (0x1C07 when the gold is short), within the link's level
@@ -163,7 +170,7 @@ pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> 
     let route = match teleporter {
         _ if working => Err(SCROLL_WORKING),
         None => Err(NO_TELEPORTER),
-        Some((_, at, _)) if combat::distance(c.position, at) > NPC_TELEPORTER_REACH => Err(TOO_FAR),
+        Some((_, at, reach, _)) if combat::distance(c.position, at) > reach => Err(TOO_FAR),
         Some((.., services)) if !services.iter().any(|s| TELEPORT_SERVICES.contains(s)) => {
             Err(NO_TELEPORTER)
         }
@@ -229,7 +236,8 @@ fn arrival(table: &TeleportTable, id: u32) -> Option<Position> {
 /// character may keep), 8 for a point with a link of its own, 9 for
 /// `can_goto_resurrect_pos`. For 8 the original also wants the point's
 /// BindInteractionMask to be 1, a column its teleport table has and the
-/// client's lacks. It is 1 at every NPC teleporter
+/// client's lacks. It is 1 at every NPC teleporter and at every gate with a
+/// link but the Roc's mountain gate ([`MOUNTAIN_GATE_POINT`])
 /// [V Shard, _RefTeleport.BindInteractionMask].
 pub(crate) fn services(table: &TeleportTable, ref_id: u32) -> Vec<u8> {
     let Some(id) = point(table, ref_id) else {
@@ -238,7 +246,7 @@ pub(crate) fn services(table: &TeleportTable, ref_id: u32) -> Vec<u8> {
     let Some(info) = table.info.get(&id) else {
         return Vec::new();
     };
-    let linked = table.links.get(&id).is_some_and(|links| !links.is_empty());
+    let linked = id != MOUNTAIN_GATE_POINT && table.links.get(&id).is_some_and(|l| !l.is_empty());
     let offered = [
         (info.can_be_resurrect_pos, 0x07),
         (linked, 0x08),
@@ -256,13 +264,23 @@ fn point(table: &TeleportTable, ref_id: u32) -> Option<u32> {
     table.by_owner_ref.get(&owner).copied()
 }
 
-/// Entity `uid` as a teleporter: `Some(Some(..))` with its model, its place
-/// and its services for an NPC, `Some(None)` for any other entity, `None` for
-/// an id that names nothing.
-fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position, Vec<u8>)>> {
+/// Entity `uid` as a teleporter: `Some(Some(..))` with its model, its place,
+/// its reach and its services for an NPC or a gate building, `Some(None)` for
+/// any other entity, `None` for an id that names nothing.
+fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position, f32, Vec<u8>)>> {
+    let refdata = world.refdata();
     if let Some(npc) = world.npc(uid) {
-        let services = npc::options(world.refdata(), npc.ref_id);
-        return Some(Some((npc.ref_id, npc.position, services)));
+        let services = npc::options(refdata, npc.ref_id);
+        return Some(Some((
+            npc.ref_id,
+            npc.position,
+            NPC_TELEPORTER_REACH,
+            services,
+        )));
+    }
+    if let Some(gate) = world.gate(uid) {
+        let services = services(refdata.teleports(), gate.ref_id);
+        return Some(Some((gate.ref_id, gate.position, GATE_REACH, services)));
     }
     let named = world.monster(uid).is_some()
         || world.player(uid).is_some()
