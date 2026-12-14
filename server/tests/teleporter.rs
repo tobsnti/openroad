@@ -269,8 +269,8 @@ fn a_soldier_sends_a_character_to_the_soldier_it_links_to() {
 /// The original's checks, each with its code [V original server]: an id that
 /// names nothing is not answered; the smith, 772 away, is out of reach (4)
 /// before his services count; no link to Jangan's gate (2); below the link's
-/// level floor (0x1C15); no portal (2); no saved point (0x1C21) or no such
-/// choice (2); an unknown kind (0x1C0F).
+/// level floor (0x1C15); no portal (2); no saved point or no such choice (2,
+/// the original never sends 0x1C21); an unknown kind (0x1C0F).
 #[test]
 fn a_teleporter_refuses_as_the_original_does() {
     let (mut world, s, _) = entered(hero(30, 100, by_the_soldier()));
@@ -290,10 +290,8 @@ fn a_teleporter_refuses_as_the_original_does() {
         refused(0x1C15)
     );
     assert_eq!(ask(&mut world, s, soldier, 3, None, Some(0)), refused(2));
-    assert_eq!(
-        ask(&mut world, s, soldier, 5, None, Some(2)),
-        refused(0x1C21)
-    );
+    assert_eq!(ask(&mut world, s, soldier, 5, None, Some(2)), refused(2));
+    assert_eq!(ask(&mut world, s, soldier, 5, None, Some(3)), refused(2));
     assert_eq!(ask(&mut world, s, soldier, 5, None, Some(7)), refused(2));
     assert_eq!(ask(&mut world, s, soldier, 4, None, None), refused(0x1C0F));
     assert!(world.take_events().is_empty());
@@ -384,6 +382,22 @@ fn the_ferry_charges_its_fee_above_level_20() {
     let frames = ask(&mut world, s, ferry, 2, Some(4), None);
     assert_eq!(frames[..2], accepted());
     assert_eq!(world.player(uid).unwrap().character.gold, 100);
+}
+
+/// The fee waiver goes by the highest level the character has reached, not
+/// its level now [V original server]: at level 15 after 30 the ferry takes
+/// its 500.
+#[test]
+fn the_fee_goes_by_the_highest_level_reached() {
+    let fallen = Character {
+        level: 15,
+        ..hero(30, 1000, by_the_ferry())
+    };
+    let (mut world, s, uid) = entered(fallen);
+    let ferry = npc(&world, FERRY);
+    let frames = ask(&mut world, s, ferry, 2, Some(4), None);
+    assert_eq!(frames.last().unwrap().1, 25761u16.to_le_bytes());
+    assert_eq!(world.player(uid).unwrap().character.gold, 500);
 }
 
 /// Kind 1 goes to the return point, Jangan's gate (`teleportdata.txt:1`),

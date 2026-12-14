@@ -36,7 +36,6 @@ const TOO_FAR: u16 = 4;
 const SHORT_OF_GOLD: u16 = 0x1C07;
 const UNKNOWN_KIND: u16 = 0x1C0F;
 const OUT_OF_LEVEL: u16 = 0x1C15;
-const NO_SAVED_POINT: u16 = 0x1C21;
 const SCROLL_WORKING: u16 = 0x1C14;
 
 /// How far a character may stand from an NPC teleporter [V original server].
@@ -61,8 +60,9 @@ const MOUNTAIN_GATE_POINT: u32 = 160;
 /// [V original server].
 const RETURN_POINT_SERVICE: u8 = 0x07;
 
-/// Up to this level a teleport costs nothing: the original compares a field
-/// of the character with 20, likely its level [S].
+/// Up to this level a teleport costs nothing: the original compares the
+/// highest level the character has reached (MaxLevel), not its level now,
+/// with 20 [V original server].
 const FREE_UP_TO_LEVEL: u8 = 20;
 
 /// The return point of a character that has designated none: Jangan's gate
@@ -145,9 +145,9 @@ pub(crate) fn reset_complete(
 ///   the user's data allows up to 999. A fortress tax would add to the fee;
 ///   no fortress has an owner here.
 /// - 3 needs a portal opened at the teleporter, which this server has none of
-///   (2); 5 needs a saved point, the last return point or the place of death
-///   (0x1C21 until a character keeps them, 2 for any other choice); any other
-///   kind is 0x1C0F.
+///   (2); 5 needs a saved point, the last return point or the place of death,
+///   which no character keeps yet (2, as the original answers an empty point
+///   and any other choice; it never sends 0x1C21); any other kind is 0x1C0F.
 ///
 /// A point that the user's data does not place is 2, as a missing target is
 /// in the original.
@@ -187,7 +187,6 @@ pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> 
             c,
             request.kind,
             request.destination_id,
-            request.extra,
         ),
     };
     let found = route.and_then(|(id, fee)| Ok((arrival(table, id).ok_or(NO_TARGET)?, fee)));
@@ -343,15 +342,13 @@ fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position, f32, Vec
 }
 
 /// Where the teleporter that owns point `id` sends character `c` for `kind`
-/// (and its destination or choice), and for how much gold; or the original's
-/// refusal.
+/// (and its destination), and for how much gold; or the original's refusal.
 fn route(
     table: &TeleportTable,
     id: Option<u32>,
     c: &Character,
     kind: u8,
     destination: Option<u32>,
-    choice: Option<u8>,
 ) -> Result<(u32, u64), u16> {
     match kind {
         1 => Ok((point(table, c.return_point).ok_or(NO_TARGET)?, 0)),
@@ -362,7 +359,7 @@ fn route(
                 .and_then(|links| links.iter().find(|link| link.destination == destination))
                 .filter(|_| table.info.contains_key(&destination))
                 .ok_or(NO_TARGET)?;
-            let fee = if c.level <= FREE_UP_TO_LEVEL {
+            let fee = if c.max_level <= FREE_UP_TO_LEVEL {
                 0
             } else {
                 link.fee
@@ -378,9 +375,7 @@ fn route(
             }
             Ok((destination, fee))
         }
-        3 => Err(NO_TARGET),
-        5 if matches!(choice, Some(2 | 3)) => Err(NO_SAVED_POINT),
-        5 => Err(NO_TARGET),
+        3 | 5 => Err(NO_TARGET),
         _ => Err(UNKNOWN_KIND),
     }
 }
