@@ -427,9 +427,8 @@ packets! {
     0x7203 => MasteryLevelDownRequest,
     0xB203 => MasteryLevelDownResponse,
 
-    // Teleport recall point (0x7059 verified from the original's builder; the
-    // 0xB059 ack has no parser in any source, so its body is kept whole and
-    // log-only until packet_dump/0xb059.log exists).
+    // Teleport recall point (0x7059 verified from the original's builder,
+    // 0xB059 from the original's reader).
     0x7059 => TeleportRecallRequest,
     0xB059 => TeleportRecallResponse,
 
