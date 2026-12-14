@@ -3,9 +3,10 @@
 //! Idea: this is the only quest surface the original keeps on screen while every
 //! window is closed, so it is what makes an objective counter visible without
 //! the player opening anything. It needs no new wire and no new strings: the
-//! rows are the active quests `CHARACTER_DATA` already mirrors into
-//! [`CharacterInfo`]. The row title is the quest window's own
-//! ([`quest_title`]); the objective sentence is [`condition_line`].
+//! rows are the in-progress quests of the [`QuestJournal`], the list the quest
+//! window reads too, so a change to the journal redraws both. The row title is
+//! the window's own ([`quest_title`]); the objective sentence is
+//! [`condition_line`].
 //!
 //! **The layout is the descriptor's.** Re-measured in the player's own
 //! `Media/res_ui/questminilist.2dt` (9,764 B = 4 + 10 x 976):
@@ -51,10 +52,8 @@ use packets::agent::character_data::ActiveQuest;
 use crate::assets::twodt::{Jmxv2dtType, JMXV2DT};
 use crate::assets::FontAssets;
 use crate::plugins::hud::art::art_path;
-use crate::plugins::hud::quest::model::{objective_line, quest_title};
+use crate::plugins::hud::quest::model::{objective_line, quest_title, QuestJournal};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::net::character_info::CharacterInfo;
-use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientQuestTable, ClientSpeechText};
 use crate::scenes::SceneState;
 
@@ -141,21 +140,20 @@ fn rebuild_quest_strip(
     descriptors: Res<Assets<JMXV2DT>>,
     handle: Option<Res<QuestStripDescriptor>>,
     dismissed: Res<DismissedQuests>,
+    journal: Res<QuestJournal>,
     quests: Res<ClientQuestTable>,
     speech: Res<ClientSpeechText>,
-    players: Query<&CharacterInfo, (With<Player>, Changed<CharacterInfo>)>,
-    infos: Query<&CharacterInfo, With<Player>>,
     strips: Query<Entity, With<QuestStrip>>,
     cameras: Query<Entity, With<Camera2d>>,
 ) {
-    let changed = !players.is_empty() || dismissed.is_changed() || descriptors.is_changed();
+    let changed = journal.is_changed() || dismissed.is_changed() || descriptors.is_changed();
     if !changed {
         return;
     }
     for strip in strips.iter() {
         commands.entity(strip).despawn();
     }
-    let (Some(handle), Ok(info), Ok(camera)) = (handle, infos.single(), cameras.single()) else {
+    let (Some(handle), Ok(camera)) = (handle, cameras.single()) else {
         return;
     };
     // Without the descriptor there is no strip: the layout is the data's and we
@@ -167,7 +165,7 @@ fn rebuild_quest_strip(
         return;
     };
     let slots = rows(descriptor);
-    let active = info.active_quests.as_deref().unwrap_or_default();
+    let active = journal.active.as_deref().unwrap_or_default();
     let shown = shown_quests(active, &dismissed.0, slots.len());
     if shown.is_empty() {
         return;
@@ -280,6 +278,7 @@ impl Plugin for QuestStripPlugin {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::window_smoke::hud_app;
     use packets::agent::character_data::QuestObjective;
 
     /// A record with nothing but its id: `shown_quests` keys on `ref_id` alone,
@@ -350,5 +349,32 @@ mod test {
             ..quest(57)
         };
         assert_eq!(condition_line(&disabled_only, speech), None);
+    }
+
+    /// The strip follows the journal, not the character record: a change to
+    /// the journal redraws it with no `CharacterInfo` anywhere. The proof is a
+    /// strip left over from before, which only a redraw tears down. That needs
+    /// no descriptor; with none loaded, nothing new is drawn.
+    #[test]
+    fn a_journal_change_redraws_the_strip() {
+        let mut app = hud_app();
+        // The first frames draw once for everything that is new; a quiet one
+        // does not draw.
+        for _ in 0..2 {
+            app.update();
+        }
+        let old = app.world_mut().spawn(QuestStrip).id();
+        app.update();
+        assert!(
+            app.world().get_entity(old).is_ok(),
+            "nothing changed, yet the strip was redrawn"
+        );
+
+        app.world_mut().resource_mut::<QuestJournal>().active = Some(vec![quest(57)]);
+        app.update();
+        assert!(
+            app.world().get_entity(old).is_err(),
+            "the journal changed, yet the strip stayed"
+        );
     }
 }
