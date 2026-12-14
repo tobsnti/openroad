@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use packets::agent::ingame::{CharacterPointsUpdate, TeleportRequest, TeleportResponse};
-use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
+use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, SelectEntityRequest};
 use packets::Packet;
 use server::refdata::RefData;
 use server::store::{login, Character, MemoryStore, Position, Store};
@@ -35,6 +35,13 @@ const NPCPOS: &str = "2031\t25000\t1009.54\t0.0\t1902.64\r\n\
                       2011\t24993\t362.29999\t72.480003\t1761.33\r\n\
                       2003\t25000\t332.73001\t0.0\t1406.7\r\n";
 
+/// The soldier EM1, one of the two guides that the original gives service
+/// 0x1E by their code name [V original server].
+/// Fortresses Jangan and Bijeokdan (`siegefortress.txt:1,3`), those of the
+/// smith and the ferry.
+const FORTRESSES: &str = "1\t1\tFORTRESS_JANGAN\t?\tSN_FORTRESS_JANGAN\tGATE_CH\t0\t300\t30\t25\t63\t1000000\tetc\\fort_jangan.ddj\tNPC_CH_FORTRESS_OFFICIAL\n\
+                           1\t6\tFORTRESS_BIJEOKDAN\t?\tSN_FORTRESS_BIJEOKDAN\tGATE_CH\t1\t200\t15\t20\t96\t500000\tetc\\fort_bijeokdan.ddj\tNPC_KT_FORTRESS_OFFICIAL\n";
+
 const SOLDIER: u32 = 2031;
 const FERRY: u32 = 2011;
 const SMITH: u32 = 2003;
@@ -46,6 +53,17 @@ fn by_the_soldier() -> Position {
         x: 976.0,
         y: -6.0,
         z: 1834.0,
+        heading: 0,
+    }
+}
+
+/// By the smith, 67 from him.
+fn by_the_smith() -> Position {
+    Position {
+        region: 25000,
+        x: 400.0,
+        y: 0.0,
+        z: 1400.0,
         heading: 0,
     }
 }
@@ -89,21 +107,42 @@ fn hero(level: u8, gold: u64, position: Position) -> Character {
 }
 
 /// `hero` in the game, in a world of the teleporters above and their NPCs
-/// (1/2/2) and the player model 1907; what its client was sent and what was
-/// reported so far is dropped.
+/// (1/2/2), with the fortresses of the user's data (col 55), and the player
+/// model 1907; what its client was sent and what was reported so far is
+/// dropped.
 fn entered(hero: Character) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
-    let model = |id: u32, tid: [&str; 3], speeds: (&str, &str)| {
+    let model = |id: u32, name: &str, tid: [&str; 3], speeds: (&str, &str), fortress: &str| {
         let mut row = vec![String::from("0"); 60];
-        (row[1], row[9], row[10], row[11]) =
-            (id.to_string(), tid[0].into(), tid[1].into(), tid[2].into());
+        (row[1], row[2], row[9], row[10], row[11]) = (
+            id.to_string(),
+            name.into(),
+            tid[0].into(),
+            tid[1].into(),
+            tid[2].into(),
+        );
         (row[46], row[47]) = (speeds.0.into(), speeds.1.into());
+        row[55] = fortress.into();
         row.join("\t")
     };
-    refdata.add_characters(&model(1907, ["1", "1", "0"], ("16", "50")));
-    for npc in [SOLDIER, 2037, FERRY, SMITH] {
-        refdata.add_characters(&model(npc, ["1", "2", "2"], ("0", "0")));
+    let player = model(
+        1907,
+        "CHAR_CH_MAN_ADVENTURER",
+        ["1", "1", "0"],
+        ("16", "50"),
+        "xxx",
+    );
+    refdata.add_characters(&player);
+    for (npc, name, fortress) in [
+        (SOLDIER, "NPC_CH_SOLDIER_EM1", "xxx"),
+        (2037, "NPC_CH_SOLDIER_SO1", "xxx"),
+        (FERRY, "NPC_CH_FERRY", "FORTRESS_BIJEOKDAN"),
+        (SMITH, "NPC_CH_SMITH", "FORTRESS_JANGAN"),
+    ] {
+        let row = model(npc, name, ["1", "2", "2"], ("0", "0"), fortress);
+        refdata.add_characters(&row);
     }
+    refdata.add_fortresses(FORTRESSES);
     refdata.add_npcs(NPCPOS);
     refdata.add_teleports([TELEPORTERS, LINKS, ""]);
     let mut store = MemoryStore::default();
@@ -225,9 +264,10 @@ fn a_soldier_sends_a_character_to_the_soldier_it_links_to() {
 }
 
 /// The original's checks, each with its code [V original server]: an id that
-/// names nothing is not answered; the smith is no teleporter (3); no link to
-/// Jangan's gate (2); below the link's level floor (0x1C15); no portal (2);
-/// no saved point (0x1C21) or no such choice (2); an unknown kind (0x1C0F).
+/// names nothing is not answered; the smith, 772 away, is out of reach (4)
+/// before his services count; no link to Jangan's gate (2); below the link's
+/// level floor (0x1C15); no portal (2); no saved point (0x1C21) or no such
+/// choice (2); an unknown kind (0x1C0F).
 #[test]
 fn a_teleporter_refuses_as_the_original_does() {
     let (mut world, s, _) = entered(hero(30, 100, by_the_soldier()));
@@ -240,7 +280,7 @@ fn a_teleporter_refuses_as_the_original_does() {
         reason: Reason::NotHandled,
     };
     assert_eq!(world.take_events(), [unanswered]);
-    assert_eq!(ask(&mut world, s, smith, 2, Some(44), None), refused(3));
+    assert_eq!(ask(&mut world, s, smith, 2, Some(44), None), refused(4));
     assert_eq!(ask(&mut world, s, soldier, 2, Some(1), None), refused(2));
     assert_eq!(
         ask(&mut world, s, soldier, 2, Some(43), None),
@@ -254,6 +294,53 @@ fn a_teleporter_refuses_as_the_original_does() {
     assert_eq!(ask(&mut world, s, soldier, 5, None, Some(7)), refused(2));
     assert_eq!(ask(&mut world, s, soldier, 4, None, None), refused(0x1C0F));
     assert!(world.take_events().is_empty());
+}
+
+/// In reach, the smith offers none of the teleport services: 3, as for an
+/// entity that is no NPC [V original server].
+#[test]
+fn a_teleporter_needs_a_teleport_service() {
+    let (mut world, s, _) = entered(hero(30, 100, by_the_smith()));
+    let smith = npc(&world, SMITH);
+    assert_eq!(ask(&mut world, s, smith, 2, Some(44), None), refused(3));
+}
+
+/// Selecting an NPC answers with its services as the original writes them
+/// [V original server]: the soldier EM1 offers 8 for its links and 0x1E as a
+/// guide, the ferry 8; the smith, who owns no teleport point, what the vSRO
+/// server sent for him. The ferry's and the smith's fortresses are listed, so
+/// the two bytes the client reads for them follow.
+#[test]
+fn a_teleporters_selection_offers_its_services() {
+    for (at, model, offered, fortress) in [
+        (by_the_soldier(), SOLDIER, &[0x08, 0x1E][..], &[][..]),
+        (by_the_ferry(), FERRY, &[0x08][..], &[0, 0][..]),
+        (
+            by_the_smith(),
+            SMITH,
+            &[0x01, 0x02, 0x04, 0x20][..],
+            &[0, 0][..],
+        ),
+    ] {
+        let (mut world, s, _) = entered(hero(30, 100, at));
+        let uid = npc(&world, model);
+        let select = SelectEntityRequest { unique_id: uid };
+        send(&mut world, s, Packet::SelectEntityRequest(select));
+        let count = [u8::try_from(offered.len()).unwrap()];
+        let answer = [
+            &[1][..],
+            &uid.to_le_bytes(),
+            &[0],
+            &count,
+            offered,
+            &[0],
+            fortress,
+        ];
+        let answer = answer.concat();
+        let frames = world.take_frames(s).into_iter();
+        let frames: Vec<_> = frames.map(|f| (f.opcode, f.body.to_vec())).collect();
+        assert_eq!(frames, [(0xB045, answer)]);
+    }
 }
 
 /// From the town's start point the soldier is 485 away, past the 300 an NPC
