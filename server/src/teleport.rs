@@ -11,7 +11,9 @@
 //! all, the vSRO server sent the client its state board (0x30D2) empty; so
 //! does this server, which sets no states yet.
 
-use packets::agent::ingame::{CharacterPointsUpdate, StateBoard, TeleportResponse};
+use packets::agent::ingame::{
+    CharacterPointsUpdate, StateBoard, TeleportRecallResponse, TeleportResponse,
+};
 use packets::agent::prelude::GameReset;
 use packets::Packet;
 use sro_textdata::teleport::TeleportTable;
@@ -23,10 +25,11 @@ use crate::refdata::CharacterRef;
 use crate::store::{Character, Position};
 use crate::world::{Phase, Reason, SessionId, World};
 
-/// The original server's answers to 0x705A, by the re-team's reading of its
-/// GameServer [V original server] (decision 0028, addendum): 1 on the way to
-/// a teleport, the others refuse.
+/// The original server's answers to 0x705A and 0x7059, by the re-team's
+/// reading of its GameServer [V original server] (decision 0028, addendum):
+/// 1 on the way to a teleport, the others refuse.
 const ACCEPTED: u16 = 1;
+const NO_OBJECT: u16 = 0;
 const NO_TARGET: u16 = 2;
 const NO_TELEPORTER: u16 = 3;
 const TOO_FAR: u16 = 4;
@@ -54,14 +57,18 @@ const TELEPORT_SERVICES: [u8; 4] = [0x08, 0x09, 0x1C, 0x1E];
 /// column, so this one value stands here (studio decision 0029).
 const MOUNTAIN_GATE_POINT: u32 = 160;
 
+/// A gate building becomes a return point (0x7059) only with this service
+/// [V original server].
+const RETURN_POINT_SERVICE: u8 = 0x07;
+
 /// Up to this level a teleport costs nothing: the original compares a field
 /// of the character with 20, likely its level [S].
 const FREE_UP_TO_LEVEL: u8 = 20;
 
-/// Where kind 1 and the death window send a character: its return point.
-/// Until a character keeps one, that is Jangan's gate (teleportdata id 1),
-/// the start town of the Chinese characters (decision 0028 E5) [U].
-const RETURN_POINT: u32 = 1;
+/// The return point of a character that has designated none: Jangan's gate
+/// building, in the start town of the Chinese characters (decision 0028 E5)
+/// [U]. Migration 0004 gives it to the characters stored before.
+pub const FIRST_RETURN_POINT: u32 = 2094;
 
 /// Player `uid`, in the game, leaves for `destination` (its heading stays).
 /// Whoever sees the character is told it left (0x3016); its own client is
@@ -131,7 +138,7 @@ pub(crate) fn reset_complete(
 /// character's return scroll works it is 0x1C14; anything but an NPC or a
 /// gate building is 3, one out of reach 4, one without a teleport service
 /// ([`TELEPORT_SERVICES`]) 3. Then the kind:
-/// - 1 goes to the return point, for nothing.
+/// - 1 goes to the character's return point ([`designate`]), for nothing.
 /// - 2 goes to a teleporter linked from this one (else 2), for the link's fee
 ///   above level 20 (0x1C07 when the gold is short), within the link's level
 ///   floor (0x1C15). The table carries no ceiling, and every type-1 link of
@@ -211,10 +218,57 @@ pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> 
     Ok(())
 }
 
-/// Where the return point puts a character (kind 1 and the death window), if
-/// the user's data places it.
-pub(crate) fn return_point(table: &TeleportTable) -> Option<Position> {
-    arrival(table, RETURN_POINT)
+/// 0x7059: the character keeps gate building `teleport_unique_id` as its
+/// return point, by the building's ref, and is answered `01`. The original
+/// refuses with `02` and a code, checked in this order [V original server]:
+/// 0 for an id that names nothing, 3 for anything but a gate building (an
+/// NPC teleporter too), 4 beyond the building's reach, and 3 for a building
+/// without service 7 ([`services`]), all but the seven town gates in the
+/// user's data. Between the last two the original checks the building's
+/// type ids (Bionic 0, 4/1), which every building placed here has.
+pub(crate) fn designate(
+    world: &mut World,
+    session: SessionId,
+    packet: Packet,
+) -> Result<(), Reason> {
+    let Packet::TeleportRecallRequest(request) = packet else {
+        unreachable!("0x7059 decodes to TeleportRecallRequest");
+    };
+    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
+        return Err(Reason::NotHandled);
+    };
+    let id = request.teleport_unique_id;
+    let at = world
+        .player(uid)
+        .expect("a character in the game has a player")
+        .character
+        .position;
+    let table = world.refdata().teleports();
+    let building = match (world.gate(id), teleporter(world, id)) {
+        (_, None) => Err(NO_OBJECT),
+        (None, _) => Err(NO_TELEPORTER),
+        (Some(gate), _) if combat::distance(at, gate.position) > GATE_REACH => Err(TOO_FAR),
+        (Some(gate), _) if !services(table, gate.ref_id).contains(&RETURN_POINT_SERVICE) => {
+            Err(NO_TELEPORTER)
+        }
+        (Some(gate), _) => Ok(gate.ref_id),
+    };
+    let answer = match building {
+        Ok(building) => {
+            let player = world.player_mut(uid).expect("checked above");
+            player.character.return_point = building;
+            TeleportRecallResponse::Success
+        }
+        Err(code) => TeleportRecallResponse::Failure(code),
+    };
+    world.send(session, Packet::TeleportRecallResponse(answer));
+    Ok(())
+}
+
+/// Where character `c`'s return point puts it (kind 1, the death window, the
+/// return scroll), if the user's data places the teleporter of its building.
+pub(crate) fn return_point(table: &TeleportTable, c: &Character) -> Option<Position> {
+    arrival(table, point(table, c.return_point)?)
 }
 
 /// Where teleport point `id` puts a character, by the user's data; `start`
@@ -300,7 +354,7 @@ fn route(
     choice: Option<u8>,
 ) -> Result<(u32, u64), u16> {
     match kind {
-        1 => Ok((RETURN_POINT, 0)),
+        1 => Ok((point(table, c.return_point).ok_or(NO_TARGET)?, 0)),
         2 => {
             let destination = destination.expect("kind 2 carries its destination");
             let link = id

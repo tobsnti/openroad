@@ -11,9 +11,10 @@ use server::refdata::RefData;
 use server::store::{login, Character, Item, MemoryStore, Position, Store};
 use server::world::{Event, Phase, Reason, SessionId, World};
 
-/// Jangan's gate, the return point, and the soldier EM1
-/// (`teleportdata.txt:1,36`).
+/// Jangan's and Donwhang's gates and the soldier EM1
+/// (`teleportdata.txt:1,2,36`).
 const TELEPORTERS: &str = "1\t1\tGATE_CH\t2094\tSN_ZONE_22001\t25000\t969\t0\t1369\t150\t1\t0\t1\n\
+     1\t2\tGATE_WC\t2095\tSN_ZONE_22002\t26265\t957\t-80\t1508\t200\t1\t0\t1\n\
      1\t42\tGATE_NPC_CH_SOLDIER_EM1\t2031\tSN_ZONE_13002\t25000\t976\t-6\t1834\t60\t0\t0\t1\n";
 
 /// Where the user's data puts the soldier EM1 (`npcpos.txt:7`).
@@ -36,8 +37,8 @@ fn scroll_row() -> String {
     row.join("\t")
 }
 
-/// Hero by the soldier EM1 with the scrolls, in the game; what its client was
-/// sent so far is dropped.
+/// Hero by the soldier EM1 with the scrolls, in the game, its return point
+/// Donwhang's gate; what its client was sent so far is dropped.
 fn entered() -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
     let model = |id: u32, tid: [&str; 3], speeds: [&str; 2]| {
@@ -78,6 +79,7 @@ fn entered() -> (World, SessionId, u32) {
             z: 1834.0,
             heading: 0,
         },
+        return_point: 2095,
         equipment: Vec::new(),
         avatar: Vec::new(),
         bag: vec![Item {
@@ -148,8 +150,8 @@ fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
 
 /// As at the vSRO server (2026-08-17 14:57:51, `0x30bf.log:292`,
 /// `0xb04c.log:25`, `0x305c.log:6`): scroll state 1, the use with the four
-/// left, the effect; and 30000 ms (900 steps) later the teleport to Jangan's
-/// gate, which begins with the state board.
+/// left, the effect; and 30000 ms (900 steps) later the teleport to the
+/// return point, Donwhang's gate, which begins with the state board.
 #[test]
 fn a_return_scroll_takes_its_user_home_after_its_param1() {
     let (mut world, s, uid) = entered();
@@ -168,7 +170,7 @@ fn a_return_scroll_takes_its_user_home_after_its_param1() {
     let left = frames(&mut world, s);
     let ends = (left.first().unwrap(), left.last().unwrap());
     assert_eq!((ends.0 .0, ends.1 .0), (0x30D2, 0x34B5));
-    assert_eq!(ends.1 .1, 25000u16.to_le_bytes());
+    assert_eq!(ends.1 .1, 26265u16.to_le_bytes());
 }
 
 /// While the scroll works, a teleporter answers 0x1C14, the original's code

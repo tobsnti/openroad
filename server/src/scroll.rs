@@ -50,7 +50,8 @@ pub(crate) fn tend(world: &mut World) {
         .collect();
     for uid in due {
         world.player_mut(uid).expect("listed above").scroll_due = None;
-        if let Some(to) = teleport::return_point(world.refdata().teleports()) {
+        let c = &world.player(uid).expect("listed above").character;
+        if let Some(to) = teleport::return_point(world.refdata().teleports(), c) {
             teleport::start(world, uid, to);
         }
     }

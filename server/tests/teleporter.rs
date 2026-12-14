@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use packets::agent::ingame::{CharacterPointsUpdate, TeleportRequest, TeleportResponse};
+use packets::agent::ingame::{
+    CharacterPointsUpdate, TeleportRecallRequest, TeleportRequest, TeleportResponse,
+};
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, SelectEntityRequest};
 use packets::Packet;
 use server::refdata::RefData;
@@ -100,6 +102,7 @@ fn hero(level: u8, gold: u64, position: Position) -> Character {
         masteries: Vec::new(),
         skills: Vec::new(),
         position,
+        return_point: 2094,
         equipment: Vec::new(),
         avatar: Vec::new(),
         bag: Vec::new(),
@@ -396,4 +399,20 @@ fn kind_1_goes_to_the_return_point() {
     );
     let at = arrived(&mut world, s);
     assert_eq!((at.region, at.x, at.y, at.z), (25000, 969.0, 0.0, 1369.0));
+}
+
+/// An NPC teleporter is no return point: 0x7059 at the soldier is refused
+/// with 3, as the original refuses anything but a gate building
+/// [V original server].
+#[test]
+fn a_soldier_is_no_return_point() {
+    let (mut world, s, uid) = entered(hero(30, 100, by_the_soldier()));
+    let request = TeleportRecallRequest {
+        teleport_unique_id: npc(&world, SOLDIER),
+    };
+    send(&mut world, s, Packet::TeleportRecallRequest(request));
+    let frames = world.take_frames(s).into_iter();
+    let frames: Vec<_> = frames.map(|f| (f.opcode, f.body.to_vec())).collect();
+    assert_eq!(frames, [(0xB059, vec![2, 3, 0])]);
+    assert_eq!(world.player(uid).unwrap().character.return_point, 2094);
 }

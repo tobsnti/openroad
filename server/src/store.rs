@@ -47,6 +47,9 @@ pub struct Character {
     /// The skills it has learned, by skilldata id.
     pub skills: Vec<u32>,
     pub position: Position,
+    /// The gate building it returns to, by its ref, as the original keeps it
+    /// (0x7059, decision 0028).
+    pub return_point: u32,
     /// The items the character wears: inventory slot (0 to 12) and itemdata
     /// ref, and the avatar items it wears: avatar slot and ref. Static for
     /// now: nothing moves an item yet, and the PostgreSQL store does not keep
@@ -307,6 +310,7 @@ mod tests {
                 z: 1419.0,
                 heading: 0,
             },
+            return_point: 2094,
             equipment: Vec::new(),
             avatar: Vec::new(),
             bag: Vec::new(),

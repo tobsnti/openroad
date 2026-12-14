@@ -90,9 +90,11 @@ pub(crate) fn get_up(world: &mut World, session: SessionId, packet: Packet) -> R
     let Some(Phase::Game { uid, .. }) = world.phase(session) else {
         return Err(Reason::NotHandled);
     };
-    let dead = world.player(uid).is_some_and(|p| p.dead);
-    let to = teleport::return_point(world.refdata().teleports());
-    let (true, GetUpRequest::RETURN_TO_TOWN, Some(to)) = (dead, request.option, to) else {
+    let player = world
+        .player(uid)
+        .expect("a character in the game has a player");
+    let to = teleport::return_point(world.refdata().teleports(), &player.character);
+    let (true, GetUpRequest::RETURN_TO_TOWN, Some(to)) = (player.dead, request.option, to) else {
         return Err(Reason::NotHandled);
     };
     let player = world.player_mut(uid).expect("checked above");

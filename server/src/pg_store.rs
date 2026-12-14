@@ -15,7 +15,7 @@ use crate::store::{
 
 /// The migrations in order. A version once applied is never edited; a change
 /// is a new version.
-const MIGRATIONS: [(i32, &str); 3] = [
+const MIGRATIONS: [(i32, &str); 4] = [
     (
         1,
         include_str!("../migrations/0001_accounts_and_characters.sql"),
@@ -25,6 +25,7 @@ const MIGRATIONS: [(i32, &str); 3] = [
         3,
         include_str!("../migrations/0003_skills_and_max_level.sql"),
     ),
+    (4, include_str!("../migrations/0004_return_point.sql")),
 ];
 
 /// Characters with their items, and each account's storage. Nothing changes a
@@ -147,7 +148,7 @@ fn read_characters(
     let rows = client.query(
         "SELECT id, name, ref_id, scale, level, max_level, exp, skill_exp, gold,
                 skill_points, strength, intellect, stat_points, hp, mp, inventory_size,
-                region, x, y, z, heading
+                region, x, y, z, heading, return_point
          FROM characters WHERE account_id = $1 ORDER BY id",
         &[&account],
     )?;
@@ -218,6 +219,7 @@ fn read_characters(
                     z: r.get("z"),
                     heading: wire(r.get::<_, i32>("heading")),
                 },
+                return_point: wire(r.get::<_, i64>("return_point")),
                 equipment: worn(equipment),
                 avatar: worn(carried(true).collect()),
                 bag,
@@ -262,9 +264,9 @@ fn insert_character(
         .query_one(
             "INSERT INTO characters (account_id, name, ref_id, scale, level, exp, skill_exp,
                  gold, skill_points, strength, intellect, stat_points, hp, mp,
-                 inventory_size, region, x, y, z, heading, max_level)
+                 inventory_size, region, x, y, z, heading, max_level, return_point)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-                 $16, $17, $18, $19, $20, $21)
+                 $16, $17, $18, $19, $20, $21, $22)
              RETURNING id",
             &[
                 &account,
@@ -288,6 +290,7 @@ fn insert_character(
                 &at.z,
                 &i32::from(at.heading),
                 &i16::from(c.max_level),
+                &i64::from(c.return_point),
             ],
         )?
         .get(0);
@@ -304,7 +307,7 @@ fn update_character(tx: &mut impl GenericClient, c: &Character) -> Result<bool, 
         "UPDATE characters SET ref_id = $2, scale = $3, level = $4, exp = $5, skill_exp = $6,
              gold = $7, skill_points = $8, strength = $9, intellect = $10, stat_points = $11,
              hp = $12, mp = $13, inventory_size = $14, region = $15, x = $16, y = $17, z = $18,
-             heading = $19, max_level = $20
+             heading = $19, max_level = $20, return_point = $21
          WHERE name = $1 RETURNING id",
         &[
             &c.name,
@@ -327,6 +330,7 @@ fn update_character(tx: &mut impl GenericClient, c: &Character) -> Result<bool, 
             &at.z,
             &i32::from(at.heading),
             &i16::from(c.max_level),
+            &i64::from(c.return_point),
         ],
     )?;
     let Some(row) = row else {
