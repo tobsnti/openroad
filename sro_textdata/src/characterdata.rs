@@ -110,6 +110,15 @@ enum ChardataFields {
     InventorySize = 61,
     CanBeVehicle = 66,
     CanControl = 67,
+    // RefObjChar PD(71), PAR(73), ER(75), BR(76): physical defence, physical
+    // absorption in percent, parry ratio and block ratio, what a hit on the
+    // character reckons with; MD(72) and MAR(74) are the magical pair. Plain
+    // integers in all 13,685 rows of the user's data: MOB_CH_MANGNYANG 7 / 1 /
+    // 27 / 0, and 939 of the 7,261 monster rows have a block ratio.
+    Pd = 71,
+    Par = 73,
+    Er = 75,
+    Br = 76,
     // RefObjChar ExpToGive, the base of what killing the monster gives. For
     // a normal monster it equals leveldata col 5 at its level (Mangnyang 24
     // at 1, Yeoha 235 at 10, Chakji 470 at 20); col 80 is a packed value
@@ -157,6 +166,22 @@ impl Deref for CharacterData {
 
     fn deref(&self) -> &Self::Target {
         &self.0
+    }
+}
+
+/// How many times its row's MaxHP a monster has, by the rarity byte its spawn
+/// carries: 2 for rarity 1, 20 for 4, 100 for 5, 4 for 6 and 30 for 7; the
+/// others keep the row's HP [V original server]. The party bit (0x10) is
+/// masked off, so a party monster takes its class's factor [S]. The original
+/// multiplies by 10 more under a condition not yet resolved [U]; this does not.
+pub fn hp_factor(rarity: u8) -> u32 {
+    match rarity & !0x10 {
+        1 => 2,
+        4 => 20,
+        5 => 100,
+        6 => 4,
+        7 => 30,
+        _ => 1,
     }
 }
 
@@ -287,6 +312,26 @@ impl CharacterDataRow {
             .parse()
             .ok()?;
         (exp > 0).then_some(exp)
+    }
+
+    /// RefObjChar `PD` (col 71), or `None` when the column is missing.
+    pub fn physical_defence(&self) -> Option<u32> {
+        self.0.get(ChardataFields::Pd as usize)?.parse().ok()
+    }
+
+    /// RefObjChar `PAR` (col 73) in percent, or `None` when missing.
+    pub fn physical_absorption(&self) -> Option<u32> {
+        self.0.get(ChardataFields::Par as usize)?.parse().ok()
+    }
+
+    /// RefObjChar `ER` (col 75), or `None` when the column is missing.
+    pub fn parry_ratio(&self) -> Option<u32> {
+        self.0.get(ChardataFields::Er as usize)?.parse().ok()
+    }
+
+    /// RefObjChar `BR` (col 76), or `None` when the column is missing.
+    pub fn block_ratio(&self) -> Option<u32> {
+        self.0.get(ChardataFields::Br as usize)?.parse().ok()
     }
 
     /// How long this body stays prone after a knockdown (RefObjChar
@@ -480,6 +525,39 @@ mod test {
             CharacterDataRow(vec![String::new(); 60]).exp_to_give(),
             None
         );
+    }
+
+    #[test]
+    fn the_defences_are_columns_71_73_75_and_76() {
+        let mut fields = vec![String::new(); 105];
+        for (at, value) in [
+            (71, "7"),
+            (72, "10"),
+            (73, "1"),
+            (74, "2"),
+            (75, "27"),
+            (76, "40"),
+        ] {
+            fields[at] = value.to_string();
+        }
+        let row = CharacterDataRow(fields);
+        let read = (
+            row.physical_defence(),
+            row.physical_absorption(),
+            row.parry_ratio(),
+            row.block_ratio(),
+        );
+        assert_eq!(read, (Some(7), Some(1), Some(27), Some(40)));
+        let short = CharacterDataRow(vec![String::new(); 60]);
+        assert_eq!(short.physical_defence(), None);
+        assert_eq!(short.block_ratio(), None);
+    }
+
+    #[test]
+    fn a_rarity_multiplies_the_hp_by_its_factor() {
+        let factors: Vec<u32> = (0..=8).map(hp_factor).collect();
+        assert_eq!(factors, [1, 2, 1, 1, 20, 100, 4, 30, 1]);
+        assert_eq!(hp_factor(0x11), 2);
     }
 
     fn recover_row(raw: &str) -> CharacterDataRow {
