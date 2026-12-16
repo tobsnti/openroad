@@ -111,9 +111,12 @@ pub struct Player {
     pub cures: Vec<Cure>,
     /// The step from which it may drink the next HP and MP potion.
     pub reuse_at: [u64; 2],
-    /// Each skill's critical counter in this session ([`crate::damage::critical`]);
+    /// Each skill's critical counter in this session ([`crate::damage::comes_up`]);
     /// that it starts anew with each session is [S].
     pub criticals: HashMap<u32, i32>,
+    /// Each skill's block counter, kept as the critical counters are: started
+    /// at the BR of the first monster with one that the skill hits [S].
+    pub blocks: HashMap<u32, i32>,
 }
 
 /// A walk in world coordinates (it may cross regions): from where, to where,

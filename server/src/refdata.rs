@@ -79,6 +79,8 @@ pub struct MonsterRef {
     pub defense: f32,
     pub absorption: f32,
     pub parry: f32,
+    /// Its BR, column 76: the chance in percent that it blocks a hit.
+    pub block: i32,
 }
 
 /// A weapon's basic attack, as skilldata and itemdata hold it.
@@ -418,6 +420,10 @@ impl RefData {
             defense: row.physical_defence().map_or(0.0, |v| v as f32),
             absorption: row.physical_absorption().map_or(0.0, |v| v as f32),
             parry: row.parry_ratio().map_or(0.0, |v| v as f32),
+            block: row
+                .block_ratio()
+                .and_then(|v| i32::try_from(v).ok())
+                .unwrap_or(0),
         })
     }
 

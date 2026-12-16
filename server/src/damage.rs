@@ -12,9 +12,12 @@
 //! the STR balance multiply what is left. Every step stays in single
 //! precision, as in the original.
 //!
-//! Not modelled yet: the block of monsters with BR, imbues, the target's part
-//! of the critical chance, skills other than the basic attacks, and magical
-//! attacks, which this reckons as physical.
+//! A monster with a BR blocks with that chance, drawn as a critical is: after
+//! the critical, from a counter of its own. A blocked hit deals nothing.
+//!
+//! Not modelled yet: imbues, the target's part of the critical chance, skills
+//! other than the basic attacks, and magical attacks, which this reckons as
+//! physical.
 
 use fastrand::Rng;
 
@@ -47,7 +50,7 @@ pub(crate) struct Hitter {
     /// The basic attack's share and the passive skills' 'dru', in percent.
     pub percent: f32,
     pub bonus: f32,
-    /// The chance of a critical ([`critical`]).
+    /// The chance of a critical ([`comes_up`]).
     pub critical: i32,
 }
 
@@ -70,20 +73,21 @@ pub(crate) fn hitter(c: &Character, basic: &BasicAttack, refdata: &RefData) -> H
     }
 }
 
-/// Whether the next hit with a skill is critical, `counter` that skill's
-/// counter in this session, which starts at the hitter's `chance`: a draw of
-/// 0 to 100 at or under the counter is. A critical then takes 100 off the
+/// Whether a chance of `chance` percent comes up for the next hit with a
+/// skill: the original's draw for a critical and for a block. `counter` is
+/// that skill's counter for it in this session, started at the chance: a draw
+/// of 0 to 100 at or under the counter comes up. That takes 100 off the
 /// counter, and every hit adds `chance`, so over any run one hit in
-/// 100 / `chance` is critical, give or take one. Without a chance none is
+/// 100 / `chance` comes up, give or take one. Without a chance nothing does
 /// [S]: re-team's reading leaves it open, and 31 captured hits without CHR
-/// had none.
-pub(crate) fn critical(counter: &mut i32, chance: i32, rng: &mut Rng) -> bool {
+/// had no critical.
+pub(crate) fn comes_up(counter: &mut i32, chance: i32, rng: &mut Rng) -> bool {
     if chance <= 0 {
         return false;
     }
-    let critical = (rng.u32(..=RAND_MAX) % 101) as i32 <= *counter;
-    *counter += if critical { chance - 100 } else { chance };
-    critical
+    let up = (rng.u32(..=RAND_MAX) % 101) as i32 <= *counter;
+    *counter += if up { chance - 100 } else { chance };
+    up
 }
 
 /// The amount of one hit of `h` on `target`.
@@ -310,11 +314,11 @@ mod tests {
             let mut rng = Rng::with_seed(seed);
             for (n, seen) in [(3956, 40), (2825, 29)] {
                 let mut v = 1;
-                let count = (0..n).filter(|_| critical(&mut v, 1, &mut rng)).count();
+                let count = (0..n).filter(|_| comes_up(&mut v, 1, &mut rng)).count();
                 assert!((seen - 1..=seen).contains(&count), "{seed}: {count} of {n}");
             }
             let mut v = 0;
-            assert!(!(0..1000).any(|_| critical(&mut v, 0, &mut rng)));
+            assert!(!(0..1000).any(|_| comes_up(&mut v, 0, &mut rng)));
         }
     }
 }

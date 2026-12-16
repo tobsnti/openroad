@@ -1049,6 +1049,60 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
     );
 }
 
+/// MOB_TK_BONEGENERAL as the user's data holds it (characterdata_5000.txt:1640:
+/// level 80, 14614 HP, PD 838, PAR 80, ER 157, BR 20) blocks the hero's hits
+/// by its BR: one in five, drawn from a counter as a critical is, so 40 of the
+/// first 200 give or take one. A blocked hit is arm 2 alone, and the HP the
+/// selecting client is told drops by the other hits only.
+#[test]
+fn a_monster_blocks_one_hit_in_a_hundred_over_its_br() {
+    let mut refdata = hero_model();
+    let model = [(1, "3809"), (9, "1"), (10, "2"), (11, "1"), (12, "1")];
+    let values = [
+        (57, "80"),
+        (59, "14614"),
+        (71, "838"),
+        (73, "80"),
+        (75, "157"),
+        (76, "20"),
+    ];
+    refdata.add_characters(&row(80, &[&model[..], &values[..]].concat()));
+    refdata.add_npcs("3809\t25000\t979.0\t0.0\t1419.0\r\n");
+    let mut shard = armed(refdata, hero());
+    let (s, _) = enter(&mut shard);
+    let world = &mut shard.0;
+    let mob = world.monsters().next().unwrap().0;
+    let select = SelectEntityRequest { unique_id: mob };
+    send(world, s, Packet::SelectEntityRequest(select));
+    frames(world, s);
+    send(world, s, attack(mob));
+    let (mut hp, mut hits, mut blocked) = (14614u32, 0, 0);
+    while hits < 200 {
+        for (op, body) in frames(world, s) {
+            match Packet::deserialize(op, body).unwrap() {
+                Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+                    kind: ActionKind::Attack { damage: Some(d) },
+                    ..
+                }) => {
+                    for hit in &d.entities[0].hits {
+                        match hit.effect {
+                            HitEffect::Damage { value, .. } => hp -= value.amount,
+                            HitEffect::NoPayload { arm: 2 } => blocked += 1,
+                            other => panic!("{other:?}"),
+                        }
+                        assert!(!hit.killing_blow);
+                        hits += 1;
+                    }
+                }
+                Packet::EntityBarsUpdate(bars) => assert_eq!(bars.hp, Some(hp)),
+                _ => {}
+            }
+        }
+        world.step();
+    }
+    assert!((39..=41).contains(&blocked), "{blocked} of {hits}");
+}
+
 /// A client that has not selected the monster is not told its HP.
 #[test]
 fn only_a_selecting_client_is_told_the_hp() {
