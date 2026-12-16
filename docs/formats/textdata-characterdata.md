@@ -23,6 +23,10 @@ RefObjCommon schema itemdata uses (see `itemdata` handling in
 | 57 | Lvl | RefObjChar tail; 0 for NPCs |
 | 58 | CharGender | 2 on monsters (neutral) |
 | 59 | MaxHP | 0 for NPCs |
+| 71 | PD | physical defence; 7 on `MOB_CH_MANGNYANG` |
+| 73 | PAR | physical absorption in percent; 1 |
+| 75 | ER | parry ratio; 27 |
+| 76 | BR | block ratio; 0 (939 of 7,261 monster rows have one) |
 
 Verification samples (Media.pk2, v1.188): `MOB_CH_MANGNYANG` id 1933, lvl 1,
 MaxHP 54; `MOB_CH_TIGERWOMAN` id 1954, lvl 20, MaxHP 598720, rarity 3;
@@ -34,9 +38,12 @@ Rarity census across all `MOB_*` rows (all split files): 0 ×6924, 1 ×77,
 3 ×627, 4 ×1, 6 ×105, 7 ×91, 8 ×86. The 6/7/8 → `tw_icon_*` badge mapping in
 the target window is provisional; the spawn packet also carries a per-instance
 rarity byte (see `packets/src/agent/entity_spawn.rs`), which go-sro fills from
-this column.
+this column. A monster's HP is MaxHP times `hp_factor` of that byte: ×2 for 1,
+×20 for 4, ×100 for 5, ×4 for 6, ×30 for 7, the rest ×1.
 
 Consumers: `CharacterDataRow::{name_key, type_ids, rarity, resource_path,
-level, max_hp}`. Level and MaxHP drive the target window's level-gap gem and
-monster HP bar (`client/src/plugins/hud/target_window.rs`) — current HP then
-follows `EntityBarsUpdate` (0x3057).
+level, max_hp, physical_defence, physical_absorption, parry_ratio,
+block_ratio}`. The last four are what a hit on a monster reckons with.
+Level and MaxHP drive the target window's level-gap gem and monster HP bar
+(`client/src/plugins/hud/target_window.rs`) — current HP then follows
+`EntityBarsUpdate` (0x3057).
