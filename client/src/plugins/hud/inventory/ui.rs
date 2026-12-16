@@ -155,8 +155,9 @@ const PET_SUMMONED_TINT: Color = Color::srgb(0.36, 0.9, 0.45);
 /// Screen anchoring of the whole window (right edge, like the vanilla client).
 const WINDOW_RIGHT: f32 = 24.0;
 const WINDOW_TOP: f32 = 60.0;
-/// Gap between the inventory and equipment panels.
-const PANEL_GAP: f32 = 4.0;
+/// Gap between the inventory and equipment panels: `GDR_EQUIPMENT` starts at
+/// x 198, 9 after `GDR_INVENTORY`'s 13 + 176 (`ifmainpopup.txt:131,150`).
+const PANEL_GAP: f32 = 9.0;
 
 // resinfo/ifinventory.txt
 /// GDR_INVENTORY_FRAME Rect "0,0,176,308" + the 28px tall downbox below it.
@@ -238,11 +239,17 @@ const EQUIP_SLOTS: [(u8, f32, f32, &str); 13] = [
 const TAB_W: f32 = 52.0;
 const TAB_H: f32 = 20.0;
 const MAX_TABS: u8 = 4;
+/// The band above the bag that the tabs stand in: `GDR_INVENTORY` starts at
+/// y 63, 25 below the y 38 the other MainPopup pages start at
+/// (`ifmainpopup.txt:150,55`). The original draws the tabs in code, so their
+/// shape stays [U]; they keep their size and stand on the bag.
+const TAB_BAND_H: f32 = 25.0;
 
-/// The window content: the left column (tabs over the inventory panel) next
-/// to the equipment panel; both panel tops align at the content origin.
+/// The window content: the left column (tab band over the inventory panel)
+/// next to the equipment panel, both ending on one line as `GDR_INVENTORY`
+/// (63 + 333) and `GDR_EQUIPMENT` (41 + 355) do.
 const CONTENT_W: f32 = INV_W + PANEL_GAP + EQ_W;
-const CONTENT_H: f32 = EQ_H;
+const CONTENT_H: f32 = TAB_BAND_H + INV_H;
 
 const TAB_ON_DDJ: &str = "media://interface/ifcommon/com_tab_on.ddj";
 const TAB_OFF_DDJ: &str = "media://interface/ifcommon/com_tab_off.ddj";
@@ -459,14 +466,14 @@ pub fn spawn_inventory_window(
             state.open = false;
         },
     );
-    // the left column stacks the page tabs over the inventory panel; the
-    // equipment panel's top aligns with the top of the tabs
+    // the left column stacks the tab band over the inventory panel; both
+    // panels end on one line
     commands.entity(window.content).with_children(|content| {
         content
             .spawn((
                 Node {
                     flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::FlexStart,
+                    align_items: AlignItems::FlexEnd,
                     column_gap: Val::Px(PANEL_GAP * s),
                     ..default()
                 },
@@ -526,7 +533,8 @@ fn spawn_tab_strip(
     content
         .spawn((
             Node {
-                height: Val::Px(TAB_H * s),
+                height: Val::Px(TAB_BAND_H * s),
+                align_items: AlignItems::FlexEnd,
                 padding: UiRect::left(Val::Px(6.0 * s)),
                 column_gap: Val::Px(2.0 * s),
                 ..default()
@@ -2574,6 +2582,103 @@ mod test {
     fn cells<C: Component>(app: &mut App) -> Vec<Entity> {
         let mut query = app.world_mut().query_filtered::<Entity, With<C>>();
         query.iter(app.world()).collect()
+    }
+
+    /// The two panes where MainPopup's data puts them, measured after Bevy's
+    /// own layout (camera set-up of `ui_parking`'s layout test): bag
+    /// `GDR_INVENTORY 13,63,176,333`, equipment `GDR_EQUIPMENT 198,41,178,355`
+    /// (`ifmainpopup.txt:150,131`), less the page origin (13,38) that the
+    /// shell's content origin stands for, as on the party page. In units of
+    /// the bag's own width, so the HUD scale drops out; within one unit, for
+    /// the pixel rounding at a fractional scale.
+    #[test]
+    fn the_panes_sit_where_mainpopup_puts_them() {
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
+        use bevy::ui::{ComputedNode, UiGlobalTransform};
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::image::ImagePlugin::default(),
+            bevy::transform::TransformPlugin,
+            bevy::camera::visibility::VisibilityPlugin,
+            bevy::text::TextPlugin,
+            bevy::window::WindowPlugin {
+                primary_window: None,
+                exit_condition: bevy::window::ExitCondition::DontExit,
+                ..default()
+            },
+            bevy::input::InputPlugin,
+            bevy::picking::DefaultPickingPlugins,
+            bevy::ui::UiPlugin,
+        ))
+        .init_asset::<bevy::image::TextureAtlasLayout>()
+        .init_asset::<Mesh>()
+        .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+        .init_resource::<InventoryState>()
+        .init_resource::<ClientUiStrings>()
+        .insert_resource(FontAssets {
+            one: Handle::default(),
+            two: Handle::default(),
+            three: Handle::default(),
+            nine: Handle::default(),
+        });
+        let target = UVec2::new(2048, 2048);
+        app.world_mut().spawn((
+            Camera2d,
+            Camera {
+                computed: ComputedCameraValues {
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: target,
+                        scale_factor: 1.0,
+                    }),
+                    ..default()
+                },
+                viewport: Some(Viewport {
+                    physical_size: target,
+                    ..default()
+                }),
+                ..default()
+            },
+        ));
+        app.world_mut()
+            .run_system_cached(spawn_inventory_window)
+            .expect("spawn_inventory_window failed");
+        // spawned hidden, as in the client
+        let root = cells::<InventoryRoot>(&mut app)[0];
+        app.world_mut().get_mut::<Node>(root).unwrap().display = Display::Flex;
+        app.update();
+
+        let bag = cells::<BagPanelCatch>(&mut app)[0];
+        let equip_cell = cells::<EquipSlotCell>(&mut app)[0];
+        let world = app.world();
+        let equipment = world.get::<ChildOf>(equip_cell).unwrap().parent();
+        let rect = |entity: Entity| {
+            Rect::from_center_size(
+                world.get::<UiGlobalTransform>(entity).unwrap().translation,
+                world.get::<ComputedNode>(entity).unwrap().size(),
+            )
+        };
+        let (bag, equipment) = (rect(bag), rect(equipment));
+        let unit = bag.width() / INV_W;
+        let origin = rect(root).min
+            + Vec2::new(
+                game_window::FRAME_VIS_SIDE + game_window::CHROME_PAD,
+                game_window::CONTENT_TOP,
+            ) * unit;
+        for (name, pane, (x, y, w, h)) in [
+            ("bag", bag, (13.0, 63.0, 176.0, 333.0)),
+            ("equipment", equipment, (198.0, 41.0, 178.0, 355.0)),
+        ] {
+            let at = Rect::from_corners((pane.min - origin) / unit, (pane.max - origin) / unit);
+            let want = Rect::new(x - 13.0, y - 38.0, x - 13.0 + w, y - 38.0 + h);
+            assert!(
+                (at.min - want.min).abs().max_element() <= 1.0
+                    && (at.max - want.max).abs().max_element() <= 1.0,
+                "{name}: laid out at {at:?}, MainPopup puts it at {want:?}"
+            );
+        }
     }
 
     /// #428: the popup disappeared in live play while every static reading of

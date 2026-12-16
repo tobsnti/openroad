@@ -2,17 +2,16 @@ use std::path::{PathBuf, MAIN_SEPARATOR_STR};
 
 use bevy::prelude::{Color, Mat4, Vec2, Vec3, Vec4};
 use bytes::{Buf, Bytes};
-use encoding::all::WINDOWS_949;
-use encoding::{DecoderTrap, Encoding};
 
 /// Decode CP949 (WHATWG euc-kr) bytes, replacing invalid sequences rather than
 /// failing. Same table `bevy_pk2` uses for archive filenames and
 /// `assets::textdata::decode` uses for BOM-less tables, so a path read out of a
 /// JMX field and the archive entry it names now agree.
 pub fn decode_cp949(bytes: &[u8]) -> String {
-    WINDOWS_949
-        .decode(bytes, DecoderTrap::Replace)
-        .unwrap_or_else(|cow| cow.into_owned())
+    encoding_rs::EUC_KR
+        .decode_without_bom_handling(bytes)
+        .0
+        .into_owned()
 }
 
 pub trait BufExt: Buf {

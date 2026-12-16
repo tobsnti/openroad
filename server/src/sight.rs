@@ -21,7 +21,7 @@ use packets::Packet;
 
 use crate::movement::in_region;
 use crate::world::{Phase, Player, SessionId, World};
-use crate::{ground, monster, npc};
+use crate::{gate, ground, monster, npc};
 
 /// Brings who sees the character `uid`, and whom it sees, in line with where
 /// everyone is: what came into sight is shown, what left it is taken back,
@@ -168,22 +168,23 @@ fn alone(world: &World, uid: u32) -> Bytes {
     .into()
 }
 
-/// The group spawn record of NPC, monster or item on the ground `uid`.
+/// The group spawn record of NPC, monster, gate building or item on the
+/// ground `uid`.
 fn placed_record(world: &World, uid: u32) -> Bytes {
-    let entity = match (world.npc(uid), world.monster(uid), world.ground_item(uid)) {
-        (Some(npc), ..) => npc::entity(uid, npc),
-        (None, Some(m), _) => {
-            let data = world.refdata().monster(m.ref_id);
-            monster::entity(
-                uid,
-                m,
-                data.expect("a placed monster has a monster's model"),
-            )
-        }
-        (None, None, Some(item)) => ground::entity(uid, item),
-        (None, None, None) => {
-            unreachable!("only NPCs, monsters and items on the ground are placed")
-        }
+    let entity = if let Some(npc) = world.npc(uid) {
+        npc::entity(uid, npc, world.refdata())
+    } else if let Some(m) = world.monster(uid) {
+        let data = world.refdata().monster(m.ref_id);
+        monster::entity(
+            uid,
+            m,
+            data.expect("a placed monster has a monster's model"),
+        )
+    } else if let Some(gate) = world.gate(uid) {
+        gate::entity(uid, gate)
+    } else {
+        let item = world.ground_item(uid);
+        ground::entity(uid, item.expect("only these four kinds are placed"))
     };
     let record = write_group_spawn(&[entity], &world.refdata().spawn_tables());
     record

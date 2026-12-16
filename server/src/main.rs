@@ -29,6 +29,9 @@
 //! - `BENCH_GOLD_DROP_PERMILLE`: 0 to 1000, the chance of the one pile of
 //!   gold a kill then drops (the contract's test knob); unset, a kill drops
 //!   gold as measured on the vSRO server.
+//! - `BENCH_GROUP_PART_BYTES`: 1 to 32767, the most record bytes one 0x3019
+//!   of a group carries, so that a small world sends a group over several
+//!   (the contract's test knob); unset, a group is split only past one frame.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -48,7 +51,8 @@ use server::runtime::{self, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HA
 use server::store::{
     Character, Item, MemoryStore, Position, Storage, Store, BAG_START, STORAGE_SIZE,
 };
-use server::transport::Broken;
+use server::teleport;
+use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
 
 fn main() -> ExitCode {
@@ -90,12 +94,19 @@ fn run() -> Result<(), String> {
         gateway_idle: GATEWAY_IDLE,
     };
     let mut world = World::seeded(store.clone(), refdata, world_seed()?);
+    if let Some(bytes) = group_part()? {
+        world.limit_group_parts(bytes);
+    }
     if let Some(permille) = gold_drop()? {
         world.fix_gold_drop(permille);
     }
     let (npcs, monsters) = (world.npcs().count(), world.monsters().count());
     let skipped = world.skipped_npc_rows();
     eprintln!("npcpos.txt: {npcs} NPCs and {monsters} monsters placed, {skipped} rows skipped (no model in the client's data)");
+    eprintln!(
+        "teleportbuilding.txt: {} gate buildings placed",
+        world.gates().count()
+    );
     place_mobs(&fixture, &mut world)?;
     let reporter = events.clone();
     let notices = events.clone();
@@ -209,6 +220,40 @@ fn answer(command: &str, running: &Running) -> Value {
             });
             json!({"ok": true, "drops": drops.unwrap_or_default()})
         }
+        Some("teleport") => {
+            let mut args = command.split_whitespace().skip(1);
+            let mut next = || args.next().map(str::to_owned);
+            let parsed = (|| {
+                let uid = next()?.parse::<u32>().ok()?;
+                let region = next()?.parse::<u16>().ok()?;
+                let [x, y, z] = [next()?, next()?, next()?].map(|v| v.parse::<f32>());
+                let at = Position {
+                    region,
+                    x: x.ok()?,
+                    y: y.ok()?,
+                    z: z.ok()?,
+                    heading: 0,
+                };
+                next().is_none().then_some((uid, at))
+            })();
+            let Some((uid, at)) = parsed else {
+                return json!({"ok": false, "error": "usage: teleport <uid> <region> <x> <y> <z>"});
+            };
+            match running.act(move |world| server::teleport::start(world, uid, at)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
+        }
+        Some("kill") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(uid)), None) = (args.next(), args.next()) else {
+                return json!({"ok": false, "error": "usage: kill <uid>"});
+            };
+            match running.act(move |world| server::death::kill(world, uid)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such living player in the game"}),
+            }
+        }
         Some("grant-exp") => {
             let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
             let (Some(Ok(uid)), Some(Ok(exp)), None) = (args.next(), args.next(), args.next())
@@ -256,7 +301,11 @@ impl Events {
                 reason,
             } => {
                 let uid = match world.phase(session) {
-                    Some(Phase::Joining { uid, .. } | Phase::Game { uid, .. }) => Some(uid),
+                    Some(
+                        Phase::Joining { uid, .. }
+                        | Phase::Teleporting { uid, .. }
+                        | Phase::Game { uid, .. },
+                    ) => Some(uid),
                     _ => None,
                 };
                 let reason = match reason {
@@ -336,7 +385,8 @@ fn gateway(agent: SocketAddr) -> Gateway {
 /// and build 0x22 for this model, 109 inventory slots, the seven Chinese
 /// masteries at level 0 but those of `meisterschaften` ([`masteries`]), and no
 /// skill points but its `sp`. It wears its `ausruestung` and `avatar`
-/// ([`worn`]) and carries its `tasche` ([`bag`]).
+/// ([`worn`]), carries its `tasche` ([`bag`]) and returns to the first
+/// return point.
 fn character(
     c: &Value,
     key: &str,
@@ -367,6 +417,9 @@ fn character(
         masteries: masteries(c, key)?,
         skills: Vec::new(),
         position,
+        return_point: teleport::FIRST_RETURN_POINT,
+        returned_from: None,
+        died_at: None,
         equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,
@@ -632,6 +685,19 @@ fn gold_drop() -> Result<Option<u16>, String> {
     ))?;
     eprintln!("gold drop: one pile per kill at {permille} per mille (BENCH_GOLD_DROP_PERMILLE)");
     Ok(Some(permille))
+}
+
+/// `BENCH_GROUP_PART_BYTES`, when set; the log names it.
+fn group_part() -> Result<Option<usize>, String> {
+    let Ok(value) = std::env::var("BENCH_GROUP_PART_BYTES") else {
+        return Ok(None);
+    };
+    let bytes = value.parse().ok().filter(|b| (1..=MAX_BODY).contains(b));
+    let bytes = bytes.ok_or(format!(
+        "BENCH_GROUP_PART_BYTES is not 1 to {MAX_BODY}: {value}"
+    ))?;
+    eprintln!("group parts: at most {bytes} bytes of records per 0x3019 (BENCH_GROUP_PART_BYTES)");
+    Ok(Some(bytes))
 }
 
 fn var(name: &str) -> Result<String, String> {

@@ -3,8 +3,11 @@
 //! character's EXP within the level fills: row "1 118" is 118 to go from 1 to
 //! 2. Differencing consecutive rows instead ends the bar short of the real
 //! threshold (level 3 needs 1058, the difference gives 822). Column 2 is the
-//! SP cost of raising a mastery to that level (1, 1, 1, 2, 2, 4, ...). The
-//! caller hands over the file already decoded from UTF-16.
+//! SP cost of raising a mastery to that level (1, 1, 1, 2, 2, 4, ...). Column
+//! 5 is the EXP of a monster of that level (24, 47, 71, ...)
+//! [V Shard, _RefLevel.GUST_Mob_Exp]; the original server divides the SP of a
+//! kill by the killer's row [V original server]. The caller hands over the
+//! file already decoded from UTF-16.
 
 use std::collections::HashMap;
 
@@ -14,6 +17,8 @@ pub struct LevelData {
     pub exp: HashMap<u8, u64>,
     /// target mastery level → SP cost of the raise.
     pub mastery_sp: HashMap<u8, u32>,
+    /// level → column 5, the EXP of a monster of that level.
+    pub mob_exp: HashMap<u8, u32>,
 }
 
 impl LevelData {
@@ -34,6 +39,9 @@ impl LevelData {
             if let Ok(sp) = fields[2].parse::<u32>() {
                 data.mastery_sp.insert(level, sp);
             }
+            if let Some(Ok(exp)) = fields.get(5).map(|f| f.parse::<u32>()) {
+                data.mob_exp.insert(level, exp);
+            }
         }
         data
     }
@@ -46,6 +54,11 @@ impl LevelData {
     /// SP cost of raising a mastery to `target_level`.
     pub fn mastery_sp_cost(&self, target_level: u8) -> Option<u32> {
         self.mastery_sp.get(&target_level).copied()
+    }
+
+    /// The EXP of a monster of `level` (column 5).
+    pub fn mob_exp(&self, level: u8) -> Option<u32> {
+        self.mob_exp.get(&level).copied()
     }
 }
 
@@ -75,6 +88,17 @@ mod test {
         assert_eq!((data.max_exp(1), data.max_exp(6)), (Some(118), Some(5640)));
         assert_eq!(data.mastery_sp_cost(6), Some(4));
         assert_eq!(data.exp.len(), 2);
+    }
+
+    /// Column 5 of the same rows; a row that ends before it has none.
+    #[test]
+    fn reads_the_mob_exp_of_each_level() {
+        let rows = "1\t118\t1\t0\t0\t24\t70875\t70875\t70875\t\r\n\
+                    6\t5640\t4\t0\t0\t141\t240187500\t240187500\t240187500\t\r\n\
+                    2\t470\t1\r\n";
+        let data = LevelData::parse(rows);
+        let got = (data.mob_exp(1), data.mob_exp(6), data.mob_exp(2));
+        assert_eq!(got, (Some(24), Some(141), None));
     }
 
     /// Captured pairs: the level from `packet_dump/0x3013.log`, the stats and

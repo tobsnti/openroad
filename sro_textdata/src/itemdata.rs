@@ -118,6 +118,8 @@ impl SealTier {
 pub enum StatRange {
     Durability, // 63/64
     Defense,    // 65/66 (PD, armor & shield physical defense)
+    Evasion,    // 68/69 (ER, armor parry rate)
+    MagDefense, // 76/77 (MD, armor & shield magical defense)
     // Weapon-only stat columns.
     PhyAtkMin,       // 95/96
     PhyAtkMax,       // 97/98
@@ -143,6 +145,8 @@ impl StatRange {
         match self {
             StatRange::Durability => (63, 64),
             StatRange::Defense => (65, 66),
+            StatRange::Evasion => (68, 69),
+            StatRange::MagDefense => (76, 77),
             StatRange::PhyAtkMin => (95, 96),
             StatRange::PhyAtkMax => (97, 98),
             StatRange::MagAtkMin => (100, 101),
@@ -836,6 +840,20 @@ mod test {
             r.stat_range(StatRange::ArmorMagReinforce),
             Some((69.0, 84.0))
         );
+    }
+
+    /// ER and MD of the user's `ITEM_CH_M_HEAVY_01_BA_A_DEF`
+    /// (`itemdata_5000.txt:1688`).
+    #[test]
+    fn evasion_and_magic_defense_columns() {
+        let mut fields = vec![String::from("0"); 161];
+        fields[68] = String::from("5");
+        fields[69] = String::from("7");
+        fields[76] = String::from("3.2");
+        fields[77] = String::from("3.9");
+        let r = ItemDataRow(fields);
+        assert_eq!(r.stat_range(StatRange::Evasion), Some((5.0, 7.0)));
+        assert_eq!(r.stat_range(StatRange::MagDefense), Some((3.2, 3.9)));
     }
 
     #[test]

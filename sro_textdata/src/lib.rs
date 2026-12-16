@@ -11,6 +11,7 @@ pub mod npcpos;
 pub mod shops;
 pub mod siegefortress;
 pub mod skilldata;
+pub mod skillmasterydata;
 pub mod spawn;
 pub mod teleport;
 pub mod teleportbuilding;
