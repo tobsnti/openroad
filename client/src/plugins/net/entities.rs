@@ -21,6 +21,7 @@ use bevy::prelude::*;
 use packets::agent::prelude::{BadStatus, EntityBarsUpdate, SelectEntityResponse};
 
 use crate::assets::nvm::JMXVNVM;
+use crate::assets::textdata::characterdata::{hp_factor, CharacterDataRow};
 use crate::plugins::nav::{NavLocation, NavMeshRaycast};
 
 /// How fast a remote entity turns (radians/sec of slerp weight) to face its
@@ -131,6 +132,16 @@ impl MonsterRarity {
             _ => 1.0,
         }
     }
+
+    /// The monster's maximum HP: its characterdata row's `MaxHP` times the
+    /// factor of this spawn's class ([`hp_factor`]). The factor goes by the
+    /// spawn's byte, not the row's column: a champion is a rarity-0 row that
+    /// spawns with byte 1, and its select answer carries twice the row's
+    /// `MaxHP` [V capture, peer vSRO]. That the original client's bar takes
+    /// the same product is [S]: otherwise it would not match its server.
+    pub fn max_hp(&self, row: &CharacterDataRow) -> Option<u32> {
+        row.max_hp().map(|hp| hp.saturating_mul(hp_factor(self.0)))
+    }
 }
 
 /// The rarity class of a [`RemoteEntity::Item`] ground drop, from the 0x3015
@@ -165,10 +176,10 @@ impl DropRarity {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct SealDrop;
 
-/// Live vitals of a remote entity. `max_hp` comes from characterdata
-/// (RefObjChar `MaxHP`) at spawn with `hp` seeded to full; `hp` then follows
-/// `EntityBarsUpdate` (0x3057). Only monsters get one today — max HP for
-/// remote players is not on the wire.
+/// Live vitals of a remote entity. `max_hp` comes from characterdata at spawn
+/// (a monster's is [`MonsterRarity::max_hp`]) with `hp` seeded to full; `hp`
+/// then follows `EntityBarsUpdate` (0x3057). Only monsters get one today —
+/// max HP for remote players is not on the wire.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct EntityVitals {
     pub hp: u32,
