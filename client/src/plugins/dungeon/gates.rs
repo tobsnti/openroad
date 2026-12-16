@@ -262,6 +262,8 @@ mod test {
             region,
             position: Point::default(),
             radius: 50.0,
+            can_be_resurrect_pos: false,
+            can_goto_resurrect_pos: false,
         }
     }
 

@@ -47,6 +47,18 @@ pub struct Character {
     /// The skills it has learned, by skilldata id.
     pub skills: Vec<u32>,
     pub position: Position,
+    /// The gate building it returns to, by its ref, as the original keeps it
+    /// (0x7059, decision 0028).
+    pub return_point: u32,
+    /// Where it last returned from with a return scroll and where it last
+    /// died: the saved points kind 5 of 0x705A takes it back to (decision
+    /// 0028). The original keeps them without a heading [V original server],
+    /// and likely only in its normal world [U], the one world this server has.
+    /// It also keeps the first on a guild recall and on a party summon
+    /// [V original server], and in its siege and quest scripts [U]; this
+    /// server has none of these.
+    pub returned_from: Option<Position>,
+    pub died_at: Option<Position>,
     /// The items the character wears: inventory slot (0 to 12) and itemdata
     /// ref, and the avatar items it wears: avatar slot and ref. Static for
     /// now: nothing moves an item yet, and the PostgreSQL store does not keep
@@ -307,6 +319,9 @@ mod tests {
                 z: 1419.0,
                 heading: 0,
             },
+            return_point: 2094,
+            returned_from: None,
+            died_at: None,
             equipment: Vec::new(),
             avatar: Vec::new(),
             bag: Vec::new(),

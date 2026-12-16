@@ -18,6 +18,7 @@ use sro_textdata::shops::{ShopCurrency, ShopTable};
 use sro_textdata::siegefortress::FortressTable;
 use sro_textdata::skilldata::{SkillData, SkillDataRow};
 use sro_textdata::spawn::SpawnTables;
+use sro_textdata::teleport::TeleportTable;
 
 /// The tables of the stores, as the client's store window reads them: NPC to
 /// shop group, group to store, store to tab groups, tabs, goods, packages and
@@ -30,6 +31,15 @@ pub const SHOP_FILES: [&str; 7] = [
     "refshopgoods.txt",
     "refscrapofpackageitem.txt",
     "refpricepolicyofitem.txt",
+];
+
+/// The tables of the teleporters, as the client's teleport board reads them:
+/// the teleporters with their owners and places, the links between them, and
+/// the gate buildings (`sro_textdata::teleport`).
+pub const TELEPORT_FILES: [&str; 3] = [
+    "teleportdata.txt",
+    "teleportlink.txt",
+    "teleportbuilding.txt",
 ];
 
 /// A good a store sells for gold: its item, its price, and whether a buy of it
@@ -88,6 +98,7 @@ pub struct RefData {
     fortresses: FortressTable,
     skills: SkillData,
     shops: ShopTable,
+    teleports: TeleportTable,
 }
 
 impl Default for RefData {
@@ -101,6 +112,7 @@ impl Default for RefData {
             fortresses: FortressTable::default(),
             skills: SkillData(HashMap::new()),
             shops: ShopTable::default(),
+            teleports: TeleportTable::default(),
         }
     }
 }
@@ -108,11 +120,12 @@ impl Default for RefData {
 impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain
     /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`,
-    /// `levelgold.txt`, `leveldata.txt` and the seven files of the stores
-    /// ([`SHOP_FILES`]).
+    /// `levelgold.txt`, `leveldata.txt`, the seven files of the stores
+    /// ([`SHOP_FILES`]) and the three of the teleporters ([`TELEPORT_FILES`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
+        let mut teleports: [String; 3] = Default::default();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
             let name = path
@@ -136,10 +149,25 @@ impl RefData {
                 data.add_skills(&text(&std::fs::read(&path)?));
             } else if let Some(at) = SHOP_FILES.iter().position(|file| *file == name) {
                 shops[at] = text(&std::fs::read(&path)?);
+            } else if let Some(at) = TELEPORT_FILES.iter().position(|file| *file == name) {
+                teleports[at] = text(&std::fs::read(&path)?);
             }
         }
         data.add_shops(shops.each_ref().map(String::as_str));
+        data.add_teleports(teleports.each_ref().map(String::as_str));
         Ok(data)
+    }
+
+    /// The teleporters, from the three tables of [`TELEPORT_FILES`] in that
+    /// order.
+    pub fn add_teleports(&mut self, tables: [&str; 3]) {
+        let [teleporters, links, buildings] = tables;
+        self.teleports = TeleportTable::parse(teleporters, links, buildings);
+    }
+
+    /// The teleporters, their links, fees and level floors.
+    pub fn teleports(&self) -> &TeleportTable {
+        &self.teleports
     }
 
     /// The stores, from the seven tables of [`SHOP_FILES`] in that order.
@@ -193,6 +221,11 @@ impl RefData {
 
     fn row(&self, ref_id: u32) -> Option<&CharacterDataRow> {
         self.characters.0.get(&i32::try_from(ref_id).ok()?)
+    }
+
+    /// The code name of characterdata row `ref_id`.
+    pub fn code_name(&self, ref_id: u32) -> Option<&str> {
+        Some(self.row(ref_id)?.code_name().as_str())
     }
 
     /// The rows of one itemdata table, read like a characterdata table.
@@ -333,12 +366,11 @@ impl RefData {
     }
 
     /// The tables a spawn record's layout depends on, for the spawn writer.
-    /// The server sends no gate buildings yet, so their table is not read.
     pub fn spawn_tables(&self) -> SpawnTables<'_> {
         SpawnTables {
             characters: Some(&self.characters),
             items: Some(&self.items),
-            gates: None,
+            gates: Some(&self.teleports.buildings),
         }
     }
 
@@ -379,14 +411,21 @@ impl RefData {
 
     /// Whether the original client reads a fortress's two bytes when an
     /// entity of model `ref_id` is selected: for an NPC row and a TID1 4 row
-    /// whose fortress `siegefortress.txt` lists [V original handler].
+    /// whose fortress `siegefortress.txt` lists [V original handler]. The TID1
+    /// 4 rows of the user's data are the gate buildings of
+    /// `teleportbuilding.txt`.
     pub fn in_listed_fortress(&self, ref_id: u32) -> bool {
-        let Some(row) = self.row(ref_id) else {
-            return false;
-        };
-        let typed = matches!(row.type_ids(), Some((1, 2, 2, _) | (4, _, _, _)));
         let listed = |name: &str| self.fortresses.0.values().any(|f| f.codename == name);
-        typed && row.fortress().is_some_and(listed)
+        if let Some(row) = self.row(ref_id) {
+            let typed = matches!(row.type_ids(), Some((1, 2, 2, _) | (4, _, _, _)));
+            return typed && row.fortress().is_some_and(listed);
+        }
+        let building = i32::try_from(ref_id)
+            .ok()
+            .and_then(|owner| self.teleports.buildings.get(&owner));
+        building
+            .and_then(|b| b.fortress.as_deref())
+            .is_some_and(listed)
     }
 
     /// The characterdata row `ref_id` of a player's model, as far as the

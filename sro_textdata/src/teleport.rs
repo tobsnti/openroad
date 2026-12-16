@@ -72,6 +72,13 @@ pub struct TeleportInfo {
     pub position: Point,
     /// Trigger radius of the circle area on the ground.
     pub radius: f32,
+    /// Col 10: a character may keep the owner as its return point. The
+    /// original server gives the owner service 7 for it [V original server];
+    /// in v1.188 the seven town gates have it.
+    pub can_be_resurrect_pos: bool,
+    /// Col 11: the original server gives the owner service 9 for it
+    /// [V original server]; in v1.188 only `GATE_TD` has it.
+    pub can_goto_resurrect_pos: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +119,12 @@ impl TeleportTable {
                     .and_then(|f| f.parse::<f32>().ok())
                     .unwrap_or(0.0)
             };
+            let flag = |i: usize| {
+                fields
+                    .get(i)
+                    .and_then(|f| f.trim().parse::<u8>().ok())
+                    .is_some_and(|value| value != 0)
+            };
             table.info.insert(
                 id,
                 TeleportInfo {
@@ -121,6 +134,8 @@ impl TeleportTable {
                     region,
                     position: Point::new(coord(6), coord(7), coord(8)),
                     radius: coord(9),
+                    can_be_resurrect_pos: flag(10),
+                    can_goto_resurrect_pos: flag(11),
                 },
             );
         }
@@ -208,5 +223,22 @@ mod test {
         assert!(table.destinations(2197).is_none());
         // owner ref 0 rows (dungeon gates) never index a teleporter
         assert!(table.destinations(0).is_none());
+    }
+
+    /// Cols 10 and 11 as the user's v1.188 data sets them: Jangan's gate may
+    /// be kept as return point, `GATE_TD` has the other flag, a ferry neither.
+    #[test]
+    fn reads_the_two_resurrect_columns() {
+        let data = "1\t1\tGATE_CH\t2094\tSN_ZONE_22001\t25000\t969\t0\t1369\t150\t1\t0\t1\t\n\
+                    1\t8\tGATE_TD\t2197\tSN_ZONE_25022\t24758\t760\t-28\t900\t80\t0\t1\t1\t\n\
+                    1\t3\tGATE_NPC_CH_FERRY\t2011\tSN_ZONE_21002\t24993\t560\t140\t1460\t200\t0\t0\t1\t\n";
+        let table = TeleportTable::parse(data, "", "");
+        let flags = |id: u32| {
+            let info = &table.info[&id];
+            (info.can_be_resurrect_pos, info.can_goto_resurrect_pos)
+        };
+        assert_eq!(flags(1), (true, false));
+        assert_eq!(flags(8), (false, true));
+        assert_eq!(flags(3), (false, false));
     }
 }
