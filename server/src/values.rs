@@ -43,9 +43,11 @@ const THOUSANDTHS: f32 = 1000.0;
 /// The values the frame carries besides HP, MP, STR and INT, and CHR.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Values {
-    /// Not truncated: the frame truncates it, a hit takes it whole
-    /// ([`crate::damage`]).
+    /// Not truncated: the frame truncates it.
     pub phy_attack: (f32, f32),
+    /// The physical attack before the weapon's mastery grows it, which a hit
+    /// takes whole and grows by its own skill's ([`crate::damage::hitter`]).
+    pub phy_base: (f32, f32),
     pub mag_attack: (u32, u32),
     pub phy_defense: u16,
     pub mag_defense: u16,
@@ -112,6 +114,7 @@ pub(crate) fn of(
     let base = HIT_AND_PARRY_BASE + f32::from(level);
     Values {
         phy_attack: (grown(phy.0, factor), grown(phy.1, factor)),
+        phy_base: phy,
         mag_attack: (mag.0 as u32, mag.1 as u32),
         phy_defense: (worn.phy_defense + strength * worn.phy_defense_str / THOUSANDTHS) as u16,
         mag_defense: (worn.mag_defense + intellect * worn.mag_defense_int / THOUSANDTHS) as u16,
@@ -172,9 +175,14 @@ fn worn(equipment: &[(u8, u32)], refdata: &RefData) -> Worn {
 /// to hold it without sending it [S].
 fn mastery_factor(masteries: &[(u32, u8)], refdata: &RefData, kind: u32) -> f64 {
     let pair = u8::try_from(kind).map(|k| refdata.weapon_masteries(k));
-    let Ok(Some((first, second))) = pair else {
+    let Ok(Some(pair)) = pair else {
         return 1.0;
     };
+    growth(masteries, pair)
+}
+
+/// What the masteries `pair` grow an attack by, as [`mastery_factor`] says.
+pub(crate) fn growth(masteries: &[(u32, u8)], (first, second): (u32, u32)) -> f64 {
     let level = |id: u32| match id {
         0 => 1,
         _ => masteries
@@ -188,7 +196,7 @@ fn mastery_factor(masteries: &[(u32, u8)], refdata: &RefData, kind: u32) -> f64 
 /// `attack` grown by `factor`: the product in double, rounded once to single
 /// precision [V original server]. In single precision 1.05 falls short, and
 /// 60 at level 5 would truncate to 62 instead of 63.
-fn grown(attack: f32, factor: f64) -> f32 {
+pub(crate) fn grown(attack: f32, factor: f64) -> f32 {
     (f64::from(attack) * factor) as f32
 }
 

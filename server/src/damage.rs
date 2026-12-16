@@ -1,4 +1,4 @@
-//! The damage of a basic attack on a monster, by the rules of the original
+//! The damage of an attack on a monster, by the rules of the original
 //! server (re-team reading of its GameServer, 2026-12-16) [V original server],
 //! which 7,304 captured hits of 18 sessions on five monsters bear out
 //! [V capture, peer vSRO].
@@ -15,13 +15,12 @@
 //! A monster with a BR blocks with that chance, drawn as a critical is: after
 //! the critical, from a counter of its own. A blocked hit deals nothing.
 //!
-//! Not modelled yet: imbues, the target's part of the critical chance, skills
-//! other than the basic attacks, and magical attacks, which this reckons as
-//! physical.
+//! Not modelled yet: imbues, the target's part of the critical chance, and
+//! magical attacks, which this reckons as physical.
 
 use fastrand::Rng;
 
-use crate::refdata::{BasicAttack, MonsterRef, RefData};
+use crate::refdata::{AttackSkill, MonsterRef, RefData};
 use crate::store::Character;
 use crate::values;
 
@@ -47,27 +46,37 @@ pub(crate) struct Hitter {
     /// a level-up at once, before the next 0x3013 tells it.
     pub level: u8,
     pub max_level: u8,
-    /// The basic attack's share and the passive skills' 'dru', in percent.
+    /// The attack's share and the passive skills' 'dru', in percent.
     pub percent: f32,
     pub bonus: f32,
     /// The chance of a critical ([`comes_up`]).
     pub critical: i32,
 }
 
-/// What `c` brings to a hit with `basic`. Its chance of a critical is the CHR
-/// of its items if the attack's 'att' kind has 4 (the melee and the bow basic
-/// attacks; the staff's and the wand's have not), 0 otherwise.
-pub(crate) fn hitter(c: &Character, basic: &BasicAttack, refdata: &RefData) -> Hitter {
+/// What `c` brings to a hit with `skill`. The skill's adds join its attack,
+/// and the skill's mastery grows both; for a basic attack, which adds
+/// nothing, that is the weapon's mastery, as in 0x303D [V original server].
+/// Its chance of a critical is the CHR of its items if the attack's 'att'
+/// kind has 4 (the melee and the bow basic attacks; the staff's and the
+/// wand's have not), 0 otherwise.
+pub(crate) fn hitter(c: &Character, skill: &AttackSkill, refdata: &RefData) -> Hitter {
     let stats = (c.strength, c.intellect);
     let v = values::of(c.level, stats, &c.masteries, &c.equipment, refdata);
-    let chance = if basic.critical { v.critical } else { 0 };
+    let chance = if skill.critical { v.critical } else { 0 };
+    let growth = skill
+        .masteries
+        .map_or(1.0, |pair| values::growth(&c.masteries, pair));
+    let grown = |base: f32, add: f32| values::grown(base + add, growth);
     Hitter {
-        attack: v.phy_attack,
+        attack: (
+            grown(v.phy_base.0, skill.adds.0),
+            grown(v.phy_base.1, skill.adds.1),
+        ),
         hit: f32::from(v.hit),
         strength: f32::from(c.strength),
         level: c.level,
         max_level: c.max_level,
-        percent: f32::from(basic.percent),
+        percent: f32::from(skill.percent),
         bonus: refdata.passive_bonus(&c.skills),
         critical: i32::from(chance),
     }
@@ -137,6 +146,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+    use crate::store::Position;
 
     /// Captured hits whose inputs agree, most hits first: the physical attack,
     /// HR and STR of the last 0x303D before them, the level and the highest
@@ -320,5 +330,60 @@ mod tests {
             let mut v = 0;
             assert!(!(0..1000).any(|_| comes_up(&mut v, 0, &mut rng)));
         }
+    }
+
+    /// A skill's adds ('att', third and fourth) join the attack, and the
+    /// skill's own masteries grow the sum: SMASH adds 15 to 18 and grows by
+    /// Bicheon (257), its 'MAAT' mastery (skilldata_5000.txt:3), here on 7,
+    /// for bare hands at STR 20.
+    #[test]
+    fn a_skill_adds_to_the_attack_its_mastery_grows() {
+        let c = Character {
+            id: 0,
+            name: String::new(),
+            ref_id: 1907,
+            scale: 0x22,
+            level: 10,
+            max_level: 10,
+            exp: 0,
+            skill_exp: 0,
+            gold: 0,
+            skill_points: 0,
+            strength: 20,
+            intellect: 20,
+            stat_points: 0,
+            hp: 100,
+            mp: 100,
+            inventory_size: 45,
+            masteries: vec![(257, 7)],
+            skills: Vec::new(),
+            position: Position {
+                region: 25000,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                heading: 0,
+            },
+            return_point: 0,
+            returned_from: None,
+            died_at: None,
+            equipment: Vec::new(),
+            avatar: Vec::new(),
+            bag: Vec::new(),
+        };
+        let refdata = RefData::default();
+        let attack = |skill: &AttackSkill| hitter(&c, skill, &refdata).attack;
+        let plain = attack(&AttackSkill::default());
+        let adds = AttackSkill {
+            adds: (15.0, 18.0),
+            ..AttackSkill::default()
+        };
+        assert_eq!(attack(&adds), (plain.0 + 15.0, plain.1 + 18.0));
+        let smash = AttackSkill {
+            masteries: Some((257, 0)),
+            ..adds
+        };
+        let by_7 = |a: f32| (f64::from(a) * 1.07) as f32;
+        assert_eq!(attack(&smash), (by_7(plain.0 + 15.0), by_7(plain.1 + 18.0)));
     }
 }

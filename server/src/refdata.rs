@@ -11,7 +11,7 @@ use std::path::Path;
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
-use sro_textdata::itemdata::{ItemData, StatRange};
+use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::npcpos::{self, NpcPos};
 use sro_textdata::shops::{ShopCurrency, ShopTable};
@@ -83,19 +83,35 @@ pub struct MonsterRef {
     pub block: i32,
 }
 
-/// A weapon's basic attack, as skilldata and itemdata hold it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BasicAttack {
+/// An attack as skilldata holds it: a weapon's basic attack, or a skill cast
+/// at a monster.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AttackSkill {
     pub skill: u32,
-    /// How long one swing lasts (skilldata Action_ActionDuration).
+    /// Action_CastingTime, Action_ActionDuration and Action_ReuseDelay, in ms.
+    pub casting_ms: u32,
     pub duration_ms: u32,
+    pub reuse_ms: u32,
+    /// The skill a chain casts next (Basic_ChainCode).
+    pub chain: Option<u32>,
     pub hits: u8,
     /// The share of the attack one hit deals, in percent (`'att'`, second).
     pub percent: u16,
+    /// What it adds to the least and the most attack (`'att'`, third and
+    /// fourth).
+    pub adds: (f32, f32),
     /// Whether its hits can be critical: its `'att'` kind has 4 [V original
     /// server].
     pub critical: bool,
-    /// How far the weapon reaches past the bodies, in world units.
+    /// Consume_MP.
+    pub mp: u32,
+    /// The weapon types it is cast with (ReqCast_Weapon1 and 2), `None` for
+    /// any.
+    pub weapons: Option<(u8, u8)>,
+    /// The masteries whose higher level grows its attack, if it carries
+    /// 'MAAT' ([`crate::values::growth`]).
+    pub masteries: Option<(u32, u32)>,
+    /// How far it reaches past the bodies, in world units.
     pub reach: f32,
 }
 
@@ -330,22 +346,43 @@ impl RefData {
 
     /// The basic attack of a character holding `weapon` (an itemdata ref), or
     /// bare-handed ([`RefData::basic_skill`]).
-    pub fn basic_attack(&self, weapon: Option<u32>) -> Option<BasicAttack> {
-        let weapon = weapon.and_then(|id| self.items.0.get(&i32::try_from(id).ok()?));
-        let kind = match weapon.map(|w| w.type_ids()) {
-            None => 1,
-            Some(Some((3, 1, 6, kind))) => u8::try_from(kind).ok()?,
-            Some(_) => return None,
-        };
-        let (skill, row) = self.basic_skill(kind)?;
-        Some(BasicAttack {
-            skill: u32::try_from(skill).ok()?,
-            duration_ms: row.action_duration_ms(),
-            hits: row.hit_count(),
-            percent: u16::try_from(row.attack_percent()?).ok()?,
-            critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
-            reach: weapon.and_then(|w| w.attack_reach()).unwrap_or(0.0),
-        })
+    pub fn basic_attack(&self, weapon: Option<u32>) -> Option<AttackSkill> {
+        let (skill, row) = self.basic_skill(self.weapon_kind(weapon)?)?;
+        attack(skill, row, self.reach(weapon))
+    }
+
+    /// The attack skill `id` (a cast skill with `'att'`) of a character
+    /// holding `weapon`. It reaches as far as its Action_Range says, and
+    /// where that is 0, as the sword's skills have it, as far as the weapon
+    /// does [V original server]. The original adds a skill's 'ru', and
+    /// through 'CBRA' a passive's bonus, to either [V original server]; only
+    /// bow skills name them in the user's skilldata [S], so neither is added
+    /// yet.
+    pub fn attack_skill(&self, id: u32, weapon: Option<u32>) -> Option<AttackSkill> {
+        let row = self.skill(id).filter(|row| row.activity() == 2)?;
+        let reach = row.action_range().unwrap_or(self.reach(weapon));
+        attack(i32::try_from(id).ok()?, row, reach)
+    }
+
+    /// The type (TypeID4) of `weapon`, 1 for bare hands; `None` for an item
+    /// that is no weapon.
+    pub fn weapon_kind(&self, weapon: Option<u32>) -> Option<u8> {
+        match self.weapon(weapon).map(|w| w.type_ids()) {
+            None => Some(1),
+            Some(Some((3, 1, 6, kind))) => u8::try_from(kind).ok(),
+            Some(_) => None,
+        }
+    }
+
+    fn weapon(&self, weapon: Option<u32>) -> Option<&ItemDataRow> {
+        weapon.and_then(|id| self.items.0.get(&i32::try_from(id).ok()?))
+    }
+
+    /// How far `weapon` reaches past the bodies; 0 for bare hands, where the
+    /// original's value is open [U].
+    fn reach(&self, weapon: Option<u32>) -> f32 {
+        let reach = self.weapon(weapon).and_then(|w| w.attack_reach());
+        reach.unwrap_or(0.0)
     }
 
     /// The basic attack of weapons of type `kind` (TypeID4; bare hands are
@@ -470,6 +507,39 @@ impl RefData {
             run_speed,
         })
     }
+}
+
+/// The attack `skill` of `row`, reaching `reach`; `None` for a row without
+/// `'att'`.
+fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
+    Some(AttackSkill {
+        skill: u32::try_from(skill).ok()?,
+        casting_ms: row.casting_time_ms(),
+        duration_ms: row.action_duration_ms(),
+        reuse_ms: row.reuse_delay_ms(),
+        chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
+        hits: row.hit_count(),
+        percent: u16::try_from(row.attack_percent()?).ok()?,
+        adds: attack_adds(row),
+        critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
+        mp: row.mp_cost(),
+        weapons: row.required_weapons(),
+        masteries: row.carries("MAAT").then(|| row.masteries()),
+        reach,
+    })
+}
+
+/// The third and the fourth argument of `'att'`, which `sro_textdata` does
+/// not read yet, so they are read here: its parameters start at column 69,
+/// and a tag is its letters' bytes.
+fn attack_adds(row: &SkillDataRow) -> (f32, f32) {
+    let tag = "att".bytes().fold(0, |tag, b| (tag << 8) | i64::from(b));
+    let params = row.0.get(69..).unwrap_or_default();
+    let at = params
+        .iter()
+        .position(|v| v.trim().parse::<i64>() == Ok(tag));
+    let arg = |n: usize| at.and_then(|at| params.get(at + n)?.trim().parse().ok());
+    (arg(3).unwrap_or(0.0), arg(4).unwrap_or(0.0))
 }
 
 /// UTF-16LE behind its byte-order mark, as the game ships its tables, or UTF-8.
@@ -598,24 +668,68 @@ mod tests {
     #[test]
     fn a_weapons_basic_attack_comes_from_its_rows() {
         let data = armoury();
-        let sword = BasicAttack {
+        let sword = AttackSkill {
             skill: 2,
             duration_ms: 1200,
             hits: 2,
             percent: 60,
             critical: true,
+            weapons: Some((2, 3)),
             reach: 6.0,
+            ..AttackSkill::default()
         };
-        let fist = BasicAttack {
+        let fist = AttackSkill {
             skill: 1,
             duration_ms: 1500,
             hits: 1,
             percent: 150,
             critical: true,
-            reach: 0.0,
+            weapons: Some((1, 255)),
+            ..AttackSkill::default()
         };
         assert_eq!(data.basic_attack(Some(3632)), Some(sword));
         assert_eq!(data.basic_attack(None), Some(fist));
+    }
+
+    /// SKILL_CH_SWORD_SMASH_A_01 as the user's data holds it
+    /// (skilldata_5000.txt:3: 411 ms cast, 1022 ms action, 3000 ms reuse,
+    /// 19 MP, mastery 257, `'att' 5 143 15 18 143 'getv' 'MAAT'`), cast with
+    /// the sword: Action_Range 0 leaves the sword's reach.
+    #[test]
+    fn an_attack_skill_comes_from_its_row() {
+        let mut data = armoury();
+        let columns = [(1, "3"), (3, "SKILL_CH_SWORD_SMASH_A_01"), (8, "2")];
+        let times = [(12, "411"), (13, "1022"), (14, "3000"), (34, "257")];
+        let cast = [(50, "2"), (51, "3"), (53, "19")];
+        let params = [
+            "6386804",
+            "5",
+            "143",
+            "15",
+            "18",
+            "143",
+            "1734702198",
+            "1296122196",
+        ];
+        let params: Vec<_> = (69..).zip(params).collect();
+        let values = [&columns[..], &times[..], &cast[..], &params[..]].concat();
+        data.add_skills(&row(119, &values));
+        let smash = AttackSkill {
+            skill: 3,
+            casting_ms: 411,
+            duration_ms: 1022,
+            reuse_ms: 3000,
+            chain: None,
+            hits: 1,
+            percent: 143,
+            adds: (15.0, 18.0),
+            critical: true,
+            mp: 19,
+            weapons: Some((2, 3)),
+            masteries: Some((257, 0)),
+            reach: 6.0,
+        };
+        assert_eq!(data.attack_skill(3, Some(3632)), Some(smash));
     }
 
     /// The bench's weapons in the user's data: the sword
@@ -630,23 +744,31 @@ mod tests {
         let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
         let data = RefData::load(Path::new(&dir)).unwrap();
         let sword = data.basic_attack(data.item_named("ITEM_CH_SWORD_01_A_DEF"));
-        let expected = BasicAttack {
+        let expected = AttackSkill {
             skill: 2,
             duration_ms: 1200,
+            reuse_ms: 1200,
             hits: 2,
             percent: 60,
             critical: true,
+            weapons: Some((2, 3)),
+            masteries: Some((257, 0)),
             reach: 6.0,
+            ..AttackSkill::default()
         };
         assert_eq!(sword, Some(expected));
         let glaive = data.basic_attack(data.item_named("ITEM_CH_TBLADE_01_A_DEF"));
-        let expected = BasicAttack {
+        let expected = AttackSkill {
             skill: 40,
             duration_ms: 1166,
+            reuse_ms: 1166,
             hits: 1,
             percent: 117,
             critical: true,
+            weapons: Some((4, 5)),
+            masteries: Some((258, 0)),
             reach: 18.0,
+            ..AttackSkill::default()
         };
         assert_eq!(glaive, Some(expected));
         let fist = data

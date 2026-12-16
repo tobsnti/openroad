@@ -24,7 +24,7 @@ use packets::Packet;
 use crate::damage;
 use crate::monster;
 use crate::movement::{in_region, in_world};
-use crate::refdata::BasicAttack;
+use crate::refdata::AttackSkill;
 use crate::reward;
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
@@ -265,7 +265,7 @@ pub(crate) fn approach(world: &mut World, uid: u32, here: Point, there: Point, s
 /// takes nothing off [V original server]. Who sees both is told the swing
 /// (0xB070), who has the monster selected its HP (0x3057), who sees it its
 /// death (0x30BF).
-fn swing(world: &mut World, uid: u32, target: u32, basic: BasicAttack) {
+fn swing(world: &mut World, uid: u32, target: u32, basic: AttackSkill) {
     let now = world.steps();
     let instance = world.next_action();
     let player = world.player(uid).expect("an attacker is a player");
