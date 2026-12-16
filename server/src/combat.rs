@@ -11,9 +11,7 @@
 //!
 //! The attacker first walks into reach. The monster stands while it is
 //! attacked and does not hit back yet (decision 0020, E4); what a hit deals is
-//! [`RefData::basic_attack`]'s.
-//!
-//! [`RefData::basic_attack`]: crate::refdata::RefData::basic_attack
+//! [`damage`]'s.
 
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, DamageValue, EntityBarsUpdate,
@@ -23,6 +21,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use crate::damage;
 use crate::monster;
 use crate::movement::{in_region, in_world};
 use crate::refdata::BasicAttack;
@@ -259,22 +258,24 @@ pub(crate) fn approach(world: &mut World, uid: u32, here: Point, there: Point, s
     world.broadcast(&observers, Packet::MovementResponse(told));
 }
 
-/// One swing of `uid` at `target`: its hits are rolled and taken off the
-/// monster's HP, the hit that kills is marked (0x80) and the hits after it land
-/// on nothing (arm 8) (57 of 57 two-hit swings that killed with the first)
-/// [V capture, peer vSRO]. Who sees both is told the swing (0xB070), who has
-/// the monster selected its HP (0x3057), who sees it its death (0x30BF).
+/// One swing of `uid` at `target`: its hits are rolled ([`damage`]) and taken
+/// off the monster's HP, the hit that kills is marked (0x80) and the hits after
+/// it land on nothing (arm 8) (57 of 57 two-hit swings that killed with the
+/// first) [V capture, peer vSRO]. Who sees both is told the swing (0xB070), who
+/// has the monster selected its HP (0x3057), who sees it its death (0x30BF).
 fn swing(world: &mut World, uid: u32, target: u32, basic: BasicAttack) {
     let now = world.steps();
     let instance = world.next_action();
-    let (low, high) = basic.damage;
+    let player = world.player(uid).expect("an attacker is a player");
+    let hitter = damage::hitter(&player.character, &basic, world.refdata());
+    let saved = player.criticals.get(&basic.skill).copied();
+    let mut counter = saved.unwrap_or(hitter.critical);
+    let ref_id = world.monster(target).map(|m| m.ref_id);
+    let mob = ref_id.and_then(|id| world.refdata().monster(id));
+    let mob = mob.expect("a swing hits a placed monster, which has its row");
     let mut hits = Vec::new();
     for _ in 0..basic.hits {
-        let amount = world.chance().u32(low..=high);
-        let monster = world
-            .monster_mut(target)
-            .expect("a swing hits a placed monster");
-        if monster.hp == 0 {
+        if world.monster(target).is_some_and(|m| m.hp == 0) {
             let effect = HitEffect::NoPayload { arm: 8 };
             hits.push(SkillPartDamage {
                 killing_blow: false,
@@ -282,12 +283,19 @@ fn swing(world: &mut World, uid: u32, target: u32, basic: BasicAttack) {
             });
             continue;
         }
+        let critical = damage::critical(&mut counter, hitter.critical, world.chance());
+        let amount = damage::hit(&hitter, &mob, critical, world.chance());
+        let monster = world
+            .monster_mut(target)
+            .expect("a swing hits a placed monster");
         monster.hp = monster.hp.saturating_sub(amount);
         monster.hurt(uid, amount);
-        let value = DamageValue {
-            kind: DamageValue::KIND_NORMAL,
-            amount,
+        let kind = if critical {
+            DamageValue::KIND_CRITICAL
+        } else {
+            DamageValue::KIND_NORMAL
         };
+        let value = DamageValue { kind, amount };
         hits.push(SkillPartDamage {
             killing_blow: monster.hp == 0,
             effect: HitEffect::Damage { value, unknown: 0 },
@@ -346,6 +354,7 @@ fn swing(world: &mut World, uid: u32, target: u32, basic: BasicAttack) {
     }
     let lasts = u64::from(basic.duration_ms) * STEPS_PER_SECOND;
     let player = world.player_mut(uid).expect("an attacker is a player");
+    player.criticals.insert(basic.skill, counter);
     player.attack = Some(Attack {
         target,
         swing_ends: Some(now + lasts.div_ceil(1000) + SWING_PAUSE),

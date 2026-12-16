@@ -40,15 +40,19 @@ const BARE_MAG_PERCENT: (f32, f32) = (49.0, 54.8);
 /// of STR or INT [V original server].
 const THOUSANDTHS: f32 = 1000.0;
 
-/// The values the frame carries besides HP, MP, STR and INT.
+/// The values the frame carries besides HP, MP, STR and INT, and CHR.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Values {
-    pub phy_attack: (u32, u32),
+    /// Not truncated: the frame truncates it, a hit takes it whole
+    /// ([`crate::damage`]).
+    pub phy_attack: (f32, f32),
     pub mag_attack: (u32, u32),
     pub phy_defense: u16,
     pub mag_defense: u16,
     pub hit: u16,
     pub parry: u16,
+    /// The items' CHR, truncated, which only a hit uses.
+    pub critical: u16,
 }
 
 /// What the worn items add up to.
@@ -61,6 +65,7 @@ struct Worn {
     mag_defense_int: f32,
     hit: f32,
     parry: f32,
+    critical: f32,
     phy_attack: (f32, f32),
     mag_attack: (f32, f32),
     weapon: Option<Weapon>,
@@ -112,6 +117,7 @@ pub(crate) fn of(
         mag_defense: (worn.mag_defense + intellect * worn.mag_defense_int / THOUSANDTHS) as u16,
         hit: (base + worn.hit) as u16,
         parry: (base + worn.parry) as u16,
+        critical: worn.critical as u16,
     }
 }
 
@@ -133,6 +139,7 @@ fn worn(equipment: &[(u8, u32)], refdata: &RefData) -> Worn {
         worn.mag_defense_int += low(StatRange::ArmorMagReinforce);
         worn.hit += low(StatRange::AttackRate);
         worn.parry += low(StatRange::Evasion);
+        worn.critical += low(StatRange::Critical);
         worn.phy_attack.0 += low(StatRange::PhyAtkMin);
         worn.phy_attack.1 += low(StatRange::PhyAtkMax);
         worn.mag_attack.0 += low(StatRange::MagAtkMin);
@@ -179,10 +186,10 @@ fn mastery_factor(masteries: &[(u32, u8)], refdata: &RefData, kind: u32) -> f64 
 }
 
 /// `attack` grown by `factor`: the product in double, rounded once to single
-/// precision and then truncated [V original server]. In single precision 1.05
-/// falls short, and 60 at level 5 would give 62 instead of 63.
-fn grown(attack: f32, factor: f64) -> u32 {
-    (f64::from(attack) * factor) as f32 as u32
+/// precision [V original server]. In single precision 1.05 falls short, and
+/// 60 at level 5 would truncate to 62 instead of 63.
+fn grown(attack: f32, factor: f64) -> f32 {
+    (f64::from(attack) * factor) as f32
 }
 
 #[cfg(test)]
@@ -344,7 +351,7 @@ mod tests {
         let refdata = refdata();
         let attack = |level, stats, bicheon| {
             let v = of(level, stats, &[(257, bicheon)], &[], &refdata);
-            (v.phy_attack, v.mag_attack)
+            (whole(v.phy_attack), v.mag_attack)
         };
         assert_eq!(attack(24, (50, 91), 16), ((15, 17), (44, 49)));
         assert_eq!(attack(9, (49, 28), 7), ((14, 16), (13, 15)));
@@ -362,7 +369,7 @@ mod tests {
         let refdata = refdata();
         let armed = |masteries: &[(u32, u8)]| {
             let v = of(10, (20, 20), masteries, &[(6, 3632), (7, 251)], &refdata);
-            (v.phy_attack, v.mag_attack, v.hit)
+            (whole(v.phy_attack), v.mag_attack, v.hit)
         };
         assert_eq!(armed(&[]), ((21, 23), (35, 39), 44));
         assert_eq!(armed(&[(257, 5), (259, 9)]), ((22, 23), (35, 39), 44));
@@ -377,7 +384,7 @@ mod tests {
     fn the_basic_attack_decides_which_mastery_grows_the_attack() {
         let refdata = refdata();
         let phy = |weapon, masteries: &[(u32, u8)]| {
-            of(10, (20, 20), masteries, &[(6, weapon)], &refdata).phy_attack
+            whole(of(10, (20, 20), masteries, &[(6, weapon)], &refdata).phy_attack)
         };
         assert_eq!(phy(9002, &[(257, 5)]), (63, 63));
         assert_eq!(phy(9007, &[(513, 5)]), (60, 60));
@@ -403,14 +410,16 @@ mod tests {
             .iter()
             .map(|&(slot, code)| (slot, refdata.item_named(code).unwrap()))
             .collect();
-        let values = Values {
-            phy_attack: (22, 23),
-            mag_attack: (35, 39),
-            phy_defense: 11,
-            mag_defense: 16,
-            hit: 44,
-            parry: 33,
-        };
-        assert_eq!(of(10, (20, 20), &[(257, 5)], &equipment, &refdata), values);
+        let v = of(10, (20, 20), &[(257, 5)], &equipment, &refdata);
+        let rest = (v.mag_attack, v.phy_defense, v.mag_defense, v.hit, v.parry);
+        assert_eq!(
+            (whole(v.phy_attack), rest, v.critical),
+            ((22, 23), ((35, 39), 11, 16, 44, 33), 3)
+        );
+    }
+
+    /// The attack as the frame carries it.
+    fn whole((least, most): (f32, f32)) -> (u32, u32) {
+        (least as u32, most as u32)
     }
 }

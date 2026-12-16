@@ -11,7 +11,7 @@ use packets::agent::entity_spawn::{
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, CharacterPointsUpdate, CharacterStatsUpdate,
     EntityBarsUpdate, HitEffect, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
-    ReceiveExperience, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_LEVEL_UP,
+    ReceiveExperience, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_LEVEL_UP, BARS_SOURCE_REGEN,
 };
 use packets::agent::prelude::{
     AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, InventoryOperationRequest,
@@ -149,24 +149,38 @@ const MONSTERPOS: &str = "1933\t25000\t900.0\t0.0\t1400.0\r\n\
 
 /// The monsters' characterdata rows with the values of the user's data:
 /// MOB_CH_MANGNYANG, a normal monster (1/2/1, rarity 0, level 1, speeds 8
-/// and 22, 54 HP, 24 EXP), and MOB_CH_TIGERWOMAN, a unique (rarity 3, level
-/// 20, speeds 20 and 90, 598720 HP, 451200 EXP).
+/// and 22, 54 HP, 24 EXP, PD 7, PAR 1, ER 27), and MOB_CH_TIGERWOMAN, a
+/// unique (rarity 3, level 20, speeds 20 and 90, 598720 HP, 451200 EXP, PD
+/// 42, PAR 20, ER 65).
 fn monster_rows() -> String {
     let row = |id: &str,
                (rarity, level): (&str, &str),
                (walk, run): (&str, &str),
-               hp: &str,
-               exp: &str| {
+               (hp, exp): (&str, &str),
+               (pd, par, er): (&str, &str, &str)| {
         let mut row = vec![String::from("0"); 80];
         (row[1], row[9], row[10], row[11], row[12]) =
             (id.into(), "1".into(), "2".into(), "1".into(), "1".into());
         (row[15], row[46], row[47], row[59]) = (rarity.into(), walk.into(), run.into(), hp.into());
         (row[57], row[79]) = (level.into(), exp.into());
+        (row[71], row[73], row[75]) = (pd.into(), par.into(), er.into());
         row.join("\t")
     };
     let rows = [
-        row("1933", ("0", "1"), ("8", "22"), "54", "24"),
-        row("1954", ("3", "20"), ("20", "90"), "598720", "451200"),
+        row(
+            "1933",
+            ("0", "1"),
+            ("8", "22"),
+            ("54", "24"),
+            ("7", "1", "27"),
+        ),
+        row(
+            "1954",
+            ("3", "20"),
+            ("20", "90"),
+            ("598720", "451200"),
+            ("42", "20", "65"),
+        ),
     ];
     rows.join("\n")
 }
@@ -865,9 +879,9 @@ fn row(width: usize, values: &[(usize, &str)]) -> String {
     row.join("\t")
 }
 
-/// `hero` with the bench's sword, in a world of `refdata` and the sword and
-/// the basic attacks of the fist and the sword as the user's data holds them
-/// (itemdata_5000.txt:1683, skilldata_5000.txt:1 and :2).
+/// `hero` with the bench's sword, in a world of `refdata` and the sword (its
+/// attack and CHR) and the basic attacks of the fist and the sword as the
+/// user's data holds them (itemdata_5000.txt:1683, skilldata_5000.txt:1 and :2).
 fn armed(refdata: RefData, hero: Character) -> (World, Arc<MemoryStore>) {
     armed_all(refdata, vec![("a", hero)])
 }
@@ -884,7 +898,8 @@ fn armed_all(mut refdata: RefData, heroes: Vec<(&str, Character)>) -> (World, Ar
         (94, "6"),
     ];
     let white = [(95, "15"), (96, "16"), (97, "16"), (98, "18")];
-    refdata.add_items(&row(160, &[&sword[..], &white[..]].concat()));
+    let chr = [(116, "3"), (117, "15")];
+    refdata.add_items(&row(160, &[&sword[..], &white[..], &chr[..]].concat()));
     let basic = |id, code, duration, weapons: [&'static str; 2], params: &[&'static str]| {
         let mut values = vec![(1, id), (3, code), (7, "1"), (8, "2"), (13, duration)];
         values.extend([(50, weapons[0]), (51, weapons[1]), (57, "255")]);
@@ -958,8 +973,10 @@ fn fight(select: bool) -> (Vec<(u64, u16, Packet)>, u32, u32) {
 
 /// The hero selects the Mangnyang next to it and attacks it with the sword.
 /// It is answered `01 01`; a swing every 39 steps (1200 ms and the pause)
-/// lands two hits, each in the span the sword's rows give, and the client
-/// that selected the Mangnyang is told the HP left after each. The hit that
+/// lands two hits of 3 each, or 6 to 7 for a critical one, which the sword's
+/// CHR makes happen (the damage rules for level 10 with an attack of 15 to 16
+/// and HR 20 on the level 1 Mangnyang), and the client that selected the
+/// Mangnyang is told the HP left after each. The hit that
 /// kills carries 0x80 and one after it lands on nothing (arm 8); the death
 /// follows (0x30BF `00 02`) with the Mangnyang's EXP (0x3056), and the end of
 /// that swing ends the attack.
@@ -968,9 +985,7 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
     let (seen, hero, mob) = fight(true);
     let started = ObjectActionResponse::Started { queue_len: 1 };
     assert!(matches!(&seen[0], (0, _, Packet::ObjectActionResponse(r)) if *r == started));
-    let share = |attack: f32| (attack * 60.0 / 100.0).round() as u32;
-    let span = share(15.0)..=share(16.0);
-    let (mut hp, mut swings) = (54u32, Vec::new());
+    let (mut hp, mut swings, mut criticals) = (54u32, Vec::new(), 0);
     let (mut died, mut gained) = (None, 0);
     for (step, opcode, packet) in &seen[1..] {
         match packet {
@@ -987,7 +1002,9 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
                 for hit in &d.entities[0].hits {
                     match hit.effect {
                         HitEffect::Damage { value, .. } => {
+                            let span = if value.is_critical() { 6..=7 } else { 3..=3 };
                             assert!(hp > 0 && span.contains(&value.amount), "{value:?}");
+                            criticals += usize::from(value.is_critical());
                             hp = hp.saturating_sub(value.amount);
                             assert_eq!(hit.killing_blow, hp == 0);
                         }
@@ -1023,6 +1040,7 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
         }
     }
     assert_eq!((hp, gained), (0, 1));
+    assert!(criticals > 0);
     let numbered: Vec<u32> = swings.iter().map(|s| s.1).collect();
     assert_eq!(numbered, (1..=swings.len() as u32).collect::<Vec<_>>());
     assert!(
@@ -1314,7 +1332,12 @@ fn a_kill_past_the_levels_need_raises_the_level() {
                 Packet::ReceiveExperience(p) => exp.push(p),
                 Packet::EntityLevelUp(p) => shown.push(p.unique_id),
                 Packet::CharacterStatsUpdate(p) => values.push(p),
-                Packet::EntityBarsUpdate(p) if p.unique_id == uid => bars.push(p),
+                // The MP regained while the swings run is not this test's.
+                Packet::EntityBarsUpdate(p)
+                    if p.unique_id == uid && p.source != BARS_SOURCE_REGEN =>
+                {
+                    bars.push(p)
+                }
                 _ => continue,
             }
             order.push(f.opcode);

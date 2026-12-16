@@ -60,8 +60,8 @@ pub struct CharacterRef {
     pub run_speed: f32,
 }
 
-/// What a monster's record and selection take from its characterdata row.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What a monster's record, selection and hits take from its characterdata row.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MonsterRef {
     pub max_hp: u32,
     pub rarity: u8,
@@ -73,6 +73,11 @@ pub struct MonsterRef {
     /// does not move.
     pub walk_speed: f32,
     pub run_speed: f32,
+    /// Its PD, PAR (percent) and ER, columns 71, 73 and 75, which its rarity
+    /// leaves as they are (re-team reading, 2026-12-16).
+    pub defense: f32,
+    pub absorption: f32,
+    pub parry: f32,
 }
 
 /// A weapon's basic attack, as skilldata and itemdata hold it.
@@ -82,8 +87,11 @@ pub struct BasicAttack {
     /// How long one swing lasts (skilldata Action_ActionDuration).
     pub duration_ms: u32,
     pub hits: u8,
-    /// The lowest and the highest damage of one hit.
-    pub damage: (u32, u32),
+    /// The share of the attack one hit deals, in percent (`'att'`, second).
+    pub percent: u16,
+    /// Whether its hits can be critical: its `'att'` kind has 4 [V original
+    /// server].
+    pub critical: bool,
     /// How far the weapon reaches past the bodies, in world units.
     pub reach: f32,
 }
@@ -319,13 +327,6 @@ impl RefData {
 
     /// The basic attack of a character holding `weapon` (an itemdata ref), or
     /// bare-handed ([`RefData::basic_skill`]).
-    ///
-    /// Its damage is a deliberate simplification [U], decision 0020: the
-    /// weapon's white attack (the lower bounds of its itemdata ranges) times
-    /// the skill's attack share, because the character's own values and the
-    /// target's defence are not built yet; bare hands deal 1. On the vSRO
-    /// server a Lv 21 sword 03_C hit a Mangnyang for 43 to 46, where this
-    /// gives 46 to 52.
     pub fn basic_attack(&self, weapon: Option<u32>) -> Option<BasicAttack> {
         let weapon = weapon.and_then(|id| self.items.0.get(&i32::try_from(id).ok()?));
         let kind = match weapon.map(|w| w.type_ids()) {
@@ -334,18 +335,12 @@ impl RefData {
             Some(_) => return None,
         };
         let (skill, row) = self.basic_skill(kind)?;
-        let share = row.attack_percent()? as f32 / 100.0;
-        let hit = |attack: f32| (attack * share).round().max(1.0) as u32;
-        let white = |stat| weapon?.stat_range(stat).map(|(lower, _)| lower);
-        let damage = match (white(StatRange::PhyAtkMin), white(StatRange::PhyAtkMax)) {
-            (Some(min), Some(max)) => (hit(min), hit(max)),
-            _ => (1, 1),
-        };
         Some(BasicAttack {
             skill: u32::try_from(skill).ok()?,
             duration_ms: row.action_duration_ms(),
             hits: row.hit_count(),
-            damage,
+            percent: u16::try_from(row.attack_percent()?).ok()?,
+            critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
             reach: weapon.and_then(|w| w.attack_reach()).unwrap_or(0.0),
         })
     }
@@ -419,7 +414,18 @@ impl RefData {
             exp: row.exp_to_give().unwrap_or(0),
             walk_speed: row.walk_speed().unwrap_or(0.0),
             run_speed: row.run_speed().unwrap_or(0.0),
+            defense: number(row, 71),
+            absorption: number(row, 73),
+            parry: number(row, 75),
         })
+    }
+
+    /// The `'dru'` of the passive skills among `skills` added up: the percent
+    /// a physical hit grows by (re-team reading, 2026-12-16).
+    pub fn passive_bonus(&self, skills: &[u32]) -> f32 {
+        let row = |id: &u32| self.skills.get(&i32::try_from(*id).ok()?);
+        let passive = skills.iter().filter_map(row).filter(|r| r.activity() == 0);
+        passive.filter_map(|r| r.param_after("dru")).sum::<i64>() as f32
     }
 
     /// The rows of `siegefortress.txt`.
@@ -469,6 +475,12 @@ fn text(bytes: &[u8]) -> String {
         }
         None => String::from_utf8_lossy(bytes).into_owned(),
     }
+}
+
+/// Column `at` of a characterdata row as a number, 0 for a row without.
+fn number(row: &CharacterDataRow, at: usize) -> f32 {
+    let cell = row.0.get(at).map_or("", |v| v.trim());
+    cell.parse().unwrap_or(0.0)
 }
 
 #[cfg(test)]
@@ -580,25 +592,25 @@ mod tests {
     }
 
     /// The sword strikes with the skill that names its type, for that skill's
-    /// duration and hits; a hit deals the sword's white attack (the lower
-    /// bounds) times the skill's share, as the rows above say. Bare hands
-    /// punch for 1.
+    /// duration, hits and share, as the rows above say; both basic attacks
+    /// are of kind 5, which can be critical.
     #[test]
     fn a_weapons_basic_attack_comes_from_its_rows() {
         let data = armoury();
-        let share = |attack: f32| (attack * 60.0 / 100.0).round() as u32;
         let sword = BasicAttack {
             skill: 2,
             duration_ms: 1200,
             hits: 2,
-            damage: (share(15.0), share(16.0)),
+            percent: 60,
+            critical: true,
             reach: 6.0,
         };
         let fist = BasicAttack {
             skill: 1,
             duration_ms: 1500,
             hits: 1,
-            damage: (1, 1),
+            percent: 150,
+            critical: true,
             reach: 0.0,
         };
         assert_eq!(data.basic_attack(Some(3632)), Some(sword));
@@ -616,13 +628,13 @@ mod tests {
     fn the_benchs_weapons_strike_as_the_users_data_says() {
         let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
         let data = RefData::load(Path::new(&dir)).unwrap();
-        let share = |attack: f32, percent: f32| (attack * percent / 100.0).round() as u32;
         let sword = data.basic_attack(data.item_named("ITEM_CH_SWORD_01_A_DEF"));
         let expected = BasicAttack {
             skill: 2,
             duration_ms: 1200,
             hits: 2,
-            damage: (share(15.0, 60.0), share(16.0, 60.0)),
+            percent: 60,
+            critical: true,
             reach: 6.0,
         };
         assert_eq!(sword, Some(expected));
@@ -631,7 +643,8 @@ mod tests {
             skill: 40,
             duration_ms: 1166,
             hits: 1,
-            damage: (share(16.0, 117.0), share(20.0, 117.0)),
+            percent: 117,
+            critical: true,
             reach: 18.0,
         };
         assert_eq!(glaive, Some(expected));

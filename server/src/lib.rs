@@ -14,6 +14,7 @@ mod chat;
 pub mod clock;
 pub mod combat;
 mod consignment;
+mod damage;
 pub mod death;
 pub mod gate;
 pub mod gateway;
