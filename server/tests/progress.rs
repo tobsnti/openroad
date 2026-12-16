@@ -119,10 +119,11 @@ fn wire(packet: Packet) -> (u16, Vec<u8>) {
     (opcode, body.to_vec())
 }
 
-/// One free point: +STR is answered with the new values (STR 21 and the
-/// maximum HP of level 10 with it, 250) and then `01`, as the vSRO server
-/// answers; the HP stay where they entered (239). With no point left, +INT
-/// is answered `02` with the original's 0x7406 and nothing else.
+/// One free point: +STR is answered with the new values (STR 21, the
+/// maximum HP of level 10 with it, 250, and the bare hands' attack of 21 *
+/// 30.6 % to 21 * 34.2 %) and then `01`, as the vSRO server answers; the HP
+/// stay where they entered (239). With no point left, +INT is answered `02`
+/// with the original's 0x7406 and nothing else.
 #[test]
 fn a_free_point_raises_str_and_then_none_is_left() {
     let (mut world, s, uid) = entered(hero(), "", &[]);
@@ -132,14 +133,14 @@ fn a_free_point_raises_str_and_then_none_is_left() {
         Packet::IncreaseStrRequest(IncreaseStrRequest),
     );
     let values = CharacterStatsUpdate {
-        phys_attack_min: 0,
-        phys_attack_max: 0,
-        mag_attack_min: 0,
-        mag_attack_max: 0,
+        phys_attack_min: 6,
+        phys_attack_max: 7,
+        mag_attack_min: 9,
+        mag_attack_max: 10,
         phys_defense: 0,
         mag_defense: 0,
-        hit_rate: 0,
-        parry_rate: 0,
+        hit_rate: 20,
+        parry_rate: 20,
         max_hp: 250,
         max_mp: 239,
         strength: 21,
@@ -184,7 +185,7 @@ fn mastery_refused(code: u16) -> Vec<(u16, Vec<u8>)> {
 /// with 5 SP: Bicheon (257) from 5 to 6 costs 4 (`leveldata.txt:6`) and leaves
 /// 1, too few for 7 (5, `leveldata.txt:7`); 258 at 10 may not pass the level;
 /// 0x0D is none of the character's; a request for two levels is refused
-/// unread.
+/// unread. A raise also sends the values, after the answer.
 #[test]
 fn a_mastery_rises_one_level_by_the_originals_rules() {
     let hero = Character {
@@ -201,9 +202,25 @@ fn a_mastery_rises_one_level_by_the_originals_rules() {
         mastery_id: 257,
         new_level: 6,
     };
+    // Bare hands: the values stay those of level 10 with STR and INT 20.
+    let values = CharacterStatsUpdate {
+        phys_attack_min: 6,
+        phys_attack_max: 6,
+        mag_attack_min: 9,
+        mag_attack_max: 10,
+        phys_defense: 0,
+        mag_defense: 0,
+        hit_rate: 20,
+        parry_rate: 20,
+        max_hp: 239,
+        max_mp: 239,
+        strength: 20,
+        intelligence: 20,
+    };
     let raised = [
         wire(Packet::CharacterPointsUpdate(sp)),
         wire(Packet::MasteryLearnResponse(up)),
+        wire(Packet::CharacterStatsUpdate(values)),
     ];
     assert_eq!(raise(&mut world, s, 257, 1), raised);
     assert_eq!(raise(&mut world, s, 257, 1), mastery_refused(0x3802));

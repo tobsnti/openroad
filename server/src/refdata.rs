@@ -318,11 +318,7 @@ impl RefData {
     }
 
     /// The basic attack of a character holding `weapon` (an itemdata ref), or
-    /// bare-handed. It is the player skill (`SKILL_`) of level 1 that is cast,
-    /// stays out of the skill book (tab 255), needs no mastery level, and names
-    /// the weapon's type (TypeID4) among its cast weapons; bare hands are type
-    /// 1, which only the punch names. The user's data holds exactly one such
-    /// skill for each of the 15 types [U].
+    /// bare-handed ([`RefData::basic_skill`]).
     ///
     /// Its damage is a deliberate simplification [U], decision 0020: the
     /// weapon's white attack (the lower bounds of its itemdata ranges) times
@@ -337,18 +333,7 @@ impl RefData {
             Some(Some((3, 1, 6, kind))) => u8::try_from(kind).ok()?,
             Some(_) => return None,
         };
-        let basic = |row: &&sro_textdata::skilldata::SkillDataRow| {
-            let names = row
-                .required_weapons()
-                .is_some_and(|(a, b)| a == kind || b == kind);
-            row.code_name().starts_with("SKILL_")
-                && row.basic_level() == 1
-                && row.activity() == 2
-                && row.ui_grid().is_none()
-                && row.mastery_req().is_none_or(|(_, level)| level == 0)
-                && names
-        };
-        let (&skill, row) = self.skills.0.iter().find(|(_, row)| basic(row))?;
+        let (skill, row) = self.basic_skill(kind)?;
         let share = row.attack_percent()? as f32 / 100.0;
         let hit = |attack: f32| (attack * share).round().max(1.0) as u32;
         let white = |stat| weapon?.stat_range(stat).map(|(lower, _)| lower);
@@ -363,6 +348,39 @@ impl RefData {
             damage,
             reach: weapon.and_then(|w| w.attack_reach()).unwrap_or(0.0),
         })
+    }
+
+    /// The basic attack of weapons of type `kind` (TypeID4; bare hands are
+    /// type 1, which only the punch names): the player skill (`SKILL_`) of
+    /// level 1 that is cast, stays out of the skill book (tab 255), needs no
+    /// mastery level, and names `kind` among its cast weapons. The original
+    /// names its 15 basic attacks by their codes [V original server]; this
+    /// rule finds the same 15 in the user's data without a list of names.
+    fn basic_skill(&self, kind: u8) -> Option<(i32, &SkillDataRow)> {
+        let basic = |row: &&SkillDataRow| {
+            let names = row
+                .required_weapons()
+                .is_some_and(|(a, b)| a == kind || b == kind);
+            row.code_name().starts_with("SKILL_")
+                && row.basic_level() == 1
+                && row.activity() == 2
+                && row.ui_grid().is_none()
+                && row.mastery_req().is_none_or(|(_, level)| level == 0)
+                && names
+        };
+        let mut rows = self.skills.0.iter();
+        rows.find(|(_, row)| basic(row)).map(|(&id, row)| (id, row))
+    }
+
+    /// The two masteries whose higher level grows the physical attack of a
+    /// weapon of type `kind`: ReqCommon_Mastery1 and 2 of its basic attack,
+    /// if that skill carries 'MAAT', and none if it does not [V original
+    /// server]. In the user's data the Chinese weapons and the European staff
+    /// and rods carry it (257, 258, 259; 514, 516, 518), and no basic attack
+    /// names a second mastery.
+    pub fn weapon_masteries(&self, kind: u8) -> Option<(u32, u32)> {
+        let (_, row) = self.basic_skill(kind)?;
+        row.carries("MAAT").then(|| row.masteries())
     }
 
     /// The tables a spawn record's layout depends on, for the spawn writer.

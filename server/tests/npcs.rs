@@ -1331,15 +1331,17 @@ fn a_kill_past_the_levels_need_raises_the_level() {
         stat_points: Some(3),
     };
     assert_eq!((exp, shown), (vec![up], vec![uid]));
+    // The sword's attack (15 to 16, no PAStr in this row) and the hit and
+    // parry of level 2.
     let level_2 = CharacterStatsUpdate {
-        phys_attack_min: 0,
-        phys_attack_max: 0,
+        phys_attack_min: 15,
+        phys_attack_max: 16,
         mag_attack_min: 0,
         mag_attack_max: 0,
         phys_defense: 0,
         mag_defense: 0,
-        hit_rate: 0,
-        parry_rate: 0,
+        hit_rate: 12,
+        parry_rate: 12,
         max_hp: 214,
         max_mp: 214,
         strength: 21,

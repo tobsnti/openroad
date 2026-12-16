@@ -41,7 +41,7 @@ pub struct Attack {
 
 /// The inventory slot of the weapon, where the vSRO server's 0x3013 lists it
 /// (24 characters with a weapon, all in slot 6) [V capture, peer vSRO].
-const WEAPON_SLOT: u8 = 6;
+pub(crate) const WEAPON_SLOT: u8 = 6;
 
 /// The pause after a swing's duration (100 ms, see the module).
 const SWING_PAUSE: u64 = 3;

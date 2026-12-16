@@ -1,0 +1,416 @@
+//! Attack, defence, hit and parry: the part of a character's values (0x303D)
+//! that its level, STR, INT, masteries and worn items give, by the rules of
+//! the original server (re-team reading of its GameServer, 2026-12-14; studio
+//! decision 0025 E8) [V original server]. Each worn item adds its PD, MD,
+//! PDStr, MDInt, ER, HR and attack; a weapon also replaces the share of STR
+//! and INT that bare hands attack with by its own PAStr and MAInt, and its
+//! mastery grows the physical attack. The sums stay single-precision; only
+//! that growth is reckoned in double and rounded once, and each field of the
+//! frame is truncated.
+//!
+//! An item gives the lower bound of each of its itemdata columns: the
+//! original adds the item's variance and plus to it, and this server's items
+//! carry neither ([`crate::join`]). Every column is summed over every worn
+//! item; in the user's itemdata (8650 equipment rows) only armour has ER, only
+//! armour and shields have PD, MD, PDStr and MDInt, and only weapons have HR
+//! and attack.
+//!
+//! Against 22 captured pairs of 0x3013 and the 0x303D after it, these rules
+//! give hit, parry and defence (22 of 22) and the attack without a weapon that
+//! counts (5 of 5) [V capture, peer vSRO]; six of the parries also take a blue
+//! option or a passive skill, which this server does not have yet. With a
+//! weapon, the attack the peer server sent differs from what the rules give
+//! with the user's itemdata; why is [U]. This server reckons with the user's
+//! data (ADR 0009).
+
+use sro_textdata::itemdata::StatRange;
+
+use crate::combat::WEAPON_SLOT;
+use crate::refdata::RefData;
+
+/// Hit and parry before the items: 10 plus the level [V original server].
+const HIT_AND_PARRY_BASE: f32 = 10.0;
+
+/// The percent of STR (physical) and of INT (magical) bare hands attack with,
+/// least and most [V original server].
+const BARE_PHY_PERCENT: (f32, f32) = (30.6, 34.2);
+const BARE_MAG_PERCENT: (f32, f32) = (49.0, 54.8);
+
+/// A weapon's PAStr and MAInt and an armour's PDStr and MDInt are thousandths
+/// of STR or INT [V original server].
+const THOUSANDTHS: f32 = 1000.0;
+
+/// The values the frame carries besides HP, MP, STR and INT.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Values {
+    pub phy_attack: (u32, u32),
+    pub mag_attack: (u32, u32),
+    pub phy_defense: u16,
+    pub mag_defense: u16,
+    pub hit: u16,
+    pub parry: u16,
+}
+
+/// What the worn items add up to.
+#[derive(Default)]
+struct Worn {
+    phy_defense: f32,
+    mag_defense: f32,
+    /// PDStr and MDInt, in thousandths.
+    phy_defense_str: f32,
+    mag_defense_int: f32,
+    hit: f32,
+    parry: f32,
+    phy_attack: (f32, f32),
+    mag_attack: (f32, f32),
+    weapon: Option<Weapon>,
+}
+
+/// The weapon's type (TypeID4), whose basic attack names its masteries, and
+/// the percent of STR and INT it attacks with: its PAStr and MAInt, which the
+/// original loads as thousandths and sets as percent.
+struct Weapon {
+    kind: u32,
+    phy_percent: (f32, f32),
+    mag_percent: (f32, f32),
+}
+
+/// The values of a character of `level` with STR and INT `stats`,
+/// `masteries` (id, level) and the worn `equipment` (slot, itemdata ref).
+/// With a weapon, its physical attack, and not its magical one, grows with
+/// the weapon's mastery ([`mastery_factor`]).
+pub(crate) fn of(
+    level: u8,
+    stats: (u16, u16),
+    masteries: &[(u32, u8)],
+    equipment: &[(u8, u32)],
+    refdata: &RefData,
+) -> Values {
+    let worn = worn(equipment, refdata);
+    let (strength, intellect) = (f32::from(stats.0), f32::from(stats.1));
+    let (phy_percent, mag_percent, factor) = match &worn.weapon {
+        Some(w) => (
+            w.phy_percent,
+            w.mag_percent,
+            mastery_factor(masteries, refdata, w.kind),
+        ),
+        None => (BARE_PHY_PERCENT, BARE_MAG_PERCENT, 1.0),
+    };
+    let attack = |flat: (f32, f32), stat: f32, percent: (f32, f32)| {
+        (
+            flat.0 + stat * percent.0 / 100.0,
+            flat.1 + stat * percent.1 / 100.0,
+        )
+    };
+    let phy = attack(worn.phy_attack, strength, phy_percent);
+    let mag = attack(worn.mag_attack, intellect, mag_percent);
+    let base = HIT_AND_PARRY_BASE + f32::from(level);
+    Values {
+        phy_attack: (grown(phy.0, factor), grown(phy.1, factor)),
+        mag_attack: (mag.0 as u32, mag.1 as u32),
+        phy_defense: (worn.phy_defense + strength * worn.phy_defense_str / THOUSANDTHS) as u16,
+        mag_defense: (worn.mag_defense + intellect * worn.mag_defense_int / THOUSANDTHS) as u16,
+        hit: (base + worn.hit) as u16,
+        parry: (base + worn.parry) as u16,
+    }
+}
+
+/// The sums over the items of `equipment`; the one in the weapon's slot is
+/// the weapon. Every item counts here. That the original lets a worn item
+/// not count (read as durability 0 or too high a level [S]) is not modelled;
+/// the mastery would grow the attack even then [V original server].
+fn worn(equipment: &[(u8, u32)], refdata: &RefData) -> Worn {
+    let mut worn = Worn::default();
+    for &(slot, ref_id) in equipment {
+        let row = i32::try_from(ref_id)
+            .ok()
+            .and_then(|id| refdata.items().get(&id));
+        let Some(row) = row else { continue };
+        let low = |stat| row.stat_range(stat).map_or(0.0, |(lower, _)| lower);
+        worn.phy_defense += low(StatRange::Defense);
+        worn.mag_defense += low(StatRange::MagDefense);
+        worn.phy_defense_str += low(StatRange::ArmorPhyReinforce);
+        worn.mag_defense_int += low(StatRange::ArmorMagReinforce);
+        worn.hit += low(StatRange::AttackRate);
+        worn.parry += low(StatRange::Evasion);
+        worn.phy_attack.0 += low(StatRange::PhyAtkMin);
+        worn.phy_attack.1 += low(StatRange::PhyAtkMax);
+        worn.mag_attack.0 += low(StatRange::MagAtkMin);
+        worn.mag_attack.1 += low(StatRange::MagAtkMax);
+        if slot == WEAPON_SLOT {
+            let percent = |stat| low(stat) / THOUSANDTHS * 100.0;
+            worn.weapon = Some(Weapon {
+                kind: row.type_ids().map_or(0, |(_, _, _, tid4)| tid4),
+                phy_percent: (
+                    percent(StatRange::PhyReinforceMin),
+                    percent(StatRange::PhyReinforceMax),
+                ),
+                mag_percent: (
+                    percent(StatRange::MagReinforceMin),
+                    percent(StatRange::MagReinforceMax),
+                ),
+            });
+        }
+    }
+    worn
+}
+
+/// What a weapon of type `kind` multiplies the physical attack by: 1 plus
+/// 1 % per level of the higher of the two masteries of its basic attack
+/// ([`RefData::weapon_masteries`]), in double [V original server]. A mastery
+/// id of 0 counts as level 1, and no basic attack of the user's data names a
+/// second mastery, so a weapon whose basic attack carries 'MAAT' grows the
+/// attack by 1 % at least. The original also asks that the character has that basic attack;
+/// no captured 0x3013 lists one, yet the growth shows, so the server is taken
+/// to hold it without sending it [S].
+fn mastery_factor(masteries: &[(u32, u8)], refdata: &RefData, kind: u32) -> f64 {
+    let pair = u8::try_from(kind).map(|k| refdata.weapon_masteries(k));
+    let Ok(Some((first, second))) = pair else {
+        return 1.0;
+    };
+    let level = |id: u32| match id {
+        0 => 1,
+        _ => masteries
+            .iter()
+            .find(|(m, _)| *m == id)
+            .map_or(0, |(_, level)| *level),
+    };
+    1.0 + f64::from(level(first).max(level(second))) / 100.0
+}
+
+/// `attack` grown by `factor`: the product in double, rounded once to single
+/// precision and then truncated [V original server]. In single precision 1.05
+/// falls short, and 60 at level 5 would give 62 instead of 63.
+fn grown(attack: f32, factor: f64) -> u32 {
+    (f64::from(attack) * factor) as f32 as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An itemdata row of `id` and type `tid`, its `columns` set, 0 elsewhere.
+    fn row(id: u32, tid: [u32; 4], columns: &[(usize, &str)]) -> String {
+        let mut cells = vec![String::from("0"); 161];
+        cells[1] = id.to_string();
+        for (at, part) in (9..13).zip(tid) {
+            cells[at] = part.to_string();
+        }
+        for &(at, value) in columns {
+            cells[at] = value.to_owned();
+        }
+        cells.join("\t")
+    }
+
+    /// An armour or shield row: PD, ER, MD, PDStr and MDInt.
+    fn armour(id: u32, tid3: u32, [pd, er, md, pd_str, md_int]: [&str; 5]) -> String {
+        let columns = [(65, pd), (68, er), (76, md), (82, pd_str), (84, md_int)];
+        row(id, [3, 1, tid3, 1], &columns)
+    }
+
+    /// A weapon row: HR, PAtk, MAtk, PAStr and MAInt, each the least and the
+    /// most but HR.
+    fn weapon(
+        id: u32,
+        tid4: u32,
+        hr: &str,
+        [pa, pa2, ma, ma2, ps, ps2, mi, mi2]: [&str; 8],
+    ) -> String {
+        let columns = [(113, hr), (95, pa), (97, pa2), (100, ma), (102, ma2)];
+        let more = [(105, ps), (107, ps2), (109, mi), (111, mi2)];
+        row(id, [3, 1, 6, tid4], &[&columns[..], &more[..]].concat())
+    }
+
+    /// A basic attack's skilldata row: level 1, cast, out of the skill book,
+    /// its cast `weapons`, its two `masteries` and, if `maat`, `'getv'
+    /// 'MAAT'`.
+    fn basic(id: u32, code: &str, [w1, w2]: [u32; 2], [m1, m2]: [u32; 2], maat: bool) -> String {
+        let mut cells = vec![String::from("0"); 119];
+        cells[1] = id.to_string();
+        cells[3] = code.to_owned();
+        let columns = [(7, 1), (8, 2), (57, 255)];
+        let more = [(34, m1), (35, m2), (50, w1), (51, w2)];
+        for (at, value) in columns.into_iter().chain(more) {
+            cells[at] = value.to_string();
+        }
+        if maat {
+            cells[69] = String::from("1734702198");
+            cells[70] = String::from("1296122196");
+        }
+        cells.join("\t")
+    }
+
+    /// The columns the values read of the user's rows for the items two
+    /// captured characters wore and for the bench's sword
+    /// (`itemdata_5000.txt`, the lines by each), three made-up weapons of 60
+    /// physical attack without PAStr, and the basic attacks of the Chinese
+    /// sword, the European sword and the European staff
+    /// (`skilldata_5000.txt:2`, `skilldata_10000.txt:2483` and `:3823`; the
+    /// staff's second mastery is made up, no basic attack has one).
+    fn refdata() -> RefData {
+        let mut refdata = RefData::default();
+        let rows = [
+            // ITEM_CH_M_CLOTHES_01_HA_A to _FA_A, :655 :747 :716 :809 :778 :840
+            armour(791, 1, ["1.5", "4", "3.3", "32", "69"]),
+            armour(899, 1, ["2", "5", "4.3", "42", "89"]),
+            armour(863, 1, ["1.3", "3", "2.7", "27", "57"]),
+            armour(971, 1, ["1.2", "3", "2.5", "25", "53"]),
+            armour(935, 1, ["1.6", "4", "3.5", "34", "73"]),
+            armour(1007, 1, ["1.5", "4", "3.1", "30", "65"]),
+            // ITEM_CH_W_HEAVY_01_HA_A to _FA_A, :871 :963 :932 :1025 :994 :1056
+            armour(1043, 3, ["1.9", "4", "2.5", "39", "52"]),
+            armour(1151, 3, ["2.5", "5", "3.2", "51", "67"]),
+            armour(1115, 3, ["1.6", "3", "2", "33", "43"]),
+            armour(1223, 3, ["1.5", "3", "1.9", "30", "40"]),
+            armour(1187, 3, ["2", "4", "2.6", "42", "55"]),
+            armour(1259, 3, ["1.8", "4", "2.3", "37", "49"]),
+            // ITEM_CH_SHIELD_01_A, :192
+            armour(251, 4, ["2", "0", "3.2", "42", "71"]),
+            // ITEM_CH_BLADE_01_A, :68
+            weapon(
+                107,
+                3,
+                "24",
+                ["16", "18", "24", "26", "324", "369", "490", "548"],
+            ),
+            // ITEM_CH_SWORD_01_A_DEF, :1683
+            weapon(
+                3632,
+                2,
+                "24",
+                ["15", "16", "25", "28", "306", "342", "519", "591"],
+            ),
+            weapon(9002, 2, "0", ["60", "60", "0", "0", "0", "0", "0", "0"]),
+            weapon(9007, 7, "0", ["60", "60", "0", "0", "0", "0", "0", "0"]),
+            weapon(9011, 11, "0", ["60", "60", "0", "0", "0", "0", "0", "0"]),
+        ];
+        refdata.add_items(&rows.join("\n"));
+        let skills = [
+            basic(2, "SKILL_CH_SWORD_BASE_01", [2, 3], [257, 0], true),
+            basic(8419, "SKILL_EU_SWORD_BASE_01", [7, 255], [513, 0], false),
+            basic(9944, "SKILL_EU_STAFF_BASE_01", [11, 255], [514, 515], true),
+        ];
+        refdata.add_skills(&skills.join("\n"));
+        refdata
+    }
+
+    /// Two characters the vSRO server sent, their items without plus and
+    /// variance (`packet_dump/0x3013.log:4` and `:8`, their 0x303D at
+    /// `0x303d.log:6` and `:25`): level 1 with STR and INT 20 in men's
+    /// clothes with a blade and a shield, and level 5 with 36 and 24 in
+    /// women's heavy armour with a blade. The accessories both wear add none
+    /// of these values.
+    #[test]
+    fn hit_parry_and_defence_are_the_vsro_server_s() {
+        let refdata = refdata();
+        let four = |v: Values| (v.hit, v.parry, v.phy_defense, v.mag_defense);
+        let clothes = [
+            (0, 791),
+            (1, 899),
+            (2, 863),
+            (3, 971),
+            (4, 935),
+            (5, 1007),
+            (6, 107),
+            (7, 251),
+        ];
+        assert_eq!(
+            four(of(1, (20, 20), &[], &clothes, &refdata)),
+            (35, 34, 15, 32)
+        );
+        let heavy = [
+            (0, 1043),
+            (1, 1151),
+            (2, 1115),
+            (3, 1223),
+            (4, 1187),
+            (5, 1259),
+            (6, 107),
+        ];
+        let masteries = [(257, 5), (275, 5)];
+        assert_eq!(
+            four(of(5, (36, 24), &masteries, &heavy, &refdata)),
+            (39, 38, 19, 21)
+        );
+    }
+
+    /// Three characters the vSRO server sent without a weapon, at levels 24, 9
+    /// and 68 with STR and INT 50 and 91, 49 and 28, 94 and 135, and Bicheon
+    /// on 16, 7 and 66, which bare hands do not use (`0x3013.log:7`, `:72`,
+    /// `admin5/0x3013.log:1`; their 0x303D at `0x303d.log:23`, `:117`,
+    /// `admin5/0x303d.log:1`).
+    #[test]
+    fn without_a_weapon_the_attack_is_a_share_of_str_and_int() {
+        let refdata = refdata();
+        let attack = |level, stats, bicheon| {
+            let v = of(level, stats, &[(257, bicheon)], &[], &refdata);
+            (v.phy_attack, v.mag_attack)
+        };
+        assert_eq!(attack(24, (50, 91), 16), ((15, 17), (44, 49)));
+        assert_eq!(attack(9, (49, 28), 7), ((14, 16), (13, 15)));
+        assert_eq!(attack(68, (94, 135), 66), ((28, 32), (66, 73)));
+    }
+
+    /// The bench's character, STR and INT 20, with its sword in the weapon's
+    /// slot and a shield beside it: 15 + 20 * 30.6 % to 16 + 20 * 34.2 % and
+    /// 25 + 20 * 51.9 % to 28 + 20 * 59.1 %, and HR 24. Bicheon, the mastery of
+    /// the sword's basic attack, on 5 takes the physical attack 5 % higher.
+    /// Without it, or with Pacheon, the bow's, it is still 1 % higher: the
+    /// basic attack names no second mastery, and that counts as level 1.
+    #[test]
+    fn a_weapon_gives_its_attack_and_its_mastery_one_percent_per_level() {
+        let refdata = refdata();
+        let armed = |masteries: &[(u32, u8)]| {
+            let v = of(10, (20, 20), masteries, &[(6, 3632), (7, 251)], &refdata);
+            (v.phy_attack, v.mag_attack, v.hit)
+        };
+        assert_eq!(armed(&[]), ((21, 23), (35, 39), 44));
+        assert_eq!(armed(&[(257, 5), (259, 9)]), ((22, 23), (35, 39), 44));
+        assert_eq!(armed(&[(259, 9)]), ((21, 23), (35, 39), 44));
+    }
+
+    /// The made-up weapons of 60, so that the mastery's growth shows alone:
+    /// 60 at level 5 is 63, which takes double precision; the European
+    /// sword's basic attack does not carry 'MAAT', so mastery 513 leaves it
+    /// at 60; and the higher of two masteries counts.
+    #[test]
+    fn the_basic_attack_decides_which_mastery_grows_the_attack() {
+        let refdata = refdata();
+        let phy = |weapon, masteries: &[(u32, u8)]| {
+            of(10, (20, 20), masteries, &[(6, weapon)], &refdata).phy_attack
+        };
+        assert_eq!(phy(9002, &[(257, 5)]), (63, 63));
+        assert_eq!(phy(9007, &[(513, 5)]), (60, 60));
+        assert_eq!(phy(9011, &[(514, 2), (515, 7)]), (64, 64));
+    }
+
+    /// The bench's character as qa-lab's fixture holds it (level 10, STR and
+    /// INT 20, Bicheon on 5, the sword, the shield and three pieces of heavy
+    /// armour of the _DEF set), with the user's textdata.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
+    fn the_benchs_character_with_the_users_data() {
+        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
+        let refdata = RefData::load(std::path::Path::new(&dir)).unwrap();
+        let worn = [
+            (6, "ITEM_CH_SWORD_01_A_DEF"),
+            (7, "ITEM_CH_SHIELD_01_A_DEF"),
+            (1, "ITEM_CH_M_HEAVY_01_BA_A_DEF"),
+            (4, "ITEM_CH_M_HEAVY_01_LA_A_DEF"),
+            (5, "ITEM_CH_M_HEAVY_01_FA_A_DEF"),
+        ];
+        let equipment: Vec<(u8, u32)> = worn
+            .iter()
+            .map(|&(slot, code)| (slot, refdata.item_named(code).unwrap()))
+            .collect();
+        let values = Values {
+            phy_attack: (22, 23),
+            mag_attack: (35, 39),
+            phy_defense: 11,
+            mag_defense: 16,
+            hit: 44,
+            parry: 33,
+        };
+        assert_eq!(of(10, (20, 20), &[(257, 5)], &equipment, &refdata), values);
+    }
+}
