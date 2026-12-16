@@ -434,6 +434,7 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let now = world.steps();
     let instance = world.next_action();
     let target = attack.target;
+    let before = world.monster(target).map_or(0, |m| m.hp);
     let mut killed = false;
     let kind = if skill.casting_ms == 0 {
         let (damage, kills) = hits(world, uid, target, &skill);
@@ -456,7 +457,7 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let both = seeing_both(world, uid, target);
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
     if skill.casting_ms == 0 {
-        landed(world, uid, target, &skill, killed);
+        landed(world, uid, target, &skill, before, killed);
     }
     let player = world.player_mut(uid).expect("an attacker is a player");
     let lasts = match attack.skill {
@@ -476,9 +477,10 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
 fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     let target = attack.target;
     let skill = resolve(world, uid, attack.skill);
-    let (Some(skill), Some(_)) = (skill, world.monster(target)) else {
+    let (Some(skill), Some(monster)) = (skill, world.monster(target)) else {
         return;
     };
+    let before = monster.hp;
     let (damage, killed) = hits(world, uid, target, &skill);
     let end = SkillEnd::Success {
         instance,
@@ -489,7 +491,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     };
     let both = seeing_both(world, uid, target);
     world.broadcast(&both, Packet::SkillEnd(end));
-    landed(world, uid, target, &skill, killed);
+    landed(world, uid, target, &skill, before, killed);
 }
 
 /// Who sees both `uid` and `target`.
@@ -572,23 +574,35 @@ fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (Damag
     (damage, killed)
 }
 
-/// After `uid`'s hits on `target`: who has the monster selected is told its
-/// HP (0x3057), who sees it its death (0x30BF) if they `killed` it, and `uid`
-/// pays the MP of `skill` ([`pay`]).
-fn landed(world: &mut World, uid: u32, target: u32, skill: &AttackSkill, killed: bool) {
+/// After `uid`'s hits on `target`, which had `before` HP: who has the
+/// monster selected is told its HP (0x3057) if the hits changed it, who sees
+/// it its death (0x30BF) if they `killed` it, and `uid` pays the MP of
+/// `skill` ([`pay`]). The original sends 0x3057 only when the monster's HP,
+/// MP or state changed since the last one [V original server]; a monster here
+/// has only HP so far.
+fn landed(
+    world: &mut World,
+    uid: u32,
+    target: u32,
+    skill: &AttackSkill,
+    before: u32,
+    killed: bool,
+) {
     let hp = world.monster(target).map_or(0, |m| m.hp);
-    let bars = EntityBarsUpdate {
-        unique_id: target,
-        source: BARS_SOURCE_DAMAGE,
-        flag: BARS_FLAG_HP | BARS_FLAG_BAD_STATUS,
-        hp: Some(hp),
-        mp: None,
-        unknown16: None,
-        bad_status: Some(0),
-        bad_status_levels: Vec::new(),
-    };
-    let selecting = world.selecting(target);
-    world.broadcast(&selecting, Packet::EntityBarsUpdate(bars));
+    if hp != before {
+        let bars = EntityBarsUpdate {
+            unique_id: target,
+            source: BARS_SOURCE_DAMAGE,
+            flag: BARS_FLAG_HP | BARS_FLAG_BAD_STATUS,
+            hp: Some(hp),
+            mp: None,
+            unknown16: None,
+            bad_status: Some(0),
+            bad_status_levels: Vec::new(),
+        };
+        let selecting = world.selecting(target);
+        world.broadcast(&selecting, Packet::EntityBarsUpdate(bars));
+    }
     if killed {
         monster::fell(world, target);
         let dead = EntityStateUpdate {
