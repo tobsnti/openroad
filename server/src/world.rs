@@ -316,9 +316,9 @@ impl World {
         }
     }
 
-    /// Places a monster of model `ref_id` at `position`, at the full HP of its
-    /// characterdata row, as the original does; its unique id, or `None` when
-    /// `ref_id` is no monster model.
+    /// Places a monster of model `ref_id` at `position`, at its full HP (its
+    /// row's times its rarity's factor), as the original does; its unique id,
+    /// or `None` when `ref_id` is no monster model.
     pub fn place_monster(&mut self, ref_id: u32, position: Position) -> Option<u32> {
         let hp = self.refdata.monster(ref_id)?.max_hp;
         let uid = self.next_uid();
