@@ -128,7 +128,10 @@ pub(crate) fn game_ready(world: &mut World, session: SessionId, _: Packet) -> Re
         return Err(Reason::NotHandled);
     };
     world.enter(session, Phase::Game { account, uid });
-    if let Some(values) = world.player(uid).map(|p| progress::values(&p.character)) {
+    if let Some(values) = world
+        .player(uid)
+        .map(|p| progress::values(&p.character, world.refdata()))
+    {
         world.send(session, Packet::CharacterStatsUpdate(values));
     }
     sight::update(world, uid);
