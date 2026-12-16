@@ -92,6 +92,9 @@ fn hero() -> Character {
             z: 1419.0,
             heading: 0,
         },
+        return_point: 2094,
+        returned_from: None,
+        died_at: None,
         equipment: Vec::new(),
         avatar: Vec::new(),
         bag: Vec::new(),
@@ -301,6 +304,32 @@ fn a_character_entering_sees_the_npcs_around_it_in_one_group() {
     assert_eq!(group(&frames(world, s)), (1, expected));
 }
 
+/// Past what one 0x3019 may carry (here 100 bytes, the bench's knob), a
+/// group goes out over several: the smith's record (52 bytes, four options)
+/// and the warehouse's (50) do not fit one together. Each part holds whole
+/// records, and joined they are the group one 0x3019 carries otherwise.
+#[test]
+fn a_group_past_a_part_goes_out_in_whole_records() {
+    let mut shard = world();
+    shard.0.limit_group_parts(100);
+    let (s, _) = enter(&mut shard);
+    let world = &mut shard.0;
+    let seen = frames(world, s);
+    let codes: Vec<u16> = seen.iter().map(|f| f.0).collect();
+    assert_eq!(codes, [0x3017, 0x3019, 0x3019, 0x3018]);
+    let refdata = refdata();
+    let tables = refdata.spawn_tables();
+    for (_, part) in &seen[1..3] {
+        let parsed = parse_group_spawn(part, true, 1, &tables);
+        assert!(parsed.notes.is_empty(), "{:?}", parsed.notes);
+        assert_eq!((parsed.spawns.len(), parsed.end), (1, part.len()));
+    }
+    let joined = Bytes::from([&seen[1].1[..], &seen[2].1[..]].concat());
+    let one = [seen[0].clone(), (0x3019, joined), seen[3].clone()];
+    let expected = vec![uid_of(world, 2003), uid_of(world, 2013)];
+    assert_eq!(group(&one), (1, expected));
+}
+
 /// The group comes from the shared writer: the spawn reader in `packets`
 /// reads it back as the NPCs, with their options, to its last byte.
 #[test]
@@ -352,7 +381,8 @@ fn walking_brings_npcs_into_sight_and_takes_them_back() {
 }
 
 /// With the user's data (OPENROAD_TEXTDATA_DIR): Hero enters at the bench's
-/// start point and is shown the NPCs and monsters around Jangan in one group.
+/// start point and is shown the NPCs and monsters around Jangan, and its gate,
+/// the one gate building in sight, in one group.
 /// Run it with OPENROAD_WIRE_LOG to have the reading contract check the real
 /// records.
 #[test]
@@ -384,8 +414,13 @@ fn the_users_npcs_around_the_start_point_come_in_one_group() {
         .spawns
         .iter()
         .filter(|e| world.monster(e.unique_id).is_some());
-    let (npcs, monsters) = (npcs.count(), monsters.count());
-    assert!(npcs > 0 && monsters > 0 && npcs + monsters == count as usize);
+    let gates = parsed
+        .spawns
+        .iter()
+        .filter(|e| world.gate(e.unique_id).is_some());
+    let (npcs, monsters, gates) = (npcs.count(), monsters.count(), gates.count());
+    assert!(npcs > 0 && monsters > 0 && gates == 1);
+    assert_eq!(npcs + monsters + gates, count as usize);
     // The smith of Jangan, selected, talked to and left, with the user's
     // characterdata and siegefortress.txt deciding the fortress bytes.
     let smith = uid_of(&shard.0, 2003);

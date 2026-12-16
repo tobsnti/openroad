@@ -19,9 +19,10 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
+use crate::refdata::RefData;
 use crate::store::Position;
 use crate::world::{Phase, Reason, SessionId, World};
-use crate::{monster, sight};
+use crate::{gate, monster, sight, teleport};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Npc {
@@ -29,11 +30,11 @@ pub struct Npc {
     pub position: Position,
 }
 
-/// What a click on an NPC offers, as the vSRO server sends it in the NPC's
-/// spawn and in its selection (0xB045) [V capture, peer vSRO]. Where the
-/// original takes it from is open [U]: the shop groups of `refshopgroup.txt`
-/// fit option 02 for five of these but also name the warehouse, which has
-/// none. An NPC without a row offers nothing.
+/// What a click on these NPCs offers besides their teleport services, as the
+/// vSRO server sends it in the NPC's spawn and in its selection (0xB045)
+/// [V capture, peer vSRO]. Where the original takes it from is open [U]: the
+/// shop groups of `refshopgroup.txt` fit option 02 for five of these but also
+/// name the warehouse, which has none.
 const OPTIONS: [(u32, &[u8]); 10] = [
     (2003, &[0x01, 0x02, 0x04, 0x20]), // NPC_CH_SMITH
     (2004, &[0x01, 0x02, 0x04]),       // NPC_CH_ARMOR
@@ -47,19 +48,34 @@ const OPTIONS: [(u32, &[u8]); 10] = [
     (3861, &[0x02]),                   // NPC_CH_EVENT_KISAENG1, selection only
 ];
 
-pub(crate) fn options(ref_id: u32) -> &'static [u8] {
-    OPTIONS
-        .iter()
-        .find(|(id, _)| *id == ref_id)
-        .map_or(&[], |(_, options)| options)
+/// The NPCs the original server gives service 0x1E, the guides, by a part of
+/// their code name [V original server]: 2031 and 19497 in the user's data.
+const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
+const GUIDE_SERVICE: u8 = 0x1E;
+
+/// What NPC model `ref_id` offers, ascending, as the original writes an NPC's
+/// services [V original server]: the options of [`OPTIONS`], the services of
+/// the teleport point the model owns ([`teleport::services`]) and 0x1E for a
+/// guide. An NPC with none of these offers nothing.
+pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
+    let captured = OPTIONS.iter().find(|(id, _)| *id == ref_id);
+    let mut options = captured.map_or(Vec::new(), |(_, options)| options.to_vec());
+    options.extend(teleport::services(refdata.teleports(), ref_id));
+    let name = refdata.code_name(ref_id).unwrap_or_default();
+    if GUIDES.iter().any(|guide| name.contains(guide)) {
+        options.push(GUIDE_SERVICE);
+    }
+    options.sort_unstable();
+    options.dedup();
+    options
 }
 
 /// The NPC as its record in a group spawn shows it, for the spawn writer. A
 /// standing NPC as the vSRO server sends it [V capture, peer vSRO]: alive,
 /// speeds 0, 0 and 100, no buffs, and when it offers something, interaction
 /// flag 2 with its options. `npcpos.txt` has no heading; it is 0 [U].
-pub(crate) fn entity(uid: u32, npc: &Npc) -> SpawnedEntity {
-    let options = options(npc.ref_id);
+pub(crate) fn entity(uid: u32, npc: &Npc, refdata: &RefData) -> SpawnedEntity {
+    let options = options(refdata, npc.ref_id);
     let flags = if options.is_empty() { 0 } else { 2 };
     SpawnedEntity {
         ref_id: npc.ref_id,
@@ -79,7 +95,7 @@ pub(crate) fn entity(uid: u32, npc: &Npc) -> SpawnedEntity {
             buffs: Vec::new(),
         }),
         spawn_rarity: None,
-        talk_options: options.to_vec(),
+        talk_options: options,
         interaction: Some(Interaction {
             flags,
             ..Interaction::default()
@@ -93,25 +109,32 @@ pub(crate) fn entity(uid: u32, npc: &Npc) -> SpawnedEntity {
 /// NPC's options, the NPC byte 0, and for an NPC of a listed fortress two
 /// more bytes, 0, as the vSRO server sent for the Jangan smith
 /// [V capture, peer vSRO]. A monster the client was shown answers with its HP
-/// ([`monster::selection`]). Selecting anything else is not handled yet.
+/// ([`monster::selection`]), a gate building with its options
+/// ([`gate::selection`]). Selecting anything else is not handled yet.
 pub(crate) fn select(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
     let Packet::SelectEntityRequest(request) = packet else {
         unreachable!("0x7045 decodes to SelectEntityRequest");
     };
     let uid = request.unique_id;
     let monster = world.monster(uid).filter(|_| sees(world, session, uid));
-    if let Some(answer) = monster.map(|m| monster::selection(uid, m)) {
+    let gate = world.gate(uid).filter(|_| sees(world, session, uid));
+    let answer = match (monster, gate) {
+        (Some(m), _) => Some(monster::selection(uid, m)),
+        (None, Some(gate)) => Some(gate::selection(world, uid, gate).ok_or(Reason::NotHandled)?),
+        (None, None) => None,
+    };
+    if let Some(answer) = answer {
         world.select(session, uid);
         world.send(session, Packet::SelectEntityResponse(answer));
         return Ok(());
     }
     let ref_id = shown(world, session, uid).ok_or(Reason::NotHandled)?;
     world.select(session, uid);
-    let options = options(ref_id);
+    let options = options(world.refdata(), ref_id);
     let mut tail = BytesMut::new();
     tail.put_u8(0);
     tail.put_u8(u8::try_from(options.len()).expect("a handful of options"));
-    tail.put_slice(options);
+    tail.put_slice(&options);
     tail.put_u8(0);
     if world.refdata().in_listed_fortress(ref_id) {
         tail.put_u16_le(0);
@@ -128,14 +151,18 @@ pub(crate) fn select(world: &mut World, session: SessionId, packet: Packet) -> R
 /// 0x7046. Talking to an NPC the client was shown, about an option it offers,
 /// is answered `01` and the option, as the vSRO server answered
 /// [V capture, peer vSRO]; option 0x0C carries one byte more (A3). Anything
-/// else is refused.
+/// else is refused, at a gate building with its own code
+/// ([`gate::talk_refusal`]).
 pub(crate) fn talk(world: &mut World, session: SessionId, packet: Packet) -> Packet {
     let Packet::TalkRequest(request) = packet else {
         unreachable!("0x7046 decodes to TalkRequest");
     };
+    if shown_gate(world, session, request.unique_id) {
+        return gate::talk_refusal();
+    }
     let option = request.talk_flag;
     let offered = shown(world, session, request.unique_id)
-        .is_some_and(|ref_id| options(ref_id).contains(&option));
+        .is_some_and(|ref_id| options(world.refdata(), ref_id).contains(&option));
     if !offered {
         return talk_refusal();
     }
@@ -152,12 +179,17 @@ pub(crate) fn talk_refusal() -> Packet {
 }
 
 /// 0x704B. Closing the talk with an NPC the client was shown is answered
-/// `01`, as the vSRO server answered [V capture, peer vSRO]. Anything else is
-/// not handled yet.
+/// `01`, as the vSRO server answered [V capture, peer vSRO]; at a gate
+/// building, where no talk is open, as [`gate::close_answer`]. Anything else
+/// is not handled yet.
 pub(crate) fn close(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
     let Packet::CloseTalkRequest(request) = packet else {
         unreachable!("0x704B decodes to CloseTalkRequest");
     };
+    if shown_gate(world, session, request.unique_id) {
+        world.send(session, gate::close_answer());
+        return Ok(());
+    }
     shown(world, session, request.unique_id).ok_or(Reason::NotHandled)?;
     world.set_talk(session, None);
     world.send(
@@ -172,6 +204,11 @@ pub(crate) fn close(world: &mut World, session: SessionId, packet: Packet) -> Re
 pub(crate) fn shown(world: &World, session: SessionId, uid: u32) -> Option<u32> {
     let npc = world.npc(uid)?;
     sees(world, session, uid).then_some(npc.ref_id)
+}
+
+/// Whether `uid` is a gate building the client of `session` was shown.
+fn shown_gate(world: &World, session: SessionId, uid: u32) -> bool {
+    world.gate(uid).is_some() && sees(world, session, uid)
 }
 
 /// Whether the client of `session` is in the game and was shown `uid`.

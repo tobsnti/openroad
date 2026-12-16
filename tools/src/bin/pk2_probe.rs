@@ -531,9 +531,6 @@ mod tests {
         );
     }
 
-    /// A truncated file must be skipped, not panic — corpus tooling meets
-    /// malformed input by definition.
-    #[test]
     /// The encrypted `*enc.txt` siblings sit right next to the real shards and
     /// a file-stem glob swallows them, which produced mojibake buckets.
     #[test]
@@ -550,6 +547,8 @@ mod tests {
         assert!(!keys.iter().any(|k| k.contains("enc")));
     }
 
+    /// A truncated file must be skipped, not panic — corpus tooling meets
+    /// malformed input by definition.
     #[test]
     fn a_short_bms_yields_nothing() {
         assert!(bms_vertex_flag(b"JMXVBMS 0110").is_empty());
