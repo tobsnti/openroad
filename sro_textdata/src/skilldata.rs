@@ -47,6 +47,7 @@ enum SkilldataFields {
     TargetGroupEnemyPlayer = 30,
     TargetSelectDeadBody = 33,
     ReqMastery1 = 34,
+    ReqMastery2 = 35,
     ReqMasteryLevel1 = 36,
     ReqStr = 38,
     ReqInt = 39,
@@ -264,6 +265,15 @@ impl SkillDataRow {
         }
     }
 
+    /// The skill's two masteries, ReqCommon_Mastery1 and 2 (cols 34/35), 0 for
+    /// none.
+    pub fn masteries(&self) -> (u32, u32) {
+        (
+            self.number(SkilldataFields::ReqMastery1 as usize) as u32,
+            self.number(SkilldataFields::ReqMastery2 as usize) as u32,
+        )
+    }
+
     /// Required previously-learned skill as (group id, level) — the group id
     /// references col 2 of the prerequisite ladder (cols 40/43).
     pub fn skill_prereq(&self) -> Option<(i32, u8)> {
@@ -365,6 +375,15 @@ impl SkillDataRow {
     /// is enough for single-argument tags.
     pub fn param_after(&self, tag: &str) -> Option<i64> {
         self.param_arg(tag, 0)
+    }
+
+    /// Whether the parameter stream holds the fourcc `tag` anywhere, as a tag
+    /// or as an argument: `'MAAT'` only ever stands as the argument of
+    /// `'getv'`.
+    pub fn carries(&self, tag: &str) -> bool {
+        let params = self.0.get(SkilldataFields::ParamsStart as usize..);
+        let params = params.unwrap_or_default();
+        fourcc(tag).is_some_and(|tag| params.iter().any(|v| v.trim().parse::<i64>() == Ok(tag)))
     }
 
     /// The `n`-th argument after a fourcc parameter tag, 0 being the one
@@ -930,6 +949,25 @@ mod test {
         assert_eq!(row.param_after("onff"), None);
     }
 
+    /// SKILL_CH_SWORD_BASE_01 (`skilldata_5000.txt:2`): Bicheon and no second
+    /// mastery, and `'att'`, `'mc'` and then `'getv' 'MAAT'`. A second mastery
+    /// is read from its own column, which no basic attack fills.
+    #[test]
+    fn a_skill_names_two_masteries_and_may_carry_maat() {
+        let mut sword = row();
+        (sword.0[34], sword.0[36]) = (String::from("257"), String::from("0"));
+        let params = "6386804 5 60 0 0 60 28003 2 2 1734702198 1296122196";
+        for (at, value) in (69..).zip(params.split(' ')) {
+            sword.0[at] = String::from(value);
+        }
+        assert_eq!(sword.masteries(), (257, 0));
+        assert!(sword.carries("MAAT"));
+        assert!(!row().carries("MAAT"));
+        let mut two = row();
+        two.0[35] = String::from("275");
+        assert_eq!(two.masteries(), (273, 275));
+    }
+
     /// Anchor test against the real archive locking the verified column map.
     /// One shard of the user's textdata folder, which the game ships as
     /// UTF-16 LE with a byte order mark.
@@ -1059,6 +1097,15 @@ mod test {
             (1, 2)
         );
 
+        // the sword's basic attack (skilldata_5000.txt:2): Bicheon alone, and
+        // 'MAAT'
+        let base = rows
+            .iter()
+            .find(|r| r.code_name() == "SKILL_CH_SWORD_BASE_01")
+            .unwrap();
+        assert_eq!(base.masteries(), (257, 0));
+        assert!(base.carries("MAAT"));
+
         // EU player skills live in the 10000+ shards; same column scheme
         let rows = shard("skilldata_10000.txt");
         let eu = rows
@@ -1080,5 +1127,14 @@ mod test {
         assert_eq!(bow.flying_speed(), Some(400.0));
         assert_eq!(bow.mp_cost(), 1012);
         assert_eq!(bow.ui_grid(), Some((0, 2, 0, 3)));
+
+        // the European sword's basic attack (skilldata_10000.txt:2483):
+        // mastery 513 alone and no 'MAAT'
+        let base = rows
+            .iter()
+            .find(|r| r.code_name() == "SKILL_EU_SWORD_BASE_01")
+            .unwrap();
+        assert_eq!(base.masteries(), (513, 0));
+        assert!(!base.carries("MAAT"));
     }
 }
