@@ -63,6 +63,7 @@ pub struct CharacterRef {
 /// What a monster's record, selection and hits take from its characterdata row.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MonsterRef {
+    /// Its row's HP times what its rarity gives (`hp_factor`).
     pub max_hp: u32,
     pub rarity: u8,
     /// Its level, 0 for a row without.
@@ -408,7 +409,7 @@ impl RefData {
     pub fn monster(&self, ref_id: u32) -> Option<MonsterRef> {
         let row = self.row(ref_id).filter(|row| row.is_monster())?;
         Some(MonsterRef {
-            max_hp: row.max_hp()?,
+            max_hp: row.max_hp()?.saturating_mul(hp_factor(row.rarity())),
             rarity: row.rarity(),
             level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
             exp: row.exp_to_give().unwrap_or(0),
@@ -474,6 +475,21 @@ fn text(bytes: &[u8]) -> String {
             String::from_utf16_lossy(&units)
         }
         None => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// How many times its row's HP a monster of `rarity` has [V original server,
+/// re-team reading 2026-12-16; that the value it multiplies is the HP is S].
+/// The original multiplies by 10 more under a condition the reading did not
+/// resolve [U]; this server does not guess it.
+fn hp_factor(rarity: u8) -> u32 {
+    match rarity {
+        1 => 2,
+        4 => 20,
+        5 => 100,
+        6 => 4,
+        7 => 30,
+        _ => 1,
     }
 }
 
@@ -667,6 +683,30 @@ mod tests {
         assert_eq!((level, data.gold_at(1)), (Some(1), Some(28..=59)));
         let piles = (data.gold_pile(53), data.gold_pile(2850));
         assert_eq!(piles, (Some((1, 180000)), Some((2, 180000))));
+    }
+
+    /// A monster has its row's HP times its rarity's factor: 2 for rarity 1,
+    /// 20 for 4, 100 for 5, 4 for 6, 30 for 7; 0, 3 and 8 keep it.
+    #[test]
+    fn a_monsters_rarity_multiplies_its_hp() {
+        let mut data = RefData::default();
+        let ids = ["1", "2", "3", "4", "5", "6", "7", "8"];
+        for (id, rarity) in ids
+            .into_iter()
+            .zip(["0", "1", "3", "4", "5", "6", "7", "8"])
+        {
+            let monster = [
+                (1, id),
+                (9, "1"),
+                (10, "2"),
+                (11, "1"),
+                (15, rarity),
+                (59, "100"),
+            ];
+            data.add_characters(&row(100, &monster));
+        }
+        let hp = (1..=8).map(|id| data.monster(id).map_or(0, |m| m.max_hp) / 100);
+        assert_eq!(hp.collect::<Vec<_>>(), [1, 2, 1, 20, 100, 4, 30, 1]);
     }
 
     /// What killing the bench's monsters gives, as the user's data says:
