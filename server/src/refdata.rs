@@ -10,7 +10,7 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
-use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
+use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, StatRange};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::npcpos::{self, NpcPos};
@@ -63,7 +63,7 @@ pub struct CharacterRef {
 /// What a monster's record, selection and hits take from its characterdata row.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MonsterRef {
-    /// Its row's HP times what its rarity gives (`hp_factor`).
+    /// Its row's HP times what its rarity gives ([`hp_factor`]).
     pub max_hp: u32,
     pub rarity: u8,
     /// Its level, 0 for a row without.
@@ -79,6 +79,8 @@ pub struct MonsterRef {
     pub defense: f32,
     pub absorption: f32,
     pub parry: f32,
+    /// Its BR, column 76: the chance in percent that it blocks a hit.
+    pub block: i32,
 }
 
 /// A weapon's basic attack, as skilldata and itemdata hold it.
@@ -415,9 +417,13 @@ impl RefData {
             exp: row.exp_to_give().unwrap_or(0),
             walk_speed: row.walk_speed().unwrap_or(0.0),
             run_speed: row.run_speed().unwrap_or(0.0),
-            defense: number(row, 71),
-            absorption: number(row, 73),
-            parry: number(row, 75),
+            defense: row.physical_defence().map_or(0.0, |v| v as f32),
+            absorption: row.physical_absorption().map_or(0.0, |v| v as f32),
+            parry: row.parry_ratio().map_or(0.0, |v| v as f32),
+            block: row
+                .block_ratio()
+                .and_then(|v| i32::try_from(v).ok())
+                .unwrap_or(0),
         })
     }
 
@@ -476,27 +482,6 @@ fn text(bytes: &[u8]) -> String {
         }
         None => String::from_utf8_lossy(bytes).into_owned(),
     }
-}
-
-/// How many times its row's HP a monster of `rarity` has [V original server,
-/// re-team reading 2026-12-16; that the value it multiplies is the HP is S].
-/// The original multiplies by 10 more under a condition the reading did not
-/// resolve [U]; this server does not guess it.
-fn hp_factor(rarity: u8) -> u32 {
-    match rarity {
-        1 => 2,
-        4 => 20,
-        5 => 100,
-        6 => 4,
-        7 => 30,
-        _ => 1,
-    }
-}
-
-/// Column `at` of a characterdata row as a number, 0 for a row without.
-fn number(row: &CharacterDataRow, at: usize) -> f32 {
-    let cell = row.0.get(at).map_or("", |v| v.trim());
-    cell.parse().unwrap_or(0.0)
 }
 
 #[cfg(test)]

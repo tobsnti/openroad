@@ -17,7 +17,7 @@ use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, DamageValue, EntityBarsUpdate,
     EntityStateUpdate, HitEffect, MovementResponse, ObjectActionRequest, ObjectActionResponse,
     ObjectActionUpdate, PerEntityDamage, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP,
-    BARS_SOURCE_DAMAGE, LIFE_STATE_DEAD, STATE_KIND_LIFE,
+    BARS_SOURCE_DAMAGE, HIT_ARM_AVOIDED, LIFE_STATE_DEAD, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
@@ -261,8 +261,10 @@ pub(crate) fn approach(world: &mut World, uid: u32, here: Point, there: Point, s
 /// One swing of `uid` at `target`: its hits are rolled ([`damage`]) and taken
 /// off the monster's HP, the hit that kills is marked (0x80) and the hits after
 /// it land on nothing (arm 8) (57 of 57 two-hit swings that killed with the
-/// first) [V capture, peer vSRO]. Who sees both is told the swing (0xB070), who
-/// has the monster selected its HP (0x3057), who sees it its death (0x30BF).
+/// first) [V capture, peer vSRO]. A hit the monster blocks is arm 2 alone and
+/// takes nothing off [V original server]. Who sees both is told the swing
+/// (0xB070), who has the monster selected its HP (0x3057), who sees it its
+/// death (0x30BF).
 fn swing(world: &mut World, uid: u32, target: u32, basic: BasicAttack) {
     let now = world.steps();
     let instance = world.next_action();
@@ -270,6 +272,7 @@ fn swing(world: &mut World, uid: u32, target: u32, basic: BasicAttack) {
     let hitter = damage::hitter(&player.character, &basic, world.refdata());
     let saved = player.criticals.get(&basic.skill).copied();
     let mut counter = saved.unwrap_or(hitter.critical);
+    let mut blocks = player.blocks.get(&basic.skill).copied();
     let ref_id = world.monster(target).map(|m| m.ref_id);
     let mob = ref_id.and_then(|id| world.refdata().monster(id));
     let mob = mob.expect("a swing hits a placed monster, which has its row");
@@ -283,7 +286,22 @@ fn swing(world: &mut World, uid: u32, target: u32, basic: BasicAttack) {
             });
             continue;
         }
-        let critical = damage::critical(&mut counter, hitter.critical, world.chance());
+        let critical = damage::comes_up(&mut counter, hitter.critical, world.chance());
+        // The original draws the block after the critical, at the BR plus the
+        // target's block from skills, over 1 plus a hundredth of one of the
+        // attacker's blue options [V original server]; neither of those exists
+        // here yet. It skips the draw for hits with a mark the reading left
+        // unnamed [U]; a basic attack is taken to have none [S].
+        let block = mob.block;
+        if block > 0 && damage::comes_up(blocks.get_or_insert(block), block, world.chance()) {
+            hits.push(SkillPartDamage {
+                killing_blow: false,
+                effect: HitEffect::NoPayload {
+                    arm: HIT_ARM_AVOIDED,
+                },
+            });
+            continue;
+        }
         let amount = damage::hit(&hitter, &mob, critical, world.chance());
         let monster = world
             .monster_mut(target)
@@ -355,6 +373,9 @@ fn swing(world: &mut World, uid: u32, target: u32, basic: BasicAttack) {
     let lasts = u64::from(basic.duration_ms) * STEPS_PER_SECOND;
     let player = world.player_mut(uid).expect("an attacker is a player");
     player.criticals.insert(basic.skill, counter);
+    if let Some(blocks) = blocks {
+        player.blocks.insert(basic.skill, blocks);
+    }
     player.attack = Some(Attack {
         target,
         swing_ends: Some(now + lasts.div_ceil(1000) + SWING_PAUSE),
