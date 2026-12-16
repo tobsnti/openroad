@@ -200,6 +200,29 @@ pub(crate) fn grown(attack: f32, factor: f64) -> f32 {
     (f64::from(attack) * factor) as f32
 }
 
+/// The percent of an MP cost that a character wearing `equipment` pays: 80
+/// in a full set of garments or robes, 90 of protectors or light armour, 100
+/// otherwise. A full set is the armour slots 0 to 5 all worn, of one TypeID3
+/// [V original server]; the vSRO server took 46, 17 and 28 MP of a
+/// protector set's wearer for skills that cost 52, 19 and 32 [V capture,
+/// peer vSRO].
+pub(crate) fn mp_percent(equipment: &[(u8, u32)], refdata: &RefData) -> u32 {
+    let kind = |slot: u8| {
+        let (_, item) = equipment.iter().find(|(s, _)| *s == slot)?;
+        let row = refdata.items().get(&i32::try_from(*item).ok()?)?;
+        row.type_ids().map(|(_, _, tid3, _)| tid3)
+    };
+    let kinds: Option<Vec<u32>> = (0..6).map(kind).collect();
+    match kinds.as_deref() {
+        Some([first, rest @ ..]) if rest.iter().all(|k| k == first) => match *first {
+            1 | 9 => 80,
+            2 | 10 => 90,
+            _ => 100,
+        },
+        _ => 100,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +244,22 @@ mod tests {
     fn armour(id: u32, tid3: u32, [pd, er, md, pd_str, md_int]: [&str; 5]) -> String {
         let columns = [(65, pd), (68, er), (76, md), (82, pd_str), (84, md_int)];
         row(id, [3, 1, tid3, 1], &columns)
+    }
+
+    /// Six garments cost 80 % of the MP, six protectors 90 %, six armours
+    /// all of it, and so does a set of two kinds or one short of a piece.
+    #[test]
+    fn a_full_light_set_lowers_the_mp_cost() {
+        let mut refdata = RefData::default();
+        for tid3 in [1, 2, 3] {
+            refdata.add_items(&armour(tid3, tid3, ["0"; 5]));
+        }
+        let set = |item| (0..6).map(|slot| (slot, item)).collect::<Vec<_>>();
+        let pays = |worn: &[(u8, u32)]| mp_percent(worn, &refdata);
+        assert_eq!((pays(&set(1)), pays(&set(2)), pays(&set(3))), (80, 90, 100));
+        let mut mixed = set(2);
+        mixed[5].1 = 1;
+        assert_eq!((pays(&mixed), pays(&set(2)[1..])), (100, 100));
     }
 
     /// A weapon row: HR, PAtk, MAtk, PAStr and MAInt, each the least and the
