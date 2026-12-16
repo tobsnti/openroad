@@ -1642,7 +1642,7 @@ fn spawn_remote_entity(
                     cmd.insert(crate::commands::MaterialVariant::Champion);
                 }
                 // Live HP bar: full at spawn, updated by EntityBarsUpdate.
-                if let Some(max_hp) = row.max_hp() {
+                if let Some(max_hp) = rarity.max_hp(row) {
                     cmd.insert(EntityVitals::full(max_hp));
                 }
             }
@@ -1766,6 +1766,7 @@ mod test {
     };
 
     use super::*;
+    use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
     use crate::plugins::map::terrain::TerrainId;
 
     /// 0x34A5 drops a body left from an earlier stream, as the original
@@ -2148,6 +2149,68 @@ mod test {
             reported.is_empty(),
             "the duplicate despawn was reported: {reported:?}"
         );
+    }
+
+    /// A champion's HP bar starts at twice its row's `MaxHP`. The numbers are
+    /// a captured champion's: a rarity-0 row of 1031 `MaxHP`, spawned with
+    /// byte 1, whose select answer carried 2062 HP [V capture, peer vSRO].
+    /// The row's own column says 0, so only the spawn's byte gives the factor.
+    #[test]
+    fn a_champion_spawns_with_twice_its_rows_hp() {
+        const REF: u32 = 1;
+        let mut row = vec![String::new(); 60];
+        row[2] = "MOB_CH_CHAKJI".to_string();
+        row[59] = "1031".to_string(); // MaxHP
+        let char_data = ClientCharacterData::from_table(CharacterData(
+            [(REF as i32, CharacterDataRow(row))].into_iter().collect(),
+        ));
+        let champion = SpawnedEntity {
+            ref_id: REF,
+            unique_id: 7,
+            position: packets::agent::character_data::SpawnPosition {
+                region: 0,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                heading: 0,
+            },
+            name: None,
+            guild: None,
+            movement: None,
+            state: None,
+            spawn_rarity: Some(1),
+            talk_options: Vec::new(),
+            interaction: None,
+            kind: SpawnKind::Monster { extra: None },
+        };
+
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ));
+        app.world_mut()
+            .run_system_once(move |mut commands: Commands, assets: Res<AssetServer>| {
+                spawn_remote_entity(
+                    &mut commands,
+                    &assets,
+                    &char_data,
+                    &ClientItemData::default(),
+                    &ClientRareEffects::default(),
+                    &ClientTextNames::default(),
+                    &ClientUiStrings::default(),
+                    &crate::plugins::textdata::ClientTeleport::default(),
+                    &WorldOrigin::default(),
+                    champion.clone(),
+                );
+            })
+            .expect("the spawn runs");
+
+        let mut monsters = app.world_mut().query::<&EntityVitals>();
+        let vitals = monsters
+            .single(app.world())
+            .expect("one monster with vitals");
+        assert_eq!((vitals.hp, vitals.max_hp), (2062, 2062));
     }
 
     /// The flat 80 this classifier replaced, reproduced exactly for the
