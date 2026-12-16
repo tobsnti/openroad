@@ -139,8 +139,7 @@ mod test {
             rarity,
             level,
             exp,
-            walk_speed: 0.0,
-            run_speed: 0.0,
+            ..MonsterRef::default()
         }
     }
 

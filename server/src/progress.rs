@@ -227,8 +227,8 @@ pub(crate) fn values(c: &Character, refdata: &RefData) -> CharacterStatsUpdate {
     let stats = (c.strength, c.intellect);
     let v = crate::values::of(c.level, stats, &c.masteries, &c.equipment, refdata);
     CharacterStatsUpdate {
-        phys_attack_min: v.phy_attack.0,
-        phys_attack_max: v.phy_attack.1,
+        phys_attack_min: v.phy_attack.0 as u32,
+        phys_attack_max: v.phy_attack.1 as u32,
         mag_attack_min: v.mag_attack.0,
         mag_attack_max: v.mag_attack.1,
         phys_defense: v.phy_defense,

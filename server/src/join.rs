@@ -117,6 +117,7 @@ pub(crate) fn load(
         beat: world.steps(),
         cures: Vec::new(),
         reuse_at: [0; 2],
+        criticals: Default::default(),
     };
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });
