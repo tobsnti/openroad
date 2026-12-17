@@ -3514,8 +3514,8 @@ pub enum InviteResponse {
 /// keyed by the leading `type` byte.
 ///
 /// Because the two directions carry different bodies under one opcode, this
-/// enum is the codec for both: decoding always yields [`Self::Petition`] and
-/// encoding a [`Self::Response`] emits the answer bytes.
+/// enum is the codec for both, told apart by length: the answer is two bytes,
+/// or three opening with `02`, and a petition is at least five.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum GameInvite {
     /// S→C.
@@ -3527,6 +3527,15 @@ pub enum GameInvite {
 impl TryFrom<Bytes> for GameInvite {
     type Error = SerializationError;
     fn try_from(value: Bytes) -> Result<Self, Self::Error> {
+        let response = match value[..] {
+            [0x01, 0x01] => Some(InviteResponse::Accept),
+            [0x01, 0x00] => Some(InviteResponse::Decline),
+            [0x02, lo, hi] => Some(InviteResponse::DeclineParty(u16::from_le_bytes([lo, hi]))),
+            _ => None,
+        };
+        if let Some(response) = response {
+            return Ok(GameInvite::Response(response));
+        }
         let mut r = Reader::new(&value);
         let petition = r.u8()?;
         let unique_id = r.u32()?;
@@ -5243,7 +5252,7 @@ mod test {
         // exchange (1), uid 0x0001_60AA, no setup byte
         let body = Bytes::from_static(&[0x01, 0xAA, 0x60, 0x01, 0x00]);
         let GameInvite::Petition(p) = GameInvite::try_from(body).unwrap() else {
-            panic!("decoding always yields a petition")
+            panic!("five bytes are a petition")
         };
         assert_eq!(p.petition, PETITION_EXCHANGE);
         assert_eq!(p.unique_id, 0x0001_60AA);
@@ -5303,6 +5312,39 @@ mod test {
         let join: Bytes =
             GameInvite::Response(InviteResponse::DeclineParty(PARTY_JOIN_REFUSED)).into();
         assert_eq!(&join[..], &[0x02, 0x17, 0x2C]);
+    }
+
+    /// C->S decodes back to the answer it was encoded from, byte for byte.
+    #[test]
+    fn invite_responses_decode_as_answers() {
+        use crate::judge::{judge, Verdict};
+        for (body, answer) in [
+            (&[0x01, 0x01][..], InviteResponse::Accept),
+            (&[0x01, 0x00][..], InviteResponse::Decline),
+        ] {
+            let decoded = GameInvite::try_from(Bytes::copy_from_slice(body)).unwrap();
+            assert_eq!(decoded, GameInvite::Response(answer));
+            assert_eq!(judge(0x3080, body), Verdict::Exact);
+        }
+    }
+
+    /// A party decline carries its code: `02 0C 2C` and `02 17 2C`.
+    #[test]
+    fn a_party_decline_decodes_with_its_code() {
+        use crate::judge::{judge, Verdict};
+        for code in [PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED] {
+            let answer = GameInvite::Response(InviteResponse::DeclineParty(code));
+            let body: Bytes = answer.clone().into();
+            assert_eq!(GameInvite::try_from(body.clone()).unwrap(), answer);
+            assert_eq!(judge(0x3080, &body), Verdict::Exact);
+        }
+    }
+
+    /// `01` with an answer other than 0 or 1 is no answer and too short for
+    /// a petition [S]: it stays a decode error.
+    #[test]
+    fn another_answer_value_does_not_decode() {
+        assert!(GameInvite::try_from(Bytes::from_static(&[0x01, 0x02])).is_err());
     }
 
     /// The four funnel requests are a bare target uid.
