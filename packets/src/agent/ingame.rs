@@ -1300,7 +1300,8 @@ impl From<GmCommand> for Bytes {
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct GmResponse {
     pub result: u8,
-    /// Echo of the [`GmCommand::code`] this answers.
+    /// Echo of the [`GmCommand::code`] this answers; 0, and not written, for
+    /// a `result` other than ok and fail.
     pub gm_command_id: u16,
     pub tail: Bytes,
 }
@@ -1321,9 +1322,12 @@ impl TryFrom<Bytes> for GmResponse {
         let mut r = Reader::new(&value);
         let result = r.u8()?;
         // The original reads the echo on the ok and fail arms alike, and reads
-        // nothing at all for any other `result` — so a body that stops here is
-        // legal rather than malformed.
-        let gm_command_id = r.u16().unwrap_or(0);
+        // nothing at all for any other `result` — so there a body that stops
+        // here is legal, and the encoder writes no echo either.
+        let gm_command_id = match result {
+            GM_RESULT_OK | GM_RESULT_FAIL => r.u16().unwrap_or(0),
+            _ => 0,
+        };
         Ok(GmResponse {
             result,
             gm_command_id,
@@ -1336,7 +1340,9 @@ impl From<GmResponse> for Bytes {
     fn from(p: GmResponse) -> Self {
         let mut buf = BytesMut::new();
         buf.put_u8(p.result);
-        buf.put_u16_le(p.gm_command_id);
+        if matches!(p.result, GM_RESULT_OK | GM_RESULT_FAIL) {
+            buf.put_u16_le(p.gm_command_id);
+        }
         buf.extend_from_slice(&p.tail);
         buf.freeze()
     }
@@ -4936,6 +4942,14 @@ mod test {
         // result it does not branch on
         let bare: GmResponse = Bytes::from_static(&[0x09]).try_into().unwrap();
         assert_eq!(bare.gm_command_id, 0);
+    }
+
+    /// Contract case r=3 `[V original client]`: for a `result` other than 1 and
+    /// 2 the original reads nothing after it, so nothing is written back either.
+    #[test]
+    fn gm_response_writes_no_echo_for_other_results() {
+        use crate::judge::{judge, Verdict};
+        assert_eq!(judge(0xB010, &[3]), Verdict::Exact);
     }
 
     #[test]
