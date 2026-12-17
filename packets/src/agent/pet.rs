@@ -706,13 +706,14 @@ pub struct PetUnsummonRequest {
 }
 
 /// 0xB116 — the unsummon ack `[V original handler]`. Success is **empty**: the COS
-/// itself goes away via 0x30C9 arm 1, not through this packet.
+/// itself goes away via 0x30C9 arm 1, not through this packet. As with
+/// [`PetTerminateResponse`], every `result` other than 1 carries a code.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PetUnsummonResponse {
-    pub success: bool,
+    pub result: u8,
     /// COS error category `0x0C`. The server pushes small ints (3, 4) here, so
     /// the value space is likely 1-byte-ish despite the `u16` width. [U]
-    #[sro_packet(when = "!success")]
+    #[sro_packet(when = "result != 1")]
     pub error_code: Option<u16>,
 }
 
@@ -1522,11 +1523,11 @@ mod tests {
     }
 
     /// The three COS acks whose success body is empty. `PetTerminateResponse`
-    /// additionally takes the error path on **any** non-1 byte.
+    /// and `PetUnsummonResponse` take the error path on **any** non-1 byte.
     #[test]
     fn empty_success_cos_acks_roundtrip() {
         let ok = PetUnsummonResponse::try_from(Bytes::from_static(&[1])).unwrap();
-        assert!(ok.success && ok.error_code.is_none());
+        assert!(ok.result == 1 && ok.error_code.is_none());
         let err = PetUnsummonResponse::try_from(Bytes::from_static(&[2, 3, 0])).unwrap();
         assert_eq!(err.error_code, Some(3));
 
@@ -1545,7 +1546,7 @@ mod tests {
     #[test]
     fn the_cos_acks_write_back_the_result_they_read() {
         use crate::judge::{judge, Verdict};
-        for (opcode, body) in [(0xB0C6, [2, 0, 0])] {
+        for (opcode, body) in [(0xB0C6, [2, 0, 0]), (0xB116, [2, 0, 0])] {
             assert_eq!(
                 judge(opcode, &body),
                 Verdict::Exact,

@@ -192,7 +192,7 @@ pub fn on_pet_acks(
         }
     }
     for msg in unsummon.read() {
-        if !msg.success {
+        if msg.result != 1 {
             warn!("cos: unsummon refused — error {:?}", msg.error_code);
         }
     }
