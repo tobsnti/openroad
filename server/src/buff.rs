@@ -21,6 +21,9 @@ use crate::world::{Reason, SessionId, World};
 /// casts) [V capture, peer vSRO].
 const CAST_WORD: u16 = 0x3000;
 
+/// Why an imbue is refused for one that runs ([`place`]) [V original server].
+const HELD: u16 = 0x300C;
+
 /// An imbue running on a character.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Buff {
@@ -35,10 +38,13 @@ pub struct Buff {
 /// client is answered `01 <n>`, `n` the attack running and the request
 /// waiting (`01 00` 12 times, `01 01` 5 times, `01 02` once)
 /// [V capture, peer vSRO]; or the imbue is refused as an attack skill is
-/// ([`combat::refusal`]). Who knows `uid` is told of the cast (0xB070, no
-/// target), its end (0xB071) and the buff of the next instance (0xB0BD, with
-/// nothing behind it: an imbue's row names none of the fields that would
-/// add some) [V capture, peer vSRO]; `uid` pays the MP ([`combat::pay`]).
+/// ([`combat::refusal`]), and then for the imbues running ([`place`]), as
+/// the original checks [V original server]. Who knows `uid` is told of the
+/// cast (0xB070, no target), its end (0xB071), the buff of the next instance
+/// (0xB0BD, with nothing behind it: an imbue's row names none of the fields
+/// that would add some) and then the end of the imbue it takes the place of
+/// (0xB072 0 to 2 ms after the 0xB0BD, 12 of 12) [V capture, peer vSRO];
+/// `uid` pays the MP ([`combat::pay`]).
 pub(crate) fn cast(world: &mut World, session: SessionId, uid: u32, id: u32) -> Result<(), Reason> {
     let player = world
         .player(uid)
@@ -48,12 +54,19 @@ pub(crate) fn cast(world: &mut World, session: SessionId, uid: u32, id: u32) -> 
         return Err(Reason::NotHandled);
     };
     let queue_len = u8::from(player.attack.is_some()) + u8::from(player.queued.is_some());
-    if let Some(error) = combat::refusal(world, uid, &imbue.cast) {
-        for packet in combat::refused(error, queue_len) {
-            world.send(session, packet);
+    let checked = match combat::refusal(world, uid, &imbue.cast) {
+        Some(error) => Err(error),
+        None => place(&player.buffs, &imbue),
+    };
+    let replaced = match checked {
+        Ok(replaced) => replaced,
+        Err(error) => {
+            for packet in combat::refused(error, queue_len) {
+                world.send(session, packet);
+            }
+            return Ok(());
         }
-        return Ok(());
-    }
+    };
     let started = ObjectActionResponse::Started { queue_len };
     world.send(session, Packet::ObjectActionResponse(started));
     let now = world.steps();
@@ -89,8 +102,25 @@ pub(crate) fn cast(world: &mut World, session: SessionId, uid: u32, id: u32) -> 
     let player = world.player_mut(uid).expect("checked above");
     combat::cool(player, &imbue.cast, now);
     player.buffs.push(buff);
+    if let Some(old) = replaced {
+        end(world, uid, old);
+    }
     combat::pay(world, uid, &imbue.cast);
     Ok(())
+}
+
+/// Whether `imbue` may join the imbues `running` [V original server]: one of
+/// its GroupID refuses it if of a higher level, or else gives way to it; with
+/// none of its GroupID running, its overlap bits must be free. The instance
+/// of the imbue it takes the place of, or the refusal.
+fn place(running: &[Buff], imbue: &Imbue) -> Result<Option<u32>, u16> {
+    let same = running.iter().find(|b| b.imbue.group_id == imbue.group_id);
+    match same {
+        Some(b) if b.imbue.level > imbue.level => Err(HELD),
+        Some(b) => Ok(Some(b.instance)),
+        None if running.iter().any(|b| b.imbue.overlap & imbue.overlap != 0) => Err(HELD),
+        None => Ok(None),
+    }
 }
 
 /// Each step: an imbue ends once more than its `'dura'` has passed since its

@@ -1838,6 +1838,58 @@ fn an_imbue_is_refused_for_its_cooldown_and_for_the_mp() {
     assert_eq!(frames(&mut world, a), [no_mp, refused]);
 }
 
+/// While FIRE A_07 runs, FIRE A_01, of its GroupID and a lower level, is
+/// refused (0xB070 `02 0C 30`), and so is COLD A_01, of another GroupID, for
+/// the overlap bit FIRE holds [V original server]; once FIRE has ended, COLD
+/// is taken.
+#[test]
+fn an_imbue_is_refused_for_a_running_one_of_a_higher_level_or_its_bits() {
+    let (mut world, [a, _], _, _) = imbuing(1000);
+    send(&mut world, a, imbue(1375));
+    frames(&mut world, a);
+    let held = (0xB070, Bytes::from_static(&[2, 0x0C, 0x30]));
+    let refused = (0xB074, Bytes::from_static(&[3, 0, 4, 0x40]));
+    for skill in [124, 90] {
+        send(&mut world, a, imbue(skill));
+        let sent = frames(&mut world, a);
+        assert_eq!(sent, [held.clone(), refused.clone()], "{skill}");
+    }
+    for _ in 0..151 {
+        world.step();
+    }
+    frames(&mut world, a);
+    send(&mut world, a, imbue(90));
+    let taken = (0xB074, Bytes::from_static(&[1, 0]));
+    assert_eq!(frames(&mut world, a)[0], taken);
+}
+
+/// FIRE A_01 cast again as its first one runs out (its 5 s reuse is over a
+/// step before its 5 s 'dura') takes the first one's place, its GroupID's and
+/// level: who knows the hero is told of the cast, its end, the new buff and
+/// then the end of the old one (0xB072) [V original server], which does not
+/// end again.
+#[test]
+fn an_imbue_takes_the_place_of_a_running_one_of_its_group_and_level() {
+    let (mut world, [a, b], hero, _) = imbuing(1000);
+    send(&mut world, a, imbue(124));
+    let first = instance_of(&frames(&mut world, a)) + 1;
+    for _ in 0..150 {
+        world.step();
+    }
+    frames(&mut world, a);
+    frames(&mut world, b);
+    send(&mut world, a, imbue(124));
+    let sent = frames(&mut world, b);
+    let instance = instance_of(&sent);
+    let removed = |buff| BuffRemove {
+        buff_instance_ids: vec![buff],
+    };
+    let old = Packet::BuffRemove(removed(first));
+    let told = [&imbued(hero, 124, instance)[..], &[old][..]].concat();
+    assert_eq!(sent, encoded(&told));
+    assert_eq!(removals(&mut world, b, 200), [(151, removed(instance + 1))]);
+}
+
 /// The killed Mangnyang's body lies 150 steps (5 s); then the hero is told it
 /// is gone (0x3016), and it leaves the world. 420 to 510 steps (14 to 17 s)
 /// after its death, the monster of its row comes back under a new uid,
