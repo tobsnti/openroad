@@ -11,7 +11,8 @@ use packets::agent::entity_spawn::{
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, CharacterPointsUpdate, CharacterStatsUpdate,
     EntityBarsUpdate, HitEffect, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
-    ReceiveExperience, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_LEVEL_UP, BARS_SOURCE_REGEN,
+    ReceiveExperience, SkillEnd, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_LEVEL_UP,
+    BARS_SOURCE_REGEN,
 };
 use packets::agent::prelude::{
     AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, InventoryOperationRequest,
@@ -1209,6 +1210,244 @@ fn a_request_during_a_swing_waits_behind_it() {
         panic!("a swing follows");
     };
     assert_eq!(target, second);
+}
+
+/// The sword's SKILL_CH_SWORD_SMASH_A_01 and the three steps of
+/// SKILL_CH_SWORD_CHAIN_A, and the spear's SKILL_CH_SPEAR_PIERCE_A_01, in the
+/// columns the server reads of the user's rows (skilldata_5000.txt:3, :6 to
+/// :8 and :41): id, code, chain, cast, duration, reuse, weapons, MP, 'att'
+/// share and adds.
+const SKILLS: &str = "3\tSKILL_CH_SWORD_SMASH_A_01\t0\t411\t1022\t3000\t2\t3\t19\t143\t15\t18\n\
+                      6\tSKILL_CH_SWORD_CHAIN_A_1S_01\t7\t0\t428\t8000\t2\t3\t32\t30\t18\t22\n\
+                      7\tSKILL_CH_SWORD_CHAIN_A_2S_01\t8\t0\t612\t0\t2\t3\t0\t53\t18\t22\n\
+                      8\tSKILL_CH_SWORD_CHAIN_A_3S_01\t0\t0\t993\t0\t2\t3\t0\t120\t18\t22\n\
+                      41\tSKILL_CH_SPEAR_PIERCE_A_01\t0\t568\t1032\t4000\t4\t5\t29\t160\t18\t23";
+
+/// The hero, who learned `skills` and has `mp`, holds the sword next to the
+/// Tiger Woman (10 units east), in a world with [`SKILLS`]. Its session and
+/// uid, and the Tiger Woman's uid.
+fn skilled(skills: Vec<u32>, mp: u32) -> (World, SessionId, u32, u32) {
+    skilled_from(SKILLS, skills, mp)
+}
+
+/// As [`skilled`], with the skill rows `rows`.
+fn skilled_from(rows: &str, skills: Vec<u32>, mp: u32) -> (World, SessionId, u32, u32) {
+    let mut refdata = monster_data("1954\t25000\t979.0\t0.0\t1419.0\r\n");
+    for line in rows.lines() {
+        let values: [&str; 12] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let [id, code, chain, casting, duration, reuse, w1, w2, cost, share, least, most] = values;
+        let columns = [(1, id), (3, code), (8, "2"), (9, chain)];
+        let times = [(12, casting), (13, duration), (14, reuse)];
+        let more = [(50, w1), (51, w2), (53, cost)];
+        let att = ["6386804", "5", share, least, most, share];
+        let params: Vec<_> = (69..).zip(att).collect();
+        let values = [&columns[..], &times[..], &more[..], &params[..]].concat();
+        refdata.add_skills(&row(119, &values));
+    }
+    let hero = Character {
+        skills,
+        mp,
+        ..hero()
+    };
+    let mut shard = armed(refdata, hero);
+    let (s, uid) = enter(&mut shard);
+    let mut world = shard.0;
+    let tiger = world.monsters().next().unwrap().0;
+    frames(&mut world, s);
+    (world, s, uid, tiger)
+}
+
+fn cast(skill: u32, target: u32) -> Packet {
+    let target = ActionTarget::Entity { unique_id: target };
+    let command = ActionCommand::CastSkill {
+        ref_skill_id: skill,
+        target,
+    };
+    Packet::ObjectActionRequest(ObjectActionRequest::Execute(command))
+}
+
+/// What `session` is sent over `steps` steps, decoded, with the step it came
+/// in.
+fn over(world: &mut World, session: SessionId, steps: u64) -> Vec<(u64, Packet)> {
+    let mut seen = Vec::new();
+    for step in 0..steps {
+        let sent = frames(world, session).into_iter();
+        seen.extend(sent.map(|(op, body)| (step, Packet::deserialize(op, body).unwrap())));
+        world.step();
+    }
+    seen
+}
+
+/// SMASH (411 ms cast, 1022 ms action, 19 MP) at the Tiger Woman: `01 01`,
+/// its 0xB070 without hits, and 13 steps (411 ms) later a 0xB071 of the same
+/// instance with its hit, as the hero pays the 19 MP (0x3057 from 4). The
+/// cast ends 43 steps (1433 ms) after its 0xB070 with `02 00`, and no swing
+/// follows. Asked again within its 3 s reuse (90 steps), it is refused
+/// (0xB070 `02 05 30`, 0xB074 `03 00 04 40`); after, it is taken.
+#[test]
+fn an_attack_skill_lands_its_hit_after_its_casting_time() {
+    let (mut world, s, hero, tiger) = skilled(vec![3], 1000);
+    let mp = world.player(hero).unwrap().character.mp;
+    send(&mut world, s, cast(3, tiger));
+    let (mut casts, mut lands, mut costs, mut answers) = (vec![], vec![], vec![], vec![]);
+    for (step, packet) in over(&mut world, s, 80) {
+        match packet {
+            Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+                skill_id,
+                instance,
+                kind,
+                ..
+            }) => casts.push((step, skill_id, instance, kind)),
+            Packet::SkillEnd(SkillEnd::Success {
+                instance,
+                target,
+                kind: ActionKind::Attack { damage: Some(d) },
+            }) => lands.push((step, instance, target, d.entities[0].hits.len())),
+            Packet::EntityBarsUpdate(bars) if bars.source == 4 => {
+                costs.push((step, bars.unique_id, bars.mp))
+            }
+            Packet::ObjectActionResponse(r) => answers.push((step, r)),
+            _ => {}
+        }
+    }
+    let instance = casts[0].2;
+    assert_eq!(casts, [(1, 3, instance, ActionKind::None)]);
+    assert_eq!(lands, [(14, instance, tiger, 1)]);
+    assert_eq!(costs, [(14, hero, Some(mp - 19))]);
+    let started = ObjectActionResponse::Started { queue_len: 1 };
+    let ended = ObjectActionResponse::Ended { queue_len: 0 };
+    assert_eq!(answers, [(0, started.clone()), (44, ended)]);
+    frames(&mut world, s);
+    send(&mut world, s, cast(3, tiger));
+    let cooling = (0xB070, Bytes::from_static(&[2, 5, 0x30]));
+    let refused = (0xB074, Bytes::from_static(&[3, 0, 4, 0x40]));
+    assert_eq!(frames(&mut world, s), [cooling, refused]);
+    for _ in 0..20 {
+        world.step();
+    }
+    frames(&mut world, s);
+    send(&mut world, s, cast(3, tiger));
+    assert_eq!(
+        frames(&mut world, s),
+        [(0xB074, Bytes::from_static(&[1, 1]))]
+    );
+}
+
+/// PIERCE wants a spear, and the hero holds a sword: it is refused for the
+/// weapon (0x300D). SMASH, with 10 MP of the 19 it costs, is refused for the
+/// MP (0x3004). Either comes with 0xB074 `03 00 04 40`, and nothing is cast.
+#[test]
+fn a_skill_is_refused_for_the_weapon_and_for_the_mp() {
+    let (mut world, s, _, tiger) = skilled(vec![3, 41], 10);
+    let refused = |code: u8| {
+        let update = Bytes::copy_from_slice(&[2, code, 0x30]);
+        [
+            (0xB070, update),
+            (0xB074, Bytes::from_static(&[3, 0, 4, 0x40])),
+        ]
+    };
+    send(&mut world, s, cast(41, tiger));
+    assert_eq!(frames(&mut world, s), refused(0x0D));
+    send(&mut world, s, cast(3, tiger));
+    assert_eq!(frames(&mut world, s), refused(0x04));
+    world.step();
+    let opcodes: Vec<u16> = frames(&mut world, s).iter().map(|f| f.0).collect();
+    assert!(!opcodes.contains(&0xB070), "{opcodes:x?}");
+}
+
+/// PIERCE wants a spear, and the hero holds a sword. Asked for while PIERCE
+/// cools down, it is refused for the cooldown (0x3005), which the original
+/// checks before the weapon [V original server]. As the hero cannot change
+/// weapons yet, CHAIN_A's first step chains into PIERCE here, which casts it
+/// without a request's checks.
+#[test]
+fn a_skill_is_refused_for_its_cooldown_before_the_weapon() {
+    let rows = SKILLS.replace("CHAIN_A_1S_01\t7", "CHAIN_A_1S_01\t41");
+    let (mut world, s, _, tiger) = skilled_from(&rows, vec![6, 41], 1000);
+    send(&mut world, s, cast(6, tiger));
+    let mut casts = Vec::new();
+    for (step, packet) in over(&mut world, s, 15) {
+        if let Packet::ObjectActionUpdate(ObjectActionUpdate::Success { skill_id, .. }) = packet {
+            casts.push((step, skill_id));
+        }
+    }
+    assert_eq!(casts, [(1, 6), (14, 41)]);
+    frames(&mut world, s);
+    send(&mut world, s, cast(41, tiger));
+    let cooling = (0xB070, Bytes::from_static(&[2, 5, 0x30]));
+    let refused = (0xB074, Bytes::from_static(&[3, 1, 4, 0x40]));
+    assert_eq!(frames(&mut world, s), [cooling, refused]);
+}
+
+/// CHAIN_A at the Tiger Woman: its first step, without casting time, hits in
+/// its 0xB070 and costs 32 MP; when it ends (428 ms, 13 steps) the second
+/// step is cast, 19 steps (612 ms) later the third, each hitting in its
+/// 0xB070 and costing nothing, and 30 steps (993 ms) after the third the
+/// attack ends (`02 00`).
+#[test]
+fn a_chain_casts_its_steps_one_after_another() {
+    let (mut world, s, hero, tiger) = skilled(vec![6], 1000);
+    let mp = world.player(hero).unwrap().character.mp;
+    send(&mut world, s, cast(6, tiger));
+    let (mut casts, mut costs, mut answers) = (vec![], vec![], vec![]);
+    for (step, packet) in over(&mut world, s, 80) {
+        match packet {
+            Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+                skill_id,
+                kind: ActionKind::Attack { damage: Some(d) },
+                ..
+            }) => casts.push((step, skill_id, d.entities[0].hits.len())),
+            Packet::EntityBarsUpdate(bars) if bars.source == 4 => costs.push((step, bars.mp)),
+            Packet::ObjectActionResponse(r) => answers.push((step, r)),
+            _ => {}
+        }
+    }
+    assert_eq!(casts, [(1, 6, 1), (14, 7, 1), (33, 8, 1)]);
+    assert_eq!(costs, [(1, Some(mp - 32))]);
+    let started = ObjectActionResponse::Started { queue_len: 1 };
+    let ended = ObjectActionResponse::Ended { queue_len: 0 };
+    assert_eq!(answers, [(0, started), (63, ended)]);
+}
+
+/// With 40 MP, CHAIN_A (32 MP) is asked for while SMASH (19 MP) is cast, and
+/// waits (`01 02`). When SMASH ends (`02 01`) 21 MP are left, and the waiting
+/// CHAIN_A is checked again, as the original checks it [V original server]:
+/// it is refused for the MP (0xB070 `02 04 30`) and ends (`02 00`)
+/// [F OpenVSRO, 3fd41c714], without a cast.
+#[test]
+fn a_waiting_skill_is_checked_again_when_it_starts() {
+    let (mut world, s, _, tiger) = skilled(vec![3, 6], 40);
+    send(&mut world, s, cast(3, tiger));
+    world.step();
+    send(&mut world, s, cast(6, tiger));
+    let (mut casts, mut costs, mut answers) = (vec![], vec![], vec![]);
+    for (step, packet) in over(&mut world, s, 80) {
+        match packet {
+            Packet::ObjectActionUpdate(ObjectActionUpdate::Success { skill_id, .. }) => {
+                casts.push((step, skill_id))
+            }
+            Packet::EntityBarsUpdate(bars) if bars.source == 4 => costs.push((step, bars.mp)),
+            p @ (Packet::ObjectActionResponse(_)
+            | Packet::ObjectActionUpdate(ObjectActionUpdate::Failure { .. })) => {
+                answers.push((step, p.into_serialize()))
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(casts, [(0, 3)]);
+    assert_eq!(costs, [(13, Some(21))]);
+    let b074 = |body: &'static [u8]| (0xB074, Bytes::from_static(body));
+    let short = (0xB070, Bytes::from_static(&[2, 4, 0x30]));
+    assert_eq!(
+        answers,
+        [
+            (0, b074(&[1, 1])),
+            (0, b074(&[1, 2])),
+            (43, b074(&[2, 1])),
+            (43, short),
+            (43, b074(&[2, 0])),
+        ]
+    );
 }
 
 /// The killed Mangnyang's body lies 150 steps (5 s); then the hero is told it

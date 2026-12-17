@@ -87,8 +87,8 @@ pub struct Player {
     pub run_speed: f32,
     pub walk: Option<Walk>,
     pub attack: Option<Attack>,
-    /// The target of an attack request waiting behind the running swing.
-    pub queued: Option<u32>,
+    /// An attack request waiting behind the running swing or cast.
+    pub queued: Option<Attack>,
     /// The item on the ground the character is to pick up; while it attacks,
     /// the pickup waits behind the running swing.
     pub pickup: Option<u32>,
@@ -117,6 +117,9 @@ pub struct Player {
     /// Each skill's block counter, kept as the critical counters are: started
     /// at the BR of the first monster with one that the skill hits [S].
     pub blocks: HashMap<u32, i32>,
+    /// The step from which each skill it cast may be cast again
+    /// ([`crate::combat`]).
+    pub cooldowns: HashMap<u32, u64>,
 }
 
 /// A walk in world coordinates (it may cross regions): from where, to where,
