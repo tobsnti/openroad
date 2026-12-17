@@ -2,6 +2,8 @@
 //! command/mount/settings acks (0xB0C5 / 0xB0C6 / 0xB0CB / 0xB116 / 0xB117 /
 //! 0xB420) and the client commands that drive them (0x70C5 action, 0x70C6
 //! terminate, 0x70CB mount, 0x7116 unsummon, 0x7117 rename, 0x7420 settings).
+//! 0x30CA (a state change) and the 0x70C7 / 0xB0C7 pair are typed from the
+//! original's reader and builder alone; their meaning is still `[U]`.
 //!
 //! **Binary-derived.** Every layout here is read off the original 1.188 client's
 //! own parser/builder functions and, where one exists, cross-checked against the
@@ -987,6 +989,40 @@ impl From<PetActionRequest> for Bytes {
         }
         buf.freeze()
     }
+}
+
+/// 0x30CA — a COS state change `[V original handler]`, no capture yet: `mask`
+/// says which of the two state bytes follow (bit 0, bit 1); what they mean is
+/// `[U]`. Named after AegisCore's `COSUpdateState` [F AegisCore, 076c63663].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PetStateUpdate {
+    pub unique_id: u32,
+    pub mask: u8,
+    #[sro_packet(when = "(mask & 1) != 0")]
+    pub state_bit0: Option<u8>,
+    #[sro_packet(when = "(mask & 2) != 0")]
+    pub state_bit1: Option<u8>,
+}
+
+/// 0x70C7 — client → server, 4 bytes then 1 `[V original builder]`; what it asks
+/// for is `[U]`. The 4 bytes are read as the COS uid that opens every other COS
+/// request `[U]`. Named after AegisCore's `COSUnknownRequest` [F AegisCore, 076c63663].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PetUnknownRequest {
+    pub unique_id: u32,
+    pub value: u8,
+}
+
+/// 0xB0C7 — the 0x70C7 ack `[V original handler]`, no capture yet: `result` 1
+/// carries a byte, 2 a COS error code (error category `0x0C`), anything else
+/// nothing. Named after AegisCore's `COSUnknownResponse` [F AegisCore, 076c63663].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PetUnknownResponse {
+    pub result: u8,
+    #[sro_packet(when = "result == 1")]
+    pub value: Option<u8>,
+    #[sro_packet(when = "result == 2")]
+    pub error_code: Option<u16>,
 }
 
 #[cfg(test)]
