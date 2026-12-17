@@ -327,6 +327,7 @@ mod test {
             id: 1,
             enabled,
             name: "SN_CON_QNO_CH_GENARAL_1_01".to_string(),
+            counted: true,
             tasks: tasks.to_vec(),
         }
     }
