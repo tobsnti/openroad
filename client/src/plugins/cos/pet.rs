@@ -187,7 +187,7 @@ pub fn on_pet_acks(
     mut rename: MessageReader<PetRenameResponse>,
 ) {
     for msg in terminate.read() {
-        if !msg.success {
+        if msg.result != 1 {
             warn!("cos: terminate refused — error {:?}", msg.error_code);
         }
     }
