@@ -89,7 +89,9 @@ pub(crate) fn hitter(c: &Character, skill: &AttackSkill, refdata: &RefData) -> H
 /// counter, and every hit adds `chance`, so over any run one hit in
 /// 100 / `chance` comes up, give or take one. Without a chance nothing does
 /// [S]: re-team's reading leaves it open, and 31 captured hits without CHR
-/// had no critical.
+/// had no critical. For a chance of 100 or more the original keeps no
+/// counter [V original server]; this one does, and no BR of the user's data
+/// is over 40.
 pub(crate) fn comes_up(counter: &mut i32, chance: i32, rng: &mut Rng) -> bool {
     if chance <= 0 {
         return false;

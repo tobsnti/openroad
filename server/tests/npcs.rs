@@ -1050,13 +1050,11 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
     );
 }
 
-/// MOB_TK_BONEGENERAL as the user's data holds it (characterdata_5000.txt:1640:
-/// level 80, 14614 HP, PD 838, PAR 80, ER 157, BR 20) blocks the hero's hits
-/// by its BR: one in five, drawn from a counter as a critical is, so 40 of the
-/// first 200 give or take one. A blocked hit is arm 2 alone, and the HP the
-/// selecting client is told drops by the other hits only.
-#[test]
-fn a_monster_blocks_one_hit_in_a_hundred_over_its_br() {
+/// The hero, who selected MOB_TK_BONEGENERAL next to it, attacks it with the
+/// sword. The monster has the values of the user's data
+/// (characterdata_5000.txt:1640: level 80, 14614 HP, PD 838, PAR 80, ER 157)
+/// but its BR, which is `br`. The world, the session and the monster's uid.
+fn blocker(br: &str) -> (World, SessionId, u32) {
     let mut refdata = hero_model();
     let model = [(1, "3809"), (9, "1"), (10, "2"), (11, "1"), (12, "1")];
     let values = [
@@ -1065,26 +1063,39 @@ fn a_monster_blocks_one_hit_in_a_hundred_over_its_br() {
         (71, "838"),
         (73, "80"),
         (75, "157"),
-        (76, "20"),
+        (76, br),
     ];
     refdata.add_characters(&row(80, &[&model[..], &values[..]].concat()));
     refdata.add_npcs("3809\t25000\t979.0\t0.0\t1419.0\r\n");
     let mut shard = armed(refdata, hero());
     let (s, _) = enter(&mut shard);
-    let world = &mut shard.0;
+    let mut world = shard.0;
     let mob = world.monsters().next().unwrap().0;
     let select = SelectEntityRequest { unique_id: mob };
-    send(world, s, Packet::SelectEntityRequest(select));
-    frames(world, s);
-    send(world, s, attack(mob));
+    send(&mut world, s, Packet::SelectEntityRequest(select));
+    frames(&mut world, s);
+    send(&mut world, s, attack(mob));
+    (world, s, mob)
+}
+
+/// MOB_TK_BONEGENERAL with its BR of 20 (characterdata_5000.txt:1640) blocks
+/// the hero's hits by its BR: one in five, drawn from a counter as a critical
+/// is, so 40 of the first 200 give or take one. A blocked hit is arm 2 alone,
+/// and the HP the selecting client is told, after each swing that took some
+/// off, drops by the other hits only.
+#[test]
+fn a_monster_blocks_one_hit_in_a_hundred_over_its_br() {
+    let (mut world, s, _) = blocker("20");
     let (mut hp, mut hits, mut blocked) = (14614u32, 0, 0);
+    let (mut hurt, mut told) = (0, 0);
     while hits < 200 {
-        for (op, body) in frames(world, s) {
+        for (op, body) in frames(&mut world, s) {
             match Packet::deserialize(op, body).unwrap() {
                 Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
                     kind: ActionKind::Attack { damage: Some(d) },
                     ..
                 }) => {
+                    let before = hp;
                     for hit in &d.entities[0].hits {
                         match hit.effect {
                             HitEffect::Damage { value, .. } => hp -= value.amount,
@@ -1094,14 +1105,42 @@ fn a_monster_blocks_one_hit_in_a_hundred_over_its_br() {
                         assert!(!hit.killing_blow);
                         hits += 1;
                     }
+                    hurt += usize::from(hp != before);
                 }
-                Packet::EntityBarsUpdate(bars) => assert_eq!(bars.hp, Some(hp)),
+                Packet::EntityBarsUpdate(bars) => {
+                    assert_eq!(bars.hp, Some(hp));
+                    told += 1;
+                }
                 _ => {}
             }
         }
         world.step();
     }
     assert!((39..=41).contains(&blocked), "{blocked} of {hits}");
+    assert_eq!(told, hurt);
+}
+
+/// A swing whose hits the monster all blocks leaves its HP as it was, and the
+/// selecting client is not told it again (no 0x3057) [V original server].
+/// With a BR of 100 every hit is blocked.
+#[test]
+fn a_swing_blocked_whole_tells_no_hp() {
+    let (mut world, s, mob) = blocker("100");
+    let mut swings = 0;
+    for _ in 0..200 {
+        for (op, body) in frames(&mut world, s) {
+            match Packet::deserialize(op, body).unwrap() {
+                Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+                    kind: ActionKind::Attack { damage: Some(_) },
+                    ..
+                }) => swings += 1,
+                Packet::EntityBarsUpdate(bars) if bars.unique_id == mob => panic!("{bars:?}"),
+                _ => {}
+            }
+        }
+        world.step();
+    }
+    assert!(swings >= 5, "{swings}");
 }
 
 /// A client that has not selected the monster is not told its HP.
