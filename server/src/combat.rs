@@ -362,9 +362,21 @@ fn attack(world: &mut World, uid: u32) {
     };
     let player = world.player(uid).expect("an attacker is a player");
     let (here, walking) = (player.character.position, player.walk.is_some());
+    // The last cast bars an attack with a duration, a reuse and no chain for
+    // its casting time and duration: a skill ends without a word (`02 n`)
+    // [V original server], a swing waits in reach [F OpenVSRO, 3fd41c714].
+    // A swing or cast lasts at least that long, so only a cancel lets it bite.
+    let locked = skill.duration_ms > 0 && skill.reuse_ms > 0 && skill.chain.is_none();
+    let locked = locked && now < player.locked_until;
+    if locked && attack.skill.is_some() {
+        end(world, uid);
+        return;
+    }
     let reach = skill.reach + BODIES;
     if distance(here, at) <= reach {
-        cast(world, uid, attack, skill);
+        if !locked {
+            cast(world, uid, attack, skill);
+        }
     } else if !walking {
         // A unit inside reach.
         approach(world, uid, ground(here), ground(at), reach - 1.0);
@@ -472,7 +484,8 @@ fn steps(ms: u32) -> u64 {
 /// told (0xB070). Without a casting time its hits come along; with one they
 /// land that long after ([`land`]). A swing ends after its duration and the
 /// pause, a cast after its casting time and duration, and a skill cools down
-/// from here ([`cooldown`]).
+/// from here ([`cooldown`]); either bars the next for its casting time and
+/// duration ([`attack`]).
 fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let now = world.steps();
     let instance = world.next_action();
@@ -508,6 +521,9 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
         Some(_) => steps(skill.casting_ms + skill.duration_ms),
     };
     attack.swing_ends = Some(now + lasts);
+    if skill.duration_ms > 0 {
+        player.locked_until = now + steps(skill.casting_ms + skill.duration_ms);
+    }
     if attack.skill.is_some() {
         let from = now + steps(cooldown(&skill));
         player.cooldowns.insert(Cooling::of(&skill), from);

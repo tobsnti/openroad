@@ -120,6 +120,8 @@ pub struct Player {
     /// The step from which each skill it cast, or the skills of its group,
     /// may be cast again ([`crate::combat`]).
     pub cooldowns: HashMap<Cooling, u64>,
+    /// The step until which its last cast bars the next ([`crate::combat`]).
+    pub locked_until: u64,
 }
 
 /// A walk in world coordinates (it may cross regions): from where, to where,
