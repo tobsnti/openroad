@@ -10,6 +10,7 @@
 //! ([`tick`]).
 
 mod bag;
+pub mod buff;
 mod chat;
 pub mod clock;
 pub mod combat;

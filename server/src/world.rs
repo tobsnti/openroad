@@ -20,6 +20,7 @@ use packets::region::is_dungeon;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
+use crate::buff::{self, Buff};
 use crate::combat::{self, Attack, Cooling};
 use crate::death;
 use crate::gate::Gate;
@@ -122,6 +123,8 @@ pub struct Player {
     pub cooldowns: HashMap<Cooling, u64>,
     /// The step until which its last cast bars the next ([`crate::combat`]).
     pub locked_until: u64,
+    /// The imbues running on it ([`crate::buff`]).
+    pub buffs: Vec<Buff>,
 }
 
 /// A walk in world coordinates (it may cross regions): from where, to where,
@@ -806,6 +809,7 @@ impl World {
             sight::monster_crossed(self, uid, from);
         }
         combat::step(self);
+        buff::step(self);
         ground::step(self);
         monster::tend(self);
         ground::tend(self);

@@ -117,6 +117,20 @@ pub struct AttackSkill {
     pub reach: f32,
 }
 
+/// An imbue: a cast skill that sits on its caster for its `'dura'`
+/// ([`crate::buff`]). Its cost, cooldown and weapons are read as an attack
+/// skill's.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Imbue {
+    pub cast: AttackSkill,
+    pub dura_ms: u32,
+    /// Basic_GroupID and Basic_Level (columns 2 and 7).
+    pub group_id: i32,
+    pub level: u8,
+    /// The bits of Action_Overlap below its highest byte, the cooldown group.
+    pub overlap: u32,
+}
+
 pub struct RefData {
     characters: CharacterData,
     items: ItemData,
@@ -366,6 +380,23 @@ impl RefData {
         attack(i32::try_from(id).ok()?, row, reach)
     }
 
+    /// The imbue `id`: a cast skill of Activity 1 with `'att'` whose column
+    /// 68 (not read by `sro_textdata` yet) is 3 [V original server]. The
+    /// user's skilldata has 553 of them.
+    pub fn imbue(&self, id: u32) -> Option<Imbue> {
+        let row = self.skill(id).filter(|row| row.activity() == 1)?;
+        if row.0.get(68).map(|v| v.trim()) != Some("3") {
+            return None;
+        }
+        Some(Imbue {
+            cast: attack(i32::try_from(id).ok()?, row, 0.0)?,
+            dura_ms: u32::try_from(row.param_after("dura")?).ok()?,
+            group_id: row.group_id(),
+            level: row.basic_level(),
+            overlap: action_overlap(row) & 0x00FF_FFFF,
+        })
+    }
+
     /// The type (TypeID4) of `weapon`, 1 for bare hands; `None` for an item
     /// that is no weapon.
     pub fn weapon_kind(&self, weapon: Option<u32>) -> Option<u8> {
@@ -545,13 +576,17 @@ fn attack_adds(row: &SkillDataRow) -> (f32, f32) {
     (arg(3).unwrap_or(0.0), arg(4).unwrap_or(0.0))
 }
 
-/// The group a skill cools down with: the highest byte of Action_Overlap,
-/// column 18, which `sro_textdata` does not read yet [V original server]. The
-/// lower bytes are set in 1587 of the 30,661 rows of the user's skilldata, so
-/// the column is no group by itself.
+/// The group a skill cools down with: the highest byte of Action_Overlap
+/// [V original server]. The lower bytes are set in 1587 of the 30,661 rows
+/// of the user's skilldata, so the column is no group by itself.
 fn cooldown_group(row: &SkillDataRow) -> u8 {
-    let overlap = row.0.get(18).and_then(|v| v.trim().parse::<u32>().ok());
-    overlap.map_or(0, |v| v.to_be_bytes()[0])
+    action_overlap(row).to_be_bytes()[0]
+}
+
+/// Action_Overlap, column 18, which `sro_textdata` does not read yet.
+fn action_overlap(row: &SkillDataRow) -> u32 {
+    let overlap = row.0.get(18).and_then(|v| v.trim().parse().ok());
+    overlap.unwrap_or(0)
 }
 
 /// UTF-16LE behind its byte-order mark, as the game ships its tables, or UTF-8.

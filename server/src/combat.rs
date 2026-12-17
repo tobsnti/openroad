@@ -33,6 +33,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use crate::buff;
 use crate::damage;
 use crate::monster;
 use crate::movement::{in_region, in_world};
@@ -41,7 +42,7 @@ use crate::reward;
 use crate::store::{Character, Position};
 use crate::tick::STEPS_PER_SECOND;
 use crate::values;
-use crate::world::{Phase, Point, Reason, SessionId, Walk, World};
+use crate::world::{Phase, Player, Point, Reason, SessionId, Walk, World};
 
 /// A character's attack on a monster.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,9 +97,10 @@ const SOURCE_COST: u16 = 0x04;
 /// attack; a skill may be refused first ([`refusal`]), and either when it
 /// starts ([`refusal_at_start`]).
 /// Picking up an item on the ground the client knows is answered the same way
-/// and runs in [`crate::ground`]. A cancel ends either with `02 00`, twice
-/// while a swing runs (4 of 4 cancels during a swing, 3 of 3 outside one)
-/// [V capture, peer vSRO]. Other actions are not handled yet.
+/// and runs in [`crate::ground`]; a learned imbue runs in [`crate::buff`]. A
+/// cancel ends either with `02 00`, twice while a swing runs (4 of 4 cancels
+/// during a swing, 3 of 3 outside one) [V capture, peer vSRO]. Other actions
+/// are not handled yet.
 pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
     let Packet::ObjectActionRequest(request) = packet else {
         unreachable!("0x7074 decodes to ObjectActionRequest");
@@ -115,6 +117,10 @@ pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> 
             ref_skill_id,
             target: ActionTarget::Entity { unique_id: target },
         }) => start(world, session, uid, target, Some(ref_skill_id))?,
+        ObjectActionRequest::Execute(ActionCommand::CastSkill {
+            ref_skill_id,
+            target: ActionTarget::None,
+        }) => return buff::cast(world, session, uid, ref_skill_id),
         ObjectActionRequest::Execute(ActionCommand::Pickup(ActionTarget::Entity {
             unique_id: item,
         })) => {
@@ -212,7 +218,7 @@ fn start(
 
 /// The refusal of a skill for `error` (0xB070 `02 <code>`), with the 0xB074
 /// that tells how many actions still run or wait (`queue_len`).
-fn refused(error: u16, queue_len: u8) -> [Packet; 2] {
+pub(crate) fn refused(error: u16, queue_len: u8) -> [Packet; 2] {
     [
         Packet::ObjectActionUpdate(ObjectActionUpdate::Failure { error }),
         Packet::ObjectActionResponse(ObjectActionResponse::Failed {
@@ -229,7 +235,7 @@ fn refused(error: u16, queue_len: u8) -> [Packet; 2] {
 /// the MP falls short of its cost ([`cost`]). Between the cooldown and the
 /// weapon the original checks the states that bar a cast; none of them
 /// exists here yet.
-fn refusal(world: &World, uid: u32, skill: &AttackSkill) -> Option<u16> {
+pub(crate) fn refusal(world: &World, uid: u32, skill: &AttackSkill) -> Option<u16> {
     let player = world.player(uid)?;
     let c = &player.character;
     let kind = world.refdata().weapon_kind(weapon(c));
@@ -285,6 +291,12 @@ fn cooldown(skill: &AttackSkill) -> u32 {
         0 => skill.reuse_ms,
         _ => skill.reuse_ms.max(skill.casting_ms + skill.duration_ms),
     }
+}
+
+/// `skill`, cast at step `now`, starts to cool down ([`cooldown`]).
+pub(crate) fn cool(player: &mut Player, skill: &AttackSkill, now: u64) {
+    let from = now + steps(cooldown(skill));
+    player.cooldowns.insert(Cooling::of(skill), from);
 }
 
 /// Each step: every attack whose swing has ended swings again, walks on into
@@ -525,8 +537,7 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
         player.locked_until = now + steps(skill.casting_ms + skill.duration_ms);
     }
     if attack.skill.is_some() {
-        let from = now + steps(cooldown(&skill));
-        player.cooldowns.insert(Cooling::of(&skill), from);
+        cool(player, &skill, now);
     }
     player.attack = Some(attack);
 }
@@ -677,9 +688,10 @@ fn landed(
     pay(world, uid, skill);
 }
 
-/// `uid` pays the MP of `skill` ([`cost`]) as its hits land, and who sees it
-/// is told what is left (0x3057).
-fn pay(world: &mut World, uid: u32, skill: &AttackSkill) {
+/// `uid` pays the MP of `skill` ([`cost`]) as its hits land, and its client
+/// alone is told what is left (0x3057): a client that saw 7 imbues of
+/// another character was told nothing of their MP [V capture, peer vSRO].
+pub(crate) fn pay(world: &mut World, uid: u32, skill: &AttackSkill) {
     let c = &world
         .player(uid)
         .expect("an attacker is a player")
@@ -688,21 +700,18 @@ fn pay(world: &mut World, uid: u32, skill: &AttackSkill) {
     if mp == 0 {
         return;
     }
-    let c = &mut world
-        .player_mut(uid)
-        .expect("an attacker is a player")
-        .character;
-    c.mp = c.mp.saturating_sub(mp);
+    let player = world.player_mut(uid).expect("an attacker is a player");
+    player.character.mp = player.character.mp.saturating_sub(mp);
     let bars = EntityBarsUpdate {
         unique_id: uid,
         source: SOURCE_COST,
         flag: BARS_FLAG_MP,
         hp: None,
-        mp: Some(c.mp),
+        mp: Some(player.character.mp),
         unknown16: None,
         bad_status: None,
         bad_status_levels: Vec::new(),
     };
-    let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::EntityBarsUpdate(bars));
+    let session = player.session;
+    world.send(session, Packet::EntityBarsUpdate(bars));
 }
