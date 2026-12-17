@@ -23,6 +23,7 @@ pub mod ground;
 pub mod handshake;
 mod join;
 mod lobby;
+mod logout;
 pub mod monster;
 mod movement;
 pub mod npc;
