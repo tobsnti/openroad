@@ -39,7 +39,8 @@ Rarity census across all `MOB_*` rows (all split files): 0 ×6924, 1 ×77,
 the target window is provisional; the spawn packet also carries a per-instance
 rarity byte (see `packets/src/agent/entity_spawn.rs`), which go-sro fills from
 this column. A monster's HP is MaxHP times `hp_factor` of that byte: ×2 for 1,
-×20 for 4, ×100 for 5, ×4 for 6, ×30 for 7, the rest ×1.
+×20 for 4, ×100 for 5, ×4 for 6, ×30 for 7, the rest ×1, and ten times that
+for a party monster (high half-byte 1).
 
 Consumers: `CharacterDataRow::{name_key, type_ids, rarity, resource_path,
 level, max_hp, physical_defence, physical_absorption, parry_ratio,

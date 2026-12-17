@@ -170,18 +170,23 @@ impl Deref for CharacterData {
 }
 
 /// How many times its row's MaxHP a monster has, by the rarity byte its spawn
-/// carries: 2 for rarity 1, 20 for 4, 100 for 5, 4 for 6 and 30 for 7; the
-/// others keep the row's HP [V original server]. The party bit (0x10) is
-/// masked off, so a party monster takes its class's factor [S]. The original
-/// multiplies by 10 more under a condition not yet resolved [U]; this does not.
+/// carries. The low half-byte is the class: 2 for 1, 20 for 4, 100 for 5, 4
+/// for 6 and 30 for 7; the others keep the row's HP. A high half-byte of 1
+/// marks a party monster, which has ten times that [V original server,
+/// original client].
 pub fn hp_factor(rarity: u8) -> u32 {
-    match rarity & !0x10 {
+    let class = match rarity & 0x0F {
         1 => 2,
         4 => 20,
         5 => 100,
         6 => 4,
         7 => 30,
         _ => 1,
+    };
+    if rarity >> 4 == 1 {
+        class * 10
+    } else {
+        class
     }
 }
 
@@ -553,11 +558,13 @@ mod test {
         assert_eq!(short.block_ratio(), None);
     }
 
+    /// A party monster (high half-byte 1) has ten times its class's HP:
+    /// 0x10 ×10, 0x11 ×20, 0x14 ×200 [V original client].
     #[test]
     fn a_rarity_multiplies_the_hp_by_its_factor() {
         let factors: Vec<u32> = (0..=8).map(hp_factor).collect();
         assert_eq!(factors, [1, 2, 1, 1, 20, 100, 4, 30, 1]);
-        assert_eq!(hp_factor(0x11), 2);
+        assert_eq!([0x10, 0x11, 0x14].map(hp_factor), [10, 20, 200]);
     }
 
     fn recover_row(raw: &str) -> CharacterDataRow {
