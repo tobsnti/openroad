@@ -117,6 +117,15 @@ pub struct AttackSkill {
     pub reach: f32,
 }
 
+/// An imbue: a cast skill that sits on its caster for its `'dura'`
+/// ([`crate::buff`]). Its cost, cooldown and weapons are read as an attack
+/// skill's.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Imbue {
+    pub cast: AttackSkill,
+    pub dura_ms: u32,
+}
+
 pub struct RefData {
     characters: CharacterData,
     items: ItemData,
@@ -364,6 +373,20 @@ impl RefData {
         let row = self.skill(id).filter(|row| row.activity() == 2)?;
         let reach = row.action_range().unwrap_or(self.reach(weapon));
         attack(i32::try_from(id).ok()?, row, reach)
+    }
+
+    /// The imbue `id`: a cast skill of Activity 1 with `'att'` whose column
+    /// 68 (not read by `sro_textdata` yet) is 3 [V original server]. The
+    /// user's skilldata has 553 of them.
+    pub fn imbue(&self, id: u32) -> Option<Imbue> {
+        let row = self.skill(id).filter(|row| row.activity() == 1)?;
+        if row.0.get(68).map(|v| v.trim()) != Some("3") {
+            return None;
+        }
+        Some(Imbue {
+            cast: attack(i32::try_from(id).ok()?, row, 0.0)?,
+            dura_ms: u32::try_from(row.param_after("dura")?).ok()?,
+        })
     }
 
     /// The type (TypeID4) of `weapon`, 1 for bare hands; `None` for an item
