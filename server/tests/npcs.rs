@@ -1251,6 +1251,57 @@ fn a_request_during_a_swing_waits_behind_it() {
     assert_eq!(target, second);
 }
 
+/// An attack's target is checked when the attack starts, not when it is asked
+/// for [F OpenVSRO, 3fd41c714]. Asked for again during the swing that killed
+/// it, the Mangnyang waits (`01 02`); when the swing ends, the request starts
+/// (`02 01`), is refused for the target (0xB070 `02 06 30`) and ends (`02
+/// 00`), as on the vSRO server (`packet_dump/0xb070.log:531`) [V capture, peer
+/// vSRO]. Asked for twice while its body lies, the first is answered `01 01`
+/// and the second waits; each is refused so in the next step, the first
+/// ending with `02 01`, as one request waits behind it [F OpenVSRO,
+/// 3fd41c714]. When the body is gone, it is the same.
+#[test]
+fn an_attack_is_checked_for_its_target_when_it_starts() {
+    let mut shard = armed_at("1933\t25000\t979.0\t0.0\t1419.0\r\n");
+    let (s, _) = enter(&mut shard);
+    let world = &mut shard.0;
+    let mob = world.monsters().next().unwrap().0;
+    frames(world, s);
+    send(world, s, attack(mob));
+    let died = (0..60 * 30).find(|_| {
+        world.step();
+        frames(world, s).iter().any(|f| f.0 == 0x30BF)
+    });
+    assert!(died.is_some());
+    let b074 = |body: &'static [u8]| (0xB074, Bytes::from_static(body));
+    let refused = [(0xB070, Bytes::from_static(&[2, 6, 0x30])), b074(&[2, 0])];
+    send(world, s, attack(mob));
+    assert_eq!(frames(world, s), [b074(&[1, 2])]);
+    for _ in 0..38 {
+        world.step();
+    }
+    assert_eq!(frames(world, s), []);
+    world.step();
+    let waited = [&[b074(&[2, 1])][..], &refused].concat();
+    assert_eq!(frames(world, s), waited);
+    send(world, s, attack(mob));
+    send(world, s, attack(mob));
+    assert_eq!(frames(world, s), [b074(&[1, 1]), b074(&[1, 2])]);
+    world.step();
+    assert_eq!(frames(world, s), [refused[0].clone(), b074(&[2, 1])]);
+    world.step();
+    assert_eq!(frames(world, s), refused);
+    for _ in 0..150 {
+        world.step();
+    }
+    frames(world, s);
+    assert!(world.monster(mob).is_none());
+    send(world, s, attack(mob));
+    assert_eq!(frames(world, s), [b074(&[1, 1])]);
+    world.step();
+    assert_eq!(frames(world, s), refused);
+}
+
 /// The sword's SKILL_CH_SWORD_SMASH_A_01 and the three steps of
 /// SKILL_CH_SWORD_CHAIN_A, and the spear's SKILL_CH_SPEAR_PIERCE_A_01, in the
 /// columns the server reads of the user's rows (skilldata_5000.txt:3, :6 to

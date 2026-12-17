@@ -49,6 +49,8 @@ pub struct Attack {
     pub target: u32,
     /// The skill it casts, `None` for the weapon's basic attack.
     pub skill: Option<u32>,
+    /// Whether it passed the checks of its start ([`refusal_at_start`]).
+    pub started: bool,
     /// The step its running swing or cast ends; `None` before the first.
     pub swing_ends: Option<u64>,
     /// A cast's hits still to land: its instance and the step they land.
@@ -73,9 +75,11 @@ const BODIES: f32 = 10.0;
 /// and of the chain carry it too (9 of 9).
 const SWING_WORD: u16 = 0x3002;
 
-/// Why a skill is refused (0xB070 `02 <code>`) [V original server].
+/// Why a skill is refused (0xB070 `02 <code>`) [V original server], and an
+/// attack whose target is dead or gone when it starts [V capture, peer vSRO].
 const NO_MP: u16 = 0x3004;
 const COOLING: u16 = 0x3005;
+const NO_TARGET: u16 = 0x3006;
 const WRONG_WEAPON: u16 = 0x300D;
 
 /// The 0xB074 code that comes with a request refused on arrival [V original
@@ -87,9 +91,10 @@ const REFUSED: u16 = 0x4004;
 /// [V capture, peer vSRO]; `packets` names none for it yet.
 const SOURCE_COST: u16 = 0x04;
 
-/// 0x7074. Attacking a living monster the client knows, with the basic attack
-/// or a learned attack skill, is answered `01 01` and runs, or waits as `01
-/// 02` behind a running attack; a skill may be refused first ([`refusal`]).
+/// 0x7074. Attacking a monster with the basic attack or a learned attack
+/// skill is answered `01 01` and runs, or waits as `01 02` behind a running
+/// attack; a skill may be refused first ([`refusal`]), and either when it
+/// starts ([`refusal_at_start`]).
 /// Picking up an item on the ground the client knows is answered the same way
 /// and runs in [`crate::ground`]. A cancel ends either with `02 00`, twice
 /// while a swing runs (4 of 4 cancels during a swing, 3 of 3 outside one)
@@ -160,8 +165,10 @@ fn start(
     target: u32,
     skill: Option<u32>,
 ) -> Result<Vec<Packet>, Reason> {
-    let alive = world.monster(target).is_some_and(|m| m.hp > 0);
-    if !alive || !world.knows(session, target) {
+    // Only monsters are attacked yet: a target the client knows that is
+    // something else is not handled. One it does not know, or no longer, is
+    // taken and refused when the attack starts.
+    if world.knows(session, target) && world.monster(target).is_none() {
         return Err(Reason::NotHandled);
     }
     if let Some(id) = skill {
@@ -187,6 +194,7 @@ fn start(
     let attack = Attack {
         target,
         skill,
+        started: false,
         swing_ends: None,
         hits_at: None,
     };
@@ -302,30 +310,22 @@ fn attack(world: &mut World, uid: u32) {
         world.send(session, Packet::ObjectActionResponse(started));
         return;
     } else if let Some(next) = player.queued.take_if(|_| ended) {
-        // A request that waited behind the swing starts now (`02 01`), checked
-        // again as the original checks it [V original server]. Refused, it
-        // ends at once: 0xB070 `02 <code>`, then `02 00` [F OpenVSRO,
-        // 3fd41c714].
+        // A request that waited behind the swing starts now (`02 01`).
         let started = ObjectActionResponse::Ended { queue_len: 1 };
         world.send(session, Packet::ObjectActionResponse(started));
-        let skill = next.skill.and_then(|id| resolve(world, uid, Some(id)));
-        if let Some(error) = skill.and_then(|skill| refusal(world, uid, &skill)) {
-            world
-                .player_mut(uid)
-                .expect("an attacker is a player")
-                .attack = None;
-            let refused = ObjectActionUpdate::Failure { error };
-            world.send(session, Packet::ObjectActionUpdate(refused));
-            let ended = ObjectActionResponse::Ended { queue_len: 0 };
-            world.send(session, Packet::ObjectActionResponse(ended));
-            return;
-        }
         attack = next;
     } else if ended && attack.skill.is_some() {
-        player.attack = None;
-        let ended = ObjectActionResponse::Ended { queue_len: 0 };
-        world.send(session, Packet::ObjectActionResponse(ended));
+        end(world, uid);
         return;
+    }
+    if !attack.started {
+        if let Some(error) = refusal_at_start(world, uid, session, attack) {
+            let refused = ObjectActionUpdate::Failure { error };
+            world.send(session, Packet::ObjectActionUpdate(refused));
+            end(world, uid);
+            return;
+        }
+        attack.started = true;
     }
     attack.swing_ends = None;
     world
@@ -337,12 +337,7 @@ fn attack(world: &mut World, uid: u32) {
         .filter(|m| m.hp > 0)
         .map(|m| m.position);
     let (Some(at), Some(skill)) = (at, resolve(world, uid, attack.skill)) else {
-        world
-            .player_mut(uid)
-            .expect("an attacker is a player")
-            .attack = None;
-        let ended = ObjectActionResponse::Ended { queue_len: 0 };
-        world.send(session, Packet::ObjectActionResponse(ended));
+        end(world, uid);
         return;
     };
     let player = world.player(uid).expect("an attacker is a player");
@@ -354,6 +349,34 @@ fn attack(world: &mut World, uid: u32) {
         // A unit inside reach.
         approach(world, uid, ground(here), ground(at), reach - 1.0);
     }
+}
+
+/// Why `uid`'s attack may not start, if it may not. The original checks an
+/// attack when it starts, not only when it is asked for: a skill again as at
+/// its request ([`refusal`]), then the target, which must be there and alive
+/// [F OpenVSRO, 3fd41c714]; where the original also wants it near, here the
+/// client must know it. All 38 refusals for the target in the capture came
+/// after the request's `01 01`, or the `02 01` of one that waited; 33 of the
+/// targets were gone before the request [V capture, peer vSRO].
+fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
+    let skill = attack.skill.and_then(|id| resolve(world, uid, Some(id)));
+    if let Some(error) = skill.and_then(|skill| refusal(world, uid, &skill)) {
+        return Some(error);
+    }
+    let alive = world.monster(attack.target).is_some_and(|m| m.hp > 0);
+    (!alive || !world.knows(session, attack.target)).then_some(NO_TARGET)
+}
+
+/// Ends `uid`'s attack, and the request waiting behind it takes its place,
+/// to start in the next step; the client is told how many remain (`02 n`),
+/// as the original does when its first command ends [F OpenVSRO, 3fd41c714].
+fn end(world: &mut World, uid: u32) {
+    let player = world.player_mut(uid).expect("an attacker is a player");
+    player.attack = player.queued.take();
+    let queue_len = u8::from(player.attack.is_some());
+    let session = player.session;
+    let ended = ObjectActionResponse::Ended { queue_len };
+    world.send(session, Packet::ObjectActionResponse(ended));
 }
 
 /// What `uid` attacks with: the skill `skill`, or its weapon's basic attack.
