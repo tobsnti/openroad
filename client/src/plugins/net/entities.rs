@@ -137,8 +137,8 @@ impl MonsterRarity {
     /// factor of this spawn's class ([`hp_factor`]). The factor goes by the
     /// spawn's byte, not the row's column: a champion is a rarity-0 row that
     /// spawns with byte 1, and its select answer carries twice the row's
-    /// `MaxHP` [V capture, peer vSRO]. That the original client's bar takes
-    /// the same product is [S]: otherwise it would not match its server.
+    /// `MaxHP` [V capture, peer vSRO]. The original client's bar takes the
+    /// same product, ten times for a party monster [V original client].
     pub fn max_hp(&self, row: &CharacterDataRow) -> Option<u32> {
         row.max_hp().map(|hp| hp.saturating_mul(hp_factor(self.0)))
     }
