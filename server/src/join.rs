@@ -114,6 +114,7 @@ pub(crate) fn load(
         rising,
         untouchable_until: None,
         scroll_due: None,
+        logout: None,
         beat: world.steps(),
         cures: Vec::new(),
         reuse_at: [0; 2],

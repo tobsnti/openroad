@@ -12,8 +12,8 @@ use packets::Packet;
 
 use crate::world::{Reason, SessionId, World};
 use crate::{
-    bag, chat, combat, consignment, death, join, lobby, movement, npc, progress, scroll, skills,
-    storage, teleport,
+    bag, chat, combat, consignment, death, join, lobby, logout, movement, npc, progress, scroll,
+    skills, storage, teleport,
 };
 
 pub enum Handling {
@@ -36,6 +36,8 @@ pub fn handling(opcode: u16) -> Option<Handling> {
         0x705B => Handling::Answer(scroll::cancel),
         0x6103 => Handling::Answer(lobby::login),
         0x7001 => Handling::Answer(join::join),
+        0x7005 => Handling::Answer(logout::request),
+        0x7006 => Handling::Answer(logout::cancel),
         0x7021 => Handling::Answer(movement::request),
         0x7025 => Handling::Answer(chat::say),
         0x7007 => Handling::Answer(lobby::lobby),

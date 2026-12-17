@@ -25,6 +25,7 @@ use crate::combat::{self, Attack, Cooling};
 use crate::death;
 use crate::gate::Gate;
 use crate::ground::{self, GroundItem};
+use crate::logout;
 use crate::monster::{self, Monster};
 use crate::movement;
 use crate::npc::Npc;
@@ -105,8 +106,10 @@ pub struct Player {
     /// The step its working return scroll takes it to the return point
     /// ([`crate::scroll`]).
     pub scroll_due: Option<u64>,
+    /// The beats its logout still counts down ([`crate::logout`]).
+    pub logout: Option<u8>,
     /// The step its own one-second timer started, the step it joined
-    /// ([`crate::recovery`]).
+    /// ([`crate::recovery`], [`crate::logout`]).
     pub beat: u64,
     /// The potions at work on it.
     pub cures: Vec<Cure>,
@@ -816,6 +819,7 @@ impl World {
         death::tend(self);
         scroll::tend(self);
         recovery::tend(self);
+        logout::tend(self);
         if fires(self.step, AI_STEPS) {
             monster::think(self);
         }
