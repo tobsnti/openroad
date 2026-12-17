@@ -4,9 +4,8 @@
 //! window is closed, so it is what makes an objective counter visible without
 //! the player opening anything. It needs no new wire and no new strings: the
 //! rows are the active quests `CHARACTER_DATA` already mirrors into
-//! [`CharacterInfo`], and the two texts per row are the ones the list window and
-//! the detail pane already resolve — [`row_title`] and [`condition_line`] are
-//! called here, not copied.
+//! [`CharacterInfo`]. The row title is the quest window's own
+//! ([`quest_title`]); the objective sentence is [`condition_line`].
 //!
 //! **The layout is the descriptor's.** Re-measured in the player's own
 //! `Media/res_ui/questminilist.2dt` (9,764 B = 4 + 10 x 976):
@@ -52,12 +51,12 @@ use packets::agent::character_data::ActiveQuest;
 use crate::assets::twodt::{Jmxv2dtType, JMXV2DT};
 use crate::assets::FontAssets;
 use crate::plugins::hud::art::art_path;
-use crate::plugins::hud::quest::row_title;
-use crate::plugins::hud::quest_detail::condition_line;
+use crate::plugins::hud::quest::model::quest_title;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientQuestTable, ClientSpeechText, ClientUiStrings};
+use crate::plugins::textdata::{ClientQuestTable, ClientSpeechText};
+use crate::scenes::intro_v2::fill_placeholders;
 use crate::scenes::SceneState;
 
 /// `media://` + the descriptor's own path, like every other `.2dt` consumer.
@@ -119,6 +118,32 @@ fn load_descriptor(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.insert_resource(QuestStripDescriptor(asset_server.load(DESCRIPTOR)));
 }
 
+/// The objective sentence for one active quest: the first enabled objective's
+/// key resolved through the player's speech strings, with its counter filled in;
+/// the raw key when the strings lack it, `-` when the record has no objective.
+///
+/// Records carry 1 or 3 objectives in our captures and a row has one line, so a
+/// three-objective quest shows the first enabled one.
+pub(crate) fn condition_line(
+    quest: &ActiveQuest,
+    speech: impl Fn(&str) -> Option<String>,
+) -> String {
+    let objective = quest
+        .objectives
+        .iter()
+        .find(|o| o.enabled)
+        .or_else(|| quest.objectives.first());
+    let Some(objective) = objective else {
+        return "-".to_string();
+    };
+    match speech(&objective.name) {
+        Some(text) => fill_placeholders(&text, &objective.tasks),
+        // the key itself is more useful than nothing: it names the row the
+        // player's own data is missing
+        None => objective.name.clone(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn rebuild_quest_strip(
     mut commands: Commands,
@@ -129,7 +154,6 @@ fn rebuild_quest_strip(
     dismissed: Res<DismissedQuests>,
     quests: Res<ClientQuestTable>,
     speech: Res<ClientSpeechText>,
-    ui_strings: Res<ClientUiStrings>,
     players: Query<&CharacterInfo, (With<Player>, Changed<CharacterInfo>)>,
     infos: Query<&CharacterInfo, With<Player>>,
     strips: Query<Entity, With<QuestStrip>>,
@@ -194,7 +218,7 @@ fn rebuild_quest_strip(
     for (slot, index) in slots.iter().zip(shown) {
         let quest = &info.active_quests[index];
         let ref_id = quest.ref_id;
-        let title = row_title(ref_id, quests.table(), &ui_strings);
+        let title = quest_title(quests.table(), |key| speech.get(key), ref_id);
         let objective = condition_line(quest, |key| speech.get(key).map(str::to_string));
         commands.entity(strip).with_child((
             node(descriptor.local_rect(slot)),

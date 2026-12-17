@@ -63,7 +63,6 @@ pub mod pet_mini_info;
 pub mod petition;
 pub mod player_mini_info;
 pub mod quest;
-pub mod quest_detail;
 pub mod quest_mini;
 pub mod quest_reward;
 pub mod quest_reward_confirm;
@@ -189,13 +188,12 @@ impl Plugin for HudPlugin {
                 // five pages of the original's single frame behave as one.
                 main_popup::MainPopupPlugin,
                 cast_gauge::CastGaugePlugin,
-                // The quest list and its detail pane. Group 4 because groups
-                // 1-3 are at or near the arity Bevy implements; see the note
-                // above.
+                // The quest window and journal, a MainPopup page. Group 4
+                // because groups 1-3 are at or near the arity Bevy implements;
+                // see the note above.
                 quest::QuestWindowPlugin,
-                quest_detail::QuestDetailPlugin,
-                // The on-screen strip of the same quests. Its own plugin, not
-                // part of the list's: it is the surface that stays when every
+                // The on-screen strip of the active quests. Its own plugin, not
+                // part of the window's: it is the surface that stays when every
                 // window is closed.
                 quest_mini::QuestStripPlugin,
                 // The academy member panel. Group 4 for the same arity reason;

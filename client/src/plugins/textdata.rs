@@ -858,9 +858,9 @@ impl ClientQuestRewards {
             .is_some_and(|(modes, _, _)| modes.choose_one(quest))
     }
 
-    /// The quest's gold/experience reward (`refqusetreward.txt` columns
-    /// 10/11) — read by the quest detail pane.
-    pub fn gold_exp(&self, quest: u32) -> Option<QuestRewardValue> {
+    /// The quest's gold/exp reward (`refqusetreward.txt` columns 10/11),
+    /// `None` for an id the table does not carry. Read by the quest journal.
+    pub fn values(&self, quest: u32) -> Option<QuestRewardValue> {
         self.0.as_ref().and_then(|(_, values, _)| values.get(quest))
     }
 
@@ -881,15 +881,8 @@ impl ClientQuestRewards {
 pub struct ClientQuestTable(Option<QuestTable>);
 
 impl ClientQuestTable {
-    /// The parsed table, `None` until `questdata.txt` has loaded.
-    ///
-    /// This is the resource's only read path and it has **no reader yet** —
-    /// the journal UI that will use it is not written. It is kept rather than
-    /// deleted because the loader arm above it has to hand the parsed table
-    /// somewhere for the file to be loaded at all; an accessor that returns it
-    /// is the smallest such landing place. If the journal is still unwritten
-    /// when this file is next touched, delete the resource, the loader arm and
-    /// this method together — `QuestTable` itself carries its own tests.
+    /// The parsed table, `None` until `questdata.txt` has loaded. Read by the
+    /// quest journal (`hud::quest`).
     pub fn table(&self) -> Option<&QuestTable> {
         self.0.as_ref()
     }
