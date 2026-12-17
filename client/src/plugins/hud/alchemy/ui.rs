@@ -57,8 +57,8 @@ use bevy::text::LineHeight;
 use bevy::ui_widgets::Activate;
 
 use packets::agent::alchemy::{
-    AlchemyReinforceRequest, AlchemyStoneRequest, ALCHEMY_TYPE_ATTRIBUTE_STONE,
-    ALCHEMY_TYPE_MAGIC_STONE,
+    AlchemyReinforceRequest, AlchemyStoneRequest, ALCHEMY_REINFORCE_OP_FUSE,
+    ALCHEMY_TYPE_ADVANCED_ELIXIR, ALCHEMY_TYPE_ATTRIBUTE_STONE, ALCHEMY_TYPE_MAGIC_STONE,
 };
 use packets::agent::character_data::ItemTypeData;
 use packets::Packet;
@@ -71,7 +71,7 @@ use crate::plugins::hud::alchemy::model::{
     AlchemyPage, AlchemyState, EQUIP_SLOT, STONE_SLOTS, TALLEST_HOST_H,
 };
 use crate::plugins::hud::alchemy::probability::{
-    is_elixir, is_lucky_powder, is_magic_stone, reinforce_chance, ReinforceChance,
+    is_elixir, is_lucky_powder, reinforce_chance, ReinforceChance,
 };
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::game_window::{self, abs_node};
@@ -848,10 +848,10 @@ fn slot_rect(index: usize) -> (f32, f32, f32, f32) {
     }
 }
 
-/// A Fuse press: send the page's own opcode — `0x7150` on Equip Enhance,
-/// `0x7151` on Att.Grant — and then wait. Nothing is predicted: the slots stay
-/// where the player put them and the bag is untouched, because no answer to
-/// either opcode is wired yet.
+/// A Fuse press: send the request the first material asks for
+/// ([`fuse_request`]) — `0x7150` for an elixir, `0x7151` for a stone — and then
+/// wait. Nothing is predicted: the slots stay where the player put them and the
+/// bag is untouched until the answer brings the item back (`outcome.rs`).
 ///
 /// Two refusals, both with the archive's own line:
 /// - fewer than two slots filled — `UIIT_MSG_REINFORCERR_NO_ITEM_LOADED`. This is
@@ -876,11 +876,10 @@ fn on_fuse_button(
         history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
         return;
     };
+    let material = first_material_row(&slots, inventories.single().ok(), &item_data);
     let packet = match state.page {
-        AlchemyPage::EquipEnhance => AlchemyReinforceRequest::fuse(slots).map(Packet::from),
-        AlchemyPage::AttGrant => {
-            let stone_type = stone_type_in_page(&state, inventories.single().ok(), &item_data);
-            AlchemyStoneRequest::fuse(stone_type, slots).map(Packet::from)
+        AlchemyPage::EquipEnhance | AlchemyPage::AttGrant => {
+            fuse_request(state.page, material, slots)
         }
         // No opcode carries this page's action, so it draws no button at all and
         // a press cannot reach here. Leaving the arm as a silent return keeps the
@@ -907,29 +906,47 @@ fn on_fuse_button(
     state.pending = true;
 }
 
-/// Which stone kind the Att.Grant page is holding, read off the material's own
-/// itemdata row rather than offered as a choice: a magic stone row gives the
-/// magic kind, anything else the attribute kind. The attribute kind is the
-/// fallback because it is the page's own subject — the page grants attributes,
-/// and the magic stone is the narrower, positively identified case.
-fn stone_type_in_page(
-    state: &AlchemyState,
+/// The itemdata row of a fuse's first material: the item in the second place of
+/// the wire list, which the server reads first after the equipment. The list has
+/// no gaps, so when material field 1 is empty, the first filled field takes its
+/// place.
+fn first_material_row<'a>(
+    slots: &[u8],
     inventory: Option<&Inventory>,
-    item_data: &ClientItemData,
-) -> u8 {
-    stone_type_of((1..=STONE_SLOTS).filter_map(|index| {
-        let item = inventory?.get(state.slot(index)?)?;
-        item_data.get(&(item.ref_id as i32))
-    }))
+    item_data: &'a ClientItemData,
+) -> Option<&'a ItemDataRow> {
+    let item = inventory?.get(*slots.get(1)?)?;
+    item_data.get(&(item.ref_id as i32))
 }
 
-/// The kind byte for a set of material rows — the decidable half of
-/// [`stone_type_in_page`], kept separate so it can be checked without a world.
-fn stone_type_of<'a>(rows: impl Iterator<Item = &'a ItemDataRow>) -> u8 {
-    if rows.into_iter().any(is_magic_stone) {
-        ALCHEMY_TYPE_MAGIC_STONE
-    } else {
-        ALCHEMY_TYPE_ATTRIBUTE_STONE
+/// The request a Fuse press sends. The first material picks it, the way the
+/// original client's sender does: its type ids give the kind byte, and the kind
+/// gives the opcode — elixir kinds on `0x7150`, stone kinds on `0x7151` — so the
+/// item decides both and the page only fills in for an item this table does not
+/// know. `[F OpenVSRO, 3fd41c714]`
+///
+/// The kinds are the numbers the server reads. The words "magic" and "attribute"
+/// are not safe to go by: other sources use them the other way round for the
+/// same two items.
+///
+/// An item outside the table keeps the request its page always sent, so the
+/// server's refusal still reaches the player. This table adds no refusal of its
+/// own; checking an item when it is dropped into the box is a separate step.
+fn fuse_request(
+    page: AlchemyPage,
+    material: Option<&ItemDataRow>,
+    slots: Vec<u8>,
+) -> Option<Packet> {
+    let elixir = |kind, slots| AlchemyReinforceRequest::fuse(kind, slots).map(Packet::from);
+    let stone = |kind, slots| AlchemyStoneRequest::fuse(kind, slots).map(Packet::from);
+    match material.and_then(ItemDataRow::type_ids) {
+        // an elixir, or a bag of elixirs
+        Some((3, 3, 10, 1) | (3, 2, 3, 1)) => elixir(ALCHEMY_REINFORCE_OP_FUSE, slots),
+        Some((3, 3, 10, 4)) => elixir(ALCHEMY_TYPE_ADVANCED_ELIXIR, slots),
+        Some((3, 3, 11, 2)) => stone(ALCHEMY_TYPE_ATTRIBUTE_STONE, slots),
+        Some((3, 3, 11, 1 | 7)) => stone(ALCHEMY_TYPE_MAGIC_STONE, slots),
+        _ if page == AlchemyPage::AttGrant => stone(ALCHEMY_TYPE_ATTRIBUTE_STONE, slots),
+        _ => elixir(ALCHEMY_REINFORCE_OP_FUSE, slots),
     }
 }
 
@@ -1303,6 +1320,12 @@ mod test {
             row((3, 3, 11, 1), (0, [0, 0, 0]))
         }
 
+        /// A row that is only its type ids, which is all a fuse request reads of
+        /// its first material.
+        pub fn of_type(tid: (u32, u32, u32, u32)) -> ItemDataRow {
+            row(tid, (0, [0, 0, 0]))
+        }
+
         /// Equipment of `tid3`, with `ItemClass` -> degree (col 61).
         pub fn equipment(tid3: u32, item_class: u32) -> ItemDataRow {
             let mut fields = vec![String::from("0"); 161];
@@ -1422,7 +1445,10 @@ mod test {
         let slots = state.fuse_slots().unwrap();
         assert_eq!(slots, vec![19, 15]);
 
-        let elixir: bytes::Bytes = AlchemyReinforceRequest::fuse(slots.clone()).unwrap().into();
+        let elixir: bytes::Bytes =
+            AlchemyReinforceRequest::fuse(ALCHEMY_REINFORCE_OP_FUSE, slots.clone())
+                .unwrap()
+                .into();
         assert_eq!(&elixir[3..], &[19, 15], "the slots go out unchanged");
         let stone: bytes::Bytes = AlchemyStoneRequest::fuse(ALCHEMY_TYPE_MAGIC_STONE, slots)
             .unwrap()
@@ -1438,34 +1464,95 @@ mod test {
         let mut state = AlchemyState::default();
         state.place(EQUIP_SLOT, 19);
         assert_eq!(state.fuse_slots(), None);
-        assert!(AlchemyReinforceRequest::fuse(vec![19]).is_none());
+        assert!(AlchemyReinforceRequest::fuse(ALCHEMY_REINFORCE_OP_FUSE, vec![19]).is_none());
         assert!(AlchemyStoneRequest::fuse(ALCHEMY_TYPE_MAGIC_STONE, vec![19]).is_none());
     }
 
-    /// The stone kind comes from the material's row, not from a player choice,
-    /// and the magic kind is the positively identified case.
+    /// What a Fuse press puts on the wire as `(opcode, body)` when `material` lies
+    /// first after the equipment (bag slots 19 and 15).
+    fn sent(page: AlchemyPage, material: Option<&ItemDataRow>) -> (u16, Vec<u8>) {
+        let packet = fuse_request(page, material, vec![19, 15]).expect("two slots make a fuse");
+        let (opcode, body) = packet.into_serialize();
+        (opcode, body.to_vec())
+    }
+
+    /// The same pair for a fuse of kind `kind` on `opcode`: the tag, the kind,
+    /// the count, and slots 19 and 15.
+    fn request(opcode: u16, kind: u8) -> (u16, Vec<u8>) {
+        (opcode, vec![2, kind, 2, 19, 15])
+    }
+
+    /// An advanced elixir is the elixir's fuse with kind 8 in the selector's
+    /// place, on the elixir opcode. The page used to send every elixir as kind
+    /// 3, and the server refused this one with `0x5410`.
     #[test]
-    fn the_stone_kind_is_read_off_the_material_row() {
+    fn an_advanced_elixir_is_sent_as_kind_8_on_the_elixir_opcode() {
+        let advanced = fixture::of_type((3, 3, 10, 4));
+        assert_eq!(
+            sent(AlchemyPage::EquipEnhance, Some(&advanced)),
+            request(0x7150, 8)
+        );
+    }
+
+    /// The stone `3-3-11-7` is a magic stone like `3-3-11-1`: kind 4 on the
+    /// stone opcode. The page used to know only `3-3-11-1` and sent this one as
+    /// kind 5, which the server refused with `0x5410`.
+    #[test]
+    fn the_stone_3_3_11_7_is_sent_as_kind_4_like_3_3_11_1() {
+        let stone = fixture::of_type((3, 3, 11, 7));
+        assert_eq!(
+            sent(AlchemyPage::AttGrant, Some(&stone)),
+            request(0x7151, 4)
+        );
+    }
+
+    /// What the pages already sent right stays as it was: an elixir and a bag of
+    /// elixirs are kind 3 on `0x7150`, a magic stone kind 4 and an attribute
+    /// stone kind 5 on `0x7151`.
+    #[test]
+    fn the_materials_that_already_went_out_right_keep_their_request() {
+        let elixir = fixture::elixir_weapon_a();
+        let bag = fixture::of_type((3, 2, 3, 1));
+        let magic = fixture::magic_stone();
+        let attribute = fixture::of_type((3, 3, 11, 2));
+        let on_equip = |material| sent(AlchemyPage::EquipEnhance, Some(material));
+        let on_grant = |material| sent(AlchemyPage::AttGrant, Some(material));
+        assert_eq!(on_equip(&elixir), request(0x7150, 3));
+        assert_eq!(on_equip(&bag), request(0x7150, 3));
+        assert_eq!(on_grant(&magic), request(0x7151, 4));
+        assert_eq!(on_grant(&attribute), request(0x7151, 5));
+    }
+
+    /// The item decides the opcode, not the page it lies on: a stone on the Equip
+    /// Enhance page goes out as a stone, an elixir on Att.Grant as an elixir.
+    #[test]
+    fn the_first_material_decides_the_opcode_not_the_page() {
         let magic = fixture::magic_stone();
         let elixir = fixture::elixir_weapon_a();
         assert_eq!(
-            stone_type_of([&magic].into_iter()),
-            ALCHEMY_TYPE_MAGIC_STONE
+            sent(AlchemyPage::EquipEnhance, Some(&magic)),
+            request(0x7151, 4)
         );
         assert_eq!(
-            stone_type_of([&elixir, &magic].into_iter()),
-            ALCHEMY_TYPE_MAGIC_STONE,
-            "one magic stone anywhere in the row decides it"
+            sent(AlchemyPage::AttGrant, Some(&elixir)),
+            request(0x7150, 3)
         );
-        assert_eq!(
-            stone_type_of([&elixir].into_iter()),
-            ALCHEMY_TYPE_ATTRIBUTE_STONE
-        );
-        assert_eq!(
-            stone_type_of(std::iter::empty()),
-            ALCHEMY_TYPE_ATTRIBUTE_STONE,
-            "an empty row falls to the page's own subject"
-        );
+    }
+
+    /// A material the table does not know keeps the request its page always
+    /// sent, so the server's refusal still reaches the player. Nothing is
+    /// refused here, and nothing new is made up.
+    #[test]
+    fn a_material_outside_the_table_keeps_its_pages_own_request() {
+        let powder = fixture::powder_degree_1();
+        let sword = fixture::equipment(6, 1);
+        for material in [None, Some(&powder), Some(&sword)] {
+            assert_eq!(
+                sent(AlchemyPage::EquipEnhance, material),
+                request(0x7150, 3)
+            );
+            assert_eq!(sent(AlchemyPage::AttGrant, material), request(0x7151, 5));
+        }
     }
 
     /// Vanilla gives all four stone slots the same prototype, so the elixir is

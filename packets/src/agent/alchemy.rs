@@ -202,6 +202,12 @@ pub const ALCHEMY_ACTION_CANCEL: u8 = 1;
 /// 0x7151 **from its kind argument**.
 pub const ALCHEMY_REINFORCE_OP_FUSE: u8 = 3;
 
+/// Second byte of `0x7150` for an advanced elixir (item type `3-3-10-4`): the
+/// elixir's own body with this kind in the selector's place — the same opcode,
+/// not a request of its own. `[F OpenVSRO, 3fd41c714]`; no recorded frame
+/// carries it yet.
+pub const ALCHEMY_TYPE_ADVANCED_ELIXIR: u8 = 8;
+
 /// Second byte of `0x7151`: a magic stone. Which of the two kinds the player is
 /// holding is a **client-side classification of the item in the slot**, read off
 /// its itemdata type ids — not a choice the window offers.
@@ -283,24 +289,26 @@ fn short_packet() -> SerializationError {
     ))
 }
 
-/// 0x7150 — client → server "fuse what is in the Equip Enhance page", or
-/// "cancel the fusing".
+/// 0x7150 — client → server "fuse the elixir in the box", or "cancel the
+/// fusing".
 ///
-/// Body `{u8 tag = 2, u8 op = 3, u8 count, count × u8 inventory slot}` for a
-/// fuse, and a lone `{u8 1}` for a cancel. The cancel form is not a shorter
-/// fuse: it is *anything whose first byte is not the tag*.
+/// Body `{u8 tag = 2, u8 kind, u8 count, count × u8 inventory slot}` for a fuse
+/// — `kind` is [`ALCHEMY_REINFORCE_OP_FUSE`] for an elixir and
+/// [`ALCHEMY_TYPE_ADVANCED_ELIXIR`] for an advanced one — and a lone `{u8 1}`
+/// for a cancel. The cancel form is not a shorter fuse: it is *anything whose
+/// first byte is not the tag*.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum AlchemyReinforceRequest {
-    /// Fuse these inventory slots, equipment first.
-    Fuse { slots: Vec<u8> },
+    /// Fuse these inventory slots, equipment first, as `kind`.
+    Fuse { kind: u8, slots: Vec<u8> },
     /// Abort a running fuse — the one-byte form.
     Cancel,
 }
 
 impl AlchemyReinforceRequest {
-    /// A fuse of `slots`, or `None` below [`ALCHEMY_MIN_FUSE_SLOTS`].
-    pub fn fuse(slots: Vec<u8>) -> Option<Self> {
-        (slots.len() >= ALCHEMY_MIN_FUSE_SLOTS).then_some(Self::Fuse { slots })
+    /// A fuse of `slots` as `kind`, or `None` below [`ALCHEMY_MIN_FUSE_SLOTS`].
+    pub fn fuse(kind: u8, slots: Vec<u8>) -> Option<Self> {
+        (slots.len() >= ALCHEMY_MIN_FUSE_SLOTS).then_some(Self::Fuse { kind, slots })
     }
 }
 
@@ -308,9 +316,7 @@ impl From<AlchemyReinforceRequest> for Bytes {
     fn from(value: AlchemyReinforceRequest) -> Self {
         match value {
             AlchemyReinforceRequest::Cancel => Bytes::from_static(&[ALCHEMY_ACTION_CANCEL]),
-            AlchemyReinforceRequest::Fuse { slots } => {
-                write_fuse_body(ALCHEMY_REINFORCE_OP_FUSE, &slots)
-            }
+            AlchemyReinforceRequest::Fuse { kind, slots } => write_fuse_body(kind, &slots),
         }
     }
 }
@@ -321,8 +327,15 @@ impl TryFrom<Bytes> for AlchemyReinforceRequest {
         if read_cancel(&value).is_some() {
             return Ok(Self::Cancel);
         }
+        // Only the two kinds this opcode's fuse carries; any other selector is
+        // another worker's request, refused rather than guessed at.
+        let kind = *value.get(1).ok_or_else(short_packet)?;
+        if kind != ALCHEMY_REINFORCE_OP_FUSE && kind != ALCHEMY_TYPE_ADVANCED_ELIXIR {
+            return Err(short_packet());
+        }
         Ok(Self::Fuse {
-            slots: read_fuse_body(&value, ALCHEMY_REINFORCE_OP_FUSE)?,
+            kind,
+            slots: read_fuse_body(&value, kind)?,
         })
     }
 }
@@ -562,17 +575,19 @@ mod tests {
     ///   any builder we hold and was inferred from the enum until now.
     #[test]
     fn the_captured_elixir_fuse_is_byte_for_byte_what_we_send() {
-        let without_powder: Bytes = AlchemyReinforceRequest::fuse(vec![0x32, 0x34])
-            .expect("two factors")
-            .into();
+        let without_powder: Bytes =
+            AlchemyReinforceRequest::fuse(ALCHEMY_REINFORCE_OP_FUSE, vec![0x32, 0x34])
+                .expect("two factors")
+                .into();
         assert_eq!(
             without_powder,
             Bytes::from_static(&[0x02, 0x03, 0x02, 0x32, 0x34])
         );
 
-        let with_powder: Bytes = AlchemyReinforceRequest::fuse(vec![0x32, 0x35, 0x34])
-            .expect("three factors")
-            .into();
+        let with_powder: Bytes =
+            AlchemyReinforceRequest::fuse(ALCHEMY_REINFORCE_OP_FUSE, vec![0x32, 0x35, 0x34])
+                .expect("three factors")
+                .into();
         assert_eq!(
             with_powder,
             Bytes::from_static(&[0x02, 0x03, 0x03, 0x32, 0x35, 0x34])
@@ -715,9 +730,22 @@ mod tests {
     /// kind's place.
     #[test]
     fn the_elixir_fuse_has_the_same_shape_with_its_own_selector() {
-        let request = AlchemyReinforceRequest::fuse(vec![19, 15, 16]).unwrap();
+        let request =
+            AlchemyReinforceRequest::fuse(ALCHEMY_REINFORCE_OP_FUSE, vec![19, 15, 16]).unwrap();
         let bytes: Bytes = request.clone().into();
         assert_eq!(bytes.as_ref(), &[0x02, 0x03, 0x03, 0x13, 0x0F, 0x10]);
+        assert_eq!(AlchemyReinforceRequest::try_from(bytes).unwrap(), request);
+    }
+
+    /// The advanced elixir is the same fuse with kind 8 in the selector's place,
+    /// on the same opcode. `[F OpenVSRO, 3fd41c714]`: no recorded frame carries
+    /// it, so the bytes are the layout's, not a capture's.
+    #[test]
+    fn the_advanced_elixir_fuse_differs_from_the_elixir_in_the_kind_byte_alone() {
+        let request =
+            AlchemyReinforceRequest::fuse(ALCHEMY_TYPE_ADVANCED_ELIXIR, vec![19, 15]).unwrap();
+        let bytes: Bytes = request.clone().into();
+        assert_eq!(bytes.as_ref(), &[0x02, 0x08, 0x02, 0x13, 0x0F]);
         assert_eq!(AlchemyReinforceRequest::try_from(bytes).unwrap(), request);
     }
 
@@ -726,7 +754,9 @@ mod tests {
     #[test]
     fn both_fuse_bodies_differ_only_in_the_selector() {
         let slots = vec![19, 15];
-        let elixir: Bytes = AlchemyReinforceRequest::fuse(slots.clone()).unwrap().into();
+        let elixir: Bytes = AlchemyReinforceRequest::fuse(ALCHEMY_REINFORCE_OP_FUSE, slots.clone())
+            .unwrap()
+            .into();
         let stone: Bytes = AlchemyStoneRequest::fuse(ALCHEMY_TYPE_MAGIC_STONE, slots)
             .unwrap()
             .into();
@@ -761,10 +791,10 @@ mod tests {
     /// on the stone opcode it would sit one byte away from a cancel.
     #[test]
     fn a_one_slot_fuse_is_refused_before_it_is_built() {
-        assert!(AlchemyReinforceRequest::fuse(vec![19]).is_none());
-        assert!(AlchemyReinforceRequest::fuse(Vec::new()).is_none());
+        assert!(AlchemyReinforceRequest::fuse(ALCHEMY_REINFORCE_OP_FUSE, vec![19]).is_none());
+        assert!(AlchemyReinforceRequest::fuse(ALCHEMY_REINFORCE_OP_FUSE, Vec::new()).is_none());
         assert!(AlchemyStoneRequest::fuse(ALCHEMY_TYPE_MAGIC_STONE, vec![19]).is_none());
-        assert!(AlchemyReinforceRequest::fuse(vec![19, 15]).is_some());
+        assert!(AlchemyReinforceRequest::fuse(ALCHEMY_REINFORCE_OP_FUSE, vec![19, 15]).is_some());
     }
 
     /// A count that does not match the slots that follow is refused, so a
@@ -912,6 +942,7 @@ mod tests {
             assert_eq!(
                 decoded,
                 AlchemyReinforceRequest::Fuse {
+                    kind: ALCHEMY_REINFORCE_OP_FUSE,
                     slots: slots.to_vec()
                 }
             );
