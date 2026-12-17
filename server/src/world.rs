@@ -30,6 +30,8 @@ use crate::monster::{self, Monster};
 use crate::movement;
 use crate::npc::Npc;
 use crate::outbox::{Frame, Outbox};
+use crate::party::Parties;
+use crate::question::{self, Question};
 use crate::recovery::{self, Cure};
 use crate::refdata::RefData;
 use crate::registry::{handling, Handling};
@@ -244,6 +246,9 @@ pub struct World {
     gold_drop: Option<u16>,
     /// The most record bytes one 0x3019 of a group carries ([`World::group`]).
     group_part: usize,
+    pub(crate) parties: Parties,
+    /// The open questions of the 0x3080 popup by target ([`crate::question`]).
+    pub(crate) questions: BTreeMap<u32, Question>,
 }
 
 impl World {
@@ -277,6 +282,8 @@ impl World {
             returning: Vec::new(),
             gold_drop: None,
             group_part: MAX_BODY,
+            parties: Parties::default(),
+            questions: BTreeMap::new(),
         };
         for row in placed {
             let Ok(ref_id) = u32::try_from(row.ref_id) else {
@@ -817,6 +824,7 @@ impl World {
         monster::tend(self);
         ground::tend(self);
         death::tend(self);
+        question::tend(self);
         scroll::tend(self);
         recovery::tend(self);
         logout::tend(self);
