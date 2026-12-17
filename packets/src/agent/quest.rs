@@ -1,4 +1,5 @@
-//! Quest wire opcodes — currently the **mark** pair only (0x30D6 / 0x30D7).
+//! Quest wire opcodes — the **mark** pair (0x30D6 / 0x30D7) and the journal
+//! delta (0x30D5).
 //!
 //! Idea, and the reason this module is three structs rather than seventeen:
 //! the quest family is the one family in the round-2 ledger (#451, #758) whose
@@ -24,7 +25,11 @@
 //! on for all 47). That is what identifies the leading field as a **mark
 //! handle** and `0x30D7` as "drop that mark".
 
+use std::io::Cursor;
+
+use crate::agent::character_data::ActiveQuest;
 use crate::Message;
+use bytes::{BufMut, Bytes, BytesMut};
 
 use sro_macro::ByteSize;
 use sro_macro::Deserialize;
@@ -152,72 +157,80 @@ pub struct QuestMarkRemove {
     pub mark_id: u32,
 }
 
-/// 0x30D5 — server → client journal delta, the packet that carries quest
-/// progress *and* the countdown panel. Modelled from our own decompile of the
-/// handler at `008812b0`, because no capture of this opcode exists in any of
-/// our dump trees.
+/// What a `0x30D5` does, by its `kind` byte `[V original handler]`: 1 adds a
+/// quest and 2 changes one, which must be active. Both carry the quest's
+/// record. Kinds 3 and 4 take the quest out of the journal
+/// ([`QuestJournalUpdate::removes_quest`]); any other kind falls out of the
+/// original's switch.
+pub const QUEST_UPDATE_ADD: u8 = 1;
+pub const QUEST_UPDATE_CHANGE: u8 = 2;
+
+/// 0x30D5 — server → client journal delta: a quest was added, changed or
+/// finished.
 ///
-/// Idea of the shape: the handler reads the two prefix fields unconditionally
-/// and then switches on `subtype & 0xff`. Subtypes 1 and 2 both call the same
-/// field reader (`008b94d0`); subtypes 3 and 4 share a branch body whose three
-/// calls (`00778d10`, `009d4c60`, `008b9910`) contain **no** packet read at
-/// all, so those two carry nothing past the prefix. Anything outside 1..4
-/// falls out of the switch, which is why an unknown subtype must decode to an
-/// empty body instead of failing.
-///
-/// `opaque` is deliberately unnamed: the handler passes it to four different
-/// consumers without ever narrowing it, so a name here would be a guess.
-#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+/// Idea: the handler reads `u8 kind` and `u32 quest`, then switches on the
+/// kind. For kinds 1 and 2 it reads the quest's record with the reader it also
+/// uses for the active quests of CHARACTER_DATA, so `quest` is the same
+/// [`ActiveQuest`], read and written by the same code. The other kinds read
+/// nothing more, which is why an unknown kind decodes to an empty body instead
+/// of failing. No frame of this opcode is captured in any of our dump trees;
+/// the record's layout stands on the CHARACTER_DATA captures
+/// (`ActiveQuest::read_body`).
+#[derive(Message, Clone, Debug, PartialEq)]
 pub struct QuestJournalUpdate {
-    /// Only 1..4 reach a branch body. `008812b0` masks with `& 0xff`.
-    pub subtype: u8,
-    /// Read unconditionally before the switch; meaning is **[U]**.
-    pub opaque: u32,
-    #[sro_packet(when = "subtype == 1 || subtype == 2")]
-    pub unk_08: Option<u8>,
-    #[sro_packet(when = "subtype == 1 || subtype == 2")]
-    pub unk_09: Option<u8>,
-    /// The field selector for everything below it (record `+0x0A`).
-    #[sro_packet(when = "subtype == 1 || subtype == 2")]
-    pub flags: Option<u8>,
-    /// Flag `0x04`. `0xFFFFFFFF` means "no timer": the handler compares the
-    /// stored value against `-1` and rewrites it to 0 before anything reads it.
-    #[sro_packet(when = "flags.is_some_and(|f| f & 0x04 != 0)")]
-    pub timer: Option<u32>,
-    /// Flag `0x08` (record `+0x10`); meaning **[U]**.
-    #[sro_packet(when = "flags.is_some_and(|f| f & 0x08 != 0)")]
-    pub unk_10: Option<u8>,
-    /// Flag `0x10` — a counted list of single bytes, each passed through
-    /// `008b8d80` and, when that returns non-zero, into `008b6ed0`.
-    #[sro_packet(when = "flags.is_some_and(|f| f & 0x10 != 0)")]
-    pub entry_count: Option<u8>,
-    #[sro_packet(list_type = "by-size-field", size_field = "entry_count.unwrap_or(0)")]
-    pub entries: Vec<u8>,
-    /// Flag `0x40` — a counted list of `u32`s `[V original handler]`. That they
-    /// are NPC ref ids, like those an active-quest record carries behind the
-    /// same bit ([`crate::agent::character_data::QUEST_HAS_NPCS`]), is an
-    /// analogy `[U]`.
-    #[sro_packet(when = "flags.is_some_and(|f| f & 0x40 != 0)")]
-    pub npc_count: Option<u8>,
-    #[sro_packet(list_type = "by-size-field", size_field = "npc_count.unwrap_or(0)")]
-    pub target_npcs: Vec<u32>,
+    /// See [`QUEST_UPDATE_ADD`].
+    pub kind: u8,
+    pub quest_id: u32,
+    /// Kinds 1 and 2: the quest's record, `quest_id` being its `ref_id`.
+    pub quest: Option<ActiveQuest>,
 }
 
 impl QuestJournalUpdate {
-    /// `0xFFFFFFFF` is the handler's "inactive" sentinel, not a duration.
-    pub const TIMER_INACTIVE: u32 = 0xFFFF_FFFF;
+    /// Kinds 3 and 4 are one branch in the original: the quest leaves the
+    /// window and its id goes on the completed list `[V original handler]`.
+    /// What tells the two apart is `[U]`.
+    pub fn removes_quest(&self) -> bool {
+        matches!(self.kind, 3 | 4)
+    }
+}
 
-    pub fn timer_secs(&self) -> Option<u32> {
-        self.timer.filter(|t| *t != Self::TIMER_INACTIVE)
+impl TryFrom<Bytes> for QuestJournalUpdate {
+    type Error = SerializationError;
+    fn try_from(value: Bytes) -> Result<Self, SerializationError> {
+        let mut cursor = Cursor::new(&value[..]);
+        let kind = u8::read_from(&mut cursor)?;
+        let quest_id = u32::read_from(&mut cursor)?;
+        let quest = match kind {
+            QUEST_UPDATE_ADD | QUEST_UPDATE_CHANGE => {
+                Some(ActiveQuest::read_body(&mut cursor, quest_id)?)
+            }
+            _ => None,
+        };
+        Ok(QuestJournalUpdate {
+            kind,
+            quest_id,
+            quest,
+        })
+    }
+}
+
+impl From<QuestJournalUpdate> for Bytes {
+    fn from(update: QuestJournalUpdate) -> Self {
+        let mut buf = BytesMut::new();
+        buf.put_u8(update.kind);
+        buf.put_u32_le(update.quest_id);
+        if let Some(quest) = &update.quest {
+            quest
+                .write_body(&mut buf)
+                .expect("a record read off the wire matches its type bits");
+        }
+        buf.freeze()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
-
     use super::*;
-    use bytes::Bytes;
 
     /// A literal line from `packet_dump/0x30d6.log` (2026-08-11T09:43:45Z),
     /// decoded field by field and re-encoded byte-identically.
@@ -288,64 +301,23 @@ mod tests {
         );
     }
 
-    /// `0x30D5`'s branch structure, pinned against the decompile of
-    /// `008812b0` + `008b94d0` — there is no captured frame to replay, so the
-    /// test states what the handler reads rather than what a server sent.
-    ///
-    /// Subtypes 3 and 4 are the interesting half: their branch body holds no
-    /// packet read at all, so the body must stop after the prefix. A model that
-    /// read the flag byte unconditionally would consume two bytes that are not
-    /// there.
+    /// Only kinds 1 and 2 carry the quest's record. Kinds 3 and 4, and any
+    /// other, stop after the prefix, so a model that read a record for them
+    /// would ask for bytes that are not there; kinds 1 and 2 on the bare prefix
+    /// are cut short, as the original's record reader would be.
     #[test]
-    fn journal_update_reads_a_body_only_for_subtypes_one_and_two() {
-        let decode = |wire: &[u8]| {
-            let mut cursor = Cursor::new(wire);
-            let decoded = QuestJournalUpdate::read_from(&mut cursor).expect("decodes");
-            assert_eq!(
-                cursor.position() as usize,
-                wire.len(),
-                "the body must come out even"
-            );
-            assert_eq!(decoded.byte_size(), wire.len());
-            decoded
-        };
-
-        // Subtype 3: prefix only.
-        let bare = decode(&[0x03, 0x2a, 0x00, 0x00, 0x00]);
-        assert_eq!(bare.subtype, 3);
-        assert_eq!(bare.opaque, 42);
-        assert!(bare.flags.is_none());
-
-        // Subtype 2 with no flag bits: the three bytes behind the prefix are
-        // unconditional once the branch is taken.
-        let plain = decode(&[0x02, 0x01, 0x00, 0x00, 0x00, 0x07, 0x08, 0x00]);
-        assert_eq!(plain.flags, Some(0));
-        assert!(plain.timer.is_none());
-        assert!(plain.entries.is_empty());
-
-        // Flag 0x04 pulls the timer, and 0xFFFFFFFF is the inactive sentinel
-        // rather than a duration.
-        let inactive = decode(&[
-            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0xff, 0xff, 0xff, 0xff,
-        ]);
-        assert_eq!(inactive.timer, Some(QuestJournalUpdate::TIMER_INACTIVE));
-        assert_eq!(inactive.timer_secs(), None);
-
-        // All three conditional groups at once, in the order the handler reads
-        // them: timer (0x04), the single byte (0x08), then the counted list
-        // (0x10).
-        let full = decode(&[
-            0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1c, 0x3c, 0x00, 0x00, 0x00, 0x09, 0x02,
-            0x11, 0x22,
-        ]);
-        assert_eq!(full.timer_secs(), Some(60));
-        assert_eq!(full.unk_10, Some(9));
-        assert_eq!(full.entries, vec![0x11, 0x22]);
-
-        // Flag 0x40 pulls a counted list of u32s behind everything else.
-        let npcs = decode(&[
-            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x01, 0xf5, 0x07, 0x00, 0x00,
-        ]);
-        assert_eq!(npcs.target_npcs, vec![2037]);
+    fn only_the_kinds_that_add_or_change_a_quest_carry_its_record() {
+        for kind in [3, 4, 9] {
+            let wire = Bytes::from(vec![kind, 0x2a, 0, 0, 0]);
+            let update = QuestJournalUpdate::try_from(wire.clone()).unwrap();
+            assert_eq!(update.quest_id, 42, "kind {kind}");
+            assert_eq!(update.quest, None, "kind {kind}");
+            assert_eq!(update.removes_quest(), kind != 9, "kind {kind}");
+            assert_eq!(Bytes::from(update), wire, "kind {kind}");
+        }
+        for kind in [QUEST_UPDATE_ADD, QUEST_UPDATE_CHANGE] {
+            let wire = Bytes::from(vec![kind, 0x2a, 0, 0, 0]);
+            assert!(QuestJournalUpdate::try_from(wire).is_err(), "kind {kind}");
+        }
     }
 }
