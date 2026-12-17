@@ -109,7 +109,8 @@ graphics:
   #           7x7 regions, short fog, no MSAA/bloom, low water, 75% render
   #           scale, no rim/sheen
   #   medium  integrated GPUs: 3840 view, no MSAA/bloom, low water
-  #   high    the full original look, as this client always shipped
+  #   high    the full original look: single-sampled with FXAA, as the
+  #           original presents (4x MSAA is ultra's)
   #   ultra   beyond the original: 7680 view (11x11 regions), depth prepass
   #   auto    picks from your GPU (its type, and its name for the GTX 600 /
   #           HD 7000 / HD Graphics generation) and caps it at low on a
