@@ -119,7 +119,9 @@ Consumers so far:
   SP bar (`MainSkillWnd`), the mastery header band and the rows' scroll region
   (`ifskillboard.txt`), and the tab caption (`ifskill_mastery.txt`);
 - the party page's static part (`ifparty.txt`): sub-frame, tiles, message
-  board, mode lines and the three footer buttons.
+  board, mode lines and the three footer buttons;
+- the academy panel (`ifapprenticeship.txt`): the leader's portrait frame and
+  the notice board.
 
 The rest of the HUD still uses transcribed constants; windows move over one at
 a time.
