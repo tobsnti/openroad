@@ -512,8 +512,8 @@ graphics:
   # Free where it cannot help: without MSAA bevy falls back to that same hard
   # test, and it is withheld while depth_prepass is on, because that pass
   # knows no coverage and would leave a fringe of uncovered samples nothing
-  # can fill. Preset default: on from `high` up. Restart-only.
-  # foliage_alpha_to_coverage: true
+  # can fill. Preset default: off in every preset. Restart-only.
+  # foliage_alpha_to_coverage: false
   # Bevy's GPU occlusion culling: meshes hidden behind last frame's depth are
   # skipped. Needs depth_prepass and GPU culling (Bevy's startup log line
   # "GPU preprocessing is fully supported on this device" says this GPU has
