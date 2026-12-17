@@ -120,6 +120,7 @@ pub(crate) fn load(
         criticals: Default::default(),
         blocks: Default::default(),
         cooldowns: Default::default(),
+        locked_until: 0,
     };
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });
