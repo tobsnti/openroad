@@ -51,12 +51,11 @@ use packets::agent::character_data::ActiveQuest;
 use crate::assets::twodt::{Jmxv2dtType, JMXV2DT};
 use crate::assets::FontAssets;
 use crate::plugins::hud::art::art_path;
-use crate::plugins::hud::quest::model::quest_title;
+use crate::plugins::hud::quest::model::{objective_line, quest_title};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientQuestTable, ClientSpeechText};
-use crate::scenes::intro_v2::fill_placeholders;
 use crate::scenes::SceneState;
 
 /// `media://` + the descriptor's own path, like every other `.2dt` consumer.
@@ -118,30 +117,20 @@ fn load_descriptor(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.insert_resource(QuestStripDescriptor(asset_server.load(DESCRIPTOR)));
 }
 
-/// The objective sentence for one active quest: the first enabled objective's
-/// key resolved through the player's speech strings, with its counter filled in;
-/// the raw key when the strings lack it, `-` when the record has no objective.
+/// The objective sentence for one active quest: the first objective that has a
+/// line in the quest window ([`objective_line`]), so both follow one rule;
+/// `None` when no objective has one.
 ///
 /// Records carry 1 or 3 objectives in our captures and a row has one line, so a
-/// three-objective quest shows the first enabled one.
-pub(crate) fn condition_line(
+/// three-objective quest shows the first with a line.
+pub(crate) fn condition_line<'a>(
     quest: &ActiveQuest,
-    speech: impl Fn(&str) -> Option<String>,
-) -> String {
-    let objective = quest
+    speech: impl Fn(&str) -> Option<&'a str>,
+) -> Option<String> {
+    quest
         .objectives
         .iter()
-        .find(|o| o.enabled)
-        .or_else(|| quest.objectives.first());
-    let Some(objective) = objective else {
-        return "-".to_string();
-    };
-    match speech(&objective.name) {
-        Some(text) => fill_placeholders(&text, &objective.tasks),
-        // the key itself is more useful than nothing: it names the row the
-        // player's own data is missing
-        None => objective.name.clone(),
-    }
+        .find_map(|objective| objective_line(objective, &speech))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -178,7 +167,8 @@ fn rebuild_quest_strip(
         return;
     };
     let slots = rows(descriptor);
-    let shown = shown_quests(&info.active_quests, &dismissed.0, slots.len());
+    let active = info.active_quests.as_deref().unwrap_or_default();
+    let shown = shown_quests(active, &dismissed.0, slots.len());
     if shown.is_empty() {
         return;
     }
@@ -216,10 +206,10 @@ fn rebuild_quest_strip(
         .id();
 
     for (slot, index) in slots.iter().zip(shown) {
-        let quest = &info.active_quests[index];
+        let quest = &active[index];
         let ref_id = quest.ref_id;
         let title = quest_title(quests.table(), |key| speech.get(key), ref_id);
-        let objective = condition_line(quest, |key| speech.get(key).map(str::to_string));
+        let objective = condition_line(quest, |key| speech.get(key)).unwrap_or_default();
         commands.entity(strip).with_child((
             node(descriptor.local_rect(slot)),
             image(&art_path(slot.background())),
@@ -290,6 +280,7 @@ impl Plugin for QuestStripPlugin {
 #[cfg(test)]
 mod test {
     use super::*;
+    use packets::agent::character_data::QuestObjective;
 
     /// A record with nothing but its id: `shown_quests` keys on `ref_id` alone,
     /// and `quest_type` 0 sets none of the block bits
@@ -329,5 +320,35 @@ mod test {
         );
         assert_eq!(row_label("Hunt", ""), "Hunt");
         assert_eq!(row_label("Hunt", "Hunt"), "Hunt");
+    }
+
+    /// One objective of a record, `tasks` being its counters.
+    fn objective(enabled: bool, tasks: &[u32]) -> QuestObjective {
+        QuestObjective {
+            id: 1,
+            enabled,
+            name: "SN_CON_QNO_CH_GENARAL_1_01".to_string(),
+            tasks: tasks.to_vec(),
+        }
+    }
+
+    /// The row words a quest by the quest window's rule: its first objective
+    /// that has a line, and nothing when none has one.
+    #[test]
+    fn the_strip_shows_the_first_objective_with_a_line() {
+        let speech = |_: &str| Some("Hunt 10 wolves (%d)");
+        let two_counters_first = ActiveQuest {
+            objectives: vec![objective(true, &[3, 4]), objective(true, &[5])],
+            ..quest(57)
+        };
+        assert_eq!(
+            condition_line(&two_counters_first, speech).as_deref(),
+            Some("Hunt 10 wolves (5)")
+        );
+        let disabled_only = ActiveQuest {
+            objectives: vec![objective(false, &[5])],
+            ..quest(57)
+        };
+        assert_eq!(condition_line(&disabled_only, speech), None);
     }
 }

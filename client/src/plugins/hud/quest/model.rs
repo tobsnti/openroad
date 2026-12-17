@@ -9,20 +9,18 @@
 //! the tables, falling back to the raw codename or id instead of inventing a
 //! title.
 //!
-//! What the wire gives us today, and what it does not:
+//! What the wire gives us:
 //!
 //! * **Completed quests: verified.** CHARACTER_DATA (0x3013) carries the
 //!   completed-id list, and `packets::agent::character_data::QuestSection`
 //!   decodes it. The journal is seeded from it when the player spawns.
-//! * **In-progress quests: unknown.** The active-quest records that follow
-//!   that list have no published layout and no capture on this machine, so
-//!   the parser stops at a non-zero count rather than guess. Likewise for the
-//!   quest update opcodes. [`QuestJournal::active`] is therefore `None`
-//!   ("not known"), which the window shows as such — an empty list would
-//!   claim the character has no quests.
-//!
-//! The day a capture pins those layouts, the parser writes
-//! `Some(Vec<ActiveQuest>)` here and the window needs no change.
+//! * **In-progress quests: verified.** The active-quest records behind that
+//!   list are read by the same parser [V capture, peer vSRO], and the journal
+//!   keeps them as the wire sent them: the quest id, its objectives with their
+//!   live counters, the NPCs it names. [`QuestJournal::active`] is `None` only
+//!   when the record did not parse that far ("not known", shown as such: an
+//!   empty list would claim the character has no quests). The quest update
+//!   opcode (0x30D5) is not read yet, so the journal holds the state at spawn.
 
 use bevy::prelude::*;
 
@@ -33,6 +31,8 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_QUEST;
 use crate::plugins::settings::options::GameOptions;
+use crate::scenes::intro_v2::fill_placeholders;
+use packets::agent::character_data::{ActiveQuest, QuestObjective};
 
 /// Which list the window shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,21 +51,13 @@ pub struct QuestWindowState {
     pub selected: Option<u32>,
 }
 
-/// One in-progress quest as the wire will describe it: the quest id and the
-/// `SN_CON_*` objective keys the server sends per objective. Nothing writes
-/// one yet (see the module note).
-#[derive(Clone, Debug, PartialEq)]
-pub struct ActiveQuest {
-    pub id: u32,
-    pub objective_keys: Vec<String>,
-}
-
 /// The character's quests, as the server reported them.
 #[derive(Resource, Default, Debug)]
 pub struct QuestJournal {
     /// Completed quest ids, in wire order.
     pub completed: Vec<u32>,
-    /// In-progress quests; `None` while their wire layout is unknown.
+    /// In-progress quests as CHARACTER_DATA sent them; `None` when the record
+    /// did not parse that far.
     pub active: Option<Vec<ActiveQuest>>,
 }
 
@@ -79,18 +71,17 @@ impl QuestJournal {
                 .as_deref()
                 .unwrap_or_default()
                 .iter()
-                .map(|quest| quest.id)
+                .map(|quest| quest.ref_id)
                 .collect(),
         }
     }
 
-    /// The wire's objective keys for an in-progress quest, if it is one.
-    pub fn active_objectives(&self, id: u32) -> Option<&[String]> {
+    /// The wire's record of an in-progress quest, if it is one.
+    pub fn active_quest(&self, id: u32) -> Option<&ActiveQuest> {
         self.active
             .as_deref()?
             .iter()
-            .find(|quest| quest.id == id)
-            .map(|quest| quest.objective_keys.as_slice())
+            .find(|quest| quest.ref_id == id)
     }
 }
 
@@ -120,7 +111,7 @@ pub fn seed_journal(
         return;
     };
     journal.completed = info.completed_quests.clone();
-    journal.active = None;
+    journal.active = info.active_quests.clone();
     state.selected = None;
 }
 
@@ -162,32 +153,39 @@ pub fn quest_title<'a>(
 
 /// Build the detail pane for `id`.
 ///
-/// Objectives prefer the wire's keys (`wire_objectives`, for an in-progress
-/// quest) over the table's, since the server is what the player is actually
-/// doing; a completed quest has only the table's. A key the speech table does
-/// not carry is shown raw rather than dropped, so a missing string is visible.
+/// An in-progress quest (`active`, the wire's record) shows the wire's
+/// objectives with their live counters, since the server is what the player
+/// is actually doing, and leaves out those the original gives no text
+/// ([`objective_line`]); a completed quest has only the table's objectives. A
+/// key the speech table does not carry is shown raw rather than dropped, so a
+/// missing string is visible.
 pub fn quest_detail<'a>(
     table: Option<&QuestTable>,
     speech: impl Fn(&str) -> Option<&'a str> + Copy,
     reward: impl Fn(u32) -> Option<QuestRewardValue>,
-    wire_objectives: Option<&[String]>,
+    active: Option<&ActiveQuest>,
     id: u32,
 ) -> QuestDetail {
     let row = table.and_then(|table| table.quest(id));
     let contents = row.and_then(|row| table.and_then(|table| table.contents(&row.codename)));
-    let objective_keys: &[String] = match (wire_objectives, contents) {
-        (Some(keys), _) => keys,
-        (None, Some(contents)) => &contents.objective_keys,
-        (None, None) => &[],
+    let objectives = match (active, contents) {
+        (Some(quest), _) => quest
+            .objectives
+            .iter()
+            .filter_map(|objective| objective_line(objective, speech))
+            .collect(),
+        (None, Some(contents)) => contents
+            .objective_keys
+            .iter()
+            .map(|key| speech(key).unwrap_or(key).to_string())
+            .collect(),
+        (None, None) => Vec::new(),
     };
     let follow_up = contents.and_then(|contents| contents.follow_up.as_deref());
     QuestDetail {
         title: quest_title(table, speech, id),
         required_level: row.map(|row| row.required_level),
-        objectives: objective_keys
-            .iter()
-            .map(|key| speech(key).unwrap_or(key).to_string())
-            .collect(),
+        objectives,
         follow_up: follow_up.map(|codename| {
             speech(&conventional_title_key(codename))
                 .unwrap_or(codename)
@@ -195,6 +193,25 @@ pub fn quest_detail<'a>(
         }),
         reward: reward(id),
     }
+}
+
+/// One objective of an in-progress quest, `None` when the original gives it
+/// no text: only an enabled objective with exactly one counter has a line
+/// [V original handler]. (The original's one exception, a tutorial key
+/// prefix, matches no key in the player's data.) The line is the objective's
+/// `SN_CON_*` sentence from the player's speech strings with that counter in
+/// its `%d`, or the raw key when the strings lack it.
+pub(crate) fn objective_line<'a>(
+    objective: &QuestObjective,
+    speech: impl Fn(&str) -> Option<&'a str>,
+) -> Option<String> {
+    if !objective.enabled || objective.tasks.len() != 1 {
+        return None;
+    }
+    Some(match speech(&objective.name) {
+        Some(text) => fill_placeholders(text, &objective.tasks),
+        None => objective.name.clone(),
+    })
 }
 
 #[cfg(test)]
@@ -262,12 +279,75 @@ mod test {
         assert_eq!(detail.reward, Some(QuestRewardValue { gold: 50, exp: 300 }));
     }
 
+    /// An in-progress record as the CHARACTER_DATA parser builds one: state,
+    /// objectives and the NPC list (`quest_type` 88, the shape 170 of the 765
+    /// captured records have).
+    fn active(id: u32, objectives: &[(&str, &[u32])], npcs: &[u32]) -> ActiveQuest {
+        ActiveQuest {
+            ref_id: id,
+            achievements: 16,
+            auto_share_required: 0,
+            quest_type: 88,
+            time_remain: None,
+            state: Some(1),
+            objectives: objectives
+                .iter()
+                .zip(1..)
+                .map(|((name, tasks), id)| QuestObjective {
+                    id,
+                    enabled: true,
+                    name: name.to_string(),
+                    tasks: tasks.to_vec(),
+                })
+                .collect(),
+            target_npcs: npcs.to_vec(),
+        }
+    }
+
     #[test]
     fn wire_objectives_win_over_the_tables() {
         let table = table();
-        let wire = vec!["SN_CON_QNO_CH_GENARAL_1_01".to_string()];
+        let wire = active(57, &[("SN_CON_QNO_CH_GENARAL_1_01", &[0])], &[]);
         let detail = quest_detail(Some(&table), |_: &str| None, |_| None, Some(&wire), 57);
         assert_eq!(detail.objectives, ["SN_CON_QNO_CH_GENARAL_1_01"]);
+    }
+
+    /// The objective sentence carries the record's live counter in its `%d`;
+    /// shown raw, the player read "(%d)".
+    #[test]
+    fn an_active_objective_reads_with_its_live_counter() {
+        let wire = active(57, &[("SN_CON_QNO_CH_GENARAL_1_01", &[3])], &[]);
+        let detail = quest_detail(
+            Some(&table()),
+            |key: &str| (key == "SN_CON_QNO_CH_GENARAL_1_01").then_some("Hunt 10 wolves (%d)"),
+            |_| None,
+            Some(&wire),
+            57,
+        );
+        assert_eq!(detail.objectives, ["Hunt 10 wolves (3)"]);
+    }
+
+    /// The line of an objective worded "Hunt 10 wolves (%d)". The original
+    /// words it only when it is enabled and has exactly one counter.
+    fn wolves_line(enabled: bool, tasks: &[u32]) -> Option<String> {
+        let objective = QuestObjective {
+            id: 1,
+            enabled,
+            name: "SN_CON_QNO_CH_GENARAL_1_01".to_string(),
+            tasks: tasks.to_vec(),
+        };
+        objective_line(&objective, |_: &str| Some("Hunt 10 wolves (%d)"))
+    }
+
+    #[test]
+    fn a_disabled_objective_has_no_line() {
+        assert_eq!(wolves_line(false, &[3]), None);
+    }
+
+    #[test]
+    fn an_objective_without_exactly_one_counter_has_no_line() {
+        assert_eq!(wolves_line(true, &[]), None);
+        assert_eq!(wolves_line(true, &[3, 4]), None);
     }
 
     #[test]
@@ -282,14 +362,18 @@ mod test {
 
         let journal = QuestJournal {
             completed: vec![],
-            active: Some(vec![ActiveQuest {
-                id: 57,
-                objective_keys: vec!["SN_CON_QNO_CH_GENARAL_1_01".into()],
-            }]),
+            active: Some(vec![active(
+                57,
+                &[("SN_CON_QNO_CH_GENARAL_1_01", &[0])],
+                &[],
+            )]),
         };
         assert_eq!(journal.ids(QuestTab::InProgress), [57]);
-        assert_eq!(journal.active_objectives(57).map(<[String]>::len), Some(1));
-        assert_eq!(journal.active_objectives(3), None);
+        assert_eq!(
+            journal.active_quest(57).map(|quest| quest.objectives.len()),
+            Some(1)
+        );
+        assert_eq!(journal.active_quest(3), None);
     }
 
     /// End to end through the real systems: the player's CHARACTER_DATA seeds
@@ -310,5 +394,27 @@ mod test {
         app.update();
         assert_eq!(app.world().resource::<QuestJournal>().completed, [3, 6, 57]);
         assert!(app.world().resource::<QuestJournal>().active.is_none());
+    }
+
+    /// The in-progress list is what the player's CHARACTER_DATA sent; before,
+    /// the window said these records were not decoded.
+    #[test]
+    fn spawning_the_player_seeds_the_active_quests_the_wire_sent() {
+        let mut app = App::new();
+        app.init_resource::<QuestJournal>()
+            .init_resource::<QuestWindowState>()
+            .add_systems(Update, seed_journal);
+        let quest = active(57, &[("SN_CON_QNO_CH_GENARAL_1_01", &[3])], &[2037]);
+        app.world_mut().spawn((
+            Player,
+            CharacterInfo {
+                active_quests: Some(vec![quest.clone()]),
+                ..default()
+            },
+        ));
+        app.update();
+        let journal = app.world().resource::<QuestJournal>();
+        assert_eq!(journal.ids(QuestTab::InProgress), [57]);
+        assert_eq!(journal.active_quest(57), Some(&quest));
     }
 }
