@@ -397,6 +397,10 @@ pub const QUEST_HAS_OBJECTIVES: u8 = 0x10;
 /// The count-prefixed target-NPC ref ids, last.
 pub const QUEST_HAS_NPCS: u8 = 0x40;
 
+/// An objective's counter count of 0xFF has no counters behind it: the original
+/// reads none `[V original handler]`, unlike every smaller count.
+const NO_COUNTERS: u8 = 0xFF;
+
 /// One objective line of an active quest.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuestObjective {
@@ -405,6 +409,10 @@ pub struct QuestObjective {
     /// Text key the client resolves through textdata, e.g.
     /// `SN_CON_QNO_CH_SMITH_1`.
     pub name: String,
+    /// `false` when the counter count is `0xFF` and no counters follow (`tasks`
+    /// is then empty). A count of 0 is `true` with no tasks. Kept apart so the
+    /// record writes back as it was read.
+    pub counted: bool,
     pub tasks: Vec<u32>,
 }
 
@@ -423,11 +431,16 @@ pub struct ActiveQuest {
     pub target_npcs: Vec<u32>,
 }
 
-/// The collection-book head; entry shape unverified, so the parser only
+/// What follows the active quests: the quest-mark count, then the collection
+/// book's head. The book's entry shape is unverified, so the parser only
 /// proceeds when no theme was started (go-sro sends none).
 #[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct CollectionBook {
-    pub unk: u8,
+    /// The third list of the quest part, the quest marks `[V original handler]`;
+    /// no captured body carries one. A mark's width depends on a flag of the
+    /// character object that the record does not hold, so only a count of 0 is
+    /// read on; marks behind a count above 0 would shift the rest.
+    pub quest_mark_count: u8,
     pub started_theme_count: u32,
 }
 
@@ -1170,6 +1183,10 @@ fn forward_parse(
     ));
     let collection = stage!("collection book", CollectionBook::read_from(cursor));
     stage!(
+        "quest marks",
+        nonzero_guard(u32::from(collection.quest_mark_count))
+    );
+    stage!(
         "collection book",
         nonzero_guard(collection.started_theme_count)
     );
@@ -1206,6 +1223,21 @@ fn read_active_quests<T: Read + ReadBytesExt>(
     let mut quests = Vec::with_capacity(count as usize);
     for _ in 0..count {
         let ref_id = u32::read_from(reader)?;
+        quests.push(ActiveQuest::read_body(reader, ref_id)?);
+    }
+    Ok(quests)
+}
+
+impl ActiveQuest {
+    /// Read the record behind its id; the layout is [`read_active_quests`]'s.
+    ///
+    /// The original has one reader for the record, and so does this crate: the
+    /// active-quest list of CHARACTER_DATA and the quest update `0x30D5`
+    /// (`agent::quest`) both put an id in front and call this for the rest.
+    pub(crate) fn read_body<T: Read + ReadBytesExt>(
+        reader: &mut T,
+        ref_id: u32,
+    ) -> Result<Self, SerializationError> {
         let achievements = u8::read_from(reader)?;
         let auto_share_required = u8::read_from(reader)?;
         let quest_type = u8::read_from(reader)?;
@@ -1228,14 +1260,19 @@ fn read_active_quests<T: Read + ReadBytesExt>(
                 let enabled = bool::read_from(reader)?;
                 let name = read_string(reader)?;
                 let task_count = u8::read_from(reader)?;
-                let mut tasks = Vec::with_capacity(task_count as usize);
-                for _ in 0..task_count {
-                    tasks.push(u32::read_from(reader)?);
+                let counted = task_count != NO_COUNTERS;
+                let mut tasks = Vec::new();
+                if counted {
+                    tasks.reserve(task_count as usize);
+                    for _ in 0..task_count {
+                        tasks.push(u32::read_from(reader)?);
+                    }
                 }
                 objectives.push(QuestObjective {
                     id,
                     enabled,
                     name,
+                    counted,
                     tasks,
                 });
             }
@@ -1248,7 +1285,7 @@ fn read_active_quests<T: Read + ReadBytesExt>(
                 target_npcs.push(u32::read_from(reader)?);
             }
         }
-        quests.push(ActiveQuest {
+        Ok(ActiveQuest {
             ref_id,
             achievements,
             auto_share_required,
@@ -1257,9 +1294,8 @@ fn read_active_quests<T: Read + ReadBytesExt>(
             state,
             objectives,
             target_npcs,
-        });
+        })
     }
-    Ok(quests)
 }
 
 /// A guard stage for counts whose record shape is unknown: fine while zero.
@@ -1580,18 +1616,31 @@ impl ItemTypeData {
 }
 
 impl ActiveQuest {
-    /// The record as `read_active_quests` reads it; `None` when a block does
-    /// not match its bit in `quest_type`.
+    /// The record as `read_active_quests` reads it, id first.
     fn write_to(&self, buf: &mut BytesMut) -> Option<()> {
+        buf.put_u32_le(self.ref_id);
+        self.write_body(buf)
+    }
+
+    /// The record behind its id, as [`Self::read_body`] reads it; `None`, with
+    /// nothing written, when a block does not match its bit in `quest_type` or
+    /// an objective's counters do not match its `counted`.
+    pub(crate) fn write_body(&self, buf: &mut BytesMut) -> Option<()> {
         let has = |bit: u8| self.quest_type & bit != 0;
         let consistent = has(QUEST_HAS_TIME) == self.time_remain.is_some()
             && has(QUEST_HAS_STATE) == self.state.is_some()
             && (has(QUEST_HAS_OBJECTIVES) || self.objectives.is_empty())
-            && (has(QUEST_HAS_NPCS) || self.target_npcs.is_empty());
+            && (has(QUEST_HAS_NPCS) || self.target_npcs.is_empty())
+            && self.objectives.iter().all(|objective| {
+                if objective.counted {
+                    objective.tasks.len() < usize::from(NO_COUNTERS)
+                } else {
+                    objective.tasks.is_empty()
+                }
+            });
         if !consistent {
             return None;
         }
-        buf.put_u32_le(self.ref_id);
         buf.put_u8(self.achievements);
         buf.put_u8(self.auto_share_required);
         buf.put_u8(self.quest_type);
@@ -1603,11 +1652,15 @@ impl ActiveQuest {
                 buf.put_u8(objective.id);
                 buf.put_u8(u8::from(objective.enabled));
                 write_string(buf, &objective.name);
-                buf.put_u8(count(objective.tasks.len()));
-                objective
-                    .tasks
-                    .iter()
-                    .for_each(|task| buf.put_u32_le(*task));
+                if objective.counted {
+                    buf.put_u8(count(objective.tasks.len()));
+                    objective
+                        .tasks
+                        .iter()
+                        .for_each(|task| buf.put_u32_le(*task));
+                } else {
+                    buf.put_u8(NO_COUNTERS);
+                }
             }
         }
         if has(QUEST_HAS_NPCS) {
@@ -1645,6 +1698,7 @@ impl EntityMovement {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::agent::quest::{QuestJournalUpdate, QUEST_UPDATE_ADD};
     use std::collections::HashMap;
 
     /// Rent type 3 carries both bit blocks, period first:
@@ -2086,7 +2140,7 @@ mod test {
             .u8(1)
             .u8(2);
         quests(b)
-            // collection book: unknown byte + 0 started themes
+            // quest marks: none; collection book: 0 started themes
             .u8(0)
             .u32(0)
             // tail: unique id + position
@@ -2949,6 +3003,82 @@ mod test {
         assert!(quests[1].objectives.is_empty());
     }
 
+    /// A counter count of 255 has no counters behind it, so the next record
+    /// starts right after it; read as 255 counters, the record would run off
+    /// the end. A count of 0 is a different byte and writes back as 0.
+    #[test]
+    fn an_objective_count_of_255_has_no_counters() {
+        let mut raw = Vec::new();
+        raw.extend(5u32.to_le_bytes());
+        raw.extend([16, 0, QUEST_HAS_OBJECTIVES, 2]); // two objectives
+        raw.extend([1, 1, 4, 0]); // id 1, enabled, a 4-byte key
+        raw.extend(b"SN_X");
+        raw.push(NO_COUNTERS);
+        raw.extend([2, 1, 4, 0]);
+        raw.extend(b"SN_Y");
+        raw.push(0);
+        raw.extend(6u32.to_le_bytes());
+        raw.extend([16, 0, QUEST_HAS_STATE, 7]);
+
+        let quests = read_active_quests(&mut Cursor::new(&raw[..]), 2).unwrap();
+        let [none, zero] = &quests[0].objectives[..] else {
+            panic!("two objectives: {:?}", quests[0].objectives);
+        };
+        assert_eq!((none.counted, zero.counted), (false, true));
+        assert!(none.tasks.is_empty() && zero.tasks.is_empty());
+        assert_eq!(quests[1].ref_id, 6);
+
+        let mut written = BytesMut::new();
+        for quest in &quests {
+            quest.write_to(&mut written).unwrap();
+        }
+        assert_eq!(written.as_ref(), &raw[..], "255 and 0 write back as read");
+    }
+
+    /// Quest 3 as the original client received it in a CHARACTER_DATA
+    /// (`packet_dump/proxy/0x3013.log` line 3, 2026-08-20, a vSRO server): the
+    /// id and the record behind it.
+    const CAPTURED_QUEST: [u8; 44] = [
+        0x03, 0x00, 0x00, 0x00, 0x10, 0x00, 0x58, 0x01, 0x01, 0x01, 0x01, 0x15, 0x00, 0x53, 0x4e,
+        0x5f, 0x43, 0x4f, 0x4e, 0x5f, 0x51, 0x4e, 0x4f, 0x5f, 0x43, 0x48, 0x5f, 0x53, 0x4d, 0x49,
+        0x54, 0x48, 0x5f, 0x31, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0xf5, 0x07, 0x00, 0x00,
+    ];
+
+    /// One reader for the record: a journal update carries the same bytes behind
+    /// its kind, reads the same quest, and writes the same body back, which is
+    /// what `packets::judge` asks of it.
+    #[test]
+    fn a_journal_update_reads_a_quest_as_the_character_data_list_does() {
+        let listed = read_active_quests(&mut Cursor::new(&CAPTURED_QUEST[..]), 1).unwrap();
+        let [quest] = &listed[..] else {
+            panic!("one quest: {listed:?}");
+        };
+        assert_eq!(
+            quest,
+            &ActiveQuest {
+                ref_id: 3,
+                achievements: 16,
+                auto_share_required: 0,
+                quest_type: QUEST_HAS_STATE | QUEST_HAS_OBJECTIVES | QUEST_HAS_NPCS,
+                time_remain: None,
+                state: Some(1),
+                objectives: vec![QuestObjective {
+                    id: 1,
+                    enabled: true,
+                    name: "SN_CON_QNO_CH_SMITH_1".to_string(),
+                    counted: true,
+                    tasks: vec![0],
+                }],
+                target_npcs: vec![2037],
+            }
+        );
+
+        let wire = Bytes::from([&[QUEST_UPDATE_ADD][..], &CAPTURED_QUEST[..]].concat());
+        let update = QuestJournalUpdate::try_from(wire.clone()).unwrap();
+        assert_eq!((update.quest_id, update.quest.as_ref()), (3, Some(quest)));
+        assert_eq!(Bytes::from(update), wire);
+    }
+
     #[test]
     fn active_quests_no_longer_end_the_forward_pass() {
         // Before: `nonzero_guard` refused any active quest, so a body carrying
@@ -2991,6 +3121,27 @@ mod test {
         assert_eq!(info.spawn, plain.spawn);
         assert_eq!(info.name, plain.name);
         assert_eq!(info.extras, plain.extras);
+    }
+
+    /// A quest-mark count above 0 ends the forward pass at the marks. Their
+    /// width is not known here, so reading on would take what follows them for
+    /// the collection book and the tail.
+    #[test]
+    fn a_quest_mark_count_above_zero_ends_the_forward_pass() {
+        let mut raw = full_body();
+        // the count is the byte before the started-theme count, which comes
+        // right before the tail's unique id
+        let tail = raw
+            .windows(4)
+            .position(|window| window == UNIQUE_ID.to_le_bytes())
+            .expect("the tail's unique id");
+        assert_eq!(raw[tail - 5..tail], [0; 5], "no marks, no started theme");
+        raw[tail - 5] = 1;
+
+        let info = parse_character_info(&raw, Some(UNIQUE_ID), &resolver());
+        assert_eq!(info.failed_stage, Some("quest marks"));
+        assert!(!info.fully_parsed);
+        assert_eq!(info.collection, None);
     }
 
     /// A full record with every item body the mock resolver routes: equipment,

@@ -27,6 +27,7 @@ impl Plugin for QuestWindowPlugin {
                     model::toggle_quest
                         .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
                     model::seed_journal,
+                    model::apply_quest_updates,
                     // Chained so a toggle or a click is painted the same frame.
                     (
                         ui::apply_quest_visibility,

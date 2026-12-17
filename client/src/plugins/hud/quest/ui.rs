@@ -248,9 +248,7 @@ pub fn refresh_quest_board(
             .with_children(|list| {
                 if state.tab == QuestTab::InProgress && journal.active.is_none() {
                     list.spawn(text(
-                        "In-progress quests are not shown yet: the server's quest \
-                         records are not decoded by this client."
-                            .to_string(),
+                        "The server's in-progress quest records could not be read.".to_string(),
                         MUTED_TEXT,
                     ));
                     return;
@@ -319,7 +317,7 @@ pub fn refresh_quest_board(
                 table,
                 lookup,
                 |quest| rewards.values(quest),
-                journal.active_objectives(id),
+                journal.active_quest(id),
                 id,
             );
             page.spawn((
