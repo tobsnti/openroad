@@ -1302,16 +1302,18 @@ fn an_attack_is_checked_for_its_target_when_it_starts() {
     assert_eq!(frames(world, s), refused);
 }
 
-/// The sword's SKILL_CH_SWORD_SMASH_A_01 and the three steps of
-/// SKILL_CH_SWORD_CHAIN_A, and the spear's SKILL_CH_SPEAR_PIERCE_A_01, in the
-/// columns the server reads of the user's rows (skilldata_5000.txt:3, :6 to
-/// :8 and :41): id, code, chain, cast, duration, reuse, weapons, MP, 'att'
-/// share and adds.
-const SKILLS: &str = "3\tSKILL_CH_SWORD_SMASH_A_01\t0\t411\t1022\t3000\t2\t3\t19\t143\t15\t18\n\
-                      6\tSKILL_CH_SWORD_CHAIN_A_1S_01\t7\t0\t428\t8000\t2\t3\t32\t30\t18\t22\n\
-                      7\tSKILL_CH_SWORD_CHAIN_A_2S_01\t8\t0\t612\t0\t2\t3\t0\t53\t18\t22\n\
-                      8\tSKILL_CH_SWORD_CHAIN_A_3S_01\t0\t0\t993\t0\t2\t3\t0\t120\t18\t22\n\
-                      41\tSKILL_CH_SPEAR_PIERCE_A_01\t0\t568\t1032\t4000\t4\t5\t29\t160\t18\t23";
+/// The sword's SKILL_CH_SWORD_SMASH_A_01, the three steps of
+/// SKILL_CH_SWORD_CHAIN_A and SKILL_CH_SWORD_SMASH_D_01, and the spear's
+/// SKILL_CH_SPEAR_PIERCE_A_01, in the columns the server reads of the user's
+/// rows (skilldata_5000.txt:3, :6 to :8 and :41, skilldata_10000.txt:2128):
+/// id, code, chain, cast, duration, reuse, weapons, MP, 'att' share and adds,
+/// Action_Overlap.
+const SKILLS: &str = "3\tSKILL_CH_SWORD_SMASH_A_01\t0\t411\t1022\t3000\t2\t3\t19\t143\t15\t18\t33554432\n\
+                      6\tSKILL_CH_SWORD_CHAIN_A_1S_01\t7\t0\t428\t8000\t2\t3\t32\t30\t18\t22\t0\n\
+                      7\tSKILL_CH_SWORD_CHAIN_A_2S_01\t8\t0\t612\t0\t2\t3\t0\t53\t18\t22\t0\n\
+                      8\tSKILL_CH_SWORD_CHAIN_A_3S_01\t0\t0\t993\t0\t2\t3\t0\t120\t18\t22\t0\n\
+                      7128\tSKILL_CH_SWORD_SMASH_D_01\t7140\t294\t834\t3000\t2\t3\t550\t113\t351\t429\t33554432\n\
+                      41\tSKILL_CH_SPEAR_PIERCE_A_01\t0\t568\t1032\t4000\t4\t5\t29\t160\t18\t23\t285212672";
 
 /// The hero, who learned `skills` and has `mp`, holds the sword next to the
 /// Tiger Woman (10 units east), in a world with [`SKILLS`]. Its session and
@@ -1324,10 +1326,11 @@ fn skilled(skills: Vec<u32>, mp: u32) -> (World, SessionId, u32, u32) {
 fn skilled_from(rows: &str, skills: Vec<u32>, mp: u32) -> (World, SessionId, u32, u32) {
     let mut refdata = monster_data("1954\t25000\t979.0\t0.0\t1419.0\r\n");
     for line in rows.lines() {
-        let values: [&str; 12] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
-        let [id, code, chain, casting, duration, reuse, w1, w2, cost, share, least, most] = values;
+        let values: [&str; 13] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let [id, code, chain, casting, duration, reuse, w1, w2, cost, share, least, most, overlap] =
+            values;
         let columns = [(1, id), (3, code), (8, "2"), (9, chain)];
-        let times = [(12, casting), (13, duration), (14, reuse)];
+        let times = [(12, casting), (13, duration), (14, reuse), (18, overlap)];
         let more = [(50, w1), (51, w2), (53, cost)];
         let att = ["6386804", "5", share, least, most, share];
         let params: Vec<_> = (69..).zip(att).collect();
@@ -1467,6 +1470,33 @@ fn a_skill_is_refused_for_its_cooldown_before_the_weapon() {
     let cooling = (0xB070, Bytes::from_static(&[2, 5, 0x30]));
     let refused = (0xB074, Bytes::from_static(&[3, 1, 4, 0x40]));
     assert_eq!(frames(&mut world, s), [cooling, refused]);
+}
+
+/// SMASH A and D share group 2 (Action_Overlap 0x02000000), CHAIN_A has
+/// none. After SMASH A, D is refused for the group's cooldown (0x3005) and
+/// CHAIN_A is taken; D with its Action_ReuseDelay set to 0 is taken at once
+/// (and costing A's 19 MP, which the hero has) [V original server].
+#[test]
+fn a_skill_cools_down_with_its_group() {
+    let after_smash = |rows: &str| {
+        let (mut world, s, _, tiger) = skilled_from(rows, vec![3, 6, 7128], 1000);
+        send(&mut world, s, cast(3, tiger));
+        over(&mut world, s, 46);
+        frames(&mut world, s);
+        (world, s, tiger)
+    };
+    let taken = [(0xB074, Bytes::from_static(&[1, 1]))];
+    let (mut world, s, tiger) = after_smash(SKILLS);
+    send(&mut world, s, cast(7128, tiger));
+    let cooling = (0xB070, Bytes::from_static(&[2, 5, 0x30]));
+    let refused = (0xB074, Bytes::from_static(&[3, 0, 4, 0x40]));
+    assert_eq!(frames(&mut world, s), [cooling, refused]);
+    send(&mut world, s, cast(6, tiger));
+    assert_eq!(frames(&mut world, s), taken);
+    let free = SKILLS.replace("834\t3000\t2\t3\t550", "834\t0\t2\t3\t19");
+    let (mut world, s, tiger) = after_smash(&free);
+    send(&mut world, s, cast(7128, tiger));
+    assert_eq!(frames(&mut world, s), taken);
 }
 
 /// CHAIN_A at the Tiger Woman: its first step, without casting time, hits in

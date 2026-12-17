@@ -20,7 +20,7 @@ use packets::region::is_dungeon;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
-use crate::combat::{self, Attack};
+use crate::combat::{self, Attack, Cooling};
 use crate::death;
 use crate::gate::Gate;
 use crate::ground::{self, GroundItem};
@@ -117,9 +117,9 @@ pub struct Player {
     /// Each skill's block counter, kept as the critical counters are: started
     /// at the BR of the first monster with one that the skill hits [S].
     pub blocks: HashMap<u32, i32>,
-    /// The step from which each skill it cast may be cast again
-    /// ([`crate::combat`]).
-    pub cooldowns: HashMap<u32, u64>,
+    /// The step from which each skill it cast, or the skills of its group,
+    /// may be cast again ([`crate::combat`]).
+    pub cooldowns: HashMap<Cooling, u64>,
 }
 
 /// A walk in world coordinates (it may cross regions): from where, to where,

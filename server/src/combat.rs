@@ -223,18 +223,19 @@ fn refused(error: u16, queue_len: u8) -> [Packet; 2] {
 }
 
 /// Why `uid` may not cast `skill` now, if it may not, in the order the
-/// original checks [V original server]: the skill cools down
-/// ([`cooldown`]), the weapon it holds is not one the skill names
-/// (ReqCast_Weapon1 and 2, bare hands type 1), or the MP falls short of its
-/// cost ([`cost`]). Between the cooldown and the weapon the original checks
-/// the states that bar a cast; none of them exists here yet.
+/// original checks [V original server]: the skill or its group cools down
+/// ([`Cooling`]), unless its Action_ReuseDelay is 0; the weapon it holds is
+/// not one the skill names (ReqCast_Weapon1 and 2, bare hands type 1); or
+/// the MP falls short of its cost ([`cost`]). Between the cooldown and the
+/// weapon the original checks the states that bar a cast; none of them
+/// exists here yet.
 fn refusal(world: &World, uid: u32, skill: &AttackSkill) -> Option<u16> {
     let player = world.player(uid)?;
     let c = &player.character;
     let kind = world.refdata().weapon_kind(weapon(c));
     let named = |(a, b): (u8, u8)| kind.is_some_and(|k| k == a || k == b);
-    let cooling = player.cooldowns.get(&skill.skill);
-    if cooling.is_some_and(|&from| world.steps() < from) {
+    let cooling = player.cooldowns.get(&Cooling::of(skill));
+    if skill.reuse_ms > 0 && cooling.is_some_and(|&from| world.steps() < from) {
         Some(COOLING)
     } else if !skill.weapons.is_none_or(named) {
         Some(WRONG_WEAPON)
@@ -251,6 +252,25 @@ fn refusal(world: &World, uid: u32, skill: &AttackSkill) -> Option<u16> {
 /// of the user's skilldata, so it is left out.
 fn cost(c: &Character, skill: &AttackSkill, refdata: &RefData) -> u32 {
     skill.mp * values::mp_percent(&c.equipment, refdata) / 100
+}
+
+/// What a cast cools down: the group of its skill, when it has one, or else
+/// the skill. A skill of a group is checked by the group's cooldown alone,
+/// which every cast of a skill of the group sets [V original server]. In the
+/// user's data SMASH A and D share group 2, and PIERCE A has 17.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cooling {
+    Group(u8),
+    Skill(u32),
+}
+
+impl Cooling {
+    fn of(skill: &AttackSkill) -> Self {
+        match skill.group {
+            0 => Cooling::Skill(skill.skill),
+            group => Cooling::Group(group),
+        }
+    }
 }
 
 /// How long `skill` cools down from its 0xB070, in ms: its
@@ -490,7 +510,7 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     attack.swing_ends = Some(now + lasts);
     if attack.skill.is_some() {
         let from = now + steps(cooldown(&skill));
-        player.cooldowns.insert(skill.skill, from);
+        player.cooldowns.insert(Cooling::of(&skill), from);
     }
     player.attack = Some(attack);
 }

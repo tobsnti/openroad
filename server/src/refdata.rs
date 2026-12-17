@@ -92,6 +92,8 @@ pub struct AttackSkill {
     pub casting_ms: u32,
     pub duration_ms: u32,
     pub reuse_ms: u32,
+    /// The group it cools down with, 0 for none ([`crate::combat::Cooling`]).
+    pub group: u8,
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,
     pub hits: u8,
@@ -517,6 +519,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         casting_ms: row.casting_time_ms(),
         duration_ms: row.action_duration_ms(),
         reuse_ms: row.reuse_delay_ms(),
+        group: cooldown_group(row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
         percent: u16::try_from(row.attack_percent()?).ok()?,
@@ -540,6 +543,15 @@ fn attack_adds(row: &SkillDataRow) -> (f32, f32) {
         .position(|v| v.trim().parse::<i64>() == Ok(tag));
     let arg = |n: usize| at.and_then(|at| params.get(at + n)?.trim().parse().ok());
     (arg(3).unwrap_or(0.0), arg(4).unwrap_or(0.0))
+}
+
+/// The group a skill cools down with: the highest byte of Action_Overlap,
+/// column 18, which `sro_textdata` does not read yet [V original server]. The
+/// lower bytes are set in 1587 of the 30,661 rows of the user's skilldata, so
+/// the column is no group by itself.
+fn cooldown_group(row: &SkillDataRow) -> u8 {
+    let overlap = row.0.get(18).and_then(|v| v.trim().parse::<u32>().ok());
+    overlap.map_or(0, |v| v.to_be_bytes()[0])
 }
 
 /// UTF-16LE behind its byte-order mark, as the game ships its tables, or UTF-8.
@@ -693,13 +705,20 @@ mod tests {
 
     /// SKILL_CH_SWORD_SMASH_A_01 as the user's data holds it
     /// (skilldata_5000.txt:3: 411 ms cast, 1022 ms action, 3000 ms reuse,
-    /// 19 MP, mastery 257, `'att' 5 143 15 18 143 'getv' 'MAAT'`), cast with
-    /// the sword: Action_Range 0 leaves the sword's reach.
+    /// Action_Overlap 0x02000000, 19 MP, mastery 257, `'att' 5 143 15 18 143
+    /// 'getv' 'MAAT'`), cast with the sword: Action_Range 0 leaves the
+    /// sword's reach, and the overlap's highest byte is its group, 2.
     #[test]
     fn an_attack_skill_comes_from_its_row() {
         let mut data = armoury();
         let columns = [(1, "3"), (3, "SKILL_CH_SWORD_SMASH_A_01"), (8, "2")];
-        let times = [(12, "411"), (13, "1022"), (14, "3000"), (34, "257")];
+        let times = [
+            (12, "411"),
+            (13, "1022"),
+            (14, "3000"),
+            (18, "33554432"),
+            (34, "257"),
+        ];
         let cast = [(50, "2"), (51, "3"), (53, "19")];
         let params = [
             "6386804",
@@ -719,6 +738,7 @@ mod tests {
             casting_ms: 411,
             duration_ms: 1022,
             reuse_ms: 3000,
+            group: 2,
             chain: None,
             hits: 1,
             percent: 143,
