@@ -430,14 +430,16 @@ mod tests {
         }
     }
 
-    /// `high` is what the client looked like before presets existed: its
-    /// layer must not move anything away from the built-in defaults.
+    /// `high` is the built-in look: its layer must not move anything away from
+    /// the built-in defaults (single-sampled since the defaults went to
+    /// `msaa: 1`).
     #[test]
     fn high_is_the_unpreset_look() {
         let high = layer(QualityPreset::High);
         let defaults = GraphicsSettings::default();
         assert_eq!(high.view, defaults.view);
-        assert_eq!(high.msaa.0, 4);
+        assert_eq!(high.msaa.0, defaults.msaa.0);
+        assert_eq!(high.msaa.0, 1);
         assert_eq!(high.render_scale.factor(), 1.0);
         assert_eq!(high.objects.nature_view_distance, 0.0);
         assert!(!high.depth_prepass);

@@ -1,6 +1,7 @@
 # graphics.preset: high — the look the client shipped with before presets
-# existed, for current discrete GPUs. Every key here is a default that
-# config.yaml can override; see plugins/config/preset.rs.
+# existed, but single-sampled (msaa 1 with FXAA; ultra keeps 4x), for current
+# discrete GPUs. Every key here is a default that config.yaml can override; see
+# plugins/config/preset.rs.
 graphics:
   view:
     view_distance: 5760.0
@@ -10,7 +11,10 @@ graphics:
     terrain_lod: "off"
     # other players, NPCs and monsters drawn this far (0 = all the server sends)
     character_distance: 0.0
-  msaa: 4
+  # single-sampled, edges from the FXAA pass: the original presents
+  # single-sampled too, and 4x MSAA paid twice for edge quality on top of FXAA
+  # (docs/perf-remote.md, "MSAA is the prepare_windows lever"). ultra keeps 4x.
+  msaa: 1
   fxaa: true
   # bevy's own default, and the FXAA above is what it compensates
   sharpening: 0.6
@@ -59,6 +63,9 @@ graphics:
   # The coupling in graphics.rs is NOT optional: with the depth prepass on as
   # well, the crown's sky share jumps 40.65 % -> 69.85 % and the foliage
   # disintegrates — measured, same tree, frozen time.
+  # A2C also needs MSAA, which this preset no longer runs (msaa: 1), so here
+  # the switch is inert either way. No preset lets it act: ultra runs MSAA,
+  # but also depth_prepass, and the coupling withholds A2C while that is on.
   foliage_alpha_to_coverage: false
   shadows:
     enabled: true

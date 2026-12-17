@@ -1,4 +1,5 @@
 pub mod animation_culling;
+pub mod animation_lod;
 pub mod animation_sit;
 pub mod animation_sounds;
 pub mod asset_residency;
@@ -14,6 +15,7 @@ pub mod environment;
 pub mod error_text;
 pub mod frame_pacing;
 pub mod gm;
+pub mod gpu_culling;
 pub mod hud;
 pub mod input_watchdog;
 pub mod light_clustering;

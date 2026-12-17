@@ -421,7 +421,8 @@ impl CutoutAlphaToCoverage {
 /// Idea: `Mask` turns every leaf edge into one yes/no decision per pixel, so
 /// the edge crawls as the camera turns and FXAA can only blur it afterwards.
 /// `AlphaToCoverage` hands the same alpha to the MSAA coverage mask, which
-/// `high`/`ultra` already pay for — a deliberate deviation from the original's
+/// `ultra` already pays for (`high` is single-sampled, so there it falls back
+/// to the hard test below) — a deliberate deviation from the original's
 /// alpha test (ref 0x80, `D3DCMP_GREATEREQUAL`, see
 /// [`SroMaterial::to_standard_material`]) and therefore a switch.
 ///

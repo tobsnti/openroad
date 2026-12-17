@@ -237,6 +237,9 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                `objects.animate` and `view.character_distance` are live \
                (environment::lens_flare, effects::apply_effect_quality, \
                animation_culling, map::view_range::cull_distant_characters). \
+               `animation_lod` is live too (animation_lod reads it each \
+               frame); `gpu_only_culling` reaches regions loaded afterwards \
+               (gpu_culling). \
                live: `gpu_light_clustering` via \
                light_clustering::apply_light_clustering, `streaming` via \
                asset_residency::apply_residency_grace (the per-frame budgets \
