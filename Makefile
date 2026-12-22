@@ -3,7 +3,7 @@
 .PHONY: check-deps check-env
 .PHONY: run watch launcher intro intro_v2 world world_debug animations ui_testing asset-loading asset_loading skills dungeons netcheck
 
-.PHONY: build windows release test fmt fmt-check clippy warnings opcodes addresses check-target-dir re-tools reference-data deny ci clean
+.PHONY: build windows release test fmt fmt-check clippy warnings opcodes addresses ratchets check-target-dir re-tools reference-data deny ci clean
 .PHONY: pk2 pk2-list pk2-unpack list unpack bsr2glb
 .PHONY: perf snapshot sample fps get set attribute
 .PHONY: profile chrome tracy summary windows
@@ -67,9 +67,10 @@ help:
 	@echo "  warnings        Build the workspace and reject Rust warnings except unread struct fields"
 	@echo "  opcodes         Check the opcode ledger against the packets! macro"
 	@echo "  addresses       Hold the original's addresses and source-file names per directory at their ceiling"
+	@echo "  ratchets        Count the patterns in scripts/ratchets.toml; a count above its ceiling fails"
 	@echo "  reference-data  Check textdata column indices against SR_Db2Media (SRO_REFS_PATH)"
 	@echo "  deny            Supply-chain gate: licences/advisories (needs cargo-deny)"
-	@echo "  ci              Full local gate: check-target-dir + fmt-check + warnings (= the build) + opcodes + addresses + re-tools + reference-data + deny + test"
+	@echo "  ci              Full local gate: check-target-dir + fmt-check + warnings (= the build) + opcodes + addresses + ratchets + re-tools + reference-data + deny + test"
 	@echo "  clean           Cargo clean"
 	@echo ""
 	@echo "Tools:"
@@ -284,7 +285,7 @@ warnings:
 # No separate `build` step: `warnings` runs `cargo build --workspace` and reads its
 # diagnostics, so it is the build (scripts/check_warnings.py explains why it is not
 # `cargo check`).
-ci: check-target-dir fmt-check warnings opcodes addresses re-tools reference-data deny test
+ci: check-target-dir fmt-check warnings opcodes addresses ratchets re-tools reference-data deny test
 
 # Supply-chain gate: licences, advisories, wildcard versions, source registries
 # (deny.toml). Skips with a notice when cargo-deny is absent, the same way the
@@ -310,6 +311,10 @@ opcodes:
 addresses:
 	python3 scripts/check_re_addresses.py
 
+# Counted patterns whose ceiling may only go down (scripts/ratchets.toml).
+ratchets:
+	python3 scripts/ratchets.py
+
 # Cargo cannot tell two worktrees apart in a shared target dir, so a gate run
 # there can pass on another worktree's binary. Refuse instead (#374).
 check-target-dir:
@@ -323,6 +328,7 @@ re-tools:
 	python3 scripts/re/test_check_reference_data.py
 	python3 scripts/test_check_opcode_ledger.py
 	python3 scripts/test_check_re_addresses.py
+	python3 scripts/test_ratchets.py
 	python3 scripts/test_bump_version.py
 	bash scripts/test_safe_analyze.sh
 

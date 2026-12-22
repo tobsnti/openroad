@@ -1,0 +1,13 @@
+# Ratchets: one table per counted pattern; the count may only go down.
+# Mechanism and fields: scripts/ratchets.py. Start value = the count measured
+# the day the ratchet is added; lower `grenze` in the change that lowers the count.
+
+[[ratsche]]
+name = "split_tab"
+gruppe = "daten"
+glob = ["client/**/*.rs", "sro_textdata/**/*.rs"]
+regex = 'split\(\x27\\t\x27\)'
+grenze = 37
+ziel = 0
+herkunft = "A3 §4; KONZEPT/07 7.3.2 Nr. 1"
+pflanze = { datei = "client/src/x.rs", zeile = "let f = line.split('\\t');" }
