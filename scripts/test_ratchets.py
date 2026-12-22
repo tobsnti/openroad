@@ -5,7 +5,7 @@ Run: `python3 scripts/test_ratchets.py` (also run by `make re-tools`).
 
 Every ratchet in ratchets.toml is exercised through its own `pflanze`: one
 planted match in a temp tree must count exactly 1, go red against a ceiling of
-0, and go green once the file is gone.
+0, and go green once the file is gone. A count below the ceiling is red too.
 """
 
 import importlib.util
@@ -68,11 +68,11 @@ class TestCheck(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out, ["demo: 3 / 2", "  src/a.rs:2", "  src/b/c.rs:1", "  src/b/c.rs:1"])
 
-    def test_below_the_ceiling_hints_to_lower_it_and_stays_green(self):
+    def test_below_the_ceiling_is_red_and_names_the_new_ceiling(self):
         code, out = self.run_check({"src/a.rs": "bad(\n"})
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 1)
         self.assertEqual(out[0], "demo: 1 / 2")
-        self.assertIn("Grenze senken auf 1", out[1])
+        self.assertIn("set grenze to 1", out[1])
 
     def test_excluded_and_unmatched_paths_are_not_counted(self):
         code, out = self.run_check(

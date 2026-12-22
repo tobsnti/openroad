@@ -3,8 +3,8 @@
 
 `scripts/ratchets.toml` holds one `[[ratsche]]` table per ratchet: a glob over
 the tracked files, a regex counted per match, and the ceiling (`grenze`) that
-is the count today. A count above the ceiling fails; a count below it prints a
-hint to lower the ceiling in the same change. `--gegen <basis>` fails when a
+is the count today. A count above the ceiling fails; a count below it fails too and
+names the new ceiling, which goes in the same change. `--gegen <basis>` fails when a
 ceiling is higher than in `<basis>:scripts/ratchets.toml` or an entry is gone.
 `test_ratchets.py` plants a match in a temp tree and expects red, then removes
 it and expects green.
@@ -161,7 +161,8 @@ def check(root: Path, ratchets: list[dict], files: list[str]) -> tuple[int, list
             if len(hits) > SHOWN:
                 out.append(f"  ... {len(hits) - SHOWN} more")
         elif len(hits) < r["grenze"]:
-            out.append(f"  Grenze senken auf {len(hits)} (scripts/ratchets.toml)")
+            code = 1
+            out.append(f"  set grenze to {len(hits)} in scripts/ratchets.toml (same change)")
     return code, out
 
 
