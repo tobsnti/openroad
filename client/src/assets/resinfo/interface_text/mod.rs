@@ -14,6 +14,7 @@ use thiserror::Error;
 
 pub mod layout;
 pub mod loader;
+pub mod preprocess;
 
 #[derive(Serialize, Deserialize, Asset, TypePath)]
 pub struct InterfaceText(pub Vec<Section>);
