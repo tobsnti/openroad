@@ -83,7 +83,32 @@ class TestCheck(unittest.TestCase):
 
     def test_bis_testmodul_counts_only_text_before_the_test_module(self):
         code, out = self.run_check(
-            {"src/a.rs": "bad(\n#[cfg(test)]\nbad(\n"}, bis_testmodul=True, grenze=1
+            {"src/a.rs": "bad(\n#[cfg(test)]\nmod tests {\nbad(\n}\n"},
+            bis_testmodul=True,
+            grenze=1,
+        )
+        self.assertEqual((code, out), (0, ["demo: 1 / 1"]))
+
+    def test_a_test_only_item_does_not_end_the_counted_text(self):
+        code, out = self.run_check(
+            {"src/a.rs": "#[cfg(test)]\nconst T: u8 = 1;\nbad(\n"}, bis_testmodul=True, grenze=1
+        )
+        self.assertEqual((code, out), (0, ["demo: 1 / 1"]))
+
+    def test_je_datei_counts_each_matching_file_once(self):
+        code, out = self.run_check(
+            {"src/a.rs": "bad(\nbad(\n", "src/b.rs": "bad(\n", "src/c.rs": "fine\n"},
+            je_datei=True,
+            grenze=2,
+        )
+        self.assertEqual((code, out), (0, ["demo: 2 / 2"]))
+
+    def test_je_datei_with_a_negative_lookahead_counts_files_lacking_a_text(self):
+        code, out = self.run_check(
+            {"src/a.rs": "derive(Row)\n", "src/b.rs": "plain\n"},
+            je_datei=True,
+            regex=r"\A(?![\s\S]*derive\(Row\))",
+            grenze=1,
         )
         self.assertEqual((code, out), (0, ["demo: 1 / 1"]))
 
