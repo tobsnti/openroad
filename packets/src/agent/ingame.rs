@@ -3498,17 +3498,30 @@ pub const PARTY_CREATION_REFUSED: u16 = 0x2C0C;
 /// See [`PARTY_CREATION_REFUSED`].
 pub const PARTY_JOIN_REFUSED: u16 = 0x2C17;
 
-/// The invitee's answer. The wire carries no echoed id or type — the server
-/// correlates by session.
+/// The invitee's answer, as the original's server reads it
+/// [F OpenVSRO, 3fd41c714]: a result byte, then after a 1 the answer byte, kept
+/// raw, and after any other a code. What the answer byte means is the
+/// question's. The wire carries no echoed id or type — the server correlates
+/// by session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InviteResponse {
-    /// `01 01`
-    Accept,
-    /// `01 00`
-    Decline,
-    /// `02` and a party error code: [`PARTY_CREATION_REFUSED`] or
-    /// [`PARTY_JOIN_REFUSED`].
-    DeclineParty(u16),
+    /// `01` and the answer byte.
+    Answer(u8),
+    /// Any other result byte and a code.
+    Refusal { result: u8, code: u16 },
+}
+
+impl InviteResponse {
+    /// The client's yes, `01 01`.
+    pub const ACCEPT: Self = Self::Answer(1);
+    /// The client's no where the invitation is not a party's, `01 00`.
+    pub const DECLINE: Self = Self::Answer(0);
+
+    /// The client's no to a party: `02` and a party error code,
+    /// [`PARTY_CREATION_REFUSED`] or [`PARTY_JOIN_REFUSED`].
+    pub const fn decline_party(code: u16) -> Self {
+        Self::Refusal { result: 2, code }
+    }
 }
 
 /// 0x3080 — the shared invite/petition popup.
@@ -3520,8 +3533,9 @@ pub enum InviteResponse {
 /// keyed by the leading `type` byte.
 ///
 /// Because the two directions carry different bodies under one opcode, this
-/// enum is the codec for both: decoding always yields [`Self::Petition`] and
-/// encoding a [`Self::Response`] emits the answer bytes.
+/// enum is the codec for both, told apart by length: the answer is two bytes
+/// opening with `01` or three opening with another byte, and a petition is at
+/// least five.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum GameInvite {
     /// S→C.
@@ -3533,6 +3547,17 @@ pub enum GameInvite {
 impl TryFrom<Bytes> for GameInvite {
     type Error = SerializationError;
     fn try_from(value: Bytes) -> Result<Self, Self::Error> {
+        let response = match value[..] {
+            [0x01, answer] => Some(InviteResponse::Answer(answer)),
+            [result, lo, hi] if result != 0x01 => Some(InviteResponse::Refusal {
+                result,
+                code: u16::from_le_bytes([lo, hi]),
+            }),
+            _ => None,
+        };
+        if let Some(response) = response {
+            return Ok(GameInvite::Response(response));
+        }
         let mut r = Reader::new(&value);
         let petition = r.u8()?;
         let unique_id = r.u32()?;
@@ -3558,10 +3583,11 @@ impl From<GameInvite> for Bytes {
     fn from(p: GameInvite) -> Self {
         let mut buf = BytesMut::new();
         match p {
-            GameInvite::Response(InviteResponse::Accept) => buf.extend_from_slice(&[0x01, 0x01]),
-            GameInvite::Response(InviteResponse::Decline) => buf.extend_from_slice(&[0x01, 0x00]),
-            GameInvite::Response(InviteResponse::DeclineParty(code)) => {
-                buf.put_u8(2);
+            GameInvite::Response(InviteResponse::Answer(answer)) => {
+                buf.extend_from_slice(&[0x01, answer]);
+            }
+            GameInvite::Response(InviteResponse::Refusal { result, code }) => {
+                buf.put_u8(result);
                 buf.put_u16_le(code);
             }
             // Round-trip only: the client never sends a petition.
@@ -5257,7 +5283,7 @@ mod test {
         // exchange (1), uid 0x0001_60AA, no setup byte
         let body = Bytes::from_static(&[0x01, 0xAA, 0x60, 0x01, 0x00]);
         let GameInvite::Petition(p) = GameInvite::try_from(body).unwrap() else {
-            panic!("decoding always yields a petition")
+            panic!("five bytes are a petition")
         };
         assert_eq!(p.petition, PETITION_EXCHANGE);
         assert_eq!(p.unique_id, 0x0001_60AA);
@@ -5307,16 +5333,62 @@ mod test {
     /// session. A party decline carries the code of its petition.
     #[test]
     fn invite_responses_serialize_to_the_original_bytes() {
-        let accept: Bytes = GameInvite::Response(InviteResponse::Accept).into();
+        let accept: Bytes = GameInvite::Response(InviteResponse::ACCEPT).into();
         assert_eq!(&accept[..], &[0x01, 0x01]);
-        let decline: Bytes = GameInvite::Response(InviteResponse::Decline).into();
+        let decline: Bytes = GameInvite::Response(InviteResponse::DECLINE).into();
         assert_eq!(&decline[..], &[0x01, 0x00]);
         let creation: Bytes =
-            GameInvite::Response(InviteResponse::DeclineParty(PARTY_CREATION_REFUSED)).into();
+            GameInvite::Response(InviteResponse::decline_party(PARTY_CREATION_REFUSED)).into();
         assert_eq!(&creation[..], &[0x02, 0x0C, 0x2C]);
         let join: Bytes =
-            GameInvite::Response(InviteResponse::DeclineParty(PARTY_JOIN_REFUSED)).into();
+            GameInvite::Response(InviteResponse::decline_party(PARTY_JOIN_REFUSED)).into();
         assert_eq!(&join[..], &[0x02, 0x17, 0x2C]);
+    }
+
+    /// C->S decodes back to the answer it was encoded from, byte for byte.
+    #[test]
+    fn invite_responses_decode_as_answers() {
+        use crate::judge::{judge, Verdict};
+        for (body, answer) in [
+            (&[0x01, 0x01][..], InviteResponse::ACCEPT),
+            (&[0x01, 0x00][..], InviteResponse::DECLINE),
+        ] {
+            let decoded = GameInvite::try_from(Bytes::copy_from_slice(body)).unwrap();
+            assert_eq!(decoded, GameInvite::Response(answer));
+            assert_eq!(judge(0x3080, body), Verdict::Exact);
+        }
+    }
+
+    /// A party decline carries its code: `02 0C 2C` and `02 17 2C`.
+    #[test]
+    fn a_party_decline_decodes_with_its_code() {
+        use crate::judge::{judge, Verdict};
+        for code in [PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED] {
+            let answer = GameInvite::Response(InviteResponse::decline_party(code));
+            let body: Bytes = answer.clone().into();
+            assert_eq!(GameInvite::try_from(body.clone()).unwrap(), answer);
+            assert_eq!(judge(0x3080, &body), Verdict::Exact);
+        }
+    }
+
+    /// `01` and any answer byte decodes with the byte kept, and any other
+    /// result byte with its code, as the original's server reads them
+    /// [F OpenVSRO, 3fd41c714]; the client sends none of these.
+    #[test]
+    fn any_answer_byte_or_result_decodes() {
+        use crate::judge::{judge, Verdict};
+        let refusal = InviteResponse::Refusal {
+            result: 0,
+            code: 0x2C0C,
+        };
+        for (body, answer) in [
+            (&[0x01, 0x02][..], InviteResponse::Answer(2)),
+            (&[0x00, 0x0C, 0x2C][..], refusal),
+        ] {
+            let decoded = GameInvite::try_from(Bytes::copy_from_slice(body)).unwrap();
+            assert_eq!(decoded, GameInvite::Response(answer));
+            assert_eq!(judge(0x3080, body), Verdict::Exact);
+        }
     }
 
     /// The four funnel requests are a bare target uid.
