@@ -87,7 +87,8 @@ extra cargo invocation with different flags or features can mean another full Be
 | **Proprietary** | "Silkroad Origin" mobile remake data | Static inspection of a user-supplied install only; never redistribute, never commit; **not** v1.188 ground truth |
 
 - `CONTRIBUTING.md` is the source of truth for this table; keep the two in step.
-- Ported code opens with a header line naming repository, commit, file and licence, and
+- Ported code opens with a header line `// Herkunft: <repository>, <commit>, <file>; Lizenz: <licence>`
+  (checked by `scripts/check_provenance.py`), and
   still keeps out what "What must not enter the repository" lists (the original's
   addresses, hooks and decompiled text, SRO_DevKit's included). A header line naming a
   class of the original takes a deliberate line in `FOREIGN_SOURCES`
