@@ -583,21 +583,22 @@ fn dxt1_has_alpha(data: &[u8], width: u32, height: u32) -> bool {
     })
 }
 
+/// The `bits`-wide UNORM channel at `shift` of a packed texel, as 8 bits.
+/// UNORM reads `v` as `v / (2^bits - 1)`, so 0 is 0.0 and the top value 1.0
+/// at every width; in 8 bits that is `v * 255 / (2^bits - 1)`, truncated (at
+/// most one level under the exact value). Every packed format here decodes
+/// through this one rule rather than a shift of its own.
+fn unorm8(word: u16, shift: u32, bits: u32) -> u8 {
+    let max = (1u32 << bits) - 1;
+    (((u32::from(word) >> shift) & max) * 255 / max) as u8
+}
+
 /// The RGB half of a BC1/BC2 block: the four-entry color palette and the
 /// packed 2-bit texel indices. `punch_through` is BC1's `color0 <= color1`
 /// mode, in which the fourth palette entry is transparent black; BC2 always
 /// stores its alpha separately and never uses it.
 fn bc_color_block(block: &[u8], punch_through: bool) -> ([[u8; 4]; 4], u32) {
-    let expand = |c: u16| -> [u8; 3] {
-        let r = ((c >> 11) & 0x1f) as u32;
-        let g = ((c >> 5) & 0x3f) as u32;
-        let b = (c & 0x1f) as u32;
-        [
-            (r * 255 / 31) as u8,
-            (g * 255 / 63) as u8,
-            (b * 255 / 31) as u8,
-        ]
-    };
+    let expand = |c: u16| -> [u8; 3] { [unorm8(c, 11, 5), unorm8(c, 5, 6), unorm8(c, 0, 5)] };
     let c0 = u16::from_le_bytes([block[0], block[1]]);
     let c1 = u16::from_le_bytes([block[2], block[3]]);
     let idx = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
@@ -812,13 +813,13 @@ pub fn r5g6b5_to_rgba8(bytes: &[u8]) -> Vec<u8> {
         // r5g6b5 =>
         //   r      g     b
         // 00000 000|000 00000
-        let r = ((word & 0b11111_000000_00000) >> 8) | 0b00000111;
-        let g = ((word & 0b00000_111111_00000) >> 3) | 0b00000111;
-        let b = ((word & 0b00000_000000_11111) << 3) | 0b00000111;
+        let r = unorm8(word, 11, 5);
+        let g = unorm8(word, 5, 6);
+        let b = unorm8(word, 0, 5);
 
-        out.push(r as u8);
-        out.push(g as u8);
-        out.push(b as u8);
+        out.push(r);
+        out.push(g);
+        out.push(b);
         out.push(0xff as u8);
 
         i += 2;
@@ -835,14 +836,14 @@ pub fn a4r4g4b4_to_rgba8(bytes: &[u8]) -> Vec<u8> {
         let word = u16::from_le_bytes([chunk[0], chunk[1]]);
         // a    r    g    b
         // 0000 0000 0000 0000
-        let a = ((word >> 12) & 0xF) as u8;
-        let r = ((word >> 8) & 0xF) as u8;
-        let g = ((word >> 4) & 0xF) as u8;
-        let b = (word & 0xF) as u8;
-        out.push(r * 0x11);
-        out.push(g * 0x11);
-        out.push(b * 0x11);
-        out.push(a * 0x11);
+        let a = unorm8(word, 12, 4);
+        let r = unorm8(word, 8, 4);
+        let g = unorm8(word, 4, 4);
+        let b = unorm8(word, 0, 4);
+        out.push(r);
+        out.push(g);
+        out.push(b);
+        out.push(a);
     }
     out
 }
@@ -854,13 +855,12 @@ pub fn x1r5g5b5_to_rgba8(bytes: &[u8]) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len() * 2);
     for chunk in bytes.chunks_exact(2) {
         let word = u16::from_le_bytes([chunk[0], chunk[1]]);
-        let r = (((word >> 10) & 0x1F) as u8) << 3;
-        let g = (((word >> 5) & 0x1F) as u8) << 3;
-        let b = ((word & 0x1F) as u8) << 3;
-        // replicate the top 3 bits into the low ones so 0x1F maps to 0xFF
-        out.push(r | (r >> 5));
-        out.push(g | (g >> 5));
-        out.push(b | (b >> 5));
+        let r = unorm8(word, 10, 5);
+        let g = unorm8(word, 5, 5);
+        let b = unorm8(word, 0, 5);
+        out.push(r);
+        out.push(g);
+        out.push(b);
         out.push(0xFF);
     }
     out
@@ -916,13 +916,13 @@ pub fn a1r5g5b5_to_rgba8(bytes: &[u8]) -> Vec<u8> {
         } else {
             0x00
         };
-        let r = ((word & 0b0_11111_00000_00000) >> 7) | 0b00000111;
-        let g = ((word & 0b0_00000_11111_00000) >> 2) | 0b00000111;
-        let b = ((word & 0b0_00000_00000_11111) << 3) | 0b00000111;
+        let r = unorm8(word, 10, 5);
+        let g = unorm8(word, 5, 5);
+        let b = unorm8(word, 0, 5);
 
-        out.push(r as u8);
-        out.push(g as u8);
-        out.push(b as u8);
+        out.push(r);
+        out.push(g);
+        out.push(b);
         out.push(a as u8);
 
         i += 2;
@@ -1508,6 +1508,41 @@ mod tests {
         let rgba = x1r5g5b5_to_rgba8(&bytes);
         assert_eq!(&rgba[0..4], &[255, 255, 255, 255]);
         assert_eq!(&rgba[4..8], &[255, 255, 255, 255]);
+    }
+
+    fn texels(words: &[u16]) -> Vec<u8> {
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    /// 5- and 6-bit channels take the UNORM rule the BC1 endpoints use: 0 -> 0,
+    /// the top value -> 255, 16 of 31 -> 131. Filling the low bits with ones
+    /// instead would lift black to 7 and, in R5G6B5, hide green's lowest bit.
+    #[test]
+    fn r5g6b5_expands_each_channel_by_the_unorm_rule() {
+        // black, white, r = b = 16 with green 32 of 63, green 1 of 63 alone
+        let rgba = r5g6b5_to_rgba8(&texels(&[0x0000, 0xFFFF, 0x8410, 0x0020]));
+        assert_eq!(&rgba[0..4], &[0, 0, 0, 255]);
+        assert_eq!(&rgba[4..8], &[255, 255, 255, 255]);
+        assert_eq!(&rgba[8..12], &[131, 129, 131, 255]);
+        assert_eq!(&rgba[12..16], &[0, 4, 0, 255]);
+    }
+
+    #[test]
+    fn a1r5g5b5_expands_each_channel_by_the_unorm_rule() {
+        // opaque black, opaque white, opaque r = g = b = 16
+        let rgba = a1r5g5b5_to_rgba8(&texels(&[0x8000, 0xFFFF, 0xC210]));
+        assert_eq!(&rgba[0..4], &[0, 0, 0, 255]);
+        assert_eq!(&rgba[4..8], &[255, 255, 255, 255]);
+        assert_eq!(&rgba[8..12], &[131, 131, 131, 255]);
+    }
+
+    #[test]
+    fn x1r5g5b5_expands_each_channel_by_the_unorm_rule() {
+        // black, white, r = g = b = 16
+        let rgba = x1r5g5b5_to_rgba8(&texels(&[0x0000, 0x7FFF, 0x4210]));
+        assert_eq!(&rgba[0..4], &[0, 0, 0, 255]);
+        assert_eq!(&rgba[4..8], &[255, 255, 255, 255]);
+        assert_eq!(&rgba[8..12], &[131, 131, 131, 255]);
     }
 
     /// P8 indexes a 1024-byte BGRA palette that precedes the index plane.
