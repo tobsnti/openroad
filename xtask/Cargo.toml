@@ -1,0 +1,15 @@
+[package]
+name = "xtask"
+version.workspace = true
+publish = false
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Repository tasks: `cargo xtask layers` checks the crate layers."
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
