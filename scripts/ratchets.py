@@ -10,7 +10,8 @@ ceiling is higher than in `<basis>:scripts/ratchets.toml` or an entry is gone.
 it and expects green.
 
 Fields: name, gruppe, glob (one pattern or a list), regex, ohne (exclude globs), bis_testmodul (count
-only the text before the first `#[cfg(test)]`), grenze, ziel, herkunft,
+only the text before the first `#[cfg(test)] mod`), je_datei (one count per file
+whose whole text matches, instead of one per match), grenze, ziel, herkunft,
 pflanze = { datei, zeile } (a file that matches the glob and a line that
 matches the regex; used by the self-test).
 
@@ -27,6 +28,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TOML = Path(__file__).with_name("ratchets.toml")
 SHOWN = 20
+# A `#[cfg(test)]` on a lone const or fn is not the end of the code.
+TEST_MODULE = re.compile(r"#\[cfg\(test\)\]\s*(?:pub(?:\([a-z]+\))?\s+)?mod\b")
 REQUIRED = ("name", "glob", "regex", "grenze", "ziel", "herkunft", "pflanze")
 
 
@@ -142,7 +145,11 @@ def count(root: Path, ratchet: dict, files: list[str]) -> list[tuple[str, int]]:
             continue
         text = data.decode(errors="replace")
         if ratchet.get("bis_testmodul"):
-            text = text.split("#[cfg(test)]", 1)[0]
+            text = TEST_MODULE.split(text, 1)[0]
+        if ratchet.get("je_datei"):
+            if pattern.search(text):
+                hits.append((path, 1))
+            continue
         for number, line in enumerate(text.splitlines(), 1):
             hits += [(path, number)] * len(pattern.findall(line))
     return hits
