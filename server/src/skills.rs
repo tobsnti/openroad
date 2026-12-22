@@ -6,6 +6,7 @@ use packets::agent::ingame::{CharacterPointsUpdate, MasteryLearnResponse, SkillL
 use packets::Packet;
 use sro_textdata::skilldata::SkillDataRow;
 
+use crate::progress;
 use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{Phase, Reason, SessionId, World};
@@ -41,7 +42,9 @@ const MASTERY_TOTAL: u32 = 330;
 /// 0x70A2: one more level for a mastery of the character's. It must not pass
 /// the character's level nor the total, and it costs leveldata column 2 of the
 /// new level [F aegiscore, 076c63663]. On success the client hears its SP left
-/// (0x304E 2), then `01` with the mastery and its new level. The original
+/// (0x304E 2), then `01` with the mastery and its new level, and then its
+/// values (0x303D), which the weapon's mastery changes; a refusal sends no
+/// values [V original server]. The original
 /// client asks for one level (7 of 7) [V capture, peer original client]; a
 /// request for more is refused unread, because the original raises one level
 /// for it and takes the SP of all [V original server].
@@ -99,7 +102,13 @@ pub(crate) fn raise_mastery(
         }
         Err(code) => MasteryLearnResponse::Failure(code),
     };
+    let ok = matches!(answer, MasteryLearnResponse::Success { .. });
     world.send(session, Packet::MasteryLearnResponse(answer));
+    if ok {
+        let c = &world.player(uid).expect("still in the game").character;
+        let values = progress::values(c, world.refdata());
+        world.send(session, Packet::CharacterStatsUpdate(values));
+    }
     Ok(())
 }
 

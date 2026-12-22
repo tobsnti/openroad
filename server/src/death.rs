@@ -64,6 +64,7 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     player.dead = true;
     (player.walk, player.attack, player.queued, player.pickup) = (None, None, None, None);
     player.scroll_due = None;
+    player.cures.clear();
     let at = player.character.position;
     player.character.died_at = Some(Position { heading: 0, ..at });
     let died = CharacterDied { death_cause: CAUSE };

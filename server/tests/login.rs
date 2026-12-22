@@ -220,17 +220,19 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
     assert_eq!(info.skills, Some(vec![known]));
 
     world.receive(s, 0x3012, Bytes::new());
-    // Then only the character's values: no items yet, the maximum HP and MP
-    // of level 10 with STR and INT 29, which the stored 489 enters as.
+    // Then only the character's values: with no items the attack of bare
+    // hands (29 * 30.6 % to 29 * 34.2 % and 29 * 49 % to 29 * 54.8 %), hit and
+    // parry of level 10, and the maximum HP and MP of level 10 with STR and
+    // INT 29, which the stored 489 enters as.
     let values = CharacterStatsUpdate {
-        phys_attack_min: 0,
-        phys_attack_max: 0,
-        mag_attack_min: 0,
-        mag_attack_max: 0,
+        phys_attack_min: 8,
+        phys_attack_max: 9,
+        mag_attack_min: 14,
+        mag_attack_max: 15,
         phys_defense: 0,
         mag_defense: 0,
-        hit_rate: 0,
-        parry_rate: 0,
+        hit_rate: 20,
+        parry_rate: 20,
         max_hp: 346,
         max_mp: 346,
         strength: 29,

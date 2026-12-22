@@ -9,9 +9,10 @@ use packets::agent::entity_spawn::{
     parse_group_spawn, parse_single_spawn, Interaction, SingleTail, SpawnKind, SpawnedEntity,
 };
 use packets::agent::ingame::{
-    ActionCommand, ActionKind, ActionTarget, CharacterPointsUpdate, CharacterStatsUpdate,
-    EntityBarsUpdate, HitEffect, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
-    ReceiveExperience, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_LEVEL_UP,
+    ActionCommand, ActionKind, ActionTarget, BuffAdd, BuffRemove, CharacterPointsUpdate,
+    CharacterStatsUpdate, EntityBarsUpdate, HitEffect, ObjectActionRequest, ObjectActionResponse,
+    ObjectActionUpdate, ReceiveExperience, SkillEnd, BARS_FLAG_HP, BARS_FLAG_MP,
+    BARS_SOURCE_LEVEL_UP, BARS_SOURCE_REGEN,
 };
 use packets::agent::prelude::{
     AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, InventoryOperationRequest,
@@ -23,6 +24,7 @@ use packets::region::{sector, REGION_SIZE};
 use packets::Packet;
 use server::refdata::RefData;
 use server::store::{login, Character, Item, MemoryStore, Position, Storage, Store};
+use server::tick::STEPS_PER_SECOND;
 use server::world::{Phase, Point, SessionId, World};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::itemdata::ItemData;
@@ -148,24 +150,38 @@ const MONSTERPOS: &str = "1933\t25000\t900.0\t0.0\t1400.0\r\n\
 
 /// The monsters' characterdata rows with the values of the user's data:
 /// MOB_CH_MANGNYANG, a normal monster (1/2/1, rarity 0, level 1, speeds 8
-/// and 22, 54 HP, 24 EXP), and MOB_CH_TIGERWOMAN, a unique (rarity 3, level
-/// 20, speeds 20 and 90, 598720 HP, 451200 EXP).
+/// and 22, 54 HP, 24 EXP, PD 7, PAR 1, ER 27), and MOB_CH_TIGERWOMAN, a
+/// unique (rarity 3, level 20, speeds 20 and 90, 598720 HP, 451200 EXP, PD
+/// 42, PAR 20, ER 65).
 fn monster_rows() -> String {
     let row = |id: &str,
                (rarity, level): (&str, &str),
                (walk, run): (&str, &str),
-               hp: &str,
-               exp: &str| {
+               (hp, exp): (&str, &str),
+               (pd, par, er): (&str, &str, &str)| {
         let mut row = vec![String::from("0"); 80];
         (row[1], row[9], row[10], row[11], row[12]) =
             (id.into(), "1".into(), "2".into(), "1".into(), "1".into());
         (row[15], row[46], row[47], row[59]) = (rarity.into(), walk.into(), run.into(), hp.into());
         (row[57], row[79]) = (level.into(), exp.into());
+        (row[71], row[73], row[75]) = (pd.into(), par.into(), er.into());
         row.join("\t")
     };
     let rows = [
-        row("1933", ("0", "1"), ("8", "22"), "54", "24"),
-        row("1954", ("3", "20"), ("20", "90"), "598720", "451200"),
+        row(
+            "1933",
+            ("0", "1"),
+            ("8", "22"),
+            ("54", "24"),
+            ("7", "1", "27"),
+        ),
+        row(
+            "1954",
+            ("3", "20"),
+            ("20", "90"),
+            ("598720", "451200"),
+            ("42", "20", "65"),
+        ),
     ];
     rows.join("\n")
 }
@@ -193,12 +209,21 @@ fn send(world: &mut World, session: SessionId, packet: Packet) {
 }
 
 /// Hero in the game; what the session was sent before 0x3012 is dropped.
-fn enter((world, store): &mut (World, Arc<MemoryStore>)) -> (SessionId, u32) {
-    let account = login(store.as_ref(), "a", "a").unwrap();
+fn enter(shard: &mut (World, Arc<MemoryStore>)) -> (SessionId, u32) {
+    enter_as(shard, "a", "Hero")
+}
+
+/// The character `name` of account `user` in the game, as [`enter`].
+fn enter_as(
+    (world, store): &mut (World, Arc<MemoryStore>),
+    user: &str,
+    name: &str,
+) -> (SessionId, u32) {
+    let account = login(store.as_ref(), user, user).unwrap();
     let token = world
         .admit(
             account,
-            "a",
+            user,
             store.characters(account),
             store.storage(account),
         )
@@ -206,7 +231,7 @@ fn enter((world, store): &mut (World, Arc<MemoryStore>)) -> (SessionId, u32) {
     let s = world.connect();
     let login = AgentLoginRequest {
         token,
-        username: "a".to_owned(),
+        username: user.to_owned(),
         password: String::new(),
         content_id: 22,
         mac_address: [0; 6],
@@ -214,13 +239,13 @@ fn enter((world, store): &mut (World, Arc<MemoryStore>)) -> (SessionId, u32) {
     send(world, s, Packet::AgentLoginRequest(login));
     world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
     let join = CharacterJoinRequest {
-        character_name: "Hero".to_owned(),
+        character_name: name.to_owned(),
     };
     send(world, s, Packet::CharacterJoinRequest(join));
     world.take_frames(s);
     world.receive(s, 0x3012, Bytes::new());
     let Some(Phase::Game { uid, .. }) = world.phase(s) else {
-        panic!("Hero is in the game");
+        panic!("{name} is in the game");
     };
     (s, uid)
 }
@@ -855,10 +880,16 @@ fn row(width: usize, values: &[(usize, &str)]) -> String {
     row.join("\t")
 }
 
-/// `hero` with the bench's sword, in a world of `refdata` and the sword and
-/// the basic attacks of the fist and the sword as the user's data holds them
-/// (itemdata_5000.txt:1683, skilldata_5000.txt:1 and :2).
-fn armed(mut refdata: RefData, hero: Character) -> (World, Arc<MemoryStore>) {
+/// `hero` with the bench's sword, in a world of `refdata` and the sword (its
+/// attack and CHR) and the basic attacks of the fist and the sword as the
+/// user's data holds them (itemdata_5000.txt:1683, skilldata_5000.txt:1 and :2).
+fn armed(refdata: RefData, hero: Character) -> (World, Arc<MemoryStore>) {
+    armed_all(refdata, vec![("a", hero)])
+}
+
+/// [`armed`] for the characters of several accounts, each account's password
+/// its name.
+fn armed_all(mut refdata: RefData, heroes: Vec<(&str, Character)>) -> (World, Arc<MemoryStore>) {
     let sword = [
         (1, "3632"),
         (9, "3"),
@@ -868,9 +899,12 @@ fn armed(mut refdata: RefData, hero: Character) -> (World, Arc<MemoryStore>) {
         (94, "6"),
     ];
     let white = [(95, "15"), (96, "16"), (97, "16"), (98, "18")];
-    refdata.add_items(&row(160, &[&sword[..], &white[..]].concat()));
+    let chr = [(116, "3"), (117, "15")];
+    refdata.add_items(&row(160, &[&sword[..], &white[..], &chr[..]].concat()));
     let basic = |id, code, duration, weapons: [&'static str; 2], params: &[&'static str]| {
         let mut values = vec![(1, id), (3, code), (7, "1"), (8, "2"), (13, duration)];
+        // Both rows hold their duration as their reuse delay too.
+        values.push((14, duration));
         values.extend([(50, weapons[0]), (51, weapons[1]), (57, "255")]);
         values.extend(params.iter().enumerate().map(|(at, p)| (69 + at, *p)));
         row(119, &values)
@@ -892,11 +926,13 @@ fn armed(mut refdata: RefData, hero: Character) -> (World, Arc<MemoryStore>) {
         &sword_base,
     ));
     let mut store = MemoryStore::default();
-    let armed = Character {
-        equipment: vec![(6, 3632)],
-        ..hero
-    };
-    store.add_account("a", "a", vec![armed]);
+    for (user, hero) in heroes {
+        let armed = Character {
+            equipment: vec![(6, 3632)],
+            ..hero
+        };
+        store.add_account(user, user, vec![armed]);
+    }
     let store = Arc::new(store);
     (World::seeded(store.clone(), refdata, 19), store)
 }
@@ -940,8 +976,10 @@ fn fight(select: bool) -> (Vec<(u64, u16, Packet)>, u32, u32) {
 
 /// The hero selects the Mangnyang next to it and attacks it with the sword.
 /// It is answered `01 01`; a swing every 39 steps (1200 ms and the pause)
-/// lands two hits, each in the span the sword's rows give, and the client
-/// that selected the Mangnyang is told the HP left after each. The hit that
+/// lands two hits of 3 each, or 6 to 7 for a critical one, which the sword's
+/// CHR makes happen (the damage rules for level 10 with an attack of 15 to 16
+/// and HR 20 on the level 1 Mangnyang), and the client that selected the
+/// Mangnyang is told the HP left after each. The hit that
 /// kills carries 0x80 and one after it lands on nothing (arm 8); the death
 /// follows (0x30BF `00 02`) with the Mangnyang's EXP (0x3056), and the end of
 /// that swing ends the attack.
@@ -950,9 +988,7 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
     let (seen, hero, mob) = fight(true);
     let started = ObjectActionResponse::Started { queue_len: 1 };
     assert!(matches!(&seen[0], (0, _, Packet::ObjectActionResponse(r)) if *r == started));
-    let share = |attack: f32| (attack * 60.0 / 100.0).round() as u32;
-    let span = share(15.0)..=share(16.0);
-    let (mut hp, mut swings) = (54u32, Vec::new());
+    let (mut hp, mut swings, mut criticals) = (54u32, Vec::new(), 0);
     let (mut died, mut gained) = (None, 0);
     for (step, opcode, packet) in &seen[1..] {
         match packet {
@@ -969,7 +1005,9 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
                 for hit in &d.entities[0].hits {
                     match hit.effect {
                         HitEffect::Damage { value, .. } => {
+                            let span = if value.is_critical() { 6..=7 } else { 3..=3 };
                             assert!(hp > 0 && span.contains(&value.amount), "{value:?}");
+                            criticals += usize::from(value.is_critical());
                             hp = hp.saturating_sub(value.amount);
                             assert_eq!(hit.killing_blow, hp == 0);
                         }
@@ -991,8 +1029,10 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
                 died = Some(*step);
             }
             Packet::ReceiveExperience(exp) => {
+                // Level 10 against the level 1 Mangnyang gives the least, 1
+                // EXP; without leveldata there is no SP-EXP.
                 let read = (exp.exp_origin, exp.experience, exp.sp_exp, exp.flags);
-                assert_eq!((read, exp.stat_points), ((mob, 24, 24, 0), None));
+                assert_eq!((read, exp.stat_points), ((mob, 1, 0, 0), None));
                 assert_eq!(Some(*step), died);
                 gained += 1;
             }
@@ -1003,12 +1043,106 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
         }
     }
     assert_eq!((hp, gained), (0, 1));
+    assert!(criticals > 0);
     let numbered: Vec<u32> = swings.iter().map(|s| s.1).collect();
     assert_eq!(numbered, (1..=swings.len() as u32).collect::<Vec<_>>());
     assert!(
         swings.windows(2).all(|w| w[1].0 - w[0].0 == 39),
         "{swings:?}"
     );
+}
+
+/// The hero, who selected MOB_TK_BONEGENERAL next to it, attacks it with the
+/// sword. The monster has the values of the user's data
+/// (characterdata_5000.txt:1640: level 80, 14614 HP, PD 838, PAR 80, ER 157)
+/// but its BR, which is `br`. The world, the session and the monster's uid.
+fn blocker(br: &str) -> (World, SessionId, u32) {
+    let mut refdata = hero_model();
+    let model = [(1, "3809"), (9, "1"), (10, "2"), (11, "1"), (12, "1")];
+    let values = [
+        (57, "80"),
+        (59, "14614"),
+        (71, "838"),
+        (73, "80"),
+        (75, "157"),
+        (76, br),
+    ];
+    refdata.add_characters(&row(80, &[&model[..], &values[..]].concat()));
+    refdata.add_npcs("3809\t25000\t979.0\t0.0\t1419.0\r\n");
+    let mut shard = armed(refdata, hero());
+    let (s, _) = enter(&mut shard);
+    let mut world = shard.0;
+    let mob = world.monsters().next().unwrap().0;
+    let select = SelectEntityRequest { unique_id: mob };
+    send(&mut world, s, Packet::SelectEntityRequest(select));
+    frames(&mut world, s);
+    send(&mut world, s, attack(mob));
+    (world, s, mob)
+}
+
+/// MOB_TK_BONEGENERAL with its BR of 20 (characterdata_5000.txt:1640) blocks
+/// the hero's hits by its BR: one in five, drawn from a counter as a critical
+/// is, so 40 of the first 200 give or take one. A blocked hit is arm 2 alone,
+/// and the HP the selecting client is told, after each swing that took some
+/// off, drops by the other hits only.
+#[test]
+fn a_monster_blocks_one_hit_in_a_hundred_over_its_br() {
+    let (mut world, s, _) = blocker("20");
+    let (mut hp, mut hits, mut blocked) = (14614u32, 0, 0);
+    let (mut hurt, mut told) = (0, 0);
+    while hits < 200 {
+        for (op, body) in frames(&mut world, s) {
+            match Packet::deserialize(op, body).unwrap() {
+                Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+                    kind: ActionKind::Attack { damage: Some(d) },
+                    ..
+                }) => {
+                    let before = hp;
+                    for hit in &d.entities[0].hits {
+                        match hit.effect {
+                            HitEffect::Damage { value, .. } => hp -= value.amount,
+                            HitEffect::NoPayload { arm: 2 } => blocked += 1,
+                            other => panic!("{other:?}"),
+                        }
+                        assert!(!hit.killing_blow);
+                        hits += 1;
+                    }
+                    hurt += usize::from(hp != before);
+                }
+                Packet::EntityBarsUpdate(bars) => {
+                    assert_eq!(bars.hp, Some(hp));
+                    told += 1;
+                }
+                _ => {}
+            }
+        }
+        world.step();
+    }
+    assert!((39..=41).contains(&blocked), "{blocked} of {hits}");
+    assert_eq!(told, hurt);
+}
+
+/// A swing whose hits the monster all blocks leaves its HP as it was, and the
+/// selecting client is not told it again (no 0x3057) [V original server].
+/// With a BR of 100 every hit is blocked.
+#[test]
+fn a_swing_blocked_whole_tells_no_hp() {
+    let (mut world, s, mob) = blocker("100");
+    let mut swings = 0;
+    for _ in 0..200 {
+        for (op, body) in frames(&mut world, s) {
+            match Packet::deserialize(op, body).unwrap() {
+                Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+                    kind: ActionKind::Attack { damage: Some(_) },
+                    ..
+                }) => swings += 1,
+                Packet::EntityBarsUpdate(bars) if bars.unique_id == mob => panic!("{bars:?}"),
+                _ => {}
+            }
+        }
+        world.step();
+    }
+    assert!(swings >= 5, "{swings}");
 }
 
 /// A client that has not selected the monster is not told its HP.
@@ -1119,6 +1253,643 @@ fn a_request_during_a_swing_waits_behind_it() {
     assert_eq!(target, second);
 }
 
+/// An attack's target is checked when the attack starts, not when it is asked
+/// for [F OpenVSRO, 3fd41c714]. Asked for again during the swing that killed
+/// it, the Mangnyang waits (`01 02`); when the swing ends, the request starts
+/// (`02 01`), is refused for the target (0xB070 `02 06 30`) and ends (`02
+/// 00`), as on the vSRO server (`packet_dump/0xb070.log:531`) [V capture, peer
+/// vSRO]. Asked for twice while its body lies, the first is answered `01 01`
+/// and the second waits; each is refused so in the next step, the first
+/// ending with `02 01`, as one request waits behind it [F OpenVSRO,
+/// 3fd41c714]. When the body is gone, it is the same.
+#[test]
+fn an_attack_is_checked_for_its_target_when_it_starts() {
+    let mut shard = armed_at("1933\t25000\t979.0\t0.0\t1419.0\r\n");
+    let (s, _) = enter(&mut shard);
+    let world = &mut shard.0;
+    let mob = world.monsters().next().unwrap().0;
+    frames(world, s);
+    send(world, s, attack(mob));
+    let died = (0..60 * 30).find(|_| {
+        world.step();
+        frames(world, s).iter().any(|f| f.0 == 0x30BF)
+    });
+    assert!(died.is_some());
+    let b074 = |body: &'static [u8]| (0xB074, Bytes::from_static(body));
+    let refused = [(0xB070, Bytes::from_static(&[2, 6, 0x30])), b074(&[2, 0])];
+    send(world, s, attack(mob));
+    assert_eq!(frames(world, s), [b074(&[1, 2])]);
+    for _ in 0..38 {
+        world.step();
+    }
+    assert_eq!(frames(world, s), []);
+    world.step();
+    let waited = [&[b074(&[2, 1])][..], &refused].concat();
+    assert_eq!(frames(world, s), waited);
+    send(world, s, attack(mob));
+    send(world, s, attack(mob));
+    assert_eq!(frames(world, s), [b074(&[1, 1]), b074(&[1, 2])]);
+    world.step();
+    assert_eq!(frames(world, s), [refused[0].clone(), b074(&[2, 1])]);
+    world.step();
+    assert_eq!(frames(world, s), refused);
+    for _ in 0..150 {
+        world.step();
+    }
+    frames(world, s);
+    assert!(world.monster(mob).is_none());
+    send(world, s, attack(mob));
+    assert_eq!(frames(world, s), [b074(&[1, 1])]);
+    world.step();
+    assert_eq!(frames(world, s), refused);
+}
+
+/// The sword's SKILL_CH_SWORD_SMASH_A_01, the three steps of
+/// SKILL_CH_SWORD_CHAIN_A, SMASH_B_01 and SMASH_D_01, and the spear's
+/// SKILL_CH_SPEAR_PIERCE_A_01, in the columns the server reads of the user's
+/// rows (skilldata_5000.txt:3, :6 to :8, :4 and :41, skilldata_10000.txt:2128):
+/// id, code, chain, cast, duration, reuse, weapons, MP, 'att' share and adds,
+/// Action_Overlap.
+const SKILLS: &str = "3\tSKILL_CH_SWORD_SMASH_A_01\t0\t411\t1022\t3000\t2\t3\t19\t143\t15\t18\t33554432\n\
+                      6\tSKILL_CH_SWORD_CHAIN_A_1S_01\t7\t0\t428\t8000\t2\t3\t32\t30\t18\t22\t0\n\
+                      7\tSKILL_CH_SWORD_CHAIN_A_2S_01\t8\t0\t612\t0\t2\t3\t0\t53\t18\t22\t0\n\
+                      8\tSKILL_CH_SWORD_CHAIN_A_3S_01\t0\t0\t993\t0\t2\t3\t0\t120\t18\t22\t0\n\
+                      4\tSKILL_CH_SWORD_SMASH_B_01\t0\t500\t1100\t3000\t2\t3\t91\t160\t64\t78\t50331648\n\
+                      7128\tSKILL_CH_SWORD_SMASH_D_01\t7140\t294\t834\t3000\t2\t3\t550\t113\t351\t429\t33554432\n\
+                      41\tSKILL_CH_SPEAR_PIERCE_A_01\t0\t568\t1032\t4000\t4\t5\t29\t160\t18\t23\t285212672";
+
+/// The hero, who learned `skills` and has `mp`, holds the sword next to the
+/// Tiger Woman (10 units east), in a world with [`SKILLS`]. Its session and
+/// uid, and the Tiger Woman's uid.
+fn skilled(skills: Vec<u32>, mp: u32) -> (World, SessionId, u32, u32) {
+    skilled_from(SKILLS, skills, mp)
+}
+
+/// As [`skilled`], with the skill rows `rows`.
+fn skilled_from(rows: &str, skills: Vec<u32>, mp: u32) -> (World, SessionId, u32, u32) {
+    let mut refdata = monster_data("1954\t25000\t979.0\t0.0\t1419.0\r\n");
+    for line in rows.lines() {
+        let values: [&str; 13] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let [id, code, chain, casting, duration, reuse, w1, w2, cost, share, least, most, overlap] =
+            values;
+        let columns = [(1, id), (3, code), (8, "2"), (9, chain)];
+        let times = [(12, casting), (13, duration), (14, reuse), (18, overlap)];
+        let more = [(50, w1), (51, w2), (53, cost)];
+        let att = ["6386804", "5", share, least, most, share];
+        let params: Vec<_> = (69..).zip(att).collect();
+        let values = [&columns[..], &times[..], &more[..], &params[..]].concat();
+        refdata.add_skills(&row(119, &values));
+    }
+    let hero = Character {
+        skills,
+        mp,
+        ..hero()
+    };
+    let mut shard = armed(refdata, hero);
+    let (s, uid) = enter(&mut shard);
+    let mut world = shard.0;
+    let tiger = world.monsters().next().unwrap().0;
+    frames(&mut world, s);
+    (world, s, uid, tiger)
+}
+
+fn cast(skill: u32, target: u32) -> Packet {
+    let target = ActionTarget::Entity { unique_id: target };
+    let command = ActionCommand::CastSkill {
+        ref_skill_id: skill,
+        target,
+    };
+    Packet::ObjectActionRequest(ObjectActionRequest::Execute(command))
+}
+
+/// What `session` is sent over `steps` steps, decoded, with the step it came
+/// in.
+fn over(world: &mut World, session: SessionId, steps: u64) -> Vec<(u64, Packet)> {
+    let mut seen = Vec::new();
+    for step in 0..steps {
+        let sent = frames(world, session).into_iter();
+        seen.extend(sent.map(|(op, body)| (step, Packet::deserialize(op, body).unwrap())));
+        world.step();
+    }
+    seen
+}
+
+/// SMASH (411 ms cast, 1022 ms action, 19 MP) at the Tiger Woman: `01 01`,
+/// its 0xB070 without hits, and 13 steps (411 ms) later a 0xB071 of the same
+/// instance with its hit, as the hero pays the 19 MP (0x3057 from 4). The
+/// cast ends 43 steps (1433 ms) after its 0xB070 with `02 00`, and no swing
+/// follows. Asked again within its 3 s reuse (90 steps), it is refused
+/// (0xB070 `02 05 30`, 0xB074 `03 00 04 40`); after, it is taken.
+#[test]
+fn an_attack_skill_lands_its_hit_after_its_casting_time() {
+    let (mut world, s, hero, tiger) = skilled(vec![3], 1000);
+    let mp = world.player(hero).unwrap().character.mp;
+    send(&mut world, s, cast(3, tiger));
+    let (mut casts, mut lands, mut costs, mut answers) = (vec![], vec![], vec![], vec![]);
+    for (step, packet) in over(&mut world, s, 80) {
+        match packet {
+            Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+                skill_id,
+                instance,
+                kind,
+                ..
+            }) => casts.push((step, skill_id, instance, kind)),
+            Packet::SkillEnd(SkillEnd::Success {
+                instance,
+                target,
+                kind: ActionKind::Attack { damage: Some(d) },
+            }) => lands.push((step, instance, target, d.entities[0].hits.len())),
+            Packet::EntityBarsUpdate(bars) if bars.source == 4 => {
+                costs.push((step, bars.unique_id, bars.mp))
+            }
+            Packet::ObjectActionResponse(r) => answers.push((step, r)),
+            _ => {}
+        }
+    }
+    let instance = casts[0].2;
+    assert_eq!(casts, [(1, 3, instance, ActionKind::None)]);
+    assert_eq!(lands, [(14, instance, tiger, 1)]);
+    assert_eq!(costs, [(14, hero, Some(mp - 19))]);
+    let started = ObjectActionResponse::Started { queue_len: 1 };
+    let ended = ObjectActionResponse::Ended { queue_len: 0 };
+    assert_eq!(answers, [(0, started.clone()), (44, ended)]);
+    frames(&mut world, s);
+    send(&mut world, s, cast(3, tiger));
+    let cooling = (0xB070, Bytes::from_static(&[2, 5, 0x30]));
+    let refused = (0xB074, Bytes::from_static(&[3, 0, 4, 0x40]));
+    assert_eq!(frames(&mut world, s), [cooling, refused]);
+    for _ in 0..20 {
+        world.step();
+    }
+    frames(&mut world, s);
+    send(&mut world, s, cast(3, tiger));
+    assert_eq!(
+        frames(&mut world, s),
+        [(0xB074, Bytes::from_static(&[1, 1]))]
+    );
+}
+
+/// PIERCE wants a spear, and the hero holds a sword: it is refused for the
+/// weapon (0x300D). SMASH, with 10 MP of the 19 it costs, is refused for the
+/// MP (0x3004). Either comes with 0xB074 `03 00 04 40`, and nothing is cast.
+#[test]
+fn a_skill_is_refused_for_the_weapon_and_for_the_mp() {
+    let (mut world, s, _, tiger) = skilled(vec![3, 41], 10);
+    let refused = |code: u8| {
+        let update = Bytes::copy_from_slice(&[2, code, 0x30]);
+        [
+            (0xB070, update),
+            (0xB074, Bytes::from_static(&[3, 0, 4, 0x40])),
+        ]
+    };
+    send(&mut world, s, cast(41, tiger));
+    assert_eq!(frames(&mut world, s), refused(0x0D));
+    send(&mut world, s, cast(3, tiger));
+    assert_eq!(frames(&mut world, s), refused(0x04));
+    world.step();
+    let opcodes: Vec<u16> = frames(&mut world, s).iter().map(|f| f.0).collect();
+    assert!(!opcodes.contains(&0xB070), "{opcodes:x?}");
+}
+
+/// PIERCE wants a spear, and the hero holds a sword. Asked for while PIERCE
+/// cools down, it is refused for the cooldown (0x3005), which the original
+/// checks before the weapon [V original server]. As the hero cannot change
+/// weapons yet, CHAIN_A's first step chains into PIERCE here, which casts it
+/// without a request's checks.
+#[test]
+fn a_skill_is_refused_for_its_cooldown_before_the_weapon() {
+    let rows = SKILLS.replace("CHAIN_A_1S_01\t7", "CHAIN_A_1S_01\t41");
+    let (mut world, s, _, tiger) = skilled_from(&rows, vec![6, 41], 1000);
+    send(&mut world, s, cast(6, tiger));
+    let mut casts = Vec::new();
+    for (step, packet) in over(&mut world, s, 15) {
+        if let Packet::ObjectActionUpdate(ObjectActionUpdate::Success { skill_id, .. }) = packet {
+            casts.push((step, skill_id));
+        }
+    }
+    assert_eq!(casts, [(1, 6), (14, 41)]);
+    frames(&mut world, s);
+    send(&mut world, s, cast(41, tiger));
+    let cooling = (0xB070, Bytes::from_static(&[2, 5, 0x30]));
+    let refused = (0xB074, Bytes::from_static(&[3, 1, 4, 0x40]));
+    assert_eq!(frames(&mut world, s), [cooling, refused]);
+}
+
+/// SMASH A and D share group 2 (Action_Overlap 0x02000000), CHAIN_A has
+/// none. After SMASH A, D is refused for the group's cooldown (0x3005) and
+/// CHAIN_A is taken; D with its Action_ReuseDelay set to 0 is taken at once
+/// (and costing A's 19 MP, which the hero has) [V original server].
+#[test]
+fn a_skill_cools_down_with_its_group() {
+    let after_smash = |rows: &str| {
+        let (mut world, s, _, tiger) = skilled_from(rows, vec![3, 6, 7128], 1000);
+        send(&mut world, s, cast(3, tiger));
+        over(&mut world, s, 46);
+        frames(&mut world, s);
+        (world, s, tiger)
+    };
+    let taken = [(0xB074, Bytes::from_static(&[1, 1]))];
+    let (mut world, s, tiger) = after_smash(SKILLS);
+    send(&mut world, s, cast(7128, tiger));
+    let cooling = (0xB070, Bytes::from_static(&[2, 5, 0x30]));
+    let refused = (0xB074, Bytes::from_static(&[3, 0, 4, 0x40]));
+    assert_eq!(frames(&mut world, s), [cooling, refused]);
+    send(&mut world, s, cast(6, tiger));
+    assert_eq!(frames(&mut world, s), taken);
+    let free = SKILLS.replace("834\t3000\t2\t3\t550", "834\t0\t2\t3\t19");
+    let (mut world, s, tiger) = after_smash(&free);
+    send(&mut world, s, cast(7128, tiger));
+    assert_eq!(frames(&mut world, s), taken);
+}
+
+/// SMASH A, cancelled in its cast, still bars the next attack for its casting
+/// time and duration (43 steps from its 0xB070): SMASH B, of another group, is
+/// taken (`01 01`) and ends without a word (`02 00`), and a swing at the Tiger
+/// Woman waits in reach until then.
+#[test]
+fn a_cancelled_cast_still_bars_the_next_attack() {
+    let (mut world, s, _, tiger) = skilled(vec![3, 4], 1000);
+    send(&mut world, s, cast(3, tiger));
+    world.step();
+    send(
+        &mut world,
+        s,
+        Packet::ObjectActionRequest(ObjectActionRequest::Cancel),
+    );
+    world.step();
+    frames(&mut world, s);
+    send(&mut world, s, cast(4, tiger));
+    assert_eq!(
+        frames(&mut world, s),
+        [(0xB074, Bytes::from_static(&[1, 1]))]
+    );
+    world.step();
+    assert_eq!(
+        frames(&mut world, s),
+        [(0xB074, Bytes::from_static(&[2, 0]))]
+    );
+    send(&mut world, s, attack(tiger));
+    let swings: Vec<u64> = over(&mut world, s, 50)
+        .into_iter()
+        .filter(|(_, p)| matches!(p, Packet::ObjectActionUpdate(_)))
+        .map(|(step, _)| step)
+        .collect();
+    assert_eq!(swings.first(), Some(&41));
+}
+
+/// CHAIN_A at the Tiger Woman: its first step, without casting time, hits in
+/// its 0xB070 and costs 32 MP; when it ends (428 ms, 13 steps) the second
+/// step is cast, 19 steps (612 ms) later the third, each hitting in its
+/// 0xB070 and costing nothing, and 30 steps (993 ms) after the third the
+/// attack ends (`02 00`).
+#[test]
+fn a_chain_casts_its_steps_one_after_another() {
+    let (mut world, s, hero, tiger) = skilled(vec![6], 1000);
+    let mp = world.player(hero).unwrap().character.mp;
+    send(&mut world, s, cast(6, tiger));
+    let (mut casts, mut costs, mut answers) = (vec![], vec![], vec![]);
+    for (step, packet) in over(&mut world, s, 80) {
+        match packet {
+            Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+                skill_id,
+                kind: ActionKind::Attack { damage: Some(d) },
+                ..
+            }) => casts.push((step, skill_id, d.entities[0].hits.len())),
+            Packet::EntityBarsUpdate(bars) if bars.source == 4 => costs.push((step, bars.mp)),
+            Packet::ObjectActionResponse(r) => answers.push((step, r)),
+            _ => {}
+        }
+    }
+    assert_eq!(casts, [(1, 6, 1), (14, 7, 1), (33, 8, 1)]);
+    assert_eq!(costs, [(1, Some(mp - 32))]);
+    let started = ObjectActionResponse::Started { queue_len: 1 };
+    let ended = ObjectActionResponse::Ended { queue_len: 0 };
+    assert_eq!(answers, [(0, started), (63, ended)]);
+}
+
+/// With 40 MP, CHAIN_A (32 MP) is asked for while SMASH (19 MP) is cast, and
+/// waits (`01 02`). When SMASH ends (`02 01`) 21 MP are left, and the waiting
+/// CHAIN_A is checked again, as the original checks it [V original server]:
+/// it is refused for the MP (0xB070 `02 04 30`) and ends (`02 00`)
+/// [F OpenVSRO, 3fd41c714], without a cast.
+#[test]
+fn a_waiting_skill_is_checked_again_when_it_starts() {
+    let (mut world, s, _, tiger) = skilled(vec![3, 6], 40);
+    send(&mut world, s, cast(3, tiger));
+    world.step();
+    send(&mut world, s, cast(6, tiger));
+    let (mut casts, mut costs, mut answers) = (vec![], vec![], vec![]);
+    for (step, packet) in over(&mut world, s, 80) {
+        match packet {
+            Packet::ObjectActionUpdate(ObjectActionUpdate::Success { skill_id, .. }) => {
+                casts.push((step, skill_id))
+            }
+            Packet::EntityBarsUpdate(bars) if bars.source == 4 => costs.push((step, bars.mp)),
+            p @ (Packet::ObjectActionResponse(_)
+            | Packet::ObjectActionUpdate(ObjectActionUpdate::Failure { .. })) => {
+                answers.push((step, p.into_serialize()))
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(casts, [(0, 3)]);
+    assert_eq!(costs, [(13, Some(21))]);
+    let b074 = |body: &'static [u8]| (0xB074, Bytes::from_static(body));
+    let short = (0xB070, Bytes::from_static(&[2, 4, 0x30]));
+    assert_eq!(
+        answers,
+        [
+            (0, b074(&[1, 1])),
+            (0, b074(&[1, 2])),
+            (43, b074(&[2, 1])),
+            (43, short),
+            (43, b074(&[2, 0])),
+        ]
+    );
+}
+
+/// SKILL_CH_FIRE_GIGONGTA_A_01 and _A_07 and SKILL_CH_COLD_GIGONGTA_A_01 in
+/// the columns the server reads of the user's rows (skilldata_5000.txt:124,
+/// :1348 and :90): id, GroupID, level, MP and the 'att' adds. Each is a cast
+/// imbue (Activity 1, column 68 3) of 5 s ('dura' and Action_ReuseDelay) for
+/// any weapon, with Action_Overlap 1.
+const IMBUES: &str = "124\t271\t1\t52\t16\t26\n\
+                      1375\t271\t7\t132\t40\t66\n\
+                      90\t237\t1\t52\t13\t19";
+
+/// The hero, who learned [`IMBUES`] and has `mp`, holds the sword next to the
+/// Tiger Woman (10 units east), and a second character, who sees the hero,
+/// stands 10 units east of her. The hero's and the second's sessions, the
+/// hero's uid and the Tiger Woman's.
+fn imbuing(mp: u32) -> (World, [SessionId; 2], u32, u32) {
+    let mut refdata = monster_data("1954\t25000\t979.0\t0.0\t1419.0\r\n");
+    for line in IMBUES.lines() {
+        let values: [&str; 6] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let [id, group, level, cost, least, most] = values;
+        let columns = [
+            (1, id),
+            (2, group),
+            (7, level),
+            (8, "1"),
+            (14, "5000"),
+            (18, "1"),
+        ];
+        let more = [(50, "255"), (51, "255"), (53, cost), (68, "3")];
+        let params = [
+            "1685418593",
+            "5000",
+            "6386804",
+            "8",
+            "100",
+            least,
+            most,
+            "100",
+        ];
+        let params: Vec<_> = (69..).zip(params).collect();
+        refdata.add_skills(&row(119, &[&columns[..], &more[..], &params[..]].concat()));
+    }
+    let caster = Character {
+        skills: vec![124, 1375, 90],
+        mp,
+        ..hero()
+    };
+    let second = Character {
+        name: "Second".to_owned(),
+        position: Position {
+            x: 989.0,
+            ..hero().position
+        },
+        ..hero()
+    };
+    let mut shard = armed_all(refdata, vec![("a", caster), ("b", second)]);
+    let (a, uid) = enter_as(&mut shard, "a", "Hero");
+    let (b, _) = enter_as(&mut shard, "b", "Second");
+    let mut world = shard.0;
+    let tiger = world.monsters().next().unwrap().0;
+    frames(&mut world, a);
+    frames(&mut world, b);
+    (world, [a, b], uid, tiger)
+}
+
+fn imbue(skill: u32) -> Packet {
+    let command = ActionCommand::CastSkill {
+        ref_skill_id: skill,
+        target: ActionTarget::None,
+    };
+    Packet::ObjectActionRequest(ObjectActionRequest::Execute(command))
+}
+
+/// `packets` as the frames they are sent as.
+fn encoded(packets: &[Packet]) -> Vec<(u16, Bytes)> {
+    packets
+        .iter()
+        .cloned()
+        .map(Packet::into_serialize)
+        .collect()
+}
+
+/// The instance of the first cast in the frames `sent`.
+fn instance_of(sent: &[(u16, Bytes)]) -> u32 {
+    let instance = |(op, body): &(u16, Bytes)| match Packet::deserialize(*op, body.clone()) {
+        Ok(Packet::ObjectActionUpdate(ObjectActionUpdate::Success { instance, .. })) => {
+            Some(instance)
+        }
+        _ => None,
+    };
+    sent.iter().find_map(instance).unwrap()
+}
+
+/// The buffs `session` is told have ended (0xB072) over `steps` steps, with
+/// the step it came in ([`over`]).
+fn removals(world: &mut World, session: SessionId, steps: u64) -> Vec<(u64, BuffRemove)> {
+    let sent = over(world, session, steps).into_iter();
+    let removed = |(step, packet)| match packet {
+        Packet::BuffRemove(removed) => Some((step, removed)),
+        _ => None,
+    };
+    sent.filter_map(removed).collect()
+}
+
+/// What who knows `hero` is told when it casts the imbue `skill` as the
+/// action `instance`: the cast, its end and the buff of the next instance.
+fn imbued(hero: u32, skill: u32, instance: u32) -> [Packet; 3] {
+    let cast = ObjectActionUpdate::Success {
+        unknown: 0x3000,
+        skill_id: skill,
+        source: hero,
+        instance,
+        target: 0,
+        kind: ActionKind::None,
+    };
+    let ended = SkillEnd::Success {
+        instance,
+        target: 0,
+        kind: ActionKind::None,
+    };
+    let buff = BuffAdd {
+        unique_id: hero,
+        ref_skill_id: skill,
+        buff_instance_id: instance + 1,
+        skill_fields: Bytes::new(),
+    };
+    [
+        Packet::ObjectActionUpdate(cast),
+        Packet::SkillEnd(ended),
+        Packet::BuffAdd(buff),
+    ]
+}
+
+/// FIRE A_01 without an attack is answered `01 00`. The hero and the second
+/// character, who sees it, are told of the cast (0xB070 with the word 0x3000,
+/// no target, no action), its end (0xB071) and the buff (0xB0BD of the next
+/// instance, nothing behind it), as with 37 of 37 casts [V capture, peer
+/// vSRO]. The hero alone is told of the 52 MP it pays (0x3057 from 4).
+#[test]
+fn an_imbue_is_cast_at_once_and_its_mp_told_to_its_caster_alone() {
+    let (mut world, [a, b], hero, _) = imbuing(1000);
+    let mp = world.player(hero).unwrap().character.mp;
+    send(&mut world, a, imbue(124));
+    let sent = frames(&mut world, a);
+    let told = imbued(hero, 124, instance_of(&sent));
+    let started = ObjectActionResponse::Started { queue_len: 0 };
+    let paid = EntityBarsUpdate {
+        unique_id: hero,
+        source: 4,
+        flag: BARS_FLAG_MP,
+        hp: None,
+        mp: Some(mp - 52),
+        unknown16: None,
+        bad_status: None,
+        bad_status_levels: Vec::new(),
+    };
+    let started = [Packet::ObjectActionResponse(started)];
+    let paid = [Packet::EntityBarsUpdate(paid)];
+    let all = [&started[..], &told[..], &paid[..]].concat();
+    assert_eq!(sent, encoded(&all));
+    assert_eq!(frames(&mut world, b), encoded(&told));
+}
+
+/// FIRE A_01 while the hero attacks the Tiger Woman is answered `01 01` and
+/// cast at once, and the hero swings on: the vSRO server swung 726 ms after
+/// such a cast (`.` 0xb070.log:148) [V capture, peer vSRO].
+#[test]
+fn an_imbue_does_not_wait_behind_an_attack() {
+    let (mut world, [a, _], hero, tiger) = imbuing(1000);
+    send(&mut world, a, attack(tiger));
+    over(&mut world, a, 10);
+    send(&mut world, a, imbue(124));
+    let (mut answers, mut casts) = (vec![], vec![]);
+    for (step, packet) in over(&mut world, a, 80) {
+        match packet {
+            Packet::ObjectActionResponse(r) => answers.push(r),
+            Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+                unknown, source, ..
+            }) if source == hero => casts.push((step, unknown)),
+            _ => {}
+        }
+    }
+    assert_eq!(answers, [ObjectActionResponse::Started { queue_len: 1 }]);
+    assert_eq!(casts[0], (0, 0x3000));
+    assert!(casts[1..].iter().any(|c| c.1 == 0x3002), "{casts:?}");
+}
+
+/// FIRE A_01 ends in the 151st step after its 0xB0BD, the first in which more
+/// than its 5000 ms ('dura') have passed, and by time alone: the hero's
+/// attack does not end it [V original server]. Who knows the hero is told
+/// (0xB072 of the buff's instance).
+#[test]
+fn an_imbue_ends_once_its_duration_has_passed() {
+    let (mut world, [a, b], _, tiger) = imbuing(1000);
+    send(&mut world, a, imbue(124));
+    let buff = instance_of(&frames(&mut world, a)) + 1;
+    send(&mut world, a, attack(tiger));
+    frames(&mut world, b);
+    let removed = BuffRemove {
+        buff_instance_ids: vec![buff],
+    };
+    assert_eq!(removals(&mut world, b, 200), [(151, removed.clone())]);
+    let removed = Packet::BuffRemove(removed).into_serialize();
+    assert!(frames(&mut world, a).contains(&removed));
+}
+
+/// FIRE A_01 again within its 5 s reuse (150 steps) is refused (0xB070
+/// `02 05 30`, 0xB074 `03 00 04 40`) and taken from then on; with less MP
+/// than its 52 it is refused (0xB070 `02 04 30`) [V original server].
+#[test]
+fn an_imbue_is_refused_for_its_cooldown_and_for_the_mp() {
+    let (mut world, [a, _], _, _) = imbuing(1000);
+    send(&mut world, a, imbue(124));
+    for _ in 0..149 {
+        world.step();
+    }
+    frames(&mut world, a);
+    send(&mut world, a, imbue(124));
+    let cooling = (0xB070, Bytes::from_static(&[2, 5, 0x30]));
+    let refused = (0xB074, Bytes::from_static(&[3, 0, 4, 0x40]));
+    assert_eq!(frames(&mut world, a), [cooling, refused.clone()]);
+    world.step();
+    frames(&mut world, a);
+    send(&mut world, a, imbue(124));
+    let taken = (0xB074, Bytes::from_static(&[1, 0]));
+    assert_eq!(frames(&mut world, a)[0], taken);
+    let (mut world, [a, _], _, _) = imbuing(51);
+    send(&mut world, a, imbue(124));
+    let no_mp = (0xB070, Bytes::from_static(&[2, 4, 0x30]));
+    assert_eq!(frames(&mut world, a), [no_mp, refused]);
+}
+
+/// While FIRE A_07 runs, FIRE A_01, of its GroupID and a lower level, is
+/// refused (0xB070 `02 0C 30`), and so is COLD A_01, of another GroupID, for
+/// the overlap bit FIRE holds [V original server]; once FIRE has ended, COLD
+/// is taken.
+#[test]
+fn an_imbue_is_refused_for_a_running_one_of_a_higher_level_or_its_bits() {
+    let (mut world, [a, _], _, _) = imbuing(1000);
+    send(&mut world, a, imbue(1375));
+    frames(&mut world, a);
+    let held = (0xB070, Bytes::from_static(&[2, 0x0C, 0x30]));
+    let refused = (0xB074, Bytes::from_static(&[3, 0, 4, 0x40]));
+    for skill in [124, 90] {
+        send(&mut world, a, imbue(skill));
+        let sent = frames(&mut world, a);
+        assert_eq!(sent, [held.clone(), refused.clone()], "{skill}");
+    }
+    for _ in 0..151 {
+        world.step();
+    }
+    frames(&mut world, a);
+    send(&mut world, a, imbue(90));
+    let taken = (0xB074, Bytes::from_static(&[1, 0]));
+    assert_eq!(frames(&mut world, a)[0], taken);
+}
+
+/// FIRE A_01 cast again as its first one runs out (its 5 s reuse is over a
+/// step before its 5 s 'dura') takes the first one's place, its GroupID's and
+/// level: who knows the hero is told of the cast, its end, the new buff and
+/// then the end of the old one (0xB072) [V original server], which does not
+/// end again.
+#[test]
+fn an_imbue_takes_the_place_of_a_running_one_of_its_group_and_level() {
+    let (mut world, [a, b], hero, _) = imbuing(1000);
+    send(&mut world, a, imbue(124));
+    let first = instance_of(&frames(&mut world, a)) + 1;
+    for _ in 0..150 {
+        world.step();
+    }
+    frames(&mut world, a);
+    frames(&mut world, b);
+    send(&mut world, a, imbue(124));
+    let sent = frames(&mut world, b);
+    let instance = instance_of(&sent);
+    let removed = |buff| BuffRemove {
+        buff_instance_ids: vec![buff],
+    };
+    let old = Packet::BuffRemove(removed(first));
+    let told = [&imbued(hero, 124, instance)[..], &[old][..]].concat();
+    assert_eq!(sent, encoded(&told));
+    assert_eq!(removals(&mut world, b, 200), [(151, removed(instance + 1))]);
+}
+
 /// The killed Mangnyang's body lies 150 steps (5 s); then the hero is told it
 /// is gone (0x3016), and it leaves the world. 420 to 510 steps (14 to 17 s)
 /// after its death, the monster of its row comes back under a new uid,
@@ -1160,18 +1931,25 @@ fn a_killed_monster_is_taken_away_and_its_row_comes_back() {
     assert_eq!((&spawn[4..8], tail), (&new.to_le_bytes()[..], 1));
 }
 
-/// A kill gives the hero the Mangnyang's 24 EXP and 24 SP-EXP, the monster
-/// named as their origin. From 390 SP-EXP that makes a skill point, which its
-/// client is told (0x304E 2), with 14 SP-EXP left over.
+/// The first six columns of `leveldata.txt:1` and `:2`.
+const LEVELS: &str = "1\t118\t1\t0\t0\t24\r\n2\t470\t1\t0\t0\t47\r\n";
+
+/// A kill gives a level 1 hero without masteries the 23 EXP and 119 SP-EXP
+/// that the vSRO server gave for a Mangnyang (`packet_dump/0x3056.log:19`),
+/// the monster named as their origin. From 390 SP-EXP that makes a skill
+/// point, which its client is told (0x304E 2), with 109 SP-EXP left over.
 #[test]
-fn a_kill_gives_the_monsters_exp_and_400_sp_exp_make_a_skill_point() {
+fn a_kill_gives_exp_and_sp_exp_and_400_sp_exp_make_a_skill_point() {
     let hero = Character {
-        exp: 100,
+        level: 1,
+        max_level: 1,
         skill_exp: 390,
         skill_points: 7,
         ..hero()
     };
-    let mut shard = armed(monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n"), hero);
+    let mut refdata = monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n");
+    refdata.add_levels(LEVELS);
+    let mut shard = armed(refdata, hero);
     let (s, uid) = enter(&mut shard);
     let world = &mut shard.0;
     let mob = world.monsters().next().unwrap().0;
@@ -1192,28 +1970,71 @@ fn a_kill_gives_the_monsters_exp_and_400_sp_exp_make_a_skill_point() {
         amount: 8,
         display: 0,
     };
-    assert_eq!((exp, points), (vec![(mob, 24, 24)], vec![sp]));
+    assert_eq!((exp, points), (vec![(mob, 23, 119)], vec![sp]));
     let c = &world.player(uid).unwrap().character;
-    assert_eq!((c.exp, c.skill_exp, c.skill_points), (124, 14, 8));
+    assert_eq!((c.exp, c.skill_exp, c.skill_points), (23, 109, 8));
+}
+
+/// Two heroes hurt the Mangnyang, one from each side. When it dies, each gains
+/// for its share of the damage, the one that did not kill it too: less than
+/// the 23 EXP and 119 SP-EXP of a kill alone [V original server].
+#[test]
+fn whoever_hurt_a_monster_gains_for_its_share() {
+    let at = |name: &str, x| Character {
+        name: name.to_owned(),
+        level: 1,
+        max_level: 1,
+        position: Position {
+            x,
+            ..hero().position
+        },
+        ..hero()
+    };
+    let mut refdata = monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n");
+    refdata.add_levels(LEVELS);
+    let heroes = vec![("a", at("Hero", 969.0)), ("b", at("Second", 989.0))];
+    let mut shard = armed_all(refdata, heroes);
+    let (a, _) = enter_as(&mut shard, "a", "Hero");
+    let (b, _) = enter_as(&mut shard, "b", "Second");
+    let world = &mut shard.0;
+    let mob = world.monsters().next().unwrap().0;
+    send(world, a, attack(mob));
+    send(world, b, attack(mob));
+    let mut gained = Vec::new();
+    for _ in 0..60 * 30 {
+        world.step();
+        for s in [a, b] {
+            for (op, body) in frames(world, s) {
+                if let Packet::ReceiveExperience(p) = Packet::deserialize(op, body).unwrap() {
+                    gained.push((s, p.exp_origin, p.experience, p.sp_exp));
+                }
+            }
+        }
+    }
+    let sessions: Vec<SessionId> = gained.iter().map(|g| g.0).collect();
+    assert_eq!(sessions, [a, b], "{gained:?}");
+    for (_, origin, exp, sp_exp) in gained {
+        assert!(origin == mob && (1..23).contains(&exp) && (1..119).contains(&sp_exp));
+    }
 }
 
 /// The values follow from level, STR and INT (decision 0025 E2). A kill that
-/// takes the EXP past the level's need (118 at level 1,
-/// `leveldata.txt:1`) is one 0x3056 with the 3 free stat points, then 0x3054
-/// with the hero's uid, the values of level 2 (STR and INT 21, max HP and MP
-/// 214) and HP and MP filled (0x3057, source 0x80), as the vSRO server's
-/// level-up of 2026-08-12 [V capture, peer vSRO].
+/// takes the EXP past the level's need (115 + 23 against 118 at level 1, as
+/// at `packet_dump/0x3056.log:24`) is one 0x3056 with the 3 free stat points,
+/// then 0x3054 with the hero's uid, the values of level 2 (STR and INT 21,
+/// max HP and MP 214) and HP and MP filled (0x3057, source 0x80), as the vSRO
+/// server's level-up of 2026-08-12 [V capture, peer vSRO].
 #[test]
 fn a_kill_past_the_levels_need_raises_the_level() {
     let hero = Character {
         level: 1,
         max_level: 1,
-        exp: 100,
+        exp: 115,
         mp: 150,
         ..hero()
     };
     let mut refdata = monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n");
-    refdata.add_levels("1\t118\t1\r\n2\t470\t1\r\n");
+    refdata.add_levels(LEVELS);
     let mut shard = armed(refdata, hero);
     let (s, uid) = enter(&mut shard);
     let world = &mut shard.0;
@@ -1244,7 +2065,12 @@ fn a_kill_past_the_levels_need_raises_the_level() {
                 Packet::ReceiveExperience(p) => exp.push(p),
                 Packet::EntityLevelUp(p) => shown.push(p.unique_id),
                 Packet::CharacterStatsUpdate(p) => values.push(p),
-                Packet::EntityBarsUpdate(p) if p.unique_id == uid => bars.push(p),
+                // The MP regained while the swings run is not this test's.
+                Packet::EntityBarsUpdate(p)
+                    if p.unique_id == uid && p.source != BARS_SOURCE_REGEN =>
+                {
+                    bars.push(p)
+                }
                 _ => continue,
             }
             order.push(f.opcode);
@@ -1253,23 +2079,25 @@ fn a_kill_past_the_levels_need_raises_the_level() {
     assert_eq!(order, [0x3056, 0x3054, 0x303D, 0x3057]);
     let up = ReceiveExperience {
         exp_origin: mob,
-        experience: 24,
-        sp_exp: 24,
+        experience: 23,
+        sp_exp: 119,
         flags: 0,
         cumulated: None,
         accumulated: None,
         stat_points: Some(3),
     };
     assert_eq!((exp, shown), (vec![up], vec![uid]));
+    // The sword's attack (15 to 16, no PAStr in this row) and the hit and
+    // parry of level 2.
     let level_2 = CharacterStatsUpdate {
-        phys_attack_min: 0,
-        phys_attack_max: 0,
+        phys_attack_min: 15,
+        phys_attack_max: 16,
         mag_attack_min: 0,
         mag_attack_max: 0,
         phys_defense: 0,
         mag_defense: 0,
-        hit_rate: 0,
-        parry_rate: 0,
+        hit_rate: 12,
+        parry_rate: 12,
         max_hp: 214,
         max_mp: 214,
         strength: 21,
@@ -1287,7 +2115,7 @@ fn a_kill_past_the_levels_need_raises_the_level() {
     };
     assert_eq!((values, bars), (vec![level_2], vec![filled]));
     let c = &world.player(uid).unwrap().character;
-    assert_eq!((c.level, c.max_level, c.exp, c.stat_points), (2, 2, 6, 3));
+    assert_eq!((c.level, c.max_level, c.exp, c.stat_points), (2, 2, 20, 3));
 }
 
 /// The gold piles as the user's data holds them (itemdata_5000.txt:1-3):
@@ -1639,7 +2467,8 @@ fn carrying() -> (World, Arc<MemoryStore>) {
 /// potion with its slot, what is left and the request's type word, then its
 /// effect on the hero (0x305C); a worn slot and one past the bag with 0x1806,
 /// an empty slot with 0x1809, a return scroll and a quest item with 0x183E
-/// (decision 0023 E4). The last potion empties its slot.
+/// (decision 0023 E4). The last potion, a second after the first, empties its
+/// slot.
 #[test]
 fn a_potion_is_used_and_other_uses_are_refused() {
     let mut shard = carrying();
@@ -1655,7 +2484,13 @@ fn a_potion_is_used_and_other_uses_are_refused() {
         (13, 0x08EC),
         (13, 0x08EC),
     ];
-    for (slot, type_id) in uses {
+    for (n, (slot, type_id)) in uses.into_iter().enumerate() {
+        // The next potion of a kind waits a second (`tests/recovery.rs`).
+        if n == 6 {
+            for _ in 0..STEPS_PER_SECOND {
+                world.step();
+            }
+        }
         let request = ItemUseRequest::Simple { slot, type_id };
         send(world, s, Packet::ItemUseRequest(request));
     }

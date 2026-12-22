@@ -114,6 +114,15 @@ pub(crate) fn load(
         rising,
         untouchable_until: None,
         scroll_due: None,
+        logout: None,
+        beat: world.steps(),
+        cures: Vec::new(),
+        reuse_at: [0; 2],
+        criticals: Default::default(),
+        blocks: Default::default(),
+        cooldowns: Default::default(),
+        locked_until: 0,
+        buffs: Vec::new(),
     };
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });
@@ -125,7 +134,10 @@ pub(crate) fn game_ready(world: &mut World, session: SessionId, _: Packet) -> Re
         return Err(Reason::NotHandled);
     };
     world.enter(session, Phase::Game { account, uid });
-    if let Some(values) = world.player(uid).map(|p| progress::values(&p.character)) {
+    if let Some(values) = world
+        .player(uid)
+        .map(|p| progress::values(&p.character, world.refdata()))
+    {
         world.send(session, Packet::CharacterStatsUpdate(values));
     }
     sight::update(world, uid);
