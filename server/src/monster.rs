@@ -30,6 +30,19 @@ pub struct Monster {
     pub home: Position,
     /// The step from which it may start its next wander step.
     pub rest_until: u64,
+    /// The players that hurt it and their damage, in the order of their first
+    /// hit; each gains for its share when it dies ([`crate::reward`]).
+    pub hurt_by: Vec<(u32, u32)>,
+}
+
+impl Monster {
+    /// Notes `damage` by player `uid`.
+    pub(crate) fn hurt(&mut self, uid: u32, damage: u32) {
+        match self.hurt_by.iter_mut().find(|(by, _)| *by == uid) {
+            Some((_, sum)) => *sum += damage,
+            None => self.hurt_by.push((uid, damage)),
+        }
+    }
 }
 
 /// A calm monster's wander step and the time from one step's start to the next,
@@ -101,8 +114,10 @@ pub(crate) fn entity(uid: u32, monster: &Monster, data: MonsterRef) -> SpawnedEn
 
 /// The answer to selecting the monster (0x7045), as the vSRO server sends it
 /// (73 of 73) [V capture, peer vSRO]: the vital mask 1 and the monster's HP,
-/// then its option. A monster at full HP showed its characterdata maximum in
-/// every capture (66 of 66, e.g. MOB_CH_MANGNYANG 54, MOB_CH_YEOHA 249).
+/// then its option. At full HP that is its row's HP times the factor of its
+/// spawn's rarity byte: once for 18 of 18 normal monsters (e.g.
+/// MOB_CH_MANGNYANG 54) and twice for 28 of 28 champions (e.g. MOB_CH_CHAKJI
+/// 2062) of the selections whose spawn the capture holds.
 pub(crate) fn selection(uid: u32, monster: &Monster) -> SelectEntityResponse {
     let mut tail = BytesMut::new();
     tail.put_u8(1);

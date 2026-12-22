@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use packets::agent::ingame::TeleportRequest;
+use packets::agent::ingame::{LogoutRequest, TeleportRequest, LOGOUT_MODE_EXIT};
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, ItemUseRequest};
 use packets::Packet;
 use server::refdata::RefData;
@@ -211,6 +211,23 @@ fn a_working_scroll_bars_a_teleporter_and_a_second_scroll() {
     assert_eq!(frames(&mut world, s), [(0xB05A, vec![2, 0x14, 0x1C])]);
     use_scroll(&mut world, s);
     assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x3E, 0x18])]);
+}
+
+/// While the scroll works, a logout is refused with 0x0802, the original's
+/// code for a character in a teleport [F OpenVSRO, 3fd41c714]; nothing counts
+/// down, so a cancel finds no logout.
+#[test]
+fn a_working_scroll_bars_a_logout() {
+    let (mut world, s, _) = entered();
+    use_scroll(&mut world, s);
+    frames(&mut world, s);
+    let request = LogoutRequest {
+        mode: LOGOUT_MODE_EXIT,
+    };
+    send(&mut world, s, Packet::LogoutRequest(request));
+    assert_eq!(frames(&mut world, s), [(0xB005, vec![2, 0x02, 0x08])]);
+    world.receive(s, 0x7006, Bytes::new());
+    assert_eq!(frames(&mut world, s), [(0xB006, vec![2, 0, 0])]);
 }
 
 /// The cast gauge's 0x705B stops the scroll: `01` and scroll state 0, no

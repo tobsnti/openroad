@@ -20,14 +20,17 @@ use packets::region::is_dungeon;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
-use crate::combat::{self, Attack};
+use crate::buff::{self, Buff};
+use crate::combat::{self, Attack, Cooling};
 use crate::death;
 use crate::gate::Gate;
 use crate::ground::{self, GroundItem};
+use crate::logout;
 use crate::monster::{self, Monster};
 use crate::movement;
 use crate::npc::Npc;
 use crate::outbox::{Frame, Outbox};
+use crate::recovery::{self, Cure};
 use crate::refdata::RefData;
 use crate::registry::{handling, Handling};
 use crate::scroll;
@@ -86,8 +89,8 @@ pub struct Player {
     pub run_speed: f32,
     pub walk: Option<Walk>,
     pub attack: Option<Attack>,
-    /// The target of an attack request waiting behind the running swing.
-    pub queued: Option<u32>,
+    /// An attack request waiting behind the running swing or cast.
+    pub queued: Option<Attack>,
     /// The item on the ground the character is to pick up; while it attacks,
     /// the pickup waits behind the running swing.
     pub pickup: Option<u32>,
@@ -103,6 +106,28 @@ pub struct Player {
     /// The step its working return scroll takes it to the return point
     /// ([`crate::scroll`]).
     pub scroll_due: Option<u64>,
+    /// The beats its logout still counts down ([`crate::logout`]).
+    pub logout: Option<u8>,
+    /// The step its own one-second timer started, the step it joined
+    /// ([`crate::recovery`], [`crate::logout`]).
+    pub beat: u64,
+    /// The potions at work on it.
+    pub cures: Vec<Cure>,
+    /// The step from which it may drink the next HP and MP potion.
+    pub reuse_at: [u64; 2],
+    /// Each skill's critical counter in this session ([`crate::damage::comes_up`]);
+    /// that it starts anew with each session is [S].
+    pub criticals: HashMap<u32, i32>,
+    /// Each skill's block counter, kept as the critical counters are: started
+    /// at the BR of the first monster with one that the skill hits [S].
+    pub blocks: HashMap<u32, i32>,
+    /// The step from which each skill it cast, or the skills of its group,
+    /// may be cast again ([`crate::combat`]).
+    pub cooldowns: HashMap<Cooling, u64>,
+    /// The step until which its last cast bars the next ([`crate::combat`]).
+    pub locked_until: u64,
+    /// The imbues running on it ([`crate::buff`]).
+    pub buffs: Vec<Buff>,
 }
 
 /// A walk in world coordinates (it may cross regions): from where, to where,
@@ -305,9 +330,9 @@ impl World {
         }
     }
 
-    /// Places a monster of model `ref_id` at `position`, at the full HP of its
-    /// characterdata row, as the original does; its unique id, or `None` when
-    /// `ref_id` is no monster model.
+    /// Places a monster of model `ref_id` at `position`, at its full HP (its
+    /// row's times its rarity's factor), as the original does; its unique id,
+    /// or `None` when `ref_id` is no monster model.
     pub fn place_monster(&mut self, ref_id: u32, position: Position) -> Option<u32> {
         let hp = self.refdata.monster(ref_id)?.max_hp;
         let uid = self.next_uid();
@@ -319,6 +344,7 @@ impl World {
             walk: None,
             home: position,
             rest_until: self.step + monster::rest(&mut self.chance),
+            hurt_by: Vec::new(),
         };
         self.monsters.insert(uid, monster);
         Some(uid)
@@ -786,11 +812,14 @@ impl World {
             sight::monster_crossed(self, uid, from);
         }
         combat::step(self);
+        buff::step(self);
         ground::step(self);
         monster::tend(self);
         ground::tend(self);
         death::tend(self);
         scroll::tend(self);
+        recovery::tend(self);
+        logout::tend(self);
         if fires(self.step, AI_STEPS) {
             monster::think(self);
         }
