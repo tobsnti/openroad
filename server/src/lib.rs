@@ -20,7 +20,6 @@ pub mod death;
 pub mod gate;
 pub mod gateway;
 pub mod ground;
-pub mod handshake;
 mod join;
 mod lobby;
 mod logout;
