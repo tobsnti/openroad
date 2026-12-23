@@ -131,7 +131,6 @@ pub fn run_headless(config: ClientConfig) {
                 netcheck_capture_local_uid,
                 netcheck_capture_local_pos,
                 netcheck_drive_actions,
-                netcheck_say_hello,
                 netcheck_select_target,
                 netcheck_attack_target,
                 netcheck_press_attack,
@@ -744,7 +743,8 @@ fn netcheck_drive_actions(
         driver.base_z + dz,
     );
     let req = MovementRequest::ToLocation { region, x, y, z };
-    if let Err(e) = conn.get_sender().send(Packet::from(req).into()) {
+    let sender = conn.get_sender();
+    if let Err(e) = sender.send(Packet::from(req).into()) {
         error!("netcheck: failed to send MovementRequest: {}", e.0);
         return;
     }
@@ -758,32 +758,22 @@ fn netcheck_drive_actions(
     );
     driver.moves_sent += 1;
     driver.next_move_at = Some(now + 1.5);
-}
-
-/// The chat step of the `spielbar` script: one line in the local channel once
-/// the first move is out. The server's ack (0xB025) is what counts, see
-/// `netcheck_log_action_responses`.
-fn netcheck_say_hello(
-    mut driver: ResMut<ActionDriver>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-) {
-    if !driver.enabled || driver.chat_sent || driver.moves_sent == 0 {
-        return;
+    // The chat step of the `spielbar` script, after the first move: one line in
+    // the local channel. The server's ack (0xB025) is what counts, see
+    // `netcheck_log_action_responses`.
+    if !driver.chat_sent {
+        let request = ChatRequest {
+            chat_type: chat_type::ALL,
+            chat_index: 0,
+            receiver: None,
+            message: "spielbar".to_string(),
+        };
+        match sender.send(Packet::from(request).into()) {
+            Ok(()) => info!("netcheck: sent ChatRequest (0x7025) \"spielbar\""),
+            Err(e) => error!("netcheck: failed to send ChatRequest: {}", e.0),
+        }
+        driver.chat_sent = true;
     }
-    let Ok(conn) = conn.single() else {
-        return;
-    };
-    let request = ChatRequest {
-        chat_type: chat_type::ALL,
-        chat_index: 0,
-        receiver: None,
-        message: "spielbar".to_string(),
-    };
-    match conn.get_sender().send(Packet::from(request).into()) {
-        Ok(()) => info!("netcheck: sent ChatRequest (0x7025) \"spielbar\""),
-        Err(e) => error!("netcheck: failed to send ChatRequest: {}", e.0),
-    }
-    driver.chat_sent = true;
 }
 
 /// The candidate nearest to the player `(region, x, z)`. A position is
