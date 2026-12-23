@@ -65,21 +65,20 @@ impl Plugin for SroAssetPlugin {
         // `LoadState` `Failed`, which would otherwise hang
         // `bevy_asset_loader`'s `AssetCollection` gate — and therefore the
         // loading screen — forever (see `fallback_reader` module docs).
-        let media_reader = Box::new(FallbackAssetReader {
-            inner: media_archive,
-        });
-        let map_reader = Box::new(FallbackAssetReader {
-            inner: Archive::open_or_panic(map_path, &key),
-        });
-        let music_reader = Box::new(FallbackAssetReader {
-            inner: Archive::open_or_panic(music_path, &key),
-        });
-        let data_reader = Box::new(FallbackAssetReader {
-            inner: Archive::open_or_panic(data_path, &key),
-        });
-        let particles_reader = Box::new(FallbackAssetReader {
-            inner: Archive::open_or_panic(particles_path, &key),
-        });
+        let media_reader = Box::new(FallbackAssetReader::new(media_archive));
+        let map_reader = Box::new(FallbackAssetReader::new(Archive::open_or_panic(
+            map_path, &key,
+        )));
+        let music_reader = Box::new(FallbackAssetReader::new(Archive::open_or_panic(
+            music_path, &key,
+        )));
+        let data_reader = Box::new(FallbackAssetReader::new(Archive::open_or_panic(
+            data_path, &key,
+        )));
+        let particles_reader = Box::new(FallbackAssetReader::new(Archive::open_or_panic(
+            particles_path,
+            &key,
+        )));
 
         app.register_asset_source(
             "media",
