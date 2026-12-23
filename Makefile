@@ -3,6 +3,7 @@
 .PHONY: check-deps check-env
 .PHONY: run watch launcher intro intro_v2 world world_debug animations ui_testing asset-loading asset_loading skills dungeons netcheck
 
+.PHONY: gate db
 .PHONY: build windows release test fmt fmt-check clippy warnings opcodes addresses ratchets provenance layers check-target-dir re-tools reference-data deny ci clean
 .PHONY: pk2 pk2-list pk2-unpack list unpack bsr2glb
 .PHONY: perf snapshot sample fps get set attribute
@@ -73,6 +74,7 @@ help:
 	@echo "  reference-data  Check textdata column indices against SR_Db2Media (SRO_REFS_PATH)"
 	@echo "  deny            Supply-chain gate: licences/advisories (needs cargo-deny)"
 	@echo "  ci              Full local gate: check-target-dir + fmt-check + warnings (= the build) + opcodes + addresses + ratchets + layers + provenance + re-tools + reference-data + deny + test"
+	@echo "  gate db         The Postgres tests against a throwaway local container (scripts/ci_db.py)"
 	@echo "  clean           Cargo clean"
 	@echo ""
 	@echo "Tools:"
@@ -288,6 +290,17 @@ warnings:
 # diagnostics, so it is the build (scripts/check_warnings.py explains why it is not
 # `cargo check`).
 ci: check-target-dir fmt-check warnings opcodes addresses ratchets provenance layers re-tools reference-data deny test
+
+# `make gate <name>`: the named gates. `db` runs the pg_store tests against a
+# container from the image already on this machine (scripts/ci_db.py). `db` is a
+# no-op target of its own so that make accepts it as the second word.
+gate: check-target-dir
+	@case "$(filter-out gate,$(MAKECMDGOALS))" in \
+		db) python3 scripts/ci_db.py ;; \
+		*) echo "usage: make gate db"; exit 2 ;; \
+	esac
+
+db: ; @:
 
 # Supply-chain gate: licences, advisories, wildcard versions, source registries
 # (deny.toml). Skips with a notice when cargo-deny is absent, the same way the
