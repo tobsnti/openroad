@@ -2,7 +2,7 @@ use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::prelude::{default, Handle};
 
-use crate::assets::bms::mesh::JMXVBMS;
+use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::JMXVBMT;
 use crate::assets::bsk::JMXVBSK;
 use crate::assets::bsr::bsr::{
@@ -46,7 +46,7 @@ impl AssetLoader for BsrLoaderV2 {
                 .load_untyped_value(format!("data://{}", path.display()))
                 .await
                 .expect("failed to load mesh")
-                .take::<JMXVBMS>()
+                .take::<BmsAsset>()
                 .unwrap();
             let a = load_context.add_labeled_asset(format!("bms{}", i), a);
             mesh.push(a);

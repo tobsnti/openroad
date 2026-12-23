@@ -2,7 +2,7 @@ use bevy::math::{Vec2, Vec3};
 use bevy::prelude::{AlphaMode, Asset, Handle};
 use bevy::reflect::TypePath;
 
-use crate::assets::bms::mesh::JMXVBMS;
+use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::JMXVBMT;
 use crate::assets::bsk::JMXVBSK;
 use crate::assets::bsr::bsr::{
@@ -128,7 +128,7 @@ pub struct SroResource {
     pub object_info: ObjectInfo,
     pub collision_mesh: CollisionMesh,
     pub materials: Vec<Handle<JMXVBMT>>,
-    pub mesh: Vec<Handle<JMXVBMS>>,
+    pub mesh: Vec<Handle<BmsAsset>>,
     pub animation: AnimationData,
     pub skeleton: Option<Handle<JMXVBSK>>,
     /// Bone name of the *target* skeleton this resource gets attached to

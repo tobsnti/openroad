@@ -1,6 +1,6 @@
 use std::path::{PathBuf, MAIN_SEPARATOR_STR};
 
-use bevy::prelude::{Color, Mat4, Vec2, Vec3, Vec4};
+use bevy::math::{Mat4, Vec2, Vec3, Vec4};
 use bytes::{Buf, Bytes};
 
 /// Decode CP949 (WHATWG euc-kr) bytes, replacing invalid sequences rather than
@@ -24,7 +24,6 @@ pub trait BufExt: Buf {
     fn get_mat4(&mut self) -> Mat4;
     fn get_path_buf(&mut self) -> PathBuf;
     fn get_path_buf_double_len(&mut self) -> PathBuf;
-    fn get_color_rgba(&mut self) -> Color;
 }
 
 impl<T: Buf> BufExt for T {
@@ -106,15 +105,6 @@ impl<T: Buf> BufExt for T {
             .replace(r"\\", r"\")
             .replace(r"\", MAIN_SEPARATOR_STR);
         PathBuf::from(s)
-    }
-
-    fn get_color_rgba(&mut self) -> Color {
-        let r = self.get_f32_le();
-        let g = self.get_f32_le();
-        let b = self.get_f32_le();
-        let a = self.get_f32_le();
-
-        Color::srgba(r, g, b, a)
     }
 }
 

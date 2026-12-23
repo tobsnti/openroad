@@ -586,7 +586,7 @@ mod test {
             NetworkEntitiesPlugin,
         ))
         .init_asset::<crate::assets::nvm::JMXVNVM>()
-        .init_asset::<crate::assets::bms::mesh::JMXVBMS>();
+        .init_asset::<crate::assets::bms::BmsAsset>();
 
         let e1 = app.world_mut().spawn(NetworkId(100)).id();
         let e2 = app.world_mut().spawn(NetworkId(200)).id();

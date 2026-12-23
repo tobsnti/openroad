@@ -18,7 +18,7 @@
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
-use crate::assets::bms::mesh::JMXVBMS;
+use crate::assets::bms::BmsAsset;
 
 use super::ObjectNavMesh;
 
@@ -146,7 +146,7 @@ pub fn rebuild_nav_object_grid(
         ),
     >,
     mut removed: RemovedComponents<ObjectNavMesh>,
-    bms_meshes: Res<Assets<JMXVBMS>>,
+    bms_meshes: Res<Assets<BmsAsset>>,
     mut pending: Local<Vec<Entity>>,
 ) {
     for entity in removed.read() {
@@ -180,7 +180,7 @@ pub fn rebuild_nav_object_grid(
 fn world_footprint(
     object_nav: &ObjectNavMesh,
     transform: &GlobalTransform,
-    bms_meshes: &Assets<JMXVBMS>,
+    bms_meshes: &Assets<BmsAsset>,
 ) -> Option<(Vec2, Vec2)> {
     let mut min = Vec2::splat(f32::MAX);
     let mut max = Vec2::splat(f32::MIN);
@@ -221,6 +221,7 @@ fn world_footprint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::bms::mesh::JMXVBMS;
     use crate::assets::bms::navmesh::{BmsNavMesh, OutlineLookupGrid};
     use crate::assets::bms::vertex::VertexData;
 
@@ -267,13 +268,13 @@ mod tests {
             bevy::app::TaskPoolPlugin::default(),
             bevy::asset::AssetPlugin::default(),
         ))
-        .init_asset::<JMXVBMS>()
+        .init_asset::<BmsAsset>()
         .init_resource::<NavObjectGrid>()
         .add_systems(Update, rebuild_nav_object_grid);
 
         let handle = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(footprint_bms());
 
         let near = app
@@ -307,13 +308,13 @@ mod tests {
             bevy::app::TaskPoolPlugin::default(),
             bevy::asset::AssetPlugin::default(),
         ))
-        .init_asset::<JMXVBMS>()
+        .init_asset::<BmsAsset>()
         .init_resource::<NavObjectGrid>()
         .add_systems(Update, rebuild_nav_object_grid);
 
         let handle = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(footprint_bms());
         let entity = app
             .world_mut()
@@ -348,13 +349,13 @@ mod tests {
             bevy::app::TaskPoolPlugin::default(),
             bevy::asset::AssetPlugin::default(),
         ))
-        .init_asset::<JMXVBMS>()
+        .init_asset::<BmsAsset>()
         .init_resource::<NavObjectGrid>()
         .add_systems(Update, rebuild_nav_object_grid);
 
         let handle = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(footprint_bms());
         // Centred on the boundary between cell 0 and cell 1 (CELL_SIZE = 480).
         let entity = app
@@ -384,13 +385,13 @@ mod tests {
             bevy::app::TaskPoolPlugin::default(),
             bevy::asset::AssetPlugin::default(),
         ))
-        .init_asset::<JMXVBMS>()
+        .init_asset::<BmsAsset>()
         .init_resource::<NavObjectGrid>()
         .add_systems(Update, rebuild_nav_object_grid);
 
         let handle = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(footprint_bms());
 
         // Sits in cell 2, well inside a span running from cell 0 to cell 4.
@@ -430,13 +431,13 @@ mod tests {
             bevy::app::TaskPoolPlugin::default(),
             bevy::asset::AssetPlugin::default(),
         ))
-        .init_asset::<JMXVBMS>()
+        .init_asset::<BmsAsset>()
         .init_resource::<NavObjectGrid>()
         .add_systems(Update, rebuild_nav_object_grid);
 
         let handle = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(footprint_bms());
         let still = app
             .world_mut()

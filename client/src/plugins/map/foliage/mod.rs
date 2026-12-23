@@ -22,7 +22,7 @@ use bevy::ecs::hierarchy::ChildOf;
 use bevy::pbr::StandardMaterial;
 use bevy::prelude::*;
 
-use crate::assets::bms::mesh::JMXVBMS;
+use crate::assets::bms::BmsAsset;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::ifo::tile::TileType;
 use crate::assets::ifo::IFOAsset;
@@ -349,7 +349,7 @@ fn extract_native_geometry(
     mut library: ResMut<FoliageLibrary>,
     asset_server: Res<AssetServer>,
     resources: Res<Assets<SroResource>>,
-    bms_assets: Res<Assets<JMXVBMS>>,
+    bms_assets: Res<Assets<BmsAsset>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let FoliageLibrary {

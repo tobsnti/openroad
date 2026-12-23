@@ -10,8 +10,7 @@ use unidecode::unidecode;
 
 use crate::assets::ainav::{AINavData, AinavLoader};
 use crate::assets::ban::{BanLoader, JMXVBAN};
-use crate::assets::bms::mesh::JMXVBMS;
-use crate::assets::bms::BmsLoader;
+use crate::assets::bms::{BmsAsset, BmsLoader};
 use crate::assets::bmt::material::{BmtLoader, SroMaterial, JMXVBMT};
 use crate::assets::bsk::{BskLoader, JMXVBSK};
 use crate::assets::bsr::loader::BsrLoaderV2;
@@ -168,7 +167,7 @@ impl Plugin for SroAssetStructsPlugin {
             // .init_asset_loader::<bsr::BsrLoader>()
             .init_asset::<SroResource>()
             .init_asset_loader::<BsrLoaderV2>()
-            .init_asset::<JMXVBMS>()
+            .init_asset::<BmsAsset>()
             .init_asset_loader::<BmsLoader>()
             .init_asset::<JMXVCPD>()
             .init_asset_loader::<CpdLoader>()

@@ -17,7 +17,7 @@ use bevy::prelude::{
 
 use crate::commands::{AnimationEffects, AnimationLibrary, SkeletonBinding};
 
-use crate::assets::bms::mesh::JMXVBMS;
+use crate::assets::bms::BmsAsset;
 use crate::assets::efp::format::{
     EeResource, EfController, EfStaticEmit, EfStoredObject, EffectCommand, RenderShape, ViewMode,
 };
@@ -46,7 +46,7 @@ impl FromWorld for EffectQuad {
 /// pinned for the session. Lookups resolve via `Assets::get_strong_handle`
 /// and rebuild on a dead id; `prune_effect_caches` sweeps dead entries.
 #[derive(Resource, Default)]
-pub struct EffectMeshes(pub HashMap<AssetId<JMXVBMS>, AssetId<Mesh>>);
+pub struct EffectMeshes(pub HashMap<AssetId<BmsAsset>, AssetId<Mesh>>);
 
 /// Shared immutable materials, cached per (texture, src_blend, dst_blend).
 /// Nodes animate their tint via `MeshTag`, so every node with the same
@@ -88,7 +88,7 @@ pub struct EffectSpawnParams<'w> {
 pub struct EffectSpawnAssets<'w> {
     pub materials: ResMut<'w, Assets<SroEffectMaterial>>,
     pub meshes: ResMut<'w, Assets<Mesh>>,
-    pub bms_assets: Res<'w, Assets<JMXVBMS>>,
+    pub bms_assets: Res<'w, Assets<BmsAsset>>,
     pub mesh_cache: ResMut<'w, EffectMeshes>,
     pub material_cache: ResMut<'w, EffectMaterials>,
     pub quad: Res<'w, EffectQuad>,
@@ -435,7 +435,7 @@ fn resolve_render_mesh(
     }
     let bms = assets.bms_assets.get(bms_handle)?;
     // Never skinned: effect nodes spawn plain `Mesh3d` entities, so the mesh
-    // must not carry joint attributes (see `JMXVBMS::to_mesh`). RENDER_WORLD
+    // must not carry joint attributes (see `BmsAsset::to_mesh`). RENDER_WORLD
     // only: nothing on the CPU reads effect geometry (they are
     // `NotShadowCaster`, so nameplate occlusion skips them too).
     let mesh = assets

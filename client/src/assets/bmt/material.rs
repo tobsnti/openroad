@@ -94,6 +94,17 @@ fn read_path<T: Buf>(value: &mut T) -> Option<PathBuf> {
     ))
 }
 
+/// One colour: four `f32` in RGBA order. Here rather than in `BufExt`, which
+/// stays free of Bevy's colour type.
+fn read_color<T: Buf>(value: &mut T) -> Color {
+    let r = value.get_f32_le();
+    let g = value.get_f32_le();
+    let b = value.get_f32_le();
+    let a = value.get_f32_le();
+
+    Color::srgba(r, g, b, a)
+}
+
 impl SroMaterial {
     /// Reads one material, or `None` when the buffer does not hold a whole one.
     ///
@@ -105,10 +116,10 @@ impl SroMaterial {
         if value.remaining() < 4 * 16 + 4 + 4 + 4 {
             return None;
         }
-        let diffuse = value.get_color_rgba();
-        let ambient = value.get_color_rgba();
-        let specular = value.get_color_rgba();
-        let emissive = value.get_color_rgba();
+        let diffuse = read_color(value);
+        let ambient = read_color(value);
+        let specular = read_color(value);
+        let emissive = read_color(value);
         let power = value.get_f32_le();
         let flag = value.get_u32_le();
         let diffuse_map_path = read_path(value)?;

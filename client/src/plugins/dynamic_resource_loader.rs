@@ -32,7 +32,7 @@ pub struct UnloadedResource(pub Handle<SroResource>);
 /// coordinate conversion (`scale.x = -1`). Its meshes need their triangle winding
 /// reversed so backface culling keeps the front faces. Set from the placement
 /// transform's determinant via `util::mesh::needs_winding_reversal`. See
-/// `JMXVBMS::to_mesh`.
+/// `BmsAsset::to_mesh`.
 #[derive(Component)]
 pub struct MirroredResource;
 
