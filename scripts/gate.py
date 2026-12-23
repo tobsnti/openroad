@@ -101,11 +101,11 @@ def run_step(name: str, cmd: list[str], quotes: list[tuple[str, str]], env=None)
     return output
 
 
-def smoke(name: str, actions: bool, quotes: list[tuple[str, str]]) -> None:
+def smoke(name: str, tag: str, actions: bool, quotes: list[tuple[str, str]]) -> None:
     server = ROOT / "target/debug/openroad-server"
     client = ROOT / "target/debug/client"
     cmd = [
-        sys.executable, TESTBENCH, "run", "--tag", f"gate-{name}", "--stub", str(server),
+        sys.executable, TESTBENCH, "run", "--tag", tag, "--stub", str(server),
         "--client", str(client), "--wait", "40",
     ] + (["--actions"] if actions else [])
     output = run_step(name, cmd, quotes)
@@ -113,6 +113,9 @@ def smoke(name: str, actions: bool, quotes: list[tuple[str, str]]) -> None:
     if missing:
         print(f"{name}: missing in the smoke output: {missing}")
         raise Red(name)
+
+
+TAGS = ("gate-smoke", "gate-smoke-actions")  # testbench: [A-Za-z0-9._-]+
 
 
 def steps(gate: str, quotes: list[tuple[str, str]]) -> None:
@@ -123,8 +126,8 @@ def steps(gate: str, quotes: list[tuple[str, str]]) -> None:
     if os.environ.get("SCHWERLAST_GEHALTEN") != "1":
         print("note: `gate full` is a heavy run; start it inside the machine lock (ABSPRACHE.md §1)")
     run_step("make ci", ["make", "ci"], quotes)
-    smoke("smoke", False, quotes)
-    smoke("smoke --actions", True, quotes)
+    smoke("smoke", TAGS[0], False, quotes)
+    smoke("smoke --actions", TAGS[1], True, quotes)
 
 
 def main(argv: list[str]) -> int:

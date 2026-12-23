@@ -33,6 +33,12 @@ class TestSmoke(unittest.TestCase):
         self.assertEqual(len(gate.smoke_problems(GOOD, gate.SMOKE_ACTIONS_OK)), 1)
 
 
+class TestTags(unittest.TestCase):
+    def test_the_smoke_tags_are_names_the_testbench_accepts(self):
+        for tag in gate.TAGS:
+            self.assertRegex(tag, r"^[A-Za-z0-9._-]+$")
+
+
 class TestRun(unittest.TestCase):
     def run_gate(self, steps):
         with tempfile.TemporaryDirectory() as tmp:
