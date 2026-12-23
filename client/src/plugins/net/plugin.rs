@@ -43,6 +43,13 @@ impl Default for KeepAliveTimer {
     }
 }
 
+/// The opcode of each frame received since its owner last took them, noted
+/// before the frame is decoded, as the answer lock frees its request: a frame
+/// no decoder reads counts too. Kept only where something inserts it, which the
+/// headless net check does for the probe's `wait`.
+#[derive(Resource, Default)]
+pub struct ArrivedOpcodes(pub Vec<u16>);
+
 /// The rendering-independent networking core: the packet event wiring plus the
 /// read/write/keep-alive/disconnect systems. Reused by both the GUI
 /// [`NetworkPlugin`] and the headless net-check client (`crate::netcheck`),
@@ -223,6 +230,7 @@ fn receive_packets(
     mut commands: Commands,
     mut packets: MessageWriter<Packet>,
     mut dump: Option<ResMut<PacketDump>>,
+    mut arrived: Option<ResMut<ArrivedOpcodes>>,
     mut reported: Local<HashSet<u16>>,
     mut unread: Local<HashSet<u16>>,
 ) {
@@ -253,6 +261,9 @@ fn receive_packets(
                     // An answer frees its request before it is decoded, so an
                     // error result or an unreadable body frees it too.
                     conn.response_lock.release(opcode);
+                    if let Some(arrived) = arrived.as_mut() {
+                        arrived.0.push(opcode);
+                    }
                     if let Some(dump) = dump.as_mut() {
                         dump.dump(opcode, &data, encrypted);
                     }
@@ -767,6 +778,31 @@ mod tests {
             "{lines:?}"
         );
         assert!(unread[1].contains("DEBUG"), "{lines:?}");
+    }
+
+    /// The probe's `wait` ends on its opcode's arrival whatever the body, so
+    /// the net core notes a frame by its opcode before it decodes it: one that
+    /// decodes, and one that no decoder reads.
+    #[test]
+    fn a_received_frame_is_noted_by_its_opcode_decoded_or_not() {
+        let (mut connection, _peer) = loopback_connection();
+        // 0xB060 with an error result decodes; 0xFFFF has no decoder
+        connection
+            .read_buf
+            .extend(wire_frame(0xB060, &[2, 0x10, 0x2C]));
+        connection.read_buf.extend(wire_frame(0xFFFF, &[1]));
+        let mut app = App::new();
+        app.add_message::<Packet>()
+            .init_resource::<ArrivedOpcodes>();
+        app.world_mut().spawn(connection);
+        app.world_mut()
+            .run_system_once(receive_packets)
+            .expect("receive_packets runs");
+        assert_eq!(
+            app.world().resource::<ArrivedOpcodes>().0,
+            [0xB060, 0xFFFF],
+            "a received frame was not noted by its opcode"
+        );
     }
 
     /// A held request is not sent again until its answer, an error answer
