@@ -1,7 +1,7 @@
 use bytes::Buf;
 
-use crate::assets::bms::BmsLoaderError;
-use crate::util::buf_ext::BufExt;
+use crate::bms::BmsLoaderError;
+use crate::buf_ext::BufExt;
 
 /// The twelve `u32` offsets plus `sub_prime_count`/`vertex_flag`/
 /// `unknown_uint_2` that precede the two length-prefixed strings.

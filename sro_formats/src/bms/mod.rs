@@ -3,23 +3,20 @@ use std::io::Cursor;
 use bytes::Buf;
 use thiserror::Error;
 
-use crate::assets::bms::header::Header;
-use crate::assets::bms::mesh::JMXVBMS;
-use crate::assets::bms::navmesh::BmsNavMesh;
-use crate::assets::bms::skeleton::MeshBones;
-use crate::assets::bms::vertex::VertexData;
-use crate::util::buf_ext::BufExt;
+use crate::bms::header::Header;
+use crate::bms::mesh::JMXVBMS;
+use crate::bms::navmesh::BmsNavMesh;
+use crate::bms::skeleton::MeshBones;
+use crate::bms::vertex::VertexData;
+use crate::buf_ext::BufExt;
 
 // `pub` so corpus tooling (tools/src/bin/pk2_probe) can histogram
 // `vertex_flag`, which the parse consumes and JMXVBMS does not retain.
 pub mod header;
-mod loader;
 pub mod mesh;
 pub mod navmesh;
 pub mod skeleton;
 pub mod vertex;
-
-pub use loader::{BmsAsset, BmsLoader};
 
 #[derive(Error, Debug)]
 pub enum BmsLoaderError {
@@ -195,7 +192,7 @@ pub fn parse_bms(bytes: &[u8]) -> Result<JMXVBMS, BmsLoaderError> {
 
 #[cfg(test)]
 mod tests {
-    use bevy::math::Vec3;
+    use glam::Vec3;
 
     use super::parse_bms;
 

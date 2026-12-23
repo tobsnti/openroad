@@ -13,7 +13,7 @@
 //! it returns. Storage is compressed-row (one offsets array, one item array),
 //! so a built grid is two allocations however many buckets it has.
 
-use bevy::math::Vec2;
+use glam::Vec2;
 
 /// Padding added to every item's bounding box, in the grid's units. Absorbs
 /// the f32 slop of the callers' own inclusive point-in-triangle and segment

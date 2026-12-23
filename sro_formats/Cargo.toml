@@ -1,0 +1,18 @@
+[package]
+name = "sro_formats"
+version.workspace = true
+publish = false
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Parsers of the game's file formats, without Bevy."
+license.workspace = true
+
+[dependencies]
+bytes = { workspace = true }
+encoding_rs = "0.8"
+# The minor that bevy_math 0.20 uses, so `glam::Vec3` here is the client's
+# `bevy::math::Vec3` and parsed types need no conversion.
+glam = "0.33"
+thiserror = { workspace = true }

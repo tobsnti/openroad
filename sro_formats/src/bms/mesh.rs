@@ -1,8 +1,8 @@
-use bevy::math::Vec3;
+use glam::Vec3;
 
-use crate::assets::bms::navmesh::BmsNavMesh;
-use crate::assets::bms::skeleton::MeshBones;
-use crate::assets::bms::vertex::VertexData;
+use crate::bms::navmesh::BmsNavMesh;
+use crate::bms::skeleton::MeshBones;
+use crate::bms::vertex::VertexData;
 
 pub struct JMXVBMS {
     pub name: String,

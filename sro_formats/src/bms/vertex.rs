@@ -1,11 +1,10 @@
 use std::path::PathBuf;
 
-use bevy::math::Vec2;
-use bevy::prelude::Vec3;
 use bytes::Buf;
+use glam::{Vec2, Vec3};
 
-use crate::assets::bms::BmsLoaderError;
-use crate::util::buf_ext::BufExt;
+use crate::bms::BmsLoaderError;
+use crate::buf_ext::BufExt;
 
 #[derive(Debug)]
 pub struct Vertex {

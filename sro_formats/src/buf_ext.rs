@@ -1,7 +1,7 @@
 use std::path::{PathBuf, MAIN_SEPARATOR_STR};
 
-use bevy::math::{Mat4, Vec2, Vec3, Vec4};
 use bytes::{Buf, Bytes};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 
 /// Decode CP949 (WHATWG euc-kr) bytes, replacing invalid sequences rather than
 /// failing. Same table `bevy_pk2` uses for archive filenames and
@@ -112,7 +112,7 @@ impl<T: Buf> BufExt for T {
 mod test {
     use bytes::Bytes;
 
-    use crate::util::buf_ext::BufExt;
+    use crate::buf_ext::BufExt;
 
     #[test]
     fn read_fixed_size_64() {
