@@ -358,6 +358,7 @@ re-tools:
 	python3 scripts/test_check_re_addresses.py
 	python3 scripts/test_ratchets.py
 	python3 scripts/test_gate.py
+	python3 scripts/test_stamp.py
 	python3 scripts/test_check_provenance.py
 	python3 scripts/test_bump_version.py
 	bash scripts/test_safe_analyze.sh
