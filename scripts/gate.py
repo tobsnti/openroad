@@ -53,6 +53,16 @@ SMOKE_OK = [
 ]
 SMOKE_ACTIONS_OK = SMOKE_OK + [r"unparsed spawn records = 0, undecided spawn batches = 0"]
 
+# The scene "spielbar" (KONZEPT/07 A10b): the --actions run says it in the client's own log,
+# and the inventory step is a test that `make ci` runs.
+SPIELBAR_EVENTS = [
+    "spielbar: angemeldet",
+    "spielbar: position_geaendert",
+    "spielbar: chat_gesendet",
+]
+SPIELBAR_TEST = r"test .*spielbar_the_inventory_key_opens_the_inventory \.\.\. ok"
+BENCH = Path(os.environ.get("OPENROAD_BENCH_OUT", "/Users/a/Projects/openroad-re/studio/bench"))
+
 
 class Red(Exception):
     def __init__(self, step: str):
@@ -101,6 +111,14 @@ def run_step(name: str, cmd: list[str], quotes: list[tuple[str, str]], env=None)
     return output
 
 
+def spielbar_problems(client_log: str, ci_output: str) -> list[str]:
+    """The steps of the scene "spielbar" that did not happen."""
+    missing = [e for e in SPIELBAR_EVENTS if e not in client_log]
+    if not re.search(SPIELBAR_TEST, ci_output):
+        missing.append("fenster_offen:inventory (test not green in make ci)")
+    return missing
+
+
 def smoke(name: str, tag: str, actions: bool, quotes: list[tuple[str, str]]) -> None:
     server = ROOT / "target/debug/openroad-server"
     client = ROOT / "target/debug/client"
@@ -118,16 +136,26 @@ def smoke(name: str, tag: str, actions: bool, quotes: list[tuple[str, str]]) -> 
 TAGS = ("gate-smoke", "gate-smoke-actions")  # testbench: [A-Za-z0-9._-]+
 
 
-def steps(gate: str, quotes: list[tuple[str, str]]) -> None:
+def steps(gate: str, quotes: list[tuple[str, str]]) -> float | None:
+    """Run the gate; for `full`, return the seconds of the actions smoke, in which the scene "spielbar" runs."""
     if gate == "small":
         for name, cmd in SMALL:
             run_step(name, cmd, quotes)
-        return
+        return None
     if os.environ.get("SCHWERLAST_GEHALTEN") != "1":
         print("note: `gate full` is a heavy run; start it inside the machine lock (ABSPRACHE.md §1)")
-    run_step("make ci", ["make", "ci"], quotes)
+    ci_output = run_step("make ci", ["make", "ci"], quotes)
     smoke("smoke", TAGS[0], False, quotes)
+    begun = time.monotonic()
     smoke("smoke --actions", TAGS[1], True, quotes)
+    seconds = time.monotonic() - begun
+    log = BENCH / TAGS[1] / "a.log"
+    missing = spielbar_problems(log.read_text(errors="replace") if log.exists() else "", ci_output)
+    quotes.append(("spielbar", f"missing: {missing}\n" if missing else "all steps happened\n"))
+    if missing:
+        print(f"spielbar: {missing}")
+        raise Red("spielbar")
+    return seconds
 
 
 def main(argv: list[str]) -> int:
@@ -142,8 +170,9 @@ def main(argv: list[str]) -> int:
     quotes: list[tuple[str, str]] = []
     started = time.monotonic()
     result = "gruen"
+    spielbar = None
     try:
-        steps(gate, quotes)
+        spielbar = steps(gate, quotes)
     except Red as red:
         result = f"rot:{red.step}"
     except KeyboardInterrupt:
@@ -158,6 +187,12 @@ def main(argv: list[str]) -> int:
             os.environ.get("GATE_WARTEZEIT_S", "-"), result,
         )
     )
+    if spielbar is not None:
+        write_stand(
+            stand_line(
+                os.environ.get("GATE_PR", "-"), commit, "spielbar", spielbar, "-", "gruen"
+            )
+        )
     print(f"\nTor: make gate {gate} {seconds:.0f} s {result}\n{note}")
     return 0 if result == "gruen" else 1
 
