@@ -61,7 +61,7 @@ use crate::scenes::SceneState;
 /// prints where the test harness does not capture it. Below `Panic` the game
 /// only logs; staying quiet there also keeps these tests out of `game_scene`'s
 /// capture of the `log` crate.
-fn panic_naming_the_system(mut error: BevyError, ctx: ErrorContext) {
+pub(crate) fn panic_naming_the_system(mut error: BevyError, ctx: ErrorContext) {
     if error.severity() != Severity::Panic {
         return;
     }
