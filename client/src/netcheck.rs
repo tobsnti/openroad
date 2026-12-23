@@ -17,7 +17,7 @@
 //! and first character are chosen automatically.
 //!
 //! With `NETCHECK_ACTIONS=1` the client also *drives* actions after join — it
-//! walks a short square (0x7021 → 0xB021), selects a nearby entity
+//! says one line in local chat (0x7025 → 0xB025), walks a short square (0x7021 → 0xB021), selects a nearby entity
 //! (0x7045 → 0xB045) and attacks that same entity (0x7074 → 0xB074) — so those
 //! C→S/response pairs are captured live without a GUI. The attack step exists
 //! so the chain `select → attack → Started → Ended` can be proved by a run
@@ -37,6 +37,7 @@ use bytes::Bytes;
 use mac_address::get_mac_address;
 
 use packets::agent::character_data::parse_character_data;
+use packets::agent::chat::{chat_type, ChatRequest, ChatResponse};
 use packets::agent::prelude::{
     ActionCommand, ActionTarget, CelestialPosition, CharacterDataBody, CharacterDataEnd,
     CharacterJoinRequest, CharacterJoinResponse, CharacterSelectionAction,
@@ -130,6 +131,7 @@ pub fn run_headless(config: ClientConfig) {
                 netcheck_capture_local_uid,
                 netcheck_capture_local_pos,
                 netcheck_drive_actions,
+                netcheck_say_hello,
                 netcheck_select_target,
                 netcheck_attack_target,
                 netcheck_press_attack,
@@ -406,6 +408,7 @@ fn netcheck_game_ready(
         return;
     }
     info!("netcheck: sent GameReady (0x3012)");
+    info!("spielbar: angemeldet");
     *sent = true;
 }
 
@@ -466,6 +469,8 @@ struct ActionDriver {
     /// entity the server just confirmed.
     selected_uid: Option<u32>,
     attack_sent: bool,
+    /// The chat line of the `spielbar` script has gone out.
+    chat_sent: bool,
     /// Swings sent so far, and when the next one may go out. The stub refuses a
     /// second swing inside the server-side cooldown ("basic-attack on cooldown,
     /// dropping"), so the follow-up swings are paced rather than burst.
@@ -753,6 +758,32 @@ fn netcheck_drive_actions(
     );
     driver.moves_sent += 1;
     driver.next_move_at = Some(now + 1.5);
+}
+
+/// The chat step of the `spielbar` script: one line in the local channel once
+/// the first move is out. The server's ack (0xB025) is what counts, see
+/// `netcheck_log_action_responses`.
+fn netcheck_say_hello(
+    mut driver: ResMut<ActionDriver>,
+    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+) {
+    if !driver.enabled || driver.chat_sent || driver.moves_sent == 0 {
+        return;
+    }
+    let Ok(conn) = conn.single() else {
+        return;
+    };
+    let request = ChatRequest {
+        chat_type: chat_type::ALL,
+        chat_index: 0,
+        receiver: None,
+        message: "spielbar".to_string(),
+    };
+    match conn.get_sender().send(Packet::from(request).into()) {
+        Ok(()) => info!("netcheck: sent ChatRequest (0x7025) \"spielbar\""),
+        Err(e) => error!("netcheck: failed to send ChatRequest: {}", e.0),
+    }
+    driver.chat_sent = true;
 }
 
 /// The candidate nearest to the player `(region, x, z)`. A position is
@@ -1080,12 +1111,21 @@ fn netcheck_log_action_responses(
     mut moves: MessageReader<MovementResponse>,
     mut selects: MessageReader<SelectEntityResponse>,
     mut actions: MessageReader<ObjectActionResponse>,
+    mut chats: MessageReader<ChatResponse>,
 ) {
     if !driver.enabled {
         return;
     }
+    for c in chats.read() {
+        if c.result == 1 {
+            info!("spielbar: chat_gesendet");
+        }
+    }
     for m in moves.read() {
         if Some(m.unique_id) == driver.local_uid {
+            if (m.x as i32, m.z as i32) != (driver.base_x, driver.base_z) {
+                info!("spielbar: position_geaendert");
+            }
             info!(
                 "netcheck: MovementResponse (0xB021) local: has_dest={} region={} ({}, {}, {}) angle={}",
                 m.has_destination, m.region, m.x, m.y, m.z, m.angle

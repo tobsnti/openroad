@@ -33,6 +33,22 @@ class TestSmoke(unittest.TestCase):
         self.assertEqual(len(gate.smoke_problems(GOOD, gate.SMOKE_ACTIONS_OK)), 1)
 
 
+class TestSpielbar(unittest.TestCase):
+    LOG = "spielbar: angemeldet\nspielbar: position_geaendert\nspielbar: chat_gesendet\n"
+    CI = "test plugins::hud::inventory::model::test::spielbar_the_inventory_key_opens_the_inventory ... ok\n"
+
+    def test_all_four_steps_leave_nothing_missing(self):
+        self.assertEqual(gate.spielbar_problems(self.LOG, self.CI), [])
+
+    def test_a_missing_chat_event_is_named(self):
+        log = self.LOG.replace("spielbar: chat_gesendet\n", "")
+        self.assertEqual(gate.spielbar_problems(log, self.CI), ["spielbar: chat_gesendet"])
+
+    def test_an_inventory_test_that_did_not_run_green_is_named(self):
+        self.assertEqual(len(gate.spielbar_problems(self.LOG, self.CI.replace("ok", "FAILED"))), 1)
+        self.assertEqual(len(gate.spielbar_problems(self.LOG, "")), 1)
+
+
 class TestTags(unittest.TestCase):
     def test_the_smoke_tags_are_names_the_testbench_accepts(self):
         for tag in gate.TAGS:
