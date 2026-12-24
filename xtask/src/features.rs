@@ -18,7 +18,7 @@ const FOUNDATION: [&str; 4] = ["combat", "inventory", "movement", "travel"];
 
 /// How many uses there are outside the [`FOUNDATION`]. Who needs a new one takes
 /// a hook of the registrar or a type of the core instead.
-pub const OTHER_USES: usize = 6;
+pub const OTHER_USES: usize = 5;
 
 pub struct Report {
     pub problems: Vec<String>,
