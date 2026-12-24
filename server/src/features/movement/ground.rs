@@ -12,7 +12,7 @@ use packets::agent::inventory::{
 };
 use packets::Packet;
 
-use crate::movement::approach;
+use super::walking::approach;
 use crate::placed::GroundItem;
 use crate::registrar::Registrar;
 use crate::store::Position;

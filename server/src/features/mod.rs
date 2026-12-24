@@ -8,6 +8,7 @@ pub(crate) mod combat;
 mod consignment;
 mod inventory;
 mod login;
+pub(crate) mod movement;
 pub(crate) mod npc;
 mod party;
 pub(crate) mod progress;
@@ -20,7 +21,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, ground, join, lobby, movement, question, shop, storage};
+use crate::{casting, join, lobby, question, shop, storage};
 
 fn register(r: &mut Registrar) {
     buff::register(r);
@@ -28,7 +29,6 @@ fn register(r: &mut Registrar) {
     chat::register(r);
     combat::register(r);
     consignment::register(r);
-    ground::register(r);
     inventory::register(r);
     join::register(r);
     lobby::register(r);

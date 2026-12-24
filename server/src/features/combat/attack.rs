@@ -36,14 +36,14 @@ use packets::Packet;
 
 use super::damage;
 use crate::features::buff::api as buff;
-use crate::movement::approach;
+use crate::features::movement::api::{approach, fetch};
 use crate::refdata::AttackSkill;
 use crate::registrar::{Phases, Registrar};
 use crate::tick::{steps, Stage};
 use crate::values::weapon;
 use crate::walk::distance;
 use crate::world::{Reason, SessionId, World};
-use crate::{casting, ground, monster, reward};
+use crate::{casting, monster, reward};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Fighters>();
@@ -132,7 +132,7 @@ const NO_TARGET: u16 = 0x3006;
 /// attack; a skill may be refused first ([`casting::refusal`]), and either
 /// when it starts ([`refusal_at_start`]).
 /// Picking up an item on the ground the client knows is answered the same way
-/// and runs in [`ground::fetch`]; a learned imbue is cast by [`buff::cast`]. A
+/// and runs in [`fetch`]; a learned imbue is cast by [`buff::cast`]. A
 /// cancel ends either with `02 00`, twice while a swing runs (4 of 4 cancels
 /// during a swing, 3 of 3 outside one) [V capture, peer vSRO]. Other actions
 /// are not handled yet.
@@ -265,7 +265,7 @@ fn step(world: &mut World) {
     let pickers = fighters.filter(|(_, f)| f.attack.is_none());
     let pickers = pickers.filter_map(|(uid, f)| Some((*uid, f.pickup?)));
     for (uid, item) in pickers.collect::<Vec<_>>() {
-        if ground::fetch(world, uid, item) {
+        if fetch(world, uid, item) {
             fighter(world, uid).pickup = None;
             let session = world.player(uid).expect("a picker is a player").session;
             let ended = ObjectActionResponse::Ended { queue_len: 0 };
