@@ -72,7 +72,7 @@ fn apply(
     request: PartyMatchJoinRequest,
 ) -> Result<(), Reason> {
     let (uid, entry) = (world.uid(session)?, request.number);
-    let (leader, asked) = match leader_to_ask(world, uid, entry) {
+    let (leader, to) = match leader_to_ask(world, uid, entry) {
         Ok(leader) => leader,
         Err(code) => {
             world.send(session, ended(Err(code)));
@@ -99,7 +99,7 @@ fn apply(
         applicant,
     };
     applications.open.insert(applications.last, application);
-    world.send(asked, Packet::PartyMatchJoinNotify(question));
+    world.send(to, Packet::PartyMatchJoinNotify(question));
     Ok(())
 }
 
@@ -134,8 +134,8 @@ fn leader_to_ask(world: &World, uid: u32, number: u32) -> Result<(u32, SessionId
     }
     let (leader, _) = entry.leader(world).ok_or(CANT_FIND_ENTRY)?;
     let mut players = world.players();
-    let asked = players.find(|(_, player)| player.character.id == leader.character);
-    let (uid, player) = asked.ok_or(CANT_FIND_CREATOR)?;
+    let leader = players.find(|(_, player)| player.character.id == leader.character);
+    let (uid, player) = leader.ok_or(CANT_FIND_CREATOR)?;
     Ok((uid, player.session))
 }
 
