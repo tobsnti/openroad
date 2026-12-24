@@ -201,6 +201,14 @@ keeps its member through a teleport and loses it with the session
 dies, or its client asks to log out. A trade ends with either, as it does with a leaving
 (`server/src/features/exchange/mod.rs`).
 
+## When a monster is killed
+
+A module that has something to do then registers a function with `on_kill`. It gets the
+unique ids of the character whose hit killed it and of the monster. The monster is still in
+the world, and its `hurt_by` says who took how much of its HP. That is how EXP and gold are
+given (`server/src/reward.rs`) and how the monster comes back
+(`server/src/features/monster/life.rs`).
+
 ## Asking another player
 
 Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer

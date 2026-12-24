@@ -5,20 +5,17 @@
 //! and respawn time are in the original's server data, which we do not have
 //! [U].
 
-use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use bytes::{BufMut, BytesMut};
 use packets::agent::character_data::{EntityMovement, EntityState};
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use packets::agent::prelude::SelectEntityResponse;
-use packets::region::is_dungeon;
 
 use crate::refdata::MonsterRef;
 use crate::sight;
 use crate::store::Position;
-use crate::walk::{in_region, in_world, Point, Walk};
-use crate::world::{Phase, World};
+use crate::walk::{in_region, Walk};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monster {
@@ -46,19 +43,16 @@ impl Monster {
     }
 }
 
-/// A calm monster's wander step and the time from one step's start to the next,
-/// as the vSRO server moves them (1947 calm moves of monsters near their
-/// `npcpos.txt` row, the middle half of each; studio note
-/// 2026-11-20-monster-wander-messung) [V capture, peer vSRO]: 63 to 111 units,
-/// every 9.2 to 16.3 s.
-const STEP_LENGTH: RangeInclusive<f32> = 63.0..=111.0;
+/// The time from one wander step's start to the next, as the vSRO server moves
+/// calm monsters (the middle half of the same 1947 moves as
+/// `features/monster/wander.rs`) [V capture, peer vSRO]: 9.2 to 16.3 s.
 const REST_STEPS: RangeInclusive<u64> = 276..=489;
 
-/// How far a monster strays from its row. The original keeps a nest's
-/// monsters within a radius from its server data, which we do not have [U]. A
-/// quarter of the captured calm moves end within 252 units of the nearest row
-/// of their model (same note); one monster per row stays within that.
-const HOME_RADIUS: f32 = 250.0;
+/// A time of [`REST_STEPS`] until the next wander step, for a monster just
+/// placed or starting a step.
+pub(crate) fn rest(chance: &mut fastrand::Rng) -> u64 {
+    chance.u64(REST_STEPS)
+}
 
 /// The talk option every monster offers in its record and its selection, as the
 /// vSRO server sends it (4323 of 4323 monster records, 73 of 73 selections)
@@ -129,147 +123,5 @@ pub(crate) fn selection(uid: u32, monster: &Monster) -> SelectEntityResponse {
         result: 1,
         unique_id: uid,
         tail: tail.freeze(),
-    }
-}
-
-/// A dead monster's body lies 5 s, then it is taken away (0x3016), as on the
-/// vSRO server (4.89 to 5.67 s after the killing swing, median 5.008, for 173
-/// of 173 kills) [V capture, peer vSRO].
-const BODY_STEPS: u64 = 150;
-
-/// The monster of the row comes back 14 to 17 s after the death, under a new
-/// uid, standing at the row (decision 0020, E3) [S: the middle half of 20
-/// natural returns in the captures, median 16 s; 38 that seemed to be returns
-/// were GM spawns].
-const RETURN_STEPS: RangeInclusive<u64> = 420..=510;
-
-/// Monster `uid` died this step: its body is taken away, and its row's
-/// monster comes back, each at its time.
-pub(crate) fn fell(world: &mut World, uid: u32) {
-    let now = world.steps();
-    let Some(&Monster { ref_id, home, .. }) = world.monster(uid) else {
-        return;
-    };
-    let back = now + world.chance().u64(RETURN_STEPS);
-    world.bodies.push_back((now + BODY_STEPS, uid));
-    world.returning.push((back, ref_id, home));
-}
-
-/// Each step: the bodies whose time is up are taken away from the clients that
-/// know them, and the monsters whose time is up come back.
-pub(crate) fn tend(world: &mut World) {
-    let now = world.steps();
-    while let Some(&(_, uid)) = world.bodies.front().filter(|(due, _)| *due <= now) {
-        world.bodies.pop_front();
-        for session in world.observers(uid) {
-            world.hide(session, uid);
-        }
-        world.remove_monster(uid);
-    }
-    let (due, later) = world.returning.iter().partition(|(at, ..)| *at <= now);
-    world.returning = later;
-    for (_, ref_id, home) in due {
-        if let Some(uid) = world.place_monster(ref_id, home) {
-            sight::monster_returned(world, uid);
-        }
-    }
-}
-
-/// The AI timer (A10): every monster within a region of what a character in
-/// the game sees, standing and rested long enough, starts a wander step. A
-/// monster strays at most [`HOME_RADIUS`] from its row, less than a region,
-/// so one whose row is in sight walks back in after it walked out, instead of
-/// standing just beyond. Monsters further away do not think, so the cost
-/// follows the players, not the 12,000 monsters of the user's data; a monster
-/// in a dungeon or without a walk speed stays where it is.
-pub(crate) fn think(world: &mut World) {
-    let now = world.steps();
-    let regions: BTreeSet<u16> = world
-        .players()
-        .filter(|(_, p)| matches!(world.phase(p.session), Some(Phase::Game { .. })))
-        .flat_map(|(_, p)| sight::around(p.character.position.region))
-        .flat_map(sight::around)
-        .collect();
-    let near: Vec<u32> = regions
-        .into_iter()
-        .flat_map(|region| world.placed_in(region).to_vec())
-        .collect();
-    for uid in near {
-        let Some(monster) = world.monster(uid) else {
-            continue;
-        };
-        let speed = world
-            .refdata()
-            .monster(monster.ref_id)
-            .map_or(0.0, |d| d.walk_speed);
-        let idle = monster.walk.is_none() && monster.rest_until <= now;
-        if !idle || monster.hp == 0 || speed <= 0.0 || is_dungeon(monster.position.region) {
-            continue;
-        }
-        let to = wander_step(monster.position, monster.home, world.chance());
-        world.walk_monster(uid, to);
-        let rest = rest(world.chance());
-        if let Some(monster) = world.monster_mut(uid) {
-            monster.rest_until = now + rest;
-        }
-    }
-}
-
-/// A time of [`REST_STEPS`] until the next wander step, for a monster just
-/// placed or starting a step.
-pub(crate) fn rest(chance: &mut fastrand::Rng) -> u64 {
-    chance.u64(REST_STEPS)
-}
-
-/// Where a monster standing `at` takes its next wander step, in world
-/// coordinates: [`STEP_LENGTH`] in a random direction, or toward its `home`
-/// when that step would leave [`HOME_RADIUS`].
-fn wander_step(at: Position, home: Position, chance: &mut fastrand::Rng) -> Point {
-    let (here, home) = (in_world(at), in_world(home));
-    let length = STEP_LENGTH.start() + chance.f32() * (STEP_LENGTH.end() - STEP_LENGTH.start());
-    let angle = chance.f32() * std::f32::consts::TAU;
-    let mut to = Point {
-        x: here.x + length * angle.cos(),
-        y: here.y,
-        z: here.z + length * angle.sin(),
-    };
-    if (to.x - home.x).hypot(to.z - home.z) > HOME_RADIUS {
-        let (dx, dz) = (home.x - here.x, home.z - here.z);
-        let back = dx.hypot(dz).min(length);
-        let share = back / dx.hypot(dz).max(f32::EPSILON);
-        to = Point {
-            x: here.x + dx * share,
-            y: here.y,
-            z: here.z + dz * share,
-        };
-    }
-    to
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every step drawn for a monster at the edge of its home radius, 245
-    /// units east of its row, ends within 250 units of the row.
-    #[test]
-    fn a_wander_step_stays_within_the_home_radius() {
-        let home = Position {
-            region: 25000,
-            x: 900.0,
-            y: 0.0,
-            z: 1400.0,
-            heading: 0,
-        };
-        let edge = Position {
-            x: home.x + 245.0,
-            ..home
-        };
-        let row = in_world(home);
-        let mut chance = fastrand::Rng::with_seed(19);
-        for _ in 0..100 {
-            let to = wander_step(edge, home, &mut chance);
-            assert!((to.x - row.x).hypot(to.z - row.z) <= 250.0, "{to:?}");
-        }
     }
 }

@@ -6,7 +6,7 @@
 //! nothing needs a lock, and a test can drive it frame by frame.
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
@@ -27,9 +27,10 @@ use crate::persist::{ask_content, Order, Question, Saving};
 use crate::placed::{Gate, GroundItem, Npc};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
+use crate::shown::Shown;
 use crate::sight;
 use crate::store::{AccountId, Character, Position, Storage, Store};
-use crate::tick::{fires, Stage, AI_STEPS, STEPS_PER_SECOND};
+use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::transport::MAX_BODY;
 use crate::walk::{self, Point, Walk};
 use crate::wirelog::{Dir, WireLog};
@@ -145,8 +146,6 @@ struct Session {
     log: WireLog,
     /// The step the session connected in.
     since: u64,
-    /// The other characters' ids its client has been shown.
-    known: BTreeSet<u32>,
     /// Whether its client was sent the account's storage.
     storage_sent: bool,
     /// The entity its client selected last.
@@ -164,6 +163,9 @@ pub struct World {
     saving: Saving,
     refdata: RefData,
     sessions: BTreeMap<SessionId, Session>,
+    /// The entities each session's client was shown and still knows, but for
+    /// its own character.
+    shown: Shown,
     /// Characters by unique id, from the join on.
     players: BTreeMap<u32, Player>,
     /// NPCs by unique id, placed from the reference data at the start.
@@ -174,6 +176,9 @@ pub struct World {
     /// Monsters by unique id, placed from the reference data and the bench's
     /// fixture at the start.
     monsters: BTreeMap<u32, Monster>,
+    /// Those that walk, so that a step looks at no other. One that was stopped
+    /// is still in it until the next step.
+    walking: BTreeSet<u32>,
     /// Items on the ground by unique id.
     ground: BTreeMap<u32, GroundItem>,
     /// The NPCs, monsters, gate buildings and items on the ground of each
@@ -191,10 +196,6 @@ pub struct World {
     /// The last action instance (0xB070), counted up per swing as the vSRO
     /// server does (5853 to 5899 over 47 swings) [V capture, peer vSRO].
     last_action: u32,
-    /// Dead monsters, oldest first, with the step their bodies go.
-    pub(crate) bodies: VecDeque<(u64, u32)>,
-    /// Monsters to come back: the step, the model and the row.
-    pub(crate) returning: Vec<(u64, u32, Position)>,
     /// The chance of a gold pile per kill in per mille, when the bench fixes
     /// it ([`World::fix_gold_drop`]).
     gold_drop: Option<u16>,
@@ -218,10 +219,12 @@ impl World {
             saving: Saving::new(store).expect("the store can be read"),
             refdata,
             sessions: BTreeMap::new(),
+            shown: Shown::default(),
             players: BTreeMap::new(),
             npcs: BTreeMap::new(),
             gates: BTreeMap::new(),
             monsters: BTreeMap::new(),
+            walking: BTreeSet::new(),
             ground: BTreeMap::new(),
             placed_in: HashMap::new(),
             skipped_npc_rows: 0,
@@ -232,8 +235,6 @@ impl World {
             events: Vec::new(),
             chance: fastrand::Rng::with_seed(seed),
             last_action: 0,
-            bodies: VecDeque::new(),
-            returning: Vec::new(),
             gold_drop: None,
             group_part: MAX_BODY,
         };
@@ -310,11 +311,11 @@ impl World {
     }
 
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at
-    /// its walk speed; the clients that know it are told where (0xB021), as for
-    /// a character (4417 of 18164 monster moves carry no start position)
+    /// `speed`; the clients that know it are told where (0xB021), as for a
+    /// character (4417 of 18164 monster moves carry no start position)
     /// [V capture, peer vSRO]. False when there is no such monster, or it
     /// stands in a dungeon, whose coordinates are outside the region grid.
-    pub fn walk_monster(&mut self, uid: u32, to: Point) -> bool {
+    pub fn walk_monster(&mut self, uid: u32, to: Point, speed: f32) -> bool {
         let Some(monster) = self.monsters.get_mut(&uid) else {
             return false;
         };
@@ -323,7 +324,13 @@ impl World {
             return false;
         }
         let from = walk::in_world(at);
-        monster.walk = Some(Walk { from, to, steps: 0 });
+        monster.walk = Some(Walk {
+            from,
+            to,
+            speed,
+            steps: 0,
+        });
+        self.walking.insert(uid);
         let (region, local) = walk::in_region(to);
         let answer = MovementResponse {
             unique_id: uid,
@@ -502,7 +509,6 @@ impl World {
             outbox: Outbox::default(),
             log: WireLog::open("agent"),
             since: self.step,
-            known: BTreeSet::new(),
             storage_sent: false,
             selected: None,
         };
@@ -514,7 +520,7 @@ impl World {
     /// written with what they did, whoever was shown it is told it left, and
     /// only then the account is free again.
     pub fn disconnect(&mut self, session: SessionId) {
-        self.sessions.remove(&session);
+        self.cut_off(session);
         let gone: Vec<u32> = self
             .players
             .iter()
@@ -554,6 +560,13 @@ impl World {
     pub(crate) fn interrupt(&mut self, uid: u32) {
         let registrar = Arc::clone(&self.registrar);
         registrar.run_interrupts(self, uid);
+    }
+
+    /// Tells the modules that the last hit of the character `killer` killed
+    /// `monster` ([`Registrar::on_kill`]).
+    pub(crate) fn killed(&mut self, killer: u32, monster: u32) {
+        let registrar = Arc::clone(&self.registrar);
+        registrar.run_kills(self, killer, monster);
     }
 
     /// Ends an action: what it changed of the characters goes to the store as
@@ -655,9 +668,15 @@ impl World {
         };
         s.log.record(Dir::S2c, opcode, &body);
         if s.outbox.push(Frame { opcode, body }).is_err() {
-            self.sessions.remove(&session);
+            self.cut_off(session);
             self.events.push(Event::Overflowed(session));
         }
+    }
+
+    /// Nothing more is sent to `session`.
+    fn cut_off(&mut self, session: SessionId) {
+        self.sessions.remove(&session);
+        self.shown.forget(session);
     }
 
     /// Shows the character `uid` to `session` with `spawn`, unless its client
@@ -665,10 +684,7 @@ impl World {
     /// original client, and so does any frame about one it does not
     /// [V original handler].
     pub(crate) fn show(&mut self, session: SessionId, uid: u32, spawn: Packet) {
-        let Some(s) = self.sessions.get_mut(&session) else {
-            return;
-        };
-        if s.known.insert(uid) {
+        if self.sessions.contains_key(&session) && self.shown.show(session, uid) {
             self.send(session, spawn);
         }
     }
@@ -676,12 +692,12 @@ impl World {
     /// Shows `session` the entities of `records` (uid and spawn record) that
     /// its client does not know yet, as one group (0x3017, 0x3019, 0x3018).
     pub(crate) fn show_group(&mut self, session: SessionId, records: Vec<(u32, Bytes)>) {
-        let Some(s) = self.sessions.get_mut(&session) else {
+        if !self.sessions.contains_key(&session) {
             return;
-        };
+        }
         let new: Vec<Bytes> = records
             .into_iter()
-            .filter(|(uid, _)| s.known.insert(*uid))
+            .filter(|(uid, _)| self.shown.show(session, *uid))
             .map(|(_, record)| record)
             .collect();
         self.group(session, GROUP_SPAWN, new);
@@ -690,10 +706,8 @@ impl World {
     /// Takes the entities `uids` back from `session`, those it was shown, as
     /// one group.
     pub(crate) fn hide_group(&mut self, session: SessionId, uids: Vec<u32>) {
-        let Some(s) = self.sessions.get_mut(&session) else {
-            return;
-        };
-        let gone = uids.into_iter().filter(|uid| s.known.remove(uid));
+        let gone = uids.into_iter();
+        let gone = gone.filter(|uid| self.shown.hide(session, *uid));
         let records = gone
             .map(|uid| Bytes::copy_from_slice(&uid.to_le_bytes()))
             .collect();
@@ -739,24 +753,17 @@ impl World {
                 || self.gates.contains_key(uid)
                 || self.ground.contains_key(uid)
         };
-        self.sessions.get(&session).map_or(Vec::new(), |s| {
-            s.known.iter().filter(|uid| placed(uid)).copied().collect()
-        })
+        self.shown.known(session).filter(placed).collect()
     }
 
     /// Whether `session`'s client was shown the character `uid`.
     pub(crate) fn knows(&self, session: SessionId, uid: u32) -> bool {
-        self.sessions
-            .get(&session)
-            .is_some_and(|s| s.known.contains(&uid))
+        self.shown.knows(session, uid)
     }
 
     /// Takes the character `uid` back from `session` (0x3016), if it was shown.
     pub(crate) fn hide(&mut self, session: SessionId, uid: u32) {
-        let Some(s) = self.sessions.get_mut(&session) else {
-            return;
-        };
-        if s.known.remove(&uid) {
+        if self.shown.hide(session, uid) {
             let gone = SingleEntityDespawn { unique_id: uid };
             self.send(session, Packet::SingleEntityDespawn(gone));
         }
@@ -766,12 +773,8 @@ impl World {
     /// it was shown to.
     pub(crate) fn observers(&self, uid: u32) -> Vec<SessionId> {
         let own = self.players.get(&uid).map(|p| p.session);
-        let knows = |(id, s): (&SessionId, &Session)| s.known.contains(&uid) || Some(*id) == own;
-        self.sessions
-            .iter()
-            .filter(|e| knows(*e))
-            .map(|(id, _)| *id)
-            .collect()
+        let own = own.filter(|session| self.sessions.contains_key(session));
+        own.into_iter().chain(self.shown.observers(uid)).collect()
     }
 
     /// Advance the world by one step of [`crate::tick::STEP`]: in each
@@ -781,8 +784,7 @@ impl World {
         let mut crossed = Vec::new();
         for (uid, player) in &mut self.players {
             let region = player.character.position.region;
-            let at = &mut player.character.position;
-            walk::advance(&mut player.walk, player.run_speed, at);
+            walk::advance(&mut player.walk, &mut player.character.position);
             if player.character.position.region != region {
                 crossed.push(*uid);
             }
@@ -791,29 +793,24 @@ impl World {
             sight::update(self, uid);
         }
         let mut crossed = Vec::new();
-        let walking = self.monsters.iter_mut().filter(|(_, m)| m.walk.is_some());
-        for (uid, monster) in walking {
+        self.walking.retain(|uid| {
+            let Some(monster) = self.monsters.get_mut(uid) else {
+                return false;
+            };
             let from = monster.position.region;
-            let speed = self
-                .refdata
-                .monster(monster.ref_id)
-                .map_or(0.0, |d| d.walk_speed);
-            walk::advance(&mut monster.walk, speed, &mut monster.position);
+            walk::advance(&mut monster.walk, &mut monster.position);
             if monster.position.region != from {
                 crossed.push((*uid, from));
             }
-        }
+            monster.walk.is_some()
+        });
         for (uid, from) in crossed {
             sight::monster_crossed(self, uid, from);
         }
         self.run_timers(Stage::Movement);
         self.run_timers(Stage::Combat);
-        monster::tend(self);
         self.run_timers(Stage::World);
         self.run_timers(Stage::Timers);
-        if fires(self.step, AI_STEPS) {
-            monster::think(self);
-        }
         self.run_timers(Stage::Ai);
         let late = |s: &Session| s.phase == Phase::Title && self.step - s.since >= LOGIN_STEPS;
         let late: Vec<SessionId> = self
@@ -989,10 +986,7 @@ impl World {
 
     /// The ids `session`'s client was shown and still knows.
     pub(crate) fn known(&self, session: SessionId) -> Vec<u32> {
-        self.sessions
-            .get(&session)
-            .map(|s| s.known.iter().copied().collect())
-            .unwrap_or_default()
+        self.shown.known(session).collect()
     }
 
     /// Characters in the game.

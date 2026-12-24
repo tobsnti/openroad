@@ -47,6 +47,7 @@ fn request(world: &mut World, session: SessionId, request: MovementRequest) -> R
             player.walk = Some(Walk {
                 from: in_world(at),
                 to: in_world(there),
+                speed: player.run_speed,
                 steps: 0,
             });
             MovementResponse {
@@ -114,6 +115,7 @@ pub(crate) fn approach(world: &mut World, uid: u32, there: Position, short: f32)
     player.walk = Some(Walk {
         from: here,
         to,
+        speed: player.run_speed,
         steps: 0,
     });
     let (region, local) = in_region(to);

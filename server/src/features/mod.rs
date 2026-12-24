@@ -9,6 +9,7 @@ mod consignment;
 mod exchange;
 pub(crate) mod inventory;
 mod login;
+mod monster;
 pub(crate) mod movement;
 pub(crate) mod npc;
 pub(crate) mod party;
@@ -22,7 +23,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, question};
+use crate::{casting, question, reward};
 
 fn register(r: &mut Registrar) {
     buff::register(r);
@@ -33,11 +34,13 @@ fn register(r: &mut Registrar) {
     exchange::register(r);
     inventory::register(r);
     login::register(r);
+    monster::register(r);
     movement::register(r);
     npc::register(r);
     party::register(r);
     progress::register(r);
     question::register(r);
+    reward::register(r);
 }
 
 impl World {

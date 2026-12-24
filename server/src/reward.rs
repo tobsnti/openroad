@@ -18,18 +18,23 @@ use crate::features::progress::api as progress;
 use crate::monster::Monster;
 use crate::placed::GroundItem;
 use crate::refdata::MonsterRef;
+use crate::registrar::Registrar;
 use crate::sight;
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
 use crate::walk::{in_region, in_world, Point};
 use crate::world::World;
 
+pub(crate) fn register(r: &mut Registrar) {
+    r.on_kill(|world, _, uid| killed(world, uid));
+}
+
 /// Monster `uid` died: who hurt it gains its EXP and SP-EXP, and it drops its
 /// gold for the killer. That is not who struck last, but who did the most
 /// damage in the group that did the most [F OpenVSRO, 3fd41c714]. A group's
 /// share is its damage, at most the monster's HP, over that HP, at least a
 /// millionth [V original server].
-pub(crate) fn killed(world: &mut World, _struck_last: u32, uid: u32) {
+fn killed(world: &mut World, uid: u32) {
     let Some(monster) = world.monster(uid) else {
         return;
     };
