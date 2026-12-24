@@ -34,7 +34,7 @@ use super::quest_reward_confirm::QuestRewardConfirmState;
 use super::HudPlugin;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::dof::JMXVDOF;
-use crate::assets::resinfo::interface_text::InterfaceText;
+use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::resinfo::item_rare::ItemRareTable;
 use crate::assets::textdata::Textdata;
 use crate::assets::twodt::JMXV2DT;
@@ -106,7 +106,7 @@ pub(super) fn hud_app() -> App {
         .init_asset::<SroResource>()
         .init_asset::<Textdata>()
         .init_asset::<ItemRareTable>()
-        .init_asset::<InterfaceText>()
+        .init_asset::<InterfaceTextAsset>()
         // InputDispatchPlugin
         .init_resource::<InputFocus>()
         // PickingPlugin

@@ -36,7 +36,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
-use crate::assets::resinfo::interface_text::{InterfaceText, Value};
+use crate::assets::resinfo::interface_text::{InterfaceTextAsset, Value};
 use crate::assets::FontAssets;
 use crate::plugins::config::hud::PartyPortraitSource;
 use crate::plugins::config::ClientConfig;
@@ -475,7 +475,7 @@ pub fn spawn_party_layout(
     fonts: Res<FontAssets>,
     ui_strings: Res<ClientUiStrings>,
     layouts: Res<HudLayouts>,
-    texts: Res<Assets<InterfaceText>>,
+    texts: Res<Assets<InterfaceTextAsset>>,
     pending: Query<Entity, With<PartyLayoutPending>>,
 ) {
     let Ok(layer) = pending.single() else {

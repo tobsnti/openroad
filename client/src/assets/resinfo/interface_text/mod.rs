@@ -1,285 +1,55 @@
-use bevy::color::Srgba;
 use std::collections::HashMap;
-use std::path::{PathBuf, MAIN_SEPARATOR_STR};
-use std::str::FromStr;
 
+use bevy::color::Srgba;
 use bevy::math::Rect;
-use bevy::prelude::{warn, Asset, Color, JustifyContent, Vec2};
-use bevy::reflect::TypePath;
+use bevy::prelude::{warn, Color, JustifyContent, Vec2};
 use bevy::ui::AlignSelf;
-use lazy_static::lazy_static;
-use regex::Regex;
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 pub mod layout;
 pub mod loader;
 pub mod preprocess;
+pub mod resinfo;
 
-#[derive(Serialize, Deserialize, Asset, TypePath)]
-pub struct InterfaceText(pub Vec<Section>);
+pub use loader::InterfaceTextAsset;
+pub use resinfo::{Element, InterfaceText, Section, Value};
 
-#[derive(Serialize, Deserialize)]
-pub struct Section {
-    pub(crate) name: String,
-    pub(crate) structs: Vec<Element>,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Element {
-    pub(crate) name: String,
-    pub(crate) typ: String,
-    pub(crate) entries: HashMap<String, Value>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-#[serde(untagged)]
-pub enum Value {
-    Integer(i32),
-    Str(String),
-    Point {
-        x: f32,
-        y: f32,
-    },
-    Rect {
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-    },
-    Color {
-        a: i32,
-        r: i32,
-        g: i32,
-        b: i32,
-    },
-}
-
-/// Why a resinfo line could not be read. Every one of these used to be a
-/// `panic!` in the load path, which is a client crash on one malformed line
-/// in a 247-file corpus that provably contains malformed lines.
-#[derive(Error, Debug, PartialEq)]
-pub enum ResinfoError {
-    #[error("line {line}: unknown value type {typ:?}")]
-    UnknownType { line: usize, typ: String },
-    #[error("line {line}: {typ} value {value:?} is malformed")]
-    MalformedValue {
-        line: usize,
-        typ: String,
-        value: String,
-    },
-}
-
-/// Unescape the two-character `\n` sequences the corpus stores inside string
-/// values (1160 occurrences across 28 files). Read literally, every
-/// multi-line string collapses into one run-on line.
-fn unescape(value: &str) -> String {
-    value.replace("\\n", "\n")
-}
-
-impl Value {
-    /// Parse one `Key=TYPE,"value"` payload. Fallible by design — see
-    /// [`ResinfoError`].
-    pub fn parse(typ: &str, value: &str, line: usize) -> Result<Self, ResinfoError> {
-        let numbers = |count: usize| -> Option<Vec<f32>> {
-            let parsed: Vec<f32> = value
-                .split(',')
-                .map(|n| f32::from_str(n.trim()).ok())
-                .collect::<Option<Vec<f32>>>()?;
-            (parsed.len() == count).then_some(parsed)
-        };
-        let malformed = || ResinfoError::MalformedValue {
-            line,
-            typ: typ.to_string(),
-            value: value.to_string(),
-        };
-        match typ {
-            "INTEGER" => Ok(Value::Integer(
-                value.trim().parse::<i32>().map_err(|_| malformed())?,
-            )),
-            "STRING" => Ok(Value::Str(unescape(value))),
-            "POINT" => {
-                let n = numbers(2).ok_or_else(malformed)?;
-                Ok(Value::Point { x: n[0], y: n[1] })
-            }
-            "RECT" => {
-                let n = numbers(4).ok_or_else(malformed)?;
-                Ok(Value::Rect {
-                    x: n[0] as i32,
-                    y: n[1] as i32,
-                    width: n[2] as i32,
-                    height: n[3] as i32,
-                })
-            }
-            "COLOR" => {
-                let n = numbers(4).ok_or_else(malformed)?;
-                Ok(Value::Color {
-                    a: n[0] as i32,
-                    r: n[1] as i32,
-                    g: n[2] as i32,
-                    b: n[3] as i32,
-                })
-            }
-            _ => Err(ResinfoError::UnknownType {
-                line,
-                typ: typ.to_string(),
-            }),
+fn value_rect(value: &Value) -> Rect {
+    match value {
+        Value::Rect {
+            x,
+            y,
+            width,
+            height,
+        } => Rect::new(
+            *x as f32,
+            *y as f32,
+            (*x + *width) as f32,
+            (*y + *height) as f32,
+        ),
+        other => {
+            warn!("resinfo: {other:?} is not a rect; using an empty one");
+            Rect::default()
         }
     }
 }
 
-#[allow(dead_code)]
-impl From<(String, String)> for Value {
-    fn from((typ, value): (String, String)) -> Self {
-        match typ.as_str() {
-            "INTEGER" => Value::Integer(value.parse::<i32>().expect("i failed")),
-            "STRING" => Value::Str(value),
-            "POINT" => {
-                let mut nums = value
-                    .split(",")
-                    .map(|n| f32::from_str(n).expect("i failed"));
-                let x = nums.next().expect("i failed");
-                let y = nums.next().expect("i failed");
-                Value::Point { x, y }
-            }
-            "RECT" => {
-                let mut nums = value
-                    .split(",")
-                    .map(|n| i32::from_str(n).expect("i failed"));
-                let x = nums.next().expect("i failed");
-                let y = nums.next().expect("i failed");
-                let width = nums.next().expect("i failed");
-                let height = nums.next().expect("i failed");
-                Value::Rect {
-                    x,
-                    y,
-                    width,
-                    height,
-                }
-            }
-            "COLOR" => {
-                let mut nums = value
-                    .split(",")
-                    .map(|n| i32::from_str(n).expect("i failed"));
-                let a = nums.next().expect("i failed");
-                let r = nums.next().expect("i failed");
-                let g = nums.next().expect("i failed");
-                let b = nums.next().expect("i failed");
-                Value::Color { r, g, b, a }
-            }
-            _ => {
-                panic!("invalid type: {}", typ);
-            }
+fn value_color(value: &Value) -> Color {
+    match value {
+        Value::Color { a, r, g, b } => {
+            let red: f32 = *r as f32 / 0xff as f32;
+            let green: f32 = *g as f32 / 0xff as f32;
+            let blue: f32 = *b as f32 / 0xff as f32;
+            let alpha: f32 = *a as f32 / 0xff as f32;
+            Color::Srgba(Srgba {
+                red,
+                green,
+                blue,
+                alpha,
+            })
         }
-    }
-}
-
-impl Element {
-    pub fn add_entry(&mut self, key: String, val: Value) {
-        self.entries.insert(key, val);
-    }
-}
-
-#[derive(Debug)]
-pub enum Case {
-    Start,
-    End,
-    Section(String),
-    Struct(String, String),
-    StructVal(String, String, String),
-    Unknown,
-}
-
-impl From<&String> for Case {
-    fn from(line: &String) -> Self {
-        Self::from(line.as_str())
-    }
-}
-
-lazy_static! {
-    static ref SECTION_REGEX: Regex =
-        Regex::new(r#"^Section = (?P<name>\w+),"(\d,)*\d","\d"$"#).expect("i failed");
-    static ref STRUCT_NAME_REGEX: Regex =
-        Regex::new(r#"^(?P<name>[a-zA-Z0-9_]+):(?P<type>[a-zA-Z0-9_]+)$"#).expect("i failed");
-    /// The trailing `\.?` is not cosmetic: `ifallianceguild.txt:78` ships
-    /// `SubSection=STRING,"".` — a stray period after the closing quote.
-    /// Anchored on `"$` that line does not match at all, and the old parser
-    /// then panicked on it.
-    static ref STRUCT_VAL_REGEX: Regex =
-        Regex::new(r#"^(?P<key>[a-zA-Z0-9_]+)=(?P<type>[a-zA-Z0-9_]+),"(?P<value>.*)"\.?$"#)
-            .expect("STRUCT_VAL_REGEX is a compile-time constant pattern");
-}
-
-impl From<&str> for Case {
-    fn from(line: &str) -> Self {
-        match line {
-            "{" => Case::Start,
-            "}" => Case::End,
-            _ => {
-                if SECTION_REGEX.is_match(line) {
-                    let capt = SECTION_REGEX.captures(line).expect("i failed");
-                    let name = capt.name("name").expect("i failed").as_str();
-                    Case::Section(String::from(name))
-                } else if STRUCT_NAME_REGEX.is_match(line) {
-                    let capt = STRUCT_NAME_REGEX.captures(line).expect("i failed");
-                    let name = capt.name("name").expect("i failed").as_str();
-                    let ty = capt.name("type").expect("i failed").as_str();
-                    Case::Struct(String::from(name), String::from(ty))
-                } else if STRUCT_VAL_REGEX.is_match(line) {
-                    let capt = STRUCT_VAL_REGEX.captures(line).expect("i failed");
-                    let key = capt.name("key").expect("i failed").as_str();
-                    let ty = capt.name("type").expect("i failed").as_str();
-                    let value = capt.name("value").expect("i failed").as_str();
-                    Case::StructVal(String::from(key), String::from(ty), String::from(value))
-                } else {
-                    Case::Unknown
-                }
-            }
-        }
-    }
-}
-
-impl From<&Value> for Rect {
-    fn from(value: &Value) -> Self {
-        match value {
-            Value::Rect {
-                x,
-                y,
-                width,
-                height,
-            } => Rect::new(
-                *x as f32,
-                *y as f32,
-                (*x + *width) as f32,
-                (*y + *height) as f32,
-            ),
-            other => {
-                warn!("resinfo: {other:?} is not a rect; using an empty one");
-                Rect::default()
-            }
-        }
-    }
-}
-
-impl From<&Value> for Color {
-    fn from(value: &Value) -> Self {
-        match value {
-            Value::Color { a, r, g, b } => {
-                let red: f32 = *r as f32 / 0xff as f32;
-                let green: f32 = *g as f32 / 0xff as f32;
-                let blue: f32 = *b as f32 / 0xff as f32;
-                let alpha: f32 = *a as f32 / 0xff as f32;
-                Color::Srgba(Srgba {
-                    red,
-                    green,
-                    blue,
-                    alpha,
-                })
-            }
-            other => {
-                warn!("resinfo: {other:?} is not a colour; using the default");
-                Color::default()
-            }
+        other => {
+            warn!("resinfo: {other:?} is not a colour; using the default");
+            Color::default()
         }
     }
 }
@@ -329,56 +99,12 @@ fn field<'a>(fields: &'a HashMap<String, Value>, key: &str) -> Option<&'a Value>
     value
 }
 
-impl From<&Value> for Vec2 {
-    fn from(value: &Value) -> Self {
-        match value {
-            Value::Point { x, y } => Vec2::new(*x as f32, *y as f32),
-            other => {
-                warn!("resinfo: {other:?} is not a point; using (0, 0)");
-                Vec2::ZERO
-            }
-        }
-    }
-}
-
-impl From<&Value> for i32 {
-    fn from(value: &Value) -> Self {
-        match value {
-            Value::Integer(i) => *i,
-            other => {
-                warn!("resinfo: {other:?} is not an integer; using 0");
-                0
-            }
-        }
-    }
-}
-
-impl From<&Value> for String {
-    fn from(value: &Value) -> Self {
-        match value {
-            Value::Str(s) => s.clone(),
-            other => {
-                warn!("resinfo: {other:?} is not a string; using an empty one");
-                String::new()
-            }
-        }
-    }
-}
-
-impl From<&Value> for Option<PathBuf> {
-    fn from(value: &Value) -> Self {
-        match value {
-            Value::Str(s) => {
-                if s.is_empty() {
-                    return None;
-                }
-                let s = s.replace(r"\\", MAIN_SEPARATOR_STR);
-                return Some(PathBuf::from(s));
-            }
-            other => {
-                warn!("resinfo: {other:?} is not a path; using none");
-                None
-            }
+fn value_point(value: &Value) -> Vec2 {
+    match value {
+        Value::Point { x, y } => Vec2::new(*x, *y),
+        other => {
+            warn!("resinfo: {other:?} is not a point; using (0, 0)");
+            Vec2::ZERO
         }
     }
 }
@@ -482,10 +208,10 @@ impl From<&HashMap<String, Value>> for Properties {
         let read = |key: &str| field(fields, key);
         Self {
             id: read("ID").map(Into::into).unwrap_or_default(),
-            client_rect: read("ClientRect").map(Into::into).unwrap_or_default(),
-            color: read("Color").map(Into::into).unwrap_or_default(),
+            client_rect: read("ClientRect").map(value_rect).unwrap_or_default(),
+            color: read("Color").map(value_color).unwrap_or_default(),
             ddj: read("DDJ").map(Into::into).unwrap_or_default(),
-            font_color: read("FontColor").map(Into::into).unwrap_or_default(),
+            font_color: read("FontColor").map(value_color).unwrap_or_default(),
             font_index: read("FontIndex").map(Into::into).unwrap_or_default(),
             horizontal_align: match align_arm("HAlign", fields.get("HAlign")) {
                 1 => JustifyContent::Center,
@@ -497,14 +223,14 @@ impl From<&HashMap<String, Value>> for Properties {
                 2 => AlignSelf::FlexEnd,
                 _ => AlignSelf::FlexStart,
             },
-            rect: read("Rect").map(Into::into).unwrap_or_default(),
+            rect: read("Rect").map(value_rect).unwrap_or_default(),
             style: read("Style").map(Into::into).unwrap_or_default(),
             sub_section: read("SubSection").map(Into::into).unwrap_or_default(),
             text: read("Text").map(Into::into).unwrap_or_default(),
-            uv_lb: read("UV_LB").map(Into::into).unwrap_or_default(),
-            uv_lt: read("UV_LT").map(Into::into).unwrap_or_default(),
-            uv_rb: read("UV_RB").map(Into::into).unwrap_or_default(),
-            uv_rt: read("UV_RT").map(Into::into).unwrap_or_default(),
+            uv_lb: read("UV_LB").map(value_point).unwrap_or_default(),
+            uv_lt: read("UV_LT").map(value_point).unwrap_or_default(),
+            uv_rb: read("UV_RB").map(value_point).unwrap_or_default(),
+            uv_rt: read("UV_RT").map(value_point).unwrap_or_default(),
         }
     }
 }

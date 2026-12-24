@@ -42,7 +42,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
-use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText};
+use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText, InterfaceTextAsset};
 use crate::assets::FontAssets;
 use crate::plugins::cos::{ActiveCosList, CosCommand};
 use crate::plugins::hud::cos::state::Cos;
@@ -374,7 +374,7 @@ mod test {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<Image>()
-        .init_asset::<InterfaceText>()
+        .init_asset::<InterfaceTextAsset>()
         .init_asset_loader::<InterfaceTextLoader>()
         .init_resource::<ClientUiStrings>()
         .insert_resource(FontAssets {
@@ -393,7 +393,7 @@ mod test {
             app.update();
             let server = app.world().resource::<AssetServer>();
             let state = server
-                .get_handle::<InterfaceText>(RESINFO)
+                .get_handle::<InterfaceTextAsset>(RESINFO)
                 .map(|file| server.load_state(&file));
             if matches!(state, Some(LoadState::Loaded | LoadState::Failed(_))) {
                 return (app, system);
