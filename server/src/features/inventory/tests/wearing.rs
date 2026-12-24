@@ -172,7 +172,7 @@ fn what_she_may_not_wear_is_refused_with_its_code() {
 #[test]
 fn an_attack_holds_the_weapon_and_the_shield() {
     let refdata = arena("1954\t25000\t975.0\t0.0\t1369.0\r\n");
-    let worn = vec![Item::one(0, HELMET), Item::one(7, SHIELD)];
+    let worn = [Item::one(0, HELMET), Item::one(7, SHIELD)];
     let hero = armed(character("Hero", 969.0, 1369.0));
     let worn = [&hero.equipment[..], &worn[..]].concat();
     let mut s = Scene::within(refdata, 45, worn, vec![Item::one(13, SPEAR)]);

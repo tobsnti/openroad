@@ -141,7 +141,9 @@ pub struct CharacterSelectionActionResponse {
 #[derive(Serialize, Deserialize, ByteSize, Clone, Debug)]
 pub struct CharacterData {
     pub count: u8,
+    /// At most 4 in the original `[F OpenVSRO, e404152d5]`.
     #[sro_packet(list_type = "by-size-field", size_field = "count")]
+    #[sro_packet(max = none, reason = "s2c: another server may allow more")]
     pub characters: Vec<LobbyCharacter>,
 }
 #[derive(Serialize, Deserialize, ByteSize, Clone, Debug)]
@@ -169,7 +171,9 @@ pub struct LobbyCharacter {
     #[sro_packet(when = "is_guild_rename_required")]
     pub current_guild_name: Option<String>,
     pub academy_member_class: u8,
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub char_items: Vec<LobbyItem>,
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub avatar_items: Vec<LobbyItem>,
 }
 

@@ -1,10 +1,11 @@
 mod attack;
 mod death;
+mod kill;
 mod recovery;
 mod skill;
 
-use crate::features::testing::fight::armed;
-use crate::features::testing::{character, shard};
+use crate::features::testing::fight::{armed, attack};
+use crate::features::testing::{character, frames, opcodes, send, shard};
 use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{SessionId, World};
@@ -23,4 +24,18 @@ fn against(refdata: RefData, hero: Character) -> (World, SessionId, u32, u32) {
     let (world, cast) = shard(refdata, |_| {}, vec![armed(hero)]);
     let monster = world.monsters().next().expect("it is placed").0;
     (world, cast[0].0, cast[0].1, monster)
+}
+
+/// Hero attacks the Mangnyang `mob` until it dies, within ten swings of 39
+/// steps; what its client is sent in that step.
+fn until_dead(world: &mut World, session: SessionId, mob: u32) -> Vec<(u16, Vec<u8>)> {
+    send(world, session, attack(mob));
+    for _ in 0..10 * 39 {
+        world.step();
+        let seen = frames(world, session);
+        if opcodes(&seen).contains(&0x30BF) {
+            return seen;
+        }
+    }
+    panic!("the Mangnyang lives");
 }
