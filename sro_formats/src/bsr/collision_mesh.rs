@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
-use bevy::prelude::{Mat4, Vec3};
 use bytes::Buf;
+use glam::{Mat4, Vec3};
 
-use crate::util::buf_ext::BufExt;
+use crate::buf_ext::BufExt;
 
 #[derive(Default)]
 #[allow(dead_code)]

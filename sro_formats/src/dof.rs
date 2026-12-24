@@ -14,10 +14,10 @@
 //! corpus probe (`tools/src/bin/dungeon_scan`) can report violations instead
 //! of panicking.
 
-use bevy::math::Vec3;
+use glam::Vec3;
 use thiserror::Error;
 
-use crate::util::binread::{BinReadError, Cur};
+use crate::binread::{BinReadError, Cur};
 
 pub const DOF_SIGNATURE: &[u8; 12] = b"JMXVDOF 0101";
 

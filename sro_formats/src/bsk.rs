@@ -1,13 +1,10 @@
 use std::collections::HashMap;
 
-use bevy::math::{Mat4, Quat, Vec3};
 use bytes::Buf;
+use glam::{Mat4, Quat, Vec3};
 
-use crate::assets::bsk::BoneType::{PrimBone, PrimDummy};
-use crate::util::buf_ext::BufExt;
-
-mod loader;
-pub use loader::{BskAsset, BskLoader};
+use crate::bsk::BoneType::{PrimBone, PrimDummy};
+use crate::buf_ext::BufExt;
 
 #[derive(Debug, Clone)]
 pub struct JMXVBSK {

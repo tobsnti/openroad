@@ -1,12 +1,9 @@
 use std::time::Duration;
 
-use bevy::math::{Quat, Vec3};
 use bytes::Buf;
+use glam::{Quat, Vec3};
 
-use crate::util::buf_ext::BufExt;
-
-mod loader;
-pub use loader::{bone_target_id, BanAsset, BanLoader};
+use crate::buf_ext::BufExt;
 
 #[derive(Debug)]
 pub struct JMXVBAN {

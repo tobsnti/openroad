@@ -1,5 +1,9 @@
-pub mod bsr;
-pub mod collision_mesh;
+//! `.bsr` resources. The parser lives in `sro_formats::bsr`; this module adds
+//! the Bevy side (`SroResource`, `BsrLoaderV2`) and keeps the old paths
+//! (`assets::bsr::bsr::parse_bsr`, `assets::bsr::collision_mesh`) working.
+
+pub use sro_formats::bsr;
+pub use sro_formats::bsr::collision_mesh;
 pub mod loader;
 pub mod resource;
 

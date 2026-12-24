@@ -2,7 +2,7 @@
 //! [`format`]. Dungeon files live in Data.pk2 (`data://dungeon/**.dof`) and
 //! are looked up through the `dungeoninfo.txt` id→path table.
 
-pub mod format;
+pub use sro_formats::dof as format;
 
 use std::ops::Deref;
 

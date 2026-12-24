@@ -3,12 +3,14 @@
 use std::io::{Cursor, Seek, SeekFrom};
 use std::path::PathBuf;
 
-use bevy::math::Vec2;
 use bytes::Buf;
+use glam::Vec2;
 use thiserror::Error;
 
-use crate::assets::bsr::collision_mesh::CollisionMesh;
-use crate::util::buf_ext::BufExt;
+use crate::bsr::collision_mesh::CollisionMesh;
+use crate::buf_ext::BufExt;
+
+pub mod collision_mesh;
 
 #[derive(Default)]
 #[allow(dead_code)]
@@ -150,7 +152,7 @@ pub struct ParsedBsr {
     pub primitive_group: Vec<PrimitiveGroupData>,
     pub primitive_animation_group: Vec<PrimitiveAnimationGroupData>,
     pub attach_info: Option<ResAttachInfo>,
-    /// See [`crate::assets::bsr::resource::SroResource::alpha_is_sheen`].
+    /// See `SroResource::alpha_is_sheen` in the client (`client/src/assets/bsr/resource.rs`).
     pub alpha_is_sheen: bool,
     pub sheen_alpha_test: bool,
     /// TexAni UV scroll entries (waterfalls, canal water).
@@ -508,7 +510,7 @@ pub struct RawParticleMod {
     /// for offset-anchored entries (lamp flames, death smoke).
     pub bone: Option<String>,
     /// Spawn position in resource-local space.
-    pub offset: bevy::math::Vec3,
+    pub offset: glam::Vec3,
     /// Keytime into the owning set's animation, in milliseconds.
     pub delay_ms: u32,
     /// Uniform scale of the spawned effect *geometry*. The f32 right after
@@ -552,7 +554,7 @@ pub struct RawTexAniMod {
     /// UV translation speed in uv/sec (matrix `_31`/`_32`). Waterfalls
     /// scroll V negative (down the sheet, -0.3..-2.78), dungeon canals
     /// scroll U (±0.04..0.07).
-    pub uv_speed: bevy::math::Vec2,
+    pub uv_speed: glam::Vec2,
     /// The matrix carried terms outside the translation slots
     /// (rotation/scale) — never observed in game data; callers should
     /// warn and still apply the translation.
@@ -766,7 +768,7 @@ pub fn parse_particle_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawPar
             let bone = bone_anchored.then(|| String::from_utf8_lossy(bone_bytes).to_string());
 
             let offset_pos = path_end + 4 + bone_len;
-            let offset = bevy::math::Vec3::new(
+            let offset = glam::Vec3::new(
                 read_f32(offset_pos)?,
                 read_f32(offset_pos + 4)?,
                 read_f32(offset_pos + 8)?,
@@ -1101,7 +1103,7 @@ pub fn parse_texani_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawTexAn
 
             Some(RawTexAniMod {
                 mtrl_idx,
-                uv_speed: bevy::math::Vec2::new(matrix[8], matrix[9]),
+                uv_speed: glam::Vec2::new(matrix[8], matrix[9]),
                 non_translation,
                 multi_tex_stage,
                 set: owning_set(pos),
@@ -1565,7 +1567,7 @@ mod test {
         assert!(mods
             .iter()
             .all(|m| m.path == r"system\item_equip_shoulder_white.efp"));
-        assert!(mods.iter().all(|m| m.offset == bevy::math::Vec3::ZERO));
+        assert!(mods.iter().all(|m| m.offset == glam::Vec3::ZERO));
         assert!(mods.iter().all(|m| !m.night_only));
         assert!(mods.iter().all(|m| m.scale == 0.5));
         assert!(mods
@@ -1675,7 +1677,7 @@ mod test {
         let mods = parse_texani_mods(&data, 0);
         assert_eq!(mods.len(), 1);
         assert_eq!(mods[0].mtrl_idx, -1);
-        assert_eq!(mods[0].uv_speed, bevy::math::Vec2::new(0.0, -1.5));
+        assert_eq!(mods[0].uv_speed, glam::Vec2::new(0.0, -1.5));
         assert!(!mods[0].non_translation);
         assert_eq!(mods[0].set, Some((2, u32::MAX, "ambient".to_string())));
     }
@@ -1687,7 +1689,7 @@ mod test {
         let mods = parse_texani_mods(&data, 0);
         assert_eq!(mods.len(), 1);
         assert_eq!(mods[0].mtrl_idx, 0);
-        assert_eq!(mods[0].uv_speed, bevy::math::Vec2::new(0.07, 0.0));
+        assert_eq!(mods[0].uv_speed, glam::Vec2::new(0.07, 0.0));
         assert_eq!(mods[0].set, None); // no set header in front
     }
 
@@ -1699,7 +1701,7 @@ mod test {
         let mods = parse_texani_mods(&data, 0);
         assert_eq!(mods.len(), 1);
         assert!(mods[0].non_translation);
-        assert_eq!(mods[0].uv_speed, bevy::math::Vec2::new(0.0, -0.5));
+        assert_eq!(mods[0].uv_speed, glam::Vec2::new(0.0, -0.5));
     }
 
     /// A Material (advanced material) entry as observed in the waterfall
@@ -1835,7 +1837,7 @@ mod test {
         let mods = parse_texani_mods(&AMALRUN_MOD_PALETTE, 0);
         assert_eq!(mods.len(), 1);
         assert_eq!(mods[0].mtrl_idx, 5);
-        assert_eq!(mods[0].uv_speed, bevy::math::Vec2::new(-0.15, -0.35));
+        assert_eq!(mods[0].uv_speed, glam::Vec2::new(-0.15, -0.35));
         assert!(!mods[0].non_translation);
         // UnkUInt06 == 1: the transform drives the MultiTex second stage
         assert!(mods[0].multi_tex_stage);
