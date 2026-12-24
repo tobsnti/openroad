@@ -11,7 +11,7 @@ OpenRoad itself is **GPL-3.0-or-later** throughout; see `LICENSE`.
 
 | Component | Path | Upstream | Licence |
 |---|---|---|---|
-| Blowfish block cipher | `bevy_pk2/src/pk2/blowfish.rs` | [RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) | Apache-2.0 OR MIT, © RustCrypto Developers |
+| Blowfish block cipher | `sro_formats/src/pk2/blowfish.rs` | [RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) | Apache-2.0 OR MIT, © RustCrypto Developers |
 | Blowfish block cipher | `client/src/net/blowfish.rs` | [RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) | Apache-2.0 OR MIT, © RustCrypto Developers |
 
 Both are adapted copies rather than verbatim ones: the API surface was reduced,

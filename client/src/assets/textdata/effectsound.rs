@@ -75,7 +75,7 @@ impl SoundAddress {
 pub struct EffectSound {
     /// Archive-relative path, e.g. `prim/snd/ui/uibutton_a.wav`. Lowercased,
     /// forward slashes: `bevy_pk2` normalizes lookups the same way
-    /// (`bevy_pk2/src/pk2/archive.rs:70`), and the table mixes `Player\` with
+    /// (`sro_formats/src/pk2/archive.rs:68`), and the table mixes `Player\` with
     /// `player\`.
     pub path: String,
     /// The row's own `volume` column, 0-100. `None` where the column is `-`.

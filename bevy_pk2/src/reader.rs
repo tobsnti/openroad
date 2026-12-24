@@ -1,5 +1,5 @@
 //! The Bevy side of a PK2 archive: an `AssetReader` over the Bevy-free
-//! reader in `pk2`. A newtype, because Bevy's trait and the archive type would
+//! reader in `sro_formats::pk2`. A newtype, because Bevy's trait and the archive type would
 //! otherwise have to live in the same crate.
 
 use std::ops::Deref;
@@ -10,35 +10,35 @@ use bevy::asset::io::{AssetReader, AssetReaderError, PathStream, Reader, VecRead
 use bevy::prelude::debug;
 use bevy::reflect::TypePath;
 
-use crate::pk2::{normalize, Error, Pk2Key};
+use sro_formats::pk2::{normalize, Error, Pk2Key};
 
 /// A PK2 archive as a Bevy asset source. Everything but the asset reading is
 /// the inner archive's, reached through `Deref`.
 #[derive(TypePath, Clone)]
-pub struct Archive(pub crate::pk2::Archive);
+pub struct Archive(pub sro_formats::pk2::Archive);
 
 impl Deref for Archive {
-    type Target = crate::pk2::Archive;
+    type Target = sro_formats::pk2::Archive;
 
-    fn deref(&self) -> &crate::pk2::Archive {
+    fn deref(&self) -> &sro_formats::pk2::Archive {
         &self.0
     }
 }
 
 impl Archive {
-    /// See [`crate::pk2::Archive::open`].
+    /// See [`sro_formats::pk2::Archive::open`].
     pub fn open<P: AsRef<Path>>(path: P, key: &Pk2Key) -> Result<Archive, Error> {
-        crate::pk2::Archive::open(path, key).map(Archive)
+        sro_formats::pk2::Archive::open(path, key).map(Archive)
     }
 
-    /// See [`crate::pk2::Archive::open_or_panic`].
+    /// See [`sro_formats::pk2::Archive::open_or_panic`].
     pub fn open_or_panic<P: AsRef<Path>>(path: P, key: &Pk2Key) -> Self {
-        Archive(crate::pk2::Archive::open_or_panic(path, key))
+        Archive(sro_formats::pk2::Archive::open_or_panic(path, key))
     }
 
-    /// See [`crate::pk2::Archive::configured`].
+    /// See [`sro_formats::pk2::Archive::configured`].
     pub fn configured<P: AsRef<Path>>(path: P) -> Self {
-        Archive(crate::pk2::Archive::configured(path))
+        Archive(sro_formats::pk2::Archive::configured(path))
     }
 }
 

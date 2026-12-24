@@ -1858,13 +1858,8 @@ name = "bevy_pk2"
 version = "0.2.0"
 dependencies = [
  "bevy",
- "byteorder",
- "bytes",
- "encoding_rs",
  "futures",
- "serde",
- "serde_yaml",
- "tracing",
+ "sro_formats",
 ]
 
 [[package]]
@@ -8743,10 +8738,14 @@ dependencies = [
 name = "sro_formats"
 version = "0.2.0"
 dependencies = [
+ "byteorder",
  "bytes",
  "encoding_rs",
  "glam 0.33.12",
+ "serde",
+ "serde_yaml",
  "thiserror 1.0.69",
+ "tracing",
 ]
 
 [[package]]
