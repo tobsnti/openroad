@@ -15,8 +15,8 @@ use crate::world::{SessionId, World};
 /// The region the characters stand in.
 pub(crate) const REGION: u16 = 25000;
 
-/// The model of the characters, a player's (type ids 1/1), and its walk and
-/// run speeds.
+/// The model of the characters, a Chinese man's (type ids 1/1), and its walk
+/// and run speeds.
 const MODEL: (u32, &str, &str) = (1907, "16", "50");
 
 /// A level 10 character at (`x`, `z`) of [`REGION`]. Its 20 STR and INT make
@@ -66,10 +66,11 @@ pub(crate) fn shard(
     extra: impl FnOnce(&mut Registrar),
     cast: Vec<Character>,
 ) -> (World, Vec<(SessionId, u32)>) {
-    let mut model = vec![String::from("0"); 48];
+    let mut model = vec![String::from("0"); 60];
     model[1] = MODEL.0.to_string();
     (model[9], model[10]) = ("1".into(), "1".into());
     (model[46], model[47]) = (MODEL.1.into(), MODEL.2.into());
+    model[58] = "1".into();
     refdata.add_characters(&model.join("\t"));
     let mut registrar = Registrar::default();
     super::register(&mut registrar);

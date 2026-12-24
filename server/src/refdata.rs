@@ -272,7 +272,8 @@ impl RefData {
             .extend(CharacterData::parse_shard(table).0);
     }
 
-    fn row(&self, ref_id: u32) -> Option<&CharacterDataRow> {
+    /// Row `ref_id` of characterdata.
+    pub(crate) fn row(&self, ref_id: u32) -> Option<&CharacterDataRow> {
         self.characters.0.get(&i32::try_from(ref_id).ok()?)
     }
 
