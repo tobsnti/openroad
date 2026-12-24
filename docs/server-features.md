@@ -94,7 +94,7 @@ the character is not busy with it. Whether somebody else is busy a handler asks 
 
 What the client is told depends on the opcode alone (`server/data/msgfilter_antwort.tsv`):
 nothing, a code, or what the module says that handles the request
-(`r.refusal::<P>(..)`, as in `server/src/combat.rs`).
+(`r.refusal::<P>(..)`, as in `server/src/features/combat/attack.rs`).
 
 ## What a module keeps, and what it does with time
 

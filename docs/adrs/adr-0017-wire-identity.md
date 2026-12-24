@@ -30,10 +30,13 @@ allocation of that size.
 3. **Strict decoding stays.** `decode_exact` is required for every type. A packet
    that leaves bytes over is a decode error, not a warning.
 4. **Every collection has a limit.** The derive macro refuses a collection field
-   without a bound or an explicit `none` with a reason. Total size of a massive
-   receive is capped (largest seen in recorded traffic times four, at least
-   1 MiB); above it the session is dropped. The rate budget is checked before
-   decoding, so decoding is protected.
+   without a bound or an explicit `none` with a reason. A list the client sends
+   takes the rule that limits it, because a server reads it from anyone. A list
+   only the server builds says `none`: a number there would shut out a server
+   that allows more than the original. Total size of a massive receive is capped
+   (largest seen in recorded traffic times four, at least 1 MiB); above it the
+   session is dropped. The rate budget is checked before decoding, so decoding is
+   protected.
 5. **Gold bytes name their witness.** Each packet's test bytes say whether they come
    from a recording of the original or from a public reconstruction, facts only.
    Only recorded bytes count as proof.

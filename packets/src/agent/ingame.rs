@@ -931,6 +931,7 @@ pub struct FriendListInfo {
     /// Number of roster entries that follow (0 in the only capture).
     pub count: u8,
     #[sro_packet(list_type = "by-size-field", size_field = "count")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub friends: Vec<FriendEntry>,
 }
 
@@ -975,9 +976,11 @@ pub struct FriendEntry {
 pub struct CharacterFinished {
     pub item_cooldown_count: u8,
     #[sro_packet(list_type = "by-size-field", size_field = "item_cooldown_count")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub item_cooldowns: Vec<Cooldown>,
     pub skill_cooldown_count: u8,
     #[sro_packet(list_type = "by-size-field", size_field = "skill_cooldown_count")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub skill_cooldowns: Vec<Cooldown>,
 }
 

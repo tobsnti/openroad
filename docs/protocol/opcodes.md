@@ -506,7 +506,7 @@ column below says per opcode which of the two it is.
 | `0x7060` | PartyCreationRequest | C→S | wired | `unique_id` invitee-vs-self is [U] |
 | `0x7061` | PartyLeave | C→S | wired | empty body |
 | `0x7063` | PartyKickRequest | C→S | wired |  |
-| `0x7069` | PartyMatchCreationRequest | C→S | wired | second u32 always 0, purpose [U] |
+| `0x7069` | PartyMatchCreationRequest | C→S | wired | both u32 are 0, the server sets them: the entry's number and the party's |
 | `0x706A` | PartyMatchEditedRequest | C→S | wired | the 0x7069 body with a real party number |
 | `0x706B` | PartyMatchDeleteRequest | C→S | wired |  |
 | `0x706C` | PartyMatchListRequest | C→S | wired | number shared with CLIENT_PET_DESTROY |
@@ -515,7 +515,7 @@ column below says per opcode which of the two it is.
 | `0xB069` | PartyMatchCreationResponse | S→C | wired | `01` + the match record, `02` + u16 code |
 | `0xB06A` | PartyMatchEditedResponse | S→C | wired | same shape as `0xB069` |
 | `0xB06B` | PartyMatchDeleteResponse | S→C | wired | number present only on success |
-| `0xB06C` | PartyMatchListResponse | S→C | wired | `race_type` semantics [U] |
+| `0xB06C` | PartyMatchListResponse | S→C | wired | `race_type` is the leader's country; the asker's own entry comes twice |
 | `0x3068` | PartyDistribution | S→C | experimental | item handed to a member; the tail's width is the ITEM's class, read behind a resolver |
 | `0xB060` | PartyCreateResponse | S→C | wired | the **create** ack (not the invite ack — attribution corrected); JID on success, `u16` code on failure |
 | `0xB062` | PartyInviteResponse | S→C | wired | the invite ack; empty on success, the invitation itself is `0x3080` |

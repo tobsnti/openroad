@@ -144,7 +144,7 @@ pub fn read_account(
 struct Lists<'a> {
     masteries: &'a [(u32, u8)],
     skills: &'a [u32],
-    equipment: &'a [(u8, u32)],
+    equipment: &'a [Item],
     avatar: &'a [(u8, u32)],
     bag: &'a [Item],
 }
@@ -238,7 +238,8 @@ fn character_row(account: AccountId, c: &Character) -> Row {
     row
 }
 
-/// The rows of the lists of character `id`, each worn item with a count of one.
+/// The rows of the lists of character `id`, each avatar item with a count of
+/// one.
 fn add_lists(rows: &mut Rows, id: u32, lists: Lists) {
     for (mastery, level) in lists.masteries {
         let row = vec![id.into(), (*mastery).into(), (*level).into()];
@@ -247,15 +248,11 @@ fn add_lists(rows: &mut Rows, id: u32, lists: Lists) {
     for skill in lists.skills {
         rows.add(&SKILLS, vec![id.into(), (*skill).into()]);
     }
-    let worn = |&(slot, ref_id): &(u8, u32)| Item {
-        slot,
-        ref_id,
-        count: 1,
-    };
-    let equipment = lists.equipment.iter().map(|item| (false, worn(item)));
-    let bag = lists.bag.iter().map(|item| (false, *item));
-    let avatar = lists.avatar.iter().map(|item| (true, worn(item)));
-    for (avatar, item) in equipment.chain(bag).chain(avatar) {
+    let carried = lists.equipment.iter().chain(lists.bag);
+    let carried = carried.map(|item| (false, *item));
+    let avatar = lists.avatar.iter();
+    let avatar = avatar.map(|&(slot, ref_id)| (true, Item::one(slot, ref_id)));
+    for (avatar, item) in carried.chain(avatar) {
         let row = vec![
             id.into(),
             avatar.into(),
@@ -301,7 +298,7 @@ fn read_character(store: &(impl Store + ?Sized), row: &[Value]) -> Result<Charac
         let item = read_item(&mut row)?;
         match of_avatar {
             true => avatar.push((item.slot, item.ref_id)),
-            false if item.slot < BAG_START => equipment.push((item.slot, item.ref_id)),
+            false if item.slot < BAG_START => equipment.push(item),
             false => bag.push(item),
         }
     }

@@ -67,7 +67,8 @@ enum ChardataFields {
     TypeId3,
     TypeId4,
     // RefObjCommon: ... DecayTime(13), Country(14), Rarity(15)
-    Rarity = 15,
+    Country = 14,
+    Rarity,
     // RefObjChar Speed1/Speed2: walk/run speed in world units per second
     // (players are 16/50; COS_C mounts run 90-150, COS_T transports 36-50).
     // Column numbers per docs/formats/textdata-characterdata.md §3
@@ -381,6 +382,15 @@ impl CharacterDataRow {
             "1" => Some("Man"),
             _ => None,
         }
+    }
+
+    /// The character's race: 0 Chinese, 1 European, as itemdata has it.
+    pub fn country(&self) -> Option<u32> {
+        self.0
+            .get(ChardataFields::Country as usize)?
+            .trim()
+            .parse()
+            .ok()
     }
 
     /// A monster (`TID1/2/3 == 1/2/1`): NPC record plus a trailing rarity byte.

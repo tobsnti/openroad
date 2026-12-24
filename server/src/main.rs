@@ -48,7 +48,7 @@ use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
 use server::refdata::RefData;
 use server::runtime::{
-    self, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE,
+    self, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE, PER_ADDRESS,
 };
 use server::store::{Character, Item, MemoryStore, Position, Storage, BAG_START, STORAGE_SIZE};
 use server::transport::{Broken, MAX_BODY};
@@ -93,6 +93,7 @@ fn run() -> Result<(), String> {
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
         agent_idle: AGENT_IDLE,
+        per_address: PER_ADDRESS,
     };
     let mut world = World::seeded(store, refdata, world_seed()?);
     if let Some(bytes) = group_part()? {
@@ -449,7 +450,10 @@ fn character(
         return_point: FIRST_RETURN_POINT,
         returned_from: None,
         died_at: None,
-        equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
+        equipment: worn(c, key, "ausruestung", refdata, 0..=7)?
+            .into_iter()
+            .map(|(slot, ref_id)| Item::one(slot, ref_id))
+            .collect(),
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,
     })

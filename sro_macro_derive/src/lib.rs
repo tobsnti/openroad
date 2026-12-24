@@ -36,6 +36,10 @@ pub(crate) struct PacketFieldArgs {
     /// which kind came.
     #[darling(default)]
     other: bool,
+    /// The most entries a list holds, or `none` with a `reason`; every list
+    /// states one of them (`deserialize::bound`).
+    max: Option<Expr>,
+    reason: Option<String>,
 }
 
 #[derive(FromDeriveInput)]

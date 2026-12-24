@@ -7,7 +7,7 @@ use packets::Packet;
 
 use super::state::Offer;
 use super::tell;
-use crate::store::{Character, Item, BAG_START};
+use crate::store::{Character, Item};
 use crate::world::World;
 
 // Why a deal is refused [F OpenVSRO, 3fd41c714].
@@ -63,11 +63,6 @@ pub(super) fn settle(
     Ok([a, b])
 }
 
-/// The free slots of a character's bag, the first one first.
-pub(super) fn free_slots(c: &Character) -> impl Iterator<Item = u8> + '_ {
-    (BAG_START..c.inventory_size).filter(|slot| c.bag.iter().all(|held| held.slot != *slot))
-}
-
 /// What `c` holds once it gave `gives` and got `gets`. The items it gets land
 /// in the order of the offer in the slots that were free before: the slots of
 /// what it gives stay empty (both traders of 2026-08-20, their 0x3013 before
@@ -79,7 +74,7 @@ fn after(c: &Character, gives: &Offer, gets: &Offer) -> Option<Holding> {
         let at = bag.iter().position(|held| held == item)?;
         bag.remove(at);
     }
-    let mut free = free_slots(c);
+    let mut free = c.free_slots();
     for item in &gets.items {
         let slot = free.next()?;
         bag.push(Item { slot, ..*item });

@@ -28,11 +28,11 @@ use sro_textdata::itemdata::StatRange;
 use sro_textdata::leveldata::max_hp_or_mp;
 
 use crate::refdata::RefData;
-use crate::store::Character;
+use crate::store::{Character, Item};
 
 /// The inventory slot of the weapon, where the vSRO server's 0x3013 lists it
 /// (24 characters with a weapon, all in slot 6) [V capture, peer vSRO].
-const WEAPON_SLOT: u8 = 6;
+pub(crate) const WEAPON_SLOT: u8 = 6;
 
 /// Hit and parry before the items: 10 plus the level [V original server].
 const HIT_AND_PARRY_BASE: f32 = 10.0;
@@ -89,14 +89,14 @@ struct Weapon {
 }
 
 /// The values of a character of `level` with STR and INT `stats`,
-/// `masteries` (id, level) and the worn `equipment` (slot, itemdata ref).
+/// `masteries` (id, level) and the worn `equipment`.
 /// With a weapon, its physical attack, and not its magical one, grows with
 /// the weapon's mastery ([`mastery_factor`]).
 pub(crate) fn of(
     level: u8,
     stats: (u16, u16),
     masteries: &[(u32, u8)],
-    equipment: &[(u8, u32)],
+    equipment: &[Item],
     refdata: &RefData,
 ) -> Values {
     let worn = worn(equipment, refdata);
@@ -163,18 +163,18 @@ pub(crate) fn packet(c: &Character, refdata: &RefData) -> CharacterStatsUpdate {
 /// The weapon `c` holds, `None` for bare hands.
 pub(crate) fn weapon(c: &Character) -> Option<u32> {
     let mut worn = c.equipment.iter();
-    worn.find(|(slot, _)| *slot == WEAPON_SLOT)
-        .map(|(_, id)| *id)
+    worn.find(|item| item.slot == WEAPON_SLOT)
+        .map(|item| item.ref_id)
 }
 
 /// The sums over the items of `equipment`; the one in the weapon's slot is
 /// the weapon. Every item counts here. That the original lets a worn item
 /// not count (read as durability 0 or too high a level [S]) is not modelled;
 /// the mastery would grow the attack even then [V original server].
-fn worn(equipment: &[(u8, u32)], refdata: &RefData) -> Worn {
+fn worn(equipment: &[Item], refdata: &RefData) -> Worn {
     let mut worn = Worn::default();
-    for &(slot, ref_id) in equipment {
-        let row = i32::try_from(ref_id)
+    for item in equipment {
+        let row = i32::try_from(item.ref_id)
             .ok()
             .and_then(|id| refdata.items().get(&id));
         let Some(row) = row else { continue };
@@ -190,7 +190,7 @@ fn worn(equipment: &[(u8, u32)], refdata: &RefData) -> Worn {
         worn.phy_attack.1 += low(StatRange::PhyAtkMax);
         worn.mag_attack.0 += low(StatRange::MagAtkMin);
         worn.mag_attack.1 += low(StatRange::MagAtkMax);
-        if slot == WEAPON_SLOT {
+        if item.slot == WEAPON_SLOT {
             let percent = |stat| low(stat) / THOUSANDTHS * 100.0;
             worn.weapon = Some(Weapon {
                 kind: row.type_ids().map_or(0, |(_, _, _, tid4)| tid4),
@@ -249,10 +249,10 @@ pub(crate) fn grown(attack: f32, factor: f64) -> f32 {
 /// [V original server]; the vSRO server took 46, 17 and 28 MP of a
 /// protector set's wearer for skills that cost 52, 19 and 32 [V capture,
 /// peer vSRO].
-pub(crate) fn mp_percent(equipment: &[(u8, u32)], refdata: &RefData) -> u32 {
+pub(crate) fn mp_percent(equipment: &[Item], refdata: &RefData) -> u32 {
     let kind = |slot: u8| {
-        let (_, item) = equipment.iter().find(|(s, _)| *s == slot)?;
-        let row = refdata.items().get(&i32::try_from(*item).ok()?)?;
+        let item = equipment.iter().find(|item| item.slot == slot)?;
+        let row = refdata.items().get(&i32::try_from(item.ref_id).ok()?)?;
         row.type_ids().map(|(_, _, tid3, _)| tid3)
     };
     let kinds: Option<Vec<u32>> = (0..6).map(kind).collect();
@@ -269,6 +269,12 @@ pub(crate) fn mp_percent(equipment: &[(u8, u32)], refdata: &RefData) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `items` by slot and itemdata ref, as worn.
+    fn wearing(items: &[(u8, u32)]) -> Vec<Item> {
+        let items = items.iter();
+        items.map(|&(slot, id)| Item::one(slot, id)).collect()
+    }
 
     /// An itemdata row of `id` and type `tid`, its `columns` set, 0 elsewhere.
     fn row(id: u32, tid: [u32; 4], columns: &[(usize, &str)]) -> String {
@@ -297,11 +303,11 @@ mod tests {
         for tid3 in [1, 2, 3] {
             refdata.add_items(&armour(tid3, tid3, ["0"; 5]));
         }
-        let set = |item| (0..6).map(|slot| (slot, item)).collect::<Vec<_>>();
-        let pays = |worn: &[(u8, u32)]| mp_percent(worn, &refdata);
+        let set = |item| (0..6).map(|slot| Item::one(slot, item)).collect::<Vec<_>>();
+        let pays = |worn: &[Item]| mp_percent(worn, &refdata);
         assert_eq!((pays(&set(1)), pays(&set(2)), pays(&set(3))), (80, 90, 100));
         let mut mixed = set(2);
-        mixed[5].1 = 1;
+        mixed[5].ref_id = 1;
         assert_eq!((pays(&mixed), pays(&set(2)[1..])), (100, 100));
     }
 
@@ -412,7 +418,7 @@ mod tests {
             (7, 251),
         ];
         assert_eq!(
-            four(of(1, (20, 20), &[], &clothes, &refdata)),
+            four(of(1, (20, 20), &[], &wearing(&clothes), &refdata)),
             (35, 34, 15, 32)
         );
         let heavy = [
@@ -426,7 +432,7 @@ mod tests {
         ];
         let masteries = [(257, 5), (275, 5)];
         assert_eq!(
-            four(of(5, (36, 24), &masteries, &heavy, &refdata)),
+            four(of(5, (36, 24), &masteries, &wearing(&heavy), &refdata)),
             (39, 38, 19, 21)
         );
     }
@@ -458,7 +464,8 @@ mod tests {
     fn a_weapon_gives_its_attack_and_its_mastery_one_percent_per_level() {
         let refdata = refdata();
         let armed = |masteries: &[(u32, u8)]| {
-            let v = of(10, (20, 20), masteries, &[(6, 3632), (7, 251)], &refdata);
+            let worn = wearing(&[(6, 3632), (7, 251)]);
+            let v = of(10, (20, 20), masteries, &worn, &refdata);
             (whole(v.phy_attack), v.mag_attack, v.hit)
         };
         assert_eq!(armed(&[]), ((21, 23), (35, 39), 44));
@@ -474,7 +481,8 @@ mod tests {
     fn the_basic_attack_decides_which_mastery_grows_the_attack() {
         let refdata = refdata();
         let phy = |weapon, masteries: &[(u32, u8)]| {
-            whole(of(10, (20, 20), masteries, &[(6, weapon)], &refdata).phy_attack)
+            let worn = wearing(&[(6, weapon)]);
+            whole(of(10, (20, 20), masteries, &worn, &refdata).phy_attack)
         };
         assert_eq!(phy(9002, &[(257, 5)]), (63, 63));
         assert_eq!(phy(9007, &[(513, 5)]), (60, 60));
@@ -496,9 +504,9 @@ mod tests {
             (4, "ITEM_CH_M_HEAVY_01_LA_A_DEF"),
             (5, "ITEM_CH_M_HEAVY_01_FA_A_DEF"),
         ];
-        let equipment: Vec<(u8, u32)> = worn
+        let equipment: Vec<Item> = worn
             .iter()
-            .map(|&(slot, code)| (slot, refdata.item_named(code).unwrap()))
+            .map(|&(slot, code)| Item::one(slot, refdata.item_named(code).unwrap()))
             .collect();
         let v = of(10, (20, 20), &[(257, 5)], &equipment, &refdata);
         let rest = (v.mag_attack, v.phy_defense, v.mag_defense, v.hit, v.parry);

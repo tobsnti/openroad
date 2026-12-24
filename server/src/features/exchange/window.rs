@@ -13,10 +13,10 @@ use packets::agent::inventory::{
 };
 use packets::Packet;
 
-use super::deal::{free_slots, hand_over, NOTHING_OFFERED, NOT_POSSIBLE};
+use super::deal::{hand_over, NOTHING_OFFERED, NOT_POSSIBLE};
 use super::state::{Side, Trades, WRONG_STEP};
 use super::{asked, end, tell, tell_both, CALLED_OFF};
-use crate::features::inventory::api::operation;
+use crate::features::inventory::api::{operation, NOTHING_THERE, NO_SUCH_SLOT};
 use crate::join::held_item;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
@@ -36,9 +36,6 @@ pub(super) fn register(r: &mut Registrar) {
 const MOST_GOLD: i64 = 1_000_000_000;
 
 // The codes of a refused request, `{2, code}` [F OpenVSRO, 3fd41c714].
-/// What is worn cannot be offered.
-const NOT_IN_BAG: u16 = 0x1806;
-const NOTHING_THERE: u16 = 0x1809;
 const NO_TRADE: u16 = 0x181B;
 const NO_GOLD: u16 = 0x1829;
 const NOT_TRADABLE: u16 = 0x183A;
@@ -59,9 +56,10 @@ fn put(world: &mut World, uid: u32, request: ExchangePutRequest) -> Operation {
 }
 
 /// Puts the item of the bag slot `source` into the offer of `uid`; its number.
+/// What is worn cannot be offered.
 fn offer_item(world: &mut World, uid: u32, source: u8) -> Result<u8, u16> {
     if source < BAG_START {
-        return Err(NOT_IN_BAG);
+        return Err(NO_SUCH_SLOT);
     }
     let mut bag = world.player(uid).ok_or(NO_TRADE)?.character.bag.iter();
     let item = *bag.find(|held| held.slot == source).ok_or(NOTHING_THERE)?;
@@ -70,7 +68,7 @@ fn offer_item(world: &mut World, uid: u32, source: u8) -> Result<u8, u16> {
     }
     let (_, partner) = sides(world, uid)?;
     let partner = world.player(partner.uid).ok_or(NO_TRADE)?;
-    let room = free_slots(&partner.character).count();
+    let room = partner.character.free_slots().count();
     sides_mut(world, uid)?.0.put(item, room)
 }
 

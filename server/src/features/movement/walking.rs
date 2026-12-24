@@ -11,7 +11,7 @@
 //! Dungeons are refused: their coordinates are outside the region grid
 //! ([`crate::walk`]).
 
-use packets::agent::prelude::{MovementRequest, MovementResponse};
+use packets::agent::prelude::{MovementPositionUpdate, MovementRequest, MovementResponse};
 use packets::region::{is_dungeon, REGION_SIZE};
 use packets::Packet;
 
@@ -76,6 +76,27 @@ fn request(world: &mut World, session: SessionId, request: MovementRequest) -> R
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::MovementResponse(answer));
     Ok(())
+}
+
+/// The character `uid` stops where it is. If it walked, whoever sees it is told
+/// where that is (0xB023) [F OpenVSRO, e404152d5].
+pub(crate) fn halt(world: &mut World, uid: u32) {
+    let walking = world.player_mut(uid).filter(|p| p.walk.is_some());
+    let Some(player) = walking else {
+        return;
+    };
+    player.walk = None;
+    let at = player.character.position;
+    let stopped = MovementPositionUpdate {
+        unique_id: uid,
+        region: at.region,
+        x: at.x,
+        y: at.y,
+        z: at.z,
+        heading: at.heading,
+    };
+    let observers = world.observers(uid);
+    world.broadcast(&observers, Packet::MovementPositionUpdate(stopped));
 }
 
 /// Walks character `uid` straight toward `there` until it is `short` units
