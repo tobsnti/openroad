@@ -4,7 +4,7 @@
 .PHONY: run watch launcher intro intro_v2 world world_debug animations ui_testing asset-loading asset_loading skills dungeons netcheck
 
 .PHONY: gate small full db
-.PHONY: build windows release test fmt fmt-check clippy warnings opcodes addresses ratchets provenance layers check-target-dir re-tools reference-data deny ci clean
+.PHONY: build windows release test fmt fmt-check clippy warnings opcodes addresses ratchets provenance layers features check-target-dir re-tools reference-data deny ci clean
 .PHONY: pk2 pk2-list pk2-unpack list unpack bsr2glb
 .PHONY: perf snapshot sample fps get set attribute
 .PHONY: profile chrome tracy summary windows
@@ -71,10 +71,11 @@ help:
 	@echo "  ratchets        Count the patterns in scripts/ratchets.toml; a count above its ceiling fails"
 	@echo "  provenance      Check that ported files name their origin and AGPL text stays in server/ and tools/"
 	@echo "  layers          Check the crate layers and the bevy-free crates (xtask/layers.toml)"
+	@echo "  features        Check what the server's features use of each other (xtask/src/features.rs)"
 	@echo "  reference-data  Check textdata column indices against SR_Db2Media (SRO_REFS_PATH)"
 	@echo "  deny            Supply-chain gate: licences/advisories (needs cargo-deny)"
-	@echo "  ci              Full local gate: check-target-dir + fmt-check + warnings (= the build) + opcodes + addresses + ratchets + layers + provenance + re-tools + reference-data + deny + test"
-	@echo "  gate small      Gate for every commit: cargo check + ratchets + provenance + layers"
+	@echo "  ci              Full local gate: check-target-dir + fmt-check + warnings (= the build) + opcodes + addresses + ratchets + layers + features + provenance + re-tools + reference-data + deny + test"
+	@echo "  gate small      Gate for every commit: cargo check + ratchets + provenance + layers + features"
 	@echo "  gate full       Gate for every PR: make ci + both live smokes, timed into stand.tsv"
 	@echo "  gate db         The Postgres tests against a throwaway local container (scripts/ci_db.py)"
 	@echo "  clean           Cargo clean"
@@ -291,7 +292,7 @@ warnings:
 # No separate `build` step: `warnings` runs `cargo build --workspace` and reads its
 # diagnostics, so it is the build (scripts/check_warnings.py explains why it is not
 # `cargo check`).
-ci: check-target-dir fmt-check warnings opcodes addresses ratchets provenance layers re-tools reference-data deny test
+ci: check-target-dir fmt-check warnings opcodes addresses ratchets provenance layers features re-tools reference-data deny test
 
 # `make gate <name>`: the named gates. `small` is the gate for every commit, `full`
 # the one for every PR (`make ci` plus the live smokes), both timed into stand.tsv
@@ -342,6 +343,10 @@ provenance:
 # Edges between workspace crates go down; bevy-free crates have no bevy in their tree.
 layers:
 	cargo xtask layers
+
+# A feature of the server uses another only through its `api`, and no circle (ADR 0016).
+features:
+	cargo xtask features
 
 # Cargo cannot tell two worktrees apart in a shared target dir, so a gate run
 # there can pass on another worktree's binary. Refuse instead (#374).

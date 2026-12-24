@@ -6,10 +6,11 @@ edition.workspace = true
 authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Repository tasks: `cargo xtask layers` checks the crate layers."
+description = "Repository tasks: `cargo xtask layers` checks the crate layers, `cargo xtask features` the server's features."
 license.workspace = true
 
 [dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
