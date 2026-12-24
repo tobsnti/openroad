@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
+use packets::agent::character_data::ItemClass;
 use packets::agent::ingame::{GROUP_DESPAWN, GROUP_SPAWN};
 use packets::agent::prelude::{
     GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementResponse,
@@ -80,6 +81,13 @@ pub enum Event {
     /// An item the character wears, carries or has in its storage has no row
     /// in the reference data: it stays there, and its client is not sent it.
     UnknownItem { session: SessionId, ref_id: u32 },
+    /// The character record or the storage of the session cannot be written:
+    /// the section, and the items in it whose data does not fit their class.
+    Unwritable {
+        session: SessionId,
+        section: &'static str,
+        items: Vec<(u32, ItemClass)>,
+    },
     /// The client has loaded the world (0x3012): its character is in the game.
     Joined { session: SessionId, uid: u32 },
 }
