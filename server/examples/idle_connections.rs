@@ -45,6 +45,7 @@ fn main() {
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
         agent_idle: AGENT_IDLE,
+        per_address: usize::from(n),
     };
     let world = World::new(Arc::new(MemoryStore::default()), RefData::default());
     let server = start(config, world, |_, _| {}, |_| {}).expect("the server starts");
