@@ -21,6 +21,7 @@ mod tests;
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
+use packets::agent::entity_spawn::SpawnedEntity;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
 use packets::{C2s, Packet, S2c, SubKind};
@@ -53,6 +54,7 @@ pub struct Registrar {
     refusals: BTreeMap<u16, Refusal>,
     /// By the channel's number on the wire.
     channels: BTreeMap<u8, Channel>,
+    looks: Vec<Look>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
@@ -61,6 +63,7 @@ type Hook = fn(&mut World, u32);
 type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
 type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
+type Look = fn(&World, u32, &mut SpawnedEntity);
 
 /// What is left to do for a frame once its handler ran.
 pub(crate) struct Outcome {
@@ -174,6 +177,15 @@ impl Registrar {
         assert!(other.is_none(), "chat channel {kind} has two modules");
     }
 
+    /// Calls `look` when the character `uid` comes into the sight of a client, to
+    /// fill in what the module knows of it, such as a guild or a stall. The
+    /// record (0x3015) has by then what every character has. No order is
+    /// promised, so each module fills in fields of its own. A client that sees
+    /// the character already hears of a change from the module's packets.
+    pub fn look(&mut self, look: fn(&World, uid: u32, &mut SpawnedEntity)) {
+        self.looks.push(look);
+    }
+
     /// Calls `hook` with the unique id of a character that comes into the game,
     /// at its login and after every teleport. Its client has loaded the world
     /// (0x3012), was sent its values and what stands around it, and gets what
@@ -265,6 +277,12 @@ impl Registrar {
             .filter(|(name, _)| *name == "occupation");
         let mut values = occupations.map(|(_, value)| value(world, uid));
         values.find(|value| *value != 0).unwrap_or(0)
+    }
+
+    pub(crate) fn run_looks(&self, world: &World, uid: u32, shown: &mut SpawnedEntity) {
+        for look in &self.looks {
+            look(world, uid, shown);
+        }
     }
 
     pub(crate) fn run_enters(&self, world: &mut World, uid: u32) {

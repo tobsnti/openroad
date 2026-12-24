@@ -201,6 +201,20 @@ keeps its member through a teleport and loses it with the session
 dies, or its client asks to log out. A trade ends with either, as it does with a leaving
 (`server/src/features/exchange/mod.rs`).
 
+## How others see a character
+
+When a character comes into the sight of a client, the client is sent its record (0x3015).
+`server/src/sight.rs` writes what every character has. A module that knows more of it, such
+as its guild or its stall, fills that in:
+
+```rust
+r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
+```
+
+- Each module fills in fields of its own; no order is promised between them.
+- It is called for whoever comes near later. A client that sees the character already hears
+  of a change from the module's own packets.
+
 ## Asking another player
 
 Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer
