@@ -1,10 +1,12 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
+use packets::agent::entity_spawn::{parse_single_spawn, SpawnKind, SpawnedEntity};
 use packets::agent::ingame::{
     LogoutRequest, LogoutResponse, LogoutSuccess, MovementRequest, TalkRequest, TalkResponse,
 };
 use packets::agent::inventory::InventoryOperationRequest;
+use packets::agent::spawn_reader::GuildTag;
 use packets::global::KeepAlive;
 
 use super::*;
@@ -363,6 +365,48 @@ fn a_session_that_ends_on_the_way_is_told_too() {
         world.state::<Left>().0,
         [(uid, 1, Some(s)), (uid + 1, 1, None)]
     );
+}
+
+/// The record others are shown of a character has what each module knows of it.
+#[test]
+fn the_modules_complete_the_look_of_a_character() {
+    fn guild(world: &World, uid: u32, shown: &mut SpawnedEntity) {
+        let name = &world.player(uid).unwrap().character.name;
+        shown.guild = Some(GuildTag {
+            name: format!("{name}'s own"),
+            granted_nick: String::new(),
+        });
+    }
+    fn number(_: &World, uid: u32, shown: &mut SpawnedEntity) {
+        if let SpawnKind::Player {
+            guild_after_name, ..
+        } = &mut shown.kind
+        {
+            *guild_after_name = uid;
+        }
+    }
+    let looks = |r: &mut Registrar| {
+        r.look(guild);
+        r.look(number);
+    };
+    let cast = ["Ada", "Bela"].map(|name| testing::character(name, 100.0, 100.0));
+    let mut world = testing::empty_shard(RefData::default(), looks, cast.to_vec());
+    let (ada, _) = testing::enter(&mut world, "Ada");
+    world.take_frames(ada);
+    let (_, bela) = testing::enter(&mut world, "Bela");
+
+    let seen = testing::frames(&mut world, ada);
+    let record = seen.iter().find(|(opcode, _)| *opcode == 0x3015);
+    let tables = world.refdata().spawn_tables();
+    let (shown, _) = parse_single_spawn(&record.expect("Bela is shown").1, &tables).unwrap();
+    assert_eq!(shown.guild.unwrap().name, "Bela's own");
+    let SpawnKind::Player {
+        guild_after_name, ..
+    } = shown.kind
+    else {
+        panic!("a character is a player");
+    };
+    assert_eq!(guild_after_name, bela);
 }
 
 #[test]
