@@ -159,6 +159,9 @@ all its timers, or the end of one session with what `on_leave` does.
   made with `Item::new`, and `item.split(slot, count)` takes some off a stack, which are a new
   item too. New items get their numbers when the action ends. The store refuses an item that is
   there twice and a second one in a slot, and then the server ends.
+- How far an item is worn down (`Item::wear`) changes through `set_wear` of
+  `server/src/durability.rs` alone, which tells the client. What counts a worn item asks
+  `is_broken` there first.
 - An item that nobody has when an action ends is not in the store, and a crash loses it. So what
   is only offered stays with its owner until the action that hands it over.
 - The storage of the account that plays a character is `world.storage(uid)`, and it is changed
@@ -213,6 +216,12 @@ r.persist::<Guilds>("guild", &[include_str!("migrations/0001_guilds.sql")]);
 A test that wants to see the store takes it out of the world with `World::take_store` and
 does the orders by hand (`server/src/persist/tests.rs`).
 
+## When the world starts
+
+A module that puts something into the world registers a function with `on_start`. It is
+called once, when the world has its NPCs and gate buildings and nobody is in it yet. That is
+how the nests get their first monsters (`server/src/features/monster/life.rs`).
+
 ## When a character comes or leaves
 
 A module that has something to do for a character that comes into the game registers a
@@ -239,14 +248,20 @@ keeps its member through a teleport and loses it with the session
 dies, or its client asks to log out. A trade ends with either, as it does with a leaving
 (`server/src/features/exchange/mod.rs`).
 
+`on_erase` is for a character that is gone for good, 7 days after its player deleted it in the
+lobby. The function gets the character as the store had it; its account is not connected. Rows of
+a module that name the character (`REFERENCES characters`) have to go in the function. With one
+that is left the store refuses the change set, and the server ends
+(`server/src/features/lobby/mod.rs`).
+
 ## When a monster is hurt or killed
 
 A module that has something to do then registers a function.
 
 - `on_kill`: it gets the unique ids of the character whose hit killed it and of the monster.
   The monster is still in the world, and its `hurt_by` says who took how much of its HP. That
-  is how EXP and gold are given (`server/src/reward.rs`) and how the monster comes back
-  (`server/src/features/monster/life.rs`).
+  is how EXP and gold are given (`server/src/reward.rs`) and how the next monster of its nest
+  comes (`server/src/features/monster/life.rs`).
 - `on_hurt`: it gets the damage as well, once for all the hits of an attack that the monster
   survives. That is how a monster fights back (`server/src/features/monster/fight.rs`).
 

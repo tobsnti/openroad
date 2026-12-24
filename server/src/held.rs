@@ -9,6 +9,7 @@ use packets::agent::character_data::{
     RentInfo, COS_STATE_NEVER_SUMMONED,
 };
 
+use crate::durability;
 use crate::refdata::RefData;
 use crate::store::Item;
 use crate::world::{Event, SessionId, World};
@@ -18,8 +19,7 @@ use crate::world::{Event, SessionId, World};
 /// that of a new item of its kind:
 /// - Equipment as the vSRO server sends it (2751 worn items in 240 records)
 ///   [V capture, peer vSRO]: plus 0, variance 0 and no magic options (most),
-///   the durability its itemdata starts it with, and the two binding lists
-///   empty (all).
+///   what is left of its durability, and the two binding lists empty (all).
 /// - A stack has its count [V original handler], a stone assimilation 0 and a
 ///   card no options [U].
 /// - A pet's scroll was never summoned ([`COS_STATE_NEVER_SUMMONED`]).
@@ -32,7 +32,7 @@ pub(crate) fn held_item(item: &Item, refdata: &RefData) -> Option<InventoryItem>
         ItemClass::Equipment => ItemTypeData::Equipment(EquipmentData {
             opt_level: 0,
             variance: 0,
-            durability: refdata.new_durability(item.ref_id),
+            durability: durability::left(item, refdata),
             mag_params: Vec::new(),
             socket_tag: 1,
             sockets: Vec::new(),

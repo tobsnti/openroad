@@ -23,7 +23,7 @@ pub(super) fn register(r: &mut Registrar) {
 }
 
 /// What an NPC for guilds offers to talk about ([`crate::placed::options`]).
-const GUILD_OPTION: u8 = 0x0F;
+pub(super) const GUILD_OPTION: u8 = 0x0F;
 
 /// What a guild costs, and the lowest level that founds one
 /// [F OpenVSRO, 3fd41c714].

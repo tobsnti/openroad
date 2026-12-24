@@ -18,7 +18,6 @@ use packets::agent::character_data::{EquipmentData, InventoryItem, ItemTypeData,
 use packets::agent::inventory::{
     InventoryOperationResponse, InventoryOperationResult, ItemRepairResponse, BUYBACK_SLOT_NONE,
 };
-use packets::hexdump;
 
 use crate::assets::textdata::shops::ShopLayout;
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
@@ -174,9 +173,8 @@ pub fn repair_cost_estimate(
     }
 }
 
-/// Apply the EXPERIMENTAL 0xB03E repair ack: restore durability on the
-/// pending slot (or all damaged equipment). The raw tail is hexdumped on
-/// every ack — the first live capture pins the real response layout.
+/// Apply the 0xB03E repair ack: restore durability on the pending slot (or all
+/// damaged equipment).
 pub fn on_repair_response(
     mut reader: MessageReader<ItemRepairResponse>,
     mut pending: ResMut<PendingRepair>,
@@ -185,11 +183,7 @@ pub fn on_repair_response(
     magic_options: Res<crate::plugins::textdata::ClientMagicOptions>,
 ) {
     for msg in reader.read() {
-        info!(
-            "store: repair ack (0xB03E) result {} tail {} — capture for decode",
-            msg.result,
-            hexdump(&msg.tail, 48)
-        );
+        info!("store: repair ack (0xB03E) {msg:?}");
         let Some(op) = pending.0.take() else {
             warn!("store: unsolicited repair ack");
             continue;

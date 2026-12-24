@@ -31,6 +31,11 @@ pub(super) fn impose(world: &mut World, character: u32) {
     penalties.insert(character, Penalty { ends });
 }
 
+/// `character` is the id in the store.
+pub(super) fn lift(world: &mut World, character: u32) {
+    world.state_mut::<Penalties>().0.remove(character);
+}
+
 /// The seconds that are left of the penalty of the character `uid`, if it has
 /// one.
 pub(super) fn left(world: &World, uid: u32) -> Option<u32> {

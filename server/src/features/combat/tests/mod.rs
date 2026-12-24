@@ -3,6 +3,7 @@ mod death;
 mod kill;
 mod recovery;
 mod skill;
+mod wear;
 
 use crate::features::testing::fight::{armed, attack};
 use crate::features::testing::{character, frames, opcodes, send, shard};

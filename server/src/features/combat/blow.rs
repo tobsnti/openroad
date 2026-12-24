@@ -13,6 +13,7 @@ use packets::Packet;
 use super::attack::{seeing_both, SWING_WORD};
 use super::damage::{self, Dice};
 use super::death;
+use super::wear::{self, Hits};
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage};
@@ -52,13 +53,13 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
         skill,
         instance: world.next_action(),
     };
-    let (kind, dealt) = if skill.casting_ms == 0 {
+    let (kind, dealt, counted) = if skill.casting_ms == 0 {
         hits(world, &blow)
     } else {
         let at = world.steps() + steps(skill.casting_ms);
         let landing = &mut world.state_mut::<Blows>().landing;
         landing.entry(at).or_default().push(blow);
-        (ActionKind::None, 0)
+        (ActionKind::None, 0, Hits::default())
     };
     let update = ObjectActionUpdate::Success {
         unknown: SWING_WORD,
@@ -70,7 +71,7 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
     };
     let both = seeing_both(world, target, by);
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
-    hurt(world, target, dealt);
+    hurt(world, target, dealt, counted);
 }
 
 /// Each step: the hits that are due land, unless the monster has died or the
@@ -83,7 +84,7 @@ fn step(world: &mut World) {
         if !alive || !death::attackable(world, blow.target) {
             continue;
         }
-        let (kind, dealt) = hits(world, &blow);
+        let (kind, dealt, counted) = hits(world, &blow);
         let end = SkillEnd::Success {
             instance: blow.instance,
             target: blow.target,
@@ -91,12 +92,13 @@ fn step(world: &mut World) {
         };
         let both = seeing_both(world, blow.target, blow.by);
         world.broadcast(&both, Packet::SkillEnd(end));
-        hurt(world, blow.target, dealt);
+        hurt(world, blow.target, dealt, counted);
     }
 }
 
-/// The hits of `blow`, taken off its target's HP, and what they deal together.
-fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32) {
+/// The hits of `blow`, taken off its target's HP, what they deal together and
+/// how they went.
+fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
     let &Blow {
         by, target, skill, ..
     } = blow;
@@ -119,13 +121,16 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32) {
         instance_count: skill.hits,
         entities: vec![PerEntityDamage { target, hits }],
     };
+    let counted = Hits::from(&damage);
     let damage = Some(damage);
-    (ActionKind::Attack { damage }, dealt)
+    (ActionKind::Attack { damage }, dealt, counted)
 }
 
-/// After hits that `dealt` damage to character `uid`: its client, and no other,
-/// is told its HP (0x3057) [V capture, peer vSRO], or it dies.
-fn hurt(world: &mut World, uid: u32, dealt: u32) {
+/// After hits that `dealt` damage to character `uid`: what it wears may lose a
+/// point, then its client, and no other, is told its HP (0x3057), or it dies (3
+/// of 3) [V capture, peer vSRO].
+fn hurt(world: &mut World, uid: u32, dealt: u32, counted: Hits) {
+    wear::armour(world, uid, counted);
     let player = world.player(uid).expect("it was hit");
     let (session, hp) = (player.session, player.character.hp);
     if dealt == 0 {

@@ -1,12 +1,9 @@
 //! What the store has of the guilds, for the next server.
 
 use super::*;
-use crate::features::testing::{enter, on_store};
-
-/// The next server, after this one ended without a logout.
-fn restart(mut world: World) -> World {
-    on_store(world.take_store(), refdata(), |_| {})
-}
+use crate::features::guild::penalty::Penalties;
+use crate::features::testing::{choosing, enter};
+use crate::store::AccountId;
 
 /// The guild is there, and Hero has paid for it once.
 #[test]
@@ -46,4 +43,54 @@ fn a_disbanded_guild_is_gone_for_good() {
     found(&mut world, kiro, npc, "OpenRoad");
     let answer = &told(&mut world, kiro)[1];
     assert_eq!((answer.0, &answer.1[..5]), (0xB0F0, &[1, 2, 0, 0, 0][..]));
+}
+
+/// The character `uid` logs out, and is erased as 7 days after its deletion.
+fn erase(world: &mut World, session: SessionId, uid: u32) {
+    let character = world.player(uid).unwrap().character.clone();
+    world.disconnect(session);
+    let account = AccountId(character.id);
+    world.act(|world| world.erase_character(account, &character));
+}
+
+/// Kiro is a member, and Rin was thrown out. The store would refuse to erase
+/// them with a row of the guilds left.
+#[test]
+fn who_is_erased_leaves_no_row() {
+    let (mut world, [(hero, _), (kiro, kiro_uid), (rin, rin_uid)], _) = two();
+    invite(&mut world, hero, rin_uid);
+    answer(&mut world, rin, &[1, 1]);
+    expel(&mut world, hero, "Rin");
+    world.take_frames(hero);
+    erase(&mut world, kiro, kiro_uid);
+    let gone = (0x38F5, vec![3, 2, 0, 0, 0, 1]);
+    assert_eq!(told(&mut world, hero), [there(2, false), gone]);
+    erase(&mut world, rin, rin_uid);
+
+    let mut world = restart(world);
+    assert_eq!(world.state::<Penalties>().0.iter().count(), 0);
+    let (hero, _) = enter(&mut world, "Hero");
+    let alone = stream(&[as_member(1, "Hero", true)]);
+    assert_eq!(told(&mut world, hero)[..3], alone);
+}
+
+/// It was handed the guild when it was deleted already.
+#[test]
+fn a_guild_ends_with_its_master() {
+    let (mut world, [(hero, hero_uid), (kiro, kiro_uid), _], _) = two();
+    erase(&mut world, hero, hero_uid);
+    let to_kiro = [there(1, false), (0x38F5, vec![1]), untag(kiro_uid)];
+    assert_eq!(told(&mut world, kiro), to_kiro);
+}
+
+#[test]
+fn the_lobby_does_not_delete_a_master() {
+    let (mut world, [(hero, _), ..], _) = guild();
+    world.disconnect(hero);
+    let hero = choosing(&mut world, "Hero");
+    world.take_frames(hero);
+    let delete = [&[3][..], &text("Hero")].concat();
+    world.receive(hero, 0x7007, Bytes::from(delete));
+    let refused = [(0xB007, vec![3, 2, 0x02, 0x04])];
+    assert_eq!(testing::frames(&mut world, hero), refused);
 }

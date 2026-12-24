@@ -172,10 +172,10 @@ pub struct World {
     /// NPCs by unique id, placed from the reference data at the start.
     npcs: BTreeMap<u32, Npc>,
     /// Gate buildings by unique id, placed from the reference data at the
-    /// start, after the NPCs and monsters ([`crate::placed`]).
+    /// start, after the NPCs ([`crate::placed`]).
     gates: BTreeMap<u32, Gate>,
-    /// Monsters by unique id, placed from the reference data and the bench's
-    /// fixture at the start.
+    /// Monsters by unique id. `features/monster` places those of the reference
+    /// data; the bench's fixture places more.
     monsters: BTreeMap<u32, Monster>,
     /// Those that walk, so that a step looks at no other. One that was stopped
     /// is still in it until the next step.
@@ -213,7 +213,7 @@ impl World {
         refdata: RefData,
         seed: u64,
     ) -> World {
-        let placed = refdata.npcs().to_vec();
+        let nests = refdata.nests.clone();
         let mut world = World {
             states: registrar.states(&*store).expect("the store can be read"),
             registrar: Arc::new(registrar),
@@ -239,34 +239,27 @@ impl World {
             gold_drop: None,
             group_part: MAX_BODY,
         };
-        for row in placed {
-            let Ok(ref_id) = u32::try_from(row.ref_id) else {
-                continue;
-            };
-            let position = Position {
-                region: row.region,
-                x: row.x,
-                y: row.y,
-                z: row.z,
-                heading: 0,
-            };
+        for nest in nests {
+            let (ref_id, position) = (nest.ref_id, nest.position);
             if world.refdata.is_npc(ref_id) {
                 let uid = world.next_uid();
-                world.placed_in.entry(row.region).or_default().push(uid);
+                let placed = world.placed_in.entry(position.region).or_default();
+                placed.push(uid);
                 world.npcs.insert(uid, Npc { ref_id, position });
-            } else if world.place_monster(ref_id, position).is_none() {
+            } else if world.refdata.monster(ref_id).is_none() {
                 world.skipped_npc_rows += 1;
             }
         }
         world.place_gates();
+        world.started();
         world
     }
 
     /// Places the gate buildings that `teleportbuilding.txt` places, in the
     /// order of their ref ids, after the rows of `npcpos.txt`, so that the
-    /// NPCs and monsters keep their unique ids. The file names no heading; a
-    /// building faces 0, as the Jangan gate in the vSRO server's records
-    /// [V capture, peer vSRO].
+    /// NPCs keep their unique ids. The file names no heading; a building faces
+    /// 0, as the Jangan gate in the vSRO server's records [V capture, peer
+    /// vSRO].
     fn place_gates(&mut self) {
         let buildings = &self.refdata.teleports().buildings;
         let mut placed: Vec<(u32, Position)> = buildings
@@ -304,6 +297,7 @@ impl World {
             hp,
             walk: None,
             home: position,
+            nest: None,
             running: false,
             rest_until: self.step + monster::rest(&mut self.chance),
             hurt_by: Vec::new(),
@@ -313,8 +307,8 @@ impl World {
     }
 
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at
-    /// `speed`; the clients that know it are told where (0xB021), as for a
-    /// character (4417 of 18164 monster moves carry no start position)
+    /// `speed`, facing there; the clients that know it are told where (0xB021),
+    /// as for a character (4417 of 18164 monster moves carry no start position)
     /// [V capture, peer vSRO]. False when there is no such monster, or it
     /// stands in a dungeon, whose coordinates are outside the region grid.
     pub fn walk_monster(&mut self, uid: u32, to: Point, speed: f32) -> bool {
@@ -326,6 +320,7 @@ impl World {
             return false;
         }
         let from = walk::in_world(at);
+        monster.position.heading = walk::heading(from, to);
         monster.walk = Some(Walk {
             from,
             to,
@@ -551,8 +546,9 @@ impl World {
     /// Ends an action: what it changed of the characters goes to the store as
     /// one change set ([`crate::persist`]).
     fn settle(&mut self) {
-        let modules = self.registrar.changed(&mut self.states);
-        self.saving.settle(&mut self.players, modules);
+        let rows = self.saving.rows();
+        self.registrar.changed(&mut self.states, rows);
+        self.saving.settle(&mut self.players);
         for answer in self.saving.work_off() {
             answer(self);
             self.settle();
@@ -881,6 +877,18 @@ impl World {
     /// order the lobby lists them.
     pub(crate) fn characters(&self, session: SessionId) -> impl Iterator<Item = &Character> {
         self.saving.characters(session)
+    }
+
+    /// Gives the account of `session`, which is in the lobby, a new character.
+    pub(crate) fn add_character(&mut self, session: SessionId, character: Character) {
+        self.saving.add_character(session, character);
+    }
+
+    /// Takes `character` from `account` for good, after the modules are told
+    /// ([`Registrar::on_erase`]). The account is not connected.
+    pub(crate) fn erase_character(&mut self, account: AccountId, character: &Character) {
+        self.erased(character);
+        self.saving.erase_character(account, character);
     }
 
     /// Whether the client of `session` was sent the storage of its account. For

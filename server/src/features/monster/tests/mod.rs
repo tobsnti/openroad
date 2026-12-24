@@ -1,4 +1,5 @@
 mod fight;
+mod life;
 
 use std::collections::BTreeMap;
 
@@ -69,6 +70,7 @@ fn a_monster_that_walked_out_of_sight_walks_back_in() {
     let [edge, beyond] = uids[..] else {
         panic!("two monsters are placed");
     };
+    let bed = world.monster(beyond).unwrap().position;
     let out = Position {
         region: REGION + 2,
         x: 60.0,
@@ -90,5 +92,5 @@ fn a_monster_that_walked_out_of_sight_walks_back_in() {
     });
     assert!(back);
     let asleep = world.monster(beyond).unwrap();
-    assert_eq!((asleep.walk, asleep.position), (None, asleep.home));
+    assert_eq!((asleep.walk, asleep.position), (None, bed));
 }

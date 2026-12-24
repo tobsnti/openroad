@@ -17,7 +17,11 @@ use crate::store::Character;
 use crate::world::{Player, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
-    r.persist::<Guilds>("guild", &[include_str!("migrations/0001_guilds.sql")]);
+    let steps = &[
+        include_str!("migrations/0001_guilds.sql"),
+        include_str!("migrations/0002_notice.sql"),
+    ];
+    r.persist::<Guilds>("guild", steps);
 }
 
 /// The guilds by their number.
@@ -35,6 +39,9 @@ pub(super) struct Guild {
     pub name: String,
     pub level: u8,
     pub points: u32,
+    /// The notice's title and its text.
+    pub notice: String,
+    pub message: String,
     pub members: Vec<GuildMember>,
 }
 
@@ -47,7 +54,11 @@ const COMMANDER: u8 = 1;
 
 /// The number of the guild the character `uid` is in, and its place in it.
 pub(super) fn guild_of(world: &World, uid: u32) -> Option<(u32, usize)> {
-    let character = world.player(uid)?.character.id;
+    place_of(world, world.player(uid)?.character.id)
+}
+
+/// [`guild_of`] by the character's id in the store: it need not be in the game.
+pub(super) fn place_of(world: &World, character: u32) -> Option<(u32, usize)> {
     let number = *world.state::<Guilds>().of.get(&character)?;
     let mut members = guild(world, number).members.iter();
     let place = members.position(|m| m.member_id == character)?;
@@ -63,6 +74,13 @@ pub(super) fn guild(world: &World, number: u32) -> &Guild {
 pub(super) fn guild_mut(world: &mut World, number: u32) -> &mut Guild {
     let open = &mut world.state_mut::<Guilds>().open;
     open.get_mut(number).expect("the guild is open")
+}
+
+/// Whether the character is the master of a guild. `character` is its id in the
+/// store.
+pub(crate) fn is_master(world: &World, character: u32) -> bool {
+    let place = place_of(world, character);
+    place.is_some_and(|(number, place)| guild(world, number).is_master(place))
 }
 
 /// The name of the guild the character is in, empty without one. `character` is
@@ -91,6 +109,8 @@ pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
         name,
         level: 1,
         points: 0,
+        notice: String::new(),
+        message: String::new(),
         members: vec![master],
     };
     guilds.open.insert(number, guild);
@@ -171,7 +191,6 @@ fn known(c: &Character) -> (u32, Known) {
 
 /// The character with the id `id` as a member that is not in the game.
 pub(super) fn member(id: u32, who: Known, class: u8, permissions: u32) -> GuildMember {
-    let is_master = class == GUILD_CLASS_MASTER;
     GuildMember {
         member_id: id,
         name: who.name,
@@ -184,8 +203,16 @@ pub(super) fn member(id: u32, who: Known, class: u8, permissions: u32) -> GuildM
         war_deaths: 0,
         nickname: String::new(),
         model_id: who.ref_id,
-        fortress_position: if is_master { COMMANDER } else { 0 },
+        fortress_position: part_in_siege(class),
         is_offline: true,
+    }
+}
+
+/// [`GuildMember::fortress_position`] of a member of this class.
+pub(super) fn part_in_siege(class: u8) -> u8 {
+    match class {
+        GUILD_CLASS_MASTER => COMMANDER,
+        _ => 0,
     }
 }
 
@@ -203,6 +230,15 @@ pub(super) fn present(world: &World, number: u32) -> Vec<SessionId> {
 pub(super) fn tell(world: &mut World, number: u32, update: GuildUpdate) {
     let sessions = present(world, number);
     world.broadcast(&sessions, Packet::GuildUpdate(update));
+}
+
+/// Sends `update` to this member alone, if it is in the game. `character` is its
+/// id in the store.
+pub(super) fn tell_one(world: &mut World, character: u32, update: GuildUpdate) {
+    if let Some(uid) = uid_of(world, character) {
+        let session = player(world, uid).session;
+        world.send(session, Packet::GuildUpdate(update));
+    }
 }
 
 pub(super) fn player(world: &World, uid: u32) -> &Player {
@@ -227,15 +263,15 @@ impl Guild {
         (self.members.len() < room).then_some(()).ok_or(MEMBER_FULL)
     }
 
-    /// The whole guild as the wire has it. No notice, crest or mercenaries yet.
+    /// The whole guild as the wire has it. No crest or mercenaries yet.
     pub fn record(&self, number: u32) -> GuildData {
         GuildData {
             guild_id: number,
             name: self.name.clone(),
             level: self.level,
             guild_points: self.points,
-            notice: String::new(),
-            message: String::new(),
+            notice: self.notice.clone(),
+            message: self.message.clone(),
             crest: 0,
             mercenary_attr: 0,
             member_count: self.members.len() as u8,

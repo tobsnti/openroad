@@ -7,11 +7,14 @@
 //! [F OpenVSRO, e404152d5]; the captures show the run, the frames and the
 //! pauses (47 blows) [V capture, peer vSRO], but neither a change of target nor
 //! how far a monster follows. Not modelled yet: that a monster which gets no
-//! blow in takes the next one who hits it, that the others near join in when a
-//! party attacks, and the places around a target, so that several monsters of
-//! one side stand in one spot.
+//! blow in takes the next one who hits it, and that the others near join in
+//! when a party attacks.
+//!
+//! Several monsters do not stand in one spot: around each target there are
+//! eight places, and each of them runs for one of its own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
 use packets::agent::prelude::MovementPositionUpdate;
@@ -23,24 +26,57 @@ use crate::features::combat::api as combat;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::tick::{steps, STEPS_PER_SECOND};
-use crate::walk::{in_world, short_of, Point};
+use crate::walk::{heading, in_world, short_of, Point};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Fights>();
     r.on_hurt(hurt);
-    r.on_kill(|world, _, uid| {
-        world.state_mut::<Fights>().0.remove(&uid);
-    });
+    r.on_kill(|world, _, uid| world.state_mut::<Fights>().set(uid, None));
 }
 
-/// The monsters in a fight, by uid.
+/// The monsters in a fight.
 #[derive(Default)]
-struct Fights(BTreeMap<u32, Fight>);
+struct Fights {
+    /// By the monster's uid.
+    of: BTreeMap<u32, Fight>,
+    /// Each with its target, the target first.
+    after: BTreeSet<(u32, u32)>,
+}
+
+impl Fights {
+    /// Monster `uid` fights like this from now on, or no more.
+    fn set(&mut self, uid: u32, fight: Option<Fight>) {
+        let before = match fight {
+            Some(fight) => self.of.insert(uid, fight),
+            None => self.of.remove(&uid),
+        };
+        if let Some(before) = before {
+            self.after.remove(&(before.target.uid, uid));
+        }
+        if let Some(fight) = fight {
+            self.after.insert((fight.target.uid, uid));
+        }
+    }
+
+    /// The place around its target that monster `uid` goes for, standing on
+    /// `side` of it: the one on that side, or the nearest that no other monster
+    /// has. If all are taken, two share one.
+    fn place(&self, uid: u32, target: u32, side: u16) -> u16 {
+        let all = self.after.range((target, 0)..=(target, u32::MAX));
+        let others = all.filter(|(_, other)| *other != uid);
+        let taken: Vec<u16> = others.filter_map(|(_, of)| self.of[of].place).collect();
+        let near = [0, 1, 7, 2, 6, 3, 5, 4].map(|turn| (side + turn) % PLACES);
+        let free = near.into_iter().find(|place| !taken.contains(place));
+        free.unwrap_or(side)
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Fight {
     target: Foe,
+    /// Its place around the target ([`around`]).
+    place: Option<u16>,
     /// Who takes the target's place when he hurt the monster more.
     second: Option<Foe>,
     /// What it strikes with next, once it has chosen.
@@ -73,8 +109,12 @@ const REST_STEPS: RangeInclusive<u64> = 2 * STEPS_PER_SECOND..=6 * STEPS_PER_SEC
 /// The radius of a character's body, 4 in the row of every player model.
 const CHARACTER_RADIUS: f32 = 4.0;
 
-/// Where a monster stops before a target that stands: at this part of its reach.
-const PLACE: f32 = 0.8;
+/// The places around a target, 45 degrees apart.
+const PLACES: u16 = 8;
+
+/// How far they are from the target that stands: at this part of the monster's
+/// reach.
+const CLOSE: f32 = 0.8;
 
 /// A monster on its way chooses a new one when no more than this is left of it.
 const NEARLY_THERE: f32 = 30.0;
@@ -89,17 +129,18 @@ const TURNED: f32 = 0.996_194_7;
 /// the second then.
 fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
     let damage = damage as f32;
-    let Some(&(mut fight)) = world.state::<Fights>().0.get(&uid) else {
+    let Some(&(mut fight)) = world.state::<Fights>().of.get(&uid) else {
         let fight = Fight {
             target: Foe {
                 uid: by,
                 threat: damage * OPENING,
             },
+            place: None,
             second: None,
             next: None,
             busy_until: 0,
         };
-        world.state_mut::<Fights>().0.insert(uid, fight);
+        world.state_mut::<Fights>().set(uid, Some(fight));
         return;
     };
     let here = world.monster(uid).map(|m| in_world(m.position));
@@ -126,12 +167,12 @@ fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
             threat: 0.0,
         };
     }
-    world.state_mut::<Fights>().0.insert(uid, fight);
+    world.state_mut::<Fights>().set(uid, Some(fight));
 }
 
 /// The turn of monster `uid` if it fights; false if it does not.
 pub(super) fn decide(world: &mut World, uid: u32) -> bool {
-    let Some(&fight) = world.state::<Fights>().0.get(&uid) else {
+    let Some(&fight) = world.state::<Fights>().of.get(&uid) else {
         return false;
     };
     let Some(monster) = world.monster(uid) else {
@@ -160,24 +201,42 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
         return true;
     };
     let reach = skill.reach + radii;
-    let placed = !moving || walks || gap <= PLACE * reach;
-    let mut fight = Fight { next, ..fight };
-    if gap.trunc() <= reach && placed {
+    let side = heading(there, here) / (1 << 13);
+    let place = world.state::<Fights>().place(uid, fight.target.uid, side);
+    let mut fight = Fight {
+        next,
+        place: Some(place),
+        ..fight
+    };
+    // On its way to its place, it goes on to it, unless the target walks.
+    if gap.trunc() <= reach && (walks || !moving) {
         halt(world, uid);
         combat::strike(world, uid, fight.target.uid, skill);
         let lasts = steps(skill.casting_ms + skill.duration_ms);
         fight.busy_until = now + lasts + world.chance().u64(0..=lasts);
         fight.next = None;
     } else {
+        let at = around(there, place, CLOSE * reach);
         let to = if walks {
-            there
+            short_of(here, at, span(here, at) - gap)
         } else {
-            short_of(here, there, PLACE * reach)
+            at
         };
         run(world, uid, to);
     }
-    world.state_mut::<Fights>().0.insert(uid, fight);
+    world.state_mut::<Fights>().set(uid, Some(fight));
     true
+}
+
+/// Place `place` around a target at `there`, `away` from it. The first is at 22.5
+/// degrees, so each lies in the middle of its side.
+fn around(there: Point, place: u16, away: f32) -> Point {
+    let (sin, cos) = ((f32::from(place) + 0.5) / f32::from(PLACES) * TAU).sin_cos();
+    Point {
+        x: there.x + away * cos,
+        y: there.y,
+        z: there.z + away * sin,
+    }
 }
 
 /// Where character `uid` stands, and whether it walks; `None` if a monster
@@ -212,9 +271,9 @@ fn choose(world: &mut World, ref_id: u32, gap: f32) -> Option<AttackSkill> {
     })
 }
 
-/// Monster `uid` runs to `to`, where its target is or its place before it. On
-/// its way there it goes on as it goes, unless it is nearly there or `to` lies
-/// elsewhere by now.
+/// Monster `uid` runs to `to`, its place or, behind a target that walks, as far
+/// in that direction as the target is away. On its way there it goes on as it
+/// goes, unless it is nearly there or `to` lies elsewhere by now.
 fn run(world: &mut World, uid: u32, to: Point) {
     let monster = world.monster(uid).expect("a monster that fights is there");
     let here = in_world(monster.position);
@@ -254,7 +313,7 @@ fn halt(world: &mut World, uid: u32) {
 /// Monster `uid` fights no more and stands for a while. Its HP stay as they
 /// are, and so does who hurt it.
 fn let_go(world: &mut World, uid: u32) {
-    world.state_mut::<Fights>().0.remove(&uid);
+    world.state_mut::<Fights>().set(uid, None);
     halt(world, uid);
     let until = world.steps() + world.chance().u64(REST_STEPS);
     if let Some(monster) = world.monster_mut(uid) {

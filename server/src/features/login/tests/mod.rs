@@ -1,6 +1,6 @@
 mod join;
-mod lobby;
 mod logout;
+mod ticket;
 
 use bytes::Bytes;
 use packets::agent::prelude::LobbyCharacter;

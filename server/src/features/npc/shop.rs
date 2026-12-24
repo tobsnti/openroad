@@ -6,12 +6,17 @@
 //! E1). A buy takes the price times the quantity, tells the client its new gold
 //! (0x304E) and then the buy (0xB034). The one captured vSRO buy took exactly
 //! three times the price, in that order [V capture, peer vSRO].
+//!
+//! Some goods cost honour points, guild points or tokens besides the gold. No
+//! character has any of these on this server yet, so nobody buys such a good:
+//! the server says what is missing ([`too_little`]).
 
 use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::inventory::{
     InventoryOperationResponse, InventoryOperationResult, StoreBuyRequest,
 };
 use packets::Packet;
+use sro_textdata::shops::ShopCurrency;
 
 use super::talk;
 use crate::refdata::Good;
@@ -61,12 +66,13 @@ fn buy(world: &mut World, session: SessionId, request: StoreBuyRequest) -> Resul
     let character = &mut world.player_mut(uid).ok_or(Reason::NotHandled)?.character;
     let cost = good.price * u64::from(quantity);
     let landed = landing(&character.bag, character.inventory_size, &good, quantity);
+    let missing = good.besides.iter().find(|(_, price)| *price > 0);
     let refusal = if cost > character.gold {
         Some(NOT_ENOUGH_GOLD)
     } else if landed.is_none() {
         Some(INVENTORY_FULL)
     } else {
-        None
+        missing.map(|(currency, _)| too_little(*currency))
     };
     if let Some(code) = refusal {
         let refused = InventoryOperationResponse {
@@ -89,6 +95,22 @@ fn buy(world: &mut World, session: SessionId, request: StoreBuyRequest) -> Resul
     };
     world.send(session, Packet::InventoryOperationResponse(bought));
     Ok(())
+}
+
+/// The original's refusal of who has too little of `currency`
+/// [F OpenVSRO, e404152d5]. Guild points are only for the master of a guild,
+/// which is what everybody hears here. A master with too few of them hears
+/// 0x18C5 at the original; that comes with the guild points themselves.
+fn too_little(currency: ShopCurrency) -> u16 {
+    match currency {
+        ShopCurrency::Gold => NOT_ENOUGH_GOLD,
+        ShopCurrency::Silk => 0x1880,
+        ShopCurrency::GuildPoints => 0x18C4,
+        ShopCurrency::HonorPoints => 0x18D4,
+        ShopCurrency::ArenaCoins => 0x184D,
+        // tokens
+        ShopCurrency::Other(_) => 0x184A,
+    }
 }
 
 /// The client of the character `uid` is told its gold.
@@ -137,6 +159,7 @@ mod tests {
         let good = |per_piece| Good {
             item: 3800,
             price: 10,
+            besides: Vec::new(),
             per_piece,
         };
         let item = |slot, count| Item::new(slot, 3800, count);

@@ -187,6 +187,9 @@ pub(crate) struct Saving {
     storages: Vec<SessionId>,
     /// What it adds to the item log.
     passed: Vec<Passed>,
+    /// The rows of what it changed otherwise, before and after it: of the
+    /// modules' states, and of characters that come and go for good.
+    rows: (Rows, Rows),
 }
 
 /// An account that is logged in.
@@ -212,6 +215,7 @@ impl Saving {
             touched: Vec::new(),
             storages: Vec::new(),
             passed: Vec::new(),
+            rows: Default::default(),
         })
     }
 
@@ -234,15 +238,16 @@ impl Saving {
         }
     }
 
+    /// For the rows that the running action changed, as they were before it and
+    /// as they are now.
+    pub fn rows(&mut self) -> (&mut Rows, &mut Rows) {
+        (&mut self.rows.0, &mut self.rows.1)
+    }
+
     /// Gives the store the change set of the action that ends here, if it
-    /// changed anything. `before` and `after` are the rows of the modules, to
-    /// which those of the characters and storages come. The items the action
-    /// made get their serial numbers.
-    pub fn settle(
-        &mut self,
-        players: &mut BTreeMap<u32, Player>,
-        (mut before, mut after): (Rows, Rows),
-    ) {
+    /// changed anything. The items the action made get their serial numbers.
+    pub fn settle(&mut self, players: &mut BTreeMap<u32, Player>) {
+        let (mut before, mut after) = std::mem::take(&mut self.rows);
         self.touched.sort_unstable();
         self.touched.dedup_by(|later, first| {
             let same = later.0 == first.0;
@@ -358,6 +363,23 @@ impl Saving {
 
     pub fn holds(&self, account: AccountId) -> bool {
         self.held.values().any(|held| held.account == account)
+    }
+
+    /// Gives `session`'s account a new character, with its id and its items'
+    /// serial numbers.
+    pub fn add_character(&mut self, session: SessionId, mut character: Character) {
+        let held = self.held.get_mut(&session);
+        let held = held.expect("the account of a session in the lobby is held");
+        character.id = self.counters.next_character();
+        self.counters.number(character.items_mut());
+        tables::add_character(&mut self.rows.1, held.account, &character);
+        held.characters.insert(character.id, character);
+    }
+
+    /// Takes `character` from `account`, which no session has, for good.
+    pub fn erase_character(&mut self, account: AccountId, character: &Character) {
+        assert!(!self.holds(account), "a session has {account:?}");
+        tables::add_character(&mut self.rows.0, account, character);
     }
 
     /// The characters of `session`'s account as the store has them, in the

@@ -29,6 +29,7 @@ const CORE: Migrations = Migrations {
     steps: &[
         include_str!("../migrations/0001_core.sql"),
         include_str!("../migrations/0002_item_log.sql"),
+        include_str!("../migrations/0003_item_wear.sql"),
     ],
 };
 

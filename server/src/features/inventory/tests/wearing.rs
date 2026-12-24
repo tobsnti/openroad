@@ -135,8 +135,8 @@ fn a_full_bag_has_only_the_slot_that_becomes_free() {
 }
 
 /// What Hero may not wear, with the original's code: the wrong slot, no item to
-/// wear, a garment beside a helmet, arrows without a bow, and what is for
-/// others by sex, level, race or mastery. A ring goes on either hand.
+/// wear, a garment beside a helmet, arrows without a bow, what is for others by
+/// sex, level, race or mastery, and what is broken. A ring goes on either hand.
 #[test]
 fn what_she_may_not_wear_is_refused_with_its_code() {
     let refused = [
@@ -159,6 +159,16 @@ fn what_she_may_not_wear_is_refused_with_its_code() {
     let mut s = Scene::new(45, vec![], vec![Item::one(13, RING), Item::one(14, RING)]);
     assert_eq!(s.moved(13, 11, 1)[0], 1);
     assert_eq!(s.moved(14, 12, 1)[0], 1);
+
+    let broken = |ref_id| Item {
+        wear: 1,
+        ..Item::one(13, ref_id)
+    };
+    for (item, code) in [(FOR_MEN, 0x1816), (FOR_LEVEL_11, 0x1837)] {
+        let mut s = Scene::new(45, vec![], vec![broken(item)]);
+        let [low, high] = u16::to_le_bytes(code);
+        assert_eq!(s.moved(13, 6, 1), [2, low, high], "sex, broken, level");
+    }
 
     let rogue = vec![Item::one(13, FOR_ROGUES_OR_CLERICS)];
     let mut s = Scene::new(45, vec![], rogue);

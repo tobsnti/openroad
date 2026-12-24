@@ -21,6 +21,7 @@ use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
 use sro_textdata::{decode_textdata, LoadError, Table};
 
+use crate::nest::{self, Nest, NEST_FILES};
 use crate::original::Switches;
 
 /// The tables of the stores, as the client's store window reads them: NPC to
@@ -45,13 +46,15 @@ pub const TELEPORT_FILES: [&str; 3] = [
     "teleportbuilding.txt",
 ];
 
-/// A good a store sells for gold: its item, its price, and whether a buy of it
+/// A good a store sells for gold: its item, its price in gold and what it costs
+/// besides (`sro_textdata::shops::ShopGood::besides`), and whether a buy of it
 /// lands piece by piece, one slot each, which is anything but a stack whose
 /// package row has Data 0 (`sro_textdata::shops::ShopGood::data`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Good {
     pub item: u32,
     pub price: u64,
+    pub besides: Vec<(ShopCurrency, u64)>,
     pub per_piece: bool,
 }
 
@@ -151,7 +154,8 @@ pub struct RefData {
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
     levels: LevelData,
-    npcs: Vec<NpcPos>,
+    /// Where the data puts NPCs and monsters, in the order of `npcpos.txt`.
+    pub nests: Vec<Nest>,
     fortresses: Table<Fortress>,
     skills: SkillData,
     /// Weapon type (TypeID4) → its basic attack's skill id.
@@ -170,7 +174,7 @@ impl Default for RefData {
             items: ItemData(HashMap::new()),
             level_gold: HashMap::new(),
             levels: LevelData::default(),
-            npcs: Vec::new(),
+            nests: Vec::new(),
             fortresses: Table::default(),
             skills: SkillData(HashMap::new()),
             basic_skills: HashMap::new(),
@@ -185,11 +189,13 @@ impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain
     /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`,
     /// `levelgold.txt`, `leveldata.txt`, the seven files of the stores
-    /// ([`SHOP_FILES`]) and the three of the teleporters ([`TELEPORT_FILES`]).
+    /// ([`SHOP_FILES`]), the three of the teleporters ([`TELEPORT_FILES`]) and,
+    /// if the user exported them, those of the nests ([`NEST_FILES`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
         let mut teleports: [String; 3] = Default::default();
+        let mut nests: [String; 3] = Default::default();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
             let name = path
@@ -221,11 +227,15 @@ impl RefData {
                 shops[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = TELEPORT_FILES.iter().position(|file| *file == name) {
                 teleports[at] = decode_textdata(&std::fs::read(&path)?);
+            } else if let Some(at) = NEST_FILES.iter().position(|file| *file == name) {
+                nests[at] = decode_textdata(&std::fs::read(&path)?);
             }
         }
         data.add_shops(shops.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_teleports(teleports.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
+        data.add_nests(nests.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         Ok(data)
     }
@@ -253,8 +263,8 @@ impl RefData {
 
     /// What NPC `npc`'s store sells for gold at tab `tab` (counted across its
     /// pages, as the buy request counts) and slot `slot`. Goods sold at a plus
-    /// or for another currency, or whose item the user's itemdata lacks, are
-    /// not sold here.
+    /// or for no gold, or whose item the user's itemdata lacks, are not sold
+    /// here.
     pub fn shop_good(&self, npc: u32, tab: u8, slot: u8) -> Option<Good> {
         let layout = self.shops.get(self.row(npc)?.code_name())?;
         let mut tabs = layout.pages.iter().flat_map(|page| &page.tabs);
@@ -271,6 +281,7 @@ impl RefData {
         Some(Good {
             item,
             price: good.price,
+            besides: good.besides.clone(),
             per_piece: !stack || good.data != 0,
         })
     }
@@ -288,7 +299,7 @@ impl RefData {
         self.item(ref_id).is_some_and(ItemDataRow::can_trade)
     }
 
-    fn item(&self, ref_id: u32) -> Option<&ItemDataRow> {
+    pub(crate) fn item(&self, ref_id: u32) -> Option<&ItemDataRow> {
         self.items.0.get(&i32::try_from(ref_id).ok()?)
     }
 
@@ -386,11 +397,11 @@ impl RefData {
         u32::try_from(*id).ok()
     }
 
-    /// The durability a new item of `ref_id` carries: the lower bound of its
-    /// itemdata range, 0 where it has none, as the vSRO server sends an item
-    /// without variance (2205 of 2358 such worn items in 240 records, the rest
-    /// worn below it) [V capture, peer vSRO].
-    pub fn new_durability(&self, ref_id: u32) -> u32 {
+    /// The durability of an item of `ref_id` that nothing wore down: the lower
+    /// bound of its itemdata range, 0 where it has none, as the vSRO server
+    /// sends an item without variance (2205 of 2358 such worn items in 240
+    /// records, the rest worn below it) [V capture, peer vSRO].
+    pub fn max_durability(&self, ref_id: u32) -> u32 {
         let range = self
             .item(ref_id)
             .and_then(|row| row.stat_range(StatRange::Durability));
@@ -511,12 +522,14 @@ impl RefData {
 
     /// The rows of `npcpos.txt`: where the data puts its NPCs and monsters.
     pub fn add_npcs(&mut self, table: &str) -> Result<(), LoadError> {
-        self.npcs.extend(Table::<NpcPos>::parse(table)?.into_rows());
+        let rows = Table::<NpcPos>::parse(table)?.into_rows();
+        self.nests.extend(rows.iter().filter_map(Nest::plain));
         Ok(())
     }
 
-    pub fn npcs(&self) -> &[NpcPos] {
-        &self.npcs
+    /// What the tables of [`NEST_FILES`], in that order, say of those rows.
+    pub fn add_nests(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
+        nest::describe(&mut self.nests, tables)
     }
 
     /// Whether `ref_id` is an NPC's model: a characterdata row with the type
@@ -721,6 +734,7 @@ mod tests {
         let good = |item, price, per_piece| Good {
             item,
             price,
+            besides: Vec::new(),
             per_piece,
         };
         let sold = [5, 6, 7].map(|slot| data.shop_good(2005, 0, slot));

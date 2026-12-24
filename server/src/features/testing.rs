@@ -23,7 +23,7 @@ use crate::world::{SessionId, World};
 pub(crate) const REGION: u16 = 25000;
 
 /// The model of the characters, a player's (type ids 1/1).
-const MODEL: u32 = 1907;
+pub(crate) const MODEL: u32 = 1907;
 
 /// A table row: `values` at their columns, 0 elsewhere.
 pub(crate) fn row(width: usize, values: &[(usize, &str)]) -> String {

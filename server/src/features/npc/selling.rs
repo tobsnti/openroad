@@ -13,6 +13,7 @@ use packets::agent::inventory::{
 };
 use packets::Packet;
 
+use super::character;
 use super::price;
 use super::shop::{tell_gold, NOT_ENOUGH_GOLD, STORE_OPTION};
 use super::talk::counter;
@@ -21,7 +22,7 @@ use crate::features::inventory::api::{
 };
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
-use crate::world::{Player, Reason, SessionId, World};
+use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Sold>();
@@ -63,7 +64,7 @@ fn sell(
         quantity,
         npc_unique_id: npc,
     } = request;
-    let c = &player(world, uid).character;
+    let c = character(world, uid);
     if quantity == 0 {
         return Err(NO_AMOUNT);
     }
@@ -135,7 +136,7 @@ fn bring_back(
     request: StoreBuyBackRequest,
 ) -> Result<InventoryOperationResult, u16> {
     counter(world, uid, request.npc_unique_id, STORE_OPTION)?;
-    let c = &player(world, uid).character;
+    let c = character(world, uid);
     let sold = world.state::<Sold>().0.get(&c.id);
     let index = usize::from(request.index);
     let (item, price) = *sold
@@ -158,9 +159,4 @@ fn bring_back(
         slot_buyback: request.index,
         quantity: item.count,
     })
-}
-
-fn player(world: &World, uid: u32) -> &Player {
-    let player = world.player(uid);
-    player.expect("a character in the game has a player")
 }

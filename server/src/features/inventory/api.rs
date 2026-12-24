@@ -7,3 +7,4 @@ pub(crate) use super::moving::shift;
 pub(crate) use super::operation::{
     operation, NOTHING_THERE, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT, TOO_MANY,
 };
+pub(crate) use super::wearing::fits;

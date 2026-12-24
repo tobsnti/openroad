@@ -24,11 +24,14 @@
 //! data (ADR 0009).
 
 use packets::agent::ingame::CharacterStatsUpdate;
+use packets::Packet;
 use sro_textdata::itemdata::StatRange;
 use sro_textdata::leveldata::max_hp_or_mp;
 
+use crate::durability::is_broken;
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
+use crate::world::World;
 
 /// The inventory slot of the weapon, where the vSRO server's 0x3013 lists it
 /// (24 characters with a weapon, all in slot 6) [V capture, peer vSRO].
@@ -179,10 +182,18 @@ pub(crate) fn weapon(c: &Character) -> Option<u32> {
         .map(|item| item.ref_id)
 }
 
+/// The client of the character `uid`, which is in the game, is told its values.
+pub(crate) fn tell(world: &mut World, uid: u32) {
+    let player = world.player(uid).expect("it is in the game");
+    let (session, values) = (player.session, packet(&player.character, world.refdata()));
+    world.send(session, Packet::CharacterStatsUpdate(values));
+}
+
 /// The sums over the items of `equipment`; the one in the weapon's slot is
-/// the weapon. Every item counts here. That the original lets a worn item
-/// not count (read as durability 0 or too high a level [S]) is not modelled;
-/// the mastery would grow the attack even then [V original server].
+/// the weapon. A broken item adds nothing. With a broken weapon STR and INT count
+/// as with bare hands, but its mastery still grows the attack [V capture, peer
+/// vSRO]. That the original lets an item of too high a level not count either is
+/// not modelled [S].
 fn worn(equipment: &[Item], refdata: &RefData) -> Worn {
     let mut worn = Worn::default();
     for item in equipment {
@@ -190,7 +201,11 @@ fn worn(equipment: &[Item], refdata: &RefData) -> Worn {
             .ok()
             .and_then(|id| refdata.items().get(&id));
         let Some(row) = row else { continue };
-        let low = |stat| row.stat_range(stat).map_or(0.0, |(lower, _)| lower);
+        let broken = is_broken(item, refdata);
+        let low = |stat| match row.stat_range(stat) {
+            Some((lower, _)) if !broken => lower,
+            _ => 0.0,
+        };
         worn.phy_defense += low(StatRange::Defense);
         worn.mag_defense += low(StatRange::MagDefense);
         worn.phy_defense_str += low(StatRange::ArmorPhyReinforce);
@@ -206,17 +221,22 @@ fn worn(equipment: &[Item], refdata: &RefData) -> Worn {
         worn.mag_attack.0 += low(StatRange::MagAtkMin);
         worn.mag_attack.1 += low(StatRange::MagAtkMax);
         if item.slot == WEAPON_SLOT {
-            let percent = |stat| low(stat) / THOUSANDTHS * 100.0;
+            let percent = |least, most| {
+                let percent = |stat| low(stat) / THOUSANDTHS * 100.0;
+                (percent(least), percent(most))
+            };
+            let (phy_percent, mag_percent) = if broken {
+                (BARE_PHY_PERCENT, BARE_MAG_PERCENT)
+            } else {
+                (
+                    percent(StatRange::PhyReinforceMin, StatRange::PhyReinforceMax),
+                    percent(StatRange::MagReinforceMin, StatRange::MagReinforceMax),
+                )
+            };
             worn.weapon = Some(Weapon {
                 kind: row.type_ids().map_or(0, |(_, _, _, tid4)| tid4),
-                phy_percent: (
-                    percent(StatRange::PhyReinforceMin),
-                    percent(StatRange::PhyReinforceMax),
-                ),
-                mag_percent: (
-                    percent(StatRange::MagReinforceMin),
-                    percent(StatRange::MagReinforceMax),
-                ),
+                phy_percent,
+                mag_percent,
             });
         }
     }
@@ -260,13 +280,16 @@ pub(crate) fn grown(attack: f32, factor: f64) -> f32 {
 
 /// The percent of an MP cost that a character wearing `equipment` pays: 80
 /// in a full set of garments or robes, 90 of protectors or light armour, 100
-/// otherwise. A full set is the armour slots 0 to 5 all worn, of one TypeID3
-/// [V original server]; the vSRO server took 46, 17 and 28 MP of a
+/// otherwise. A full set is the armour slots 0 to 5 all worn, none of it broken,
+/// of one TypeID3 [V original server]; the vSRO server took 46, 17 and 28 MP of a
 /// protector set's wearer for skills that cost 52, 19 and 32 [V capture,
 /// peer vSRO].
 pub(crate) fn mp_percent(equipment: &[Item], refdata: &RefData) -> u32 {
     let kind = |slot: u8| {
         let item = equipment.iter().find(|item| item.slot == slot)?;
+        if is_broken(item, refdata) {
+            return None;
+        }
         let row = refdata.items().get(&i32::try_from(item.ref_id).ok()?)?;
         row.type_ids().map(|(_, _, tid3, _)| tid3)
     };
@@ -284,6 +307,9 @@ pub(crate) fn mp_percent(equipment: &[Item], refdata: &RefData) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One point, so that a wear of 1 breaks any of the items.
+    const DURABILITY: [(usize, &str); 1] = [(63, "1")];
 
     /// `items` by slot and itemdata ref, as worn.
     fn wearing(items: &[(u8, u32)]) -> Vec<Item> {
@@ -307,11 +333,12 @@ mod tests {
     /// An armour or shield row: PD, ER, MD, PDStr and MDInt.
     fn armour(id: u32, tid3: u32, [pd, er, md, pd_str, md_int]: [&str; 5]) -> String {
         let columns = [(65, pd), (68, er), (76, md), (82, pd_str), (84, md_int)];
-        row(id, [3, 1, tid3, 1], &columns)
+        row(id, [3, 1, tid3, 1], &[&columns[..], &DURABILITY].concat())
     }
 
     /// Six garments cost 80 % of the MP, six protectors 90 %, six armours
-    /// all of it, and so does a set of two kinds or one short of a piece.
+    /// all of it, and so does a set of two kinds, one short of a piece or one
+    /// with a broken piece.
     #[test]
     fn a_full_light_set_lowers_the_mp_cost() {
         let mut refdata = RefData::default();
@@ -324,6 +351,9 @@ mod tests {
         let mut mixed = set(2);
         mixed[5].ref_id = 1;
         assert_eq!((pays(&mixed), pays(&set(2)[1..])), (100, 100));
+        let mut broken = set(1);
+        broken[3].wear = 1;
+        assert_eq!(pays(&broken), 100);
     }
 
     /// A weapon row: HR, PAtk, MAtk, PAStr and MAInt, each the least and the
@@ -336,7 +366,11 @@ mod tests {
     ) -> String {
         let columns = [(113, hr), (95, pa), (97, pa2), (100, ma), (102, ma2)];
         let more = [(105, ps), (107, ps2), (109, mi), (111, mi2)];
-        row(id, [3, 1, 6, tid4], &[&columns[..], &more[..]].concat())
+        row(
+            id,
+            [3, 1, 6, tid4],
+            &[&columns[..], &more[..], &DURABILITY].concat(),
+        )
     }
 
     /// A basic attack's skilldata row: level 1, cast, out of the skill book,
@@ -489,6 +523,33 @@ mod tests {
         assert_eq!(armed(&[]), ((21, 23), (35, 39), 44));
         assert_eq!(armed(&[(257, 5), (259, 9)]), ((22, 23), (35, 39), 44));
         assert_eq!(armed(&[(259, 9)]), ((21, 23), (35, 39), 44));
+    }
+
+    /// A blade broke in the hand of a character of the vSRO server at level 9,
+    /// with STR and INT 49 and 28 and Bicheon on 7 (`admin4/0x303d.log`,
+    /// 2026-08-19T13:54:14): its hit fell from 43 to 19, defence and parry
+    /// stayed, and of bare hands' attack the least physical, 16, still had the 7 %
+    /// of the mastery. The original confuses two of the shares of STR and INT
+    /// there, 34.2 and 49.0 %; this server does not.
+    #[test]
+    fn a_broken_weapon_counts_as_bare_hands_with_its_mastery() {
+        let refdata = refdata();
+        let mut worn = wearing(&[(6, 107), (7, 251)]);
+        let values = |worn: &[Item]| of(9, (49, 28), &[(257, 7)], worn, &refdata);
+        let whole_blade = values(&worn);
+        worn[0].wear = 1;
+        let broken = values(&worn);
+        assert_eq!((whole_blade.hit, broken.hit), (43, 19));
+        let attack = (whole(broken.phy_attack), broken.mag_attack);
+        assert_eq!(attack, ((16, 17), (13, 15)));
+        let others = |v: &Values| (v.parry, whole((v.phy_defense, v.mag_defense)), v.block);
+        assert_eq!(others(&broken), others(&whole_blade));
+        worn[1].wear = 1;
+        assert_eq!(
+            others(&values(&worn)),
+            (19, (0, 0), 0),
+            "nor a broken shield"
+        );
     }
 
     /// The made-up weapons of 60, so that the mastery's growth shows alone:

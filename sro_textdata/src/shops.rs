@@ -7,7 +7,7 @@
 //!   → refshoptab (tab group → tabs, with SN_/UIIT_ name keys)
 //!   → refshopgoods (tab → slot → package codename)
 //!   → refscrapofpackageitem (package → item codename + opt level)
-//!   → refpricepolicyofitem (package → price, per currency)
+//!   → refpricepolicyofitem (package → its prices, one per currency)
 //! — resolved once at load into `ShopTable`: NPC codename → tabs → slotted
 //! goods. Join keys verified against the v1.188 data (e.g. NPC_CH_SMITH →
 //! GROUP_STORE_CH_SMITH → STORE_CH_SMITH → STORE_CH_SMITH_GROUP1 →
@@ -26,7 +26,6 @@
 //! that index must expect an ordinary store in it, not only mall pages;
 //! whether the original reaches it through an NPC after all is unknown.
 
-use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
 use crate::{LoadError, Row, Table};
@@ -82,9 +81,9 @@ pub struct ShopTab {
 /// `refpricepolicyofitem` column 3: which currency the row's price is in.
 ///
 /// The file never spells the currencies out — these readings come from the
-/// tabs and NPCs each flag reaches (see `docs/formats/shops.md`). Flags with
-/// no confident reading stay [`ShopCurrency::Other`] and render as a bare
-/// amount: naming the wrong currency is worse than naming none.
+/// tabs and NPCs each flag reaches (see `docs/formats/shops.md`). The others
+/// stay [`ShopCurrency::Other`] and render as a bare amount: naming the wrong
+/// currency is worse than naming none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ShopCurrency {
     /// Flag 1 — every normal `STORE_*` tab across 66 real NPCs.
@@ -99,8 +98,8 @@ pub enum ShopCurrency {
     /// Flag 1024 — only on `STORE_BATTLE_ARENA_CH_TAB2` at
     /// `NPC_BATTLE_ARENA_EXCHANGER`.
     ArenaCoins,
-    /// UNKNOWN: 64/128 (alternate payments for the same socket stones) and
-    /// 256/512 (job goods at the two `*_CHANGER` NPCs, 512 only on `_RARE`).
+    /// The other flags. 64, 128, 256 and 512 count `ITEM_ETC_SD_TOKEN_01` to
+    /// `_04` in the buyer's bag [F OpenVSRO, e404152d5].
     Other(u32),
 }
 
@@ -116,8 +115,8 @@ impl ShopCurrency {
         }
     }
 
-    /// The unit shown next to a price, or `None` while the currency is still
-    /// UNKNOWN — callers then render the bare number.
+    /// The unit shown next to a price, or `None` for [`Self::Other`] — callers
+    /// then render the bare number.
     pub fn label(&self) -> Option<&'static str> {
         match self {
             Self::Gold => Some("Gold"),
@@ -143,6 +142,10 @@ pub struct ShopGood {
     /// What [`Self::price`] is denominated in. Not always gold: 140 packages
     /// have no gold row at all.
     pub currency: ShopCurrency,
+    /// What the good costs besides [`Self::price`], in its other currencies.
+    /// A buyer pays all of it: the package's row in `refpackageitem.txt` says
+    /// `EXPAND_TERM_ALL`, as all 933 do [V PK2], [F OpenVSRO, e404152d5].
+    pub besides: Vec<(ShopCurrency, u64)>,
     /// The package row's Data (`refscrapofpackageitem` column 6). The original
     /// client reads a buy of a stack whose Data is 0 as one inventory slot and
     /// one rent block, of anything else as one of each per piece
@@ -309,23 +312,17 @@ impl ShopTable {
         for row in scrap.into_rows() {
             item_of_package.insert(row.package, (row.item, row.opt_level, row.data));
         }
-        // A package can carry one row per currency it is buyable in — 237 of
-        // 933 do. Gold wins where it is offered, which keeps NPC stores exactly
-        // as they were; the rest keep their own currency instead of being
-        // mislabelled as gold (140 packages have no gold row at all).
-        let mut price_of_package: HashMap<String, (u64, ShopCurrency)> = HashMap::new();
+        // A package has one row per currency it costs, 237 of 933 more than
+        // one. Gold goes first, wherever its row stands; 140 packages have none.
+        let mut prices_of_package: HashMap<String, Vec<(ShopCurrency, u64)>> = HashMap::new();
         for row in prices.into_rows() {
             let currency = ShopCurrency::from_flag(row.currency);
-            match price_of_package.entry(row.package) {
-                Entry::Vacant(slot) => {
-                    slot.insert((row.price, currency));
-                }
-                Entry::Occupied(mut slot) => {
-                    if currency == ShopCurrency::Gold {
-                        slot.insert((row.price, currency));
-                    }
-                }
-            }
+            let prices = prices_of_package.entry(row.package).or_default();
+            let at = match currency {
+                ShopCurrency::Gold => 0,
+                _ => prices.len(),
+            };
+            prices.insert(at, (currency, row.price));
         }
 
         // group id order for determinism, and MERGE multi-group NPCs: one NPC
@@ -351,14 +348,19 @@ impl ShopTable {
                         else {
                             continue;
                         };
-                        let (price, currency) =
-                            price_of_package.get(package).copied().unwrap_or_default();
+                        let mut prices = prices_of_package
+                            .get(package)
+                            .into_iter()
+                            .flatten()
+                            .copied();
+                        let (currency, price) = prices.next().unwrap_or_default();
                         tab.goods.push(ShopGood {
                             slot: *slot,
                             item_codename: item_codename.clone(),
                             opt_level: *opt_level,
                             price,
                             currency,
+                            besides: prices.collect(),
                             data: *data,
                         });
                     }
@@ -605,7 +607,7 @@ mod test {
     }
 
     /// refpricepolicyofitem col 3 is a currency bitflag, and a package carries
-    /// one row per currency it sells in. 140 packages have no gold row at all;
+    /// one row per currency it costs. 140 packages have no gold row at all;
     /// those used to render their silk price as gold.
     #[test]
     fn price_currency_comes_from_the_policy_flag() {
@@ -620,29 +622,22 @@ mod test {
         assert_eq!(honor.currency, ShopCurrency::HonorPoints);
     }
 
-    /// Gold wins wherever it is offered, whichever order the rows appear in —
-    /// so NPC stores keep the prices they had under first-row-wins.
+    /// The honour blade costs gold and honour points (refpricepolicyofitem.txt:9
+    /// and 10): the gold is its price in whichever order the rows stand, and the
+    /// honour points are due besides.
     #[test]
-    fn gold_wins_over_other_currencies_in_either_order() {
-        // the shipped order: gold first (true for all 793 gold packages)
-        let gold_first =
-            assemble_one_good("1\t15\tPACKAGE_X\t1\t0\t2700000\n1\t15\tPACKAGE_X\t32\t0\t1000\n");
-        assert_eq!(
-            (gold_first.price, gold_first.currency),
-            (2700000, ShopCurrency::Gold)
-        );
-
-        // and the reverse, which the old first-row-wins would have mispriced
-        let gold_last =
-            assemble_one_good("1\t15\tPACKAGE_X\t32\t0\t1000\n1\t15\tPACKAGE_X\t1\t0\t2700000\n");
-        assert_eq!(
-            (gold_last.price, gold_last.currency),
-            (2700000, ShopCurrency::Gold)
-        );
+    fn a_package_costs_all_its_rows_and_gold_is_its_price() {
+        let gold = "1\t15\tPACKAGE_X\t1\t0\t2700000\n";
+        let honor = "1\t15\tPACKAGE_X\t32\t0\t1000\n";
+        for prices in [[gold, honor], [honor, gold]] {
+            let good = assemble_one_good(&prices.concat());
+            assert_eq!((good.price, good.currency), (2700000, ShopCurrency::Gold));
+            assert_eq!(good.besides, [(ShopCurrency::HonorPoints, 1000)]);
+        }
     }
 
-    /// Flags with no confident reading must not be labelled — 64/128/256/512
-    /// are still UNKNOWN, so they render as a bare amount.
+    /// Flags without a unit must not be labelled: 64/128/256/512 count items,
+    /// and render as a bare amount.
     #[test]
     fn unmapped_currency_flags_stay_unlabelled() {
         let good = assemble_one_good("1\t15\tPACKAGE_X\t256\t0\t26\n");

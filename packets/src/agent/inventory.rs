@@ -394,18 +394,10 @@ impl ByteSize for LastByte {
     }
 }
 
-/// 0x703E — client → server item repair at an NPC (AGENT_INVENTORY_ITEM_REPAIR
-/// per go-sro/SilkroadDoc/SilkroadBot opcode tables). EXPERIMENTAL: the
-/// opcode pair is triple-sourced but NO source documents the body.
-///
-/// Layout v2 — **npc unique id FIRST**, then a type byte (1 = single +
-/// slot, 2 = all), the community-folklore shape. The v1 guess (0x7034 house
-/// style, discriminator first / npc id last) got clean `02 <code u16>`
-/// rejections (`02 0000` for One, `02 0003` for All, 2026-08-07) — no
-/// connection reset, so the server tolerated the LENGTHS; whether it
-/// misparsed the fields or refused semantically is still open. Hand-written
-/// wire impls: the derive writes the enum tag first, which can't express
-/// npc-first.
+/// 0x703E: an NPC repairs one item, or every one that is worn down. The NPC
+/// comes first, then a type byte, 1 with the inventory slot or 2
+/// `[V original handler]` `[F OpenVSRO, e404152d5]`. No capture holds one.
+/// Hand-written wire impls: the derive writes the enum's tag first.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum ItemRepairRequest {
     /// Repair the single item in inventory `slot`.
@@ -460,44 +452,20 @@ impl From<ItemRepairRequest> for Bytes {
     }
 }
 
-/// 0xB03E — server → client repair ack. Never captured (no repair was ever
-/// performed against the reference server) — decoded tolerantly as
-/// `result u8` + raw tail, log-only; the first live repair pins it via
-/// `packet_dump/0xb03e.log`.
-#[derive(Message, Clone, Debug, PartialEq)]
+/// 0xB03E: how the repair ended `[V original handler]`. What it changed was told
+/// before, the durability with 0x3052 and the gold with 0x304E
+/// `[F OpenVSRO, e404152d5]`. No capture holds one.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct ItemRepairResponse {
+    /// 1 for success.
     pub result: u8,
-    pub tail: Bytes,
+    #[sro_packet(when = "result != 1")]
+    pub error: Option<u16>,
 }
 
 impl ItemRepairResponse {
     pub fn is_success(&self) -> bool {
         self.result == 1
-    }
-}
-
-impl TryFrom<Bytes> for ItemRepairResponse {
-    type Error = SerializationError;
-    fn try_from(value: Bytes) -> Result<Self, SerializationError> {
-        let result = *value.first().ok_or_else(|| {
-            SerializationError::IoError(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "empty 0xB03E body",
-            ))
-        })?;
-        Ok(ItemRepairResponse {
-            result,
-            tail: value.slice(1..),
-        })
-    }
-}
-
-impl From<ItemRepairResponse> for Bytes {
-    fn from(p: ItemRepairResponse) -> Self {
-        let mut buf = BytesMut::new();
-        buf.put_u8(p.result);
-        buf.extend_from_slice(&p.tail);
-        buf.freeze()
     }
 }
 
@@ -2535,9 +2503,7 @@ mod tests {
     }
 
     #[test]
-    fn repair_request_roundtrips_and_response_keeps_tail() {
-        // EXPERIMENTAL body (undocumented) — the test pins OUR v2 wire
-        // shape: npc id first, then type (1 single + slot / 2 all)
+    fn repair_request_and_response_roundtrip() {
         let one = ItemRepairRequest::One {
             slot: 3,
             npc_unique_id: 343,
@@ -2553,12 +2519,14 @@ mod tests {
         let decoded: ItemRepairRequest = bytes.try_into().unwrap();
         assert_eq!(decoded, all);
 
-        let wire = Bytes::from_static(&[0x01, 0xAA, 0xBB]);
-        let response = ItemRepairResponse::try_from(wire.clone()).unwrap();
-        assert!(response.is_success());
-        assert_eq!(&response.tail[..], &[0xAA, 0xBB]);
-        let back: Bytes = response.into();
-        assert_eq!(back, wire);
+        for (wire, error) in [(&[1][..], None), (&[2, 7, 0x1C], Some(0x1C07))] {
+            let wire = Bytes::from_static(wire);
+            let response = ItemRepairResponse::try_from(wire.clone()).unwrap();
+            assert_eq!(response.is_success(), error.is_none());
+            assert_eq!(response.error, error);
+            let back: Bytes = response.into();
+            assert_eq!(back, wire);
+        }
     }
 
     /// #454: the body is switched on item class. One wire vector per builder,

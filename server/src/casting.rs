@@ -12,11 +12,12 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use crate::durability::is_broken;
 use crate::refdata::{AttackSkill, RefData};
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::tick::steps;
-use crate::values::{self, weapon};
+use crate::values::{self, weapon, WEAPON_SLOT};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -35,6 +36,8 @@ struct Cooldowns(BTreeMap<u32, HashMap<Cooling, u64>>);
 const NO_MP: u16 = 0x3004;
 const COOLING: u16 = 0x3005;
 const WRONG_WEAPON: u16 = 0x300D;
+/// "Cannot attack because the weapon is broken."
+pub(crate) const BROKEN_WEAPON: u16 = 0x300F;
 
 /// The 0xB074 code that comes with a request refused on arrival [V original
 /// server]; the vSRO server sent it with 57 of 57 for cooldown or MP
@@ -63,10 +66,10 @@ pub(crate) fn failed(queue_len: u8) -> Packet {
 /// Why `uid` may not cast `skill` now, if it may not, in the order the
 /// original checks [V original server]: the skill or its group cools down
 /// ([`Cooling`]), unless its Action_ReuseDelay is 0; the weapon it holds is
-/// not one the skill names (ReqCast_Weapon1 and 2, bare hands type 1); or
-/// the MP falls short of its cost ([`cost`]). Between the cooldown and the
-/// weapon the original checks the states that bar a cast; none of them
-/// exists here yet.
+/// broken ([`weapon_broke`]) or not one the skill names (ReqCast_Weapon1 and 2,
+/// bare hands type 1); or the MP falls short of its cost ([`cost`]). Between the
+/// cooldown and the weapon the original checks the states that bar a cast; none
+/// of them exists here yet.
 pub(crate) fn refusal(world: &World, uid: u32, skill: &AttackSkill) -> Option<u16> {
     let c = &world.player(uid)?.character;
     let kind = world.refdata().weapon_kind(weapon(c));
@@ -75,6 +78,8 @@ pub(crate) fn refusal(world: &World, uid: u32, skill: &AttackSkill) -> Option<u1
     let cooling = cooldowns.and_then(|c| c.get(&Cooling::of(skill)));
     if skill.reuse_ms > 0 && cooling.is_some_and(|&from| world.steps() < from) {
         Some(COOLING)
+    } else if weapon_broke(world, uid, skill) {
+        Some(BROKEN_WEAPON)
     } else if !skill.weapons.is_none_or(named) {
         Some(WRONG_WEAPON)
     } else if c.mp < cost(c, skill, world.refdata()) {
@@ -82,6 +87,15 @@ pub(crate) fn refusal(world: &World, uid: u32, skill: &AttackSkill) -> Option<u1
     } else {
         None
     }
+}
+
+/// Whether `uid` holds a broken weapon and `skill` asks for one, whichever it
+/// names [F OpenVSRO, e404152d5].
+pub(crate) fn weapon_broke(world: &World, uid: u32, skill: &AttackSkill) -> bool {
+    let equipment = world.player(uid).map(|player| &player.character.equipment);
+    let mut worn = equipment.into_iter().flatten();
+    let weapon = worn.find(|item| item.slot == WEAPON_SLOT);
+    skill.weapons.is_some() && weapon.is_some_and(|item| is_broken(item, world.refdata()))
 }
 
 /// The MP `c` pays for `skill`: its Consume_MP, less for a light armour set
