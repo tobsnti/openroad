@@ -9,6 +9,7 @@ use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
 use super::ground::log_gold;
+use super::share::{gold_shares, receiver};
 use crate::features::combat::api as combat;
 use crate::features::inventory::api as inventory;
 use crate::features::movement::api::{approach, halt};
@@ -27,9 +28,9 @@ pub(super) fn register(r: &mut Registrar) {
 }
 
 /// Each step: who is to pick an item up goes for it, until it is in reach or
-/// refused. There its walk ends, and its client is told what it picked up or why
-/// it did not (0xB034) and then that the action is over (`02 00`), after a
-/// refusal too (115 of 115) [V capture, peer vSRO].
+/// refused. There its walk ends, and its client is told what it has now or why
+/// not (0xB034) and then that the action is over (`02 00`), after a refusal too
+/// (115 of 115) [V capture, peer vSRO].
 fn step(world: &mut World) {
     for (uid, item) in combat::pickers(world) {
         let find = pickable(world, uid, item);
@@ -37,11 +38,18 @@ fn step(world: &mut World) {
             continue;
         }
         halt(world, uid);
-        let done = find.and_then(|find| pick_up(world, uid, item, find));
-        let session = world.player(uid).expect("a picker is a player").session;
-        world.send(session, inventory::answer(done));
+        if let Err(code) = find.and_then(|find| pick_up(world, uid, item, find)) {
+            answer(world, uid, Err(code));
+        }
         combat::picked(world, uid);
     }
+}
+
+/// The client of the character `uid` is told what it got, or the code of the
+/// refusal (0xB034).
+fn answer(world: &mut World, uid: u32, done: Result<InventoryOperationResult, u16>) {
+    let session = world.player(uid).expect("who is told is a player").session;
+    world.send(session, inventory::answer(done));
 }
 
 /// An item is picked up as soon as it is within 10 units, which ends the walk
@@ -116,19 +124,17 @@ fn is_kept_from(world: &World, uid: u32, owner: Option<Owner>) -> bool {
 /// vSRO server (73 pickups of gold and 28 of items) [V capture, peer vSRO], the
 /// clients that know it see it go (0x3016), those that know the character see it
 /// bend down (0x3036, facing the item), and its client is told what it has now
-/// (0xB034 `01 06`), which this returns.
-fn pick_up(
-    world: &mut World,
-    uid: u32,
-    item: u32,
-    find: GroundItem,
-) -> Result<InventoryOperationResult, u16> {
+/// (0xB034 `01 06`).
+fn pick_up(world: &mut World, uid: u32, item: u32, find: GroundItem) -> Result<(), u16> {
     if is_kept_from(world, uid, find.owner) {
         return Err(KEPT_FOR_ANOTHER);
     }
     let got = match find.what {
-        Dropped::Gold { amount, .. } => gain(world, uid, amount),
-        Dropped::Item(found) => stow(world, uid, found)?,
+        Dropped::Gold { amount, .. } => {
+            let receiver = receiver(world, uid);
+            gain(world, receiver, amount)
+        }
+        Dropped::Item(found) => Some(stow(world, uid, found)?),
     };
     for session in world.observers(item) {
         world.hide(session, item);
@@ -141,27 +147,36 @@ fn pick_up(
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::PlayerPickupAnimation(bend));
-    Ok(got)
-}
-
-/// The character `uid` has `amount` gold more, which its client is told ahead of
-/// everything else (73 gold pickups) [V capture, peer vSRO].
-fn gain(world: &mut World, uid: u32, amount: u32) -> InventoryOperationResult {
-    let player = world.player_mut(uid).expect("a picker is a player");
-    player.character.gold += u64::from(amount);
-    tell_gold(world, uid);
-    log_gold(world, PICKED_UP, uid, amount);
-    InventoryOperationResult::Pickup {
-        slot: GOLD_SLOT,
-        tail: Bytes::copy_from_slice(&amount.to_le_bytes()),
+    if let Some(got) = got {
+        answer(world, uid, Ok(got));
     }
+    Ok(())
 }
 
-/// The client of the character `uid` is told its gold (0x304E 1).
-pub(super) fn tell_gold(world: &mut World, uid: u32) {
+/// The character `uid` gets `amount` gold, with those it shares it with. Their
+/// clients are told their gold ahead of everything else (73 gold pickups)
+/// [V capture, peer vSRO]. Where it is shared they also show what came in, for
+/// none is sent a 0xB034 then [F OpenVSRO, e404152d5]. The item log has what
+/// each got, where the original's has all of it for `uid`.
+fn gain(world: &mut World, uid: u32, amount: u32) -> Option<InventoryOperationResult> {
+    let shared = world.sharers(uid).len() > 1;
+    for (sharer, share) in gold_shares(world, uid, amount) {
+        log_gold(world, PICKED_UP, sharer, share);
+        let player = world.player_mut(sharer).expect("who shares is a player");
+        player.character.gold += u64::from(share);
+        tell_gold(world, sharer, shared.into());
+    }
+    let tail = Bytes::copy_from_slice(&amount.to_le_bytes());
+    let slot = GOLD_SLOT;
+    (!shared).then_some(InventoryOperationResult::Pickup { slot, tail })
+}
+
+/// The client of the character `uid` is told its gold (0x304E 1), and to show
+/// what came in if `display` is 1.
+pub(super) fn tell_gold(world: &mut World, uid: u32, display: u8) {
     let player = world.player(uid).expect("whose gold it is");
     let (session, amount) = (player.session, player.character.gold);
-    let total = CharacterPointsUpdate::Gold { amount, display: 0 };
+    let total = CharacterPointsUpdate::Gold { amount, display };
     world.send(session, Packet::CharacterPointsUpdate(total));
 }
 
@@ -175,7 +190,7 @@ const PICKED_UP: u8 = 30;
 /// arrows when 70 came to 370 [V capture, peer vSRO].
 fn stow(world: &mut World, uid: u32, mut found: Item) -> Result<InventoryOperationResult, u16> {
     let most = world.refdata().max_stack(found.ref_id);
-    let player = world.player(uid).expect("a picker is a player");
+    let player = world.player(uid).expect("who gets an item is a player");
     let takes_it = |held: &&Item| {
         held.ref_id == found.ref_id && u32::from(held.count) + u32::from(found.count) <= most
     };
