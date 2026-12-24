@@ -7,7 +7,7 @@ soundscape needs — *given where the player stands, what should be playing?*
 
 Parser: `client/src/assets/textdata/zonesound.rs`, exposed as the
 `ClientZoneSounds` resource (`client/src/plugins/textdata.rs`). Both files are
-CP949 with **no BOM**, decoded through `assets/textdata/decode.rs`.
+CP949 with **no BOM**, decoded through `sro_textdata/src/decode.rs`.
 
 All numbers below were measured in the user's own `Media.pk2` on 2026-08-16.
 
