@@ -1,4 +1,5 @@
-//! Which function acts on which client request (ADR 0015).
+//! What a module adds to the world: the client requests it acts on, what it
+//! keeps and what it does with time (ADR 0015).
 //!
 //! Idea: a handler takes its request as a type, and the type stands for the
 //! opcode ([`C2s`]). So no handler gets the body of another packet, and a
@@ -8,10 +9,11 @@
 //! each: [`Registrar::handle`], [`Registrar::handle_silent`] and
 //! [`Registrar::handle_locked`].
 //!
-//! Each module registers its own handlers, and [`crate::features`] lists the
-//! modules (`docs/server-features.md` shows how).
+//! Each module registers its own, and [`crate::features`] lists the modules
+//! (`docs/server-features.md` shows how).
 
 mod phases;
+mod state;
 #[cfg(test)]
 mod tests;
 
@@ -22,7 +24,9 @@ use packets::judge::{decode_exact, decode_exact_as};
 use packets::{C2s, Packet, S2c};
 
 pub use phases::Phases;
+pub(crate) use state::States;
 
+use crate::tick::Stage;
 use crate::world::{reason_of, Reason, SessionId, World};
 
 /// A packet a handler can take: a client sends it, and it can be read strictly
@@ -31,14 +35,17 @@ pub trait Request: C2s + Clone + TryFrom<Bytes> + Into<Bytes> + 'static {}
 
 impl<P: C2s + Clone + TryFrom<Bytes> + Into<Bytes> + 'static> Request for P {}
 
-/// The handlers by opcode. Two for one opcode are a mistake in the wiring and
-/// panic when the server starts.
+/// What the modules registered. Two handlers for one opcode are a mistake in
+/// the wiring and panic when the server starts, as two states of one type do.
 #[derive(Default)]
 pub struct Registrar {
     handlers: BTreeMap<u16, Box<Run>>,
+    timers: Vec<(Stage, Timer)>,
+    states: Vec<fn(&mut States)>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
+type Timer = fn(&mut World);
 
 /// What is left to do for a frame once its handler ran.
 pub(crate) struct Outcome {
@@ -105,12 +112,39 @@ impl Registrar {
         });
     }
 
+    /// What the module has to remember, empty at first. Its handlers and timers
+    /// reach it with [`World::state`] and [`World::state_mut`].
+    pub fn state<S: Default + Send + 'static>(&mut self) {
+        self.states.push(States::add::<S>);
+    }
+
+    /// Calls `timer` on every step, at `stage`. No order is promised between
+    /// the timers of one stage.
+    pub fn timer(&mut self, stage: Stage, timer: fn(&mut World)) {
+        self.timers.push((stage, timer));
+    }
+
     fn add<P: Request>(
         &mut self,
         run: impl Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync + 'static,
     ) {
         let earlier = self.handlers.insert(P::OP, Box::new(run));
         assert!(earlier.is_none(), "{:#06X} has two handlers", P::OP);
+    }
+
+    /// The state of every module, as a new world starts with it.
+    pub(crate) fn states(&self) -> States {
+        let mut states = States::default();
+        for add in &self.states {
+            add(&mut states);
+        }
+        states
+    }
+
+    pub(crate) fn run_timers(&self, world: &mut World, stage: Stage) {
+        for (_, timer) in self.timers.iter().filter(|(at, _)| *at == stage) {
+            timer(world);
+        }
     }
 
     /// Acts on one frame of `session`.

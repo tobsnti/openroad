@@ -48,5 +48,40 @@ client is never left waiting.
 
 Two handlers for one opcode panic when the server starts.
 
-A test needs no socket: it gives the world a frame with `World::receive` and looks at the
-answers with `World::take_frames` (`server/tests/npcs.rs`).
+## What a module keeps, and what it does with time
+
+What a module has to remember is a type of its own, registered with `state`. `World` and
+`Player` get no field for it. What happens without a request is a function registered with
+`timer`; it is called on every step. `server/src/logout.rs`:
+
+```rust
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Countdowns>();
+    r.handle(request, Phases::GAME);
+    r.handle(cancel, Phases::GAME);
+    r.timer(Stage::Timers, tend);
+}
+
+/// The step on which each countdown ends, by the character's uid.
+#[derive(Default)]
+struct Countdowns(BTreeMap<u32, u64>);
+```
+
+- Handlers and timers reach it with `world.state::<Countdowns>()` and
+  `world.state_mut::<Countdowns>()`. The type is private, so no other module can.
+- A step runs its stages in the order of `Stage` (`server/src/tick.rs`): `Movement`,
+  `Combat`, `World`, `Timers`, `Ai`, `Deadlines`. This order is a contract. Between two
+  timers of one stage no order is promised.
+- Time is counted in steps (`world.steps()`, 30 a second). Keep the step on which something
+  is due, not a number to count down.
+- A teleport gives a character a new uid, and no uid is given twice. So what is kept by uid
+  can outlive the character but never meets another one; `world.session_of(uid)` is then
+  `None`.
+- What a module has to know about a character it asks with a named function of `World`, such
+  as `world.scroll_works(uid)`, and does not read the fields of `Player`.
+
+## Tests
+
+A test needs no socket: it gives the world a frame with `World::receive`, lets time pass
+with `World::step` and looks at the answers with `World::take_frames`
+(`server/tests/logout.rs`).

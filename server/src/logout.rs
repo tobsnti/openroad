@@ -1,12 +1,14 @@
 //! Logging out (0x7005) and its cancel (0x7006) [F OpenVSRO, 3fd41c714]:
 //! the request starts a countdown of five beats of the character's own
-//! one-second timer ([`Player::beat`]); on the fifth its client is sent the
-//! empty 0x300A and the session closes. So the countdown takes 4 to 5 s, by
-//! where in its second the request falls: the vSRO server answered 52 of 52
-//! captured requests `01 05 <mode>` and sent 0x300A 4.04 to 5.15 s after 51
-//! of them (`packet_dump/0xb005.log`, `0x300a.log`) [V capture, peer vSRO].
+//! one-second timer ([`World::beat_after`]); on the fifth its client is sent
+//! the empty 0x300A and the session closes. So the countdown takes 4 to 5 s,
+//! by where in its second the request falls: the vSRO server answered 52 of
+//! 52 captured requests `01 05 <mode>` and sent 0x300A 4.04 to 5.15 s after
+//! 51 of them (`packet_dump/0xb005.log`, `0x300a.log`) [V capture, peer vSRO].
 //! A working return scroll refuses the request with the original's code for
 //! a character in a teleport.
+
+use std::collections::BTreeMap;
 
 use packets::agent::ingame::{
     LogoutCancelRequest, LogoutCancelResponse, LogoutRequest, LogoutResponse, LogoutSuccess,
@@ -15,26 +17,32 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use crate::registrar::{Phases, Registrar};
-use crate::tick::{fires, STEPS_PER_SECOND};
-use crate::world::{Phase, Player, Reason, SessionId, World};
+use crate::tick::Stage;
+use crate::world::{Phase, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Countdowns>();
     r.handle(request, Phases::GAME);
     r.handle(cancel, Phases::GAME);
+    r.timer(Stage::Timers, tend);
 }
 
 /// The beats a logout counts down.
 const COUNTDOWN: u8 = 5;
 
+/// The step on which each countdown ends, by the character's uid.
+#[derive(Default)]
+struct Countdowns(BTreeMap<u32, u64>);
+
 /// 0x7005: the countdown starts, and the answer echoes the request's mode. A
 /// second request while it counts is not acted on: the original lets only
 /// the cancel, chat and item use through then.
 fn request(world: &mut World, session: SessionId, request: LogoutRequest) -> Result<(), Reason> {
-    let player = in_game(world, session)?;
-    if player.logout.is_some() {
+    let uid = world.uid(session)?;
+    if world.state::<Countdowns>().0.contains_key(&uid) {
         return Err(Reason::NotHandled);
     }
-    let answer = if player.scroll_due.is_some() {
+    let answer = if world.scroll_works(uid) {
         LogoutResponse {
             result: 2,
             countdown: None,
@@ -42,7 +50,8 @@ fn request(world: &mut World, session: SessionId, request: LogoutRequest) -> Res
             error: Some(LOGOUT_ERROR_IN_TELEPORT),
         }
     } else {
-        player.logout = Some(COUNTDOWN);
+        let end = world.beat_after(uid, COUNTDOWN);
+        world.state_mut::<Countdowns>().0.insert(uid, end);
         LogoutResponse {
             result: 1,
             countdown: Some(COUNTDOWN),
@@ -57,7 +66,8 @@ fn request(world: &mut World, session: SessionId, request: LogoutRequest) -> Res
 /// 0x7006: a running countdown stops, `01`; without one the answer is
 /// `02 00 00`.
 fn cancel(world: &mut World, session: SessionId, _: LogoutCancelRequest) -> Result<(), Reason> {
-    let answer = match in_game(world, session)?.logout.take() {
+    let uid = world.uid(session)?;
+    let answer = match world.state_mut::<Countdowns>().0.remove(&uid) {
         Some(_) => LogoutCancelResponse {
             result: 1,
             error: None,
@@ -71,30 +81,20 @@ fn cancel(world: &mut World, session: SessionId, _: LogoutCancelRequest) -> Resu
     Ok(())
 }
 
-/// One beat less for each character counting down on its beat, dead or
-/// alive; at none left, 0x300A and the session closes.
-pub(crate) fn tend(world: &mut World) {
+/// A countdown that ends, its character dead or alive, brings 0x300A and
+/// closes the session. Nothing ends for a character that left the game
+/// before, by a teleport or with its client.
+fn tend(world: &mut World) {
     let now = world.steps();
-    let beating: Vec<u32> = world
-        .players()
-        .filter(|(_, p)| p.logout.is_some() && fires(now - p.beat, STEPS_PER_SECOND))
+    let countdowns = &mut world.state_mut::<Countdowns>().0;
+    let ended: Vec<u32> = countdowns
+        .extract_if(.., |_, end| *end <= now)
         .map(|(uid, _)| uid)
         .collect();
-    for uid in beating {
-        let player = world.player_mut(uid).expect("listed above");
-        let left = player.logout.expect("listed above") - 1;
-        player.logout = (left > 0).then_some(left);
-        if left == 0 {
-            let session = player.session;
+    for uid in ended {
+        if let Some(session) = world.session_of(uid) {
             world.send(session, Packet::LogoutSuccess(LogoutSuccess));
             world.enter(session, Phase::Closed);
         }
     }
-}
-
-fn in_game(world: &mut World, session: SessionId) -> Result<&mut Player, Reason> {
-    let uid = world.uid(session)?;
-    Ok(world
-        .player_mut(uid)
-        .expect("a character in the game has a player"))
 }

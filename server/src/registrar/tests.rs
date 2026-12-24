@@ -6,6 +6,7 @@ use packets::global::KeepAlive;
 use super::*;
 use crate::refdata::RefData;
 use crate::store::{AccountId, MemoryStore};
+use crate::tick::Stage;
 use crate::world::{Event, Phase};
 
 /// A world with these handlers alone, and a session on the title screen.
@@ -114,6 +115,47 @@ fn two_handlers_for_one_opcode_panic_at_the_start() {
     world_with(|r| {
         r.handle(echo, Phases::GAME);
         r.handle(echo, Phases::TITLE);
+    });
+}
+
+/// The order of the stages is a contract: this list changes only together with
+/// it. The timers are registered the other way round.
+#[test]
+fn a_step_runs_the_timers_stage_by_stage() {
+    const CONTRACT: [Stage; 6] = [
+        Stage::Movement,
+        Stage::Combat,
+        Stage::World,
+        Stage::Timers,
+        Stage::Ai,
+        Stage::Deadlines,
+    ];
+    #[derive(Default)]
+    struct Ran(Vec<Stage>);
+    fn note<const AT: usize>(world: &mut World) {
+        world.state_mut::<Ran>().0.push(CONTRACT[AT]);
+    }
+    let (mut world, _) = world_with(|r| {
+        r.state::<Ran>();
+        r.timer(CONTRACT[5], note::<5>);
+        r.timer(CONTRACT[4], note::<4>);
+        r.timer(CONTRACT[3], note::<3>);
+        r.timer(CONTRACT[2], note::<2>);
+        r.timer(CONTRACT[1], note::<1>);
+        r.timer(CONTRACT[0], note::<0>);
+    });
+    world.step();
+    assert_eq!(world.state::<Ran>().0, CONTRACT);
+    world.step();
+    assert_eq!(world.state::<Ran>().0, [CONTRACT, CONTRACT].concat());
+}
+
+#[test]
+#[should_panic(expected = "two states of")]
+fn two_states_of_one_type_panic_at_the_start() {
+    world_with(|r| {
+        r.state::<u8>();
+        r.state::<u8>();
     });
 }
 

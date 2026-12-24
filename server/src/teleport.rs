@@ -186,7 +186,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
         .player(uid)
         .expect("a character in the game has a player")
         .character;
-    let working = world.player(uid).is_some_and(|p| p.scroll_due.is_some());
+    let working = world.scroll_works(uid);
     let newbie = c.max_level <= NEWBIE_LEVEL;
     let table = world.refdata().teleports();
     let found = match teleporter {

@@ -167,6 +167,22 @@ fn a_second_request_leaves_the_countdown_alone() {
     assert_eq!(frames(&mut world, s), [(0x300A, vec![])]);
 }
 
+/// A teleport ends the countdown: it does not close the session while the
+/// client loads, nor after.
+#[test]
+fn a_teleport_ends_the_countdown() {
+    let (mut world, s, uid) = entered();
+    log_out(&mut world, s, LOGOUT_MODE_EXIT);
+    let here = world.player(uid).unwrap().character.position;
+    assert!(server::teleport::start(&mut world, uid, here));
+    steps(&mut world, 200);
+    assert!(matches!(world.phase(s), Some(Phase::Teleporting { .. })));
+    world.receive(s, 0x34B6, Bytes::new());
+    world.receive(s, 0x3012, Bytes::new());
+    steps(&mut world, 200);
+    assert!(matches!(world.phase(s), Some(Phase::Game { .. })));
+}
+
 /// The dead log out as the living do.
 #[test]
 fn a_dead_character_logs_out() {

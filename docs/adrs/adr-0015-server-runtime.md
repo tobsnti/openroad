@@ -32,12 +32,13 @@ trade, stall, storage) and is told apart by a sub-kind byte.
      answer it returns. A value beside the handler could contradict the signature,
      so there is none.
    - `handle_sub` for opcodes several features share.
-   - Timers run in a named phase order per tick; the order is a documented contract.
+   - A timer runs on every step, in one of the named stages of
+     `server/src/tick.rs`; the order of the stages is a contract.
    - Feature state, persistence and disconnect hooks register here as well.
-3. **Feature state lives in a type-keyed store that the feature owns.** `World`
-   holds only core concepts (sessions, entities, blocks and layers, occupations)
-   and does not list features. Reading another feature's state goes through its
-   `api` module (ADR 0016).
+3. **Feature state lives in a type-keyed store that the feature owns.** The type is
+   private to the feature, so nothing else can reach it. `World` holds only core
+   concepts (sessions, entities, blocks and layers, occupations) and does not list
+   features. Reading another feature's state goes through its `api` module (ADR 0016).
 4. **State filter and rate limits are data, not part of a registration.** The state
    filter is in `server/data/msgfilter.tsv`; the rate class is in the opcode table
    (ADR 0017). So each fact has one place.
@@ -60,5 +61,6 @@ trade, stall, storage) and is told apart by a sub-kind byte.
 - Reverting: `bevy_ecs` as world storage, if the measured step time exceeds its
   limit twice, or if more than three features need the same query over foreign
   state. The registrar stays the interface in that case.
-- Check: no `unreachable!` in handlers; a feature registers with one call; step
-  time is measured before a limit is set.
+- Check: no `unreachable!` in handlers; a feature registers with one call; the
+  structs in `world.rs` get no more fields (both counted in `scripts/ratchets.toml`);
+  step time is measured before a limit is set.

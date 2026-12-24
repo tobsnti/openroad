@@ -26,7 +26,7 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
 
 ## Server architecture
 - [`server-features.md`](server-features.md) — how a server module registers the client
-  requests it acts on
+  requests it acts on, its state and its timers
 
 ## Network protocol
 - [`protocol/client-send-sites.md`](protocol/client-send-sites.md) — the 157 opcodes
