@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use bytes::Bytes;
 use packets::agent::character_data::{EntityMovement, EntityState};
 use packets::agent::entity_spawn::{PlayerBytes, SingleTail, SpawnKind, SpawnedEntity};
+use packets::agent::ingame::{LIFE_STATE_ALIVE, LIFE_STATE_DEAD};
 use packets::agent::prelude::SingleEntitySpawn;
 use packets::agent::spawn_writer::{write_group_spawn, write_single_spawn};
 use packets::region::{is_dungeon, region_id, sector};
@@ -232,9 +233,9 @@ pub(crate) fn standing(heading: u16) -> EntityMovement {
 /// mode is its occupation [F OpenVSRO, 3fd41c714]. What the server holds no
 /// state for yet is empty (mask, mount) or carries what the vSRO server sends
 /// for an ordinary player (0x3015 player records) [V capture, peer vSRO]:
-/// alive, Hwan speed 100, 5 avatar slots; before the equipment the model's
-/// scale, three bytes 0 and the inventory size; behind the name 0, 1 and 0; PK
-/// flag 0xFF; last byte 1.
+/// Hwan speed 100, 5 avatar slots; before the equipment the model's scale, three
+/// bytes 0 and the inventory size; behind the name 0, 1 and 0; PK flag 0xFF;
+/// last byte 1.
 fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
     let c = &p.character;
     let movement = match p.walk.map(|walk| in_region(walk.to)) {
@@ -257,7 +258,11 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
         guild: None,
         movement: Some(movement),
         state: Some(EntityState {
-            life_state: 1,
+            life_state: if p.dead {
+                LIFE_STATE_DEAD
+            } else {
+                LIFE_STATE_ALIVE
+            },
             unk: 0,
             motion_state: 0,
             body_state: world.body_state(uid),

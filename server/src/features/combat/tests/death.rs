@@ -2,15 +2,16 @@
 //! in-process (studio decision 0028 E8, E9).
 
 use bytes::Bytes;
-use packets::agent::entity_spawn::parse_single_spawn;
 use packets::agent::ingame::{
     ActionCommand, ActionTarget, CharacterStatsUpdate, GetUpRequest, MovementRequest,
-    ObjectActionRequest, BODY_STATE_UNTOUCHABLE,
+    ObjectActionRequest, BODY_STATE_UNTOUCHABLE, LIFE_STATE_ALIVE, LIFE_STATE_DEAD,
 };
 
 use crate::features::combat::api::{engage, kill, strike};
 use crate::features::testing::fight::lair;
-use crate::features::testing::{character, frames, of, opcodes, send, shard, steps, teleport};
+use crate::features::testing::{
+    character, frames, of, opcodes, record, send, shard, steps, teleport,
+};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{Event, Phase, Reason, SessionId, World};
@@ -116,6 +117,16 @@ fn a_death_keeps_where_the_character_died() {
     );
 }
 
+/// A client that comes into sight of the dead Hero is shown him dead (0x3015).
+#[test]
+fn who_comes_later_is_shown_the_dead_as_dead() {
+    let (mut world, _, b, hero) = entered();
+    kill(&mut world, hero);
+    teleport(&mut world, b, 979.0, 1419.0);
+    let shown = record(&mut world, b, hero).state.unwrap();
+    assert_eq!(shown.life_state, LIFE_STATE_DEAD);
+}
+
 /// Option 1 of the death window teleports Hero to Jangan's gate with HP and
 /// MP at the maxima its client is told (0x303D). Once the client has loaded
 /// the world, Hero lives (life state 1) and is untouchable (body state 2)
@@ -145,12 +156,9 @@ fn the_death_window_returns_to_the_return_point_untouchable() {
     assert_eq!(arrived[arrived.len() - 2..], risen);
 
     teleport(&mut world, b, 979.0, 1419.0);
-    let shown = frames(&mut world, b).into_iter();
-    let record = shown.filter(|f| f.0 == 0x3015).last().expect("Hero").1;
-    let tables = world.refdata().spawn_tables();
-    let (shown, _) = parse_single_spawn(&record, &tables).unwrap();
-    assert_eq!(shown.unique_id, uid);
-    assert_eq!(shown.state.unwrap().body_state, BODY_STATE_UNTOUCHABLE);
+    let shown = record(&mut world, b, uid).state.unwrap();
+    let states = (shown.life_state, shown.body_state);
+    assert_eq!(states, (LIFE_STATE_ALIVE, BODY_STATE_UNTOUCHABLE));
 
     let states = |world: &mut World| {
         let frames = frames(world, a).into_iter();
