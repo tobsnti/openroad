@@ -578,7 +578,7 @@ mod test {
         let mut app = App::new();
         // The plugin's systems read `Res<Time>` (movement) and the nav-mesh asset
         // collections via `NavMeshRaycast`, so `app.update()` below needs both the
-        // time plugin and the registered `JMXVNVM`/`JMXVBMS` asset resources.
+        // time plugin and the registered `JMXVNVM`/`BmsAsset` asset resources.
         app.add_plugins((
             bevy::time::TimePlugin,
             bevy::app::TaskPoolPlugin::default(),
