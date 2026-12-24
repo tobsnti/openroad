@@ -238,6 +238,12 @@ keeps its member through a teleport and loses it with the session
 dies, or its client asks to log out. A trade ends with either, as it does with a leaving
 (`server/src/features/exchange/mod.rs`).
 
+`on_erase` is for a character that is gone for good, 7 days after its player deleted it in the
+lobby. The function gets the character as the store had it; its account is not connected. Rows of
+a module that name the character (`REFERENCES characters`) have to go in the function. With one
+that is left the store refuses the change set, and the server ends
+(`server/src/features/lobby/mod.rs`).
+
 ## When a monster is hurt or killed
 
 A module that has something to do then registers a function.

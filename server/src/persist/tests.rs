@@ -227,6 +227,34 @@ fn a_character_is_added_to_an_account() {
     assert_eq!(world.take_store().characters(ADA).unwrap(), listed);
 }
 
+/// Whom a module of the test was told of.
+#[derive(Default)]
+struct Erased(Vec<u32>);
+
+/// Nothing is left of an erased character, and the modules were told.
+#[test]
+fn a_character_is_erased() {
+    let noted = |r: &mut Registrar| {
+        r.state::<Erased>();
+        r.on_erase(|world, character| world.state_mut::<Erased>().0.push(character.id));
+    };
+    let ada = Character {
+        bag: vec![potions(BAG_START, 5)],
+        masteries: vec![(257, 3)],
+        ..character("Ada", 969.0, 1419.0)
+    };
+    let mut world = empty_shard(RefData::default(), noted, vec![ada]);
+    let disk = Disk(world.take_store());
+    let ada = disk.ada();
+    world.act(|world| world.erase_character(ADA, &ada));
+    assert_eq!(world.state::<Erased>().0, [1]);
+    assert_eq!(disk.work_off(&mut world), 1);
+    for table in [&tables::CHARACTERS, &tables::ITEMS, &tables::MASTERIES] {
+        let left = disk.0.read(table, &[]).unwrap();
+        assert_eq!(left.len(), 0, "{}", table.name);
+    }
+}
+
 static CLUBS: rows::Table = rows::Table {
     name: "clubs",
     key: 1,

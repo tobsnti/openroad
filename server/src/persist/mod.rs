@@ -376,6 +376,12 @@ impl Saving {
         held.characters.insert(character.id, character);
     }
 
+    /// Takes `character` from `account`, which no session has, for good.
+    pub fn erase_character(&mut self, account: AccountId, character: &Character) {
+        assert!(!self.holds(account), "a session has {account:?}");
+        tables::add_character(&mut self.rows.0, account, character);
+    }
+
     /// The characters of `session`'s account as the store has them, in the
     /// order they were made.
     pub fn characters(&self, session: SessionId) -> impl Iterator<Item = &Character> {

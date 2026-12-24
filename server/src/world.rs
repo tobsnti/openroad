@@ -890,6 +890,14 @@ impl World {
         self.saving.add_character(session, character);
     }
 
+    /// Takes `character` from `account` for good, after the modules are told
+    /// ([`Registrar::on_erase`]). The account is not connected.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the lobby is next"))]
+    pub(crate) fn erase_character(&mut self, account: AccountId, character: &Character) {
+        self.erased(character);
+        self.saving.erase_character(account, character);
+    }
+
     /// Whether the client of `session` was sent the storage of its account. For
     /// the operations on it.
     pub(crate) fn storage_sent(&self, session: SessionId) -> bool {
