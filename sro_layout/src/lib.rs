@@ -3,6 +3,8 @@
 //! `InterfaceTextAsset` in `client/src/assets/resinfo/interface_text/loader.rs`.
 //! Our own data next to it: `assets/ui/class_layouts.tsv` ([`register`]).
 
+#[cfg(test)]
+mod corpus;
 pub mod preprocess;
 pub mod register;
 pub mod resinfo;

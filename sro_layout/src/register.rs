@@ -127,13 +127,11 @@ pub fn read_class_layouts(text: &str) -> Result<Vec<ClassLayout>, TableError> {
 
 #[cfg(test)]
 mod test {
-    use std::collections::{HashMap, HashSet};
-    use std::path::PathBuf;
+    use std::collections::HashSet;
 
     use super::*;
     use crate::preprocess::Defines;
     use crate::read_resinfo;
-    use crate::resinfo::decode_text;
 
     const TABLE: &str = include_str!("../../assets/ui/class_layouts.tsv");
 
@@ -228,80 +226,5 @@ mod test {
         assert!(rows
             .iter()
             .all(|r| ["reimagined", "theopensro", "eigen"].contains(&r.witness.as_str())));
-    }
-
-    /// Data run over the player's unpacked Media (`SRO_MEDIA_DIR`): the
-    /// register reads, every register class has a table row, and every row
-    /// with a file points at a layout file of the player's data whose section
-    /// exists and holds controls. Run with
-    /// `SRO_MEDIA_DIR=<dir> cargo test -p sro_layout --lib register -- --ignored --nocapture`.
-    #[test]
-    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
-    fn the_register_and_the_table_match_the_players_data() {
-        let media = PathBuf::from(std::env::var("SRO_MEDIA_DIR").expect("SRO_MEDIA_DIR"));
-        let defs = Defines::parse(&decode_text(
-            &std::fs::read(media.join(crate::resinfo::DEFINE_FILE)).unwrap(),
-        ));
-        let files: HashMap<String, PathBuf> = std::fs::read_dir(media.join("resinfo"))
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .map(|p| (p.file_name().unwrap().to_string_lossy().to_lowercase(), p))
-            .collect();
-        let read = |file: &str| {
-            let path = &files[&file.to_lowercase()];
-            read_resinfo(file, &std::fs::read(path).unwrap(), &defs).unwrap()
-        };
-
-        let register = Register::from_doc(&read("ginterface.txt"));
-        let rows = read_class_layouts(TABLE).unwrap();
-        let by_class: HashMap<_, _> = rows.iter().map(|r| (r.class.as_str(), r)).collect();
-        let unlisted: Vec<_> = register
-            .entries
-            .iter()
-            .filter(|e| !by_class.contains_key(e.class.as_str()))
-            .map(|e| &e.class)
-            .collect();
-        let placed = register
-            .entries
-            .iter()
-            .filter(|e| (e.rect.x, e.rect.y) != (0, 0))
-            .count();
-        let without_file = register
-            .entries
-            .iter()
-            .filter(|e| {
-                by_class
-                    .get(e.class.as_str())
-                    .is_some_and(|r| r.file.is_none())
-            })
-            .count();
-
-        let mut bad = Vec::new();
-        for row in &rows {
-            let Some(file) = &row.file else { continue };
-            if !files.contains_key(&file.to_lowercase()) {
-                bad.push(format!("{}: no file {file}", row.class));
-                continue;
-            }
-            let doc = read(file);
-            match &row.section {
-                Some(section) => match doc.windows.iter().find(|w| &w.section == section) {
-                    Some(window) if !window.root.is_empty() => {}
-                    Some(_) => bad.push(format!("{}: {file} {section} is empty", row.class)),
-                    None => bad.push(format!("{}: {file} has no {section}", row.class)),
-                },
-                None if doc.windows.iter().any(|w| w.section == "Create") => {
-                    bad.push(format!("{}: {file} has Create, name it", row.class));
-                }
-                None => {}
-            }
-        }
-        println!(
-            "register: {} windows ({placed} placed, {without_file} without layout file), unlisted classes: {unlisted:?}; table: {} rows, {} with file, bad rows: {bad:?}",
-            register.entries.len(),
-            rows.len(),
-            rows.iter().filter(|r| r.file.is_some()).count(),
-        );
-        assert!(unlisted.is_empty() && bad.is_empty());
     }
 }

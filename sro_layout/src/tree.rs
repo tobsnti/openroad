@@ -565,48 +565,6 @@ Section = Create,"0,0,0,0","0"
         assert_eq!(doc.duplicate_keys(), [("Create", &CtlKey("A".into()))]);
     }
 
-    /// Data run over the player's Media data, unpacked to a directory named by
-    /// `SRO_MEDIA_DIR`: every layout file reads into a tree, 3602 controls, no
-    /// key twice in a window. Run with
-    /// `SRO_MEDIA_DIR=<dir> cargo test -p sro_layout --lib tree -- --ignored --nocapture`.
-    #[test]
-    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
-    fn every_resinfo_layout_reads_into_a_tree() {
-        use std::path::PathBuf;
-        let media = PathBuf::from(std::env::var("SRO_MEDIA_DIR").expect("SRO_MEDIA_DIR"));
-        let defs = Defines::parse(&decode_text(
-            &std::fs::read(media.join(crate::resinfo::DEFINE_FILE)).unwrap(),
-        ));
-        let (mut docs, mut other, mut windows, mut nodes, mut duplicates) =
-            (0, 0, 0, 0, Vec::new());
-        for entry in std::fs::read_dir(media.join("resinfo")).unwrap() {
-            let path = entry.unwrap().path();
-            if path
-                .extension()
-                .is_none_or(|e| !e.eq_ignore_ascii_case("txt"))
-            {
-                continue;
-            }
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            match read_resinfo(&name, &std::fs::read(&path).unwrap(), &defs) {
-                Ok(doc) => {
-                    docs += 1;
-                    windows += doc.windows.len();
-                    nodes += doc.windows.iter().map(|w| w.root.len()).sum::<usize>();
-                    for (section, key) in doc.duplicate_keys() {
-                        duplicates.push(format!("{name}: {section}: {}", key.0));
-                    }
-                }
-                Err(LayoutError::NotLayout) => other += 1,
-                Err(e) => panic!("{name}: {e}"),
-            }
-        }
-        println!("layouts: {docs}, other: {other}, windows: {windows}, controls: {nodes}, duplicate keys: {duplicates:?}");
-        assert_eq!((docs, other), (236, 11));
-        assert_eq!(nodes, 3602);
-        assert!(duplicates.is_empty(), "{duplicates:?}");
-    }
-
     mod twodt {
         use super::*;
         use crate::twodt::test::{entry_bytes, file_bytes};
@@ -714,60 +672,6 @@ Section = Create,"0,0,0,0","0"
                 read_2dt("x.2dt", &rootless).unwrap_err(),
                 LayoutError::NoRoot
             );
-        }
-
-        /// Data run over the player's unpacked Media (`SRO_MEDIA_DIR`): all 42
-        /// `.2dt` files read into a tree, 2 312 records, every type known, no
-        /// key twice. Run with
-        /// `SRO_MEDIA_DIR=<dir> cargo test -p sro_layout --lib twodt -- --ignored --nocapture`.
-        #[test]
-        #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
-        fn every_2dt_reads_into_a_tree() {
-            fn walk(node: &LayoutNode, depth: usize, out: &mut Vec<(usize, String, String)>) {
-                out.push((depth, node.class.clone(), node.key.0.clone()));
-                node.children
-                    .iter()
-                    .for_each(|child| walk(child, depth + 1, out));
-            }
-            let media =
-                std::path::PathBuf::from(std::env::var("SRO_MEDIA_DIR").expect("SRO_MEDIA_DIR"));
-            let (mut files, mut nodes, mut outliers, mut duplicates) =
-                (0, Vec::new(), 0, Vec::new());
-            for entry in std::fs::read_dir(media.join("res_ui")).unwrap() {
-                let path = entry.unwrap().path();
-                if path
-                    .extension()
-                    .is_none_or(|e| !e.eq_ignore_ascii_case("2dt"))
-                {
-                    continue;
-                }
-                let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                let parsed = JMXV2DT::from_bytes(&std::fs::read(&path).unwrap());
-                outliers += parsed
-                    .entries()
-                    .iter()
-                    .filter(|e| e.xywh().iter().any(|&v| v > 2000))
-                    .count();
-                let doc =
-                    LayoutDoc::from_2dt(&name, &parsed).unwrap_or_else(|e| panic!("{name}: {e}"));
-                files += 1;
-                walk(&doc.windows[0].root[0], 0, &mut nodes);
-                duplicates.extend(
-                    doc.duplicate_keys()
-                        .iter()
-                        .map(|(s, k)| format!("{name}: {s}: {}", k.0)),
-                );
-            }
-            let mut depths = [0; 6];
-            nodes.iter().for_each(|(depth, ..)| depths[*depth] += 1);
-            let unknown = nodes
-                .iter()
-                .filter(|(_, class, _)| class.starts_with("2DT type"))
-                .count();
-            let repeated = nodes.iter().filter(|(.., key)| key.contains('#')).count();
-            println!("2dt files: {files}, records: {}, depth 0..5: {depths:?}, unknown types: {unknown}, repeated paths: {repeated}, outlier records: {outliers}, duplicate keys: {duplicates:?}", nodes.len());
-            assert_eq!((files, nodes.len(), unknown), (42, 2312, 0));
-            assert!(duplicates.is_empty(), "{duplicates:?}");
         }
     }
 }
