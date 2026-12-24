@@ -18,6 +18,7 @@ mod join;
 mod lobby;
 pub mod monster;
 pub mod outbox;
+pub mod persist;
 pub mod pg_store;
 pub mod placed;
 mod question;

@@ -6,11 +6,10 @@ use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::inventory::PlayerPickupAnimation;
 use packets::agent::prelude::MovementResponse;
 
-use super::{entered, hero};
+use super::entered;
 use crate::features::testing::gold::{add_piles, drop_pile, pickup, LIES};
 use crate::features::testing::{enter, frames, send, steps, wire, REGION};
 use crate::refdata::RefData;
-use crate::store::Character;
 use crate::world::{SessionId, World};
 
 /// Hero, without gold, and a pile of 47 gold at (`x`, `z`), which it was shown:
@@ -81,13 +80,13 @@ fn a_pile_in_reach_is_picked_up_at_once() {
     assert_eq!(frames(&mut world, s), picked_up(hero, pile, 64));
 }
 
-/// A client that comes into the game while the pile lies is shown it in its
+/// Hero leaves and comes back while the pile lies: it is shown the pile in its
 /// group.
 #[test]
 fn who_comes_later_is_shown_the_pile() {
     let (mut world, s, _, pile) = beside_gold(974.0, 1419.0);
     world.disconnect(s);
-    let (s, _) = enter(&mut world, Character { id: 2, ..hero() });
+    let (s, _) = enter(&mut world, "Hero");
     let seen = frames(&mut world, s);
     let group = seen.iter().position(|f| f.0 == 0x3017);
     let group = group.expect("a group comes");

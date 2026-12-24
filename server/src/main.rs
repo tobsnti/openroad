@@ -50,14 +50,13 @@ use server::refdata::RefData;
 use server::runtime::{
     self, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE,
 };
-use server::store::{
-    Character, Item, MemoryStore, Position, Storage, Store, BAG_START, STORAGE_SIZE,
-};
+use server::store::{Character, Item, MemoryStore, Position, Storage, BAG_START, STORAGE_SIZE};
 use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
 use server::FIRST_RETURN_POINT;
 
 fn main() -> ExitCode {
+    runtime::end_on_panic();
     eprintln!("server build: commit {}", env!("OPENROAD_BUILD_COMMIT"));
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -77,8 +76,7 @@ fn run() -> Result<(), String> {
     let refdata = RefData::load(Path::new(&textdata))
         .map_err(|e| format!("OPENROAD_TEXTDATA_DIR {textdata}: {e}"))?;
     let start = start_position(&var("BENCH_START_POS")?)?;
-    let store = accounts(&fixture, start, &refdata)?;
-    let store: Arc<dyn Store + Send + Sync> = Arc::new(store);
+    let store = Arc::new(accounts(&fixture, start, &refdata)?);
     let events = var("BENCH_EVENTS")?;
     let events = OpenOptions::new()
         .create(true)
@@ -96,7 +94,7 @@ fn run() -> Result<(), String> {
         gateway_idle: GATEWAY_IDLE,
         agent_idle: AGENT_IDLE,
     };
-    let mut world = World::seeded(store.clone(), refdata, world_seed()?);
+    let mut world = World::seeded(store, refdata, world_seed()?);
     if let Some(bytes) = group_part()? {
         world.limit_group_parts(bytes);
     }
@@ -116,7 +114,6 @@ fn run() -> Result<(), String> {
     let running = runtime::start(
         config,
         world,
-        store,
         move |world, event| reporter.report(world, event),
         move |notice| notices.notice(&notice),
     )

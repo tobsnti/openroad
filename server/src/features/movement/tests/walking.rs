@@ -4,7 +4,7 @@
 use packets::agent::prelude::{MovementRequest, MovementResponse};
 
 use super::{entered, hero};
-use crate::features::testing::{frames, loading, opcodes, send, shard, steps, wire, REGION};
+use crate::features::testing::{empty_shard, frames, loading, opcodes, send, steps, wire, REGION};
 use crate::refdata::RefData;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{Event, Reason, SessionId, World};
@@ -95,8 +95,8 @@ fn a_target_off_the_grid_or_in_a_dungeon_is_refused_without_an_answer() {
 
 #[test]
 fn a_move_before_the_game_is_not_handled() {
-    let (mut world, _) = shard(RefData::default(), |_| {}, Vec::new());
-    let s = loading(&mut world, hero());
+    let mut world = empty_shard(RefData::default(), |_| {}, vec![hero()]);
+    let s = loading(&mut world, "Hero");
     frames(&mut world, s);
     world.take_events();
     send(&mut world, s, to(REGION, 1119));

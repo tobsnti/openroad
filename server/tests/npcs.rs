@@ -22,7 +22,7 @@ use packets::agent::storage::{parse_storage_items, StorageDataRequest};
 use packets::region::{sector, REGION_SIZE};
 use packets::Packet;
 use server::refdata::RefData;
-use server::store::{login, Character, Item, MemoryStore, Position, Storage, Store};
+use server::store::{login, Character, Item, MemoryStore, Position, Storage};
 use server::tick::STEPS_PER_SECOND;
 use server::walk::Point;
 use server::world::{Event, Phase, SessionId, World};
@@ -210,14 +210,7 @@ fn send(world: &mut World, session: SessionId, packet: Packet) {
 /// Hero in the game; what the session was sent before 0x3012 is dropped.
 fn enter((world, store): &mut (World, Arc<MemoryStore>)) -> (SessionId, u32) {
     let account = login(store.as_ref(), "a", "a").unwrap();
-    let token = world
-        .admit(
-            account,
-            "a",
-            store.characters(account),
-            store.storage(account),
-        )
-        .unwrap();
+    let token = world.admit(account, "a").unwrap();
     let s = world.connect();
     let login = AgentLoginRequest {
         token,
@@ -1219,9 +1212,6 @@ fn a_bought_pet_scroll_is_carried_through_a_teleport_and_a_new_login() {
     assert_eq!(carried, vec![(13, 7488, no_pet)]);
 
     world.disconnect(s);
-    for changes in world.take_commits() {
-        shard.1.commit(&changes).unwrap();
-    }
     let (_, again) = enter(&mut shard);
     let bag = &shard.0.player(again).unwrap().character.bag;
     assert_eq!(bag, &vec![bought]);
