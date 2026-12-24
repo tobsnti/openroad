@@ -12,6 +12,12 @@ use tracing::{debug, trace};
 use crate::frame::SilkroadFrame;
 use crate::security::SilkroadSecurityState;
 
+/// The most bytes the parts of a massive packet may add up to. The largest one
+/// in the captures has 10 (3,003 of them in 160 sessions, 2026-12-24), which
+/// says little about a long notice or patch list, so the limit is a round
+/// 1 MiB. Without one, a server that keeps sending parts keeps us buffering.
+pub const MASSIVE_LIMIT: usize = 1 << 20;
+
 /// One step of draining the inbound byte accumulator. The receive loop pulls
 /// logical packets off the front of the buffer with [`next_packet`]; a frame
 /// whose bytes have not all arrived yet reports [`FrameStep::Incomplete`] and
@@ -33,6 +39,9 @@ pub enum FrameStep {
     Skip { consumed: usize },
     /// Not enough bytes buffered yet for the next frame; wait for more.
     Incomplete,
+    /// The parts of a massive packet add up to more than [`MASSIVE_LIMIT`]; the
+    /// connection has to end.
+    TooLong { opcode: u16 },
     /// The length prefix is impossible or a frame failed to parse: the stream is
     /// desynchronised and the buffered bytes can no longer be trusted.
     Corrupt,
@@ -93,6 +102,9 @@ pub fn next_packet(buf: &mut [u8], security: &Arc<RwLock<SilkroadSecurityState>>
                     Ok((_, payload @ SilkroadFrame::MassivePayload { .. })) => {
                         trace!(target: "packets_in", "recv {}", payload);
                         if let SilkroadFrame::MassivePayload { inner, .. } = payload {
+                            if body.len() + inner.len() > MASSIVE_LIMIT {
+                                return FrameStep::TooLong { opcode };
+                            }
                             body.extend_from_slice(&inner);
                         }
                         offset += payload_len;
@@ -232,7 +244,7 @@ mod tests {
                 }
                 FrameStep::Skip { consumed: n } => consumed += n,
                 FrameStep::Incomplete => break,
-                FrameStep::Corrupt => {
+                FrameStep::Corrupt | FrameStep::TooLong { .. } => {
                     consumed = buf.len();
                     break;
                 }
@@ -518,6 +530,27 @@ mod tests {
         let out = drain(&mut buf, &sec);
         assert_eq!(out, vec![(0x34A5, vec![1, 2, 3, 4, 5])]);
         assert!(buf.is_empty());
+    }
+
+    /// Parts may add up to the limit. The byte above it ends the connection,
+    /// without waiting for the parts still missing.
+    #[test]
+    fn a_massive_packet_stops_at_the_limit() {
+        let parts = |amount: u16, len: usize| {
+            let mut wire = massive_header_frame(0xA100, amount);
+            for part in vec![7; len].chunks(0x7FFE) {
+                wire.extend(massive_payload_frame(part));
+            }
+            wire
+        };
+        assert!(matches!(
+            next_packet(&mut parts(33, MASSIVE_LIMIT), &security()),
+            FrameStep::Ready { data, .. } if data.len() == MASSIVE_LIMIT
+        ));
+        assert!(matches!(
+            next_packet(&mut parts(u16::MAX, MASSIVE_LIMIT + 1), &security()),
+            FrameStep::TooLong { opcode: 0xA100 }
+        ));
     }
 
     /// #130: `next_packet` catches parse errors so a desynchronised stream can

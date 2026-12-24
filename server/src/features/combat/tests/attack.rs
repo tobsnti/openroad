@@ -1,5 +1,5 @@
-//! The basic attack in-process: what a request for it is answered, what its
-//! swings do to a monster and what becomes of a killed one.
+//! The basic attack in-process: what a request for it is answered, and what its
+//! swings do to a monster.
 
 use packets::agent::ingame::{
     ActionKind, EntityBarsUpdate, HitEffect, ObjectActionRequest, ObjectActionResponse,
@@ -8,8 +8,9 @@ use packets::agent::ingame::{
 use packets::agent::prelude::{MovementResponse, SelectEntityRequest};
 use packets::Packet;
 
-use super::{against, hero, MANGNYANG, TIGER};
+use super::{against, hero, until_dead, MANGNYANG, TIGER};
 use crate::features::testing::fight::{arena, attack, over};
+use crate::features::testing::gold::{add_piles, drop_pile, pickup};
 use crate::features::testing::{frames, opcodes, row, send, steps, wire, REGION};
 use crate::world::{SessionId, World};
 
@@ -259,14 +260,16 @@ fn a_request_during_a_swing_waits_behind_it() {
     steps(&mut world, 38);
     assert_eq!(frames(&mut world, s), []);
     steps(&mut world, 1);
-    let (starts, swing) = match &over(&mut world, s, 1)[..] {
-        [(_, Packet::ObjectActionResponse(starts)), (_, Packet::ObjectActionUpdate(ObjectActionUpdate::Success { target, .. })), ..] => {
-            (starts.clone(), *target)
-        }
-        _ => panic!("a swing follows"),
+    let seen = over(&mut world, s, 1);
+    let (_, Packet::ObjectActionResponse(starts)) = &seen[0] else {
+        panic!("the request starts");
     };
-    assert_eq!(starts, ObjectActionResponse::Ended { queue_len: 1 });
-    assert_eq!(swing, second);
+    assert_eq!(*starts, ObjectActionResponse::Ended { queue_len: 1 });
+    let (_, Packet::ObjectActionUpdate(ObjectActionUpdate::Success { target, .. })) = &seen[1]
+    else {
+        panic!("a swing follows");
+    };
+    assert_eq!(*target, second);
 }
 
 /// An attack's target is checked when the attack starts, not when it is asked
@@ -307,41 +310,22 @@ fn an_attack_is_checked_for_its_target_when_it_starts() {
     assert_eq!(frames(&mut world, s), refused);
 }
 
-/// Hero attacks the Mangnyang `mob` up to the step it dies in, whose frames
-/// are taken.
-fn until_dead(world: &mut World, session: SessionId, mob: u32) {
-    send(world, session, attack(mob));
-    while !opcodes(&frames(world, session)).contains(&0x30BF) {
-        world.step();
-    }
-}
-
-/// The killed Mangnyang's body lies 150 steps (5 s); then Hero is told it is
-/// gone (0x3016), and it leaves the world. 420 to 510 steps (14 to 17 s) after
-/// its death, the monster of its row comes back under a new uid, standing at
-/// the row with full HP, as a single spawn whose last byte is 1.
+/// A pickup asked for while a swing runs waits behind it (`01 02`), takes over
+/// when it ends (`02 01`), and then runs; no swing follows.
 #[test]
-fn a_killed_monster_is_taken_away_and_its_row_comes_back() {
-    let (mut world, s, _, mob) = against(arena(MANGNYANG), hero());
-    until_dead(&mut world, s, mob);
-    let (mut gone, mut back) = (Vec::new(), None);
-    for step in 1..=510 {
-        steps(&mut world, 1);
-        for (opcode, body) in frames(&mut world, s) {
-            match opcode {
-                0x3016 => gone.push((step, body)),
-                0x3015 => back = Some((step, body)),
-                _ => {}
-            }
-        }
-    }
-    assert_eq!(gone, [(150, mob.to_le_bytes().to_vec())]);
-    let (step, spawn) = back.expect("it comes back");
-    assert!(step >= 420, "{step}");
-    let (new, m) = world.monsters().next().expect("it is placed");
-    assert_ne!(new, mob);
-    let placed = (m.ref_id, m.position.x, m.position.z, m.hp, m.walk);
-    assert_eq!(placed, (1933, 979.0, 1419.0, 54, None));
-    assert_eq!(spawn[4..8], new.to_le_bytes());
-    assert_eq!(spawn.last(), Some(&1));
+fn a_pickup_waits_behind_a_swing() {
+    let mut refdata = arena(TIGER);
+    add_piles(&mut refdata);
+    let (mut world, s, hero, tiger) = against(refdata, hero());
+    let pile = drop_pile(&mut world, 47, 974.0, 1419.0);
+    send(&mut world, s, attack(tiger));
+    steps(&mut world, 1);
+    send(&mut world, s, pickup(pile));
+    steps(&mut world, 2 * 39);
+    let seen = frames(&mut world, s);
+    let answers = seen.iter().filter(|f| f.0 == 0xB074).map(|f| &f.1[..]);
+    let expected = [[1, 1], [1, 2], [2, 1], [2, 0]];
+    assert_eq!(answers.collect::<Vec<_>>(), expected);
+    assert_eq!(seen.iter().filter(|f| f.0 == 0xB070).count(), 1);
+    assert_eq!(world.player(hero).unwrap().character.gold, 47);
 }

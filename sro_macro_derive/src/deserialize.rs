@@ -162,6 +162,31 @@ pub(crate) fn deserialize(ident: &Ident, data: &Data, args: PacketArgs) -> Token
     }
 }
 
+/// The most entries the list `field` may hold, or `None` if it states that it
+/// has no bound.
+///
+/// The number of entries comes off the wire, so whoever adds a list says how
+/// many it may have; a list that says nothing does not compile. A list the
+/// client sends takes the rule that limits it, because a server reads it from
+/// anyone. A list only the server builds says `none`: a number there would
+/// shut out a server that allows more than the original.
+fn bound<'a>(field: &Field, args: &'a PacketFieldArgs) -> Option<&'a Expr> {
+    let Some(max) = &args.max else {
+        abort!(
+            field,
+            "a list states how many entries it may have: `#[sro_packet(max = N)]`, or \
+             `#[sro_packet(max = none, reason = \"...\")]`"
+        );
+    };
+    if !matches!(max, Expr::Path(path) if path.path.is_ident("none")) {
+        return Some(max);
+    }
+    if args.reason.is_none() {
+        abort!(field, "`max = none` needs a `reason`");
+    }
+    None
+}
+
 fn generate_reader_for(field: &Field, ident: &Ident) -> TokenStream {
     let typ = get_type_of(&field.ty);
     let type_name = &field.ty;
@@ -191,7 +216,7 @@ fn generate_reader_for(field: &Field, ident: &Ident) -> TokenStream {
 
             quote_spanned! { field.span() =>
                 let len = u16::read_from(reader)?;
-                let mut bytes = Vec::with_capacity(len as usize);
+                let mut bytes = Vec::new();
                 #content
             }
         }
@@ -205,7 +230,21 @@ fn generate_reader_for(field: &Field, ident: &Ident) -> TokenStream {
         UsedType::Collection(inner) => {
             let length_type = args.list_type.as_deref().unwrap_or(DEFAULT_LIST_TYPE);
             let inner_ty = get_type_of(inner);
-            let inner = generate_reader_for_inner(ident, inner, &inner_ty);
+            let entry = generate_reader_for_inner(ident, inner, &inner_ty);
+            let check = bound(field, &args).map(|max| {
+                quote! {
+                    if items.len() == #max {
+                        return Err(sro_macro::SerializationError::TooManyEntries {
+                            list: stringify!(#ident),
+                            max: #max,
+                        });
+                    }
+                }
+            });
+            // `items` grows with the entries read. Reserving the number the
+            // wire names would let a frame of a few bytes claim the memory of
+            // a full list.
+            let inner = quote!(#check #entry);
 
             if length_type == "break" {
                 quote_spanned! {field.span() =>
@@ -244,7 +283,7 @@ fn generate_reader_for(field: &Field, ident: &Ident) -> TokenStream {
                         if let Ok(size_field_name) = syn::parse_str::<Expr>(&size_field_name) {
                             quote_spanned! { field.span() =>
                                 let size = #size_field_name;
-                                let mut items = Vec::with_capacity(size as usize);
+                                let mut items = Vec::new();
                                 for _ in 0..size {
                                     #inner
                                     items.push(#ident)
@@ -259,7 +298,7 @@ fn generate_reader_for(field: &Field, ident: &Ident) -> TokenStream {
                         let size_field_name = "length";
                         quote_spanned! { field.span() =>
                             let size = #size_field_name;
-                            let mut items = Vec::with_capacity(size as usize);
+                            let mut items = Vec::new();
                             for _ in 0..size {
                                 #inner
                                 items.push(#ident)
@@ -271,7 +310,7 @@ fn generate_reader_for(field: &Field, ident: &Ident) -> TokenStream {
             } else {
                 quote_spanned! { field.span() =>
                     let size = u8::read_from(reader)?;
-                    let mut items = Vec::with_capacity(size as usize);
+                    let mut items = Vec::new();
                     for _ in 0..size {
                         #inner
                         items.push(#ident);
@@ -359,7 +398,7 @@ fn generate_reader_for_inner(ident: &Ident, type_name: &Type, ty: &UsedType) -> 
         UsedType::String => {
             quote_spanned! { ident.span() =>
                 let len = u16::read_from(reader)?;
-                let mut bytes = Vec::with_capacity(len as usize);
+                let mut bytes = Vec::new();
                 for _ in 0..len {
                     bytes.push(u8::read_from(reader)?);
                 }
@@ -373,15 +412,11 @@ fn generate_reader_for_inner(ident: &Ident, type_name: &Type, ty: &UsedType) -> 
                 let #ident = bytes;
             }
         }
-        UsedType::Collection(inner) => {
-            quote_spanned! { ident.span() =>
-                let size = u8::read_from(reader)?;
-                let mut items = Vec::with_capacity(size as usize);
-                for _ in 0..size {
-                    items.push(#inner::read_from(reader)?);
-                }
-                let #ident = items;
-            }
+        UsedType::Collection(_) => {
+            abort!(
+                type_name,
+                "Cannot nest vectors. Create a wrapper struct instead."
+            )
         }
         UsedType::Option(inner) => {
             quote_spanned! { ident.span() =>
