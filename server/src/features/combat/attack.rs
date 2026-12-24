@@ -34,7 +34,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::damage::{self, Dice};
-use super::wear;
+use super::wear::{self, Hits};
 use crate::casting;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{approach, fetch};
@@ -420,11 +420,11 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let now = world.steps();
     let instance = world.next_action();
     let target = attack.target;
-    let (mut dealt, mut struck) = (0, 0);
+    let (mut dealt, mut counted) = (0, Hits::default());
     let kind = if skill.casting_ms == 0 {
         let damage;
         (damage, dealt) = hits(world, uid, target, &skill);
-        struck = wear::struck(&damage);
+        counted = Hits::from(&damage);
         ActionKind::Attack {
             damage: Some(damage),
         }
@@ -443,7 +443,7 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let both = seeing_both(world, uid, target);
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
     if skill.casting_ms == 0 {
-        wear::weapon(world, uid, struck);
+        wear::weapon(world, uid, counted);
         landed(world, uid, target, &skill, dealt);
     }
     let lasts = match attack.skill {
@@ -470,7 +470,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
         return;
     };
     let (damage, dealt) = hits(world, uid, target, &skill);
-    let struck = wear::struck(&damage);
+    let counted = Hits::from(&damage);
     let end = SkillEnd::Success {
         instance,
         target,
@@ -480,7 +480,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     };
     let both = seeing_both(world, uid, target);
     world.broadcast(&both, Packet::SkillEnd(end));
-    wear::weapon(world, uid, struck);
+    wear::weapon(world, uid, counted);
     landed(world, uid, target, &skill, dealt);
 }
 
