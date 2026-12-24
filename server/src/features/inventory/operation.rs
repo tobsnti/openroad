@@ -11,7 +11,7 @@ use packets::agent::inventory::{
 };
 use packets::{Packet, SubKind};
 
-use crate::movement;
+use crate::features::movement::api as movement;
 use crate::registrar::{Body, Phases, Registrar};
 use crate::world::World;
 

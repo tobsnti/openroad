@@ -20,6 +20,7 @@ pub struct GlobalStateUpdate {
 pub struct ServerBody {
     pub unknown_byte: u8,
     #[sro_packet(list_type = "break")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub server_bodies: Vec<ServerBodyEntry>,
 }
 
@@ -27,6 +28,7 @@ pub struct ServerBody {
 pub struct ServerCord {
     pub unknown_byte: u8,
     #[sro_packet(list_type = "break")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub server_cords: Vec<ServerCordEntry>,
 }
 
@@ -76,6 +78,7 @@ pub struct GlobalStateRequest {
 pub struct ServerBodyRequest {
     pub unknown_byte: u8,
     #[sro_packet(list_type = "break")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub server_bodies: Vec<ServerBodyRequestEntry>,
 }
 
@@ -83,6 +86,7 @@ pub struct ServerBodyRequest {
 pub struct ServerCordRequest {
     pub unknown_byte: u8,
     #[sro_packet(list_type = "break")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub server_cords: Vec<ServerCordRequestEntry>,
 }
 

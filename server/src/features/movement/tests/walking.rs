@@ -1,0 +1,111 @@
+//! Walking in-process: a character asks to go somewhere and the world moves it
+//! there at its run speed.
+
+use packets::agent::prelude::{MovementRequest, MovementResponse};
+
+use super::{entered, hero};
+use crate::features::testing::{empty_shard, frames, loading, opcodes, send, steps, wire, REGION};
+use crate::refdata::RefData;
+use crate::tick::STEPS_PER_SECOND;
+use crate::world::{Event, Reason, SessionId, World};
+
+fn game() -> (World, SessionId, u32) {
+    entered(RefData::default())
+}
+
+/// A walk to (`x`, 1419) of `region`: along the line Hero stands on.
+fn to(region: u16, x: i32) -> MovementRequest {
+    MovementRequest::ToLocation {
+        region,
+        x,
+        y: 0,
+        z: 1419,
+    }
+}
+
+fn x_of(world: &World, uid: u32) -> f32 {
+    world.player(uid).unwrap().character.position.x
+}
+
+/// 150 units at 50 units a second take three seconds.
+#[test]
+fn a_character_walks_to_its_destination_at_its_run_speed() {
+    let (mut world, s, uid) = game();
+    send(&mut world, s, to(REGION, 1119));
+    let answer = MovementResponse {
+        unique_id: uid,
+        has_destination: true,
+        region: REGION,
+        x: 1119,
+        y: 0,
+        z: 1419,
+        angle: 0,
+    };
+    assert_eq!(frames(&mut world, s), [wire(answer)]);
+    steps(&mut world, 3 * STEPS_PER_SECOND - 1);
+    let left = 1119.0 - x_of(&world, uid);
+    let step = 50.0 / STEPS_PER_SECOND as f32;
+    assert!(
+        left > 0.0 && left <= step + 1e-3,
+        "one step short, {left} left"
+    );
+    steps(&mut world, 1);
+    assert_eq!(x_of(&world, uid), 1119.0);
+    assert_eq!(world.player(uid).unwrap().walk, None);
+}
+
+#[test]
+fn a_turn_stops_the_walk_and_is_answered_with_the_heading() {
+    let (mut world, s, uid) = game();
+    send(&mut world, s, to(REGION, 1119));
+    steps(&mut world, 1);
+    frames(&mut world, s);
+    send(&mut world, s, MovementRequest::ToAngle { angle: 0x4000 });
+    let turned = [&uid.to_le_bytes()[..], &[0x00, 0x01, 0x00, 0x40, 0x00]].concat();
+    assert_eq!(frames(&mut world, s), [(0xB021, turned)]);
+    let stopped = x_of(&world, uid);
+    steps(&mut world, 1);
+    assert_eq!(x_of(&world, uid), stopped);
+}
+
+/// The region east of 25000 is 25001: sector x 169 instead of 168.
+#[test]
+fn a_walk_across_the_region_border_ends_in_the_next_region() {
+    let (mut world, s, uid) = game();
+    send(&mut world, s, to(REGION + 1, 19));
+    assert_eq!(opcodes(&frames(&mut world, s)), [0xB021]);
+    // 1920 - 969 + 19 = 970 units at 50 units a second.
+    steps(&mut world, (970 * STEPS_PER_SECOND).div_ceil(50));
+    let player = world.player(uid).unwrap();
+    let at = player.character.position;
+    assert_eq!((at.region, at.x, at.z), (REGION + 1, 19.0, 1419.0));
+    assert_eq!(player.walk, None);
+}
+
+/// A refused move gets no answer, as in the original.
+#[test]
+fn a_target_off_the_grid_or_in_a_dungeon_is_refused_without_an_answer() {
+    let (mut world, s, uid) = game();
+    send(&mut world, s, to(REGION, 1921));
+    send(&mut world, s, to(0x8001, 100));
+    assert_eq!(frames(&mut world, s), []);
+    assert_eq!(world.take_events(), []);
+    assert_eq!(world.player(uid).unwrap().walk, None);
+}
+
+#[test]
+fn a_move_before_the_game_is_not_handled() {
+    let mut world = empty_shard(RefData::default(), |_| {}, vec![hero()]);
+    let s = loading(&mut world, "Hero");
+    frames(&mut world, s);
+    world.take_events();
+    send(&mut world, s, to(REGION, 1119));
+    assert_eq!(frames(&mut world, s), []);
+    let rejected = Event::Rejected {
+        session: s,
+        opcode: 0x7021,
+        len: 9,
+        reason: Reason::NotHandled,
+    };
+    assert_eq!(world.take_events(), [rejected]);
+}

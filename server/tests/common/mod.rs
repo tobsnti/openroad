@@ -213,7 +213,9 @@ impl Wire {
                     self.buf.drain(..consumed);
                 }
                 FrameStep::Incomplete => fill(&self.stream, &mut self.buf),
-                FrameStep::Corrupt => panic!("the server sent bytes that are no frame"),
+                FrameStep::Corrupt | FrameStep::TooLong { .. } => {
+                    panic!("the server sent bytes that are no frame")
+                }
             }
         }
     }
