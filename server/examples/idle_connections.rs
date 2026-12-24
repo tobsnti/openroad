@@ -3,8 +3,8 @@
 //! server in this process, opens N agent connections that complete the
 //! handshake and then wait, and prints the process's resident memory and thread
 //! count before and after, and how long accepting them took. Each connection
-//! needs about three file descriptors (client end, server end, the writer's
-//! copy); thread counts come from macOS `ps -M`:
+//! needs two file descriptors (client end, server end); thread counts come from
+//! macOS `ps -M`:
 //!
 //! `ulimit -n 8192; cargo run --release -p server --example idle_connections -- 1000`
 

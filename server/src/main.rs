@@ -297,6 +297,9 @@ impl Events {
                 let name = world.player(uid).map(|p| p.character.name.as_str());
                 self.write("player.joined", json!({"uid": uid, "name": name}));
             }
+            Event::Overflowed(session) => {
+                eprintln!("session {}: cut off, its client does not read", session.0);
+            }
             Event::Rejected {
                 session,
                 opcode,

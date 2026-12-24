@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 
 use crate::gateway::{Gateway, GatewayConnection, Shard};
+use crate::outbox::Frame;
 use crate::store::{self, AccountId, Changes, Character, Storage, Store};
 use crate::tick::STEP;
 use crate::transport::{frame, Broken, Transport};
@@ -47,6 +48,12 @@ pub const AGENT_IDLE: Duration = Duration::from_secs(60);
 /// connection is gone after [`AGENT_IDLE`].
 pub const INBOUND: usize = 256;
 
+/// Batches of frames the thread that writes a connection may have in hand: the
+/// one it is writing and the next. The frames after them wait in the session's
+/// outbox, whose bound cuts off a client that does not read
+/// ([`crate::outbox`]).
+const WRITING: usize = 2;
+
 /// The time the connections still get before each step while the world is
 /// late, a quarter of a step [S]. A world whose steps take longer than their
 /// time would otherwise not hear its clients any more.
@@ -66,6 +73,8 @@ pub struct Config {
     pub gateway_listen: SocketAddr,
     pub agent_listen: SocketAddr,
     pub handshake: Duration,
+    /// How long a client may send nothing, or take nothing of what it is sent,
+    /// before its connection is closed.
     pub gateway_idle: Duration,
     pub agent_idle: Duration,
 }
@@ -103,8 +112,8 @@ pub enum Notice {
 pub enum Why {
     /// The client closed before the handshake was done.
     Closed,
-    /// Nothing from the client in time: the handshake's deadline, or the
-    /// listener's idle time.
+    /// The client sent nothing in time, or took nothing: the handshake's
+    /// deadline, or the listener's idle time.
     Deadline,
     /// The socket failed.
     Socket(io::ErrorKind),
@@ -206,7 +215,7 @@ pub fn start(
 /// What a connection hands the simulation thread.
 enum Command {
     Connect {
-        writer: Sender<Vec<u8>>,
+        connection: Connection,
         reply: Sender<SessionId>,
     },
     Receive {
@@ -227,6 +236,26 @@ enum Command {
         reply: Sender<Option<u32>>,
     },
     Query(Box<dyn FnOnce(&mut World) + Send>),
+}
+
+/// What the simulation thread has of an agent connection.
+struct Connection {
+    stream: Arc<TcpStream>,
+    /// To the thread that writes: wire bytes, each with a clone of `writing`
+    /// that is dropped once they are written.
+    writer: Sender<(Vec<u8>, Arc<()>)>,
+    writing: Arc<()>,
+}
+
+impl Connection {
+    fn write(&self, frames: Vec<Frame>) {
+        if frames.is_empty() {
+            return;
+        }
+        let wire = frames.iter().flat_map(|f| frame(f.opcode, &f.body));
+        // A writer that is gone has a reader that reports the disconnect.
+        let _ = self.writer.send((wire.collect(), self.writing.clone()));
+    }
 }
 
 /// The storage thread: writes what the world commits, in order, so the
@@ -250,17 +279,17 @@ fn simulate(
     commits: Sender<Changes>,
     mut report: impl FnMut(&World, &Event),
 ) {
-    let mut writers: HashMap<SessionId, Sender<Vec<u8>>> = HashMap::new();
+    let mut connections: HashMap<SessionId, Connection> = HashMap::new();
     let mut due = Instant::now() + STEP;
     loop {
         let now = Instant::now();
         let until = if now < due { due } else { now + LATE_SHARE };
         match inbox.recv_timeout(due.saturating_duration_since(now)) {
             Ok(command) => {
-                apply(&mut world, &mut writers, command);
+                apply(&mut world, &mut connections, command);
                 while Instant::now() < until {
                     let Ok(command) = inbox.try_recv() else { break };
-                    apply(&mut world, &mut writers, command);
+                    apply(&mut world, &mut connections, command);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -270,36 +299,43 @@ fn simulate(
             world.step();
             due += STEP;
         }
-        for (session, writer) in &writers {
-            let frames = world.take_frames(*session);
-            let wire: Vec<u8> = frames
-                .iter()
-                .flat_map(|f| frame(f.opcode, &f.body))
-                .collect();
-            if !wire.is_empty() {
-                // A writer that is gone has a reader that reports the disconnect.
-                let _ = writer.send(wire);
+        for (session, connection) in &connections {
+            // One of the clones is the connection's own.
+            if Arc::strong_count(&connection.writing) <= WRITING {
+                connection.write(world.take_frames(*session));
             }
         }
         for changes in world.take_commits() {
             let _ = commits.send(changes);
         }
         for event in world.take_events() {
-            // Dropping the writer ends the writing thread, which closes the
-            // socket after the frames already queued.
-            if let Event::Closed(session) | Event::Overflowed(session) = event {
-                writers.remove(&session);
+            match event {
+                // The last frames go out, however much the writing thread has
+                // in hand; it closes the socket after them.
+                Event::Closed(session) => {
+                    if let Some(connection) = connections.remove(&session) {
+                        connection.write(world.take_frames(session));
+                    }
+                }
+                // The client does not read: the writing thread is stuck, and
+                // only closing the socket frees it.
+                Event::Overflowed(session) => {
+                    if let Some(connection) = connections.remove(&session) {
+                        let _ = connection.stream.shutdown(Shutdown::Both);
+                    }
+                }
+                _ => {}
             }
             report(&world, &event);
         }
     }
 }
 
-fn apply(world: &mut World, writers: &mut HashMap<SessionId, Sender<Vec<u8>>>, command: Command) {
+fn apply(world: &mut World, connections: &mut HashMap<SessionId, Connection>, command: Command) {
     match command {
-        Command::Connect { writer, reply } => {
+        Command::Connect { connection, reply } => {
             let session = world.connect();
-            writers.insert(session, writer);
+            connections.insert(session, connection);
             let _ = reply.send(session);
         }
         Command::Receive {
@@ -313,7 +349,7 @@ fn apply(world: &mut World, writers: &mut HashMap<SessionId, Sender<Vec<u8>>>, c
         }
         Command::Disconnect(session) => {
             world.disconnect(session);
-            writers.remove(&session);
+            connections.remove(&session);
         }
         Command::Online(reply) => {
             let _ = reply.send(world.online());
@@ -353,7 +389,7 @@ fn listen(listener: TcpListener, cap: usize, serve: impl Fn(TcpStream) + Send + 
 /// The handshake on this thread, then the world session: frames go to the
 /// simulation thread, and a second thread writes what it hands back.
 fn serve_agent(
-    mut stream: TcpStream,
+    stream: TcpStream,
     commands: &Sender<Command>,
     handshake: Duration,
     idle: Duration,
@@ -366,9 +402,12 @@ fn serve_agent(
         address: stream.peer_addr().ok(),
         seeds: transport.seeds(),
     };
+    let stream = Arc::new(stream);
+    let mut socket = &*stream;
     let mut session = None;
     let mut buf = [0u8; 4096];
-    if stream.write_all(&opening).is_err() {
+    // The limit holds for every write to the socket, on the writing thread too.
+    if stream.set_write_timeout(Some(idle)).is_err() || socket.write_all(&opening).is_err() {
         return;
     }
     notice(Notice::Opened(peer.clone()));
@@ -380,17 +419,17 @@ fn serve_agent(
         };
         let read = stream
             .set_read_timeout(Some(limit))
-            .and_then(|_| stream.read(&mut buf));
+            .and_then(|_| socket.read(&mut buf));
         let n = match read {
             Ok(n @ 1..) => n,
-            ended => break read_end(&ended, &transport),
+            ended => break socket_end(&ended, &transport),
         };
         let inbound = match transport.receive(&buf[..n]) {
             Ok(inbound) => inbound,
             Err(broken) => break Some(Why::Broken(broken)),
         };
-        if stream.write_all(&inbound.reply).is_err() {
-            break None;
+        if let Err(e) = socket.write_all(&inbound.reply) {
+            break socket_end(&Err(e), &transport);
         }
         if session.is_none() && transport.established() {
             session = connect(commands, &stream);
@@ -419,19 +458,24 @@ fn serve_agent(
 }
 
 /// A world session for the connection, and the thread that writes it.
-fn connect(commands: &Sender<Command>, stream: &TcpStream) -> Option<SessionId> {
-    let mut writing = stream.try_clone().ok()?;
-    let (writer, wire) = mpsc::channel::<Vec<u8>>();
+fn connect(commands: &Sender<Command>, stream: &Arc<TcpStream>) -> Option<SessionId> {
+    let (writer, wire) = mpsc::channel::<(Vec<u8>, Arc<()>)>();
+    let connection = Connection {
+        stream: stream.clone(),
+        writer,
+        writing: Arc::new(()),
+    };
     let (reply, session) = mpsc::channel();
-    commands.send(Command::Connect { writer, reply }).ok()?;
+    commands.send(Command::Connect { connection, reply }).ok()?;
     let session = session.recv().ok()?;
+    let stream = stream.clone();
     thread::spawn(move || {
-        for bytes in wire {
-            if writing.write_all(&bytes).is_err() {
+        for (bytes, _writing) in wire {
+            if (&*stream).write_all(&bytes).is_err() {
                 break;
             }
         }
-        let _ = writing.shutdown(Shutdown::Both);
+        let _ = stream.shutdown(Shutdown::Both);
     });
     Some(session)
 }
@@ -453,11 +497,11 @@ fn serve_gateway(
     };
     let mut connection = GatewayConnection::open();
     let mut buf = [0u8; 4096];
-    if stream.write_all(&opening).is_err() {
+    if stream.set_write_timeout(Some(idle)).is_err() || stream.write_all(&opening).is_err() {
         return;
     }
     notice(Notice::Opened(peer.clone()));
-    loop {
+    let why = loop {
         let limit = match transport.established() {
             true => idle,
             false => left(started, handshake),
@@ -467,17 +511,11 @@ fn serve_gateway(
             .and_then(|_| stream.read(&mut buf));
         let n = match read {
             Ok(n @ 1..) => n,
-            ended => {
-                notice_end(notice, peer, &transport, read_end(&ended, &transport));
-                return;
-            }
+            ended => break socket_end(&ended, &transport),
         };
         let inbound = match transport.receive(&buf[..n]) {
             Ok(inbound) => inbound,
-            Err(broken) => {
-                notice_end(notice, peer, &transport, Some(Why::Broken(broken)));
-                return;
-            }
+            Err(broken) => break Some(Why::Broken(broken)),
         };
         let mut wire = inbound.reply;
         for (opcode, body) in inbound.frames {
@@ -490,16 +528,21 @@ fn serve_gateway(
                 break;
             }
         }
-        if stream.write_all(&wire).is_err() || connection.closed() {
-            return;
+        if let Err(e) = stream.write_all(&wire) {
+            break socket_end(&Err(e), &transport);
         }
-    }
+        if connection.closed() {
+            break None;
+        }
+    };
+    notice_end(notice, peer, &transport, why);
 }
 
-/// Why a read that brought no frame ends the connection, if the end is worth
-/// a notice: a client may always close an established connection.
-fn read_end(read: &io::Result<usize>, transport: &Transport) -> Option<Why> {
-    match read {
+/// Why a read that brought nothing or a write that failed ends the connection,
+/// if the end is worth a notice: a client may always close an established
+/// connection.
+fn socket_end(result: &io::Result<usize>, transport: &Transport) -> Option<Why> {
+    match result {
         Err(e)
             if matches!(
                 e.kind(),
