@@ -289,11 +289,6 @@ impl CharacterDataRow {
         matches!(self.type_ids(), Some((1, 1, _, _)))
     }
 
-    /// Where the character is from, counted as in itemdata: 0 China, 1 Europe.
-    pub fn country(&self) -> u8 {
-        self.0[ChardataFields::Country].parse().unwrap_or(0)
-    }
-
     /// Monster rarity class: 0 normal, 1 champion, 3 unique, 4 giant, ...
     /// (verified against Media.pk2 characterdata: MOB_CH_TIGERWOMAN = 3).
     pub fn rarity(&self) -> u8 {
