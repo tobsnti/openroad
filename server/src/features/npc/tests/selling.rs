@@ -86,6 +86,10 @@ impl Scene {
         frames(&mut self.world, self.s)
     }
 
+    fn character(&mut self) -> &mut Character {
+        &mut self.world.player_mut(self.uid).unwrap().character
+    }
+
     fn bag(&self) -> Vec<Item> {
         self.world.player(self.uid).unwrap().character.bag.clone()
     }
@@ -159,12 +163,11 @@ fn a_sale_that_cannot_be_is_refused_with_its_code() {
     }
     assert_eq!(hero.bag(), [herbs(13, 40), keepsake]);
 
-    let c = |hero: &mut Scene| &mut hero.world.player_mut(hero.uid).unwrap().character;
     hero.sell(13, 40);
-    c(&mut hero).gold = 359;
+    hero.character().gold = 359;
     assert_eq!(hero.buy_back(0), refused(0xB168, 0x180F));
-    c(&mut hero).gold = 360;
-    c(&mut hero).bag = (13..18).map(|slot| herbs(slot, 1)).collect();
+    hero.character().gold = 360;
+    hero.character().bag = (13..18).map(|slot| herbs(slot, 1)).collect();
     assert_eq!(hero.buy_back(0), refused(0xB168, 0x1807));
 }
 
@@ -181,7 +184,6 @@ fn the_merchant_must_be_selected_and_near() {
     hero.world.select(hero.s, hero.uid);
     assert_eq!(hero.sell(13, 1), refused(0xB034, 0x1C0D));
     assert_eq!(hero.buy_back(0), refused(0xB168, 0x1C0D));
-    let player = hero.world.player_mut(hero.uid).unwrap();
-    player.character.position.x = 689.0;
+    hero.character().position.x = 689.0;
     assert_eq!(hero.sell(13, 1), refused(0xB034, 4));
 }
