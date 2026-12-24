@@ -1,0 +1,111 @@
+# Ratchets: one table per counted pattern; the count may only go down.
+# Mechanism and fields: scripts/ratchets.py. Start value = the count measured
+# the day the ratchet is added; lower `grenze` in the change that lowers the count.
+
+[[ratsche]]
+name = "split_tab"
+gruppe = "daten"
+glob = ["client/**/*.rs", "sro_textdata/**/*.rs"]
+regex = 'split\(\x27\\t\x27\)'
+grenze = 37
+ziel = 0
+herkunft = "A3 §4; KONZEPT/07 7.3.2 Nr. 1"
+pflanze = { datei = "client/src/x.rs", zeile = "let f = line.split('\\t');" }
+
+# Fensterbau: the window modules under plugins/hud, the options and system
+# panes and the intro_v2 scene (the 65 modules of A3 §3, plus whatever joins
+# them). ohne = the window shell and gauges, which are the renderer's side.
+# Text before the test module only.
+
+[[ratsche]]
+name = "rect_konstanten"
+gruppe = "ui"
+glob = ["client/src/plugins/hud/**/*.rs", "client/src/plugins/options_*.rs", "client/src/plugins/system_window.rs", "client/src/plugins/small_popup.rs", "client/src/scenes/intro_v2/**/*.rs"]
+regex = '(?:const|static)\s+[A-Z_0-9]+:\s*\(f32,\s*f32,\s*f32,\s*f32\)'
+ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
+bis_testmodul = true
+grenze = 628
+ziel = 0
+herkunft = "A3 §3 (628); KONZEPT/06 6.5.1"
+pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "const RECT: (f32, f32, f32, f32) = (1.0, 2.0, 3.0, 4.0);" }
+
+[[ratsche]]
+name = "val_px"
+gruppe = "ui"
+glob = ["client/src/plugins/hud/**/*.rs", "client/src/plugins/options_*.rs", "client/src/plugins/system_window.rs", "client/src/plugins/small_popup.rs", "client/src/scenes/intro_v2/**/*.rs"]
+regex = 'Val::Px\('
+ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
+bis_testmodul = true
+grenze = 768
+ziel = 0
+herkunft = "A3 §3 (768); KONZEPT/06 6.5.1"
+pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "left: Val::Px(1.0)," }
+
+[[ratsche]]
+name = "abs_node"
+gruppe = "ui"
+glob = ["client/src/plugins/hud/**/*.rs", "client/src/plugins/options_*.rs", "client/src/plugins/system_window.rs", "client/src/plugins/small_popup.rs", "client/src/scenes/intro_v2/**/*.rs"]
+regex = 'abs_node\('
+ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
+bis_testmodul = true
+grenze = 380
+ziel = 0
+herkunft = "A3 §3 (380); KONZEPT/06 6.5.1"
+pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "abs_node(1.0, 2.0, 3.0, 4.0)," }
+
+[[ratsche]]
+name = "bsn_fensterbau"
+gruppe = "ui"
+glob = "client/src/**/*.rs"
+regex = '\bbsn!'
+grenze = 47
+ziel = 0
+herkunft = "A3 §3 (47 Treffer in 17 Dateien); KONZEPT/06 6.5.1 Fensterbauwege"
+pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let scene = bsn! { Node };" }
+
+[[ratsche]]
+name = "get_sender_ausserhalb_netzkern"
+gruppe = "draht"
+glob = "client/src/**/*.rs"
+regex = 'get_sender\('
+ohne = ["client/src/net/**"]
+grenze = 82
+ziel = 0
+herkunft = "A3 §6; C Nachtrag 1 L-4"
+pflanze = { datei = "client/src/plugins/x.rs", zeile = "let s = conn.get_sender();" }
+
+[[ratsche]]
+name = "unreachable_in_handlern"
+gruppe = "server"
+glob = "server/src/**/*.rs"
+regex = 'unreachable!'
+bis_testmodul = true
+grenze = 18
+ziel = 0
+herkunft = "B2-architektur B1 (18 Handler mit Laufzeit-Typpruefung); KONZEPT/07 7.3.2 Nr. 7"
+pflanze = { datei = "server/src/x.rs", zeile = 'unreachable!("0x7001 decodes to X");' }
+
+# Two state machines for the same handshake: the client's and the server's.
+[[ratsche]]
+name = "handshake_automaten"
+gruppe = "draht"
+glob = ["client/**/*.rs", "server/**/*.rs", "sro_net/**/*.rs"]
+regex = 'pub enum Handshake(?:Error)?\b'
+bis_testmodul = true
+grenze = 2
+ziel = 1
+herkunft = "A4 §7 D3; PLAN M0.9"
+pflanze = { datei = "sro_net/src/x.rs", zeile = "pub enum Handshake {" }
+
+# One count per reader file: the table modules that do not derive `Row`.
+[[ratsche]]
+name = "tabellenleser"
+gruppe = "daten"
+glob = ["sro_textdata/src/*.rs", "client/src/assets/textdata/*.rs", "client/src/assets/resinfo/item_rare.rs"]
+regex = '\A(?![\s\S]*derive\([^)]*\bRow\b)'
+ohne = ["sro_textdata/src/lib.rs", "client/src/assets/textdata/mod.rs", "client/src/assets/textdata/decode.rs"]
+je_datei = true
+grenze = 36
+ziel = 1
+herkunft = "A3 §4; KONZEPT/05 5.1 (36 Einzelleser)"
+pflanze = { datei = "sro_textdata/src/x.rs", zeile = "pub fn parse(line: &str) {}" }

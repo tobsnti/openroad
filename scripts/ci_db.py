@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""`make gate db`: the Postgres tests against a throwaway local database.
+
+Starts a container from the image already on this machine (never pulls), bound to
+127.0.0.1 on a port of its own so it cannot meet a local Postgres on 5432, points
+DATABASE_URL at it, runs the ignored `pg_store` tests, and removes the container.
+
+Run: `python3 scripts/ci_db.py`
+"""
+
+import os
+import re
+import subprocess
+import sys
+import time
+
+IMAGE = "pgvector/pgvector:pg17"
+NAME = "openroad-ci-db"
+PORT = 54329
+PASSWORD = "openroad"
+TEST = ["cargo", "test", "-p", "server", "--test", "pg_store", "--", "--ignored"]
+
+
+def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
+
+
+def wait_until_ready() -> None:
+    """Ready means the final server answers on TCP; the init server only listens on a socket."""
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if docker("exec", NAME, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", check=False).returncode == 0:
+            return
+        time.sleep(0.5)
+    sys.exit(f"ci_db: {NAME} did not accept connections within 60 s")
+
+
+def main() -> int:
+    if docker("image", "inspect", IMAGE, check=False).returncode != 0:
+        sys.exit(f"ci_db: image {IMAGE} is not on this machine; this gate never pulls. Stopping.")
+    started = time.monotonic()
+    docker("rm", "-f", NAME, check=False)
+    docker(
+        "run", "-d", "--rm", "--pull=never", "--name", NAME,
+        "-p", f"127.0.0.1:{PORT}:5432",
+        "-e", f"POSTGRES_PASSWORD={PASSWORD}",
+        IMAGE,
+    )
+    try:
+        wait_until_ready()
+        print(f"ci_db: {NAME} ready on 127.0.0.1:{PORT} after {time.monotonic() - started:.1f} s", flush=True)
+        env = {**os.environ, "DATABASE_URL": f"postgres://postgres:{PASSWORD}@127.0.0.1:{PORT}/postgres"}
+        passed = 0
+        with subprocess.Popen(TEST, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as run:
+            for line in run.stdout:
+                print(line, end="", flush=True)
+                if m := re.match(r"test result: ok\. (\d+) passed", line):
+                    passed += int(m[1])
+        print(f"ci_db: {passed} passed in {time.monotonic() - started:.1f} s, exit {run.returncode}")
+        if run.returncode == 0 and passed == 0:
+            print("ci_db: no pg_store test ran; a gate that ran nothing is not green", file=sys.stderr)
+            return 1
+        return run.returncode
+    finally:
+        docker("rm", "-f", NAME, check=False)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

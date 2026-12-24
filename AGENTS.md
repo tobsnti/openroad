@@ -50,8 +50,12 @@ extra cargo invocation with different flags or features can mean another full Be
   (client tests in `plugins/`, `net/` and `scenes/` live in the binary's harness:
   `cargo test -p client --bin client <filter>`). `cargo check` is fine for a quick type check,
   but its output is not reused by `cargo build`/`cargo test`, so do not alternate the two.
-- Run `make ci` **once**, before opening the PR, not after every edit. If it fails, re-run
-  only the failing step (`make warnings`, `make test`, …) while fixing.
+- `make gate small` is the gate for every commit (`cargo check --workspace`, ratchets,
+  provenance, layers). Run `make gate full` **once**, before opening the PR: it is `make ci`
+  plus the two live smokes, it quotes every part's output, and it adds a line to `stand.tsv`.
+  It is a heavy run: start it inside the machine lock. `make gate db` runs the Postgres tests.
+  `make ci` stays as it was. If a gate fails, re-run only the failing step
+  (`make warnings`, `make test`, …) while fixing.
 - Do not add `--release`, `--all-features` or extra feature flags to routine runs: each
   combination is a separate full build of Bevy.
 - A dev-dependency must not add features to a crate Bevy also uses (see the `gltf`
@@ -87,7 +91,8 @@ extra cargo invocation with different flags or features can mean another full Be
 | **Proprietary** | "Silkroad Origin" mobile remake data | Static inspection of a user-supplied install only; never redistribute, never commit; **not** v1.188 ground truth |
 
 - `CONTRIBUTING.md` is the source of truth for this table; keep the two in step.
-- Ported code opens with a header line naming repository, commit, file and licence, and
+- Ported code opens with a header line `// Herkunft: <repository>, <commit>, <file>; Lizenz: <licence>`
+  (checked by `scripts/check_provenance.py`), and
   still keeps out what "What must not enter the repository" lists (the original's
   addresses, hooks and decompiled text, SRO_DevKit's included). A header line naming a
   class of the original takes a deliberate line in `FOREIGN_SOURCES`
