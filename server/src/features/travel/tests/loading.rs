@@ -1,5 +1,4 @@
-//! The way from the lobby into the world in-process: the character's record and
-//! what follows it.
+//! The way into the world in-process: the character's record and what follows it.
 
 use bytes::Bytes;
 use packets::agent::character_data::{
@@ -9,13 +8,30 @@ use packets::agent::character_data::{
 use packets::agent::ingame::CharacterStatsUpdate;
 use packets::agent::prelude::LobbyItem;
 
-use super::{hero, listed};
 use crate::features::testing::{
-    choosing, empty_shard, frames, join, loading, model_row, opcodes, unnumbered, wire,
+    character, choosing, empty_shard, frames, listed, loading, opcodes, unnumbered, wire,
 };
 use crate::refdata::RefData;
 use crate::store::{Character, Item, BAG_START};
 use crate::world::{Event, Phase, Reason, SessionId, World};
+
+/// Hero is stored with more HP and MP than the 346 its STR and INT of 29 make
+/// at level 10.
+fn hero() -> Character {
+    Character {
+        max_level: 12,
+        strength: 29,
+        intellect: 29,
+        hp: 489,
+        mp: 489,
+        // The seven Chinese masteries, as every captured record lists them.
+        masteries: [257, 258, 259, 273, 274, 275, 276]
+            .map(|id| (id, 0))
+            .to_vec(),
+        skills: vec![3],
+        ..character("Hero", 969.0, 1419.0)
+    }
+}
 
 /// The itemdata row of `id`: its type ids and the bounds of its durability.
 fn item_row(id: u32, tid: [u32; 4], durability: [u32; 2]) -> String {
@@ -247,39 +263,6 @@ fn every_class_of_item_goes_into_the_record() {
     let kept = &player.character;
     let kept = [&kept.equipment, &kept.avatar, &kept.bag].map(|items| unnumbered(items));
     assert_eq!(kept, [carrying.equipment, carrying.avatar, carrying.bag]);
-}
-
-#[test]
-fn only_a_character_of_the_account_enters() {
-    let mut world = empty_shard(RefData::default(), |_| {}, vec![hero()]);
-    let s = choosing(&mut world, "Hero");
-    frames(&mut world, s);
-    join(&mut world, s, "Nobody");
-    assert_eq!(frames(&mut world, s), [(0xB001, vec![0x02, 0x0B, 0x04])]);
-    assert_eq!(world.phase(s), Some(Phase::Closed));
-}
-
-/// A character whose model is no player's in the reference data, here an NPC's
-/// (1/2/2), could not be spawned as one, so its join is refused like one whose
-/// model has no row.
-#[test]
-fn a_character_whose_model_is_no_players_is_refused() {
-    let mut refdata = RefData::default();
-    refdata
-        .add_characters(&model_row(2003, [1, 2, 2], [16, 50]))
-        .unwrap();
-    let smith = Character {
-        ref_id: 2003,
-        ..hero()
-    };
-    let (mut world, s, out) = sent(refdata, smith);
-    assert_eq!(out[2..], [(0xB001, vec![0x02, 0x15, 0x04])]);
-    let refused = Event::NoRefData {
-        session: s,
-        ref_id: 2003,
-    };
-    assert_eq!(world.take_events(), [refused, Event::Closed(s)]);
-    assert_eq!(world.phase(s), Some(Phase::Closed));
 }
 
 #[test]

@@ -9,7 +9,6 @@
 
 use std::iter;
 
-use packets::agent::ingame::EntitySpeedUpdate;
 use packets::agent::prelude::{EntityEquip, EntityUnequip};
 use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
@@ -17,10 +16,11 @@ use sro_textdata::itemdata::ItemDataRow;
 use super::operation::{NOTHING_THERE, NO_ROOM, NO_SUCH_SLOT};
 use crate::durability::is_broken;
 use crate::features::combat::api as combat;
+use crate::features::movement::api::update_speeds;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, BAG_START};
 use crate::values::{self, WEAPON_SLOT};
-use crate::world::{SessionId, World};
+use crate::world::World;
 
 /// Holds a shield, or what the weapon shoots.
 const OFF_HAND_SLOT: u8 = 7;
@@ -307,29 +307,22 @@ fn carry_out(world: &mut World, uid: u32, exchanges: &[Exchange]) {
         c.equipment.retain(|worn| worn.slot != item.slot);
         c.bag.push(Item { slot, ..item });
         values::tell(world, uid);
-        tell_speeds(world, uid, item, &observers);
+        tell_speeds(world, uid, item);
     }
     for (item, slot) in put_on {
         let c = &mut world.player_mut(uid).expect("checked by change").character;
         c.equipment.push(Item { slot, ..item });
-        tell_speeds(world, uid, item, &observers);
+        tell_speeds(world, uid, item);
     }
     values::tell(world, uid);
 }
 
 /// A piece of armour came or went: the speeds of the character `uid`.
-fn tell_speeds(world: &mut World, uid: u32, item: Item, observers: &[SessionId]) {
+fn tell_speeds(world: &mut World, uid: u32, item: Item) {
     let kind = kind_of(item, world.refdata());
-    if !matches!(kind, Some(Kind::Cloth | Kind::Armour)) {
-        return;
+    if matches!(kind, Some(Kind::Cloth | Kind::Armour)) {
+        update_speeds(world, uid);
     }
-    let player = world.player(uid).expect("checked by change");
-    let speeds = EntitySpeedUpdate {
-        unique_id: uid,
-        walk_speed: player.walk_speed,
-        run_speed: player.run_speed,
-    };
-    world.broadcast(observers, Packet::EntitySpeedUpdate(speeds));
 }
 
 fn in_slot(items: &[Item], slot: u8) -> Option<Item> {

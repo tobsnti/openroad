@@ -78,7 +78,7 @@ pub(super) fn guild_mut(world: &mut World, number: u32) -> &mut Guild {
 
 /// Whether the character is the master of a guild. `character` is its id in the
 /// store.
-pub(crate) fn is_master(world: &World, character: u32) -> bool {
+pub(super) fn is_master(world: &World, character: u32) -> bool {
     let place = place_of(world, character);
     place.is_some_and(|(number, place)| guild(world, number).is_master(place))
 }

@@ -1462,7 +1462,8 @@ impl From<ObjectActionResponse> for Bytes {
 /// zero, which it is in every capture we hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DamageValue {
-    /// Wire `kind` byte: 1 = standard, 2 = critical, other = UNKNOWN outcome.
+    /// Wire `kind` byte: 1 = standard, 2 = critical, either with 4 in berserk,
+    /// other = UNKNOWN outcome.
     pub kind: u8,
     /// 24-bit on the wire; values above `0xFF_FFFF` cannot be encoded.
     pub amount: u32,
@@ -1474,16 +1475,20 @@ impl DamageValue {
     /// Wire kind for a critical hit ([U]: skrillax `combat.rs`, and the only
     /// non-1 value in our captures).
     pub const KIND_CRITICAL: u8 = 2;
+    /// Joins either of the two when the attacker is in berserk
+    /// `[F OpenVSRO, e404152d5]`.
+    pub const BERSERK: u8 = 4;
 
     pub fn is_critical(&self) -> bool {
-        self.kind == Self::KIND_CRITICAL
+        self.kind & !Self::BERSERK == Self::KIND_CRITICAL
     }
 
-    /// True for a `kind` neither of the two we have ever captured — an
+    /// True for a `kind` that is neither an ordinary nor a critical hit — an
     /// outcome the presentation layer must treat as log-only rather than as
     /// a plain hit.
     pub fn is_unknown_kind(&self) -> bool {
-        !matches!(self.kind, Self::KIND_NORMAL | Self::KIND_CRITICAL)
+        let kind = self.kind & !Self::BERSERK;
+        !matches!(kind, Self::KIND_NORMAL | Self::KIND_CRITICAL)
     }
 }
 
@@ -2719,6 +2724,9 @@ pub const STATE_KIND_COMBAT: u8 = 8;
 /// Body-state values (kind 4), from skrillax's `BodyState`. The three that
 /// hide the entity are grouped in [`body_state_is_invisible`].
 pub const BODY_STATE_NONE: u8 = 0;
+/// The minute the five points of the gauge buy (0x70A7) `[F OpenVSRO,
+/// e404152d5]`. No capture of a vSRO server has it.
+pub const BODY_STATE_BERSERK: u8 = 1;
 /// Post-resurrect invulnerability (skrillax: `Untouchable`). All three captured
 /// revives set it in the same millisecond as life→alive and clear it after
 /// 6.13–6.29 s; it occurs nowhere else in the capture
@@ -3109,11 +3117,13 @@ impl HwanActionRequest {
 ///
 /// Two things that measurement does **not** settle. The answers all come from
 /// **skrillax**, our test server, not from a vSRO one, so `3` is its refusal
-/// code and the vanilla table is `[U]`. And no captured `0xB0A7` carries
-/// `result = 1`, so the success arm — a one-byte body — is still only the
-/// handler's reading. Unlike the action codes in [`ObjectActionUpdate`]'s note
-/// (`0x3006`, `0x4004`: string ids), `3` is a small ordinal, which is one more
-/// reason not to assume it is what vSRO sends.
+/// code. The original's are 1 for fewer than five points, 3 in berserk, 4 while
+/// untouchable and 5 while transformed `[F OpenVSRO, e404152d5]`. And no
+/// captured `0xB0A7` carries `result = 1`: the original tells a success only by
+/// what changes `[F OpenVSRO, e404152d5]`, so that arm — a one-byte body — is
+/// still only the handler's reading. Unlike the action codes in
+/// [`ObjectActionUpdate`]'s note (`0x3006`, `0x4004`: string ids), these are
+/// small ordinals.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct HwanActionResponse {
     pub result: u8,
@@ -3160,7 +3170,9 @@ pub struct EntityStateUpdate {
     pub unique_id: u32,
     pub kind: u8,
     pub value: u8,
-    /// Body state 1 only: one byte more `[V original handler]`, meaning [U].
+    /// Body state 1 only: one byte more `[V original handler]`, 1 if a member
+    /// of its party is near and in berserk as well and both have a hwan level
+    /// `[F OpenVSRO, e404152d5]`.
     #[sro_packet(when = "kind == STATE_KIND_BODY && value == 1")]
     pub unk_u8_00: Option<u8>,
 }
@@ -4460,11 +4472,10 @@ mod test {
         let back: Bytes = decoded.into();
         assert_eq!(back, wire);
 
-        // same line with the outcome byte the resolver would call PARRY
-        // (never captured): it must survive the round trip as itself, not be
-        // rewritten into an ordinary hit
+        // same line with an outcome byte never captured: it must survive the
+        // round trip as itself, not be rewritten into an ordinary hit
         let mut unknown_kind = wire.to_vec();
-        unknown_kind[27] = 0x06;
+        unknown_kind[27] = 0x08;
         let unknown_kind = Bytes::from(unknown_kind);
         let decoded: ObjectActionUpdate = unknown_kind.clone().try_into().unwrap();
         let ObjectActionUpdate::Success {
@@ -4477,11 +4488,22 @@ mod test {
             panic!("unknown-outcome line did not decode as an attack");
         };
         let value = damage.entities[0].hits[0].value().unwrap();
-        assert_eq!(value.kind, 0x06);
+        assert_eq!(value.kind, 0x08);
         assert!(value.is_unknown_kind());
         assert!(!value.is_critical());
         let back: Bytes = decoded.into();
         assert_eq!(back, unknown_kind);
+    }
+
+    /// The mark of the berserk joins the kind and leaves it what it is.
+    #[test]
+    fn a_hit_in_berserk_is_an_ordinary_or_a_critical_one() {
+        let kinds = [DamageValue::KIND_NORMAL, DamageValue::KIND_CRITICAL].map(|kind| {
+            let kind = kind | DamageValue::BERSERK;
+            let value = DamageValue { kind, amount: 1 };
+            (value.is_critical(), value.is_unknown_kind())
+        });
+        assert_eq!(kinds, [(false, false), (true, false)]);
     }
 
     /// #547 — the per-hit record is a tagged record whose damage is a `u24`

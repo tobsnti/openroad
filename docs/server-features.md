@@ -13,6 +13,10 @@ The folder's files are private. What another module may use is named in `api.rs`
 (`features/npc/api.rs`), and the world, the sight and the other parts of the server that
 are no feature use nothing of a feature.
 
+One feature uses another only through that one's `api`, and the uses do not go round in a
+circle. `make features` checks both. Where a feature would use one that already needs it, a
+hook of the registrar or a type of the core takes the place of the use.
+
 ## How a module registers its handlers
 
 1. Write the handler. The type of its third parameter is the packet, and the packet fixes
@@ -95,7 +99,8 @@ r.dimension("logout", |world, uid| {
 A character has one occupation at a time: a trade, a stall, an NPC, a market search. Each
 is another module's, so each registers `occupation` with its own values and gives 0 while
 the character is not busy with it. Whether somebody else is busy a handler asks with
-`world.occupation(uid)`.
+`world.occupation(uid)`. The state of its body, such as untouchable, is given the same way as
+`body` and asked with `world.body_state(uid)`; whoever sees the character is shown it.
 
 What the client is told depends on the opcode alone (`server/data/msgfilter_antwort.tsv`):
 nothing, a code, or what the module says that handles the request
@@ -253,14 +258,20 @@ a module that name the character (`REFERENCES characters`) have to go in the fun
 that is left the store refuses the change set, and the server ends
 (`server/src/features/lobby/mod.rs`).
 
+`keep` stops the deletion before it begins: the lobby refuses to delete a character while the
+function is true for its `id`, as it is for the master of a guild
+(`server/src/features/guild/leave.rs`).
+
 ## When a monster is hurt or killed
 
 A module that has something to do then registers a function.
 
 - `on_kill`: it gets the unique ids of the character whose hit killed it and of the monster.
   The monster is still in the world, and its `hurt_by` says who took how much of its HP. That
-  is how EXP and gold are given (`server/src/reward.rs`) and how the next monster of its nest
-  comes (`server/src/features/monster/life.rs`).
+  is how EXP is given (`server/src/features/progress/kill.rs`), how the monster drops gold
+  (`server/src/features/loot/drop.rs`) and how the next one of its nest comes
+  (`server/src/features/monster/life.rs`). No order is promised between these functions. One
+  that needs an order notes the kill and acts at a later stage of the step, as the gold does.
 - `on_hurt`: it gets the damage as well, once for all the hits of an attack that the monster
   survives. That is how a monster fights back (`server/src/features/monster/fight.rs`).
 
@@ -325,5 +336,5 @@ r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<Sess
 
 A test needs no socket: it gives the world a frame with `World::receive`, lets time pass
 with `World::step` and looks at the answers with `World::take_frames`
-(`server/src/features/login/tests.rs`). `server/src/features/testing.rs` has a world with
+(`server/src/features/login/tests/`). `server/src/features/testing.rs` has a world with
 characters in the game, for a test of several players.

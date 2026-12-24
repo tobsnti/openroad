@@ -7,10 +7,10 @@ pub(crate) mod scene;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
+use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyCharacter};
 use packets::Packet;
 
-use super::npc::api::start_teleport;
+use super::travel::api::start_teleport;
 use crate::persist::ask_account;
 use crate::persist::rows::Row;
 use crate::persist::tables::ITEM_LOG;
@@ -144,6 +144,16 @@ pub(crate) fn join(world: &mut World, session: SessionId, name: &str) {
     send(world, session, CharacterJoinRequest { character_name });
 }
 
+/// The characters the lobby's answer (0xB007) in `seen` lists.
+pub(crate) fn listed(seen: &[(u16, Vec<u8>)]) -> Vec<LobbyCharacter> {
+    let (opcode, body) = seen.iter().find(|f| f.0 == 0xB007).expect("a list");
+    let answer = Packet::deserialize(*opcode, Bytes::copy_from_slice(body));
+    let Ok(Packet::CharacterSelectionActionResponse(answer)) = answer else {
+        panic!("0xB007 does not decode");
+    };
+    answer.characters.expect("a list on success").characters
+}
+
 /// The ticket the gateway would give out for the account `name`.
 pub(crate) fn ticket(world: &mut World, name: &str) -> u32 {
     let (question, account) = ask_account(name);
@@ -166,6 +176,11 @@ pub(crate) fn log_in(world: &mut World, token: u32, name: &str) -> SessionId {
     };
     send(world, session, login);
     session
+}
+
+/// The unique id of the NPC of model `ref_id`.
+pub(crate) fn npc(world: &World, ref_id: u32) -> u32 {
+    world.npcs().find(|(_, n)| n.ref_id == ref_id).unwrap().0
 }
 
 /// The character of `session` teleports to (`x`, `z`) of [`REGION`]; its new

@@ -11,6 +11,7 @@
 //! Dungeons are refused: their coordinates are outside the region grid
 //! ([`crate::walk`]).
 
+use packets::agent::ingame::{EntitySpeedUpdate, BODY_STATE_BERSERK};
 use packets::agent::prelude::{MovementPositionUpdate, MovementRequest, MovementResponse};
 use packets::region::{is_dungeon, REGION_SIZE};
 use packets::Packet;
@@ -98,6 +99,33 @@ pub(crate) fn halt(world: &mut World, uid: u32) {
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::MovementPositionUpdate(stopped));
+}
+
+/// The character `uid` goes at the speeds of its model, in berserk at twice
+/// those [F OpenVSRO, e404152d5], and whoever sees it is told them (0x30D0). For
+/// whatever changes them. A walk goes on at the new speed from where it is.
+pub(crate) fn update_speeds(world: &mut World, uid: u32) {
+    let factor = match world.body_state(uid) {
+        BODY_STATE_BERSERK => 2.0,
+        _ => 1.0,
+    };
+    let player = world.player(uid).expect("who has speeds is a player");
+    let model = world.refdata().character(player.character.ref_id);
+    let model = model.expect("the join found it");
+    let speeds = EntitySpeedUpdate {
+        unique_id: uid,
+        walk_speed: model.walk_speed * factor,
+        run_speed: model.run_speed * factor,
+    };
+    let player = world.player_mut(uid).expect("checked above");
+    (player.walk_speed, player.run_speed) = (speeds.walk_speed, speeds.run_speed);
+    if let Some(walk) = player.walk.as_mut().filter(|w| w.speed != speeds.run_speed) {
+        walk.from = in_world(player.character.position);
+        walk.speed = speeds.run_speed;
+        walk.steps = 0;
+    }
+    let observers = world.observers(uid);
+    world.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
 }
 
 /// Walks character `uid` straight toward `there` until it is `short` units

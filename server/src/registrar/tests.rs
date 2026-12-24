@@ -11,8 +11,8 @@ use packets::global::KeepAlive;
 
 use super::*;
 use crate::features::combat::api::kill;
-use crate::features::npc::api::start_teleport;
 use crate::features::testing;
+use crate::features::travel::api::start_teleport;
 use crate::refdata::RefData;
 use crate::store::{AccountId, MemoryStore};
 use crate::tick::Stage;
@@ -393,19 +393,26 @@ fn a_logout_and_a_death_interrupt_a_character() {
     assert_eq!(world.state::<Interrupted>().0, [uid, uid]);
 }
 
-/// Each occupation is another module's; the one a character has counts.
+fn is_ada(world: &World, uid: u32) -> bool {
+    let player = world.player(uid);
+    player.is_some_and(|p| p.character.name == "Ada")
+}
+
+/// Each occupation is another module's; the one a character has counts. So it
+/// is with the states of its body.
 #[test]
-fn a_character_has_the_occupation_a_module_gives_it() {
+fn a_character_has_the_occupation_and_the_body_state_a_module_gives_it() {
     let extra = |r: &mut Registrar| {
         r.dimension("occupation", |_, _| 0);
-        r.dimension("occupation", |world, uid| {
-            u8::from(world.player(uid).is_some_and(|p| p.character.name == "Ada"))
-        });
+        r.dimension("occupation", |world, uid| u8::from(is_ada(world, uid)));
+        r.dimension("body", |_, _| 0);
+        r.dimension("body", |world, uid| 2 * u8::from(is_ada(world, uid)));
     };
     let cast = ["Ada", "Bela"].map(|name| testing::character(name, 969.0, 1419.0));
     let (world, entered) = testing::shard(RefData::default(), extra, cast.to_vec());
-    let occupations = entered.iter().map(|(_, uid)| world.occupation(*uid));
-    assert_eq!(occupations.collect::<Vec<_>>(), [1, 0]);
+    let uids = entered.iter().map(|(_, uid)| *uid);
+    let given = uids.map(|uid| (world.occupation(uid), world.body_state(uid)));
+    assert_eq!(given.collect::<Vec<_>>(), [(1, 2), (0, 0)]);
 }
 
 /// The record others are shown of a character has what each module knows of it.

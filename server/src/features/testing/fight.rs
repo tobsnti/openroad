@@ -4,7 +4,7 @@
 use packets::agent::ingame::{ActionCommand, ActionTarget, ObjectActionRequest};
 use packets::Packet;
 
-use super::row;
+use super::{frames, opcodes, row, send, shard};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -99,10 +99,35 @@ pub(crate) fn armed(character: Character) -> Character {
     }
 }
 
+/// The Mangnyang at (979, 1419), where [`arena`] and [`lair`] put it.
+pub(crate) const MANGNYANG: &str = "1933\t25000\t979.0\t0.0\t1419.0\r\n";
+
+/// `hero` with the sword in the game, in a world of `refdata`: its session,
+/// its uid and the first monster's.
+pub(crate) fn against(refdata: RefData, hero: Character) -> (World, SessionId, u32, u32) {
+    let (world, cast) = shard(refdata, |_| {}, vec![armed(hero)]);
+    let monster = world.monsters().next().expect("it is placed").0;
+    (world, cast[0].0, cast[0].1, monster)
+}
+
 /// The basic attack on `target`.
 pub(crate) fn attack(target: u32) -> ObjectActionRequest {
     let target = ActionTarget::Entity { unique_id: target };
     ObjectActionRequest::Execute(ActionCommand::Attack(target))
+}
+
+/// Hero attacks the Mangnyang `mob` until it dies, within ten swings of 39
+/// steps; what its client is sent in that step.
+pub(crate) fn until_dead(world: &mut World, session: SessionId, mob: u32) -> Vec<(u16, Vec<u8>)> {
+    send(world, session, attack(mob));
+    for _ in 0..10 * 39 {
+        world.step();
+        let seen = frames(world, session);
+        if opcodes(&seen).contains(&0x30BF) {
+            return seen;
+        }
+    }
+    panic!("the Mangnyang lives");
 }
 
 /// What the client of `session` is sent over `steps` steps, read, with the

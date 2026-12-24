@@ -18,6 +18,7 @@ use crate::world::{Reason, SessionId, World};
 pub(super) fn register(r: &mut Registrar) {
     r.handle(leave, Phases::GAME);
     r.handle(expel, Phases::GAME);
+    r.keep(roster::is_master);
     r.on_erase(erased);
 }
 

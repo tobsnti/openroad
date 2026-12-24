@@ -8,10 +8,11 @@ use packets::agent::prelude::MovementRequest;
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::spawn::SpawnTables;
 
-use super::npc;
-use crate::features::npc::teleport::start;
 use crate::features::testing::fight::{arena, armed, attack};
-use crate::features::testing::{character, frames, model_row, opcodes, send, shard, steps, REGION};
+use crate::features::testing::{
+    character, frames, model_row, npc, opcodes, send, shard, steps, REGION,
+};
+use crate::features::travel::api::start_teleport as start;
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{Event, Phase, Reason, SessionId, World};

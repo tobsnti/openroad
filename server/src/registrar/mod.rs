@@ -54,6 +54,7 @@ pub struct Registrar {
     interrupts: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
+    keeps: Vec<fn(&World, u32) -> bool>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
     /// Of the states that outlive the process.
@@ -274,6 +275,13 @@ impl Registrar {
         self.kills.push(hook);
     }
 
+    /// Keeps the lobby from deleting a character for as long as `needed` is true
+    /// for its id in the store: its guild would have no master. Of several
+    /// modules one is enough.
+    pub fn keep(&mut self, needed: fn(&World, character: u32) -> bool) {
+        self.keeps.push(needed);
+    }
+
     /// Calls `hook` with a character that is gone for good after this action.
     /// Its account is not connected. The rows that a module keeps of it have to
     /// go now: with one that is left, the store refuses the change set.
@@ -417,6 +425,14 @@ impl World {
         }
     }
 
+    /// Whether a module needs the character with this id in the store, so that it
+    /// must not be deleted ([`Registrar::keep`]). For the lobby.
+    pub(crate) fn is_needed(&self, character: u32) -> bool {
+        let registrar = self.registrar();
+        let mut keeps = registrar.keeps.iter();
+        keeps.any(|needed| needed(self, character))
+    }
+
     /// Tells the modules that `character` is gone for good
     /// ([`Registrar::on_erase`]).
     pub(crate) fn erased(&mut self, character: &Character) {
@@ -452,10 +468,23 @@ impl World {
     /// What the character `uid` is busy with: the `occupation` of
     /// `server/data/msgfilter.tsv` that a module gives it, 0 for none.
     pub fn occupation(&self, uid: u32) -> u8 {
+        self.dimension("occupation", uid)
+    }
+
+    /// The state the body of the character `uid` is in, such as untouchable:
+    /// the `body` that a module gives it, 0 for none. For the sight, which shows
+    /// it, and for what follows from it.
+    pub fn body_state(&self, uid: u32) -> u8 {
+        self.dimension("body", uid)
+    }
+
+    /// What the modules give the character `uid` for a dimension of which it has
+    /// one value at a time, 0 for none.
+    fn dimension(&self, name: &str, uid: u32) -> u8 {
         let registrar = self.registrar();
         let dimensions = registrar.dimensions.iter();
-        let occupations = dimensions.filter(|(name, _)| *name == "occupation");
-        let mut values = occupations.map(|(_, value)| value(self, uid));
+        let given = dimensions.filter(|(of, _)| *of == name);
+        let mut values = given.map(|(_, value)| value(self, uid));
         values.find(|value| *value != 0).unwrap_or(0)
     }
 

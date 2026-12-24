@@ -1,11 +1,10 @@
-//! From the lobby into the world.
+//! A character comes into the world, from the lobby or from a teleport.
 //!
-//! 0x7001 names a character of the account. The answer is 0xB001, then the
-//! character record as the client reads it (0x34A5, 0x3013, 0x34A6) and the
-//! in-game time (0x3020). The client then loads the world and says so with
-//! 0x3012. Until then the session gets no other frame: a chat or notice frame
-//! in that window crashes the original client, whose chat path reads the
-//! guild window before it exists [V original handler].
+//! Its client is sent the character record (0x34A5, 0x3013, 0x34A6) and the
+//! in-game time (0x3020). It then loads the world and says so with 0x3012.
+//! Until then the session gets no other frame: a chat or notice frame in that
+//! window crashes the original client, whose chat path reads the guild window
+//! before it exists [V original handler].
 //!
 //! The record is built from the stored character. What the store does not
 //! hold yet is set to what a character without it carries in the 243 captured
@@ -17,14 +16,13 @@ use packets::agent::character_data::{
     ParsedCharacterInfo, PlayerExtras,
 };
 use packets::agent::prelude::{
-    CelestialPosition, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
-    CharacterJoinRequest, CharacterJoinResponse, GameReady,
+    CelestialPosition, CharacterDataBegin, CharacterDataBody, CharacterDataEnd, GameReady,
 };
 use packets::Packet;
 
 use crate::clock::{game_time, server_time, unix_now};
-use crate::features::lobby::api as lobby;
-use crate::held::{held_item, report_unknown, report_unwritable};
+use crate::features::berserk::api as berserk;
+use crate::held::{held_item, report_unwritable};
 use crate::refdata::{CharacterRef, RefData};
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
@@ -33,58 +31,7 @@ use crate::values;
 use crate::world::{Event, Phase, Player, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
-    r.handle(join, Phases::LOBBY);
     r.handle(game_ready, Phases::JOINING);
-}
-
-const DELETED: u16 = 0x402;
-/// The account has no character of the name.
-const NO_SUCH_CHARACTER: u16 = 0x40B;
-/// "Login failed" with the code appended [V original handler].
-const LOGIN_FAILED: u16 = 0x415;
-
-/// 0x7001.
-fn join(
-    world: &mut World,
-    session: SessionId,
-    request: CharacterJoinRequest,
-) -> Result<(), Reason> {
-    let Some(Phase::Lobby(account)) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
-    let named = world
-        .characters(session)
-        .find(|c| c.name == request.character_name)
-        .cloned();
-    let Some(mut character) = named else {
-        refuse(world, session, NO_SUCH_CHARACTER);
-        return Ok(());
-    };
-    if lobby::is_deleted(world, character.id) {
-        refuse(world, session, DELETED);
-        return Ok(());
-    }
-    let Some(speeds) = world.refdata().character(character.ref_id) else {
-        let ref_id = character.ref_id;
-        world.report(Event::NoRefData { session, ref_id });
-        refuse(world, session, LOGIN_FAILED);
-        return Ok(());
-    };
-    // A stored HP or MP above the maximum, as the bench's 1000 at level 10,
-    // enters as the maximum (decision 0025 E2).
-    let (max_hp, max_mp) = values::maxima(&character);
-    (character.hp, character.mp) = (character.hp.min(max_hp), character.mp.min(max_mp));
-    let worn = character.equipment.iter().map(|item| item.ref_id);
-    let avatar = character.avatar.iter().map(|item| item.ref_id);
-    let carried = character.bag.iter().map(|item| item.ref_id);
-    report_unknown(world, session, worn.chain(avatar).chain(carried));
-    let joined = CharacterJoinResponse {
-        result: 1,
-        error: None,
-    };
-    world.send(session, Packet::CharacterJoinResponse(joined));
-    load(world, session, account, character, speeds);
-    Ok(())
 }
 
 /// The character comes into the world under a new unique id, and its client is
@@ -98,7 +45,8 @@ pub(crate) fn load(
     speeds: CharacterRef,
 ) {
     let uid = world.next_uid();
-    let info = record(&character, uid, speeds, account, world.refdata());
+    let points = berserk::points(world, character.id);
+    let info = record(&character, points, uid, speeds, account, world.refdata());
     let player = Player {
         session,
         character,
@@ -160,18 +108,9 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
     Ok(())
 }
 
-/// The original ends the session of whom it refuses [F OpenVSRO, e404152d5].
-fn refuse(world: &mut World, session: SessionId, code: u16) {
-    let refused = CharacterJoinResponse {
-        result: 2,
-        error: Some(code),
-    };
-    world.send(session, Packet::CharacterJoinResponse(refused));
-    world.enter(session, Phase::Closed);
-}
-
 fn record(
     c: &Character,
+    berserk_points: u8,
     uid: u32,
     speeds: CharacterRef,
     account: AccountId,
@@ -189,11 +128,11 @@ fn record(
         gold: c.gold,
         skill_points: c.skill_points,
         stat_points: c.stat_points,
-        // No berserk points, auto-invest or PK record yet.
-        berserk_points: 0,
+        berserk_points,
         unk_u32: 0, // 243 of 243
         hp: c.hp,
         mp: c.mp,
+        // No auto-invest or PK record yet.
         auto_invest_exp: 0,
         daily_pk: 0,
         total_pk: 0,

@@ -14,7 +14,7 @@ use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::npcpos::NpcPos;
-use sro_textdata::shops::{ShopCurrency, ShopTable};
+use sro_textdata::shops::{ShopCurrency, ShopTab, ShopTable};
 use sro_textdata::siegefortress::Fortress;
 use sro_textdata::skilldata::{SkillData, SkillDataRow};
 use sro_textdata::spawn::SpawnTables;
@@ -261,18 +261,18 @@ impl RefData {
         Ok(())
     }
 
-    /// What NPC `npc`'s store sells for gold at tab `tab` (counted across its
-    /// pages, as the buy request counts) and slot `slot`. Goods sold at a plus
-    /// or for no gold, or whose item the user's itemdata lacks, are not sold
-    /// here.
-    pub fn shop_good(&self, npc: u32, tab: u8, slot: u8) -> Option<Good> {
+    /// Tab `tab` of NPC `npc`'s store, counted across its pages, as the buy
+    /// request counts.
+    pub fn shop_tab(&self, npc: u32, tab: u8) -> Option<&ShopTab> {
         let layout = self.shops.get(self.row(npc)?.code_name())?;
         let mut tabs = layout.pages.iter().flat_map(|page| &page.tabs);
-        let good = tabs
-            .nth(usize::from(tab))?
-            .goods
-            .iter()
-            .find(|good| good.slot == slot)?;
+        tabs.nth(usize::from(tab))
+    }
+
+    /// What slot `slot` of `tab` sells for gold. Goods sold at a plus or for no
+    /// gold, or whose item the user's itemdata lacks, are not sold here.
+    pub fn shop_good(&self, tab: &ShopTab, slot: u8) -> Option<Good> {
+        let good = tab.goods.iter().find(|good| good.slot == slot)?;
         if good.currency != ShopCurrency::Gold || good.opt_level != 0 {
             return None;
         }
@@ -737,7 +737,8 @@ mod tests {
             besides: Vec::new(),
             per_piece,
         };
-        let sold = [5, 6, 7].map(|slot| data.shop_good(2005, 0, slot));
+        let tab = data.shop_tab(2005, 0).unwrap();
+        let sold = [5, 6, 7].map(|slot| data.shop_good(tab, slot));
         let expected = [
             Some(good(11, 60, false)),
             Some(good(3800, 10, true)),

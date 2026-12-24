@@ -894,8 +894,8 @@ fn potion_seller() -> RefData {
     refdata
 }
 
-/// With 100 gold and one MP potion in slot 13, a buy before the store is open
-/// (a talk with option 01) is not answered. Two potions cost 120, more than
+/// With 100 gold and one MP potion in slot 13, a buy before the seller is
+/// selected is refused with 0x1C0D. Two potions cost 120, more than
 /// the 100, and are refused with 0x180F. Then one MP potion of tab 0, slot 5
 /// is bought as the vSRO server sells: the new gold (0x304E, 40) before the
 /// buy (0xB034), the potion in its own stack in slot 14, the first free one
@@ -926,12 +926,10 @@ fn a_potion_is_bought_and_a_second_without_the_gold_is_refused() {
         }))
     };
     send(world, s, buy(1));
-    assert!(frames(world, s).is_empty(), "no store is open yet");
-    let open = TalkRequest {
-        unique_id: seller,
-        talk_flag: 0x01,
-    };
-    send(world, s, Packet::TalkRequest(open));
+    let nobody = (0xB034, Bytes::from_static(&[0x02, 0x0D, 0x1C]));
+    assert_eq!(frames(world, s), vec![nobody]);
+    let select = SelectEntityRequest { unique_id: seller };
+    send(world, s, Packet::SelectEntityRequest(select));
     frames(world, s);
     let refused = (0xB034, Bytes::from_static(&[0x02, 0x0F, 0x18]));
     send(world, s, buy(2));
@@ -999,7 +997,8 @@ fn an_open_store_holds_the_character() {
         quantity: 1,
         npc_unique_id: seller,
     });
-    assert_eq!(ask(world, Packet::InventoryOperationRequest(buy)), []);
+    let dead = frame(0xB034, &[2, 2, 0]);
+    assert_eq!(ask(world, Packet::InventoryOperationRequest(buy)), dead);
 }
 
 /// A pet's scroll, bought and never summoned, stays in the bag over a teleport
@@ -1019,11 +1018,8 @@ fn a_bought_pet_scroll_is_carried_through_a_teleport_and_a_new_login() {
     let (s, hero) = enter(&mut shard);
     let world = &mut shard.0;
     let seller = uid_of(world, 2005);
-    let open = TalkRequest {
-        unique_id: seller,
-        talk_flag: 0x01,
-    };
-    send(world, s, Packet::TalkRequest(open));
+    let select = SelectEntityRequest { unique_id: seller };
+    send(world, s, Packet::SelectEntityRequest(select));
     let buy = InventoryOperationRequest::Buy(StoreBuyRequest {
         tab: 0,
         slot: 0,

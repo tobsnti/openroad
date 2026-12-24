@@ -1,15 +1,15 @@
-//! The lobby (0x7007): what a player does with the characters of the account
-//! before one of them comes into the game. It lists them, asks whether a name
-//! is free, makes a new one, deletes one and takes that back.
+//! The lobby: what a player does with the characters of the account (0x7007)
+//! before one of them comes into the game (0x7001). It lists them, asks whether
+//! a name is free, makes a new one, deletes one and takes that back.
 //!
 //! The names of all characters and the deletions are in memory. So each request
 //! is answered at once, and no two characters can get the same name. The
 //! original has to ask its database, and refuses what comes meanwhile (0x40E)
 //! [F OpenVSRO, e404152d5].
 
-pub(crate) mod api;
 mod creation;
 mod deletion;
+mod join;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -24,9 +24,13 @@ use crate::tick::Stage;
 use crate::world::{Phase, Reason, SessionId, World};
 use tables::Lobby;
 
+/// The account has no character of the name.
+const NO_SUCH_CHARACTER: u16 = 0x40B;
+
 pub(crate) fn register(r: &mut Registrar) {
     r.persist::<Lobby>("lobby", &[include_str!("migrations/0001_deletions.sql")]);
     r.handle(manage, Phases::LOBBY);
+    r.handle(join::join, Phases::LOBBY);
     r.timer(Stage::Timers, deletion::erase_due);
     r.on_erase(forget);
 }
