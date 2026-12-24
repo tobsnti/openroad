@@ -312,7 +312,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0x7034` | InventoryOperationRequest | C→S | wired |  |
 | `0xB034` | InventoryOperationResponse | S→C | wired |  |
 | `0x3036` | PlayerPickupAnimation | S→C | wired |  |
-| `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes — the trailing byte is read only when `ref_id` is TypeID 3.1.x |
+| `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes: the last one is the item's enhancement (+N), and the original reads it only when `ref_id` is TypeID 3.1.x. 24 captured frames carry 0, 1, 2, 3 and 5; 13 of them could be checked against an inventory or spawn record, and all 13 agree `[V capture, peer vSRO]` |
 | `0x3039` | EntityUnequip | S→C | wired |  |
 | `0x3052` | InventoryItemDurabilityUpdate | S→C | wired | capture-verified, 5 bytes |
 | `0x3040` | InventoryItemUpdate | S→C | wired | **byte 1 is a bitmask, not an updateType** — 8 bit-gated blocks, source-verified from ; the shipped struct models 2 of 8 |

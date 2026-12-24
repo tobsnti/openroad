@@ -18,6 +18,7 @@ use packets::agent::prelude::{
     InventoryOperationResult, ItemUseResponse, CAPACITY_BAG_INVENTORY,
 };
 
+use crate::assets::bmt::sheen::ShineColor;
 use crate::assets::bsr::resource::SroResource;
 use crate::commands::SkeletonBinding;
 use crate::plugins::dynamic_resource_loader::{
@@ -479,12 +480,7 @@ pub fn on_entity_equip(
 ) {
     for msg in reader.read() {
         // 0x3038 is broadcast for everyone in range; resolve the local
-        // player first, then nearby remote players by NetworkId. The packet
-        // carries no opt level (capture-verified: 10 bytes,
-        // uid|slot|ref|one_handed) — the local player's +N tier resolves
-        // later from the settled inventory slot; remote players' tier is
-        // UNKNOWN on a live equip, so they get no +N shine/flare until
-        // respawn (the spawn record does carry opt levels).
+        // player first, then nearby remote players by NetworkId.
         let local = player
             .single()
             .ok()
@@ -517,9 +513,8 @@ pub fn on_entity_equip(
         //
         // The outgoing item is read from the local player's `Inventory`, which
         // still holds it at this moment — the 0x3038 equip precedes the 0xB034
-        // move that fills the slot, the same ordering `AttachmentShine::EquipSlot`
-        // and `AttachmentRareAura::gate` already depend on. That is why this
-        // needs no separate slot->attachment bookkeeping.
+        // move that fills the slot. That is why this needs no separate
+        // slot->attachment bookkeeping.
         //
         // Remote players have no `Inventory`, so their swaps keep the old piece
         // until they respawn into view. The wire gives us nothing to identify it
@@ -554,38 +549,24 @@ pub fn on_entity_equip(
                 ChildOf(entity),
                 Name::from(format!("item {}", item_row.code_name())),
             ));
-            // +N enhancement glow: EntityEquip carries no opt level, and the
-            // 0x3038 equip precedes the 0xB034 move that fills the slot, so
-            // the local player's tier is resolved later from the settled
-            // equipment slot (weapons only — attach filters skeleton-less
-            // items). Remote players have no Inventory to resolve against.
-            if is_local {
-                item.insert(AttachmentShine::EquipSlot {
-                    slot: msg.slot,
-                    ref_id: msg.ref_id,
-                });
+            // +N glow, rare ("Seal of …") aura and +8 enchant flare, by the
+            // rules of the spawn-time attach
+            // (`game_scene::attach_character_equipment`).
+            let opt_level = msg.opt_level.unwrap_or(0);
+            if let Some(tier) = ShineColor::for_opt_level(opt_level) {
+                item.insert(AttachmentShine(tier));
             }
-            // Rare ("Seal of …") aura + +8 enchant flare, same gate as the
-            // spawn-time attach (game_scene::attach_character_equipment):
-            // ItemRare.txt rows (min_opt None) need only rarity and attach
-            // immediately; ItemOptionEfp.txt rows (min_opt) can't read the
-            // opt level yet — local equips carry the slot gate and resolve
-            // once the 0xB034 move settles (AttachmentRareAura::gate);
-            // remote equips drop them (opt UNKNOWN, see above).
             let auras: Vec<_> = rare_effects
                 .get(item_row.code_name())
                 .iter()
                 .filter(|a| match a.min_opt {
-                    Some(_) => is_local,
+                    Some(min) => opt_level >= min,
                     None => item_row.is_rare(),
                 })
                 .cloned()
                 .collect();
             if !auras.is_empty() {
-                item.insert(AttachmentRareAura {
-                    auras,
-                    gate: is_local.then_some((msg.slot, msg.ref_id)),
-                });
+                item.insert(AttachmentRareAura { auras });
             }
         }
     }
@@ -691,6 +672,7 @@ pub fn on_entity_unequip(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
     use crate::plugins::hud::window_smoke::hud_app;
     use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
     use bevy::input::ButtonState;
@@ -715,6 +697,41 @@ mod test {
             app.world().resource::<InventoryState>().open,
             "the inventory key opened nothing"
         );
+    }
+
+    /// Another player takes up a +5 weapon, and it glows in the colour of +5.
+    /// Nobody here knows that player's inventory: the level comes with the
+    /// frame. The values are those of a captured one (vSRO, 2026-08-27).
+    #[test]
+    fn a_weapon_another_player_takes_up_glows_by_its_level() {
+        let mut fields = vec![String::new(); 53];
+        fields[52] = "item\\weapon.bsr".to_string(); // the 3d resource
+        let items = ItemData([(4057, ItemDataRow(fields))].into());
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<SroResource>()
+            .insert_resource(ClientItemData::from_data(items))
+            .init_resource::<ClientRareEffects>()
+            .add_message::<EntityEquip>()
+            .add_systems(Update, on_entity_equip);
+        let other = app
+            .world_mut()
+            .spawn((NetworkId(205166), RemoteEntity::Player))
+            .id();
+        app.world_mut().write_message(EntityEquip {
+            unique_id: 205166,
+            slot: 6,
+            ref_id: 4057,
+            opt_level: Some(5),
+        });
+        app.update();
+
+        let mut weapons = app.world_mut().query::<(&ChildOf, &AttachmentShine)>();
+        let glows: Vec<_> = weapons
+            .iter(app.world())
+            .map(|(owner, shine)| (owner.parent(), shine.0))
+            .collect();
+        assert_eq!(glows, [(other, ShineColor::Pink)]);
     }
 
     /// A player holding one stack of `count` potions in slot 13.

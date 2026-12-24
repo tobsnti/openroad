@@ -505,7 +505,7 @@ pub(super) fn attach_equipment(
             Name::from(format!("item {}", item_row.code_name())),
         ));
         if let Some(color) = plus.and_then(ShineColor::for_opt_level) {
-            attachment.insert(AttachmentShine::Tier(color));
+            attachment.insert(AttachmentShine(color));
         }
     }
 }
