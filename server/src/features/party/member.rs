@@ -21,7 +21,7 @@ const WORLD_AND_LAYER: u32 = 0x0001_0001;
 const NO_JOB: u8 = 4;
 
 /// The JID of the character `uid`, in the game: its account's id, as its own
-/// record tells its client ([`crate::join`]). The captured JIDs are the peer's
+/// record tells its client (`features/login/join.rs`). The captured JIDs are the peer's
 /// small account numbers [V capture, peer vSRO].
 pub(super) fn jid(world: &World, uid: u32) -> Option<u32> {
     match world.phase(world.session_of(uid)?)? {

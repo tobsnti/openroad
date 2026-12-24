@@ -15,8 +15,6 @@ mod features;
 mod filter;
 pub mod gateway;
 mod held;
-mod join;
-mod lobby;
 pub mod monster;
 pub mod outbox;
 pub mod persist;
