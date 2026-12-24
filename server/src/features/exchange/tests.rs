@@ -2,66 +2,18 @@
 //! again byte for byte (packet_dump/admin6 is A, admin4 is B), and the rules
 //! around them, which are the original's [F OpenVSRO, 3fd41c714].
 
-use std::ops::Range;
-
 use bytes::Bytes;
 
 use super::state::Trades;
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{arena, armed, attack};
-use crate::features::testing::{
-    character, enter, frames, opcodes, row, send, shard, steps, teleport, unnumbered,
+use crate::features::testing::scene::{
+    item, itemdata, with_bag, Scene, BLADE, BOLTS, POTION, RARE_BLADE, TRADE_GOOD,
 };
-use crate::refdata::RefData;
-use crate::store::{Character, Item};
-use crate::world::{SessionId, World};
-
-/// A stack of one potion, a blade, a rarer blade and a stack of 19 bolts, as
-/// the two traders held them, and a trade good, which cannot be traded: their
-/// refs, type ids, CanTrade and durability in the user's itemdata.
-pub(super) const POTION: u32 = 4;
-pub(super) const BLADE: u32 = 0x6B;
-const RARE_BLADE: u32 = 0xFD4;
-pub(super) const BOLTS: u32 = 0x288F;
-pub(super) const TRADE_GOOD: u32 = 2147;
-const ITEMS: [(u32, [&str; 4], &str, &str); 5] = [
-    (POTION, ["3", "3", "1", "1"], "1", "0"),
-    (BLADE, ["3", "1", "6", "3"], "1", "65"),
-    (RARE_BLADE, ["3", "1", "6", "3"], "1", "79"),
-    (BOLTS, ["3", "3", "4", "2"], "1", "0"),
-    (TRADE_GOOD, ["3", "3", "8", "1"], "0", "0"),
-];
-
-pub(super) fn itemdata() -> RefData {
-    let rows = ITEMS.map(|(ref_id, [a, b, c, d], can_trade, durability)| {
-        let id = ref_id.to_string();
-        let type_ids = [(9, a), (10, b), (11, c), (12, d)];
-        let rest = [
-            (1, &*id),
-            (16, can_trade),
-            (63, durability),
-            (64, durability),
-        ];
-        row(161, &[&type_ids[..], &rest[..]].concat())
-    });
-    let mut refdata = RefData::default();
-    refdata.add_items(&rows.join("\n")).unwrap();
-    refdata
-}
-
-pub(super) fn item(slot: u8, ref_id: u32, count: u16) -> Item {
-    Item::new(slot, ref_id, count)
-}
-
-fn with_bag(name: &str, gold: u64, filled: Range<u8>, held: &[Item]) -> Character {
-    let own = |slot: &u8| held.iter().all(|item| item.slot != *slot);
-    let filler = filled.filter(own).map(|slot| item(slot, POTION, 9));
-    Character {
-        gold,
-        bag: filler.chain(held.iter().copied()).collect(),
-        ..character(name, 969.0, 1419.0)
-    }
-}
+use crate::features::testing::{
+    character, enter, frames, opcodes, send, shard, steps, teleport, unnumbered,
+};
+use crate::store::Character;
 
 /// Ada and Bela are the two of 2026-08-20: their gold, what they traded, and
 /// the first free slots of their bags, 46 and 65. Cleo and Dora stand by.
@@ -74,12 +26,6 @@ fn cast() -> Vec<Character> {
         with_bag("Cleo", 500, 13..15, &[]),
         with_bag("Dora", 500, 13..15, &[]),
     ]
-}
-
-/// A world and the characters in it. A script names them A, B, C and D.
-struct Scene {
-    world: World,
-    who: Vec<(SessionId, u32)>,
 }
 
 fn scene() -> Scene {
@@ -99,87 +45,6 @@ const A: usize = 0;
 const B: usize = 1;
 const C: usize = 2;
 const D: usize = 3;
-
-impl Scene {
-    /// Plays `script`: `A> 7082` is a frame from the client of A, and the `<`
-    /// lines behind it are all that it makes the server send, for each client
-    /// in this order. `{B}` stands for the unique id of B.
-    fn play(&mut self, script: &str) {
-        let mut lines = script.lines().map(str::trim).filter(|l| !l.is_empty());
-        let mut line = lines.next();
-        while let Some(request) = line {
-            let (name, frame) = request.split_once("> ").expect("a request");
-            let frame = self.bytes(frame);
-            let (opcode, body) = frame.split_at(2);
-            let opcode = u16::from_be_bytes([opcode[0], opcode[1]]);
-            let session = self.who["ABCD".find(name).expect("a name")].0;
-            self.world
-                .receive(session, opcode, Bytes::copy_from_slice(body));
-            let mut told = Vec::new();
-            line = lines.next();
-            while let Some(answer) = line.filter(|line| line.contains("< ")) {
-                told.push(answer);
-                line = lines.next();
-            }
-            self.told(&told.join("\n"), request);
-        }
-    }
-
-    /// Checks that `told`, the `<` lines of a script, is all that the clients
-    /// were sent since the last check.
-    fn told(&mut self, told: &str, after: &str) {
-        for (name, (session, _)) in "ABCD".chars().zip(self.who.clone()) {
-            let own = format!("{name}< ");
-            let own = told
-                .lines()
-                .filter_map(|line| line.trim().strip_prefix(&own));
-            let expected: Vec<Vec<u8>> = own.map(|frame| self.bytes(frame)).collect();
-            let sent = frames(&mut self.world, session).into_iter();
-            let sent: Vec<Vec<u8>> = sent
-                .map(|(opcode, body)| [&opcode.to_be_bytes()[..], &body].concat())
-                .collect();
-            assert_eq!(hex(&sent), hex(&expected), "{name} after `{after}`");
-        }
-    }
-
-    /// The opcode, high byte first, and the body of a frame in a script.
-    fn bytes(&self, frame: &str) -> Vec<u8> {
-        let mut frame = frame.to_owned();
-        for (name, (_, uid)) in "ABCD".chars().zip(&self.who) {
-            let uid = hex(&[uid.to_le_bytes().to_vec()]).remove(0);
-            frame = frame.replace(&format!("{{{name}}}"), &uid);
-        }
-        frame.retain(|c| !c.is_whitespace());
-        let digits = (0..frame.len()).step_by(2);
-        digits
-            .map(|at| u8::from_str_radix(&frame[at..at + 2], 16).expect("hex"))
-            .collect()
-    }
-
-    fn character(&self, at: usize) -> &Character {
-        &self.world.player(self.who[at].1).unwrap().character
-    }
-
-    fn character_mut(&mut self, at: usize) -> &mut Character {
-        let uid = self.who[at].1;
-        &mut self.world.player_mut(uid).unwrap().character
-    }
-
-    /// Bag, by slot, and gold of everybody.
-    fn held(&self) -> Vec<(Vec<Item>, u64)> {
-        let held = |at| {
-            let mut bag = self.character(at).bag.clone();
-            bag.sort_by_key(|item| item.slot);
-            (bag, self.character(at).gold)
-        };
-        (0..self.who.len()).map(held).collect()
-    }
-}
-
-fn hex(frames: &[Vec<u8>]) -> Vec<String> {
-    let hex = |frame: &Vec<u8>| frame.iter().map(|b| format!("{b:02x}")).collect();
-    frames.iter().map(hex).collect()
-}
 
 /// The whole trade, from the question to both 0x3087 and the requests A sent
 /// behind it, in the captured bytes. The one difference: the captured blade of

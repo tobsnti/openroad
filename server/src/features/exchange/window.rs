@@ -13,10 +13,11 @@ use packets::agent::inventory::{
 };
 use packets::Packet;
 
-use super::deal::{hand_over, NOTHING_OFFERED, NOT_POSSIBLE};
 use super::state::{Side, Trades, WRONG_STEP};
 use super::{asked, end, tell, tell_both, CALLED_OFF};
-use crate::features::inventory::api::{operation, NOTHING_THERE, NO_SUCH_SLOT};
+use crate::features::inventory::api::{
+    hand_over, operation, NOTHING_OFFERED, NOTHING_THERE, NOT_POSSIBLE, NO_SUCH_SLOT,
+};
 use crate::held::held_item;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};

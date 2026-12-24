@@ -1,10 +1,13 @@
 //! The open trades and what each trader may do when [F OpenVSRO, 3fd41c714]:
 //! it puts items and gold into its offer, locks it, and agrees once both offers
-//! are locked. With the second yes they change hands ([`super::deal`]).
+//! are locked. With the second yes they change hands ([`hand_over`]).
+//!
+//! [`hand_over`]: crate::features::inventory::api::hand_over
 //!
 //! An offer only names what its owner gives; everything stays in the bags until
 //! then. So a trade can end at any step, and nobody has lost or gained.
 
+use crate::features::inventory::api::Offer;
 use crate::store::Item;
 
 /// The most items one offer holds [F OpenVSRO, 3fd41c714].
@@ -22,14 +25,6 @@ const OFFER_EMPTY: u16 = 0x1824;
 const ALREADY_OFFERED: u16 = 0x182D;
 const NO_ROOM_AT_PARTNER: u16 = 0x1836;
 
-/// What a trader gives if the trade completes.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Offer {
-    /// As they lie in its bag. The wire numbers them by their place here.
-    pub items: Vec<Item>,
-    pub gold: u64,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Open,
@@ -40,6 +35,8 @@ enum Step {
 /// A trader.
 pub(super) struct Side {
     pub uid: u32,
+    /// What it gives if the trade completes. The wire numbers the items by
+    /// their place here.
     offer: Offer,
     step: Step,
 }

@@ -5,21 +5,27 @@
 use packets::agent::ingame::CharacterPointsUpdate;
 use packets::Packet;
 
-use super::state::Offer;
-use super::tell;
 use crate::store::{Character, Item};
 use crate::world::World;
 
 // Why a deal is refused [F OpenVSRO, 3fd41c714].
-pub(super) const NOTHING_OFFERED: u16 = 0x1823;
+pub(crate) const NOTHING_OFFERED: u16 = 0x1823;
 /// An offered item is not in the bag as it was offered, the bag has no room
 /// for what the partner gives, or the gold does not cover the offer.
-pub(super) const NOT_POSSIBLE: u16 = 0x1841;
+pub(crate) const NOT_POSSIBLE: u16 = 0x1841;
+
+/// What a character gives in a trade, or for what it buys of another one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Offer {
+    /// As they lie in its bag.
+    pub items: Vec<Item>,
+    pub gold: u64,
+}
 
 /// Each of the two characters gets what the other offers for its own, or
 /// nothing changes. Whose gold is another now is told how much it has; that
 /// who paid and got the same is not told is [U].
-pub(super) fn hand_over(world: &mut World, parties: &[(u32, Offer); 2]) -> Result<(), u16> {
+pub(crate) fn hand_over(world: &mut World, parties: &[(u32, Offer); 2]) -> Result<(), u16> {
     let [(a, from_a), (b, from_b)] = parties;
     let (Some(one), Some(other)) = (world.player(*a), world.player(*b)) else {
         return Err(NOT_POSSIBLE);
@@ -34,7 +40,9 @@ pub(super) fn hand_over(world: &mut World, parties: &[(u32, Offer); 2]) -> Resul
                 amount: holding.gold,
                 display: 0,
             };
-            tell(world, uid, Packet::CharacterPointsUpdate(gold));
+            if let Some(session) = world.session_of(uid) {
+                world.send(session, Packet::CharacterPointsUpdate(gold));
+            }
         }
     }
     Ok(())
@@ -42,13 +50,13 @@ pub(super) fn hand_over(world: &mut World, parties: &[(u32, Offer); 2]) -> Resul
 
 /// The part of a character a deal changes.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Holding {
+pub(crate) struct Holding {
     pub bag: Vec<Item>,
     pub gold: u64,
 }
 
 /// What `a` and `b` hold once each has the other's offer in place of its own.
-pub(super) fn settle(
+pub(crate) fn settle(
     (a, from_a): (&Character, &Offer),
     (b, from_b): (&Character, &Offer),
 ) -> Result<[Holding; 2], u16> {

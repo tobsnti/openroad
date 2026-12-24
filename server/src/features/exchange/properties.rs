@@ -13,10 +13,9 @@ use proptest::prelude::*;
 use proptest::sample::subsequence;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
 
-use super::deal::{settle, NOTHING_OFFERED, NOT_POSSIBLE};
-use super::state::Offer;
-use super::tests::{item, itemdata, BLADE, BOLTS, POTION, TRADE_GOOD};
 use crate::features::combat::api::kill;
+use crate::features::inventory::api::{settle, Offer, NOTHING_OFFERED, NOT_POSSIBLE};
+use crate::features::testing::scene::{item, itemdata, BLADE, BOLTS, POTION, TRADE_GOOD};
 use crate::features::testing::{character, enter, frames, shard, steps, teleport};
 use crate::store::{Character, Item, BAG_START};
 use crate::world::{SessionId, World};

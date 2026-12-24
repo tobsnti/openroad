@@ -2,6 +2,7 @@
 //! and moves it, puts it on and takes it off (0x7034 op 0).
 
 pub(crate) mod api;
+mod deal;
 mod moving;
 mod operation;
 #[cfg(test)]
