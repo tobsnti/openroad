@@ -37,6 +37,7 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB0F1, "GuildDisbandAck"),
     (0xB0F2, "GuildLeaveAck"),
     (0xB0F6, "GuildDonateAck"),
+    (0xB0F8, "GuildJoinAck"),
     (0xB0F9, "GuildNoticeEditAck"),
     (0xB0FA, "GuildPromoteAck"),
     (0xB104, "GuildPermissionUpdateAck"),

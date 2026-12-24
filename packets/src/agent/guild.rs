@@ -335,6 +335,19 @@ pub struct GuildCreatedData {
     pub penalty_time: Option<u32>,
 }
 
+/// 0xB0F8 — server → client: nothing came of the question into a guild, for the
+/// character asked. The one that asked has [`GuildInviteAck`]. A server sends
+/// only refusals: to who joined the record comes in 0x3101
+/// `[F OpenVSRO, 3fd41c714]`, though the original's client also reads one here.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildJoinAck {
+    pub result: u8,
+    #[sro_packet(when = "result == 1")]
+    pub data: Option<GuildData>,
+    #[sro_packet(when = "result == 2")]
+    pub error_code: Option<u16>,
+}
+
 /// The [`GuildCreatedData`] refusal that carries a `u32` more, the secession
 /// penalty's time `[V original handler]`.
 pub const GUILD_SECESSION_PENALTY: u16 = 0x4C3C;
@@ -368,6 +381,14 @@ macro_rules! guild_op_ack {
         }
 
         impl $name {
+            /// The answer that tells `outcome`: 1, or 2 and the code.
+            pub fn of(outcome: Result<(), u16>) -> Self {
+                Self {
+                    result: if outcome.is_ok() { 1 } else { 2 },
+                    error_code: outcome.err(),
+                }
+            }
+
             /// `result == 1`, the original's only success.
             pub fn is_success(&self) -> bool {
                 self.result == 1
