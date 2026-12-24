@@ -175,7 +175,9 @@ fn a_teleport_ends_the_countdown() {
     let (mut world, s, uid) = entered();
     log_out(&mut world, s, LOGOUT_MODE_EXIT);
     let here = world.player(uid).unwrap().character.position;
-    assert!(crate::teleport::start(&mut world, uid, here));
+    assert!(crate::features::npc::api::start_teleport(
+        &mut world, uid, here
+    ));
     steps(&mut world, 200);
     assert!(matches!(world.phase(s), Some(Phase::Teleporting { .. })));
     world.receive(s, 0x34B6, Bytes::new());

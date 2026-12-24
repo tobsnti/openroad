@@ -14,9 +14,9 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use super::teleport;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
-use crate::teleport;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
 

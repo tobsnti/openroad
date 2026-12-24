@@ -6,10 +6,10 @@ use bytes::Bytes;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
 use packets::Packet;
 
+use super::npc::api::start_teleport;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::{AccountId, Character, MemoryStore, Position, Storage};
-use crate::teleport;
 use crate::world::{SessionId, World};
 
 /// The region the characters stand in.
@@ -130,7 +130,7 @@ pub(crate) fn loading(world: &mut World, character: Character) -> SessionId {
 /// unique id.
 pub(crate) fn teleport(world: &mut World, session: SessionId, x: f32, z: f32) -> u32 {
     let uid = world.uid(session).expect("the character is in the game");
-    assert!(teleport::start(world, uid, character("", x, z).position));
+    assert!(start_teleport(world, uid, character("", x, z).position));
     world.receive(session, 0x34B6, Bytes::new());
     world.receive(session, 0x3012, Bytes::new());
     world.uid(session).expect("the character came back")

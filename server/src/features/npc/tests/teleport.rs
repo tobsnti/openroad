@@ -3,14 +3,15 @@
 
 use std::sync::Arc;
 
+use crate::features::npc::teleport::start;
+use crate::refdata::RefData;
+use crate::store::{login, Character, MemoryStore, Position, Store};
+use crate::world::{Event, Phase, Reason, SessionId, World};
 use bytes::Bytes;
 use packets::agent::character_data::{parse_character_info, ItemClass, ItemClassResolver};
 use packets::agent::entity_spawn::parse_single_spawn;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, MovementRequest};
 use packets::Packet;
-use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Store};
-use server::world::{Event, Phase, Reason, SessionId, World};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::spawn::SpawnTables;
 
@@ -173,7 +174,7 @@ fn a_teleport_reloads_the_character_at_the_destination_under_a_new_uid() {
         z: 100.0,
         heading: 0,
     };
-    assert!(server::teleport::start(world, hero, destination));
+    assert!(start(world, hero, destination));
     let left = frames(world, s);
     assert_eq!(opcodes(&left), [0x30D2, 0x3017, 0x3019, 0x3018, 0x34B5]);
     assert_eq!(&left[0].1[..], &[0, 0, 0, 0]);
@@ -249,7 +250,7 @@ fn a_bystander_sees_the_old_uid_go_and_the_new_one_come() {
         z: 600.0,
         heading: 0,
     };
-    assert!(server::teleport::start(world, hero, destination));
+    assert!(start(world, hero, destination));
     assert_eq!(
         frames(world, b),
         [(0x3016, Bytes::copy_from_slice(&hero.to_le_bytes()))]

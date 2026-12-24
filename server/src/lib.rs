@@ -36,9 +36,11 @@ mod sight;
 mod skills;
 mod storage;
 pub mod store;
-pub mod teleport;
 pub mod tick;
 pub mod transport;
 mod values;
 pub mod wirelog;
 pub mod world;
+
+/// What the program needs of the features for its admin commands and fixtures.
+pub use features::npc::api::{start_teleport, FIRST_RETURN_POINT};

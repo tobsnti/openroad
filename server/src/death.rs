@@ -22,11 +22,12 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use crate::features::npc::api as npc;
+use crate::progress;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{Phase, Reason, SessionId, World};
-use crate::{progress, teleport};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(get_up, Phases::GAME);
@@ -99,14 +100,14 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
     let player = world
         .player(uid)
         .expect("a character in the game has a player");
-    let to = teleport::return_point(world.refdata().teleports(), &player.character);
+    let to = npc::return_point(world.refdata().teleports(), &player.character);
     let (true, GetUpRequest::RETURN_TO_TOWN, Some(to)) = (player.dead, request.option, to) else {
         return Err(Reason::NotHandled);
     };
     let player = world.player_mut(uid).expect("checked above");
     (player.character.hp, player.character.mp) = progress::maxima(&player.character);
     player.rising = true;
-    teleport::start(world, uid, to);
+    npc::start_teleport(world, uid, to);
     Ok(())
 }
 
