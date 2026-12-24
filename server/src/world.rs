@@ -589,6 +589,7 @@ impl World {
             .map(|(uid, _)| *uid)
             .collect();
         for uid in gone {
+            self.leave(uid);
             let Some(player) = self.players.remove(&uid) else {
                 continue;
             };
@@ -599,6 +600,13 @@ impl World {
                 self.hide(observer, uid);
             }
         }
+    }
+
+    /// Tells the modules that the character `uid` leaves the world, before it
+    /// does ([`Registrar::on_leave`]).
+    pub(crate) fn leave(&mut self, uid: u32) {
+        let registrar = Arc::clone(&self.registrar);
+        registrar.run_leaves(self, uid);
     }
 
     /// What the store has to write, oldest first. The runtime hands it to the

@@ -85,6 +85,20 @@ struct Countdowns(BTreeMap<u32, u64>);
 - What a module has to know about a character it asks with a named function of `World`, such
   as `world.scroll_works(uid)`, and does not read the fields of `Player`.
 
+## When a character leaves
+
+A module that keeps something for a character registers a function with `on_leave`. It gets
+the character's unique id while `world.player(uid)` still has the character, and
+`world.session_of(uid)` says how it leaves:
+
+| `world.session_of(uid)` | The character | Its client |
+|---|---|---|
+| its session | teleports: it comes back under another unique id and keeps its `id` | gets what the function sends |
+| `None` | is gone: its session ended by a disconnect, a logout or an overflow | gets nothing any more |
+
+What the function changes of the character is stored with it. A session can also end on
+the way into the game, so the function has to take a unique id it does not know.
+
 ## Tests
 
 A test needs no socket: it gives the world a frame with `World::receive`, lets time pass
