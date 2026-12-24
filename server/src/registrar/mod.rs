@@ -270,7 +270,6 @@ impl Registrar {
     /// Calls `hook` with a character that is gone for good after this action.
     /// Its account is not connected. The rows that a module keeps of it have to
     /// go now: with one that is left, the store refuses the change set.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the lobby is next"))]
     pub fn on_erase(&mut self, hook: fn(&mut World, &Character)) {
         self.erases.push(hook);
     }

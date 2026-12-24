@@ -9,6 +9,7 @@ mod consignment;
 mod exchange;
 mod guild;
 pub(crate) mod inventory;
+mod lobby;
 mod login;
 mod monster;
 pub(crate) mod movement;
@@ -37,6 +38,7 @@ fn register(r: &mut Registrar) {
     exchange::register(r);
     guild::register(r);
     inventory::register(r);
+    lobby::register(r);
     login::register(r);
     monster::register(r);
     movement::register(r);

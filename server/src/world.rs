@@ -885,14 +885,12 @@ impl World {
     }
 
     /// Gives the account of `session`, which is in the lobby, a new character.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the lobby is next"))]
     pub(crate) fn add_character(&mut self, session: SessionId, character: Character) {
         self.saving.add_character(session, character);
     }
 
     /// Takes `character` from `account` for good, after the modules are told
     /// ([`Registrar::on_erase`]). The account is not connected.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the lobby is next"))]
     pub(crate) fn erase_character(&mut self, account: AccountId, character: &Character) {
         self.erased(character);
         self.saving.erase_character(account, character);

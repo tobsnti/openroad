@@ -681,8 +681,6 @@ Major subsystems with **no** opcodes wired yet. These are the coverage frontier:
 - **Item cooldown replay** — `0x3077` CharacterFinished is wired (experimental,
   empty-capture only); its entry shape needs a capture with active cooldowns.
   (Item use `0x704C`/`0xB04C` itself is now wired — see Inventory & equipment.)
-- **Character creation send path** (`0x7007` Create/CheckName/Restore actions)
-  — the response enum exists but the requests are not sent yet (EP-10)
 
 Received and deliberately **ignored** by the original, so not wired here either
 (kept out of the table above because `scripts/check_opcode_ledger.py` requires

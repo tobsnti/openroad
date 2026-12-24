@@ -1,5 +1,5 @@
-//! Before the world: the client names itself, logs in with the ticket the
-//! gateway gave it, and lists its characters.
+//! Before the lobby: the client names itself and logs in with the ticket the
+//! gateway gave it.
 //!
 //! A session starts in [`Phase::Title`]. With a good ticket it waits in
 //! [`Phase::Loading`] until the store has read the account, and reaches
@@ -11,14 +11,12 @@ use packets::global::{KeepAlive, ModuleIdentification};
 use packets::Packet;
 
 use crate::registrar::{Phases, Registrar};
-use crate::store::Character;
 use crate::world::{Phase, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle_silent(keep_alive, Phases::ANY);
     r.handle(identify, Phases::TITLE);
     r.handle(login, Phases::TITLE);
-    r.handle(lobby, Phases::LOBBY);
 }
 
 /// A heartbeat (0x2002) is taken in every phase and not answered, as by the
@@ -78,59 +76,4 @@ fn welcome(world: &mut World, session: SessionId) {
         extra: None,
     };
     world.send(session, Packet::AgentLoginResponse(answer));
-}
-
-/// 0x7007. Listing is all this lobby does yet; creating, deleting, checking a
-/// name and restoring come with writes to the store.
-fn lobby(
-    world: &mut World,
-    session: SessionId,
-    request: CharacterSelectionActionRequest,
-) -> Result<(), Reason> {
-    if request.action != CharacterSelectionAction::List {
-        return Err(Reason::NotHandled);
-    }
-    let characters: Vec<LobbyCharacter> = world.characters(session).map(lobby_character).collect();
-    let count = u8::try_from(characters.len()).expect("a lobby lists at most 255 characters");
-    let answer = CharacterSelectionActionResponse {
-        action: CharacterSelectionAction::List,
-        result: 1,
-        characters: Some(CharacterData { count, characters }),
-        action6_string: None,
-        error_code: None,
-    };
-    world.send(session, Packet::CharacterSelectionActionResponse(answer));
-    Ok(())
-}
-
-/// No guild or academy yet: class 0, which 529 of the 531 characters in the
-/// captured vSRO lists carry [V capture, peer vSRO]. The items it wears as
-/// the spawn shows them ([`Character::shown_equipment`]).
-fn lobby_character(c: &Character) -> LobbyCharacter {
-    let listed = |items: Vec<(u32, u8)>| -> Vec<LobbyItem> {
-        items
-            .into_iter()
-            .map(|(id, plus)| LobbyItem { id, plus })
-            .collect()
-    };
-    LobbyCharacter {
-        ref_obj_id: c.ref_id,
-        name: c.name.clone(),
-        scale: c.scale,
-        level: c.level,
-        exp_offset: c.exp,
-        str: c.strength,
-        int: c.intellect,
-        stat_points: c.stat_points,
-        hp: c.hp,
-        mp: c.mp,
-        is_deleting: false,
-        deletion_time: None,
-        guild_member_class: 0,
-        is_guild_rename_required: false,
-        current_guild_name: None,
-        academy_member_class: 0,
-        char_items: listed(c.shown_equipment()),
-        avatar_items: listed(c.shown_avatar()),
-    }
 }

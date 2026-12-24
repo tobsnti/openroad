@@ -220,6 +220,13 @@ fn take_off(c: &Character, refdata: &RefData, from: u8) -> Result<Vec<Exchange>,
         .collect()
 }
 
+/// Whether the item of `row` is worn in `slot`, and `c` may wear it. What else
+/// it wears is not looked at.
+pub(crate) fn fits(c: &Character, refdata: &RefData, row: &ItemDataRow, slot: u8) -> bool {
+    let worn_there = kind(row).is_some_and(|(_, slots)| slots.contains(&slot));
+    worn_there && may_wear(c, refdata, row).is_ok()
+}
+
 /// Whether sex, level and race let the character wear the item, in this order.
 /// Of the masteries an item names, one is enough.
 fn may_wear(c: &Character, refdata: &RefData, item: &ItemDataRow) -> Result<(), u16> {

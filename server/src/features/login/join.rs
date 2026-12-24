@@ -23,6 +23,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::clock::{game_time, server_time, unix_now};
+use crate::features::lobby::api as lobby;
 use crate::held::{held_item, report_unknown, report_unwritable};
 use crate::refdata::{CharacterRef, RefData};
 use crate::registrar::{Phases, Registrar};
@@ -36,6 +37,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(game_ready, Phases::JOINING);
 }
 
+const DELETED: u16 = 0x402;
 /// The account has no character of the name.
 const NO_SUCH_CHARACTER: u16 = 0x40B;
 /// "Login failed" with the code appended [V original handler].
@@ -58,6 +60,10 @@ fn join(
         refuse(world, session, NO_SUCH_CHARACTER);
         return Ok(());
     };
+    if lobby::is_deleted(world, character.id) {
+        refuse(world, session, DELETED);
+        return Ok(());
+    }
     let Some(speeds) = world.refdata().character(character.ref_id) else {
         let ref_id = character.ref_id;
         world.report(Event::NoRefData { session, ref_id });
