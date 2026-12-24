@@ -1,4 +1,6 @@
-//! What the members of a party gain from a monster's death.
+//! Whom a monster's death rewards, and what the members of a party gain by it.
+
+use std::cmp::Reverse;
 
 use super::roster::{party, party_of};
 use crate::store::Position;
@@ -9,9 +11,48 @@ use crate::world::World;
 /// [F OpenVSRO, 3fd41c714].
 const REACH: f32 = 1000.0;
 
-/// The number of the party the character `uid` shares its EXP with. Its members
-/// count as one where a kill is rewarded ([`crate::reward`]).
-pub(crate) fn shares_exp_in(world: &World, uid: u32) -> Option<u32> {
+/// Who hurt a monster and is rewarded as one: a player, or all of a party that
+/// shares its EXP.
+pub(crate) struct Group {
+    party: Option<u32>,
+    pub(crate) damage: u32,
+    /// The one that did the most of it, by its unique id, and how much.
+    pub(crate) best: u32,
+    most: u32,
+}
+
+/// The groups of the players in `hurt_by` that are still in the game, the one
+/// that did the most damage first. Of equal ones that is who hurt the monster
+/// first [U]; the original leaves it to chance [F OpenVSRO, 3fd41c714].
+pub(crate) fn groups(world: &World, hurt_by: &[(u32, u32)]) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for &(uid, damage) in hurt_by {
+        if world.player(uid).is_none() {
+            continue;
+        }
+        let party = shares_exp_in(world, uid);
+        let mut known = groups.iter_mut();
+        match known.find(|group| party.is_some() && group.party == party) {
+            Some(group) => {
+                group.damage += damage;
+                if damage > group.most {
+                    (group.best, group.most) = (uid, damage);
+                }
+            }
+            None => groups.push(Group {
+                party,
+                damage,
+                best: uid,
+                most: damage,
+            }),
+        }
+    }
+    groups.sort_by_key(|group| Reverse(group.damage));
+    groups
+}
+
+/// The number of the party the character `uid` shares its EXP with.
+fn shares_exp_in(world: &World, uid: u32) -> Option<u32> {
     let (number, _) = party_of(world, uid)?;
     let shared = party(world, number).setup.is_exp_shared();
     shared.then_some(number)

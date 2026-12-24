@@ -6,9 +6,9 @@ use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::inventory::PlayerPickupAnimation;
 use packets::agent::prelude::MovementResponse;
 
-use super::entered;
+use super::hero;
 use crate::features::testing::gold::{add_piles, drop_pile, pickup, LIES};
-use crate::features::testing::{enter, frames, send, steps, wire, REGION};
+use crate::features::testing::{enter, frames, send, shard, steps, wire, REGION};
 use crate::refdata::RefData;
 use crate::world::{SessionId, World};
 
@@ -17,7 +17,8 @@ use crate::world::{SessionId, World};
 fn beside_gold(x: f32, z: f32) -> (World, SessionId, u32, u32) {
     let mut refdata = RefData::default();
     add_piles(&mut refdata);
-    let (mut world, s, hero) = entered(refdata);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero()]);
+    let (s, hero) = cast[0];
     let pile = drop_pile(&mut world, 47, x, z);
     frames(&mut world, s);
     (world, s, hero, pile)

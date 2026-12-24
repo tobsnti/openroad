@@ -26,7 +26,6 @@ pub mod placed;
 mod question;
 pub mod refdata;
 mod registrar;
-mod reward;
 pub mod runtime;
 mod shown;
 mod sight;
