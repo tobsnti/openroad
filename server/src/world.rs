@@ -913,7 +913,7 @@ impl World {
     }
 
     /// The step on which the character `uid`'s own one-second timer fires for
-    /// the `beats`th time from now. For the logout.
+    /// the `beats`th time from now. For the logout and the alchemy.
     pub(crate) fn beat_after(&self, uid: u32, beats: u8) -> u64 {
         let player = self.players.get(&uid);
         let started = player.expect("a character in the game has a player").beat;

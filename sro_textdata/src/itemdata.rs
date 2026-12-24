@@ -68,7 +68,10 @@ pub struct ItemDataRow {
     code_name: String,
     #[row(skip = 2)]
     name_str_id: String,
-    #[row(skip = 3)]
+    /// 1 = the item is sold in the item mall.
+    #[row(skip = 1)]
+    cash: u8,
+    #[row(skip = 1)]
     type_ids: [u32; 4],
     /// RefObjCommon DecayTime: how long the item lies on the ground, in ms.
     decay_time: u32,
@@ -351,6 +354,12 @@ impl ItemDataRow {
     /// `CostRevive`), or `None` if nobody repairs it then (col 23 `CanRevive`).
     pub fn revive_cost(&self) -> Option<u64> {
         (self.can_revive != 0).then_some(self.cost_revive)
+    }
+
+    /// Whether the item is one of the item mall (col 7 `CashItem`): 717 of the
+    /// user's 12,061 items, of the equipment only avatars.
+    pub fn is_cash(&self) -> bool {
+        self.cash == 1
     }
 
     /// Whether players may trade the item with each other (col 16 `CanTrade`):
