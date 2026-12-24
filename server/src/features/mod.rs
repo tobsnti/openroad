@@ -13,6 +13,7 @@ pub(crate) mod movement;
 pub(crate) mod npc;
 pub(crate) mod party;
 pub(crate) mod progress;
+mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -38,6 +39,7 @@ fn register(r: &mut Registrar) {
     party::register(r);
     progress::register(r);
     question::register(r);
+    stall::register(r);
 }
 
 impl World {

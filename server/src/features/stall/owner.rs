@@ -1,0 +1,204 @@
+//! What the owner of a stall does: it opens it (0x70B1), changes what it sells
+//! and how (0x70BA), and closes it (0x70B2) [F OpenVSRO, 3fd41c714].
+
+use packets::agent::stall::{
+    EntityStallCreate, EntityStallDestroy, EntityStallTitleUpdate, StallCreateRequest,
+    StallCreateResponse, StallDestroyRequest, StallDestroyResponse, StallUpdateAck,
+    StallUpdateRequest, StallUpdateResponse,
+};
+use packets::Packet;
+
+use super::state::{NewWare, Stall, Stalls};
+use super::{is_busy, listing, tell_everyone_at, BUSY, DECORATION};
+use crate::features::combat::api::break_off;
+use crate::held::held_item;
+use crate::registrar::{Phases, Registrar};
+use crate::store::{Item, BAG_START};
+use crate::world::{Reason, SessionId, World};
+
+pub(super) fn register(r: &mut Registrar) {
+    r.handle(open, Phases::GAME);
+    r.handle(change, Phases::GAME);
+    r.handle(shut, Phases::GAME);
+}
+
+/// The character has no stall.
+const NO_STALL: u16 = 0x3C2A;
+/// Why a stall closes: its owner closed it.
+const CLOSED: u16 = 0x3C17;
+
+/// 0x70B1: whoever sees the character is shown the stall, and then its owner is
+/// answered. The stall is empty and not on sale yet.
+fn open(world: &mut World, session: SessionId, request: StallCreateRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
+    let stall = match is_busy(world, uid) {
+        true => Err(BUSY),
+        false => Stall::new(request.title),
+    };
+    let opened = stall.map(|stall| {
+        break_off(world, uid);
+        let shown = EntityStallCreate {
+            unique_id: uid,
+            title: stall.title().to_owned(),
+            decoration_id: DECORATION,
+        };
+        world.state_mut::<Stalls>().open(uid, stall);
+        let observers = world.observers(uid);
+        world.broadcast(&observers, Packet::EntityStallCreate(shown));
+    });
+    let answer = StallCreateResponse {
+        result: if opened.is_ok() { 1 } else { 2 },
+        error_code: opened.err(),
+    };
+    world.send(session, Packet::StallCreateResponse(answer));
+    Ok(())
+}
+
+/// 0x70B2.
+fn shut(world: &mut World, session: SessionId, _: StallDestroyRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
+    let closed = close(world, uid, CLOSED);
+    let answer = StallDestroyResponse {
+        result: if closed { 1 } else { 2 },
+        error_code: (!closed).then_some(NO_STALL),
+    };
+    world.send(session, Packet::StallDestroyResponse(answer));
+    Ok(())
+}
+
+/// Closes the stall of the character `uid`, if it has one, and tells whoever
+/// sees it `why`. The visitors hear nothing else. Whether there was a stall.
+pub(super) fn close(world: &mut World, uid: u32, why: u16) -> bool {
+    let closed = world.state_mut::<Stalls>().close(uid).is_some();
+    if closed {
+        let observers = world.observers(uid);
+        let gone = EntityStallDestroy {
+            unique_id: uid,
+            error_code: why,
+        };
+        world.broadcast(&observers, Packet::EntityStallDestroy(gone));
+    }
+    closed
+}
+
+/// 0x70BA: everyone at the stall hears a change, and its owner alone why one
+/// was refused.
+fn change(
+    world: &mut World,
+    session: SessionId,
+    request: StallUpdateRequest,
+) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
+    match changed(world, uid, request) {
+        Ok(ack) => {
+            let answer = StallUpdateResponse::Success(ack);
+            tell_everyone_at(world, uid, Packet::StallUpdateResponse(answer));
+        }
+        Err(code) => {
+            let answer = StallUpdateResponse::Failure {
+                result: 2,
+                error_code: Some(code),
+            };
+            world.send(session, Packet::StallUpdateResponse(answer));
+        }
+    }
+    Ok(())
+}
+
+/// Does what `request` asks for with the stall of the character `uid`; what is
+/// told of it. The 0 behind most kinds is what the original always sends.
+fn changed(
+    world: &mut World,
+    uid: u32,
+    request: StallUpdateRequest,
+) -> Result<StallUpdateAck, u16> {
+    let held = match request {
+        StallUpdateRequest::ItemAdded { inventory_slot, .. } => in_bag(world, uid, inventory_slot),
+        _ => None,
+    };
+    let tradable = held.is_some_and(|item| sells(world, item));
+    let stall = world.state_mut::<Stalls>().of_mut(uid).ok_or(NO_STALL)?;
+    Ok(match request {
+        StallUpdateRequest::ItemUpdate {
+            stall_slot,
+            quantity,
+            price,
+            ..
+        } => {
+            stall.reprice(stall_slot, quantity, price)?;
+            StallUpdateAck::ItemUpdate {
+                stall_slot,
+                quantity,
+                price,
+                error_code: 0,
+            }
+        }
+        StallUpdateRequest::ItemAdded {
+            stall_slot,
+            quantity,
+            price,
+            flea_market_tid_group: group,
+            ..
+        } => {
+            stall.put(NewWare {
+                slot: stall_slot,
+                item: held,
+                tradable,
+                quantity,
+                price,
+                group,
+            })?;
+            StallUpdateAck::ItemAdded {
+                error_code: 0,
+                raw_rows: listing(world, uid),
+            }
+        }
+        StallUpdateRequest::ItemRemoved { stall_slot, .. } => {
+            stall.take_out(stall_slot)?;
+            StallUpdateAck::ItemRemoved {
+                error_code: 0,
+                raw_rows: listing(world, uid),
+            }
+        }
+        StallUpdateRequest::FleaMarketMode { mode } => {
+            stall.set_mode(mode)?;
+            StallUpdateAck::FleaMarketMode { mode }
+        }
+        StallUpdateRequest::State { is_open, .. } => {
+            stall.put_on_sale(is_open)?;
+            StallUpdateAck::State {
+                is_open,
+                stall_network_result: 0,
+            }
+        }
+        StallUpdateRequest::Note { note } => {
+            stall.set_note(note.clone())?;
+            StallUpdateAck::Note { note }
+        }
+        StallUpdateRequest::Title { title } => {
+            stall.rename(title.clone())?;
+            // The new title goes to whoever sees the stall, and the answer
+            // does not repeat it.
+            let renamed = EntityStallTitleUpdate {
+                unique_id: uid,
+                title,
+            };
+            let observers = world.observers(uid);
+            world.broadcast(&observers, Packet::EntityStallTitleUpdate(renamed));
+            StallUpdateAck::Title
+        }
+    })
+}
+
+/// The item in `slot` of the character's bag. What it wears cannot be sold.
+fn in_bag(world: &World, uid: u32, slot: u8) -> Option<Item> {
+    let bag = &world.player(uid)?.character.bag;
+    let item = bag.iter().find(|item| item.slot == slot).copied();
+    item.filter(|item| item.slot >= BAG_START)
+}
+
+/// Whether `item` can go on sale: players may trade it, and it can be written.
+fn sells(world: &World, item: Item) -> bool {
+    let refdata = world.refdata();
+    refdata.can_trade(item.ref_id) && held_item(&item, refdata).is_some()
+}
