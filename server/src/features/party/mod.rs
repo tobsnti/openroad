@@ -7,12 +7,14 @@
 //! the party keeps the character's id in the store and so outlasts it. The
 //! wire names a member by its JID. For each member the party keeps the record
 //! the others were last told ([`member`]), and that is what the roster repeats
-//! to who comes in, as the vSRO server does [V capture, peer vSRO].
+//! to who comes in, as the vSRO server does [V capture, peer vSRO]. Who of
+//! them gains from a monster's death is in [`sharing`].
 //!
 //! The original keeps a party byte per player ([`standing`]). Here it follows
 //! from the parties and the open questions ([`crate::question`]), so it cannot
 //! go stale.
 
+pub(crate) mod api;
 mod apply;
 mod board;
 mod codes;
@@ -20,6 +22,7 @@ mod invite;
 mod leave;
 mod member;
 mod roster;
+mod sharing;
 #[cfg(test)]
 mod tests;
 

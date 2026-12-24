@@ -241,12 +241,10 @@ fn hearers(world: &World, uid: u32) -> Result<Vec<SessionId>, u16> {
 /// The members of the party `number` that are in the game; the client of one
 /// that teleports takes no frame (`features/login/join.rs`).
 fn present(world: &World, number: u32) -> Vec<SessionId> {
-    let members = &party(world, number).members;
-    world
-        .players()
-        .filter(|(_, p)| members.iter().any(|m| m.character == p.character.id))
-        .map(|(_, p)| p.session)
-        .collect()
+    let party = party(world, number);
+    let players = world.players().map(|(_, player)| player);
+    let present = players.filter(|p| party.has(p.character.id));
+    present.map(|p| p.session).collect()
 }
 
 /// Sends `update` to the members of the party `number` that are in the game.
@@ -306,6 +304,11 @@ impl Party {
 
     pub fn size(&self) -> u8 {
         self.members.len() as u8
+    }
+
+    /// Whether the character with this id in the store is a member.
+    pub fn has(&self, character: u32) -> bool {
+        self.members.iter().any(|m| m.character == character)
     }
 
     /// Takes over what changed of the members since the last step, and adds it

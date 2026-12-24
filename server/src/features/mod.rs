@@ -11,7 +11,7 @@ pub(crate) mod inventory;
 mod login;
 pub(crate) mod movement;
 pub(crate) mod npc;
-mod party;
+pub(crate) mod party;
 pub(crate) mod progress;
 #[cfg(test)]
 pub(crate) mod testing;

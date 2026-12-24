@@ -300,7 +300,7 @@ pub(super) fn found(world: &mut World, leader: u32, member: u32, setup: u8) {
 /// The character `uid` comes into the party of the entry `number`, or founds it
 /// with `leader`, who put the entry up alone.
 pub(super) fn admit(world: &mut World, number: u32, leader: u32, uid: u32) {
-    let entry = entry_mut(world, number);
+    let entry = entry(world, number).expect("the entry is up");
     let setup = entry.setup;
     match entry.owner {
         Owner::Party(party) => roster::join(world, party, uid),
