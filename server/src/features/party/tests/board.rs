@@ -13,7 +13,7 @@ use crate::features::testing::{row, steps, teleport};
 use crate::tick::STEPS_PER_SECOND;
 
 /// 0x7069 from `session`: an entry for levels 5 to 20. The body of its answer.
-fn put_up(world: &mut World, session: SessionId, setup: u8, purpose: u8) -> Vec<u8> {
+pub(super) fn put_up(world: &mut World, session: SessionId, setup: u8, purpose: u8) -> Vec<u8> {
     let request = PartyMatchCreationRequest {
         party_number: 0,
         unknown: 0,
@@ -44,7 +44,7 @@ fn change(world: &mut World, session: SessionId, number: u32, setup: u8, purpose
 }
 
 /// 0x706B from `session`: take the entry `number` down. The body of its answer.
-fn take_down(world: &mut World, session: SessionId, number: u32) -> Vec<u8> {
+pub(super) fn take_down(world: &mut World, session: SessionId, number: u32) -> Vec<u8> {
     send(world, session, PartyMatchDeleteRequest { number });
     answer_of(world, session, 0xB06B)
 }
@@ -57,7 +57,7 @@ fn answer_of(world: &mut World, session: SessionId, opcode: u16) -> Vec<u8> {
 }
 
 /// `02` and the code.
-fn refusal(code: u16) -> Vec<u8> {
+pub(super) fn refusal(code: u16) -> Vec<u8> {
     let [low, high] = code.to_le_bytes();
     vec![2, low, high]
 }
@@ -70,7 +70,7 @@ fn page(world: &mut World, session: SessionId, page_index: u8) -> PartyMatchList
 }
 
 /// The first page as `session` sees it: number, leader and members.
-fn listed(world: &mut World, session: SessionId) -> Vec<(u32, String, u8)> {
+pub(super) fn listed(world: &mut World, session: SessionId) -> Vec<(u32, String, u8)> {
     let entries = page(world, session, 0).parties.into_iter();
     entries
         .map(|e| (e.number, e.master_name, e.member_count))

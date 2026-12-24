@@ -421,7 +421,8 @@ pub struct PartyMatchJoinNotify {
     pub match_number: u32,
     pub mastery_primary: u32,
     pub mastery_secondary: u32,
-    pub unk_byte00: u8,
+    /// The applicant's job, 4 for none [F OpenVSRO, 3fd41c714].
+    pub job: u8,
     /// The applicant, as a presence-masked member record.
     pub applicant: PartyMemberCore,
 }
@@ -1174,7 +1175,7 @@ mod tests {
         for value in [7u32, 8, 9, 100, 200] {
             body.extend(value.to_le_bytes());
         }
-        body.push(0); // unk_byte00
+        body.push(0); // job
         body.extend(full_member_bytes());
         let wire = Bytes::from(body);
 

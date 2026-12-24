@@ -66,11 +66,12 @@ fn invite(
 ) -> Result<(), Reason> {
     let (uid, target) = (world.uid(session)?, request.unique_id);
     let (number, place) = party_of(world, uid).ok_or(Reason::NotHandled)?;
-    let setup = roster::party(world, number).setup;
+    let party = roster::party(world, number);
+    let (setup, room) = (party.setup, party.room());
     if target == uid || !(place == 0 || setup.anyone_can_invite()) {
         return Err(Reason::NotHandled);
     }
-    let free = room(world, number).and_then(|()| free(world, session, uid, target));
+    let free = room.and_then(|()| free(world, session, uid, target));
     let asked = free.and_then(|()| {
         let petition = petition(PETITION_PARTY_INVITATION, uid, setup.0);
         question::ask(world, target, petition, invitation_ended)
@@ -88,16 +89,6 @@ fn petition(kind: u8, asker: u32, setup: u8) -> InvitePetition {
         unique_id: asker,
         setup: Some(setup),
         academy_text: None,
-    }
-}
-
-/// Whether another member fits into the party `number`.
-fn room(world: &World, number: u32) -> Result<(), u16> {
-    let party = roster::party(world, number);
-    match party.is_full() {
-        true if party.setup.is_exp_shared() => Err(FULL_SHARED),
-        true => Err(FULL),
-        false => Ok(()),
     }
 }
 
@@ -144,7 +135,9 @@ fn founding_ended(world: &mut World, question: Question, end: End) {
             return Err(PARTY_CREATION_REFUSED);
         }
         let setup = question.petition.setup.unwrap_or_default();
-        board::found(world, question.asker(), question.target, setup)
+        board::may_found(world, question.asker(), setup)?;
+        board::found(world, question.asker(), question.target, setup);
+        Ok(())
     });
     if let Err(code) = founded {
         refuse(world, &question, code);
@@ -160,7 +153,7 @@ fn invitation_ended(world: &mut World, question: Question, end: End) {
             return Err(PARTY_JOIN_REFUSED);
         }
         let (number, _) = party_of(world, question.asker()).ok_or(CANT_FIND_PARTY)?;
-        room(world, number)?;
+        roster::party(world, number).room()?;
         roster::join(world, number, question.target);
         Ok(())
     });

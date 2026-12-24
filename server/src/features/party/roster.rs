@@ -8,6 +8,7 @@ use packets::agent::party::{
 };
 use packets::Packet;
 
+use super::codes::{FULL, FULL_SHARED};
 use super::member::{self, Member};
 use crate::registrar::Registrar;
 use crate::tick::Stage;
@@ -282,6 +283,15 @@ fn update(kind: u8) -> PartyUpdate {
 impl Party {
     pub fn is_full(&self) -> bool {
         self.members.len() >= usize::from(self.setup.capacity())
+    }
+
+    /// Whether another member fits.
+    pub fn room(&self) -> Result<(), u16> {
+        match self.is_full() {
+            true if self.setup.is_exp_shared() => Err(FULL_SHARED),
+            true => Err(FULL),
+            false => Ok(()),
+        }
     }
 
     /// The place of the member with the JID `jid`.

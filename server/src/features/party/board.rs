@@ -60,12 +60,12 @@ struct Board {
     entries: BTreeMap<u32, Entry>,
 }
 
-struct Entry {
+pub(super) struct Entry {
     owner: Owner,
     setup: u8,
     purpose: u8,
-    level_min: u8,
-    level_max: u8,
+    pub level_min: u8,
+    pub level_max: u8,
     title: String,
     /// When it was put up or last changed: as the list shows it (Unix time)
     /// and in steps.
@@ -188,21 +188,16 @@ fn change(
     if request.title.len() > MAX_TITLE {
         return Err(Reason::NotHandled);
     }
-    let since = world.steps();
-    let form = led(world, uid, number).and_then(|entry| {
-        if FOR_JOBS.contains(&request.purpose) {
-            return Err(WRONG_JOB);
-        }
-        if entry.setup != request.setup {
-            return Err(ENTRY_HAS_OTHER_SETUP);
-        }
+    let form = may_change(world, uid, &request).map(|()| {
+        let since = world.steps();
+        let entry = entry_mut(world, number);
         entry.purpose = request.purpose;
         entry.level_min = request.level_min;
         entry.level_max = request.level_max;
         entry.title = request.title;
         entry.at = unix_now() as u32;
         entry.since = since;
-        Ok(entry.form(number))
+        entry.form(number)
     });
     let answer = PartyMatchEditedResponse {
         result: if form.is_ok() { 1 } else { 2 },
@@ -211,6 +206,17 @@ fn change(
     };
     world.send(session, Packet::PartyMatchEditedResponse(answer));
     Ok(())
+}
+
+fn may_change(world: &World, uid: u32, request: &PartyMatchEditedRequest) -> Result<(), u16> {
+    let entry = led(world, uid, request.party_number)?;
+    if FOR_JOBS.contains(&request.purpose) {
+        return Err(WRONG_JOB);
+    }
+    match entry.setup == request.setup {
+        true => Ok(()),
+        false => Err(ENTRY_HAS_OTHER_SETUP),
+    }
 }
 
 /// 0x706B: take one's entry down; answered with 0xB06B.
@@ -233,19 +239,28 @@ fn take_down(
     Ok(())
 }
 
-/// The entry `number`, if the character `uid` may change it: its own, or that
-/// of the party it leads.
-fn led(world: &mut World, uid: u32, number: u32) -> Result<&mut Entry, u16> {
+/// The entry `number`, if the character `uid` leads it: the one it put up
+/// alone, or that of the party it leads.
+pub(super) fn led(world: &World, uid: u32, number: u32) -> Result<&Entry, u16> {
     if party_of(world, uid).is_some_and(|(_, place)| place != 0) {
         return Err(NOT_LEADER);
     }
     let own = entry_of(world, uid).ok_or(CANT_FIND_ENTRY)?;
-    let entries = &mut world.state_mut::<Board>().entries;
-    let entry = entries.get_mut(&number).ok_or(CANT_FIND_ENTRY)?;
+    let entry = entry(world, number).ok_or(CANT_FIND_ENTRY)?;
     match own == number {
         true => Ok(entry),
         false => Err(NOT_LEADER),
     }
+}
+
+/// The entry `number`; its party may be over.
+pub(super) fn entry(world: &World, number: u32) -> Option<&Entry> {
+    world.state::<Board>().entries.get(&number)
+}
+
+fn entry_mut(world: &mut World, number: u32) -> &mut Entry {
+    let entries = &mut world.state_mut::<Board>().entries;
+    entries.get_mut(&number).expect("the entry is up")
 }
 
 /// The number of the entry of the character `uid`: its party's, or the one it
@@ -261,21 +276,36 @@ pub(super) fn entry_of(world: &World, uid: u32) -> Option<u32> {
     entries.find_map(|(number, entry)| own(entry).then_some(*number))
 }
 
-/// Founds a party of `leader` and `member`, both in the game. An entry the
-/// leader put up alone becomes the party's, and its setup must be the same
+/// Whether the character `uid` may found a party with the setup `setup`: an
+/// entry it put up alone names the setup it is looking for members with
 /// [F OpenVSRO, 3fd41c714].
-pub(super) fn found(world: &mut World, leader: u32, member: u32, setup: u8) -> Result<(), u16> {
+pub(super) fn may_found(world: &World, uid: u32, setup: u8) -> Result<(), u16> {
+    let entry = entry_of(world, uid).and_then(|number| entry(world, number));
+    match entry.is_none_or(|entry| entry.setup == setup) {
+        true => Ok(()),
+        false => Err(OTHER_SETUP),
+    }
+}
+
+/// Founds a party of `leader` and `member`, both in the game. An entry the
+/// leader put up alone becomes the party's.
+pub(super) fn found(world: &mut World, leader: u32, member: u32, setup: u8) {
     let entry = entry_of(world, leader);
-    let entries = &world.state::<Board>().entries;
-    if entry.is_some_and(|number| entries[&number].setup != setup) {
-        return Err(OTHER_SETUP);
-    }
     let party = roster::found(world, leader, member, setup);
-    let entries = &mut world.state_mut::<Board>().entries;
-    if let (Some(entry), Some(party)) = (entry.and_then(|n| entries.get_mut(&n)), party) {
-        entry.owner = Owner::Party(party);
+    if let (Some(entry), Some(party)) = (entry, party) {
+        entry_mut(world, entry).owner = Owner::Party(party);
     }
-    Ok(())
+}
+
+/// The character `uid` comes into the party of the entry `number`, or founds it
+/// with `leader`, who put the entry up alone.
+pub(super) fn admit(world: &mut World, number: u32, leader: u32, uid: u32) {
+    let entry = entry_mut(world, number);
+    let setup = entry.setup;
+    match entry.owner {
+        Owner::Party(party) => roster::join(world, party, uid),
+        Owner::Alone(_) => found(world, leader, uid, setup),
+    }
 }
 
 /// A character leaves the world. The entry it put up alone goes with its
@@ -316,15 +346,28 @@ impl Entry {
         }
     }
 
-    /// The entry as the list shows it; none where its party is over.
-    fn listed(&self, world: &World, number: u32) -> Option<PartyMatchEntry> {
-        let (leader, members) = match &self.owner {
+    /// Who leads it, and how many are in its party; none where that is over.
+    pub fn leader<'a>(&'a self, world: &'a World) -> Option<(&'a Member, u8)> {
+        match &self.owner {
             Owner::Party(party) => {
                 let party = roster::open(world, *party)?;
-                (party.leader(), party.size())
+                Some((party.leader(), party.size()))
             }
-            Owner::Alone(leader) => (leader, 1),
-        };
+            Owner::Alone(leader) => Some((leader, 1)),
+        }
+    }
+
+    /// Whether another member fits into its party.
+    pub fn room(&self, world: &World) -> Result<(), u16> {
+        match self.owner {
+            Owner::Party(party) => roster::open(world, party).ok_or(CANT_FIND_ENTRY)?.room(),
+            Owner::Alone(_) => Ok(()),
+        }
+    }
+
+    /// The entry as the list shows it; none where its party is over.
+    fn listed(&self, world: &World, number: u32) -> Option<PartyMatchEntry> {
+        let (leader, members) = self.leader(world)?;
         Some(PartyMatchEntry {
             number,
             registered_at: self.at,
