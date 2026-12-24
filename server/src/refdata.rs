@@ -46,13 +46,15 @@ pub const TELEPORT_FILES: [&str; 3] = [
     "teleportbuilding.txt",
 ];
 
-/// A good a store sells for gold: its item, its price, and whether a buy of it
+/// A good a store sells for gold: its item, its price in gold and what it costs
+/// besides (`sro_textdata::shops::ShopGood::besides`), and whether a buy of it
 /// lands piece by piece, one slot each, which is anything but a stack whose
 /// package row has Data 0 (`sro_textdata::shops::ShopGood::data`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Good {
     pub item: u32,
     pub price: u64,
+    pub besides: Vec<(ShopCurrency, u64)>,
     pub per_piece: bool,
 }
 
@@ -261,8 +263,8 @@ impl RefData {
 
     /// What NPC `npc`'s store sells for gold at tab `tab` (counted across its
     /// pages, as the buy request counts) and slot `slot`. Goods sold at a plus
-    /// or for another currency, or whose item the user's itemdata lacks, are
-    /// not sold here.
+    /// or for no gold, or whose item the user's itemdata lacks, are not sold
+    /// here.
     pub fn shop_good(&self, npc: u32, tab: u8, slot: u8) -> Option<Good> {
         let layout = self.shops.get(self.row(npc)?.code_name())?;
         let mut tabs = layout.pages.iter().flat_map(|page| &page.tabs);
@@ -279,6 +281,7 @@ impl RefData {
         Some(Good {
             item,
             price: good.price,
+            besides: good.besides.clone(),
             per_piece: !stack || good.data != 0,
         })
     }
@@ -731,6 +734,7 @@ mod tests {
         let good = |item, price, per_piece| Good {
             item,
             price,
+            besides: Vec::new(),
             per_piece,
         };
         let sold = [5, 6, 7].map(|slot| data.shop_good(2005, 0, slot));
