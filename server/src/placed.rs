@@ -62,6 +62,15 @@ pub enum Dropped {
     Item(Item),
 }
 
+impl Dropped {
+    pub(crate) fn ref_id(&self) -> u32 {
+        match self {
+            Dropped::Gold { ref_id, .. } => *ref_id,
+            Dropped::Item(item) => item.ref_id,
+        }
+    }
+}
+
 /// An item on the ground.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroundItem {
@@ -69,24 +78,10 @@ pub struct GroundItem {
     pub position: Position,
     /// `None` once anybody may pick it up.
     pub owner: Option<Owner>,
-    /// The monster that dropped it.
+    /// The monster or the character that dropped it.
     pub dropper: u32,
     /// The step it goes at.
     pub decays: u64,
-}
-
-impl GroundItem {
-    /// Its row of the user's itemdata.
-    pub(crate) fn row<'a>(&self, refdata: &'a RefData) -> Option<&'a ItemDataRow> {
-        refdata.item(self.ref_id())
-    }
-
-    fn ref_id(&self) -> u32 {
-        match self.what {
-            Dropped::Gold { ref_id, .. } => ref_id,
-            Dropped::Item(item) => item.ref_id,
-        }
-    }
 }
 
 /// What a click on these NPCs offers besides their teleport services, as the
@@ -237,15 +232,16 @@ pub(crate) fn item_entity(uid: u32, item: &GroundItem, refdata: &RefData) -> Spa
         Dropped::Gold { amount, .. } => Some(amount),
         Dropped::Item(_) => None,
     };
+    let ref_id = item.what.ref_id();
     SpawnedEntity {
-        ref_id: item.ref_id(),
+        ref_id,
         unique_id: uid,
         position: item.position.into(),
         name: None,
         guild: None,
         movement: None,
         state: None,
-        spawn_rarity: item.row(refdata).map(ItemDataRow::rarity),
+        spawn_rarity: refdata.item(ref_id).map(ItemDataRow::rarity),
         talk_options: Vec::new(),
         interaction: None,
         kind: SpawnKind::Item {

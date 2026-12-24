@@ -66,12 +66,12 @@ pub(crate) fn hand_over(
 /// Writes into the item log what `giver` gave to `taker`.
 fn log(world: &mut World, deed: Deed, (giver, taker): (u32, u32), gives: &Offer) {
     for mut item in gives.items.iter().copied() {
-        world.log_item(deed.item.0, (giver, taker), &mut item);
-        world.log_item(deed.item.1, (taker, giver), &mut item);
+        world.log_item(deed.item.0, (giver, Some(taker)), &mut item);
+        world.log_item(deed.item.1, (taker, Some(giver)), &mut item);
     }
     if gives.gold > 0 {
-        world.log_gold(deed.gold.0, (giver, taker), gives.gold);
-        world.log_gold(deed.gold.1, (taker, giver), gives.gold);
+        world.log_gold(deed.gold.0, (giver, Some(taker)), gives.gold);
+        world.log_gold(deed.gold.1, (taker, Some(giver)), gives.gold);
     }
 }
 

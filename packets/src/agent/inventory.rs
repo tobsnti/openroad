@@ -76,24 +76,8 @@ pub enum InventoryOperationRequest {
     Buy(StoreBuyRequest),
     #[sro_packet(value = 9)]
     Sell(StoreSellRequest),
-    /// Drop the whole of inventory `slot` on the ground at the player's feet.
-    ///
-    /// **[U], and the weakest-sourced op in this enum.** Only skrillax's
-    /// `InventoryOperation` table names op **7** as the item drop
-    /// (`docs/net-inventory-0x7034.md:24-26`); go-sro implements neither it nor
-    /// any of the 26 further ops it merely names. Our own corpus is silent:
-    /// **191 captured C→S 0x7034 bodies carry ops 00/08/09 and nothing else**,
-    /// so this arm has never been observed on the wire.
-    ///
-    /// The body is the slot alone. A drop has no destination to name, and no
-    /// quantity — stack splitting is a separate mechanism the client does not
-    /// implement (`Inventory::apply_move` is whole-slot throughout, mirroring
-    /// go-sro's own bookkeeping).
-    ///
-    /// vSRO took `07 48` and `07 20` (2026-08-26), see
-    /// [`InventoryOperationResult::Drop`].
     #[sro_packet(value = 7)]
-    Drop { slot: u8 },
+    Drop(ItemDropRequest),
     #[sro_packet(value = 16)]
     PetToPet(PetBagMoveRequest),
     /// Take out of the pet bag into the character's inventory, a whole slot:
@@ -193,6 +177,19 @@ pub struct InventoryMoveRequest {
 impl SubKind for InventoryMoveRequest {
     type Whole = InventoryOperationRequest;
     const KIND: u8 = 0;
+}
+
+/// Op 7 of 0x7034: drop the whole of inventory `slot` on the ground. The server
+/// picks the place. vSRO took `07 48` and `07 20` (2026-08-26), see
+/// [`InventoryOperationResult::Drop`] `[V capture, peer vSRO]`.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ItemDropRequest {
+    pub slot: u8,
+}
+
+impl SubKind for ItemDropRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 7;
 }
 
 /// Op 8 of 0x7034: buy `quantity` of the store good at `tab`/`slot` from the

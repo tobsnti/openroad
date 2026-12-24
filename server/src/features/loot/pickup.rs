@@ -75,7 +75,7 @@ fn pickable(world: &World, uid: u32, item: u32) -> Result<GroundItem, u16> {
     let shown = world.knows(session, item);
     let find = world.ground_item(item).filter(|_| shown);
     let find = find.ok_or(NO_SUCH_ITEM)?;
-    let row = find.row(world.refdata());
+    let row = world.refdata().item(find.what.ref_id());
     if !row.is_some_and(ItemDataRow::can_pick) {
         return Err(NOT_TO_PICK_UP);
     }
@@ -159,28 +159,35 @@ fn gain(world: &mut World, uid: u32, amount: u32) -> InventoryOperationResult {
     }
 }
 
+/// The item log's number for an item picked up [F OpenVSRO, e404152d5].
+const PICKED_UP: u8 = 30;
+
 /// `found` goes into the bag of the character `uid`: onto the first stack of the
 /// same item that takes all of it, else into the first free slot. It is never
 /// divided [F OpenVSRO, e404152d5]. What its client is told is the item as it
 /// lies there now, a stack with its new count, as the vSRO server told 440
 /// arrows when 70 came to 370 [V capture, peer vSRO].
-fn stow(world: &mut World, uid: u32, found: Item) -> Result<InventoryOperationResult, u16> {
+fn stow(world: &mut World, uid: u32, mut found: Item) -> Result<InventoryOperationResult, u16> {
     let most = world.refdata().max_stack(found.ref_id);
-    let player = world.player_mut(uid).expect("a picker is a player");
-    let character = &mut player.character;
-    let takes_it = |held: &&mut Item| {
+    let player = world.player(uid).expect("a picker is a player");
+    let takes_it = |held: &&Item| {
         held.ref_id == found.ref_id && u32::from(held.count) + u32::from(found.count) <= most
     };
-    let stacks = character.bag.iter_mut().filter(takes_it);
-    let held = match stacks.min_by_key(|held| held.slot) {
+    let stacks = player.character.bag.iter().filter(takes_it);
+    let slot = stacks.map(|held| held.slot).min();
+    let slot = slot.or_else(|| player.character.free_slots().next());
+    let slot = slot.ok_or(inventory::NO_ROOM)?;
+    world.log_item(PICKED_UP, (uid, None), &mut found);
+    let player = world.player_mut(uid).expect("found above");
+    let bag = &mut player.character.bag;
+    let held = match bag.iter_mut().find(|held| held.slot == slot) {
         Some(stack) => {
             stack.count += found.count;
             *stack
         }
         None => {
-            let slot = character.free_slots().next().ok_or(inventory::NO_ROOM)?;
             let item = Item { slot, ..found };
-            character.bag.push(item);
+            bag.push(item);
             item
         }
     };

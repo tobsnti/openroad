@@ -1,6 +1,7 @@
 mod drop;
 mod ground;
 mod item;
+mod throw;
 
 use crate::features::testing::fight::{arena, MANGNYANG};
 use crate::features::testing::gold::add_piles;

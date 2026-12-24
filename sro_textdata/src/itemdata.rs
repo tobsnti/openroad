@@ -81,8 +81,9 @@ pub struct ItemDataRow {
     /// Bits for where the item may be put.
     #[row(skip = 1)]
     can_borrow: u8,
+    /// Bits for who may drop the item.
+    can_drop: u8,
     /// 1 = the item can be picked up from the ground.
-    #[row(skip = 1)]
     can_pick: u8,
     /// 1 = an NPC repairs the item.
     can_repair: u8,
@@ -357,6 +358,12 @@ impl ItemDataRow {
     /// `CanBorrow`. 1,052 of the user's 12,061 items may not.
     pub fn can_be_stored(&self) -> bool {
         self.can_borrow & 0x80 != 0
+    }
+
+    /// Whether a character may throw the item away: bit 1 of col 20 `CanDrop`,
+    /// set on 9,328 of the user's 12,061 items.
+    pub fn can_drop(&self) -> bool {
+        self.can_drop & 1 != 0
     }
 
     /// Whether the item can be picked up from the ground (col 21 `CanPick`):

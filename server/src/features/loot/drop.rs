@@ -1,17 +1,11 @@
 //! What a killed monster drops lands around it, for who did the most to kill it.
 
-use std::f32::consts::TAU;
-use std::ops::RangeInclusive;
-
-use super::ground::KEPT;
+use super::ground::lay;
 use super::roll::roll;
 use crate::features::party::api as party;
-use crate::placed::{Dropped, GroundItem, Owner};
+use crate::placed::Dropped;
 use crate::registrar::Registrar;
-use crate::sight;
-use crate::store::Position;
-use crate::tick::{Stage, STEPS_PER_SECOND};
-use crate::walk::{in_region, in_world, Point};
+use crate::tick::Stage;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -34,15 +28,9 @@ fn step(world: &mut World) {
     }
 }
 
-/// How far from a normal monster its drops land, in any direction and with any
-/// heading [F OpenVSRO, e404152d5]. On the vSRO server 124 of 148 did, the other
-/// 24 nearer; those of a unique landed 10 to 30 units from it (2055 of 2055)
-/// [V capture, peer vSRO].
-const SCATTER: RangeInclusive<f32> = 8.0..=20.0;
-
-/// The dead monster `uid` drops its piles of gold, and the clients that see
-/// where one lands are shown it. They fall for who did the most damage in the
-/// group that did the most, not for who struck last [F OpenVSRO, 3fd41c714].
+/// The dead monster `uid` drops its piles of gold. They fall for who did the
+/// most damage in the group that did the most, not for who struck last
+/// [F OpenVSRO, 3fd41c714].
 fn drop_loot(world: &mut World, uid: u32) {
     let Some(monster) = world.monster(uid) else {
         return;
@@ -56,39 +44,8 @@ fn drop_loot(world: &mut World, uid: u32) {
         return;
     };
     for amount in roll(world, &data) {
-        let Some((ref_id, decay_ms)) = world.refdata().gold_pile(amount) else {
-            continue;
-        };
-        let item = GroundItem {
-            what: Dropped::Gold { ref_id, amount },
-            position: near(world.chance(), at),
-            owner: Some(Owner {
-                jid,
-                until: world.steps() + KEPT,
-            }),
-            dropper: uid,
-            decays: world.steps() + u64::from(decay_ms) * STEPS_PER_SECOND / 1000,
-        };
-        let pile = world.place_ground_item(item);
-        sight::item_dropped(world, pile);
-    }
-}
-
-/// Where something lands that falls from `at` ([`SCATTER`]).
-fn near(chance: &mut fastrand::Rng, at: Position) -> Position {
-    let (angle, roll) = (chance.f32() * TAU, chance.f32());
-    let distance = SCATTER.start() + roll * (SCATTER.end() - SCATTER.start());
-    let here = in_world(at);
-    let (region, local) = in_region(Point {
-        x: here.x + distance * angle.cos(),
-        y: here.y,
-        z: here.z + distance * angle.sin(),
-    });
-    Position {
-        region,
-        x: local.x,
-        y: local.y,
-        z: local.z,
-        heading: chance.u16(..),
+        if let Some(ref_id) = world.refdata().gold_pile(amount) {
+            lay(world, Dropped::Gold { ref_id, amount }, uid, at, Some(jid));
+        }
     }
 }

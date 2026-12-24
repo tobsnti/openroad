@@ -961,26 +961,27 @@ impl World {
     }
 
     /// Writes into the item log that `item` goes from the first of the two
-    /// characters to the second or the other way: `operation` is the original's
-    /// number of the deed, which the first one did. The line is written with
-    /// what the action changes. A new item gets its serial number here.
-    pub(crate) fn log_item(&mut self, operation: u8, who: (u32, u32), item: &mut Item) {
+    /// characters to the second or the other way, `None` standing for the ground:
+    /// `operation` is the original's number of the deed, which the first one did.
+    /// The line is written with what the action changes. A new item gets its
+    /// serial number here.
+    pub(crate) fn log_item(&mut self, operation: u8, who: (u32, Option<u32>), item: &mut Item) {
         self.saving.number(item);
         let what = (item.serial, item.ref_id, item.count.into());
         self.log_passed(operation, who, what);
     }
 
     /// [`World::log_item`] for gold.
-    pub(crate) fn log_gold(&mut self, operation: u8, who: (u32, u32), gold: u64) {
+    pub(crate) fn log_gold(&mut self, operation: u8, who: (u32, Option<u32>), gold: u64) {
         self.log_passed(operation, who, (0, 0, gold));
     }
 
-    fn log_passed(&mut self, operation: u8, who: (u32, u32), what: (u64, u32, u64)) {
+    fn log_passed(&mut self, operation: u8, who: (u32, Option<u32>), what: (u64, u32, u64)) {
         let id = |uid| self.players[&uid].character.id;
         self.saving.log(Passed {
             operation,
             character: id(who.0),
-            other: id(who.1),
+            other: who.1.map_or(0, id),
             serial: what.0,
             ref_id: what.1,
             amount: what.2,
