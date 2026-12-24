@@ -92,7 +92,9 @@ impl JMXV2DT {
             None => (0, &[][..]),
         };
         let entries = body
-            .chunks_exact(ENTRY_SIZE)
+            .as_chunks::<ENTRY_SIZE>()
+            .0
+            .iter()
             .take(entry_count as usize)
             .map(|record| Jmxv2dtEntry::from_record(&mut Fields(record)))
             .collect();
@@ -104,8 +106,11 @@ impl JMXV2DT {
 }
 
 #[derive(Debug)]
+#[allow(
+    dead_code,
+    reason = "the unread fields (prototype, unk_*) keep the 976-byte record layout readable"
+)]
 pub struct Jmxv2dtEntry {
-    // 972 bits
     name: String,
     image: String,
     background: String,
@@ -406,8 +411,40 @@ pub enum Jmxv2dtType {
     CNIFSpinButtonCtrl = 20,
 }
 
+impl Jmxv2dtType {
+    /// The control class the type stands for. Types 0-19 after A5b §2.2, where
+    /// two sources agree [F Reimagined UiLayout2dt.h, 0caa0d1ab; F TheOpenSRO
+    /// docs/protocol/2DT_FORMAT.md, e34d6276a]; 20 only from this reader's own
+    /// enum, and no corpus record uses it.
+    pub fn class_name(&self) -> &'static str {
+        match self {
+            Self::CNIFMainFrame => "CNIFMainFrame",
+            Self::CNIFrame => "CNIFFrame",
+            Self::CNIFNormaltile => "CNIFNormalTile",
+            Self::CNIFStretch => "CNIFStretchWnd",
+            Self::CNIFButton => "CNIFButton",
+            Self::CNIFStatic => "CNIFStatic",
+            Self::CNIFEdit => "CNIFEdit",
+            Self::CNIFTextBox => "CNIFTextBox",
+            Self::CNIFSlot => "CNIFSlot",
+            Self::CNIFLattice => "CNIFLattice",
+            Self::CNIFGauge => "CNIFGauge",
+            Self::CNIFCheckBox => "CNIFCheckBox",
+            Self::CNIFComboBox => "CNIFComboBox",
+            Self::CNIFVirticalScroll => "CNIFVerticalScroll",
+            Self::CNIFPageManager => "CNIFPageManager",
+            Self::CNIFBarWnd => "CNIFBarWnd",
+            Self::CNIFTabButton => "CNIFTabButton",
+            Self::CNIFBothSidesGauge => "CNIFBothSidesGauge",
+            Self::CNIFWnd => "CNIFWnd",
+            Self::CNIFSlideCtrl => "CNIFSliderCtrl",
+            Self::CNIFSpinButtonCtrl => "CNIFSpinButtonCtrl",
+        }
+    }
+}
+
 #[cfg(test)]
-mod test {
+pub(crate) mod test {
     use super::*;
 
     /// #294: `style` is a `[Flags]` bitfield. Read as an enum over
@@ -485,7 +522,7 @@ mod test {
 
     /// Byte-exact fixture of one 976-byte entry, so the accessors are tested
     /// against the real layout rather than against a constructor.
-    fn entry_bytes(
+    pub(crate) fn entry_bytes(
         name: &str,
         ni_type: u32,
         id: u32,
@@ -527,7 +564,7 @@ mod test {
         out
     }
 
-    fn file_bytes(entries: &[Vec<u8>]) -> Vec<u8> {
+    pub(crate) fn file_bytes(entries: &[Vec<u8>]) -> Vec<u8> {
         let mut out = (entries.len() as u32).to_le_bytes().to_vec();
         for entry in entries {
             out.extend_from_slice(entry);

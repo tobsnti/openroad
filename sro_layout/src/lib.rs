@@ -8,5 +8,6 @@ pub mod tree;
 pub mod twodt;
 
 pub use tree::{
-    read_resinfo, Art, CtlKey, IRect, LayoutDoc, LayoutError, LayoutNode, LayoutWindow, Source,
+    read_2dt, read_resinfo, Art, CtlKey, IRect, LayoutDoc, LayoutError, LayoutNode, LayoutWindow,
+    Source,
 };

@@ -2,16 +2,18 @@
 //! format, becomes a [`LayoutDoc`] of windows and their controls.
 //!
 //! Idea: the readers differ, the tree does not. A resinfo section is a window
-//! with a flat list of controls; values the tree does not name yet stay raw in
+//! with a flat list of controls, a `.2dt` file a window with one root
+//! control and nested children; values the tree does not name yet stay raw in
 //! [`LayoutNode::extra`], so reading more of them later needs no new reader.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 use tracing::warn;
 
 use crate::preprocess::{preprocess, Defines, PreprocessError};
 use crate::resinfo::{decode_text, Element, InterfaceText, Section, Value};
+use crate::twodt::{Jmxv2dtEntry, JMXV2DT};
 
 /// A rect in design-space pixels: position and size.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -27,6 +29,8 @@ pub struct IRect {
 pub enum Source {
     /// A `resinfo\*.txt` file of the player's data.
     Resinfo,
+    /// A `res_ui\*.2dt` file of the player's data.
+    TwoDt,
 }
 
 /// One layout file as a tree.
@@ -91,7 +95,8 @@ pub struct LayoutNode {
     /// Every key the fields above do not read (`SubSection`, `HelpString`,
     /// `Color`, …), in key order.
     pub extra: Vec<(String, Value)>,
-    /// Empty for resinfo, whose controls all sit directly in the window.
+    /// Back to front like the window's list. Empty for resinfo, whose
+    /// controls all sit directly in the window.
     pub children: Vec<LayoutNode>,
 }
 
@@ -103,6 +108,12 @@ pub enum LayoutError {
     NotLayout,
     #[error("{0}")]
     Preprocess(#[from] PreprocessError),
+    /// A `.2dt` file without the record marked `is_root`.
+    #[error("no root record")]
+    NoRoot,
+    /// A `.2dt` record whose parent is not an earlier record.
+    #[error("record {0} has no parent")]
+    Orphan(u32),
 }
 
 /// The keys [`LayoutNode`] reads into its own fields.
@@ -155,14 +166,23 @@ impl LayoutDoc {
 
     /// `(section, key)` of every key that is not unique in its window.
     pub fn duplicate_keys(&self) -> Vec<(&str, &CtlKey)> {
+        fn walk<'a>(
+            nodes: &'a [LayoutNode],
+            seen: &mut HashSet<&'a CtlKey>,
+            out: &mut Vec<&'a CtlKey>,
+        ) {
+            for node in nodes {
+                if !seen.insert(&node.key) {
+                    out.push(&node.key);
+                }
+                walk(&node.children, seen, out);
+            }
+        }
         let mut out = Vec::new();
         for window in &self.windows {
-            let mut seen = HashSet::new();
-            for node in &window.root {
-                if !seen.insert(&node.key) {
-                    out.push((window.section.as_str(), &node.key));
-                }
-            }
+            let mut keys = Vec::new();
+            walk(&window.root, &mut HashSet::new(), &mut keys);
+            out.extend(keys.into_iter().map(|key| (window.section.as_str(), key)));
         }
         out
     }
@@ -196,10 +216,6 @@ impl LayoutNode {
             Some(Value::Point { x, y }) => [*x, *y],
             _ => [0.0, 0.0],
         };
-        let (lt, rb) = (point("UV_LT"), point("UV_RB"));
-        // an all-zero quad is a control that never set its UVs
-        let whole =
-            (lt == [0.0, 0.0] && rb == [1.0, 1.0]) || (lt == [0.0, 0.0] && rb == [0.0, 0.0]);
         let mut extra: Vec<(String, Value)> = element
             .entries
             .iter()
@@ -215,13 +231,10 @@ impl LayoutNode {
             rect: rect(get("Rect")),
             client_rect: rect(get("ClientRect")),
             art: match get("DDJ") {
-                Some(Value::Str(path)) if path.ends_with('_') => Art::Frame {
-                    prefix: path.clone(),
-                },
-                Some(Value::Str(path)) if !path.is_empty() => Art::Image(path.clone()),
+                Some(Value::Str(path)) => art(path),
                 _ => Art::None,
             },
-            uv: (!whole).then_some([lt, rb]),
+            uv: uv_cut(point("UV_LT"), point("UV_RB")),
             text_key: match get("Text") {
                 Some(Value::Str(text)) if !text.is_empty() => Some(text.clone()),
                 _ => None,
@@ -243,6 +256,24 @@ impl LayoutNode {
     }
 }
 
+/// A path ending on `_` is the prefix of the 8 frame pieces, in both formats.
+fn art(path: &str) -> Art {
+    match path {
+        "" => Art::None,
+        frame if frame.ends_with('_') => Art::Frame {
+            prefix: frame.to_owned(),
+        },
+        image => Art::Image(image.to_owned()),
+    }
+}
+
+/// `None` for the whole image: the unit quad, or an all-zero quad (a control
+/// that never set its UVs).
+fn uv_cut(lt: [f32; 2], rb: [f32; 2]) -> Option<[[f32; 2]; 2]> {
+    let whole = lt == [0.0, 0.0] && (rb == [1.0, 1.0] || rb == [0.0, 0.0]);
+    (!whole).then_some([lt, rb])
+}
+
 fn rect(value: Option<&Value>) -> IRect {
     match value {
         Some(Value::Rect {
@@ -257,6 +288,157 @@ fn rect(value: Option<&Value>) -> IRect {
             h: *height,
         },
         _ => IRect::default(),
+    }
+}
+
+/// Read a `.2dt` file into a one-window tree.
+pub fn read_2dt(file: &str, bytes: &[u8]) -> Result<LayoutDoc, LayoutError> {
+    LayoutDoc::from_2dt(file, &JMXV2DT::from_bytes(bytes))
+}
+
+impl LayoutDoc {
+    /// The tree of a parsed `.2dt` file (KONZEPT/06 §6.1.5). The record with
+    /// `is_root` is the window and its own first node; a record with
+    /// `(grandparent G, parent P)` is a child of the earlier record with
+    /// `id = P` whose own parent is `G`, `parent = 0` a child of the root.
+    /// IDs repeat across siblings' subtrees, so no lookup by `id` alone.
+    /// Rects become relative to the parent; file order (back to front) stays.
+    pub fn from_2dt(file: &str, twodt: &JMXV2DT) -> Result<Self, LayoutError> {
+        let records = twodt.entries();
+        let root = records
+            .iter()
+            .position(Jmxv2dtEntry::is_root)
+            .ok_or(LayoutError::NoRoot)?;
+        let mut children = vec![Vec::new(); records.len()];
+        for (i, record) in records.iter().enumerate() {
+            if i == root {
+                continue;
+            }
+            let parent = if record.parent_id() == 0 {
+                Some(root)
+            } else {
+                records[..i].iter().position(|p| {
+                    p.id() == record.parent_id() && p.parent_id() == record.grand_parent_id()
+                })
+            };
+            children[parent.ok_or(LayoutError::Orphan(record.id()))?].push(i);
+        }
+
+        let [x, y, w, h] = screen_xywh(&records[root]);
+        let mut tree = TwoDtTree {
+            records,
+            children,
+            seen: HashMap::new(),
+        };
+        let window = LayoutWindow {
+            section: match records[root].name() {
+                "" => file
+                    .rsplit_once('.')
+                    .map_or(file, |(stem, _)| stem)
+                    .to_owned(),
+                name => name.to_owned(),
+            },
+            rect: IRect { x, y, w, h },
+            root: vec![tree.node(root, [x, y])],
+        };
+        Ok(Self {
+            file: file.to_owned(),
+            source: Source::TwoDt,
+            windows: vec![window],
+        })
+    }
+}
+
+/// The records of one `.2dt` file and who is whose child, turned into nodes.
+struct TwoDtTree<'a> {
+    records: &'a [Jmxv2dtEntry],
+    children: Vec<Vec<usize>>,
+    seen: HashMap<String, usize>,
+}
+
+impl TwoDtTree<'_> {
+    fn node(&mut self, i: usize, parent_xy: [i32; 2]) -> LayoutNode {
+        let record = &self.records[i];
+        let path = format!(
+            "@{}/{}/{}",
+            record.grand_parent_id(),
+            record.parent_id(),
+            record.id()
+        );
+        // C-BESCHLUSS Nachtrag 9 #2: the same path again is told apart by its
+        // occurrence (one pair in worldmapguide.2dt)
+        let n = *self
+            .seen
+            .entry(path.clone())
+            .and_modify(|n| *n += 1)
+            .or_insert(1);
+        let key = if n == 1 { path } else { format!("{path}#{n}") };
+        let [x, y, w, h] = screen_xywh(record);
+        let rect = IRect {
+            x: x - parent_xy[0],
+            y: y - parent_xy[1],
+            w,
+            h,
+        };
+        let mut node = LayoutNode::from_record(record, CtlKey(key), rect);
+        node.children = std::mem::take(&mut self.children[i])
+            .into_iter()
+            .map(|child| self.node(child, [x, y]))
+            .collect();
+        node
+    }
+}
+
+/// The corpus' largest value is 65 535 (7 outlier records), far inside i32.
+fn screen_xywh(record: &Jmxv2dtEntry) -> [i32; 4] {
+    record.xywh().map(|v| v as i32)
+}
+
+impl LayoutNode {
+    /// A 2DT record. The fields resinfo has and 2DT lacks stay at their
+    /// defaults (KONZEPT/06 §6.1.5): `FontIndex`, `ClientRect`, `Style`,
+    /// `CommandID`. `extra` keeps `TextStyle` (2DT's own alignment bits),
+    /// `ContentId` (when set), `Description` (the editor's comment) and
+    /// `Background` when a record has both a foreground and a background.
+    fn from_record(record: &Jmxv2dtEntry, key: CtlKey, rect: IRect) -> Self {
+        let [lt, _, rb, _] = record.uv_quad();
+        let (image, background) = (record.image(), record.background());
+        let mut extra = vec![("TextStyle".to_owned(), Value::Integer(record.style().0))];
+        if record.content_id() != 0 {
+            extra.push(("ContentId".to_owned(), Value::Integer(record.content_id())));
+        }
+        if !record.description().is_empty() {
+            extra.push((
+                "Description".to_owned(),
+                Value::Str(record.description().to_owned()),
+            ));
+        }
+        if !image.is_empty() && !background.is_empty() {
+            extra.push(("Background".to_owned(), Value::Str(background.to_owned())));
+        }
+        extra.sort_by(|a, b| a.0.cmp(&b.0));
+        Self {
+            key,
+            name: record.name().to_owned(),
+            id: record.id() as i32,
+            class: match record.ni_type() {
+                Some(kind) => kind.class_name().to_owned(),
+                None => format!("2DT type {}", record.raw_ni_type()),
+            },
+            rect,
+            client_rect: IRect::default(),
+            art: art(if image.is_empty() { background } else { image }),
+            uv: uv_cut(lt, rb),
+            text_key: (!record.text().is_empty()).then(|| record.text().to_owned()),
+            font_index: 0,
+            font_color: record.argb(),
+            halign: 0,
+            valign: 0,
+            style: 0,
+            command_id: None,
+            extra,
+            children: Vec::new(),
+        }
     }
 }
 
@@ -423,5 +605,169 @@ Section = Create,"0,0,0,0","0"
         assert_eq!((docs, other), (236, 11));
         assert_eq!(nodes, 3602);
         assert!(duplicates.is_empty(), "{duplicates:?}");
+    }
+
+    mod twodt {
+        use super::*;
+        use crate::twodt::test::{entry_bytes, file_bytes};
+
+        /// A fixture record with a grandparent (the shared fixture writes 0).
+        fn record(id: u32, parent: u32, grandparent: u32, xy: (u32, u32), root: bool) -> Vec<u8> {
+            let mut bytes = entry_bytes("", 16, id, parent, (xy.0, xy.1, 10, 10), root as u32, 0);
+            bytes[844..848].copy_from_slice(&grandparent.to_le_bytes());
+            bytes
+        }
+
+        /// Parents are found by `(grandparent, parent)`, not by `id` alone: two
+        /// records with id 2 hang under different parents. Rects become
+        /// parent-relative, file order stays, and a repeated ID path gets its
+        /// occurrence number.
+        #[test]
+        fn records_nest_by_id_path_with_parent_relative_rects() {
+            let file = file_bytes(&[
+                record(10, 0, 0, (413, 33), true),
+                record(1, 10, 0, (430, 60), false),
+                record(2, 1, 10, (440, 70), false),
+                record(5, 0, 0, (500, 40), false),
+                record(3, 10, 0, (420, 200), false),
+                record(2, 3, 10, (425, 210), false),
+                record(2, 3, 10, (425, 230), false),
+            ]);
+            let doc = read_2dt("nifx.2dt", &file).unwrap();
+            assert_eq!(doc.source, Source::TwoDt);
+            let [window] = &doc.windows[..] else {
+                panic!("one window per file");
+            };
+            assert_eq!(
+                window.section, "nifx",
+                "an unnamed root is named by the file"
+            );
+            assert_eq!(
+                window.rect,
+                IRect {
+                    x: 413,
+                    y: 33,
+                    w: 10,
+                    h: 10
+                }
+            );
+            let [root] = &window.root[..] else {
+                panic!("the root record is the window's one top node");
+            };
+            assert_eq!(root.key, CtlKey("@0/0/10".into()));
+            assert_eq!(
+                root.rect,
+                IRect {
+                    x: 0,
+                    y: 0,
+                    w: 10,
+                    h: 10
+                }
+            );
+            let keys =
+                |nodes: &[LayoutNode]| nodes.iter().map(|n| n.key.0.clone()).collect::<Vec<_>>();
+            assert_eq!(keys(&root.children), ["@0/10/1", "@0/0/5", "@0/10/3"]);
+            let [a, _, d] = &root.children[..] else {
+                unreachable!()
+            };
+            assert_eq!(keys(&a.children), ["@10/1/2"]);
+            assert_eq!(
+                a.children[0].rect,
+                IRect {
+                    x: 10,
+                    y: 10,
+                    w: 10,
+                    h: 10
+                }
+            );
+            assert_eq!(keys(&d.children), ["@10/3/2", "@10/3/2#2"]);
+            assert_eq!(
+                d.children[1].rect,
+                IRect {
+                    x: 5,
+                    y: 30,
+                    w: 10,
+                    h: 10
+                }
+            );
+            assert!(doc.duplicate_keys().is_empty());
+
+            assert_eq!(a.class, "CNIFTabButton");
+            assert_eq!(a.art, Art::Image(r"interface\x.ddj".into()));
+            assert_eq!(a.text_key.as_deref(), Some("UIIT_STT_X"));
+            assert_eq!(a.font_color, 0x80_11_22_33);
+            assert_eq!(a.extra, [("TextStyle".to_owned(), Value::Integer(0x10100))]);
+        }
+
+        #[test]
+        fn a_record_without_its_parent_or_a_file_without_root_is_an_error() {
+            let orphan = file_bytes(&[
+                record(10, 0, 0, (0, 0), true),
+                record(4, 99, 10, (0, 0), false),
+            ]);
+            assert_eq!(
+                read_2dt("x.2dt", &orphan).unwrap_err(),
+                LayoutError::Orphan(4)
+            );
+            let rootless = file_bytes(&[record(10, 0, 0, (0, 0), false)]);
+            assert_eq!(
+                read_2dt("x.2dt", &rootless).unwrap_err(),
+                LayoutError::NoRoot
+            );
+        }
+
+        /// Data run over the player's unpacked Media (`SRO_MEDIA_DIR`): all 42
+        /// `.2dt` files read into a tree, 2 312 records, every type known, no
+        /// key twice. Run with
+        /// `SRO_MEDIA_DIR=<dir> cargo test -p sro_layout --lib twodt -- --ignored --nocapture`.
+        #[test]
+        #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
+        fn every_2dt_reads_into_a_tree() {
+            fn walk(node: &LayoutNode, depth: usize, out: &mut Vec<(usize, String, String)>) {
+                out.push((depth, node.class.clone(), node.key.0.clone()));
+                node.children
+                    .iter()
+                    .for_each(|child| walk(child, depth + 1, out));
+            }
+            let media =
+                std::path::PathBuf::from(std::env::var("SRO_MEDIA_DIR").expect("SRO_MEDIA_DIR"));
+            let (mut files, mut nodes, mut outliers, mut duplicates) =
+                (0, Vec::new(), 0, Vec::new());
+            for entry in std::fs::read_dir(media.join("res_ui")).unwrap() {
+                let path = entry.unwrap().path();
+                if path
+                    .extension()
+                    .is_none_or(|e| !e.eq_ignore_ascii_case("2dt"))
+                {
+                    continue;
+                }
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                let parsed = JMXV2DT::from_bytes(&std::fs::read(&path).unwrap());
+                outliers += parsed
+                    .entries()
+                    .iter()
+                    .filter(|e| e.xywh().iter().any(|&v| v > 2000))
+                    .count();
+                let doc =
+                    LayoutDoc::from_2dt(&name, &parsed).unwrap_or_else(|e| panic!("{name}: {e}"));
+                files += 1;
+                walk(&doc.windows[0].root[0], 0, &mut nodes);
+                duplicates.extend(
+                    doc.duplicate_keys()
+                        .iter()
+                        .map(|(s, k)| format!("{name}: {s}: {}", k.0)),
+                );
+            }
+            let mut depths = [0; 6];
+            nodes.iter().for_each(|(depth, ..)| depths[*depth] += 1);
+            let unknown = nodes
+                .iter()
+                .filter(|(_, class, _)| class.starts_with("2DT type"))
+                .count();
+            let repeated = nodes.iter().filter(|(.., key)| key.contains('#')).count();
+            println!("2dt files: {files}, records: {}, depth 0..5: {depths:?}, unknown types: {unknown}, repeated paths: {repeated}, outlier records: {outliers}, duplicate keys: {duplicates:?}", nodes.len());
+            assert_eq!((files, nodes.len(), unknown), (42, 2312, 0));
+            assert!(duplicates.is_empty(), "{duplicates:?}");
+        }
     }
 }

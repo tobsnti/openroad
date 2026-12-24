@@ -65,6 +65,7 @@ FOREIGN_SOURCES = {
     "TracyClient.cpp": "Tracy profiler, BSD-3-Clause, built by `make profile tracy`",
     "Bmt.cpp": "SroPk2Studio, MIT",
     "Bmt.h": "SroPk2Studio, MIT",
+    "UiLayout2dt.h": "Silkroad-Reimagined, AGPL-3.0, facts of the 2DT control types",
 }
 KINDS = ("decompiler names", "addresses", "source-file names")
 
