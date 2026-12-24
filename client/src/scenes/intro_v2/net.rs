@@ -227,10 +227,9 @@ pub fn on_gateway_login_response(
                 }
             }
         }
-    } else {
+    } else if let Some(info) = res.login_info.clone() {
         commands.entity(gateway_entity).despawn();
         network_state.gateway = false;
-        let info = res.login_info.clone().unwrap();
 
         // Both the agent connect (TCP + handshake) and the MAC lookup (an adapter
         // enumeration on Windows) block; run inline here they froze the frame for
@@ -250,6 +249,17 @@ pub fn on_gateway_login_response(
             },
             Name::from("AgentLogin (connecting)"),
         ));
+    } else {
+        // Result 3 brings the server's own sentence, any other value nothing.
+        warn!("the gateway answered the login with result {}", res.result);
+        commands
+            .entity(connect_button)
+            .remove::<InteractionDisabled>();
+        let line = match &res.custom {
+            Some(custom) => custom.message.clone(),
+            None => "The server refused the login.".to_string(),
+        };
+        info_text_writer.write(InfoTextV2Update(line));
     }
 }
 
@@ -425,6 +435,7 @@ mod connect_click_test {
     use std::sync::{Arc, Mutex, RwLock};
 
     use bevy::ecs::message::Messages;
+    use packets::login::CustomError;
     use sro_net::security::SilkroadSecurityState;
 
     use super::*;
@@ -582,5 +593,47 @@ mod connect_click_test {
             .o_receiver
             .try_recv();
         assert!(sent.is_ok(), "the login request was not sent");
+    }
+
+    /// An answer that is neither a session nor an error used to take the client
+    /// down. Result 3 shows the server's own sentence, any other value ours; the
+    /// gateway stays and the button works again.
+    #[test]
+    fn an_answer_without_a_session_is_shown_and_frees_the_button() {
+        let closed = CustomError {
+            unk_u8_0: 0,
+            unk_u8_1: 0,
+            message: "Closed for an hour.".to_string(),
+            unk_u16: 0,
+        };
+        for (result, custom, expected) in [
+            (3, Some(closed), "Closed for an hour."),
+            (4, None, "The server refused the login."),
+        ] {
+            let (mut app, connect) = login_form(Some(64), true);
+            let _gateway = spawn_live_gateway(app.world_mut());
+            app.add_message::<LoginResponse>()
+                .init_resource::<NetworkState>()
+                .insert_resource(LoginCredentials {
+                    username: "admin4".to_string(),
+                    password: "1234".to_string(),
+                })
+                .add_systems(Update, on_gateway_login_response);
+            app.world_mut()
+                .entity_mut(connect)
+                .insert(InteractionDisabled);
+            app.world_mut().write_message(LoginResponse {
+                result,
+                login_info: None,
+                login_error: None,
+                custom,
+            });
+            app.update();
+
+            assert_eq!(lines(&app), [expected], "result {result}");
+            assert_eq!(gateways(&mut app), 1, "result {result}");
+            let button = app.world().entity(connect);
+            assert!(!button.contains::<InteractionDisabled>(), "result {result}");
+        }
     }
 }
