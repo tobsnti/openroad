@@ -54,17 +54,17 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
         skill,
         instance: world.next_action(),
     };
-    let (kind, dealt, counted) = if skill.casting_ms == 0 {
+    let (kind, dealt, counted) = if skill.cast.casting_ms == 0 {
         hits(world, &blow)
     } else {
-        let at = world.steps() + steps(skill.casting_ms);
+        let at = world.steps() + steps(skill.cast.casting_ms);
         let landing = &mut world.state_mut::<Blows>().landing;
         landing.entry(at).or_default().push(blow);
         (ActionKind::None, 0, Hits::default())
     };
     let update = ObjectActionUpdate::Success {
         unknown: SWING_WORD,
-        skill_id: skill.skill,
+        skill_id: skill.cast.skill,
         source: by,
         instance: blow.instance,
         target,
@@ -72,7 +72,7 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
     };
     let both = seeing_both(world, target, by);
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
-    if skill.casting_ms == 0 {
+    if skill.cast.casting_ms == 0 {
         hurt(world, target, dealt, counted);
     }
 }
@@ -113,11 +113,11 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
     let guard = damage::guard(&player.character, &skill, world.refdata());
     let mut hp = player.character.hp;
     let dice = &world.state::<Blows>().dice;
-    let dice = dice.get(&by).and_then(|dice| dice.get(&skill.skill));
+    let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
     let mut dice = dice.copied().unwrap_or_default();
     let (hits, dealt) = damage::roll(&hitter, &guard, &skill, &mut hp, &mut dice, world.chance());
     let all = &mut world.state_mut::<Blows>().dice;
-    all.entry(by).or_default().insert(skill.skill, dice);
+    all.entry(by).or_default().insert(skill.cast.skill, dice);
     let player = world.player_mut(target).expect("it was hit");
     player.character.hp = hp;
     let damage = DamageContent {

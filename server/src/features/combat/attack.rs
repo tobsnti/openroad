@@ -238,11 +238,11 @@ fn start(
             .expect("a character in the game has a player")
             .character;
         let learned = c.skills.contains(&id);
-        let cast = learned.then(|| world.refdata().attack_skill(id, weapon(c)));
-        let Some(cast) = cast.flatten() else {
+        let skill = learned.then(|| world.refdata().attack_skill(id, weapon(c)));
+        let Some(skill) = skill.flatten() else {
             return Err(Reason::NotHandled);
         };
-        if let Some(error) = casting::refusal(world, uid, &cast) {
+        if let Some(error) = casting::refusal(world, uid, &skill.cast) {
             return Ok(casting::refused(error, actions(world, uid)).into());
         }
     }
@@ -311,7 +311,7 @@ fn attack(world: &mut World, uid: u32) {
     // A weapon that breaks ends the attack in the middle of the swing (2 of 2)
     // [V capture, peer vSRO].
     let skill = resolve(world, uid, attack.skill).filter(|_| attack.started);
-    if skill.is_some_and(|skill| casting::weapon_broke(world, uid, &skill)) {
+    if skill.is_some_and(|skill| casting::weapon_broke(world, uid, &skill.cast)) {
         refuse(world, uid, casting::BROKEN_WEAPON);
         return;
     }
@@ -363,7 +363,7 @@ fn attack(world: &mut World, uid: u32) {
     // its casting time and duration: a skill ends without a word (`02 n`)
     // [V original server], a swing waits in reach [F OpenVSRO, 3fd41c714].
     // A swing or cast lasts at least that long, so only a cancel lets it bite.
-    let locked = skill.duration_ms > 0 && skill.reuse_ms > 0 && skill.chain.is_none();
+    let locked = skill.cast.duration_ms > 0 && skill.cast.reuse_ms > 0 && skill.chain.is_none();
     let locked = locked && now < fighter(world, uid).locked_until;
     if locked && attack.skill.is_some() {
         end(world, uid);
@@ -390,7 +390,7 @@ fn attack(world: &mut World, uid: u32) {
 /// targets were gone before the request [V capture, peer vSRO].
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
     let skill = resolve(world, uid, attack.skill);
-    if let Some(error) = skill.and_then(|skill| casting::refusal(world, uid, &skill)) {
+    if let Some(error) = skill.and_then(|skill| casting::refusal(world, uid, &skill.cast)) {
         return Some(error);
     }
     let alive = world.monster(attack.target).is_some_and(|m| m.hp > 0);
@@ -437,7 +437,7 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let instance = world.next_action();
     let target = attack.target;
     let (mut dealt, mut counted) = (0, Hits::default());
-    let kind = if skill.casting_ms == 0 {
+    let kind = if skill.cast.casting_ms == 0 {
         let damage;
         (damage, dealt) = hits(world, uid, target, &skill);
         counted = Hits::from(&damage);
@@ -445,12 +445,12 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
             damage: Some(damage),
         }
     } else {
-        attack.hits_at = Some((instance, now + steps(skill.casting_ms)));
+        attack.hits_at = Some((instance, now + steps(skill.cast.casting_ms)));
         ActionKind::None
     };
     let update = ObjectActionUpdate::Success {
         unknown: SWING_WORD,
-        skill_id: skill.skill,
+        skill_id: skill.cast.skill,
         source: uid,
         instance,
         target,
@@ -458,22 +458,22 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     };
     let both = seeing_both(world, uid, target);
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
-    if skill.casting_ms == 0 {
+    if skill.cast.casting_ms == 0 {
         wear::weapon(world, uid, counted);
         landed(world, uid, target, &skill, dealt);
     }
     let lasts = match attack.skill {
-        None => steps(skill.duration_ms) + SWING_PAUSE,
-        Some(_) => steps(skill.casting_ms + skill.duration_ms),
+        None => steps(skill.cast.duration_ms) + SWING_PAUSE,
+        Some(_) => steps(skill.cast.lasts_ms()),
     };
     attack.swing_ends = Some(now + lasts);
     let f = fighter(world, uid);
-    if skill.duration_ms > 0 {
-        f.locked_until = now + steps(skill.casting_ms + skill.duration_ms);
+    if skill.cast.duration_ms > 0 {
+        f.locked_until = now + steps(skill.cast.lasts_ms());
     }
     f.attack = Some(attack);
     if attack.skill.is_some() {
-        casting::cool(world, uid, &skill);
+        casting::cool(world, uid, &skill.cast);
     }
 }
 
@@ -516,10 +516,10 @@ fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (Damag
     let row = world.refdata().monster(monster.ref_id);
     let guard = row.expect("a placed monster has its row").into();
     let mut hp = monster.hp;
-    let dice = fighter(world, uid).dice.get(&skill.skill).copied();
+    let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
     let mut dice = dice.unwrap_or_default();
     let (hits, dealt) = damage::roll(&hitter, &guard, skill, &mut hp, &mut dice, world.chance());
-    fighter(world, uid).dice.insert(skill.skill, dice);
+    fighter(world, uid).dice.insert(skill.cast.skill, dice);
     let monster = world.monster_mut(target).expect("it was hit");
     monster.hp = hp;
     if dealt > 0 {
@@ -577,5 +577,5 @@ fn landed(world: &mut World, uid: u32, target: u32, skill: &AttackSkill, dealt: 
     } else if dealt > 0 {
         world.hurt(uid, target, dealt);
     }
-    casting::pay(world, uid, skill);
+    casting::pay(world, uid, &skill.cast);
 }

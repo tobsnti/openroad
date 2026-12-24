@@ -13,7 +13,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use crate::durability::is_broken;
-use crate::refdata::{AttackSkill, RefData};
+use crate::refdata::{Cast, RefData};
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::tick::steps;
@@ -70,7 +70,7 @@ pub(crate) fn failed(queue_len: u8) -> Packet {
 /// bare hands type 1); or the MP falls short of its cost ([`cost`]). Between the
 /// cooldown and the weapon the original checks the states that bar a cast; none
 /// of them exists here yet.
-pub(crate) fn refusal(world: &World, uid: u32, skill: &AttackSkill) -> Option<u16> {
+pub(crate) fn refusal(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
     let c = &world.player(uid)?.character;
     let kind = world.refdata().weapon_kind(weapon(c));
     let named = |(a, b): (u8, u8)| kind.is_some_and(|k| k == a || k == b);
@@ -91,7 +91,7 @@ pub(crate) fn refusal(world: &World, uid: u32, skill: &AttackSkill) -> Option<u1
 
 /// Whether `uid` holds a broken weapon and `skill` asks for one, whichever it
 /// names [F OpenVSRO, e404152d5].
-pub(crate) fn weapon_broke(world: &World, uid: u32, skill: &AttackSkill) -> bool {
+pub(crate) fn weapon_broke(world: &World, uid: u32, skill: &Cast) -> bool {
     let equipment = world.player(uid).map(|player| &player.character.equipment);
     let mut worn = equipment.into_iter().flatten();
     let weapon = worn.find(|item| item.slot == WEAPON_SLOT);
@@ -102,7 +102,7 @@ pub(crate) fn weapon_broke(world: &World, uid: u32, skill: &AttackSkill) -> bool
 /// ([`values::mp_percent`]). The original adds a share of the maximum MP
 /// (Consume_MPRatio) [V original server]; that share is 0 in all 30,661 rows
 /// of the user's skilldata, so it is left out.
-fn cost(c: &Character, skill: &AttackSkill, refdata: &RefData) -> u32 {
+fn cost(c: &Character, skill: &Cast, refdata: &RefData) -> u32 {
     skill.mp * values::mp_percent(&c.equipment, refdata) / 100
 }
 
@@ -117,7 +117,7 @@ enum Cooling {
 }
 
 impl Cooling {
-    fn of(skill: &AttackSkill) -> Self {
+    fn of(skill: &Cast) -> Self {
         match skill.group {
             0 => Cooling::Skill(skill.skill),
             group => Cooling::Group(group),
@@ -132,15 +132,15 @@ impl Cooling {
 /// [U]. The vSRO server refused SMASH until 5.86 s after its cast and took it
 /// from 5.98 s, where the user's data says 3 s; the original adds nothing to
 /// the delay, so that server's data presumably holds about 6 s [S].
-fn cooldown(skill: &AttackSkill) -> u32 {
+fn cooldown(skill: &Cast) -> u32 {
     match skill.duration_ms {
         0 => skill.reuse_ms,
-        _ => skill.reuse_ms.max(skill.casting_ms + skill.duration_ms),
+        _ => skill.reuse_ms.max(skill.lasts_ms()),
     }
 }
 
 /// `uid` casts `skill` now, and it starts to cool down ([`cooldown`]).
-pub(crate) fn cool(world: &mut World, uid: u32, skill: &AttackSkill) {
+pub(crate) fn cool(world: &mut World, uid: u32, skill: &Cast) {
     let from = world.steps() + steps(cooldown(skill));
     let cooldowns = world.state_mut::<Cooldowns>().0.entry(uid);
     cooldowns.or_default().insert(Cooling::of(skill), from);
@@ -149,7 +149,7 @@ pub(crate) fn cool(world: &mut World, uid: u32, skill: &AttackSkill) {
 /// `uid` pays the MP of `skill` ([`cost`]) as its hits land, and its client
 /// alone is told what is left (0x3057): a client that saw 7 imbues of
 /// another character was told nothing of their MP [V capture, peer vSRO].
-pub(crate) fn pay(world: &mut World, uid: u32, skill: &AttackSkill) {
+pub(crate) fn pay(world: &mut World, uid: u32, skill: &Cast) {
     let c = &world.player(uid).expect("who casts is a player").character;
     let mp = cost(c, skill, world.refdata());
     if mp == 0 {

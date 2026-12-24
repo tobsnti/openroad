@@ -96,17 +96,35 @@ pub struct MonsterRef {
     pub critical: i32,
 }
 
-/// An attack as skilldata holds it: a weapon's basic attack, or a skill cast
-/// at a monster.
+/// What casting a skill takes, whatever the skill does ([`crate::casting`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct AttackSkill {
+pub struct Cast {
     pub skill: u32,
     /// Action_CastingTime, Action_ActionDuration and Action_ReuseDelay, in ms.
     pub casting_ms: u32,
     pub duration_ms: u32,
     pub reuse_ms: u32,
-    /// The group it cools down with, 0 for none ([`crate::casting`]).
+    /// The group it cools down with, 0 for none.
     pub group: u8,
+    /// Consume_MP.
+    pub mp: u32,
+    /// The weapon types it is cast with (ReqCast_Weapon1 and 2), `None` for
+    /// any.
+    pub weapons: Option<(u8, u8)>,
+}
+
+impl Cast {
+    /// How long its caster is busy with it, in ms.
+    pub fn lasts_ms(&self) -> u32 {
+        self.casting_ms + self.duration_ms
+    }
+}
+
+/// An attack as skilldata holds it: a weapon's basic attack, or a skill cast
+/// at a monster.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AttackSkill {
+    pub cast: Cast,
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,
     pub hits: u8,
@@ -121,11 +139,6 @@ pub struct AttackSkill {
     /// Whether it hits against the magical defence: its `'att'` kind has 8
     /// [F OpenVSRO, e404152d5].
     pub magical: bool,
-    /// Consume_MP.
-    pub mp: u32,
-    /// The weapon types it is cast with (ReqCast_Weapon1 and 2), `None` for
-    /// any.
-    pub weapons: Option<(u8, u8)>,
     /// The masteries whose higher level grows its attack, if it carries
     /// 'MAAT' ([`crate::values::growth`]).
     pub masteries: Option<(u32, u32)>,
@@ -135,11 +148,10 @@ pub struct AttackSkill {
     pub weight: u32,
 }
 
-/// An imbue: a cast skill that sits on its caster for its `'dura'`. Its cost,
-/// cooldown and weapons are read as an attack skill's.
+/// An imbue: a cast skill that sits on its caster for its `'dura'`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Imbue {
-    pub cast: AttackSkill,
+    pub cast: Cast,
     pub dura_ms: u32,
     /// Basic_GroupID and Basic_Level (columns 2 and 7).
     pub group_id: i32,
@@ -467,11 +479,11 @@ impl RefData {
     /// user's skilldata has 553 of them.
     pub fn imbue(&self, id: u32) -> Option<Imbue> {
         let row = self.skill(id).filter(|row| row.activity() == 1)?;
-        if row.column_68() != 3 {
+        if row.column_68() != 3 || row.param_after("att").is_none() {
             return None;
         }
         Some(Imbue {
-            cast: attack(i32::try_from(id).ok()?, row, 0.0)?,
+            cast: cast(id, row),
             dura_ms: u32::try_from(row.param_after("dura")?).ok()?,
             group_id: row.group_id(),
             level: row.basic_level(),
@@ -652,23 +664,30 @@ fn basic_skills(skills: &SkillData) -> HashMap<u8, i32> {
     index
 }
 
-/// The attack `skill` of `row`, reaching `reach`; `None` for a row without
-/// `'att'`.
-fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
-    Some(AttackSkill {
-        skill: u32::try_from(skill).ok()?,
+/// What casting `skill`, the skill of `row`, takes.
+fn cast(skill: u32, row: &SkillDataRow) -> Cast {
+    Cast {
+        skill,
         casting_ms: row.casting_time_ms(),
         duration_ms: row.action_duration_ms(),
         reuse_ms: row.reuse_delay_ms(),
         group: cooldown_group(row),
+        mp: row.mp_cost(),
+        weapons: row.required_weapons(),
+    }
+}
+
+/// The attack `skill` of `row`, reaching `reach`; `None` for a row without
+/// `'att'`.
+fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
+    Some(AttackSkill {
+        cast: cast(u32::try_from(skill).ok()?, row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
         percent: u16::try_from(row.attack_percent()?).ok()?,
         adds: attack_adds(row),
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
         magical: row.param_after("att").is_some_and(|kind| kind & 8 != 0),
-        mp: row.mp_cost(),
-        weapons: row.required_weapons(),
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
         weight: row.ai_attack_chance(),
@@ -810,22 +829,28 @@ mod tests {
     fn a_weapons_basic_attack_comes_from_its_rows() {
         let data = armoury();
         let sword = AttackSkill {
-            skill: 2,
-            duration_ms: 1200,
+            cast: Cast {
+                skill: 2,
+                duration_ms: 1200,
+                weapons: Some((2, 3)),
+                ..Cast::default()
+            },
             hits: 2,
             percent: 60,
             critical: true,
-            weapons: Some((2, 3)),
             reach: 6.0,
             ..AttackSkill::default()
         };
         let fist = AttackSkill {
-            skill: 1,
-            duration_ms: 1500,
+            cast: Cast {
+                skill: 1,
+                duration_ms: 1500,
+                weapons: Some((1, 255)),
+                ..Cast::default()
+            },
             hits: 1,
             percent: 150,
             critical: true,
-            weapons: Some((1, 255)),
             ..AttackSkill::default()
         };
         assert_eq!(data.basic_attack(Some(3632)), Some(sword));
@@ -863,18 +888,20 @@ mod tests {
         let values = [&columns[..], &times[..], &cast[..], &params[..]].concat();
         data.add_skills(&row(119, &values)).unwrap();
         let smash = AttackSkill {
-            skill: 3,
-            casting_ms: 411,
-            duration_ms: 1022,
-            reuse_ms: 3000,
-            group: 2,
+            cast: Cast {
+                skill: 3,
+                casting_ms: 411,
+                duration_ms: 1022,
+                reuse_ms: 3000,
+                group: 2,
+                mp: 19,
+                weapons: Some((2, 3)),
+            },
             chain: None,
             hits: 1,
             percent: 143,
             adds: (15.0, 18.0),
             critical: true,
-            mp: 19,
-            weapons: Some((2, 3)),
             masteries: Some((257, 0)),
             reach: 6.0,
             ..AttackSkill::default()
@@ -895,13 +922,16 @@ mod tests {
         let data = RefData::load(Path::new(&dir)).unwrap();
         let sword = data.basic_attack(data.item_named("ITEM_CH_SWORD_01_A_DEF"));
         let expected = AttackSkill {
-            skill: 2,
-            duration_ms: 1200,
-            reuse_ms: 1200,
+            cast: Cast {
+                skill: 2,
+                duration_ms: 1200,
+                reuse_ms: 1200,
+                weapons: Some((2, 3)),
+                ..Cast::default()
+            },
             hits: 2,
             percent: 60,
             critical: true,
-            weapons: Some((2, 3)),
             masteries: Some((257, 0)),
             reach: 6.0,
             ..AttackSkill::default()
@@ -909,13 +939,16 @@ mod tests {
         assert_eq!(sword, Some(expected));
         let glaive = data.basic_attack(data.item_named("ITEM_CH_TBLADE_01_A_DEF"));
         let expected = AttackSkill {
-            skill: 40,
-            duration_ms: 1166,
-            reuse_ms: 1166,
+            cast: Cast {
+                skill: 40,
+                duration_ms: 1166,
+                reuse_ms: 1166,
+                weapons: Some((4, 5)),
+                ..Cast::default()
+            },
             hits: 1,
             percent: 117,
             critical: true,
-            weapons: Some((4, 5)),
             masteries: Some((258, 0)),
             reach: 18.0,
             ..AttackSkill::default()
@@ -923,7 +956,7 @@ mod tests {
         assert_eq!(glaive, Some(expected));
         let fist = data
             .basic_attack(None)
-            .map(|a| (a.skill, a.duration_ms, a.hits));
+            .map(|a| (a.cast.skill, a.cast.duration_ms, a.hits));
         assert_eq!(fist, Some((1, 1500, 1)));
         let basic: std::collections::HashSet<i32> = data.basic_skills.values().copied().collect();
         assert_eq!((data.basic_skills.len(), basic.len()), (15, 13));
