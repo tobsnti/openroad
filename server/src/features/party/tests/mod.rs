@@ -6,6 +6,7 @@ mod changes;
 mod chat;
 mod founding;
 mod members;
+mod sharing;
 
 use bytes::Bytes;
 use packets::agent::ingame::PartyInviteRequest;
@@ -38,7 +39,11 @@ const CHINESE_MASTERIES: [u32; 7] = [257, 258, 259, 273, 274, 275, 276];
 /// and Low hold the masteries as the user's data loads them. All see each
 /// other and the soldier.
 fn five() -> (World, [(SessionId, u32); 5]) {
-    let mut refdata = RefData::default();
+    five_with(RefData::default())
+}
+
+/// [`five`] in a world that also holds `refdata`.
+fn five_with(mut refdata: RefData) -> (World, [(SessionId, u32); 5]) {
     refdata.add_characters(&soldier_model());
     refdata.add_npcs(NPCPOS).unwrap();
     let hero = Character {
