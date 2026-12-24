@@ -383,9 +383,21 @@ impl From<StallEntityAction> for Bytes {
 
 // --- 0xB0B3 SERVER_STALL_TALK_RESPONSE ------------------------------------
 
-/// `result == 1` is 0xB0B3's success; a `StallErrorCode` u16 follows result 2
-/// only, and any other result carries nothing `[V original handler]`.
+/// `result == 1` is the success of 0xB0B3 and 0xB0BA; a `StallErrorCode` u16
+/// follows result 2 only, and any other result carries nothing
+/// `[V original handler]`.
 const STALL_RESULT_OK: u8 = 1;
+
+/// What follows a `result` that is not [`STALL_RESULT_OK`].
+fn read_error_code(
+    result: u8,
+    cursor: &mut Cursor<&[u8]>,
+) -> Result<Option<u16>, SerializationError> {
+    match result {
+        2 => Ok(Some(u16::read_from(cursor)?)),
+        _ => Ok(None),
+    }
+}
 
 /// 0xB0B3 — the snapshot a viewer receives on entering a remote stall (#759).
 ///
@@ -456,10 +468,7 @@ impl TryFrom<Bytes> for StallTalkResponse {
         let mut cursor = Cursor::new(&value[..]);
         let result = u8::read_from(&mut cursor)?;
         if result != STALL_RESULT_OK {
-            let error_code = match result {
-                2 => Some(u16::read_from(&mut cursor)?),
-                _ => None,
-            };
+            let error_code = read_error_code(result, &mut cursor)?;
             return Ok(StallTalkResponse::Failure { result, error_code });
         }
         let unique_id = u32::read_from(&mut cursor)?;
@@ -508,25 +517,26 @@ impl From<StallTalkResponse> for Bytes {
 
 // --- 0xB0BA SERVER_STALL_UPDATE_RESPONSE ----------------------------------
 
-/// The per-type body of a 0xB0BA.
+/// What an edit of the stall made, by its `STALL_UPDATE_*` type. The original's
+/// server always writes 0 for an `error_code` here [F OpenVSRO, 3fd41c714].
 #[derive(Clone, Debug, PartialEq)]
 pub enum StallUpdateAck {
-    /// Type 1. The trailing `error_code` is [S] — commented out in the original,
-    /// emitted by go-sro.
+    /// Type 1.
     ItemUpdate {
         stall_slot: u8,
         quantity: u16,
         price: u64,
         error_code: u16,
     },
-    /// Types 2 (added) and 3 (removed) — which of the two is in `update_type`.
-    /// The rows are the stall's whole listing after the edit.
-    ItemList {
+    /// Type 2: the stall's whole listing with the new item.
+    ItemAdded {
         error_code: u16,
         /// The 0xFF-terminated rows, undecoded — read with
         /// [`StallUpdateResponse::rows`].
         raw_rows: Bytes,
     },
+    /// Type 3: the whole listing without the item.
+    ItemRemoved { error_code: u16, raw_rows: Bytes },
     /// Type 4.
     FleaMarketMode { mode: u8 },
     /// Type 5. `stall_network_result` is the value the client sent, echoed back.
@@ -539,27 +549,34 @@ pub enum StallUpdateAck {
     /// Type 7 — no payload: title edits arrive on 0x30BB instead.
     Title,
     /// An update type neither source describes; the bytes are kept intact.
-    Unknown { tail: Bytes },
+    Unknown { update_type: u8, tail: Bytes },
 }
 
-/// 0xB0BA — the owner's stall edit was applied (or refused).
+/// 0xB0BA — the owner's stall edit was applied, which everyone at the stall
+/// hears, or refused, which only the owner does [F OpenVSRO, 3fd41c714].
 ///
 /// Hand-written for the same reason as [`StallEntityAction`]: the add/remove arms
 /// end in a sentinel-terminated item list.
 #[derive(Message, Clone, Debug, PartialEq)]
-pub struct StallUpdateResponse {
-    pub result: u8,
-    /// See the `STALL_UPDATE_*` constants.
-    pub update_type: u8,
-    pub body: StallUpdateAck,
+pub enum StallUpdateResponse {
+    Success(StallUpdateAck),
+    /// The code follows result 2 only `[V original handler]`. It does not say
+    /// which edit was refused.
+    Failure {
+        result: u8,
+        error_code: Option<u16>,
+    },
 }
 
 impl StallUpdateResponse {
     /// Decode the add/remove arms' item rows. `None` for the other types, and on
     /// any malformed row.
     pub fn rows(&self, resolver: &impl ItemClassResolver) -> Option<Vec<StallItemRow>> {
-        match &self.body {
-            StallUpdateAck::ItemList { raw_rows, .. } => decode_rows(raw_rows, resolver),
+        match self {
+            StallUpdateResponse::Success(
+                StallUpdateAck::ItemAdded { raw_rows, .. }
+                | StallUpdateAck::ItemRemoved { raw_rows, .. },
+            ) => decode_rows(raw_rows, resolver),
             _ => None,
         }
     }
@@ -570,22 +587,26 @@ impl TryFrom<Bytes> for StallUpdateResponse {
     fn try_from(value: Bytes) -> Result<Self, SerializationError> {
         let mut cursor = Cursor::new(&value[..]);
         let result = u8::read_from(&mut cursor)?;
+        if result != STALL_RESULT_OK {
+            let error_code = read_error_code(result, &mut cursor)?;
+            return Ok(StallUpdateResponse::Failure { result, error_code });
+        }
         let update_type = u8::read_from(&mut cursor)?;
-        let body = match update_type {
+        let ack = match update_type {
             STALL_UPDATE_ITEM_UPDATE => StallUpdateAck::ItemUpdate {
                 stall_slot: u8::read_from(&mut cursor)?,
                 quantity: u16::read_from(&mut cursor)?,
                 price: u64::read_from(&mut cursor)?,
                 error_code: u16::read_from(&mut cursor)?,
             },
-            STALL_UPDATE_ITEM_ADDED | STALL_UPDATE_ITEM_REMOVED => {
-                let error_code = u16::read_from(&mut cursor)?;
-                let read = cursor.position() as usize;
-                StallUpdateAck::ItemList {
-                    error_code,
-                    raw_rows: value.slice(read..),
-                }
-            }
+            STALL_UPDATE_ITEM_ADDED => StallUpdateAck::ItemAdded {
+                error_code: u16::read_from(&mut cursor)?,
+                raw_rows: value.slice(cursor.position() as usize..),
+            },
+            STALL_UPDATE_ITEM_REMOVED => StallUpdateAck::ItemRemoved {
+                error_code: u16::read_from(&mut cursor)?,
+                raw_rows: value.slice(cursor.position() as usize..),
+            },
             STALL_UPDATE_FLEA_MARKET_MODE => StallUpdateAck::FleaMarketMode {
                 mode: u8::read_from(&mut cursor)?,
             },
@@ -598,52 +619,78 @@ impl TryFrom<Bytes> for StallUpdateResponse {
             },
             STALL_UPDATE_TITLE => StallUpdateAck::Title,
             _ => StallUpdateAck::Unknown {
+                update_type,
                 tail: value.slice(2..),
             },
         };
-        Ok(StallUpdateResponse {
-            result,
-            update_type,
-            body,
-        })
+        Ok(StallUpdateResponse::Success(ack))
     }
 }
 
 impl From<StallUpdateResponse> for Bytes {
     fn from(p: StallUpdateResponse) -> Self {
         let mut buf = BytesMut::new();
-        buf.put_u8(p.result);
-        buf.put_u8(p.update_type);
-        match p.body {
+        let ack = match p {
+            StallUpdateResponse::Success(ack) => ack,
+            StallUpdateResponse::Failure { result, error_code } => {
+                buf.put_u8(result);
+                if let Some(code) = error_code {
+                    buf.put_u16_le(code);
+                }
+                return buf.freeze();
+            }
+        };
+        buf.put_u8(STALL_RESULT_OK);
+        match ack {
             StallUpdateAck::ItemUpdate {
                 stall_slot,
                 quantity,
                 price,
                 error_code,
             } => {
+                buf.put_u8(STALL_UPDATE_ITEM_UPDATE);
                 buf.put_u8(stall_slot);
                 buf.put_u16_le(quantity);
                 buf.put_u64_le(price);
                 buf.put_u16_le(error_code);
             }
-            StallUpdateAck::ItemList {
+            StallUpdateAck::ItemAdded {
                 error_code,
                 raw_rows,
             } => {
+                buf.put_u8(STALL_UPDATE_ITEM_ADDED);
                 buf.put_u16_le(error_code);
                 buf.extend_from_slice(&raw_rows);
             }
-            StallUpdateAck::FleaMarketMode { mode } => buf.put_u8(mode),
+            StallUpdateAck::ItemRemoved {
+                error_code,
+                raw_rows,
+            } => {
+                buf.put_u8(STALL_UPDATE_ITEM_REMOVED);
+                buf.put_u16_le(error_code);
+                buf.extend_from_slice(&raw_rows);
+            }
+            StallUpdateAck::FleaMarketMode { mode } => {
+                buf.put_u8(STALL_UPDATE_FLEA_MARKET_MODE);
+                buf.put_u8(mode);
+            }
             StallUpdateAck::State {
                 is_open,
                 stall_network_result,
             } => {
+                buf.put_u8(STALL_UPDATE_STATE);
                 buf.put_u8(is_open);
                 buf.put_u16_le(stall_network_result);
             }
-            StallUpdateAck::Note { note } => put_ascii(&mut buf, &note),
-            StallUpdateAck::Title => {}
-            StallUpdateAck::Unknown { tail } => buf.extend_from_slice(&tail),
+            StallUpdateAck::Note { note } => {
+                buf.put_u8(STALL_UPDATE_NOTE);
+                put_ascii(&mut buf, &note);
+            }
+            StallUpdateAck::Title => buf.put_u8(STALL_UPDATE_TITLE),
+            StallUpdateAck::Unknown { update_type, tail } => {
+                buf.put_u8(update_type);
+                buf.extend_from_slice(&tail);
+            }
         }
         buf.freeze()
     }
@@ -945,13 +992,13 @@ mod tests {
         let decoded = StallUpdateResponse::try_from(Bytes::from(wire.clone())).unwrap();
 
         assert_eq!(
-            decoded.body,
-            StallUpdateAck::ItemUpdate {
+            decoded,
+            StallUpdateResponse::Success(StallUpdateAck::ItemUpdate {
                 stall_slot: 2,
                 quantity: 7,
                 price: 1234,
                 error_code: 0,
-            }
+            })
         );
         assert!(decoded.rows(&expendable()).is_none());
         let back: Bytes = decoded.into();
@@ -1028,11 +1075,11 @@ mod tests {
         state.extend_from_slice(&1u16.to_le_bytes());
         let decoded = StallUpdateResponse::try_from(Bytes::from(state.clone())).unwrap();
         assert_eq!(
-            decoded.body,
-            StallUpdateAck::State {
+            decoded,
+            StallUpdateResponse::Success(StallUpdateAck::State {
                 is_open: 1,
                 stall_network_result: 1,
-            }
+            })
         );
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &state[..]);
@@ -1041,10 +1088,10 @@ mod tests {
         note.extend_from_slice(&ascii("open now"));
         let decoded = StallUpdateResponse::try_from(Bytes::from(note.clone())).unwrap();
         assert_eq!(
-            decoded.body,
-            StallUpdateAck::Note {
+            decoded,
+            StallUpdateResponse::Success(StallUpdateAck::Note {
                 note: "open now".to_string(),
-            }
+            })
         );
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &note[..]);
@@ -1052,7 +1099,7 @@ mod tests {
         // Title carries no payload here — it arrives on 0x30BB instead.
         let title = vec![1u8, STALL_UPDATE_TITLE];
         let decoded = StallUpdateResponse::try_from(Bytes::from(title.clone())).unwrap();
-        assert_eq!(decoded.body, StallUpdateAck::Title);
+        assert_eq!(decoded, StallUpdateResponse::Success(StallUpdateAck::Title));
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &title[..]);
     }
@@ -1063,7 +1110,10 @@ mod tests {
 
         let decoded = StallUpdateResponse::try_from(Bytes::from(wire.clone())).unwrap();
 
-        assert_eq!(decoded.body, StallUpdateAck::FleaMarketMode { mode: 2 });
+        assert_eq!(
+            decoded,
+            StallUpdateResponse::Success(StallUpdateAck::FleaMarketMode { mode: 2 })
+        );
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &wire[..]);
     }
@@ -1075,15 +1125,35 @@ mod tests {
 
         let decoded = StallUpdateResponse::try_from(Bytes::from(wire.clone())).unwrap();
 
-        assert_eq!(decoded.update_type, 99);
         assert_eq!(
-            decoded.body,
-            StallUpdateAck::Unknown {
+            decoded,
+            StallUpdateResponse::Success(StallUpdateAck::Unknown {
+                update_type: 99,
                 tail: Bytes::from_static(&[0xAA]),
-            }
+            })
         );
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &wire[..]);
+    }
+
+    /// A refusal is the code alone: its first byte is no update type, although
+    /// the low byte of a code could be one.
+    #[test]
+    fn a_refused_update_is_an_error_code() {
+        let wire: &[u8] = &[2, 0x07, 0x3C];
+
+        let decoded = StallUpdateResponse::try_from(Bytes::from_static(wire)).unwrap();
+
+        assert_eq!(
+            decoded,
+            StallUpdateResponse::Failure {
+                result: 2,
+                error_code: Some(0x3C07),
+            }
+        );
+        assert!(decoded.rows(&expendable()).is_none());
+        let back: Bytes = decoded.into();
+        assert_eq!(&back[..], wire);
     }
 
     // --- 0xB0B3 stall talk (#759) ------------------------------------------

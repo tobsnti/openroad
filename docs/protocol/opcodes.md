@@ -557,7 +557,7 @@ resolver-taking accessors — no derive list mode can express either half.
 | `0xB0B2` | StallDestroyResponse | S→C | wired | same result/error shape |
 | `0xB0B4` | StallBuyResponse | S→C | wired | slot on success, u16 error otherwise (branches on `!= 1`) |
 | `0xB0B5` | StallLeaveResponse | S→C | wired | the result byte, then the code after `02` |
-| `0xB0BA` | StallUpdateResponse | S→C | experimental | per-type body; add/remove carry the whole listing as raw rows |
+| `0xB0BA` | StallUpdateResponse | S→C | experimental | per-type body after `01`, the code after `02`; add/remove carry the whole listing as raw rows |
 | `0x30B7` | StallEntityAction | S→C | experimental | enter/exit carry a viewer id; buy carries the buyer and the remaining listing |
 | `0x30B8` | EntityStallCreate | S→C | wired | uid + title + decoration id |
 | `0x30B9` | EntityStallDestroy | S→C | wired | uid, then a u16 the original reads too |

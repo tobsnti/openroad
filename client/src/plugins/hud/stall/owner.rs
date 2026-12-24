@@ -34,7 +34,6 @@ use bevy::ui_widgets::Activate;
 use packets::agent::stall::{
     EntityStallDestroy, EntityStallTitleUpdate, StallCreateRequest, StallCreateResponse,
     StallDestroyResponse, StallUpdateAck, StallUpdateRequest, StallUpdateResponse,
-    STALL_UPDATE_ITEM_ADDED, STALL_UPDATE_ITEM_REMOVED,
 };
 
 use crate::net::out::NetOut;
@@ -159,24 +158,21 @@ pub fn on_stall_destroy_response(
     }
 }
 
-/// What a `0xB0BA` does to the window, decoded once so the branching is
+/// What an edit does to the window, apart from the system so the branching is
 /// testable headless. `rows` is the caller's already-decoded row list (the
 /// decode needs an item resolver, which a pure function must not carry).
 pub fn apply_update_ack(
     state: &mut StallState,
-    response: &StallUpdateResponse,
+    ack: &StallUpdateAck,
     rows: Option<Vec<Option<StallRow>>>,
-) -> Option<u16> {
-    match &response.body {
+) {
+    match ack {
         StallUpdateAck::ItemUpdate {
             stall_slot,
             quantity,
             price,
-            error_code,
+            ..
         } => {
-            if response.result != 1 {
-                return Some(*error_code);
-            }
             // The ack re-states the row's own numbers; a slot the window does
             // not know about is a capacity fact refuted, not a row to invent.
             if let Some(Some(row)) = state.slots.get_mut(*stall_slot as usize) {
@@ -185,54 +181,33 @@ pub fn apply_update_ack(
             } else {
                 warn!("stall: 0xB0BA ItemUpdate for slot {stall_slot}, which holds no row");
             }
-            None
         }
-        StallUpdateAck::ItemList { error_code, .. } => {
-            if response.result != 1 {
-                return Some(*error_code);
-            }
-            // Types 2 and 3 re-send the WHOLE list, so it replaces the grid
-            // (`docs/re/systems/stall.md` §3).
+        // Both re-send the WHOLE list, so it replaces the grid
+        // (`docs/re/systems/stall.md` §3).
+        StallUpdateAck::ItemAdded { .. } | StallUpdateAck::ItemRemoved { .. } => {
             if let Some(rows) = rows {
                 state.slots = rows;
             } else {
                 warn!("stall: 0xB0BA add/remove rows did not decode — grid left unchanged");
             }
-            None
         }
-        StallUpdateAck::State {
-            is_open,
-            stall_network_result,
-        } => {
-            if response.result != 1 {
-                return Some(*stall_network_result);
-            }
+        StallUpdateAck::State { is_open, .. } => {
             state.trading = if *is_open == 1 {
                 StallTradingState::Open
             } else {
                 StallTradingState::Modifying
             };
-            None
         }
-        StallUpdateAck::Note { note } => {
-            if response.result == 1 {
-                state.greeting = note.clone();
-            }
-            None
-        }
-        // Type 7 carries no payload: the new title arrives on 0x30BB instead
-        // (`docs/net-stall-0x30B7.md`, 0xB0BA type 7).
-        StallUpdateAck::Title => None,
+        StallUpdateAck::Note { note } => state.greeting = note.clone(),
+        // Type 7 carries no payload: the new title arrives on 0x30BB instead.
+        StallUpdateAck::Title => {}
         StallUpdateAck::FleaMarketMode { mode } => {
             debug!("stall: flea-market mode {mode} (0xB0BA type 4)");
-            None
         }
-        StallUpdateAck::Unknown { .. } => {
+        StallUpdateAck::Unknown { update_type, .. } => {
             warn!(
-                "stall: 0xB0BA update type {} is described by neither source — ignored",
-                response.update_type
+                "stall: 0xB0BA update type {update_type} is described by neither source — ignored"
             );
-            None
         }
     }
 }
@@ -247,14 +222,20 @@ pub fn on_stall_update_response(
     mut toasts: MessageWriter<ShowToast>,
 ) {
     for response in reader.read() {
-        let rows = match response.update_type {
-            STALL_UPDATE_ITEM_ADDED | STALL_UPDATE_ITEM_REMOVED => response
-                .rows(&*item_data)
-                .map(|rows| rows_to_slots(&rows, |ref_id| item_name(&item_data, &names, ref_id))),
-            _ => None,
-        };
-        if let Some(code) = apply_update_ack(&mut state, response, rows) {
-            report_refusal("edit", code, &ui, &mut toasts);
+        match response {
+            StallUpdateResponse::Success(ack) => {
+                let rows = response.rows(&*item_data).map(|rows| {
+                    rows_to_slots(&rows, |ref_id| item_name(&item_data, &names, ref_id))
+                });
+                apply_update_ack(&mut state, ack, rows);
+            }
+            StallUpdateResponse::Failure {
+                error_code: Some(code),
+                ..
+            } => report_refusal("edit", *code, &ui, &mut toasts),
+            StallUpdateResponse::Failure { result, .. } => {
+                warn!("stall: edit refused with result {result} and no code (0xB0BA)");
+            }
         }
     }
 }
@@ -324,7 +305,7 @@ pub fn on_trading_state_button(_: On<Activate>, out: NetOut, state: Res<StallSta
 #[cfg(test)]
 mod test {
     use super::*;
-    use packets::agent::stall::{STALL_UPDATE_NOTE, STALL_UPDATE_STATE};
+    use bytes::Bytes;
 
     fn owned_stall() -> StallState {
         StallState {
@@ -332,14 +313,6 @@ mod test {
             owner: true,
             title: "[Foo]'s stall.".into(),
             ..default()
-        }
-    }
-
-    fn ack(update_type: u8, body: StallUpdateAck, result: u8) -> StallUpdateResponse {
-        StallUpdateResponse {
-            result,
-            update_type,
-            body,
         }
     }
 
@@ -363,77 +336,49 @@ mod test {
         let mut state = owned_stall();
         assert_eq!(state.trading, StallTradingState::Open);
 
-        let error = apply_update_ack(
-            &mut state,
-            &ack(
-                STALL_UPDATE_STATE,
-                StallUpdateAck::State {
-                    is_open: 0,
-                    stall_network_result: 0,
-                },
-                1,
-            ),
-            None,
-        );
-        assert_eq!(error, None);
-        assert_eq!(state.trading, StallTradingState::Modifying);
-
-        let error = apply_update_ack(
-            &mut state,
-            &ack(
-                STALL_UPDATE_STATE,
-                StallUpdateAck::State {
-                    is_open: 1,
-                    stall_network_result: 0,
-                },
-                1,
-            ),
-            None,
-        );
-        assert_eq!(error, None);
-        assert_eq!(state.trading, StallTradingState::Open);
+        for (is_open, trading) in [
+            (0, StallTradingState::Modifying),
+            (1, StallTradingState::Open),
+        ] {
+            let ack = StallUpdateAck::State {
+                is_open,
+                stall_network_result: 0,
+            };
+            apply_update_ack(&mut state, &ack, None);
+            assert_eq!(state.trading, trading);
+        }
     }
 
-    /// A refused edit reports its code and changes nothing.
+    /// A refused edit is its code and nothing else on the wire: it shows the
+    /// player's own line for it and leaves the window alone. Runs the real
+    /// system on the frame's bytes.
     #[test]
-    fn a_refused_edit_leaves_the_window_alone_and_yields_its_code() {
-        let mut state = owned_stall();
-        state.greeting = "hello".into();
-        let error = apply_update_ack(
-            &mut state,
-            &ack(
-                STALL_UPDATE_NOTE,
-                StallUpdateAck::Note {
-                    note: "spam".into(),
-                },
-                2,
-            ),
-            None,
-        );
-        assert_eq!(error, None, "the note arm carries no error code of its own");
-        assert_eq!(
-            state.greeting, "hello",
-            "a refused note must not be applied"
-        );
+    fn a_refused_edit_shows_the_line_of_its_code_and_changes_nothing() {
+        let refused = StallUpdateResponse::try_from(Bytes::from_static(&[2, 0x2B, 0x3C]));
+        let mut app = App::new();
+        app.insert_resource(owned_stall())
+            .init_resource::<ClientItemData>()
+            .init_resource::<ClientTextNames>()
+            .insert_resource(ClientUiStrings::from_rows(&[(
+                "UIIT_MSG_FLEAMARKET_ERR_INVALID_HOST_STATE",
+                "row 3C2B",
+            )]))
+            .add_message::<StallUpdateResponse>()
+            .add_message::<ShowToast>()
+            .add_systems(Update, on_stall_update_response);
+        app.world_mut()
+            .write_message(refused.expect("a refusal decodes"));
 
-        let error = apply_update_ack(
-            &mut state,
-            &ack(
-                STALL_UPDATE_STATE,
-                StallUpdateAck::State {
-                    is_open: 1,
-                    stall_network_result: 0x3C0E,
-                },
-                2,
-            ),
-            None,
-        );
-        assert_eq!(error, Some(0x3C0E));
-        assert_eq!(
-            state.trading,
-            StallTradingState::Open,
-            "a refused state change must not move the badge"
-        );
+        app.update();
+
+        let toasts: Vec<String> = app
+            .world_mut()
+            .resource_mut::<Messages<ShowToast>>()
+            .drain()
+            .map(|toast| toast.text)
+            .collect();
+        assert_eq!(toasts, ["row 3C2B"]);
+        assert_eq!(*app.world().resource::<StallState>(), owned_stall());
     }
 
     /// Add/remove re-send the whole listing, so the ack REPLACES the grid
@@ -455,19 +400,11 @@ mod test {
             quantity: 3,
             price: 99,
         });
-        let error = apply_update_ack(
-            &mut state,
-            &ack(
-                STALL_UPDATE_ITEM_ADDED,
-                StallUpdateAck::ItemList {
-                    error_code: 0,
-                    raw_rows: Default::default(),
-                },
-                1,
-            ),
-            Some(replacement),
-        );
-        assert_eq!(error, None);
+        let ack = StallUpdateAck::ItemAdded {
+            error_code: 0,
+            raw_rows: Default::default(),
+        };
+        apply_update_ack(&mut state, &ack, Some(replacement));
         assert!(state.slots[0].is_none(), "the old row is gone, not merged");
         assert_eq!(state.slots[4].as_ref().map(|r| r.price), Some(99));
     }
@@ -483,20 +420,13 @@ mod test {
             quantity: 1,
             price: 10,
         });
-        apply_update_ack(
-            &mut state,
-            &ack(
-                1,
-                StallUpdateAck::ItemUpdate {
-                    stall_slot: 2,
-                    quantity: 5,
-                    price: 4200,
-                    error_code: 0,
-                },
-                1,
-            ),
-            None,
-        );
+        let ack = StallUpdateAck::ItemUpdate {
+            stall_slot: 2,
+            quantity: 5,
+            price: 4200,
+            error_code: 0,
+        };
+        apply_update_ack(&mut state, &ack, None);
         assert_eq!(state.slots[2].as_ref().map(|r| r.price), Some(4200));
         assert_eq!(state.slots[2].as_ref().map(|r| r.quantity), Some(5));
         assert_eq!(
@@ -505,20 +435,13 @@ mod test {
             "the ack carries no item, so the name must survive it"
         );
 
-        apply_update_ack(
-            &mut state,
-            &ack(
-                1,
-                StallUpdateAck::ItemUpdate {
-                    stall_slot: 7,
-                    quantity: 1,
-                    price: 1,
-                    error_code: 0,
-                },
-                1,
-            ),
-            None,
-        );
+        let ack = StallUpdateAck::ItemUpdate {
+            stall_slot: 7,
+            quantity: 1,
+            price: 1,
+            error_code: 0,
+        };
+        apply_update_ack(&mut state, &ack, None);
         assert!(state.slots[7].is_none());
     }
 }
