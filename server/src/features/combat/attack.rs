@@ -20,9 +20,9 @@
 //! follows that the client did not ask for (7 of 7 casts) [V capture, peer
 //! vSRO].
 //!
-//! The attacker first walks into reach. The monster stands while it is
-//! attacked and does not hit back yet (decision 0020, E4); what a hit deals is
-//! [`damage`]'s.
+//! The attacker first walks into reach. What a hit deals is [`damage`]'s, and
+//! what a monster does about it is its own business: it is told of its hurt
+//! ([`Registrar::on_hurt`]).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -140,8 +140,9 @@ const BODIES: f32 = 10.0;
 
 /// The `unknown` word of every captured basic-attack swing [V capture, peer
 /// vSRO: 4754 of 4754]; its meaning is open [U]. The captured casts of SMASH
-/// and of the chain carry it too (9 of 9).
-const SWING_WORD: u16 = 0x3002;
+/// and of the chain carry it too (9 of 9), and so do a monster's blows (47 of
+/// 47).
+pub(super) const SWING_WORD: u16 = 0x3002;
 
 /// Why an attack is refused whose target is dead or gone when it starts (0xB070
 /// `02 <code>`) [V capture, peer vSRO].
@@ -256,21 +257,15 @@ fn start(
 
 /// Each step: every attack whose swing has ended swings again, walks on into
 /// reach, takes up the waiting request, or ends with its target's death; a
-/// cast lands its hits when they are due, and casts its chain's next step. The
-/// monster it is aimed at takes no wander step meanwhile. Then who is to pick
-/// an item up and does not attack goes for it, until it has the item or the
-/// item is gone (`02 00`).
+/// cast lands its hits when they are due, and casts its chain's next step. Then
+/// who is to pick an item up and does not attack goes for it, until it has the
+/// item or the item is gone (`02 00`).
 fn step(world: &mut World) {
     let fighters = world.state::<Fighters>().0.iter();
     let attackers = fighters.filter(|(_, f)| f.attack.is_some());
     let attackers: Vec<u32> = attackers.map(|(uid, _)| *uid).collect();
     for uid in attackers {
         attack(world, uid);
-        let next = world.steps() + 1;
-        let target = fighter(world, uid).attack.map(|a| a.target);
-        if let Some(monster) = target.and_then(|target| world.monster_mut(target)) {
-            monster.rest_until = monster.rest_until.max(next);
-        }
     }
     let fighters = world.state::<Fighters>().0.iter();
     let pickers = fighters.filter(|(_, f)| f.attack.is_none());
@@ -470,10 +465,10 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     landed(world, uid, target, &skill, dealt);
 }
 
-/// Who sees both `uid` and `target`.
-fn seeing_both(world: &World, uid: u32, target: u32) -> Vec<SessionId> {
+/// Who sees both the character `uid`, as its own client does, and `monster`.
+pub(super) fn seeing_both(world: &World, uid: u32, monster: u32) -> Vec<SessionId> {
     let observers = world.observers(uid).into_iter();
-    observers.filter(|s| world.knows(*s, target)).collect()
+    observers.filter(|s| world.knows(*s, monster)).collect()
 }
 
 /// The hits of `uid` with `skill` on `target` ([`damage::roll`]), and what they
@@ -506,9 +501,10 @@ fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (Damag
 
 /// After `uid`'s hits `dealt` damage to `target`: who has the monster selected
 /// is told its HP (0x3057), who sees it its death (0x30BF) if it died of them,
-/// and `uid` pays the MP of `skill` ([`casting::pay`]). The original sends
-/// 0x3057 only when the monster's HP, MP or state changed since the last one
-/// [V original server]; a monster here has only HP so far.
+/// the modules either way, and `uid` pays the MP of `skill`
+/// ([`casting::pay`]). The original sends 0x3057 only when the monster's HP, MP
+/// or state changed since the last one [V original server]; a monster here has
+/// only HP so far.
 fn landed(world: &mut World, uid: u32, target: u32, skill: &AttackSkill, dealt: u32) {
     let hp = world.monster(target).map_or(0, |m| m.hp);
     if dealt > 0 {
@@ -535,6 +531,8 @@ fn landed(world: &mut World, uid: u32, target: u32, skill: &AttackSkill, dealt: 
         let observers = world.observers(target);
         world.broadcast(&observers, Packet::EntityStateUpdate(dead));
         world.killed(uid, target);
+    } else if dealt > 0 {
+        world.hurt(uid, target, dealt);
     }
     casting::pay(world, uid, skill);
 }

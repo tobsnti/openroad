@@ -1,6 +1,8 @@
 //! What a hit deals, by the rules of the original server (re-team reading of
 //! its GameServer, 2026-12-16) [V original server], which 7,304 captured hits
-//! of 18 sessions on five monsters bear out [V capture, peer vSRO].
+//! of 18 sessions on five monsters bear out [V capture, peer vSRO]. A monster
+//! hits by the same rules [F OpenVSRO, e404152d5], and its 22 captured hits on
+//! five characters fit them too [V capture, peer vSRO].
 //!
 //! A hit lands between the attacker's least and most attack, where a roll in
 //! percent says. The roll centres on the hit chance, half of HR over the
@@ -166,6 +168,39 @@ pub(crate) fn roll(
     (hits, dealt)
 }
 
+/// What `monster` brings to a hit with `skill`. It has no attack of its own,
+/// only the skill's, and no STR to balance [F OpenVSRO, e404152d5].
+pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitter {
+    Hitter {
+        attack: skill.adds,
+        hit: monster.hit,
+        level: monster.level,
+        balance: 1.0,
+        percent: f32::from(skill.percent),
+        bonus: 0.0,
+        critical: if skill.critical { monster.critical } else { 0 },
+    }
+}
+
+/// What `c` sets against a hit with `skill`: its magical defence and
+/// absorption if the skill hits against those, otherwise the physical ones.
+pub(crate) fn guard(c: &Character, skill: &AttackSkill, refdata: &RefData) -> Guard {
+    let stats = (c.strength, c.intellect);
+    let v = values::of(c.level, stats, &c.masteries, &c.equipment, refdata);
+    let (absorption, defense) = if skill.magical {
+        (v.mag_absorption, v.mag_defense)
+    } else {
+        (v.phy_absorption, v.phy_defense)
+    };
+    Guard {
+        level: c.level,
+        parry: f32::from(v.parry),
+        absorption,
+        defense,
+        block: v.block,
+    }
+}
+
 /// Whether a chance of `chance` percent comes up for the next hit with a
 /// skill: the original's draw for a critical and for a block. `counter` is
 /// that skill's counter for it in this session, started at the chance: a draw
@@ -305,6 +340,8 @@ mod tests {
             defense,
             absorption,
             parry,
+            // The HR of each equals its ER.
+            hit: parry,
             ..MonsterRef::default()
         }
     }
@@ -337,6 +374,56 @@ mod tests {
             let (lo, hi) = all.fold((u32::MAX, 0), |(lo, hi), a| (lo.min(a), hi.max(a)));
             let seen = g.8;
             assert!(lo <= seen.0 && seen.1 <= hi, "{g:?}: {lo}..={hi}");
+        }
+    }
+
+    /// The hits of a Yeoha (1943) and a Mangnyang (1933) in the captures, by
+    /// the character they hit: its level and parry, its physical and magical
+    /// defence as 0x303D truncated them, the monster, its skill's `'att'`
+    /// (kind, percent, least and most) and the least and the most amount seen.
+    /// The levels are inferred, 17 from the EXP lost at a death, 1 and 2 from
+    /// STR and HP. The skills are 177, 176, 160 and 161.
+    type Struck = ((u8, u16), (u16, u16), u32, (u8, u16, u16, u16), (u32, u32));
+    const STRUCK: [Struck; 8] = [
+        ((17, 50), (19, 40), 1943, (10, 167, 94, 105), (88, 106)), // 7
+        ((17, 50), (19, 40), 1943, (5, 167, 67, 79), (82, 96)),    // 5
+        ((1, 34), (15, 32), 1943, (10, 167, 94, 105), (135, 135)), // 1
+        ((1, 34), (15, 32), 1943, (5, 167, 67, 79), (119, 119)),   // 1
+        ((2, 35), (13, 27), 1943, (10, 167, 94, 105), (149, 157)), // 2
+        ((2, 35), (13, 27), 1943, (5, 167, 67, 79), (130, 135)),   // 2
+        ((2, 35), (13, 27), 1933, (5, 200, 17, 19), (8, 8)),       // 2
+        ((2, 35), (13, 27), 1933, (5, 100, 17, 19), (3, 3)),       // 2
+    ];
+
+    /// Every hit of a monster seen is one the rules give, whatever 0x303D
+    /// truncated of the defence.
+    #[test]
+    fn every_hit_of_a_monster_seen_is_one_the_rules_give() {
+        for s in &STRUCK {
+            let &((level, parry), defense, id, (kind, percent, least, most), seen) = s;
+            let skill = AttackSkill {
+                percent,
+                adds: (f32::from(least), f32::from(most)),
+                magical: kind & 8 != 0,
+                ..AttackSkill::default()
+            };
+            let h = monster_hitter(&monster(id), &skill);
+            let whole = f32::from(if skill.magical { defense.1 } else { defense.0 });
+            let mut rng = Rng::with_seed(7);
+            let mut hits = |fraction| -> Vec<u32> {
+                let guard = Guard {
+                    level,
+                    parry: f32::from(parry),
+                    absorption: 0.0,
+                    defense: whole + fraction,
+                    block: 0,
+                };
+                let hits = (0..50_000).map(|_| hit(&h, &guard, false, &mut rng));
+                hits.collect()
+            };
+            let all = [hits(0.0), hits(0.999)].concat();
+            let (lo, hi) = (all.iter().min().unwrap(), all.iter().max().unwrap());
+            assert!(*lo <= seen.0 && seen.1 <= *hi, "{s:?}: {lo}..={hi}");
         }
     }
 

@@ -1,3 +1,5 @@
+mod fight;
+
 use std::collections::BTreeMap;
 
 use packets::Packet;

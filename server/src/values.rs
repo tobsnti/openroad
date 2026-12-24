@@ -55,12 +55,18 @@ pub(crate) struct Values {
     /// takes whole and grows by its own skill's (`features/combat/damage.rs`).
     pub phy_base: (f32, f32),
     pub mag_attack: (u32, u32),
-    pub phy_defense: u16,
-    pub mag_defense: u16,
+    /// Not truncated either: a hit on the character takes them whole.
+    pub phy_defense: f32,
+    pub mag_defense: f32,
     pub hit: u16,
     pub parry: u16,
     /// The items' CHR, truncated, which only a hit uses.
     pub critical: u16,
+    /// What only a hit on the character uses: the items' absorption, in
+    /// percent, and the shield's BR. That they add up as the rest does is [S].
+    pub phy_absorption: f32,
+    pub mag_absorption: f32,
+    pub block: i32,
 }
 
 /// What the worn items add up to.
@@ -74,6 +80,9 @@ struct Worn {
     hit: f32,
     parry: f32,
     critical: f32,
+    phy_absorption: f32,
+    mag_absorption: f32,
+    block: f32,
     phy_attack: (f32, f32),
     mag_attack: (f32, f32),
     weapon: Option<Weapon>,
@@ -122,11 +131,14 @@ pub(crate) fn of(
         phy_attack: (grown(phy.0, factor), grown(phy.1, factor)),
         phy_base: phy,
         mag_attack: (mag.0 as u32, mag.1 as u32),
-        phy_defense: (worn.phy_defense + strength * worn.phy_defense_str / THOUSANDTHS) as u16,
-        mag_defense: (worn.mag_defense + intellect * worn.mag_defense_int / THOUSANDTHS) as u16,
+        phy_defense: worn.phy_defense + strength * worn.phy_defense_str / THOUSANDTHS,
+        mag_defense: worn.mag_defense + intellect * worn.mag_defense_int / THOUSANDTHS,
         hit: (base + worn.hit) as u16,
         parry: (base + worn.parry) as u16,
         critical: worn.critical as u16,
+        phy_absorption: worn.phy_absorption,
+        mag_absorption: worn.mag_absorption,
+        block: worn.block as i32,
     }
 }
 
@@ -149,8 +161,8 @@ pub(crate) fn packet(c: &Character, refdata: &RefData) -> CharacterStatsUpdate {
         phys_attack_max: v.phy_attack.1 as u32,
         mag_attack_min: v.mag_attack.0,
         mag_attack_max: v.mag_attack.1,
-        phys_defense: v.phy_defense,
-        mag_defense: v.mag_defense,
+        phys_defense: v.phy_defense as u16,
+        mag_defense: v.mag_defense as u16,
         hit_rate: v.hit,
         parry_rate: v.parry,
         max_hp,
@@ -186,6 +198,9 @@ fn worn(equipment: &[Item], refdata: &RefData) -> Worn {
         worn.hit += low(StatRange::AttackRate);
         worn.parry += low(StatRange::Evasion);
         worn.critical += low(StatRange::Critical);
+        worn.phy_absorption += low(StatRange::PhyAbsorb);
+        worn.mag_absorption += low(StatRange::MagAbsorb);
+        worn.block += low(StatRange::BlockRate);
         worn.phy_attack.0 += low(StatRange::PhyAtkMin);
         worn.phy_attack.1 += low(StatRange::PhyAtkMax);
         worn.mag_attack.0 += low(StatRange::MagAtkMin);
@@ -406,7 +421,10 @@ mod tests {
     #[test]
     fn hit_parry_and_defence_are_the_vsro_server_s() {
         let refdata = refdata();
-        let four = |v: Values| (v.hit, v.parry, v.phy_defense, v.mag_defense);
+        let four = |v: Values| {
+            let defense = (v.phy_defense as u16, v.mag_defense as u16);
+            (v.hit, v.parry, defense.0, defense.1)
+        };
         let clothes = [
             (0, 791),
             (1, 899),
@@ -509,15 +527,16 @@ mod tests {
             .map(|&(slot, code)| Item::one(slot, refdata.item_named(code).unwrap()))
             .collect();
         let v = of(10, (20, 20), &[(257, 5)], &equipment, &refdata);
-        let rest = (v.mag_attack, v.phy_defense, v.mag_defense, v.hit, v.parry);
+        let defense = whole((v.phy_defense, v.mag_defense));
         assert_eq!(
-            (whole(v.phy_attack), rest, v.critical),
-            ((22, 23), ((35, 39), 11, 16, 44, 33), 3)
+            (whole(v.phy_attack), v.mag_attack, defense),
+            ((22, 23), (35, 39), (11, 16))
         );
+        assert_eq!((v.hit, v.parry, v.critical), (44, 33, 3));
     }
 
-    /// The attack as the frame carries it.
-    fn whole((least, most): (f32, f32)) -> (u32, u32) {
-        (least as u32, most as u32)
+    /// A pair of values as the frame carries them.
+    fn whole((a, b): (f32, f32)) -> (u32, u32) {
+        (a as u32, b as u32)
     }
 }

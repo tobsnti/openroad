@@ -77,6 +77,8 @@ pub struct MonsterRef {
     /// does not move.
     pub walk_speed: f32,
     pub run_speed: f32,
+    /// How far its body reaches from its centre, in world units.
+    pub radius: f32,
     /// Its PD, PAR (percent) and ER, columns 71, 73 and 75, which its rarity
     /// leaves as they are (re-team reading, 2026-12-16).
     pub defense: f32,
@@ -111,6 +113,9 @@ pub struct AttackSkill {
     /// Whether its hits can be critical: its `'att'` kind has 4 [V original
     /// server].
     pub critical: bool,
+    /// Whether it hits against the magical defence: its `'att'` kind has 8
+    /// [F OpenVSRO, e404152d5].
+    pub magical: bool,
     /// Consume_MP.
     pub mp: u32,
     /// The weapon types it is cast with (ReqCast_Weapon1 and 2), `None` for
@@ -121,6 +126,8 @@ pub struct AttackSkill {
     pub masteries: Option<(u32, u32)>,
     /// How far it reaches past the bodies, in world units.
     pub reach: f32,
+    /// The weight a monster chooses it with among its attacks.
+    pub weight: u32,
 }
 
 /// An imbue: a cast skill that sits on its caster for its `'dura'`. Its cost,
@@ -423,10 +430,16 @@ impl RefData {
     }
 
     /// What the monster model `ref_id` attacks with: its own skills that are
-    /// attacks, in the order of its row.
+    /// attacks, but for those it casts when it appears or dies, in the order
+    /// of its row.
     pub fn monster_attacks(&self, ref_id: u32) -> Vec<AttackSkill> {
         let own = self.row(ref_id).into_iter();
         let own = own.flat_map(|row| row.default_skills());
+        let chosen = |id: &u32| {
+            let row = self.skill(*id);
+            row.is_some_and(|row| !matches!(row.ai_type(), b'S' | b'D'))
+        };
+        let own = own.filter(chosen);
         own.filter_map(|id| self.attack_skill(id, None)).collect()
     }
 
@@ -577,6 +590,7 @@ fn monster(row: &CharacterDataRow) -> Option<MonsterRef> {
         exp: row.exp_to_give().unwrap_or(0),
         walk_speed: row.walk_speed().unwrap_or(0.0),
         run_speed: row.run_speed().unwrap_or(0.0),
+        radius: row.radius() as f32,
         defense: row.physical_defence().map_or(0.0, |v| v as f32),
         absorption: row.physical_absorption().map_or(0.0, |v| v as f32),
         parry: row.parry_ratio().map_or(0.0, |v| v as f32),
@@ -630,10 +644,12 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         percent: u16::try_from(row.attack_percent()?).ok()?,
         adds: attack_adds(row),
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
+        magical: row.param_after("att").is_some_and(|kind| kind & 8 != 0),
         mp: row.mp_cost(),
         weapons: row.required_weapons(),
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
+        weight: row.ai_attack_chance(),
     })
 }
 
@@ -837,6 +853,7 @@ mod tests {
             weapons: Some((2, 3)),
             masteries: Some((257, 0)),
             reach: 6.0,
+            ..AttackSkill::default()
         };
         assert_eq!(data.attack_skill(3, Some(3632)), Some(smash));
     }

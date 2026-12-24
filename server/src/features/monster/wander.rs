@@ -4,6 +4,7 @@ use std::ops::RangeInclusive;
 
 use packets::region::is_dungeon;
 
+use super::set_out;
 use crate::monster::rest;
 use crate::store::Position;
 use crate::walk::{in_world, Point};
@@ -18,7 +19,7 @@ const STEP_LENGTH: RangeInclusive<f32> = 63.0..=111.0;
 /// monsters within a radius from its server data, which we do not have [U]. A
 /// quarter of the captured calm moves end within 252 units of the nearest row
 /// of their model (same note); one monster per row stays within that.
-const HOME_RADIUS: f32 = 250.0;
+pub(super) const HOME_RADIUS: f32 = 250.0;
 
 /// Monster `uid` starts its next wander step if it has rested long enough. One
 /// in a dungeon or without a walk speed stays where it is.
@@ -31,12 +32,9 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     if !idle || monster.hp == 0 || is_dungeon(monster.position.region) {
         return;
     }
-    let data = world.refdata().monster(monster.ref_id);
-    let Some(speed) = data.map(|d| d.walk_speed).filter(|speed| *speed > 0.0) else {
-        return;
-    };
-    let to = wander_step(monster.position, monster.home, world.chance());
-    world.walk_monster(uid, to, speed);
+    let (at, home) = (monster.position, monster.home);
+    let to = wander_step(at, home, world.chance());
+    set_out(world, uid, to, false);
     let rest = rest(world.chance());
     if let Some(monster) = world.monster_mut(uid) {
         monster.rest_until = now + rest;

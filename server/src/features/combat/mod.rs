@@ -1,9 +1,10 @@
-//! What characters do to a monster and what a fight does to them: attacks and
-//! their damage, the recovery and the death. The attacks also serve the other
-//! requests of 0x7074.
+//! What characters and monsters do to each other and what a fight does to a
+//! character: attacks, blows and their damage, the recovery and the death. The
+//! attacks also serve the other requests of 0x7074.
 
 pub(crate) mod api;
 mod attack;
+mod blow;
 mod damage;
 mod death;
 mod recovery;
@@ -14,6 +15,7 @@ use crate::registrar::Registrar;
 
 pub(crate) fn register(r: &mut Registrar) {
     attack::register(r);
+    blow::register(r);
     death::register(r);
     recovery::register(r);
 }

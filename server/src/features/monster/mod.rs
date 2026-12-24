@@ -1,24 +1,33 @@
-//! What monsters do of themselves: their calm steps, their bodies and their
-//! return. What a monster is and how a client is shown it is the core's
-//! ([`crate::monster`]).
+//! What monsters do of themselves: their calm steps, their fights, their
+//! bodies and their return. What a monster is and how a client is shown it is
+//! the core's ([`crate::monster`]).
 //!
 //! This is a feature and not the core's: a monster that fights deals damage
 //! and kills, and that is `features/combat`, which the core may not name (ADR
 //! 0016).
 
+mod fight;
 mod life;
 #[cfg(test)]
 mod tests;
 mod wander;
 
+use packets::agent::ingame::{
+    EntitySpeedUpdate, EntityStateUpdate, MOTION_STATE_RUN, MOTION_STATE_WALK, STATE_KIND_MOTION,
+};
+use packets::region::is_dungeon;
+use packets::Packet;
+
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::tick::{Stage, AI_STEPS};
+use crate::walk::Point;
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Awake>();
     r.timer(Stage::Ai, think);
+    fight::register(r);
     life::register(r);
 }
 
@@ -38,7 +47,9 @@ fn think(world: &mut World) {
     let awake = world.state::<Awake>().0.iter();
     let deciding: Vec<u32> = awake.skip(turn).step_by(every).copied().collect();
     for uid in deciding {
-        wander::decide(world, uid);
+        if !fight::decide(world, uid) {
+            wander::decide(world, uid);
+        }
     }
 }
 
@@ -58,4 +69,43 @@ fn near_characters(world: &World) -> Vec<u32> {
     near.flat_map(|region| world.placed_in(region))
         .copied()
         .collect()
+}
+
+/// Monster `uid` sets out for `to`, running or walking, if its row has a speed
+/// for it and it does not stand in a dungeon. When that is not how it went
+/// last, who sees it is told its speeds (0x30D0) and then its gait (0x30BF)
+/// (240 runs) [V capture, peer vSRO].
+fn set_out(world: &mut World, uid: u32, to: Point, running: bool) {
+    let monster = world.monster(uid);
+    let monster = monster.filter(|m| !is_dungeon(m.position.region));
+    let Some(row) = monster.and_then(|m| world.refdata().monster(m.ref_id)) else {
+        return;
+    };
+    let (speed, gait) = if running {
+        (row.run_speed, MOTION_STATE_RUN)
+    } else {
+        (row.walk_speed, MOTION_STATE_WALK)
+    };
+    if speed <= 0.0 {
+        return;
+    }
+    let monster = world.monster_mut(uid).expect("looked up above");
+    if monster.running != running {
+        monster.running = running;
+        let speeds = EntitySpeedUpdate {
+            unique_id: uid,
+            walk_speed: row.walk_speed,
+            run_speed: row.run_speed,
+        };
+        let gait = EntityStateUpdate {
+            unique_id: uid,
+            kind: STATE_KIND_MOTION,
+            value: gait,
+            unk_u8_00: None,
+        };
+        let observers = world.observers(uid);
+        world.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
+        world.broadcast(&observers, Packet::EntityStateUpdate(gait));
+    }
+    world.walk_monster(uid, to, speed);
 }
