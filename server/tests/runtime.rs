@@ -20,6 +20,7 @@ use server::gateway::Gateway;
 use server::refdata::RefData;
 use server::runtime::{
     start, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE, INBOUND,
+    PER_ADDRESS,
 };
 use server::store::{Character, MemoryStore, Position, Store};
 use server::tick::STEPS_PER_SECOND;
@@ -105,6 +106,7 @@ fn config(capacity: u16, handshake: Duration, gateway_idle: Duration) -> Config 
         handshake,
         gateway_idle,
         agent_idle: AGENT_IDLE,
+        per_address: PER_ADDRESS,
     }
 }
 
@@ -327,8 +329,7 @@ fn has_a_place(listener: SocketAddr) -> bool {
     next.read(&mut [0u8; 1]).is_ok_and(|n| n > 0)
 }
 
-/// Waits until `listener`, which has one place, has it free again, doing
-/// `meanwhile` every 10 ms.
+/// Waits until `listener` has a free place again, doing `meanwhile` every 10 ms.
 fn until_a_place_is_free(listener: SocketAddr, mut meanwhile: impl FnMut()) {
     let started = Instant::now();
     while !has_a_place(listener) {
@@ -338,6 +339,21 @@ fn until_a_place_is_free(listener: SocketAddr, mut meanwhile: impl FnMut()) {
         );
         meanwhile();
         thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// An address that has its connections is closed any further one at once, on
+/// either listener, and gets the next when some of them have left.
+#[test]
+fn an_address_holds_no_more_connections_than_it_may() {
+    let mut config = config(10, HANDSHAKE, GATEWAY_IDLE);
+    config.per_address = 2;
+    let (server, _) = started(config, |_| {});
+    for listener in [server.agent, server.gateway] {
+        let held = [Wire::connect(listener), Wire::connect(listener)];
+        assert!(!has_a_place(listener));
+        drop(held);
+        until_a_place_is_free(listener, || {});
     }
 }
 

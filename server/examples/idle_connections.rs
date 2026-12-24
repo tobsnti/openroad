@@ -46,6 +46,7 @@ fn main() {
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
         agent_idle: AGENT_IDLE,
+        per_address: usize::from(n),
     };
     let world = World::new(store.clone(), RefData::default());
     let server = start(config, world, store, |_, _| {}, |_| {}).expect("the server starts");
