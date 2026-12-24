@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use postgres::{Client, Config, NoTls};
 use server::grant_exp;
-use server::persist::rows::{Change, Rows};
-use server::persist::tables::{self, Counters, CHANGE_SET};
+use server::persist::rows::{Change, Rows, Value};
+use server::persist::tables::{self, Counters, Passed, CHANGE_SET, ITEM_LOG};
 use server::persist::Order;
 use server::pg_store::PgStore;
 use server::runtime::{self, Running};
@@ -164,10 +164,11 @@ fn seed(store: &dyn Store, name: &str, characters: &[Character]) -> Option<Accou
 }
 
 /// What every store has to do. Each check gets an empty one.
-const CONTRACT: [fn(AnyStore); 5] = [
+const CONTRACT: [fn(AnyStore); 6] = [
     it_reads_back_what_the_seed_put_in,
     it_writes_a_change_set_whole_or_not_at_all,
     it_has_an_item_once_and_one_in_a_slot,
+    it_adds_to_the_item_log,
     it_has_a_character_as_it_left,
     it_refuses_a_second_world,
 ];
@@ -289,6 +290,26 @@ fn it_has_an_item_once_and_one_in_a_slot(store: AnyStore) {
     swapped.bag.reverse();
     becomes(&[&doubled], &[&swapped]).unwrap();
     assert_eq!(store.characters(account).unwrap(), [without, swapped]);
+}
+
+/// The lines of a change set stand behind those of the one before.
+fn it_adds_to_the_item_log(store: AnyStore) {
+    let gold = |operation, amount| Passed {
+        operation,
+        character: 1,
+        other: 2,
+        serial: 0,
+        ref_id: 0,
+        amount,
+    };
+    for (set, amount) in [(1, 100), (2, 200)] {
+        let mut lines = Rows::default();
+        tables::add_passed(&mut lines, set, &[gold(59, amount), gold(60, amount)]);
+        store.write(&Rows::default().changes_to(lines)).unwrap();
+    }
+    let log = store.read(&ITEM_LOG, &[]).unwrap();
+    let amounts: Vec<Value> = log.into_iter().map(|mut line| line.remove(7)).collect();
+    assert_eq!(amounts, [100_u64, 100, 200, 200].map(Value::from));
 }
 
 /// What a session did is in the store when it has ended.

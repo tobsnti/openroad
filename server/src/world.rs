@@ -23,12 +23,13 @@ use rand_core::{OsRng, RngCore};
 
 use crate::monster::{self, Monster};
 use crate::outbox::{Frame, Outbox};
+use crate::persist::tables::Passed;
 use crate::persist::{ask_content, Order, Question, Saving};
 use crate::placed::{Gate, GroundItem, Npc};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
 use crate::sight;
-use crate::store::{AccountId, Character, Position, Storage, Store};
+use crate::store::{AccountId, Character, Item, Position, Storage, Store};
 use crate::tick::{fires, Stage, AI_STEPS, STEPS_PER_SECOND};
 use crate::transport::MAX_BODY;
 use crate::walk::{self, Point, Walk};
@@ -972,6 +973,35 @@ impl World {
     #[cfg_attr(not(test), expect(dead_code, reason = "0x7034 op 2 and 3 are next"))]
     pub(crate) fn storage_mut(&mut self, uid: u32) -> Option<&mut Storage> {
         self.saving.storage_mut(self.players.get(&uid)?.session)
+    }
+
+    /// Writes into the item log that `item` goes from the first of the two
+    /// characters to the second or the other way: `operation` is the original's
+    /// number of the deed, which the first one did. The line is written with
+    /// what the action changes. A new item gets its serial number here.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the trade is next"))]
+    pub(crate) fn log_item(&mut self, operation: u8, who: (u32, u32), item: &mut Item) {
+        self.saving.number(item);
+        let what = (item.serial, item.ref_id, item.count.into());
+        self.log_passed(operation, who, what);
+    }
+
+    /// [`World::log_item`] for gold.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the trade is next"))]
+    pub(crate) fn log_gold(&mut self, operation: u8, who: (u32, u32), gold: u64) {
+        self.log_passed(operation, who, (0, 0, gold));
+    }
+
+    fn log_passed(&mut self, operation: u8, who: (u32, u32), what: (u64, u32, u64)) {
+        let id = |uid| self.players[&uid].character.id;
+        self.saving.log(Passed {
+            operation,
+            character: id(who.0),
+            other: id(who.1),
+            serial: what.0,
+            ref_id: what.1,
+            amount: what.2,
+        });
     }
 
     pub(crate) fn add_player(&mut self, uid: u32, player: Player) {

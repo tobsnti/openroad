@@ -24,7 +24,10 @@ use crate::store::Store;
 
 /// The migrations of the core's tables, in order. One that was applied is never
 /// edited; a change is a new one at the end.
-const CORE: [&str; 1] = [include_str!("../migrations/0001_core.sql")];
+const CORE: [&str; 2] = [
+    include_str!("../migrations/0001_core.sql"),
+    include_str!("../migrations/0002_item_log.sql"),
+];
 
 /// The migrations applied so far: whose tables they are of, their numbers from
 /// 1 on, and the checksum of what was run.

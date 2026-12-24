@@ -28,11 +28,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::store::{AccountId, Character, Storage, Store};
+use crate::store::{AccountId, Character, Item, Storage, Store};
 use crate::tick::{fires, STEPS_PER_SECOND};
 use crate::world::{Player, SessionId, World};
 use rows::{Change, Rows};
-use tables::{Counters, CHANGE_SET};
+use tables::{Counters, Passed, CHANGE_SET};
 
 /// What changes all the time, a character's place, HP and MP, is written along
 /// with any other change of the character, when it leaves, and at the latest
@@ -162,6 +162,8 @@ pub(crate) struct Saving {
     touched: Vec<(u32, bool)>,
     /// The sessions whose account's storage it may have changed.
     storages: Vec<SessionId>,
+    /// What it adds to the item log.
+    passed: Vec<Passed>,
 }
 
 /// An account that is logged in.
@@ -186,6 +188,7 @@ impl Saving {
             held: BTreeMap::new(),
             touched: Vec::new(),
             storages: Vec::new(),
+            passed: Vec::new(),
         })
     }
 
@@ -246,7 +249,7 @@ impl Saving {
             }
         }
         let changes = before.changes_to(after);
-        if !changes.is_empty() {
+        if !changes.is_empty() || !self.passed.is_empty() {
             self.write(changes);
         }
     }
@@ -257,8 +260,20 @@ impl Saving {
         self.counted.add_rows(&mut before);
         self.counters.add_rows(&mut after);
         self.counted.clone_from(&self.counters);
+        tables::add_passed(&mut after, number, &self.passed);
+        self.passed.clear();
         changes.append(&mut before.changes_to(after));
         self.orders.push(Order::Write(number, changes));
+    }
+
+    /// Adds a line to the item log, in the change set of the running action.
+    pub fn log(&mut self, passed: Passed) {
+        self.passed.push(passed);
+    }
+
+    /// Gives `item` its serial number now, if it is new.
+    pub fn number(&mut self, item: &mut Item) {
+        self.counters.number([item]);
     }
 
     pub fn ask(&mut self, question: Question) {

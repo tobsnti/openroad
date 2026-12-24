@@ -163,6 +163,50 @@ fn a_move_into_the_storage_is_one_change_set() {
     assert_eq!(world.storage(uid), Some(&stored));
 }
 
+/// What passes from hand to hand is in the item log with the change set that
+/// moved it: an item under its number, here one that was split off a stack in
+/// the same action, and gold.
+#[test]
+fn what_changes_hands_is_in_the_item_log() {
+    let (mut world, disk, [(_, ada), (_, bela)]) = two();
+    world.act(|world| {
+        change(world, ada, |c| {
+            (c.gold, c.bag) = (100, vec![potions(13, 50)])
+        })
+    });
+    world.act(|world| {
+        let mut part = potions(0, 0);
+        change(world, ada, |c| {
+            c.gold -= 100;
+            part = c.bag[0].split(20, 30);
+        });
+        world.log_item(57, (ada, bela), &mut part);
+        world.log_item(58, (bela, ada), &mut part);
+        world.log_gold(59, (ada, bela), 100);
+        world.log_gold(60, (bela, ada), 100);
+        change(world, bela, |c| {
+            c.gold += 100;
+            c.bag.push(part);
+        });
+    });
+    disk.work_off(&mut world);
+    let stored = disk.0.characters(AccountId(2)).unwrap().remove(0);
+    let part = Item {
+        serial: 2,
+        ..potions(20, 30)
+    };
+    assert_eq!((stored.gold, stored.bag), (100, vec![part]));
+    let set = Counters::read(&*disk.0).unwrap().last(CHANGE_SET);
+    let lines = [
+        [set, 1, 57, 1, 2, 2, 4, 30],
+        [set, 2, 58, 2, 1, 2, 4, 30],
+        [set, 3, 59, 1, 2, 0, 0, 100],
+        [set, 4, 60, 2, 1, 0, 0, 100],
+    ];
+    let lines = lines.map(|line| line.map(rows::Value::from).to_vec());
+    assert_eq!(disk.0.read(&tables::ITEM_LOG, &[]).unwrap(), lines);
+}
+
 /// A walk writes nothing by itself. The place goes with the next change of the
 /// character, and without one its snapshot has it within a minute.
 #[test]

@@ -87,6 +87,22 @@ const INVENTORY: u8 = 0;
 const AVATAR: u8 = 1;
 const STORAGE: u8 = 2;
 
+pub static ITEM_LOG: Table = Table {
+    name: "item_log",
+    key: 2,
+    columns: &[
+        "change_set",
+        "line",
+        "operation",
+        "character_id",
+        "other_id",
+        "serial",
+        "ref_id",
+        "amount",
+    ],
+    unique: &[],
+};
+
 pub static COUNTERS: Table = Table {
     name: "counters",
     key: 1,
@@ -283,6 +299,36 @@ fn add_lists(rows: &mut Rows, id: u32, lists: Lists) {
     add_items(rows, (INVENTORY, id), lists.equipment);
     add_items(rows, (INVENTORY, id), lists.bag);
     add_items(rows, (AVATAR, id), lists.avatar);
+}
+
+/// A line of the item log: what a character gave to another or got from it.
+pub struct Passed {
+    /// The original's number of the deed.
+    pub operation: u8,
+    /// The ids of the character whose line it is and of the other one.
+    pub character: u32,
+    pub other: u32,
+    /// The item's serial number and ref, 0 and 0 for gold.
+    pub serial: u64,
+    pub ref_id: u32,
+    pub amount: u64,
+}
+
+/// The rows of what passed in a change set, in the order it did.
+pub fn add_passed(rows: &mut Rows, change_set: u64, passed: &[Passed]) {
+    for (line, passed) in (1_u32..).zip(passed) {
+        let row = vec![
+            change_set.into(),
+            line.into(),
+            passed.operation.into(),
+            passed.character.into(),
+            passed.other.into(),
+            passed.serial.into(),
+            passed.ref_id.into(),
+            passed.amount.into(),
+        ];
+        rows.add(&ITEM_LOG, row);
+    }
 }
 
 /// The rows of the items in a place, which is its kind and its owner's id.

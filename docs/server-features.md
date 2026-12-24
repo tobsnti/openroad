@@ -160,6 +160,10 @@ all its timers, or the end of one session with what `on_leave` does.
   there twice and a second one in a slot, and then the server ends.
 - The storage of the account that plays a character is `world.storage(uid)`, and it is changed
   through `world.storage_mut(uid)`.
+- What passes from one character to another goes into the item log too, a line for each side:
+  `world.log_item(57, (giver, taker), &mut item)`, `world.log_item(58, (taker, giver), &mut item)`,
+  and `world.log_gold` likewise. The number is the original's for the deed. The lines are written
+  in the change set of the action.
 - A character's place, HP and MP are no reason to write. They go along with the next change
   that is, when the character leaves, and once a minute.
 - What is not a character's, such as a party, a countdown or an open question, ends with the
