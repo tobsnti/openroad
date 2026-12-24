@@ -102,12 +102,14 @@ fn walks_to(world: &mut World, uid: u32, there: Position) -> bool {
     true
 }
 
-/// Whether an item of `owner` is kept from the character `uid`: it is another
-/// player's, who is in the game [F OpenVSRO, 3fd41c714]. The original also
-/// lets the owner's party have it if that shares its items.
+/// Whether an item of `owner` is kept from the character `uid`: the player it
+/// is kept for is in the game and does not share with `uid`
+/// [F OpenVSRO, 3fd41c714].
 fn is_kept_from(world: &World, uid: u32, owner: Option<Owner>) -> bool {
     let owns = |uid| owner.is_some_and(|owner| world.jid(uid) == Some(owner.jid));
-    !owns(uid) && world.players().any(|(other, _)| owns(other))
+    let sharers = world.sharers(uid);
+    let mut players = world.players().map(|(player, _)| player);
+    players.any(|player| owns(player) && !sharers.contains(&player))
 }
 
 /// The character `uid` picks up `find`, which is `item`, if it may. As from the
