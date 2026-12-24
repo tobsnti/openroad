@@ -5,6 +5,9 @@
 //! own line) [V capture, peer vSRO]; for an ordinary player the type stays 1
 //! [U]. The other channels come with parties, guilds and whispers.
 
+#[cfg(test)]
+mod tests;
+
 use packets::agent::chat::chat_type;
 use packets::agent::prelude::{ChatRequest, ChatResponse, ChatUpdate};
 use packets::Packet;
@@ -15,6 +18,12 @@ use crate::world::{Reason, SessionId, World};
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(say, Phases::GAME);
 }
+
+/// The longest line passed on, in bytes. The value is ours, the original's is
+/// unknown [U]: far more than anybody types and far less than a frame. 0x3026
+/// is longer than the request it answers, so a line that fills a frame has no
+/// answer that fits one.
+const MAX_LINE: usize = 1024;
 
 /// 0x7025.
 fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<(), Reason> {
@@ -28,6 +37,9 @@ fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<()
     else {
         return Err(Reason::NotHandled);
     };
+    if message.len() > MAX_LINE {
+        return Err(Reason::NotHandled);
+    }
     let line = ChatUpdate::All {
         sender_id: uid,
         message,

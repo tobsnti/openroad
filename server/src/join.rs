@@ -17,6 +17,7 @@ use packets::agent::character_data::{
     write_character_info, CharacterStats, CollectionBook, EntityMovement, EntityState,
     EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, JobInfo, KnownSkill,
     Mastery, ParsedCharacterData, ParsedCharacterInfo, PlayerExtras, RentInfo,
+    COS_STATE_NEVER_SUMMONED,
 };
 use packets::agent::prelude::{
     CelestialPosition, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
@@ -25,12 +26,11 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::clock::{game_time, server_time};
-use crate::death;
-use crate::progress;
 use crate::refdata::{CharacterRef, RefData};
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
 use crate::store::{AccountId, Character, Item};
+use crate::values;
 use crate::world::{Event, Phase, Player, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -67,33 +67,35 @@ fn join(
     // A stored HP or MP above the maximum, as the bench's 1000 at level 10,
     // enters as the maximum (decision 0025 E2).
     let mut character = character.clone();
-    let (max_hp, max_mp) = progress::maxima(&character);
+    let (max_hp, max_mp) = values::maxima(&character);
     (character.hp, character.mp) = (character.hp.min(max_hp), character.mp.min(max_mp));
+    let worn = character.equipment.iter().chain(&character.avatar);
+    let worn = worn.map(|(_, ref_id)| *ref_id);
+    let carried = character.bag.iter().map(|item| item.ref_id);
+    report_unknown(world, session, worn.chain(carried));
     let joined = CharacterJoinResponse {
         result: 1,
         error: None,
     };
     world.send(session, Packet::CharacterJoinResponse(joined));
-    load(world, session, account, character, speeds, false);
+    load(world, session, account, character, speeds);
     Ok(())
 }
 
 /// The character record as the client reads it (0x34A5, 0x3013, 0x34A6) and
 /// the in-game time (0x3020), under a new unique id; the client then loads
-/// the world and says so with 0x3012. The join and a teleport end here, a
-/// teleport `rising` from death among them ([`crate::death`]).
+/// the world and says so with 0x3012. The join and a teleport end here.
 pub(crate) fn load(
     world: &mut World,
     session: SessionId,
     account: AccountId,
     character: Character,
     speeds: CharacterRef,
-    rising: bool,
 ) {
     let uid = world.next_uid();
     let info = record(&character, uid, speeds, account, world.refdata());
     let raw = write_character_info(&info, world.refdata().items())
-        .expect("the record has every section, and the bench lets only equipment be worn");
+        .expect("the record has every section, and each item what its class reads");
     let (day, hour, minute) = game_time(world.steps());
     world.send(session, Packet::CharacterDataBegin(CharacterDataBegin));
     world.send(
@@ -118,17 +120,12 @@ pub(crate) fn load(
         queued: None,
         pickup: None,
         dead: false,
-        rising,
-        untouchable_until: None,
         scroll_due: None,
         beat: world.steps(),
-        cures: Vec::new(),
-        reuse_at: [0; 2],
         criticals: Default::default(),
         blocks: Default::default(),
         cooldowns: Default::default(),
         locked_until: 0,
-        buffs: Vec::new(),
     };
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });
@@ -142,12 +139,12 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
     world.enter(session, Phase::Game { account, uid });
     if let Some(values) = world
         .player(uid)
-        .map(|p| progress::values(&p.character, world.refdata()))
+        .map(|p| values::packet(&p.character, world.refdata()))
     {
         world.send(session, Packet::CharacterStatsUpdate(values));
     }
     sight::update(world, uid);
-    death::arrived(world, uid);
+    world.entered(uid);
     world.report(Event::Joined { session, uid });
     Ok(())
 }
@@ -160,45 +157,68 @@ fn refusal(code: u16) -> Packet {
     Packet::CharacterJoinResponse(refused)
 }
 
-/// A worn item as a new one of its kind, as the vSRO server sends such an item
-/// (2751 worn items in 240 records) [V capture, peer vSRO]: no rent (all), plus
-/// 0, variance 0 and no magic options (most), the durability its itemdata
-/// starts it with, and the two binding lists empty (all).
-fn worn_item(slot: u8, ref_id: u32, refdata: &RefData) -> InventoryItem {
-    InventoryItem {
-        slot,
-        rent: RentInfo::default(),
-        ref_id,
-        data: ItemTypeData::Equipment(EquipmentData {
+/// An item worn, in the bag or in the storage: no rent, then what a client
+/// reads for its class. The store keeps its ref and its count, so the rest is
+/// that of a new item of its kind:
+/// - Equipment as the vSRO server sends it (2751 worn items in 240 records)
+///   [V capture, peer vSRO]: plus 0, variance 0 and no magic options (most),
+///   the durability its itemdata starts it with, and the two binding lists
+///   empty (all).
+/// - A stack has its count [V original handler], a stone assimilation 0 and a
+///   card no options [U].
+/// - A pet's scroll was never summoned ([`COS_STATE_NEVER_SUMMONED`]).
+/// - A transformation scroll has no monster and a magic cube no elixirs [U].
+///
+/// `None` for an item the user's itemdata lacks ([`report_unknown`]): the
+/// client could not tell where its record ends.
+pub(crate) fn held_item(item: &Item, refdata: &RefData) -> Option<InventoryItem> {
+    let data = match refdata.items().item_class(item.ref_id) {
+        ItemClass::Equipment => ItemTypeData::Equipment(EquipmentData {
             opt_level: 0,
             variance: 0,
-            durability: refdata.new_durability(ref_id),
+            durability: refdata.new_durability(item.ref_id),
             mag_params: Vec::new(),
             socket_tag: 1,
             sockets: Vec::new(),
             elixir_tag: 2,
             adv_elixirs: Vec::new(),
         }),
-    }
-}
-
-/// An item of the bag or the storage as the original reads it: equipment as a
-/// new item of its kind ([`worn_item`]), anything else as a stack, no rent and
-/// then its count [V original handler]. The assimilation byte of stones and
-/// the options of cards are left out, as the fixture loader takes neither.
-pub(crate) fn held_item(item: &Item, refdata: &RefData) -> InventoryItem {
-    if refdata.items().item_class(item.ref_id) == ItemClass::Equipment {
-        return worn_item(item.slot, item.ref_id, refdata);
-    }
-    InventoryItem {
+        ItemClass::Container { tid3: 1, .. } => ItemTypeData::CosPet {
+            state: COS_STATE_NEVER_SUMMONED,
+            cos_ref_id: None,
+            name: None,
+            rent_seconds: None,
+            unk: None,
+        },
+        ItemClass::Container { tid3: 2, .. } => ItemTypeData::TransformScroll { mask_ref_id: 0 },
+        ItemClass::Container { tid3: 3, .. } => ItemTypeData::MagicCube { elixir_count: 0 },
+        ItemClass::Container { .. } => ItemTypeData::Unknown,
+        ItemClass::Expendable { tid3, tid4 } => ItemTypeData::Expendable {
+            stack_count: item.count,
+            assimilation_prob: (tid3 == 11 && matches!(tid4, 1 | 2)).then_some(0),
+            mag_params: Vec::new(),
+        },
+        ItemClass::Unknown => return None,
+    };
+    Some(InventoryItem {
         slot: item.slot,
         rent: RentInfo::default(),
         ref_id: item.ref_id,
-        data: ItemTypeData::Expendable {
-            stack_count: item.count,
-            assimilation_prob: None,
-            mag_params: Vec::new(),
-        },
+        data,
+    })
+}
+
+/// Reports the items among `held` that [`held_item`] leaves out, so that none
+/// goes unnoticed: they stay where they are stored.
+pub(crate) fn report_unknown(
+    world: &mut World,
+    session: SessionId,
+    held: impl Iterator<Item = u32>,
+) {
+    for ref_id in held {
+        if world.refdata().items().item_class(ref_id) == ItemClass::Unknown {
+            world.report(Event::UnknownItem { session, ref_id });
+        }
     }
 }
 
@@ -297,7 +317,14 @@ fn record(
         items.sort_unstable();
         items
             .into_iter()
-            .map(|(slot, ref_id)| worn_item(slot, ref_id, refdata))
+            .filter_map(|(slot, ref_id)| {
+                let one = Item {
+                    slot,
+                    ref_id,
+                    count: 1,
+                };
+                held_item(&one, refdata)
+            })
             .collect()
     };
     ParsedCharacterInfo {
@@ -306,7 +333,7 @@ fn record(
         inventory: Some(
             worn(&c.equipment)
                 .into_iter()
-                .chain(c.bag.iter().map(|item| held_item(item, refdata)))
+                .chain(c.bag.iter().filter_map(|item| held_item(item, refdata)))
                 .collect(),
         ),
         avatar_inventory_size: Some(5), // 243 of 243

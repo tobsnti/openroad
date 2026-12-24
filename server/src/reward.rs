@@ -8,9 +8,10 @@
 //! [V capture, peer vSRO]. The frame names the monster as the origin (142 of
 //! 142 EXP frames after a kill) [V capture, peer vSRO].
 
+use crate::features::progress::api as progress;
+use crate::ground;
 use crate::refdata::MonsterRef;
 use crate::world::World;
-use crate::{ground, progress};
 
 /// Monster `uid` died by the hand of player `killer`: whoever hurt it gains
 /// its EXP and SP-EXP, and it drops its gold for the killer. A player's share

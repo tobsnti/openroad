@@ -33,8 +33,8 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
-use crate::buff;
 use crate::damage;
+use crate::features::buff::api as buff;
 use crate::monster;
 use crate::movement::{in_region, in_world};
 use crate::refdata::{AttackSkill, RefData};
@@ -106,7 +106,7 @@ const SOURCE_COST: u16 = 0x04;
 /// attack; a skill may be refused first ([`refusal`]), and either when it
 /// starts ([`refusal_at_start`]).
 /// Picking up an item on the ground the client knows is answered the same way
-/// and runs in [`crate::ground`]; a learned imbue runs in [`crate::buff`]. A
+/// and runs in [`crate::ground`]; a learned imbue is cast by [`buff::cast`]. A
 /// cancel ends either with `02 00`, twice while a swing runs (4 of 4 cancels
 /// during a swing, 3 of 3 outside one) [V capture, peer vSRO]. Other actions
 /// are not handled yet.

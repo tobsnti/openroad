@@ -1,5 +1,6 @@
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 
+use crate::features::combat::api::kill;
 use crate::features::testing::{character, frames, send, shard};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
@@ -103,7 +104,7 @@ fn a_move_that_cannot_be_is_refused_with_its_code() {
         let answer = moved(&mut world, s, source, target, amount);
         assert_eq!(answer, [2, low, high], "{source} to {target}");
     }
-    assert!(crate::death::kill(&mut world, uid));
+    assert!(kill(&mut world, uid));
     frames(&mut world, s);
     assert_eq!(moved(&mut world, s, 13, 14, 1), [2, 2, 0]);
     assert_eq!(bag(&world, uid), [potions]);

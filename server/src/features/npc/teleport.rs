@@ -21,7 +21,7 @@ use sro_textdata::teleport::TeleportTable;
 
 use crate::combat;
 use crate::join;
-use crate::npc;
+use crate::placed::{options, point, services};
 use crate::refdata::CharacterRef;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Character, Position};
@@ -54,16 +54,10 @@ const GATE_REACH: f32 = 320.0;
 
 /// An NPC or a gate building takes 0x705A only with one of these services,
 /// the original's one check for both [V original server]. The user's data
-/// gives 8 and 9 ([`services`]) and the two guides 0x1E ([`npc::options`]);
+/// gives 8 and 9 ([`services`]) and the two guides 0x1E ([`options`]);
 /// 0x1C, which the original gives some teleporters [U], comes from nothing
 /// here.
 const TELEPORT_SERVICES: [u8; 4] = [0x08, 0x09, 0x1C, 0x1E];
-
-/// `GATE_RC_MOUNTAIN_GATE`, the one point with a link whose
-/// BindInteractionMask is 0, so that the original gives it no 8
-/// [V Shard, _RefTeleport.BindInteractionMask]. The client's tables lack the
-/// column, so this one value stands here (studio decision 0029).
-const MOUNTAIN_GATE_POINT: u32 = 160;
 
 /// A gate building becomes a return point (0x7059) only with this service
 /// [V original server].
@@ -100,7 +94,7 @@ pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
     world.send(session, Packet::StateBoard(StateBoard::default()));
     let known = world.known(session);
     world.hide_group(session, known);
-    world.forget_interactions(session);
+    world.deselect(session);
     let player = world
         .player_mut(uid)
         .expect("a character in the game has a player");
@@ -133,14 +127,7 @@ fn reset_complete(
         walk_speed: player.walk_speed,
         run_speed: player.run_speed,
     };
-    join::load(
-        world,
-        session,
-        account,
-        player.character,
-        speeds,
-        player.rising,
-    );
+    join::load(world, session, account, player.character, speeds);
     Ok(())
 }
 
@@ -301,47 +288,13 @@ fn arrival(table: &TeleportTable, id: u32) -> Option<Position> {
     })
 }
 
-/// The services the teleport point of model `ref_id` gives it, ascending, as
-/// the original server gives them when it loads its teleport tables
-/// [V original server]: 7 for `can_be_resurrect_pos` (a return point a
-/// character may keep), 8 for a point with a link of its own, 9 for
-/// `can_goto_resurrect_pos`. For 8 the original also wants the point's
-/// BindInteractionMask to be 1, a column its teleport table has and the
-/// client's lacks. It is 1 at every NPC teleporter and at every gate with a
-/// link but the Roc's mountain gate ([`MOUNTAIN_GATE_POINT`])
-/// [V Shard, _RefTeleport.BindInteractionMask].
-pub(crate) fn services(table: &TeleportTable, ref_id: u32) -> Vec<u8> {
-    let Some(id) = point(table, ref_id) else {
-        return Vec::new();
-    };
-    let Some(info) = table.info.get(&id) else {
-        return Vec::new();
-    };
-    let linked = id != MOUNTAIN_GATE_POINT && table.links.get(&id).is_some_and(|l| !l.is_empty());
-    let offered = [
-        (info.can_be_resurrect_pos, 0x07),
-        (linked, 0x08),
-        (info.can_goto_resurrect_pos, 0x09),
-    ];
-    offered
-        .into_iter()
-        .filter_map(|(offers, service)| offers.then_some(service))
-        .collect()
-}
-
-/// The teleport point model `ref_id` owns, if any.
-fn point(table: &TeleportTable, ref_id: u32) -> Option<u32> {
-    let owner = i32::try_from(ref_id).ok()?;
-    table.by_owner_ref.get(&owner).copied()
-}
-
 /// Entity `uid` as a teleporter: `Some(Some(..))` with its model, its place,
 /// its reach and its services for an NPC or a gate building, `Some(None)` for
 /// any other entity, `None` for an id that names nothing.
 fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position, f32, Vec<u8>)>> {
     let refdata = world.refdata();
     if let Some(npc) = world.npc(uid) {
-        let services = npc::options(refdata, npc.ref_id);
+        let services = options(refdata, npc.ref_id);
         return Some(Some((
             npc.ref_id,
             npc.position,

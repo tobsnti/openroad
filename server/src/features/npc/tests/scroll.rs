@@ -1,15 +1,16 @@
 //! The return scroll in-process (studio decision 0028 E7): used from the bag,
 //! it works for its `Param1` and then takes its user to the return point.
 
-use std::sync::Arc;
-
 use bytes::Bytes;
 use packets::agent::ingame::{LogoutRequest, TeleportRequest, LOGOUT_MODE_EXIT};
-use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, ItemUseRequest};
+use packets::agent::prelude::ItemUseRequest;
 use packets::Packet;
-use server::refdata::RefData;
-use server::store::{login, Character, Item, MemoryStore, Position, Store};
-use server::world::{Event, Phase, Reason, SessionId, World};
+
+use crate::features::combat::api::kill;
+use crate::features::testing::{character, frames, model_row, opcodes, send, shard, steps};
+use crate::refdata::RefData;
+use crate::store::{Character, Item, Position};
+use crate::world::{Event, Reason, SessionId, World};
 
 /// Jangan's and Donwhang's gates and the soldier EM1
 /// (`teleportdata.txt:1,2,36`).
@@ -41,37 +42,11 @@ fn scroll_row() -> String {
 /// Donwhang's gate; what its client was sent so far is dropped.
 fn entered() -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
-    let model = |id: u32, tid: [&str; 3], speeds: [&str; 2]| {
-        let mut row = vec![String::from("0"); 60];
-        (row[1], row[9], row[10], row[11]) =
-            (id.to_string(), tid[0].into(), tid[1].into(), tid[2].into());
-        (row[46], row[47]) = (speeds[0].into(), speeds[1].into());
-        row.join("\t")
-    };
-    refdata.add_characters(&model(1907, ["1", "1", "0"], ["16", "50"]));
-    refdata.add_characters(&model(2031, ["1", "2", "2"], ["0", "0"]));
+    refdata.add_characters(&model_row(2031, [1, 2, 2], [0, 0]));
     refdata.add_npcs(NPCPOS).unwrap();
     refdata.add_teleports([TELEPORTERS, "", ""]).unwrap();
     refdata.add_items(&scroll_row());
     let hero = Character {
-        id: 0,
-        name: "Hero".to_owned(),
-        ref_id: 1907,
-        scale: 0x22,
-        level: 10,
-        max_level: 10,
-        exp: 0,
-        skill_exp: 0,
-        gold: 0,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
-        hp: 239,
-        mp: 239,
-        inventory_size: 109,
-        masteries: Vec::new(),
-        skills: Vec::new(),
         position: Position {
             region: 25000,
             x: 976.0,
@@ -80,56 +55,16 @@ fn entered() -> (World, SessionId, u32) {
             heading: 0x4000,
         },
         return_point: 2095,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
         bag: vec![Item {
             slot: SLOT,
             ref_id: SCROLL,
             count: 5,
         }],
+        ..character("Hero", 976.0, 1834.0)
     };
-    let mut store = MemoryStore::default();
-    store.add_account("a", "a", vec![hero]);
-    let store = Arc::new(store);
-    let mut world = World::seeded(store.clone(), refdata, 19);
-    let account = login(store.as_ref(), "a", "a").unwrap();
-    let characters = store.characters(account);
-    let token = world
-        .admit(account, "a", characters, store.storage(account))
-        .unwrap();
-    let s = world.connect();
-    let login = AgentLoginRequest {
-        token,
-        username: "a".to_owned(),
-        password: String::new(),
-        content_id: 22,
-        mac_address: [0; 6],
-    };
-    send(&mut world, s, Packet::AgentLoginRequest(login));
-    world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
-    let join = CharacterJoinRequest {
-        character_name: "Hero".to_owned(),
-    };
-    send(&mut world, s, Packet::CharacterJoinRequest(join));
-    world.receive(s, 0x3012, Bytes::new());
-    world.take_frames(s);
-    world.take_events();
-    let Some(Phase::Game { uid, .. }) = world.phase(s) else {
-        panic!("Hero is in the game");
-    };
+    let (world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, uid) = cast[0];
     (world, s, uid)
-}
-
-fn send(world: &mut World, session: SessionId, packet: Packet) {
-    let (opcode, body) = packet.into_serialize();
-    world.receive(session, opcode, body);
-}
-
-fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
-    let frames = world.take_frames(session).into_iter();
-    frames.map(|f| (f.opcode, f.body.to_vec())).collect()
 }
 
 /// A body that opens with `uid`.
@@ -146,10 +81,6 @@ fn use_scroll(world: &mut World, session: SessionId) {
     send(world, session, Packet::ItemUseRequest(request));
 }
 
-fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
-    frames.iter().map(|f| f.0).collect()
-}
-
 /// As at the vSRO server (2026-08-17 14:57:51, `0x30bf.log:292`,
 /// `0xb04c.log:25`, `0x305c.log:6`): scroll state 1, the use with the four
 /// left, the effect; and 30000 ms (900 steps) later the teleport to the
@@ -164,9 +95,7 @@ fn a_return_scroll_takes_its_user_home_after_its_param1() {
         (0x305C, of(uid, &SCROLL.to_le_bytes())),
     ];
     assert_eq!(frames(&mut world, s), used);
-    for _ in 0..899 {
-        world.step();
-    }
+    steps(&mut world, 899);
     assert!(!opcodes(&frames(&mut world, s)).contains(&0x34B5));
     world.step();
     let left = frames(&mut world, s);
@@ -241,9 +170,7 @@ fn the_cast_gauges_cancel_stops_the_scroll() {
     world.receive(s, 0x705B, Bytes::new());
     let stopped = [(0xB05B, vec![1]), (0x30BF, of(uid, &[11, 0]))];
     assert_eq!(frames(&mut world, s), stopped);
-    for _ in 0..900 {
-        world.step();
-    }
+    steps(&mut world, 900);
     assert!(frames(&mut world, s).is_empty());
     let bag = &world.player(uid).unwrap().character.bag;
     assert_eq!(bag[0].count, 4);
@@ -263,10 +190,8 @@ fn the_cast_gauges_cancel_stops_the_scroll() {
 fn a_death_stops_the_scroll() {
     let (mut world, s, uid) = entered();
     use_scroll(&mut world, s);
-    assert!(server::death::kill(&mut world, uid));
+    assert!(kill(&mut world, uid));
     frames(&mut world, s);
-    for _ in 0..900 {
-        world.step();
-    }
+    steps(&mut world, 900);
     assert!(!opcodes(&frames(&mut world, s)).contains(&0x34B5));
 }

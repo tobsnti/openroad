@@ -13,7 +13,7 @@ use packets::agent::inventory::{
 };
 use packets::Packet;
 
-use crate::npc;
+use crate::features::npc::api as npc;
 use crate::refdata::Good;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
@@ -26,7 +26,7 @@ pub(crate) fn register(r: &mut Registrar) {
 /// The talk option that opens a store: the captured vSRO buy came after a
 /// talk with option 01 to that NPC (`packet_dump/c2s/0x7046.log`, 2026-08-18)
 /// [V capture, peer vSRO], and the warehouses, which have stores of their own,
-/// offer it too ([`npc::options`]).
+/// offer it too ([`crate::placed::options`]).
 const STORE_OPTION: u8 = 0x01;
 
 /// The client's refusals of a buy [V original handler]: too little gold, and
@@ -47,7 +47,7 @@ fn buy(world: &mut World, session: SessionId, request: StoreBuyRequest) -> Resul
         npc_unique_id,
     } = request;
     let uid = world.uid(session)?;
-    let open = world.talk(session) == Some((npc_unique_id, STORE_OPTION));
+    let open = npc::talks_about(world, uid, npc_unique_id, STORE_OPTION);
     let store = npc::shown(world, session, npc_unique_id)
         .filter(|_| open)
         .ok_or(Reason::NotHandled)?;
@@ -106,7 +106,7 @@ fn buy(world: &mut World, session: SessionId, request: StoreBuyRequest) -> Resul
 /// Of the user's 705 gold goods at NPC stores, six land piece by piece and
 /// stack (four alchemy recipes, two stones, to 50 each); all six are sold
 /// only at NPC_BATTLE_ARENA_EXCHANGER, whose talk options are not measured
-/// yet ([`npc::options`]), so no client opens that store today.
+/// yet ([`crate::placed::options`]), so no client opens that store today.
 fn landing(bag: &[Item], size: u8, good: &Good, quantity: u16) -> Option<Vec<Item>> {
     let (pieces, count) = match good.per_piece {
         true => (usize::from(quantity), 1),

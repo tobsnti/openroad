@@ -155,6 +155,11 @@ impl Wire {
         self.stream
     }
 
+    /// The socket, for a client that reads or writes at its own pace.
+    pub fn stream(&self) -> &TcpStream {
+        &self.stream
+    }
+
     pub fn send(&mut self, opcode: u16, body: &[u8], encrypted: bool) {
         let wire = self.client.send(opcode, body, encrypted);
         self.stream.write_all(&wire).unwrap();

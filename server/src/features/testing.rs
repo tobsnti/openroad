@@ -1,23 +1,44 @@
 //! A world with characters in the game, for the tests of the modules.
 
+pub(crate) mod fight;
+
 use std::sync::Arc;
 
 use bytes::Bytes;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
 use packets::Packet;
 
+use super::npc::api::start_teleport;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::{AccountId, Character, MemoryStore, Position, Storage};
-use crate::teleport;
 use crate::world::{SessionId, World};
 
 /// The region the characters stand in.
 pub(crate) const REGION: u16 = 25000;
 
-/// The model of the characters, a player's (type ids 1/1), and its walk and
-/// run speeds.
-const MODEL: (u32, &str, &str) = (1907, "16", "50");
+/// The model of the characters, a player's (type ids 1/1).
+const MODEL: u32 = 1907;
+
+/// A table row: `values` at their columns, 0 elsewhere.
+pub(crate) fn row(width: usize, values: &[(usize, &str)]) -> String {
+    let mut row = vec!["0"; width];
+    for (at, value) in values {
+        row[*at] = value;
+    }
+    row.join("\t")
+}
+
+/// The characterdata row of model `id`: its type ids behind the first, and its
+/// walk and run speeds.
+pub(crate) fn model_row(id: u32, tid: [u32; 3], speeds: [u32; 2]) -> String {
+    let mut row = vec![0; 60];
+    row[1] = id;
+    row[9..12].copy_from_slice(&tid);
+    row[46..48].copy_from_slice(&speeds);
+    let row: Vec<String> = row.iter().map(u32::to_string).collect();
+    row.join("\t")
+}
 
 /// A level 10 character at (`x`, `z`) of [`REGION`]. Its 20 STR and INT make
 /// 239 maximum HP and MP, and it enters with both full.
@@ -25,7 +46,7 @@ pub(crate) fn character(name: &str, x: f32, z: f32) -> Character {
     Character {
         id: 0,
         name: name.to_owned(),
-        ref_id: MODEL.0,
+        ref_id: MODEL,
         scale: 0x22,
         level: 10,
         max_level: 10,
@@ -66,11 +87,7 @@ pub(crate) fn shard(
     extra: impl FnOnce(&mut Registrar),
     cast: Vec<Character>,
 ) -> (World, Vec<(SessionId, u32)>) {
-    let mut model = vec![String::from("0"); 48];
-    model[1] = MODEL.0.to_string();
-    (model[9], model[10]) = ("1".into(), "1".into());
-    (model[46], model[47]) = (MODEL.1.into(), MODEL.2.into());
-    refdata.add_characters(&model.join("\t"));
+    refdata.add_characters(&model_row(MODEL, [1, 1, 0], [16, 50]));
     let mut registrar = Registrar::default();
     super::register(&mut registrar);
     extra(&mut registrar);
@@ -90,6 +107,15 @@ pub(crate) fn shard(
 /// `character` comes into the game with the account of its own id; its
 /// session and its unique id.
 pub(crate) fn enter(world: &mut World, character: Character) -> (SessionId, u32) {
+    let session = loading(world, character);
+    world.receive(session, 0x3012, Bytes::new());
+    let uid = world.uid(session).expect("the character is in the game");
+    (session, uid)
+}
+
+/// [`enter`] up to where the client loads the world: it was sent the
+/// character's record and has not answered 0x3012 yet.
+pub(crate) fn loading(world: &mut World, character: Character) -> SessionId {
     let (account, name) = (AccountId(character.id), character.name.clone());
     let token = world
         .admit(account, &name, vec![character], Storage::default())
@@ -108,16 +134,14 @@ pub(crate) fn enter(world: &mut World, character: Character) -> (SessionId, u32)
         character_name: name,
     };
     send(world, session, join);
-    world.receive(session, 0x3012, Bytes::new());
-    let uid = world.uid(session).expect("the character is in the game");
-    (session, uid)
+    session
 }
 
 /// The character of `session` teleports to (`x`, `z`) of [`REGION`]; its new
 /// unique id.
 pub(crate) fn teleport(world: &mut World, session: SessionId, x: f32, z: f32) -> u32 {
     let uid = world.uid(session).expect("the character is in the game");
-    assert!(teleport::start(world, uid, character("", x, z).position));
+    assert!(start_teleport(world, uid, character("", x, z).position));
     world.receive(session, 0x34B6, Bytes::new());
     world.receive(session, 0x3012, Bytes::new());
     world.uid(session).expect("the character came back")
@@ -133,6 +157,16 @@ pub(crate) fn send(world: &mut World, session: SessionId, packet: impl Into<Pack
 pub(crate) fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let frames = world.take_frames(session).into_iter();
     frames.map(|f| (f.opcode, f.body.to_vec())).collect()
+}
+
+/// The frame `packet` travels in.
+pub(crate) fn wire(packet: impl Into<Packet>) -> (u16, Vec<u8>) {
+    let (opcode, body) = packet.into().into_serialize();
+    (opcode, body.to_vec())
+}
+
+pub(crate) fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
+    frames.iter().map(|f| f.0).collect()
 }
 
 /// `n` steps go by.
