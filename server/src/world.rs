@@ -960,7 +960,7 @@ impl World {
     }
 
     /// Steps since the world started.
-    pub(crate) fn steps(&self) -> u64 {
+    pub fn steps(&self) -> u64 {
         self.step
     }
 
