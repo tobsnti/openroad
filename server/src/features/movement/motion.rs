@@ -84,8 +84,15 @@ pub(crate) fn motion(world: &World, uid: u32) -> Motion {
         Habit { settled_at, .. } if world.steps() < settled_at => Motion::Changes,
         Habit { sits: true, .. } => Motion::Sits,
         _ if !goes => Motion::Stands,
-        Habit { walks: true, .. } => Motion::Walks,
-        _ => Motion::Runs,
+        _ => gait(world, uid),
+    }
+}
+
+/// How the character `uid` goes where it goes: it walks or runs.
+pub(super) fn gait(world: &World, uid: u32) -> Motion {
+    match habit(world, uid).walks {
+        true => Motion::Walks,
+        false => Motion::Runs,
     }
 }
 
@@ -137,7 +144,7 @@ pub(crate) fn change_gait(world: &mut World, uid: u32, walks: bool) {
 }
 
 /// Whoever knows the character or the mount `unique_id` is told what it is at.
-fn tell(world: &mut World, unique_id: u32, motion: Motion) {
+pub(super) fn tell(world: &mut World, unique_id: u32, motion: Motion) {
     let changed = EntityStateUpdate {
         unique_id,
         kind: STATE_KIND_MOTION,

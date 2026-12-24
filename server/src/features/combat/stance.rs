@@ -20,7 +20,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.timer(Stage::Timers, tend);
     r.look(|world, uid, shown| {
         if let SpawnKind::Player { bytes, .. } = &mut shown.kind {
-            bytes.fighting = world.state::<Fighting>().0.contains_key(&uid).into();
+            bytes.fighting = fights(world, uid).into();
         }
     });
     r.on_leave(|world, uid| {
@@ -33,6 +33,11 @@ const BEATS: u64 = 20;
 /// The step the fight of each character ends, by its uid.
 #[derive(Default)]
 struct Fighting(BTreeMap<u32, u64>);
+
+/// Whether character `uid` is in a fight.
+pub(crate) fn fights(world: &World, uid: u32) -> bool {
+    world.state::<Fighting>().0.contains_key(&uid)
+}
 
 /// Character `uid` has given or taken a hit, or shares in a kill.
 pub(crate) fn engage(world: &mut World, uid: u32) {

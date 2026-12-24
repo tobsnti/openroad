@@ -308,7 +308,9 @@ where its rider is.
 - Whoever is shown the rider is shown the mount first, and both are taken back together.
 - In the saddle the mount walks. A frame about a character's way or its speed names
   `world.mover(uid)`: the mount, or the character itself.
-- `movement::api::update_speeds` follows a change of the mount.
+- `movement::api::mount` puts a character into the saddle of a new mount, and `dismount` out
+  of it: the mount is gone then. `go` and `face` move the mount for its rider. When all this
+  happens is up to a feature, for the horse `server/src/features/cos/`.
 
 ## Using an item
 

@@ -45,7 +45,7 @@ fn request(world: &mut World, session: SessionId, request: MovementRequest) -> R
 }
 
 /// The character `uid`, or the mount under it, goes where its client asks.
-pub(super) fn go(world: &mut World, uid: u32, request: MovementRequest) {
+pub(crate) fn go(world: &mut World, uid: u32, request: MovementRequest) {
     let (mover, speed) = (world.mover(uid), pace(world, uid));
     let player = world
         .player_mut(uid)
@@ -111,7 +111,7 @@ fn turn(world: &mut World, session: SessionId, turn: MovementAngleRequest) -> Re
 /// The character `uid`, or the mount under it, turned on the spot to `angle`.
 /// Whoever sees it is told (0xB024), its own client too. Nothing happens while
 /// it walks to a place [F OpenVSRO, e404152d5].
-pub(super) fn face(world: &mut World, uid: u32, angle: u16) {
+pub(crate) fn face(world: &mut World, uid: u32, angle: u16) {
     let unique_id = world.mover(uid);
     let player = world
         .player_mut(uid)

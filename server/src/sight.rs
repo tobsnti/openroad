@@ -100,6 +100,18 @@ fn hide(world: &mut World, session: SessionId, uid: u32) {
     }
 }
 
+/// The character `uid` has a new mount: whoever sees the character is shown that
+/// one too, its own client among them.
+pub(crate) fn mount_came(world: &mut World, uid: u32) {
+    let player = world.player(uid).cloned().expect("who rides is a player");
+    let mount = world.mount(uid).expect("it was just given one");
+    let mut rider = character(world, uid, &player);
+    let spawn = single(world, &under(world, &mut rider, mount));
+    for observer in world.observers(uid) {
+        world.show(observer, mount.uid, spawn.clone());
+    }
+}
+
 /// Monster `uid` walked from region `from` into another: the clients in the
 /// game that now see it are shown it alone ([`alone`]), and those that no
 /// longer see it are told it is gone (0x3016), as the vSRO server does for a

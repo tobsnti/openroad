@@ -31,6 +31,10 @@ impl World {
         self.state::<Mounts>().0.get(&uid).copied()
     }
 
+    pub(crate) fn mount_mut(&mut self, uid: u32) -> Option<&mut Mount> {
+        self.state_mut::<Mounts>().0.get_mut(&uid)
+    }
+
     /// From here on the character `uid` rides `mount`, or nothing. For
     /// `features/movement`, which tells everyone.
     pub(crate) fn set_mount(&mut self, uid: u32, mount: Option<Mount>) {
