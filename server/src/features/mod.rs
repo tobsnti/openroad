@@ -11,8 +11,8 @@ use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
 use crate::{
-    bag, chat, combat, consignment, death, join, lobby, movement, npc, progress, scroll, skills,
-    storage, teleport,
+    bag, chat, combat, consignment, death, join, lobby, movement, npc, progress, scroll, shop,
+    skills, storage, teleport,
 };
 
 fn register(r: &mut Registrar) {
@@ -28,6 +28,7 @@ fn register(r: &mut Registrar) {
     npc::register(r);
     progress::register(r);
     scroll::register(r);
+    shop::register(r);
     skills::register(r);
     storage::register(r);
     teleport::register(r);
@@ -44,5 +45,18 @@ impl World {
         let mut registrar = Registrar::default();
         register(&mut registrar);
         World::with(registrar, store, refdata, seed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::MemoryStore;
+
+    /// Two modules that claim the same request, or two states of one type,
+    /// panic here before a server starts with them.
+    #[test]
+    fn every_module_registers_without_a_clash() {
+        World::new(Arc::new(MemoryStore::default()), RefData::default());
     }
 }

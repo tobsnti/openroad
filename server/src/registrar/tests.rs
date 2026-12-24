@@ -1,6 +1,8 @@
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
 use packets::agent::ingame::{LogoutRequest, LogoutResponse, TalkRequest, TalkResponse};
+use packets::agent::inventory::InventoryOperationRequest;
 use packets::global::KeepAlive;
 
 use super::*;
@@ -109,13 +111,87 @@ fn a_frame_without_a_handler_is_reported_as_known_unread_or_unknown() {
     assert_eq!(reported(0xFFFF, &[]), reason(Reason::UnknownOpcode));
 }
 
+/// Sub-kind `KIND` of 0x7034 with one byte behind it, as the drop (7) has.
+#[derive(Clone)]
+struct OneByte<const KIND: u8>(u8);
+
+impl<const KIND: u8> SubKind for OneByte<KIND> {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = KIND;
+}
+
+impl<const KIND: u8> TryFrom<Bytes> for OneByte<KIND> {
+    type Error = ();
+
+    fn try_from(body: Bytes) -> Result<Self, ()> {
+        body.first().map(|byte| OneByte(*byte)).ok_or(())
+    }
+}
+
+impl<const KIND: u8> From<OneByte<KIND>> for Bytes {
+    fn from(request: OneByte<KIND>) -> Bytes {
+        Bytes::copy_from_slice(&[request.0])
+    }
+}
+
+type Noted = Vec<(u8, u8)>;
+
+fn note<const KIND: u8>(
+    world: &mut World,
+    _: SessionId,
+    request: OneByte<KIND>,
+) -> Result<(), Reason> {
+    world.state_mut::<Noted>().push((KIND, request.0));
+    Ok(())
+}
+
 #[test]
-#[should_panic(expected = "0x7005 has two handlers")]
-fn two_handlers_for_one_opcode_panic_at_the_start() {
-    world_with(|r| {
-        r.handle(echo, Phases::GAME);
-        r.handle(echo, Phases::TITLE);
+fn a_shared_request_reaches_the_handler_of_its_sub_kind() {
+    let (mut world, s) = world_with(|r| {
+        r.state::<Noted>();
+        r.handle_sub(note::<7>, Phases::TITLE);
+        r.handle_sub(note::<200>, Phases::TITLE);
     });
+    let acted_on = (vec![], vec![]);
+    assert_eq!(receive(&mut world, s, 0x7034, &[200, 13]), acted_on);
+    assert_eq!(receive(&mut world, s, 0x7034, &[7, 14]), acted_on);
+    assert_eq!(world.state::<Noted>(), &[(200, 13), (7, 14)]);
+    let mut reported = |body| receive(&mut world, s, 0x7034, body).1;
+    // A move (0) is known, but nobody handles it; 201 is not known.
+    assert_eq!(reported(&[0, 13, 14, 1, 0]), [Reason::NotHandled]);
+    assert_eq!(reported(&[201, 13]), [Reason::DecodeError]);
+    assert_eq!(reported(&[7]), [Reason::DecodeError]);
+    assert_eq!(reported(&[7, 14, 14]), [Reason::DecodeError]);
+    assert_eq!(reported(&[]), [Reason::DecodeError]);
+}
+
+#[test]
+fn two_handlers_for_one_request_panic_at_the_start() {
+    fn whole(_: &mut World, _: SessionId, _: InventoryOperationRequest) -> Result<(), Reason> {
+        Ok(())
+    }
+    let clashes: [&dyn Fn(&mut Registrar); 4] = [
+        &|r| {
+            r.handle(whole, Phases::GAME);
+            r.handle(whole, Phases::TITLE);
+        },
+        &|r| {
+            r.handle_sub(note::<7>, Phases::GAME);
+            r.handle_sub(note::<7>, Phases::TITLE);
+        },
+        &|r| {
+            r.handle(whole, Phases::GAME);
+            r.handle_sub(note::<7>, Phases::GAME);
+        },
+        &|r| {
+            r.handle_sub(note::<7>, Phases::GAME);
+            r.handle(whole, Phases::GAME);
+        },
+    ];
+    for clash in clashes {
+        let register = AssertUnwindSafe(|| clash(&mut Registrar::default()));
+        assert!(catch_unwind(register).is_err());
+    }
 }
 
 /// The order of the stages is a contract: this list changes only together with

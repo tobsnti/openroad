@@ -7,39 +7,19 @@
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::prelude::{
-    InventoryOperationRequest, ItemUseEffect, ItemUseRequest, ItemUseResponse,
-    ITEM_USE_ERROR_ITEM_GONE, ITEM_USE_ERROR_REUSE_DELAY,
+    ItemUseEffect, ItemUseRequest, ItemUseResponse, ITEM_USE_ERROR_ITEM_GONE,
+    ITEM_USE_ERROR_REUSE_DELAY,
 };
 use packets::Packet;
 
 use crate::recovery;
 use crate::registrar::{Phases, Registrar};
 use crate::scroll;
-use crate::shop;
 use crate::store::BAG_START;
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
-    r.handle(operation, Phases::GAME);
     r.handle(use_item, Phases::GAME);
-}
-
-/// 0x7034, the inventory's operations. Only buying at a store is done yet
-/// ([`shop::buy`]); the others are reported.
-fn operation(
-    world: &mut World,
-    session: SessionId,
-    request: InventoryOperationRequest,
-) -> Result<(), Reason> {
-    match request {
-        InventoryOperationRequest::Buy {
-            tab,
-            slot,
-            quantity,
-            npc_unique_id,
-        } => shop::buy(world, session, (tab, slot, quantity, npc_unique_id)),
-        _ => Err(Reason::NotHandled),
-    }
 }
 
 /// The client's refusal for a slot outside the bag. The vSRO server sent it

@@ -43,6 +43,17 @@ still lie in `server/src/` move there one by one.
 The packet needs a `c2s` row in the opcode table (`packets/src/lib.rs`). Without it the
 registration does not compile.
 
+### An opcode several features share
+
+The first byte of 0x7034 says what it is: moving an item, buying, selling, trading. Each of
+these sub-kinds belongs to a feature of its own, so each is a type of its own, with
+`SubKind` naming the opcode's type and the byte (`packets/src/agent/inventory.rs`). The
+handler takes that type and registers with `handle_sub`, as `server/src/shop.rs` does:
+
+```rust
+r.handle_sub(buy, Phases::GAME); // fn(&mut World, SessionId, StoreBuyRequest) -> Result<(), Reason>
+```
+
 ## What happens before the handler is called
 
 The registrar reads the body strictly: a field that cannot be read or a byte left over is
@@ -50,7 +61,8 @@ a refusal. Then it checks the session's phase. If either fails, the handler is n
 and the reason is reported; a locked request is also answered with its refusal, so the
 client is never left waiting.
 
-Two handlers for one opcode panic when the server starts.
+Two handlers for one opcode, or for one sub-kind of it, panic when the server starts; the
+test in `server/src/features/mod.rs` finds that before.
 
 ## What a module keeps, and what it does with time
 
@@ -83,7 +95,8 @@ struct Countdowns(BTreeMap<u32, u64>);
   `None`. What has to survive a teleport is kept by the character's `id` in the store, as a
   drop keeps its owner.
 - What a module has to know about a character it asks with a named function of `World`, such
-  as `world.scroll_works(uid)`, and does not read the fields of `Player`.
+  as `world.scroll_works(uid)`, and does not read the fields of `Player`. The comment of
+  such a function names who uses it.
 
 ## Tests
 

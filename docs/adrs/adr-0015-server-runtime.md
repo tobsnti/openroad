@@ -31,7 +31,8 @@ trade, stall, storage) and is told apart by a sub-kind byte.
      says it: any number of frames or a reported reason, nothing, or the one
      answer it returns. A value beside the handler could contradict the signature,
      so there is none.
-   - `handle_sub` for opcodes several features share.
+   - `handle_sub` takes one sub-kind of an opcode several features share, as a type
+     of its own.
    - A timer runs on every step, in one of the named stages of
      `server/src/tick.rs`; the order of the stages is a contract.
    - Feature state, persistence and disconnect hooks register here as well.

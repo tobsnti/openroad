@@ -22,7 +22,7 @@ pub mod judge;
 pub mod login;
 pub mod region;
 
-pub use identity::{C2s, S2c};
+pub use identity::{C2s, S2c, SubKind};
 
 /// The derive every packet type carries. With the `bevy` feature (the default,
 /// what the client builds) it is bevy's `Message`, so each type is an ECS

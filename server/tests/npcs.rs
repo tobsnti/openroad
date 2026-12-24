@@ -17,7 +17,7 @@ use packets::agent::ingame::{
 use packets::agent::prelude::{
     AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, InventoryOperationRequest,
     ItemUseEffect, ItemUseRequest, ItemUseResponse, MovementRequest, MovementResponse,
-    SelectEntityRequest, TalkRequest,
+    SelectEntityRequest, StoreBuyRequest, TalkRequest,
 };
 use packets::agent::storage::{parse_storage_items, StorageDataRequest};
 use packets::region::{sector, REGION_SIZE};
@@ -2655,12 +2655,12 @@ fn a_potion_is_bought_and_a_second_without_the_gold_is_refused() {
     frames(world, s);
     let seller = uid_of(world, 2005);
     let buy = |quantity| {
-        Packet::InventoryOperationRequest(InventoryOperationRequest::Buy {
+        Packet::InventoryOperationRequest(InventoryOperationRequest::Buy(StoreBuyRequest {
             tab: 0,
             slot: 5,
             quantity,
             npc_unique_id: seller,
-        })
+        }))
     };
     send(world, s, buy(1));
     assert!(frames(world, s).is_empty(), "no store is open yet");

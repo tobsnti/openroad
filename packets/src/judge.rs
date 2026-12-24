@@ -9,7 +9,7 @@
 
 use bytes::Bytes;
 
-use crate::{C2s, Packet, PacketError};
+use crate::{Packet, PacketError};
 
 /// Server→client acks whose `From<_> for Bytes` is `unreachable!`: the
 /// registry binds both directions per opcode, and building these is nothing a
@@ -63,11 +63,12 @@ pub fn decode_exact(opcode: u16, body: &[u8]) -> Result<Packet, Verdict> {
     }
 }
 
-/// [`decode_exact`] for a request whose type the caller names, as a server's
-/// handler does: the type stands for the opcode.
+/// [`decode_exact`] for a body whose type the caller names, as a server's
+/// handler does: the type stands for the opcode, or for a sub-kind of it
+/// ([`crate::SubKind`]).
 pub fn decode_exact_as<P>(body: &[u8]) -> Result<P, Verdict>
 where
-    P: C2s + Clone + TryFrom<Bytes> + Into<Bytes>,
+    P: Clone + TryFrom<Bytes> + Into<Bytes>,
 {
     let packet = P::try_from(Bytes::copy_from_slice(body)).map_err(|_| Verdict::Error)?;
     match compare(&packet.clone().into(), body) {
