@@ -21,6 +21,8 @@ use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
 use sro_textdata::{decode_textdata, LoadError, Table};
 
+use crate::original::Switches;
+
 /// The tables of the stores, as the client's store window reads them: NPC to
 /// shop group, group to store, store to tab groups, tabs, goods, packages and
 /// prices (`sro_textdata::shops`).
@@ -144,6 +146,8 @@ pub struct RefData {
     basic_skills: HashMap<u8, i32>,
     shops: ShopTable,
     teleports: TeleportTable,
+    /// Where this server takes the original's way ([`crate::original`]).
+    pub switches: Switches,
 }
 
 impl Default for RefData {
@@ -159,6 +163,7 @@ impl Default for RefData {
             basic_skills: HashMap::new(),
             shops: ShopTable::default(),
             teleports: TeleportTable::default(),
+            switches: Switches::default(),
         }
     }
 }

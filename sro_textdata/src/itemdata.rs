@@ -64,6 +64,9 @@ enum ItemdataFields {
     Country = 14,
     /// 1 = the item may be sold to NPCs (0 on quest/mall items).
     CanSell = 17,
+    /// RefObjCommon `Price`: the authored buy price the price-policy table
+    /// mirrors.
+    Price = 26,
     /// Full repair cost (authored; the confirm dialog prorates it by lost
     /// durability — an estimate, the server's deduction is authoritative).
     CostRepair = 27,
@@ -305,6 +308,11 @@ impl ItemDataRow {
     /// Authored full repair cost (col 27; sword: 198 = 890 × ~0.22).
     pub fn cost_repair(&self) -> Option<u64> {
         Some(self.numeric_field(ItemdataFields::CostRepair as usize)? as u64)
+    }
+
+    /// The authored buy price (col 26).
+    pub fn price(&self) -> Option<u64> {
+        Some(self.numeric_field(ItemdataFields::Price as usize)? as u64)
     }
 
     /// Per-unit NPC sell value (col 31), when the item is sellable at all

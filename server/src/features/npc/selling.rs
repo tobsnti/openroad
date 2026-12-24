@@ -3,9 +3,7 @@
 //! tells the new gold (0x304E) before its answer, and gives the item number 1
 //! in the list of what can be bought back [V capture, peer vSRO].
 //!
-//! A price is the SellPrice of the user's itemdata, which the client shows as
-//! well. The vSRO server's database has twice as much for Chinese equipment:
-//! that sale brought 525, and the itemdata says 262.
+//! What a store pays is up to [`price`].
 
 use std::collections::BTreeMap;
 
@@ -15,6 +13,7 @@ use packets::agent::inventory::{
 };
 use packets::Packet;
 
+use super::price;
 use super::shop::{tell_gold, NOT_ENOUGH_GOLD, STORE_OPTION};
 use super::talk::counter;
 use crate::features::inventory::api::{
@@ -78,9 +77,7 @@ fn sell(
     let held = c.bag.iter().find(|item| item.slot == slot).copied();
     let held = held.ok_or(NOTHING_THERE)?;
     let refdata = world.refdata();
-    let row = i32::try_from(held.ref_id).ok();
-    let row = row.and_then(|id| refdata.items().get(&id));
-    let price = row.and_then(|row| row.sell_price()).ok_or(NOT_FOR_SALE)?;
+    let price = price::paid(refdata, held.ref_id).ok_or(NOT_FOR_SALE)?;
     if u32::from(quantity) > refdata.max_stack(held.ref_id) {
         return Err(MORE_THAN_A_STACK);
     }

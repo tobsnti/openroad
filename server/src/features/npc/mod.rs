@@ -3,6 +3,7 @@
 
 pub(crate) mod api;
 mod gate;
+mod price;
 mod scroll;
 mod selling;
 mod shop;

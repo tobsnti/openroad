@@ -17,6 +17,7 @@ pub mod gateway;
 mod join;
 mod lobby;
 pub mod monster;
+pub mod original;
 pub mod outbox;
 pub mod persist;
 pub mod pg_store;

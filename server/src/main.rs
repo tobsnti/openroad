@@ -73,8 +73,12 @@ fn run() -> Result<(), String> {
     let fixture: Value =
         serde_json::from_str(&fixture).map_err(|e| format!("BENCH_FIXTURE {path}: {e}"))?;
     let textdata = var("OPENROAD_TEXTDATA_DIR")?;
-    let refdata = RefData::load(Path::new(&textdata))
+    let mut refdata = RefData::load(Path::new(&textdata))
         .map_err(|e| format!("OPENROAD_TEXTDATA_DIR {textdata}: {e}"))?;
+    if let Ok(ids) = std::env::var("OPENROAD_ORIGINAL") {
+        let chosen = refdata.switches.choose_original(&ids);
+        chosen.map_err(|e| format!("OPENROAD_ORIGINAL: {e}"))?;
+    }
     let start = start_position(&var("BENCH_START_POS")?)?;
     let store = Arc::new(accounts(&fixture, start, &refdata)?);
     let events = var("BENCH_EVENTS")?;
