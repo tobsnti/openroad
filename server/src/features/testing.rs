@@ -142,6 +142,12 @@ pub(crate) fn loading(world: &mut World, character: Character) -> SessionId {
 pub(crate) fn teleport(world: &mut World, session: SessionId, x: f32, z: f32) -> u32 {
     let uid = world.uid(session).expect("the character is in the game");
     assert!(start_teleport(world, uid, character("", x, z).position));
+    arrive(world, session)
+}
+
+/// The client of `session` loads the place its character teleports to, and the
+/// character comes back; its new unique id.
+pub(crate) fn arrive(world: &mut World, session: SessionId) -> u32 {
     world.receive(session, 0x34B6, Bytes::new());
     world.receive(session, 0x3012, Bytes::new());
     world.uid(session).expect("the character came back")

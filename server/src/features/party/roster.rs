@@ -1,6 +1,6 @@
 //! Who is in which party, and what the members are told of it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::party::{
     PartyCreateResponse, PartyData, PartyJoinResponse, PartyMemberMask, PartySetup, PartyUpdate,
@@ -15,6 +15,7 @@ use crate::world::{Player, SessionId, World};
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Parties>();
     r.on_leave(gone);
+    r.on_enter(back);
     r.timer(Stage::Timers, tell_changes);
 }
 
@@ -24,6 +25,8 @@ pub(super) fn register(r: &mut Registrar) {
 struct Parties {
     last: u32,
     open: BTreeMap<u32, Party>,
+    /// The members that teleport, by their characters' ids in the store.
+    under_way: BTreeSet<u32>,
 }
 
 pub(super) struct Party {
@@ -160,12 +163,39 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, why: Why) {
 /// A character leaves the world. A member that teleports stays one; a member
 /// whose session ends goes out of its party.
 fn gone(world: &mut World, uid: u32) {
-    if world.session_of(uid).is_some() {
+    let Some(character) = world.player(uid).map(|p| p.character.id) else {
+        return;
+    };
+    let member = party_of(world, uid);
+    let teleports = world.session_of(uid).is_some();
+    let under_way = &mut world.state_mut::<Parties>().under_way;
+    if teleports {
+        if member.is_some() {
+            under_way.insert(character);
+        }
         return;
     }
-    if let Some((number, place)) = party_of(world, uid) {
+    under_way.remove(&character);
+    if let Some((number, place)) = member {
         leave(world, number, place, Why::SessionEnded);
     }
+}
+
+/// A character is in the game. The client of a member that teleported was told
+/// nothing on the way, so it gets the roster, or hears that the party is over
+/// where it is no member any more [F OpenVSRO, 3fd41c714].
+fn back(world: &mut World, uid: u32) {
+    let player = world.player(uid);
+    let player = player.expect("a character in the game has a player");
+    let (session, character) = (player.session, player.character.id);
+    if !world.state_mut::<Parties>().under_way.remove(&character) {
+        return;
+    }
+    let news = match party_of(world, uid) {
+        Some((number, _)) => party(world, number).roster(number),
+        None => Packet::PartyUpdate(dissolved()),
+    };
+    world.send(session, news);
 }
 
 /// Tells the members of every party what changed of the others: one part of
