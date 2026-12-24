@@ -2,6 +2,8 @@
 //! (ADR 0016). The world does not know this list: [`World::new`] is here and
 //! not with it.
 
+mod chat;
+mod consignment;
 mod login;
 
 use std::sync::Arc;
@@ -11,8 +13,7 @@ use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
 use crate::{
-    bag, chat, combat, consignment, death, join, lobby, movement, npc, progress, scroll, skills,
-    storage, teleport,
+    bag, combat, death, join, lobby, movement, npc, progress, scroll, skills, storage, teleport,
 };
 
 fn register(r: &mut Registrar) {

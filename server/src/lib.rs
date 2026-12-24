@@ -11,10 +11,8 @@
 
 mod bag;
 pub mod buff;
-mod chat;
 pub mod clock;
 pub mod combat;
-mod consignment;
 mod damage;
 pub mod death;
 mod features;
