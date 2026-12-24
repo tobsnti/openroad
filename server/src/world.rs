@@ -299,7 +299,7 @@ impl World {
             home: position,
             nest: None,
             running: false,
-            rest_until: self.step + monster::rest(&mut self.chance),
+            rest_until: self.step + monster::NEW_STEPS + monster::rest(&mut self.chance),
             hurt_by: Vec::new(),
         };
         self.monsters.insert(uid, monster);

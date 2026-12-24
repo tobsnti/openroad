@@ -254,8 +254,8 @@ fn the_step_of_a_busy_world_stays_within_its_budget() {
     let mut load = Load::new(200, regions(REGION, 3, 3), 0);
     load.place(1_000);
     let budget = Budget {
-        allocations: (519, 1_630), // measured 432 and 1,358
-        frames: (449, 687),        // measured 374 and 572
+        allocations: (610, 1_635), // measured 508 and 1,362
+        frames: (746, 1_544),      // measured 621 and 1,286
         // The highest of fifteen runs on a shared machine (1,249), plus 20 %.
         p99_us: 1_499,
     };
@@ -272,15 +272,15 @@ fn the_step_of_the_whole_world_stays_within_its_budget() {
     let mut load = Load::new(1_000, regions(REGION - 20 * 256, 40, 35), 1);
     load.place(12_110);
     let one_a_row = Budget {
-        allocations: (9_611, 14_616), // measured 8,009 and 12,180
-        frames: (558, 632),           // measured 465 and 526
+        allocations: (9_623, 14_644), // measured 8,019 and 12,203
+        frames: (476, 521),           // measured 396 and 434
         p99_us: 3_300,
     };
     load.check(900, &one_a_row);
     load.place(53_895 - 12_110);
     let every_nest_full = Budget {
-        allocations: (5_615, 8_555), // measured 4,679 and 7,129
-        frames: (512, 590),          // measured 426 and 491
+        allocations: (5_829, 8_966), // measured 4,857 and 7,471
+        frames: (572, 746),          // measured 476 and 621
         p99_us: 3_300,
     };
     load.check(900, &every_nest_full);

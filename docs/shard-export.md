@@ -28,7 +28,8 @@ lacks.
 
 All four are optional. With the first three, each nest keeps as many monsters as
 its row says, and a dead one is replaced after the row's delay
-(`server/src/features/monster/life.rs`). A server without them runs on
+(`server/src/features/monster/life.rs`). How far its monsters stray and follow is
+in the rows too (`server/src/nest.rs`). A server without them runs on
 `npcpos.txt` and has one monster for each of its rows. The server does not read
 `refaiskill.tsv` yet.
 

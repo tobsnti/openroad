@@ -15,18 +15,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::TAU;
-use std::ops::RangeInclusive;
 
 use packets::agent::prelude::MovementPositionUpdate;
 use packets::Packet;
 
-use super::set_out;
-use super::wander::HOME_RADIUS;
+use super::{set_out, tactics};
 use crate::features::combat::api as combat;
+use crate::monster::rest;
+use crate::nest::Tactics;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
-use crate::tick::{steps, STEPS_PER_SECOND};
-use crate::walk::{heading, in_world, short_of, Point};
+use crate::tick::steps;
+use crate::walk::{heading, in_world, short_of, span, Point};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -95,16 +95,9 @@ struct Foe {
 /// What the hit that opens a fight counts more than its damage.
 const OPENING: f32 = 1.15;
 
-/// How far the target gets away before the monster lets go of it: 500 for
-/// 11,557 of the 12,110 nests.
-const CHASE: f32 = 500.0;
-
-/// How many home radii a monster goes from its place before [`CHASE`] shrinks by
+/// How many home radii a monster goes from its place before its chase shrinks by
 /// every unit more.
 const LEASH: f32 = 1.5;
-
-/// How long a monster stands when its fight is over: 2 to 6 s.
-const REST_STEPS: RangeInclusive<u64> = 2 * STEPS_PER_SECOND..=6 * STEPS_PER_SECOND;
 
 /// The radius of a character's body, 4 in the row of every player model.
 const CHARACTER_RADIUS: f32 = 4.0;
@@ -180,9 +173,9 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     };
     let (ref_id, moving) = (monster.ref_id, monster.walk.is_some());
     let (here, home) = (in_world(monster.position), in_world(monster.home));
-    let far = (span(here, home) - LEASH * HOME_RADIUS).max(0.0);
+    let leash = leash(here, home, tactics(world, monster));
     let target = stands(world, fight.target.uid);
-    let target = target.filter(|(there, _)| span(here, *there) <= CHASE - far);
+    let target = target.filter(|(there, _)| span(here, *there) <= leash);
     let Some((there, walks)) = target else {
         let_go(world, uid);
         return true;
@@ -239,6 +232,12 @@ fn around(there: Point, place: u16, away: f32) -> Point {
     }
 }
 
+/// How far away the target of a monster at `here` may be: its chase, less what
+/// it is beyond [`LEASH`] home radii from its place.
+fn leash(here: Point, home: Point, tactics: Tactics) -> f32 {
+    tactics.chase - (span(here, home) - LEASH * tactics.home_radius).max(0.0)
+}
+
 /// Where character `uid` stands, and whether it walks; `None` if a monster
 /// cannot attack it.
 fn stands(world: &World, uid: u32) -> Option<(Point, bool)> {
@@ -246,10 +245,6 @@ fn stands(world: &World, uid: u32) -> Option<(Point, bool)> {
         .player(uid)
         .filter(|_| combat::attackable(world, uid))?;
     Some((in_world(player.character.position), player.walk.is_some()))
-}
-
-fn span(a: Point, b: Point) -> f32 {
-    (b.x - a.x).hypot(b.z - a.z)
 }
 
 /// What a monster of model `ref_id` strikes with next, `gap` from its target's
@@ -315,7 +310,7 @@ fn halt(world: &mut World, uid: u32) {
 fn let_go(world: &mut World, uid: u32) {
     world.state_mut::<Fights>().set(uid, None);
     halt(world, uid);
-    let until = world.steps() + world.chance().u64(REST_STEPS);
+    let until = world.steps() + rest(world.chance());
     if let Some(monster) = world.monster_mut(uid) {
         monster.rest_until = until;
     }

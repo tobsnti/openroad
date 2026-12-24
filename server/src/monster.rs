@@ -12,6 +12,7 @@ use packets::agent::prelude::SelectEntityResponse;
 use crate::refdata::MonsterRef;
 use crate::sight;
 use crate::store::Position;
+use crate::tick::STEPS_PER_SECOND;
 use crate::walk::{in_region, Walk};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,7 +29,7 @@ pub struct Monster {
     pub nest: Option<usize>,
     /// Whether it runs where it goes, as it does in a fight.
     pub running: bool,
-    /// The step from which it may start its next wander step.
+    /// The step until which it rests, if it is calm.
     pub rest_until: u64,
     /// The players that hurt it and their damage, in the order of their first
     /// hit; each gains for its share when it dies ([`crate::reward`]).
@@ -45,13 +46,15 @@ impl Monster {
     }
 }
 
-/// The time from one wander step's start to the next, as the vSRO server moves
-/// calm monsters (the middle half of the same 1947 moves as
-/// `features/monster/wander.rs`) [V capture, peer vSRO]: 9.2 to 16.3 s.
-const REST_STEPS: RangeInclusive<u64> = 276..=489;
+/// How long a monster only stands when it is new, before its first rest: 3 s
+/// [F OpenVSRO, e404152d5].
+pub(crate) const NEW_STEPS: u64 = 3 * STEPS_PER_SECOND;
 
-/// A time of [`REST_STEPS`] until the next wander step, for a monster just
-/// placed or starting a step.
+/// How long a calm monster rests before it does something: 2 to 6 s
+/// [F OpenVSRO, e404152d5].
+const REST_STEPS: RangeInclusive<u64> = 2 * STEPS_PER_SECOND..=6 * STEPS_PER_SECOND;
+
+/// A time of [`REST_STEPS`].
 pub(crate) fn rest(chance: &mut fastrand::Rng) -> u64 {
     chance.u64(REST_STEPS)
 }
