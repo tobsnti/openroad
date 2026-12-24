@@ -2410,7 +2410,6 @@ mod test {
     #[test]
     fn the_seal_grade_outranks_the_other_icon_effects() {
         let magic = ClientMagicOptions::default();
-        let rare = criteria_row((3, 2, 1, 1), 0, None);
         // a rare COS scroll whose pet is out picks the rare sheet
         let summoned = InventoryItem {
             slot: 13,
@@ -2424,8 +2423,9 @@ mod test {
                 unk: None,
             },
         };
-        let mut rare_row = rare.clone();
-        rare_row.0[2] = "ITEM_COS_P_WOLF_B_RARE".into();
+        let mut rare_row = criteria_fields((3, 2, 1, 1), 0, None);
+        rare_row[2] = "ITEM_COS_P_WOLF_B_RARE".into();
+        let rare_row: ItemDataRow = crate::assets::textdata::test_row(rare_row);
         let (_, file, tint) = icon_effect_for(Some(&rare_row), Some(&summoned), &magic, 50.0)
             .expect("a rare item must draw an effect");
         assert_eq!(file, ICON_EFFECT_RARE.file);
@@ -2454,14 +2454,22 @@ mod test {
         required_level: u32,
         sex: Option<u32>,
     ) -> ItemDataRow {
-        let mut fields = vec![String::new(); 60];
+        crate::assets::textdata::test_row(criteria_fields(type_ids, required_level, sex))
+    }
+
+    fn criteria_fields(
+        type_ids: (u32, u32, u32, u32),
+        required_level: u32,
+        sex: Option<u32>,
+    ) -> Vec<String> {
+        let mut fields = vec![String::from("0"); 161];
         fields[9] = type_ids.0.to_string();
         fields[10] = type_ids.1.to_string();
         fields[11] = type_ids.2.to_string();
         fields[12] = type_ids.3.to_string();
         fields[33] = required_level.to_string();
         fields[58] = sex.unwrap_or(2).to_string();
-        ItemDataRow(fields)
+        fields
     }
 
     /// Every criterion is reported independently, so the tooltip can redden the

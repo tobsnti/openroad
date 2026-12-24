@@ -69,7 +69,7 @@ mod test {
     /// A row with `id` in column 1, `code` in column 2 and the type ids in
     /// columns 9-12, as both tables have them, zeros elsewhere.
     fn row(id: i32, code: &str, tid: [u32; 4]) -> Vec<String> {
-        let mut fields = vec![String::from("0"); 105];
+        let mut fields = vec![String::from("0"); 161];
         (fields[1], fields[2]) = (id.to_string(), code.to_owned());
         for (i, t) in tid.iter().enumerate() {
             fields[9 + i] = t.to_string();
@@ -79,6 +79,11 @@ mod test {
 
     fn character(columns: Vec<String>) -> CharacterDataRow {
         let table = Table::<CharacterDataRow>::parse(&columns.join("\t")).unwrap();
+        table.into_rows().remove(0)
+    }
+
+    fn item(columns: Vec<String>) -> ItemDataRow {
+        let table = Table::<ItemDataRow>::parse(&columns.join("\t")).unwrap();
         table.into_rows().remove(0)
     }
 
@@ -99,11 +104,11 @@ mod test {
             (8, character(row(8, "SHADOWED_BY_AN_ITEM", [1, 2, 2, 0]))),
         ]));
         let items = ItemData(HashMap::from([
-            (8, ItemDataRow(row(8, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2]))),
-            (1, ItemDataRow(row(1, "ITEM_ETC_GOLD_01", [3, 3, 5, 0]))),
+            (8, item(row(8, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2]))),
+            (1, item(row(1, "ITEM_ETC_GOLD_01", [3, 3, 5, 0]))),
             (
                 3862,
-                ItemDataRow(row(3862, "ITEM_ETC_E050618_TREASUREBOX", [3, 3, 9, 0])),
+                item(row(3862, "ITEM_ETC_E050618_TREASUREBOX", [3, 3, 9, 0])),
             ),
         ]));
         let gate = GateBuilding {

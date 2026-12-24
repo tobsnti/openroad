@@ -19,7 +19,7 @@ const MP_POTION: (u32, u8, u16) = (11, 14, 0x10EC);
 /// A potion's itemdata row as far as the server reads it: TypeID
 /// 3/3/1/`kind` and 120 in `Param<param>`, as in the user's data.
 fn potion_row(ref_id: u32, kind: &str, param: usize) -> String {
-    let mut row = vec![String::from("0"); 126];
+    let mut row = vec![String::from("0"); 161];
     (row[0], row[1], row[2]) = ("1".into(), ref_id.to_string(), "POTION".into());
     for (at, tid) in [(9, "3"), (10, "3"), (11, "1"), (12, kind)] {
         row[at] = tid.into();
@@ -37,8 +37,8 @@ fn entered(hp: u32, mp: u32) -> (World, SessionId, u32) {
         ("1907".into(), "1".into(), "1".into(), "0".into());
     (model[46], model[47]) = ("16".into(), "50".into());
     refdata.add_characters(&model.join("\t")).unwrap();
-    refdata.add_items(&potion_row(HP_POTION.0, "1", 1));
-    refdata.add_items(&potion_row(MP_POTION.0, "2", 3));
+    refdata.add_items(&potion_row(HP_POTION.0, "1", 1)).unwrap();
+    refdata.add_items(&potion_row(MP_POTION.0, "2", 3)).unwrap();
     let potions = [HP_POTION, MP_POTION].map(|(ref_id, slot, _)| Item {
         slot,
         ref_id,

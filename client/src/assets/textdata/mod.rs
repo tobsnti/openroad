@@ -495,7 +495,7 @@ impl AssetLoader for TextdataLoader {
                 }
                 Ok(Textdata::ItemData(ItemData(data)))
             } else {
-                Ok(Textdata::ItemData(ItemData::parse_shard(&content)))
+                Ok(Textdata::ItemData(ItemData::parse_shard(&content)?))
             }
         }
     }

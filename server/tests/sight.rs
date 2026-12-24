@@ -98,7 +98,7 @@ fn item_rows() -> String {
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
     refdata.add_characters(&model_row()).unwrap();
-    refdata.add_items(&item_rows());
+    refdata.add_items(&item_rows()).unwrap();
     refdata
 }
 
@@ -229,7 +229,7 @@ fn a_spawn_shows_the_items_the_character_wears() {
     enter(&mut shard, "b", "Kiro");
     let to_a = opcodes(&mut shard.0, a);
     let characters = CharacterData::parse_shard(&model_row()).unwrap();
-    let items = ItemData::parse_shard(&item_rows());
+    let items = ItemData::parse_shard(&item_rows()).unwrap();
     let client = SpawnTables {
         characters: Some(&characters),
         items: Some(&items),

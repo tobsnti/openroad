@@ -271,7 +271,9 @@ fn refdata_with_items() -> RefData {
         ),
         (4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], (0, 0)),
     ] {
-        refdata.add_items(&item_row(id, code, tid, durability));
+        refdata
+            .add_items(&item_row(id, code, tid, durability))
+            .unwrap();
     }
     refdata
 }

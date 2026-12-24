@@ -224,7 +224,7 @@ mod test {
             fields[120 + block * 2] = value.to_string();
         }
         fields[126] = params.2.to_string();
-        ItemDataRow(fields)
+        crate::assets::textdata::test_row(fields)
     }
 
     /// Equipment of `tid3` and `ItemClass` -> degree (col 61; `degree =
@@ -235,7 +235,7 @@ mod test {
             fields[index] = value.to_string();
         }
         fields[61] = item_class.to_string();
-        ItemDataRow(fields)
+        crate::assets::textdata::test_row(fields)
     }
 
     fn elixir(row: (i64, [i64; 3], i64)) -> ItemDataRow {

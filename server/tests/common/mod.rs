@@ -204,7 +204,7 @@ fn fill(mut stream: &TcpStream, buf: &mut Vec<u8>) {
 /// bounds, at the columns the game's table has them (63 and 64 for the
 /// durability).
 pub fn item_row(id: u32, code: &str, tid: [u32; 4], durability: (u32, u32)) -> String {
-    let mut cols = vec![String::from("0"); 70];
+    let mut cols = vec![String::from("0"); 161];
     (cols[1], cols[2]) = (id.to_string(), code.to_owned());
     for (i, t) in tid.iter().enumerate() {
         cols[9 + i] = t.to_string();

@@ -900,7 +900,9 @@ fn armed_all(mut refdata: RefData, heroes: Vec<(&str, Character)>) -> (World, Ar
     ];
     let white = [(95, "15"), (96, "16"), (97, "16"), (98, "18")];
     let chr = [(116, "3"), (117, "15")];
-    refdata.add_items(&row(160, &[&sword[..], &white[..], &chr[..]].concat()));
+    refdata
+        .add_items(&row(160, &[&sword[..], &white[..], &chr[..]].concat()))
+        .unwrap();
     let basic = |id, code, duration, weapons: [&'static str; 2], params: &[&'static str]| {
         let mut values = vec![(1, id), (3, code), (7, "1"), (8, "2"), (13, duration)];
         // Both rows hold their duration as their reuse delay too.
@@ -2154,7 +2156,7 @@ fn gold_rows() -> String {
 /// data holds it: a level 1 monster drops 28 to 59 (levelgold.txt:1).
 fn gold_data() -> RefData {
     let mut refdata = monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n");
-    refdata.add_items(&gold_rows());
+    refdata.add_items(&gold_rows()).unwrap();
     refdata.add_level_gold("1\t28\t59\r\n");
     refdata
 }
@@ -2190,7 +2192,7 @@ fn a_killed_monster_drops_gold_that_lies_until_its_decay_time() {
     }
     let died = died.unwrap();
     let characters = CharacterData::parse_shard(&monster_rows()).unwrap();
-    let items = ItemData::parse_shard(&gold_rows());
+    let items = ItemData::parse_shard(&gold_rows()).unwrap();
     let client = SpawnTables {
         characters: Some(&characters),
         items: Some(&items),
@@ -2274,7 +2276,7 @@ fn killed_for_gold() -> Killed {
     frames(world, s);
     send(world, s, attack(mob));
     let characters = CharacterData::parse_shard(&monster_rows()).unwrap();
-    let items = ItemData::parse_shard(&gold_rows());
+    let items = ItemData::parse_shard(&gold_rows()).unwrap();
     let client = SpawnTables {
         characters: Some(&characters),
         items: Some(&items),
@@ -2456,7 +2458,7 @@ fn carrying() -> (World, Arc<MemoryStore>) {
     ] {
         let mut values = vec![(1, id)];
         values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
-        refdata.add_items(&row(160, &values));
+        refdata.add_items(&row(160, &values)).unwrap();
     }
     let stack = |slot, ref_id, count| Item {
         slot,
@@ -2540,7 +2542,7 @@ fn storage_items(refdata: &mut RefData) {
     for (id, tid) in [("5914", ["3", "3", "9", "0"]), ("71", ["3", "1", "6", "2"])] {
         let mut values = vec![(1, id)];
         values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
-        refdata.add_items(&row(160, &values));
+        refdata.add_items(&row(160, &values)).unwrap();
     }
 }
 
@@ -2619,10 +2621,12 @@ fn potion_seller() -> RefData {
         .add_npcs("2005\t25000\t990.0\t0.0\t1419.0\r\n")
         .unwrap();
     let potion = [(1, "11"), (2, "ITEM_ETC_MP_POTION_01"), (9, "3"), (10, "3")];
-    refdata.add_items(&row(
-        160,
-        &[&potion[..], &[(11, "1"), (12, "2"), (57, "1000")]].concat(),
-    ));
+    refdata
+        .add_items(&row(
+            160,
+            &[&potion[..], &[(11, "1"), (12, "2"), (57, "1000")]].concat(),
+        ))
+        .unwrap();
     refdata
         .add_shops([
             "1\t15\t981\tGROUP_STORE_CH_POTION\tNPC_CH_POTION",

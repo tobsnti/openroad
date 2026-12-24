@@ -726,7 +726,7 @@ mod tests {
     /// sword, in the columns the reader takes.
     fn potion_and_sword() -> RefData {
         let row = |id: u32, code: &str, tid: [u32; 4], most: u32| {
-            let mut cols = vec![String::from("0"); 70];
+            let mut cols = vec![String::from("0"); 161];
             (cols[1], cols[2], cols[57]) = (id.to_string(), code.to_owned(), most.to_string());
             for (i, t) in tid.iter().enumerate() {
                 cols[9 + i] = t.to_string();
@@ -734,8 +734,12 @@ mod tests {
             cols.join("\t")
         };
         let mut refdata = RefData::default();
-        refdata.add_items(&row(4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], 1000));
-        refdata.add_items(&row(71, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2], 1));
+        refdata
+            .add_items(&row(4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], 1000))
+            .unwrap();
+        refdata
+            .add_items(&row(71, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2], 1))
+            .unwrap();
         refdata
     }
 

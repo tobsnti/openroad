@@ -1882,10 +1882,12 @@ mod test {
         use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
         use std::collections::HashMap;
 
-        let mut fields = vec![String::new(); 161];
+        let mut fields = vec![String::from("0"); 161];
         fields[54] = String::from("item\\china\\weapon\\icon_spear.ddj");
-        let item_data =
-            ClientItemData::from_data(ItemData(HashMap::from([(7, ItemDataRow(fields))])));
+        let item_data = ClientItemData::from_data(ItemData(HashMap::from([(
+            7,
+            crate::assets::textdata::test_row(fields),
+        )])));
         let mut tray = [None; BUYBACK_TRAY_DEPTH];
         tray[0] = Some(BuybackEntry {
             ref_id: 7,

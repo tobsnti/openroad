@@ -183,8 +183,9 @@ impl RefData {
             if name.starts_with("characterdata_") && name.ends_with(".txt") {
                 data.add_characters(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
-            } else if name.starts_with("itemdata") && name.ends_with(".txt") {
-                data.add_items(&decode_textdata(&std::fs::read(&path)?));
+            } else if name.starts_with("itemdata_") && name.ends_with(".txt") {
+                data.add_items(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
             } else if name == "npcpos.txt" {
                 data.add_npcs(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
@@ -283,9 +284,10 @@ impl RefData {
         Some(self.row(ref_id)?.code_name().as_str())
     }
 
-    /// The rows of one itemdata table, read like a characterdata table.
-    pub fn add_items(&mut self, table: &str) {
-        self.items.0.extend(ItemData::parse_shard(table).0);
+    /// The rows of one itemdata table.
+    pub fn add_items(&mut self, table: &str) -> Result<(), LoadError> {
+        self.items.0.extend(ItemData::parse_shard(table)?.0);
+        Ok(())
     }
 
     /// The rows of `levelgold.txt`: a level, then the least and the most gold
@@ -640,7 +642,7 @@ mod tests {
         ] {
             let mut values = vec![(1, id), (2, code)];
             values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
-            data.add_items(&row(160, &values));
+            data.add_items(&row(160, &values)).unwrap();
         }
         data.add_shops([
             "1\t15\t981\tGROUP_STORE_CH_POTION\tNPC_CH_POTION",
@@ -696,7 +698,8 @@ mod tests {
             (94, "6"),
         ];
         let white = [(95, "15"), (96, "16"), (97, "16"), (98, "18")];
-        data.add_items(&row(160, &[&sword[..], &white[..]].concat()));
+        data.add_items(&row(160, &[&sword[..], &white[..]].concat()))
+            .unwrap();
         let att = |share| ["6386804", "5", share, "0", "0", share];
         data.add_skills(&basic(
             "1",

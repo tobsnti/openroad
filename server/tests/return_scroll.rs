@@ -28,7 +28,7 @@ const SLOT: u8 = 14;
 /// The scroll's itemdata row as far as the server reads it: TypeID 3/3/3/1,
 /// `Param1` 30000 and `RESURRECT` beside `Param3`.
 fn scroll_row() -> String {
-    let mut row = vec![String::from("0"); 126];
+    let mut row = vec![String::from("0"); 161];
     (row[0], row[1], row[2]) = ("1".into(), SCROLL.to_string(), "SCROLL".into());
     for (at, tid) in [(9, "3"), (10, "3"), (11, "3"), (12, "1")] {
         row[at] = tid.into();
@@ -56,7 +56,7 @@ fn entered() -> (World, SessionId, u32) {
         .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     refdata.add_teleports([TELEPORTERS, "", ""]).unwrap();
-    refdata.add_items(&scroll_row());
+    refdata.add_items(&scroll_row()).unwrap();
     let hero = Character {
         id: 0,
         name: "Hero".to_owned(),

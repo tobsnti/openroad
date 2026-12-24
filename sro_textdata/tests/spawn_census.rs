@@ -100,7 +100,7 @@ fn every_captured_spawn_reads_to_its_last_byte_and_writes_back() {
                 .0
                 .extend(CharacterData::parse_shard(&read()).unwrap().0);
         } else if name.starts_with("itemdata_") && name.ends_with(".txt") {
-            items.0.extend(ItemData::parse_shard(&read()).0);
+            items.0.extend(ItemData::parse_shard(&read()).unwrap().0);
         } else if name == "teleportbuilding.txt" {
             gates = teleportbuilding::parse(&read()).expect("teleportbuilding.txt reads");
         }
