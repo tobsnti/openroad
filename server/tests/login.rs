@@ -279,7 +279,8 @@ fn refdata_with_items() -> RefData {
 #[test]
 fn a_character_wears_its_items_in_the_lobby_and_in_its_record() {
     let mut worn = hero();
-    (worn.equipment, worn.avatar) = (vec![(6, 3632), (1, 3637)], vec![(0, 5893)]);
+    worn.equipment = vec![Item::one(6, 3632), Item::one(1, 3637)];
+    worn.avatar = vec![(0, 5893)];
     let mut store = MemoryStore::default();
     store.add_account("admin", "secret", vec![worn.clone()]);
     let account = login(&store, "admin", "secret").expect("the seeded password logs in");
@@ -339,7 +340,7 @@ fn a_character_wears_its_items_in_the_lobby_and_in_its_record() {
 #[test]
 fn a_character_carries_its_bag_in_its_record() {
     let mut carrying = hero();
-    carrying.equipment = vec![(6, 3632)];
+    carrying.equipment = vec![Item::one(6, 3632)];
     carrying.bag = vec![Item {
         slot: BAG_START,
         ref_id: 4,

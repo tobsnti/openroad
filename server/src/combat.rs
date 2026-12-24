@@ -450,8 +450,8 @@ fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
 /// The weapon `c` holds, `None` for bare hands.
 fn weapon(c: &Character) -> Option<u32> {
     let mut worn = c.equipment.iter();
-    worn.find(|(slot, _)| *slot == WEAPON_SLOT)
-        .map(|(_, id)| *id)
+    worn.find(|item| item.slot == WEAPON_SLOT)
+        .map(|item| item.ref_id)
 }
 
 /// A position in world coordinates.

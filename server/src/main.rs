@@ -421,7 +421,10 @@ fn character(
         return_point: teleport::FIRST_RETURN_POINT,
         returned_from: None,
         died_at: None,
-        equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
+        equipment: worn(c, key, "ausruestung", refdata, 0..=7)?
+            .into_iter()
+            .map(|(slot, ref_id)| Item::one(slot, ref_id))
+            .collect(),
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,
     })

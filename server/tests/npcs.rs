@@ -933,7 +933,7 @@ fn armed_all(mut refdata: RefData, heroes: Vec<(&str, Character)>) -> (World, Ar
     let mut store = MemoryStore::default();
     for (user, hero) in heroes {
         let armed = Character {
-            equipment: vec![(6, 3632)],
+            equipment: vec![Item::one(6, 3632)],
             ..hero
         };
         store.add_account(user, user, vec![armed]);

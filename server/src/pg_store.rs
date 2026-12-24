@@ -187,7 +187,6 @@ fn read_characters(
                         count: wire(i.get::<_, i32>(4)),
                     })
             };
-            let worn = |items: Vec<Item>| items.iter().map(|i| (i.slot, i.ref_id)).collect();
             let (equipment, bag) = carried(false).partition(|i| i.slot < BAG_START);
             Character {
                 id: wire(id),
@@ -227,8 +226,8 @@ fn read_characters(
                     ["returned_region", "returned_x", "returned_y", "returned_z"],
                 ),
                 died_at: saved(r, ["died_region", "died_x", "died_y", "died_z"]),
-                equipment: worn(equipment),
-                avatar: worn(carried(true).collect()),
+                equipment,
+                avatar: carried(true).map(|i| (i.slot, i.ref_id)).collect(),
                 bag,
             }
         })
@@ -387,10 +386,13 @@ fn insert_items(
     character: i32,
     c: &Character,
 ) -> Result<(), postgres::Error> {
-    let one = |avatar: bool, &(slot, ref_id): &(u8, u32)| (avatar, slot, ref_id, 1);
-    let rows = c.equipment.iter().map(|worn| one(false, worn));
-    let rows = rows.chain(c.avatar.iter().map(|worn| one(true, worn)));
-    let rows = rows.chain(c.bag.iter().map(|i| (false, i.slot, i.ref_id, i.count)));
+    let carried = c.equipment.iter().chain(&c.bag);
+    let rows = carried.map(|i| (false, i.slot, i.ref_id, i.count));
+    let avatar = c
+        .avatar
+        .iter()
+        .map(|&(slot, ref_id)| (true, slot, ref_id, 1));
+    let rows = rows.chain(avatar);
     for (avatar, slot, ref_id, count) in rows {
         tx.execute(
             "INSERT INTO character_items (character_id, avatar, slot, ref_id, count)

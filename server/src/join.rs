@@ -182,7 +182,7 @@ fn worn_item(slot: u8, ref_id: u32, refdata: &RefData) -> InventoryItem {
     }
 }
 
-/// An item of the bag or the storage as the original reads it: equipment as a
+/// An item of the inventory or the storage as the original reads it: equipment as a
 /// new item of its kind ([`worn_item`]), anything else as a stack, no rent and
 /// then its count [V original handler]. The assimilation byte of stones and
 /// the options of cards are left out, as the fixture loader takes neither.
@@ -292,25 +292,26 @@ fn record(
         unk_list: Vec::new(), // 243 of 243 carry none
     };
     let masteries = c.masteries.iter();
-    let worn = |items: &[(u8, u32)]| -> Vec<InventoryItem> {
-        let mut items = items.to_vec();
-        items.sort_unstable();
-        items
-            .into_iter()
-            .map(|(slot, ref_id)| worn_item(slot, ref_id, refdata))
-            .collect()
-    };
+    let mut worn = c.equipment.clone();
+    worn.sort_unstable_by_key(|item| item.slot);
+    let mut avatar = c.avatar.clone();
+    avatar.sort_unstable();
     ParsedCharacterInfo {
         stats: Some(stats),
         inventory_size: Some(c.inventory_size),
         inventory: Some(
-            worn(&c.equipment)
-                .into_iter()
-                .chain(c.bag.iter().map(|item| held_item(item, refdata)))
+            worn.iter()
+                .chain(&c.bag)
+                .map(|item| held_item(item, refdata))
                 .collect(),
         ),
         avatar_inventory_size: Some(5), // 243 of 243
-        avatar_items: Some(worn(&c.avatar)),
+        avatar_items: Some(
+            avatar
+                .into_iter()
+                .map(|(slot, ref_id)| worn_item(slot, ref_id, refdata))
+                .collect(),
+        ),
         masteries: Some(
             masteries
                 .map(|&(id, level)| Mastery { id, level })
