@@ -3,7 +3,7 @@
 The archive container: a 256-byte header, then a tree of 2,560-byte blocks each
 holding twenty 128-byte entries.
 
-Layout derived from openroad's own reader (`bevy_pk2/src/pk2/{header,entry,constants}.rs`),
+Layout derived from openroad's own reader (`sro_formats/src/pk2/{header,entry,constants}.rs`),
 which parses every archive this project reads. Upstream reference:
 `SilkroadDoc.wiki/JMXPACK` —
 https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXPACK
@@ -22,7 +22,7 @@ When `Encrypted` is set, the reader encrypts the known plaintext
 `"Joymax Pak File\0"` with the configured key and compares the **first 3 bytes**
 against `Checksum`. That is how a wrong key is detected up front rather than as
 garbage entries. The key itself is user-supplied and not compiled in — see
-`bevy_pk2/src/pk2/key.rs`.
+`sro_formats/src/pk2/key.rs`.
 
 ## Block (2,560 bytes)
 
@@ -64,7 +64,7 @@ then overruns `Padding` at 126 by four. The reader has always used 118, and
 - **Correction — version endianness.** The on-disk bytes at 0x1E are
   `02 00 00 01`, so the little-endian u32 is **`0x01000002`**, not `0x02000001`
   as the comment above states (that transcribes the byte sequence as if
-  big-endian). `bevy_pk2/src/pk2/constants.rs:9` has the correct value.
+  big-endian). `sro_formats/src/pk2/constants.rs:9` has the correct value.
 - **Undocumented-but-deliberate:** `header.rs:84-88` verifies only the **first 3
   bytes** of the checksum. The corpus explains why — real archives store just
   `d8da30` and zero the rest — so this is correct behaviour, not a bug.
