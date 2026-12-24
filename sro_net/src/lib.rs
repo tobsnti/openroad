@@ -3,7 +3,6 @@
 //! share, and the handshake of both roles. Nothing here does I/O.
 
 pub mod blowfish;
-pub mod codec;
 pub mod crc;
 pub mod frame;
 pub mod handshake;

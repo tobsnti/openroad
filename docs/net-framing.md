@@ -286,24 +286,24 @@ the unparsed tail in `read_buf` across reads (verified by the
 ## 6. Handshake & security (pointers only)
 
 Framing above assumes security is already set up. The handshake runs
-synchronously in `SilkroadConnection::connect` before the socket goes
+synchronously in `SilkroadConnection::establish` before the socket goes
 non-blocking (`client/src/net/connection.rs`), exchanging unencrypted `0x5000`
 frames and finishing with `0x9000`:
 
 | file | responsibility |
 |---|---|
-| `client/src/net/handshake.rs` | `0x5000` setup → challenge → `0x9000` finalize; Diffie-Hellman (`g_pow_x_mod_p`), challenge derivation, final blowfish key |
-| `client/src/net/security.rs` | `SilkroadSecurityState` (`None`→`Initialized`→`Established`) + the `SilkroadSecurityData` context (blowfish, sequence, CRC, DH values) |
-| `client/src/net/blowfish.rs` | the blowfish cipher used for frame en/decryption |
-| `client/src/net/crc.rs` | per-frame CRC (byte at header offset 0x05), seeded from the handshake `crc_seed` |
-| `client/src/net/sequence.rs` | per-frame `count` byte (header offset 0x04), seeded from the handshake `sequence_seed` |
+| `sro_net/src/handshake.rs` | both roles as state machines without I/O: the flag byte of the `0x5000` setup, answer, challenge, `0x9000`; key derivation and signatures |
+| `sro_net/src/key_exchange.rs` | the arithmetic: Diffie-Hellman (`g_pow_x_mod_p`), challenge and key transforms |
+| `client/src/net/handshake.rs` | the client's socket side: reads whole frames, sends the answers, seeds sequence and CRC |
+| `sro_net/src/security.rs` | `SilkroadSecurityState` (`None`→`Initialized`→`Established`) and its context (blowfish, sequence, CRC) |
+| `sro_net/src/blowfish.rs` | the blowfish cipher used for frame en/decryption |
+| `sro_net/src/crc.rs` | per-frame CRC (byte at header offset 0x05), seeded by the handshake |
+| `sro_net/src/sequence.rs` | per-frame `count` byte (header offset 0x04), seeded by the handshake |
 
-The encoding options advertised in the `0x5000` setup packet
-(`encryption` / `edc` / `key_exchange` / `key_challenge`) are decoded by
-`SilkroadEncodingOptions` (`client/src/net/codec.rs`). After the client sends
-`0x9000`, it sends the module-identification frame (`0x2001`, encrypted) and
-expects the server's `0x2001` reply. `parse` only decrypts when the state is
-`Established`, so all pre-handshake frames take the plaintext path.
+After the client sends `0x9000`, it sends the module-identification frame
+(`0x2001`, encrypted) and expects the server's `0x2001` reply. `parse` only
+decrypts when the state is `Established`, so all pre-handshake frames take the
+plaintext path.
 
 ---
 

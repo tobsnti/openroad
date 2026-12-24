@@ -136,6 +136,8 @@ name = "bc1_gpu"
 required-features = ["gpu-tests"]
 
 [dev-dependencies]
+# The server role in the handshake test draws its values from it.
+rand_core = { version = "0.6", features = ["getrandom"] }
 # Bevy reports failed commands through the `log` crate (bevy_ecs's error
 # handler), so the #430 regression test captures `log` records. Already in the
 # tree via bevy — this only makes it nameable from the tests.
