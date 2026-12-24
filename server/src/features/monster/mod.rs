@@ -1,5 +1,5 @@
 //! What monsters do of themselves: their calm steps, their fights, their
-//! bodies and their return. What a monster is and how a client is shown it is
+//! bodies and their nests. What a monster is and how a client is shown it is
 //! the core's ([`crate::monster`]).
 //!
 //! This is a feature and not the core's: a monster that fights deals damage
@@ -18,10 +18,12 @@ use packets::agent::ingame::{
 use packets::region::is_dungeon;
 use packets::Packet;
 
+use crate::monster::Monster;
+use crate::nest::Tactics;
 use crate::registrar::Registrar;
 use crate::sight;
-use crate::tick::{Stage, AI_STEPS};
-use crate::walk::Point;
+use crate::tick::{Stage, AI_STEPS, STEPS_PER_SECOND};
+use crate::walk::{in_world, span, Point};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -31,10 +33,16 @@ pub(crate) fn register(r: &mut Registrar) {
     life::register(r);
 }
 
-/// The monsters near a character, as of the last [`AI_STEPS`], and what else
-/// stands among them, which decides nothing.
+/// Who is awake, as of the last [`AI_STEPS`].
 #[derive(Default)]
-struct Awake(Vec<u32>);
+struct Awake {
+    /// The monsters near a character, and what else stands among them, which
+    /// decides nothing.
+    monsters: Vec<u32>,
+    /// The characters in the game, each after its region and in the order of
+    /// these ([`characters_in`]).
+    characters: Vec<(u16, u32)>,
+}
 
 /// The AI timer (A10): each awake monster decides once in [`AI_STEPS`]. They
 /// take turns, a ninth of them at each step, so that no step waits for all.
@@ -42,15 +50,18 @@ fn think(world: &mut World) {
     let every = AI_STEPS as usize;
     let turn = world.steps() as usize % every;
     if turn == 0 {
-        world.state_mut::<Awake>().0 = near_characters(world);
+        *world.state_mut::<Awake>() = awake(world);
     }
-    let awake = world.state::<Awake>().0.iter();
-    let deciding: Vec<u32> = awake.skip(turn).step_by(every).copied().collect();
+    let awake = world.state_mut::<Awake>();
+    let characters = std::mem::take(&mut awake.characters);
+    let monsters = awake.monsters.iter();
+    let deciding: Vec<u32> = monsters.skip(turn).step_by(every).copied().collect();
     for uid in deciding {
-        if !fight::decide(world, uid) {
+        if !fight::decide(world, uid) && !fight::seek(world, uid, &characters) {
             wander::decide(world, uid);
         }
     }
+    world.state_mut::<Awake>().characters = characters;
 }
 
 /// The monsters within a region of what a character in the game sees. One
@@ -58,28 +69,49 @@ fn think(world: &mut World) {
 /// walks back in after it walked out, instead of standing just beyond. The
 /// others sleep and cost nothing: the AI's cost follows the characters, not
 /// the monsters of the user's data.
-fn near_characters(world: &World) -> Vec<u32> {
+fn awake(world: &World) -> Awake {
+    let players = world.players();
+    let at = players.map(|(uid, player)| (player.character.position.region, uid));
+    let mut characters: Vec<(u16, u32)> = at.collect();
+    characters.sort_unstable();
     let mut is_near = vec![false; 1 << u16::BITS];
-    for (_, player) in world.players() {
-        for region in sight::within(player.character.position.region, 2) {
-            is_near[usize::from(region)] = true;
-        }
+    let regions = characters.chunk_by(|a, b| a.0 == b.0).map(|here| here[0].0);
+    for region in regions.flat_map(|region| sight::within(region, 2)) {
+        is_near[usize::from(region)] = true;
     }
     let near = (0..=u16::MAX).filter(|region| is_near[usize::from(*region)]);
-    near.flat_map(|region| world.placed_in(region))
-        .copied()
-        .collect()
+    let monsters = near.flat_map(|region| world.placed_in(region)).copied();
+    Awake {
+        monsters: monsters.collect(),
+        characters,
+    }
+}
+
+/// Those of `characters` ([`Awake`]) that are in `region`.
+fn characters_in(characters: &[(u16, u32)], region: u16) -> impl Iterator<Item = u32> + '_ {
+    let from = characters.partition_point(|(at, _)| *at < region);
+    let here = characters[from..]
+        .iter()
+        .take_while(move |(at, _)| *at == region);
+    here.map(|(_, uid)| *uid)
+}
+
+/// How `monster` behaves: as its nest says.
+fn tactics(world: &World, monster: &Monster) -> Tactics {
+    let nest = monster.nest.map(|at| world.refdata().nests[at].tactics);
+    nest.unwrap_or_default()
 }
 
 /// Monster `uid` sets out for `to`, running or walking, if its row has a speed
 /// for it and it does not stand in a dungeon. When that is not how it went
 /// last, who sees it is told its speeds (0x30D0) and then its gait (0x30BF)
-/// (240 runs) [V capture, peer vSRO].
-fn set_out(world: &mut World, uid: u32, to: Point, running: bool) {
+/// (240 runs) [V capture, peer vSRO]. Returns how many steps the way takes, 0 if
+/// it does not go.
+fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
     let monster = world.monster(uid);
     let monster = monster.filter(|m| !is_dungeon(m.position.region));
     let Some(row) = monster.and_then(|m| world.refdata().monster(m.ref_id)) else {
-        return;
+        return 0;
     };
     let (speed, gait) = if running {
         (row.run_speed, MOTION_STATE_RUN)
@@ -87,9 +119,10 @@ fn set_out(world: &mut World, uid: u32, to: Point, running: bool) {
         (row.walk_speed, MOTION_STATE_WALK)
     };
     if speed <= 0.0 {
-        return;
+        return 0;
     }
     let monster = world.monster_mut(uid).expect("looked up above");
+    let way = span(in_world(monster.position), to);
     if monster.running != running {
         monster.running = running;
         let speeds = EntitySpeedUpdate {
@@ -108,4 +141,5 @@ fn set_out(world: &mut World, uid: u32, to: Point, running: bool) {
         world.broadcast(&observers, Packet::EntityStateUpdate(gait));
     }
     world.walk_monster(uid, to, speed);
+    (way / speed * STEPS_PER_SECOND as f32).ceil() as u64
 }

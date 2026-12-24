@@ -1,7 +1,7 @@
-//! A monster that was hurt fights back: it runs after its target, strikes when
-//! that is in reach, does nothing for a while, and begins again. It takes its
-//! turns with the calm ones ([`super::think`]); a fight is only what it has to
-//! remember between them.
+//! A monster that was hurt fights back, and one that attacks of itself goes for
+//! whom it sees. It runs after its target, strikes when that is in reach, does
+//! nothing for a while, and begins again. It takes its turns with the calm ones
+//! ([`super::think`]); a fight is only what it has to remember between them.
 //!
 //! The rules are the original server's as OpenVSRO rebuilt them
 //! [F OpenVSRO, e404152d5]; the captures show the run, the frames and the
@@ -15,18 +15,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::TAU;
-use std::ops::RangeInclusive;
 
 use packets::agent::prelude::MovementPositionUpdate;
 use packets::Packet;
 
-use super::set_out;
-use super::wander::HOME_RADIUS;
+use super::{characters_in, set_out, tactics};
 use crate::features::combat::api as combat;
+use crate::monster::rest;
+use crate::nest::Tactics;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
-use crate::tick::{steps, STEPS_PER_SECOND};
-use crate::walk::{heading, in_world, short_of, Point};
+use crate::sight;
+use crate::tick::{steps, AI_STEPS};
+use crate::walk::{heading, in_world, short_of, span, Point};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -85,7 +86,20 @@ struct Fight {
     busy_until: u64,
 }
 
-/// A character that hurt the monster, and how much.
+impl Fight {
+    /// One that begins, with `uid`.
+    fn with(uid: u32, threat: f32) -> Fight {
+        Fight {
+            target: Foe { uid, threat },
+            place: None,
+            second: None,
+            next: None,
+            busy_until: 0,
+        }
+    }
+}
+
+/// A character the monster fights, and how much he hurt it.
 #[derive(Clone, Copy)]
 struct Foe {
     uid: u32,
@@ -95,16 +109,16 @@ struct Foe {
 /// What the hit that opens a fight counts more than its damage.
 const OPENING: f32 = 1.15;
 
-/// How far the target gets away before the monster lets go of it: 500 for
-/// 11,557 of the 12,110 nests.
-const CHASE: f32 = 500.0;
-
-/// How many home radii a monster goes from its place before [`CHASE`] shrinks by
+/// How many home radii a monster goes from its place before its chase shrinks by
 /// every unit more.
 const LEASH: f32 = 1.5;
 
-/// How long a monster stands when its fight is over: 2 to 6 s.
-const REST_STEPS: RangeInclusive<u64> = 2 * STEPS_PER_SECOND..=6 * STEPS_PER_SECOND;
+/// A monster that attacks of itself looks around at every fourth of its turns,
+/// every 1.2 s; the original's do every 1.0 to 1.5 s.
+const LOOKS: u64 = 4;
+
+/// No monster more goes for a character of itself when so many are after it.
+const MOST: usize = 6;
 
 /// The radius of a character's body, 4 in the row of every player model.
 const CHARACTER_RADIUS: f32 = 4.0;
@@ -130,16 +144,7 @@ const TURNED: f32 = 0.996_194_7;
 fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
     let damage = damage as f32;
     let Some(&(mut fight)) = world.state::<Fights>().of.get(&uid) else {
-        let fight = Fight {
-            target: Foe {
-                uid: by,
-                threat: damage * OPENING,
-            },
-            place: None,
-            second: None,
-            next: None,
-            busy_until: 0,
-        };
+        let fight = Fight::with(by, damage * OPENING);
         world.state_mut::<Fights>().set(uid, Some(fight));
         return;
     };
@@ -170,6 +175,44 @@ fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
     world.state_mut::<Fights>().set(uid, Some(fight));
 }
 
+/// The turn of monster `uid` if it attacks of itself and sees somebody whom it
+/// can attack: it goes for the nearest. False if it stays calm.
+pub(super) fn seek(world: &mut World, uid: u32, characters: &[(u16, u32)]) -> bool {
+    let now = world.steps();
+    let looks = (now / AI_STEPS + u64::from(uid)) % LOOKS == 0;
+    let monster = world.monster(uid).filter(|_| looks);
+    let Some(monster) = monster.filter(|m| m.hp > 0 && m.new_until <= now) else {
+        return false;
+    };
+    let tactics = tactics(world, monster);
+    let Some(sight) = tactics.sight else {
+        return false;
+    };
+    let row = world.refdata().monster(monster.ref_id);
+    let sight = sight + row.map_or(0.0, |row| row.radius);
+    let (here, home) = (in_world(monster.position), in_world(monster.home));
+    // On its run home it only looks around once it has run as far as it sees.
+    let way = monster.walk.filter(|_| monster.running);
+    if way.is_some_and(|way| span(way.from, here) < sight) {
+        return false;
+    }
+    let sight = sight.min(leash(here, home, tactics));
+    let near = sight::within(monster.position.region, 1);
+    let near = near.flat_map(|region| characters_in(characters, region));
+    let gaps = near.filter_map(|foe| Some((span(here, stands(world, foe)?.0), foe)));
+    let seen = gaps.filter(|(gap, _)| *gap <= sight);
+    let Some((_, foe)) = seen.min_by(|a, b| a.0.total_cmp(&b.0)) else {
+        return false;
+    };
+    let fights = world.state_mut::<Fights>();
+    let after = fights.after.range((foe, 0)..=(foe, u32::MAX));
+    if after.count() >= MOST {
+        return false;
+    }
+    fights.set(uid, Some(Fight::with(foe, 0.0)));
+    decide(world, uid)
+}
+
 /// The turn of monster `uid` if it fights; false if it does not.
 pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     let Some(&fight) = world.state::<Fights>().of.get(&uid) else {
@@ -180,9 +223,9 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     };
     let (ref_id, moving) = (monster.ref_id, monster.walk.is_some());
     let (here, home) = (in_world(monster.position), in_world(monster.home));
-    let far = (span(here, home) - LEASH * HOME_RADIUS).max(0.0);
+    let leash = leash(here, home, tactics(world, monster));
     let target = stands(world, fight.target.uid);
-    let target = target.filter(|(there, _)| span(here, *there) <= CHASE - far);
+    let target = target.filter(|(there, _)| span(here, *there) <= leash);
     let Some((there, walks)) = target else {
         let_go(world, uid);
         return true;
@@ -239,6 +282,12 @@ fn around(there: Point, place: u16, away: f32) -> Point {
     }
 }
 
+/// How far away the target of a monster at `here` may be: its chase, less what
+/// it is beyond [`LEASH`] home radii from its place.
+fn leash(here: Point, home: Point, tactics: Tactics) -> f32 {
+    tactics.chase - (span(here, home) - LEASH * tactics.home_radius).max(0.0)
+}
+
 /// Where character `uid` stands, and whether it walks; `None` if a monster
 /// cannot attack it.
 fn stands(world: &World, uid: u32) -> Option<(Point, bool)> {
@@ -246,10 +295,6 @@ fn stands(world: &World, uid: u32) -> Option<(Point, bool)> {
         .player(uid)
         .filter(|_| combat::attackable(world, uid))?;
     Some((in_world(player.character.position), player.walk.is_some()))
-}
-
-fn span(a: Point, b: Point) -> f32 {
-    (b.x - a.x).hypot(b.z - a.z)
 }
 
 /// What a monster of model `ref_id` strikes with next, `gap` from its target's
@@ -315,7 +360,7 @@ fn halt(world: &mut World, uid: u32) {
 fn let_go(world: &mut World, uid: u32) {
     world.state_mut::<Fights>().set(uid, None);
     halt(world, uid);
-    let until = world.steps() + world.chance().u64(REST_STEPS);
+    let until = world.steps() + rest(world.chance());
     if let Some(monster) = world.monster_mut(uid) {
         monster.rest_until = until;
     }
