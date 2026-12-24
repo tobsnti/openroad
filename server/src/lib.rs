@@ -24,7 +24,6 @@ mod movement;
 pub mod outbox;
 pub mod pg_store;
 pub mod placed;
-pub mod progress;
 mod question;
 mod recovery;
 pub mod refdata;
@@ -33,7 +32,6 @@ mod reward;
 pub mod runtime;
 mod shop;
 mod sight;
-mod skills;
 mod storage;
 pub mod store;
 pub mod tick;
@@ -44,3 +42,4 @@ pub mod world;
 
 /// What the program needs of the features for its admin commands and fixtures.
 pub use features::npc::api::{start_teleport, FIRST_RETURN_POINT};
+pub use features::progress::api::grant_exp;

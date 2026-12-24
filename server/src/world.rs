@@ -149,8 +149,7 @@ pub enum Phase {
     /// The character record is sent; the client is loading the world.
     Joining { account: AccountId, uid: u32 },
     /// The client was told the character leaves for another place (0x34B5)
-    /// and resets its world; the record follows its 0x34B6
-    /// ([`crate::teleport`]).
+    /// and resets its world; the record follows its 0x34B6.
     Teleporting { account: AccountId, uid: u32 },
     /// In the world as the entity `uid`.
     Game { account: AccountId, uid: u32 },

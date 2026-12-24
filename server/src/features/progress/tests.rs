@@ -2,6 +2,9 @@
 
 use std::sync::Arc;
 
+use crate::refdata::RefData;
+use crate::store::{login, Character, MemoryStore, Position, Store};
+use crate::world::{Event, Phase, Reason, SessionId, World};
 use bytes::Bytes;
 use packets::agent::ingame::{
     CharacterPointsUpdate, CharacterStatsUpdate, IncreaseIntRequest, IncreaseStrRequest,
@@ -10,9 +13,6 @@ use packets::agent::ingame::{
 };
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
 use packets::Packet;
-use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Store};
-use server::world::{Event, Phase, Reason, SessionId, World};
 
 /// Level 10 with STR and INT 20 and one free stat point.
 fn hero() -> Character {

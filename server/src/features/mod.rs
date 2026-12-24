@@ -8,6 +8,7 @@ mod consignment;
 mod login;
 pub(crate) mod npc;
 mod party;
+pub(crate) mod progress;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -17,7 +18,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{bag, combat, death, join, lobby, movement, progress, question, shop, skills, storage};
+use crate::{bag, combat, death, join, lobby, movement, question, shop, storage};
 
 fn register(r: &mut Registrar) {
     bag::register(r);
@@ -35,7 +36,6 @@ fn register(r: &mut Registrar) {
     progress::register(r);
     question::register(r);
     shop::register(r);
-    skills::register(r);
     storage::register(r);
 }
 

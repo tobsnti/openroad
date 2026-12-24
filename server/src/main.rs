@@ -260,7 +260,7 @@ fn answer(command: &str, running: &Running) -> Value {
             else {
                 return json!({"ok": false, "error": "usage: grant-exp <uid> <exp>"});
             };
-            match running.act(move |world| server::progress::grant(world, uid, exp)) {
+            match running.act(move |world| server::grant_exp(world, uid, exp)) {
                 Some(Some((leveled_up, level))) => {
                     json!({"ok": true, "leveled_up": leveled_up, "level": level})
                 }

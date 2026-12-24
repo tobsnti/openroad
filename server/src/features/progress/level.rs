@@ -94,7 +94,13 @@ fn rise(levels: &LevelData, level: u8, exp: u64, gain: u32) -> Rise {
 /// the character. A new skill point follows as 0x304E 2. A level-up ends with
 /// the new values (0x303D) and HP and MP filled (0x3057). Whether the character
 /// rose a level; `None` for no such player.
-pub fn gain(world: &mut World, uid: u32, origin: u32, exp: u32, sp_exp: u32) -> Option<bool> {
+pub(crate) fn gain(
+    world: &mut World,
+    uid: u32,
+    origin: u32,
+    exp: u32,
+    sp_exp: u32,
+) -> Option<bool> {
     let player = world.player(uid)?;
     let (session, level, had, mut free) = (
         player.session,
