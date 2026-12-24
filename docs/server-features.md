@@ -212,6 +212,11 @@ r.persist::<Guilds>("guild", &[include_str!("migrations/0001_guilds.sql")]);
 A test that wants to see the store takes it out of the world with `World::take_store` and
 does the orders by hand (`server/src/persist/tests.rs`).
 
+## When the world starts
+
+A module that puts something into the world registers a function with `on_start`. It is
+called once, when the world has its NPCs and gate buildings and nobody is in it yet.
+
 ## When a character comes or leaves
 
 A module that has something to do for a character that comes into the game registers a

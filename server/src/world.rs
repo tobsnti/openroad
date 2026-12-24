@@ -259,6 +259,7 @@ impl World {
             }
         }
         world.place_gates();
+        world.started();
         world
     }
 

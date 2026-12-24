@@ -48,6 +48,7 @@ pub struct Registrar {
     /// By opcode, and by sub-kind where the modules share the opcode.
     handlers: BTreeMap<(u16, Option<u8>), Box<Run>>,
     timers: Vec<(Stage, Timer)>,
+    starts: Vec<fn(&mut World)>,
     enters: Vec<Hook>,
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
@@ -219,6 +220,12 @@ impl Registrar {
         self.looks.push(look);
     }
 
+    /// Calls `hook` once, when the world has its NPCs and gate buildings and
+    /// nobody is in it yet.
+    pub fn on_start(&mut self, hook: fn(&mut World)) {
+        self.starts.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character that comes into the game,
     /// at its login and after every teleport. Its client has loaded the world
     /// (0x3012), was sent its values and what stands around it, and gets what
@@ -356,6 +363,14 @@ impl Registrar {
 /// What the world asks of the modules and tells them. A new hook needs its field,
 /// its method of the registrar and its function here, and no other file.
 impl World {
+    /// Tells the modules that the world has its NPCs and gate buildings
+    /// ([`Registrar::on_start`]).
+    pub(crate) fn started(&mut self) {
+        for hook in &self.registrar().starts {
+            hook(self);
+        }
+    }
+
     /// Tells the modules that the character `uid` has come into the game
     /// ([`Registrar::on_enter`]).
     pub(crate) fn entered(&mut self, uid: u32) {
