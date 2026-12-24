@@ -6,8 +6,9 @@
 //! of the row it expects and has to hit exactly one row; one that does not
 //! undoes its whole change set.
 //!
-//! The schema is the versioned migrations in `server/migrations`, applied in
-//! order when the store opens. One server works on a database at a time
+//! The schema is made by versioned migrations, applied in order when the store
+//! opens: those in `server/migrations` for the core's tables, then those of the
+//! modules for their own. One server works on a database at a time
 //! ([`PgStore::open`]). How to run one is in `docs/server-database.md`.
 
 use std::collections::HashMap;
@@ -20,14 +21,16 @@ use postgres::types::{to_sql_checked, FromSql, IsNull, ToSql, Type};
 use postgres::{Client, Config, NoTls, Statement};
 
 use crate::persist::rows::{Change, Row, Table, Value};
+use crate::persist::Migrations;
 use crate::store::Store;
 
-/// The migrations of the core's tables, in order. One that was applied is never
-/// edited; a change is a new one at the end.
-const CORE: [&str; 2] = [
-    include_str!("../migrations/0001_core.sql"),
-    include_str!("../migrations/0002_item_log.sql"),
-];
+const CORE: Migrations = Migrations {
+    owner: "core",
+    steps: &[
+        include_str!("../migrations/0001_core.sql"),
+        include_str!("../migrations/0002_item_log.sql"),
+    ],
+};
 
 /// The migrations applied so far: whose tables they are of, their numbers from
 /// 1 on, and the checksum of what was run.
@@ -57,16 +60,19 @@ struct Connection {
 }
 
 impl PgStore {
-    /// Connects and brings the schema up to date. Another server may work on
-    /// the database, or one that was killed may have left its last transaction
-    /// there. This one reads nothing until that connection is gone, and waits
-    /// 5 s for it at most.
-    pub fn open(config: &Config) -> Result<PgStore, String> {
+    /// Connects and brings the tables of the core and of `modules` up to date.
+    /// Those of a module that is not among them stay as they are. Another
+    /// server may work on the database, or one that was killed may have left
+    /// its last transaction there. This one reads nothing until that
+    /// connection is gone, and waits 5 s for it at most.
+    pub fn open(config: &Config, modules: &[Migrations]) -> Result<PgStore, String> {
         let mut client = config.connect(NoTls).map_err(reason)?;
         client.batch_execute(LEDGER).map_err(reason)?;
         let alone = client.batch_execute(ALONE);
         alone.map_err(|e| format!("another server works on this database: {}", reason(e)))?;
-        migrate(&mut client, "core", &CORE)?;
+        for migrations in [CORE].iter().chain(modules) {
+            migrate(&mut client, *migrations)?;
+        }
         let connection = Connection {
             client,
             prepared: HashMap::new(),
@@ -183,11 +189,11 @@ pub fn place(config: &Config) -> String {
     format!("database {name} on {}", hosts.join(", "))
 }
 
-/// Applies those of `owner`'s migrations that are new, each in a transaction.
-/// One that is not what was applied here once is an error: nobody knows what
-/// the tables are then.
-fn migrate(client: &mut Client, owner: &str, migrations: &[&str]) -> Result<(), String> {
-    for (number, sql) in (1_i32..).zip(migrations) {
+/// Applies those of `owner`'s steps that are new, each in a transaction. One
+/// that is not what was applied here once is an error: nobody knows what the
+/// tables are then.
+fn migrate(client: &mut Client, Migrations { owner, steps }: Migrations) -> Result<(), String> {
+    for (number, sql) in (1_i32..).zip(steps) {
         let applied = client.query_opt(
             "SELECT sha256 = sha256(convert_to($3, 'UTF8')) FROM schema_migrations
              WHERE owner = $1 AND number = $2",

@@ -7,8 +7,8 @@ use std::collections::HashMap;
 pub(crate) struct States(HashMap<TypeId, Box<dyn Any + Send>>);
 
 impl States {
-    pub(super) fn add<S: Default + Send + 'static>(&mut self) {
-        let earlier = self.0.insert(TypeId::of::<S>(), Box::new(S::default()));
+    pub(super) fn add<S: Send + 'static>(&mut self, state: S) {
+        let earlier = self.0.insert(TypeId::of::<S>(), Box::new(state));
         assert!(earlier.is_none(), "two states of {}", type_name::<S>());
     }
 

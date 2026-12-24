@@ -158,6 +158,8 @@ all its timers, or the end of one session with what `on_leave` does.
   made with `Item::new`, and `item.split(slot, count)` takes some off a stack, which are a new
   item too. New items get their numbers when the action ends. The store refuses an item that is
   there twice and a second one in a slot, and then the server ends.
+- An item that nobody has when an action ends is not in the store, and a crash loses it. So what
+  is only offered stays with its owner until the action that hands it over.
 - The storage of the account that plays a character is `world.storage(uid)`, and it is changed
   through `world.storage_mut(uid)`.
 - What passes from one character to another goes into the item log too, a line for each side:
@@ -166,8 +168,8 @@ all its timers, or the end of one session with what `on_leave` does.
   in the change set of the action.
 - A character's place, HP and MP are no reason to write. They go along with the next change
   that is, when the character leaves, and once a minute.
-- What is not a character's, such as a party, a countdown or an open question, ends with the
-  process.
+- What a module keeps, such as a party, a countdown or an open question, ends with the process,
+  unless the module says otherwise (below).
 - A new field of `Character` needs a column (`server/src/persist/tables.rs`) and its place in
   `Character::lasting`, which says whether it is written at once. Reading it back and
   `lasting` do not compile without it; a test writes and reads a character with every field
@@ -175,6 +177,34 @@ all its timers, or the end of one session with what `on_leave` does.
 - No module can reach the store. What it needs to load it asks with a question that waits
   behind everything written before it, as the login does with `World::load`. The answer is
   an action of its own.
+
+### Tables of a module's own
+
+What a module keeps ends with the process, unless it registers its state with `persist`
+instead of `state`:
+
+```rust
+r.persist::<Guilds>("guild", &[include_str!("migrations/0001_guilds.sql")]);
+```
+
+- The state says how it is read when the server starts (`Persist::load`) and which rows stand
+  for what the running action touched, before and now (`Persist::changed`). `Kept<Guild>`, records
+  by their numbers, does the second: its `get_mut`, `insert` and `remove` note what they touch,
+  and `Record::add_rows` names the rows of one guild, those of its members included.
+- That is all. The rows go into the change set of the action, next to those of the characters. So
+  a guild is founded exactly if its founder paid for it.
+- The tables belong to the module. They may refer to the core's (`REFERENCES characters`), and
+  the core and the other modules do not know them. The files stand in its folder. One that was
+  applied to a database is never edited, or the server does not start on it: a change is a new
+  file at the end. `"guild"` is the name the database knows them by, so it stays as well.
+- `world.next_number("guild")` numbers the module's own things. No number comes twice.
+- Name, model and level of a character are the core's alone. A module that shows characters which
+  are not in the game reads them with `tables::read_known` when it is loaded and keeps them in
+  memory.
+
+`server/src/persist/tests.rs` has a small module of this kind.
+
+### In a test
 
 A test that wants to see the store takes it out of the world with `World::take_store` and
 does the orders by hand (`server/src/persist/tests.rs`).

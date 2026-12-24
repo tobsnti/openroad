@@ -18,6 +18,7 @@ pub(crate) mod testing;
 
 use std::sync::Arc;
 
+use crate::persist::Migrations;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
@@ -38,6 +39,13 @@ fn register(r: &mut Registrar) {
     party::register(r);
     progress::register(r);
     question::register(r);
+}
+
+/// What makes the modules' own tables, in the order the modules stand above.
+pub fn migrations() -> Vec<Migrations> {
+    let mut registrar = Registrar::default();
+    register(&mut registrar);
+    registrar.migrations()
 }
 
 impl World {

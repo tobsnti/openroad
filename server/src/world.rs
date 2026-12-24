@@ -214,7 +214,7 @@ impl World {
     ) -> World {
         let placed = refdata.npcs().to_vec();
         let mut world = World {
-            states: registrar.states(),
+            states: registrar.states(&*store).expect("the store can be read"),
             registrar: Arc::new(registrar),
             saving: Saving::new(store).expect("the store can be read"),
             refdata,
@@ -560,7 +560,8 @@ impl World {
     /// Ends an action: what it changed of the characters goes to the store as
     /// one change set ([`crate::persist`]).
     fn settle(&mut self) {
-        self.saving.settle(&mut self.players);
+        let modules = self.registrar.changed(&mut self.states);
+        self.saving.settle(&mut self.players, modules);
         for answer in self.saving.work_off() {
             answer(self);
             self.settle();
@@ -973,6 +974,13 @@ impl World {
     #[cfg_attr(not(test), expect(dead_code, reason = "0x7034 op 2 and 3 are next"))]
     pub(crate) fn storage_mut(&mut self, uid: u32) -> Option<&mut Storage> {
         self.saving.storage_mut(self.players.get(&uid)?.session)
+    }
+
+    /// The next number of the kind `name`, from 1 on. None is given twice, by
+    /// a later server on the same store neither.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the guild is next"))]
+    pub(crate) fn next_number(&mut self, name: &str) -> u32 {
+        self.saving.next_number(name)
     }
 
     /// Writes into the item log that `item` goes from the first of the two

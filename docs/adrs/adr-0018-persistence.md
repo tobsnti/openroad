@@ -86,8 +86,9 @@ outgoing hold per action and a way to keep later frames waiting.
   touches. With 64 stacks and 60 skills it takes less than 0.4 µs for one that did
   not change and less than 4 µs for one that did; the step budget stays as it was.
   Postgres in a container did 450 to 1,050 change sets a second.
-- What is not a character's (a party, a countdown) ends with the process. A feature
-  that needs it longer gives it a table and has it compared the same way.
+- What a feature keeps (a party, a countdown) ends with the process. One that needs
+  it longer gives it tables and has it compared the same way (`Registrar::persist`).
+  All of it is read when the server starts and stays in memory.
 - After a crash, actions from the last moments can be missing that the player had
   already seen confirmed. Position loses at most the snapshot interval; valuable
   items are never duplicated.
