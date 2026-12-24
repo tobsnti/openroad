@@ -378,8 +378,8 @@ The record arrives chunked (BEGIN → DATA… → END) and is parsed once assemb
 | `0x34B3` | GuildDataBegin | S→C | experimental | marker; a prefix would be [U] |
 | `0x3101` | GuildDataBody | S→C | experimental | one chunk, raw; assemble then `GuildData::parse` |
 | `0x34B4` | GuildDataEnd | S→C | experimental | marker |
-| `0x30FF` | GuildPlayerLog | S→C | wired | **the original does have a parser** — : `u32 gid`, `u32 guild_id`, `u16+N guild name`, then **only if the name length ≠ 0** (`:80`) `u16+M grant name`, `u32 crest rev`, `u32 union id`, `u32 union crest rev`, `u8 fortress position` (a **bit-valued** enum: 1 commander, 2 sub-commander, 4 battle-manager, 8 product-manager, 0x10 trainer-manager, 0x20 engineer) and `u8 relation flag`. It is a guild-tag update, not an activity log. [V] |
-| `0x38F5` | GuildUpdate | S→C | experimental | `update_type` only; per-type payload raw |
+| `0x30FF` | EntityGuild | S→C | wired | the guild tag of a player, for all who see it: `u32 entity`, `u32 guild_id`, `u16+N guild name`, then **only if the name length ≠ 0** `u16+M grant name`, `u32 crest rev`, `u32 union id`, `u32 union crest rev`, `u8 fortress position` (a **bit-valued** enum: 1 commander, 2 sub-commander, 4 battle-manager, 8 product-manager, 0x10 trainer-manager, 0x20 engineer) and `u8 relation flag`. [V], and captured with `01 01` at the end for a master without a union |
+| `0x38F5` | GuildUpdate | S→C | wired | the first byte is the kind: 1 disbanded, 2 joined, 3 left, 5 guild fields by mask, 6 member fields by mask, 20 rights; 5, 6 and 20 are captured. Of the others (13, 14, 18 union; 22 several members; 25 to 31 war) only the kind is read |
 | `0xB0F0` | GuildCreatedData | S→C | experimental | success + the same record inline |
 | `0x70F9` | GuildNoticeEditRequest | C→S | wired | title + message |
 
@@ -406,10 +406,10 @@ original's reader *and* writer; no `packet_dump/` sample exists, so all are
 | `0xB0FA` | GuildPromoteAck | S→C | wired | shared ack form |
 | `0xB104` | GuildPermissionUpdateAck | S→C | wired | shared ack form; the new rights come just before it in a `0x38F5`, and in the next guild record |
 | `0x70F0` | GuildCreateRequest | C→S | wired | `u32` npc id + guild name |
-| `0x70F1` | GuildDisbandRequest | C→S | wired | `u32` from the guild window's `+0x628` slot ([U]) |
-| `0x70F2` | GuildLeaveRequest | C→S | wired | same accessor, same width |
+| `0x70F1` | GuildDisbandRequest | C→S | wired | `u32` npc id |
+| `0x70F2` | GuildLeaveRequest | C→S | wired | `u32` npc id |
 | `0x70F4` | GuildKickRequest | C→S | wired | **by name**, not by member id |
-| `0x70FA` | GuildPromoteRequest | C→S | wired | one `u32` ([U]: target or grade) |
+| `0x70FA` | GuildPromoteRequest | C→S | wired | raises the guild's level; `u32` npc id |
 | `0x7104` | GuildPermissionUpdateRequest | C→S | wired | `u8` count, then per member `u32` member id and `u32` rights, the whole mask and not only what changed. Six captured requests with one member each, all accepted `[V capture, peer vSRO]`; more than one member is `[F OpenVSRO, e404152d5]` |
 
 ### Guild union / alliance
