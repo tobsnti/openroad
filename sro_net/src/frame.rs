@@ -3,7 +3,6 @@ use std::sync::{Arc, RwLock};
 
 use byteorder::{ByteOrder, LittleEndian};
 use bytes::{Buf, BufMut, Bytes, BytesMut};
-use packets::Packet;
 use thiserror::Error;
 use tracing::debug;
 
@@ -284,19 +283,6 @@ impl SilkroadFrame {
     }
 }
 
-impl Into<SilkroadFrame> for Packet {
-    fn into(self) -> SilkroadFrame {
-        let (opcode, data) = self.into_serialize();
-        SilkroadFrame::Packet {
-            count: 0,
-            crc: 0,
-            opcode,
-            encrypted: 0,
-            data,
-        }
-    }
-}
-
 /// The **login/identity** opcodes the original Blowfish-encrypts on the way
 /// out, gated behind `network_settings.outbound_encryption`.
 ///
@@ -417,8 +403,8 @@ mod tests {
     }
 
     /// #243: the gateway login carries the account password, and the original
-    /// encrypts it. We shipped it in the clear because `Into<SilkroadFrame>`
-    /// hardcodes `encrypted: 0` and nothing ever raised it.
+    /// encrypts it. We shipped it in the clear because a frame is built with
+    /// `encrypted: 0` and nothing ever raised it.
     #[test]
     fn the_login_request_is_flagged_for_encryption() {
         let security = security(true);

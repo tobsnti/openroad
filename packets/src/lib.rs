@@ -148,8 +148,7 @@ macro_rules! packets_impl {
 /// both ways through it, which is what almost every opcode does — including the
 /// ones that travel in both directions with the **same** body (such as `0x2001`,
 /// `0x2113`) and the ones whose direction contradicts their range (such as
-/// `0x6005`). `0x3080` has a body per direction in one type, and that type
-/// decodes only the server's.
+/// `0x6005`).
 ///
 /// A row carries columns, `0x…  => Type { c2s, rate: Chat }`: which side sends
 /// the packet, and what else holds for its opcode. They become a trait of the
@@ -215,8 +214,7 @@ macro_rules! packets {
 // a doc should cite. Do not write the total into prose anywhere: since #638 the
 // ledger deliberately carries no hand-maintained count and the gate rejects one
 // coming back. A grep for the rows miscounts: an opcode whose two directions
-// carry different bodies has TWO entries and is still ONE wired opcode, and the
-// entries of the two sections do not start a line.
+// carry different bodies has TWO entries and is still ONE wired opcode.
 //
 // It counts BOTH directions. The first column of a row says which one it is. An
 // opcode that carries traffic both ways counts for each, so the two directions
@@ -374,13 +372,9 @@ packets! {
     // so they stay unk_* until a wartime capture.
     0x385F => SiegeUpdate { s2c },
 
-    // Invite / petition (docs/net-invite-0x3080.md). 0x3080 is dual-mapped:
-    // S->C it is the petition popup, C->S the accept/decline, so its type is
-    // the codec for both directions. It has no columns yet: as a `C2s` it would
-    // promise a server an answer that the type cannot decode. The four funnel
-    // requests all carry a bare target uid; the server raises the 0x3080 popup
-    // on that target.
-    0x3080 => GameInvite,
+    // Invites (docs/net-invite-0x3080.md). The four funnel requests all carry a
+    // bare target uid; the server raises the 0x3080 popup on that target. It
+    // and its answer are in the sections below.
     0x7062 => PartyInviteRequest { c2s, rate: Action },
     0x7081 => ExchangeInviteRequest { c2s, rate: Action },
     0x70F3 => GuildInviteRequest { c2s, rate: Rare },
@@ -512,7 +506,6 @@ packets! {
     0x706A => PartyMatchEditedRequest { c2s, rate: Action },
     0x706B => PartyMatchDeleteRequest { c2s, rate: Action },
     0x706C => PartyMatchListRequest { c2s, rate: Action },
-    0x706D => PartyMatchJoinNotify,
     0xB069 => PartyMatchCreationResponse { s2c },
     0xB06A => PartyMatchEditedResponse { s2c },
     0xB06B => PartyMatchDeleteResponse { s2c },
@@ -814,14 +807,24 @@ packets! {
     //
     // Not "opcodes that travel both ways" — the `both` rows do that with ONE
     // body and stay ordinary entries above. These are the ones where the two
-    // directions disagree about the body, so one type cannot serve both. 0x3080
-    // is above although its bodies differ: its type decodes only the server's.
+    // directions disagree about the body, so one type cannot serve both:
+    //
+    // 0x3080 is the invite popup one way and its answer the other.
+    // 0x3091 is an emote. We send the bare code; what arrives names the
+    // character first. EmoteRequest/EmoteUpdate say which half is measured.
+    // 0x706D is the request to join an advertised party, and the applicant's
+    // record for that party's master.
     ;
-    // Emote. We send the bare code; what arrives names the character first.
-    // Builder sro_client.exe@00794278, inbound handler @008A7950 — see
-    // EmoteRequest/EmoteUpdate for which half is measured and which is not.
-    inbound { 0x3091 => EmoteUpdate { s2c } }
-    outbound { 0x3091 => EmoteRequest { c2s, evidence: "built by the original client", rate: Action } }
+    inbound {
+        0x3080 => InvitePetition { s2c },
+        0x3091 => EmoteUpdate { s2c },
+        0x706D => PartyMatchJoinNotify { s2c, evidence: "read by the original client" },
+    }
+    outbound {
+        0x3080 => InviteResponse { c2s, evidence: "built by the original client", rate: Action },
+        0x3091 => EmoteRequest { c2s, evidence: "built by the original client", rate: Action },
+        0x706D => PartyMatchJoinRequest { c2s, rate: Action },
+    }
 }
 
 /// A compact hex preview of a packet body, for validating layouts against live

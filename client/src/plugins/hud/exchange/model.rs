@@ -22,18 +22,15 @@
 use bevy::prelude::*;
 
 use packets::agent::character_data::InventoryItem;
-use packets::agent::ingame::{ExchangeInviteRequest, ExchangeInviteResponse};
+use packets::agent::ingame::ExchangeInviteResponse;
 
 use packets::agent::exchange::{
-    ExchangeApproveRequest, ExchangeApproveResponse, ExchangeCanceled, ExchangeCompleted,
-    ExchangeConfirmRequest, ExchangeConfirmResponse, ExchangeExitRequest, ExchangeExitResponse,
-    ExchangeGoldUpdate, ExchangeItemsUpdate, ExchangePlayerConfirmed, ExchangeStarted,
+    ExchangeApproveResponse, ExchangeCanceled, ExchangeCompleted, ExchangeConfirmResponse,
+    ExchangeExitResponse, ExchangeGoldUpdate, ExchangeItemsUpdate, ExchangePlayerConfirmed,
+    ExchangeStarted,
 };
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::ClientItemData;
@@ -348,27 +345,6 @@ fn first_free_bag_slot(inventory: &Inventory) -> Option<u8> {
     (BAG_FIRST_SLOT..inventory.size()).find(|slot| inventory.get(*slot).is_none())
 }
 
-/// Send one of the empty-bodied exchange requests.
-fn send(conn: &Query<&SilkroadConnection, With<AgentConnection>>, packet: Packet, what: &str) {
-    let Ok(conn) = conn.single() else {
-        return;
-    };
-    if let Err(e) = conn.get_sender().send(packet.into()) {
-        error!("network: failed to send exchange {what}: {}", e.0);
-    }
-}
-
-/// 0x7081 — ask `unique_id` to trade. The server raises the 0x3080 petition on
-/// them; we hear back only with 0xB081 — its error at once, or the open trade
-/// once they accept — so nothing is predicted here.
-pub fn send_invite(conn: &Query<&SilkroadConnection, With<AgentConnection>>, unique_id: u32) {
-    send(
-        conn,
-        Packet::from(ExchangeInviteRequest { unique_id }),
-        "invite",
-    );
-}
-
 /// 0xB081 — the inviter's side of our own 0x7081.
 ///
 /// `Accepted` opens the trade: a vSRO server sends the inviter no 0x3085 (see
@@ -397,22 +373,6 @@ pub fn on_invite_response(
             }
         }
     }
-}
-
-/// 0x7082 — lock our offer.
-pub fn send_confirm(conn: &Query<&SilkroadConnection, With<AgentConnection>>) {
-    send(conn, Packet::from(ExchangeConfirmRequest), "confirm");
-}
-
-/// 0x7083 — approve the trade.
-pub fn send_approve(conn: &Query<&SilkroadConnection, With<AgentConnection>>) {
-    send(conn, Packet::from(ExchangeApproveRequest), "approve");
-}
-
-/// 0x7084 — back out. Closing the window is a protocol act: the session is
-/// cleared by the 0xB084 ack, never here.
-pub fn send_exit(conn: &Query<&SilkroadConnection, With<AgentConnection>>) {
-    send(conn, Packet::from(ExchangeExitRequest), "exit");
 }
 
 #[cfg(test)]

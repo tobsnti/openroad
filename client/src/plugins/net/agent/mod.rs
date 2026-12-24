@@ -1,5 +1,4 @@
-pub use crate::net::connection::AgentConnection;
-use crate::net::connection::SilkroadConnection;
+use crate::net::connection::{AgentConnection, SilkroadConnection};
 use bevy::prelude::Bundle;
 
 #[derive(Bundle)]

@@ -388,16 +388,15 @@ pub struct PartyMatchListRequest {
     pub page_index: u8,
 }
 
-/// 0x706D — server → client: somebody asks to join our advertised party.
-///
-/// Named `…Notify` because the *request* in the same opcode is the C→S half,
-/// which is not registered (see below).
-///
-/// This opcode is **bidirectional** with two different bodies: C→S is a bare
-/// `u32 number`, S→C is this record. `packets!` maps one type per opcode, so
-/// only the inbound direction is registered — an unparsed inbound packet is the
-/// failure that actually costs us something, whereas the outbound request is not
-/// sent by anything yet.
+/// 0x706D — client → server: ask to join the party advertised as `number`. The
+/// party's master receives a [`PartyMatchJoinNotify`] on the same opcode.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PartyMatchJoinRequest {
+    pub number: u32,
+}
+
+/// 0x706D — server → client: somebody asks to join our advertised party. The
+/// asking is the [`PartyMatchJoinRequest`] on the same opcode.
 ///
 /// The trailing block used to be modelled flat as
 /// `unk_byte01, join_id_repeated, name`, which is right only when the applicant's
@@ -1176,6 +1175,16 @@ mod tests {
         assert_eq!(decoded.applicant.level, Some(40));
         let back: Bytes = decoded.into();
         assert_eq!(back, wire);
+    }
+
+    /// The asking travels on the notify's opcode with a body of its own, and an
+    /// arriving 0x706D is never read as one.
+    #[test]
+    fn the_join_request_is_the_bare_number() {
+        let request = PartyMatchJoinRequest { number: 7 };
+        let (opcode, body) = crate::Packet::from(request).into_serialize();
+        assert_eq!((opcode, &body[..]), (0x706D, &[7, 0, 0, 0][..]));
+        assert!(crate::Packet::deserialize(opcode, body).is_err());
     }
 
     /// 0x3068's tail width is a property of the ITEM, not of the packet: one

@@ -227,10 +227,6 @@ impl SilkroadConnection {
         self.i_receiver.clone()
     }
 
-    pub fn get_sender(&self) -> Sender<SilkroadFrame> {
-        self.o_sender.clone()
-    }
-
     pub fn get_security(&self) -> Arc<RwLock<SilkroadSecurityState>> {
         self.security.clone()
     }

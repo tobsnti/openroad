@@ -32,9 +32,12 @@ use bevy::prelude::*;
 use bevy::ui::{ComputedNode, Overflow, ScrollPosition, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button};
 
+use packets::agent::ingame::{MasteryLearnRequest, SkillLearnRequest};
+
 use crate::assets::resinfo::interface_text::{InterfaceText, Value};
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::game_window::spawn_game_window;
 use crate::plugins::hud::inventory::ui::{drag_ghost_bundle, DragGhost};
@@ -2770,7 +2773,7 @@ fn confirm_practice(
     level_data: &ClientLevelData,
     book: &mut SkillBook,
     progress: &mut PlayerProgress,
-    online: Option<&crate::net::connection::SilkroadConnection>,
+    online: Option<&NetOut>,
 ) {
     let Some(action) = state.prompt.take() else {
         return;
@@ -2779,14 +2782,11 @@ fn confirm_practice(
         PracticeAction::LearnSkill {
             group_id, skill_id, ..
         } => {
-            if let Some(conn) = online {
+            let request = SkillLearnRequest {
+                ref_skill_id: skill_id as u32,
+            };
+            if online.is_some_and(|out| out.send(request)) {
                 info!("skills: learn skill {skill_id} sent (experimental 0x70A1)");
-                let packet = packets::agent::ingame::SkillLearnRequest {
-                    ref_skill_id: skill_id as u32,
-                };
-                if let Err(e) = conn.get_sender().send(packets::Packet::from(packet).into()) {
-                    bevy::log::error!("network: failed to send SkillLearnRequest: {}", e.0);
-                }
                 return;
             }
             let Some(data) = skill_data.data() else {
@@ -2798,15 +2798,12 @@ fn confirm_practice(
             }
         }
         PracticeAction::RaiseMastery { mastery } => {
-            if let Some(conn) = online {
+            let request = MasteryLearnRequest {
+                mastery_id: mastery,
+                amount: 1,
+            };
+            if online.is_some_and(|out| out.send(request)) {
                 info!("skills: raise mastery {mastery} sent (experimental 0x70A2)");
-                let packet = packets::agent::ingame::MasteryLearnRequest {
-                    mastery_id: mastery,
-                    amount: 1,
-                };
-                if let Err(e) = conn.get_sender().send(packets::Packet::from(packet).into()) {
-                    bevy::log::error!("network: failed to send MasteryLearnRequest: {}", e.0);
-                }
                 return;
             }
             let level = book.mastery_level(mastery);
@@ -2828,21 +2825,6 @@ fn confirm_practice(
     }
 }
 
-/// The agent connection when the offline sim is absent — the practice box
-/// then talks to the server instead of mutating the book.
-fn online_connection<'a>(
-    local: &Option<Res<crate::plugins::skills::LocalCombat>>,
-    conn: &'a Query<
-        &crate::net::connection::SilkroadConnection,
-        With<crate::plugins::net::agent::AgentConnection>,
-    >,
-) -> Option<&'a crate::net::connection::SilkroadConnection> {
-    if local.is_some() {
-        return None;
-    }
-    conn.single().ok()
-}
-
 /// Confirm the pending practice from its button.
 #[allow(clippy::too_many_arguments)]
 fn on_practice_confirm(
@@ -2854,10 +2836,7 @@ fn on_practice_confirm(
     mut book: ResMut<SkillBook>,
     mut progress: ResMut<PlayerProgress>,
     local: Option<Res<crate::plugins::skills::LocalCombat>>,
-    conn: Query<
-        &crate::net::connection::SilkroadConnection,
-        With<crate::plugins::net::agent::AgentConnection>,
-    >,
+    out: NetOut,
 ) {
     confirm_practice(
         &mut state,
@@ -2866,7 +2845,7 @@ fn on_practice_confirm(
         &level_data,
         &mut book,
         &mut progress,
-        online_connection(&local, &conn),
+        local.is_none().then_some(&out),
     );
 }
 
@@ -2881,10 +2860,7 @@ pub fn practice_prompt_keys(
     mut book: ResMut<SkillBook>,
     mut progress: ResMut<PlayerProgress>,
     local: Option<Res<crate::plugins::skills::LocalCombat>>,
-    conn: Query<
-        &crate::net::connection::SilkroadConnection,
-        With<crate::plugins::net::agent::AgentConnection>,
-    >,
+    out: NetOut,
 ) {
     if state.prompt.is_none() {
         return;
@@ -2897,7 +2873,7 @@ pub fn practice_prompt_keys(
             &level_data,
             &mut book,
             &mut progress,
-            online_connection(&local, &conn),
+            local.is_none().then_some(&out),
         );
     } else if keys.just_pressed(KeyCode::Escape) {
         state.prompt = None;
