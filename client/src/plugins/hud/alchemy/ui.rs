@@ -1275,7 +1275,7 @@ mod test {
             for (block, value) in params.1.into_iter().enumerate() {
                 fields[120 + block * 2] = value.to_string();
             }
-            ItemDataRow(fields)
+            crate::assets::textdata::test_row::<ItemDataRow>(fields)
         }
 
         /// `ITEM_ETC_ARCHEMY_REINFORCE_RECIPE_WEAPON_A`, id 3675 — weapon gate,
@@ -1304,7 +1304,7 @@ mod test {
                 fields[index] = value.to_string();
             }
             fields[61] = item_class.to_string();
-            ItemDataRow(fields)
+            crate::assets::textdata::test_row::<ItemDataRow>(fields)
         }
     }
 

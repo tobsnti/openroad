@@ -3,7 +3,7 @@
 The per-region navigation mesh: placed collision objects, walkable cell quads,
 the edges between them, and the tile/height/plane maps.
 
-Layout derived from openroad's parser (`client/src/assets/nvm/`, one module per
+Layout derived from openroad's parser (`sro_formats/src/nvm/`, one module per
 section — `map_object.rs`, `nav_cell_quad.rs`, `nav_edge_global.rs`,
 `nav_edge_internal.rs`, `tile_map.rs`, `height_map.rs`, `plane_type_map.rs`,
 `plane_height_map.rs`). Those modules are the authoritative field-by-field
@@ -274,7 +274,7 @@ files; `MapObject.RegionID == filename region` for 43,421/53,860 objects
 lack the plane maps (exact 180-byte deficit). Height maps are sane in both
 forms. Not described by any reference source.
 
-**Loader seam (resolved):** `client/src/assets/nvm/map_object.rs` used to read
+**Loader seam (resolved):** `sro_formats/src/nvm/map_object.rs` used to read
 the two `IsBig`/`IsStruct` bool bytes as one LE i16 with nibble masks — both
 masks landed on the low byte, so all 1,328 IsBig flags were lost, `is_struct`
 received IsBig, and the IsStruct byte was never read at all. It now reads two

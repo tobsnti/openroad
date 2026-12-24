@@ -101,7 +101,9 @@ fn entered(hero: Character) -> (World, SessionId, u32) {
         (FERRY, "NPC_CH_FERRY", "FORTRESS_BIJEOKDAN"),
         (SMITH, "NPC_CH_SMITH", "FORTRESS_JANGAN"),
     ] {
-        refdata.add_characters(&npc_row(id, name, fortress));
+        refdata
+            .add_characters(&npc_row(id, name, fortress))
+            .unwrap();
     }
     refdata.add_fortresses(FORTRESSES).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();

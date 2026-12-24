@@ -101,7 +101,9 @@ fn by_the_tomb() -> Character {
 /// Jangan is listed and Donwhang's is not, as in the user's data.
 fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
     let mut refdata = RefData::default();
-    refdata.add_characters(&model_row(2003, [1, 2, 2], [0, 0]));
+    refdata
+        .add_characters(&model_row(2003, [1, 2, 2], [0, 0]))
+        .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     // The tomb's gate, `STORE_TD_GATE` and the Roc's two gates stand one
     // region east here, in sight from both regions the hero walks to.

@@ -49,7 +49,7 @@ fn start_with(name: &str, fixture: &Path, textdata: Option<&Path>, env: &[(&str,
     // A player's model (type ids 1/1) and a monster's (1/2/1) with their walk
     // and run speeds, the monster with its rarity and its HP.
     let row = |id: &str, tid: [&str; 3], (walk, run): (&str, &str), hp: &str| {
-        let mut row = vec![String::from("0"); 60];
+        let mut row = vec![String::from("0"); 105];
         (row[1], row[9], row[10], row[11]) =
             (id.into(), tid[0].into(), tid[1].into(), tid[2].into());
         (row[46], row[47], row[59]) = (walk.into(), run.into(), hp.into());

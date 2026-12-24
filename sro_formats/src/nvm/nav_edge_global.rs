@@ -1,15 +1,15 @@
-use crate::assets::nvm::edge_direction::EdgeDirection;
-use crate::assets::nvm::nav_mesh_edge_flag::NavMeshEdgeFlag;
-use crate::util::buf_ext::BufExt;
-use bevy::prelude::Vec2;
+use crate::buf_ext::BufExt;
+use crate::nvm::edge_direction::EdgeDirection;
+use crate::nvm::nav_mesh_edge_flag::NavMeshEdgeFlag;
 use bytes::Buf;
+use glam::Vec2;
 use std::io::Cursor;
 
 #[derive(Clone)]
 #[allow(dead_code)]
 pub struct NavEdgeGlobal {
-    pub(crate) line: (Vec2, Vec2),
-    pub(crate) flag: NavMeshEdgeFlag,
+    pub line: (Vec2, Vec2),
+    pub flag: NavMeshEdgeFlag,
     assoc_direction: (EdgeDirection, EdgeDirection),
     assoc_cell: (i16, i16),
     assoc_region: (i16, i16),

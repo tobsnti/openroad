@@ -22,7 +22,7 @@ const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
 fn an_npc_is_selected_talked_to_and_closed() {
     let mut refdata = RefData::default();
     for (id, fortress) in [(2003, "FORTRESS_JANGAN"), (2013, "xxx"), (2028, "xxx")] {
-        refdata.add_characters(&npc_row(id, "0", fortress));
+        refdata.add_characters(&npc_row(id, "0", fortress)).unwrap();
     }
     refdata.add_fortresses(FORTRESS).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
@@ -64,7 +64,7 @@ fn an_npc_is_selected_talked_to_and_closed() {
 #[test]
 fn a_talk_ends_with_its_close_or_a_teleport() {
     let mut refdata = RefData::default();
-    refdata.add_characters(&npc_row(2003, "0", "xxx"));
+    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     let hero = character("Hero", 969.0, 1419.0);
     let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);

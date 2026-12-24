@@ -23,7 +23,7 @@ const NPCPOS: &str = "2031\t25000\t1009.54\t0.0\t1902.64\r\n";
 
 /// The soldier's model 2031, an NPC's (type ids 1/2/2).
 fn soldier_model() -> String {
-    let mut row = vec![String::from("0"); 60];
+    let mut row = vec![String::from("0"); 105];
     (row[1], row[9], row[10], row[11]) = ("2031".into(), "1".into(), "2".into(), "2".into());
     row.join("\t")
 }
@@ -39,7 +39,7 @@ const CHINESE_MASTERIES: [u32; 7] = [257, 258, 259, 273, 274, 275, 276];
 /// other and the soldier.
 fn five() -> (World, [(SessionId, u32); 5]) {
     let mut refdata = RefData::default();
-    refdata.add_characters(&soldier_model());
+    refdata.add_characters(&soldier_model()).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     let hero = Character {
         masteries: vec![(257, 8), (258, 3), (274, 10)],

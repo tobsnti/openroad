@@ -1865,13 +1865,15 @@ mod test {
     /// single item.
     #[test]
     fn buyback_tray_art_fills_only_the_occupied_slots() {
-        use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
+        use crate::assets::textdata::itemdata::ItemData;
         use std::collections::HashMap;
 
-        let mut fields = vec![String::new(); 161];
+        let mut fields = vec![String::from("0"); 161];
         fields[54] = String::from("item\\china\\weapon\\icon_spear.ddj");
-        let item_data =
-            ClientItemData::from_data(ItemData(HashMap::from([(7, ItemDataRow(fields))])));
+        let item_data = ClientItemData::from_data(ItemData(HashMap::from([(
+            7,
+            crate::assets::textdata::test_row(fields),
+        )])));
         let tray = [
             BuybackEntry {
                 ref_id: 7,

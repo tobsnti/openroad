@@ -120,9 +120,9 @@ mod tests {
     fn the_report_names_the_items_that_do_not_fit() {
         let mut refdata = RefData::default();
         for (ref_id, tid2) in [("4", "3"), ("7488", "2")] {
-            let mut row = vec!["0"; 60];
+            let mut row = vec!["0"; 161];
             (row[1], row[9], row[10], row[11], row[12]) = (ref_id, "3", tid2, "1", "1");
-            refdata.add_items(&row.join("\t"));
+            refdata.add_items(&row.join("\t")).unwrap();
         }
         let potion = held_item(&item(4), &refdata).expect("a known class");
         let flute = InventoryItem {

@@ -510,13 +510,19 @@ fn read_tables() -> Result<(Tables, String), String> {
     };
     let mut characters = CharacterData(Default::default());
     for shard in shards("characterdata.txt")? {
-        characters
-            .0
-            .extend(CharacterData::parse_shard(&text(&shard)?).0);
+        characters.0.extend(
+            CharacterData::parse_shard(&text(&shard)?)
+                .map_err(|e| e.to_string())?
+                .0,
+        );
     }
     let mut items = ItemData(Default::default());
     for shard in shards("itemdata.txt")? {
-        items.0.extend(ItemData::parse_shard(&text(&shard)?).0);
+        items.0.extend(
+            ItemData::parse_shard(&text(&shard)?)
+                .map_err(|e| e.to_string())?
+                .0,
+        );
     }
     let teleport = TeleportTable::parse(
         &text("teleportdata.txt")?,

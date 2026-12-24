@@ -2865,7 +2865,6 @@ dependencies = [
  "sro_textdata",
  "sysinfo",
  "thiserror 1.0.69",
- "unidecode",
  "uuid",
  "wgpu 30.0.2",
 ]
@@ -8745,8 +8744,10 @@ dependencies = [
  "glam 0.33.12",
  "serde",
  "serde_yaml",
+ "sro_textdata",
  "thiserror 1.0.69",
  "tracing",
+ "unidecode",
 ]
 
 [[package]]

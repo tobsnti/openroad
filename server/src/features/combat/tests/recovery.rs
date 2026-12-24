@@ -21,15 +21,15 @@ fn potion_row(ref_id: u32, kind: &str, param: usize) -> String {
     let named = [(0, "1"), (1, &id), (2, "POTION")];
     let kind = [(9, "3"), (10, "3"), (11, "1"), (12, kind)];
     let heal = [(118 + 2 * (param - 1), "120")];
-    row(126, &[&named[..], &kind[..], &heal[..]].concat())
+    row(161, &[&named[..], &kind[..], &heal[..]].concat())
 }
 
 /// Hero, level 10 with STR 100 and INT 50 (maxima 1195 and 597), in the
 /// game at step 7 with `hp` and `mp`; what its client was sent is dropped.
 fn entered(hp: u32, mp: u32) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
-    refdata.add_items(&potion_row(HP_POTION.0, "1", 1));
-    refdata.add_items(&potion_row(MP_POTION.0, "2", 3));
+    refdata.add_items(&potion_row(HP_POTION.0, "1", 1)).unwrap();
+    refdata.add_items(&potion_row(MP_POTION.0, "2", 3)).unwrap();
     let potions = [HP_POTION, MP_POTION].map(|(ref_id, slot, _)| Item {
         slot,
         ref_id,

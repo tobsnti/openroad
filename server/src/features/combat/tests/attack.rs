@@ -123,7 +123,9 @@ fn blocker(br: &str) -> (World, SessionId, u32) {
         (76, br),
     ];
     let mut refdata = arena("3809\t25000\t979.0\t0.0\t1419.0\r\n");
-    refdata.add_characters(&row(80, &[&model[..], &values[..]].concat()));
+    refdata
+        .add_characters(&row(105, &[&model[..], &values[..]].concat()))
+        .unwrap();
     let (mut world, s, _, mob) = against(refdata, hero());
     send(&mut world, s, SelectEntityRequest { unique_id: mob });
     frames(&mut world, s);

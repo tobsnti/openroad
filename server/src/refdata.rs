@@ -179,10 +179,12 @@ impl RefData {
                 .and_then(|n| n.to_str())
                 .unwrap_or_default();
             let name = name.to_ascii_lowercase();
-            if name.starts_with("characterdata") && name.ends_with(".txt") {
-                data.add_characters(&decode_textdata(&std::fs::read(&path)?));
-            } else if name.starts_with("itemdata") && name.ends_with(".txt") {
-                data.add_items(&decode_textdata(&std::fs::read(&path)?));
+            if name.starts_with("characterdata_") && name.ends_with(".txt") {
+                data.add_characters(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
+            } else if name.starts_with("itemdata_") && name.ends_with(".txt") {
+                data.add_items(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
             } else if name == "npcpos.txt" {
                 data.add_npcs(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
@@ -203,7 +205,8 @@ impl RefData {
                 teleports[at] = decode_textdata(&std::fs::read(&path)?);
             }
         }
-        data.add_shops(shops.each_ref().map(String::as_str));
+        data.add_shops(shops.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
         data.add_teleports(teleports.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         Ok(data)
@@ -223,10 +226,11 @@ impl RefData {
     }
 
     /// The stores, from the seven tables of [`SHOP_FILES`] in that order.
-    pub fn add_shops(&mut self, tables: [&str; 7]) {
+    pub fn add_shops(&mut self, tables: [&str; 7]) -> Result<(), LoadError> {
         let [group, mapping_group, mapping_tab, tab, goods, scrap, prices] = tables;
         self.shops =
-            ShopTable::assemble(group, mapping_group, mapping_tab, tab, goods, scrap, prices);
+            ShopTable::assemble(group, mapping_group, mapping_tab, tab, goods, scrap, prices)?;
+        Ok(())
     }
 
     /// What NPC `npc`'s store sells for gold at tab `tab` (counted across its
@@ -262,13 +266,12 @@ impl RefData {
         row.and_then(|row| row.max_stack()).unwrap_or(0)
     }
 
-    /// The rows of one characterdata table, read by the client's loader: a
-    /// row has more than ten columns and its id in the second; the index file
-    /// `characterdata.txt` only names the others.
-    pub fn add_characters(&mut self, table: &str) {
+    /// The rows of one characterdata table.
+    pub fn add_characters(&mut self, table: &str) -> Result<(), LoadError> {
         self.characters
             .0
-            .extend(CharacterData::parse_shard(table).0);
+            .extend(CharacterData::parse_shard(table)?.0);
+        Ok(())
     }
 
     /// Row `ref_id` of characterdata.
@@ -286,9 +289,10 @@ impl RefData {
         self.row(ref_id)?.country()?.try_into().ok()
     }
 
-    /// The rows of one itemdata table, read like a characterdata table.
-    pub fn add_items(&mut self, table: &str) {
-        self.items.0.extend(ItemData::parse_shard(table).0);
+    /// The rows of one itemdata table.
+    pub fn add_items(&mut self, table: &str) -> Result<(), LoadError> {
+        self.items.0.extend(ItemData::parse_shard(table)?.0);
+        Ok(())
     }
 
     /// The rows of `levelgold.txt`: a level, then the least and the most gold
@@ -630,7 +634,8 @@ mod tests {
     #[test]
     fn a_good_lands_piece_by_piece_unless_it_is_a_stack_of_package_data_0() {
         let mut data = RefData::default();
-        data.add_characters(&row(60, &[(1, "2005"), (2, "NPC_CH_POTION")]));
+        data.add_characters(&row(105, &[(1, "2005"), (2, "NPC_CH_POTION")]))
+            .unwrap();
         for (id, code, tid) in [
             ("11", "ITEM_ETC_MP_POTION_01", ["3", "3", "1", "2"]),
             (
@@ -642,7 +647,7 @@ mod tests {
         ] {
             let mut values = vec![(1, id), (2, code)];
             values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
-            data.add_items(&row(160, &values));
+            data.add_items(&row(160, &values)).unwrap();
         }
         data.add_shops([
             "1\t15\t981\tGROUP_STORE_CH_POTION\tNPC_CH_POTION",
@@ -658,7 +663,8 @@ mod tests {
             "1\t15\tPACKAGE_MP\t1\t0\t60\n\
              1\t15\tPACKAGE_RECIPE\t1\t0\t10\n\
              1\t15\tPACKAGE_SWORD\t1\t0\t890",
-        ]);
+        ])
+        .unwrap();
         let good = |item, price, per_piece| Good {
             item,
             price,
@@ -697,7 +703,8 @@ mod tests {
             (94, "6"),
         ];
         let white = [(95, "15"), (96, "16"), (97, "16"), (98, "18")];
-        data.add_items(&row(160, &[&sword[..], &white[..]].concat()));
+        data.add_items(&row(160, &[&sword[..], &white[..]].concat()))
+            .unwrap();
         let att = |share| ["6386804", "5", share, "0", "0", share];
         data.add_skills(&basic(
             "1",
@@ -886,7 +893,7 @@ mod tests {
                 (15, rarity),
                 (59, "100"),
             ];
-            data.add_characters(&row(100, &monster));
+            data.add_characters(&row(100, &monster)).unwrap();
         }
         let hp = (1..=8).map(|id| data.monster(id).map_or(0, |m| m.max_hp) / 100);
         assert_eq!(hp.collect::<Vec<_>>(), [1, 2, 1, 20, 100, 4, 30, 1]);

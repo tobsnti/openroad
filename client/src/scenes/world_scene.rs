@@ -19,7 +19,7 @@
 use bevy::prelude::*;
 use std::f32::consts::PI;
 
-use crate::assets::mfo::JMXVMFO;
+use crate::assets::mfo::MfoAsset;
 use crate::plugins::camera::{
     despawn_cinematic_camera, spawn_player_camera, CinematicCamera, CinematicCamera2, DebugCamera,
     PlayerCamera,
@@ -178,7 +178,7 @@ pub fn setup(
 pub fn preload_starting_area(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    map_infos: Res<Assets<JMXVMFO>>,
+    map_infos: Res<Assets<MfoAsset>>,
     maps_assets: Res<MapsAssets>,
     origin: Res<WorldOrigin>,
 ) {

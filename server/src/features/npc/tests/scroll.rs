@@ -29,7 +29,7 @@ const SLOT: u8 = 14;
 /// The scroll's itemdata row as far as the server reads it: TypeID 3/3/3/1,
 /// `Param1` 30000 and `RESURRECT` beside `Param3`.
 fn scroll_row() -> String {
-    let mut row = vec![String::from("0"); 126];
+    let mut row = vec![String::from("0"); 161];
     (row[0], row[1], row[2]) = ("1".into(), SCROLL.to_string(), "SCROLL".into());
     for (at, tid) in [(9, "3"), (10, "3"), (11, "3"), (12, "1")] {
         row[at] = tid.into();
@@ -42,10 +42,12 @@ fn scroll_row() -> String {
 /// Donwhang's gate; what its client was sent so far is dropped.
 fn entered() -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
-    refdata.add_characters(&model_row(2031, [1, 2, 2], [0, 0]));
+    refdata
+        .add_characters(&model_row(2031, [1, 2, 2], [0, 0]))
+        .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     refdata.add_teleports([TELEPORTERS, "", ""]).unwrap();
-    refdata.add_items(&scroll_row());
+    refdata.add_items(&scroll_row()).unwrap();
     let hero = Character {
         position: Position {
             region: 25000,
