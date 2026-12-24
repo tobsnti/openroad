@@ -223,6 +223,15 @@ pub(super) fn counter(world: &World, uid: u32, npc: u32, option: u8) -> Result<(
     offers.then_some(()).ok_or(NO_NPC)
 }
 
+/// Whether the character `uid` talks to the NPC `npc`, about whatever, and the
+/// NPC offers `option`.
+pub(crate) fn talks_to(world: &World, uid: u32, npc: u32, option: u8) -> bool {
+    let visit = world.state::<Visits>().0.get(&uid);
+    let talk = visit.and_then(|visit| visit.talk);
+    let offers = |n: &Npc| options(world.refdata(), n.ref_id).contains(&option);
+    talk.is_some_and(|(with, _)| with == npc) && world.npc(npc).is_some_and(offers)
+}
+
 /// The model of NPC `uid`, if the client of `session` is in the game and
 /// was shown it.
 pub(crate) fn shown(world: &World, session: SessionId, uid: u32) -> Option<u32> {

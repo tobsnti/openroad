@@ -7,6 +7,7 @@ mod chat;
 pub(crate) mod combat;
 mod consignment;
 mod exchange;
+mod guild;
 pub(crate) mod inventory;
 mod login;
 pub(crate) mod movement;
@@ -31,6 +32,7 @@ fn register(r: &mut Registrar) {
     combat::register(r);
     consignment::register(r);
     exchange::register(r);
+    guild::register(r);
     inventory::register(r);
     login::register(r);
     movement::register(r);

@@ -10,6 +10,7 @@ use packets::Packet;
 
 use super::codes::{FULL, FULL_SHARED};
 use super::member::{self, Member};
+use crate::features::guild::api as guild;
 use crate::registrar::Registrar;
 use crate::tick::Stage;
 use crate::world::{Player, SessionId, World};
@@ -143,7 +144,8 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
 /// The character `uid` as a member, with its session.
 pub(super) fn coming(world: &World, uid: u32) -> Option<(SessionId, Member)> {
     let (player, jid) = (world.player(uid)?, member::jid(world, uid)?);
-    Some((player.session, Member::new(player, jid)))
+    let guild = guild::name_of(world, player.character.id);
+    Some((player.session, Member::new(player, jid, guild)))
 }
 
 /// The member at `place` goes out of the party `number`, and all members hear
@@ -221,7 +223,7 @@ fn tell_changes(world: &mut World) {
         let players = world.players().map(|(_, p)| (p.character.id, p));
         let players: BTreeMap<u32, &Player> = players.collect();
         for party in open.values_mut() {
-            party.catch_up(&players, &mut news);
+            party.catch_up(world, &players, &mut news);
         }
     }
     world.state_mut::<Parties>().open = open;
@@ -316,6 +318,7 @@ impl Party {
     /// in the game by their ids in the store.
     fn catch_up(
         &mut self,
+        world: &World,
         players: &BTreeMap<u32, &Player>,
         news: &mut Vec<(Vec<SessionId>, PartyUpdate)>,
     ) {
@@ -325,7 +328,8 @@ impl Party {
             let Some(player) = players.get(&member.character) else {
                 continue;
             };
-            for part in member.catch_up(player) {
+            let guild = guild::name_of(world, member.character);
+            for part in member.catch_up(player, guild) {
                 let others = present.iter().filter(|(jid, _)| *jid != member.jid);
                 let change = PartyUpdate {
                     member_id: Some(member.jid),
