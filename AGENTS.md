@@ -53,10 +53,10 @@ extra cargo invocation with different flags or features can mean another full Be
   `cargo test -p client --bin client <filter>`). `cargo check` is fine for a quick type check,
   but its output is not reused by `cargo build`/`cargo test`, so do not alternate the two.
 - `make gate small` is the gate for every commit (`cargo check --workspace`, ratchets,
-  provenance, layers). Run `make gate full` **once**, before opening the PR: it is `make ci`
-  plus the two live smokes, it quotes every part's output, and it adds a line to `stand.tsv`.
-  It is a heavy run: start it inside the machine lock. `make gate db` runs the Postgres tests.
-  `make ci` stays as it was. If a gate fails, re-run only the failing step
+  provenance, layers, features). Run `make gate full` **once**, before opening the PR: it is
+  `make ci` plus the two live smokes, it quotes every part's output, and it adds a line to
+  `stand.tsv`. It is a heavy run: start it inside the machine lock. `make gate db` runs the
+  Postgres tests. `make ci` stays as it was. If a gate fails, re-run only the failing step
   (`make warnings`, `make test`, …) while fixing.
 - Do not add `--release`, `--all-features` or extra feature flags to routine runs: each
   combination is a separate full build of Bevy.

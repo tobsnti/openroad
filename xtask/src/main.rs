@@ -1,21 +1,48 @@
 //! Repository tasks. `cargo xtask layers` checks the crate layers in
-//! `xtask/layers.toml` against `cargo metadata`.
+//! `xtask/layers.toml` against `cargo metadata`, `cargo xtask features` what the
+//! server's features use of each other.
 
+mod features;
 mod layers;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("layers") => layers_task(args.collect()),
+        Some("features") => features_task(),
         _ => {
             eprintln!(
-                "usage: cargo xtask layers [--layers <layers.toml>] [--metadata <metadata.json>]"
+                "usage: cargo xtask layers [--layers <layers.toml>] [--metadata <metadata.json>]\n       cargo xtask features"
             );
             ExitCode::from(2)
         }
+    }
+}
+
+fn features_task() -> ExitCode {
+    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../server/src"));
+    let read = |file: &Path| std::fs::read_to_string(root.join(file)).ok();
+    match features::check(read, features::BACKWARD) {
+        Ok(report) => tell(&report.summary(), &report.problems),
+        Err(e) => {
+            eprintln!("features: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn tell(summary: &str, problems: &[String]) -> ExitCode {
+    println!("{summary}");
+    for p in problems {
+        println!("  {p}");
+    }
+    if problems.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
@@ -34,17 +61,7 @@ fn layers_task(args: Vec<String>) -> ExitCode {
         }
     }
     match run_layers(&layers_file, metadata_file) {
-        Ok(report) => {
-            println!("{}", report.summary());
-            if report.problems.is_empty() {
-                ExitCode::SUCCESS
-            } else {
-                for p in &report.problems {
-                    println!("  {p}");
-                }
-                ExitCode::FAILURE
-            }
-        }
+        Ok(report) => tell(&report.summary(), &report.problems),
         Err(e) => {
             eprintln!("layers: {e}");
             ExitCode::from(2)

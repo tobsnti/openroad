@@ -13,6 +13,11 @@ The folder's files are private. What another module may use is named in `api.rs`
 (`features/npc/api.rs`), and the world, the sight and the other parts of the server that
 are no feature use nothing of a feature.
 
+One feature uses another only through that one's `api`, and the uses do not go round in a
+circle. `make features` checks both. The three uses that close a circle today are listed in
+`xtask/src/features.rs`, and the list only gets shorter. Where a feature would use one that
+already needs it, a hook of the registrar or a type of the core takes the place of the use.
+
 ## How a module registers its handlers
 
 1. Write the handler. The type of its third parameter is the packet, and the packet fixes
