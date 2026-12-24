@@ -31,7 +31,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, question};
+use crate::{casting, mount, question};
 
 fn register(r: &mut Registrar) {
     berserk::register(r);
@@ -47,6 +47,7 @@ fn register(r: &mut Registrar) {
     login::register(r);
     loot::register(r);
     monster::register(r);
+    mount::register(r);
     movement::register(r);
     npc::register(r);
     party::register(r);

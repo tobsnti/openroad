@@ -299,6 +299,17 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
 - It is called for whoever comes near later. A client that sees the character already hears
   of a change from the module's own packets.
 
+## What a character rides
+
+`world.mount(uid)` is what a character sits on (`server/src/mount.rs`): an entity of its own
+for the clients, with a unique id, a model and HP. It has no place, because it is always
+where its rider is.
+
+- Whoever is shown the rider is shown the mount first, and both are taken back together.
+- In the saddle the mount walks. A frame about a character's way or its speed names
+  `world.mover(uid)`: the mount, or the character itself.
+- `movement::api::update_speeds` follows a change of the mount.
+
 ## Asking another player
 
 Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer

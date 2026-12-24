@@ -1,0 +1,55 @@
+//! What a character rides: an entity of its own for the clients, with a unique
+//! id, a model and HP. It is there only under its rider and always where that
+//! one is, so it has no place and no walk.
+//!
+//! Idea: who calls a mount is up to a feature. But the sight shows it, and every
+//! frame about its rider's way names it, so what is ridden is kept here.
+
+use std::collections::BTreeMap;
+
+use crate::registrar::Registrar;
+use crate::world::World;
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Mounts>();
+}
+
+/// The mount of each rider, by the rider's unique id.
+#[derive(Default)]
+struct Mounts(BTreeMap<u32, Mount>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Mount {
+    pub uid: u32,
+    pub ref_id: u32,
+    pub hp: u32,
+}
+
+impl World {
+    /// What the character `uid` rides.
+    pub(crate) fn mount(&self, uid: u32) -> Option<Mount> {
+        self.state::<Mounts>().0.get(&uid).copied()
+    }
+
+    /// From here on the character `uid` rides `mount`, or nothing. For
+    /// `features/movement`, which tells everyone.
+    pub(crate) fn set_mount(&mut self, uid: u32, mount: Option<Mount>) {
+        let mounts = &mut self.state_mut::<Mounts>().0;
+        match mount {
+            Some(mount) => mounts.insert(uid, mount),
+            None => mounts.remove(&uid),
+        };
+    }
+
+    /// Whether the character `uid` is in the saddle.
+    pub(crate) fn rides(&self, uid: u32) -> bool {
+        self.mount(uid).is_some()
+    }
+
+    /// The entity that walks when the character `uid` gets about: its mount, or
+    /// itself. The frames about its way and its speed name this one
+    /// [V capture, peer vSRO].
+    pub(crate) fn mover(&self, uid: u32) -> u32 {
+        self.mount(uid).map_or(uid, |mount| mount.uid)
+    }
+}
