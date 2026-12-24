@@ -108,7 +108,7 @@ fn started(
     store.add_account("admin", "secret", vec![hero()]);
     let store = Arc::new(store);
     let mut refdata = RefData::default();
-    let mut row = vec![String::from("0"); 48];
+    let mut row = vec![String::from("0"); 105];
     // A player's model (type ids 1/1) with its walk and run speeds.
     (row[1], row[9], row[10], row[46], row[47]) = (
         "1907".into(),
@@ -117,7 +117,7 @@ fn started(
         "16".into(),
         "50".into(),
     );
-    refdata.add_characters(&row.join("\t"));
+    refdata.add_characters(&row.join("\t")).unwrap();
     let world = World::new(store.clone(), refdata);
     let running =
         start(config, world, store.clone(), |_, _| {}, notice).expect("the server starts");

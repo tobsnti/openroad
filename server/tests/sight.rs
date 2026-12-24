@@ -72,7 +72,7 @@ fn world() -> (World, Arc<MemoryStore>) {
 
 /// The model 1907: a player's (type ids 1/1), with its walk and run speeds.
 fn model_row() -> String {
-    let mut row = vec![String::from("0"); 48];
+    let mut row = vec![String::from("0"); 105];
     (row[1], row[9], row[10], row[46], row[47]) = (
         "1907".into(),
         "1".into(),
@@ -97,8 +97,8 @@ fn item_rows() -> String {
 
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
-    refdata.add_characters(&model_row());
-    refdata.add_items(&item_rows());
+    refdata.add_characters(&model_row()).unwrap();
+    refdata.add_items(&item_rows()).unwrap();
     refdata
 }
 
@@ -228,8 +228,8 @@ fn a_spawn_shows_the_items_the_character_wears() {
     let (a, _) = enter(&mut shard, "a", "Hero");
     enter(&mut shard, "b", "Kiro");
     let to_a = opcodes(&mut shard.0, a);
-    let characters = CharacterData::parse_shard(&model_row());
-    let items = ItemData::parse_shard(&item_rows());
+    let characters = CharacterData::parse_shard(&model_row()).unwrap();
+    let items = ItemData::parse_shard(&item_rows()).unwrap();
     let client = SpawnTables {
         characters: Some(&characters),
         items: Some(&items),

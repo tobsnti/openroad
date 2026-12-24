@@ -239,13 +239,13 @@ mod tests {
 
     /// An itemdata row carrying just the type tuple and the raw col-94 reach.
     fn row(tids: (u32, u32, u32, u32), reach: &str) -> ItemDataRow {
-        let mut fields = vec![String::new(); 95];
+        let mut fields = vec![String::from("0"); 161];
         fields[9] = tids.0.to_string();
         fields[10] = tids.1.to_string();
         fields[11] = tids.2.to_string();
         fields[12] = tids.3.to_string();
         fields[94] = String::from(reach);
-        ItemDataRow(fields)
+        crate::assets::textdata::test_row(fields)
     }
 
     fn item_data() -> ClientItemData {

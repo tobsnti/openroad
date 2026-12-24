@@ -28,7 +28,7 @@ const SLOT: u8 = 14;
 /// The scroll's itemdata row as far as the server reads it: TypeID 3/3/3/1,
 /// `Param1` 30000 and `RESURRECT` beside `Param3`.
 fn scroll_row() -> String {
-    let mut row = vec![String::from("0"); 126];
+    let mut row = vec![String::from("0"); 161];
     (row[0], row[1], row[2]) = ("1".into(), SCROLL.to_string(), "SCROLL".into());
     for (at, tid) in [(9, "3"), (10, "3"), (11, "3"), (12, "1")] {
         row[at] = tid.into();
@@ -42,17 +42,21 @@ fn scroll_row() -> String {
 fn entered() -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
     let model = |id: u32, tid: [&str; 3], speeds: [&str; 2]| {
-        let mut row = vec![String::from("0"); 60];
+        let mut row = vec![String::from("0"); 105];
         (row[1], row[9], row[10], row[11]) =
             (id.to_string(), tid[0].into(), tid[1].into(), tid[2].into());
         (row[46], row[47]) = (speeds[0].into(), speeds[1].into());
         row.join("\t")
     };
-    refdata.add_characters(&model(1907, ["1", "1", "0"], ["16", "50"]));
-    refdata.add_characters(&model(2031, ["1", "2", "2"], ["0", "0"]));
+    refdata
+        .add_characters(&model(1907, ["1", "1", "0"], ["16", "50"]))
+        .unwrap();
+    refdata
+        .add_characters(&model(2031, ["1", "2", "2"], ["0", "0"]))
+        .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     refdata.add_teleports([TELEPORTERS, "", ""]).unwrap();
-    refdata.add_items(&scroll_row());
+    refdata.add_items(&scroll_row()).unwrap();
     let hero = Character {
         id: 0,
         name: "Hero".to_owned(),

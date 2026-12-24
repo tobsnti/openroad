@@ -61,7 +61,7 @@ fn hero() -> Character {
 /// id and speeds, at the columns the game's table has them
 /// (`docs/formats/textdata-characterdata.md` §3).
 fn character_row(ref_id: u32, walk: f32, run: f32) -> String {
-    let mut cols = vec![String::from("0"); 48];
+    let mut cols = vec![String::from("0"); 105];
     (cols[1], cols[9], cols[10]) = (ref_id.to_string(), "1".into(), "1".into());
     (cols[46], cols[47]) = (walk.to_string(), run.to_string());
     cols.join("\t")
@@ -74,7 +74,9 @@ fn admitted() -> (World, u32) {
     store.add_account("admin", "secret", vec![hero()]);
     let account = login(&store, "admin", "secret").expect("the seeded password logs in");
     let mut refdata = RefData::default();
-    refdata.add_characters(&character_row(hero().ref_id, 16.0, 50.0));
+    refdata
+        .add_characters(&character_row(hero().ref_id, 16.0, 50.0))
+        .unwrap();
     let mut world = World::new(Arc::new(store), refdata);
     let ticket = world
         .admit(account, "admin", vec![hero()], Storage::default())
@@ -255,7 +257,9 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
 /// (48 to 59) and an avatar flag, as the user's itemdata has them.
 fn refdata_with_items() -> RefData {
     let mut refdata = RefData::default();
-    refdata.add_characters(&character_row(hero().ref_id, 16.0, 50.0));
+    refdata
+        .add_characters(&character_row(hero().ref_id, 16.0, 50.0))
+        .unwrap();
     for (id, code, tid, durability) in [
         (3632, "ITEM_CH_SWORD_01_A_DEF", [3, 1, 6, 2], (62, 76)),
         (3637, "ITEM_CH_M_HEAVY_01_BA_A_DEF", [3, 1, 3, 3], (48, 59)),
@@ -267,7 +271,9 @@ fn refdata_with_items() -> RefData {
         ),
         (4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], (0, 0)),
     ] {
-        refdata.add_items(&item_row(id, code, tid, durability));
+        refdata
+            .add_items(&item_row(id, code, tid, durability))
+            .unwrap();
     }
     refdata
 }
@@ -406,7 +412,7 @@ fn a_character_whose_model_is_no_players_is_refused() {
         .map(String::from)
         .collect();
     (npc[10], npc[11]) = ("2".into(), "2".into());
-    refdata.add_characters(&npc.join("\t"));
+    refdata.add_characters(&npc.join("\t")).unwrap();
     let mut world = World::new(Arc::new(store), refdata);
     let ticket = world
         .admit(account, "admin", vec![hero()], Storage::default())
@@ -506,7 +512,9 @@ fn the_consignment_listing_is_empty() {
 #[test]
 fn the_lobby_and_the_join_use_the_characters_of_the_ticket() {
     let mut refdata = RefData::default();
-    refdata.add_characters(&character_row(hero().ref_id, 16.0, 50.0));
+    refdata
+        .add_characters(&character_row(hero().ref_id, 16.0, 50.0))
+        .unwrap();
     let mut world = World::new(Arc::new(MemoryStore::default()), refdata);
     let ticket = world
         .admit(AccountId(1), "admin", vec![hero()], Storage::default())

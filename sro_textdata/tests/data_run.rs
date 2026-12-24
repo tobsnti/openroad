@@ -10,8 +10,14 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use sro_textdata::characterdata::CharacterDataRow;
+use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::leveldata::Level;
 use sro_textdata::npcpos::NpcPos;
+use sro_textdata::shops::{
+    PackageItemRow, PackagePriceRow, ShopGoodsRow, ShopGroupRow, ShopGroupStoreRow, ShopTabRow,
+    StoreTabGroupRow,
+};
 use sro_textdata::siegefortress::Fortress;
 use sro_textdata::skilldata::SkillDataRow;
 use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
@@ -57,7 +63,7 @@ fn every_textdata_file_reads() {
             cells += Fields::new(line).len();
         }
     }
-    let tables: [fn(&Path, &mut Vec<String>); 7] = [
+    let tables: [fn(&Path, &mut Vec<String>); 16] = [
         check::<NpcPos>,
         check::<Fortress>,
         check::<Level>,
@@ -65,6 +71,15 @@ fn every_textdata_file_reads() {
         check::<TeleportLinkRow>,
         check::<GateBuildingRow>,
         check::<SkillDataRow>,
+        check::<CharacterDataRow>,
+        check::<ItemDataRow>,
+        check::<ShopGroupRow>,
+        check::<ShopGroupStoreRow>,
+        check::<StoreTabGroupRow>,
+        check::<ShopTabRow>,
+        check::<ShopGoodsRow>,
+        check::<PackageItemRow>,
+        check::<PackagePriceRow>,
     ];
     for check in tables {
         check(dir, &mut errors);

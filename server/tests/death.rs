@@ -66,7 +66,7 @@ fn entered() -> (World, SessionId, SessionId, u32) {
 /// [`entered`], Hero with `hp`.
 fn entered_with(hp: u32) -> (World, SessionId, SessionId, u32) {
     let mut refdata = RefData::default();
-    let mut row = vec![String::from("0"); 60];
+    let mut row = vec![String::from("0"); 105];
     (row[1], row[9], row[10], row[11], row[46], row[47]) = (
         "1907".into(),
         "1".into(),
@@ -75,7 +75,7 @@ fn entered_with(hp: u32) -> (World, SessionId, SessionId, u32) {
         "16".into(),
         "50".into(),
     );
-    refdata.add_characters(&row.join("\t"));
+    refdata.add_characters(&row.join("\t")).unwrap();
     refdata.add_teleports([GATE, "", ""]).unwrap();
     let mut store = MemoryStore::default();
     let hero = Character {
