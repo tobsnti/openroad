@@ -3,9 +3,10 @@
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
+use super::ground::KEPT;
 use super::roll::roll;
 use crate::features::party::api as party;
-use crate::placed::GroundItem;
+use crate::placed::{GroundItem, Owner};
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::store::Position;
@@ -47,8 +48,7 @@ fn drop_loot(world: &mut World, uid: u32) {
     };
     let (ref_id, at) = (monster.ref_id, monster.position);
     let groups = party::groups(world, &monster.hurt_by);
-    let killer = groups.first().and_then(|group| world.player(group.best));
-    let Some(owner) = killer.map(|player| player.character.id) else {
+    let Some(jid) = groups.first().and_then(|group| world.jid(group.best)) else {
         return;
     };
     let Some(data) = world.refdata().monster(ref_id) else {
@@ -62,7 +62,10 @@ fn drop_loot(world: &mut World, uid: u32) {
             ref_id,
             amount,
             position: near(world.chance(), at),
-            owner,
+            owner: Some(Owner {
+                jid,
+                until: world.steps() + KEPT,
+            }),
             dropper: uid,
             decays: world.steps() + u64::from(decay_ms) * STEPS_PER_SECOND / 1000,
         };

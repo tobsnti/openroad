@@ -393,6 +393,11 @@ impl World {
         self.ground.get(&uid)
     }
 
+    /// For the loot.
+    pub(crate) fn ground_item_mut(&mut self, uid: u32) -> Option<&mut GroundItem> {
+        self.ground.get_mut(&uid)
+    }
+
     pub(crate) fn remove_monster(&mut self, uid: u32) {
         if let Some(m) = self.monsters.remove(&uid) {
             let placed = self.placed_in.entry(m.position.region).or_default();
@@ -844,6 +849,17 @@ impl World {
     pub(crate) fn session_of(&self, uid: u32) -> Option<SessionId> {
         let session = self.players.get(&uid)?.session;
         self.uid(session).is_ok().then_some(session)
+    }
+
+    /// The JID of the character `uid`, in the game: its account's id, as its own
+    /// record tells its client (`features/travel`). The captured JIDs are the
+    /// peer's small account numbers [V capture, peer vSRO]. For the party and
+    /// the loot.
+    pub(crate) fn jid(&self, uid: u32) -> Option<u32> {
+        match self.phase(self.session_of(uid)?)? {
+            Phase::Game { account, .. } => Some(account.0),
+            _ => None,
+        }
     }
 
     /// Whether a return scroll works on the character `uid`. For the logout and

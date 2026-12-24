@@ -25,14 +25,14 @@ pub(crate) fn add_piles(refdata: &mut RefData) {
     }
 }
 
-/// `amount` gold falls to the ground at (`x`, `z`) of the characters' region;
-/// the unique id of the pile.
+/// `amount` gold, kept for nobody, falls to the ground at (`x`, `z`) of the
+/// characters' region; the unique id of the pile.
 pub(crate) fn drop_pile(world: &mut World, amount: u32, x: f32, z: f32) -> u32 {
     let pile = world.place_ground_item(GroundItem {
         ref_id: 1,
         amount,
         position: character("", x, z).position,
-        owner: 1,
+        owner: None,
         dropper: 0,
         decays: world.steps() + LIES,
     });

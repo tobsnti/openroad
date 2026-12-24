@@ -1,19 +1,16 @@
 //! Picking an item up from the ground. For now such an item is a pile of gold.
-//! Any character may pick it up, a deliberate simplification (decision 0021
-//! E4): how long a pile is kept for its owner is decided with the party.
 
 use std::f32::consts::TAU;
 
 use bytes::Bytes;
 use packets::agent::ingame::CharacterPointsUpdate;
-use packets::agent::inventory::{
-    InventoryOperationResponse, InventoryOperationResult, PlayerPickupAnimation,
-};
+use packets::agent::inventory::{InventoryOperationResult, PlayerPickupAnimation};
 use packets::Packet;
 
 use crate::features::combat::api as combat;
+use crate::features::inventory::api as inventory;
 use crate::features::movement::api::approach;
-use crate::placed::GroundItem;
+use crate::placed::{GroundItem, Owner};
 use crate::registrar::Registrar;
 use crate::store::Position;
 use crate::tick::Stage;
@@ -27,12 +24,16 @@ pub(super) fn register(r: &mut Registrar) {
 }
 
 /// Each step: who is to pick an item up goes for it, until it has the item or
-/// the item is gone.
+/// is refused it. Its client is told which (0xB034) and then that the action
+/// is over (`02 00`), after a refusal too (115 of 115) [V capture, peer vSRO].
 fn step(world: &mut World) {
     for (uid, item) in combat::pickers(world) {
-        if fetch(world, uid, item) {
-            combat::picked(world, uid);
-        }
+        let Some(done) = fetch(world, uid, item) else {
+            continue;
+        };
+        let session = world.player(uid).expect("a picker is a player").session;
+        world.send(session, inventory::answer(done));
+        combat::picked(world, uid);
     }
 }
 
@@ -47,34 +48,50 @@ const PICK_STOP: f32 = 1.9;
 /// [V capture, peer vSRO].
 const GOLD_SLOT: u8 = 0xFE;
 
-/// A step of character `uid` on its way to the item `item`: it walks there, or
-/// picks the item up. Whether that is over, as it also is when the item went
-/// meanwhile.
-fn fetch(world: &mut World, uid: u32, item: u32) -> bool {
+// Why a pickup is refused [F OpenVSRO, 3fd41c714].
+/// There is no such item. The vSRO server said so 115 times
+/// [V capture, peer vSRO].
+const NO_SUCH_ITEM: u16 = 3;
+/// It is kept for another player.
+const KEPT_FOR_ANOTHER: u16 = 0x1812;
+
+/// A step of character `uid` on its way to the item `item`: `None` while it
+/// walks there, then what it picked up, or the code of the refusal. An item
+/// that its client was not shown is not there for it.
+fn fetch(world: &mut World, uid: u32, item: u32) -> Option<Result<InventoryOperationResult, u16>> {
     let player = world.player(uid).expect("a picker is a player");
-    let here = player.character.position;
+    let (session, here) = (player.session, player.character.position);
     if player.walk.is_some() {
-        return false;
+        return None;
     }
-    let Some(&pile) = world.ground_item(item) else {
-        return true;
+    let shown = world.knows(session, item);
+    let Some(&pile) = world.ground_item(item).filter(|_| shown) else {
+        return Some(Err(NO_SUCH_ITEM));
     };
-    let reached = distance(here, pile.position) <= PICK_REACH;
-    if reached {
-        pick_up(world, uid, item, pile);
-    } else {
+    if distance(here, pile.position) > PICK_REACH {
         approach(world, uid, pile.position, PICK_STOP);
+        return None;
     }
-    reached
+    if is_kept_from(world, uid, pile.owner) {
+        return Some(Err(KEPT_FOR_ANOTHER));
+    }
+    Some(Ok(pick_up(world, uid, item, pile)))
+}
+
+/// Whether an item of `owner` is kept from the character `uid`: it is another
+/// player's, who is in the game [F OpenVSRO, 3fd41c714]. The original also
+/// lets the owner's party have it if that shares its items.
+fn is_kept_from(world: &World, uid: u32, owner: Option<Owner>) -> bool {
+    let owns = |uid| owner.is_some_and(|owner| world.jid(uid) == Some(owner.jid));
+    !owns(uid) && world.players().any(|(other, _)| owns(other))
 }
 
 /// Character `uid` picks up the gold of pile `item`. As from the vSRO server
 /// (73 gold pickups) [V capture, peer vSRO], its client is told the new total
 /// (0x304E 1) first; the clients that know the pile see it go (0x3016), those
 /// that know the character see it bend down (0x3036, facing the pile), and its
-/// client is told the pickup (0xB034 `01 06 FE <amount>`); the end of the
-/// action (`02 00`) follows.
-fn pick_up(world: &mut World, uid: u32, item: u32, pile: GroundItem) {
+/// client is told the pickup (0xB034 `01 06 FE <amount>`), which this returns.
+fn pick_up(world: &mut World, uid: u32, item: u32, pile: GroundItem) -> InventoryOperationResult {
     let player = world.player_mut(uid).expect("a picker is a player");
     player.character.gold += u64::from(pile.amount);
     let character = &player.character;
@@ -94,15 +111,10 @@ fn pick_up(world: &mut World, uid: u32, item: u32, pile: GroundItem) {
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::PlayerPickupAnimation(bend));
-    let picked = InventoryOperationResponse {
-        result: 1,
-        operation: Some(InventoryOperationResult::Pickup {
-            slot: GOLD_SLOT,
-            tail: Bytes::copy_from_slice(&pile.amount.to_le_bytes()),
-        }),
-        error: None,
-    };
-    world.send(session, Packet::InventoryOperationResponse(picked));
+    InventoryOperationResult::Pickup {
+        slot: GOLD_SLOT,
+        tail: Bytes::copy_from_slice(&pile.amount.to_le_bytes()),
+    }
 }
 
 /// Which way a character at `from` faces `to`, in 256ths of a turn from +x
