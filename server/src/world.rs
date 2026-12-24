@@ -393,6 +393,11 @@ impl World {
         self.ground.get(&uid)
     }
 
+    /// For the loot.
+    pub(crate) fn ground_item_mut(&mut self, uid: u32) -> Option<&mut GroundItem> {
+        self.ground.get_mut(&uid)
+    }
+
     pub(crate) fn remove_monster(&mut self, uid: u32) {
         if let Some(m) = self.monsters.remove(&uid) {
             let placed = self.placed_in.entry(m.position.region).or_default();
@@ -846,6 +851,17 @@ impl World {
         self.uid(session).is_ok().then_some(session)
     }
 
+    /// The JID of the character `uid`, in the game: its account's id, as its own
+    /// record tells its client (`features/travel`). The captured JIDs are the
+    /// peer's small account numbers [V capture, peer vSRO]. For the party and
+    /// the loot.
+    pub(crate) fn jid(&self, uid: u32) -> Option<u32> {
+        match self.phase(self.session_of(uid)?)? {
+            Phase::Game { account, .. } => Some(account.0),
+            _ => None,
+        }
+    }
+
     /// Whether a return scroll works on the character `uid`. For the logout and
     /// the teleport service.
     pub(crate) fn scroll_works(&self, uid: u32) -> bool {
@@ -947,26 +963,27 @@ impl World {
     }
 
     /// Writes into the item log that `item` goes from the first of the two
-    /// characters to the second or the other way: `operation` is the original's
-    /// number of the deed, which the first one did. The line is written with
-    /// what the action changes. A new item gets its serial number here.
-    pub(crate) fn log_item(&mut self, operation: u8, who: (u32, u32), item: &mut Item) {
+    /// characters to the second or the other way, `None` standing for the ground:
+    /// `operation` is the original's number of the deed, which the first one did.
+    /// The line is written with what the action changes. A new item gets its
+    /// serial number here.
+    pub(crate) fn log_item(&mut self, operation: u8, who: (u32, Option<u32>), item: &mut Item) {
         self.saving.number(item);
         let what = (item.serial, item.ref_id, item.count.into());
         self.log_passed(operation, who, what);
     }
 
     /// [`World::log_item`] for gold.
-    pub(crate) fn log_gold(&mut self, operation: u8, who: (u32, u32), gold: u64) {
+    pub(crate) fn log_gold(&mut self, operation: u8, who: (u32, Option<u32>), gold: u64) {
         self.log_passed(operation, who, (0, 0, gold));
     }
 
-    fn log_passed(&mut self, operation: u8, who: (u32, u32), what: (u64, u32, u64)) {
+    fn log_passed(&mut self, operation: u8, who: (u32, Option<u32>), what: (u64, u32, u64)) {
         let id = |uid| self.players[&uid].character.id;
         self.saving.log(Passed {
             operation,
             character: id(who.0),
-            other: id(who.1),
+            other: who.1.map_or(0, id),
             serial: what.0,
             ref_id: what.1,
             amount: what.2,

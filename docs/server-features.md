@@ -14,8 +14,9 @@ The folder's files are private. What another module may use is named in `api.rs`
 are no feature use nothing of a feature.
 
 One feature uses another only through that one's `api`, and the uses do not go round in a
-circle. `make features` checks both. Where a feature would use one that already needs it, a
-hook of the registrar or a type of the core takes the place of the use.
+circle. Every feature may use `combat`, `inventory`, `movement` and `travel`; the uses of
+any other feature only become fewer. `make features` checks all of it. Where a feature may
+not use another, a hook of the registrar or a type of the core takes the place of the use.
 
 ## How a module registers its handlers
 
@@ -101,6 +102,8 @@ is another module's, so each registers `occupation` with its own values and give
 the character is not busy with it. Whether somebody else is busy a handler asks with
 `world.occupation(uid)`. The state of its body, such as untouchable, is given the same way as
 `body` and asked with `world.body_state(uid)`; whoever sees the character is shown it.
+Whether it stands, goes or sits is `movement`, which has one module: another feature asks with
+`motion` of `server/src/features/movement/api.rs`.
 
 What the client is told depends on the opcode alone (`server/data/msgfilter_antwort.tsv`):
 nothing, a code, or what the module says that handles the request

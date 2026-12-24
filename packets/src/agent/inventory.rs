@@ -76,24 +76,10 @@ pub enum InventoryOperationRequest {
     Buy(StoreBuyRequest),
     #[sro_packet(value = 9)]
     Sell(StoreSellRequest),
-    /// Drop the whole of inventory `slot` on the ground at the player's feet.
-    ///
-    /// **[U], and the weakest-sourced op in this enum.** Only skrillax's
-    /// `InventoryOperation` table names op **7** as the item drop
-    /// (`docs/net-inventory-0x7034.md:24-26`); go-sro implements neither it nor
-    /// any of the 26 further ops it merely names. Our own corpus is silent:
-    /// **191 captured C→S 0x7034 bodies carry ops 00/08/09 and nothing else**,
-    /// so this arm has never been observed on the wire.
-    ///
-    /// The body is the slot alone. A drop has no destination to name, and no
-    /// quantity — stack splitting is a separate mechanism the client does not
-    /// implement (`Inventory::apply_move` is whole-slot throughout, mirroring
-    /// go-sro's own bookkeeping).
-    ///
-    /// vSRO took `07 48` and `07 20` (2026-08-26), see
-    /// [`InventoryOperationResult::Drop`].
     #[sro_packet(value = 7)]
-    Drop { slot: u8 },
+    Drop(ItemDropRequest),
+    #[sro_packet(value = 10)]
+    DropGold(GoldDropRequest),
     #[sro_packet(value = 16)]
     PetToPet(PetBagMoveRequest),
     /// Take out of the pet bag into the character's inventory, a whole slot:
@@ -195,6 +181,19 @@ impl SubKind for InventoryMoveRequest {
     const KIND: u8 = 0;
 }
 
+/// Op 7 of 0x7034: drop the whole of inventory `slot` on the ground. The server
+/// picks the place. vSRO took `07 48` and `07 20` (2026-08-26), see
+/// [`InventoryOperationResult::Drop`] `[V capture, peer vSRO]`.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ItemDropRequest {
+    pub slot: u8,
+}
+
+impl SubKind for ItemDropRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 7;
+}
+
 /// Op 8 of 0x7034: buy `quantity` of the store good at `tab`/`slot` from the
 /// NPC store.
 #[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
@@ -274,7 +273,19 @@ impl SubKind for StorageTakeRequest {
     const KIND: u8 = 3;
 }
 
-/// Op 11 of 0x7034: take gold out of the storage (op 10 is drop-gold-to-ground).
+/// Op 10 of 0x7034: drop `amount` gold on the ground, 100,000,000 at most
+/// `[F OpenVSRO, e404152d5]`. No capture holds one.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GoldDropRequest {
+    pub amount: u64,
+}
+
+impl SubKind for GoldDropRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 10;
+}
+
+/// Op 11 of 0x7034: take gold out of the storage.
 ///
 /// **No NPC id.** The gold arm writes the `u64` and returns; the session
 /// the server books it against is the one `0x703C` opened. Op 11 itself
@@ -884,6 +895,9 @@ pub enum InventoryOperationResult {
     /// a `0x3015` ground-item spawn and a successful op-6 pickup of the same
     /// item two seconds later. The ack echoes the slot and nothing else.
     Drop { slot: u8 },
+    /// Op 10 — `amount` gold was dropped on the ground. What is left comes in a
+    /// 0x304E before it `[F OpenVSRO, e404152d5]`. No capture holds one.
+    DropGold { amount: u64 },
     /// Op 6 — an item/gold pickup landed in `slot`. The payload is
     /// type-dependent (skrillax `ItemPickupData`), kept raw with the
     /// best-effort accessors below until live captures pin it.
@@ -1139,6 +1153,17 @@ impl InventoryOperationResult {
         InventoryItem::read_with(&mut std::io::Cursor::new(buf.as_slice()), resolver).ok()
     }
 
+    /// The answer to the pickup of `item`, in the shape [`Self::pickup_item`]
+    /// reads; its slot is where the item is now. `None` when its data does not
+    /// fit its class.
+    pub fn pickup(item: &InventoryItem, resolver: &impl ItemClassResolver) -> Option<Self> {
+        let mut record = BytesMut::new();
+        item.write_with(&mut record, resolver)?;
+        let slot = record.get_u8();
+        let tail = record.freeze();
+        Some(InventoryOperationResult::Pickup { slot, tail })
+    }
+
     /// Pickup of a (non-gold) item, parsed into a full [`InventoryItem`].
     ///
     /// The payload after the slot is `rent, ref_id, content` — the exact tail
@@ -1221,6 +1246,9 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                 }
             }
             7 if value.len() >= 3 => InventoryOperationResult::Drop { slot: value[2] },
+            10 if value.len() >= 10 => InventoryOperationResult::DropGold {
+                amount: u64::from_le_bytes(value[2..10].try_into().unwrap()),
+            },
             6 if value.len() >= 3 => InventoryOperationResult::Pickup {
                 slot: value[2],
                 tail: value.slice(3..),
@@ -1372,6 +1400,10 @@ impl From<InventoryOperationResponse> for Bytes {
             Some(InventoryOperationResult::Drop { slot }) => {
                 buf.put_u8(7);
                 buf.put_u8(slot);
+            }
+            Some(InventoryOperationResult::DropGold { amount }) => {
+                buf.put_u8(10);
+                buf.put_u64_le(amount);
             }
             Some(InventoryOperationResult::Pickup { slot, tail }) => {
                 buf.put_u8(6);
@@ -2151,6 +2183,22 @@ mod tests {
             response.operation,
             Some(InventoryOperationResult::Drop { slot: 0x20 })
         );
+        assert_eq!(Bytes::from(response), bytes);
+    }
+
+    /// Op 10, both ways: the amount as a u64, like the other gold ops
+    /// `[F OpenVSRO, e404152d5]`.
+    #[test]
+    fn a_gold_drop_and_its_ack_name_the_amount() {
+        let request = InventoryOperationRequest::DropGold(GoldDropRequest { amount: 1000 });
+        let bytes: Bytes = request.clone().into();
+        assert_eq!(bytes[..], [0x0A, 0xE8, 0x03, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(InventoryOperationRequest::try_from(bytes).unwrap(), request);
+
+        let bytes = Bytes::from_static(&[0x01, 0x0A, 0xE8, 0x03, 0, 0, 0, 0, 0, 0]);
+        let response = InventoryOperationResponse::try_from(bytes.clone()).unwrap();
+        let dropped = InventoryOperationResult::DropGold { amount: 1000 };
+        assert_eq!(response.operation, Some(dropped));
         assert_eq!(Bytes::from(response), bytes);
     }
 

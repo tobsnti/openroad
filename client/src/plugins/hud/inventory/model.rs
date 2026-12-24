@@ -336,6 +336,8 @@ pub fn on_inventory_operation_response(
                     inventory.take_slot(*slot);
                 }
             }
+            // The gold left arrives via 0x304E right before this.
+            (Some(InventoryOperationResult::DropGold { .. }), _) => {}
             (Some(op @ InventoryOperationResult::Pickup { .. }), _) => {
                 if let Some(amount) = op.pickup_gold() {
                     // Gold is NOT applied here: the server sends the

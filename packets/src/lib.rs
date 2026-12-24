@@ -322,8 +322,8 @@ packets! {
     0x300C => NoticeUpdate { s2c },
 
     // Entity events (docs/net-entity-events-0x3011.md). Only the two with
-    // evidence are wired: 0x3011 is source- and capture-verified, 0x304D rests
-    // on a single capture. Their sibling 0x305C names an item and is wired with
+    // evidence are wired: 0x3011 is source- and capture-verified, 0x304D is
+    // capture-verified. Their sibling 0x305C names an item and is wired with
     // item use below. 0x3091 EMOTE_USE is wired below in the inbound/outbound
     // sections: it is aliased in both directions AND carries a different body
     // each way, which is exactly what those sections are for.

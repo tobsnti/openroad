@@ -1,6 +1,7 @@
-//! What a killed monster leaves behind: what falls ([`roll`]) and for whom
-//! ([`drop`]), how long it lies ([`ground`]) and how a character picks it up
-//! ([`pickup`]).
+//! What lies on the ground: what a killed monster leaves behind, which is what
+//! falls ([`roll`]) and for whom ([`drop`]), and what a character throws away
+//! ([`throw`]); how it gets there and how long it lies ([`ground`]), and how a
+//! character picks it up ([`pickup`]).
 //!
 //! No other feature calls this one. It is told of a kill
 //! ([`Registrar::on_kill`]), and asks the fight, which owns the request
@@ -12,6 +13,7 @@ mod pickup;
 mod roll;
 #[cfg(test)]
 mod tests;
+mod throw;
 
 use crate::registrar::Registrar;
 
@@ -19,4 +21,5 @@ pub(crate) fn register(r: &mut Registrar) {
     drop::register(r);
     ground::register(r);
     pickup::register(r);
+    throw::register(r);
 }

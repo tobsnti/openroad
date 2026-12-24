@@ -14,6 +14,7 @@ use super::attack::{seeing_both, SWING_WORD};
 use super::damage::{self, Dice};
 use super::wear::{self, Hits};
 use super::{death, penalty, stance};
+use crate::features::movement::api::rise;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage};
@@ -128,12 +129,14 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
     (ActionKind::Attack { damage }, dealt, counted)
 }
 
-/// After hits that `dealt` damage to character `uid`: it is in a fight, what it
+/// After hits that `dealt` damage to character `uid`: it gets up if it sits,
+/// even if they dealt none [F OpenVSRO, e404152d5], and is in a fight; what it
 /// wears may lose a point, then its client, and no other, is told its HP
 /// (0x3057), or it dies (3 of 3) [V capture, peer vSRO], which costs it EXP
 /// ([`penalty`]). That it is told so before its death is [U]; both came in the
 /// same millisecond (3 of 3).
 fn hurt(world: &mut World, uid: u32, dealt: u32, counted: Hits) {
+    rise(world, uid);
     stance::engage(world, uid);
     wear::armour(world, uid, counted);
     let player = world.player(uid).expect("it was hit");

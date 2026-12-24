@@ -101,6 +101,18 @@ pub(crate) fn actions(world: &World, uid: u32) -> u8 {
     })
 }
 
+/// Whether `uid` is in the middle of a cast: its hits are still to land, or a
+/// step of its chain is still to come. A swing is none [F OpenVSRO, e404152d5].
+pub(crate) fn casts(world: &World, uid: u32) -> bool {
+    let fighter = world.state::<Fighters>().0.get(&uid);
+    let Some(attack) = fighter.and_then(|f| f.attack) else {
+        return false;
+    };
+    let skill = attack.skill.filter(|_| attack.swing_ends.is_some());
+    let skill = skill.and_then(|id| resolve(world, uid, Some(id)));
+    attack.hits_at.is_some() || skill.is_some_and(|skill| skill.chain.is_some())
+}
+
 /// Character `uid` does no more what its client asked for, which is not told.
 pub(crate) fn stop(world: &mut World, uid: u32) {
     let f = fighter(world, uid);
@@ -155,11 +167,11 @@ const NO_TARGET: u16 = 0x3006;
 /// skill is answered `01 01` and runs, or waits as `01 02` behind a running
 /// attack; a skill may be refused first ([`casting::refusal`]), and either
 /// when it starts ([`refusal_at_start`]).
-/// Picking up an item on the ground the client knows is answered the same way
-/// and run by who asks for the [`pickers`]; a learned imbue is cast by
-/// [`buff::cast`]. A cancel ends either with `02 00`, twice while a swing runs
-/// (4 of 4 cancels during a swing, 3 of 3 outside one) [V capture, peer vSRO].
-/// Other actions are not handled yet.
+/// Picking up an item is answered the same way, even one that is not there
+/// (115 of 115) [V capture, peer vSRO], and run by who asks for the
+/// [`pickers`]; a learned imbue is cast by [`buff::cast`]. A cancel ends either
+/// with `02 00`, twice while a swing runs (4 of 4 cancels during a swing, 3 of
+/// 3 outside one) [V capture, peer vSRO]. Other actions are not handled yet.
 fn request(
     world: &mut World,
     session: SessionId,
@@ -184,9 +196,6 @@ fn request(
         ObjectActionRequest::Execute(ActionCommand::Pickup(ActionTarget::Entity {
             unique_id: item,
         })) => {
-            if world.ground_item(item).is_none() || !world.knows(session, item) {
-                return Err(Reason::NotHandled);
-            }
             let f = fighter(world, uid);
             f.pickup = Some(item);
             let queue_len = if f.attack.is_some() {

@@ -1,6 +1,7 @@
 //! The feature check (ADR 0016, decision 2): a module under
-//! `server/src/features` uses another only through that one's `api`, and the
-//! uses do not go round in a circle.
+//! `server/src/features` uses another only through that one's `api`, the uses
+//! do not go round in a circle, and those outside the [`FOUNDATION`] only become
+//! fewer.
 //!
 //! The files are read as tokens: a comment or a string is no use, and a path is
 //! one wherever it stands, in a macro too. What is under `#[cfg(test)]` is left
@@ -11,10 +12,19 @@ use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
+/// What every feature may use. ADR 0016 names these, and only a decision there
+/// changes them.
+const FOUNDATION: [&str; 4] = ["combat", "inventory", "movement", "travel"];
+
+/// How many uses there are outside the [`FOUNDATION`]. Who needs a new one takes
+/// a hook of the registrar or a type of the core instead.
+pub const OTHER_USES: usize = 6;
+
 pub struct Report {
     pub problems: Vec<String>,
     features: usize,
     uses: usize,
+    others: usize,
 }
 
 impl Report {
@@ -24,8 +34,11 @@ impl Report {
         } else {
             "FAILED"
         };
-        let (features, uses) = (self.features, self.uses);
-        format!("features: {state} ({features} features, {uses} uses between them)")
+        let (features, uses, others) = (self.features, self.uses, self.others);
+        format!(
+            "features: {state} ({features} features, {uses} uses between them, \
+             {others} outside the foundation)"
+        )
     }
 }
 
@@ -38,8 +51,8 @@ struct Found {
 }
 
 /// Checks the features that `features/mod.rs` names. `read` gives a file under
-/// `server/src`, if there is one.
-pub fn check(read: impl Fn(&Path) -> Option<String>) -> Result<Report, String> {
+/// `server/src`, if there is one; `other_uses` is [`OTHER_USES`].
+pub fn check(read: impl Fn(&Path) -> Option<String>, other_uses: usize) -> Result<Report, String> {
     let mut found = Found::default();
     let mut modules = vec![vec!["features".to_owned()]];
     while let Some(module) = modules.pop() {
@@ -62,10 +75,22 @@ pub fn check(read: impl Fn(&Path) -> Option<String>) -> Result<Report, String> {
     }
     let mut problems = std::mem::take(&mut found.problems);
     problems.extend(circles(&found.uses));
+    let others = outside_the_foundation(&found.uses);
+    match others.len() {
+        n if n > other_uses => problems.push(format!(
+            "{n} uses outside the foundation, {other_uses} allowed: {}",
+            others.join(", ")
+        )),
+        n if n < other_uses => problems.push(format!(
+            "{n} uses outside the foundation: lower OTHER_USES from {other_uses} to that"
+        )),
+        _ => {}
+    }
     Ok(Report {
         problems,
         features: found.features.len(),
         uses: found.uses.len(),
+        others: others.len(),
     })
 }
 
@@ -202,6 +227,14 @@ fn rest_of_item(tokens: &[TokenTree]) -> usize {
     end.map_or(tokens.len(), |end| end + 1)
 }
 
+fn outside_the_foundation(uses: &BTreeMap<(String, String), String>) -> Vec<String> {
+    let others = uses
+        .iter()
+        .filter(|((_, to), _)| !FOUNDATION.contains(&&to[..]));
+    let told = others.map(|((from, to), place)| format!("{from} -> {to} ({place})"));
+    told.collect()
+}
+
 fn circles(uses: &BTreeMap<(String, String), String>) -> Vec<String> {
     let all: BTreeSet<(&str, &str)> = uses.keys().map(|(a, b)| (&a[..], &b[..])).collect();
     let mut circles = BTreeSet::new();
@@ -249,15 +282,16 @@ mod tests {
     use super::*;
 
     /// The problems of a server with the features `bag` and `shop`, whose files
-    /// say this.
-    fn problems(bag: &str, shop: &str) -> Vec<String> {
+    /// say this, and an empty `combat`, if `other_uses` are allowed.
+    fn problems(bag: &str, shop: &str, other_uses: usize) -> Vec<String> {
         let read = |path: &Path| match path.to_str()? {
-            "features/mod.rs" => Some("mod bag; mod shop;".to_owned()),
+            "features/mod.rs" => Some("mod bag; mod combat; mod shop;".to_owned()),
+            "features/combat.rs" => Some(String::new()),
             "features/bag.rs" => Some(bag.to_owned()),
             "features/shop/mod.rs" => Some(shop.to_owned()),
             _ => None,
         };
-        check(read).unwrap().problems
+        check(read, other_uses).unwrap().problems
     }
 
     #[test]
@@ -267,7 +301,7 @@ mod tests {
             "use crate::{features::bag::api::{self, Item}, store::Store,};",
             "fn f() -> Vec<u8> { vec![super::bag::api::size()] }",
         ] {
-            assert_eq!(problems("", through), [""; 0], "{through}");
+            assert_eq!(problems("", through, 1), [""; 0], "{through}");
         }
         for past in [
             "use crate::features::bag::parts::Item;",
@@ -277,7 +311,7 @@ mod tests {
             "fn f() -> Vec<u8> { vec![super::bag::parts::size()] }",
         ] {
             let told = ["features/shop/mod.rs:1: shop uses bag, but not its api"];
-            assert_eq!(problems("", past), told, "{past}");
+            assert_eq!(problems("", past, 1), told, "{past}");
         }
     }
 
@@ -287,7 +321,7 @@ mod tests {
         let to_shop = "use crate::features::shop::api;";
         let circle =
             "a circle: bag -> shop (features/bag.rs:1), shop -> bag (features/shop/mod.rs:1)";
-        assert_eq!(problems(to_shop, to_bag), [circle]);
+        assert_eq!(problems(to_shop, to_bag, 2), [circle]);
     }
 
     /// The file of `mod tests` is not even looked for.
@@ -305,6 +339,17 @@ mod tests {
                 use crate::features::bag::parts;
             }
         "#;
-        assert_eq!(problems("", shop), [""; 0]);
+        assert_eq!(problems("", shop, 0), [""; 0]);
+    }
+
+    #[test]
+    fn uses_outside_the_foundation_only_become_fewer() {
+        let shop = "use crate::features::{bag::api, combat::api};";
+        assert_eq!(problems("", shop, 1), [""; 0]);
+        let more = "1 uses outside the foundation, 0 allowed: \
+                    shop -> bag (features/shop/mod.rs:1)";
+        assert_eq!(problems("", shop, 0), [more]);
+        let fewer = "1 uses outside the foundation: lower OTHER_USES from 2 to that";
+        assert_eq!(problems("", shop, 2), [fewer]);
     }
 }
