@@ -65,3 +65,8 @@ ADRs live in [`adrs/`](adrs/) and are numbered:
 | 0011 | GPU capability baseline |
 | 0012 | Graphics presets and the configurable view range |
 | 0013 | Where the server work lives (proposed) |
+| 0014 | One window renderer for all windows (proposed) |
+| 0015 | Server runtime: one writer, typed registrar (proposed) |
+| 0016 | Feature modules, cross-feature rules, extension points (proposed) |
+| 0017 | Wire identity: direction types, strict decoding, collection limits (proposed) |
+| 0018 | Persistence: one transaction per action, fail-closed (proposed) |

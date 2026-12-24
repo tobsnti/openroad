@@ -2,11 +2,15 @@ use std::collections::HashMap;
 use std::io::BufReader;
 use std::ops::Deref;
 
-use bevy::asset::{io::Reader, AssetLoader, LoadContext};
+use bevy::asset::{io::Reader, AssetLoader, AssetPath, LoadContext};
 use bevy::log::warn;
 use thiserror::Error;
 
+use crate::assets::resinfo::interface_text::preprocess::{preprocess, Defines, PreprocessError};
 use crate::assets::resinfo::interface_text::{Case, Element, InterfaceText, Section, Value};
+
+/// The symbol list the `#ifdef` pass reads, in the same asset source as the layout.
+const DEFINE_FILE: &str = "config/define.txt";
 
 #[derive(Default, bevy::reflect::TypePath)]
 pub struct InterfaceTextLoader;
@@ -17,6 +21,8 @@ pub enum InterfaceTextLoaderError {
     UnsupportedFileExtension(&'static str),
     #[error("not an interface text")]
     InvalidData,
+    #[error("{0}")]
+    Preprocess(#[from] PreprocessError),
     #[error("empty file")]
     EmptyFile,
     #[error("IO error: {0}")]
@@ -60,14 +66,26 @@ impl AssetLoader for InterfaceTextLoader {
             }
         }
         let text = decode_text(bytes);
-        let mut lines = text.lines();
-        match lines.next() {
+        match text.lines().next() {
             Some(header) if header.trim() == "Interface Text" => {}
             Some(_) => return Err(InterfaceTextLoaderError::InvalidData),
             None => return Err(InterfaceTextLoaderError::EmptyFile),
         }
 
-        let lines = lines
+        let define_path =
+            AssetPath::from(DEFINE_FILE).with_source(load_context.path().source().clone_owned());
+        let defines = match load_context.read_asset_bytes(define_path).await {
+            Ok(bytes) => Defines::parse(&decode_text(&bytes)),
+            Err(e) => {
+                warn!("resinfo: no {DEFINE_FILE} ({e}); every #ifdef symbol counts as unset");
+                Defines::default()
+            }
+        };
+        let text = preprocess(&text, &defines)?;
+
+        let lines = text
+            .lines()
+            .skip(1)
             .map(|line| String::from(line.trim()))
             .collect::<Vec<String>>();
 
@@ -218,6 +236,16 @@ mod test {
         body.lines().map(|l| l.trim().to_string()).collect()
     }
 
+    /// Both versions of a section in one file read as one section once the
+    /// `#ifdef` pass has chosen: the bug was reading every branch.
+    #[test]
+    fn a_file_with_two_versions_of_a_section_reads_one() {
+        let text = "Interface Text\n#ifdef X\nSection = A,\"0\",\"0\"\n{\n}\n#else\nSection = A,\"0\",\"0\"\n{\n}\n#endif\n";
+        let text = preprocess(text, &Defines::parse("X")).unwrap();
+        let sections = parse_sections(&lines(&text.lines().skip(1).collect::<Vec<_>>().join("\n")));
+        assert_eq!(sections.len(), 1);
+    }
+
     /// A non-UTF-8 byte mid-file no longer ends the file there, and the two
     /// BOM'd encodings decode to the same text.
     #[test]
@@ -349,5 +377,49 @@ mod test {
         ));
         let text = sections[0].structs[0].entries.get("Text").cloned();
         assert_eq!(text, Some(Value::Str("first\nsecond".to_string())));
+    }
+
+    /// Data run over the player's Media data, unpacked to a directory named by
+    /// `SRO_MEDIA_DIR`: every layout file read with its own `config/define.txt`
+    /// gives 3602 blocks and no section name twice in a file. Run with
+    /// `SRO_MEDIA_DIR=<dir> cargo test -p client --bin client resinfo_corpus -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
+    fn resinfo_corpus_has_no_duplicate_sections_after_the_ifdef_pass() {
+        use std::collections::HashSet;
+        use std::path::PathBuf;
+        let media = PathBuf::from(std::env::var("SRO_MEDIA_DIR").expect("SRO_MEDIA_DIR"));
+        let read = |path: &std::path::Path| decode_text(&std::fs::read(path).unwrap());
+        let defines = Defines::parse(&read(&media.join(DEFINE_FILE)));
+        let (mut files, mut blocks, mut duplicates) = (0, 0, Vec::new());
+        for entry in std::fs::read_dir(media.join("resinfo")).unwrap() {
+            let path = entry.unwrap().path();
+            if path
+                .extension()
+                .is_none_or(|e| !e.eq_ignore_ascii_case("txt"))
+            {
+                continue;
+            }
+            let text = read(&path);
+            if text.lines().next().map(str::trim) != Some("Interface Text") {
+                continue;
+            }
+            let text =
+                preprocess(&text, &defines).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let sections =
+                parse_sections(&lines(&text.lines().skip(1).collect::<Vec<_>>().join("\n")));
+            let mut seen = HashSet::new();
+            for section in &sections {
+                if !seen.insert(section.name.clone()) {
+                    duplicates.push(format!("{}: {}", path.display(), section.name));
+                }
+                blocks += section.structs.len();
+            }
+            files += 1;
+        }
+        println!("defines: {defines:?}\nfiles: {files}, blocks: {blocks}, duplicate sections: {duplicates:?}");
+        assert_eq!(files, 236);
+        assert_eq!(blocks, 3602);
+        assert!(duplicates.is_empty(), "{duplicates:?}");
     }
 }
