@@ -283,7 +283,7 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
                 head: [c.scale, 0, 0, 0, c.inventory_size],
                 between_lists: 5,
                 after_name: [0, 1, 0],
-                after_riding: 0,
+                fighting: 0,
                 around_mode: [0, 0],
                 tail: [0, 0xFF],
             },
