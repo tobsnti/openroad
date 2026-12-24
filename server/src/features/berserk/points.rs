@@ -13,6 +13,9 @@ use crate::world::World;
 pub(super) fn register(r: &mut Registrar) {
     r.persist::<Points>("berserk", &[include_str!("migrations/0001_points.sql")]);
     r.on_kill(killed);
+    r.on_erase(|world, character| {
+        world.state_mut::<Points>().0.remove(character.id);
+    });
 }
 
 /// What a berserk costs, and the most a character has.

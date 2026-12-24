@@ -17,6 +17,7 @@ use crate::features::testing::{
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::sight;
+use crate::store::AccountId;
 use crate::world::{SessionId, World};
 
 /// Of the [`arena`]: a normal monster and a unique one.
@@ -277,4 +278,16 @@ fn the_points_outlive_the_server() {
     killed(&mut world, uid, TIGER);
     assert_eq!(stored(&mut world), 5);
     assert_eq!(stored(&mut raging().0), 0);
+}
+
+/// The store would refuse to erase it with a row left.
+#[test]
+fn an_erased_character_leaves_no_points() {
+    let (mut world, [(hero, uid), _]) = two();
+    killed(&mut world, uid, TIGER);
+    let character = world.player(uid).unwrap().character.clone();
+    world.disconnect(hero);
+    world.act(|world| world.erase_character(AccountId(1), &character));
+    let world = on_store(world.take_store(), arena(""), |_| {});
+    assert_eq!(world.state::<Points>().0.iter().count(), 0);
 }
