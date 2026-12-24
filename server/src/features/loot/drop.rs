@@ -47,8 +47,7 @@ fn drop_loot(world: &mut World, uid: u32) {
     };
     let (ref_id, at) = (monster.ref_id, monster.position);
     let groups = party::groups(world, &monster.hurt_by);
-    let killer = groups.first().and_then(|group| world.player(group.best));
-    let Some(owner) = killer.map(|player| player.character.id) else {
+    let Some(owner) = groups.first().and_then(|group| world.jid(group.best)) else {
         return;
     };
     let Some(data) = world.refdata().monster(ref_id) else {

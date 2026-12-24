@@ -1,11 +1,15 @@
 //! What a killed monster drops, in-process.
 
+use std::sync::Arc;
+
 use packets::agent::entity_spawn::{parse_single_spawn, SingleTail, SpawnKind};
 
 use super::hero;
-use crate::features::testing::fight::{against, arena, until_dead, MANGNYANG};
+use crate::features::testing::fight::{against, arena, armed, until_dead, MANGNYANG};
 use crate::features::testing::gold::{add_piles, LIES};
+use crate::features::testing::{character, enter, on_store};
 use crate::refdata::RefData;
+use crate::store::MemoryStore;
 
 /// The Mangnyang, a level 1 monster, which drops 28 to 59 gold
 /// (`levelgold.txt:1`), and the first six columns of `leveldata.txt:1`.
@@ -19,11 +23,18 @@ fn golden() -> RefData {
 
 /// A killed Mangnyang drops its gold for Hero in the step it dies, after the
 /// EXP (0x3056) and each pile alone (0x3015): an ITEM_ETC_GOLD_01 of 28 to 59
-/// gold, owned by Hero's id, from the Mangnyang (source 5), 10 to 30 units from
-/// it, for 180 s.
+/// gold, owned by Hero's JID, from the Mangnyang (source 5), 10 to 30 units
+/// from it, for 180 s. Hero is his account's second character, so his JID is 1
+/// and his own id 2.
 #[test]
 fn a_killed_monster_drops_gold_near_it() {
-    let (mut world, s, _, mob) = against(golden(), hero());
+    let mut store = MemoryStore::default();
+    let first = character("First", 969.0, 1419.0);
+    store.add_account("Hero", "", vec![first, armed(hero())]);
+    let mut world = on_store(Arc::new(store), golden(), |_| {});
+    let (s, uid) = enter(&mut world, "Hero");
+    assert_eq!(world.player(uid).unwrap().character.id, 2);
+    let mob = world.monsters().next().expect("it is placed").0;
     world.fix_gold_drop(1000);
     let at = world.monster(mob).unwrap().position;
     let seen = until_dead(&mut world, s, mob);

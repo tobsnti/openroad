@@ -49,7 +49,8 @@ pub struct GroundItem {
     /// The gold it holds.
     pub amount: u32,
     pub position: Position,
-    /// The id of the character it was dropped for (decision 0021 E3).
+    /// The JID of the player it was dropped for: two characters of one account
+    /// had the same number in their gold [V capture, peer vSRO].
     pub owner: u32,
     /// The monster that dropped it.
     pub dropper: u32,
