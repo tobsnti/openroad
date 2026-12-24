@@ -58,7 +58,7 @@ fn hero() -> Character {
 fn entered(hero: Character, levels: &str, skills: &[String]) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
     refdata.add_levels(levels).unwrap();
-    refdata.add_skills(&skills.join("\n"));
+    refdata.add_skills(&skills.join("\n")).unwrap();
     let mut row = vec![String::from("0"); 48];
     (row[1], row[9], row[10], row[46], row[47]) = (
         "1907".into(),

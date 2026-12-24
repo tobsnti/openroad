@@ -1,4 +1,6 @@
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use bevy::asset::io::{AssetReader, AssetReaderError, PathStream, Reader, VecReader};
 use bevy::log::warn;
@@ -33,6 +35,16 @@ use crate::assets::ddj::placeholder_ddj_bytes;
 #[derive(Clone)]
 pub struct FallbackAssetReader {
     pub inner: Archive,
+    warned: WarnedPaths,
+}
+
+impl FallbackAssetReader {
+    pub fn new(inner: Archive) -> Self {
+        Self {
+            inner,
+            warned: WarnedPaths::default(),
+        }
+    }
 }
 
 impl AssetReader for FallbackAssetReader {
@@ -41,17 +53,21 @@ impl AssetReader for FallbackAssetReader {
             Err(AssetReaderError::NotFound(missing)) => {
                 match missing.extension().and_then(|ext| ext.to_str()) {
                     Some("ddj") => {
-                        warn!(
-                            "asset missing, using placeholder texture: {}",
-                            missing.display()
-                        );
+                        if self.warned.first_time(&missing) {
+                            warn!(
+                                "asset missing, using placeholder texture: {}",
+                                missing.display()
+                            );
+                        }
                         Ok(Box::new(VecReader::new(placeholder_ddj_bytes())))
                     }
                     Some("wav") => {
-                        warn!(
-                            "asset missing, using silent placeholder audio: {}",
-                            missing.display()
-                        );
+                        if self.warned.first_time(&missing) {
+                            warn!(
+                                "asset missing, using silent placeholder audio: {}",
+                                missing.display()
+                            );
+                        }
                         Ok(Box::new(VecReader::new(placeholder_wav_bytes())))
                     }
                     _ => Err(AssetReaderError::NotFound(missing)),
@@ -74,6 +90,22 @@ impl AssetReader for FallbackAssetReader {
 
     async fn is_directory<'a>(&'a self, path: &'a Path) -> Result<bool, AssetReaderError> {
         self.inner.is_directory(path).await
+    }
+}
+
+/// The paths this reader has already warned about. The asset server frees a
+/// sound once its last handle is gone, so each play asks the archive for the
+/// same file again, and a file the archive lacks would warn on every play.
+/// Every `.ddj`/`.wav` of a source passes through this reader, so one set here
+/// covers all callers, with no special case for any file. Clones share the
+/// set, because an asset source clones its reader each time it builds one.
+#[derive(Clone, Default)]
+struct WarnedPaths(Arc<Mutex<HashSet<PathBuf>>>);
+
+impl WarnedPaths {
+    /// True the first time `path` is seen, false on every repeat.
+    fn first_time(&self, path: &Path) -> bool {
+        self.0.lock().unwrap().insert(path.to_path_buf())
     }
 }
 
@@ -117,5 +149,15 @@ mod tests {
         assert_eq!(&bytes[12..16], b"fmt ");
         assert_eq!(&bytes[36..40], b"data");
         assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 0);
+    }
+
+    #[test]
+    fn a_missing_path_is_reported_once() {
+        let warned = WarnedPaths::default();
+        let path = Path::new("snd/a.wav");
+        assert!(warned.first_time(path), "the first miss is reported");
+        assert!(!warned.first_time(path), "the same path again is not");
+        assert!(warned.first_time(Path::new("snd/b.wav")), "another path is");
+        assert!(!warned.clone().first_time(path), "a clone shares the set");
     }
 }

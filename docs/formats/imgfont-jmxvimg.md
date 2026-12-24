@@ -52,7 +52,7 @@ bounds check comes before every read.
   case-sensitive and undercounted by exactly the 62 uppercase `.BSK` names
   (952 vs the true 1,014; `docs/formats/bsk-jmxvbsk.md`). The client itself is
   safe — `bevy_pk2`'s `Archive::normalize` lowercases both the index keys and
-  every query (`bevy_pk2/src/pk2/archive.rs:60-70`), by design, because the
+  every query (`sro_formats/src/pk2/archive.rs:58-68`), by design, because the
   original relies on that too. It is *probes and censuses* that need the care.
 - **Zero-byte files exist and must be skipped, not failed.** Seven of them ship
   in the archives. Parsers whose readers clamp or bounds-check (`BufExt`'s

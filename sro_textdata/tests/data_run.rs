@@ -8,15 +8,22 @@
 
 use std::path::Path;
 use std::process::Command;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use sro_textdata::leveldata::Level;
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::siegefortress::Fortress;
+use sro_textdata::skilldata::SkillDataRow;
+use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
+use sro_textdata::teleportbuilding::GateBuildingRow;
 use sro_textdata::{decode_textdata, Fields, Row, Table};
 
 /// The header of the skilldata the game ships encrypted: no text to decode.
 const ENCRYPTED: [u8; 2] = [0xE2, 0xB0];
+
+/// Above this the stamp warns. The wall clock varies with the machine's
+/// load, so it is no failure; measured 223-321 ms (M1.10).
+const SLOW: Duration = Duration::from_secs(1);
 
 #[test]
 fn every_textdata_file_reads() {
@@ -50,23 +57,36 @@ fn every_textdata_file_reads() {
             cells += Fields::new(line).len();
         }
     }
-    check::<NpcPos>(dir, &mut errors);
-    check::<Fortress>(dir, &mut errors);
-    check::<Level>(dir, &mut errors);
+    let tables: [fn(&Path, &mut Vec<String>); 7] = [
+        check::<NpcPos>,
+        check::<Fortress>,
+        check::<Level>,
+        check::<TeleportDataRow>,
+        check::<TeleportLinkRow>,
+        check::<GateBuildingRow>,
+        check::<SkillDataRow>,
+    ];
+    for check in tables {
+        check(dir, &mut errors);
+    }
     let elapsed = start.elapsed();
 
     println!(
         "data stamp: date {} commit {} folder {}\n  files {} (encrypted, not read: {} {:?})\n  \
-         rows {rows} cells {cells} tables with a row type 3\n  errors {} time {} ms",
+         rows {rows} cells {cells} tables with a row type {}\n  errors {} time {} ms",
         output("date", &["+%F %T"]),
         output("git", &["rev-parse", "--short", "HEAD"]),
         dir.display(),
         paths.len(),
         encrypted.len(),
         encrypted,
+        tables.len(),
         errors.len(),
         elapsed.as_millis(),
     );
+    if elapsed > SLOW {
+        println!("  warning: slower than {} ms", SLOW.as_millis());
+    }
     for error in &errors {
         println!("  {error}");
     }

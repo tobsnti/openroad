@@ -79,7 +79,7 @@ impl Ambient {
     /// exist in the archive live in `prim/snd/env/` and nowhere else** (35 are
     /// present; the five `kk_*.wav` of 카라코람 are not shipped, which is data,
     /// not a bug). Lowercased because PK2 lookups normalize that way
-    /// (`bevy_pk2/src/pk2/archive.rs:70`).
+    /// (`sro_formats/src/pk2/archive.rs:68`).
     pub fn asset_path(&self) -> String {
         format!("data://prim/snd/env/{}", self.file.to_lowercase())
     }

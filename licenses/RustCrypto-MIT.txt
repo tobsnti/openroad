@@ -1,7 +1,7 @@
 Copyright (c) RustCrypto Developers
 
 Applies to the vendored Blowfish implementation in
-bevy_pk2/src/pk2/blowfish.rs and client/src/net/blowfish.rs only.
+sro_formats/src/pk2/blowfish.rs and client/src/net/blowfish.rs only.
 OpenRoad's own code is GPL-3.0-or-later; see LICENSE.
 
 Permission is hereby granted, free of charge, to any
