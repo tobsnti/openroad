@@ -85,6 +85,7 @@ pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
     let Some(Phase::Game { account, .. }) = world.phase(session) else {
         return false;
     };
+    world.leave(uid);
     for observer in world.observers(uid) {
         if observer != session {
             world.hide(observer, uid);
