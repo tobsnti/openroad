@@ -50,6 +50,7 @@ sysinfo = { version = "0.39.6", default-features = false, features = ["system"] 
 palette = "0.7.2"
 packets = { path = "../packets", features = ["bevy"] }
 sro_formats = { path = "../sro_formats" }
+sro_layout = { path = "../sro_layout" }
 sro_net = { path = "../sro_net" }
 sro_textdata = { path = "../sro_textdata", features = ["bevy"] }
 bevy_pk2 = { path = "../bevy_pk2" }

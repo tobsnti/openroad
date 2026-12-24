@@ -1,0 +1,6 @@
+//! The game's UI layout files, read without Bevy (KONZEPT/06 §6.1).
+//! The client wraps a parsed file in its own Bevy asset type, e.g.
+//! `InterfaceTextAsset` in `client/src/assets/resinfo/interface_text/loader.rs`.
+
+pub mod preprocess;
+pub mod resinfo;

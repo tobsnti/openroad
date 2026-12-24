@@ -2861,6 +2861,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "sro_formats",
+ "sro_layout",
  "sro_net",
  "sro_textdata",
  "sysinfo",
@@ -8781,6 +8782,16 @@ dependencies = [
  "thiserror 1.0.69",
  "tracing",
  "unidecode",
+]
+
+[[package]]
+name = "sro_layout"
+version = "0.2.0"
+dependencies = [
+ "lazy_static",
+ "regex",
+ "thiserror 1.0.69",
+ "tracing",
 ]
 
 [[package]]

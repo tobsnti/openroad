@@ -7,8 +7,7 @@ use bevy::ui::AlignSelf;
 
 pub mod layout;
 pub mod loader;
-pub mod preprocess;
-pub mod resinfo;
+pub use sro_layout::{preprocess, resinfo};
 
 pub use loader::InterfaceTextAsset;
 pub use resinfo::{Element, InterfaceText, Section, Value};

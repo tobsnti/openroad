@@ -6,10 +6,10 @@ use std::collections::HashMap;
 use std::path::{PathBuf, MAIN_SEPARATOR_STR};
 use std::str::FromStr;
 
-use bevy::log::warn;
 use lazy_static::lazy_static;
 use regex::Regex;
 use thiserror::Error;
+use tracing::warn;
 
 /// The symbol list the `#ifdef` pass reads, in the same asset source as the layout.
 pub const DEFINE_FILE: &str = "config/define.txt";
@@ -399,7 +399,7 @@ impl InterfaceText {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::assets::resinfo::interface_text::preprocess::{preprocess, Defines};
+    use crate::preprocess::{preprocess, Defines};
 
     fn lines(body: &str) -> Vec<String> {
         body.lines().map(|l| l.trim().to_string()).collect()
