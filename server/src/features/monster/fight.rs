@@ -20,14 +20,13 @@ use packets::Packet;
 
 use super::{characters_in, set_out, tactics};
 use crate::features::combat::api as combat;
-use crate::features::party::api as party;
 use crate::monster::rest;
 use crate::nest::Tactics;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::tick::{steps, AI_STEPS};
-use crate::walk::{heading, in_world, short_of, span, Point};
+use crate::walk::{distance, heading, in_world, short_of, span, Point};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -123,6 +122,9 @@ const MOST: usize = 6;
 /// So many monsters at most join in when a party attacks another.
 const JOINING: usize = 10;
 
+/// How near the monster a member of the party counts for that.
+const HUNTING: f32 = 1000.0;
+
 /// The radius of a character's body, 4 in the row of every player model.
 const CHARACTER_RADIUS: f32 = 4.0;
 
@@ -156,12 +158,13 @@ fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
 }
 
 /// Who joins in when character `by` opens the fight of monster `uid`, passive
-/// ones too: where he shares his EXP in a party, as many of the [`JOINING`]
-/// nearest monsters that it sees as he has members near it, himself counted.
+/// ones too: where he does not hunt alone ([`World::hunters`]), as many of the
+/// [`JOINING`] nearest monsters that it sees as living hunters are near it,
+/// himself counted.
 fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
+    let hunters = world.hunters(by);
     let monster = world.monster(uid).zip(world.player(by));
-    let sharing = monster.filter(|_| party::shares_exp_in(world, by).is_some());
-    let Some((monster, player)) = sharing else {
+    let Some((monster, player)) = monster.filter(|_| hunters.len() > 1) else {
         return Vec::new();
     };
     let row = world.refdata().monster(monster.ref_id);
@@ -184,8 +187,11 @@ fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
     });
     let mut near: Vec<(f32, u32)> = gaps.filter(|(gap, _)| *gap <= sight).collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let members = party::who_gains(world, by, monster.position).len();
-    let joining = near.into_iter().take(members.min(JOINING));
+    let hunters = hunters.iter().filter_map(|hunter| world.player(*hunter));
+    let hunters = hunters.filter(|hunter| {
+        !hunter.dead && distance(hunter.character.position, monster.position) <= HUNTING
+    });
+    let joining = near.into_iter().take(hunters.count().min(JOINING));
     joining.map(|(_, other)| other).collect()
 }
 

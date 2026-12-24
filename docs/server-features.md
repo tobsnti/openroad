@@ -278,6 +278,11 @@ A module that has something to do then registers a function.
 - `on_hurt`: it gets the damage as well, once for all the hits of an attack that the monster
   survives. That is how a monster fights back (`server/src/features/monster/fight.rs`).
 
+Who hunts together counts as one there. The party says who that is, with
+`r.hunters(hunters); // fn(&World, uid: u32) -> Option<Vec<u32>>`, and any module asks the world:
+`world.hunters(uid)` gives the unique ids of the characters in the game that hunt together with
+`uid`, itself among them, and only its own where it hunts alone.
+
 ## How others see a character
 
 When a character comes into the sight of a client, the client is sent its record (0x3015).

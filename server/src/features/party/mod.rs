@@ -32,6 +32,7 @@ use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.dimension("party", standing);
+    r.hunters(sharing::hunters);
     roster::register(r);
     invite::register(r);
     leave::register(r);

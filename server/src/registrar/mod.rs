@@ -66,6 +66,7 @@ pub struct Registrar {
     /// By the channel's number on the wire.
     channels: BTreeMap<u8, Channel>,
     looks: Vec<Look>,
+    hunters: Option<Hunters>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
@@ -77,6 +78,7 @@ type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
 type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
 type Look = fn(&World, u32, &mut SpawnedEntity);
+type Hunters = fn(&World, u32) -> Option<Vec<u32>>;
 
 /// What is left to do for a frame once its handler ran.
 pub(crate) struct Outcome {
@@ -275,6 +277,14 @@ impl Registrar {
         self.kills.push(hook);
     }
 
+    /// Who hunts as one: `hunters` gives the unique ids of the characters in the
+    /// game that hunt together with the character `uid`, itself among them, or
+    /// `None` where it hunts alone. One module says so.
+    pub fn hunters(&mut self, hunters: fn(&World, uid: u32) -> Option<Vec<u32>>) {
+        let other = self.hunters.replace(hunters);
+        assert!(other.is_none(), "two modules say who hunts together");
+    }
+
     /// Keeps the lobby from deleting a character for as long as `needed` is true
     /// for its id in the store: its guild would have no master. Of several
     /// modules one is enough.
@@ -423,6 +433,13 @@ impl World {
         for hook in &self.registrar().kills {
             hook(self, killer, monster);
         }
+    }
+
+    /// The unique ids of the characters that hunt together with the character
+    /// `uid`, itself among them ([`Registrar::hunters`]).
+    pub(crate) fn hunters(&self, uid: u32) -> Vec<u32> {
+        let together = self.registrar().hunters.and_then(|of| of(self, uid));
+        together.unwrap_or_else(|| vec![uid])
     }
 
     /// Whether a module needs the character with this id in the store, so that it

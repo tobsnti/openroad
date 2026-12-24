@@ -51,6 +51,14 @@ pub(crate) fn groups(world: &World, hurt_by: &[(u32, u32)]) -> Vec<Group> {
     groups
 }
 
+/// Who shares its EXP with the character `uid` hunts together with it
+/// ([`Registrar::hunters`](crate::registrar::Registrar::hunters)).
+pub(super) fn hunters(world: &World, uid: u32) -> Option<Vec<u32>> {
+    let party = party(world, shares_exp_in(world, uid)?);
+    let members = world.players().filter(|(_, p)| party.has(p.character.id));
+    Some(members.map(|(uid, _)| uid).collect())
+}
+
 /// The number of the party the character `uid` shares its EXP with.
 pub(crate) fn shares_exp_in(world: &World, uid: u32) -> Option<u32> {
     let (number, _) = party_of(world, uid)?;
