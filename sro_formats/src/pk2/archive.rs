@@ -1,13 +1,11 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, ErrorKind, Read};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bevy::asset::io::{AssetReader, AssetReaderError, PathStream, Reader, VecReader};
-use bevy::prelude::{debug, error, info};
-use bevy::reflect::TypePath;
+use tracing::{error, info};
 
 use crate::pk2::blowfish::Blowfish;
 use crate::pk2::constants::HEADER_SIZE;
@@ -19,7 +17,7 @@ use crate::pk2::key::Pk2Key;
 use crate::pk2::read_stats;
 
 /// A structure to access an SRO PK2 archive.
-#[derive(TypePath, Clone)]
+#[derive(Clone)]
 #[allow(dead_code)]
 pub struct Archive {
     /// Shared without a lock: after indexing, all reads are positioned
@@ -58,7 +56,7 @@ fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()
         let read = file.seek_read(&mut buf[pos..], offset + pos as u64)?;
         if read == 0 {
             return Err(std::io::Error::new(
-                ErrorKind::UnexpectedEof,
+                io::ErrorKind::UnexpectedEof,
                 "failed to fill whole buffer",
             ));
         }
@@ -74,7 +72,7 @@ fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()
 /// index keys and every query lets a mixed-case archive (the official-casing
 /// PK2s) resolve the client's lowercase asset paths, while an already
 /// all-lowercase archive (the normalized vSRO assets) is unaffected.
-fn normalize(path: &Path) -> PathBuf {
+pub fn normalize(path: &Path) -> PathBuf {
     PathBuf::from(path.to_string_lossy().to_ascii_lowercase())
 }
 
@@ -147,157 +145,44 @@ impl Archive {
     }
 }
 
-impl AssetReader for Archive {
-    // fn read<'a>(&'a self, path: &'a Path) -> BoxedFuture<'a, Result<Box<Reader<'a>>, AssetReaderError>> {
-    //     Box::pin(async move {
-    //         let stripped_path = path.strip_prefix(&self.strip_prefix).unwrap().to_path_buf();
-    //
-    //         return match self.entries.get(&stripped_path) {
-    //             None => Err(AssetReaderError::NotFound(stripped_path)),
-    //             Some(entry) => {
-    //                 let file = Arc::clone(&self.file);
-    //                 let mut file = file.lock().expect("failed to lock cursor");
-    //                 let mut buf = BytesMut::zeroed(entry.size as usize);
-    //                 file.seek(SeekFrom::Start(entry.position))?;
-    //                 let read_bytes = file.read(&mut buf)?;
-    //                 if read_bytes != entry.size as usize {
-    //                     warn!("expected {} bytes but read {}", entry.size, read_bytes);
-    //                 }
-    //
-    //                 let buf = buf.freeze();
-    //                 Ok(Box::new(buf.reader()))
-    //             }
-    //         }
-    //     })
-    // }
-
-    async fn read<'a>(&'a self, path: &'a Path) -> Result<Box<dyn Reader>, AssetReaderError> {
-        let stripped_path = normalize(path);
-        debug!("reading path: {}", stripped_path.display());
-        match self.entries.get(&stripped_path) {
-            None => Err(AssetReaderError::NotFound(stripped_path)),
-            Some(entry) => {
-                // Positioned read straight into the buffer handed to the
-                // reader: no lock (a burst of loads from one archive used to
-                // serialize on it) and no intermediate copy of the bytes.
-                let size = checked_size(entry.size, self.file_len).ok_or_else(|| {
-                    AssetReaderError::Io(Arc::new(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!(
-                            "{}: entry claims {} bytes, archive holds {}",
-                            stripped_path.display(),
-                            entry.size,
-                            self.file_len
-                        ),
-                    )))
-                })?;
-                let mut bytes = vec![0u8; size];
-                read_exact_at(&self.file, &mut bytes, entry.position)?;
-                // #434 step 1: count what a cache would have served. Inert
-                // unless PK2_READ_STATS is set.
-                read_stats::record(&stripped_path, entry.size as u64);
-                let reader: Box<dyn Reader> = Box::new(VecReader::new(bytes));
-                Ok(reader)
-            }
-        }
-    }
-
-    // fn get_metadata(&self, path: &Path) -> Result<Metadata, AssetReaderError> {
-    //     let stripped_path = path.strip_prefix(&self.strip_prefix).unwrap().to_path_buf();
-    //
-    //     match self.entries.get(&stripped_path) {
-    //         None => Err(AssetReaderError::NotFound(stripped_path)),
-    //         Some(entry) => Ok(Metadata::from(entry))
-    //     }
-    // }
-    //
-    // fn watch_path_for_changes(&self, to_watch: &Path, to_reload: Option<PathBuf>) -> Result<(), AssetReaderError> {
-    //     debug!("watch_path_for_changes not implemented");
-    //     Ok(())
-    // }
-    //
-    // fn watch_for_changes(&self, configuration: &ChangeWatcher) -> Result<(), AssetReaderError> {
-    //     debug!("watch_for_changes not implemented");
-    //     Ok(())
-    // }
-
-    async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<Box<dyn Reader>, AssetReaderError> {
-        debug!("reading meta path: {}", path.display());
-        Err(AssetReaderError::NotFound(path.to_path_buf()))
-        // let stripped_path = path.strip_prefix(&self.strip_prefix).unwrap().to_path_buf();
-        //
-        //     match self.entries.get(&stripped_path) {
-        //         None => Err(AssetReaderError::NotFound(stripped_path)),
-        //         Some(entry) => Ok(Metadata::from(entry))
-        //     }
-    }
-
-    async fn read_directory<'a>(
-        &'a self,
-        path: &'a Path,
-    ) -> Result<Box<PathStream>, AssetReaderError> {
-        let stripped_path = normalize(path);
-        debug!("reading dir path: {}", stripped_path.display());
-
-        let entry = match self.entries.get(&stripped_path) {
-            None => return Err(AssetReaderError::NotFound(path.to_path_buf())),
-            Some(entry) => entry,
-        };
-
-        if !entry.is_dir() {
-            return Err(AssetReaderError::Io(Arc::new(std::io::Error::new(
-                ErrorKind::NotADirectory,
-                format!("{}", path.display()),
-            ))));
-        }
-
-        // `root.directories` is keyed by the archive's original casing, so a
-        // normalized (lowercase) path can miss it on a mixed-case archive;
-        // fail gracefully rather than panic (directory listing isn't on the
-        // load-by-path hot path).
-        let dir = match self.root.directories.get(&stripped_path) {
-            Some(dir) => dir,
-            None => return Err(AssetReaderError::NotFound(path.to_path_buf())),
-        };
-
-        let entries: Vec<PathBuf> = dir
-            .entries
-            .keys()
-            .map(|k| {
-                let mut pb = path.to_path_buf();
-                pb.push(k);
-                pb.to_owned()
-            })
-            .collect();
-        let read_dir: Box<PathStream> = Box::new(futures::stream::iter(entries));
-        Ok(read_dir)
-    }
-
-    async fn is_directory<'a>(&'a self, path: &'a Path) -> Result<bool, AssetReaderError> {
-        let stripped_path = normalize(path);
-        debug!("is dir path: {}", stripped_path.display());
-
-        let entry = match self.entries.get(&stripped_path) {
-            None => return Err(AssetReaderError::NotFound(path.to_path_buf())),
-            Some(entry) => entry,
-        };
-
-        Ok(entry.is_dir())
-    }
-}
-
 impl Archive {
     /// Synchronously reads a contained file's bytes, for callers outside the
     /// asset system (e.g. test-scene tooling reading textdata directly).
     pub fn read_file_bytes(&self, path: &Path) -> Option<Vec<u8>> {
-        let entry = self.entries.get(&normalize(path))?;
+        let entry = self.entry(path)?;
         if !entry.is_file() {
             return None;
         }
-        let mut buf = vec![0u8; checked_size(entry.size, self.file_len)?];
-        read_exact_at(&self.file, &mut buf, entry.position).ok()?;
-        read_stats::record(&normalize(path), entry.size as u64);
-        Some(buf)
+        self.read_entry(path, entry).ok()
+    }
+
+    /// The index entry of `path` (looked up case-insensitively).
+    pub fn entry(&self, path: &Path) -> Option<&Entry> {
+        self.entries.get(&normalize(path))
+    }
+
+    /// Reads an entry's bytes with one positioned read: no lock (a burst of
+    /// loads from one archive used to serialize on it) and no intermediate
+    /// copy. `path` only names the entry in the error and the read stats.
+    pub fn read_entry(&self, path: &Path, entry: &Entry) -> io::Result<Vec<u8>> {
+        let path = normalize(path);
+        let size = checked_size(entry.size, self.file_len).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{}: entry claims {} bytes, archive holds {}",
+                    path.display(),
+                    entry.size,
+                    self.file_len
+                ),
+            )
+        })?;
+        let mut bytes = vec![0u8; size];
+        read_exact_at(&self.file, &mut bytes, entry.position)?;
+        // #434 step 1: count what a cache would have served. Inert unless
+        // PK2_READ_STATS is set.
+        read_stats::record(&path, entry.size as u64);
+        Ok(bytes)
     }
 
     /// The path (lower case, as indexed) and size of every file in the index,

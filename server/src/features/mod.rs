@@ -3,6 +3,9 @@
 //! not with it.
 
 mod login;
+mod party;
+#[cfg(test)]
+pub(crate) mod testing;
 
 use std::sync::Arc;
 
@@ -11,8 +14,8 @@ use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
 use crate::{
-    bag, chat, combat, consignment, death, join, lobby, movement, npc, progress, scroll, shop,
-    skills, storage, teleport,
+    bag, chat, combat, consignment, death, join, lobby, movement, npc, progress, question, scroll,
+    shop, skills, storage, teleport,
 };
 
 fn register(r: &mut Registrar) {
@@ -26,7 +29,9 @@ fn register(r: &mut Registrar) {
     login::register(r);
     movement::register(r);
     npc::register(r);
+    party::register(r);
     progress::register(r);
+    question::register(r);
     scroll::register(r);
     shop::register(r);
     skills::register(r);

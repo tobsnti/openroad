@@ -423,17 +423,23 @@ pub fn apply_learn_responses(
 mod tests {
     use super::*;
 
+    /// A skilldata row from its columns, read the way the table reads it.
+    fn skill_row(columns: Vec<String>) -> SkillDataRow {
+        let table = sro_textdata::Table::<SkillDataRow>::parse(&columns.join("\t")).unwrap();
+        table.into_rows().remove(0)
+    }
+
     /// A 2-rung sword ladder (group 174) + a follow-up group (175) that
     /// requires 174 at level 2, mirroring the SMASH_A → SMASH_B shape.
     fn table() -> (SkillData, SkillGroupIndex) {
         let mut rows = HashMap::new();
         let mut row = |id: i32, fields: &[(usize, &str)]| {
-            let mut cols = vec![String::new(); 119];
+            let mut cols = vec![String::from("0"); 119];
             cols[1] = id.to_string();
             for &(idx, value) in fields {
                 cols[idx] = value.to_string();
             }
-            rows.insert(id, SkillDataRow(cols));
+            rows.insert(id, skill_row(cols));
         };
         row(
             291,
@@ -521,7 +527,7 @@ mod tests {
         // dropped; each level collapses to the _1S entry step.
         let mut rows = HashMap::new();
         let mut add = |id: i32, group: &str, code: &str, level: &str, mp: &str| {
-            let mut cols = vec![String::new(); 119];
+            let mut cols = vec![String::from("0"); 119];
             cols[1] = id.to_string();
             cols[2] = group.to_string();
             cols[3] = code.to_string();
@@ -532,7 +538,7 @@ mod tests {
             cols[36] = "7".to_string();
             cols[53] = mp.to_string();
             cols[61] = "skill\\c.ddj".to_string();
-            rows.insert(id, SkillDataRow(cols));
+            rows.insert(id, skill_row(cols));
         };
         // level 1: 3S/2S/1S ; level 2: 1S/2S/3S (insertion order shuffled);
         // only the entry steps carry an MP cost (col 53 Consume_MP)
