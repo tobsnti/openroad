@@ -364,6 +364,7 @@ fn reason(why: &Why) -> &'static str {
         Why::Broken(Broken::SecurityBytes) => "security",
         Why::Broken(Broken::Frame) => "frame",
         Why::Broken(Broken::Handshake(_)) => "handshake",
+        Why::Flooded => "flood",
     }
 }
 

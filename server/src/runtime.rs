@@ -2,7 +2,9 @@
 //!
 //! One simulation thread owns the world and steps it every 1/30 s; between
 //! steps it applies what the connections hand it, and after them it gives each
-//! connection the frames the world queued. An agent connection has a thread
+//! connection the frames the world queued. A step comes when it is due,
+//! however much the connections hand over, and one that hands over more than
+//! the world takes is cut off ([`INBOUND`]). An agent connection has a thread
 //! that reads it and, once its handshake is done, one that writes it; a
 //! gateway connection has one thread, because each gateway request is answered
 //! at once. Std threads rather than an async runtime (studio decision 0009,
@@ -29,6 +31,17 @@ use crate::world::{Event, SessionId, World};
 /// The handshake is two round trips without user input: twice the 5 s our own
 /// client allows a handshake frame in flight (`client/src/net/handshake.rs`).
 pub const HANDSHAKE: Duration = Duration::from_secs(10);
+
+/// Frames of one connection that may wait for the world; the next one cuts the
+/// connection off. The original client sent at most 5 within a second and 24
+/// within a minute (3.2 h on the agent) [V capture, original client]: what a
+/// network that stood still for a while delivers at once stays far below.
+pub const INBOUND: usize = 256;
+
+/// The time the connections still get before each step while the world is
+/// late, a quarter of a step [S]. A world whose steps take longer than their
+/// time would otherwise not hear its clients any more.
+const LATE_SHARE: Duration = Duration::from_millis(8);
 
 /// On the title screen the original client asks the gateway for the patch
 /// state and the shard list every 5 s [V capture, original client]; a gateway
@@ -86,6 +99,8 @@ pub enum Why {
     Socket(io::ErrorKind),
     /// The client's bytes did not check.
     Broken(Broken),
+    /// More of its frames waited for the world than may ([`INBOUND`]).
+    Flooded,
 }
 
 type Notify = dyn Fn(Notice) + Send + Sync;
@@ -180,6 +195,9 @@ enum Command {
         session: SessionId,
         opcode: u16,
         body: Bytes,
+        /// Dropped when the world has taken the frame: the connection's thread
+        /// counts its waiting frames by the clones there are.
+        waiting: Arc<()>,
     },
     Disconnect(SessionId),
     Online(Sender<usize>),
@@ -217,18 +235,22 @@ fn simulate(
     let mut writers: HashMap<SessionId, Sender<Vec<u8>>> = HashMap::new();
     let mut due = Instant::now() + STEP;
     loop {
-        match inbox.recv_timeout(due.saturating_duration_since(Instant::now())) {
+        let now = Instant::now();
+        let until = if now < due { due } else { now + LATE_SHARE };
+        match inbox.recv_timeout(due.saturating_duration_since(now)) {
             Ok(command) => {
                 apply(&mut world, &mut writers, command);
-                while let Ok(command) = inbox.try_recv() {
+                while Instant::now() < until {
+                    let Ok(command) = inbox.try_recv() else { break };
                     apply(&mut world, &mut writers, command);
                 }
             }
-            Err(RecvTimeoutError::Timeout) => {
-                world.step();
-                due += STEP;
-            }
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if Instant::now() >= due {
+            world.step();
+            due += STEP;
         }
         for (session, writer) in &writers {
             let frames = world.take_frames(*session);
@@ -266,7 +288,11 @@ fn apply(world: &mut World, writers: &mut HashMap<SessionId, Sender<Vec<u8>>>, c
             session,
             opcode,
             body,
-        } => world.receive(session, opcode, body),
+            waiting,
+        } => {
+            world.receive(session, opcode, body);
+            drop(waiting);
+        }
         Command::Disconnect(session) => {
             world.disconnect(session);
             writers.remove(&session);
@@ -327,43 +353,47 @@ fn serve_agent(
         return;
     }
     notice(Notice::Opened(peer.clone()));
-    loop {
+    let waiting = Arc::new(());
+    let why = 'reading: loop {
         let limit = session.is_none().then(|| left(started, handshake));
         let read = stream
             .set_read_timeout(limit)
             .and_then(|_| stream.read(&mut buf));
         let n = match read {
             Ok(n @ 1..) => n,
-            ended => {
-                notice_end(notice, peer, &transport, read_end(&ended, &transport));
-                break;
-            }
+            ended => break read_end(&ended, &transport),
         };
         let inbound = match transport.receive(&buf[..n]) {
             Ok(inbound) => inbound,
-            Err(broken) => {
-                notice_end(notice, peer, &transport, Some(Why::Broken(broken)));
-                break;
-            }
+            Err(broken) => break Some(Why::Broken(broken)),
         };
         if stream.write_all(&inbound.reply).is_err() {
-            break;
+            break None;
         }
         if session.is_none() && transport.established() {
             session = connect(commands, &stream);
         }
         let Some(session) = session else { continue };
         for (opcode, body) in inbound.frames {
+            // This thread's own handle is one of the clones.
+            if Arc::strong_count(&waiting) > INBOUND {
+                break 'reading Some(Why::Flooded);
+            }
             let _ = commands.send(Command::Receive {
                 session,
                 opcode,
                 body,
+                waiting: waiting.clone(),
             });
         }
-    }
+    };
+    notice_end(notice, peer, &transport, why);
     if let Some(session) = session {
         let _ = commands.send(Command::Disconnect(session));
     }
+    // The client is cut off now, not only once the world has taken the
+    // disconnect and the writing thread ends.
+    let _ = stream.shutdown(Shutdown::Both);
 }
 
 /// A world session for the connection, and the thread that writes it.

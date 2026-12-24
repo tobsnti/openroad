@@ -3,7 +3,9 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -13,8 +15,11 @@ use packets::login::{LoginInfo, LoginRequest, LoginResponse};
 use packets::Packet;
 use server::gateway::Gateway;
 use server::refdata::RefData;
-use server::runtime::{start, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE};
+use server::runtime::{
+    start, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE, INBOUND,
+};
 use server::store::{Character, MemoryStore, Position, Store};
+use server::tick::STEPS_PER_SECOND;
 use server::transport::Broken;
 use server::world::World;
 use sro_net::sequence::Sequence;
@@ -267,6 +272,75 @@ fn a_listener_holds_at_most_the_shards_capacity() {
     let _held = [Wire::connect(server.agent), Wire::connect(server.agent)];
     let third = TcpStream::connect(server.agent).unwrap();
     assert!(until_closed(third) < Duration::from_secs(1));
+}
+
+/// A step that is due does not wait until nobody asks anything of the world any
+/// more: here four callers see to it that there is always a command waiting.
+#[test]
+fn the_world_steps_on_while_commands_keep_coming() {
+    let (server, _) = server(10, HANDSHAKE, GATEWAY_IDLE);
+    let done = AtomicBool::new(false);
+    let stepped = thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    server.query(|_| thread::sleep(Duration::from_millis(1)));
+                }
+            });
+        }
+        let steps = || server.query(World::steps).expect("the world runs");
+        let started = Instant::now();
+        while steps() < STEPS_PER_SECOND && started.elapsed() < Duration::from_secs(5) {}
+        let stepped = steps();
+        done.store(true, Ordering::Relaxed);
+        stepped
+    });
+    assert!(stepped >= STEPS_PER_SECOND, "{stepped} steps in 5 s");
+}
+
+/// While the world stands still, one connection has as many frames waiting as
+/// it may, and another one more: that one is cut off at once, and the first
+/// goes on when the world does.
+#[test]
+fn a_connection_with_too_many_frames_waiting_is_cut_off_and_no_other() {
+    let ended = Arc::new(Mutex::new(Vec::new()));
+    let heard = ended.clone();
+    let (server, _) = noticed(10, HANDSHAKE, GATEWAY_IDLE, move |notice| {
+        if let Notice::Ended { peer, why, .. } = notice {
+            heard.lock().unwrap().push((peer.address, why));
+        }
+    });
+    let identify = |wire: &mut Wire| {
+        wire.send(0x2001, b"\x09\x00SR_Client\x00", true);
+        assert_eq!(wire.recv().0, 0x2001);
+    };
+    let (mut full, mut flooding) = (Wire::connect(server.agent), Wire::connect(server.agent));
+    identify(&mut full);
+    identify(&mut flooding);
+    let flooder = flooding.stream().local_addr().ok();
+    let (stands, standing) = mpsc::channel();
+    let (go_on, wait) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        let go_on = go_on;
+        scope.spawn(|| {
+            server.query(move |_| {
+                stands.send(()).unwrap();
+                let _ = wait.recv();
+            })
+        });
+        standing.recv().unwrap();
+        for _ in 0..INBOUND {
+            full.send(0x2002, &[], false);
+            flooding.send(0x2002, &[], false);
+        }
+        flooding.send(0x2002, &[], false);
+        assert!(until_closed(flooding.into_stream()) < Duration::from_secs(2));
+        drop(go_on);
+    });
+    // An answer from behind the waiting frames: the world has taken them.
+    server.query(|_| ());
+    identify(&mut full);
+    assert_eq!(*ended.lock().unwrap(), [(flooder, Why::Flooded)]);
 }
 
 /// The server says why it let a connection go, with the seeds the client was
