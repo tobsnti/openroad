@@ -551,8 +551,9 @@ impl World {
     /// Ends an action: what it changed of the characters goes to the store as
     /// one change set ([`crate::persist`]).
     fn settle(&mut self) {
-        let modules = self.registrar.changed(&mut self.states);
-        self.saving.settle(&mut self.players, modules);
+        let rows = self.saving.rows();
+        self.registrar.changed(&mut self.states, rows);
+        self.saving.settle(&mut self.players);
         for answer in self.saving.work_off() {
             answer(self);
             self.settle();
@@ -881,6 +882,12 @@ impl World {
     /// order the lobby lists them.
     pub(crate) fn characters(&self, session: SessionId) -> impl Iterator<Item = &Character> {
         self.saving.characters(session)
+    }
+
+    /// Gives the account of `session`, which is in the lobby, a new character.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the lobby is next"))]
+    pub(crate) fn add_character(&mut self, session: SessionId, character: Character) {
+        self.saving.add_character(session, character);
     }
 
     /// Whether the client of `session` was sent the storage of its account. For

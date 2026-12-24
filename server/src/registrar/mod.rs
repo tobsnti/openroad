@@ -291,14 +291,12 @@ impl Registrar {
         Ok(states)
     }
 
-    /// The rows of what the action that ends here touched of the modules'
-    /// states, before and after it.
-    pub(crate) fn changed(&self, states: &mut States) -> (Rows, Rows) {
-        let (mut before, mut after) = (Rows::default(), Rows::default());
+    /// Adds the rows of what the action that ends here touched of the modules'
+    /// states, as they were before it and as they are now.
+    pub(crate) fn changed(&self, states: &mut States, (before, after): (&mut Rows, &mut Rows)) {
         for changed in &self.changed {
-            changed(states, &mut before, &mut after);
+            changed(states, before, after);
         }
-        (before, after)
     }
 
     pub(crate) fn migrations(self) -> Vec<Migrations> {

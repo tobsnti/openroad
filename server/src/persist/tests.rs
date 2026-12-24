@@ -7,7 +7,9 @@ use packets::agent::ingame::MovementRequest;
 use packets::Packet;
 
 use super::*;
-use crate::features::testing::{character, frames, log_in, send, shard, steps, teleport};
+use crate::features::testing::{
+    character, choosing, empty_shard, frames, log_in, send, shard, steps, teleport,
+};
 use crate::outbox;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
@@ -206,6 +208,23 @@ fn what_changes_hands_is_in_the_item_log() {
     ];
     let lines = lines.map(|line| line.map(rows::Value::from).to_vec());
     assert_eq!(disk.0.read(&tables::ITEM_LOG, &[]).unwrap(), lines);
+}
+
+/// A character that is added is in the lobby and in the store, with an id and
+/// serial numbers of its own.
+#[test]
+fn a_character_is_added_to_an_account() {
+    let ada = character("Ada", 969.0, 1419.0);
+    let mut world = empty_shard(RefData::default(), |_| {}, vec![ada]);
+    let session = choosing(&mut world, "Ada");
+    let cleo = Character {
+        bag: vec![potions(BAG_START, 5)],
+        ..character("Cleo", 969.0, 1419.0)
+    };
+    world.act(|world| world.add_character(session, cleo));
+    let listed: Vec<Character> = world.characters(session).cloned().collect();
+    assert_eq!((listed[1].id, listed[1].bag[0].serial), (2, 1));
+    assert_eq!(world.take_store().characters(ADA).unwrap(), listed);
 }
 
 static CLUBS: rows::Table = rows::Table {
