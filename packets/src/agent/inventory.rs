@@ -1139,6 +1139,17 @@ impl InventoryOperationResult {
         InventoryItem::read_with(&mut std::io::Cursor::new(buf.as_slice()), resolver).ok()
     }
 
+    /// The answer to the pickup of `item`, in the shape [`Self::pickup_item`]
+    /// reads; its slot is where the item is now. `None` when its data does not
+    /// fit its class.
+    pub fn pickup(item: &InventoryItem, resolver: &impl ItemClassResolver) -> Option<Self> {
+        let mut record = BytesMut::new();
+        item.write_with(&mut record, resolver)?;
+        let slot = record.get_u8();
+        let tail = record.freeze();
+        Some(InventoryOperationResult::Pickup { slot, tail })
+    }
+
     /// Pickup of a (non-gold) item, parsed into a full [`InventoryItem`].
     ///
     /// The payload after the slot is `rent, ref_id, content` — the exact tail

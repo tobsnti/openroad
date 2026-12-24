@@ -1,4 +1,4 @@
-//! Picking an item up from the ground. For now such an item is a pile of gold.
+//! Picking an item up from the ground: gold, or something for the bag.
 
 use std::f32::consts::TAU;
 
@@ -6,13 +6,15 @@ use bytes::Bytes;
 use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::inventory::{InventoryOperationResult, PlayerPickupAnimation};
 use packets::Packet;
+use sro_textdata::itemdata::ItemDataRow;
 
 use crate::features::combat::api as combat;
 use crate::features::inventory::api as inventory;
 use crate::features::movement::api::{approach, halt};
-use crate::placed::{GroundItem, Owner};
+use crate::held::held_item;
+use crate::placed::{Dropped, GroundItem, Owner};
 use crate::registrar::Registrar;
-use crate::store::Position;
+use crate::store::{Item, Position};
 use crate::tick::Stage;
 use crate::walk::{distance, in_world, Point};
 use crate::world::World;
@@ -52,20 +54,35 @@ const PICK_STOP: f32 = 2.0;
 /// [V capture, peer vSRO].
 const GOLD_SLOT: u8 = 0xFE;
 
-// Why a pickup is refused [F OpenVSRO, 3fd41c714].
+// Why a pickup is refused [F OpenVSRO, e404152d5].
 /// There is no such item. The vSRO server said so 115 times
 /// [V capture, peer vSRO].
 const NO_SUCH_ITEM: u16 = 3;
 /// It is kept for another player.
 const KEPT_FOR_ANOTHER: u16 = 0x1812;
+/// Nobody picks such an item up.
+const NOT_TO_PICK_UP: u16 = 0x1839;
+/// It is an event item that no quest of the character asks for. There are no
+/// quests here yet.
+const NO_QUEST: u16 = 0x1874;
 
 /// The item `item`, if the character `uid` may go for it, or the code of the
-/// refusal. One that its client was not shown is not there for it.
+/// refusal. One that its client was not shown is not there for it. The original
+/// also refuses more of an item than a character may have (0x1872), which three
+/// items of the user's data limit, none of which falls to the ground yet.
 fn pickable(world: &World, uid: u32, item: u32) -> Result<GroundItem, u16> {
     let session = world.player(uid).expect("a picker is a player").session;
     let shown = world.knows(session, item);
     let find = world.ground_item(item).filter(|_| shown);
-    find.copied().ok_or(NO_SUCH_ITEM)
+    let find = find.ok_or(NO_SUCH_ITEM)?;
+    let row = find.row(world.refdata());
+    if !row.is_some_and(ItemDataRow::can_pick) {
+        return Err(NOT_TO_PICK_UP);
+    }
+    if row.is_some_and(|row| matches!(row.type_ids(), Some((3, 3, 9, _)))) {
+        return Err(NO_QUEST);
+    }
+    Ok(*find)
 }
 
 /// Whether the character `uid` still has to walk to an item at `there`. It sets
@@ -92,44 +109,85 @@ fn is_kept_from(world: &World, uid: u32, owner: Option<Owner>) -> bool {
     !owns(uid) && world.players().any(|(other, _)| owns(other))
 }
 
-/// Character `uid` picks up the gold of pile `item`, if it may. As from the vSRO
-/// server (73 gold pickups) [V capture, peer vSRO], its client is told the new
-/// total (0x304E 1) first; the clients that know the pile see it go (0x3016),
-/// those that know the character see it bend down (0x3036, facing the pile), and
-/// its client is told the pickup (0xB034 `01 06 FE <amount>`), which this
-/// returns.
+/// The character `uid` picks up `find`, which is `item`, if it may. As from the
+/// vSRO server (73 pickups of gold and 28 of items) [V capture, peer vSRO], the
+/// clients that know it see it go (0x3016), those that know the character see it
+/// bend down (0x3036, facing the item), and its client is told what it has now
+/// (0xB034 `01 06`), which this returns.
 fn pick_up(
     world: &mut World,
     uid: u32,
     item: u32,
-    pile: GroundItem,
+    find: GroundItem,
 ) -> Result<InventoryOperationResult, u16> {
-    if is_kept_from(world, uid, pile.owner) {
+    if is_kept_from(world, uid, find.owner) {
         return Err(KEPT_FOR_ANOTHER);
     }
+    let got = match find.what {
+        Dropped::Gold { amount, .. } => gain(world, uid, amount),
+        Dropped::Item(found) => stow(world, uid, found)?,
+    };
+    for session in world.observers(item) {
+        world.hide(session, item);
+    }
+    world.remove_ground_item(item);
+    let player = world.player(uid).expect("a picker is a player");
+    let bend = PlayerPickupAnimation {
+        unique_id: uid,
+        rotation: facing(player.character.position, find.position),
+    };
+    let observers = world.observers(uid);
+    world.broadcast(&observers, Packet::PlayerPickupAnimation(bend));
+    Ok(got)
+}
+
+/// The character `uid` has `amount` gold more. Its client is told the new total
+/// (0x304E 1) ahead of everything else (73 gold pickups)
+/// [V capture, peer vSRO].
+fn gain(world: &mut World, uid: u32, amount: u32) -> InventoryOperationResult {
     let player = world.player_mut(uid).expect("a picker is a player");
-    player.character.gold += u64::from(pile.amount);
-    let character = &player.character;
-    let (session, gold, here) = (player.session, character.gold, character.position);
+    player.character.gold += u64::from(amount);
+    let (session, gold) = (player.session, player.character.gold);
     let total = CharacterPointsUpdate::Gold {
         amount: gold,
         display: 0,
     };
     world.send(session, Packet::CharacterPointsUpdate(total));
-    for session in world.observers(item) {
-        world.hide(session, item);
-    }
-    world.remove_ground_item(item);
-    let bend = PlayerPickupAnimation {
-        unique_id: uid,
-        rotation: facing(here, pile.position),
-    };
-    let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::PlayerPickupAnimation(bend));
-    Ok(InventoryOperationResult::Pickup {
+    InventoryOperationResult::Pickup {
         slot: GOLD_SLOT,
-        tail: Bytes::copy_from_slice(&pile.amount.to_le_bytes()),
-    })
+        tail: Bytes::copy_from_slice(&amount.to_le_bytes()),
+    }
+}
+
+/// `found` goes into the bag of the character `uid`: onto the first stack of the
+/// same item that takes all of it, else into the first free slot. It is never
+/// divided [F OpenVSRO, e404152d5]. What its client is told is the item as it
+/// lies there now, a stack with its new count, as the vSRO server told 440
+/// arrows when 70 came to 370 [V capture, peer vSRO].
+fn stow(world: &mut World, uid: u32, found: Item) -> Result<InventoryOperationResult, u16> {
+    let most = world.refdata().max_stack(found.ref_id);
+    let player = world.player_mut(uid).expect("a picker is a player");
+    let character = &mut player.character;
+    let takes_it = |held: &&mut Item| {
+        held.ref_id == found.ref_id && u32::from(held.count) + u32::from(found.count) <= most
+    };
+    let stacks = character.bag.iter_mut().filter(takes_it);
+    let held = match stacks.min_by_key(|held| held.slot) {
+        Some(stack) => {
+            stack.count += found.count;
+            *stack
+        }
+        None => {
+            let slot = character.free_slots().next().ok_or(inventory::NO_ROOM)?;
+            let item = Item { slot, ..found };
+            character.bag.push(item);
+            item
+        }
+    };
+    let refdata = world.refdata();
+    let record = held_item(&held, refdata);
+    let told = record.and_then(|item| InventoryOperationResult::pickup(&item, refdata.items()));
+    Ok(told.expect("every item of the itemdata has a record"))
 }
 
 /// Which way a character at `from` faces `to`, as 0x3036 carries it: the angle

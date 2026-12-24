@@ -10,6 +10,7 @@ use super::{golden, hero};
 use crate::features::testing::fight::{armed, until_dead};
 use crate::features::testing::gold::{add_piles, drop_pile, pickup, LIES};
 use crate::features::testing::{character, enter, frames, send, shard, steps, wire, REGION};
+use crate::placed::Dropped;
 use crate::refdata::RefData;
 use crate::world::{SessionId, World};
 
@@ -183,6 +184,13 @@ fn spoils() -> (World, [(SessionId, u32); 2], u32) {
     (world, [cast[0], cast[1]], pile)
 }
 
+fn gold_in(world: &World, pile: u32) -> u64 {
+    match world.ground_item(pile).unwrap().what {
+        Dropped::Gold { amount, .. } => amount.into(),
+        Dropped::Item(item) => panic!("{item:?}"),
+    }
+}
+
 /// For 30 s the gold is kept for Hero, who killed the monster: Second is
 /// refused when he gets there. Then the clients that know it are told that
 /// anybody may have it (0x304D), and Second picks it up.
@@ -210,7 +218,7 @@ fn gold_is_kept_30_s_for_who_killed_the_monster() {
     for session in [hero, second] {
         assert!(frames(&mut world, session).contains(&unlocked));
     }
-    let amount = u64::from(world.ground_item(pile).unwrap().amount);
+    let amount = gold_in(&world, pile);
     send(&mut world, second, pickup(pile));
     steps(&mut world, 60);
     assert_eq!(world.player(uid).unwrap().character.gold, amount);
@@ -220,7 +228,7 @@ fn gold_is_kept_30_s_for_who_killed_the_monster() {
 #[test]
 fn the_gold_of_who_left_is_anybodys() {
     let (mut world, [(hero, _), (second, uid)], pile) = spoils();
-    let amount = u64::from(world.ground_item(pile).unwrap().amount);
+    let amount = gold_in(&world, pile);
     world.disconnect(hero);
     send(&mut world, second, pickup(pile));
     steps(&mut world, 60);

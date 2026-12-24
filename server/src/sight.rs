@@ -123,7 +123,7 @@ pub(crate) fn item_dropped(world: &mut World, uid: u32) {
         source: 5,
         dropper: Some(item.dropper),
     };
-    let entity = placed::item_entity(uid, &item);
+    let entity = placed::item_entity(uid, &item, world.refdata());
     let raw = write_single_spawn(&entity, &tail, &world.refdata().spawn_tables())
         .expect("a dropped item has its itemdata row")
         .into();
@@ -183,7 +183,8 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
         placed::gate_entity(uid, gate)
     } else {
         let item = world.ground_item(uid);
-        placed::item_entity(uid, item.expect("only these four kinds are placed"))
+        let item = item.expect("only these four kinds are placed");
+        placed::item_entity(uid, item, world.refdata())
     };
     let record = write_group_spawn(&[entity], &world.refdata().spawn_tables());
     record

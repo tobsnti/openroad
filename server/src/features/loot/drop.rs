@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 use super::ground::KEPT;
 use super::roll::roll;
 use crate::features::party::api as party;
-use crate::placed::{GroundItem, Owner};
+use crate::placed::{Dropped, GroundItem, Owner};
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::store::Position;
@@ -60,8 +60,7 @@ fn drop_loot(world: &mut World, uid: u32) {
             continue;
         };
         let item = GroundItem {
-            ref_id,
-            amount,
+            what: Dropped::Gold { ref_id, amount },
             position: near(world.chance(), at),
             owner: Some(Owner {
                 jid,
