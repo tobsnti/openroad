@@ -22,10 +22,15 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{Phase, Reason, SessionId, World};
 use crate::{progress, teleport};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(get_up, Phases::GAME);
+}
 
 /// The cause the vSRO server named at all six captured deaths; what the byte
 /// means is [U].
@@ -89,13 +94,8 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
 
 /// 0x3053, the death window: option 1 takes the dead character to its return
 /// point with HP and MP full. Anything else is not acted on.
-pub(crate) fn get_up(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::GetUpRequest(request) = packet else {
-        unreachable!("0x3053 decodes to GetUpRequest");
-    };
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
     let player = world
         .player(uid)
         .expect("a character in the game has a player");

@@ -7,27 +7,30 @@
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::prelude::{
-    InventoryOperationRequest, ItemUseEffect, ItemUseResponse, ITEM_USE_ERROR_ITEM_GONE,
-    ITEM_USE_ERROR_REUSE_DELAY,
+    InventoryOperationRequest, ItemUseEffect, ItemUseRequest, ItemUseResponse,
+    ITEM_USE_ERROR_ITEM_GONE, ITEM_USE_ERROR_REUSE_DELAY,
 };
 use packets::Packet;
 
 use crate::recovery;
+use crate::registrar::{Phases, Registrar};
 use crate::scroll;
 use crate::shop;
 use crate::store::BAG_START;
-use crate::world::{Phase, Reason, SessionId, World};
+use crate::world::{Reason, SessionId, World};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(operation, Phases::GAME);
+    r.handle(use_item, Phases::GAME);
+}
 
 /// 0x7034, the inventory's operations. Only buying at a store is done yet
 /// ([`shop::buy`]); the others are reported.
-pub(crate) fn operation(
+fn operation(
     world: &mut World,
     session: SessionId,
-    packet: Packet,
+    request: InventoryOperationRequest,
 ) -> Result<(), Reason> {
-    let Packet::InventoryOperationRequest(request) = packet else {
-        unreachable!("0x7034 decodes to InventoryOperationRequest");
-    };
     match request {
         InventoryOperationRequest::Buy {
             tab,
@@ -62,17 +65,8 @@ enum Use {
 /// answer, a potion heals after the effect, as at the vSRO server
 /// (`0x305c.log:13`, `0x3057.log:724`). The effect goes to every client that
 /// knows the user; the captures show only the user's own [U].
-pub(crate) fn use_item(
-    world: &mut World,
-    session: SessionId,
-    packet: Packet,
-) -> Result<(), Reason> {
-    let Packet::ItemUseRequest(request) = packet else {
-        unreachable!("0x704C decodes to ItemUseRequest");
-    };
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
     let (slot, type_id) = (request.slot(), request.type_id());
     match take(world, uid, slot) {
         Ok((ref_id, remaining, usage)) => {

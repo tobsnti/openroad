@@ -6,25 +6,28 @@
 //! gateway checked the password of; a refused login closes the session.
 
 use packets::agent::prelude::*;
-use packets::global::ModuleIdentification;
+use packets::global::{KeepAlive, ModuleIdentification};
 use packets::Packet;
 
+use crate::registrar::{Phases, Registrar};
 use crate::store::Character;
 use crate::world::{Phase, Reason, SessionId, World};
 
-/// 0x2001. The agent names itself as the original does: `AgentServer` and a
-/// zero [V capture, peer vSRO].
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle_silent(keep_alive, Phases::ANY);
+    r.handle(identify, Phases::TITLE);
+    r.handle(login, Phases::TITLE);
+    r.handle(lobby, Phases::LOBBY);
+}
+
 /// A heartbeat (0x2002) is taken in every phase and not answered, as by the
 /// original: its game server has no handler for it [V original server], and
 /// no capture carries an s2c 0x2002 [V capture, peer vSRO].
-pub(crate) fn keep_alive(_: &mut World, _: SessionId, _: Packet) -> Result<(), Reason> {
-    Ok(())
-}
+fn keep_alive(_: &mut World, _: SessionId, _: KeepAlive) {}
 
-pub(crate) fn identify(world: &mut World, session: SessionId, _: Packet) -> Result<(), Reason> {
-    if world.phase(session) != Some(Phase::Title) {
-        return Err(Reason::NotHandled);
-    }
+/// 0x2001. The agent names itself as the original does: `AgentServer` and a
+/// zero [V capture, peer vSRO].
+fn identify(world: &mut World, session: SessionId, _: ModuleIdentification) -> Result<(), Reason> {
     let me = ModuleIdentification {
         module: "AgentServer".to_owned(),
         tail: Some(0),
@@ -37,13 +40,7 @@ pub(crate) fn identify(world: &mut World, session: SessionId, _: Packet) -> Resu
 /// 0x6103. A refusal carries code 1, which the client shows as "Failed to
 /// connect to server" [V original handler]: it has no text for a bad ticket,
 /// and a code it does not know leaves it waiting.
-pub(crate) fn login(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::AgentLoginRequest(request) = packet else {
-        unreachable!("0x6103 decodes to AgentLoginRequest");
-    };
-    if world.phase(session) != Some(Phase::Title) {
-        return Err(Reason::NotHandled);
-    }
+fn login(world: &mut World, session: SessionId, request: AgentLoginRequest) -> Result<(), Reason> {
     let (result, error_code, phase) = match world.take_ticket(request.token) {
         Some(ticket) if ticket.username == request.username => {
             world.hold_characters(session, ticket.characters);
@@ -64,15 +61,14 @@ pub(crate) fn login(world: &mut World, session: SessionId, packet: Packet) -> Re
 
 /// 0x7007. Listing is all this lobby does yet; creating, deleting, checking a
 /// name and restoring come with writes to the store.
-pub(crate) fn lobby(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::CharacterSelectionActionRequest(request) = packet else {
-        unreachable!("0x7007 decodes to CharacterSelectionActionRequest");
-    };
-    let (Some(Phase::Lobby(_)), CharacterSelectionAction::List) =
-        (world.phase(session), request.action)
-    else {
+fn lobby(
+    world: &mut World,
+    session: SessionId,
+    request: CharacterSelectionActionRequest,
+) -> Result<(), Reason> {
+    if request.action != CharacterSelectionAction::List {
         return Err(Reason::NotHandled);
-    };
+    }
     let characters: Vec<LobbyCharacter> = world
         .characters(session)
         .iter()

@@ -15,7 +15,7 @@ use packets::agent::prelude::{
     GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementResponse,
     SingleEntityDespawn,
 };
-use packets::judge::{decode_exact, Verdict};
+use packets::judge::Verdict;
 use packets::region::is_dungeon;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
@@ -32,7 +32,7 @@ use crate::npc::Npc;
 use crate::outbox::{Frame, Outbox};
 use crate::recovery::{self, Cure};
 use crate::refdata::RefData;
-use crate::registry::{handling, Handling};
+use crate::registrar::{Outcome, Registrar};
 use crate::scroll;
 use crate::sight;
 use crate::store::{AccountId, Changes, Character, Position, Storage, Store};
@@ -203,6 +203,7 @@ struct Session {
 const LOGIN_STEPS: u64 = 30 * STEPS_PER_SECOND;
 
 pub struct World {
+    registrar: Arc<Registrar>,
     store: Arc<dyn Store + Send + Sync>,
     refdata: RefData,
     sessions: BTreeMap<SessionId, Session>,
@@ -247,14 +248,17 @@ pub struct World {
 }
 
 impl World {
-    pub fn new(store: Arc<dyn Store + Send + Sync>, refdata: RefData) -> World {
-        World::seeded(store, refdata, fastrand::u64(..))
-    }
-
-    /// A world whose chance starts from `seed`, so that a run repeats.
-    pub fn seeded(store: Arc<dyn Store + Send + Sync>, refdata: RefData, seed: u64) -> World {
+    /// A world in which `registrar`'s handlers act. [`World::new`] has all of
+    /// the server's.
+    pub(crate) fn with(
+        registrar: Registrar,
+        store: Arc<dyn Store + Send + Sync>,
+        refdata: RefData,
+        seed: u64,
+    ) -> World {
         let placed = refdata.npcs().to_vec();
         let mut world = World {
+            registrar: Arc::new(registrar),
             store,
             refdata,
             sessions: BTreeMap::new(),
@@ -613,29 +617,18 @@ impl World {
             return;
         }
         s.log.record(Dir::C2s, opcode, &body);
-        let len = body.len();
-        let reject = |reason| Event::Rejected {
-            session,
-            opcode,
-            len,
-            reason,
-        };
-        match (decode_exact(opcode, &body), handling(opcode)) {
-            (Ok(packet), Some(Handling::Locked { answer, .. })) => {
-                let answer = answer(self, session, packet);
-                self.send(session, answer);
-            }
-            (Err(rejected), Some(Handling::Locked { refusal, .. })) => {
-                self.events.push(reject(reason_of(rejected)));
-                self.send(session, refusal());
-            }
-            (Ok(packet), Some(Handling::Answer(handler))) => {
-                if let Err(reason) = handler(self, session, packet) {
-                    self.events.push(reject(reason));
-                }
-            }
-            (Ok(_), None) => self.events.push(reject(Reason::NotHandled)),
-            (Err(rejected), _) => self.events.push(reject(reason_of(rejected))),
+        let registrar = Arc::clone(&self.registrar);
+        let Outcome { answer, rejected } = registrar.run(self, session, opcode, &body);
+        if let Some(reason) = rejected {
+            self.events.push(Event::Rejected {
+                session,
+                opcode,
+                len: body.len(),
+                reason,
+            });
+        }
+        if let Some(answer) = answer {
+            self.send(session, answer);
         }
     }
 
@@ -849,6 +842,14 @@ impl World {
 
     pub fn phase(&self, session: SessionId) -> Option<Phase> {
         self.sessions.get(&session).map(|s| s.phase)
+    }
+
+    /// The character `session` plays, if it is in the game.
+    pub(crate) fn uid(&self, session: SessionId) -> Result<u32, Reason> {
+        match self.phase(session) {
+            Some(Phase::Game { uid, .. }) => Ok(uid),
+            _ => Err(Reason::NotHandled),
+        }
     }
 
     pub(crate) fn enter(&mut self, session: SessionId, phase: Phase) {

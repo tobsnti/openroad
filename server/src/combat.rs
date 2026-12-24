@@ -38,11 +38,16 @@ use crate::damage;
 use crate::monster;
 use crate::movement::{in_region, in_world};
 use crate::refdata::{AttackSkill, RefData};
+use crate::registrar::{Phases, Registrar};
 use crate::reward;
 use crate::store::{Character, Position};
 use crate::tick::STEPS_PER_SECOND;
 use crate::values;
-use crate::world::{Phase, Player, Point, Reason, SessionId, Walk, World};
+use crate::world::{Player, Point, Reason, SessionId, Walk, World};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(request, Phases::GAME);
+}
 
 /// A character's attack on a monster.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,13 +106,12 @@ const SOURCE_COST: u16 = 0x04;
 /// cancel ends either with `02 00`, twice while a swing runs (4 of 4 cancels
 /// during a swing, 3 of 3 outside one) [V capture, peer vSRO]. Other actions
 /// are not handled yet.
-pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::ObjectActionRequest(request) = packet else {
-        unreachable!("0x7074 decodes to ObjectActionRequest");
-    };
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+fn request(
+    world: &mut World,
+    session: SessionId,
+    request: ObjectActionRequest,
+) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
     let now = world.steps();
     let answers = match request {
         ObjectActionRequest::Execute(ActionCommand::Attack(ActionTarget::Entity {

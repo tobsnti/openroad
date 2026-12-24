@@ -1,0 +1,46 @@
+//! What the server can do, one line for each module that registers something
+//! (ADR 0016). The world does not know this list: [`World::new`] is here and
+//! not with it.
+
+use std::sync::Arc;
+
+use crate::refdata::RefData;
+use crate::registrar::Registrar;
+use crate::store::Store;
+use crate::world::World;
+use crate::{
+    bag, chat, combat, consignment, death, join, lobby, logout, movement, npc, progress, scroll,
+    skills, storage, teleport,
+};
+
+fn register(r: &mut Registrar) {
+    bag::register(r);
+    chat::register(r);
+    combat::register(r);
+    consignment::register(r);
+    death::register(r);
+    join::register(r);
+    lobby::register(r);
+    logout::register(r);
+    movement::register(r);
+    npc::register(r);
+    progress::register(r);
+    scroll::register(r);
+    skills::register(r);
+    storage::register(r);
+    teleport::register(r);
+}
+
+impl World {
+    /// A world with everything the server can do.
+    pub fn new(store: Arc<dyn Store + Send + Sync>, refdata: RefData) -> World {
+        World::seeded(store, refdata, fastrand::u64(..))
+    }
+
+    /// [`World::new`] whose chance starts from `seed`, so that a run repeats.
+    pub fn seeded(store: Arc<dyn Store + Send + Sync>, refdata: RefData, seed: u64) -> World {
+        let mut registrar = Registrar::default();
+        register(&mut registrar);
+        World::with(registrar, store, refdata, seed)
+    }
+}

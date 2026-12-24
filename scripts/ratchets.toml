@@ -80,7 +80,7 @@ gruppe = "server"
 glob = "server/src/**/*.rs"
 regex = 'unreachable!'
 bis_testmodul = true
-grenze = 18
+grenze = 0
 ziel = 0
 herkunft = "B2-architektur B1 (18 Handler mit Laufzeit-Typpruefung); KONZEPT/07 7.3.2 Nr. 7"
 pflanze = { datei = "server/src/x.rs", zeile = 'unreachable!("0x7001 decodes to X");' }

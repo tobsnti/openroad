@@ -8,13 +8,19 @@
 
 use bytes::Bytes;
 use packets::agent::storage::{
-    write_storage_items, StorageDataBegin, StorageDataChunk, StorageDataEnd, StorageDataResponse,
+    write_storage_items, StorageDataBegin, StorageDataChunk, StorageDataEnd, StorageDataRequest,
+    StorageDataResponse,
 };
 use packets::Packet;
 
+use crate::registrar::{Phases, Registrar};
 use crate::store::STORAGE_SIZE;
 use crate::world::{Reason, SessionId, World};
 use crate::{join, npc};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(open, Phases::GAME);
+}
 
 /// A warehouse's talk option, storage, as the vSRO server offers it at the
 /// Jangan warehouses ([`npc::options`]).
@@ -24,10 +30,7 @@ const STORAGE_OPTION: u8 = 0x03;
 const ALREADY_LOADED: u16 = 0x1C0E;
 
 /// 0x703C. At a warehouse the client was shown, the storage is sent once.
-pub(crate) fn open(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::StorageDataRequest(request) = packet else {
-        unreachable!("0x703C decodes to StorageDataRequest");
-    };
+fn open(world: &mut World, session: SessionId, request: StorageDataRequest) -> Result<(), Reason> {
     let warehouse = npc::shown(world, session, request.npc_unique_id)
         .is_some_and(|ref_id| npc::options(world.refdata(), ref_id).contains(&STORAGE_OPTION));
     if !warehouse {

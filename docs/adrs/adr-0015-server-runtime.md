@@ -24,19 +24,23 @@ trade, stall, storage) and is told apart by a sub-kind byte.
    connection; overflow disconnects that session). No async runtime and no ECS
    in the world.
 2. **One registrar** is the only way to attach behaviour:
-   - `handle::<P: C2s>(handler, Meta { phases, kind })`. The packet type fixes
-     the opcode, so the handler cannot read a wrong body. `kind` is one of
-     blocked (exactly one reply, enforced by the return type), reply, or silent.
-   - `handle_sub::<P>(sub_kind, ...)` for opcodes several features share.
+   - `handle`, `handle_silent` and `handle_locked` take a handler and the session
+     phases it acts in. The handler's packet type (`P: C2s`) fixes the opcode, so
+     the handler cannot read a wrong body.
+   - The method follows from what the client is owed, and the handler's signature
+     says it: any number of frames or a reported reason, nothing, or the one
+     answer it returns. A value beside the handler could contradict the signature,
+     so there is none.
+   - `handle_sub` for opcodes several features share.
    - Timers run in a named phase order per tick; the order is a documented contract.
    - Feature state, persistence and disconnect hooks register here as well.
 3. **Feature state lives in a type-keyed store that the feature owns.** `World`
    holds only core concepts (sessions, entities, blocks and layers, occupations)
    and does not list features. Reading another feature's state goes through its
    `api` module (ADR 0016).
-4. **State filter and rate limits are data, not handler meta.** The state filter
-   is in `server/data/msgfilter.tsv`; the rate class is in the opcode table
-   (ADR 0017). `Meta` holds neither, so each fact has one place.
+4. **State filter and rate limits are data, not part of a registration.** The state
+   filter is in `server/data/msgfilter.tsv`; the rate class is in the opcode table
+   (ADR 0017). So each fact has one place.
 5. **One program, two listeners.** Gateway and game-server listeners run in one process
    per shard. The hand-over uses a single-use ticket bound to the peer address
    and an expiry. The `Shard` trait and the ticket are the seam for a later split.

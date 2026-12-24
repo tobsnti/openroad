@@ -90,8 +90,8 @@ pub(crate) fn selection(world: &World, uid: u32, gate: &Gate) -> Option<SelectEn
 }
 
 /// A talk at a gate building is refused ([`TALK_REFUSED`]).
-pub(crate) fn talk_refusal() -> Packet {
-    Packet::TalkResponse(TalkResponse::Failure(TALK_REFUSED))
+pub(crate) fn talk_refusal() -> TalkResponse {
+    TalkResponse::Failure(TALK_REFUSED)
 }
 
 /// Closing a talk at a gate building is answered [`NOT_TALKING`].

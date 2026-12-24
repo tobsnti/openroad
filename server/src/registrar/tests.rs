@@ -1,0 +1,138 @@
+use std::sync::Arc;
+
+use packets::agent::ingame::{LogoutRequest, LogoutResponse, TalkRequest, TalkResponse};
+use packets::global::KeepAlive;
+
+use super::*;
+use crate::refdata::RefData;
+use crate::store::{AccountId, MemoryStore};
+use crate::world::{Event, Phase};
+
+/// A world with these handlers alone, and a session on the title screen.
+fn world_with(register: impl FnOnce(&mut Registrar)) -> (World, SessionId) {
+    let mut registrar = Registrar::default();
+    register(&mut registrar);
+    let store = Arc::new(MemoryStore::default());
+    let mut world = World::with(registrar, store, RefData::default(), 1);
+    let session = world.connect();
+    (world, session)
+}
+
+/// What one frame brings: the answers, and the reasons reported.
+fn receive(
+    world: &mut World,
+    session: SessionId,
+    opcode: u16,
+    body: &[u8],
+) -> (Vec<(u16, Vec<u8>)>, Vec<Reason>) {
+    world.receive(session, opcode, Bytes::copy_from_slice(body));
+    let frames = world.take_frames(session).into_iter();
+    let events = world.take_events().into_iter();
+    let reason = |event| match event {
+        Event::Rejected { reason, .. } => reason,
+        other => panic!("no frame here brings {other:?}"),
+    };
+    (
+        frames.map(|f| (f.opcode, f.body.to_vec())).collect(),
+        events.map(reason).collect(),
+    )
+}
+
+/// Echoes the mode, but does not act on mode 0.
+fn echo(world: &mut World, session: SessionId, request: LogoutRequest) -> Result<(), Reason> {
+    if request.mode == 0 {
+        return Err(Reason::NotHandled);
+    }
+    let answer = LogoutResponse {
+        result: 1,
+        countdown: Some(9),
+        mode: Some(request.mode),
+        error: None,
+    };
+    world.send(session, Packet::LogoutResponse(answer));
+    Ok(())
+}
+
+#[test]
+fn a_handler_answers_or_its_reason_is_reported() {
+    let (mut world, s) = world_with(|r| r.handle(echo, Phases::TITLE));
+    let echoed = (vec![(0xB005, vec![1, 9, 2])], vec![]);
+    assert_eq!(receive(&mut world, s, 0x7005, &[2]), echoed);
+    let refused = (vec![], vec![Reason::NotHandled]);
+    assert_eq!(receive(&mut world, s, 0x7005, &[0]), refused);
+    let unread = (vec![], vec![Reason::DecodeError]);
+    assert_eq!(receive(&mut world, s, 0x7005, &[2, 2]), unread);
+    world.enter(s, Phase::Lobby(AccountId(1)));
+    assert_eq!(receive(&mut world, s, 0x7005, &[2]), refused);
+}
+
+#[test]
+fn a_silent_request_is_acted_on_and_not_answered() {
+    let mark = |world: &mut World, session, _: KeepAlive| world.select(session, 7);
+    let (mut world, s) = world_with(|r| r.handle_silent(mark, Phases::LOBBY));
+    let elsewhere = (vec![], vec![Reason::NotHandled]);
+    assert_eq!(receive(&mut world, s, 0x2002, &[]), elsewhere);
+    assert!(world.selecting(7).is_empty());
+    world.enter(s, Phase::Lobby(AccountId(1)));
+    assert_eq!(receive(&mut world, s, 0x2002, &[]), (vec![], vec![]));
+    assert_eq!(world.selecting(7), [s]);
+}
+
+/// A locked request is answered once whatever becomes of it: with what its
+/// handler returns, else with the refusal.
+#[test]
+fn a_locked_request_gets_exactly_one_answer() {
+    let agree = |_: &mut World, _, request: TalkRequest| TalkResponse::Success {
+        talk_id: request.talk_flag,
+        extra: None,
+    };
+    let refuse = || TalkResponse::Failure(0x1C0B);
+    let (mut world, s) = world_with(|r| r.handle_locked(agree, refuse, Phases::TITLE));
+    let agreed = (vec![(0xB046, vec![1, 2])], vec![]);
+    assert_eq!(receive(&mut world, s, 0x7046, &[9, 0, 0, 0, 2]), agreed);
+    let refused = |reason| (vec![(0xB046, vec![2, 0x0B, 0x1C])], vec![reason]);
+    let unread = refused(Reason::DecodeError);
+    assert_eq!(receive(&mut world, s, 0x7046, &[9, 0, 0, 0]), unread);
+    world.enter(s, Phase::Lobby(AccountId(1)));
+    let elsewhere = refused(Reason::NotHandled);
+    assert_eq!(receive(&mut world, s, 0x7046, &[9, 0, 0, 0, 2]), elsewhere);
+}
+
+#[test]
+fn a_frame_without_a_handler_is_reported_as_known_unread_or_unknown() {
+    let (mut world, s) = world_with(|_| {});
+    let mut reported = |opcode, body| receive(&mut world, s, opcode, body);
+    let reason = |reason| (vec![], vec![reason]);
+    assert_eq!(reported(0x7005, &[2]), reason(Reason::NotHandled));
+    assert_eq!(reported(0x7005, &[]), reason(Reason::DecodeError));
+    assert_eq!(reported(0xFFFF, &[]), reason(Reason::UnknownOpcode));
+}
+
+#[test]
+#[should_panic(expected = "0x7005 has two handlers")]
+fn two_handlers_for_one_opcode_panic_at_the_start() {
+    world_with(|r| {
+        r.handle(echo, Phases::GAME);
+        r.handle(echo, Phases::TITLE);
+    });
+}
+
+#[test]
+fn a_phase_is_in_its_own_set_and_in_any() {
+    let account = AccountId(1);
+    let uid = 2;
+    let each = [
+        (Phases::TITLE, Phase::Title),
+        (Phases::LOBBY, Phase::Lobby(account)),
+        (Phases::JOINING, Phase::Joining { account, uid }),
+        (Phases::TELEPORTING, Phase::Teleporting { account, uid }),
+        (Phases::GAME, Phase::Game { account, uid }),
+    ];
+    for (own, phase) in each {
+        let sets = each.map(|(set, _)| set).into_iter();
+        let holding: Vec<Phases> = sets.filter(|set| set.contain(phase)).collect();
+        assert_eq!(holding, [own]);
+        assert!(Phases::ANY.contain(phase));
+    }
+    assert!(!Phases::ANY.contain(Phase::Closed));
+}

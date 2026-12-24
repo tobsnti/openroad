@@ -9,12 +9,19 @@
 //! a character in a teleport.
 
 use packets::agent::ingame::{
-    LogoutCancelResponse, LogoutResponse, LogoutSuccess, LOGOUT_ERROR_IN_TELEPORT,
+    LogoutCancelRequest, LogoutCancelResponse, LogoutRequest, LogoutResponse, LogoutSuccess,
+    LOGOUT_ERROR_IN_TELEPORT,
 };
 use packets::Packet;
 
+use crate::registrar::{Phases, Registrar};
 use crate::tick::{fires, STEPS_PER_SECOND};
 use crate::world::{Phase, Player, Reason, SessionId, World};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(request, Phases::GAME);
+    r.handle(cancel, Phases::GAME);
+}
 
 /// The beats a logout counts down.
 const COUNTDOWN: u8 = 5;
@@ -22,10 +29,7 @@ const COUNTDOWN: u8 = 5;
 /// 0x7005: the countdown starts, and the answer echoes the request's mode. A
 /// second request while it counts is not acted on: the original lets only
 /// the cancel, chat and item use through then.
-pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::LogoutRequest(request) = packet else {
-        unreachable!("0x7005 decodes to LogoutRequest");
-    };
+fn request(world: &mut World, session: SessionId, request: LogoutRequest) -> Result<(), Reason> {
     let player = in_game(world, session)?;
     if player.logout.is_some() {
         return Err(Reason::NotHandled);
@@ -52,7 +56,7 @@ pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> 
 
 /// 0x7006: a running countdown stops, `01`; without one the answer is
 /// `02 00 00`.
-pub(crate) fn cancel(world: &mut World, session: SessionId, _: Packet) -> Result<(), Reason> {
+fn cancel(world: &mut World, session: SessionId, _: LogoutCancelRequest) -> Result<(), Reason> {
     let answer = match in_game(world, session)?.logout.take() {
         Some(_) => LogoutCancelResponse {
             result: 1,
@@ -89,9 +93,7 @@ pub(crate) fn tend(world: &mut World) {
 }
 
 fn in_game(world: &mut World, session: SessionId) -> Result<&mut Player, Reason> {
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+    let uid = world.uid(session)?;
     Ok(world
         .player_mut(uid)
         .expect("a character in the game has a player"))

@@ -14,7 +14,7 @@ use packets::Packet;
 use crate::npc;
 use crate::refdata::Good;
 use crate::store::{Item, BAG_START};
-use crate::world::{Phase, Reason, SessionId, World};
+use crate::world::{Reason, SessionId, World};
 
 /// The talk option that opens a store: the captured vSRO buy came after a
 /// talk with option 01 to that NPC (`packet_dump/c2s/0x7046.log`, 2026-08-18)
@@ -37,9 +37,7 @@ pub(crate) fn buy(
     session: SessionId,
     (tab, slot, quantity, npc_uid): (u8, u8, u16, u32),
 ) -> Result<(), Reason> {
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+    let uid = world.uid(session)?;
     let open = world.talk(session) == Some((npc_uid, STORE_OPTION));
     let store = npc::shown(world, session, npc_uid)
         .filter(|_| open)

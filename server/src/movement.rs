@@ -16,18 +16,18 @@ use packets::agent::prelude::{MovementRequest, MovementResponse};
 use packets::region::{is_dungeon, region_id, sector, REGION_SIZE};
 use packets::Packet;
 
+use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
-use crate::world::{Phase, Point, Reason, SessionId, Walk, World};
+use crate::world::{Point, Reason, SessionId, Walk, World};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(request, Phases::GAME);
+}
 
 /// 0x7021.
-pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::MovementRequest(request) = packet else {
-        unreachable!("0x7021 decodes to MovementRequest");
-    };
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+fn request(world: &mut World, session: SessionId, request: MovementRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
     let player = world
         .player_mut(uid)
         .expect("a character in the game has a player");
