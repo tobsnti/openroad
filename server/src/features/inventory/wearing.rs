@@ -285,11 +285,11 @@ fn carry_out(world: &mut World, uid: u32, exchanges: &[Exchange]) {
             let row = new.and_then(|item| row(item, world.refdata()));
             let equipment = row.is_some_and(|row| row.is_equipment());
             let told = match new {
-                Some(_) => Packet::EntityEquip(EntityEquip {
+                Some(item) => Packet::EntityEquip(EntityEquip {
                     unique_id: uid,
                     slot: worn,
                     ref_id,
-                    opt_level: equipment.then_some(0),
+                    opt_level: equipment.then_some(item.plus),
                 }),
                 None => Packet::EntityUnequip(EntityUnequip {
                     unique_id: uid,

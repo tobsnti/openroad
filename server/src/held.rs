@@ -14,18 +14,23 @@ use crate::store::Item;
 use crate::world::{Event, SessionId, World};
 
 /// An item worn, in the bag or in the storage: no rent, then what a client
-/// reads for its class. The store keeps its ref, its count and its wear, so the
-/// rest is that of a new item of its kind ([`ItemTypeData::new_item`]).
+/// reads for its class. The store keeps its ref, its count, its wear and its
+/// plus, so the rest is that of a new item of its kind
+/// ([`ItemTypeData::new_item`]).
 ///
 /// `None` for an item the user's itemdata lacks ([`report_unknown`]): the
 /// client could not tell where its record ends.
 pub(crate) fn held_item(item: &Item, refdata: &RefData) -> Option<InventoryItem> {
     let class = refdata.items().item_class(item.ref_id);
+    let mut data = ItemTypeData::new_item(class, item.count, durability::left(item, refdata))?;
+    if let ItemTypeData::Equipment(equipment) = &mut data {
+        equipment.opt_level = item.plus;
+    }
     Some(InventoryItem {
         slot: item.slot,
         rent: RentInfo::default(),
         ref_id: item.ref_id,
-        data: ItemTypeData::new_item(class, item.count, durability::left(item, refdata))?,
+        data,
     })
 }
 

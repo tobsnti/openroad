@@ -93,6 +93,8 @@ pub struct Item {
     pub count: u16,
     /// How much of its durability is gone, nothing of a new item's.
     pub wear: u32,
+    /// What elixirs strengthened it to, the +3 behind its name.
+    pub plus: u8,
 }
 
 /// The storage of an account: its gold and its items. The vSRO database keeps
@@ -116,6 +118,7 @@ impl Item {
             ref_id,
             count,
             wear: 0,
+            plus: 0,
         }
     }
 
@@ -227,21 +230,23 @@ impl Character {
     /// The worn items the lobby list (0xB007) and the spawn (0x3015) show, with
     /// their plus: the inventory slots 0 to 7 in slot order, as the vSRO server
     /// lists them (323 lobby characters and 117 player spawns, 6 to 8 items
-    /// each, none from slot 8 or above) [V capture, peer vSRO]. A static item
-    /// has plus 0.
+    /// each, none from slot 8 or above) [V capture, peer vSRO].
     pub fn shown_equipment(&self) -> Vec<(u32, u8)> {
         let mut worn = self.equipment.clone();
         worn.retain(|item| item.slot < 8);
-        worn.sort_unstable_by_key(|item| item.slot);
-        worn.into_iter().map(|item| (item.ref_id, 0)).collect()
+        shown(worn)
     }
 
-    /// The worn avatar items, in slot order, each with plus 0.
+    /// The worn avatar items, in slot order, with their plus.
     pub fn shown_avatar(&self) -> Vec<(u32, u8)> {
-        let mut worn = self.avatar.clone();
-        worn.sort_unstable_by_key(|item| item.slot);
-        worn.into_iter().map(|item| (item.ref_id, 0)).collect()
+        shown(self.avatar.clone())
     }
+}
+
+fn shown(mut worn: Vec<Item>) -> Vec<(u32, u8)> {
+    worn.sort_unstable_by_key(|item| item.slot);
+    let worn = worn.into_iter();
+    worn.map(|item| (item.ref_id, item.plus)).collect()
 }
 
 /// Where a character stands: region, coordinates within it, and heading.

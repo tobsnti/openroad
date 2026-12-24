@@ -132,14 +132,16 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
     assert_eq!(world.players().count(), 0);
 }
 
-/// A character wearing a sword, an armour's body and an avatar flag shows
-/// them in the lobby list, and its record carries them in slot order as new
-/// items: no rent, plus 0, variance 0, the durability its itemdata starts it
-/// with, no options.
+/// A character wearing a sword at +5, an armour's body and an avatar flag shows
+/// them with their plus in the lobby list, and its record carries them in slot
+/// order, otherwise as new items: no rent, variance 0, the durability its
+/// itemdata starts it with, no options.
 #[test]
 fn a_character_wears_its_items_in_the_lobby_and_in_its_record() {
+    let mut sword = Item::one(6, SWORD);
+    sword.plus = 5;
     let worn = Character {
-        equipment: vec![Item::one(6, SWORD), Item::one(1, ARMOUR)],
+        equipment: vec![sword, Item::one(1, ARMOUR)],
         avatar: vec![Item::one(0, FLAG)],
         ..hero()
     };
@@ -148,15 +150,15 @@ fn a_character_wears_its_items_in_the_lobby_and_in_its_record() {
     let shown =
         |items: &[LobbyItem]| -> Vec<(u32, u8)> { items.iter().map(|i| (i.id, i.plus)).collect() };
     let shown = (shown(&lobby.char_items), shown(&lobby.avatar_items));
-    assert_eq!(shown, (vec![(ARMOUR, 0), (SWORD, 0)], vec![(FLAG, 0)]));
+    assert_eq!(shown, (vec![(ARMOUR, 0), (SWORD, 5)], vec![(FLAG, 0)]));
 
     let info = own_record(&world, &out);
-    let new = |slot, ref_id, durability| InventoryItem {
+    let shown = |slot, ref_id, opt_level, durability| InventoryItem {
         slot,
         rent: RentInfo::default(),
         ref_id,
         data: ItemTypeData::Equipment(EquipmentData {
-            opt_level: 0,
+            opt_level,
             variance: 0,
             durability,
             mag_params: Vec::new(),
@@ -166,9 +168,9 @@ fn a_character_wears_its_items_in_the_lobby_and_in_its_record() {
             adv_elixirs: Vec::new(),
         }),
     };
-    let equipment = vec![new(1, ARMOUR, 48), new(6, SWORD, 62)];
+    let equipment = vec![shown(1, ARMOUR, 0, 48), shown(6, SWORD, 5, 62)];
     assert_eq!(info.inventory, Some(equipment));
-    assert_eq!(info.avatar_items, Some(vec![new(0, FLAG, 0)]));
+    assert_eq!(info.avatar_items, Some(vec![shown(0, FLAG, 0, 0)]));
 }
 
 /// A character's bag travels in its record behind the worn items: each stack

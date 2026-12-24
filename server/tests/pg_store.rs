@@ -134,6 +134,7 @@ fn item(serial: u64, slot: u8, ref_id: u32, count: u16) -> Item {
         ref_id,
         count,
         wear: u32::from(slot),
+        plus: slot,
     }
 }
 
@@ -512,6 +513,7 @@ const POTIONS: Item = Item {
     ref_id: 4,
     count: 50,
     wear: 0,
+    plus: 0,
 };
 
 /// The same with trades: the twins trade a stack of potions and 100 gold back
