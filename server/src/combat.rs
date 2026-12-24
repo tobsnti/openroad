@@ -26,30 +26,27 @@
 
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, DamageValue, EntityBarsUpdate,
-    EntityStateUpdate, HitEffect, MovementResponse, ObjectActionRequest, ObjectActionResponse,
-    ObjectActionUpdate, PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS,
-    BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_DAMAGE, HIT_ARM_AVOIDED, LIFE_STATE_DEAD,
-    STATE_KIND_LIFE,
+    EntityStateUpdate, HitEffect, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
+    PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP,
+    BARS_SOURCE_DAMAGE, HIT_ARM_AVOIDED, LIFE_STATE_DEAD, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
-use crate::damage;
 use crate::features::buff::api as buff;
-use crate::monster;
-use crate::movement::{in_region, in_world};
-use crate::refdata::{AttackSkill, RefData};
+use crate::movement::approach;
+use crate::refdata::AttackSkill;
 use crate::registrar::{Phases, Registrar};
-use crate::reward;
-use crate::store::{Character, Position};
-use crate::tick::STEPS_PER_SECOND;
-use crate::values;
-use crate::world::{Player, Point, Reason, SessionId, Walk, World};
+use crate::tick::steps;
+use crate::values::weapon;
+use crate::walk::distance;
+use crate::world::{Player, Reason, SessionId, World};
+use crate::{casting, damage, monster, reward};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(request, Phases::GAME);
     r.refusal::<ObjectActionRequest>(|world, uid| {
         let player = world.player(uid);
-        failed(player.map_or(0, actions))
+        casting::failed(player.map_or(0, actions))
     });
 }
 
@@ -67,10 +64,6 @@ pub struct Attack {
     pub hits_at: Option<(u32, u64)>,
 }
 
-/// The inventory slot of the weapon, where the vSRO server's 0x3013 lists it
-/// (24 characters with a weapon, all in slot 6) [V capture, peer vSRO].
-pub(crate) const WEAPON_SLOT: u8 = 6;
-
 /// The pause after a swing's duration (100 ms, see the module).
 const SWING_PAUSE: u64 = 3;
 
@@ -85,26 +78,14 @@ const BODIES: f32 = 10.0;
 /// and of the chain carry it too (9 of 9).
 const SWING_WORD: u16 = 0x3002;
 
-/// Why a skill is refused (0xB070 `02 <code>`) [V original server], and an
-/// attack whose target is dead or gone when it starts [V capture, peer vSRO].
-const NO_MP: u16 = 0x3004;
-const COOLING: u16 = 0x3005;
+/// Why an attack is refused whose target is dead or gone when it starts (0xB070
+/// `02 <code>`) [V capture, peer vSRO].
 const NO_TARGET: u16 = 0x3006;
-const WRONG_WEAPON: u16 = 0x300D;
-
-/// The 0xB074 code that comes with a request refused on arrival [V original
-/// server]; the vSRO server sent it with 57 of 57 for cooldown or MP
-/// [V capture, peer vSRO].
-const REFUSED: u16 = 0x4004;
-
-/// The 0x3057 source of a skill's MP cost (28 of 28 near a cast)
-/// [V capture, peer vSRO]; `packets` names none for it yet.
-const SOURCE_COST: u16 = 0x04;
 
 /// 0x7074. Attacking a monster with the basic attack or a learned attack
 /// skill is answered `01 01` and runs, or waits as `01 02` behind a running
-/// attack; a skill may be refused first ([`refusal`]), and either when it
-/// starts ([`refusal_at_start`]).
+/// attack; a skill may be refused first ([`casting::refusal`]), and either
+/// when it starts ([`refusal_at_start`]).
 /// Picking up an item on the ground the client knows is answered the same way
 /// and runs in [`crate::ground`]; a learned imbue is cast by [`buff::cast`]. A
 /// cancel ends either with `02 00`, twice while a swing runs (4 of 4 cancels
@@ -128,7 +109,11 @@ fn request(
         ObjectActionRequest::Execute(ActionCommand::CastSkill {
             ref_skill_id,
             target: ActionTarget::None,
-        }) => return buff::cast(world, session, uid, ref_skill_id),
+        }) => {
+            let player = world.player(uid);
+            let queue_len = player.map_or(0, actions);
+            return buff::cast(world, session, uid, ref_skill_id, queue_len);
+        }
         ObjectActionRequest::Execute(ActionCommand::Pickup(ActionTarget::Entity {
             unique_id: item,
         })) => {
@@ -195,9 +180,9 @@ fn start(
         let Some(cast) = cast.flatten() else {
             return Err(Reason::NotHandled);
         };
-        if let Some(error) = refusal(world, uid, &cast) {
+        if let Some(error) = casting::refusal(world, uid, &cast) {
             let player = world.player(uid).expect("checked above");
-            return Ok(refused(error, actions(player)).into());
+            return Ok(casting::refused(error, actions(player)).into());
         }
     }
     let player = world
@@ -226,92 +211,6 @@ fn start(
 /// How many actions of `player` run or wait.
 pub(crate) fn actions(player: &Player) -> u8 {
     u8::from(player.attack.is_some()) + u8::from(player.queued.is_some())
-}
-
-/// The refusal of a skill for `error` (0xB070 `02 <code>`), with the 0xB074
-/// that tells how many actions still run or wait (`queue_len`).
-pub(crate) fn refused(error: u16, queue_len: u8) -> [Packet; 2] {
-    let update = ObjectActionUpdate::Failure { error };
-    [Packet::ObjectActionUpdate(update), failed(queue_len)]
-}
-
-/// 0xB074 for a request refused on arrival.
-fn failed(queue_len: u8) -> Packet {
-    Packet::ObjectActionResponse(ObjectActionResponse::Failed {
-        queue_len,
-        error: REFUSED,
-    })
-}
-
-/// Why `uid` may not cast `skill` now, if it may not, in the order the
-/// original checks [V original server]: the skill or its group cools down
-/// ([`Cooling`]), unless its Action_ReuseDelay is 0; the weapon it holds is
-/// not one the skill names (ReqCast_Weapon1 and 2, bare hands type 1); or
-/// the MP falls short of its cost ([`cost`]). Between the cooldown and the
-/// weapon the original checks the states that bar a cast; none of them
-/// exists here yet.
-pub(crate) fn refusal(world: &World, uid: u32, skill: &AttackSkill) -> Option<u16> {
-    let player = world.player(uid)?;
-    let c = &player.character;
-    let kind = world.refdata().weapon_kind(weapon(c));
-    let named = |(a, b): (u8, u8)| kind.is_some_and(|k| k == a || k == b);
-    let cooling = player.cooldowns.get(&Cooling::of(skill));
-    if skill.reuse_ms > 0 && cooling.is_some_and(|&from| world.steps() < from) {
-        Some(COOLING)
-    } else if !skill.weapons.is_none_or(named) {
-        Some(WRONG_WEAPON)
-    } else if c.mp < cost(c, skill, world.refdata()) {
-        Some(NO_MP)
-    } else {
-        None
-    }
-}
-
-/// The MP `c` pays for `skill`: its Consume_MP, less for a light armour set
-/// ([`values::mp_percent`]). The original adds a share of the maximum MP
-/// (Consume_MPRatio) [V original server]; that share is 0 in all 30,661 rows
-/// of the user's skilldata, so it is left out.
-fn cost(c: &Character, skill: &AttackSkill, refdata: &RefData) -> u32 {
-    skill.mp * values::mp_percent(&c.equipment, refdata) / 100
-}
-
-/// What a cast cools down: the group of its skill, when it has one, or else
-/// the skill. A skill of a group is checked by the group's cooldown alone,
-/// which every cast of a skill of the group sets [V original server]. In the
-/// user's data SMASH A and D share group 2, and PIERCE A has 17.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Cooling {
-    Group(u8),
-    Skill(u32),
-}
-
-impl Cooling {
-    fn of(skill: &AttackSkill) -> Self {
-        match skill.group {
-            0 => Cooling::Skill(skill.skill),
-            group => Cooling::Group(group),
-        }
-    }
-}
-
-/// How long `skill` cools down from its 0xB070, in ms: its
-/// Action_ReuseDelay, and for a skill with an action at least its casting
-/// time and duration, which the original scales by the attack speed, 100
-/// for a player [V original server]; when it takes other values is open
-/// [U]. The vSRO server refused SMASH until 5.86 s after its cast and took it
-/// from 5.98 s, where the user's data says 3 s; the original adds nothing to
-/// the delay, so that server's data presumably holds about 6 s [S].
-fn cooldown(skill: &AttackSkill) -> u32 {
-    match skill.duration_ms {
-        0 => skill.reuse_ms,
-        _ => skill.reuse_ms.max(skill.casting_ms + skill.duration_ms),
-    }
-}
-
-/// `skill`, cast at step `now`, starts to cool down ([`cooldown`]).
-pub(crate) fn cool(player: &mut Player, skill: &AttackSkill, now: u64) {
-    let from = now + steps(cooldown(skill));
-    player.cooldowns.insert(Cooling::of(skill), from);
 }
 
 /// Each step: every attack whose swing has ended swings again, walks on into
@@ -406,20 +305,20 @@ fn attack(world: &mut World, uid: u32) {
         }
     } else if !walking {
         // A unit inside reach.
-        approach(world, uid, ground(here), ground(at), reach - 1.0);
+        approach(world, uid, at, reach - 1.0);
     }
 }
 
 /// Why `uid`'s attack may not start, if it may not. The original checks an
 /// attack when it starts, not only when it is asked for: a skill again as at
-/// its request ([`refusal`]), then the target, which must be there and alive
+/// its request ([`casting::refusal`]), then the target, which must be there and alive
 /// [F OpenVSRO, 3fd41c714]; where the original also wants it near, here the
 /// client must know it. All 38 refusals for the target in the capture came
 /// after the request's `01 01`, or the `02 01` of one that waited; 33 of the
 /// targets were gone before the request [V capture, peer vSRO].
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
     let skill = attack.skill.and_then(|id| resolve(world, uid, Some(id)));
-    if let Some(error) = skill.and_then(|skill| refusal(world, uid, &skill)) {
+    if let Some(error) = skill.and_then(|skill| casting::refusal(world, uid, &skill)) {
         return Some(error);
     }
     let alive = world.monster(attack.target).is_some_and(|m| m.hp > 0);
@@ -447,71 +346,11 @@ fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
     }
 }
 
-/// The weapon `c` holds, `None` for bare hands.
-fn weapon(c: &Character) -> Option<u32> {
-    let mut worn = c.equipment.iter();
-    worn.find(|(slot, _)| *slot == WEAPON_SLOT)
-        .map(|(_, id)| *id)
-}
-
-/// A position in world coordinates.
-pub(crate) fn ground(p: Position) -> Point {
-    in_world(
-        p.region,
-        Point {
-            x: p.x,
-            y: p.y,
-            z: p.z,
-        },
-    )
-}
-
-/// The distance between two positions on the ground, across regions.
-pub(crate) fn distance(a: Position, b: Position) -> f32 {
-    let (a, b) = (ground(a), ground(b));
-    (b.x - a.x).hypot(b.z - a.z)
-}
-
-/// Walks character `uid` straight toward `there` until it is `short` units
-/// from it; the clients that know it are told where, as for a requested walk.
-pub(crate) fn approach(world: &mut World, uid: u32, here: Point, there: Point, short: f32) {
-    let (dx, dz) = (there.x - here.x, there.z - here.z);
-    let share = 1.0 - short / dx.hypot(dz);
-    let to = Point {
-        x: here.x + dx * share,
-        y: there.y,
-        z: here.z + dz * share,
-    };
-    let player = world.player_mut(uid).expect("an attacker is a player");
-    player.walk = Some(Walk {
-        from: here,
-        to,
-        steps: 0,
-    });
-    let (region, local) = in_region(to);
-    let told = MovementResponse {
-        unique_id: uid,
-        has_destination: true,
-        region,
-        x: local.x.round() as i32,
-        y: local.y.round() as i32,
-        z: local.z.round() as i32,
-        angle: 0,
-    };
-    let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::MovementResponse(told));
-}
-
-/// How many steps `ms` lasts, rounded up.
-fn steps(ms: u32) -> u64 {
-    (u64::from(ms) * STEPS_PER_SECOND).div_ceil(1000)
-}
-
 /// `uid` swings or casts `skill` at its attack's target, and who sees both is
 /// told (0xB070). Without a casting time its hits come along; with one they
 /// land that long after ([`land`]). A swing ends after its duration and the
 /// pause, a cast after its casting time and duration, and a skill cools down
-/// from here ([`cooldown`]); either bars the next for its casting time and
+/// from here ([`casting::cool`]); either bars the next for its casting time and
 /// duration ([`attack`]).
 fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let now = world.steps();
@@ -551,10 +390,10 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     if skill.duration_ms > 0 {
         player.locked_until = now + steps(skill.casting_ms + skill.duration_ms);
     }
-    if attack.skill.is_some() {
-        cool(player, &skill, now);
-    }
     player.attack = Some(attack);
+    if attack.skill.is_some() {
+        casting::cool(world, uid, &skill);
+    }
 }
 
 /// The hits of a cast with a casting time land (0xB071 to who sees both), if
@@ -662,7 +501,7 @@ fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (Damag
 /// After `uid`'s hits on `target`, which had `before` HP: who has the
 /// monster selected is told its HP (0x3057) if the hits changed it, who sees
 /// it its death (0x30BF) if they `killed` it, and `uid` pays the MP of
-/// `skill` ([`pay`]). The original sends 0x3057 only when the monster's HP,
+/// `skill` ([`casting::pay`]). The original sends 0x3057 only when the monster's HP,
 /// MP or state changed since the last one [V original server]; a monster here
 /// has only HP so far.
 fn landed(
@@ -700,33 +539,5 @@ fn landed(
         world.broadcast(&observers, Packet::EntityStateUpdate(dead));
         reward::killed(world, uid, target);
     }
-    pay(world, uid, skill);
-}
-
-/// `uid` pays the MP of `skill` ([`cost`]) as its hits land, and its client
-/// alone is told what is left (0x3057): a client that saw 7 imbues of
-/// another character was told nothing of their MP [V capture, peer vSRO].
-pub(crate) fn pay(world: &mut World, uid: u32, skill: &AttackSkill) {
-    let c = &world
-        .player(uid)
-        .expect("an attacker is a player")
-        .character;
-    let mp = cost(c, skill, world.refdata());
-    if mp == 0 {
-        return;
-    }
-    let player = world.player_mut(uid).expect("an attacker is a player");
-    player.character.mp = player.character.mp.saturating_sub(mp);
-    let bars = EntityBarsUpdate {
-        unique_id: uid,
-        source: SOURCE_COST,
-        flag: BARS_FLAG_MP,
-        hp: None,
-        mp: Some(player.character.mp),
-        unknown16: None,
-        bad_status: None,
-        bad_status_levels: Vec::new(),
-    };
-    let session = player.session;
-    world.send(session, Packet::EntityBarsUpdate(bars));
+    casting::pay(world, uid, skill);
 }

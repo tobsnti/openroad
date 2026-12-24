@@ -37,6 +37,11 @@ pub enum Stage {
     Deadlines,
 }
 
+/// How many steps `ms` lasts, rounded up.
+pub(crate) fn steps(ms: u32) -> u64 {
+    (u64::from(ms) * STEPS_PER_SECOND).div_ceil(1000)
+}
+
 /// True on the steps a timer of `period` steps fires (step 0 included).
 pub fn fires(step: u64, period: u64) -> bool {
     step.is_multiple_of(period)

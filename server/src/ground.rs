@@ -15,13 +15,13 @@ use packets::agent::inventory::{
 };
 use packets::Packet;
 
-use crate::combat;
 use crate::monster::Monster;
-use crate::movement::{in_region, in_world};
+use crate::movement::approach;
 use crate::sight;
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
-use crate::world::{Point, World};
+use crate::walk::{distance, in_region, in_world, Point};
+use crate::world::World;
 
 /// An item on the ground.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,14 +86,7 @@ pub(crate) fn monster_died(world: &mut World, uid: u32, owner: u32) {
     let Some(gold) = world.refdata().gold_at(data.level) else {
         return;
     };
-    let here = in_world(
-        at.region,
-        Point {
-            x: at.x,
-            y: at.y,
-            z: at.z,
-        },
-    );
+    let here = in_world(at);
     let fixed = world.gold_drop();
     for _ in 0..piles(world.chance(), fixed) {
         let amount = world.chance().u32(gold.clone());
@@ -186,11 +179,10 @@ fn fetch(world: &mut World, uid: u32, item: u32) {
         world.send(session, Packet::ObjectActionResponse(ended));
         return;
     };
-    if combat::distance(here, pile.position) <= PICK_REACH {
+    if distance(here, pile.position) <= PICK_REACH {
         pick_up(world, uid, item, pile);
     } else {
-        let (from, to) = (combat::ground(here), combat::ground(pile.position));
-        combat::approach(world, uid, from, to, PICK_STOP);
+        approach(world, uid, pile.position, PICK_STOP);
     }
 }
 
@@ -238,7 +230,7 @@ fn pick_up(world: &mut World, uid: u32, item: u32, pile: GroundItem) {
 /// toward +z, as 0x3036 carries it [S: in the vSRO captures the byte follows
 /// the direction of the walk to the pile].
 fn facing(from: Position, to: Position) -> u8 {
-    let (a, b) = (combat::ground(from), combat::ground(to));
+    let (a, b) = (in_world(from), in_world(to));
     let turns = (b.z - a.z).atan2(b.x - a.x) / TAU;
     ((turns.rem_euclid(1.0) * 256.0).round() as u32 % 256) as u8
 }

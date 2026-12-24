@@ -20,10 +20,9 @@ use packets::region::is_dungeon;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
-use crate::combat::{self, Attack, Cooling};
+use crate::combat::{self, Attack};
 use crate::ground::{self, GroundItem};
 use crate::monster::{self, Monster};
-use crate::movement;
 use crate::outbox::{Frame, Outbox};
 use crate::placed::{Gate, Npc};
 use crate::refdata::RefData;
@@ -32,6 +31,7 @@ use crate::sight;
 use crate::store::{AccountId, Changes, Character, Position, Storage, Store};
 use crate::tick::{fires, Stage, AI_STEPS, STEPS_PER_SECOND};
 use crate::transport::MAX_BODY;
+use crate::walk::{self, Point, Walk};
 use crate::wirelog::{Dir, WireLog};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -105,29 +105,8 @@ pub struct Player {
     /// Each skill's block counter, kept as the critical counters are: started
     /// at the BR of the first monster with one that the skill hits [S].
     pub blocks: HashMap<u32, i32>,
-    /// The step from which each skill it cast, or the skills of its group,
-    /// may be cast again ([`crate::combat`]).
-    pub cooldowns: HashMap<Cooling, u64>,
     /// The step until which its last cast bars the next ([`crate::combat`]).
     pub locked_until: u64,
-}
-
-/// A walk in world coordinates (it may cross regions): from where, to where,
-/// and the steps it has taken so far.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Walk {
-    pub from: Point,
-    pub to: Point,
-    pub steps: u32,
-}
-
-/// A point in world units: region-local, or in world coordinates in a
-/// [`Walk`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Point {
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
 }
 
 /// Where a session stands.
@@ -347,16 +326,9 @@ impl World {
         if is_dungeon(at.region) {
             return false;
         }
-        let from = movement::in_world(
-            at.region,
-            Point {
-                x: at.x,
-                y: at.y,
-                z: at.z,
-            },
-        );
+        let from = walk::in_world(at);
         monster.walk = Some(Walk { from, to, steps: 0 });
-        let (region, local) = movement::in_region(to);
+        let (region, local) = walk::in_region(to);
         let answer = MovementResponse {
             unique_id: uid,
             has_destination: true,
@@ -771,7 +743,7 @@ impl World {
         for (uid, player) in &mut self.players {
             let region = player.character.position.region;
             let at = &mut player.character.position;
-            movement::advance(&mut player.walk, player.run_speed, at);
+            walk::advance(&mut player.walk, player.run_speed, at);
             if player.character.position.region != region {
                 crossed.push(*uid);
             }
@@ -787,7 +759,7 @@ impl World {
                 .refdata
                 .monster(monster.ref_id)
                 .map_or(0.0, |d| d.walk_speed);
-            movement::advance(&mut monster.walk, speed, &mut monster.position);
+            walk::advance(&mut monster.walk, speed, &mut monster.position);
             if monster.position.region != from {
                 crossed.push((*uid, from));
             }

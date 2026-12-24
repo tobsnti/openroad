@@ -119,7 +119,6 @@ pub(crate) fn load(
         beat: world.steps(),
         criticals: Default::default(),
         blocks: Default::default(),
-        cooldowns: Default::default(),
         locked_until: 0,
     };
     world.add_player(uid, player);

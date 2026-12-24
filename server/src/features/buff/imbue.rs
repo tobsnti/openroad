@@ -14,7 +14,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
-use crate::combat;
+use crate::casting;
 use crate::refdata::Imbue;
 use crate::registrar::Registrar;
 use crate::tick::{Stage, STEPS_PER_SECOND};
@@ -49,17 +49,23 @@ struct Buff {
 }
 
 /// `uid` casts the imbue `id` it learned, or else it is not handled. Its
-/// client is answered `01 <n>`, `n` the attack running and the request
+/// client is answered `01 <queue_len>`, the attack running and the request
 /// waiting (`01 00` 12 times, `01 01` 5 times, `01 02` once)
 /// [V capture, peer vSRO]; or the imbue is refused as an attack skill is
-/// ([`combat::refusal`]), and then for the imbues running ([`place`]), as
+/// ([`casting::refusal`]), and then for the imbues running ([`place`]), as
 /// the original checks [V original server]. Who knows `uid` is told of the
 /// cast (0xB070, no target), its end (0xB071), the buff of the next instance
 /// (0xB0BD, with nothing behind it: an imbue's row names none of the fields
 /// that would add some) and then the end of the imbue it takes the place of
 /// (0xB072 0 to 2 ms after the 0xB0BD, 12 of 12) [V capture, peer vSRO];
-/// `uid` pays the MP ([`combat::pay`]).
-pub(crate) fn cast(world: &mut World, session: SessionId, uid: u32, id: u32) -> Result<(), Reason> {
+/// `uid` pays the MP ([`casting::pay`]).
+pub(crate) fn cast(
+    world: &mut World,
+    session: SessionId,
+    uid: u32,
+    id: u32,
+    queue_len: u8,
+) -> Result<(), Reason> {
     let player = world
         .player(uid)
         .expect("a character in the game has a player");
@@ -67,16 +73,15 @@ pub(crate) fn cast(world: &mut World, session: SessionId, uid: u32, id: u32) -> 
     let Some(imbue) = learned.then(|| world.refdata().imbue(id)).flatten() else {
         return Err(Reason::NotHandled);
     };
-    let queue_len = combat::actions(player);
     let running = world.state::<Running>().0.get(&uid);
-    let checked = match combat::refusal(world, uid, &imbue.cast) {
+    let checked = match casting::refusal(world, uid, &imbue.cast) {
         Some(error) => Err(error),
         None => place(running.map_or(&[][..], Vec::as_slice), &imbue),
     };
     let replaced = match checked {
         Ok(replaced) => replaced,
         Err(error) => {
-            for packet in combat::refused(error, queue_len) {
+            for packet in casting::refused(error, queue_len) {
                 world.send(session, packet);
             }
             return Ok(());
@@ -114,14 +119,13 @@ pub(crate) fn cast(world: &mut World, session: SessionId, uid: u32, id: u32) -> 
     world.broadcast(&observers, Packet::ObjectActionUpdate(update));
     world.broadcast(&observers, Packet::SkillEnd(ended));
     world.broadcast(&observers, Packet::BuffAdd(added));
-    let player = world.player_mut(uid).expect("checked above");
-    combat::cool(player, &imbue.cast, now);
+    casting::cool(world, uid, &imbue.cast);
     let running = world.state_mut::<Running>();
     running.0.entry(uid).or_default().push(buff);
     if let Some(old) = replaced {
         end(world, uid, old);
     }
-    combat::pay(world, uid, &imbue.cast);
+    casting::pay(world, uid, &imbue.cast);
     Ok(())
 }
 

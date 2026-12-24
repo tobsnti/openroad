@@ -19,12 +19,12 @@ use packets::agent::prelude::{GameReset, GameResetComplete};
 use packets::Packet;
 use sro_textdata::teleport::TeleportTable;
 
-use crate::combat;
 use crate::join;
 use crate::placed::{options, point, services};
 use crate::refdata::CharacterRef;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Character, Position};
+use crate::walk::distance;
 use crate::world::{Phase, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -182,7 +182,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
     let found = match teleporter {
         _ if working => Err(SCROLL_WORKING),
         None => Err(NO_TELEPORTER),
-        Some((_, at, reach, _)) if combat::distance(c.position, at) > reach => Err(TOO_FAR),
+        Some((_, at, reach, _)) if distance(c.position, at) > reach => Err(TOO_FAR),
         Some((.., services)) if !services.iter().any(|s| TELEPORT_SERVICES.contains(s)) => {
             Err(NO_TELEPORTER)
         }
@@ -253,7 +253,7 @@ fn designate(
     let building = match (world.gate(id), teleporter(world, id)) {
         (_, None) => Err(NO_OBJECT),
         (None, _) => Err(NO_TELEPORTER),
-        (Some(gate), _) if combat::distance(at, gate.position) > GATE_REACH => Err(TOO_FAR),
+        (Some(gate), _) if distance(at, gate.position) > GATE_REACH => Err(TOO_FAR),
         (Some(gate), _) if !services(table, gate.ref_id).contains(&RETURN_POINT_SERVICE) => {
             Err(NO_TELEPORTER)
         }

@@ -93,7 +93,7 @@ pub struct AttackSkill {
     pub casting_ms: u32,
     pub duration_ms: u32,
     pub reuse_ms: u32,
-    /// The group it cools down with, 0 for none ([`crate::combat::Cooling`]).
+    /// The group it cools down with, 0 for none ([`crate::casting`]).
     pub group: u8,
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,

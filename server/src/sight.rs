@@ -19,7 +19,7 @@ use packets::agent::spawn_writer::{write_group_spawn, write_single_spawn};
 use packets::region::{is_dungeon, region_id, sector};
 use packets::Packet;
 
-use crate::movement::in_region;
+use crate::walk::in_region;
 use crate::world::{Phase, Player, SessionId, World};
 use crate::{ground, monster, placed};
 

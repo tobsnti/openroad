@@ -10,6 +10,7 @@
 //! without sockets, one step at a time ([`tick`]).
 
 mod bag;
+mod casting;
 pub mod clock;
 pub mod combat;
 mod damage;
@@ -36,6 +37,7 @@ pub mod store;
 pub mod tick;
 pub mod transport;
 mod values;
+pub mod walk;
 pub mod wirelog;
 pub mod world;
 
