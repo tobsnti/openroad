@@ -7,7 +7,7 @@ name = "split_tab"
 gruppe = "daten"
 glob = ["client/**/*.rs", "sro_formats/**/*.rs", "sro_textdata/**/*.rs"]
 regex = 'split\(\x27\\t\x27\)'
-grenze = 14
+grenze = 3
 ziel = 0
 herkunft = "A3 §4; KONZEPT/07 7.3.2 Nr. 1"
 pflanze = { datei = "client/src/x.rs", zeile = "let f = line.split('\\t');" }
@@ -171,7 +171,7 @@ glob = ["sro_textdata/src/*.rs", "client/src/assets/textdata/*.rs", "client/src/
 regex = '\A(?![\s\S]*(derive\([^)]*\bRow\b|\bTable::<))'
 ohne = ["sro_textdata/src/lib.rs", "sro_textdata/src/decode.rs", "client/src/assets/textdata/mod.rs", "client/src/assets/textdata/decode.rs", "client/src/assets/textdata/job.rs", "client/src/assets/textdata/specialty.rs"]
 je_datei = true
-grenze = 9
+grenze = 2
 ziel = 1
 herkunft = "A3 §4; KONZEPT/05 5.1 (36 Einzelleser)"
 pflanze = { datei = "sro_textdata/src/x.rs", zeile = "pub fn parse(line: &str) {}" }

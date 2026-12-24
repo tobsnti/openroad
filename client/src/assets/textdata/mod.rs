@@ -38,7 +38,7 @@ pub use sro_textdata::characterdata;
 pub use sro_textdata::collectionbook;
 pub mod decode;
 pub use sro_textdata::dungeoninfo;
-pub mod effectsound;
+pub use sro_textdata::effectsound;
 pub use sro_textdata::gameguide;
 pub use sro_textdata::itemdata;
 pub mod job;
@@ -51,13 +51,13 @@ pub use sro_textdata::names;
 pub use sro_textdata::npcchat;
 pub mod npcpos;
 pub use sro_textdata::optionalteleport;
-pub mod quest;
-pub mod questreward;
+pub use sro_textdata::quest;
+pub use sro_textdata::questreward;
 pub use sro_textdata::shops;
 pub mod siegefortressreward;
 pub use sro_textdata::skilldata;
 pub mod skilleffect;
-pub mod skillgroup;
+pub use sro_textdata::skillgroup;
 pub mod specialty;
 pub use sro_textdata::teleport;
 pub use sro_textdata::uisystem;
@@ -286,9 +286,9 @@ impl AssetLoader for TextdataLoader {
             // ("quset") is reproduced because that is what the archive holds.
             let items = read_sibling(load_context, "refquestrewarditems.txt").await?;
             Ok(Textdata::QuestRewards(
-                QuestRewardModes::parse(&content),
-                QuestRewardValues::parse(&content),
-                QuestRewardItems::parse(&items),
+                QuestRewardModes::parse(&content)?,
+                QuestRewardValues::parse(&content)?,
+                QuestRewardItems::parse(&items)?,
             ))
         } else if file_stem.starts_with("questdata") {
             // questdata.txt is the entry point of the quest-structure pair:
@@ -297,7 +297,7 @@ impl AssetLoader for TextdataLoader {
             // ids our questdata.txt does not have. The sibling never loads
             // standalone, like the ref-shop chain.
             let contents = read_sibling(load_context, "questcontentsdata.txt").await?;
-            Ok(Textdata::Quests(QuestTable::parse(&content, &contents)))
+            Ok(Textdata::Quests(QuestTable::parse(&content, &contents)?))
         } else if file_stem.starts_with("regioninfo") {
             // regioninfo is the entry point of the zone-sound join: it names
             // the zones and their sectors, effectenvsnd keys off the same
@@ -305,10 +305,10 @@ impl AssetLoader for TextdataLoader {
             let sounds = read_sibling(load_context, "effectenvsnd.txt").await?;
             Ok(Textdata::ZoneSounds(ZoneSoundTable::parse(
                 &content, &sounds,
-            )))
+            )?))
         } else if file_stem.starts_with("effectsound") {
             // single file: the SFX registry (EP-22.2)
-            Ok(Textdata::EffectSounds(EffectSoundTable::parse(&content)))
+            Ok(Textdata::EffectSounds(EffectSoundTable::parse(&content)?))
         } else if file_stem.starts_with("textzonename") {
             // single file, no master-list indirection
             Ok(Textdata::ZoneNames(ZoneNames::parse(&content)?))
@@ -360,7 +360,7 @@ impl AssetLoader for TextdataLoader {
             let localinfo = read_sibling(load_context, "worldmap_localinfo.txt").await?;
             Ok(Textdata::WorldMap(WorldMapTable::parse(
                 &content, &localinfo,
-            )))
+            )?))
         } else if file_stem.starts_with("textdataname") {
             // master file listing the name-table shards (textdata_object etc.)
             let files = content
@@ -432,7 +432,7 @@ impl AssetLoader for TextdataLoader {
         } else if file_stem.starts_with("skillmasterydata") {
             Ok(Textdata::MasteryData(MasteryData::parse(&content)?))
         } else if file_stem.starts_with("skillgroup") {
-            Ok(Textdata::SkillGroups(SkillGroupTable::parse(&content)))
+            Ok(Textdata::SkillGroups(SkillGroupTable::parse(&content)?))
         } else if file_stem.starts_with("leveldata") {
             Ok(Textdata::LevelData(LevelData::parse(&content)?))
         } else if file_stem.starts_with("magicoptionassign") {

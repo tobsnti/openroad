@@ -243,7 +243,7 @@ mod test {
         \t\t\t<3>\t\"day_wind.wav\"\t0~0\r\n";
 
     fn table() -> ZoneSoundTable {
-        ZoneSoundTable::parse(REGIONINFO, EFFECTENVSND)
+        ZoneSoundTable::parse(REGIONINFO, EFFECTENVSND).unwrap()
     }
 
     /// The acceptance criterion: crossing a *sector* boundary inside 장안 must

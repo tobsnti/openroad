@@ -37,20 +37,33 @@
 
 use std::collections::HashMap;
 
-/// `questdata.txt` column indices.
-const QD_SERVICE_COL: usize = 0;
-const QD_ID_COL: usize = 1;
-const QD_CODENAME_COL: usize = 2;
-const QD_LEVEL_COL: usize = 3;
-const QD_TITLE_KEY_COL: usize = 5;
-
-/// `questcontentsdata.txt` column indices; the objective keys are a range.
-const QC_CODENAME_COL: usize = 0;
-const QC_FOLLOW_UP_COL: usize = 3;
-const QC_OBJECTIVE_COLS: std::ops::RangeInclusive<usize> = 5..=12;
+use crate::{LoadError, Row, Table};
 
 /// The placeholder both files use for "no value".
 const NONE_MARKER: &str = "xxx";
+
+/// A row of `questdata.txt`.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["questdata.txt"], columns = 11, service)]
+pub struct QuestDataRow {
+    #[row(key)]
+    pub id: u32,
+    pub codename: String,
+    pub required_level: u8,
+    #[row(skip = 1)]
+    pub title_key: String,
+}
+
+/// A row of `questcontentsdata.txt`; the objective keys are columns 5..=12.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["questcontentsdata.txt"], columns = 17)]
+pub struct QuestContentsRow {
+    pub codename: String,
+    #[row(skip = 2)]
+    pub follow_up: String,
+    #[row(skip = 1)]
+    pub objective_keys: [String; 8],
+}
 
 /// One `questdata.txt` row, reduced to what a journal shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,61 +98,38 @@ pub struct QuestTable {
 }
 
 impl QuestTable {
-    pub fn parse(questdata: &str, questcontentsdata: &str) -> Self {
-        let mut by_id = HashMap::new();
-        for cols in rows(questdata) {
-            // `service` is the row filter, exactly as in the string tables:
-            // it also drops the `//DBtoMedia` comment line, which has one
-            // column and no id.
-            if cols.get(QD_SERVICE_COL).map(|c| c.trim()) != Some("1") {
-                continue;
-            }
-            let Some(id) = cols
-                .get(QD_ID_COL)
-                .and_then(|c| c.trim().parse::<u32>().ok())
-            else {
-                continue;
-            };
-            let Some(codename) = cols.get(QD_CODENAME_COL).map(|c| c.trim()) else {
-                continue;
-            };
-            if codename.is_empty() || codename == NONE_MARKER {
-                continue;
-            }
-            by_id.insert(
-                id,
-                QuestRow {
-                    codename: codename.to_string(),
-                    required_level: cols
-                        .get(QD_LEVEL_COL)
-                        .and_then(|c| c.trim().parse::<u8>().ok())
-                        .unwrap_or(0),
-                    title_key: optional(cols.get(QD_TITLE_KEY_COL)),
-                },
-            );
-        }
+    pub fn parse(questdata: &str, questcontentsdata: &str) -> Result<Self, LoadError> {
+        let quests = Table::<QuestDataRow>::parse(questdata)?.into_rows();
+        let by_id = quests
+            .into_iter()
+            .filter(|row| present(&row.codename).is_some())
+            .map(|row| {
+                let quest = QuestRow {
+                    codename: row.codename.trim().to_owned(),
+                    required_level: row.required_level,
+                    title_key: present(&row.title_key),
+                };
+                (row.id, quest)
+            })
+            .collect();
 
-        let mut contents = HashMap::new();
-        for cols in rows(questcontentsdata) {
-            let Some(codename) = cols.get(QC_CODENAME_COL).map(|c| c.trim()) else {
-                continue;
-            };
-            if codename.is_empty() || codename == NONE_MARKER || codename.starts_with("//") {
-                continue;
-            }
-            let objective_keys = QC_OBJECTIVE_COLS
-                .filter_map(|i| optional(cols.get(i)))
-                .collect();
-            contents.insert(
-                codename.to_string(),
-                QuestContents {
-                    follow_up: optional(cols.get(QC_FOLLOW_UP_COL)),
-                    objective_keys,
-                },
-            );
-        }
+        let contents = Table::<QuestContentsRow>::parse(questcontentsdata)?.into_rows();
+        let contents = contents
+            .into_iter()
+            .filter_map(|row| {
+                let quest = QuestContents {
+                    follow_up: present(&row.follow_up),
+                    objective_keys: row
+                        .objective_keys
+                        .iter()
+                        .filter_map(|k| present(k))
+                        .collect(),
+                };
+                Some((present(&row.codename)?, quest))
+            })
+            .collect();
 
-        QuestTable { by_id, contents }
+        Ok(QuestTable { by_id, contents })
     }
 
     /// What `questdata.txt` knows about a wire id — `None` for the ids it does
@@ -190,16 +180,9 @@ pub fn conventional_title_key(codename: &str) -> String {
     format!("SN_{codename}")
 }
 
-fn rows(content: &str) -> impl Iterator<Item = Vec<&str>> {
-    content
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| line.split('\t').collect())
-}
-
-/// A column that is present, non-empty and not the `xxx` placeholder.
-fn optional(col: Option<&&str>) -> Option<String> {
-    let value = col?.trim();
+/// A column that is non-empty and not the `xxx` placeholder.
+fn present(value: &str) -> Option<String> {
+    let value = value.trim();
     (!value.is_empty() && value != NONE_MARKER).then(|| value.to_string())
 }
 
@@ -223,7 +206,7 @@ mod test {
          QTUTORIAL2_CH_1\t<KOR>\t0\tQTUTORIAL2_CH_2\t0\tSN_CON_QTUTORIAL2_CH_1\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0";
 
     fn table() -> QuestTable {
-        QuestTable::parse(QUESTDATA, QUESTCONTENTS)
+        QuestTable::parse(QUESTDATA, QUESTCONTENTS).unwrap()
     }
 
     #[test]

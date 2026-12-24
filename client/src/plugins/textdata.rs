@@ -1395,7 +1395,7 @@ mod tests {
         assert!(empty.first(&click).is_none());
         assert!(empty.sounds(&click).is_empty());
 
-        let loaded = ClientEffectSounds(Some(EffectSoundTable::parse(EFFECTSOUND_ROWS)));
+        let loaded = ClientEffectSounds(Some(EffectSoundTable::parse(EFFECTSOUND_ROWS).unwrap()));
         let row = loaded.first(&click).expect("UI/SND_BUTTON_CLICK");
         assert_eq!(row.asset_path(), "data://prim/snd/ui/uibutton_a.wav");
         assert_eq!(row.gain(), 0.8);

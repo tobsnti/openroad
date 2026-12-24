@@ -14,8 +14,9 @@
 //!
 //! Tab-separated, UTF-16LE with BOM like the other row tables; `//` comments.
 
-use bevy::prelude::Resource;
 use std::collections::HashMap;
+
+use crate::{LoadError, Row, Table};
 
 /// One branch of one mastery from skillgroup.txt.
 #[derive(Debug, Clone)]
@@ -29,8 +30,21 @@ pub struct SkillGroupBranch {
     pub icon: String,
 }
 
+/// A row of skillgroup.txt: mastery (col 2), display order (col 4), icon
+/// (col 6).
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["skillgroup.txt"], columns = 7, service)]
+pub struct SkillGroupRow {
+    #[row(skip = 1)]
+    pub mastery: u32,
+    #[row(skip = 1)]
+    pub order: u32,
+    #[row(skip = 1)]
+    pub icon: String,
+}
+
 /// Parsed skillgroup.txt: per mastery, its branches in file order.
-#[derive(Resource, Debug, Default, Clone)]
+#[derive(Debug, Default, Clone)]
 pub struct SkillGroupTable {
     by_mastery: HashMap<u32, Vec<SkillGroupBranch>>,
 }
@@ -68,38 +82,23 @@ fn series_token(basic_group: &str) -> Option<String> {
 }
 
 impl SkillGroupTable {
-    pub fn parse(content: &str) -> Self {
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
         let mut by_mastery: HashMap<u32, Vec<SkillGroupBranch>> = HashMap::new();
-        for line in content.lines() {
-            let line = line
-                .trim_end_matches(['\r', '\t'])
-                .trim_start_matches('\u{feff}');
-            if line.is_empty() || line.starts_with("//") {
-                continue;
-            }
-            let row: Vec<&str> = line.split('\t').collect();
-            let field = |i: usize| row.get(i).map(|s| s.trim()).unwrap_or("");
-            if field(0) != "1" {
-                continue;
-            }
-            let (Ok(mastery), Ok(order)) = (field(2).parse::<u32>(), field(4).parse::<u32>())
-            else {
+        for row in Table::<SkillGroupRow>::parse(content)?.into_rows() {
+            let icon = row.icon.trim();
+            let Some(concept) = icon_concept(icon) else {
                 continue;
             };
-            let Some(concept) = icon_concept(field(6)) else {
-                continue;
-            };
-            let icon = format!("icon/{}", field(6).replace('\\', "/"));
             by_mastery
-                .entry(mastery)
+                .entry(row.mastery)
                 .or_default()
                 .push(SkillGroupBranch {
                     concept,
-                    row: order,
-                    icon,
+                    row: row.order,
+                    icon: format!("icon/{}", icon.replace('\\', "/")),
                 });
         }
-        Self { by_mastery }
+        Ok(Self { by_mastery })
     }
 
     /// The branch a skill series belongs to, matched by the longest branch
@@ -192,13 +191,13 @@ mod tests {
     fn sample() -> SkillGroupTable {
         // mastery 257 (sword): the shield/shieldpd overlap; mastery 514
         // (wizard): element-only concepts with a class-prefixed basic_group.
-        let content = "\u{feff}//\tSkillName\tSkillID\tPriority\tRefName\tRow\tUIIT\tIcon\n\
+        let content = "//\tSkillName\tSkillID\tPriority\tRefName\tRow\tUIIT\tIcon\n\
             1\t\t257\tref\t0\tU_VI_0\tskillgroup\\china\\pack_sword_smash.ddj\n\
             1\t\t257\tref\t2\tU_VI_2\tskillgroup\\china\\pack_sword_shield.ddj\n\
             1\t\t257\tref\t7\tU_VI_7\tskillgroup\\china\\pack_sword_shieldpd.ddj\n\
             1\t\t514\tref\t2\tU_EA_2\tskillgroup\\europe\\pack_earth.ddj\n\
             0\t\t257\tref\t9\tU_VI_9\tskillgroup\\china\\pack_sword_disabled.ddj\n";
-        SkillGroupTable::parse(content)
+        SkillGroupTable::parse(content).unwrap()
     }
 
     #[test]

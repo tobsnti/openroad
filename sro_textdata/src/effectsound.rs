@@ -28,6 +28,8 @@
 
 use std::collections::HashMap;
 
+use crate::{LoadError, Row, Table};
+
 /// Where `folder`+`filename` are rooted: the sound tree of `Data.pk2`. The
 /// existing hard-coded call site (`data://prim/snd/ui/uibutton_a.wav`) proves
 /// the prefix, and all 1,861 distinct paths resolve under it.
@@ -96,6 +98,31 @@ impl EffectSound {
     }
 }
 
+/// A row of `effectsound.txt`: a marker column, the six key columns, a blank
+/// one, then `folder`, `filename`, `volume` and two description columns.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["effectsound.txt"], columns = 13)]
+pub struct EffectSoundRow {
+    #[row(skip = 1)]
+    pub object: String,
+    pub handle: String,
+    pub skill_id: String,
+    pub events: [String; 3],
+    #[row(skip = 1)]
+    pub folder: String,
+    pub filename: String,
+    /// 0-100, `-` where the row states none.
+    #[row(with = volume)]
+    pub volume: Option<u8>,
+}
+
+fn volume(raw: &str) -> Option<Option<u8>> {
+    match wildcard(raw.trim()) {
+        None => Some(None),
+        Some(volume) => volume.parse().ok().map(Some),
+    }
+}
+
 /// The parsed registry: address -> the rows that answer it, in file order.
 #[derive(Debug, Clone, Default)]
 pub struct EffectSoundTable {
@@ -105,43 +132,32 @@ pub struct EffectSoundTable {
 }
 
 impl EffectSoundTable {
-    /// Parse the decoded file. Comment lines (`//` in the first column) and
-    /// short rows are skipped; a row whose `filename` is `-` is counted as a
+    /// Parse the decoded file. A row whose `filename` is `-` is counted as a
     /// mute row and produces no entry.
-    pub fn parse(content: &str) -> Self {
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
         let mut table = EffectSoundTable::default();
-        for line in content.lines() {
-            let fields: Vec<&str> = line.split('\t').collect();
-            // legend/section comments carry `//` in the marker column
-            if fields.len() < 11 || fields[0].trim().starts_with("//") {
-                continue;
-            }
-            let object = fields[1].trim();
-            let handle = fields[2].trim();
+        for row in Table::<EffectSoundRow>::parse(content)?.into_rows() {
+            let (object, handle) = (row.object.trim(), row.handle.trim());
             if object.is_empty() || handle.is_empty() {
                 continue;
             }
             table.row_count += 1;
 
-            let Some(file) = wildcard(fields[9].trim()) else {
+            let Some(file) = wildcard(row.filename.trim()) else {
                 table.mute_rows += 1;
                 continue;
             };
-            let folder = wildcard(fields[8].trim()).unwrap_or("");
+            let folder = wildcard(row.folder.trim()).unwrap_or("");
             let sound = EffectSound {
                 path: sound_path(folder, file),
-                volume: wildcard(fields[10].trim()).and_then(|v| v.parse::<u8>().ok()),
+                volume: row.volume,
             };
             let address = SoundAddress::new(object, handle)
-                .with_skill(fields[3].trim())
-                .with_events([
-                    Some(fields[4].trim()),
-                    Some(fields[5].trim()),
-                    Some(fields[6].trim()),
-                ]);
+                .with_skill(row.skill_id.trim())
+                .with_events(row.events.each_ref().map(|e| Some(e.trim())));
             table.rows.entry(address).or_default().push(sound);
         }
-        table
+        Ok(table)
     }
 
     /// Every row registered at an address, in file order (empty when unknown).
@@ -228,7 +244,7 @@ mod test {
 \tPLAYER\tSND_WALK1\t-\tFIELD\tDIRT\t-\t0\tEvent\\Summer_ghost\tstep.wav\t-\tstep\t\n";
 
     fn table() -> EffectSoundTable {
-        EffectSoundTable::parse(SAMPLE)
+        EffectSoundTable::parse(SAMPLE).unwrap()
     }
 
     #[test]

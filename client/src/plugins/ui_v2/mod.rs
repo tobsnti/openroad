@@ -276,7 +276,8 @@ mod tests {
                 crate::assets::textdata::effectsound::EffectSoundTable::parse(concat!(
                     "\tUI\tSND_BUTTON_CLICK\t-\t-\t-\t-\t0\tui\\\tuibutton_a.wav\t80\tclick#1\t\r\n",
                     "\tUI\tSND_BUTTON_CLICK\t-\t-\t-\t-\t0\tui\\\tuibutton_b.wav\t80\tclick#2\t\r\n",
-                )),
+                ))
+                .unwrap(),
             ));
         }
 

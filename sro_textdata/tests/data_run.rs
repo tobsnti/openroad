@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use sro_textdata::actionwnddata::ActionCommand;
 use sro_textdata::characterdata::CharacterDataRow;
 use sro_textdata::collectionbook::{CollectionItem, CollectionTheme};
+use sro_textdata::effectsound::EffectSoundRow;
 use sro_textdata::gameguide::GuideRow;
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::leveldata::Level;
@@ -26,15 +27,20 @@ use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefTactics};
 use sro_textdata::npcchat::NpcChatRow;
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::optionalteleport::OptionalTeleport;
+use sro_textdata::quest::{QuestContentsRow, QuestDataRow};
+use sro_textdata::questreward::{QuestRewardItemRow, QuestRewardRow};
 use sro_textdata::shops::{
     PackageItemRow, PackagePriceRow, ShopGoodsRow, ShopGroupRow, ShopGroupStoreRow, ShopTabRow,
     StoreTabGroupRow,
 };
-use sro_textdata::siegefortress::{BattleRank, Fortress};
+use sro_textdata::siegefortress::{BattleRank, Fortress, FortressRewardRow};
 use sro_textdata::skilldata::SkillDataRow;
+use sro_textdata::skillgroup::SkillGroupRow;
 use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
 use sro_textdata::teleportbuilding::GateBuildingRow;
 use sro_textdata::text::TextRow;
+use sro_textdata::worldmap::{DungeonMapRow, LocalInfoRow, WorldMapRow};
+use sro_textdata::zonesound::{EnvSoundRow, RegionInfoRow};
 use sro_textdata::{decode_textdata, Fields, Row, Table};
 
 /// The header of the skilldata the game ships encrypted: no text to decode.
@@ -106,6 +112,18 @@ fn every_textdata_file_reads() {
         check::<CollectionItem>,
         check::<GuideRow>,
         check::<BattleRank>,
+        check::<QuestRewardRow>,
+        check::<QuestRewardItemRow>,
+        check::<QuestDataRow>,
+        check::<QuestContentsRow>,
+        check::<EffectSoundRow>,
+        check::<RegionInfoRow>,
+        check::<EnvSoundRow>,
+        check::<SkillGroupRow>,
+        check::<FortressRewardRow>,
+        check::<WorldMapRow>,
+        check::<DungeonMapRow>,
+        check::<LocalInfoRow>,
     ];
     if dir.join(RefNest::FILES[0]).exists() {
         tables.extend([check::<RefNest>, check::<RefHive>, check::<RefTactics>]);

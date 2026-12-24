@@ -83,6 +83,19 @@ impl BattleRankTable {
     }
 }
 
+/// A row of `siegefortressreward.txt`; the file's own header names the
+/// columns (`FortressCodeName DependentCityRegionCodeName RGx RGy PosX PosY`).
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["siegefortressreward.txt"], columns = 7, service)]
+pub struct FortressRewardRow {
+    pub codename: String,
+    pub city_region_key: String,
+    pub region_x: u8,
+    pub region_y: u8,
+    pub pos_x: u32,
+    pub pos_y: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
