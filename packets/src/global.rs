@@ -52,9 +52,9 @@ pub struct ServerCordEntry {
 /// both sections are present and both lists are terminated at once. Every one of
 /// the 3,554 is preceded by a `0x2005` in the same dump directory (3,550 of them
 /// within 10 ms), none arrives before
-/// the first one, and nothing in the client sends it. The senders are skrillax
-/// and our own peers, never a vanilla server, so the frames prove the shape and
-/// not that vanilla sends it.
+/// the first one, and nothing in the client sends it. A vSRO server sends both
+/// only as a `0x600D` multi-part, 170 of 170 frames each [V capture, peer vSRO];
+/// the local test servers send them bare.
 ///
 /// The `Request` in the name is ours. The one outside source that names `0x6005`
 /// — JellyBitz/SilkroadLauncher (MIT), `SilkroadLauncher/Network/DownloadModule.cs`
@@ -414,7 +414,7 @@ mod tests {
 
     /// A server reply names the peer; the three names the original compares
     /// against map to a [`PeerKind`], anything else stays `Unknown`. The trailing
-    /// byte is optional in both directions because no S→C capture exists.
+    /// byte is optional in both directions.
     #[test]
     fn module_identification_reads_peer_names_with_or_without_the_tail() {
         for (name, expected) in [
