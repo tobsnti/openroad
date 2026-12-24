@@ -23,11 +23,12 @@ use rand_core::{OsRng, RngCore};
 
 use crate::monster::{self, Monster};
 use crate::outbox::{Frame, Outbox};
+use crate::persist::{ask_content, Order, Question, Saving};
 use crate::placed::{Gate, GroundItem, Npc};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
 use crate::sight;
-use crate::store::{AccountId, Changes, Character, Position, Storage, Store};
+use crate::store::{AccountId, Character, Position, Storage, Store};
 use crate::tick::{fires, Stage, AI_STEPS, STEPS_PER_SECOND};
 use crate::transport::MAX_BODY;
 use crate::walk::{self, Point, Walk};
@@ -94,8 +95,8 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Player {
     pub session: SessionId,
-    /// The character as the store keeps it, kept current while it is in the
-    /// world (its position, for one) and written back when it leaves.
+    /// The character as it is now. What changes of it in an action is written
+    /// when the action ends ([`crate::persist`]).
     pub character: Character,
     /// World units per second, the model's.
     pub walk_speed: f32,
@@ -117,7 +118,9 @@ pub struct Player {
 pub enum Phase {
     /// Connected, not logged in.
     Title,
-    /// Logged in, choosing a character.
+    /// Logged in; the store is asked for the account.
+    Loading(AccountId),
+    /// Choosing a character.
     Lobby(AccountId),
     /// The character record is sent; the client is loading the world.
     Joining { account: AccountId, uid: u32 },
@@ -130,13 +133,10 @@ pub enum Phase {
     Closed,
 }
 
-/// What the gateway hands over for one login: whose it is, under which name,
-/// and the account's characters, read where the password was checked.
+/// What the gateway hands over for one login: whose it is, under which name.
 pub(crate) struct Ticket {
     pub account: AccountId,
     pub username: String,
-    pub characters: Vec<Character>,
-    pub storage: Storage,
 }
 
 struct Session {
@@ -147,11 +147,7 @@ struct Session {
     since: u64,
     /// The other characters' ids its client has been shown.
     known: BTreeSet<u32>,
-    /// The account's characters, from its ticket on.
-    characters: Vec<Character>,
-    /// The account's storage, from its ticket on, and whether its client was
-    /// sent it in this session.
-    storage: Storage,
+    /// Whether its client was sent the account's storage.
     storage_sent: bool,
     /// The entity its client selected last.
     selected: Option<u32>,
@@ -165,7 +161,7 @@ const LOGIN_STEPS: u64 = 30 * STEPS_PER_SECOND;
 pub struct World {
     registrar: Arc<Registrar>,
     states: States,
-    store: Arc<dyn Store + Send + Sync>,
+    saving: Saving,
     refdata: RefData,
     sessions: BTreeMap<SessionId, Session>,
     /// Characters by unique id, from the join on.
@@ -185,8 +181,6 @@ pub struct World {
     placed_in: HashMap<u16, Vec<u32>>,
     /// Rows of `npcpos.txt` that name neither an NPC nor a monster model.
     skipped_npc_rows: usize,
-    /// What the store has to write, in order (`take_commits`).
-    commits: Vec<Changes>,
     tickets: HashMap<u32, Ticket>,
     last_session: u32,
     last_uid: u32,
@@ -221,7 +215,7 @@ impl World {
         let mut world = World {
             states: registrar.states(),
             registrar: Arc::new(registrar),
-            store,
+            saving: Saving::new(store).expect("the store can be read"),
             refdata,
             sessions: BTreeMap::new(),
             players: BTreeMap::new(),
@@ -231,7 +225,6 @@ impl World {
             ground: BTreeMap::new(),
             placed_in: HashMap::new(),
             skipped_npc_rows: 0,
-            commits: Vec::new(),
             tickets: HashMap::new(),
             last_session: 0,
             last_uid: 0,
@@ -477,24 +470,15 @@ impl World {
     }
 
     /// Let `account` in after the gateway checked its password: the returned
-    /// token is good for one login as `username`. `None` while the account has
-    /// a session on the agent. The caller reads the account's `characters`
-    /// from the store, so the step never waits for it.
-    pub fn admit(
-        &mut self,
-        account: AccountId,
-        username: &str,
-        characters: Vec<Character>,
-        storage: Storage,
-    ) -> Option<u32> {
+    /// token is good for one login as `username`. `None` while the account is
+    /// in the world ([`World::connected`]).
+    pub fn admit(&mut self, account: AccountId, username: &str) -> Option<u32> {
         if self.connected(account) {
             return None;
         }
         let ticket = Ticket {
             account,
             username: username.to_owned(),
-            characters,
-            storage,
         };
         loop {
             let token = OsRng.next_u32();
@@ -514,8 +498,6 @@ impl World {
             log: WireLog::open("agent"),
             since: self.step,
             known: BTreeSet::new(),
-            characters: Vec::new(),
-            storage: Storage::default(),
             storage_sent: false,
             selected: None,
         };
@@ -523,8 +505,9 @@ impl World {
         id
     }
 
-    /// The session ends; whoever was shown its character is told it left,
-    /// and the character as it left is due to the store.
+    /// The session ends. The modules hear that its character leaves, it is
+    /// written with what they did, whoever was shown it is told it left, and
+    /// only then the account is free again.
     pub fn disconnect(&mut self, session: SessionId) {
         self.sessions.remove(&session);
         let gone: Vec<u32> = self
@@ -533,18 +516,18 @@ impl World {
             .filter(|(_, player)| player.session == session)
             .map(|(uid, _)| *uid)
             .collect();
+        for uid in &gone {
+            self.leave(*uid);
+            self.saving.touch_whole(*uid);
+        }
+        self.settle();
         for uid in gone {
-            self.leave(uid);
-            let Some(player) = self.players.remove(&uid) else {
-                continue;
-            };
-            self.commits.push(Changes {
-                characters: vec![player.character],
-            });
+            self.players.remove(&uid);
             for observer in self.observers(uid) {
                 self.hide(observer, uid);
             }
         }
+        self.saving.let_go(session);
     }
 
     /// Tells the modules that the character `uid` has come into the game
@@ -561,10 +544,56 @@ impl World {
         registrar.run_leaves(self, uid);
     }
 
-    /// What the store has to write, oldest first. The runtime hands it to the
-    /// storage thread, so the step never waits for the store.
-    pub fn take_commits(&mut self) -> Vec<Changes> {
-        std::mem::take(&mut self.commits)
+    /// Ends an action: what it changed of the characters goes to the store as
+    /// one change set ([`crate::persist`]).
+    fn settle(&mut self) {
+        self.saving.settle(&self.players);
+        for answer in self.saving.work_off() {
+            answer(self);
+            self.settle();
+        }
+    }
+
+    /// One action from outside the world's own requests, such as an answer of
+    /// the store or an admin command.
+    pub(crate) fn act(&mut self, action: impl FnOnce(&mut World)) {
+        action(self);
+        self.settle();
+    }
+
+    /// The orders for the store, in the order to do them. There are none while
+    /// the world has the store itself.
+    pub fn take_orders(&mut self) -> Vec<Order> {
+        self.saving.take_orders()
+    }
+
+    /// Hands the store over to whoever does the orders from now on.
+    pub fn take_store(&mut self) -> Arc<dyn Store + Send + Sync> {
+        self.saving.take_store()
+    }
+
+    /// Asks the store, once everything before is written.
+    pub(crate) fn ask(&mut self, question: Question) {
+        self.saving.ask(question);
+    }
+
+    /// Loads `account` for `session`, which waits for it. Then the session is
+    /// in the lobby, and `then` is called.
+    pub(crate) fn load(
+        &mut self,
+        session: SessionId,
+        account: AccountId,
+        then: fn(&mut World, SessionId),
+    ) {
+        self.enter(session, Phase::Loading(account));
+        self.ask(ask_content(account, move |world, characters, storage| {
+            // Its client may have left meanwhile.
+            if world.phase(session) == Some(Phase::Loading(account)) {
+                world.saving.hold(session, account, characters, storage);
+                world.enter(session, Phase::Lobby(account));
+                then(world, session);
+            }
+        }));
     }
 
     /// One client frame, as the transport cut it out of the stream.
@@ -589,6 +618,7 @@ impl World {
         if let Some(answer) = answer {
             self.send(session, answer);
         }
+        self.settle();
     }
 
     /// Queue `packet` for `session`. A session that cannot take it any more is
@@ -784,6 +814,8 @@ impl World {
             self.enter(session, Phase::Closed);
         }
         self.run_timers(Stage::Deadlines);
+        self.saving.snapshot(self.step, &self.players);
+        self.settle();
     }
 
     fn run_timers(&mut self, stage: Stage) {
@@ -875,34 +907,20 @@ impl World {
         self.tickets.remove(&token)
     }
 
-    /// The characters of `session`'s account, as its ticket brought them.
-    pub(crate) fn characters(&self, session: SessionId) -> &[Character] {
-        self.sessions
-            .get(&session)
-            .map_or(&[], |s| s.characters.as_slice())
-    }
-
-    pub(crate) fn hold_characters(&mut self, session: SessionId, characters: Vec<Character>) {
-        if let Some(s) = self.sessions.get_mut(&session) {
-            s.characters = characters;
-        }
-    }
-
-    pub(crate) fn hold_storage(&mut self, session: SessionId, storage: Storage) {
-        if let Some(s) = self.sessions.get_mut(&session) {
-            s.storage = storage;
-        }
+    /// The characters of `session`'s account as the store has them, in the
+    /// order the lobby lists them.
+    pub(crate) fn characters(&self, session: SessionId) -> impl Iterator<Item = &Character> {
+        self.saving.characters(session)
     }
 
     /// The storage of `session`'s account, if its client was not sent it yet
     /// in this session; from then on it counts as sent.
     pub(crate) fn storage_to_send(&mut self, session: SessionId) -> Option<Storage> {
         let s = self.sessions.get_mut(&session)?;
-        (!std::mem::replace(&mut s.storage_sent, true)).then(|| s.storage.clone())
-    }
-
-    pub(crate) fn store(&self) -> &dyn Store {
-        self.store.as_ref()
+        if std::mem::replace(&mut s.storage_sent, true) {
+            return None;
+        }
+        self.saving.storage(session).cloned()
     }
 
     /// The characters in the game, by unique id.
@@ -918,11 +936,15 @@ impl World {
         self.players.get(&uid)
     }
 
+    /// The one way to change a character: it is written when the action ends,
+    /// if it changed ([`crate::persist`]).
     pub(crate) fn player_mut(&mut self, uid: u32) -> Option<&mut Player> {
+        self.saving.touch(uid);
         self.players.get_mut(&uid)
     }
 
     pub(crate) fn add_player(&mut self, uid: u32, player: Player) {
+        self.saving.touch(uid);
         self.players.insert(uid, player);
     }
 
@@ -944,15 +966,12 @@ impl World {
         self.sessions.values().filter(in_game).count()
     }
 
-    /// Whether `account` has a session on the agent.
-    fn connected(&self, account: AccountId) -> bool {
-        self.sessions.values().any(|s| match s.phase {
-            Phase::Lobby(a)
-            | Phase::Joining { account: a, .. }
-            | Phase::Teleporting { account: a, .. }
-            | Phase::Game { account: a, .. } => a == account,
-            Phase::Title | Phase::Closed => false,
-        })
+    /// Whether `account` is in the world: from its login on until its session
+    /// has ended and its character is written. A session that was cut off or
+    /// has logged out still has its character here until then.
+    pub(crate) fn connected(&self, account: AccountId) -> bool {
+        let loading = |s: &Session| s.phase == Phase::Loading(account);
+        self.saving.holds(account) || self.sessions.values().any(loading)
     }
 
     pub(crate) fn refdata(&self) -> &RefData {

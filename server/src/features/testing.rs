@@ -9,9 +9,10 @@ use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
 use packets::Packet;
 
 use super::npc::api::start_teleport;
+use crate::persist::ask_account;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
-use crate::store::{AccountId, Character, MemoryStore, Position, Storage};
+use crate::store::{Character, MemoryStore, Position};
 use crate::world::{SessionId, World};
 
 /// The region the characters stand in.
@@ -79,24 +80,17 @@ pub(crate) fn character(name: &str, x: f32, z: f32) -> Character {
 }
 
 /// A world with everything the server can do, and with what `extra` registers
-/// for the test, in which the characters of `cast` are in the game. Each has
-/// an account of its own: the first has JID 1 and the store's id 1, the next 2.
-/// What their clients were sent on the way in is dropped.
+/// for the test, in which the characters of `cast` are in the game. What their
+/// clients were sent on the way in is dropped.
 pub(crate) fn shard(
-    mut refdata: RefData,
+    refdata: RefData,
     extra: impl FnOnce(&mut Registrar),
     cast: Vec<Character>,
 ) -> (World, Vec<(SessionId, u32)>) {
-    refdata.add_characters(&model_row(MODEL, [1, 1, 0], [16, 50]));
-    let mut registrar = Registrar::default();
-    super::register(&mut registrar);
-    extra(&mut registrar);
-    let store = Arc::new(MemoryStore::default());
-    let mut world = World::with(registrar, store, refdata, 1);
-    let cast = (1..).zip(cast);
-    let entered: Vec<(SessionId, u32)> = cast
-        .map(|(id, c)| enter(&mut world, Character { id, ..c }))
-        .collect();
+    let names: Vec<String> = cast.iter().map(|c| c.name.clone()).collect();
+    let mut world = empty_shard(refdata, extra, cast);
+    let names = names.iter();
+    let entered: Vec<(SessionId, u32)> = names.map(|name| enter(&mut world, name)).collect();
     for (session, _) in &entered {
         world.take_frames(*session);
     }
@@ -104,10 +98,28 @@ pub(crate) fn shard(
     (world, entered)
 }
 
-/// `character` comes into the game with the account of its own id; its
-/// session and its unique id.
-pub(crate) fn enter(world: &mut World, character: Character) -> (SessionId, u32) {
-    let session = loading(world, character);
+/// The world of [`shard`] before anybody came into the game. The characters of
+/// `cast` are in its store, each with an account of its own, of its name: the
+/// first has JID 1 and the store's id 1, the next 2.
+pub(crate) fn empty_shard(
+    mut refdata: RefData,
+    extra: impl FnOnce(&mut Registrar),
+    cast: Vec<Character>,
+) -> World {
+    refdata.add_characters(&model_row(MODEL, [1, 1, 0], [16, 50]));
+    let mut registrar = Registrar::default();
+    super::register(&mut registrar);
+    extra(&mut registrar);
+    let mut store = MemoryStore::default();
+    for character in cast {
+        store.add_account(&character.name.clone(), "", vec![character]);
+    }
+    World::with(registrar, Arc::new(store), refdata, 1)
+}
+
+/// The character `name` comes into the game; its session and its unique id.
+pub(crate) fn enter(world: &mut World, name: &str) -> (SessionId, u32) {
+    let session = loading(world, name);
     world.receive(session, 0x3012, Bytes::new());
     let uid = world.uid(session).expect("the character is in the game");
     (session, uid)
@@ -115,25 +127,32 @@ pub(crate) fn enter(world: &mut World, character: Character) -> (SessionId, u32)
 
 /// [`enter`] up to where the client loads the world: it was sent the
 /// character's record and has not answered 0x3012 yet.
-pub(crate) fn loading(world: &mut World, character: Character) -> SessionId {
-    let (account, name) = (AccountId(character.id), character.name.clone());
-    let token = world
-        .admit(account, &name, vec![character], Storage::default())
-        .expect("the account has no session");
+pub(crate) fn loading(world: &mut World, name: &str) -> SessionId {
+    let (question, account) = ask_account(name);
+    world.act(|world| world.ask(question));
+    let account = account.try_recv().expect("the world has its store");
+    let (account, _) = account.expect("an account of the character's name");
+    let token = world.admit(account, name);
+    let session = log_in(world, token.expect("the account has no session"), name);
+    world.receive(session, 0x7007, Bytes::from_static(&[0x02]));
+    let join = CharacterJoinRequest {
+        character_name: name.to_owned(),
+    };
+    send(world, session, join);
+    session
+}
+
+/// A client that has sent its login with `token` as `name`.
+pub(crate) fn log_in(world: &mut World, token: u32, name: &str) -> SessionId {
     let session = world.connect();
     let login = AgentLoginRequest {
         token,
-        username: name.clone(),
+        username: name.to_owned(),
         password: String::new(),
         content_id: 22,
         mac_address: [0; 6],
     };
     send(world, session, login);
-    world.receive(session, 0x7007, Bytes::from_static(&[0x02]));
-    let join = CharacterJoinRequest {
-        character_name: name,
-    };
-    send(world, session, join);
     session
 }
 
