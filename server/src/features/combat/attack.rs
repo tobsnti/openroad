@@ -39,7 +39,7 @@ use super::stance;
 use super::wear::{self, Hits};
 use crate::casting;
 use crate::features::buff::api as buff;
-use crate::features::movement::api::approach;
+use crate::features::movement::api::{approach, halt};
 use crate::refdata::AttackSkill;
 use crate::registrar::{Phases, Registrar};
 use crate::tick::{steps, Stage};
@@ -73,6 +73,16 @@ struct Fighter {
     locked_until: u64,
     /// Each skill's counters.
     dice: HashMap<u32, Dice>,
+}
+
+impl Fighter {
+    /// Whether a new request waits: behind a swing or a cast, but it takes the
+    /// place of an attack that is on its way to its target, as the original
+    /// has it [F OpenVSRO, e404152d5] (`01 01` again, 98 times)
+    /// [V capture, peer vSRO].
+    fn swings(&self) -> bool {
+        self.attack.is_some_and(|a| a.swing_ends.is_some())
+    }
 }
 
 /// A character's attack on a monster.
@@ -164,9 +174,9 @@ pub(super) const SWING_WORD: u16 = 0x3002;
 const NO_TARGET: u16 = 0x3006;
 
 /// 0x7074. Attacking a monster with the basic attack or a learned attack
-/// skill is answered `01 01` and runs, or waits as `01 02` behind a running
-/// attack; a skill may be refused first ([`casting::refusal`]), and either
-/// when it starts ([`refusal_at_start`]).
+/// skill is answered `01 01` and runs, or waits as `01 02` behind a swing or a
+/// cast ([`Fighter::swings`]); a skill may be refused first
+/// ([`casting::refusal`]), and either when it starts ([`refusal_at_start`]).
 /// Picking up an item is answered the same way, even one that is not there
 /// (115 of 115) [V capture, peer vSRO], and run by who asks for the
 /// [`pickers`]; a learned imbue is cast by [`buff::cast`]. A cancel ends either
@@ -198,10 +208,11 @@ fn request(
         })) => {
             let f = fighter(world, uid);
             f.pickup = Some(item);
-            let queue_len = if f.attack.is_some() {
-                f.queued = None;
+            f.queued = None;
+            let queue_len = if f.swings() {
                 2
             } else {
+                f.attack = None;
                 1
             };
             vec![Packet::ObjectActionResponse(
@@ -255,7 +266,7 @@ fn start(
         swing_ends: None,
         hits_at: None,
     };
-    let queue_len = if f.attack.is_some() {
+    let queue_len = if f.swings() {
         f.queued = Some(attack);
         2
     } else {
@@ -340,7 +351,8 @@ fn attack(world: &mut World, uid: u32) {
         end(world, uid);
         return;
     }
-    if !attack.started {
+    let starts = !attack.started;
+    if starts {
         if let Some(error) = refusal_at_start(world, uid, session, attack) {
             refuse(world, uid, error);
             return;
@@ -371,11 +383,14 @@ fn attack(world: &mut World, uid: u32) {
     }
     let reach = skill.reach + BODIES;
     if distance(here, at) <= reach {
+        if starts {
+            halt(world, uid);
+        }
         if !locked {
             cast(world, uid, attack, skill);
         }
-    } else if !walking {
-        // A unit inside reach.
+    } else if starts || !walking {
+        // A unit inside reach, wherever it was going before.
         approach(world, uid, at, reach - 1.0);
     }
 }
