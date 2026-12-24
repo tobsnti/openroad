@@ -80,7 +80,10 @@ This table is the source of truth for source classes; the same table appears in
 
 **Ported code says where it came from.** A file that takes code from another project
 opens with a header line naming the repository, the commit, the file and the licence, and
-the source is recorded in `THIRD-PARTY.md` as above. Ported code follows "What this
+the source is recorded in `THIRD-PARTY.md` as above.
+The line reads `// Herkunft: <repository>, <commit>, <file>; Lizenz: <licence>`
+(`#` in scripts); `scripts/check_provenance.py` fails a file that says it is
+ported without it, and AGPL text outside `server/` and `tools/`. Ported code follows "What this
 repository does not publish" like our own: the original's addresses, hooks and decompiled
 text do not come along with it, SRO_DevKit's included (`make addresses` counts the
 addresses). A header line that names a class of the original, as SRO_DevKit's file names

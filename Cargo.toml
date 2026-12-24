@@ -8,7 +8,7 @@ members = [
     "packets",
     "tools",
     "bevy_pk2"
-, "launcher", "server", "sro_net", "sro_textdata"]
+, "launcher", "server", "sro_net", "sro_textdata", "xtask"]
 
 [workspace.package]
 version = "0.2.0"

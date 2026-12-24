@@ -1,0 +1,18 @@
+[[crate]]
+name = "packets"
+ebene = 0
+bevy_frei = true
+
+[[crate]]
+name = "sro_net"
+ebene = 0
+bevy_frei = true
+
+[[crate]]
+name = "server"
+ebene = 3
+bevy_frei = true
+
+[[crate]]
+name = "client"
+ebene = 3

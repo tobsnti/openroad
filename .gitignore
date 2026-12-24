@@ -15,7 +15,8 @@
 
 .DS_Store
 
-.cargo
+/.cargo/*
+!/.cargo/config.toml
 # local runtime config: holds the PK2 key, gateway host and dev credentials
 config.yaml
 # per-user persisted UI/video/audio state, written by the client at runtime

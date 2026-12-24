@@ -217,7 +217,7 @@ impl Plugin for HudPlugin {
 }
 
 #[cfg(test)]
-mod window_smoke;
+pub(crate) mod window_smoke;
 
 #[cfg(test)]
 mod test {
