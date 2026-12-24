@@ -11,7 +11,9 @@ license.workspace = true
 
 [dependencies]
 lazy_static = "1.4"
+num_enum = "0.7.3"
 regex = "1.10"
+sro_textdata = { path = "../sro_textdata" }
 thiserror = { workspace = true }
 # The crate behind Bevy's log macros, so the client's log shows the parser's lines.
 tracing = "0.1"

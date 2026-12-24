@@ -1,5 +1,5 @@
 //! The `.2dt` window descriptors as Bevy assets. The reader itself is
-//! Bevy-free (`format.rs`); this file adds the asset type, the loader and the
+//! Bevy-free (`sro_layout::twodt`); this file adds the asset type, the loader and the
 //! Bevy views of a record's rect, colour and UVs.
 
 use bevy::asset::{io::Reader, Asset, AssetLoader, LoadContext};
@@ -9,9 +9,7 @@ use bevy::prelude::{Deref, DerefMut};
 use bevy::reflect::TypePath;
 use thiserror::Error;
 
-mod format;
-
-pub use format::{Jmxv2dtEntry, Jmxv2dtStyle, Jmxv2dtType, SroNewInterface, JMXV2DT};
+pub use sro_layout::twodt::{Jmxv2dtEntry, Jmxv2dtStyle, Jmxv2dtType, SroNewInterface, JMXV2DT};
 
 /// A `.2dt` file as a Bevy asset.
 #[derive(Debug, Asset, TypePath, Deref, DerefMut)]

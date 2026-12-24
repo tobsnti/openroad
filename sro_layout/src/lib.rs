@@ -5,6 +5,7 @@
 pub mod preprocess;
 pub mod resinfo;
 pub mod tree;
+pub mod twodt;
 
 pub use tree::{
     read_resinfo, Art, CtlKey, IRect, LayoutDoc, LayoutError, LayoutNode, LayoutWindow, Source,
