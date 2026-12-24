@@ -31,7 +31,7 @@ fn killed(world: &mut World, uid: u32) {
     let Some(data) = world.refdata().monster(monster.ref_id) else {
         return;
     };
-    let groups = party::groups(world, &monster.hurt_by);
+    let groups = combat::groups(world, &monster.hurt_by);
     let Some(killer) = groups.first().and_then(|group| world.player(group.best)) else {
         return;
     };

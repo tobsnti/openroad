@@ -5,6 +5,7 @@
 pub(crate) mod api;
 mod attack;
 mod blow;
+mod credit;
 mod damage;
 mod death;
 mod penalty;

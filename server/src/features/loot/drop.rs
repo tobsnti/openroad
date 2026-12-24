@@ -2,7 +2,7 @@
 
 use super::ground::lay;
 use super::roll::roll;
-use crate::features::party::api as party;
+use crate::features::combat::api as combat;
 use crate::placed::Dropped;
 use crate::registrar::Registrar;
 use crate::tick::Stage;
@@ -36,7 +36,7 @@ fn drop_loot(world: &mut World, uid: u32) {
         return;
     };
     let (ref_id, at) = (monster.ref_id, monster.position);
-    let groups = party::groups(world, &monster.hurt_by);
+    let groups = combat::groups(world, &monster.hurt_by);
     let Some(jid) = groups.first().and_then(|group| world.jid(group.best)) else {
         return;
     };

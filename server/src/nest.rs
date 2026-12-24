@@ -41,9 +41,10 @@ pub struct Tactics {
     pub home_radius: f32,
     /// How far its target gets away before it lets go of it.
     pub chase: f32,
-    /// How far past its own body it sees whom it attacks of itself; `None` for
-    /// one that only fights back.
-    pub sight: Option<f32>,
+    /// How far past its own body it sees.
+    pub sight: f32,
+    /// Whether it attacks of itself who comes in sight.
+    pub aggressive: bool,
 }
 
 impl Default for Tactics {
@@ -55,7 +56,8 @@ impl Default for Tactics {
         Tactics {
             home_radius: 250.0,
             chase: 500.0,
-            sight: None,
+            sight: 0.0,
+            aggressive: false,
         }
     }
 }
@@ -118,7 +120,8 @@ pub(crate) fn describe(nests: &mut [Nest], tables: [&str; 3]) -> Result<(), Load
         nest.tactics = Tactics {
             home_radius: row.radius as f32 * homing,
             chase: tactics.pursuit_range as f32,
-            sight: matches!(tactics.aggression, 0 | 3).then_some(tactics.sight as f32),
+            sight: tactics.sight as f32,
+            aggressive: matches!(tactics.aggression, 0 | 3),
         };
     }
     Ok(())
@@ -160,7 +163,8 @@ mod tests {
             tactics: Tactics {
                 home_radius: 400.0,
                 chase: 300.0,
-                sight: Some(100.0),
+                sight: 100.0,
+                aggressive: true,
             },
             ..plain[0]
         };

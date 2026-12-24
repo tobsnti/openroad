@@ -7,8 +7,7 @@
 //! [F OpenVSRO, e404152d5]; the captures show the run, the frames and the
 //! pauses (47 blows) [V capture, peer vSRO], but neither a change of target nor
 //! how far a monster follows. Not modelled yet: that a monster which gets no
-//! blow in takes the next one who hits it, and that the others near join in
-//! when a party attacks.
+//! blow in takes the next one who hits it.
 //!
 //! Several monsters do not stand in one spot: around each target there are
 //! eight places, and each of them runs for one of its own.
@@ -27,7 +26,7 @@ use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::tick::{steps, AI_STEPS};
-use crate::walk::{heading, in_world, short_of, span, Point};
+use crate::walk::{distance, heading, in_world, short_of, span, Point};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -120,6 +119,12 @@ const LOOKS: u64 = 4;
 /// No monster more goes for a character of itself when so many are after it.
 const MOST: usize = 6;
 
+/// So many monsters at most join in when a party attacks another.
+const JOINING: usize = 10;
+
+/// How near the monster a member of the party counts for that.
+const HUNTING: f32 = 1000.0;
+
 /// The radius of a character's body, 4 in the row of every player model.
 const CHARACTER_RADIUS: f32 = 4.0;
 
@@ -136,15 +141,68 @@ const NEARLY_THERE: f32 = 30.0;
 /// Or when the way to its target has turned by 5 degrees: their cosine.
 const TURNED: f32 = 0.996_194_7;
 
-/// Character `by` took `damage` off monster `uid`. The first to do so is its
-/// target, the next one its second, and nobody else's damage counts. The second
-/// becomes the target when he hurt it more, a third when he stands nearer, and
-/// either when the monster cannot attack its target any more; the old target is
-/// the second then.
+/// Character `by` took `damage` off monster `uid`. The hit that opens its fight
+/// counts more, and others join in ([`called`]), each half as much as the one
+/// before.
 fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
-    let damage = damage as f32;
+    let threat = damage as f32;
+    if world.state::<Fights>().of.contains_key(&uid) {
+        return threaten(world, by, uid, threat);
+    }
+    let mut halved = threat;
+    for other in called(world, by, uid) {
+        threaten(world, by, other, halved.max(1.0));
+        halved = (halved / 2.0).trunc();
+    }
+    threaten(world, by, uid, threat * OPENING);
+}
+
+/// Who joins in when character `by` opens the fight of monster `uid`, passive
+/// ones too: where he does not hunt alone ([`World::hunters`]), as many of the
+/// [`JOINING`] nearest monsters that it sees as living hunters are near it,
+/// himself counted.
+fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
+    let hunters = world.hunters(by);
+    let monster = world.monster(uid).zip(world.player(by));
+    let Some((monster, player)) = monster.filter(|_| hunters.len() > 1) else {
+        return Vec::new();
+    };
+    let row = world.refdata().monster(monster.ref_id);
+    let (level, radius) = row.map_or((0, 0.0), |row| (row.level, row.radius));
+    let far = match i16::from(level) - i16::from(player.character.level) {
+        4.. => 1.4,
+        1..=3 => 1.2,
+        -3..=0 => 1.0,
+        -6..=-4 => 0.8,
+        _ => 0.6,
+    };
+    let sight = far * (tactics(world, monster).sight + radius);
+    let here = in_world(monster.position);
+    let regions = sight::within(monster.position.region, 1);
+    let others = regions.flat_map(|region| world.placed_in(region));
+    let others = others.filter(|other| **other != uid);
+    let gaps = others.filter_map(|other| {
+        let other_at = in_world(world.monster(*other).filter(|m| m.hp > 0)?.position);
+        Some((span(here, other_at), *other))
+    });
+    let mut near: Vec<(f32, u32)> = gaps.filter(|(gap, _)| *gap <= sight).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let hunters = hunters.iter().filter_map(|hunter| world.player(*hunter));
+    let hunters = hunters.filter(|hunter| {
+        !hunter.dead && distance(hunter.character.position, monster.position) <= HUNTING
+    });
+    let joining = near.into_iter().take(hunters.count().min(JOINING));
+    joining.map(|(_, other)| other).collect()
+}
+
+/// Character `by` threatens monster `uid` with `threat`. The first to do so is
+/// its target, the next one its second, and nobody else counts. The second
+/// becomes the target when he threatens it more, a third when he stands nearer,
+/// and either when the monster cannot attack its target any more; the old target
+/// is the second then.
+fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
     let Some(&(mut fight)) = world.state::<Fights>().of.get(&uid) else {
-        let fight = Fight::with(by, damage * OPENING);
+        let fight = Fight::with(by, threat);
         world.state_mut::<Fights>().set(uid, Some(fight));
         return;
     };
@@ -152,12 +210,12 @@ fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
     let gap = |foe: u32| Some(span(here?, stands(world, foe)?.0));
     let (old, new) = (gap(fight.target.uid), gap(by));
     if by == fight.target.uid {
-        fight.target.threat += damage;
+        fight.target.threat += threat;
     } else if fight.second.is_none_or(|second| second.uid == by) {
         let before = fight.second.map_or(0.0, |second| second.threat);
         let second = Foe {
             uid: by,
-            threat: before + damage,
+            threat: before + threat,
         };
         if old.is_none() || second.threat > fight.target.threat {
             fight.second = Some(fight.target);
@@ -185,11 +243,11 @@ pub(super) fn seek(world: &mut World, uid: u32, characters: &[(u16, u32)]) -> bo
         return false;
     };
     let tactics = tactics(world, monster);
-    let Some(sight) = tactics.sight else {
+    if !tactics.aggressive {
         return false;
-    };
+    }
     let row = world.refdata().monster(monster.ref_id);
-    let sight = sight + row.map_or(0.0, |row| row.radius);
+    let sight = tactics.sight + row.map_or(0.0, |row| row.radius);
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     // On its run home it only looks around once it has run as far as it sees.
     let way = monster.walk.filter(|_| monster.running);
