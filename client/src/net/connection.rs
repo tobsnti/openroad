@@ -52,9 +52,9 @@ impl SilkroadConnection {
     /// Connects + handshakes on a dedicated worker thread so a slow or
     /// unreachable gateway never stalls a Bevy frame. Returns immediately with a
     /// [`PendingConnection`] the ECS can poll each frame; the established
-    /// connection (or the error) is delivered over a channel. The blocking,
-    /// `expect()`-heavy handshake runs inside `catch_unwind`, so a malformed
-    /// handshake surfaces as an error instead of aborting the process.
+    /// connection (or the error) is delivered over a channel. The blocking
+    /// connect runs inside `catch_unwind`, so even a panic in it reaches the ECS
+    /// as an error.
     pub fn connect_async(addr: &str) -> PendingConnection {
         let (tx, rx) = crossbeam::channel::bounded(1);
         let addr = addr.to_string();
@@ -101,7 +101,7 @@ impl SilkroadConnection {
 
         let security = Arc::new(RwLock::new(SilkroadSecurityState::new()));
 
-        Self::do_handshake(&security, &mut stream)?;
+        handshake::run(&mut stream, &security).map_err(|e| Error::new(InvalidData, e))?;
         // Whatever the server sent right behind its module identification is
         // the start of the stream the receive loop reads.
         let mut read_buf = Vec::with_capacity(READ_BUF_CAPACITY);
@@ -128,30 +128,6 @@ impl SilkroadConnection {
             stream: Arc::new(Mutex::new(stream)),
             response_lock: ResponseLock::default(),
         })
-    }
-
-    fn do_handshake(
-        security: &Arc<RwLock<SilkroadSecurityState>>,
-        mut stream: &mut TcpStream,
-    ) -> Result<(), Error> {
-        match handshake::initialize(&mut stream, security.clone()) {
-            Ok(new_security) => {
-                let mut s = security.write().expect("security to be writable");
-                s.context = new_security.context;
-                s.state = new_security.state;
-            }
-            Err(e) => return Err(Error::new(InvalidData, e)),
-        }
-        debug!("finished handshake init");
-        match handshake::finalize(&mut stream, security.clone()) {
-            Ok(new_security) => {
-                let mut s = security.write().expect("security to be writable");
-                s.context = new_security.context;
-                s.state = new_security.state;
-            }
-            Err(e) => return Err(Error::new(InvalidData, e)),
-        }
-        Ok(())
     }
 
     /// Exchange module identities and return the name the peer announced. The
