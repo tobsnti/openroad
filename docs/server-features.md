@@ -284,6 +284,8 @@ question::ask(world, target, petition, ended)
   asked, and a founding or a trade it asks for. Who asks into its own party or guild stays
   free.
 - `question::withdraw(world, target)` takes a question back. `ended` is not called then.
+- `question::within_reach(world, uid, target)` is what a party and a guild check alike before
+  they ask: the asker's client was shown the target, it is a player in the game, and it is near.
 
 ## A chat channel
 

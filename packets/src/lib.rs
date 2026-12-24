@@ -557,6 +557,7 @@ packets! {
     0xB0F3 => GuildInviteAck { s2c },
     0xB0F4 => GuildKickAck { s2c },
     0xB0F6 => GuildDonateAck { s2c },
+    0xB0F8 => GuildJoinAck { s2c },
     0xB0F9 => GuildNoticeEditAck { s2c },
     0xB0FA => GuildPromoteAck { s2c },
     0xB104 => GuildPermissionUpdateAck { s2c },

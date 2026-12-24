@@ -16,7 +16,7 @@ use crate::persist::rows::Row;
 use crate::persist::tables::ITEM_LOG;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
-use crate::store::{Character, Item, MemoryStore, Position};
+use crate::store::{Character, Item, MemoryStore, Position, Store};
 use crate::world::{SessionId, World};
 
 /// The region the characters stand in.
@@ -87,9 +87,23 @@ pub(crate) fn shard(
 /// `cast` are in its store, each with an account of its own, of its name: the
 /// first has JID 1 and the store's id 1, the next 2.
 pub(crate) fn empty_shard(
-    mut refdata: RefData,
+    refdata: RefData,
     extra: impl FnOnce(&mut Registrar),
     cast: Vec<Character>,
+) -> World {
+    let mut store = MemoryStore::default();
+    for character in cast {
+        store.add_account(&character.name.clone(), "", vec![character]);
+    }
+    on_store(Arc::new(store), refdata, extra)
+}
+
+/// The world a server starts with that finds `store`, such as what an earlier
+/// one left ([`World::take_store`]).
+pub(crate) fn on_store(
+    store: Arc<dyn Store + Send + Sync>,
+    mut refdata: RefData,
+    extra: impl FnOnce(&mut Registrar),
 ) -> World {
     refdata
         .add_characters(&model_row(MODEL, [1, 1, 0], [16, 50]))
@@ -97,11 +111,7 @@ pub(crate) fn empty_shard(
     let mut registrar = Registrar::default();
     super::register(&mut registrar);
     extra(&mut registrar);
-    let mut store = MemoryStore::default();
-    for character in cast {
-        store.add_account(&character.name.clone(), "", vec![character]);
-    }
-    World::with(registrar, Arc::new(store), refdata, 1)
+    World::with(registrar, store, refdata, 1)
 }
 
 /// The character `name` comes into the game; its session and its unique id.
@@ -164,6 +174,13 @@ pub(crate) fn teleport(world: &mut World, session: SessionId, x: f32, z: f32) ->
     let uid = world.uid(session).expect("the character is in the game");
     assert!(start_teleport(world, uid, character("", x, z).position));
     arrive(world, session)
+}
+
+/// The character `uid` teleports to where it stands, and its client has not
+/// loaded the place yet ([`arrive`]).
+pub(crate) fn depart(world: &mut World, uid: u32) {
+    let there = world.player(uid).unwrap().character.position;
+    assert!(start_teleport(world, uid, there));
 }
 
 /// The client of `session` loads the place its character teleports to, and the

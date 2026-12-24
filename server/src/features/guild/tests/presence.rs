@@ -1,6 +1,5 @@
 //! What a member and those around it are told while it comes and goes.
 
-use bytes::Bytes;
 use packets::agent::chat::chat_type;
 use packets::agent::party::PartyCreationRequest;
 use packets::agent::prelude::ChatRequest;
@@ -12,15 +11,6 @@ fn contains(body: &[u8], part: &[u8]) -> bool {
     body.windows(part.len()).any(|at| at == part)
 }
 
-/// The record as three frames.
-fn stream(members: &[Vec<u8>]) -> [(u16, Vec<u8>); 3] {
-    [
-        (0x34B3, vec![]),
-        (0x3101, record(members)),
-        (0x34B4, vec![]),
-    ]
-}
-
 /// Hero logs in: in the record it is not in the game yet, and then it is, as
 /// in the captured logins of a master alone in its guild (`gf_guild`,
 /// 2026-08-24) [V capture, peer vSRO: 16 of 16].
@@ -30,7 +20,7 @@ fn a_member_that_logs_in_is_sent_its_guild() {
     world.disconnect(hero);
     let (hero, uid) = enter(&mut world, "Hero");
     let shown = tag(uid, true);
-    let mut to_hero = stream(&[hero_as_member(true)]).to_vec();
+    let mut to_hero = stream(&[as_member(1, "Hero", true)]).to_vec();
     to_hero.extend([shown.clone(), there(1, true)]);
     assert_eq!(told(&mut world, hero), to_hero);
     assert_eq!(told(&mut world, kiro), [shown]);
@@ -42,7 +32,7 @@ fn a_member_that_logs_in_is_sent_its_guild() {
 fn a_member_that_teleports_is_sent_its_guild_again() {
     let (mut world, [(hero, _), ..], _) = guild();
     let uid = teleport(&mut world, hero, 969.0, 1419.0);
-    let mut to_hero = stream(&[hero_as_member(false)]).to_vec();
+    let mut to_hero = stream(&[as_member(1, "Hero", false)]).to_vec();
     to_hero.push(tag(uid, true));
     assert_eq!(told(&mut world, hero), to_hero);
 }
@@ -63,10 +53,19 @@ fn a_member_is_shown_with_its_guild() {
 
 #[test]
 fn the_members_hear_of_a_new_level() {
-    let (mut world, [(hero, hero_uid), ..], _) = guild();
-    world.player_mut(hero_uid).unwrap().character.level = 21;
+    let (mut world, [(hero, _), (kiro, kiro_uid), _], _) = two();
+    world.player_mut(kiro_uid).unwrap().character.level = 21;
     steps(&mut world, 2);
-    assert_eq!(told(&mut world, hero), [change(1, 1, &[21])]);
+    for session in [hero, kiro] {
+        assert_eq!(told(&mut world, session), [change(2, 1, &[21])]);
+    }
+}
+
+#[test]
+fn the_members_hear_who_goes_out_of_the_game() {
+    let (mut world, [(hero, _), (kiro, _), _], _) = two();
+    world.disconnect(kiro);
+    assert_eq!(told(&mut world, hero), [there(2, false)]);
 }
 
 /// Kiro's client gets the guild of Hero with the party's roster, and hears when
@@ -80,7 +79,7 @@ fn a_party_is_told_the_guild_of_a_member() {
         setup: 0,
     };
     send(&mut world, hero, request);
-    world.receive(kiro, 0x3080, Bytes::from_static(&[1, 1]));
+    answer(&mut world, kiro, &[1, 1]);
     let frames = testing::frames(&mut world, kiro);
     let roster = frames.iter().find(|(opcode, _)| *opcode == 0x3065);
     let roster = &roster.expect("Kiro is in a party").1;
@@ -111,15 +110,17 @@ fn chat(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     frames
 }
 
-/// Hero's line reaches its guild, which is Hero alone, after the
-/// acknowledgement. Kiro, who stands by, hears nothing.
+/// Kiro's line reaches Hero and Kiro, whose client gets the acknowledgement
+/// before it. Rin, who stands by, hears nothing.
 #[test]
 fn a_line_to_the_guild_is_heard_by_its_members() {
-    let (mut world, [(hero, _), (kiro, _), _], _) = guild();
-    say(&mut world, hero, "Hallo");
-    let line = (0x3026, b"\x05\x04\x00Hero\x05\x00Hallo".to_vec());
-    assert_eq!(chat(&mut world, hero), [(0xB025, vec![1, 5, 3]), line]);
-    assert_eq!(chat(&mut world, kiro), []);
+    let (mut world, [(hero, _), (kiro, _), (rin, _)], _) = two();
+    say(&mut world, kiro, "Hallo");
+    let line = (0x3026, b"\x05\x04\x00Kiro\x05\x00Hallo".to_vec());
+    let to_kiro = [(0xB025, vec![1, 5, 3]), line.clone()];
+    assert_eq!(chat(&mut world, kiro), to_kiro);
+    assert_eq!(chat(&mut world, hero), [line]);
+    assert_eq!(chat(&mut world, rin), []);
 }
 
 /// The code of a line without a union, for the one without a guild is not known

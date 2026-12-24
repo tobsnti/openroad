@@ -402,6 +402,7 @@ original's reader *and* writer; no `packet_dump/` sample exists, so all are
 | `0xB0F3` | GuildInviteAck | S→C | wired | shared ack form; success arm inert by design |
 | `0xB0F4` | GuildKickAck | S→C | wired | shared ack form |
 | `0xB0F6` | GuildDonateAck | S→C | wired | the one exception: `u32` donated GP on success |
+| `0xB0F8` | GuildJoinAck | S→C | wired | why the character asked into a guild did not join; the asker has `0xB0F3` |
 | `0xB0F9` | GuildNoticeEditAck | S→C | wired | the ack for the `0x70F9` we already send |
 | `0xB0FA` | GuildPromoteAck | S→C | wired | shared ack form |
 | `0xB104` | GuildPermissionUpdateAck | S→C | wired | shared ack form; the new rights come just before it in a `0x38F5`, and in the next guild record |

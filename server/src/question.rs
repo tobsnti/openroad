@@ -22,7 +22,8 @@ use packets::Packet;
 
 use crate::registrar::{Phases, Registrar};
 use crate::tick::{Stage, STEPS_PER_SECOND};
-use crate::world::{Reason, SessionId, World};
+use crate::walk::distance;
+use crate::world::{Player, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Questions>();
@@ -38,6 +39,14 @@ const ANSWER_STEPS: u64 = 30 * STEPS_PER_SECOND;
 /// The code the original answers an asker with whose target has an open
 /// question already, for a party and a trade alike [F OpenVSRO, 3fd41c714].
 const ALREADY_ASKED: u16 = 2;
+
+/// How far from the asker a character may stand that is asked into a party or
+/// a guild, and the codes for one that cannot be asked
+/// [F OpenVSRO, 3fd41c714].
+const REACH: f32 = 600.0;
+const UNKNOWN_TARGET: u16 = 0;
+const INVALID_TARGET: u16 = 3;
+const TOO_FAR: u16 = 4;
 
 /// What was asked, and whom.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +90,25 @@ struct Open {
     ended: Ended,
     /// The step its time is up.
     due: u64,
+}
+
+/// The character `target`, if the character `uid` may ask it into its party or
+/// its guild as far as both have the same rule; otherwise the code for why not:
+/// the client was not shown it, it is no player in the game, or it stands too
+/// far.
+pub(crate) fn within_reach(world: &World, uid: u32, target: u32) -> Result<&Player, u16> {
+    let me = world.player(uid).ok_or(INVALID_TARGET)?;
+    if !world.knows(me.session, target) {
+        return Err(UNKNOWN_TARGET);
+    }
+    let other = world.player(target).ok_or(INVALID_TARGET)?;
+    if world.session_of(target).is_none() {
+        return Err(INVALID_TARGET);
+    }
+    if distance(me.character.position, other.character.position) > REACH {
+        return Err(TOO_FAR);
+    }
+    Ok(other)
 }
 
 /// Asks the character `target` what `petition` says, for the character it

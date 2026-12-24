@@ -32,15 +32,19 @@ const AT_PEACE: u8 = 1;
 /// is not known [U].
 const NO_GUILD_TO_TALK_TO: u16 = 0x200B;
 
-/// A character is in the game, by its login or a teleport. The client of a
-/// member is sent the whole record each time [F OpenVSRO, 3fd41c714]
-/// [V capture, peer vSRO: 16 logins]. It fits one frame: 50 members and the
-/// longest notice are about 5,000 bytes.
-fn enters(world: &mut World, uid: u32) {
+/// A character is in the game, by its login or a teleport, or it has just
+/// joined. The client of a member is sent the whole record each time
+/// [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 16 logins]. It fits one
+/// frame: 50 members and the longest notice are about 5,000 bytes.
+pub(super) fn enters(world: &mut World, uid: u32) {
+    let player = player(world, uid);
+    let (session, character) = (player.session, player.character.id);
     let Some((number, place)) = guild_of(world, uid) else {
+        if let Some(how) = roster::missed(world, character) {
+            world.send(session, Packet::GuildUpdate(how));
+        }
         return;
     };
-    let session = player(world, uid).session;
     let data = Bytes::from(guild(world, number).record(number));
     world.send(session, Packet::GuildDataBegin(GuildDataBegin));
     world.send(session, Packet::GuildDataBody(GuildDataBody { data }));
@@ -81,6 +85,8 @@ fn leaves(world: &mut World, uid: u32) {
     if world.session_of(uid).is_some() {
         return;
     }
+    let character = player(world, uid).character.id;
+    roster::missed(world, character);
     let Some((number, place)) = guild_of(world, uid) else {
         return;
     };
@@ -88,9 +94,11 @@ fn leaves(world: &mut World, uid: u32) {
     if std::mem::replace(&mut member.is_offline, true) {
         return;
     }
-    let member_id = member.member_id;
-    let change = GuildMemberChange::offline(true);
-    tell(world, number, GuildUpdate::Member { member_id, change });
+    let change = GuildUpdate::Member {
+        member_id: character,
+        change: GuildMemberChange::offline(true),
+    };
+    tell(world, number, change);
 }
 
 /// Tells the guilds which of their members have another level since the last

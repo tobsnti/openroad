@@ -160,7 +160,6 @@ impl Registrar {
     /// written with the rest of the action ([`crate::persist`]). `steps` make
     /// its tables ([`Migrations`]), which are the module's alone. The database
     /// knows them by `owner`, so that name has to stay.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the guild is next"))]
     pub fn persist<S: Persist + Send + 'static>(
         &mut self,
         owner: &'static str,

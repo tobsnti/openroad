@@ -2,9 +2,13 @@
 //! clients send and get.
 
 mod founding;
+mod members;
 mod presence;
+mod stored;
 
-use packets::agent::guild::{GuildCreateRequest, GuildDisbandRequest};
+use bytes::Bytes;
+use packets::agent::guild::{GuildCreateRequest, GuildDisbandRequest, GuildKickRequest};
+use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::prelude::{CloseTalkRequest, TalkRequest};
 
 use crate::features::testing::{self, character, model_row, send, shard};
@@ -15,15 +19,19 @@ use crate::world::{SessionId, World};
 /// The general of Jangan, who is there for guilds, by the characters.
 const NPCPOS: &str = "2021\t25000\t990.0\t0.0\t1419.0\r\n";
 
-/// Hero, Kiro and Rin at level 20 with 600000 gold each, whose ids in the store
-/// are 1 to 3. All see each other and the general, whose unique id is the last
-/// value.
-fn town() -> (World, [(SessionId, u32); 3], u32) {
+fn refdata() -> RefData {
     let mut refdata = RefData::default();
     refdata
         .add_characters(&model_row(2021, [1, 2, 2], [0, 0]))
         .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
+    refdata
+}
+
+/// Hero, Kiro and Rin at level 20 with 600000 gold each, whose ids in the store
+/// are 1 to 3. All see each other and the general, whose unique id is the last
+/// value.
+fn town() -> (World, [(SessionId, u32); 3], u32) {
     let rich = |name, x| Character {
         level: 20,
         max_level: 20,
@@ -31,9 +39,13 @@ fn town() -> (World, [(SessionId, u32); 3], u32) {
         ..character(name, x, 1419.0)
     };
     let cast = vec![rich("Hero", 969.0), rich("Kiro", 975.0), rich("Rin", 980.0)];
-    let (world, entered) = shard(refdata, |_| {}, cast);
-    let general = world.npcs().next().unwrap().0;
+    let (world, entered) = shard(refdata(), |_| {}, cast);
+    let general = general(&world);
     (world, entered.try_into().expect("three came in"), general)
+}
+
+fn general(world: &World) -> u32 {
+    world.npcs().next().unwrap().0
 }
 
 /// 0x7046 from `session`: talk to `npc` about guilds.
@@ -78,14 +90,47 @@ fn guild() -> (World, [(SessionId, u32); 3], u32) {
     (world, cast, npc)
 }
 
+/// 0x70F3 from `session`: ask `target` into the guild.
+fn invite(world: &mut World, session: SessionId, target: u32) {
+    send(world, session, GuildInviteRequest { unique_id: target });
+}
+
+/// 0x3080 from `session`: the answer `body`.
+fn answer(world: &mut World, session: SessionId, body: &[u8]) {
+    world.receive(session, 0x3080, Bytes::copy_from_slice(body));
+}
+
+/// 0x70F4 from `session`: throw `name` out.
+fn expel(world: &mut World, session: SessionId, name: &str) {
+    let member_name = name.to_owned();
+    send(world, session, GuildKickRequest { member_name });
+}
+
+/// [`guild`] with Kiro as the second member.
+fn two() -> (World, [(SessionId, u32); 3], u32) {
+    let (mut world, cast, npc) = guild();
+    invite(&mut world, cast[0].0, cast[1].1);
+    answer(&mut world, cast[1].0, &[1, 1]);
+    for (session, _) in cast {
+        world.take_frames(session);
+    }
+    (world, cast, npc)
+}
+
 /// The frames about gold and guilds `session` was sent. Others are dropped.
 fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [
-        0x304E, 0x30FF, 0x3100, 0x3101, 0x34B3, 0x34B4, 0x38F5, 0xB0F0, 0xB0F1,
+        0x304E, 0x3080, 0x30FF, 0x3100, 0x3101, 0x34B3, 0x34B4, 0x38F5, 0xB0F0, 0xB0F1, 0xB0F2,
+        0xB0F3, 0xB0F4, 0xB0F8,
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames
+}
+
+/// The body of an answer that refuses with `code`.
+fn refusal(code: u16) -> Vec<u8> {
+    [&[2][..], &code.to_le_bytes()].concat()
 }
 
 fn text(text: &str) -> Vec<u8> {
@@ -93,20 +138,18 @@ fn text(text: &str) -> Vec<u8> {
     [&length, text.as_bytes()].concat()
 }
 
-/// Hero as the record has it: the master, at level 20, with every right and in
-/// command of a siege.
-fn hero_as_member(offline: bool) -> Vec<u8> {
-    let head = [&[1, 0, 0, 0][..], &text("Hero"), &[0, 20]].concat();
-    let counts = [&[0; 4][..], &[0xFF; 4], &[0; 12]].concat();
-    let tail = [1, u8::from(offline)];
-    [
-        head,
-        counts,
-        text(""),
-        1907u32.to_le_bytes().to_vec(),
-        tail.to_vec(),
-    ]
-    .concat()
+/// The record of the character with the id `id` as a member at level 20: Hero, 1,
+/// is the master, with every right and in command of a siege, the others have
+/// neither.
+fn as_member(id: u8, name: &str, offline: bool) -> Vec<u8> {
+    let master = id == 1;
+    let class = if master { 0 } else { 10 };
+    let rights = if master { [0xFF; 4] } else { [0; 4] };
+    let head = [&[id, 0, 0, 0][..], &text(name), &[class, 20]].concat();
+    let counts = [&[0; 4][..], &rights, &[0; 12]].concat();
+    let model = 1907u32.to_le_bytes();
+    let tail = [u8::from(master), u8::from(offline)];
+    [&head[..], &counts, &text(""), &model, &tail].concat()
 }
 
 /// The record of guild 1, `OpenRoad`, at level 1 with no points, notice, crest
@@ -115,6 +158,15 @@ fn record(members: &[Vec<u8>]) -> Vec<u8> {
     let head = [&[1, 0, 0, 0][..], &text("OpenRoad"), &[1], &[0; 13]].concat();
     let members = [vec![members.len() as u8], members.concat(), vec![0]].concat();
     [head, members].concat()
+}
+
+/// The record as three frames.
+fn stream(members: &[Vec<u8>]) -> [(u16, Vec<u8>); 3] {
+    [
+        (0x34B3, vec![]),
+        (0x3101, record(members)),
+        (0x34B4, vec![]),
+    ]
 }
 
 /// 0x30FF: the character `uid` is in guild 1, as its master or without a part

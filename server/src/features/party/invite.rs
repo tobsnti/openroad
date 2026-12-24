@@ -18,16 +18,12 @@ use super::roster::{self, party_of, MIN_LEVEL};
 use super::{asked, board};
 use crate::question::{self, End, Question};
 use crate::registrar::{Phases, Registrar};
-use crate::walk::distance;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     r.handle(found, Phases::GAME);
     r.handle(invite, Phases::GAME);
 }
-
-/// How far the target may stand [F OpenVSRO, 3fd41c714].
-const REACH: f32 = 600.0;
 
 /// 0x7060: found a party with the character `unique_id`; a refusal is 0xB060
 /// `{2, code}`. A request for oneself gets no answer [F OpenVSRO, 3fd41c714].
@@ -45,7 +41,7 @@ fn found(
     } else if target == uid {
         return Err(Reason::NotHandled);
     } else {
-        free(world, session, uid, target).and_then(|()| {
+        free(world, uid, target).and_then(|()| {
             let petition = petition(PETITION_PARTY_CREATION, uid, request.setup);
             question::ask(world, target, petition, founding_ended)
         })
@@ -71,7 +67,7 @@ fn invite(
     if target == uid || !(place == 0 || setup.anyone_can_invite()) {
         return Err(Reason::NotHandled);
     }
-    let free = room.and_then(|()| free(world, session, uid, target));
+    let free = room.and_then(|()| free(world, uid, target));
     let asked = free.and_then(|()| {
         let petition = petition(PETITION_PARTY_INVITATION, uid, setup.0);
         question::ask(world, target, petition, invitation_ended)
@@ -93,22 +89,11 @@ fn petition(kind: u8, asker: u32, setup: u8) -> InvitePetition {
 }
 
 /// Whether `target` may be asked into a party by the character `uid`, or why
-/// not: the client was not shown it, it is no player in the game, it stands
-/// too far, it is in a party or looks for one's members on the board, or it
-/// asks or is asked about a party or a trade. A dead one may be asked.
-fn free(world: &World, session: SessionId, uid: u32, target: u32) -> Result<(), u16> {
-    if !world.knows(session, target) {
-        return Err(UNKNOWN_TARGET);
-    }
-    let (Some(me), Some(other)) = (world.player(uid), world.player(target)) else {
-        return Err(INVALID_TARGET);
-    };
-    if world.session_of(target).is_none() {
-        return Err(INVALID_TARGET);
-    }
-    if distance(me.character.position, other.character.position) > REACH {
-        return Err(TOO_FAR);
-    }
+/// not: it is not within reach, it is in a party or looks for one's members on
+/// the board, or it asks or is asked about a party or a trade. A dead one may
+/// be asked.
+fn free(world: &World, uid: u32, target: u32) -> Result<(), u16> {
+    question::within_reach(world, uid, target)?;
     let party = |uid| party_of(world, uid).map(|(number, _)| number);
     match party(target) {
         None => {}
