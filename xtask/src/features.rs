@@ -11,10 +11,6 @@ use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
-/// The uses that close a circle today, `(from, to)`. The list only gets
-/// shorter: an entry that closes no circle any more is a problem too.
-pub const BACKWARD: &[(&str, &str)] = &[];
-
 pub struct Report {
     pub problems: Vec<String>,
     features: usize,
@@ -43,10 +39,7 @@ struct Found {
 
 /// Checks the features that `features/mod.rs` names. `read` gives a file under
 /// `server/src`, if there is one.
-pub fn check(
-    read: impl Fn(&Path) -> Option<String>,
-    backward: &[(&str, &str)],
-) -> Result<Report, String> {
+pub fn check(read: impl Fn(&Path) -> Option<String>) -> Result<Report, String> {
     let mut found = Found::default();
     let mut modules = vec![vec!["features".to_owned()]];
     while let Some(module) = modules.pop() {
@@ -68,7 +61,7 @@ pub fn check(
         return Err("features/mod.rs names no feature".to_owned());
     }
     let mut problems = std::mem::take(&mut found.problems);
-    problems.extend(circles(&found.uses, backward));
+    problems.extend(circles(&found.uses));
     Ok(Report {
         problems,
         features: found.features.len(),
@@ -209,28 +202,11 @@ fn rest_of_item(tokens: &[TokenTree]) -> usize {
     end.map_or(tokens.len(), |end| end + 1)
 }
 
-/// The circles in `uses` without those `backward`, and the entries of that list
-/// that are not needed.
-fn circles(uses: &BTreeMap<(String, String), String>, backward: &[(&str, &str)]) -> Vec<String> {
-    let mut problems = Vec::new();
+fn circles(uses: &BTreeMap<(String, String), String>) -> Vec<String> {
     let all: BTreeSet<(&str, &str)> = uses.keys().map(|(a, b)| (&a[..], &b[..])).collect();
-    let mut forward = all.clone();
-    forward.retain(|used| !backward.contains(used));
-    for &(from, to) in backward {
-        if !all.contains(&(from, to)) {
-            problems.push(format!(
-                "{from} -> {to}: there is no such use any more, take it out of the list"
-            ));
-        } else if way(&forward, to, from).is_none() {
-            problems.push(format!(
-                "{from} -> {to}: it closes no circle any more, take it out of the list"
-            ));
-            forward.insert((from, to));
-        }
-    }
     let mut circles = BTreeSet::new();
-    for &(from, to) in &forward {
-        let Some(mut circle) = way(&forward, to, from) else {
+    for &(from, to) in &all {
+        let Some(mut circle) = way(&all, to, from) else {
             continue;
         };
         // Each circle once, from the first of its names on.
@@ -239,15 +215,15 @@ fn circles(uses: &BTreeMap<(String, String), String>, backward: &[(&str, &str)])
         }
         circles.insert(circle);
     }
-    problems.extend(circles.iter().map(|circle| {
+    let told = circles.iter().map(|circle| {
         let next = circle.iter().cycle().skip(1);
         let steps = circle.iter().zip(next).map(|(from, to)| {
             let place = &uses[&(from.to_string(), to.to_string())];
             format!("{from} -> {to} ({place})")
         });
         format!("a circle: {}", steps.collect::<Vec<_>>().join(", "))
-    }));
-    problems
+    });
+    told.collect()
 }
 
 /// The shortest way along `uses`, with both its ends.
@@ -274,14 +250,14 @@ mod tests {
 
     /// The problems of a server with the features `bag` and `shop`, whose files
     /// say this.
-    fn problems(bag: &str, shop: &str, backward: &[(&str, &str)]) -> Vec<String> {
+    fn problems(bag: &str, shop: &str) -> Vec<String> {
         let read = |path: &Path| match path.to_str()? {
             "features/mod.rs" => Some("mod bag; mod shop;".to_owned()),
             "features/bag.rs" => Some(bag.to_owned()),
             "features/shop/mod.rs" => Some(shop.to_owned()),
             _ => None,
         };
-        check(read, backward).unwrap().problems
+        check(read).unwrap().problems
     }
 
     #[test]
@@ -291,7 +267,7 @@ mod tests {
             "use crate::{features::bag::api::{self, Item}, store::Store,};",
             "fn f() -> Vec<u8> { vec![super::bag::api::size()] }",
         ] {
-            assert_eq!(problems("", through, &[]), [""; 0], "{through}");
+            assert_eq!(problems("", through), [""; 0], "{through}");
         }
         for past in [
             "use crate::features::bag::parts::Item;",
@@ -301,28 +277,17 @@ mod tests {
             "fn f() -> Vec<u8> { vec![super::bag::parts::size()] }",
         ] {
             let told = ["features/shop/mod.rs:1: shop uses bag, but not its api"];
-            assert_eq!(problems("", past, &[]), told, "{past}");
+            assert_eq!(problems("", past), told, "{past}");
         }
     }
 
-    const TO_BAG: &str = "use crate::features::bag::api;";
-    const TO_SHOP: &str = "use crate::features::shop::api;";
-
     #[test]
     fn a_circle_is_told_with_its_places() {
+        let to_bag = "use crate::features::bag::api;";
+        let to_shop = "use crate::features::shop::api;";
         let circle =
             "a circle: bag -> shop (features/bag.rs:1), shop -> bag (features/shop/mod.rs:1)";
-        assert_eq!(problems(TO_SHOP, TO_BAG, &[]), [circle]);
-        assert_eq!(problems(TO_SHOP, TO_BAG, &[("bag", "shop")]), [""; 0]);
-    }
-
-    #[test]
-    fn the_list_of_circles_only_gets_shorter() {
-        let list = [("shop", "bag")];
-        let gone = "shop -> bag: there is no such use any more, take it out of the list";
-        assert_eq!(problems(TO_SHOP, "", &list), [gone]);
-        let open = "shop -> bag: it closes no circle any more, take it out of the list";
-        assert_eq!(problems("", TO_BAG, &list), [open]);
+        assert_eq!(problems(to_shop, to_bag), [circle]);
     }
 
     /// The file of `mod tests` is not even looked for.
@@ -340,6 +305,6 @@ mod tests {
                 use crate::features::bag::parts;
             }
         "#;
-        assert_eq!(problems("", shop, &[]), [""; 0]);
+        assert_eq!(problems("", shop), [""; 0]);
     }
 }

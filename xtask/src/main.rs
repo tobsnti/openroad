@@ -25,7 +25,7 @@ fn main() -> ExitCode {
 fn features_task() -> ExitCode {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../server/src"));
     let read = |file: &Path| std::fs::read_to_string(root.join(file)).ok();
-    match features::check(read, features::BACKWARD) {
+    match features::check(read) {
         Ok(report) => tell(&report.summary(), &report.problems),
         Err(e) => {
             eprintln!("features: {e}");
