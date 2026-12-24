@@ -690,7 +690,8 @@ pub fn on_entity_unequip(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
+    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::test_row;
     use crate::plugins::hud::window_smoke::hud_app;
     use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
     use bevy::input::ButtonState;
@@ -722,9 +723,9 @@ mod test {
     /// frame. The values are those of a captured one (vSRO, 2026-08-27).
     #[test]
     fn a_weapon_another_player_takes_up_glows_by_its_level() {
-        let mut fields = vec![String::new(); 53];
+        let mut fields = vec![String::from("0"); 161];
         fields[52] = "item\\weapon.bsr".to_string(); // the 3d resource
-        let items = ItemData([(4057, ItemDataRow(fields))].into());
+        let items = ItemData([(4057, test_row(fields))].into());
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<SroResource>()
