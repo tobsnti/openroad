@@ -10,10 +10,14 @@
 //! accessors until live captures pin it. Unknown op bytes are preserved
 //! raw — never a decode failure.
 
+use std::io::{ErrorKind, Read};
+
 use crate::Message;
+use byteorder::ReadBytesExt;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 
 use crate::agent::character_data::{InventoryItem, ItemClassResolver};
+use crate::SubKind;
 
 use sro_macro::ByteSize;
 use sro_macro::Deserialize;
@@ -82,14 +86,12 @@ pub enum InventoryOperationRequest {
         target: u8,
         npc_unique_id: u32,
     },
-    /// Buy `quantity` of the store good at `tab`/`slot` from the NPC store.
+    #[sro_packet(value = 4)]
+    InventoryToExchange(ExchangePutRequest),
+    #[sro_packet(value = 5)]
+    ExchangeToInventory(ExchangeTakeBackRequest),
     #[sro_packet(value = 8)]
-    Buy {
-        tab: u8,
-        slot: u8,
-        quantity: u16,
-        npc_unique_id: u32,
-    },
+    Buy(StoreBuyRequest),
     /// Sell `quantity` from the player's inventory `slot` to the NPC store.
     #[sro_packet(value = 9)]
     Sell {
@@ -167,14 +169,8 @@ pub enum InventoryOperationRequest {
     /// used to declare would be thirteen.
     #[sro_packet(value = 12)]
     InventoryGoldToStorage { amount: u64 },
-    /// Stage gold on our side of a trade — an absolute amount, not a delta.
-    ///
-    /// `[V]`: eight captured frames, all nine bytes, e.g.
-    /// `0d 6400000000000000` (100) and `0d 0100000000000000` (1).
-    /// `agent/exchange.rs` already names this op as missing; it is the same
-    /// gold arm as 11/12, which is why it lands with them.
     #[sro_packet(value = 13)]
-    InventoryGoldToExchange { amount: u64 },
+    InventoryGoldToExchange(ExchangeGoldRequest),
     /// Op 29 — move an item between two **guild** warehouse slots.
     ///
     /// `[U]`, no capture: no guild-storage op appears in any of the 99
@@ -236,6 +232,94 @@ pub enum InventoryOperationRequest {
     /// slots swapped. `[U]`, see op 35.
     #[sro_packet(value = 36)]
     InventoryToAvatar { source: u8, target: u8 },
+}
+
+/// Op 8 of 0x7034: buy `quantity` of the store good at `tab`/`slot` from the
+/// NPC store.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct StoreBuyRequest {
+    pub tab: u8,
+    pub slot: u8,
+    pub quantity: u16,
+    pub npc_unique_id: u32,
+}
+
+impl SubKind for StoreBuyRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 8;
+}
+
+/// Op 4 of 0x7034: put the item in inventory `source` into our side of a
+/// trade. The server numbers the items itself and names the number in its
+/// answer.
+///
+/// The slot is all it reads `[F OpenVSRO, 3fd41c714]`. Our own probe client
+/// wrote the number it expected behind the slot, `04 29 00` and `04 19 01`
+/// (packet_dump/admin6 and admin4, 2026-08-20), and vSRO took both
+/// `[V capture, peer vSRO]`. Which form the original client writes is `[U]`.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ExchangePutRequest {
+    pub source: u8,
+    pub number: LastByte,
+}
+
+impl SubKind for ExchangePutRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 4;
+}
+
+/// Op 5 of 0x7034: take the item with this `number` back out of our side of a
+/// trade; the numbers behind it move up. vSRO took `05 00` (packet_dump/admin6,
+/// 2026-08-20) `[V capture, peer vSRO]`.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ExchangeTakeBackRequest {
+    pub number: u8,
+}
+
+impl SubKind for ExchangeTakeBackRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 5;
+}
+
+/// Op 13 of 0x7034: stage gold on our side of a trade, an absolute amount, not
+/// a delta.
+///
+/// `[V]`: eight captured frames, all nine bytes, e.g. `0d 6400000000000000`
+/// (100) and `0d 0100000000000000` (1). The same gold arm as ops 11 and 12.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct ExchangeGoldRequest {
+    pub amount: u64,
+}
+
+impl SubKind for ExchangeGoldRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 13;
+}
+
+/// A body's last byte, which not every sender writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LastByte(pub Option<u8>);
+
+impl Deserialize for LastByte {
+    fn read_from<T: Read + ReadBytesExt>(reader: &mut T) -> Result<Self, SerializationError> {
+        match reader.read_u8() {
+            Ok(byte) => Ok(Self(Some(byte))),
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof => Ok(Self(None)),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+impl Serialize for LastByte {
+    fn serialize_to(&self, buf: &mut BytesMut) {
+        buf.extend(self.0);
+    }
+}
+
+impl ByteSize for LastByte {
+    fn byte_size(&self) -> usize {
+        usize::from(self.0.is_some())
+    }
 }
 
 /// 0x703E — client → server item repair at an NPC (AGENT_INVENTORY_ITEM_REPAIR
@@ -769,6 +853,22 @@ pub enum InventoryOperationResult {
     /// Op 3 — a withdraw: `storage slot, inventory slot` (xBot
     /// `InventoryItemMovement_StorageToInventory`).
     StorageToInventory { source: u8, target: u8 },
+    /// Op 4 — the item in inventory `source` is in our side of the trade, as
+    /// `number` of the offer. vSRO: `01 04 29 00`, `01 04 19 01`
+    /// (packet_dump/admin6 and admin4, 2026-08-20) `[V capture, peer vSRO]`.
+    InventoryToExchange { source: u8, number: u8 },
+    /// Op 5 — the item with this `number` left our side of the trade. vSRO:
+    /// `01 05 00` (packet_dump/admin6, 2026-08-20) `[V capture, peer vSRO]`.
+    ExchangeToInventory { number: u8 },
+    /// Op 13 — our side of the trade offers `amount` gold, in place of what it
+    /// offered before. vSRO: `01 0d 6400000000000000`
+    /// (packet_dump/admin6, 2026-08-20) `[V capture, peer vSRO]`.
+    InventoryGoldToExchange { amount: u64 },
+    /// Op 15 — the item in `slot` is gone. vSRO sends it behind the effect of
+    /// an item whose last piece was used, seven of seven times with `kind` 2
+    /// (`01 0f 19 02`, packet_dump/0xb034.log, 2026-08-17)
+    /// `[V capture, peer vSRO]`. What `kind` tells is `[U]`.
+    Removed { slot: u8, kind: u8 },
     /// Op 11 — gold moved storage → inventory; `amount` is subtracted from
     /// the storage total.
     StorageGoldToInventory { amount: u64 },
@@ -1071,6 +1171,20 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                 source: value[2],
                 target: value[3],
             },
+            4 if value.len() >= 4 => InventoryOperationResult::InventoryToExchange {
+                source: value[2],
+                number: value[3],
+            },
+            5 if value.len() >= 3 => {
+                InventoryOperationResult::ExchangeToInventory { number: value[2] }
+            }
+            13 if value.len() >= 10 => InventoryOperationResult::InventoryGoldToExchange {
+                amount: u64::from_le_bytes(value[2..10].try_into().unwrap()),
+            },
+            15 if value.len() >= 4 => InventoryOperationResult::Removed {
+                slot: value[2],
+                kind: value[3],
+            },
             11 if value.len() >= 10 => InventoryOperationResult::StorageGoldToInventory {
                 amount: u64::from_le_bytes(value[2..10].try_into().unwrap()),
             },
@@ -1223,6 +1337,24 @@ impl From<InventoryOperationResponse> for Bytes {
                 buf.put_u8(3);
                 buf.put_u8(source);
                 buf.put_u8(target);
+            }
+            Some(InventoryOperationResult::InventoryToExchange { source, number }) => {
+                buf.put_u8(4);
+                buf.put_u8(source);
+                buf.put_u8(number);
+            }
+            Some(InventoryOperationResult::ExchangeToInventory { number }) => {
+                buf.put_u8(5);
+                buf.put_u8(number);
+            }
+            Some(InventoryOperationResult::InventoryGoldToExchange { amount }) => {
+                buf.put_u8(13);
+                buf.put_u64_le(amount);
+            }
+            Some(InventoryOperationResult::Removed { slot, kind }) => {
+                buf.put_u8(15);
+                buf.put_u8(slot);
+                buf.put_u8(kind);
             }
             Some(InventoryOperationResult::StorageGoldToInventory { amount }) => {
                 buf.put_u8(11);
@@ -1769,14 +1901,15 @@ mod tests {
 
     #[test]
     fn buy_and_sell_requests_roundtrip() {
-        let buy = InventoryOperationRequest::Buy {
+        let buy = InventoryOperationRequest::Buy(StoreBuyRequest {
             tab: 0,
             slot: 3,
             quantity: 5,
             npc_unique_id: 0x539,
-        };
+        });
         let bytes: Bytes = buy.clone().into();
         assert_eq!(bytes.as_ref(), &[0x08, 0, 3, 5, 0, 0x39, 0x05, 0, 0]);
+        assert_eq!(bytes[0], StoreBuyRequest::KIND);
         assert_eq!(InventoryOperationRequest::try_from(bytes).unwrap(), buy);
 
         let sell = InventoryOperationRequest::Sell {
@@ -2542,7 +2675,9 @@ mod tests {
                 &[0x0c, 0x0b, 0, 0, 0, 0, 0, 0, 0][..],
             ),
             (
-                InventoryOperationRequest::InventoryGoldToExchange { amount: 100 },
+                InventoryOperationRequest::InventoryGoldToExchange(ExchangeGoldRequest {
+                    amount: 100,
+                }),
                 &[0x0d, 0x64, 0, 0, 0, 0, 0, 0, 0][..],
             ),
         ] {
@@ -2551,6 +2686,79 @@ mod tests {
             assert_eq!(wire.len(), 9);
             assert_eq!(InventoryOperationRequest::try_from(wire).unwrap(), req);
         }
+    }
+
+    /// Our side of a trade in the bytes vSRO took and answered
+    /// (packet_dump/admin6 and admin4, 2026-08-20), and op 4 without the number,
+    /// which the server does not read. The sub-kinds stand for their op bytes.
+    #[test]
+    fn the_exchange_ops_read_as_captured() {
+        use crate::judge::decode_exact_as;
+        type Request = InventoryOperationRequest;
+        let put = |source, number| {
+            Request::InventoryToExchange(ExchangePutRequest {
+                source,
+                number: LastByte(number),
+            })
+        };
+        let take_back = Request::ExchangeToInventory(ExchangeTakeBackRequest { number: 0 });
+        let gold = Request::InventoryGoldToExchange(ExchangeGoldRequest { amount: 5000 });
+        const PUT: u8 = ExchangePutRequest::KIND;
+        const TAKE_BACK: u8 = ExchangeTakeBackRequest::KIND;
+        const GOLD: u8 = ExchangeGoldRequest::KIND;
+        for (body, request) in [
+            (&[PUT, 0x29, 0][..], put(0x29, Some(0))),
+            (&[PUT, 0x19, 1], put(0x19, Some(1))),
+            (&[PUT, 0x29], put(0x29, None)),
+            (&[TAKE_BACK, 0], take_back),
+            (&[GOLD, 0x88, 0x13, 0, 0, 0, 0, 0, 0], gold),
+        ] {
+            assert_eq!(decode_exact_as(body), Ok(request), "{body:02x?}");
+        }
+        assert_eq!((PUT, TAKE_BACK, GOLD), (4, 5, 13));
+
+        use InventoryOperationResult::*;
+        for (body, operation) in [
+            (
+                &[1, 4, 0x29, 0][..],
+                InventoryToExchange {
+                    source: 0x29,
+                    number: 0,
+                },
+            ),
+            (
+                &[1, 4, 0x19, 1],
+                InventoryToExchange {
+                    source: 0x19,
+                    number: 1,
+                },
+            ),
+            (&[1, 5, 0], ExchangeToInventory { number: 0 }),
+            (
+                &[1, 13, 0x88, 0x13, 0, 0, 0, 0, 0, 0],
+                InventoryGoldToExchange { amount: 5000 },
+            ),
+        ] {
+            let wire = Bytes::from_static(body);
+            let answer = InventoryOperationResponse::try_from(wire.clone()).unwrap();
+            assert_eq!(answer.operation, Some(operation));
+            assert_eq!(Bytes::from(answer), wire);
+        }
+    }
+
+    /// The last piece of a stack is used: packet_dump/0xb034.log, 2026-08-17.
+    #[test]
+    fn a_removed_item_names_its_slot() {
+        let wire = Bytes::from_static(&[1, 15, 0x19, 2]);
+        let answer = InventoryOperationResponse::try_from(wire.clone()).unwrap();
+        assert_eq!(
+            answer.operation,
+            Some(InventoryOperationResult::Removed {
+                slot: 0x19,
+                kind: 2
+            })
+        );
+        assert_eq!(Bytes::from(answer), wire);
     }
 
     /// The five guild-warehouse ops. No capture holds one — none of the 99

@@ -24,6 +24,10 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
 - [`settings-live-apply.md`](settings-live-apply.md) — how a changed setting reaches
   its consumer without a restart, and the audit of every `ClientConfig` group
 
+## Server architecture
+- [`server-features.md`](server-features.md) — how a server module registers the client
+  requests it acts on, its state and its timers
+
 ## Network protocol
 - [`protocol/client-send-sites.md`](protocol/client-send-sites.md) — the 157 opcodes
   `sro_client.exe` can send, found by the gate/build/send shape in `.text`; gives the

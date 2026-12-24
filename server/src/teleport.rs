@@ -12,9 +12,10 @@
 //! does this server, which sets no states yet.
 
 use packets::agent::ingame::{
-    CharacterPointsUpdate, StateBoard, TeleportRecallResponse, TeleportResponse,
+    CharacterPointsUpdate, StateBoard, TeleportRecallRequest, TeleportRecallResponse,
+    TeleportRequest, TeleportResponse,
 };
-use packets::agent::prelude::GameReset;
+use packets::agent::prelude::{GameReset, GameResetComplete};
 use packets::Packet;
 use sro_textdata::teleport::TeleportTable;
 
@@ -22,8 +23,15 @@ use crate::combat;
 use crate::join;
 use crate::npc;
 use crate::refdata::CharacterRef;
+use crate::registrar::{Phases, Registrar};
 use crate::store::{Character, Position};
 use crate::world::{Phase, Reason, SessionId, World};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(reset_complete, Phases::TELEPORTING);
+    r.handle(request, Phases::GAME);
+    r.handle(designate, Phases::GAME);
+}
 
 /// The original server's answers to 0x705A and 0x7059, by the re-team's
 /// reading of its GameServer [V original server] (decision 0028, addendum):
@@ -83,6 +91,7 @@ pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
     let Some(Phase::Game { account, .. }) = world.phase(session) else {
         return false;
     };
+    world.leave(uid);
     for observer in world.observers(uid) {
         if observer != session {
             world.hide(observer, uid);
@@ -109,10 +118,10 @@ pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
 
 /// 0x34B6: the client has reset; the character is loaded at its destination
 /// under a new unique id ([`join::load`]).
-pub(crate) fn reset_complete(
+fn reset_complete(
     world: &mut World,
     session: SessionId,
-    _: Packet,
+    _: GameResetComplete,
 ) -> Result<(), Reason> {
     let Some(Phase::Teleporting { account, uid }) = world.phase(session) else {
         return Err(Reason::NotHandled);
@@ -169,13 +178,8 @@ pub(crate) fn reset_complete(
 /// place of the `01` and the teleport. Of its other checks there, a service
 /// of the character's own (3), a quest's flag (0x1C17) and a trade cart
 /// (0x1C10) have nothing to meet here.
-pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::TeleportRequest(request) = packet else {
-        unreachable!("0x705A decodes to TeleportRequest");
-    };
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
     let Some(teleporter) = teleporter(world, request.npc_unique_id) else {
         return Err(Reason::NotHandled);
     };
@@ -183,7 +187,7 @@ pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> 
         .player(uid)
         .expect("a character in the game has a player")
         .character;
-    let working = world.player(uid).is_some_and(|p| p.scroll_due.is_some());
+    let working = world.scroll_works(uid);
     let newbie = c.max_level <= NEWBIE_LEVEL;
     let table = world.refdata().teleports();
     let found = match teleporter {
@@ -244,17 +248,12 @@ pub(crate) fn request(world: &mut World, session: SessionId, packet: Packet) -> 
 /// without service 7 ([`services`]), all but the seven town gates in the
 /// user's data. Between the last two the original checks the building's
 /// type ids (Bionic 0, 4/1), which every building placed here has.
-pub(crate) fn designate(
+fn designate(
     world: &mut World,
     session: SessionId,
-    packet: Packet,
+    request: TeleportRecallRequest,
 ) -> Result<(), Reason> {
-    let Packet::TeleportRecallRequest(request) = packet else {
-        unreachable!("0x7059 decodes to TeleportRecallRequest");
-    };
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+    let uid = world.uid(session)?;
     let id = request.teleport_unique_id;
     let at = world
         .player(uid)

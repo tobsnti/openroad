@@ -15,14 +15,42 @@ use bytes::{BufMut, BytesMut};
 use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use packets::agent::prelude::{
-    CloseTalkResponse, SelectEntityResponse, TalkResponse, TALK_OPTION_WITH_EXTRA,
+    CloseTalkRequest, CloseTalkResponse, SelectEntityRequest, SelectEntityResponse, TalkRequest,
+    TalkResponse, TALK_OPTION_WITH_EXTRA,
 };
 use packets::Packet;
 
 use crate::refdata::RefData;
+use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
-use crate::world::{Phase, Reason, SessionId, World};
+use crate::world::{Reason, SessionId, World};
 use crate::{gate, monster, sight, teleport};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(select, Phases::GAME);
+    // Outside the game the client was shown no NPC, which `talk` refuses.
+    r.handle_locked(talk, talk_refusal, Phases::ANY);
+    r.handle(close, Phases::GAME);
+    r.dimension("occupation", occupation);
+}
+
+/// The value the original gives a character's occupation when an NPC agrees to
+/// talk about an option: 5 for a talk, 6 for a menu such as a store, and none
+/// for the trade rates (0x0C), which this server does not have [F OpenVSRO,
+/// e404152d5]. With the store of a warehouse keeper open the vSRO server left
+/// both walks (0x7021) unanswered, as the rule of 6 says, and answered the six
+/// just before and after (`c2s/0x7021.log`, 2026-08-17 12:02) [V capture, peer
+/// vSRO].
+fn occupation(world: &World, uid: u32) -> u8 {
+    let talk = world
+        .session_of(uid)
+        .and_then(|session| world.talk(session));
+    match talk {
+        None | Some((_, TALK_OPTION_WITH_EXTRA)) => 0,
+        Some((_, 0x02 | 0x0A)) => 5,
+        Some(_) => 6,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Npc {
@@ -111,10 +139,11 @@ pub(crate) fn entity(uid: u32, npc: &Npc, refdata: &RefData) -> SpawnedEntity {
 /// [V capture, peer vSRO]. A monster the client was shown answers with its HP
 /// ([`monster::selection`]), a gate building with its options
 /// ([`gate::selection`]). Selecting anything else is not handled yet.
-pub(crate) fn select(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::SelectEntityRequest(request) = packet else {
-        unreachable!("0x7045 decodes to SelectEntityRequest");
-    };
+fn select(
+    world: &mut World,
+    session: SessionId,
+    request: SelectEntityRequest,
+) -> Result<(), Reason> {
     let uid = request.unique_id;
     let monster = world.monster(uid).filter(|_| sees(world, session, uid));
     let gate = world.gate(uid).filter(|_| sees(world, session, uid));
@@ -153,10 +182,7 @@ pub(crate) fn select(world: &mut World, session: SessionId, packet: Packet) -> R
 /// [V capture, peer vSRO]; option 0x0C carries one byte more (A3). Anything
 /// else is refused, at a gate building with its own code
 /// ([`gate::talk_refusal`]).
-pub(crate) fn talk(world: &mut World, session: SessionId, packet: Packet) -> Packet {
-    let Packet::TalkRequest(request) = packet else {
-        unreachable!("0x7046 decodes to TalkRequest");
-    };
+fn talk(world: &mut World, session: SessionId, request: TalkRequest) -> TalkResponse {
     if shown_gate(world, session, request.unique_id) {
         return gate::talk_refusal();
     }
@@ -167,36 +193,36 @@ pub(crate) fn talk(world: &mut World, session: SessionId, packet: Packet) -> Pac
         return talk_refusal();
     }
     world.set_talk(session, Some((request.unique_id, option)));
-    Packet::TalkResponse(TalkResponse::Success {
+    TalkResponse::Success {
         talk_id: option,
         extra: (option == TALK_OPTION_WITH_EXTRA).then_some(0),
-    })
+    }
 }
 
 /// Code 0, which the client words as "invalid target" [V original handler].
-pub(crate) fn talk_refusal() -> Packet {
-    Packet::TalkResponse(TalkResponse::Failure(0))
+fn talk_refusal() -> TalkResponse {
+    TalkResponse::Failure(0)
 }
 
 /// 0x704B. Closing the talk with an NPC the client was shown is answered
 /// `01`, as the vSRO server answered [V capture, peer vSRO]; at a gate
 /// building, where no talk is open, as [`gate::close_answer`]. Anything else
 /// is not handled yet.
-pub(crate) fn close(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::CloseTalkRequest(request) = packet else {
-        unreachable!("0x704B decodes to CloseTalkRequest");
-    };
+fn close(world: &mut World, session: SessionId, request: CloseTalkRequest) -> Result<(), Reason> {
     if shown_gate(world, session, request.unique_id) {
         world.send(session, gate::close_answer());
         return Ok(());
     }
     shown(world, session, request.unique_id).ok_or(Reason::NotHandled)?;
-    world.set_talk(session, None);
-    world.send(
-        session,
-        Packet::CloseTalkResponse(CloseTalkResponse::Success),
-    );
+    end_talk(world, session);
     Ok(())
+}
+
+/// The talk with an NPC is over, if there was one, and the client is told `01`.
+pub(crate) fn end_talk(world: &mut World, session: SessionId) {
+    world.set_talk(session, None);
+    let closed = Packet::CloseTalkResponse(CloseTalkResponse::Success);
+    world.send(session, closed);
 }
 
 /// The model of NPC `uid`, if the client of `session` is in the game and
@@ -213,5 +239,5 @@ fn shown_gate(world: &World, session: SessionId, uid: u32) -> bool {
 
 /// Whether the client of `session` is in the game and was shown `uid`.
 fn sees(world: &World, session: SessionId, uid: u32) -> bool {
-    matches!(world.phase(session), Some(Phase::Game { .. })) && world.knows(session, uid)
+    world.uid(session).is_ok() && world.knows(session, uid)
 }

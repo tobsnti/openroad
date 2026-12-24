@@ -312,6 +312,7 @@ impl Events {
                     Reason::UnknownOpcode => "unknown_opcode",
                     Reason::DecodeError => "decode_error",
                     Reason::NotHandled => "not_handled",
+                    Reason::Forbidden => "forbidden",
                 };
                 let op = format!("0x{opcode:04X}");
                 self.write(

@@ -8,13 +8,20 @@
 //! three times the price, in that order [V capture, peer vSRO].
 
 use packets::agent::ingame::CharacterPointsUpdate;
-use packets::agent::inventory::{InventoryOperationResponse, InventoryOperationResult};
+use packets::agent::inventory::{
+    InventoryOperationResponse, InventoryOperationResult, StoreBuyRequest,
+};
 use packets::Packet;
 
 use crate::npc;
 use crate::refdata::Good;
+use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
-use crate::world::{Phase, Reason, SessionId, World};
+use crate::world::{Reason, SessionId, World};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle_sub(buy, Phases::GAME);
+}
 
 /// The talk option that opens a store: the captured vSRO buy came after a
 /// talk with option 01 to that NPC (`packet_dump/c2s/0x7046.log`, 2026-08-18)
@@ -27,21 +34,21 @@ const STORE_OPTION: u8 = 0x01;
 const NOT_ENOUGH_GOLD: u16 = 0x180F;
 const INVENTORY_FULL: u16 = 0x1807;
 
-/// Buys `quantity` of what the store of NPC `npc_uid` sells at `tab` and
-/// `slot`, if the client has that store open and the quantity fits one stack.
-/// Open means talking to the NPC with [`STORE_OPTION`]: the original reads the
-/// answer against its open store window and has nothing to read it against
-/// without one [V original handler]. Where the goods land is [`landing`].
-pub(crate) fn buy(
-    world: &mut World,
-    session: SessionId,
-    (tab, slot, quantity, npc_uid): (u8, u8, u16, u32),
-) -> Result<(), Reason> {
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
-    let open = world.talk(session) == Some((npc_uid, STORE_OPTION));
-    let store = npc::shown(world, session, npc_uid)
+/// Buys what the NPC's store sells at the tab and slot, if the client has that
+/// store open and the quantity fits one stack. Open means talking to the NPC
+/// with [`STORE_OPTION`]: the original reads the answer against its open store
+/// window and has nothing to read it against without one [V original handler].
+/// Where the goods land is [`landing`].
+fn buy(world: &mut World, session: SessionId, request: StoreBuyRequest) -> Result<(), Reason> {
+    let StoreBuyRequest {
+        tab,
+        slot,
+        quantity,
+        npc_unique_id,
+    } = request;
+    let uid = world.uid(session)?;
+    let open = world.talk(session) == Some((npc_unique_id, STORE_OPTION));
+    let store = npc::shown(world, session, npc_unique_id)
         .filter(|_| open)
         .ok_or(Reason::NotHandled)?;
     let refdata = world.refdata();

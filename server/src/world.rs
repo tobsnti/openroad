@@ -15,7 +15,7 @@ use packets::agent::prelude::{
     GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementResponse,
     SingleEntityDespawn,
 };
-use packets::judge::{decode_exact, Verdict};
+use packets::judge::Verdict;
 use packets::region::is_dungeon;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
@@ -25,18 +25,17 @@ use crate::combat::{self, Attack, Cooling};
 use crate::death;
 use crate::gate::Gate;
 use crate::ground::{self, GroundItem};
-use crate::logout;
 use crate::monster::{self, Monster};
 use crate::movement;
 use crate::npc::Npc;
 use crate::outbox::{Frame, Outbox};
 use crate::recovery::{self, Cure};
 use crate::refdata::RefData;
-use crate::registry::{handling, Handling};
+use crate::registrar::{Outcome, Registrar, States};
 use crate::scroll;
 use crate::sight;
 use crate::store::{AccountId, Changes, Character, Position, Storage, Store};
-use crate::tick::{fires, AI_STEPS, STEPS_PER_SECOND};
+use crate::tick::{fires, Stage, AI_STEPS, STEPS_PER_SECOND};
 use crate::transport::MAX_BODY;
 use crate::wirelog::{Dir, WireLog};
 
@@ -54,6 +53,8 @@ pub enum Reason {
     /// The packet is understood, but the server does not act on it in the
     /// session's phase.
     NotHandled,
+    /// The state of the session's character forbids it ([`crate::filter`]).
+    Forbidden,
 }
 
 /// What happened that the wire does not show.
@@ -106,10 +107,8 @@ pub struct Player {
     /// The step its working return scroll takes it to the return point
     /// ([`crate::scroll`]).
     pub scroll_due: Option<u64>,
-    /// The beats its logout still counts down ([`crate::logout`]).
-    pub logout: Option<u8>,
     /// The step its own one-second timer started, the step it joined
-    /// ([`crate::recovery`], [`crate::logout`]).
+    /// ([`crate::recovery`], [`World::beat_after`]).
     pub beat: u64,
     /// The potions at work on it.
     pub cures: Vec<Cure>,
@@ -203,6 +202,8 @@ struct Session {
 const LOGIN_STEPS: u64 = 30 * STEPS_PER_SECOND;
 
 pub struct World {
+    registrar: Arc<Registrar>,
+    states: States,
     store: Arc<dyn Store + Send + Sync>,
     refdata: RefData,
     sessions: BTreeMap<SessionId, Session>,
@@ -247,14 +248,18 @@ pub struct World {
 }
 
 impl World {
-    pub fn new(store: Arc<dyn Store + Send + Sync>, refdata: RefData) -> World {
-        World::seeded(store, refdata, fastrand::u64(..))
-    }
-
-    /// A world whose chance starts from `seed`, so that a run repeats.
-    pub fn seeded(store: Arc<dyn Store + Send + Sync>, refdata: RefData, seed: u64) -> World {
+    /// A world with what is registered in `registrar`. [`World::new`] has all
+    /// of the server's.
+    pub(crate) fn with(
+        registrar: Registrar,
+        store: Arc<dyn Store + Send + Sync>,
+        refdata: RefData,
+        seed: u64,
+    ) -> World {
         let placed = refdata.npcs().to_vec();
         let mut world = World {
+            states: registrar.states(),
+            registrar: Arc::new(registrar),
             store,
             refdata,
             sessions: BTreeMap::new(),
@@ -586,6 +591,7 @@ impl World {
             .map(|(uid, _)| *uid)
             .collect();
         for uid in gone {
+            self.leave(uid);
             let Some(player) = self.players.remove(&uid) else {
                 continue;
             };
@@ -596,6 +602,13 @@ impl World {
                 self.hide(observer, uid);
             }
         }
+    }
+
+    /// Tells the modules that the character `uid` leaves the world, before it
+    /// does ([`Registrar::on_leave`]).
+    pub(crate) fn leave(&mut self, uid: u32) {
+        let registrar = Arc::clone(&self.registrar);
+        registrar.run_leaves(self, uid);
     }
 
     /// What the store has to write, oldest first. The runtime hands it to the
@@ -613,29 +626,18 @@ impl World {
             return;
         }
         s.log.record(Dir::C2s, opcode, &body);
-        let len = body.len();
-        let reject = |reason| Event::Rejected {
-            session,
-            opcode,
-            len,
-            reason,
-        };
-        match (decode_exact(opcode, &body), handling(opcode)) {
-            (Ok(packet), Some(Handling::Locked { answer, .. })) => {
-                let answer = answer(self, session, packet);
-                self.send(session, answer);
-            }
-            (Err(rejected), Some(Handling::Locked { refusal, .. })) => {
-                self.events.push(reject(reason_of(rejected)));
-                self.send(session, refusal());
-            }
-            (Ok(packet), Some(Handling::Answer(handler))) => {
-                if let Err(reason) = handler(self, session, packet) {
-                    self.events.push(reject(reason));
-                }
-            }
-            (Ok(_), None) => self.events.push(reject(Reason::NotHandled)),
-            (Err(rejected), _) => self.events.push(reject(reason_of(rejected))),
+        let registrar = Arc::clone(&self.registrar);
+        let Outcome { answer, rejected } = registrar.run(self, session, opcode, &body);
+        if let Some(reason) = rejected {
+            self.events.push(Event::Rejected {
+                session,
+                opcode,
+                len: body.len(),
+                reason,
+            });
+        }
+        if let Some(answer) = answer {
+            self.send(session, answer);
         }
     }
 
@@ -780,7 +782,8 @@ impl World {
             .collect()
     }
 
-    /// Advance the world by one step of [`crate::tick::STEP`].
+    /// Advance the world by one step of [`crate::tick::STEP`]: in each
+    /// [`Stage`] first what is called here, then the modules' timers.
     pub fn step(&mut self) {
         self.step += 1;
         let mut crossed = Vec::new();
@@ -811,18 +814,22 @@ impl World {
         for (uid, from) in crossed {
             sight::monster_crossed(self, uid, from);
         }
+        self.run_timers(Stage::Movement);
         combat::step(self);
         buff::step(self);
+        self.run_timers(Stage::Combat);
         ground::step(self);
         monster::tend(self);
         ground::tend(self);
         death::tend(self);
+        self.run_timers(Stage::World);
         scroll::tend(self);
         recovery::tend(self);
-        logout::tend(self);
+        self.run_timers(Stage::Timers);
         if fires(self.step, AI_STEPS) {
             monster::think(self);
         }
+        self.run_timers(Stage::Ai);
         let late = |s: &Session| s.phase == Phase::Title && self.step - s.since >= LOGIN_STEPS;
         let late: Vec<SessionId> = self
             .sessions
@@ -833,6 +840,12 @@ impl World {
         for session in late {
             self.enter(session, Phase::Closed);
         }
+        self.run_timers(Stage::Deadlines);
+    }
+
+    fn run_timers(&mut self, stage: Stage) {
+        let registrar = Arc::clone(&self.registrar);
+        registrar.run_timers(self, stage);
     }
 
     /// The frames `session` has to send, oldest first.
@@ -849,6 +862,54 @@ impl World {
 
     pub fn phase(&self, session: SessionId) -> Option<Phase> {
         self.sessions.get(&session).map(|s| s.phase)
+    }
+
+    /// What the module that registered `S` keeps ([`Registrar::state`]).
+    pub(crate) fn state<S: 'static>(&self) -> &S {
+        self.states.get()
+    }
+
+    pub(crate) fn state_mut<S: 'static>(&mut self) -> &mut S {
+        self.states.get_mut()
+    }
+
+    /// The character `session` plays, if it is in the game. For every handler
+    /// that acts for a character.
+    pub(crate) fn uid(&self, session: SessionId) -> Result<u32, Reason> {
+        match self.phase(session) {
+            Some(Phase::Game { uid, .. }) => Ok(uid),
+            _ => Err(Reason::NotHandled),
+        }
+    }
+
+    /// Whether the state of the character `uid` forbids its client the request
+    /// `opcode` ([`crate::filter`]). For the registrar.
+    pub(crate) fn forbids(&self, uid: u32, opcode: u16) -> bool {
+        self.registrar.forbids(self, uid, opcode)
+    }
+
+    /// The session that plays the character `uid`, if it is in the game: the
+    /// way back from [`World::uid`]. A teleport loads the character anew under
+    /// another uid, and no uid is given twice. For the logout.
+    pub(crate) fn session_of(&self, uid: u32) -> Option<SessionId> {
+        let session = self.players.get(&uid)?.session;
+        self.uid(session).is_ok().then_some(session)
+    }
+
+    /// Whether a return scroll works on the character `uid` ([`crate::scroll`]).
+    /// For the logout and the teleport service.
+    pub(crate) fn scroll_works(&self, uid: u32) -> bool {
+        let player = self.players.get(&uid);
+        player.is_some_and(|p| p.scroll_due.is_some())
+    }
+
+    /// The step on which the character `uid`'s own one-second timer fires for
+    /// the `beats`th time from now. For the logout.
+    pub(crate) fn beat_after(&self, uid: u32, beats: u8) -> u64 {
+        let player = self.players.get(&uid);
+        let started = player.expect("a character in the game has a player").beat;
+        let last = self.step - (self.step - started) % STEPS_PER_SECOND;
+        last + u64::from(beats) * STEPS_PER_SECOND
     }
 
     pub(crate) fn enter(&mut self, session: SessionId, phase: Phase) {

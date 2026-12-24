@@ -1,0 +1,172 @@
+# Server features
+
+What the server does with a client's request is a function in the module of that request.
+The module registers the function with the registrar (`server/src/registrar/`), and the
+world calls it. The reasons are in [ADR 0015](adrs/adr-0015-server-runtime.md) and
+[ADR 0016](adrs/adr-0016-feature-modules.md).
+
+A feature is a folder, `server/src/features/<name>/`: `mod.rs` with its one `register`, a
+file for each subject, and `tests.rs`. `features/login/` is the example. The modules that
+still lie in `server/src/` move there one by one.
+
+## How a module registers its handlers
+
+1. Write the handler. The type of its third parameter is the packet, and the packet fixes
+   the opcode. The signature follows from what the client is owed:
+
+   | The client | Handler | Method |
+   |---|---|---|
+   | gets the frames the handler sends | `fn(&mut World, SessionId, P) -> Result<(), Reason>` | `handle` |
+   | expects no answer | `fn(&mut World, SessionId, P)` | `handle_silent` |
+   | waits, locked, for one answer | `fn(&mut World, SessionId, P) -> A`, and `fn() -> A` for the refusal | `handle_locked` |
+
+   A `Reason` says why the server did not act. It is reported to the operator, not to the
+   client.
+
+2. Register it with the session phases in which it is called. `server/src/npc.rs`:
+
+   ```rust
+   pub(crate) fn register(r: &mut Registrar) {
+       r.handle(select, Phases::GAME);
+       // Outside the game the client was shown no NPC, which `talk` refuses.
+       r.handle_locked(talk, talk_refusal, Phases::ANY);
+       r.handle(close, Phases::GAME);
+   }
+   ```
+
+3. A new module gets one line in `register` of `server/src/features/mod.rs`:
+
+   ```rust
+   login::register(r);
+   ```
+
+The packet needs a `c2s` row in the opcode table (`packets/src/lib.rs`). Without it the
+registration does not compile.
+
+### An opcode several features share
+
+The first byte of 0x7034 says what it is: moving an item, buying, selling, trading. Each of
+these sub-kinds belongs to a feature of its own, so each is a type of its own, with
+`SubKind` naming the opcode's type and the byte (`packets/src/agent/inventory.rs`). The
+handler takes that type and registers with `handle_sub`, as `server/src/shop.rs` does:
+
+```rust
+r.handle_sub(buy, Phases::GAME); // fn(&mut World, SessionId, StoreBuyRequest) -> Result<(), Reason>
+```
+
+## What happens before the handler is called
+
+The registrar reads the body strictly: a field that cannot be read or a byte left over is
+a refusal. Then it checks the session's phase, and in the game whether the state of the
+character allows the request. If one of them fails, the handler is not called and the
+reason is reported; a locked request is also answered with its refusal, so the client is
+never left waiting.
+
+Two handlers for one opcode, or for one sub-kind of it, panic when the server starts; the
+test in `server/src/features/mod.rs` finds that before.
+
+## When the state of a character forbids a request
+
+The dead do not walk, and who trades does not talk to an NPC. These rules are the original
+server's and are data: `server/data/msgfilter.tsv` says for each value of a dimension
+(`life`, `occupation`, `logout` and others) which opcodes it refuses. All dimensions are
+asked, and one refusal is enough. A handler does not check them again.
+
+A dimension is a function of the module that knows the state. It gives the original's
+number for it. `server/src/features/login/logout.rs`:
+
+```rust
+r.dimension("logout", |world, uid| {
+    let counts = world.state::<Countdowns>().0.contains_key(&uid);
+    if counts { COUNTS_DOWN } else { IN_WORLD }
+});
+```
+
+A character has one occupation at a time: a trade, a stall, an NPC, a market search. Each
+is another module's, so each registers `occupation` with its own values and gives 0 while
+the character is not busy with it.
+
+What the client is told depends on the opcode alone (`server/data/msgfilter_antwort.tsv`):
+nothing, a code, or what the module says that handles the request
+(`r.refusal::<P>(..)`, as in `server/src/combat.rs`).
+
+## What a module keeps, and what it does with time
+
+What a module has to remember is a type of its own, registered with `state`. `World` and
+`Player` get no field for it. What happens without a request is a function registered with
+`timer`; it is called on every step. `server/src/features/login/logout.rs`:
+
+```rust
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Countdowns>();
+    r.handle(request, Phases::GAME);
+    r.handle(cancel, Phases::GAME);
+    r.timer(Stage::Timers, tend);
+}
+
+/// The step on which each countdown ends, by the character's uid.
+#[derive(Default)]
+struct Countdowns(BTreeMap<u32, u64>);
+```
+
+- Handlers and timers reach it with `world.state::<Countdowns>()` and
+  `world.state_mut::<Countdowns>()`. The type is private, so no other module can.
+- A step runs its stages in the order of `Stage` (`server/src/tick.rs`): `Movement`,
+  `Combat`, `World`, `Timers`, `Ai`, `Deadlines`. This order is a contract. Between two
+  timers of one stage no order is promised.
+- Time is counted in steps (`world.steps()`, 30 a second). Keep the step on which something
+  is due, not a number to count down.
+- A teleport gives a character a new uid, and no uid is given twice. So what is kept by uid
+  can outlive the character but never meets another one; `world.session_of(uid)` is then
+  `None`. What has to survive a teleport is kept by the character's `id` in the store, as a
+  drop keeps its owner.
+- What a module has to know about a character it asks with a named function of `World`, such
+  as `world.scroll_works(uid)`, and does not read the fields of `Player`. The comment of
+  such a function names who uses it.
+
+## When a character leaves
+
+A module that keeps something for a character registers a function with `on_leave`. It gets
+the character's unique id while `world.player(uid)` still has the character, and
+`world.session_of(uid)` says how it leaves:
+
+| `world.session_of(uid)` | The character | Its client |
+|---|---|---|
+| its session | teleports: it comes back under another unique id and keeps its `id` | gets what the function sends |
+| `None` | is gone: its session ended by a disconnect, a logout or an overflow | gets nothing any more |
+
+What the function changes of the character is stored with it. A session can also end on
+the way into the game, so the function has to take a unique id it does not know. A party
+keeps its member through a teleport and loses it with the session
+(`server/src/features/party/roster.rs`).
+
+## Asking another player
+
+Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer
+names neither the asker nor the kind, so `server/src/question.rs` keeps the open questions,
+and a feature asks with
+
+```rust
+question::ask(world, target, petition, ended)
+```
+
+- `petition` is what the target's client is sent: the kind, the asker's unique id, and for a
+  party its setup.
+- `ended` is a function of the feature, `fn(&mut World, Question, End)`. It is called once:
+  with the answer byte, with the client's refusal code, or after 30 s without an answer. What
+  a byte or a code means is the feature's: a founding takes any byte but 0 for a yes, a trade
+  only 1.
+- A character is asked one thing at a time. A second question gives `Err(2)`, the original's
+  code for the asker.
+- Until the end the asker is told nothing. Asker and target may both be gone by then:
+  `world.session_of` is `None` for one that logged out or teleported.
+- `question::busy_with(world, uid)` lists what keeps a character busy: the question it is
+  asked, and a founding or a trade it asks for. Who asks into its own party or guild stays
+  free.
+
+## Tests
+
+A test needs no socket: it gives the world a frame with `World::receive`, lets time pass
+with `World::step` and looks at the answers with `World::take_frames`
+(`server/src/features/login/tests.rs`). `server/src/features/testing.rs` has a world with
+characters in the game, for a test of several players.

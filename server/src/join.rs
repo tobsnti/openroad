@@ -20,7 +20,7 @@ use packets::agent::character_data::{
 };
 use packets::agent::prelude::{
     CelestialPosition, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
-    CharacterJoinResponse,
+    CharacterJoinRequest, CharacterJoinResponse, GameReady,
 };
 use packets::Packet;
 
@@ -28,9 +28,15 @@ use crate::clock::{game_time, server_time};
 use crate::death;
 use crate::progress;
 use crate::refdata::{CharacterRef, RefData};
+use crate::registrar::{Phases, Registrar};
 use crate::sight;
 use crate::store::{AccountId, Character, Item};
 use crate::world::{Event, Phase, Player, Reason, SessionId, World};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(join, Phases::LOBBY);
+    r.handle(game_ready, Phases::JOINING);
+}
 
 /// The client words 0x40D as "Invalid character name." [V original handler];
 /// it has no text for a character of another account.
@@ -39,10 +45,11 @@ const NOT_THE_ACCOUNTS: u16 = 0x40D;
 const LOGIN_FAILED: u16 = 0x415;
 
 /// 0x7001.
-pub(crate) fn join(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::CharacterJoinRequest(request) = packet else {
-        unreachable!("0x7001 decodes to CharacterJoinRequest");
-    };
+fn join(
+    world: &mut World,
+    session: SessionId,
+    request: CharacterJoinRequest,
+) -> Result<(), Reason> {
     let Some(Phase::Lobby(account)) = world.phase(session) else {
         return Err(Reason::NotHandled);
     };
@@ -114,7 +121,6 @@ pub(crate) fn load(
         rising,
         untouchable_until: None,
         scroll_due: None,
-        logout: None,
         beat: world.steps(),
         cures: Vec::new(),
         reuse_at: [0; 2],
@@ -129,7 +135,7 @@ pub(crate) fn load(
 }
 
 /// 0x3012: the client has loaded the world.
-pub(crate) fn game_ready(world: &mut World, session: SessionId, _: Packet) -> Result<(), Reason> {
+fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(), Reason> {
     let Some(Phase::Joining { account, uid }) = world.phase(session) else {
         return Err(Reason::NotHandled);
     };

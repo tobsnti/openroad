@@ -16,8 +16,9 @@ use packets::agent::ingame::{
 };
 use packets::agent::prelude::{
     AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, InventoryOperationRequest,
-    ItemUseEffect, ItemUseRequest, ItemUseResponse, MovementRequest, MovementResponse,
-    SelectEntityRequest, TalkRequest,
+    InventoryOperationResponse, InventoryOperationResult, ItemUseEffect, ItemUseRequest,
+    ItemUseResponse, MovementRequest, MovementResponse, SelectEntityRequest, StoreBuyRequest,
+    TalkRequest,
 };
 use packets::agent::storage::{parse_storage_items, StorageDataRequest};
 use packets::region::{sector, REGION_SIZE};
@@ -502,9 +503,9 @@ fn an_npc_is_selected_talked_to_and_closed() {
     );
     let opened = (0xB046, Bytes::from_static(&[0x01, 0x01]));
     let refused = || (0xB046, Bytes::from_static(&[0x02, 0x00, 0x00]));
-    assert_eq!(ask(world, talk(smith, 1)), [opened]);
     assert_eq!(ask(world, talk(smith, 3)), [refused()]);
     assert_eq!(ask(world, talk(uid_of(world, 2028), 1)), [refused()]);
+    assert_eq!(ask(world, talk(smith, 1)), [opened]);
     let close = Packet::CloseTalkRequest(CloseTalkRequest { unique_id: smith });
     assert_eq!(ask(world, close), [(0xB04B, Bytes::from_static(&[0x01]))]);
 }
@@ -2476,7 +2477,7 @@ fn carrying() -> (World, Arc<MemoryStore>) {
 /// effect on the hero (0x305C); a worn slot and one past the bag with 0x1806,
 /// an empty slot with 0x1809, a return scroll and a quest item with 0x183E
 /// (decision 0023 E4). The last potion, a second after the first, empties its
-/// slot.
+/// slot, which the user is told behind the effect (`01 0f <slot> 02`).
 #[test]
 fn a_potion_is_used_and_other_uses_are_refused() {
     let mut shard = carrying();
@@ -2526,6 +2527,11 @@ fn a_potion_is_used_and_other_uses_are_refused() {
         refused(0x183E),
         used(0),
         effect(),
+        Packet::InventoryOperationResponse(InventoryOperationResponse {
+            result: 1,
+            operation: Some(InventoryOperationResult::Removed { slot: 13, kind: 2 }),
+            error: None,
+        }),
         refused(0x1809),
     ];
     let expected: Vec<(u16, Bytes)> = expected.into_iter().map(Packet::into_serialize).collect();
@@ -2661,12 +2667,12 @@ fn a_potion_is_bought_and_a_second_without_the_gold_is_refused() {
     frames(world, s);
     let seller = uid_of(world, 2005);
     let buy = |quantity| {
-        Packet::InventoryOperationRequest(InventoryOperationRequest::Buy {
+        Packet::InventoryOperationRequest(InventoryOperationRequest::Buy(StoreBuyRequest {
             tab: 0,
             slot: 5,
             quantity,
             npc_unique_id: seller,
-        })
+        }))
     };
     send(world, s, buy(1));
     assert!(frames(world, s).is_empty(), "no store is open yet");
@@ -2693,4 +2699,54 @@ fn a_potion_is_bought_and_a_second_without_the_gold_is_refused() {
 
     send(world, s, buy(1));
     assert_eq!(frames(world, s), vec![refused]);
+}
+
+/// An open store holds the character, as at the vSRO server (`npc::occupation`):
+/// a walk goes unanswered and a second talk is refused with 0x1C0B. Closing the
+/// store ends that, and so does death, which closes it: the dead buy nothing.
+#[test]
+fn an_open_store_holds_the_character() {
+    let mut store = MemoryStore::default();
+    let buyer = Character {
+        gold: 1000,
+        ..hero()
+    };
+    store.add_account("a", "a", vec![buyer]);
+    let store = Arc::new(store);
+    let mut shard = (World::seeded(store.clone(), potion_seller(), 19), store);
+    let (s, uid) = enter(&mut shard);
+    let world = &mut shard.0;
+    frames(world, s);
+    let seller = uid_of(world, 2005);
+    let ask = |world: &mut World, packet| {
+        send(world, s, packet);
+        frames(world, s)
+    };
+    let turn = || Packet::MovementRequest(MovementRequest::ToAngle { angle: 90 });
+    let open = || {
+        Packet::TalkRequest(TalkRequest {
+            unique_id: seller,
+            talk_flag: 0x01,
+        })
+    };
+    let frame = |opcode, body: &'static [u8]| vec![(opcode, Bytes::from_static(body))];
+    let (opened, closed) = (frame(0xB046, &[1, 1]), frame(0xB04B, &[1]));
+
+    assert_eq!(ask(world, open()), opened);
+    assert_eq!(ask(world, turn()), []);
+    assert_eq!(ask(world, open()), frame(0xB046, &[2, 0x0B, 0x1C]));
+    let close = CloseTalkRequest { unique_id: seller };
+    assert_eq!(ask(world, Packet::CloseTalkRequest(close)), closed);
+    assert_eq!(ask(world, turn())[0].0, 0xB021);
+
+    assert_eq!(ask(world, open()), opened);
+    assert!(server::death::kill(world, uid));
+    assert_eq!(frames(world, s)[..1], closed);
+    let buy = InventoryOperationRequest::Buy(StoreBuyRequest {
+        tab: 0,
+        slot: 5,
+        quantity: 1,
+        npc_unique_id: seller,
+    });
+    assert_eq!(ask(world, Packet::InventoryOperationRequest(buy)), []);
 }

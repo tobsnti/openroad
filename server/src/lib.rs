@@ -4,10 +4,10 @@
 //! judges them strictly (`packets::judge`); the [`world`] turns the requests it
 //! accepts into answers, as the single writer of all game state; and every
 //! session drains its answers from a bounded queue ([`outbox`]), so a peer
-//! that cannot keep up is cut off instead of buffered without end. What the
-//! server does with each client opcode is one table ([`registry`]). Tests
-//! drive the same world in-process, without sockets, one step at a time
-//! ([`tick`]).
+//! that cannot keep up is cut off instead of buffered without end. A module
+//! registers the client's requests it acts on with the [`registrar`], and
+//! [`features`] lists the modules. Tests drive the same world in-process,
+//! without sockets, one step at a time ([`tick`]).
 
 mod bag;
 pub mod buff;
@@ -17,21 +17,23 @@ pub mod combat;
 mod consignment;
 mod damage;
 pub mod death;
+mod features;
+mod filter;
 pub mod gate;
 pub mod gateway;
 pub mod ground;
 mod join;
 mod lobby;
-mod logout;
 pub mod monster;
 mod movement;
 pub mod npc;
 pub mod outbox;
 pub mod pg_store;
 pub mod progress;
+mod question;
 mod recovery;
 pub mod refdata;
-pub mod registry;
+mod registrar;
 mod reward;
 pub mod runtime;
 mod scroll;

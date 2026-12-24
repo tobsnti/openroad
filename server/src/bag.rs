@@ -7,36 +7,19 @@
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::prelude::{
-    InventoryOperationRequest, ItemUseEffect, ItemUseResponse, ITEM_USE_ERROR_ITEM_GONE,
-    ITEM_USE_ERROR_REUSE_DELAY,
+    InventoryOperationResponse, InventoryOperationResult, ItemUseEffect, ItemUseRequest,
+    ItemUseResponse, ITEM_USE_ERROR_ITEM_GONE, ITEM_USE_ERROR_REUSE_DELAY,
 };
 use packets::Packet;
 
 use crate::recovery;
+use crate::registrar::{Phases, Registrar};
 use crate::scroll;
-use crate::shop;
 use crate::store::BAG_START;
-use crate::world::{Phase, Reason, SessionId, World};
+use crate::world::{Reason, SessionId, World};
 
-/// 0x7034, the inventory's operations. Only buying at a store is done yet
-/// ([`shop::buy`]); the others are reported.
-pub(crate) fn operation(
-    world: &mut World,
-    session: SessionId,
-    packet: Packet,
-) -> Result<(), Reason> {
-    let Packet::InventoryOperationRequest(request) = packet else {
-        unreachable!("0x7034 decodes to InventoryOperationRequest");
-    };
-    match request {
-        InventoryOperationRequest::Buy {
-            tab,
-            slot,
-            quantity,
-            npc_unique_id,
-        } => shop::buy(world, session, (tab, slot, quantity, npc_unique_id)),
-        _ => Err(Reason::NotHandled),
-    }
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(use_item, Phases::GAME);
 }
 
 /// The client's refusal for a slot outside the bag. The vSRO server sent it
@@ -61,18 +44,11 @@ enum Use {
 /// refused with the client's code for it. A scroll starts working before the
 /// answer, a potion heals after the effect, as at the vSRO server
 /// (`0x305c.log:13`, `0x3057.log:724`). The effect goes to every client that
-/// knows the user; the captures show only the user's own [U].
-pub(crate) fn use_item(
-    world: &mut World,
-    session: SessionId,
-    packet: Packet,
-) -> Result<(), Reason> {
-    let Packet::ItemUseRequest(request) = packet else {
-        unreachable!("0x704C decodes to ItemUseRequest");
-    };
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+/// knows the user; the captures show only the user's own [U]. Behind it the
+/// user is told that a used-up item is gone (`0xb034.log`, seven of seven,
+/// always kind 2) [V capture, peer vSRO].
+fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
     let (slot, type_id) = (request.slot(), request.type_id());
     match take(world, uid, slot) {
         Ok((ref_id, remaining, usage)) => {
@@ -91,6 +67,14 @@ pub(crate) fn use_item(
             });
             let observers = world.observers(uid);
             world.broadcast(&observers, effect);
+            if remaining == 0 {
+                let gone = InventoryOperationResponse {
+                    result: 1,
+                    operation: Some(InventoryOperationResult::Removed { slot, kind: 2 }),
+                    error: None,
+                };
+                world.send(session, Packet::InventoryOperationResponse(gone));
+            }
             if let Use::Potion(kind) = usage {
                 recovery::drink(world, uid, ref_id, kind);
             }

@@ -232,6 +232,7 @@ shapes are unverified (see the struct docs in `agent/ingame.rs`).
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x3080` | GameInvite | S→C **and** C→S | wired | dual-mapped: the petition popup one way, accept/decline the other. **Two petition arms carry tails openroad drops** (, `NetProcessInInterface.cpp`): petition **9** (academy / training-camp join) ends with a `u16`-length **ASCII name** (`:366`, rendered into `UIIT_STT_TC_JOIN_REQUEST`), and petition **7** (enter-instance) carries **23+ bytes** parsed by (`u32, u8, u32, u8, u8, u32, u32, u16 count, count × u32`). Petitions 1–6 and 8 are byte-exact as modelled |
+| `0x3080` | InviteResponse | C→S | wired | the invitee's answer, as a server reads it: `01` and an answer byte, or any other result byte and a `u16` error code. The client sends `01 01` to accept, `01 00` to decline, and declines a party petition with `02` and its code. It names neither invite nor type; the server correlates by session. C→S in the 0x3xxx range, from the original's builder |
 | `0x7062` | PartyInviteRequest | C→S | wired | funnel: server raises a 0x3080 petition on the target |
 | `0x7081` | ExchangeInviteRequest | C→S | wired | funnel |
 | `0x70F3` | GuildInviteRequest | C→S | wired | funnel |
@@ -638,13 +639,11 @@ semantics, so nothing could drive them honestly; `0x70C0`/`0x70C7` likewise.
 `0x706C CLIENT_PET_DESTROY` shares its number with `PartyMatchListRequest` above,
 and one opcode maps to one type.
 
-## Player exchange / trade (wire only — see EP-17)
+## Player exchange / trade
 
-Spec-derived from the original client's parser/builder; **no `packet_dump/`
-sample exists for any of them**, so all are `experimental`. Byte layouts and the
-resolving capture per unknown: .
-The own-side staging half is not here — it rides `0x7034`/`0xB034` sub-ops 4/5/13,
-still missing from `InventoryOperationRequest`.
+The layouts were read from the original client's parser and builder; the trades recorded
+against vSRO on 2026-08-20 have all twelve opcodes. Staging an item or gold is not here:
+it rides `0x7034`/`0xB034`, sub-ops 4 (put an item in), 5 (take it back) and 13 (gold).
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
@@ -653,7 +652,7 @@ still missing from `InventoryOperationRequest`.
 | `0x3087` | ExchangeCompleted | S→C | wired | empty body |
 | `0x3088` | ExchangeCanceled | S→C | wired | **fixed 2 bytes, not empty**: `u16 reason` — the original *does* read it and renders it as an exchange-failed message; the server writes exactly one field. A lost field, not a decode failure. [V] |
 | `0x3089` | ExchangeGoldUpdate | S→C | wired | the leading byte is a **mode discriminator**, not an unknown: `1` = a staged **item** (`u8 slot` + the shared item block), `2` = staged **gold** (`u64`); other modes read nothing; decoded per mode (`Gold`, `Item`, `Other`). [V] |
-| `0x308C` | ExchangeItemsUpdate | S→C | experimental | partner's staged items; raw tail, resolver-decoded |
+| `0x308C` | ExchangeItemsUpdate | S→C | wired | everything one side has staged: number and item record per entry, for the side's owner with the bag slot in front; raw tail, resolver-decoded |
 | `0x7082` | ExchangeConfirmRequest | C→S | wired | empty body |
 | `0x7083` | ExchangeApproveRequest | C→S | wired | empty body |
 | `0x7084` | ExchangeExitRequest | C→S | wired | empty body |

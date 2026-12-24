@@ -80,10 +80,22 @@ gruppe = "server"
 glob = "server/src/**/*.rs"
 regex = 'unreachable!'
 bis_testmodul = true
-grenze = 18
+grenze = 0
 ziel = 0
 herkunft = "B2-architektur B1 (18 Handler mit Laufzeit-Typpruefung); KONZEPT/07 7.3.2 Nr. 7"
 pflanze = { datei = "server/src/x.rs", zeile = 'unreachable!("0x7001 decodes to X");' }
+
+# Fields of the structs in world.rs: the world, its sessions and its players. What
+# a module keeps goes into its own state (`Registrar::state`).
+[[ratsche]]
+name = "felder_in_welt"
+gruppe = "server"
+glob = "server/src/world.rs"
+regex = '^    (?:pub(?:\([a-z]+\))? )?[a-z_]+: .+,$'
+grenze = 64
+ziel = 64
+herkunft = "PLAN M2.2 (darf nicht steigen); ADR 0015 Nr. 3"
+pflanze = { datei = "server/src/world.rs", zeile = "    pub logout: Option<u8>," }
 
 # Files that implement the handshake. Both roles belong in one, `sro_net`'s.
 [[ratsche]]

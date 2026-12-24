@@ -4,7 +4,10 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use packets::agent::ingame::{CharacterStatsUpdate, GetUpRequest};
+use packets::agent::ingame::{
+    ActionCommand, ActionTarget, CharacterStatsUpdate, GetUpRequest, MovementRequest,
+    ObjectActionRequest,
+};
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
 use packets::Packet;
 use server::refdata::RefData;
@@ -210,6 +213,36 @@ fn the_death_window_returns_to_the_return_point_untouchable() {
     assert!(states(&mut world).is_empty());
     world.step();
     assert_eq!(states(&mut world), [(0x30BF, of(uid, &[4, 0]))]);
+}
+
+/// The dead neither walk nor strike, and the risen do not strike while they are
+/// untouchable. A walk goes unanswered; a strike is refused with 0xB074 `03`,
+/// no action that runs or waits, and 0x4004.
+#[test]
+fn the_dead_do_not_act_and_the_untouchable_do_not_strike() {
+    let (mut world, a, _, hero) = entered();
+    let turn = || Packet::MovementRequest(MovementRequest::ToAngle { angle: 90 });
+    let target = ActionTarget::Entity { unique_id: 1 };
+    let strike = ObjectActionRequest::Execute(ActionCommand::Attack(target));
+    let strike = || Packet::ObjectActionRequest(strike.clone());
+    let refused = [(0xB074, vec![3, 0, 0x04, 0x40])];
+    server::death::kill(&mut world, hero);
+    frames(&mut world, a);
+    send(&mut world, a, turn());
+    assert!(frames(&mut world, a).is_empty());
+    send(&mut world, a, strike());
+    assert_eq!(frames(&mut world, a), refused);
+
+    let window = GetUpRequest { option: 1 };
+    send(&mut world, a, Packet::GetUpRequest(window));
+    world.receive(a, 0x34B6, Bytes::new());
+    world.receive(a, 0x3012, Bytes::new());
+    frames(&mut world, a);
+    send(&mut world, a, strike());
+    assert_eq!(frames(&mut world, a), refused);
+    send(&mut world, a, turn());
+    let answers = frames(&mut world, a);
+    assert_eq!(answers.iter().map(|f| f.0).collect::<Vec<_>>(), [0xB021]);
 }
 
 /// The death window is a dead character's, and only its option 1 is taken:

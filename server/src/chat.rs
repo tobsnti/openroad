@@ -9,16 +9,16 @@ use packets::agent::chat::chat_type;
 use packets::agent::prelude::{ChatRequest, ChatResponse, ChatUpdate};
 use packets::Packet;
 
-use crate::world::{Phase, Reason, SessionId, World};
+use crate::registrar::{Phases, Registrar};
+use crate::world::{Reason, SessionId, World};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(say, Phases::GAME);
+}
 
 /// 0x7025.
-pub(crate) fn say(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::ChatRequest(request) = packet else {
-        unreachable!("0x7025 decodes to ChatRequest");
-    };
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
     let ChatRequest {
         chat_type: chat_type::ALL,
         chat_index,

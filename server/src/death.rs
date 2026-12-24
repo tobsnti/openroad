@@ -22,10 +22,23 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{Phase, Reason, SessionId, World};
-use crate::{progress, teleport};
+use crate::{npc, progress, teleport};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(get_up, Phases::GAME);
+    r.dimension("life", |world, uid| match world.player(uid) {
+        Some(player) if player.dead => LIFE_STATE_DEAD,
+        _ => LIFE_STATE_ALIVE,
+    });
+    r.dimension("body", |world, uid| match world.player(uid) {
+        Some(player) if player.untouchable_until.is_some() => BODY_STATE_UNTOUCHABLE,
+        _ => BODY_STATE_NONE,
+    });
+}
 
 /// The cause the vSRO server named at all six captured deaths; what the byte
 /// means is [U].
@@ -50,7 +63,8 @@ fn state(uid: u32, kind: u8, value: u8) -> Packet {
 /// whoever sees the character its combat state 0 and life state 2, and its
 /// client HP 0 (0x3057) and the empty state board, in the vSRO server's order
 /// (2026-08-12 13:58:23; the board came 0.05 to 0.22 s after the rest, 7 of
-/// 7). Whether there was such a player.
+/// 7). A talk with an NPC ends with it (0xB04B `01`) [F OpenVSRO, e404152d5];
+/// that it ends first is [U]. Whether there was such a player.
 pub fn kill(world: &mut World, uid: u32) -> bool {
     let alive = world.player(uid).filter(|p| !p.dead);
     let Some(session) = alive.map(|p| p.session) else {
@@ -67,6 +81,9 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     player.cures.clear();
     let at = player.character.position;
     player.character.died_at = Some(Position { heading: 0, ..at });
+    if world.talk(session).is_some() {
+        npc::end_talk(world, session);
+    }
     let died = CharacterDied { death_cause: CAUSE };
     world.send(session, Packet::CharacterDied(died));
     let observers = world.observers(uid);
@@ -89,13 +106,8 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
 
 /// 0x3053, the death window: option 1 takes the dead character to its return
 /// point with HP and MP full. Anything else is not acted on.
-pub(crate) fn get_up(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
-    let Packet::GetUpRequest(request) = packet else {
-        unreachable!("0x3053 decodes to GetUpRequest");
-    };
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
     let player = world
         .player(uid)
         .expect("a character in the game has a player");

@@ -7,9 +7,10 @@ use bytes::Bytes;
 use packets::agent::ingame::{LogoutRequest, LOGOUT_MODE_EXIT, LOGOUT_MODE_RESTART};
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
 use packets::Packet;
-use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Store};
-use server::world::{Event, Phase, Reason, SessionId, World};
+
+use crate::refdata::RefData;
+use crate::store::{login, Character, MemoryStore, Position, Store};
+use crate::world::{Event, Phase, Reason, SessionId, World};
 
 /// Hero, in the game from step 7: its beats fall on steps 37, 67, 97 and so
 /// on. What its client was sent so far is dropped.
@@ -160,18 +161,34 @@ fn a_second_request_leaves_the_countdown_alone() {
         session: s,
         opcode: 0x7005,
         len: 1,
-        reason: Reason::NotHandled,
+        reason: Reason::Forbidden,
     };
     assert_eq!(world.take_events(), [ignored]);
     steps(&mut world, 110);
     assert_eq!(frames(&mut world, s), [(0x300A, vec![])]);
 }
 
+/// A teleport ends the countdown: it does not close the session while the
+/// client loads, nor after.
+#[test]
+fn a_teleport_ends_the_countdown() {
+    let (mut world, s, uid) = entered();
+    log_out(&mut world, s, LOGOUT_MODE_EXIT);
+    let here = world.player(uid).unwrap().character.position;
+    assert!(crate::teleport::start(&mut world, uid, here));
+    steps(&mut world, 200);
+    assert!(matches!(world.phase(s), Some(Phase::Teleporting { .. })));
+    world.receive(s, 0x34B6, Bytes::new());
+    world.receive(s, 0x3012, Bytes::new());
+    steps(&mut world, 200);
+    assert!(matches!(world.phase(s), Some(Phase::Game { .. })));
+}
+
 /// The dead log out as the living do.
 #[test]
 fn a_dead_character_logs_out() {
     let (mut world, s, uid) = entered();
-    assert!(server::death::kill(&mut world, uid));
+    assert!(crate::death::kill(&mut world, uid));
     frames(&mut world, s);
     log_out(&mut world, s, LOGOUT_MODE_EXIT);
     assert_eq!(frames(&mut world, s), [(0xB005, vec![1, 5, 1])]);

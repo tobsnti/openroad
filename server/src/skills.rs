@@ -2,14 +2,23 @@
 //! (0x70A1), by the rules of the original server as the re-team read them in
 //! its GameServer [V original server] (studio decision 0025 E4, E5).
 
-use packets::agent::ingame::{CharacterPointsUpdate, MasteryLearnResponse, SkillLearnResponse};
+use packets::agent::ingame::{
+    CharacterPointsUpdate, MasteryLearnRequest, MasteryLearnResponse, SkillLearnRequest,
+    SkillLearnResponse,
+};
 use packets::Packet;
 use sro_textdata::skilldata::SkillDataRow;
 
 use crate::progress;
 use crate::refdata::RefData;
+use crate::registrar::{Phases, Registrar};
 use crate::store::Character;
-use crate::world::{Phase, Reason, SessionId, World};
+use crate::world::{Reason, SessionId, World};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.handle(raise_mastery, Phases::GAME);
+    r.handle(learn_skill, Phases::GAME);
+}
 
 /// The original's refusals of a mastery level [V original server].
 const NO_SUCH_MASTERY: u16 = 0x3801;
@@ -48,17 +57,12 @@ const MASTERY_TOTAL: u32 = 330;
 /// client asks for one level (7 of 7) [V capture, peer original client]; a
 /// request for more is refused unread, because the original raises one level
 /// for it and takes the SP of all [V original server].
-pub(crate) fn raise_mastery(
+fn raise_mastery(
     world: &mut World,
     session: SessionId,
-    packet: Packet,
+    request: MasteryLearnRequest,
 ) -> Result<(), Reason> {
-    let Packet::MasteryLearnRequest(request) = packet else {
-        unreachable!("0x70A2 decodes to MasteryLearnRequest");
-    };
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+    let uid = world.uid(session)?;
     if request.amount != 1 {
         return Err(Reason::NotHandled);
     }
@@ -115,17 +119,12 @@ pub(crate) fn raise_mastery(
 /// 0x70A1: a skill, or the next level of one the character knows, which then
 /// replaces it ([`check`]). On success the client hears its SP left (0x304E
 /// 2), then `01` with the skill.
-pub(crate) fn learn_skill(
+fn learn_skill(
     world: &mut World,
     session: SessionId,
-    packet: Packet,
+    request: SkillLearnRequest,
 ) -> Result<(), Reason> {
-    let Packet::SkillLearnRequest(request) = packet else {
-        unreachable!("0x70A1 decodes to SkillLearnRequest");
-    };
-    let Some(Phase::Game { uid, .. }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
+    let uid = world.uid(session)?;
     let id = request.ref_skill_id;
     let c = &world
         .player(uid)

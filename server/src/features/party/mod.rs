@@ -1,0 +1,40 @@
+//! Parties: found one with another character (0x7060), ask others in (0x7062),
+//! leave it (0x7061) and expel a member (0x7063).
+//!
+//! Idea: a party is the list of its members, the leader first ([`roster`]).
+//! The world knows a character by its unique id, which every teleport changes;
+//! the party keeps the character's id in the store and so outlasts it. The
+//! wire names a member by its JID. For each member the party keeps the record
+//! the others were last told ([`member`]), and that is what the roster repeats
+//! to who comes in, as the vSRO server does [V capture, peer vSRO].
+//!
+//! The original keeps a party byte per player ([`standing`]). Here it follows
+//! from the parties and the open questions ([`crate::question`]), so it cannot
+//! go stale.
+
+mod invite;
+mod leave;
+mod member;
+mod roster;
+#[cfg(test)]
+mod tests;
+
+use crate::registrar::Registrar;
+use crate::world::World;
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.dimension("party", standing);
+    roster::register(r);
+    invite::register(r);
+    leave::register(r);
+}
+
+/// The original's party byte: 1 for who founds a party or is asked into one,
+/// 2 for a member, else 0 [F OpenVSRO, 3fd41c714]. It decides which requests
+/// about a party a client may send (`server/data/msgfilter.tsv`).
+fn standing(world: &World, uid: u32) -> u8 {
+    match roster::party_of(world, uid) {
+        Some(_) => 2,
+        None => u8::from(invite::asked(world, uid)),
+    }
+}

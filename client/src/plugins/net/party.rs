@@ -593,8 +593,8 @@ pub(crate) mod tests {
             name: Some(name.to_string()),
             model_id: Some(1907),
             level: Some(20),
-            // 0x5A = HP nibble 10 -> 100 %, MP nibble 5 -> 50 %.
-            hp_mp: Some(0x5A),
+            // 0x5B = HP nibble 11 -> 100 %, MP nibble 5 -> 50 %.
+            hp_mp: Some(0x5B),
             region: Some(region),
             position_dungeon: None,
             position_world: Some(PartyPositionWorld {
@@ -812,10 +812,10 @@ pub(crate) mod tests {
     fn hp_mp_stays_the_raw_wire_byte() {
         let mut roster = PartyRoster::default();
         roster.apply_data(&party_data(vec![core(1, "Alice", 25000)]));
-        assert_eq!(roster.members[0].hp_mp, Some(0x5A));
+        assert_eq!(roster.members[0].hp_mp, Some(0x5B));
         assert_eq!(roster.members[0].hp_mp().unwrap().hp_percent(), 100);
         assert_eq!(roster.members[0].hp_mp().unwrap().mp_percent(), 50);
-        assert_eq!(Some(PartyHpMp(0x5A)), roster.members[0].hp_mp());
+        assert_eq!(Some(PartyHpMp(0x5B)), roster.members[0].hp_mp());
     }
 
     #[test]
