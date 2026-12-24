@@ -57,9 +57,9 @@ struct AnimationAssets {
     // #[asset(path = "data://prim/ani/mob/roc/roc_stand01.ban")]
     pub anim: Handle<JMXVBAN>,
     // #[asset(path = "data://prim/mesh/npc/china/blackrobber_body_part1.bms")]
-    // pub black_robber_1: Handle<JMXVBMS>,
+    // pub black_robber_1: Handle<BmsAsset>,
     // #[asset(path = "data://prim/mesh/npc/china/blackrobber_body_part2.bms")]
-    // pub black_robber_2: Handle<JMXVBMS>,
+    // pub black_robber_2: Handle<BmsAsset>,
     // #[asset(path = "data://prim/skel/npc/china/blackrobber.bsk")]
     // pub black_robber_skeleton: Handle<JMXVBAN>,
     #[asset(path = "data://res/mob/oasis/blackrobber.bsr")]

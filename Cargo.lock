@@ -2865,6 +2865,7 @@ dependencies = [
  "serde_derive",
  "serde_json",
  "serde_yaml",
+ "sro_formats",
  "sro_net",
  "sro_textdata",
  "sysinfo",
@@ -8736,6 +8737,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d9571ea910ebd84c86af4b3ed27f9dbdc6ad06f17c5f96146b2b671e2976744f"
 dependencies = [
  "bitflags 2.13.2",
+]
+
+[[package]]
+name = "sro_formats"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "encoding_rs",
+ "glam 0.33.12",
+ "thiserror 1.0.69",
 ]
 
 [[package]]

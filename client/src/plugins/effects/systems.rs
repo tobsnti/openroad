@@ -1334,7 +1334,7 @@ mod tests {
     #[test]
     #[ignore = "diagnostic; needs real assets/Particles.pk2"]
     fn probe_star_aura_pulse() {
-        use crate::assets::bms::mesh::JMXVBMS;
+        use crate::assets::bms::BmsAsset;
         use crate::plugins::effects::spawn::{
             spawn_node_tree, EffectMaterials, EffectMeshes, EffectQuad, EffectSpawnParams,
         };
@@ -1419,7 +1419,7 @@ mod tests {
         world.init_resource::<Assets<JMXVEFF>>();
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<SroEffectMaterial>>();
-        world.init_resource::<Assets<JMXVBMS>>();
+        world.init_resource::<Assets<BmsAsset>>();
         world.init_resource::<Assets<crate::assets::ban::JMXVBAN>>();
         world.init_resource::<EffectQuad>();
         world.init_resource::<EffectMeshes>();

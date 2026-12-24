@@ -3,8 +3,8 @@
 One renderable mesh: an offset header, then vertex, skinning, index, cloth,
 bounding-box, occlusion and navmesh sections.
 
-Layout derived from openroad's parser (`client/src/assets/bms/`, split across
-`header.rs`, `vertex.rs`, `mesh.rs`, `skeleton.rs`, `navmesh.rs`, `index.rs`).
+Layout derived from openroad's parser (`sro_formats/src/bms/`, split across
+`header.rs`, `vertex.rs`, `mesh.rs`, `skeleton.rs`, `navmesh.rs`).
 Those files are the authoritative field-by-field reference; the tables here give
 the section structure. Upstream reference: `SilkroadDoc.wiki/JMXVBMS` —
 https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVBMS

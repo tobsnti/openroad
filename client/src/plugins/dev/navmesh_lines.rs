@@ -1,4 +1,4 @@
-use crate::assets::bms::mesh::JMXVBMS;
+use crate::assets::bms::BmsAsset;
 use crate::assets::nvm::JMXVNVM;
 use crate::plugins::cursor::GameCursorCamera;
 use crate::plugins::dev::render_debug::RenderDebugSettings;
@@ -179,7 +179,7 @@ pub fn draw_object_nav_meshes(
     // visibility check never marks it visible and the gizmo drew nothing.
     objects: Query<(&ObjectNavMesh, &InheritedVisibility, &GlobalTransform)>,
     players: Query<&GlobalTransform, With<Player>>,
-    bms_meshes: Res<Assets<JMXVBMS>>,
+    bms_meshes: Res<Assets<BmsAsset>>,
 ) {
     if keys.just_pressed(KeyCode::KeyY) {
         settings.render_object_navmesh = !settings.render_object_navmesh;
@@ -257,7 +257,7 @@ pub fn draw_object_global_edges(
     // InheritedVisibility, not ViewVisibility: the nav mesh lives on the
     // resource *root*, which carries no mesh of its own.
     objects: Query<(&ObjectNavMesh, &InheritedVisibility, &GlobalTransform)>,
-    bms_meshes: Res<Assets<JMXVBMS>>,
+    bms_meshes: Res<Assets<BmsAsset>>,
     active_dungeon: Option<Res<crate::plugins::dungeon::ActiveDungeon>>,
 ) {
     // Inside a dungeon every room mesh carries global edges (they mark the
@@ -342,7 +342,7 @@ pub fn dump_nav_snapshot(
     objects: Query<(Entity, &ObjectNavMesh, &GlobalTransform, Option<&Name>)>,
     regions: Query<(&TerrainNavMeshData, &GlobalTransform)>,
     nav_meshes: Res<Assets<JMXVNVM>>,
-    bms_meshes: Res<Assets<JMXVBMS>>,
+    bms_meshes: Res<Assets<BmsAsset>>,
     nav: NavMeshRaycast,
     grid: Option<Res<NavObjectGrid>>,
 ) {
@@ -800,7 +800,7 @@ pub fn log_nav_diagnostics(
     objects: Query<(Entity, &ObjectNavMesh, &GlobalTransform, Option<&Name>)>,
     regions: Query<(&TerrainNavMeshData, &GlobalTransform)>,
     nav_meshes: Res<Assets<JMXVNVM>>,
-    bms_meshes: Res<Assets<JMXVBMS>>,
+    bms_meshes: Res<Assets<BmsAsset>>,
     nav: NavMeshRaycast,
 ) {
     if !settings.render_object_navmesh {

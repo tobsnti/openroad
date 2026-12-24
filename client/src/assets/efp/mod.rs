@@ -14,7 +14,7 @@ use bevy::image::Image;
 use bevy::reflect::TypePath;
 
 use crate::assets::ban::JMXVBAN;
-use crate::assets::bms::mesh::JMXVBMS;
+use crate::assets::bms::BmsAsset;
 use format::EfStoredEffect;
 
 /// A parsed effect file plus handles to every asset it references.
@@ -23,7 +23,7 @@ use format::EfStoredEffect;
 pub struct JMXVEFF {
     pub effect: EfStoredEffect,
     pub textures: HashMap<String, Handle<Image>>,
-    pub meshes: HashMap<String, Handle<JMXVBMS>>,
+    pub meshes: HashMap<String, Handle<BmsAsset>>,
     pub animations: HashMap<String, Handle<JMXVBAN>>,
 }
 

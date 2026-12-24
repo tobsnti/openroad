@@ -23,7 +23,7 @@ mod map_object;
 pub(crate) mod nav_cell_quad;
 mod nav_edge_global;
 mod nav_edge_internal;
-pub(crate) mod nav_mesh_edge_flag;
+pub(crate) use sro_formats::nav_mesh_edge_flag;
 mod nav_mesh_obj_inst;
 pub(crate) mod plane_height_map;
 pub(crate) mod plane_type;

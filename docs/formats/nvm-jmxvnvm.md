@@ -136,7 +136,7 @@ client bug — worth confirming with the `KeyU` nav snapshot
 ## EdgeFlag
 
 Shared by the terrain edges here and the outline/inline edges of an object's
-`.bms` nav mesh (`client/src/assets/nvm/nav_mesh_edge_flag.rs`).
+`.bms` nav mesh (`sro_formats/src/nav_mesh_edge_flag.rs`).
 
 ```
 None         = 0

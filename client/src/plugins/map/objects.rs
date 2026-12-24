@@ -5,7 +5,7 @@ use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::prelude::*;
 
 use crate::assets::ban::JMXVBAN;
-use crate::assets::bms::mesh::JMXVBMS;
+use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::{
     rim_material_label, sheen_cutout_material_label, sheen_material_label, sheen_probe_textures,
     BmtMaterialDefaults, JMXVBMT,
@@ -83,7 +83,7 @@ pub fn cull_fogged_objects(
 /// instead of each spawn rebuilding and registering its own copy — shared handles are
 /// also what lets Bevy batch/instance the repeated draws. Keyed also on the two
 /// spawn-time parameters that change the produced mesh bytes: the winding direction
-/// and whether joint attributes were built in (`JMXVBMS::to_mesh(reverse_winding,
+/// and whether joint attributes were built in (`BmsAsset::to_mesh(reverse_winding,
 /// with_skinning)`). The skinning flag must be part of the key: the same skinned
 /// `.bms` is spawned both skinned (worn armor) and unskinned (ground drop), and a
 /// shared mesh would give one of the two a pipeline/bind-group mismatch (wgpu
@@ -95,7 +95,7 @@ pub fn cull_fogged_objects(
 /// Lookups resolve via `Assets::get_strong_handle` and rebuild on a dead id;
 /// `prune_spawn_caches` sweeps dead entries so the map itself stays bounded.
 #[derive(Resource, Default)]
-pub struct SroMeshes(pub HashMap<(AssetId<JMXVBMS>, bool, bool), AssetId<Mesh>>);
+pub struct SroMeshes(pub HashMap<(AssetId<BmsAsset>, bool, bool), AssetId<Mesh>>);
 
 /// Caches skinned-mesh inverse bind poses by (source `.bms` handle, skeleton handle) —
 /// this pair fully determines the bind pose matrices, so repeated spawns of the same
@@ -107,7 +107,7 @@ pub struct SroMeshes(pub HashMap<(AssetId<JMXVBMS>, bool, bool), AssetId<Mesh>>)
 /// Weak `AssetId` entries, same lifetime scheme as [`SroMeshes`].
 #[derive(Resource, Default)]
 pub struct SroBindPoses(
-    pub HashMap<(AssetId<JMXVBMS>, AssetId<JMXVBSK>), AssetId<SkinnedMeshInverseBindposes>>,
+    pub HashMap<(AssetId<BmsAsset>, AssetId<JMXVBSK>), AssetId<SkinnedMeshInverseBindposes>>,
 );
 
 /// Caches retargeted animation clips by (`.ban`, skeleton, wrapper name) —

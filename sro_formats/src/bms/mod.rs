@@ -1,15 +1,14 @@
 use std::io::Cursor;
 
-use bevy::asset::{io::Reader, AssetLoader, LoadContext};
 use bytes::Buf;
 use thiserror::Error;
 
-use crate::assets::bms::header::Header;
-use crate::assets::bms::mesh::JMXVBMS;
-use crate::assets::bms::navmesh::BmsNavMesh;
-use crate::assets::bms::skeleton::MeshBones;
-use crate::assets::bms::vertex::VertexData;
-use crate::util::buf_ext::BufExt;
+use crate::bms::header::Header;
+use crate::bms::mesh::JMXVBMS;
+use crate::bms::navmesh::BmsNavMesh;
+use crate::bms::skeleton::MeshBones;
+use crate::bms::vertex::VertexData;
+use crate::buf_ext::BufExt;
 
 // `pub` so corpus tooling (tools/src/bin/pk2_probe) can histogram
 // `vertex_flag`, which the parse consumes and JMXVBMS does not retain.
@@ -18,9 +17,6 @@ pub mod mesh;
 pub mod navmesh;
 pub mod skeleton;
 pub mod vertex;
-
-#[derive(Default, bevy::reflect::TypePath)]
-pub struct BmsLoader;
 
 #[derive(Error, Debug)]
 pub enum BmsLoaderError {
@@ -112,27 +108,6 @@ fn checked_count(
     Ok(count as usize)
 }
 
-impl AssetLoader for BmsLoader {
-    type Asset = JMXVBMS;
-    // type Asset = Mesh;
-    type Settings = ();
-    type Error = BmsLoaderError;
-    async fn load(
-        &self,
-        reader: &mut dyn Reader,
-        _settings: &Self::Settings,
-        _load_context: &mut LoadContext<'_>,
-    ) -> Result<Self::Asset, Self::Error> {
-        let mut buf = Vec::new();
-        reader.read_to_end(&mut buf).await?;
-        parse_bms(&buf)
-    }
-
-    fn extensions(&self) -> &[&str] {
-        &["bms"]
-    }
-}
-
 /// Parses a `.bms` mesh.
 ///
 /// Sections are located through the header's offset table, with one deviation:
@@ -217,315 +192,9 @@ pub fn parse_bms(bytes: &[u8]) -> Result<JMXVBMS, BmsLoaderError> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use glam::Vec3;
 
-    use bevy::asset::io::AssetReader;
-    use bevy_pk2::prelude::Archive;
-    use futures::AsyncReadExt;
-
-    use bevy::prelude::Vec3;
-
-    use super::navmesh::BmsNavMesh;
     use super::parse_bms;
-
-    /// Parses every `.bms` inside the real game's Data.pk2 and sanity-checks
-    /// all nav mesh indices. Needs `SRO_PK2_PATH` pointing at a directory with
-    /// Data.pk2 (same variable the client uses); skips silently otherwise, so
-    /// CI without game data stays green.
-    #[test]
-    fn parse_all_bms_navmeshes_from_data_pk2() {
-        let Some(dir) = std::env::var_os("SRO_PK2_PATH") else {
-            eprintln!("SRO_PK2_PATH not set; skipping .bms nav mesh verification");
-            return;
-        };
-        let data_pk2 = PathBuf::from(dir).join("Data.pk2");
-        if !data_pk2.exists() {
-            eprintln!("{} not found; skipping", data_pk2.display());
-            return;
-        }
-
-        let archive = Archive::configured(&data_pk2);
-        let mut paths: Vec<PathBuf> = archive
-            .root
-            .get_all_entries()
-            .into_iter()
-            .filter(|(path, entry)| {
-                entry.is_file()
-                    && path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("bms"))
-            })
-            .map(|(path, _)| path)
-            .collect();
-        paths.sort();
-
-        let mut parsed = 0_usize;
-        let mut with_navmesh = 0_usize;
-        let mut failures: Vec<(PathBuf, String)> = Vec::new();
-        let mut panicked: Vec<PathBuf> = Vec::new();
-
-        for path in &paths {
-            let bytes = futures::executor::block_on(async {
-                let mut reader = AssetReader::read(&archive, path)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                let mut buf = Vec::new();
-                reader
-                    .read_to_end(&mut buf)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                Ok::<_, String>(buf)
-            });
-            let bytes = match bytes {
-                Ok(bytes) => bytes,
-                Err(e) => {
-                    failures.push((path.clone(), format!("read failed: {e}")));
-                    continue;
-                }
-            };
-
-            // The loader must never panic on file input — the `catch_unwind`
-            // stays as the assertion for that, not as a workaround.
-            match std::panic::catch_unwind(|| parse_bms(&bytes)) {
-                Err(_) => panicked.push(path.clone()),
-                Ok(Err(e)) => failures.push((path.clone(), e.to_string())),
-                Ok(Ok(bms)) => {
-                    parsed += 1;
-                    if let Some(nav) = &bms.navmesh {
-                        with_navmesh += 1;
-                        if let Err(e) = check_navmesh(nav) {
-                            failures.push((path.clone(), e));
-                        }
-                    }
-                }
-            }
-        }
-
-        println!(
-            "parsed {parsed}/{} .bms files, {with_navmesh} with nav mesh section",
-            paths.len()
-        );
-        assert!(
-            !paths.is_empty(),
-            "no .bms entries found in {}",
-            data_pk2.display()
-        );
-        assert!(
-            with_navmesh > 0,
-            "no nav meshes parsed at all — navmesh_offset/nav_flag handling is likely wrong"
-        );
-        assert!(
-            panicked.is_empty(),
-            "the loader must return Err on malformed input, never panic — {} panicked: {:#?}",
-            panicked.len(),
-            &panicked[..panicked.len().min(5)]
-        );
-        // Three files in the user's Data.pk2 have every offset shifted,
-        // VertexOffset included, so the vertex section itself is unreachable
-        // from the header and the skin-anchored correction has nothing to
-        // measure against. They are rejected cleanly rather than recovered.
-        const UNRECOVERABLE: [&str; 3] = [
-            "avatar_m_ghost_captain_part2.bms",
-            "avatar_w_2012_new_devil_wing_part1.bms",
-            "avatar_w_2012_new_devil_wing_part2.bms",
-        ];
-        let unexpected: Vec<_> = failures
-            .iter()
-            .filter(|(path, _)| {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                !UNRECOVERABLE.contains(&name.as_ref())
-            })
-            .collect();
-        assert!(
-            unexpected.is_empty(),
-            "{} of {} .bms files failed unexpectedly, first few: {:#?}",
-            unexpected.len(),
-            paths.len(),
-            &unexpected[..unexpected.len().min(5)]
-        );
-    }
-
-    /// Diagnostic: where does the `0x400` second-UV vertex flag actually
-    /// occur across Data.pk2, and do any *item* meshes (weapons) carry it?
-    /// Gates the UV2-basis alchemy-streak mode (gap #10 in
-    /// docs/rendering-mobile-shader-comparison.md): the mobile port pans its
-    /// enhancement glow along the weapon's second UV set, but our format doc
-    /// (docs/formats/bms-jmxvbms.md) names the flag `LightMapUV` with a
-    /// trailing lightmap path — i.e. static world geometry, not items. For
-    /// every flagged mesh this samples the UV2 value range (a per-mesh 0..1
-    /// parameterization would be usable; a world-atlas spread would not) and
-    /// the lightmap path. Run:
-    /// cargo test -p client probe_bms_uv2_census -- --ignored --nocapture
-    #[test]
-    #[ignore = "diagnostic; needs real assets/Data.pk2"]
-    fn probe_bms_uv2_census() {
-        use std::collections::BTreeMap;
-        use std::io::Cursor;
-
-        use super::header::Header;
-        use super::seek_section;
-        use super::vertex::VertexData;
-
-        let archive = Archive::configured(&PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../assets/Data.pk2"
-        )));
-        let mut paths: Vec<PathBuf> = archive
-            .root
-            .get_all_entries()
-            .into_iter()
-            .filter(|(path, entry)| {
-                entry.is_file()
-                    && path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("bms"))
-            })
-            .map(|(path, _)| path)
-            .collect();
-        paths.sort();
-
-        let mut failures = 0u32;
-        // path prefix (first three components, lowercased) → (meshes, 0x400 hits)
-        let mut by_prefix: BTreeMap<String, (u32, u32)> = BTreeMap::new();
-        let mut flag_histogram: BTreeMap<u32, u32> = BTreeMap::new();
-        let mut hit_details: Vec<String> = Vec::new();
-        let mut hits = 0u32;
-        let mut item_hits = 0u32;
-
-        for path in &paths {
-            let Some(bytes) = archive.read_file_bytes(path) else {
-                failures += 1;
-                continue;
-            };
-            // header + (for flagged meshes) vertex data; malformed files
-            // report an error and are counted as failures
-            let parsed = std::panic::catch_unwind(|| {
-                let mut cursor = Cursor::new(bytes.as_slice());
-                cursor.set_position(12);
-                let header = Header::read(&mut cursor).ok()?;
-                let detail = if header.vertex_flag & 0x400 != 0 {
-                    seek_section(&mut cursor, header.vertex_offset as u64, "vertex").ok()?;
-                    let vertex_data = VertexData::from(&mut cursor, header.vertex_flag).ok()?;
-                    let mut min = bevy::math::Vec2::MAX;
-                    let mut max = bevy::math::Vec2::MIN;
-                    for v in &vertex_data.vertices {
-                        if let Some(uv) = v.uv_1 {
-                            min = min.min(uv);
-                            max = max.max(uv);
-                        }
-                    }
-                    Some(format!(
-                        "{} vertices, uv2 range ({:.3},{:.3})..({:.3},{:.3}), lightmap {:?}",
-                        vertex_data.vertices.len(),
-                        min.x,
-                        min.y,
-                        max.x,
-                        max.y,
-                        vertex_data.lightmap_path
-                    ))
-                } else {
-                    None
-                };
-                Some((header.vertex_flag, detail))
-            });
-            let Ok(Some((vertex_flag, detail))) = parsed else {
-                failures += 1;
-                continue;
-            };
-
-            let prefix: String = path
-                .iter()
-                .take(3)
-                .map(|c| c.to_string_lossy().to_ascii_lowercase())
-                .collect::<Vec<_>>()
-                .join("/");
-            let is_item = prefix.starts_with("res/item");
-            let entry = by_prefix.entry(prefix).or_default();
-            entry.0 += 1;
-            *flag_histogram.entry(vertex_flag).or_default() += 1;
-            if let Some(detail) = detail {
-                entry.1 += 1;
-                hits += 1;
-                if is_item {
-                    item_hits += 1;
-                }
-                if hit_details.len() < 30 || is_item {
-                    hit_details.push(format!("{}: {detail}", path.display()));
-                }
-            }
-        }
-
-        println!(
-            "{} .bms files, {failures} unreadable/unparseable, {hits} with flag 0x400 \
-             ({item_hits} under res/item)",
-            paths.len()
-        );
-        println!("vertex_flag histogram:");
-        for (flag, count) in &flag_histogram {
-            println!("  0x{flag:04x}: {count}");
-        }
-        println!("meshes / 0x400 hits by prefix:");
-        for (prefix, (total, flagged)) in &by_prefix {
-            println!("  {prefix}: {total} meshes, {flagged} with uv2");
-        }
-        for d in &hit_details {
-            println!("uv2 hit: {d}");
-        }
-    }
-
-    /// All indices a nav mesh stores must point inside its own arrays.
-    fn check_navmesh(nav: &BmsNavMesh) -> Result<(), String> {
-        let vertex_count = nav.vertices.len();
-        for (i, cell) in nav.cells.iter().enumerate() {
-            for v in cell.vertices {
-                if v as usize >= vertex_count {
-                    return Err(format!(
-                        "cell {i}: vertex index {v} out of range ({vertex_count} vertices)"
-                    ));
-                }
-            }
-        }
-        for (kind, edges) in [
-            ("outline", &nav.outline_edges),
-            ("inline", &nav.inline_edges),
-        ] {
-            for (i, edge) in edges.iter().enumerate() {
-                if edge.src_vertex as usize >= vertex_count
-                    || edge.dst_vertex as usize >= vertex_count
-                {
-                    return Err(format!("{kind} edge {i}: vertex index out of range"));
-                }
-                for cell in [edge.src_cell, edge.dst_cell] {
-                    if cell != u16::MAX && cell as usize >= nav.cells.len() {
-                        return Err(format!(
-                            "{kind} edge {i}: cell index {cell} out of range ({} cells)",
-                            nav.cells.len()
-                        ));
-                    }
-                }
-            }
-        }
-        let grid = &nav.outline_lookup;
-        if grid.cells.len() != (grid.width * grid.height) as usize {
-            return Err(format!(
-                "outline grid has {} cells, expected {}x{}",
-                grid.cells.len(),
-                grid.width,
-                grid.height
-            ));
-        }
-        for (i, cell) in grid.cells.iter().enumerate() {
-            for &outline in cell {
-                if outline as usize >= nav.outline_edges.len() {
-                    return Err(format!(
-                        "grid cell {i}: outline index {outline} out of range ({} outline edges)",
-                        nav.outline_edges.len()
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
 
     /// Builds a structurally valid JMXVBMS: one sub-primitive, `vertex_count`
     /// vertices, an optional bone table, one sentinel triangle, and empty

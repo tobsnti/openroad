@@ -1,7 +1,7 @@
 use bytes::Buf;
 
-use crate::assets::bms::BmsVersion;
-use crate::util::buf_ext::BufExt;
+use crate::bms::BmsVersion;
+use crate::buf_ext::BufExt;
 
 /// Bytes per bone influence: `u8` index + `u16` weight.
 const INFLUENCE_LEN: usize = 3;
