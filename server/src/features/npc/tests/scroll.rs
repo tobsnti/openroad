@@ -57,11 +57,7 @@ fn entered() -> (World, SessionId, u32) {
             heading: 0x4000,
         },
         return_point: 2095,
-        bag: vec![Item {
-            slot: SLOT,
-            ref_id: SCROLL,
-            count: 5,
-        }],
+        bag: vec![Item::new(SLOT, SCROLL, 5)],
         ..character("Hero", 976.0, 1834.0)
     };
     let (world, cast) = shard(refdata, |_| {}, vec![hero]);

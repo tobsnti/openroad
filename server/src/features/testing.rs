@@ -13,7 +13,7 @@ use super::npc::api::start_teleport;
 use crate::persist::ask_account;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
-use crate::store::{Character, MemoryStore, Position};
+use crate::store::{Character, Item, MemoryStore, Position};
 use crate::world::{SessionId, World};
 
 /// The region the characters stand in.
@@ -45,38 +45,19 @@ pub(crate) fn model_row(id: u32, tid: [u32; 3], speeds: [u32; 2]) -> String {
 /// A level 10 character at (`x`, `z`) of [`REGION`]. Its 20 STR and INT make
 /// 239 maximum HP and MP, and it enters with both full.
 pub(crate) fn character(name: &str, x: f32, z: f32) -> Character {
+    let at = Position {
+        region: REGION,
+        x,
+        y: 0.0,
+        z,
+        heading: 0,
+    };
     Character {
-        id: 0,
-        name: name.to_owned(),
-        ref_id: MODEL,
-        scale: 0x22,
         level: 10,
         max_level: 10,
-        exp: 0,
-        skill_exp: 0,
-        gold: 0,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
         hp: 239,
         mp: 239,
-        inventory_size: 109,
-        masteries: Vec::new(),
-        skills: Vec::new(),
-        position: Position {
-            region: REGION,
-            x,
-            y: 0.0,
-            z,
-            heading: 0,
-        },
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
+        ..Character::new(name, MODEL, 0x22, at)
     }
 }
 
@@ -210,6 +191,12 @@ pub(crate) fn wire(packet: impl Into<Packet>) -> (u16, Vec<u8>) {
 
 pub(crate) fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
     frames.iter().map(|f| f.0).collect()
+}
+
+/// `items` without their serial numbers: what they are, not which.
+pub(crate) fn unnumbered(items: &[Item]) -> Vec<Item> {
+    let items = items.iter();
+    items.map(|item| Item { serial: 0, ..*item }).collect()
 }
 
 /// `n` steps go by.

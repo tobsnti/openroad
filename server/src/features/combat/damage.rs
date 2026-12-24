@@ -148,7 +148,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::store::Position;
+    use crate::features::testing::character;
 
     /// Captured hits whose inputs agree, most hits first: the physical attack,
     /// HR and STR of the last 0x303D before them, the level and the highest
@@ -341,37 +341,8 @@ mod tests {
     #[test]
     fn a_skill_adds_to_the_attack_its_mastery_grows() {
         let c = Character {
-            id: 0,
-            name: String::new(),
-            ref_id: 1907,
-            scale: 0x22,
-            level: 10,
-            max_level: 10,
-            exp: 0,
-            skill_exp: 0,
-            gold: 0,
-            skill_points: 0,
-            strength: 20,
-            intellect: 20,
-            stat_points: 0,
-            hp: 100,
-            mp: 100,
-            inventory_size: 45,
             masteries: vec![(257, 7)],
-            skills: Vec::new(),
-            position: Position {
-                region: 25000,
-                x: 0.0,
-                y: 0.0,
-                z: 0.0,
-                heading: 0,
-            },
-            return_point: 0,
-            returned_from: None,
-            died_at: None,
-            equipment: Vec::new(),
-            avatar: Vec::new(),
-            bag: Vec::new(),
+            ..character("Hero", 969.0, 1419.0)
         };
         let refdata = RefData::default();
         let attack = |skill: &AttackSkill| hitter(&c, skill, &refdata).attack;

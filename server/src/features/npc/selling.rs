@@ -86,23 +86,18 @@ fn sell(
     }
     let paid = price * u64::from(quantity);
     let c = &mut world.player_mut(uid).expect("found above").character;
-    c.bag.retain_mut(|item| {
-        if item.slot != slot {
-            return true;
-        }
-        item.count -= quantity;
-        item.count > 0
-    });
+    let at = c.bag.iter().position(|item| item.slot == slot);
+    let at = at.expect("found above");
+    let item = match quantity < held.count {
+        true => c.bag[at].split(slot, quantity),
+        false => c.bag.remove(at),
+    };
     c.gold += paid;
     let id = c.id;
     let sold = world.state_mut::<Sold>().0.entry(id).or_default();
     if sold.len() == KEPT {
         sold.remove(0);
     }
-    let item = Item {
-        count: quantity,
-        ..held
-    };
     sold.push((item, paid));
     let number = sold.len() as u8;
     tell_gold(world, uid);

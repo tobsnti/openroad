@@ -5,7 +5,7 @@ use packets::agent::prelude::{
 };
 
 use super::{npc, npc_row};
-use crate::features::testing::{character, frames, send, shard, teleport};
+use crate::features::testing::{character, frames, send, shard, teleport, unnumbered};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -90,17 +90,13 @@ impl Scene {
         &mut self.world.player_mut(self.uid).unwrap().character
     }
 
-    fn bag(&self) -> Vec<Item> {
-        self.world.player(self.uid).unwrap().character.bag.clone()
+    fn bag(&self) -> &[Item] {
+        &self.world.player(self.uid).unwrap().character.bag
     }
 }
 
 fn herbs(slot: u8, count: u16) -> Item {
-    Item {
-        slot,
-        ref_id: HERB,
-        count,
-    }
+    Item::new(slot, HERB, count)
 }
 
 /// 0x304E with `amount`.
@@ -115,17 +111,19 @@ fn refused(opcode: u16, code: u16) -> [(u16, Vec<u8>); 1] {
 
 /// Ten of forty herbs bring ten times their price: the new gold, then the
 /// answer, as the vSRO server's sale (2026-08-11, `0xb034.log:5`). They come
-/// back for the same gold to the first free slot, and not to the stack.
+/// back for the same gold to the first free slot, and not to the stack, as an
+/// item with a number of its own.
 #[test]
 fn what_is_sold_can_be_bought_back() {
     let mut hero = Scene::new(vec![herbs(13, 40)]);
     let npc = hero.merchant.to_le_bytes();
     let sold = [&[1, 9, 13, 10, 0], &npc[..], &[1]].concat();
     assert_eq!(hero.sell(13, 10), [gold(1090), (0xB034, sold)]);
-    assert_eq!(hero.bag(), [herbs(13, 30)]);
+    assert_eq!(unnumbered(hero.bag()), [herbs(13, 30)]);
     let back = vec![1, 34, 14, 0, 10, 0];
     assert_eq!(hero.buy_back(0), [gold(1000), (0xB034, back)]);
-    assert_eq!(hero.bag(), [herbs(13, 30), herbs(14, 10)]);
+    assert_eq!(unnumbered(hero.bag()), [herbs(13, 30), herbs(14, 10)]);
+    assert_eq!([0, 1].map(|n| hero.bag()[n].serial), [1, 2]);
     assert_eq!(hero.buy_back(0), refused(0xB168, 0x18D3));
 }
 
@@ -161,7 +159,7 @@ fn a_sale_that_cannot_be_is_refused_with_its_code() {
         let answer = hero.sell(slot, quantity);
         assert_eq!(answer, refused(0xB034, code), "{quantity} of {slot}");
     }
-    assert_eq!(hero.bag(), [herbs(13, 40), keepsake]);
+    assert_eq!(unnumbered(hero.bag()), [herbs(13, 40), keepsake]);
 
     hero.sell(13, 40);
     hero.character().gold = 359;

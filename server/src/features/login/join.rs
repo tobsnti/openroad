@@ -70,7 +70,7 @@ fn join(
     let (max_hp, max_mp) = values::maxima(&character);
     (character.hp, character.mp) = (character.hp.min(max_hp), character.mp.min(max_mp));
     let worn = character.equipment.iter().map(|item| item.ref_id);
-    let avatar = character.avatar.iter().map(|(_, ref_id)| *ref_id);
+    let avatar = character.avatar.iter().map(|item| item.ref_id);
     let carried = character.bag.iter().map(|item| item.ref_id);
     report_unknown(world, session, worn.chain(avatar).chain(carried));
     let joined = CharacterJoinResponse {
@@ -255,8 +255,6 @@ fn record(
         let items = items.iter();
         items.filter_map(|item| held_item(item, refdata)).collect()
     };
-    let avatar = c.avatar.iter();
-    let avatar = avatar.map(|&(slot, ref_id)| Item::one(slot, ref_id));
     ParsedCharacterInfo {
         stats: Some(stats),
         inventory_size: Some(c.inventory_size),
@@ -267,7 +265,7 @@ fn record(
                 .collect(),
         ),
         avatar_inventory_size: Some(5), // 243 of 243
-        avatar_items: Some(shown(avatar.collect())),
+        avatar_items: Some(shown(c.avatar.clone())),
         masteries: Some(
             masteries
                 .map(|&(id, level)| Mastery { id, level })

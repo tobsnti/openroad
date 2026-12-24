@@ -157,12 +157,18 @@ pub(crate) struct Saving {
     /// The characters the running action may have changed, by uid, and whether
     /// place, HP and MP are reason enough to write them.
     touched: Vec<(u32, bool)>,
+    /// The sessions whose account's storage it may have changed.
+    storages: Vec<SessionId>,
 }
 
-/// What the store has of an account, or will have once the orders are done.
+/// An account that is logged in.
 struct Held {
     account: AccountId,
+    /// The characters and the storage as the store has them, or will have them
+    /// once the orders are done.
     characters: BTreeMap<u32, Character>,
+    stored: Storage,
+    /// The storage as it is now.
     storage: Storage,
 }
 
@@ -174,6 +180,7 @@ impl Saving {
             orders: Vec::new(),
             held: BTreeMap::new(),
             touched: Vec::new(),
+            storages: Vec::new(),
         })
     }
 
@@ -197,8 +204,9 @@ impl Saving {
     }
 
     /// Gives the store the change set of the action that ends here, if it
-    /// changed anything.
-    pub fn settle(&mut self, players: &BTreeMap<u32, Player>) {
+    /// changed anything. The items the action made get their serial numbers.
+    pub fn settle(&mut self, players: &mut BTreeMap<u32, Player>) {
+        let counted = self.counters;
         self.touched.sort_unstable();
         self.touched.dedup_by(|later, first| {
             let same = later.0 == first.0;
@@ -208,9 +216,10 @@ impl Saving {
         let (mut before, mut after) = (Rows::default(), Rows::default());
         for (uid, whole) in self.touched.drain(..) {
             // A teleport may have given the character another uid.
-            let Some(player) = players.get(&uid) else {
+            let Some(player) = players.get_mut(&uid) else {
                 continue;
             };
+            self.counters.number(player.character.items_mut());
             let held = self.held.get_mut(&player.session);
             let held = held.expect("the account of a character in the world is held");
             let now = &player.character;
@@ -222,18 +231,28 @@ impl Saving {
             tables::add_change((&mut before, &mut after), held.account, was, now);
             was.clone_from(now);
         }
+        for session in self.storages.drain(..) {
+            let held = self.held.get_mut(&session);
+            let held = held.expect("a session ends after its last action");
+            self.counters.number(&mut held.storage.items);
+            if held.stored != held.storage {
+                let (was, now) = (&held.stored, &held.storage);
+                tables::add_storage_change((&mut before, &mut after), held.account, was, now);
+                held.stored.clone_from(&held.storage);
+            }
+        }
         let changes = before.changes_to(after);
         if !changes.is_empty() {
-            self.write(changes);
+            self.write(changes, counted);
         }
     }
 
-    fn write(&mut self, mut changes: Vec<Change>) {
-        let before = self.counters.row();
+    /// The counters were as `counted` when the action began.
+    fn write(&mut self, mut changes: Vec<Change>, counted: Counters) {
         self.counters.change_set += 1;
         changes.push(Change {
             table: &COUNTERS,
-            before: Some(before),
+            before: Some(counted.row()),
             after: Some(self.counters.row()),
         });
         let order = Order::Write(self.counters.change_set, changes);
@@ -276,6 +295,7 @@ impl Saving {
         let held = Held {
             account,
             characters: characters.into_iter().map(|c| (c.id, c)).collect(),
+            stored: storage.clone(),
             storage,
         };
         self.held.insert(session, held);
@@ -299,5 +319,12 @@ impl Saving {
 
     pub fn storage(&self, session: SessionId) -> Option<&Storage> {
         self.held.get(&session).map(|held| &held.storage)
+    }
+
+    /// The storage of `session`'s account, which may change in this action.
+    pub fn storage_mut(&mut self, session: SessionId) -> Option<&mut Storage> {
+        let held = self.held.get_mut(&session)?;
+        self.storages.push(session);
+        Some(&mut held.storage)
     }
 }

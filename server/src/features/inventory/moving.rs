@@ -92,12 +92,8 @@ fn shift(
             return Err(TOO_MANY);
         }
         if most > 1 && amount < held.count {
-            items[from].count -= amount;
-            items.push(Item {
-                slot: target,
-                count: amount,
-                ..held
-            });
+            let part = items[from].split(target, amount);
+            items.push(part);
         } else {
             items[from].slot = target;
         }

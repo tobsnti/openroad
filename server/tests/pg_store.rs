@@ -107,13 +107,18 @@ fn hero() -> Character {
             heading: 0,
         }),
         died_at: None,
-        equipment: vec![Item::one(1, 3637), Item::one(6, 3632)],
-        avatar: vec![(0, 5893)],
-        bag: vec![Item {
-            slot: 13,
-            ref_id: 4,
-            count: 50,
-        }],
+        equipment: vec![item(1, 1, 3637, 1), item(2, 6, 3632, 1)],
+        avatar: vec![item(3, 0, 5893, 1)],
+        bag: vec![item(4, 13, 4, 50)],
+    }
+}
+
+fn item(serial: u64, slot: u8, ref_id: u32, count: u16) -> Item {
+    Item {
+        serial,
+        slot,
+        ref_id,
+        count,
     }
 }
 
@@ -124,14 +129,25 @@ fn named(name: &str) -> Character {
     }
 }
 
+/// The same with nothing on and nothing in the bag.
+fn empty_handed(name: &str) -> Character {
+    Character {
+        equipment: Vec::new(),
+        avatar: Vec::new(),
+        bag: Vec::new(),
+        ..named(name)
+    }
+}
+
 const TWINS: [&str; 2] = ["Ada", "Bela"];
 
 type AnyStore = Arc<dyn Store + Send + Sync>;
 
 /// What every store has to do. Each check gets an empty one.
-const CONTRACT: [fn(AnyStore); 4] = [
+const CONTRACT: [fn(AnyStore); 5] = [
     it_reads_back_what_the_seed_put_in,
     it_writes_a_change_set_whole_or_not_at_all,
+    it_has_an_item_once_and_one_in_a_slot,
     it_has_a_character_as_it_left,
     it_refuses_a_second_world,
 ];
@@ -155,9 +171,10 @@ fn the_store_in_postgres_keeps_the_contract() {
 /// Field for field, and the hash checks the password. Seeding an account that
 /// is there changes nothing.
 fn it_reads_back_what_the_seed_put_in(store: AnyStore) {
-    let mut kiro = named("Kiro");
+    let mut kiro = empty_handed("Kiro");
     kiro.id = 2;
     kiro.masteries.clear();
+    kiro.bag = vec![item(5, 14, 11, 1)];
     let both = [hero(), kiro];
     let admin = seed_account(&*store, "admin", "secret", &both).unwrap();
     let again = seed_account(&*store, "admin", "other", &[]).unwrap();
@@ -197,12 +214,8 @@ fn it_writes_a_change_set_whole_or_not_at_all(store: AnyStore) {
     moved.masteries = vec![(257, 2), (259, 2)];
     moved.equipment.clear();
     moved.bag[0].count = 49;
-    moved.bag.push(Item {
-        slot: 14,
-        ref_id: 11,
-        count: 1,
-    });
-    let mut stranger = named("Stranger");
+    moved.bag.push(item(5, 14, 11, 1));
+    let mut stranger = empty_handed("Stranger");
     stranger.id = 99;
     let mut richer = stranger.clone();
     richer.gold += 1;
@@ -215,6 +228,42 @@ fn it_writes_a_change_set_whole_or_not_at_all(store: AnyStore) {
     assert_eq!(store.characters(admin).unwrap(), [moved.clone()]);
     assert!(store.write(&good).is_err(), "it was written already");
     assert_eq!(store.characters(admin).unwrap(), [moved]);
+}
+
+/// An item that is doubled is refused, and so is a second one in a slot. Items
+/// that change hands or places in one change set are neither.
+fn it_has_an_item_once_and_one_in_a_slot(store: AnyStore) {
+    let both = [hero(), named("Kiro")];
+    let account = seed_account(&*store, "both", "", &both).unwrap();
+    let stored = store.characters(account).unwrap();
+    let [hero, kiro] = [stored[0].clone(), stored[1].clone()];
+    let becomes = |before: &[&Character], after: &[&Character]| {
+        let owned = |characters: &[&Character]| -> Vec<Character> {
+            characters.iter().map(|c| (*c).clone()).collect()
+        };
+        store.write(&changes(account, &owned(before), &owned(after)))
+    };
+    let potions = hero.bag[0];
+
+    let mut doubled = kiro.clone();
+    doubled.bag.push(Item {
+        slot: 14,
+        ..potions
+    });
+    assert!(becomes(&[&kiro], &[&doubled]).is_err());
+    let mut crowded = kiro.clone();
+    crowded.bag.push(item(99, kiro.bag[0].slot, 11, 1));
+    assert!(becomes(&[&kiro], &[&crowded]).is_err());
+    assert_eq!(store.characters(account).unwrap(), stored);
+
+    let mut without = hero.clone();
+    without.bag.clear();
+    becomes(&[&hero, &kiro], &[&without, &doubled]).unwrap();
+    let mut swapped = doubled.clone();
+    (swapped.bag[0].slot, swapped.bag[1].slot) = (14, 13);
+    swapped.bag.reverse();
+    becomes(&[&doubled], &[&swapped]).unwrap();
+    assert_eq!(store.characters(account).unwrap(), [without, swapped]);
 }
 
 /// What a session did is in the store when it has ended.
@@ -338,7 +387,7 @@ fn a_killed_server_leaves_whole_actions() {
     let twins = TWINS.map(|name| {
         let twin = Character {
             exp: 0,
-            ..named(name)
+            ..empty_handed(name)
         };
         seed_account(&store, name, "", &[twin]).unwrap()
     });
@@ -378,7 +427,9 @@ fn the_server_that_is_killed() {
     }
 }
 
+/// The first item of the store, whoever has it.
 const POTIONS: Item = Item {
+    serial: 1,
     slot: BAG_START,
     ref_id: 4,
     count: 50,
@@ -396,7 +447,7 @@ fn a_killed_server_leaves_whole_trades() {
         let twin = Character {
             gold: 1000,
             bag,
-            ..named(name)
+            ..empty_handed(name)
         };
         seed_account(&store, name, "", &[twin]).unwrap()
     });

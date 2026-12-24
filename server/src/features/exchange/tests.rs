@@ -10,7 +10,7 @@ use super::state::Trades;
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{arena, armed, attack};
 use crate::features::testing::{
-    character, enter, frames, opcodes, row, send, shard, steps, teleport,
+    character, enter, frames, opcodes, row, send, shard, steps, teleport, unnumbered,
 };
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
@@ -50,11 +50,7 @@ pub(super) fn itemdata() -> RefData {
 }
 
 pub(super) fn item(slot: u8, ref_id: u32, count: u16) -> Item {
-    Item {
-        slot,
-        ref_id,
-        count,
-    }
+    Item::new(slot, ref_id, count)
 }
 
 fn with_bag(name: &str, gold: u64, filled: Range<u8>, held: &[Item]) -> Character {
@@ -246,8 +242,8 @@ fn a_trade_goes_byte_for_byte_as_at_the_vsro_server() {
         ",
     );
     let lies = |at, slot: u8| {
-        let mut bag = scene.character(at).bag.iter();
-        bag.find(|held| held.slot == slot).copied()
+        let bag = unnumbered(&scene.character(at).bag);
+        bag.into_iter().find(|held| held.slot == slot)
     };
     assert_eq!(lies(A, 46), Some(item(46, POTION, 1)));
     assert_eq!(lies(A, 47), Some(item(47, RARE_BLADE, 1)));

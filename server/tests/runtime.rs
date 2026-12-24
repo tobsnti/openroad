@@ -24,50 +24,14 @@ use server::persist::{PATIENCE, STORE_FAILED};
 use server::runtime::{
     end_on_panic, start, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE, INBOUND,
 };
-use server::store::{Character, MemoryStore, Position, Store};
+use server::store::{MemoryStore, Store};
 use server::tick::STEPS_PER_SECOND;
 use server::transport::Broken;
 use server::world::{Phase, SessionId, World};
 use sro_net::sequence::Sequence;
 
 mod common;
-use common::Wire;
-
-fn hero() -> Character {
-    Character {
-        id: 0,
-        name: "Hero".to_owned(),
-        ref_id: 1907,
-        scale: 34,
-        level: 10,
-        max_level: 10,
-        exp: 0,
-        skill_exp: 0,
-        gold: 100,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
-        hp: 1000,
-        mp: 1000,
-        inventory_size: 45,
-        masteries: Vec::new(),
-        skills: Vec::new(),
-        position: Position {
-            region: 25000,
-            x: 969.0,
-            y: 0.0,
-            z: 1419.0,
-            heading: 0,
-        },
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
-    }
-}
+use common::{level_10, Wire};
 
 /// A running server with `admin` (password `secret`) and Hero, and its store.
 fn server(
@@ -107,7 +71,7 @@ fn started(
     notice: impl Fn(Notice) + Send + Sync + 'static,
 ) -> (Running, Arc<MemoryStore>) {
     let mut store = MemoryStore::default();
-    store.add_account("admin", "secret", vec![hero()]);
+    store.add_account("admin", "secret", vec![level_10("Hero")]);
     let store = Arc::new(store);
     let (world, _) = common::world_with(store.clone(), &[]);
     let running = start(config, world, |_, _| {}, notice).expect("the server starts");
@@ -602,7 +566,7 @@ impl Store for Faulty {
     fn read(
         &self,
         table: &'static Table,
-        only: Option<(&'static str, &Value)>,
+        only: &[(&'static str, Value)],
     ) -> Result<Vec<Row>, String> {
         self.0.read(table, only)
     }
@@ -615,7 +579,7 @@ impl Store for Faulty {
 /// A server on a [`Faulty`] store with Hero in its world.
 fn faulty(write: fn() -> Result<(), String>) -> (Running, u32) {
     let mut store = MemoryStore::default();
-    store.add_account("Hero", "", vec![hero()]);
+    store.add_account("Hero", "", vec![level_10("Hero")]);
     let store = Arc::new(Faulty(store, write));
     let (world, entered) = common::world_with(store, &["Hero"]);
     let server = start(common::loopback(), world, |_, _| {}, |_| {});
