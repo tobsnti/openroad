@@ -76,6 +76,7 @@ pub struct ConsignmentListResponse {
     #[sro_packet(when = "result == 1")]
     pub count: Option<u8>,
     #[sro_packet(list_type = "by-size-field", size_field = "count.unwrap_or(0)")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub listings: Vec<ConsignmentListing>,
     #[sro_packet(when = "result == 2")]
     pub error: Option<u16>,
@@ -111,6 +112,7 @@ pub struct ConsignmentRegisterResponse {
     #[sro_packet(when = "result == 1")]
     pub item_count: Option<u8>,
     #[sro_packet(list_type = "by-size-field", size_field = "item_count.unwrap_or(0)")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub listings: Vec<ConsignmentRegisteredItem>,
     /// `ConsignmentErrorCodes` (a `u16`; the wiki enumerates the values against
     /// client disassembly addresses). Kept raw so an unlisted code is not fatal.

@@ -260,7 +260,9 @@ pub struct PartyData {
     pub setup: Option<u8>,
     #[sro_packet(when = "presence & 0x02 != 0")]
     pub member_count: Option<u8>,
+    /// At most 8 in the original `[F OpenVSRO, e404152d5]`.
     #[sro_packet(list_type = "by-size-field", size_field = "member_count.unwrap_or(0)")]
+    #[sro_packet(max = none, reason = "s2c: another server may allow more")]
     pub members: Vec<PartyMemberCore>,
 }
 
@@ -519,7 +521,10 @@ pub struct PartyMatchListPage {
     pub page_count: u8,
     pub page_index: u8,
     pub party_count: u8,
+    /// At most 24 in the original: 23 a page, and the asker's own party
+    /// before them `[F OpenVSRO, e404152d5]`.
     #[sro_packet(list_type = "by-size-field", size_field = "party_count")]
+    #[sro_packet(max = none, reason = "s2c: another server may allow more")]
     pub parties: Vec<PartyMatchEntry>,
 }
 

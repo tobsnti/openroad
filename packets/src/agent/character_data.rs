@@ -140,12 +140,15 @@ pub struct EquipmentData {
     pub opt_level: u8,
     pub variance: u64,
     pub durability: u32,
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub mag_params: Vec<MagicParam>,
     /// Binding-option tag, `1` = sockets.
     pub socket_tag: u8,
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub sockets: Vec<BindingOption>,
     /// Binding-option tag, `2` = advanced elixirs.
     pub elixir_tag: u8,
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub adv_elixirs: Vec<BindingOption>,
 }
 
@@ -376,9 +379,11 @@ pub struct KnownSkill {
 pub struct MasterySkillSection {
     pub unk_begin: u8,
     #[sro_packet(list_type = "break")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub masteries: Vec<Mastery>,
     pub unk_mid: u8,
     #[sro_packet(list_type = "break")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub skills: Vec<KnownSkill>,
 }
 
@@ -389,6 +394,7 @@ pub struct MasterySkillSection {
 pub struct QuestSection {
     pub completed_count: u16,
     #[sro_packet(list_type = "by-size-field", size_field = "completed_count")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub completed: Vec<u32>,
     pub active_count: u8,
 }
@@ -542,6 +548,7 @@ pub struct EntityState {
     pub walk_speed: f32,
     pub run_speed: f32,
     pub hwan_speed: f32,
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub buffs: Vec<ActiveBuff>,
 }
 
@@ -622,17 +629,20 @@ pub struct PlayerExtras {
     pub jid: u32,
     pub gm: bool,
     pub activation_flag: u8,
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub hotkeys: Vec<Hotkey>,
     pub auto_hp: u16,
     pub auto_mp: u16,
     pub auto_universal: u16,
     pub auto_potion_delay: u8,
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub blocked_whispers: Vec<String>,
     pub unk_u32: u32,
     /// A count-prefixed list of `u32`: the original reads a `u8` count and that
     /// many four-byte values here `[V original handler]`; what they are is
     /// `[U]`. Read as one byte, a count of 0 — all 243 captured records — is
     /// right, and any other left the values unread.
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub unk_list: Vec<u32>,
 }
 

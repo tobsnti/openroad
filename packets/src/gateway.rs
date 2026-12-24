@@ -104,6 +104,7 @@ pub struct NoticeRequest {
 /// `0x6104`.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct NoticeResponse {
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub notices: Vec<Notice>,
 }
 
@@ -133,6 +134,7 @@ pub struct ShardListRequest;
 /// the packet ends there — there is no success flag and no error code.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct ShardListPingResponse {
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub farms: Vec<Farm>,
 }
 
@@ -150,8 +152,10 @@ pub struct ShardListPingRequest;
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug)]
 pub struct ShardListResponse {
     #[sro_packet(list_type = "has-more")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub farms: Vec<FarmDetails>,
     #[sro_packet(list_type = "has-more")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub shards: Vec<Shard>,
 }
 

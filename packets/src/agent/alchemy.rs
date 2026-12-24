@@ -32,6 +32,11 @@ use sro_macro::SerializationError;
 use sro_macro::Serialize;
 use sro_macro_derive::*;
 
+/// The most slots an alchemy request names. It takes items from the bag alone:
+/// the original refuses a slot outside 13 to 111 `[F OpenVSRO, e404152d5]`,
+/// which leaves 99, and a request names each once.
+pub const ALCHEMY_MAX_SLOTS: usize = 99;
+
 /// 0x7157 — client → server "dismantle these inventory slots".
 ///
 /// `{u8 SlotCount, u8[] Slots}` (`AGENT_ALCHEMY_DISMANTLE.md:1-18`, the
@@ -41,6 +46,7 @@ use sro_macro_derive::*;
 pub struct AlchemyDismantleRequest {
     pub slot_count: u8,
     #[sro_packet(list_type = "by-size-field", size_field = "slot_count")]
+    #[sro_packet(max = ALCHEMY_MAX_SLOTS)]
     pub slots: Vec<u8>,
 }
 
@@ -113,7 +119,7 @@ impl TryFrom<Bytes> for Alchemy7155Request {
             {
                 Ok(Alchemy7155Request::Slots {
                     alchemy_type: *alchemy_type,
-                    slots: slots.to_vec(),
+                    slots: bounded_slots(slots)?,
                 })
             }
             _ => Ok(Alchemy7155Request::Unknown { raw: value }),
@@ -267,7 +273,18 @@ fn read_fuse_body(value: &Bytes, expected_selector: u8) -> Result<Vec<u8>, Seria
     if count as usize != rest.len() {
         return Err(short_packet());
     }
-    Ok(rest.to_vec())
+    bounded_slots(rest)
+}
+
+/// The slots of a request, refused above [`ALCHEMY_MAX_SLOTS`].
+fn bounded_slots(slots: &[u8]) -> Result<Vec<u8>, SerializationError> {
+    if slots.len() > ALCHEMY_MAX_SLOTS {
+        return Err(SerializationError::TooManyEntries {
+            list: "slots",
+            max: ALCHEMY_MAX_SLOTS,
+        });
+    }
+    Ok(slots.to_vec())
 }
 
 /// Anything whose first byte is not the tag is a cancel to the server, and the

@@ -21,7 +21,9 @@ use crate::plugins::net::gateway::plugin::GatewayPlugin;
 use crate::plugins::net::packet_dump::PacketDump;
 use crate::plugins::net::unread::report_unread;
 use sro_net::frame::SilkroadFrame;
-use sro_net::stream::{flush_pending, next_packet, read_available, FrameStep, ReadEnd};
+use sro_net::stream::{
+    flush_pending, next_packet, read_available, FrameStep, ReadEnd, MASSIVE_LIMIT,
+};
 
 #[derive(Resource)]
 pub struct KeepAliveTimer {
@@ -241,7 +243,7 @@ fn receive_packets(
         // Everything the socket holds is taken first and dispatched before a
         // close or an error is acted on: frames the server sent right before
         // closing still count.
-        let read = read_available(&mut *stream, &mut conn.read_buf);
+        let mut read = read_available(&mut *stream, &mut conn.read_buf);
         // Drain every complete frame off the front of the accumulator. The
         // server packs the post-join burst (character-data begin/body/end,
         // celestial, ...) back-to-back and a read can end mid-frame; carrying
@@ -277,6 +279,12 @@ fn receive_packets(
                         conn.read_buf.len() - consumed
                     );
                     consumed = conn.read_buf.len();
+                    break;
+                }
+                FrameStep::TooLong { opcode } => {
+                    read = Err(std::io::Error::other(format!(
+                        "the parts of {opcode:#06X} add up to more than {MASSIVE_LIMIT} bytes"
+                    )));
                     break;
                 }
             }
