@@ -301,10 +301,10 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7025` | ChatRequest | C→S | wired |  |
-| `0xB025` | ChatResponse | S→C | wired |  |
+| `0x7025` | ChatRequest | C→S | wired | channel and a running index; a whisper (type 2) names its receiver before the text |
+| `0xB025` | ChatResponse | S→C | wired | the refusals [F OpenVSRO, e404152d5]: 3 no character of that very name is in the game, `0x2007` an empty whisper, 5 no stall, `0x200A` no party, `0x200B` no guild, `0x200D` silenced (`0x302D`) |
 | `0x3026` | ChatUpdate | S→C | wired |  |
-| `0x302D` | ChatRestriction | S→C | wired |  |
+| `0x302D` | ChatRestriction | S→C | wired | `{10}` in place of the `0xB025` for the fourth line within 4 s or the sixth within 10 s in the local channel; nothing more is heard there for these 10 s [F OpenVSRO, e404152d5]. In no capture |
 
 ## Inventory & equipment
 

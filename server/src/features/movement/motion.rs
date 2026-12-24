@@ -59,10 +59,10 @@ const CHANGE_STEPS: u64 = STEPS_PER_SECOND * 3 / 2;
 
 /// The characters that ever sat or walked since they came, by their uid.
 #[derive(Default)]
-struct Habits(BTreeMap<u32, Habit>);
+pub(super) struct Habits(pub(super) BTreeMap<u32, Habit>);
 
 #[derive(Clone, Copy, Default)]
-struct Habit {
+pub(super) struct Habit {
     /// It walks where it goes, and does not run.
     walks: bool,
     /// It sits, or sits down.

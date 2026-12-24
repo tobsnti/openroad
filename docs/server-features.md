@@ -339,6 +339,10 @@ r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<Sess
   frame before its 0x3012. `world.players()` gives only characters in the game.
 - An `Err` is the code the speaker is told where it may not speak (0xB025 `{2, code}`),
   such as 0x200A without a party.
+- The line itself is the chat's: it cuts what is longer than 128 characters.
+
+The local channel and the whisper are the chat's own. Who says too much in the local
+channel is not heard there for 10 s (`server/src/features/chat/flood.rs`).
 
 ## Tests
 

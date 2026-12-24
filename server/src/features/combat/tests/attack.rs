@@ -2,8 +2,8 @@
 //! swings do to a monster.
 
 use packets::agent::ingame::{
-    ActionKind, EntityBarsUpdate, HitEffect, ObjectActionRequest, ObjectActionResponse,
-    ObjectActionUpdate, STATE_KIND_COMBAT,
+    ActionKind, CharacterActionRequest, EntityBarsUpdate, HitEffect, ObjectActionRequest,
+    ObjectActionResponse, ObjectActionUpdate, STATE_KIND_COMBAT,
 };
 use packets::agent::prelude::{MovementResponse, SelectEntityRequest};
 use packets::Packet;
@@ -229,26 +229,31 @@ fn a_cancel_during_a_swing_ends_the_attack() {
 
 /// A Mangnyang 200 units south: Hero is answered `01 01`, told where it walks,
 /// a unit inside reach of it (the sword's 6 and 10 for the bodies), and swings
-/// when it gets there, at its run speed (50 units a second).
+/// when it gets there, at its run speed (50 units a second) or its walk speed
+/// (16), as it goes.
 #[test]
-fn an_attacker_walks_into_reach_first() {
+fn an_attacker_goes_into_reach_first() {
     let south = "1933\t25000\t969.0\t0.0\t1219.0\r\n";
-    let (mut world, s, hero, mob) = against(arena(south), hero());
-    send(&mut world, s, attack(mob));
-    assert_eq!(frames(&mut world, s), [(0xB074, vec![1, 1])]);
-    steps(&mut world, 1);
-    let walks = MovementResponse {
-        unique_id: hero,
-        has_destination: true,
-        region: REGION,
-        x: 969,
-        y: 0,
-        z: 1219 + 15,
-        angle: 0,
-    };
-    assert_eq!(frames(&mut world, s), [wire(walks)]);
-    steps(&mut world, (185.0f32 / 50.0 * 30.0).ceil() as u64);
-    assert_eq!(opcodes(&frames(&mut world, s)), [0xB070, 0x30BF]);
+    for (walking, speed) in [(false, 50.0), (true, 16.0)] {
+        let (mut world, s, hero, mob) = against(arena(south), hero());
+        send(&mut world, s, CharacterActionRequest::gait(walking));
+        frames(&mut world, s);
+        send(&mut world, s, attack(mob));
+        assert_eq!(frames(&mut world, s), [(0xB074, vec![1, 1])]);
+        steps(&mut world, 1);
+        let goes = MovementResponse {
+            unique_id: hero,
+            has_destination: true,
+            region: REGION,
+            x: 969,
+            y: 0,
+            z: 1219 + 15,
+            angle: 0,
+        };
+        assert_eq!(frames(&mut world, s), [wire(goes)]);
+        steps(&mut world, (185.0f32 / speed * 30.0).ceil() as u64);
+        assert_eq!(opcodes(&frames(&mut world, s)), [0xB070, 0x30BF]);
+    }
 }
 
 /// A request for a second Mangnyang during a swing at the first waits behind
