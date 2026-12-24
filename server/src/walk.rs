@@ -2,6 +2,8 @@
 //! so it runs in world coordinates (`packets::region`). A dungeon has none: its
 //! coordinates are its own, outside the region grid.
 
+use std::f32::consts::TAU;
+
 use packets::region::{region_id, sector, REGION_SIZE};
 
 use crate::store::Position;
@@ -83,6 +85,14 @@ pub(crate) fn in_region(world: Point) -> (u16, Point) {
 pub(crate) fn distance(a: Position, b: Position) -> f32 {
     let (a, b) = (in_world(a), in_world(b));
     (b.x - a.x).hypot(b.z - a.z)
+}
+
+/// The heading of a way from `from` to `to`, a full circle being 65,536: 0
+/// looks along x, a quarter along z (326 of 326 halts on a way)
+/// [V capture, peer vSRO].
+pub(crate) fn heading(from: Point, to: Point) -> u16 {
+    let turn = (to.z - from.z).atan2(to.x - from.x) / TAU;
+    (turn.rem_euclid(1.0) * 65_536.0) as u16
 }
 
 /// Where a straight way from `here` ends `short` units before `there`.

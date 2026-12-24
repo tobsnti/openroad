@@ -12,7 +12,7 @@ use super::{distance, hero};
 use crate::features::testing::fight::{armed, attack, lair, over};
 use crate::features::testing::{character, frames, send, shard, REGION};
 use crate::store::Character;
-use crate::walk::in_world;
+use crate::walk::{in_world, Point};
 use crate::world::{SessionId, World};
 
 /// The Mangnyang 10 units east of Hero.
@@ -198,11 +198,35 @@ fn a_monster_runs_after_who_hurt_it() {
     let ran = way[0].0;
     assert_eq!(gaits, [(ran, mob, 22), (ran, mob, MOTION_STATE_RUN)]);
     let &(last, to) = way.last().unwrap();
-    assert_eq!(to, 669 + 16);
+    assert_eq!(to, 669 + 14, "at 22.5 degrees");
     assert!(last < blows[0], "{way:?} {blows:?}");
     let here = in_world(world.monster(mob).unwrap().position);
     let there = in_world(world.player(hero).unwrap().character.position);
     assert!((distance(here, there) - 16.0).abs() < 0.1, "{here:?}");
+}
+
+/// Three Mangnyangs in one spot run after Hero and stop around him, each 12.2
+/// units from the next: their bodies do not overlap.
+#[test]
+fn monsters_from_one_side_stand_apart() {
+    let (mut world, cast) = shard(lair(&BESIDE.repeat(3), "0"), |_| {}, vec![hero()]);
+    let (s, hero) = cast[0];
+    let mobs: Vec<u32> = world.monsters().map(|(uid, _)| uid).collect();
+    for mob in &mobs {
+        world.hurt(hero, *mob, 1);
+    }
+    walk_to(&mut world, s, REGION, 669);
+    over(&mut world, s, 450);
+    let there = in_world(world.player(hero).unwrap().character.position);
+    let at: Vec<Point> = mobs
+        .iter()
+        .map(|mob| in_world(world.monster(*mob).unwrap().position))
+        .collect();
+    for (n, mob) in at.iter().enumerate() {
+        assert!((distance(*mob, there) - 16.0).abs() < 0.1, "{at:?}");
+        let apart = |other: &Point| distance(*mob, *other) > 12.0;
+        assert!(at[..n].iter().all(apart), "{at:?}");
+    }
 }
 
 /// Hero walks 1,500 units away, 50 a second. After 17 s, when the Mangnyang has

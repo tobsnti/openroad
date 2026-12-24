@@ -307,8 +307,8 @@ impl World {
     }
 
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at
-    /// `speed`; the clients that know it are told where (0xB021), as for a
-    /// character (4417 of 18164 monster moves carry no start position)
+    /// `speed`, facing there; the clients that know it are told where (0xB021),
+    /// as for a character (4417 of 18164 monster moves carry no start position)
     /// [V capture, peer vSRO]. False when there is no such monster, or it
     /// stands in a dungeon, whose coordinates are outside the region grid.
     pub fn walk_monster(&mut self, uid: u32, to: Point, speed: f32) -> bool {
@@ -320,6 +320,7 @@ impl World {
             return false;
         }
         let from = walk::in_world(at);
+        monster.position.heading = walk::heading(from, to);
         monster.walk = Some(Walk {
             from,
             to,
