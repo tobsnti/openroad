@@ -97,7 +97,9 @@ the character's unique id while `world.player(uid)` still has the character, and
 | `None` | is gone: its session ended by a disconnect, a logout or an overflow | gets nothing any more |
 
 What the function changes of the character is stored with it. A session can also end on
-the way into the game, so the function has to take a unique id it does not know.
+the way into the game, so the function has to take a unique id it does not know. A party
+keeps its member through a teleport and loses it with the session
+(`server/src/features/party/roster.rs`).
 
 ## Asking another player
 

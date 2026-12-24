@@ -3,6 +3,7 @@
 //! not with it.
 
 mod login;
+mod party;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -28,6 +29,7 @@ fn register(r: &mut Registrar) {
     login::register(r);
     movement::register(r);
     npc::register(r);
+    party::register(r);
     progress::register(r);
     question::register(r);
     scroll::register(r);
