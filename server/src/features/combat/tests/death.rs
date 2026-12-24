@@ -69,6 +69,16 @@ fn a_killed_character_dies_as_on_the_vsro_server() {
     assert!(!kill(&mut world, hero));
 }
 
+/// Who dies outside a fight is not told that one is over: the original tells
+/// only what changes [F OpenVSRO, e404152d5]. Each captured death ended a fight
+/// (`packet_dump/0x30bf.log:87-110`).
+#[test]
+fn a_death_outside_a_fight_ends_none() {
+    let (mut world, _, b, hero) = entered();
+    assert!(kill(&mut world, hero));
+    assert_eq!(frames(&mut world, b), [(0x30BF, of(hero, &[0, 2]))]);
+}
+
 /// Hero, level 17 with 35 EXP, dies of a Mangnyang's blow. He loses 3,235 EXP,
 /// which his client is told as the vSRO server told it (`0x3056.log`, 2026-08-11
 /// 09:45:51), and so falls to level 16 and is told his new values (0x303D).
