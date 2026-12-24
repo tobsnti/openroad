@@ -31,6 +31,7 @@ use crate::world::{Phase, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(get_up, Phases::GAME);
+    r.on_enter(arrived);
 }
 
 /// The cause the vSRO server named at all six captured deaths; what the byte
@@ -114,7 +115,7 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
 /// The client of a risen character has loaded the world (0x3012): whoever
 /// sees the character is told it lives (life state 1) and is untouchable
 /// (body state 2).
-pub(crate) fn arrived(world: &mut World, uid: u32) {
+fn arrived(world: &mut World, uid: u32) {
     let until = world.steps() + UNTOUCHABLE_STEPS;
     let Some(player) = world.player_mut(uid).filter(|p| p.rising) else {
         return;

@@ -103,7 +103,13 @@ struct Countdowns(BTreeMap<u32, u64>);
   as `world.scroll_works(uid)`, and does not read the fields of `Player`. The comment of
   such a function names who uses it.
 
-## When a character leaves
+## When a character comes or leaves
+
+A module that has something to do for a character that comes into the game registers a
+function with `on_enter`. It gets the character's unique id after its client has loaded the
+world (0x3012), at the login and after every teleport. The character is in the game by
+then, and its client was sent what stands around it and gets what the function sends. A
+risen character lives again there (`server/src/death.rs`).
 
 A module that keeps something for a character registers a function with `on_leave`. It gets
 the character's unique id while `world.player(uid)` still has the character, and

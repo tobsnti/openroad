@@ -591,6 +591,13 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `uid` has come into the game
+    /// ([`Registrar::on_enter`]).
+    pub(crate) fn entered(&mut self, uid: u32) {
+        let registrar = Arc::clone(&self.registrar);
+        registrar.run_enters(self, uid);
+    }
+
     /// Tells the modules that the character `uid` leaves the world, before it
     /// does ([`Registrar::on_leave`]).
     pub(crate) fn leave(&mut self, uid: u32) {

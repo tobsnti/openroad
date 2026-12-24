@@ -42,13 +42,14 @@ pub struct Registrar {
     /// By opcode, and by sub-kind where the modules share the opcode.
     handlers: BTreeMap<(u16, Option<u8>), Box<Run>>,
     timers: Vec<(Stage, Timer)>,
-    leaves: Vec<Leave>,
+    enters: Vec<Hook>,
+    leaves: Vec<Hook>,
     states: Vec<fn(&mut States)>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
 type Timer = fn(&mut World);
-type Leave = fn(&mut World, u32);
+type Hook = fn(&mut World, u32);
 
 /// What is left to do for a frame once its handler ran.
 pub(crate) struct Outcome {
@@ -131,6 +132,14 @@ impl Registrar {
         self.timers.push((stage, timer));
     }
 
+    /// Calls `hook` with the unique id of a character that comes into the game,
+    /// at its login and after every teleport. Its client has loaded the world
+    /// (0x3012), was sent its values and what stands around it, and gets what
+    /// the hook sends. No order is promised between the hooks.
+    pub fn on_enter(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.enters.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character that leaves the world,
     /// while [`World::player`] still has it. There are two ways to leave, and
     /// [`World::session_of`] tells them apart:
@@ -176,6 +185,12 @@ impl Registrar {
     pub(crate) fn run_timers(&self, world: &mut World, stage: Stage) {
         for (_, timer) in self.timers.iter().filter(|(at, _)| *at == stage) {
             timer(world);
+        }
+    }
+
+    pub(crate) fn run_enters(&self, world: &mut World, uid: u32) {
+        for hook in &self.enters {
+            hook(world, uid);
         }
     }
 

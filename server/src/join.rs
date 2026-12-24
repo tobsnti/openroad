@@ -25,7 +25,6 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::clock::{game_time, server_time};
-use crate::death;
 use crate::progress;
 use crate::refdata::{CharacterRef, RefData};
 use crate::registrar::{Phases, Registrar};
@@ -147,7 +146,7 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
         world.send(session, Packet::CharacterStatsUpdate(values));
     }
     sight::update(world, uid);
-    death::arrived(world, uid);
+    world.entered(uid);
     world.report(Event::Joined { session, uid });
     Ok(())
 }
