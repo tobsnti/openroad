@@ -3,6 +3,7 @@ mod death;
 mod kill;
 mod recovery;
 mod skill;
+mod stance;
 mod wear;
 
 use crate::features::testing::character;

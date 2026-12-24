@@ -9,6 +9,7 @@
 //! after a kill) [V capture, peer vSRO].
 
 use super::level::gain;
+use crate::features::combat::api as combat;
 use crate::features::party::api as party;
 use crate::refdata::MonsterRef;
 use crate::registrar::Registrar;
@@ -49,6 +50,9 @@ fn killed(world: &mut World, uid: u32) {
     }
     // Only now, for a level-up would change the shares of the others.
     for (gainer, exp, sp_exp) in gains {
+        if party::shares_exp_in(world, gainer).is_some() {
+            combat::engage(world, gainer);
+        }
         gain(world, gainer, uid, exp, sp_exp);
     }
 }

@@ -144,6 +144,6 @@ fn what_the_armour_loses_is_told_before_the_hp() {
             0 => &[0xB070],
             _ => &[0xB070, 0xB071],
         };
-        assert_eq!(seen, [blow, &[0x3052, 0x3057]].concat());
+        assert_eq!(seen, [blow, &[0x30BF, 0x3052, 0x3057]].concat());
     }
 }

@@ -76,6 +76,8 @@ pub struct MonsterRef {
     pub level: u8,
     /// What killing it gives (ExpToGive), 0 for a row without.
     pub exp: u32,
+    /// What it regains every 4 s (MaxContain), 0 for a row without.
+    pub regeneration: u32,
     /// Walk and run speed in world units per second, 0 for a monster that
     /// does not move.
     pub walk_speed: f32,
@@ -601,6 +603,7 @@ fn monster(row: &CharacterDataRow) -> Option<MonsterRef> {
         rarity: row.rarity(),
         level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
         exp: row.exp_to_give().unwrap_or(0),
+        regeneration: row.regeneration().unwrap_or(0),
         walk_speed: row.walk_speed().unwrap_or(0.0),
         run_speed: row.run_speed().unwrap_or(0.0),
         radius: row.radius() as f32,
