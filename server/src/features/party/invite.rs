@@ -13,7 +13,9 @@ use packets::agent::party::{
 };
 use packets::Packet;
 
-use super::roster::{self, party_of};
+use super::codes::*;
+use super::roster::{self, party_of, MIN_LEVEL};
+use super::{asked, board};
 use crate::question::{self, End, Question};
 use crate::registrar::{Phases, Registrar};
 use crate::walk::distance;
@@ -24,31 +26,8 @@ pub(super) fn register(r: &mut Registrar) {
     r.handle(invite, Phases::GAME);
 }
 
-/// The lowest level that founds a party [F OpenVSRO, 3fd41c714].
-const MIN_LEVEL: u8 = 5;
 /// How far the target may stand [F OpenVSRO, 3fd41c714].
 const REACH: f32 = 600.0;
-
-// The codes of `{2, code}` [F OpenVSRO, 3fd41c714]; most are named after the
-// client's text keys for them.
-/// The uid is not one the client was shown.
-const UNKNOWN_TARGET: u16 = 0;
-/// The uid is not a player's.
-const INVALID_TARGET: u16 = 3;
-const TOO_FAR: u16 = 4;
-/// The target trades.
-const BUSY: u16 = 0x2C06;
-const TOO_LOW_CREATOR_LEVEL: u16 = 0x2C0A;
-const CANT_FIND_PARTY: u16 = 0x2C0D;
-const CANT_FIND_CREATOR: u16 = 0x2C0E;
-const TIMEOUT: u16 = 0x2C10;
-const EXISTING_MEMBER: u16 = 0x2C12;
-/// The party is full, with shared experience and without.
-const FULL_SHARED: u16 = 0x2C13;
-const FULL: u16 = 0x2C14;
-const MEMBER_OF_ANOTHER_PARTY: u16 = 0x2C18;
-/// The target asks or is asked into a party already.
-const ALREADY_ASKED: u16 = 0x2C1F;
 
 /// 0x7060: found a party with the character `unique_id`; a refusal is 0xB060
 /// `{2, code}`. A request for oneself gets no answer [F OpenVSRO, 3fd41c714].
@@ -124,8 +103,8 @@ fn room(world: &World, number: u32) -> Result<(), u16> {
 
 /// Whether `target` may be asked into a party by the character `uid`, or why
 /// not: the client was not shown it, it is no player in the game, it stands
-/// too far, it is in a party, or it asks or is asked about a party or a trade.
-/// A dead one may be asked.
+/// too far, it is in a party or looks for one's members on the board, or it
+/// asks or is asked about a party or a trade. A dead one may be asked.
 fn free(world: &World, session: SessionId, uid: u32, target: u32) -> Result<(), u16> {
     if !world.knows(session, target) {
         return Err(UNKNOWN_TARGET);
@@ -145,6 +124,9 @@ fn free(world: &World, session: SessionId, uid: u32, target: u32) -> Result<(), 
         theirs if theirs == party(uid) => return Err(EXISTING_MEMBER),
         Some(_) => return Err(MEMBER_OF_ANOTHER_PARTY),
     }
+    if board::entry_of(world, target).is_some() {
+        return Err(HAS_ENTRY);
+    }
     if asked(world, target) {
         return Err(ALREADY_ASKED);
     }
@@ -154,21 +136,18 @@ fn free(world: &World, session: SessionId, uid: u32, target: u32) -> Result<(), 
     }
 }
 
-/// Whether the character `uid` founds a party or is asked into one.
-pub(super) fn asked(world: &World, uid: u32) -> bool {
-    question::busy_with(world, uid).any(|q| q.petition.is_party())
-}
-
 /// The end of a founding's question. Any answer byte but 0 is a yes and
 /// founds the party, as the original's server reads it [F OpenVSRO, 3fd41c714].
 fn founding_ended(world: &mut World, question: Question, end: End) {
-    match answer(world, &question, end) {
-        Ok(0) => refuse(world, &question, PARTY_CREATION_REFUSED),
-        Ok(_) => {
-            let setup = question.petition.setup.unwrap_or_default();
-            roster::found(world, question.asker(), question.target, setup);
+    let founded = answer(world, &question, end).and_then(|answer| {
+        if answer == 0 {
+            return Err(PARTY_CREATION_REFUSED);
         }
-        Err(code) => refuse(world, &question, code),
+        let setup = question.petition.setup.unwrap_or_default();
+        board::found(world, question.asker(), question.target, setup)
+    });
+    if let Err(code) = founded {
+        refuse(world, &question, code);
     }
 }
 

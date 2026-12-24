@@ -350,8 +350,9 @@ pub struct PartyKickRequest {
     pub join_id: u32,
 }
 
-/// 0x7069 — client → server: advertise a party in the match list. The second
-/// u32 is written 0 by both the original client and go-sro; its purpose is [U].
+/// 0x7069 — client → server: advertise a party in the match list. The original
+/// client writes both u32 as 0. The server sets them itself: the entry's number
+/// and the party's [F OpenVSRO, 3fd41c714].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PartyMatchCreationRequest {
     /// 0 when creating.
@@ -424,6 +425,8 @@ pub struct PartyMatchJoinNotify {
 }
 
 /// The advertised entry echoed back by 0xB069 and 0xB06A on success.
+/// `party_number` is the entry's number and `unknown` the party's, 0 for a
+/// character without one [F OpenVSRO, 3fd41c714].
 ///
 /// One type for both because the original delegates both handlers to the same
 /// reader, whose seven fields match go-sro's record exactly — which is what
@@ -481,8 +484,8 @@ pub struct PartyMatchDeleteResponse {
     pub error_code: Option<u16>,
 }
 
-/// One advertised party in the 0xB06C list. `race_type` is byte-exact against
-/// go-sro's `countryType` but its semantics (China/Europe?) are [U].
+/// One advertised party in the 0xB06C list. `race_type` is the country of its
+/// leader's model, 0 China and 1 Europe [F OpenVSRO, 3fd41c714].
 #[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PartyMatchEntry {
     pub number: u32,

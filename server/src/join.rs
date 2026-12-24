@@ -12,7 +12,6 @@
 //! vSRO records [V capture, peer vSRO], each value marked where it is set.
 
 use std::slice;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::BytesMut;
 use packets::agent::character_data::{
@@ -27,7 +26,7 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use crate::clock::{game_time, server_time};
+use crate::clock::{game_time, server_time, unix_now};
 use crate::refdata::{CharacterRef, RefData};
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
@@ -260,12 +259,9 @@ fn record(
     account: AccountId,
     refdata: &RefData,
 ) -> ParsedCharacterInfo {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
     let at = c.position;
     let stats = CharacterStats {
-        server_time: server_time(now),
+        server_time: server_time(unix_now()),
         ref_id: c.ref_id,
         scale: c.scale,
         level: c.level,
