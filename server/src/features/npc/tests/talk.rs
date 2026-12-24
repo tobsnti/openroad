@@ -87,6 +87,32 @@ fn a_talk_ends_with_its_close_or_a_teleport() {
     assert!(!talks_about(&world, again, smith, 1));
 }
 
+/// An open menu refuses every other talk with 0x1C0B until its close. A client
+/// closes first: none of 37 captured talks began before the last one had ended
+/// [V capture, peer vSRO].
+#[test]
+fn a_menu_refuses_another_talk_until_its_close() {
+    let mut refdata = RefData::default();
+    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
+    refdata.add_npcs(NPCPOS).unwrap();
+    let hero = character("Hero", 350.0, 1419.0);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, unique_id) = (cast[0].0, npc(&world, 2003));
+    let mut ask = |packet: Packet| {
+        send(&mut world, s, packet);
+        frames(&mut world, s)
+    };
+    let talk = TalkRequest {
+        unique_id,
+        talk_flag: 1,
+    };
+    let agreed = [(0xB046, vec![1, 1])];
+    assert_eq!(ask(talk.clone().into()), agreed);
+    assert_eq!(ask(talk.clone().into()), [(0xB046, vec![2, 0x0B, 0x1C])]);
+    ask(CloseTalkRequest { unique_id }.into());
+    assert_eq!(ask(talk.into()), agreed);
+}
+
 /// How the vSRO server answers a close (0x704B, 73 of 74 answers): a menu that
 /// closes leaves the selection before it, which the next close ends; a talk
 /// (option 2) takes the selection along. With nothing left it is 0x1C0D.
