@@ -64,7 +64,7 @@ fn model_rows(refdata: &mut RefData) {
     }
     refdata.add_fortresses(
         "1\t1\tFORTRESS_JANGAN\t?\tSN_FORTRESS_JANGAN\tGATE_CH\t0\t300\t30\t25\t63\t1000000\tetc\\fort_jangan.ddj\tNPC_CH_FORTRESS_OFFICIAL",
-    );
+    ).unwrap();
 }
 
 fn hero() -> Character {
@@ -123,7 +123,7 @@ fn seeded_with(refdata: RefData, seed: u64) -> (World, Arc<MemoryStore>) {
 fn refdata() -> RefData {
     let mut refdata = hero_model();
     model_rows(&mut refdata);
-    refdata.add_npcs(NPCPOS);
+    refdata.add_npcs(NPCPOS).unwrap();
     refdata
 }
 
@@ -199,7 +199,7 @@ fn monsters_at(npcpos: &str) -> (World, Arc<MemoryStore>) {
 fn monster_data(npcpos: &str) -> RefData {
     let mut refdata = hero_model();
     refdata.add_characters(&monster_rows());
-    refdata.add_npcs(npcpos);
+    refdata.add_npcs(npcpos).unwrap();
     refdata
 }
 
@@ -1068,7 +1068,9 @@ fn blocker(br: &str) -> (World, SessionId, u32) {
         (76, br),
     ];
     refdata.add_characters(&row(80, &[&model[..], &values[..]].concat()));
-    refdata.add_npcs("3809\t25000\t979.0\t0.0\t1419.0\r\n");
+    refdata
+        .add_npcs("3809\t25000\t979.0\t0.0\t1419.0\r\n")
+        .unwrap();
     let mut shard = armed(refdata, hero());
     let (s, _) = enter(&mut shard);
     let mut world = shard.0;
@@ -1948,7 +1950,7 @@ fn a_kill_gives_exp_and_sp_exp_and_400_sp_exp_make_a_skill_point() {
         ..hero()
     };
     let mut refdata = monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n");
-    refdata.add_levels(LEVELS);
+    refdata.add_levels(LEVELS).unwrap();
     let mut shard = armed(refdata, hero);
     let (s, uid) = enter(&mut shard);
     let world = &mut shard.0;
@@ -1991,7 +1993,7 @@ fn whoever_hurt_a_monster_gains_for_its_share() {
         ..hero()
     };
     let mut refdata = monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n");
-    refdata.add_levels(LEVELS);
+    refdata.add_levels(LEVELS).unwrap();
     let heroes = vec![("a", at("Hero", 969.0)), ("b", at("Second", 989.0))];
     let mut shard = armed_all(refdata, heroes);
     let (a, _) = enter_as(&mut shard, "a", "Hero");
@@ -2034,7 +2036,7 @@ fn a_kill_past_the_levels_need_raises_the_level() {
         ..hero()
     };
     let mut refdata = monster_data("1933\t25000\t979.0\t0.0\t1419.0\r\n");
-    refdata.add_levels(LEVELS);
+    refdata.add_levels(LEVELS).unwrap();
     let mut shard = armed(refdata, hero);
     let (s, uid) = enter(&mut shard);
     let world = &mut shard.0;
@@ -2605,7 +2607,9 @@ fn potion_seller() -> RefData {
         "2".into(),
     );
     refdata.add_characters(&npc_row.join("\t"));
-    refdata.add_npcs("2005\t25000\t990.0\t0.0\t1419.0\r\n");
+    refdata
+        .add_npcs("2005\t25000\t990.0\t0.0\t1419.0\r\n")
+        .unwrap();
     let potion = [(1, "11"), (2, "ITEM_ETC_MP_POTION_01"), (9, "3"), (10, "3")];
     refdata.add_items(&row(
         160,

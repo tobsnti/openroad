@@ -1452,9 +1452,9 @@ mod tests {
     /// the data really holds, not a shape this test invented.
     #[test]
     fn a_position_resolves_to_the_npc_name_its_own_tables_hold() {
-        let positions = ClientNpcPos(Some(NpcPositions::parse(
-            "2003\t25000\t332.73001\t0.0\t1406.7\r\n",
-        )));
+        let positions = ClientNpcPos(Some(
+            NpcPositions::parse("2003\t25000\t332.73001\t0.0\t1406.7\r\n").unwrap(),
+        ));
         let mut row = vec![String::new(); 60];
         row[2] = "NPC_CH_SMITH".to_string();
         row[5] = "SN_NPC_CH_SMITH".to_string();
