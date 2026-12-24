@@ -89,4 +89,5 @@ struct Countdowns(BTreeMap<u32, u64>);
 
 A test needs no socket: it gives the world a frame with `World::receive`, lets time pass
 with `World::step` and looks at the answers with `World::take_frames`
-(`server/src/features/login/tests.rs`).
+(`server/src/features/login/tests.rs`). `server/src/features/testing.rs` has a world with
+characters in the game, for a test of several players.

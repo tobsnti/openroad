@@ -3,6 +3,8 @@
 //! not with it.
 
 mod login;
+#[cfg(test)]
+pub(crate) mod testing;
 
 use std::sync::Arc;
 
