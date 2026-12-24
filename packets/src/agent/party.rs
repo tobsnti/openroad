@@ -99,13 +99,18 @@ impl PartySetup {
     }
 }
 
-/// One byte packing both bars in 10% steps (`SRPartyMember.cs:14-15`).
+/// One byte packing both bars in 10% steps (`SRPartyMember.cs:14-15`), HP in
+/// the low half. HP counts from one, so that 0 is dead and 11 is full; the
+/// original client takes the one off before it draws the bar
+/// [F OpenVSRO, 3fd41c714]. The vSRO server counts it from zero for a member
+/// that comes in, so that one is drawn at 90 % until its HP change
+/// [V capture, peer vSRO: 35 records with 0xAA, 30 changes up to 0xAB].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PartyHpMp(pub u8);
 
 impl PartyHpMp {
     pub fn hp_percent(&self) -> u8 {
-        (self.0 & 0x0F) * 10
+        (self.0 & 0x0F).saturating_sub(1) * 10
     }
 
     pub fn mp_percent(&self) -> u8 {
@@ -732,7 +737,7 @@ mod tests {
         assert_eq!(decoded.name.as_deref(), Some("Ax"));
         assert_eq!(decoded.model_id, Some(1907));
         assert_eq!(decoded.level, Some(40));
-        assert_eq!(decoded.hp_mp().unwrap().hp_percent(), 100);
+        assert_eq!(decoded.hp_mp().unwrap().hp_percent(), 90);
         assert_eq!(decoded.hp_mp().unwrap().mp_percent(), 30);
         assert_eq!(
             decoded.position_world,
