@@ -10,7 +10,7 @@ use super::state::Trades;
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{arena, armed, attack};
 use crate::features::testing::{
-    character, enter, frames, opcodes, row, send, shard, steps, teleport,
+    character, enter, frames, opcodes, row, send, shard, steps, teleport, unnumbered,
 };
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
@@ -50,11 +50,7 @@ pub(super) fn itemdata() -> RefData {
 }
 
 pub(super) fn item(slot: u8, ref_id: u32, count: u16) -> Item {
-    Item {
-        slot,
-        ref_id,
-        count,
-    }
+    Item::new(slot, ref_id, count)
 }
 
 fn with_bag(name: &str, gold: u64, filled: Range<u8>, held: &[Item]) -> Character {
@@ -246,8 +242,8 @@ fn a_trade_goes_byte_for_byte_as_at_the_vsro_server() {
         ",
     );
     let lies = |at, slot: u8| {
-        let mut bag = scene.character(at).bag.iter();
-        bag.find(|held| held.slot == slot).copied()
+        let bag = unnumbered(&scene.character(at).bag);
+        bag.into_iter().find(|held| held.slot == slot)
     };
     assert_eq!(lies(A, 46), Some(item(46, POTION, 1)));
     assert_eq!(lies(A, 47), Some(item(47, RARE_BLADE, 1)));
@@ -372,6 +368,25 @@ fn a_logout_and_a_party_keep_from_trading_as_at_the_vsro_server() {
         A< B081 02 1d18
         ",
     );
+}
+
+/// Who trades, or is asked to, is asked into no party and applies for none.
+#[test]
+fn who_trades_is_busy_to_a_party() {
+    for asked in ["A> 7081 {B}\nB< 3080 01 {A}", ASK] {
+        let mut scene = scene();
+        scene.play(asked);
+        scene.play(
+            "
+            C> 7060 {A} 00
+            C< B060 02 062c
+            C> 7060 {B} 00
+            C< B060 02 062c
+            B> 706D 01000000
+            B< B06D 02 062c
+            ",
+        );
+    }
 }
 
 /// What cannot go into an offer, and what else the offers do not allow. None

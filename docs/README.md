@@ -29,6 +29,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
 ## Server architecture
 - [`server-features.md`](server-features.md) — how a server module registers the client
   requests it acts on, its state and its timers
+- [`server-database.md`](server-database.md) — the PostgreSQL database that keeps the
+  accounts: making it, starting on it, backing it up and restoring it
 
 ## Network protocol
 - [`protocol/client-send-sites.md`](protocol/client-send-sites.md) — the 157 opcodes

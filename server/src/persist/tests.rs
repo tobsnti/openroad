@@ -7,7 +7,7 @@ use packets::agent::ingame::MovementRequest;
 use packets::Packet;
 
 use super::*;
-use crate::features::testing::{character, frames, log_in, send, shard, steps};
+use crate::features::testing::{character, frames, log_in, send, shard, steps, teleport};
 use crate::outbox;
 use crate::refdata::RefData;
 use crate::store::{Item, BAG_START};
@@ -76,7 +76,7 @@ fn an_action_is_one_change_set() {
     };
     let mut rows: Vec<&str> = changes.iter().map(|c| c.table.name).collect();
     rows.sort();
-    assert_eq!(rows, ["character_items", "characters", "counters"]);
+    assert_eq!(rows, ["characters", "counters", "counters", "items"]);
     for order in orders {
         order.run(&*disk.0).unwrap();
     }
@@ -87,11 +87,80 @@ fn an_action_is_one_change_set() {
 }
 
 fn potions(slot: u8, count: u16) -> Item {
-    Item {
-        slot,
-        ref_id: 4,
-        count,
-    }
+    Item::new(slot, 4, count)
+}
+
+/// A new item gets its serial number when the action ends, and keeps it in
+/// another's hands. What is split off a stack is a new item.
+#[test]
+fn an_item_keeps_its_serial_number() {
+    let (mut world, disk, [(_, ada), (_, bela)]) = two();
+    let bag = |world: &World, uid| {
+        let bag = world.player(uid).unwrap().character.bag.iter();
+        bag.map(|item| (item.serial, item.slot, item.count))
+            .collect::<Vec<_>>()
+    };
+    world.act(|world| {
+        change(world, ada, |c| {
+            c.bag = vec![potions(13, 50), potions(14, 9)]
+        })
+    });
+    assert_eq!(bag(&world, ada), [(1, 13, 50), (2, 14, 9)]);
+
+    world.act(|world| {
+        let mut hands_over = Vec::new();
+        change(world, ada, |c| {
+            hands_over.extend(c.bag.pop().map(|item| Item { slot: 20, ..item }));
+            hands_over.push(c.bag[0].split(21, 30));
+        });
+        change(world, bela, |c| c.bag = hands_over);
+    });
+    assert_eq!(bag(&world, ada), [(1, 13, 20)]);
+    assert_eq!(bag(&world, bela), [(2, 20, 9), (3, 21, 30)]);
+    disk.work_off(&mut world);
+    let stored = disk.0.characters(AccountId(2)).unwrap().remove(0);
+    assert_eq!(stored.bag, world.player(bela).unwrap().character.bag);
+    assert_eq!(Counters::read(&*disk.0).unwrap().last("item"), 3);
+}
+
+/// What goes from the bag into the storage is in one of the two at any time,
+/// under its number. The storage is the account's, whatever uid its character
+/// has.
+#[test]
+fn a_move_into_the_storage_is_one_change_set() {
+    let (mut world, disk, [(ada, uid), _]) = two();
+    world.act(|world| {
+        change(world, uid, |c| {
+            (c.gold, c.bag) = (500, vec![potions(13, 50)])
+        })
+    });
+    disk.work_off(&mut world);
+    world.act(|world| {
+        let mut items = Vec::new();
+        change(world, uid, |c| {
+            c.gold -= 200;
+            items.append(&mut c.bag);
+        });
+        let storage = world.storage_mut(uid).unwrap();
+        storage.gold += 200;
+        let items = items.into_iter();
+        storage
+            .items
+            .extend(items.map(|item| Item { slot: 0, ..item }));
+    });
+    assert_eq!(disk.work_off(&mut world), 1);
+    let stored = Storage {
+        gold: 200,
+        items: vec![Item {
+            serial: 1,
+            ..potions(0, 50)
+        }],
+    };
+    assert_eq!(disk.0.storage(ADA).unwrap(), stored);
+    assert_eq!((disk.ada().gold, disk.ada().bag), (300, Vec::new()));
+
+    let uid = teleport(&mut world, ada, 979.0, 1419.0);
+    assert_eq!(world.storage(uid), Some(&stored));
 }
 
 /// A walk writes nothing by itself. The place goes with the next change of the
@@ -201,6 +270,7 @@ fn a_client_may_leave_while_its_account_is_read() {
 #[test]
 fn a_change_set_is_what_all_the_rows_say() {
     let mut chance = fastrand::Rng::with_seed(7);
+    let mut counters = Counters::default();
     let mut was = character("Ada", 969.0, 1419.0);
     for _ in 0..500 {
         let mut now = was.clone();
@@ -220,6 +290,7 @@ fn a_change_set_is_what_all_the_rows_say() {
                 4 => now.skills.push(skill),
                 _ => now.masteries = vec![(257, chance.u8(1..9)), (258, chance.u8(1..3))],
             }
+            counters.number(now.items_mut());
         }
         let (mut before, mut after) = (Rows::default(), Rows::default());
         tables::add_change((&mut before, &mut after), ADA, &was, &now);
@@ -239,7 +310,7 @@ impl Store for Full {
     fn read(
         &self,
         _: &'static rows::Table,
-        _: Option<(&'static str, &rows::Value)>,
+        _: &[(&'static str, rows::Value)],
     ) -> Result<Vec<rows::Row>, String> {
         Ok(Vec::new())
     }

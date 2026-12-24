@@ -6,7 +6,7 @@
 
 use packets::agent::ingame::{
     InvitePetition, PartyInviteRequest, PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED,
-    PETITION_EXCHANGE, PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
+    PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
 };
 use packets::agent::party::{
     PartyCreateResponse, PartyCreationRequest, PartyInviteResponse, PartyJoinResponse,
@@ -121,9 +121,9 @@ fn free(world: &World, session: SessionId, uid: u32, target: u32) -> Result<(), 
     if asked(world, target) {
         return Err(ALREADY_ASKED);
     }
-    match question::busy_with(world, target).any(|q| q.petition.petition == PETITION_EXCHANGE) {
-        true => Err(BUSY),
-        false => Ok(()),
+    match world.occupation(target) {
+        0 => Ok(()),
+        _ => Err(BUSY),
     }
 }
 

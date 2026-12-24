@@ -15,44 +15,17 @@ use sro_textdata::itemdata::ItemData;
 use sro_textdata::spawn::SpawnTables;
 
 mod common;
-use common::item_row;
+use common::{item_row, level_10};
 
 const REGION: u16 = 25000;
 
 fn character(name: &str, region: u16) -> Character {
-    Character {
-        id: 0,
-        name: name.to_owned(),
-        ref_id: 1907,
-        scale: 0x22,
-        level: 10,
-        max_level: 10,
-        exp: 0,
-        skill_exp: 0,
-        gold: 0,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
-        hp: 1000,
-        mp: 1000,
-        inventory_size: 109,
-        masteries: Vec::new(),
-        skills: Vec::new(),
-        position: Position {
-            region,
-            x: 969.0,
-            y: 0.0,
-            z: 1419.0,
-            heading: 0,
-        },
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
-    }
+    let new = level_10(name);
+    let position = Position {
+        region,
+        ..new.position
+    };
+    Character { position, ..new }
 }
 
 /// Accounts a, b, c, d (each with its name as password): Hero and Kiro in
@@ -214,7 +187,7 @@ fn a_spawn_shows_the_items_the_character_wears() {
     store.add_account("a", "a", vec![character("Hero", REGION)]);
     let mut kiro = character("Kiro", REGION);
     kiro.equipment = vec![Item::one(6, 3632), Item::one(1, 3637)];
-    kiro.avatar = vec![(0, 5893)];
+    kiro.avatar = vec![Item::one(0, 5893)];
     store.add_account("b", "b", vec![kiro]);
     let store = Arc::new(store);
     let mut shard = (World::new(store.clone(), refdata()), store);

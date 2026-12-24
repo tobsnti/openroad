@@ -10,12 +10,22 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-/// A table: its name and its columns, the first `key` of which name a row.
+/// A table: its name and its columns, the first `key` of which name a row. No
+/// two rows agree in all of the `unique` columns, if it names any.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Table {
     pub name: &'static str,
     pub key: usize,
     pub columns: &'static [&'static str],
+    pub unique: &'static [&'static str],
+}
+
+impl Table {
+    /// Where `column` stands in a row.
+    pub fn position(&self, column: &str) -> Result<usize, String> {
+        let at = self.columns.iter().position(|c| *c == column);
+        at.ok_or_else(|| format!("{} has no column {column}", self.name))
+    }
 }
 
 /// A row's values, in the order of its table's columns.
@@ -221,6 +231,7 @@ mod tests {
         name: "purses",
         key: 1,
         columns: &["owner", "gold"],
+        unique: &[],
     };
 
     fn purses(held: &[(u32, u32)]) -> Rows {

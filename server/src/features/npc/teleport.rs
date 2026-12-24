@@ -68,11 +68,6 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 /// (MaxLevel), not its level now, with 20 [V original server].
 const NEWBIE_LEVEL: u8 = 20;
 
-/// The return point of a character that has designated none: Jangan's gate
-/// building, in the start town of the Chinese characters (decision 0028 E5)
-/// [U]. Migration 0004 gives it to the characters stored before.
-pub const FIRST_RETURN_POINT: u32 = 2094;
-
 /// Player `uid`, in the game, leaves for `destination` (its heading stays).
 /// Whoever sees the character is told it left (0x3016); its own client is
 /// sent the empty state board, forgets what it knows and is sent 0x34B5. The

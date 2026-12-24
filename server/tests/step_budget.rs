@@ -23,6 +23,9 @@ use server::refdata::RefData;
 use server::store::{login, Character, MemoryStore, Position};
 use server::world::{Phase, SessionId, World};
 
+mod common;
+use common::level_10;
+
 const REGION: u16 = 25000;
 const PLAYERS: usize = 200;
 const MONSTERS: usize = 1_000;
@@ -68,39 +71,13 @@ unsafe impl GlobalAlloc for Counting {
 static COUNTING: Counting = Counting;
 
 fn character(name: &str, region: u16) -> Character {
-    Character {
-        id: 0,
-        name: name.to_owned(),
-        ref_id: 1907,
-        scale: 0x22,
-        level: 10,
-        max_level: 10,
-        exp: 0,
-        skill_exp: 0,
-        gold: 0,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
-        hp: 1000,
-        mp: 1000,
-        inventory_size: 109,
-        masteries: Vec::new(),
-        skills: Vec::new(),
-        position: Position {
-            region,
-            x: 969.0,
-            y: 0.0,
-            z: 969.0,
-            heading: 0,
-        },
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
-    }
+    let new = level_10(name);
+    let position = Position {
+        region,
+        z: 969.0,
+        ..new.position
+    };
+    Character { position, ..new }
 }
 
 /// A player's model (type ids 1/1) and a monster's (1/2/1) with their walk and

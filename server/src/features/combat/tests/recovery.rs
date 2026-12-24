@@ -30,11 +30,7 @@ fn entered(hp: u32, mp: u32) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
     refdata.add_items(&potion_row(HP_POTION.0, "1", 1)).unwrap();
     refdata.add_items(&potion_row(MP_POTION.0, "2", 3)).unwrap();
-    let potions = [HP_POTION, MP_POTION].map(|(ref_id, slot, _)| Item {
-        slot,
-        ref_id,
-        count: 5,
-    });
+    let potions = [HP_POTION, MP_POTION].map(|(ref_id, slot, _)| Item::new(slot, ref_id, 5));
     let hero = Character {
         strength: 100,
         intellect: 50,

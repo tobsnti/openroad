@@ -120,11 +120,7 @@ fn landing(bag: &[Item], size: u8, good: &Good, quantity: u16) -> Option<Vec<Ite
     let free = (BAG_START..size).filter(|slot| bag.iter().all(|held| held.slot != *slot));
     let stacks: Vec<Item> = free
         .take(pieces)
-        .map(|slot| Item {
-            slot,
-            ref_id: good.item,
-            count,
-        })
+        .map(|slot| Item::new(slot, good.item, count))
         .collect();
     (stacks.len() == pieces).then_some(stacks)
 }
@@ -137,21 +133,13 @@ mod tests {
     /// each in 14 and 15; and not at all when only one slot is free.
     #[test]
     fn a_stack_lands_in_one_slot_and_a_good_piece_by_piece_in_one_each() {
-        let held = [Item {
-            slot: 13,
-            ref_id: 11,
-            count: 1,
-        }];
+        let held = [Item::new(13, 11, 1)];
         let good = |per_piece| Good {
             item: 3800,
             price: 10,
             per_piece,
         };
-        let item = |slot, count| Item {
-            slot,
-            ref_id: 3800,
-            count,
-        };
+        let item = |slot, count| Item::new(slot, 3800, count);
         let stack = landing(&held, 109, &good(false), 2);
         let pieces = landing(&held, 109, &good(true), 2);
         let crowded = landing(&held, 15, &good(true), 2);

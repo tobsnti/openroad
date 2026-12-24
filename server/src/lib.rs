@@ -37,5 +37,5 @@ pub mod world;
 
 /// What the program needs of the features for its admin commands and fixtures.
 pub use features::combat::api::kill;
-pub use features::npc::api::{start_teleport, FIRST_RETURN_POINT};
+pub use features::npc::api::start_teleport;
 pub use features::progress::api::grant_exp;

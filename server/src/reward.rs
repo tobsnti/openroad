@@ -1,16 +1,19 @@
 //! What a kill gives. Each player that hurt the monster gains EXP and SP-EXP
 //! for its share of the damage, by the original server's formula (re-team
 //! reading of its GameServer, studio decision 0025 E7) [V original server],
-//! and the killer gets the monster's gold on the ground ([`drop_gold`]). The
-//! formula gives 137 of the 147 captured EXP frames exactly; of the others,
-//! three are death penalties, six came in a party, and one may belong to a
-//! second character in a parallel session, whose kill it fits
-//! [V capture, peer vSRO]. The frame names the monster as the origin (142 of
-//! 142 EXP frames after a kill) [V capture, peer vSRO].
+//! and a party that shares its EXP gains as one ([`party::who_gains`]). The
+//! killer gets the monster's gold on the ground ([`drop_gold`]). The formula
+//! gives 143 of the 147 captured EXP frames exactly, six of them in a party;
+//! of the others, three are death penalties, and one may belong to a second
+//! character in a parallel session, whose kill it fits [V capture, peer vSRO].
+//! The frame names the monster as the origin (142 of 142 EXP frames after a
+//! kill) [V capture, peer vSRO].
 
+use std::cmp::Reverse;
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
+use crate::features::party::api as party;
 use crate::features::progress::api as progress;
 use crate::monster::Monster;
 use crate::placed::GroundItem;
@@ -21,30 +24,88 @@ use crate::tick::STEPS_PER_SECOND;
 use crate::walk::{in_region, in_world, Point};
 use crate::world::World;
 
-/// Monster `uid` died by the hand of player `killer`: whoever hurt it gains
-/// its EXP and SP-EXP, and it drops its gold for the killer. A player's share
-/// is its damage, at most the monster's HP, over that HP, at least a
+/// Monster `uid` died: who hurt it gains its EXP and SP-EXP, and it drops its
+/// gold for the killer. That is not who struck last, but who did the most
+/// damage in the group that did the most [F OpenVSRO, 3fd41c714]. A group's
+/// share is its damage, at most the monster's HP, over that HP, at least a
 /// millionth [V original server].
-pub(crate) fn killed(world: &mut World, killer: u32, uid: u32) {
+pub(crate) fn killed(world: &mut World, _struck_last: u32, uid: u32) {
     let Some(monster) = world.monster(uid) else {
         return;
     };
-    let hurt_by = monster.hurt_by.clone();
-    if let Some(data) = world.refdata().monster(monster.ref_id) {
-        for (attacker, damage) in hurt_by {
-            let Some(c) = world.player(attacker).map(|p| &p.character) else {
-                continue;
-            };
-            let share = (damage.min(data.max_hp) as f32 / data.max_hp as f32).clamp(1e-6, 1.0);
-            let mob_exp = world.refdata().levels().mob_exp(c.level).unwrap_or(0);
-            let (exp, sp_exp) = exp_and_sp(&data, share, c.level, &c.masteries, mob_exp);
-            progress::gain(world, attacker, uid, exp, sp_exp);
-        }
-    }
-    let Some(owner) = world.player(killer).map(|p| p.character.id) else {
+    let Some(data) = world.refdata().monster(monster.ref_id) else {
         return;
     };
+    let groups = groups(world, &monster.hurt_by);
+    let Some(killer) = groups.first().and_then(|group| world.player(group.best)) else {
+        return;
+    };
+    let (owner, at) = (killer.character.id, killer.character.position);
+    let mut gains = Vec::new();
+    for group in groups {
+        let share = (group.damage.min(data.max_hp) as f32 / data.max_hp as f32).clamp(1e-6, 1.0);
+        for (gainer, factor) in party::who_gains(world, group.best, at) {
+            let Some(c) = world.player(gainer).map(|p| &p.character) else {
+                continue;
+            };
+            let mob_exp = world.refdata().levels().mob_exp(c.level).unwrap_or(0);
+            let (exp, sp_exp) = exp_and_sp(&data, share, c.level, &c.masteries, mob_exp);
+            gains.push((gainer, times(exp, factor), times(sp_exp, factor)));
+        }
+    }
+    // Only now, for a level-up would change the shares of the others.
+    for (gainer, exp, sp_exp) in gains {
+        progress::gain(world, gainer, uid, exp, sp_exp);
+    }
     drop_gold(world, uid, owner);
+}
+
+/// Who hurt a monster and is rewarded as one: a player, or all of a party that
+/// shares its EXP.
+struct Group {
+    party: Option<u32>,
+    damage: u32,
+    /// The one that did the most of it, by its unique id, and how much.
+    best: u32,
+    most: u32,
+}
+
+/// The groups of the players in `hurt_by` that are still in the game, the one
+/// that did the most damage first. Of equal ones that is who hurt the monster
+/// first [U]; the original leaves it to chance [F OpenVSRO, 3fd41c714].
+fn groups(world: &World, hurt_by: &[(u32, u32)]) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for &(uid, damage) in hurt_by {
+        if world.player(uid).is_none() {
+            continue;
+        }
+        let party = party::shares_exp_in(world, uid);
+        let mut known = groups.iter_mut();
+        match known.find(|group| party.is_some() && group.party == party) {
+            Some(group) => {
+                group.damage += damage;
+                if damage > group.most {
+                    (group.best, group.most) = (uid, damage);
+                }
+            }
+            None => groups.push(Group {
+                party,
+                damage,
+                best: uid,
+                most: damage,
+            }),
+        }
+    }
+    groups.sort_by_key(|group| Reverse(group.damage));
+    groups
+}
+
+/// A gain by a party's `factor`. It counts on the truncated gain and is
+/// truncated again [V capture, peer vSRO: 6 of 6]. A small share still leaves
+/// 1, as the least a kill gives alone [U].
+fn times(gain: u32, factor: f32) -> u32 {
+    let share = (f64::from(gain) * f64::from(factor)) as u32;
+    share.max(gain.min(1))
 }
 
 /// The EXP and SP-EXP a character of `level` with `masteries` gains for a
@@ -57,8 +118,8 @@ pub(crate) fn killed(world: &mut World, killer: u32, uid: u32) {
 ///   times the share, the level factors and the mastery factor for SP; at
 ///   least 1.
 ///
-/// The original also counts parties, its EXP rate, items and events that add,
-/// and the play time; this server has none of them. It keeps the original's
+/// The original also counts its EXP rate, items and events that add, and the
+/// play time; this server has none of them. It keeps the original's
 /// single-precision values where it stores them.
 fn exp_and_sp(
     monster: &MonsterRef,
@@ -284,6 +345,19 @@ mod test {
         let at = |level| exp_and_sp(&monster(1000, level, 0), 1.0, 10, &[(257, 10)], 235);
         let got = [at(30), at(21), at(5)];
         assert_eq!(got, [(1112, 473), (1362, 579), (899, 382)]);
+    }
+
+    /// Champions killed in a party of three that did not share its EXP
+    /// [V capture, peer vSRO]: a Chakji by a level 21 character without
+    /// masteries (`admin6/0x3056.log:8`) and a Yeoha by a level 17 one with a
+    /// mastery at 17 (`gui/0x3056.log:1`). Alone they give 99 and 380, and 187
+    /// and 46.
+    #[test]
+    fn a_partys_factor_counts_on_the_truncated_gain() {
+        let of_three = |gain| times(gain, 1.06);
+        assert_eq!([99, 380].map(of_three), [104, 402]);
+        assert_eq!([187, 46].map(of_three), [198, 48]);
+        assert_eq!((times(1, 0.55), times(0, 0.55)), (1, 0));
     }
 
     /// The YEOHA_CLON kill above, for half of the damage.

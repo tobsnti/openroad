@@ -19,17 +19,20 @@ outgoing hold per action and a way to keep later frames waiting.
 1. **Schema ownership.** The core owns accounts, characters and items. An item is
    one row with a global serial number, its place, its owner and its slot, and no
    two items may share these three: the database itself refuses an item that is
-   doubled. Each feature owns its tables and migrations and announces them through
-   the registrar. Column names are constants per table; a database test checks every
-   operation against the schema. `jsonb` only for feature data without queries or
-   integrity constraints (window positions, hotbar).
+   doubled. The world numbers a new item when the action that made it ends; from
+   then on it keeps its number wherever it goes. Each feature owns its tables and
+   migrations and announces them through the registrar. Column names are constants
+   per table; a database test checks every operation against the schema. `jsonb`
+   only for feature data without queries or integrity constraints (window
+   positions, hotbar).
 2. **One transaction per action, found by comparison.** An action is a request's
    handler, a step with all its timers, or the end of a session. When it ends, the
-   world compares each character the action touched with what the store has of it.
-   The rows that differ, of all these characters together, are one change set and
+   world compares each character and storage the action touched with what the store
+   has of it. The rows that differ, of all of these together, are one change set and
    one transaction (`server/src/persist/`). No module asks for anything to be
    stored, and none can forget it: a character is changed through
-   `World::player_mut` alone, which marks it. Transactions run in action order
+   `World::player_mut` alone, which marks it, and a storage through
+   `World::storage_mut`. Transactions run in action order
    (FIFO), on one storage thread with a bounded queue (10,000 orders). The thread
    takes the store out of the world, so nothing else can reach it.
    Each change names the whole row it expects to find; one that finds another
@@ -58,10 +61,15 @@ outgoing hold per action and a way to keep later frames waiting.
    disconnect, through the same order. They change all the time and are no reason
    to write; any other change of the character takes them along.
 7. **A test store.** A store interface with an in-memory implementation stays for
-   tests; `--ephemeral` is for the test bench only. Both implementations keep the
-   same rows and pass the same tests (`server/tests/pg_store.rs`).
+   tests and the test bench. Both implementations keep the same rows and pass the
+   same tests (`server/tests/pg_store.rs`). The server runs on the one in memory
+   when `DATABASE_URL` is not set, which replaces the `--ephemeral` of ADR 0013, and
+   warns at the start that nothing will outlive it.
 8. **Item log.** Item movements that cross characters (a trade) are appended to
    an append-only table in the same transaction as the action.
+9. **One server per database.** A server holds a lock on its database as long as it
+   is connected. The next one waits for it, 5 s at most, before it reads anything:
+   one that was killed may have left its last transaction running there.
 
 ## Alternatives
 
