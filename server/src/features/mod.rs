@@ -2,6 +2,7 @@
 //! (ADR 0016). The world does not know this list: [`World::new`] is here and
 //! not with it.
 
+pub(crate) mod buff;
 mod chat;
 mod consignment;
 mod login;
@@ -16,9 +17,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{
-    bag, buff, combat, death, join, lobby, movement, progress, question, shop, skills, storage,
-};
+use crate::{bag, combat, death, join, lobby, movement, progress, question, shop, skills, storage};
 
 fn register(r: &mut Registrar) {
     bag::register(r);
