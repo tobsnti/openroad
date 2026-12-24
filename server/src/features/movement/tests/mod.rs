@@ -1,4 +1,3 @@
-mod ground;
 mod walking;
 
 use crate::features::testing::{character, shard};

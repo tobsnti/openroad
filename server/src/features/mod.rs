@@ -11,6 +11,7 @@ mod guild;
 pub(crate) mod inventory;
 mod lobby;
 mod login;
+mod loot;
 mod monster;
 pub(crate) mod movement;
 mod npc;
@@ -28,7 +29,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, question, reward};
+use crate::{casting, question};
 
 fn register(r: &mut Registrar) {
     buff::register(r);
@@ -41,13 +42,13 @@ fn register(r: &mut Registrar) {
     inventory::register(r);
     lobby::register(r);
     login::register(r);
+    loot::register(r);
     monster::register(r);
     movement::register(r);
     npc::register(r);
     party::register(r);
     progress::register(r);
     question::register(r);
-    reward::register(r);
     stall::register(r);
     travel::register(r);
 }

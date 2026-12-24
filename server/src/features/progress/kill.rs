@@ -2,38 +2,27 @@
 //! for its share of the damage, by the original server's formula (re-team
 //! reading of its GameServer, studio decision 0025 E7) [V original server],
 //! and a party that shares its EXP gains as one ([`party::who_gains`]). The
-//! killer gets the monster's gold on the ground ([`drop_gold`]). The formula
-//! gives 143 of the 147 captured EXP frames exactly, six of them in a party;
-//! of the others, three are death penalties, and one may belong to a second
-//! character in a parallel session, whose kill it fits [V capture, peer vSRO].
-//! The frame names the monster as the origin (142 of 142 EXP frames after a
-//! kill) [V capture, peer vSRO].
+//! formula gives 143 of the 147 captured EXP frames exactly, six of them in a
+//! party; of the others, three are death penalties, and one may belong to a
+//! second character in a parallel session, whose kill it fits [V capture, peer
+//! vSRO]. The frame names the monster as the origin (142 of 142 EXP frames
+//! after a kill) [V capture, peer vSRO].
 
-use std::cmp::Reverse;
-use std::f32::consts::TAU;
-use std::ops::RangeInclusive;
-
+use super::level::gain;
 use crate::features::party::api as party;
-use crate::features::progress::api as progress;
-use crate::monster::Monster;
-use crate::placed::GroundItem;
 use crate::refdata::MonsterRef;
 use crate::registrar::Registrar;
-use crate::sight;
-use crate::store::Position;
-use crate::tick::STEPS_PER_SECOND;
-use crate::walk::{in_region, in_world, Point};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.on_kill(|world, _, uid| killed(world, uid));
 }
 
-/// Monster `uid` died: who hurt it gains its EXP and SP-EXP, and it drops its
-/// gold for the killer. That is not who struck last, but who did the most
-/// damage in the group that did the most [F OpenVSRO, 3fd41c714]. A group's
-/// share is its damage, at most the monster's HP, over that HP, at least a
-/// millionth [V original server].
+/// Monster `uid` died: who hurt it gains its EXP and SP-EXP. The members of a
+/// party gain by how far they are from the one that did the most damage in the
+/// group that did the most, not from who struck last [F OpenVSRO, 3fd41c714].
+/// A group's share is its damage, at most the monster's HP, over that HP, at
+/// least a millionth [V original server].
 fn killed(world: &mut World, uid: u32) {
     let Some(monster) = world.monster(uid) else {
         return;
@@ -41,11 +30,11 @@ fn killed(world: &mut World, uid: u32) {
     let Some(data) = world.refdata().monster(monster.ref_id) else {
         return;
     };
-    let groups = groups(world, &monster.hurt_by);
+    let groups = party::groups(world, &monster.hurt_by);
     let Some(killer) = groups.first().and_then(|group| world.player(group.best)) else {
         return;
     };
-    let (owner, at) = (killer.character.id, killer.character.position);
+    let at = killer.character.position;
     let mut gains = Vec::new();
     for group in groups {
         let share = (group.damage.min(data.max_hp) as f32 / data.max_hp as f32).clamp(1e-6, 1.0);
@@ -60,49 +49,8 @@ fn killed(world: &mut World, uid: u32) {
     }
     // Only now, for a level-up would change the shares of the others.
     for (gainer, exp, sp_exp) in gains {
-        progress::gain(world, gainer, uid, exp, sp_exp);
+        gain(world, gainer, uid, exp, sp_exp);
     }
-    drop_gold(world, uid, owner);
-}
-
-/// Who hurt a monster and is rewarded as one: a player, or all of a party that
-/// shares its EXP.
-struct Group {
-    party: Option<u32>,
-    damage: u32,
-    /// The one that did the most of it, by its unique id, and how much.
-    best: u32,
-    most: u32,
-}
-
-/// The groups of the players in `hurt_by` that are still in the game, the one
-/// that did the most damage first. Of equal ones that is who hurt the monster
-/// first [U]; the original leaves it to chance [F OpenVSRO, 3fd41c714].
-fn groups(world: &World, hurt_by: &[(u32, u32)]) -> Vec<Group> {
-    let mut groups: Vec<Group> = Vec::new();
-    for &(uid, damage) in hurt_by {
-        if world.player(uid).is_none() {
-            continue;
-        }
-        let party = party::shares_exp_in(world, uid);
-        let mut known = groups.iter_mut();
-        match known.find(|group| party.is_some() && group.party == party) {
-            Some(group) => {
-                group.damage += damage;
-                if damage > group.most {
-                    (group.best, group.most) = (uid, damage);
-                }
-            }
-            None => groups.push(Group {
-                party,
-                damage,
-                best: uid,
-                most: damage,
-            }),
-        }
-    }
-    groups.sort_by_key(|group| Reverse(group.damage));
-    groups
 }
 
 /// A gain by a party's `factor`. It counts on the truncated gain and is
@@ -204,93 +152,6 @@ fn mastery_factors(level: u8, masteries: &[(u32, u8)]) -> (f32, f32) {
     (factor(gap), factor(-gap))
 }
 
-/// A normal monster drops gold in two throws, each a pile with chance one half
-/// (decision 0021 E2). That follows the vSRO server over 164 kills of the
-/// Mangnyang, the Yeoha and the Chakji [V capture, peer vSRO]: no pile in 53
-/// (32 %), one in 68 (41 %), two in 43 (26 %), where two throws at one half
-/// give 25, 50 and 25 %. By monster it differed, which this rule does not
-/// follow [U]: the Mangnyang (level 1) dropped two piles in none of its 55
-/// kills, and the Chakji (level 20) dropped none in 3 of its 42.
-const THROWS: usize = 2;
-const PILE_CHANCE: f32 = 0.5;
-
-/// A pile lands 10 to 30 units from the monster, in any direction and with any
-/// heading, as 2189 of 2248 drops of the vSRO server did (median 19.4 units)
-/// [V capture, peer vSRO].
-const SCATTER: RangeInclusive<f32> = 10.0..=30.0;
-
-/// How many piles one kill drops. The bench may fix the chance
-/// (`BENCH_GOLD_DROP_PERMILLE`, bench contract); then one throw at that chance
-/// replaces the two, so that a test kill drops at most one pile (lead,
-/// 2026-11-21).
-fn piles(chance: &mut fastrand::Rng, fixed: Option<u16>) -> usize {
-    match fixed {
-        Some(permille) => usize::from(chance.u16(0..1000) < permille),
-        None => (0..THROWS).filter(|_| chance.f32() < PILE_CHANCE).count(),
-    }
-}
-
-/// Monster `uid` died, killed for the character with the id `owner`: a normal
-/// monster drops its piles of gold, each holding an amount from
-/// `levelgold.txt` at the monster's level, and the clients that see where a
-/// pile lands are shown it. A unique drops by another rule on the vSRO server
-/// (the Tiger Woman 1 to 8 piles of 2850 to 5910 gold in each of 61 kills);
-/// that rule is not built, so only normal monsters drop gold yet.
-fn drop_gold(world: &mut World, uid: u32, owner: u32) {
-    let Some(&Monster {
-        ref_id,
-        position: at,
-        ..
-    }) = world.monster(uid)
-    else {
-        return;
-    };
-    let data = world.refdata().monster(ref_id);
-    let Some(data) = data.filter(|m| m.rarity == 0) else {
-        return;
-    };
-    let Some(gold) = world.refdata().gold_at(data.level) else {
-        return;
-    };
-    let here = in_world(at);
-    let fixed = world.gold_drop();
-    for _ in 0..piles(world.chance(), fixed) {
-        let amount = world.chance().u32(gold.clone());
-        let Some((ref_id, decay_ms)) = world.refdata().gold_pile(amount) else {
-            continue;
-        };
-        let chance = world.chance();
-        let (angle, distance) = (chance.f32() * TAU, scatter(chance.f32()));
-        let spot = Point {
-            x: here.x + distance * angle.cos(),
-            y: here.y,
-            z: here.z + distance * angle.sin(),
-        };
-        let (region, local) = in_region(spot);
-        let item = GroundItem {
-            ref_id,
-            amount,
-            position: Position {
-                region,
-                x: local.x,
-                y: local.y,
-                z: local.z,
-                heading: world.chance().u16(..),
-            },
-            owner,
-            dropper: uid,
-            decays: world.steps() + u64::from(decay_ms) * STEPS_PER_SECOND / 1000,
-        };
-        let pile = world.place_ground_item(item);
-        sight::item_dropped(world, pile);
-    }
-}
-
-/// The distance of a pile from its monster for a roll in 0..1.
-fn scatter(roll: f32) -> f32 {
-    SCATTER.start() + roll * (SCATTER.end() - SCATTER.start())
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
@@ -372,43 +233,6 @@ mod test {
         assert_eq!(
             exp_and_sp(&monster(235, 10, 0), 0.5, 5, &fives, 118),
             (145, 123)
-        );
-    }
-
-    /// Over 10,000 kills the share of none, one and two piles is a quarter, a
-    /// half and a quarter, within one percent.
-    #[test]
-    fn two_throws_at_one_half() {
-        let mut chance = fastrand::Rng::with_seed(19);
-        let mut count = [0u32; 3];
-        for _ in 0..10_000 {
-            count[piles(&mut chance, None)] += 1;
-        }
-        let near = |n: u32, share: u32| n.abs_diff(share * 100) <= 100;
-        assert!(
-            near(count[0], 25) && near(count[1], 50) && near(count[2], 25),
-            "{count:?}"
-        );
-    }
-
-    /// With the bench's chance fixed, one throw: at 1000 a pile every time, at
-    /// 0 never, at 250 in a quarter of 10,000 kills, within one percent; never
-    /// two.
-    #[test]
-    fn one_throw_at_a_fixed_chance() {
-        let mut chance = fastrand::Rng::with_seed(19);
-        let mut count = |permille| {
-            let mut count = [0u32; 3];
-            for _ in 0..10_000 {
-                count[piles(&mut chance, Some(permille))] += 1;
-            }
-            count
-        };
-        assert_eq!((count(1000), count(0)), ([0, 10_000, 0], [10_000, 0, 0]));
-        let quarter = count(250);
-        assert!(
-            quarter[1].abs_diff(2500) <= 100 && quarter[2] == 0,
-            "{quarter:?}"
         );
     }
 }
