@@ -17,6 +17,7 @@ mod filter;
 pub mod gateway;
 mod held;
 pub mod monster;
+pub mod nest;
 pub mod original;
 pub mod outbox;
 pub mod persist;

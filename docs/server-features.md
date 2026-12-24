@@ -215,6 +215,12 @@ r.persist::<Guilds>("guild", &[include_str!("migrations/0001_guilds.sql")]);
 A test that wants to see the store takes it out of the world with `World::take_store` and
 does the orders by hand (`server/src/persist/tests.rs`).
 
+## When the world starts
+
+A module that puts something into the world registers a function with `on_start`. It is
+called once, when the world has its NPCs and gate buildings and nobody is in it yet. That is
+how the nests get their first monsters (`server/src/features/monster/life.rs`).
+
 ## When a character comes or leaves
 
 A module that has something to do for a character that comes into the game registers a
@@ -253,8 +259,8 @@ A module that has something to do then registers a function.
 
 - `on_kill`: it gets the unique ids of the character whose hit killed it and of the monster.
   The monster is still in the world, and its `hurt_by` says who took how much of its HP. That
-  is how EXP and gold are given (`server/src/reward.rs`) and how the monster comes back
-  (`server/src/features/monster/life.rs`).
+  is how EXP and gold are given (`server/src/reward.rs`) and how the next monster of its nest
+  comes (`server/src/features/monster/life.rs`).
 - `on_hurt`: it gets the damage as well, once for all the hits of an attack that the monster
   survives. That is how a monster fights back (`server/src/features/monster/fight.rs`).
 
