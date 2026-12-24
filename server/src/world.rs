@@ -564,6 +564,13 @@ impl World {
         registrar.run_interrupts(self, uid);
     }
 
+    /// Tells the modules that the character `by` took `damage` off `monster`,
+    /// which lives on ([`Registrar::on_hurt`]).
+    pub(crate) fn hurt(&mut self, by: u32, monster: u32, damage: u32) {
+        let registrar = Arc::clone(&self.registrar);
+        registrar.run_hurts(self, by, monster, damage);
+    }
+
     /// Tells the modules that the last hit of the character `killer` killed
     /// `monster` ([`Registrar::on_kill`]).
     pub(crate) fn killed(&mut self, killer: u32, monster: u32) {

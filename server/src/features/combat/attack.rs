@@ -506,9 +506,10 @@ fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (Damag
 
 /// After `uid`'s hits `dealt` damage to `target`: who has the monster selected
 /// is told its HP (0x3057), who sees it its death (0x30BF) if it died of them,
-/// and `uid` pays the MP of `skill` ([`casting::pay`]). The original sends
-/// 0x3057 only when the monster's HP, MP or state changed since the last one
-/// [V original server]; a monster here has only HP so far.
+/// the modules either way, and `uid` pays the MP of `skill`
+/// ([`casting::pay`]). The original sends 0x3057 only when the monster's HP, MP
+/// or state changed since the last one [V original server]; a monster here has
+/// only HP so far.
 fn landed(world: &mut World, uid: u32, target: u32, skill: &AttackSkill, dealt: u32) {
     let hp = world.monster(target).map_or(0, |m| m.hp);
     if dealt > 0 {
@@ -535,6 +536,8 @@ fn landed(world: &mut World, uid: u32, target: u32, skill: &AttackSkill, dealt: 
         let observers = world.observers(target);
         world.broadcast(&observers, Packet::EntityStateUpdate(dead));
         world.killed(uid, target);
+    } else if dealt > 0 {
+        world.hurt(uid, target, dealt);
     }
     casting::pay(world, uid, skill);
 }

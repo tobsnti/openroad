@@ -51,6 +51,7 @@ pub struct Registrar {
     enters: Vec<Hook>,
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
+    hurts: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     states: Vec<Load>,
     /// Of the states that outlive the process.
@@ -251,6 +252,13 @@ impl Registrar {
         self.interrupts.push(hook);
     }
 
+    /// Calls `hook` with the unique ids of a character and of the monster its
+    /// attack hurt but did not kill, and the damage. Who sees them was told of
+    /// the hits.
+    pub fn on_hurt(&mut self, hook: fn(&mut World, by: u32, monster: u32, damage: u32)) {
+        self.hurts.push(hook);
+    }
+
     /// Calls `hook` with the unique ids of a character and of the monster that
     /// its last hit killed. The monster is still in the world, with whom it was
     /// hurt by, and who sees it was told that it died. No order is promised
@@ -355,6 +363,12 @@ impl Registrar {
     pub(crate) fn run_interrupts(&self, world: &mut World, uid: u32) {
         for hook in &self.interrupts {
             hook(world, uid);
+        }
+    }
+
+    pub(crate) fn run_hurts(&self, world: &mut World, by: u32, monster: u32, damage: u32) {
+        for hook in &self.hurts {
+            hook(world, by, monster, damage);
         }
     }
 
