@@ -81,7 +81,7 @@ impl Registrar {
     /// like an opcode nobody handles.
     pub fn handle_sub<P: SubKind + Body>(
         &mut self,
-        handler: fn(&mut World, SessionId, P) -> Result<(), Reason>,
+        handler: impl Fn(&mut World, SessionId, P) -> Result<(), Reason> + Send + Sync + 'static,
         phases: Phases,
     ) {
         let gate = Gate::of::<P::Whole>(phases);
@@ -269,7 +269,7 @@ impl Registrar {
 }
 
 fn answering<P: Body>(
-    handler: fn(&mut World, SessionId, P) -> Result<(), Reason>,
+    handler: impl Fn(&mut World, SessionId, P) -> Result<(), Reason>,
     gate: Gate,
 ) -> impl Fn(&mut World, SessionId, &[u8]) -> Outcome {
     move |world, session, body| {

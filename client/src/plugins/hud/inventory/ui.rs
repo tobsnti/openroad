@@ -30,7 +30,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::{InventoryItem, ItemTypeData, COS_STATE_SUMMONED};
-use packets::agent::prelude::InventoryOperationRequest;
+use packets::agent::prelude::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::Packet;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
@@ -1848,11 +1848,11 @@ fn send_move(
         warn!("inventory: not sending move, no agent connection");
         return;
     };
-    let request = InventoryOperationRequest::Move {
+    let request = InventoryOperationRequest::Move(InventoryMoveRequest {
         source,
         target,
         amount,
-    };
+    });
     debug!("inventory: requesting move {source} -> {target} (x{amount})");
     if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
         error!("network: failed to send InventoryOperationRequest: {}", e.0);

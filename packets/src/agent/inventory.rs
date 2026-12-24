@@ -61,7 +61,7 @@ pub const PET_PICKUP_SLOT_NONE: u8 = 0xFE;
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub enum InventoryOperationRequest {
     #[sro_packet(value = 0)]
-    Move { source: u8, target: u8, amount: u16 },
+    Move(InventoryMoveRequest),
     #[sro_packet(value = 1)]
     StorageToStorage(StorageMoveRequest),
     /// Deposit: inventory `source` → storage `target`. The fee is applied
@@ -205,6 +205,20 @@ pub enum InventoryOperationRequest {
     /// slots swapped. `[U]`, see op 35.
     #[sro_packet(value = 36)]
     InventoryToAvatar { source: u8, target: u8 },
+}
+
+/// Op 0 of 0x7034: move `amount` of what lies in inventory `source` to
+/// `target`. Slots below 13 are worn, so this also puts on and takes off.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct InventoryMoveRequest {
+    pub source: u8,
+    pub target: u8,
+    pub amount: u16,
+}
+
+impl SubKind for InventoryMoveRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 0;
 }
 
 /// Op 8 of 0x7034: buy `quantity` of the store good at `tab`/`slot` from the
@@ -1921,11 +1935,11 @@ mod tests {
 
     #[test]
     fn move_request_roundtrips() {
-        let request = InventoryOperationRequest::Move {
+        let request = InventoryOperationRequest::Move(InventoryMoveRequest {
             source: 13,
             target: 6,
             amount: 1,
-        };
+        });
         assert_eq!(request.byte_size(), 5);
         let bytes: Bytes = request.clone().into();
         assert_eq!(bytes.as_ref(), &[0x00, 13, 6, 0x01, 0x00]);
