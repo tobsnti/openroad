@@ -26,6 +26,7 @@ pub mod refdata;
 mod registrar;
 mod reward;
 pub mod runtime;
+mod shown;
 mod sight;
 pub mod store;
 pub mod tick;

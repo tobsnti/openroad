@@ -27,6 +27,7 @@ use crate::persist::{ask_content, Order, Question, Saving};
 use crate::placed::{Gate, GroundItem, Npc};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
+use crate::shown::Shown;
 use crate::sight;
 use crate::store::{AccountId, Character, Position, Storage, Store};
 use crate::tick::{Stage, STEPS_PER_SECOND};
@@ -145,8 +146,6 @@ struct Session {
     log: WireLog,
     /// The step the session connected in.
     since: u64,
-    /// The other characters' ids its client has been shown.
-    known: BTreeSet<u32>,
     /// Whether its client was sent the account's storage.
     storage_sent: bool,
     /// The entity its client selected last.
@@ -164,6 +163,9 @@ pub struct World {
     saving: Saving,
     refdata: RefData,
     sessions: BTreeMap<SessionId, Session>,
+    /// The entities each session's client was shown and still knows, but for
+    /// its own character.
+    shown: Shown,
     /// Characters by unique id, from the join on.
     players: BTreeMap<u32, Player>,
     /// NPCs by unique id, placed from the reference data at the start.
@@ -217,6 +219,7 @@ impl World {
             saving: Saving::new(store).expect("the store can be read"),
             refdata,
             sessions: BTreeMap::new(),
+            shown: Shown::default(),
             players: BTreeMap::new(),
             npcs: BTreeMap::new(),
             gates: BTreeMap::new(),
@@ -501,7 +504,6 @@ impl World {
             outbox: Outbox::default(),
             log: WireLog::open("agent"),
             since: self.step,
-            known: BTreeSet::new(),
             storage_sent: false,
             selected: None,
         };
@@ -513,7 +515,7 @@ impl World {
     /// written with what they did, whoever was shown it is told it left, and
     /// only then the account is free again.
     pub fn disconnect(&mut self, session: SessionId) {
-        self.sessions.remove(&session);
+        self.cut_off(session);
         let gone: Vec<u32> = self
             .players
             .iter()
@@ -661,9 +663,15 @@ impl World {
         };
         s.log.record(Dir::S2c, opcode, &body);
         if s.outbox.push(Frame { opcode, body }).is_err() {
-            self.sessions.remove(&session);
+            self.cut_off(session);
             self.events.push(Event::Overflowed(session));
         }
+    }
+
+    /// Nothing more is sent to `session`.
+    fn cut_off(&mut self, session: SessionId) {
+        self.sessions.remove(&session);
+        self.shown.forget(session);
     }
 
     /// Shows the character `uid` to `session` with `spawn`, unless its client
@@ -671,10 +679,7 @@ impl World {
     /// original client, and so does any frame about one it does not
     /// [V original handler].
     pub(crate) fn show(&mut self, session: SessionId, uid: u32, spawn: Packet) {
-        let Some(s) = self.sessions.get_mut(&session) else {
-            return;
-        };
-        if s.known.insert(uid) {
+        if self.sessions.contains_key(&session) && self.shown.show(session, uid) {
             self.send(session, spawn);
         }
     }
@@ -682,12 +687,12 @@ impl World {
     /// Shows `session` the entities of `records` (uid and spawn record) that
     /// its client does not know yet, as one group (0x3017, 0x3019, 0x3018).
     pub(crate) fn show_group(&mut self, session: SessionId, records: Vec<(u32, Bytes)>) {
-        let Some(s) = self.sessions.get_mut(&session) else {
+        if !self.sessions.contains_key(&session) {
             return;
-        };
+        }
         let new: Vec<Bytes> = records
             .into_iter()
-            .filter(|(uid, _)| s.known.insert(*uid))
+            .filter(|(uid, _)| self.shown.show(session, *uid))
             .map(|(_, record)| record)
             .collect();
         self.group(session, GROUP_SPAWN, new);
@@ -696,10 +701,8 @@ impl World {
     /// Takes the entities `uids` back from `session`, those it was shown, as
     /// one group.
     pub(crate) fn hide_group(&mut self, session: SessionId, uids: Vec<u32>) {
-        let Some(s) = self.sessions.get_mut(&session) else {
-            return;
-        };
-        let gone = uids.into_iter().filter(|uid| s.known.remove(uid));
+        let gone = uids.into_iter();
+        let gone = gone.filter(|uid| self.shown.hide(session, *uid));
         let records = gone
             .map(|uid| Bytes::copy_from_slice(&uid.to_le_bytes()))
             .collect();
@@ -745,24 +748,17 @@ impl World {
                 || self.gates.contains_key(uid)
                 || self.ground.contains_key(uid)
         };
-        self.sessions.get(&session).map_or(Vec::new(), |s| {
-            s.known.iter().filter(|uid| placed(uid)).copied().collect()
-        })
+        self.shown.known(session).filter(placed).collect()
     }
 
     /// Whether `session`'s client was shown the character `uid`.
     pub(crate) fn knows(&self, session: SessionId, uid: u32) -> bool {
-        self.sessions
-            .get(&session)
-            .is_some_and(|s| s.known.contains(&uid))
+        self.shown.knows(session, uid)
     }
 
     /// Takes the character `uid` back from `session` (0x3016), if it was shown.
     pub(crate) fn hide(&mut self, session: SessionId, uid: u32) {
-        let Some(s) = self.sessions.get_mut(&session) else {
-            return;
-        };
-        if s.known.remove(&uid) {
+        if self.shown.hide(session, uid) {
             let gone = SingleEntityDespawn { unique_id: uid };
             self.send(session, Packet::SingleEntityDespawn(gone));
         }
@@ -772,12 +768,8 @@ impl World {
     /// it was shown to.
     pub(crate) fn observers(&self, uid: u32) -> Vec<SessionId> {
         let own = self.players.get(&uid).map(|p| p.session);
-        let knows = |(id, s): (&SessionId, &Session)| s.known.contains(&uid) || Some(*id) == own;
-        self.sessions
-            .iter()
-            .filter(|e| knows(*e))
-            .map(|(id, _)| *id)
-            .collect()
+        let own = own.filter(|session| self.sessions.contains_key(session));
+        own.into_iter().chain(self.shown.observers(uid)).collect()
     }
 
     /// Advance the world by one step of [`crate::tick::STEP`]: in each
@@ -988,10 +980,7 @@ impl World {
 
     /// The ids `session`'s client was shown and still knows.
     pub(crate) fn known(&self, session: SessionId) -> Vec<u32> {
-        self.sessions
-            .get(&session)
-            .map(|s| s.known.iter().copied().collect())
-            .unwrap_or_default()
+        self.shown.known(session).collect()
     }
 
     /// Characters in the game.
