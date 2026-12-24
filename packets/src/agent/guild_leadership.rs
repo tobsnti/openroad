@@ -35,17 +35,17 @@ pub const GUILD_ELECTION_NOT_VOTE_TIME: u16 = 0x4C33;
 // --- C->S -------------------------------------------------------------------
 
 /// 0x7103 — hand the guild master role over, body `b4 b4` [V original builder].
+/// What the two are is [F OpenVSRO, 3fd41c714].
 ///
 /// Its ack shows the original's own name for this: the only `UIIT_*` strings in
 /// its handler are `UIIT_MSG_MLEAVE_SUCCESS` (master *leave*) and the
-/// message-box title. Which of the two `u32`s is the successor is [U] — the
-/// builder shows two four-byte fields and no formatting site names either.
+/// message-box title.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildMasterTransferRequest {
-    /// [U] — verbatim.
-    pub unk_u32_00: u32,
-    /// [U] — verbatim.
-    pub unk_u32_01: u32,
+    /// The NPC for guilds that stands near.
+    pub npc_unique_id: u32,
+    /// The new master, by [`GuildMember::member_id`](super::guild::GuildMember).
+    pub member_id: u32,
 }
 
 /// 0x7105 — start the master-release (impeachment) vote.
@@ -324,8 +324,8 @@ mod tests {
     #[test]
     fn the_leadership_requests_carry_their_builder_widths() {
         let transfer = GuildMasterTransferRequest {
-            unk_u32_00: 1,
-            unk_u32_01: 2,
+            npc_unique_id: 1,
+            member_id: 2,
         };
         let wire: Bytes = transfer.clone().into();
         assert_eq!(wire.len(), 8);

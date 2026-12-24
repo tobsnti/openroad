@@ -19,8 +19,11 @@
 //! Guild storage (0x7250/0xB250), guild chat and alliance/union live in their
 //! own docs and are not here.
 
+use std::io::Read;
+
 use crate::Message;
-use bytes::Bytes;
+use byteorder::ReadBytesExt;
+use bytes::{BufMut, Bytes, BytesMut};
 
 use sro_macro::ByteSize;
 use sro_macro::Deserialize;
@@ -245,8 +248,12 @@ pub enum GuildUpdate {
         #[sro_packet(max = none, reason = "s2c: only the server builds it")]
         changes: Vec<GuildPermissionChange>,
     },
-    /// Every other kind. Among them are 13, 14 and 18 for the union, 22 for
-    /// several members at once and 25 to 31 for the guild war.
+    /// The master hears it of the rights it set, and all of a new master and
+    /// the old one.
+    #[sro_packet(value = 22)]
+    Members { changes: GuildMembersChange },
+    /// Every other kind. Among them are 13, 14 and 18 for the union and 25 to
+    /// 31 for the guild war.
     #[sro_packet(other)]
     Other { kind: u8 },
 }
@@ -277,6 +284,17 @@ pub struct GuildChange {
     pub crest: Option<u32>,
     #[sro_packet(when = "mask & 0x40 != 0")]
     pub mercenary_attr: Option<u8>,
+}
+
+impl GuildChange {
+    pub fn notice(title: String, message: String) -> Self {
+        Self {
+            mask: 0x10,
+            notice: Some(title),
+            message: Some(message),
+            ..Self::default()
+        }
+    }
 }
 
 /// The fields of a [`GuildMember`] that `mask` names, with their new values.
@@ -314,6 +332,66 @@ impl GuildMemberChange {
             is_offline: Some(is_offline),
             ..Self::default()
         }
+    }
+
+    pub fn permissions(permissions: u32) -> Self {
+        Self {
+            mask: 0x10,
+            permissions: Some(permissions),
+            ..Self::default()
+        }
+    }
+
+    /// All that makes `member` the master or not.
+    pub fn role(member: &GuildMember) -> Self {
+        Self {
+            mask: 0x54,
+            class: Some(member.class),
+            permissions: Some(member.permissions),
+            fortress_position: Some(member.fortress_position),
+            ..Self::default()
+        }
+    }
+}
+
+/// The same fields of several members, each with its id. The wire has the mask
+/// once, before the first of them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GuildMembersChange(pub Vec<(u32, GuildMemberChange)>);
+
+impl Deserialize for GuildMembersChange {
+    fn read_from<T: Read + ReadBytesExt>(reader: &mut T) -> Result<Self, SerializationError> {
+        let count = reader.read_u8()?;
+        let mask = [reader.read_u8()?];
+        let mut members = Vec::new();
+        for _ in 0..count {
+            let member_id = u32::read_from(reader)?;
+            let mut fields = (&mask[..]).chain(&mut *reader);
+            members.push((member_id, GuildMemberChange::read_from(&mut fields)?));
+        }
+        Ok(Self(members))
+    }
+}
+
+impl Serialize for GuildMembersChange {
+    fn serialize_to(&self, buf: &mut BytesMut) {
+        let mask = self.0.first().map_or(0, |(_, change)| change.mask);
+        buf.put_slice(&[self.0.len() as u8, mask]);
+        for (member_id, change) in &self.0 {
+            debug_assert_eq!(change.mask, mask, "one mask for all members");
+            member_id.serialize_to(buf);
+            let mut fields = BytesMut::new();
+            change.serialize_to(&mut fields);
+            buf.put_slice(&fields[1..]);
+        }
+    }
+}
+
+impl ByteSize for GuildMembersChange {
+    fn byte_size(&self) -> usize {
+        // An id has four bytes, and the mask counts once.
+        let members = self.0.iter().map(|(_, change)| 3 + change.byte_size());
+        2 + members.sum::<usize>()
     }
 }
 
@@ -730,8 +808,9 @@ mod tests {
     }
 
     /// Witness: captures of our own client in the guild of a vSRO server
-    /// (`gf_guild/0x38f5.log`, 2026-08-24). Member 5 comes into the game, gets
-    /// every right, first for itself and then for all, and writes a notice.
+    /// (`gf_guild/0x38f5.log`, 2026-08-24). Member 5, the master, comes into the
+    /// game, gives itself every right, which it hears as the member, as the
+    /// master and with all, and writes a notice.
     #[test]
     fn the_captured_guild_updates_name_what_changed() {
         let member = |change| GuildUpdate::Member {
@@ -748,11 +827,14 @@ mod tests {
         );
         check_update(
             &[6, 5, 0, 0, 0, 0x10, 0x1F, 0, 0, 0],
-            member(GuildMemberChange {
-                mask: 0x10,
-                permissions: Some(GuildPermissions::ALL),
-                ..Default::default()
-            }),
+            member(GuildMemberChange::permissions(GuildPermissions::ALL)),
+        );
+        let granted = GuildMemberChange::permissions(GuildPermissions::ALL);
+        check_update(
+            &[22, 1, 0x10, 5, 0, 0, 0, 0x1F, 0, 0, 0],
+            GuildUpdate::Members {
+                changes: GuildMembersChange(vec![(5, granted)]),
+            },
         );
         let changes = vec![GuildPermissionChange {
             member_id: 5,
@@ -763,13 +845,28 @@ mod tests {
             GuildUpdate::Permissions { changes },
         );
         let notice = [&[5, 0x10][..], &ascii("OpenRoad"), &ascii("Founded")].concat();
-        let change = GuildChange {
-            mask: 0x10,
-            notice: Some("OpenRoad".to_owned()),
-            message: Some("Founded".to_owned()),
+        let change = GuildChange::notice("OpenRoad".to_owned(), "Founded".to_owned());
+        check_update(&notice, GuildUpdate::Guild { change });
+    }
+
+    /// No capture has it: the new master first, then the old one, each with its
+    /// class, its rights and its part in a siege.
+    #[test]
+    fn a_new_master_and_the_old_one_share_a_mask() {
+        let role = |class, permissions, fortress_position| GuildMemberChange {
+            mask: 0x54,
+            class: Some(class),
+            permissions: Some(permissions),
+            fortress_position: Some(fortress_position),
             ..Default::default()
         };
-        check_update(&notice, GuildUpdate::Guild { change });
+        let new = (2, role(GUILD_CLASS_MASTER, GuildPermissions::MASTER, 1));
+        let old = (1, role(GUILD_CLASS_MEMBER, 0, 0));
+        let mut wire = vec![22, 2, 0x54];
+        wire.extend([2, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 1]);
+        wire.extend([1, 0, 0, 0, 10, 0, 0, 0, 0, 0]);
+        let changes = GuildMembersChange(vec![new, old]);
+        check_update(&wire, GuildUpdate::Members { changes });
     }
 
     /// No capture has these three.
