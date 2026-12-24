@@ -94,7 +94,7 @@ pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
     world.send(session, Packet::StateBoard(StateBoard::default()));
     let known = world.known(session);
     world.hide_group(session, known);
-    world.forget_interactions(session);
+    world.deselect(session);
     let player = world
         .player_mut(uid)
         .expect("a character in the game has a player");

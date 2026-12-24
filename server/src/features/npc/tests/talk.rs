@@ -4,7 +4,8 @@ use packets::agent::prelude::{CloseTalkRequest, SelectEntityRequest, TalkRequest
 use packets::Packet;
 
 use super::{npc, npc_row, FORTRESS};
-use crate::features::testing::{character, frames, send, shard};
+use crate::features::npc::talk::talks_about;
+use crate::features::testing::{character, frames, send, shard, teleport};
 use crate::refdata::RefData;
 
 /// The smith of Jangan by the hero, a warehouse one region east, and an NPC
@@ -56,4 +57,30 @@ fn an_npc_is_selected_talked_to_and_closed() {
     assert_eq!(ask(talk(far, 1)), [refused()]);
     let close = CloseTalkRequest { unique_id: smith };
     assert_eq!(ask(close.into()), [(0xB04B, vec![0x01])]);
+}
+
+/// A talk lasts until its client closes it, or until the character leaves for
+/// another place.
+#[test]
+fn a_talk_ends_with_its_close_or_a_teleport() {
+    let mut refdata = RefData::default();
+    refdata.add_characters(&npc_row(2003, "0", "xxx"));
+    refdata.add_npcs(NPCPOS).unwrap();
+    let hero = character("Hero", 969.0, 1419.0);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, uid) = cast[0];
+    let smith = npc(&world, 2003);
+    let talk = TalkRequest {
+        unique_id: smith,
+        talk_flag: 1,
+    };
+    send(&mut world, s, talk.clone());
+    assert!(talks_about(&world, uid, smith, 1));
+    assert!(!talks_about(&world, uid, smith, 2));
+    send(&mut world, s, CloseTalkRequest { unique_id: smith });
+    assert!(!talks_about(&world, uid, smith, 1));
+    send(&mut world, s, talk);
+    let again = teleport(&mut world, s, 969.0, 1419.0);
+    assert!(!talks_about(&world, uid, smith, 1));
+    assert!(!talks_about(&world, again, smith, 1));
 }

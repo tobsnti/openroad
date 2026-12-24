@@ -38,7 +38,7 @@ pub(crate) fn buy(
     (tab, slot, quantity, npc_uid): (u8, u8, u16, u32),
 ) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let open = world.talk(session) == Some((npc_uid, STORE_OPTION));
+    let open = npc::talks_about(world, uid, npc_uid, STORE_OPTION);
     let store = npc::shown(world, session, npc_uid)
         .filter(|_| open)
         .ok_or(Reason::NotHandled)?;

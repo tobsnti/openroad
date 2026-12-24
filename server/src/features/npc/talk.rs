@@ -1,6 +1,8 @@
 //! A click on what stands in the world: selecting an NPC, a monster or a gate
 //! building (0x7045), talking to an NPC (0x7046) and closing the talk (0x704B).
 
+use std::collections::BTreeMap;
+
 use bytes::{BufMut, BytesMut};
 use packets::agent::prelude::{
     CloseTalkRequest, CloseTalkResponse, SelectEntityRequest, SelectEntityResponse, TalkRequest,
@@ -15,11 +17,20 @@ use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Talks>();
     r.handle(select, Phases::GAME);
     // Outside the game the client was shown no NPC, which `talk` refuses.
     r.handle_locked(talk, talk_refusal, Phases::ANY);
     r.handle(close, Phases::GAME);
+    r.on_leave(|world, uid| {
+        world.state_mut::<Talks>().0.remove(&uid);
+    });
 }
+
+/// The NPC each character talks to and the option its client chose, by the
+/// character's uid: from an answered talk (0x7046) until its close (0x704B).
+#[derive(Default)]
+struct Talks(BTreeMap<u32, (u32, u8)>);
 
 /// 0x7045. Selecting an NPC the client was shown is answered with what the
 /// original client reads for one [V original handler]: no vital mask, the
@@ -72,6 +83,9 @@ fn select(
 /// else is refused, at a gate building with its own code
 /// ([`gate::talk_refusal`]).
 fn talk(world: &mut World, session: SessionId, request: TalkRequest) -> TalkResponse {
+    let Ok(uid) = world.uid(session) else {
+        return talk_refusal();
+    };
     if shown_gate(world, session, request.unique_id) {
         return gate::talk_refusal();
     }
@@ -81,7 +95,8 @@ fn talk(world: &mut World, session: SessionId, request: TalkRequest) -> TalkResp
     if !offered {
         return talk_refusal();
     }
-    world.set_talk(session, Some((request.unique_id, option)));
+    let talks = world.state_mut::<Talks>();
+    talks.0.insert(uid, (request.unique_id, option));
     TalkResponse::Success {
         talk_id: option,
         extra: (option == TALK_OPTION_WITH_EXTRA).then_some(0),
@@ -98,17 +113,23 @@ fn talk_refusal() -> TalkResponse {
 /// building, where no talk is open, as [`gate::close_answer`]. Anything else
 /// is not handled yet.
 fn close(world: &mut World, session: SessionId, request: CloseTalkRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
     if shown_gate(world, session, request.unique_id) {
         world.send(session, gate::close_answer());
         return Ok(());
     }
     shown(world, session, request.unique_id).ok_or(Reason::NotHandled)?;
-    world.set_talk(session, None);
+    world.state_mut::<Talks>().0.remove(&uid);
     world.send(
         session,
         Packet::CloseTalkResponse(CloseTalkResponse::Success),
     );
     Ok(())
+}
+
+/// Whether the character `uid` talks to the NPC `npc` about `option`.
+pub(crate) fn talks_about(world: &World, uid: u32, npc: u32, option: u8) -> bool {
+    world.state::<Talks>().0.get(&uid) == Some(&(npc, option))
 }
 
 /// The model of NPC `uid`, if the client of `session` is in the game and

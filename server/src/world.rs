@@ -186,9 +186,6 @@ struct Session {
     storage_sent: bool,
     /// The entity its client selected last.
     selected: Option<u32>,
-    /// The NPC its client talks to and the option it chose, from an answered
-    /// talk (0x7046) until it closes it (0x704B).
-    talk: Option<(u32, u8)>,
 }
 
 /// The original client sends the agent login right after the handshake, 0.05
@@ -480,18 +477,14 @@ impl World {
         }
     }
 
-    /// The sessions whose clients have `uid` selected.
-    pub(crate) fn set_talk(&mut self, session: SessionId, talk: Option<(u32, u8)>) {
+    /// `session`'s client has nothing selected: its world was reset.
+    pub(crate) fn deselect(&mut self, session: SessionId) {
         if let Some(s) = self.sessions.get_mut(&session) {
-            s.talk = talk;
+            s.selected = None;
         }
     }
 
-    /// The NPC the client of `session` talks to, and the option it chose.
-    pub(crate) fn talk(&self, session: SessionId) -> Option<(u32, u8)> {
-        self.sessions.get(&session)?.talk
-    }
-
+    /// The sessions whose clients have `uid` selected.
     pub(crate) fn selecting(&self, uid: u32) -> Vec<SessionId> {
         let selects = |(_, s): &(&SessionId, &Session)| s.selected == Some(uid);
         self.sessions
@@ -569,7 +562,6 @@ impl World {
             storage: Storage::default(),
             storage_sent: false,
             selected: None,
-            talk: None,
         };
         self.sessions.insert(id, session);
         id
@@ -972,14 +964,6 @@ impl World {
             .get(&session)
             .map(|s| s.known.iter().copied().collect())
             .unwrap_or_default()
-    }
-
-    /// `session`'s client selects nothing and talks to no one: its world was
-    /// reset.
-    pub(crate) fn forget_interactions(&mut self, session: SessionId) {
-        if let Some(s) = self.sessions.get_mut(&session) {
-            (s.selected, s.talk) = (None, None);
-        }
     }
 
     /// Characters in the game.
