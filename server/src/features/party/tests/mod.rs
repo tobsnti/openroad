@@ -1,6 +1,7 @@
 //! Parties in-process: five characters, and what their clients send and get.
 
 mod changes;
+mod chat;
 mod founding;
 mod members;
 

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use packets::agent::chat::chat_type;
 use packets::agent::party::{
     PartyCreateResponse, PartyData, PartyJoinResponse, PartyMemberMask, PartySetup, PartyUpdate,
 };
@@ -16,6 +17,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<Parties>();
     r.on_leave(gone);
     r.on_enter(back);
+    r.channel(chat_type::PARTY, hearers);
     r.timer(Stage::Timers, tell_changes);
 }
 
@@ -46,6 +48,9 @@ const NEW_LEADER: u8 = 9;
 /// The u16 of a dissolution, in both captured ones [V capture, peer vSRO];
 /// [F OpenVSRO, 3fd41c714] names 0x2C0B. The client shows the same for either.
 const DISSOLVED_CODE: u16 = 0x000B;
+
+/// The code of 0xB025 for a line to the party from who has none.
+const NO_PARTY: u16 = 0x200A;
 
 /// Why a member goes, as 0x3864 type 3 says it [F OpenVSRO, 3fd41c714]; the
 /// first two [V capture, peer vSRO].
@@ -217,15 +222,28 @@ fn tell_changes(world: &mut World) {
     }
 }
 
-/// Sends `update` to the members of the party `number` that are in the game;
-/// the client of one that teleports takes no frame ([`crate::join`]).
-fn tell(world: &mut World, number: u32, update: PartyUpdate) {
+/// Who hears a line of the character `uid` to its party: the members that are
+/// in the game. Without a party its client is told 0x200A
+/// [F OpenVSRO, 3fd41c714] [V capture, peer vSRO].
+fn hearers(world: &World, uid: u32) -> Result<Vec<SessionId>, u16> {
+    let (number, _) = party_of(world, uid).ok_or(NO_PARTY)?;
+    Ok(present(world, number))
+}
+
+/// The members of the party `number` that are in the game; the client of one
+/// that teleports takes no frame ([`crate::join`]).
+fn present(world: &World, number: u32) -> Vec<SessionId> {
     let members = &party(world, number).members;
-    let present: Vec<SessionId> = world
+    world
         .players()
         .filter(|(_, p)| members.iter().any(|m| m.character == p.character.id))
         .map(|(_, p)| p.session)
-        .collect();
+        .collect()
+}
+
+/// Sends `update` to the members of the party `number` that are in the game.
+fn tell(world: &mut World, number: u32, update: PartyUpdate) {
+    let present = present(world, number);
     world.broadcast(&present, Packet::PartyUpdate(update));
 }
 

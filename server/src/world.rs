@@ -865,6 +865,13 @@ impl World {
         self.registrar.forbids(self, uid, opcode)
     }
 
+    /// Who hears the character `uid` in the chat channel `kind`, or the code
+    /// for its client; `None` for a channel no module has
+    /// ([`Registrar::channel`]). For the chat.
+    pub(crate) fn hearers(&self, kind: u8, uid: u32) -> Option<Result<Vec<SessionId>, u16>> {
+        self.registrar.hearers(self, kind, uid)
+    }
+
     /// The session that plays the character `uid`, if it is in the game: the
     /// way back from [`World::uid`]. A teleport loads the character anew under
     /// another uid, and no uid is given twice. For the logout.

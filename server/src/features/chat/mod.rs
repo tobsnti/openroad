@@ -1,9 +1,15 @@
-//! Chat in the game, the local channel (type 1, "all"): a line goes to the
-//! speaker and to every client the speaker is shown to (0x3026), then the
-//! speaker gets the acknowledgement (0xB025). The vSRO server does it in that
-//! order for a GM's local line, as type 3 (two GM accounts, each received its
-//! own line) [V capture, peer vSRO]; for an ordinary player the type stays 1
-//! [U]. The other channels come with parties, guilds and whispers.
+//! Chat in the game (0x7025). A line goes into a channel, and the module that
+//! has the channel says who hears it ([`Registrar::channel`]). The local one
+//! (type 1, "all") is this module's: the speaker and every client it is shown
+//! to. Whispers (type 2), which name their hearer, are not handled yet.
+//!
+//! The speaker gets an acknowledgement (0xB025) and hears its own line (0x3026).
+//! In the local channel the line comes first and names the speaker by its
+//! unique id. The vSRO server does it in that order for a GM's local line, as
+//! type 3 (two GM accounts, each received its own line) [V capture, peer vSRO];
+//! for an ordinary player the type stays 1 [U]. In the others the
+//! acknowledgement comes first and the line carries the speaker's name
+//! [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 3 of 3 lines to a party].
 
 #[cfg(test)]
 mod tests;
@@ -17,32 +23,42 @@ use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(say, Phases::GAME);
+    r.channel(chat_type::ALL, |world, uid| Ok(world.observers(uid)));
 }
 
-/// 0x7025.
+/// 0x7025. Who may not speak in the channel gets 0xB025 `{2, code}`.
 fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let ChatRequest {
-        chat_type: chat_type::ALL,
-        chat_index,
-        message,
-        ..
-    } = request
-    else {
-        return Err(Reason::NotHandled);
+    let (kind, message) = (request.chat_type, request.message);
+    let hearers = world.hearers(kind, uid).ok_or(Reason::NotHandled)?;
+    let answer = Packet::ChatResponse(ChatResponse {
+        result: if hearers.is_ok() { 1 } else { 2 },
+        error: hearers.as_ref().err().copied(),
+        chat_type: kind,
+        chat_index: request.chat_index,
+    });
+    let Ok(hearers) = hearers else {
+        world.send(session, answer);
+        return Ok(());
     };
-    let line = ChatUpdate::All {
-        sender_id: uid,
-        message,
-    };
-    let listeners = world.observers(uid);
-    world.broadcast(&listeners, Packet::ChatUpdate(line));
-    let ack = ChatResponse {
-        result: 1,
-        error: None,
-        chat_type: chat_type::ALL,
-        chat_index,
-    };
-    world.send(session, Packet::ChatResponse(ack));
+    if kind == chat_type::ALL {
+        let line = ChatUpdate::All {
+            sender_id: uid,
+            message,
+        };
+        world.broadcast(&hearers, Packet::ChatUpdate(line));
+        world.send(session, answer);
+    } else {
+        let speaker = world.player(uid);
+        let speaker = speaker.expect("a character in the game has a player");
+        // Behind the channel's number every other line is the same two strings.
+        let line = ChatUpdate::Other {
+            kind,
+            sender: speaker.character.name.clone(),
+            message,
+        };
+        world.send(session, answer);
+        world.broadcast(&hearers, Packet::ChatUpdate(line));
+    }
     Ok(())
 }
