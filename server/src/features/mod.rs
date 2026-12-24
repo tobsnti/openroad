@@ -13,13 +13,13 @@ mod lobby;
 mod login;
 mod monster;
 pub(crate) mod movement;
-pub(crate) mod npc;
+mod npc;
 pub(crate) mod party;
 pub(crate) mod progress;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
-mod travel;
+pub(crate) mod travel;
 
 use std::sync::Arc;
 

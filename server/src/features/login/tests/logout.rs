@@ -5,8 +5,8 @@ use bytes::Bytes;
 use packets::agent::ingame::{LogoutRequest, LOGOUT_MODE_EXIT, LOGOUT_MODE_RESTART};
 
 use crate::features::combat::api::kill;
-use crate::features::npc::api::start_teleport;
 use crate::features::testing::{character, empty_shard, enter, frames, send, steps};
+use crate::features::travel::api::start_teleport;
 use crate::refdata::RefData;
 use crate::world::{Event, Phase, Reason, SessionId, World};
 

@@ -25,7 +25,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::{attack, recovery};
-use crate::features::npc::api as npc;
+use crate::features::travel::api as travel;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
@@ -148,7 +148,7 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
     let player = world
         .player(uid)
         .expect("a character in the game has a player");
-    let to = npc::return_point(world.refdata().teleports(), &player.character);
+    let to = travel::return_point(world.refdata().teleports(), &player.character);
     let (true, GetUpRequest::RETURN_TO_TOWN, Some(to)) = (player.dead, request.option, to) else {
         return Err(Reason::NotHandled);
     };
@@ -156,7 +156,7 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
     (player.character.hp, player.character.mp) = values::maxima(&player.character);
     let id = player.character.id;
     world.state_mut::<Risen>().under_way.insert(id);
-    npc::start_teleport(world, uid, to);
+    travel::start_teleport(world, uid, to);
     Ok(())
 }
 

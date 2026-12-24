@@ -10,7 +10,7 @@ use bytes::Bytes;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyCharacter};
 use packets::Packet;
 
-use super::npc::api::start_teleport;
+use super::travel::api::start_teleport;
 use crate::persist::ask_account;
 use crate::persist::rows::Row;
 use crate::persist::tables::ITEM_LOG;
@@ -176,6 +176,11 @@ pub(crate) fn log_in(world: &mut World, token: u32, name: &str) -> SessionId {
     };
     send(world, session, login);
     session
+}
+
+/// The unique id of the NPC of model `ref_id`.
+pub(crate) fn npc(world: &World, ref_id: u32) -> u32 {
+    world.npcs().find(|(_, n)| n.ref_id == ref_id).unwrap().0
 }
 
 /// The character of `session` teleports to (`x`, `z`) of [`REGION`]; its new

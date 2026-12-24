@@ -1,34 +1,21 @@
-//! A teleport: the character leaves its place and is loaded again at another.
-//!
-//! The vSRO server did it so for the one captured teleport (a return scroll,
-//! 2026-08-17) [V capture, peer vSRO]: its client is told that every entity
-//! it knows is gone, then 0x34B5 names the destination's region. The client
-//! answers 0x34B6 when it has reset its world, and gets the character record
-//! as at the join, under a new unique id; 0x3012 then brings the values and
-//! the surroundings (studio decision 0028 E1, E2). Until the record begins
-//! the original client drops every frame but 0x34A5, 0x34B5 and 0xB05A
-//! [V original handler], so nothing else goes to it in between. Ahead of it
-//! all, the vSRO server sent the client its state board (0x30D2) empty; so
-//! does this server, which sets no states yet.
+//! The teleporters: an NPC or a gate building sends a character to another
+//! place (0x705A), and a gate building becomes its return point (0x7059).
 
 use packets::agent::ingame::{
-    CharacterPointsUpdate, StateBoard, TeleportRecallRequest, TeleportRecallResponse,
-    TeleportRequest, TeleportResponse,
+    CharacterPointsUpdate, TeleportRecallRequest, TeleportRecallResponse, TeleportRequest,
+    TeleportResponse,
 };
-use packets::agent::prelude::{GameReset, GameResetComplete};
 use packets::Packet;
 use sro_textdata::teleport::TeleportTable;
 
 use crate::features::travel::api as travel;
 use crate::placed::{options, point, services};
-use crate::refdata::CharacterRef;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Character, Position};
 use crate::walk::distance;
-use crate::world::{Phase, Reason, SessionId, World};
+use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
-    r.handle(reset_complete, Phases::TELEPORTING);
     r.handle(request, Phases::GAME);
     r.handle(designate, Phases::GAME);
 }
@@ -68,65 +55,6 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 /// (MaxLevel), not its level now, with 20 [V original server].
 const NEWBIE_LEVEL: u8 = 20;
 
-/// Player `uid`, in the game, leaves for `destination` (its heading stays).
-/// Whoever sees the character is told it left (0x3016); its own client is
-/// sent the empty state board, forgets what it knows and is sent 0x34B5. The
-/// character stops walking, or the steps until its client has reset would
-/// carry it off again. Whether there was such a player in the game.
-pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
-    let Some(session) = world.player(uid).map(|p| p.session) else {
-        return false;
-    };
-    let Some(Phase::Game { account, .. }) = world.phase(session) else {
-        return false;
-    };
-    world.leave(uid);
-    for observer in world.observers(uid) {
-        if observer != session {
-            world.hide(observer, uid);
-        }
-    }
-    world.send(session, Packet::StateBoard(StateBoard::default()));
-    let known = world.known(session);
-    world.hide_group(session, known);
-    world.deselect(session);
-    let player = world
-        .player_mut(uid)
-        .expect("a character in the game has a player");
-    player.walk = None;
-    player.character.position = Position {
-        heading: player.character.position.heading,
-        ..destination
-    };
-    let reset = GameReset {
-        region: destination.region,
-    };
-    world.send(session, Packet::GameReset(reset));
-    world.enter(session, Phase::Teleporting { account, uid });
-    true
-}
-
-/// 0x34B6: the client has reset; the character is loaded at its destination
-/// under a new unique id ([`travel::load`]).
-fn reset_complete(
-    world: &mut World,
-    session: SessionId,
-    _: GameResetComplete,
-) -> Result<(), Reason> {
-    let Some(Phase::Teleporting { account, uid }) = world.phase(session) else {
-        return Err(Reason::NotHandled);
-    };
-    let player = world
-        .remove_player(uid)
-        .expect("a teleporting character has a player");
-    let speeds = CharacterRef {
-        walk_speed: player.walk_speed,
-        run_speed: player.run_speed,
-    };
-    travel::load(world, session, account, player.character, speeds);
-    Ok(())
-}
-
 /// 0x705A at an NPC or a gate building, checked in the original's order
 /// [V original server]: an id that names nothing is not answered; anything but
 /// an NPC or a gate building is 3, one out of reach 4, one without a teleport
@@ -150,10 +78,10 @@ fn reset_complete(
 ///
 /// A teleport is answered as the original answers it [V original server]:
 /// its handler sends `02 01 00` itself, then `01` when the teleport job comes
-/// back, and then the character leaves ([`start`]); that `02 01 00` comes
-/// first follows from the job's way through the original's shard manager
-/// [S]. Neither frame shows anything in the client. A fee is taken with the
-/// `01`, its new gold (0x304E) before it [U].
+/// back, and then the character leaves ([`travel::start_teleport`]); that
+/// `02 01 00` comes first follows from the job's way through the original's
+/// shard manager [S]. Neither frame shows anything in the client. A fee is
+/// taken with the `01`, its new gold (0x304E) before it [U].
 ///
 /// When the job comes back the original checks kind 5 once more
 /// [V original server]: past level 20 ([`NEWBIE_LEVEL`]) 0x1C20 takes the
@@ -216,7 +144,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
         world.send(session, Packet::CharacterPointsUpdate(gold));
     }
     world.send(session, Packet::TeleportResponse(TeleportResponse::Success));
-    start(world, uid, to);
+    travel::start_teleport(world, uid, to);
     Ok(())
 }
 
@@ -262,25 +190,6 @@ fn designate(
     Ok(())
 }
 
-/// Where character `c`'s return point puts it (kind 1, the death window, the
-/// return scroll), if the user's data places the teleporter of its building.
-pub(crate) fn return_point(table: &TeleportTable, c: &Character) -> Option<Position> {
-    arrival(table, point(table, c.return_point)?)
-}
-
-/// Where teleport point `id` puts a character, by the user's data; `start`
-/// keeps the character's heading.
-fn arrival(table: &TeleportTable, id: u32) -> Option<Position> {
-    let place = table.info.get(&id)?;
-    Some(Position {
-        region: place.region,
-        x: place.position.x,
-        y: place.position.y,
-        z: place.position.z,
-        heading: 0,
-    })
-}
-
 /// Entity `uid` as a teleporter: `Some(Some(..))` with its model, its place,
 /// its reach and its services for an NPC or a gate building, `Some(None)` for
 /// any other entity, `None` for an id that names nothing.
@@ -317,14 +226,14 @@ fn route(
     choice: Option<u8>,
 ) -> Result<(Position, u64), u16> {
     match kind {
-        1 => Ok((return_point(table, c).ok_or(NO_TARGET)?, 0)),
+        1 => Ok((travel::return_point(table, c).ok_or(NO_TARGET)?, 0)),
         2 => {
             let destination = destination.expect("kind 2 carries its destination");
             let link = id
                 .and_then(|id| table.links.get(&id))
                 .and_then(|links| links.iter().find(|link| link.destination == destination))
                 .ok_or(NO_TARGET)?;
-            let to = arrival(table, destination).ok_or(NO_TARGET)?;
+            let to = travel::arrival(table, destination).ok_or(NO_TARGET)?;
             let fee = if c.max_level <= NEWBIE_LEVEL {
                 0
             } else {

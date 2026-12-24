@@ -13,7 +13,7 @@ use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 /// The uses that close a circle today, `(from, to)`. The list only gets
 /// shorter: an entry that closes no circle any more is a problem too.
-pub const BACKWARD: &[(&str, &str)] = &[("combat", "npc"), ("inventory", "npc")];
+pub const BACKWARD: &[(&str, &str)] = &[];
 
 pub struct Report {
     pub problems: Vec<String>,

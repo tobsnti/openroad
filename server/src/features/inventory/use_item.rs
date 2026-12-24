@@ -3,7 +3,7 @@
 //! the stack and the request's type word, then the item's effect on the user
 //! (0x305C) for the clients that see it. HP and MP potions are used (decision
 //! 0023 E4) and heal ([`combat::drink`]); so are return scrolls
-//! ([`npc::start_scroll`]).
+//! ([`travel::start_scroll`]).
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::prelude::{
@@ -13,7 +13,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::features::combat::api as combat;
-use crate::features::npc::api as npc;
+use crate::features::travel::api as travel;
 use crate::registrar::{Phases, Registrar};
 use crate::store::BAG_START;
 use crate::world::{Reason, SessionId, World};
@@ -53,7 +53,7 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
     match take(world, uid, slot) {
         Ok((ref_id, remaining, usage)) => {
             if let Use::Scroll(ms) = usage {
-                npc::start_scroll(world, uid, ms);
+                travel::start_scroll(world, uid, ms);
             }
             let used = ItemUseResponse::Success {
                 slot,
