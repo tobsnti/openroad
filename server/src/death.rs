@@ -15,6 +15,8 @@
 //! the vSRO server left unanswered without an item (5 of 5), and so does this
 //! server.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use packets::agent::ingame::{
     CharacterDied, EntityBarsUpdate, EntityStateUpdate, GetUpRequest, StateBoard, BARS_FLAG_HP,
     BARS_SOURCE_DAMAGE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE, LIFE_STATE_ALIVE, LIFE_STATE_DEAD,
@@ -26,13 +28,27 @@ use crate::features::npc::api as npc;
 use crate::recovery;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
-use crate::tick::STEPS_PER_SECOND;
+use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::values;
 use crate::world::{Phase, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Risen>();
     r.handle(get_up, Phases::GAME);
     r.on_enter(arrived);
+    r.timer(Stage::World, tend);
+    r.on_leave(left);
+}
+
+/// Who came back from death.
+#[derive(Default)]
+struct Risen {
+    /// The characters on their way to the return point, by `id`, which a
+    /// teleport leaves them; each lives again once its client has loaded the
+    /// world.
+    under_way: BTreeSet<u32>,
+    /// The step the untouchability of each ends, by uid.
+    untouchable: BTreeMap<u32, u64>,
 }
 
 /// The cause the vSRO server named at all six captured deaths; what the byte
@@ -108,7 +124,8 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
     };
     let player = world.player_mut(uid).expect("checked above");
     (player.character.hp, player.character.mp) = values::maxima(&player.character);
-    player.rising = true;
+    let id = player.character.id;
+    world.state_mut::<Risen>().under_way.insert(id);
     npc::start_teleport(world, uid, to);
     Ok(())
 }
@@ -117,12 +134,13 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
 /// sees the character is told it lives (life state 1) and is untouchable
 /// (body state 2).
 fn arrived(world: &mut World, uid: u32) {
+    let id = world.player(uid).expect("it has come").character.id;
     let until = world.steps() + UNTOUCHABLE_STEPS;
-    let Some(player) = world.player_mut(uid).filter(|p| p.rising) else {
+    let risen = world.state_mut::<Risen>();
+    if !risen.under_way.remove(&id) {
         return;
-    };
-    player.rising = false;
-    player.untouchable_until = Some(until);
+    }
+    risen.untouchable.insert(uid, until);
     let observers = world.observers(uid);
     world.broadcast(&observers, state(uid, STATE_KIND_LIFE, LIFE_STATE_ALIVE));
     world.broadcast(
@@ -132,19 +150,26 @@ fn arrived(world: &mut World, uid: u32) {
 }
 
 /// Ends each untouchability whose time is up (body state 0).
-pub(crate) fn tend(world: &mut World) {
+fn tend(world: &mut World) {
     let now = world.steps();
-    let ended: Vec<u32> = world
-        .players()
-        .filter(|(_, p)| p.untouchable_until.is_some_and(|until| until <= now))
-        .map(|(uid, _)| uid)
-        .collect();
+    let untouchable = &world.state::<Risen>().untouchable;
+    let ended = untouchable.iter().filter(|(_, until)| **until <= now);
+    let ended: Vec<u32> = ended.map(|(uid, _)| *uid).collect();
     for uid in ended {
-        world
-            .player_mut(uid)
-            .expect("listed above")
-            .untouchable_until = None;
+        world.state_mut::<Risen>().untouchable.remove(&uid);
         let observers = world.observers(uid);
         world.broadcast(&observers, state(uid, STATE_KIND_BODY, BODY_STATE_NONE));
+    }
+}
+
+/// A character leaves the world: its untouchability ends with its unique id,
+/// and one whose session ends does not rise any more.
+fn left(world: &mut World, uid: u32) {
+    let gone = world.session_of(uid).is_none();
+    let id = world.player(uid).map(|p| p.character.id);
+    let risen = world.state_mut::<Risen>();
+    risen.untouchable.remove(&uid);
+    if let Some(id) = id.filter(|_| gone) {
+        risen.under_way.remove(&id);
     }
 }

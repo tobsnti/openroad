@@ -21,7 +21,6 @@ use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
 use crate::combat::{self, Attack, Cooling};
-use crate::death;
 use crate::ground::{self, GroundItem};
 use crate::monster::{self, Monster};
 use crate::movement;
@@ -93,11 +92,6 @@ pub struct Player {
     /// keeps this apart from HP: a character enters the world alive, with HP
     /// 0 too (atlas 8.12b) [V original server].
     pub dead: bool,
-    /// The character came back from death; it lives again once its client
-    /// has loaded the world ([`crate::death`]).
-    pub rising: bool,
-    /// The step its untouchability after rising ends.
-    pub untouchable_until: Option<u64>,
     /// The step its working return scroll takes it to the return point.
     pub scroll_due: Option<u64>,
     /// The step its own one-second timer started, the step it joined
@@ -805,7 +799,6 @@ impl World {
         ground::step(self);
         monster::tend(self);
         ground::tend(self);
-        death::tend(self);
         self.run_timers(Stage::World);
         self.run_timers(Stage::Timers);
         if fires(self.step, AI_STEPS) {

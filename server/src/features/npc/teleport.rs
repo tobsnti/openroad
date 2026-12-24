@@ -127,14 +127,7 @@ fn reset_complete(
         walk_speed: player.walk_speed,
         run_speed: player.run_speed,
     };
-    join::load(
-        world,
-        session,
-        account,
-        player.character,
-        speeds,
-        player.rising,
-    );
+    join::load(world, session, account, player.character, speeds);
     Ok(())
 }
 

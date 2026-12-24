@@ -73,21 +73,19 @@ fn join(
         error: None,
     };
     world.send(session, Packet::CharacterJoinResponse(joined));
-    load(world, session, account, character, speeds, false);
+    load(world, session, account, character, speeds);
     Ok(())
 }
 
 /// The character record as the client reads it (0x34A5, 0x3013, 0x34A6) and
 /// the in-game time (0x3020), under a new unique id; the client then loads
-/// the world and says so with 0x3012. The join and a teleport end here, a
-/// teleport `rising` from death among them ([`crate::death`]).
+/// the world and says so with 0x3012. The join and a teleport end here.
 pub(crate) fn load(
     world: &mut World,
     session: SessionId,
     account: AccountId,
     character: Character,
     speeds: CharacterRef,
-    rising: bool,
 ) {
     let uid = world.next_uid();
     let info = record(&character, uid, speeds, account, world.refdata());
@@ -117,8 +115,6 @@ pub(crate) fn load(
         queued: None,
         pickup: None,
         dead: false,
-        rising,
-        untouchable_until: None,
         scroll_due: None,
         beat: world.steps(),
         criticals: Default::default(),
