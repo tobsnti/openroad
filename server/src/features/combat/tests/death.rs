@@ -1,62 +1,21 @@
 //! Death by the admin's `kill` and the death window's way back (0x3053),
 //! in-process (studio decision 0028 E8, E9).
 
-use std::sync::Arc;
-
-use crate::features::combat::api::kill;
-use crate::refdata::RefData;
-use crate::store::{login, Character, MemoryStore, Position, Store};
-use crate::world::{Event, Phase, Reason, SessionId, World};
 use bytes::Bytes;
 use packets::agent::ingame::{CharacterStatsUpdate, GetUpRequest};
-use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
-use packets::Packet;
+
+use crate::features::combat::api::kill;
+use crate::features::testing::{character, frames, send, shard, steps};
+use crate::refdata::RefData;
+use crate::store::{Character, Position};
+use crate::world::{Event, Phase, Reason, SessionId, World};
 
 /// Jangan's gate (`teleportdata.txt:1`): the return point, arrival at
 /// (969, 0, 1369) in region 25000.
 const GATE: &str = "1\t1\tGATE_CH\t2094\tSN_ZONE_22001\t25000\t969\t0\t1369\t150\t1\t0\t1\n";
 
-/// A level-10 character with 20 strength and intellect (239 HP and MP at
-/// most), short of both.
-fn character(name: &str, x: f32) -> Character {
-    Character {
-        id: 0,
-        name: name.to_owned(),
-        ref_id: 1907,
-        scale: 0x22,
-        level: 10,
-        max_level: 10,
-        exp: 0,
-        skill_exp: 0,
-        gold: 0,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
-        hp: 100,
-        mp: 50,
-        inventory_size: 109,
-        masteries: Vec::new(),
-        skills: Vec::new(),
-        position: Position {
-            region: 25000,
-            x,
-            y: 0.0,
-            z: 1419.0,
-            heading: 0x4000,
-        },
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
-    }
-}
-
-/// Hero (account `a`) and Bystander (`b`) next to each other in the game;
-/// what their clients were sent and what was reported so far is dropped.
-/// Their sessions and Hero's uid.
+/// Hero, short of HP and MP (239 at most), and Bystander next to each other
+/// in the game. Their sessions and Hero's uid.
 fn entered() -> (World, SessionId, SessionId, u32) {
     entered_with(100)
 }
@@ -64,67 +23,19 @@ fn entered() -> (World, SessionId, SessionId, u32) {
 /// [`entered`], Hero with `hp`.
 fn entered_with(hp: u32) -> (World, SessionId, SessionId, u32) {
     let mut refdata = RefData::default();
-    let mut row = vec![String::from("0"); 60];
-    (row[1], row[9], row[10], row[11], row[46], row[47]) = (
-        "1907".into(),
-        "1".into(),
-        "1".into(),
-        "0".into(),
-        "16".into(),
-        "50".into(),
-    );
-    refdata.add_characters(&row.join("\t"));
     refdata.add_teleports([GATE, "", ""]).unwrap();
-    let mut store = MemoryStore::default();
-    let hero = Character {
+    let mut hero = Character {
         hp,
-        ..character("Hero", 969.0)
+        mp: 50,
+        ..character("Hero", 969.0, 1419.0)
     };
-    store.add_account("a", "a", vec![hero]);
-    store.add_account("b", "b", vec![character("Bystander", 979.0)]);
-    let store = Arc::new(store);
-    let mut world = World::seeded(store.clone(), refdata, 19);
-    let mut enter = |user: &str, name: &str| {
-        let account = login(store.as_ref(), user, user).unwrap();
-        let characters = store.characters(account);
-        let token = world
-            .admit(account, user, characters, store.storage(account))
-            .unwrap();
-        let s = world.connect();
-        let login = AgentLoginRequest {
-            token,
-            username: user.to_owned(),
-            password: String::new(),
-            content_id: 22,
-            mac_address: [0; 6],
-        };
-        send(&mut world, s, Packet::AgentLoginRequest(login));
-        world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
-        let join = CharacterJoinRequest {
-            character_name: name.to_owned(),
-        };
-        send(&mut world, s, Packet::CharacterJoinRequest(join));
-        world.receive(s, 0x3012, Bytes::new());
-        s
+    hero.position.heading = 0x4000;
+    let bystander = character("Bystander", 979.0, 1419.0);
+    let (world, cast) = shard(refdata, |_| {}, vec![hero, bystander]);
+    let [(a, uid), (b, _)] = cast[..] else {
+        panic!("two characters");
     };
-    let (a, b) = (enter("a", "Hero"), enter("b", "Bystander"));
-    let Some(Phase::Game { uid, .. }) = world.phase(a) else {
-        panic!("Hero is in the game");
-    };
-    world.take_frames(a);
-    world.take_frames(b);
-    world.take_events();
     (world, a, b, uid)
-}
-
-fn send(world: &mut World, session: SessionId, packet: Packet) {
-    let (opcode, body) = packet.into_serialize();
-    world.receive(session, opcode, body);
-}
-
-fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
-    let frames = world.take_frames(session).into_iter();
-    frames.map(|f| (f.opcode, f.body.to_vec())).collect()
 }
 
 /// A body that opens with `uid`.
@@ -179,11 +90,7 @@ fn the_death_window_returns_to_the_return_point_untouchable() {
     let (mut world, a, _, hero) = entered();
     kill(&mut world, hero);
     frames(&mut world, a);
-    send(
-        &mut world,
-        a,
-        Packet::GetUpRequest(GetUpRequest { option: 1 }),
-    );
+    send(&mut world, a, GetUpRequest { option: 1 });
     let left: Vec<u16> = frames(&mut world, a).iter().map(|f| f.0).collect();
     assert_eq!((left.first(), left.last()), (Some(&0x30D2), Some(&0x34B5)));
     world.receive(a, 0x34B6, Bytes::new());
@@ -205,9 +112,7 @@ fn the_death_window_returns_to_the_return_point_untouchable() {
         let frames = frames(world, a).into_iter();
         frames.filter(|f| f.0 == 0x30BF).collect::<Vec<_>>()
     };
-    for _ in 0..185 {
-        world.step();
-    }
+    steps(&mut world, 185);
     assert!(states(&mut world).is_empty());
     world.step();
     assert_eq!(states(&mut world), [(0x30BF, of(uid, &[4, 0]))]);
@@ -224,21 +129,13 @@ fn the_death_window_acts_on_option_1_of_the_dead_only() {
         len: 1,
         reason: Reason::NotHandled,
     };
-    send(
-        &mut world,
-        a,
-        Packet::GetUpRequest(GetUpRequest { option: 1 }),
-    );
+    send(&mut world, a, GetUpRequest { option: 1 });
     assert!(frames(&mut world, a).is_empty());
     assert_eq!(world.take_events(), [refused()]);
 
     kill(&mut world, hero);
     frames(&mut world, a);
-    send(
-        &mut world,
-        a,
-        Packet::GetUpRequest(GetUpRequest { option: 2 }),
-    );
+    send(&mut world, a, GetUpRequest { option: 2 });
     assert!(frames(&mut world, a).is_empty());
     assert_eq!(world.take_events(), [refused()]);
     assert!(world.player(hero).is_some_and(|p| p.character.hp == 0));
@@ -249,11 +146,7 @@ fn the_death_window_acts_on_option_1_of_the_dead_only() {
 #[test]
 fn a_character_entering_with_no_hp_is_alive() {
     let (mut world, a, _, hero) = entered_with(0);
-    send(
-        &mut world,
-        a,
-        Packet::GetUpRequest(GetUpRequest { option: 1 }),
-    );
+    send(&mut world, a, GetUpRequest { option: 1 });
     assert!(frames(&mut world, a).is_empty());
     assert!(kill(&mut world, hero));
 }
