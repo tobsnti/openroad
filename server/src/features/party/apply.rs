@@ -9,7 +9,6 @@
 
 use std::collections::BTreeMap;
 
-use packets::agent::ingame::PETITION_EXCHANGE;
 use packets::agent::party::{
     PartyMatchJoinAck, PartyMatchJoinNotify, PartyMatchJoinRequest, PartyMatchJoinResponse,
     PartyMemberMask,
@@ -19,7 +18,6 @@ use packets::Packet;
 use super::codes::*;
 use super::roster::{self, party_of};
 use super::{asked, board};
-use crate::question;
 use crate::registrar::{Phases, Registrar};
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
@@ -115,7 +113,7 @@ fn leader_to_ask(world: &World, uid: u32, number: u32) -> Result<(u32, SessionId
     if board::entry_of(world, uid).is_some() {
         return Err(HAS_ENTRY);
     }
-    if question::busy_with(world, uid).any(|q| q.petition.petition == PETITION_EXCHANGE) {
+    if world.occupation(uid) != 0 {
         return Err(BUSY);
     }
     let entry = board::entry(world, number).ok_or(CANT_FIND_ENTRY)?;

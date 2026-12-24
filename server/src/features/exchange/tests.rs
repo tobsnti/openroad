@@ -374,6 +374,25 @@ fn a_logout_and_a_party_keep_from_trading_as_at_the_vsro_server() {
     );
 }
 
+/// Who trades, or is asked to, is asked into no party and applies for none.
+#[test]
+fn who_trades_is_busy_to_a_party() {
+    for asked in ["A> 7081 {B}\nB< 3080 01 {A}", ASK] {
+        let mut scene = scene();
+        scene.play(asked);
+        scene.play(
+            "
+            C> 7060 {A} 00
+            C< B060 02 062c
+            C> 7060 {B} 00
+            C< B060 02 062c
+            B> 706D 01000000
+            B< B06D 02 062c
+            ",
+        );
+    }
+}
+
 /// What cannot go into an offer, and what else the offers do not allow. None
 /// of it ends the trade.
 #[test]
