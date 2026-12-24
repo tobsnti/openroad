@@ -1,122 +1,33 @@
 //! A character's progress in-process: free stat points, masteries and skills.
 
-use std::sync::Arc;
-
-use crate::refdata::RefData;
-use crate::store::{login, Character, MemoryStore, Position, Store};
-use crate::world::{Event, Phase, Reason, SessionId, World};
-use bytes::Bytes;
 use packets::agent::ingame::{
     CharacterPointsUpdate, CharacterStatsUpdate, IncreaseIntRequest, IncreaseStrRequest,
     IncreaseStrResponse, MasteryLearnRequest, MasteryLearnResponse, SkillLearnRequest,
     SkillLearnResponse,
 };
-use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
-use packets::Packet;
+
+use crate::features::testing::{character, frames, row, send, shard, wire};
+use crate::refdata::RefData;
+use crate::store::Character;
+use crate::world::{Event, Reason, SessionId, World};
 
 /// Level 10 with STR and INT 20 and one free stat point.
 fn hero() -> Character {
     Character {
-        id: 0,
-        name: "Hero".to_owned(),
-        ref_id: 1907,
-        scale: 0x22,
-        level: 10,
-        max_level: 10,
-        exp: 0,
-        skill_exp: 0,
-        gold: 0,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
         stat_points: 1,
-        hp: 1000,
-        mp: 1000,
-        inventory_size: 109,
-        masteries: Vec::new(),
-        skills: Vec::new(),
-        position: Position {
-            region: 25000,
-            x: 969.0,
-            y: 0.0,
-            z: 1419.0,
-            heading: 0,
-        },
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
+        ..character("Hero", 969.0, 1419.0)
     }
 }
 
-/// `hero` in the game, in a world that knows its model (1907, a player's,
-/// with its speeds), the leveldata rows `levels` and the skilldata rows
-/// `skills`; what its client was sent and what was reported so far is
-/// dropped.
+/// `hero` in the game, in a world that knows the leveldata rows `levels` and
+/// the skilldata rows `skills`.
 fn entered(hero: Character, levels: &str, skills: &[String]) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
     refdata.add_levels(levels).unwrap();
     refdata.add_skills(&skills.join("\n")).unwrap();
-    let mut row = vec![String::from("0"); 48];
-    (row[1], row[9], row[10], row[46], row[47]) = (
-        "1907".into(),
-        "1".into(),
-        "1".into(),
-        "16".into(),
-        "50".into(),
-    );
-    refdata.add_characters(&row.join("\t"));
-    let mut store = MemoryStore::default();
-    store.add_account("a", "a", vec![hero]);
-    let store = Arc::new(store);
-    let mut world = World::seeded(store.clone(), refdata, 19);
-    let account = login(store.as_ref(), "a", "a").unwrap();
-    let token = world
-        .admit(
-            account,
-            "a",
-            store.characters(account),
-            store.storage(account),
-        )
-        .unwrap();
-    let s = world.connect();
-    let login = AgentLoginRequest {
-        token,
-        username: "a".to_owned(),
-        password: String::new(),
-        content_id: 22,
-        mac_address: [0; 6],
-    };
-    send(&mut world, s, Packet::AgentLoginRequest(login));
-    world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
-    let join = CharacterJoinRequest {
-        character_name: "Hero".to_owned(),
-    };
-    send(&mut world, s, Packet::CharacterJoinRequest(join));
-    world.receive(s, 0x3012, Bytes::new());
-    world.take_frames(s);
-    world.take_events();
-    let Some(Phase::Game { uid, .. }) = world.phase(s) else {
-        panic!("Hero is in the game");
-    };
+    let (world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, uid) = cast[0];
     (world, s, uid)
-}
-
-fn send(world: &mut World, session: SessionId, packet: Packet) {
-    let (opcode, body) = packet.into_serialize();
-    world.receive(session, opcode, body);
-}
-
-fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
-    let frames = world.take_frames(session).into_iter();
-    frames.map(|f| (f.opcode, f.body.to_vec())).collect()
-}
-
-fn wire(packet: Packet) -> (u16, Vec<u8>) {
-    let (opcode, body) = packet.into_serialize();
-    (opcode, body.to_vec())
 }
 
 /// One free point: +STR is answered with the new values (STR 21, the
@@ -127,11 +38,7 @@ fn wire(packet: Packet) -> (u16, Vec<u8>) {
 #[test]
 fn a_free_point_raises_str_and_then_none_is_left() {
     let (mut world, s, uid) = entered(hero(), "", &[]);
-    send(
-        &mut world,
-        s,
-        Packet::IncreaseStrRequest(IncreaseStrRequest),
-    );
+    send(&mut world, s, IncreaseStrRequest);
     let values = CharacterStatsUpdate {
         phys_attack_min: 6,
         phys_attack_max: 7,
@@ -146,16 +53,9 @@ fn a_free_point_raises_str_and_then_none_is_left() {
         strength: 21,
         intelligence: 20,
     };
-    let raised = [
-        wire(Packet::CharacterStatsUpdate(values)),
-        wire(Packet::IncreaseStrResponse(IncreaseStrResponse::Success)),
-    ];
+    let raised = [wire(values), wire(IncreaseStrResponse::Success)];
     assert_eq!(frames(&mut world, s), raised);
-    send(
-        &mut world,
-        s,
-        Packet::IncreaseIntRequest(IncreaseIntRequest),
-    );
+    send(&mut world, s, IncreaseIntRequest);
     assert_eq!(frames(&mut world, s), [(0xB051, vec![0x02, 0x06, 0x74])]);
     let c = &world.player(uid).unwrap().character;
     assert_eq!(
@@ -171,14 +71,12 @@ fn raise(
     amount: u8,
 ) -> Vec<(u16, Vec<u8>)> {
     let request = MasteryLearnRequest { mastery_id, amount };
-    send(world, session, Packet::MasteryLearnRequest(request));
+    send(world, session, request);
     frames(world, session)
 }
 
 fn mastery_refused(code: u16) -> Vec<(u16, Vec<u8>)> {
-    vec![wire(Packet::MasteryLearnResponse(
-        MasteryLearnResponse::Failure(code),
-    ))]
+    vec![wire(MasteryLearnResponse::Failure(code))]
 }
 
 /// The original's rules for a mastery level [V original server], at level 10
@@ -217,11 +115,7 @@ fn a_mastery_rises_one_level_by_the_originals_rules() {
         strength: 20,
         intelligence: 20,
     };
-    let raised = [
-        wire(Packet::CharacterPointsUpdate(sp)),
-        wire(Packet::MasteryLearnResponse(up)),
-        wire(Packet::CharacterStatsUpdate(values)),
-    ];
+    let raised = [wire(sp), wire(up), wire(values)];
     assert_eq!(raise(&mut world, s, 257, 1), raised);
     assert_eq!(raise(&mut world, s, 257, 1), mastery_refused(0x3802));
     assert_eq!(raise(&mut world, s, 258, 1), mastery_refused(0x3804));
@@ -264,18 +158,15 @@ fn skill(
     sp: &str,
     more: &[(usize, &str)],
 ) -> String {
-    let mut row = vec!["0"; 119];
-    (row[0], row[1], row[2], row[7]) = ("1", id, group, level);
-    (row[34], row[36], row[46]) = (mastery.0, mastery.1, sp);
-    for (at, value) in more {
-        row[*at] = value;
-    }
-    row.join("\t")
+    let (mastery, needs) = mastery;
+    let own = [(0, "1"), (1, id), (2, group), (7, level), (46, sp)];
+    let asked = [(34, mastery), (36, needs)];
+    row(119, &[&own[..], &asked[..], more].concat())
 }
 
 fn learn(world: &mut World, session: SessionId, id: u32) -> Vec<(u16, Vec<u8>)> {
     let request = SkillLearnRequest { ref_skill_id: id };
-    send(world, session, Packet::SkillLearnRequest(request));
+    send(world, session, request);
     frames(world, session)
 }
 
@@ -285,10 +176,7 @@ fn learned(sp: u32, id: u32) -> Vec<(u16, Vec<u8>)> {
         display: 0,
     };
     let ack = SkillLearnResponse::Success { ref_skill_id: id };
-    vec![
-        wire(Packet::CharacterPointsUpdate(sp)),
-        wire(Packet::SkillLearnResponse(ack)),
-    ]
+    vec![wire(sp), wire(ack)]
 }
 
 /// The original's rules for a skill [V original server], for a hero at level
@@ -325,11 +213,7 @@ fn a_skill_is_learned_by_the_originals_rules() {
     ];
     let (mut world, s, uid) = entered(hero, "", &rows);
     assert_eq!(learn(&mut world, s, 3), learned(8, 3));
-    let refused = |code| {
-        vec![wire(Packet::SkillLearnResponse(
-            SkillLearnResponse::Failure(code),
-        ))]
-    };
+    let refused = |code| vec![wire(SkillLearnResponse::Failure(code))];
     assert_eq!(learn(&mut world, s, 3), refused(0x340C));
     assert_eq!(learn(&mut world, s, 291), learned(3, 291));
     let codes = [

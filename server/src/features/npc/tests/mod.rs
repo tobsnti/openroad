@@ -4,8 +4,6 @@ mod talk;
 mod teleport;
 mod teleporter;
 
-use packets::Packet;
-
 use crate::features::testing::model_row;
 use crate::world::World;
 
@@ -24,10 +22,4 @@ fn npc_row(id: u32, name: &str, fortress: &str) -> String {
 /// The unique id of the NPC of model `ref_id`.
 fn npc(world: &World, ref_id: u32) -> u32 {
     world.npcs().find(|(_, n)| n.ref_id == ref_id).unwrap().0
-}
-
-/// The frame `packet` travels in.
-fn wire(packet: impl Into<Packet>) -> (u16, Vec<u8>) {
-    let (opcode, body) = packet.into().into_serialize();
-    (opcode, body.to_vec())
 }

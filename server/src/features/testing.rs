@@ -20,6 +20,15 @@ pub(crate) const REGION: u16 = 25000;
 /// The model of the characters, a player's (type ids 1/1).
 const MODEL: u32 = 1907;
 
+/// A table row: `values` at their columns, 0 elsewhere.
+pub(crate) fn row(width: usize, values: &[(usize, &str)]) -> String {
+    let mut row = vec!["0"; width];
+    for (at, value) in values {
+        row[*at] = value;
+    }
+    row.join("\t")
+}
+
 /// The characterdata row of model `id`: its type ids behind the first, and its
 /// walk and run speeds.
 pub(crate) fn model_row(id: u32, tid: [u32; 3], speeds: [u32; 2]) -> String {
@@ -148,6 +157,12 @@ pub(crate) fn send(world: &mut World, session: SessionId, packet: impl Into<Pack
 pub(crate) fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let frames = world.take_frames(session).into_iter();
     frames.map(|f| (f.opcode, f.body.to_vec())).collect()
+}
+
+/// The frame `packet` travels in.
+pub(crate) fn wire(packet: impl Into<Packet>) -> (u16, Vec<u8>) {
+    let (opcode, body) = packet.into().into_serialize();
+    (opcode, body.to_vec())
 }
 
 pub(crate) fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {

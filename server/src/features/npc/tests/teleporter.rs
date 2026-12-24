@@ -7,8 +7,8 @@ use packets::agent::ingame::{
 };
 use packets::agent::prelude::SelectEntityRequest;
 
-use super::{npc, npc_row, wire};
-use crate::features::testing::{character, frames, opcodes, send, shard};
+use super::{npc, npc_row};
+use crate::features::testing::{character, frames, opcodes, send, shard, wire};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{Event, Phase, Reason, SessionId, World};

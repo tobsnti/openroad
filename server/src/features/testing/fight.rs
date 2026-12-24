@@ -4,6 +4,7 @@
 use packets::agent::ingame::{ActionCommand, ActionTarget, ObjectActionRequest};
 use packets::Packet;
 
+use super::row;
 use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{SessionId, World};
@@ -22,15 +23,6 @@ const MONSTERS: [[&str; 10]; 2] = [
 
 /// The sword of the bench (`itemdata_5000.txt:1683`), with its attack and CHR.
 const SWORD: u32 = 3632;
-
-/// A table row: `values` at their columns, 0 elsewhere.
-pub(crate) fn row(width: usize, values: &[(usize, &str)]) -> String {
-    let mut row = vec!["0"; width];
-    for (at, value) in values {
-        row[*at] = value;
-    }
-    row.join("\t")
-}
 
 /// The Mangnyang (1933) and the Tiger Woman (1954) where the rows of `npcpos`
 /// put them, the sword, and the basic attack with it

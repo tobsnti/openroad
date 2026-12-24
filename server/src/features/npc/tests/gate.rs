@@ -12,8 +12,8 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use super::{wire, FORTRESS};
-use crate::features::testing::{character, frames, loading, model_row, send, shard};
+use super::FORTRESS;
+use crate::features::testing::{character, frames, loading, model_row, send, shard, wire};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{SessionId, World};
