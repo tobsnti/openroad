@@ -1,11 +1,6 @@
 //! The codes a refusal carries, `{2, code}` [F OpenVSRO, 3fd41c714]; most are
 //! named after the client's text keys for them.
 
-/// The uid is not one the client was shown.
-pub(super) const UNKNOWN_TARGET: u16 = 0;
-/// The uid is not a player's.
-pub(super) const INVALID_TARGET: u16 = 3;
-pub(super) const TOO_FAR: u16 = 4;
 /// An entry on the board keeps the setup it was put up with.
 pub(super) const ENTRY_HAS_OTHER_SETUP: u16 = 5;
 /// The target, or who applies, has another occupation: a trade, a stall, an NPC.
