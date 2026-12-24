@@ -96,7 +96,9 @@ fn every_captured_spawn_reads_to_its_last_byte_and_writes_back() {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
         let read = || decode_textdata(&std::fs::read(entry.path()).expect("a textdata file"));
         if name.starts_with("characterdata_") && name.ends_with(".txt") {
-            characters.0.extend(CharacterData::parse_shard(&read()).0);
+            characters
+                .0
+                .extend(CharacterData::parse_shard(&read()).unwrap().0);
         } else if name.starts_with("itemdata_") && name.ends_with(".txt") {
             items.0.extend(ItemData::parse_shard(&read()).0);
         } else if name == "teleportbuilding.txt" {

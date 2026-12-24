@@ -131,14 +131,18 @@ fn by_the_tomb() -> Character {
 fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
     let mut refdata = RefData::default();
     let model = |id: &str, tid: [&str; 3], speeds: [&str; 2]| {
-        let mut row = vec![String::from("0"); 60];
+        let mut row = vec![String::from("0"); 105];
         (row[1], row[9], row[10], row[11]) =
             (id.into(), tid[0].into(), tid[1].into(), tid[2].into());
         (row[46], row[47]) = (speeds[0].into(), speeds[1].into());
         row.join("\t")
     };
-    refdata.add_characters(&model("1907", ["1", "1", "0"], ["16", "50"]));
-    refdata.add_characters(&model("2003", ["1", "2", "2"], ["0", "0"]));
+    refdata
+        .add_characters(&model("1907", ["1", "1", "0"], ["16", "50"]))
+        .unwrap();
+    refdata
+        .add_characters(&model("2003", ["1", "2", "2"], ["0", "0"]))
+        .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     // The tomb's gate, `STORE_TD_GATE` and the Roc's two gates stand one
     // region east here, in sight from both regions the hero walks to.

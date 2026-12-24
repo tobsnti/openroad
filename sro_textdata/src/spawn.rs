@@ -63,12 +63,13 @@ mod test {
     use super::*;
     use crate::characterdata::CharacterDataRow;
     use crate::itemdata::ItemDataRow;
+    use crate::Table;
     use packets::agent::pet::CosKind;
 
     /// A row with `id` in column 1, `code` in column 2 and the type ids in
-    /// columns 9-12, as both tables have them.
+    /// columns 9-12, as both tables have them, zeros elsewhere.
     fn row(id: i32, code: &str, tid: [u32; 4]) -> Vec<String> {
-        let mut fields = vec![String::from("0"); 60];
+        let mut fields = vec![String::from("0"); 105];
         (fields[1], fields[2]) = (id.to_string(), code.to_owned());
         for (i, t) in tid.iter().enumerate() {
             fields[9 + i] = t.to_string();
@@ -76,30 +77,26 @@ mod test {
         fields
     }
 
+    fn character(columns: Vec<String>) -> CharacterDataRow {
+        let table = Table::<CharacterDataRow>::parse(&columns.join("\t")).unwrap();
+        table.into_rows().remove(0)
+    }
+
     #[test]
     fn each_table_decides_its_records_and_an_item_row_comes_first() {
         let characters = CharacterData(HashMap::from([
             (
                 1907,
-                CharacterDataRow(row(1907, "CHAR_CH_MAN_ADVENTURER", [1, 1, 0, 0])),
+                character(row(1907, "CHAR_CH_MAN_ADVENTURER", [1, 1, 0, 0])),
             ),
-            (
-                1933,
-                CharacterDataRow(row(1933, "MOB_CH_MANGNYANG", [1, 2, 1, 1])),
-            ),
+            (1933, character(row(1933, "MOB_CH_MANGNYANG", [1, 2, 1, 1]))),
             (
                 5000,
-                CharacterDataRow(row(5000, "MOB_EU_THIEF_NPC_0001", [1, 2, 1, 2])),
+                character(row(5000, "MOB_EU_THIEF_NPC_0001", [1, 2, 1, 2])),
             ),
-            (
-                2003,
-                CharacterDataRow(row(2003, "NPC_CH_SMITH", [1, 2, 2, 0])),
-            ),
-            (3, CharacterDataRow(row(3, "COS_C_HORSE1", [1, 2, 3, 1]))),
-            (
-                8,
-                CharacterDataRow(row(8, "SHADOWED_BY_AN_ITEM", [1, 2, 2, 0])),
-            ),
+            (2003, character(row(2003, "NPC_CH_SMITH", [1, 2, 2, 0]))),
+            (3, character(row(3, "COS_C_HORSE1", [1, 2, 3, 1]))),
+            (8, character(row(8, "SHADOWED_BY_AN_ITEM", [1, 2, 2, 0]))),
         ]));
         let items = ItemData(HashMap::from([
             (8, ItemDataRow(row(8, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2]))),

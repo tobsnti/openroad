@@ -180,8 +180,9 @@ impl RefData {
                 .and_then(|n| n.to_str())
                 .unwrap_or_default();
             let name = name.to_ascii_lowercase();
-            if name.starts_with("characterdata") && name.ends_with(".txt") {
-                data.add_characters(&decode_textdata(&std::fs::read(&path)?));
+            if name.starts_with("characterdata_") && name.ends_with(".txt") {
+                data.add_characters(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
             } else if name.starts_with("itemdata") && name.ends_with(".txt") {
                 data.add_items(&decode_textdata(&std::fs::read(&path)?));
             } else if name == "npcpos.txt" {
@@ -265,13 +266,12 @@ impl RefData {
         row.and_then(|row| row.max_stack()).unwrap_or(0)
     }
 
-    /// The rows of one characterdata table, read by the client's loader: a
-    /// row has more than ten columns and its id in the second; the index file
-    /// `characterdata.txt` only names the others.
-    pub fn add_characters(&mut self, table: &str) {
+    /// The rows of one characterdata table.
+    pub fn add_characters(&mut self, table: &str) -> Result<(), LoadError> {
         self.characters
             .0
-            .extend(CharacterData::parse_shard(table).0);
+            .extend(CharacterData::parse_shard(table)?.0);
+        Ok(())
     }
 
     fn row(&self, ref_id: u32) -> Option<&CharacterDataRow> {
@@ -627,7 +627,8 @@ mod tests {
     #[test]
     fn a_good_lands_piece_by_piece_unless_it_is_a_stack_of_package_data_0() {
         let mut data = RefData::default();
-        data.add_characters(&row(60, &[(1, "2005"), (2, "NPC_CH_POTION")]));
+        data.add_characters(&row(105, &[(1, "2005"), (2, "NPC_CH_POTION")]))
+            .unwrap();
         for (id, code, tid) in [
             ("11", "ITEM_ETC_MP_POTION_01", ["3", "3", "1", "2"]),
             (
@@ -884,7 +885,7 @@ mod tests {
                 (15, rarity),
                 (59, "100"),
             ];
-            data.add_characters(&row(100, &monster));
+            data.add_characters(&row(100, &monster)).unwrap();
         }
         let hp = (1..=8).map(|id| data.monster(id).map_or(0, |m| m.max_hp) / 100);
         assert_eq!(hp.collect::<Vec<_>>(), [1, 2, 1, 20, 100, 4, 30, 1]);

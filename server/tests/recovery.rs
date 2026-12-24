@@ -32,11 +32,11 @@ fn potion_row(ref_id: u32, kind: &str, param: usize) -> String {
 /// game at step 7 with `hp` and `mp`; what its client was sent is dropped.
 fn entered(hp: u32, mp: u32) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
-    let mut model = vec![String::from("0"); 60];
+    let mut model = vec![String::from("0"); 105];
     (model[1], model[9], model[10], model[11]) =
         ("1907".into(), "1".into(), "1".into(), "0".into());
     (model[46], model[47]) = ("16".into(), "50".into());
-    refdata.add_characters(&model.join("\t"));
+    refdata.add_characters(&model.join("\t")).unwrap();
     refdata.add_items(&potion_row(HP_POTION.0, "1", 1));
     refdata.add_items(&potion_row(MP_POTION.0, "2", 3));
     let potions = [HP_POTION, MP_POTION].map(|(ref_id, slot, _)| Item {

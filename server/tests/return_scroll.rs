@@ -42,14 +42,18 @@ fn scroll_row() -> String {
 fn entered() -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
     let model = |id: u32, tid: [&str; 3], speeds: [&str; 2]| {
-        let mut row = vec![String::from("0"); 60];
+        let mut row = vec![String::from("0"); 105];
         (row[1], row[9], row[10], row[11]) =
             (id.to_string(), tid[0].into(), tid[1].into(), tid[2].into());
         (row[46], row[47]) = (speeds[0].into(), speeds[1].into());
         row.join("\t")
     };
-    refdata.add_characters(&model(1907, ["1", "1", "0"], ["16", "50"]));
-    refdata.add_characters(&model(2031, ["1", "2", "2"], ["0", "0"]));
+    refdata
+        .add_characters(&model(1907, ["1", "1", "0"], ["16", "50"]))
+        .unwrap();
+    refdata
+        .add_characters(&model(2031, ["1", "2", "2"], ["0", "0"]))
+        .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     refdata.add_teleports([TELEPORTERS, "", ""]).unwrap();
     refdata.add_items(&scroll_row());

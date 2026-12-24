@@ -1455,11 +1455,13 @@ mod tests {
         let positions = ClientNpcPos(Some(
             NpcPositions::parse("2003\t25000\t332.73001\t0.0\t1406.7\r\n").unwrap(),
         ));
-        let mut row = vec![String::new(); 60];
+        let mut row = vec![String::from("0"); 105];
         row[2] = "NPC_CH_SMITH".to_string();
         row[5] = "SN_NPC_CH_SMITH".to_string();
         let characters = ClientCharacterData::from_table(CharacterData(
-            [(2003, CharacterDataRow(row))].into_iter().collect(),
+            [(2003, crate::assets::textdata::test_row(row))]
+                .into_iter()
+                .collect(),
         ));
         let names = ClientTextNames(Some(TextdataNames(
             [(

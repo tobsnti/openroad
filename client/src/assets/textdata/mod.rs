@@ -66,6 +66,13 @@ pub mod worldmap;
 pub mod zonenames;
 pub mod zonesound;
 
+/// A table row from its columns, read the way its table reads it (tests).
+#[cfg(test)]
+pub(crate) fn test_row<R: sro_textdata::Row>(columns: Vec<String>) -> R {
+    let table = sro_textdata::Table::<R>::parse(&columns.join("\t")).unwrap();
+    table.into_rows().remove(0)
+}
+
 /// Shared marker for the textdata loader family. Currently unconstructed: the
 /// per-file loaders each carry their own type, and this one is the anchor the
 /// `read_sibling` helper below hangs off.
@@ -253,7 +260,7 @@ impl AssetLoader for TextdataLoader {
             } else {
                 Ok(Textdata::CharacterData(CharacterData::parse_shard(
                     &content,
-                )))
+                )?))
             }
         } else if file_stem.starts_with("collectionbook_theme") {
             // the theme file is the entry point: its item sibling never loads

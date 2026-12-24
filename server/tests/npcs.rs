@@ -52,7 +52,7 @@ fn model_rows(refdata: &mut RefData) {
         ("2028", "2", "xxx"),
         ("15004", "2", "xxx"),
     ] {
-        let mut row = vec![String::from("0"); 60];
+        let mut row = vec![String::from("0"); 105];
         (row[1], row[9], row[10], row[11], row[55]) = (
             ref_id.into(),
             "1".into(),
@@ -60,7 +60,7 @@ fn model_rows(refdata: &mut RefData) {
             tid3.into(),
             fortress.into(),
         );
-        refdata.add_characters(&row.join("\t"));
+        refdata.add_characters(&row.join("\t")).unwrap();
     }
     refdata.add_fortresses(
         "1\t1\tFORTRESS_JANGAN\t?\tSN_FORTRESS_JANGAN\tGATE_CH\t0\t300\t30\t25\t63\t1000000\tetc\\fort_jangan.ddj\tNPC_CH_FORTRESS_OFFICIAL",
@@ -130,7 +130,7 @@ fn refdata() -> RefData {
 /// The model 1907, a player's (type ids 1/1) with its walk and run speeds.
 fn hero_model() -> RefData {
     let mut refdata = RefData::default();
-    let mut row = vec![String::from("0"); 48];
+    let mut row = vec![String::from("0"); 105];
     (row[1], row[9], row[10], row[46], row[47]) = (
         "1907".into(),
         "1".into(),
@@ -138,7 +138,7 @@ fn hero_model() -> RefData {
         "16".into(),
         "50".into(),
     );
-    refdata.add_characters(&row.join("\t"));
+    refdata.add_characters(&row.join("\t")).unwrap();
     refdata
 }
 
@@ -159,7 +159,7 @@ fn monster_rows() -> String {
                (walk, run): (&str, &str),
                (hp, exp): (&str, &str),
                (pd, par, er): (&str, &str, &str)| {
-        let mut row = vec![String::from("0"); 80];
+        let mut row = vec![String::from("0"); 105];
         (row[1], row[9], row[10], row[11], row[12]) =
             (id.into(), "1".into(), "2".into(), "1".into(), "1".into());
         (row[15], row[46], row[47], row[59]) = (rarity.into(), walk.into(), run.into(), hp.into());
@@ -198,7 +198,7 @@ fn monsters_at(npcpos: &str) -> (World, Arc<MemoryStore>) {
 
 fn monster_data(npcpos: &str) -> RefData {
     let mut refdata = hero_model();
-    refdata.add_characters(&monster_rows());
+    refdata.add_characters(&monster_rows()).unwrap();
     refdata.add_npcs(npcpos).unwrap();
     refdata
 }
@@ -542,7 +542,7 @@ fn the_monsters_around_come_in_one_group_as_the_client_reads_it() {
     let seen = frames(&mut shard.0, s);
     let codes: Vec<u16> = seen.iter().map(|f| f.0).collect();
     assert_eq!(codes, [0x3017, 0x3019, 0x3018]);
-    let characters = CharacterData::parse_shard(&monster_rows());
+    let characters = CharacterData::parse_shard(&monster_rows()).unwrap();
     let client = SpawnTables {
         characters: Some(&characters),
         items: None,
@@ -722,7 +722,7 @@ fn a_monster_walking_into_sight_comes_alone_and_walking() {
     let seen = walk(world, point(REGION + 1, 1800.0));
     let codes: Vec<u16> = seen.iter().map(|f| f.0).collect();
     assert_eq!(codes, [0x3015]);
-    let characters = CharacterData::parse_shard(&monster_rows());
+    let characters = CharacterData::parse_shard(&monster_rows()).unwrap();
     let client = SpawnTables {
         characters: Some(&characters),
         items: None,
@@ -1071,7 +1071,9 @@ fn blocker(br: &str) -> (World, SessionId, u32) {
         (75, "157"),
         (76, br),
     ];
-    refdata.add_characters(&row(80, &[&model[..], &values[..]].concat()));
+    refdata
+        .add_characters(&row(105, &[&model[..], &values[..]].concat()))
+        .unwrap();
     refdata
         .add_npcs("3809\t25000\t979.0\t0.0\t1419.0\r\n")
         .unwrap();
@@ -2187,7 +2189,7 @@ fn a_killed_monster_drops_gold_that_lies_until_its_decay_time() {
         }
     }
     let died = died.unwrap();
-    let characters = CharacterData::parse_shard(&monster_rows());
+    let characters = CharacterData::parse_shard(&monster_rows()).unwrap();
     let items = ItemData::parse_shard(&gold_rows());
     let client = SpawnTables {
         characters: Some(&characters),
@@ -2271,7 +2273,7 @@ fn killed_for_gold() -> Killed {
     let mob = world.monsters().next().unwrap().0;
     frames(world, s);
     send(world, s, attack(mob));
-    let characters = CharacterData::parse_shard(&monster_rows());
+    let characters = CharacterData::parse_shard(&monster_rows()).unwrap();
     let items = ItemData::parse_shard(&gold_rows());
     let client = SpawnTables {
         characters: Some(&characters),
@@ -2604,7 +2606,7 @@ fn the_storage_is_opened_once_at_the_warehouse() {
 /// the user's data), and the MP potion's itemdata row (3/3/1/2, MaxStack 1000).
 fn potion_seller() -> RefData {
     let mut refdata = hero_model();
-    let mut npc_row = vec![String::from("0"); 60];
+    let mut npc_row = vec![String::from("0"); 105];
     (npc_row[1], npc_row[2], npc_row[9], npc_row[10], npc_row[11]) = (
         "2005".into(),
         "NPC_CH_POTION".into(),
@@ -2612,7 +2614,7 @@ fn potion_seller() -> RefData {
         "2".into(),
         "2".into(),
     );
-    refdata.add_characters(&npc_row.join("\t"));
+    refdata.add_characters(&npc_row.join("\t")).unwrap();
     refdata
         .add_npcs("2005\t25000\t990.0\t0.0\t1419.0\r\n")
         .unwrap();

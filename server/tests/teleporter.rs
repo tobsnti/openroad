@@ -118,7 +118,7 @@ fn hero(level: u8, gold: u64, position: Position) -> Character {
 fn entered(hero: Character) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
     let model = |id: u32, name: &str, tid: [&str; 3], speeds: (&str, &str), fortress: &str| {
-        let mut row = vec![String::from("0"); 60];
+        let mut row = vec![String::from("0"); 105];
         (row[1], row[2], row[9], row[10], row[11]) = (
             id.to_string(),
             name.into(),
@@ -137,7 +137,7 @@ fn entered(hero: Character) -> (World, SessionId, u32) {
         ("16", "50"),
         "xxx",
     );
-    refdata.add_characters(&player);
+    refdata.add_characters(&player).unwrap();
     for (npc, name, fortress) in [
         (SOLDIER, "NPC_CH_SOLDIER_EM1", "xxx"),
         (2037, "NPC_CH_SOLDIER_SO1", "xxx"),
@@ -145,7 +145,7 @@ fn entered(hero: Character) -> (World, SessionId, u32) {
         (SMITH, "NPC_CH_SMITH", "FORTRESS_JANGAN"),
     ] {
         let row = model(npc, name, ["1", "2", "2"], ("0", "0"), fortress);
-        refdata.add_characters(&row);
+        refdata.add_characters(&row).unwrap();
     }
     refdata.add_fortresses(FORTRESSES).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();

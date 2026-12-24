@@ -695,13 +695,13 @@ mod test {
 
     /// A characterdata row: codename at 2, TypeID1..4 at 9..12.
     fn char_row(code: &str, type_ids: (u32, u32, u32, u32)) -> CharacterDataRow {
-        let mut fields = vec![String::new(); 60];
+        let mut fields = vec![String::from("0"); 105];
         fields[2] = code.to_string();
         fields[9] = type_ids.0.to_string();
         fields[10] = type_ids.1.to_string();
         fields[11] = type_ids.2.to_string();
         fields[12] = type_ids.3.to_string();
-        CharacterDataRow(fields)
+        crate::assets::textdata::test_row(fields)
     }
 
     fn char_data() -> ClientCharacterData {

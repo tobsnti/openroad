@@ -61,7 +61,7 @@ fn character(name: &str, x: f32) -> Character {
 /// speeds) and the two NPCs' models (1/2/2).
 fn model_rows() -> String {
     let model = |id: &str, tid: [&str; 3], speeds: (&str, &str)| {
-        let mut row = vec![String::from("0"); 60];
+        let mut row = vec![String::from("0"); 105];
         (row[1], row[9], row[10], row[11]) =
             (id.into(), tid[0].into(), tid[1].into(), tid[2].into());
         (row[46], row[47]) = (speeds.0.into(), speeds.1.into());
@@ -79,7 +79,7 @@ fn model_rows() -> String {
 /// of [`model_rows`] and [`NPCPOS`].
 fn world() -> (World, Arc<MemoryStore>) {
     let mut refdata = RefData::default();
-    refdata.add_characters(&model_rows());
+    refdata.add_characters(&model_rows()).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
 
     let mut store = MemoryStore::default();
@@ -261,7 +261,7 @@ fn a_bystander_sees_the_old_uid_go_and_the_new_one_come() {
     };
     let shown = frames(world, b);
     assert_eq!(opcodes(&shown), [0x3015]);
-    let characters = CharacterData::parse_shard(&model_rows());
+    let characters = CharacterData::parse_shard(&model_rows()).unwrap();
     let tables = SpawnTables {
         characters: Some(&characters),
         items: None,

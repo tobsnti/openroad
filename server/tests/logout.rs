@@ -15,11 +15,11 @@ use server::world::{Event, Phase, Reason, SessionId, World};
 /// on. What its client was sent so far is dropped.
 fn entered() -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
-    let mut model = vec![String::from("0"); 60];
+    let mut model = vec![String::from("0"); 105];
     (model[1], model[9], model[10], model[11]) =
         ("1907".into(), "1".into(), "1".into(), "0".into());
     (model[46], model[47]) = ("16".into(), "50".into());
-    refdata.add_characters(&model.join("\t"));
+    refdata.add_characters(&model.join("\t")).unwrap();
     let hero = Character {
         id: 0,
         name: "Hero".to_owned(),

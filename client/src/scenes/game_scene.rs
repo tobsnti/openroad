@@ -2158,11 +2158,14 @@ mod test {
     #[test]
     fn a_champion_spawns_with_twice_its_rows_hp() {
         const REF: u32 = 1;
-        let mut row = vec![String::new(); 60];
+        let mut row = vec![String::from("0"); 105];
         row[2] = "MOB_CH_CHAKJI".to_string();
+        (row[4], row[52]) = ("xxx".to_string(), "xxx".to_string()); // no model
         row[59] = "1031".to_string(); // MaxHP
         let char_data = ClientCharacterData::from_table(CharacterData(
-            [(REF as i32, CharacterDataRow(row))].into_iter().collect(),
+            [(REF as i32, crate::assets::textdata::test_row(row))]
+                .into_iter()
+                .collect(),
         ));
         let champion = SpawnedEntity {
             ref_id: REF,

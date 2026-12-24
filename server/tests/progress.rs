@@ -59,7 +59,7 @@ fn entered(hero: Character, levels: &str, skills: &[String]) -> (World, SessionI
     let mut refdata = RefData::default();
     refdata.add_levels(levels).unwrap();
     refdata.add_skills(&skills.join("\n")).unwrap();
-    let mut row = vec![String::from("0"); 48];
+    let mut row = vec![String::from("0"); 105];
     (row[1], row[9], row[10], row[46], row[47]) = (
         "1907".into(),
         "1".into(),
@@ -67,7 +67,7 @@ fn entered(hero: Character, levels: &str, skills: &[String]) -> (World, SessionI
         "16".into(),
         "50".into(),
     );
-    refdata.add_characters(&row.join("\t"));
+    refdata.add_characters(&row.join("\t")).unwrap();
     let mut store = MemoryStore::default();
     store.add_account("a", "a", vec![hero]);
     let store = Arc::new(store);
