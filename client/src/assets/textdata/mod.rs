@@ -418,7 +418,7 @@ impl AssetLoader for TextdataLoader {
                 }
                 Ok(Textdata::SkillData(SkillData(data)))
             } else {
-                Ok(Textdata::SkillData(SkillData::parse_shard(&content)))
+                Ok(Textdata::SkillData(SkillData::parse_shard(&content)?))
             }
         } else if file_stem.starts_with("skilleffect") {
             // #section-structured, not a row table — dedicated parser

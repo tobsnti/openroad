@@ -141,6 +141,8 @@ pub struct RefData {
     npcs: Vec<NpcPos>,
     fortresses: Table<Fortress>,
     skills: SkillData,
+    /// Weapon type (TypeID4) → its basic attack's skill id.
+    basic_skills: HashMap<u8, i32>,
     shops: ShopTable,
     teleports: TeleportTable,
 }
@@ -155,6 +157,7 @@ impl Default for RefData {
             npcs: Vec::new(),
             fortresses: Table::default(),
             skills: SkillData(HashMap::new()),
+            basic_skills: HashMap::new(),
             shops: ShopTable::default(),
             teleports: TeleportTable::default(),
         }
@@ -193,7 +196,8 @@ impl RefData {
                 data.add_levels(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
             } else if name.starts_with("skilldata_") && !name.ends_with("enc.txt") {
-                data.add_skills(&decode_textdata(&std::fs::read(&path)?));
+                data.add_skills(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
             } else if let Some(at) = SHOP_FILES.iter().position(|file| *file == name) {
                 shops[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = TELEPORT_FILES.iter().position(|file| *file == name) {
@@ -363,8 +367,10 @@ impl RefData {
     }
 
     /// The rows of one skilldata table.
-    pub fn add_skills(&mut self, table: &str) {
-        self.skills.0.extend(SkillData::parse_shard(table).0);
+    pub fn add_skills(&mut self, table: &str) -> Result<(), LoadError> {
+        self.skills.0.extend(SkillData::parse_shard(table)?.0);
+        self.basic_skills = basic_skills(&self.skills);
+        Ok(())
     }
 
     /// The basic attack of a character holding `weapon` (an itemdata ref), or
@@ -388,11 +394,11 @@ impl RefData {
     }
 
     /// The imbue `id`: a cast skill of Activity 1 with `'att'` whose column
-    /// 68 (not read by `sro_textdata` yet) is 3 [V original server]. The
+    /// 68 is 3 [V original server]. The
     /// user's skilldata has 553 of them.
     pub fn imbue(&self, id: u32) -> Option<Imbue> {
         let row = self.skill(id).filter(|row| row.activity() == 1)?;
-        if row.0.get(68).map(|v| v.trim()) != Some("3") {
+        if row.column_68() != 3 {
             return None;
         }
         Some(Imbue {
@@ -400,7 +406,7 @@ impl RefData {
             dura_ms: u32::try_from(row.param_after("dura")?).ok()?,
             group_id: row.group_id(),
             level: row.basic_level(),
-            overlap: action_overlap(row) & 0x00FF_FFFF,
+            overlap: row.action_overlap() & 0x00FF_FFFF,
         })
     }
 
@@ -425,26 +431,12 @@ impl RefData {
         reach.unwrap_or(0.0)
     }
 
-    /// The basic attack of weapons of type `kind` (TypeID4; bare hands are
-    /// type 1, which only the punch names): the player skill (`SKILL_`) of
-    /// level 1 that is cast, stays out of the skill book (tab 255), needs no
-    /// mastery level, and names `kind` among its cast weapons. The original
-    /// names its 15 basic attacks by their codes [V original server]; this
-    /// rule finds the same 15 in the user's data without a list of names.
+    /// The basic attack of weapons of type `kind`, from the index
+    /// [`basic_skills`] builds when the table loads: one lookup per swing
+    /// instead of a search through all skills (M9).
     fn basic_skill(&self, kind: u8) -> Option<(i32, &SkillDataRow)> {
-        let basic = |row: &&SkillDataRow| {
-            let names = row
-                .required_weapons()
-                .is_some_and(|(a, b)| a == kind || b == kind);
-            row.code_name().starts_with("SKILL_")
-                && row.basic_level() == 1
-                && row.activity() == 2
-                && row.ui_grid().is_none()
-                && row.mastery_req().is_none_or(|(_, level)| level == 0)
-                && names
-        };
-        let mut rows = self.skills.0.iter();
-        rows.find(|(_, row)| basic(row)).map(|(&id, row)| (id, row))
+        let id = *self.basic_skills.get(&kind)?;
+        Some((id, self.skills.get(&id)?))
     }
 
     /// The two masteries whose higher level grows the physical attack of a
@@ -551,6 +543,33 @@ impl RefData {
     }
 }
 
+/// The basic attack of each weapon type (TypeID4; bare hands are type 1,
+/// which only the punch names): the player skill (`SKILL_`) of level 1 that
+/// is cast, stays out of the skill book (tab 255), needs no mastery level,
+/// and names the type among its cast weapons. The original names its basic
+/// attacks by their codes [V original server]; this rule needs no list of
+/// names. In the user's data it finds one row for each of 15 types, 13 rows
+/// in all, as sword and spear serve two types each. Should two rows name one
+/// type, the lower id wins; 255 is "any second weapon", no type.
+fn basic_skills(skills: &SkillData) -> HashMap<u8, i32> {
+    let mut index = HashMap::new();
+    for (&id, row) in skills.iter() {
+        let basic = row.code_name().starts_with("SKILL_")
+            && row.basic_level() == 1
+            && row.activity() == 2
+            && row.ui_grid().is_none()
+            && row.mastery_req().is_none_or(|(_, level)| level == 0);
+        let Some((first, second)) = row.required_weapons().filter(|_| basic) else {
+            continue;
+        };
+        for kind in [first, second].into_iter().filter(|&kind| kind != 255) {
+            let entry = index.entry(kind).or_insert(id);
+            *entry = (*entry).min(id);
+        }
+    }
+    index
+}
+
 /// The attack `skill` of `row`, reaching `reach`; `None` for a row without
 /// `'att'`.
 fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
@@ -572,30 +591,17 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
     })
 }
 
-/// The third and the fourth argument of `'att'`, which `sro_textdata` does
-/// not read yet, so they are read here: its parameters start at column 69,
-/// and a tag is its letters' bytes.
+/// The third and the fourth argument of `'att'`.
 fn attack_adds(row: &SkillDataRow) -> (f32, f32) {
-    let tag = "att".bytes().fold(0, |tag, b| (tag << 8) | i64::from(b));
-    let params = row.0.get(69..).unwrap_or_default();
-    let at = params
-        .iter()
-        .position(|v| v.trim().parse::<i64>() == Ok(tag));
-    let arg = |n: usize| at.and_then(|at| params.get(at + n)?.trim().parse().ok());
-    (arg(3).unwrap_or(0.0), arg(4).unwrap_or(0.0))
+    let arg = |n| row.param_arg("att", n).map_or(0.0, |v| v as f32);
+    (arg(2), arg(3))
 }
 
 /// The group a skill cools down with: the highest byte of Action_Overlap
 /// [V original server]. The lower bytes are set in 1587 of the 30,661 rows
 /// of the user's skilldata, so the column is no group by itself.
 fn cooldown_group(row: &SkillDataRow) -> u8 {
-    action_overlap(row).to_be_bytes()[0]
-}
-
-/// Action_Overlap, column 18, which `sro_textdata` does not read yet.
-fn action_overlap(row: &SkillDataRow) -> u32 {
-    let overlap = row.0.get(18).and_then(|v| v.trim().parse().ok());
-    overlap.unwrap_or(0)
+    row.action_overlap().to_be_bytes()[0]
 }
 
 #[cfg(test)]
@@ -694,7 +700,8 @@ mod tests {
             "1500",
             ["1", "255"],
             &att("150"),
-        ));
+        ))
+        .unwrap();
         let sword_base = [&att("60")[..], &["28003", "2", "2"]].concat();
         data.add_skills(&basic(
             "2",
@@ -702,7 +709,8 @@ mod tests {
             "1200",
             ["2", "3"],
             &sword_base,
-        ));
+        ))
+        .unwrap();
         data
     }
 
@@ -764,7 +772,7 @@ mod tests {
         ];
         let params: Vec<_> = (69..).zip(params).collect();
         let values = [&columns[..], &times[..], &cast[..], &params[..]].concat();
-        data.add_skills(&row(119, &values));
+        data.add_skills(&row(119, &values)).unwrap();
         let smash = AttackSkill {
             skill: 3,
             casting_ms: 411,
@@ -827,6 +835,17 @@ mod tests {
             .basic_attack(None)
             .map(|a| (a.skill, a.duration_ms, a.hits));
         assert_eq!(fist, Some((1, 1500, 1)));
+        let basic: std::collections::HashSet<i32> = data.basic_skills.values().copied().collect();
+        assert_eq!((data.basic_skills.len(), basic.len()), (15, 13));
+    }
+
+    /// The basic attacks are found by weapon type in an index built when the
+    /// table loads, not by a search through all skills per swing (M9): the
+    /// punch for bare hands (1), the sword's for swords and blades (2, 3).
+    #[test]
+    fn the_basic_attacks_are_indexed_by_weapon_type() {
+        let data = armoury();
+        assert_eq!(data.basic_skills, HashMap::from([(1, 1), (2, 2), (3, 2)]));
     }
 
     /// Gold as the user's data holds it: the Mangnyang is level 1

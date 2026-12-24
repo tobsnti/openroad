@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use sro_textdata::leveldata::Level;
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::siegefortress::Fortress;
+use sro_textdata::skilldata::SkillDataRow;
 use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
 use sro_textdata::teleportbuilding::GateBuildingRow;
 use sro_textdata::{decode_textdata, Fields, Row, Table};
@@ -56,13 +57,14 @@ fn every_textdata_file_reads() {
             cells += Fields::new(line).len();
         }
     }
-    let tables: [fn(&Path, &mut Vec<String>); 6] = [
+    let tables: [fn(&Path, &mut Vec<String>); 7] = [
         check::<NpcPos>,
         check::<Fortress>,
         check::<Level>,
         check::<TeleportDataRow>,
         check::<TeleportLinkRow>,
         check::<GateBuildingRow>,
+        check::<SkillDataRow>,
     ];
     for check in tables {
         check(dir, &mut errors);
