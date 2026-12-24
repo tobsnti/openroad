@@ -25,6 +25,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::recovery;
+use crate::combat;
 use crate::features::npc::api as npc;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
@@ -99,10 +100,11 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     let player = world.player_mut(uid).expect("checked above");
     player.character.hp = 0;
     player.dead = true;
-    (player.walk, player.attack, player.queued, player.pickup) = (None, None, None, None);
+    player.walk = None;
     player.scroll_due = None;
     let at = player.character.position;
     player.character.died_at = Some(Position { heading: 0, ..at });
+    combat::stop(world, uid);
     recovery::stop(world, uid);
     npc::end_talk(world, uid);
     let died = CharacterDied { death_cause: CAUSE };

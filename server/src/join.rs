@@ -111,15 +111,9 @@ pub(crate) fn load(
         walk_speed: speeds.walk_speed,
         run_speed: speeds.run_speed,
         walk: None,
-        attack: None,
-        queued: None,
-        pickup: None,
         dead: false,
         scroll_due: None,
         beat: world.steps(),
-        criticals: Default::default(),
-        blocks: Default::default(),
-        locked_until: 0,
     };
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });

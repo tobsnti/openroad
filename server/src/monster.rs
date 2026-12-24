@@ -28,7 +28,8 @@ pub struct Monster {
     pub walk: Option<Walk>,
     /// Where it was placed; it wanders around it.
     pub home: Position,
-    /// The step from which it may start its next wander step.
+    /// The step from which it may start its next wander step. An attack on it
+    /// moves that on, so it stands while it is attacked.
     pub rest_until: u64,
     /// The players that hurt it and their damage, in the order of their first
     /// hit; each gains for its share when it dies ([`crate::reward`]).
@@ -202,8 +203,7 @@ pub(crate) fn think(world: &mut World) {
             .monster(monster.ref_id)
             .map_or(0.0, |d| d.walk_speed);
         let idle = monster.walk.is_none() && monster.rest_until <= now;
-        let still = monster.hp == 0 || world.attacked(uid);
-        if !idle || still || speed <= 0.0 || is_dungeon(monster.position.region) {
+        if !idle || monster.hp == 0 || speed <= 0.0 || is_dungeon(monster.position.region) {
             continue;
         }
         let to = wander_step(monster.position, monster.home, world.chance());

@@ -1976,7 +1976,8 @@ fn killed_for_gold() -> Killed {
 /// The hero walks to `(x, z)` of `region` and stands there; what it was sent
 /// meanwhile is taken.
 fn walk_to(world: &mut World, s: SessionId, hero: u32, region: u16, (x, z): (f32, f32)) {
-    while world.player(hero).unwrap().attack.is_some() {
+    // The swing that killed the Mangnyang ends first (39 steps).
+    for _ in 0..40 {
         world.step();
     }
     let (x, z) = (x.round() as i32, z.round() as i32);

@@ -20,7 +20,6 @@ use packets::region::is_dungeon;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
-use crate::combat::{self, Attack};
 use crate::ground::{self, GroundItem};
 use crate::monster::{self, Monster};
 use crate::outbox::{Frame, Outbox};
@@ -84,12 +83,6 @@ pub struct Player {
     pub walk_speed: f32,
     pub run_speed: f32,
     pub walk: Option<Walk>,
-    pub attack: Option<Attack>,
-    /// An attack request waiting behind the running swing or cast.
-    pub queued: Option<Attack>,
-    /// The item on the ground the character is to pick up; while it attacks,
-    /// the pickup waits behind the running swing.
-    pub pickup: Option<u32>,
     /// The character died and has not risen ([`crate::kill`]). The original
     /// keeps this apart from HP: a character enters the world alive, with HP
     /// 0 too (atlas 8.12b) [V original server].
@@ -99,14 +92,6 @@ pub struct Player {
     /// The step its own one-second timer started, the step it joined
     /// ([`World::beat_after`]).
     pub beat: u64,
-    /// Each skill's critical counter in this session ([`crate::damage::comes_up`]);
-    /// that it starts anew with each session is [S].
-    pub criticals: HashMap<u32, i32>,
-    /// Each skill's block counter, kept as the critical counters are: started
-    /// at the BR of the first monster with one that the skill hits [S].
-    pub blocks: HashMap<u32, i32>,
-    /// The step until which its last cast bars the next ([`crate::combat`]).
-    pub locked_until: u64,
 }
 
 /// Where a session stands.
@@ -421,12 +406,6 @@ impl World {
     pub(crate) fn next_action(&mut self) -> u32 {
         self.last_action += 1;
         self.last_action
-    }
-
-    /// Whether a character attacks the monster `uid`.
-    pub(crate) fn attacked(&self, uid: u32) -> bool {
-        let at = |p: &Player| p.attack.is_some_and(|a| a.target == uid);
-        self.players.values().any(at)
     }
 
     /// `session`'s client selected `uid`.
@@ -768,9 +747,7 @@ impl World {
             sight::monster_crossed(self, uid, from);
         }
         self.run_timers(Stage::Movement);
-        combat::step(self);
         self.run_timers(Stage::Combat);
-        ground::step(self);
         monster::tend(self);
         ground::tend(self);
         self.run_timers(Stage::World);

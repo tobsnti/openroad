@@ -9,7 +9,7 @@ use std::ops::RangeInclusive;
 
 use bytes::Bytes;
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
-use packets::agent::ingame::{CharacterPointsUpdate, ObjectActionResponse};
+use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::inventory::{
     InventoryOperationResponse, InventoryOperationResult, PlayerPickupAnimation,
 };
@@ -153,48 +153,35 @@ const PICK_STOP: f32 = 1.9;
 /// [V capture, peer vSRO].
 const GOLD_SLOT: u8 = 0xFE;
 
-/// Each step: a character that is to pick an item up and does not attack
-/// walks to it or picks it up; if the item went meanwhile, the request ends
-/// (`02 00`).
-pub(crate) fn step(world: &mut World) {
-    let pickers: Vec<(u32, u32)> = world
-        .players()
-        .filter(|(_, p)| p.attack.is_none())
-        .filter_map(|(uid, p)| Some((uid, p.pickup?)))
-        .collect();
-    for (uid, item) in pickers {
-        fetch(world, uid, item);
-    }
-}
-
-fn fetch(world: &mut World, uid: u32, item: u32) {
+/// A step of character `uid` on its way to the item `item`: it walks there, or
+/// picks the item up. Whether that is over, as it also is when the item went
+/// meanwhile.
+pub(crate) fn fetch(world: &mut World, uid: u32, item: u32) -> bool {
     let player = world.player(uid).expect("a picker is a player");
-    let (session, here) = (player.session, player.character.position);
+    let here = player.character.position;
     if player.walk.is_some() {
-        return;
+        return false;
     }
     let Some(&pile) = world.ground_item(item) else {
-        world.player_mut(uid).expect("a picker is a player").pickup = None;
-        let ended = ObjectActionResponse::Ended { queue_len: 0 };
-        world.send(session, Packet::ObjectActionResponse(ended));
-        return;
+        return true;
     };
-    if distance(here, pile.position) <= PICK_REACH {
+    let reached = distance(here, pile.position) <= PICK_REACH;
+    if reached {
         pick_up(world, uid, item, pile);
     } else {
         approach(world, uid, pile.position, PICK_STOP);
     }
+    reached
 }
 
 /// Character `uid` picks up the gold of pile `item`. As from the vSRO server
 /// (73 gold pickups) [V capture, peer vSRO], its client is told the new total
 /// (0x304E 1) first; the clients that know the pile see it go (0x3016), those
 /// that know the character see it bend down (0x3036, facing the pile), and its
-/// client is told the pickup (0xB034 `01 06 FE <amount>`) and the end of the
-/// action (`02 00`).
+/// client is told the pickup (0xB034 `01 06 FE <amount>`); the end of the
+/// action (`02 00`) follows.
 fn pick_up(world: &mut World, uid: u32, item: u32, pile: GroundItem) {
     let player = world.player_mut(uid).expect("a picker is a player");
-    player.pickup = None;
     player.character.gold += u64::from(pile.amount);
     let character = &player.character;
     let (session, gold, here) = (player.session, character.gold, character.position);
@@ -222,8 +209,6 @@ fn pick_up(world: &mut World, uid: u32, item: u32, pile: GroundItem) {
         error: None,
     };
     world.send(session, Packet::InventoryOperationResponse(picked));
-    let ended = ObjectActionResponse::Ended { queue_len: 0 };
-    world.send(session, Packet::ObjectActionResponse(ended));
 }
 
 /// Which way a character at `from` faces `to`, in 256ths of a turn from +x
