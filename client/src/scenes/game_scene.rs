@@ -1437,6 +1437,7 @@ fn spawn_remote_entity(
             avatar,
             riding_uid,
             bytes,
+            stall,
             ..
         } => {
             let Some(row) = char_data.get(&(entity.ref_id as i32)) else {
@@ -1475,6 +1476,13 @@ fn spawn_remote_entity(
             // guilded players only — the nameplate's guild line
             if let Some(guild) = entity.guild.clone() {
                 parent_cmd.insert(guild);
+            }
+            // a stall that was open before its owner came into view
+            if let Some((title, decoration_id)) = stall.clone() {
+                parent_cmd.insert(crate::plugins::net::stall::StallOwner {
+                    title,
+                    decoration_id,
+                });
             }
             // The body state the character already carries when they come into
             // view. Without this only somebody who toggles invisibility *while

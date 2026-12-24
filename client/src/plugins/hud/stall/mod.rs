@@ -26,16 +26,20 @@ impl Plugin for StallPlugin {
                 Update,
                 (
                     // server-driven throughout: the window opens on the
-                    // server's enter broadcast and closes on the leave ack,
-                    // never on a click (#780, docs/re/systems/stall.md §3)
+                    // server's snapshot and closes on the leave ack, never on
+                    // a click (#780). The snapshot goes ahead of whatever
+                    // changes it in the same frame.
+                    net::on_stall_talk_response,
                     owner::on_open_stall_command,
                     owner::on_stall_create_response,
                     owner::on_stall_destroy_response,
                     owner::on_stall_update_response,
                     owner::on_entity_stall_title_update,
                     owner::on_entity_stall_destroy,
-                    net::on_stall_entity_action,
+                    // the ack takes the item out of the row that the action
+                    // behind it clears
                     net::on_stall_buy_response,
+                    net::on_stall_entity_action,
                     net::on_stall_leave_response,
                     ui::spawn_stall_window.run_if(ui::open_pending_stall),
                     ui::refresh_stall_window,

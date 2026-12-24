@@ -504,12 +504,26 @@ pub const SKILL_WRONG_WEAPON: u16 = 0x300D;
 pub const SKILL_NO_TARGET: u16 = 0x3011;
 pub const SKILL_NOT_ENOUGH_HP: u16 = 0x3013;
 
-/// Category 10 — a stall request refused: open, close, edit, buy or leave
-/// `[V original handler]`. The codes are the ones go-sro's stall handler
+/// Category 10 — a stall request refused: open, close, edit, visit, buy or
+/// leave `[V original handler]`. The codes are the ones go-sro's stall handler
 /// refuses with `[F go-sro agent-server, 6f2b9a94]`; each key is the one the
 /// original's category table gives the code `[V original handler]`. That table
-/// maps twelve more codes, all above 0x3C41, which go-sro never sends.
+/// maps twelve more codes, all above 0x3C41, which go-sro never sends. The two
+/// of a visit to nobody or from afar are the original's
+/// [F OpenVSRO, 3fd41c714].
 const STALL: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0003,
+        shown: Shown::Line,
+        key: "UIIT_STT_ERR_COMMON_INVALID_TARGET",
+        fallback: "Invalid object",
+    },
+    ErrorRow {
+        code: 0x0004,
+        shown: Shown::Line,
+        key: "UIIT_STT_ERR_COMMON_TOO_FAR",
+        fallback: "The object is too far.",
+    },
     ErrorRow {
         code: 0x0005,
         shown: Shown::Line,

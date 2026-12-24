@@ -102,6 +102,12 @@ impl Inventory {
         self.slots.get(slot as usize)?.as_ref()
     }
 
+    /// The first empty slot of the bag. What a stall sells lands there, on both
+    /// sides of the wire [F OpenVSRO, e404152d5].
+    pub fn first_free_bag_slot(&self) -> Option<u8> {
+        (BAG_FIRST_SLOT..self.size()).find(|slot| self.get(*slot).is_none())
+    }
+
     /// Number of bag pages the inventory window can flip through.
     pub fn page_count(&self) -> u8 {
         let bag_slots = (self.size().saturating_sub(BAG_FIRST_SLOT)) as u16;

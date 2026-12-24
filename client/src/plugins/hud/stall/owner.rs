@@ -105,6 +105,7 @@ pub fn on_open_stall_command(
 /// `0xB0B1` — the create ack. The window becomes ours only here.
 pub fn on_stall_create_response(
     mut reader: MessageReader<StallCreateResponse>,
+    own: Query<&NetworkId, With<Player>>,
     mut state: ResMut<StallState>,
     mut requested: ResMut<RequestedStallTitle>,
     mut refusals: MessageWriter<Refusal>,
@@ -126,6 +127,7 @@ pub fn on_stall_create_response(
         let title = requested.0.take().unwrap_or_default();
         info!("stall: our stall is open, titled {title:?} (0xB0B1)");
         state.open = true;
+        state.unique_id = own.iter().next().map(|id| id.0);
         state.owner = true;
         // A fresh stall starts in the owner's edit state: the original follows
         // create with the note packet and the type-5 "go on sale" only later
@@ -226,9 +228,9 @@ pub fn on_stall_update_response(
     for response in reader.read() {
         match response {
             StallUpdateResponse::Success(ack) => {
-                let rows = response.rows(&*item_data).map(|rows| {
-                    rows_to_slots(&rows, |ref_id| item_name(&item_data, &names, ref_id))
-                });
+                let rows = response
+                    .rows(item_data)
+                    .map(|rows| rows_to_slots(&rows, |ref_id| item_name(item_data, names, ref_id)));
                 apply_update_ack(&mut state, ack, rows);
             }
             StallUpdateResponse::Failure {
@@ -242,45 +244,40 @@ pub fn on_stall_update_response(
     }
 }
 
-/// `0x30BB` — a stall was renamed. Ours is the one on our own spawn id; every
-/// other one belongs to a stall in the world (#782's nameplate half).
+/// `0x30BB` — a stall was renamed: the one in the window, or another one in the
+/// world, whose nameplate is `net/stall.rs`'s.
 pub fn on_entity_stall_title_update(
     mut reader: MessageReader<EntityStallTitleUpdate>,
-    own: Query<&NetworkId, With<Player>>,
     mut state: ResMut<StallState>,
 ) {
-    let Some(own_unique_id) = own.iter().next().map(|id| id.0) else {
-        return;
-    };
     for update in reader.read() {
-        if update.unique_id != own_unique_id {
+        if !shows(&state, update.unique_id) {
             continue;
         }
-        info!(
-            "stall: our stall was renamed to {:?} (0x30BB)",
-            update.title
-        );
+        info!("stall: it was renamed to {:?} (0x30BB)", update.title);
         state.title = update.title.clone();
     }
 }
 
-/// `0x30B9` — a stall vanished. If it is ours, the window goes with it: the
-/// server can close a stall without our `0x70B2` (dismount, teleport, a GM).
+/// `0x30B9` — a stall vanished, and the window goes with it if it shows that
+/// one. It is all a visitor hears of the end, and an owner hears it ahead of its
+/// `0xB0B2`, or without one when it dies or is moved [F OpenVSRO, 3fd41c714].
 pub fn on_entity_stall_destroy(
     mut reader: MessageReader<EntityStallDestroy>,
-    own: Query<&NetworkId, With<Player>>,
     mut state: ResMut<StallState>,
 ) {
-    let Some(own_unique_id) = own.iter().next().map(|id| id.0) else {
-        return;
-    };
     for destroy in reader.read() {
-        if destroy.unique_id != own_unique_id || !state.owner {
+        if !shows(&state, destroy.unique_id) {
             continue;
         }
-        info!("stall: our stall was removed by the server (0x30B9)");
+        info!("stall: it was closed (0x30B9)");
         *state = StallState::default();
     }
+}
+
+/// Whether the window shows the stall of the character `unique_id`.
+fn shows(state: &StallState, unique_id: u32) -> bool {
+    state.open && state.unique_id == Some(unique_id)
 }
 
 /// The `GDR_BTN_TRADINGSTATE` button: it is the owner's on-sale switch, and it
@@ -308,6 +305,7 @@ pub fn on_trading_state_button(_: On<Activate>, out: NetOut, state: Res<StallSta
 mod test {
     use super::*;
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::hud::stall::model::test_row;
     use bytes::Bytes;
 
     fn owned_stall() -> StallState {
@@ -379,19 +377,9 @@ mod test {
     #[test]
     fn an_item_list_ack_replaces_the_whole_grid() {
         let mut state = owned_stall();
-        state.slots[0] = Some(StallRow {
-            ref_id: 0,
-            name: "old".into(),
-            quantity: 1,
-            price: 10,
-        });
+        state.slots[0] = Some(test_row("old", 1, 10));
         let mut replacement = vec![None; STALL_SLOTS];
-        replacement[4] = Some(StallRow {
-            ref_id: 0,
-            name: "new".into(),
-            quantity: 3,
-            price: 99,
-        });
+        replacement[4] = Some(test_row("new", 3, 99));
         let ack = StallUpdateAck::ItemAdded {
             error_code: 0,
             raw_rows: Default::default(),
@@ -406,12 +394,7 @@ mod test {
     #[test]
     fn an_item_update_ack_reprices_a_row_and_never_invents_one() {
         let mut state = owned_stall();
-        state.slots[2] = Some(StallRow {
-            ref_id: 0,
-            name: "sword".into(),
-            quantity: 1,
-            price: 10,
-        });
+        state.slots[2] = Some(test_row("sword", 1, 10));
         let ack = StallUpdateAck::ItemUpdate {
             stall_slot: 2,
             quantity: 5,
@@ -435,5 +418,27 @@ mod test {
         };
         apply_update_ack(&mut state, &ack, None);
         assert!(state.slots[7].is_none());
+    }
+    /// A visitor hears of the end of a stall from 0x30B9 alone, so its window
+    /// closes with it. A stall closing elsewhere closes no window.
+    #[test]
+    fn the_window_closes_with_the_stall_it_shows() {
+        let visited = StallState {
+            open: true,
+            unique_id: Some(77),
+            ..default()
+        };
+        let mut app = App::new();
+        app.insert_resource(visited)
+            .add_message::<EntityStallDestroy>()
+            .add_systems(Update, on_entity_stall_destroy);
+        for (unique_id, open) in [(78, true), (77, false)] {
+            app.world_mut().write_message(EntityStallDestroy {
+                unique_id,
+                error_code: 0x3C17,
+            });
+            app.update();
+            assert_eq!(app.world().resource::<StallState>().open, open);
+        }
     }
 }

@@ -5,17 +5,16 @@
 //! being open — `EntityStallCreate` (0x30B8), `EntityStallTitleUpdate`
 //! (0x30BB) and `EntityStallDestroy` (0x30B9). Each names an entity by its
 //! unique id, so this module resolves it through [`NetworkEntities`] and
-//! attaches, edits or removes one [`StallOwner`] component. Rendering is the
+//! attaches, edits or removes one [`StallOwner`] component. An owner that comes
+//! into view later has it from its spawn record (`scenes/game_scene.rs`), and a
+//! click on one visits the stall (`cursor/interactions`). Rendering is the
 //! nameplate pipeline's job (`plugins::hud::nameplates`): the title becomes a
 //! second line over the owner's head, exactly the way the guild tag already
 //! does, rather than a second floating-text system.
 //!
-//! The decoration is **carried, not drawn.** `EntityStallCreate` ships a
-//! `decoration_id: u32` and neither `docs/re/systems/stall.md` nor
-//! `docs/net-stall-0x30B7.md` records what resource that id resolves to — no
-//! table, no path, no census. ADR-0009 names guessing a model path as the
-//! defect, so the id is kept on the component for whoever finds the table and
-//! nothing is spawned for it.
+//! The decoration is **carried, not drawn.** `decoration_id` names the item
+//! whose model stands for the stall, and 0 the model of the owner's race
+//! [F OpenVSRO, 3fd41c714]; nothing is spawned for either yet.
 
 use bevy::prelude::*;
 
@@ -28,8 +27,7 @@ use crate::plugins::net::entities::NetworkEntities;
 pub struct StallOwner {
     /// The stall's title, as the server sent it. Shown over the owner.
     pub title: String,
-    /// `EntityStallCreate::decoration_id` — the stall's avatar/model id.
-    /// Deliberately unresolved: see the module note.
+    /// See the module note.
     pub decoration_id: u32,
 }
 
@@ -50,8 +48,7 @@ fn on_stall_created(
     }
 }
 
-/// 0x30BB — the stall was renamed. Title edits arrive here and not on 0xB0BA
-/// (`packets/src/agent/stall.rs:209-214`), so this is the only writer.
+/// 0x30BB — the stall was renamed. Title edits arrive here and not on 0xB0BA.
 fn on_stall_title_updated(
     mut updates: MessageReader<EntityStallTitleUpdate>,
     index: Res<NetworkEntities>,

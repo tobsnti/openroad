@@ -8,6 +8,8 @@
 
 use bevy::prelude::*;
 
+use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
+
 use crate::plugins::hud::stall::model::{StallRow, StallState, StallTradingState};
 use crate::scenes::SceneState;
 
@@ -40,7 +42,13 @@ fn open_stall_window(mut state: ResMut<StallState>) {
         (4, (3681, "Intensifing Elixir(protector)", 3, 98_000)),
     ] {
         state.slots[index] = Some(StallRow {
-            ref_id,
+            item: InventoryItem {
+                slot: index as u8,
+                rent: RentInfo::default(),
+                ref_id,
+                data: ItemTypeData::Unknown,
+            },
+            inventory_slot: 13 + index as u8,
             name: name.to_string(),
             quantity,
             price,
