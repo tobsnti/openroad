@@ -1,17 +1,19 @@
-//! What a rider does with its horse, and what happens to the horse when its rider
-//! dies or leaves.
+//! What a rider does with its horse, how the horse recovers, and what happens to
+//! it when its rider dies or leaves.
 
 use std::collections::BTreeMap;
 
+use packets::agent::ingame::BARS_SOURCE_REGEN;
 use packets::agent::pet::{
     PetActionRequest, PetMountRequest, PetPlayerMounted, PetTerminateRequest, PetTerminateResponse,
 };
 use packets::agent::prelude::MovementRequest;
 use packets::Packet;
 
-use crate::features::movement::api::{dismount, face, go, mount};
+use crate::features::movement::api::{dismount, face, go, mount, tell_mount_hp};
 use crate::mount::Mount;
 use crate::registrar::{Phases, Registrar};
+use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -19,6 +21,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.handle(ride, Phases::GAME);
     r.handle(change_seat, Phases::GAME);
     r.handle(send_away, Phases::GAME);
+    r.timer(Stage::Timers, recover);
     r.on_interrupt(dies);
     r.on_leave(leaves);
     r.on_enter(arrives);
@@ -106,6 +109,25 @@ fn send_away(
     };
     world.send(session, Packet::PetTerminateResponse(answer));
     Ok(())
+}
+
+/// Every 4 s a horse that stands regains 1.6 % of its HP [F OpenVSRO,
+/// 3fd41c714]. That it does so on its rider's beat is our simplification.
+fn recover(world: &mut World) {
+    const EVERY: u64 = 4 * STEPS_PER_SECOND;
+    let now = world.steps();
+    let players = world.players();
+    let standing = players.filter(|(_, p)| p.walk.is_none() && fires(now - p.beat, EVERY));
+    let mounts = standing.filter_map(|(uid, _)| Some((uid, world.mount(uid)?)));
+    for (uid, mount) in mounts.collect::<Vec<_>>() {
+        let row = world.refdata().mount(mount.ref_id);
+        let max = row.expect("a mount has its row").max_hp;
+        if mount.hp < max {
+            let hp = max.min(mount.hp + max * 16 / 1000);
+            world.mount_mut(uid).expect("listed above").hp = hp;
+            tell_mount_hp(world, uid, BARS_SOURCE_REGEN);
+        }
+    }
 }
 
 /// Who dies falls out of the saddle; who asks to log out stays in it.

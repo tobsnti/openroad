@@ -2,6 +2,7 @@
 //! is up to the features that use this.
 
 use bytes::{BufMut, BytesMut};
+use packets::agent::ingame::{EntityBarsUpdate, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_FLAG_MP};
 use packets::agent::pet::{
     PetData, PetPlayerMounted, PetUpdate, PetUpdatePayload, PET_UPDATE_UNSUMMONED,
 };
@@ -74,6 +75,25 @@ pub(crate) fn dismount(world: &mut World, uid: u32) -> bool {
     let observers = world.observers(uid);
     world.broadcast(&observers, seated(uid, false, mount));
     true
+}
+
+/// The client of the rider `uid`, and no other, is told what HP its mount has
+/// left, with MP 0 and no bad state (0x3057) [F OpenVSRO, 3fd41c714]. `source` is
+/// what changed them.
+pub(crate) fn tell_mount_hp(world: &mut World, uid: u32, source: u16) {
+    let session = world.player(uid).expect("who rides is a player").session;
+    let mount = world.mount(uid).expect("who rides has a mount");
+    let bars = EntityBarsUpdate {
+        unique_id: mount.uid,
+        source,
+        flag: BARS_FLAG_HP | BARS_FLAG_MP | BARS_FLAG_BAD_STATUS,
+        hp: Some(mount.hp),
+        mp: Some(0),
+        unknown16: None,
+        bad_status: Some(0),
+        bad_status_levels: Vec::new(),
+    };
+    world.send(session, Packet::EntityBarsUpdate(bars));
 }
 
 /// 0xB0CB: the character `uid` is on `mount` now, or off it.

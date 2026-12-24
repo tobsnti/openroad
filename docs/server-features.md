@@ -311,6 +311,8 @@ where its rider is.
 - `movement::api::mount` puts a character into the saddle of a new mount, and `dismount` out
   of it: the mount is gone then. `go` and `face` move the mount for its rider. When all this
   happens is up to a feature, for the horse `server/src/features/cos/`.
+- A monster's blow at a rider hits the mount (`server/src/features/combat/blow.rs`). A mount
+  without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
 
 ## Using an item
 

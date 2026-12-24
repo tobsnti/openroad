@@ -365,3 +365,22 @@ fn a_rider_neither_fights_nor_sells() {
     ";
     play(&mut scene, horse, script);
 }
+
+/// 15 of 983 HP every 4 s [F OpenVSRO, 3fd41c714], up to all of them.
+#[test]
+fn a_horse_recovers_where_it_stands() {
+    let (mut scene, horse) = riding();
+    let uid = scene.who[0].1;
+    let hp = |scene: &Scene| scene.world.mount(uid).unwrap().hp;
+    let four_seconds = 4 * STEPS_PER_SECOND;
+    scene.world.mount_mut(uid).unwrap().hp = 960;
+    steps(&mut scene.world, four_seconds);
+    assert_eq!(hp(&scene), 975);
+    let told = "A< 3057 {horse} 1000 07 CF030000 00000000 00000000";
+    scene.told(&named(horse, told), "4 s");
+    steps(&mut scene.world, four_seconds);
+    assert_eq!(hp(&scene), 983);
+    frames(&mut scene.world, scene.who[0].0);
+    steps(&mut scene.world, four_seconds);
+    scene.told("", "4 s without a loss");
+}
