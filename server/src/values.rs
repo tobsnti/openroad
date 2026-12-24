@@ -344,7 +344,7 @@ mod tests {
             basic(8419, "SKILL_EU_SWORD_BASE_01", [7, 255], [513, 0], false),
             basic(9944, "SKILL_EU_STAFF_BASE_01", [11, 255], [514, 515], true),
         ];
-        refdata.add_skills(&skills.join("\n"));
+        refdata.add_skills(&skills.join("\n")).unwrap();
         refdata
     }
 

@@ -2524,6 +2524,12 @@ pub fn apply_pending_hits(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A skilldata row from its columns, read the way the table reads it.
+    fn skill_row(columns: Vec<String>) -> SkillDataRow {
+        let table = sro_textdata::Table::<SkillDataRow>::parse(&columns.join("\t")).unwrap();
+        table.into_rows().remove(0)
+    }
     use bevy::math::Mat3;
 
     /// The core of the dedup: one keypress presents once, and the server's
@@ -2931,12 +2937,12 @@ mod tests {
     /// duration 340ms) → `_2S_01` (7207, chain → 7229, duration 1188ms) →
     /// `_3S_01` (7229, chain → 7251, duration 464ms).
     fn chain_row(chain_code: &str, preparing: &str, casting: &str, duration: &str) -> SkillDataRow {
-        let mut fields = vec![String::new(); 119];
+        let mut fields = vec![String::from("0"); 119];
         fields[9] = chain_code.to_string();
         fields[11] = preparing.to_string();
         fields[12] = casting.to_string();
         fields[13] = duration.to_string();
-        SkillDataRow(fields)
+        skill_row(fields)
     }
 
     #[test]
@@ -3028,7 +3034,7 @@ mod tests {
     /// one chat line read from the player's data.
     #[test]
     fn a_refused_cast_is_told_in_the_originals_words() {
-        let mut attack = vec![String::new(); 119];
+        let mut attack = vec![String::from("0"); 119];
         attack[8] = "2".into(); // castable
         attack[29] = "1".into(); // targets enemy monsters
         let mut costly = attack.clone();
@@ -3036,8 +3042,8 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(LocalCombat::default())
             .insert_resource(ClientSkillData::from_rows([
-                (1, SkillDataRow(costly)),
-                (2, SkillDataRow(attack)),
+                (1, skill_row(costly)),
+                (2, skill_row(attack)),
             ]))
             .insert_resource(ClientUiStrings::from_rows(&[
                 ("UIIT_SKILL_USE_FAIL_NOTENOUGHMP", "MP too low (fixture)"),
