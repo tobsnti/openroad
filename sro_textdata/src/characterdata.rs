@@ -68,7 +68,7 @@ enum ChardataFields {
     TypeId4,
     // RefObjCommon: ... DecayTime(13), Country(14), Rarity(15)
     Country = 14,
-    Rarity = 15,
+    Rarity,
     // RefObjChar Speed1/Speed2: walk/run speed in world units per second
     // (players are 16/50; COS_C mounts run 90-150, COS_T transports 36-50).
     // Column numbers per docs/formats/textdata-characterdata.md §3
@@ -287,6 +287,11 @@ impl CharacterDataRow {
     /// (inventory/avatar lists, name, guild, ...).
     pub fn is_player(&self) -> bool {
         matches!(self.type_ids(), Some((1, 1, _, _)))
+    }
+
+    /// Where the character is from, counted as in itemdata: 0 China, 1 Europe.
+    pub fn country(&self) -> u8 {
+        self.0[ChardataFields::Country].parse().unwrap_or(0)
     }
 
     /// Monster rarity class: 0 normal, 1 champion, 3 unique, 4 giant, ...

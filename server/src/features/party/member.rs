@@ -34,9 +34,9 @@ pub(super) struct Member {
     /// The character's id in the store.
     pub character: u32,
     pub jid: u32,
-    name: String,
-    model: u32,
-    level: u8,
+    pub name: String,
+    pub model: u32,
+    pub level: u8,
     /// HP in the low half, MP in the high one.
     bars: u8,
     place: Place,

@@ -11,8 +11,6 @@
 //! hold yet is set to what a character without it carries in the 243 captured
 //! vSRO records [V capture, peer vSRO], each value marked where it is set.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use packets::agent::character_data::{
     write_character_info, CharacterStats, CollectionBook, EntityMovement, EntityState,
     InventoryItem, JobInfo, KnownSkill, Mastery, MissingSection, ParsedCharacterData,
@@ -24,7 +22,7 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use crate::clock::{game_time, server_time};
+use crate::clock::{game_time, server_time, unix_now};
 use crate::held::{held_item, report_unknown, report_unwritable};
 use crate::refdata::{CharacterRef, RefData};
 use crate::registrar::{Phases, Registrar};
@@ -172,12 +170,9 @@ fn record(
     account: AccountId,
     refdata: &RefData,
 ) -> ParsedCharacterInfo {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
     let at = c.position;
     let stats = CharacterStats {
-        server_time: server_time(now),
+        server_time: server_time(unix_now()),
         ref_id: c.ref_id,
         scale: c.scale,
         level: c.level,
