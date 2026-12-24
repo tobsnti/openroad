@@ -7,7 +7,6 @@
 
 use super::tables::{Deletion, Lobby};
 use crate::clock::unix_now;
-use crate::features::guild::api::is_master;
 use crate::persist::ask_content;
 use crate::store::{AccountId, Character};
 use crate::tick::{fires, STEPS_PER_SECOND};
@@ -16,7 +15,7 @@ use crate::world::{SessionId, World};
 /// In seconds [F OpenVSRO, e404152d5].
 const TIME_TO_TAKE_BACK: u64 = 7 * 24 * 60 * 60;
 
-/// It is deleted already, or the master of a guild.
+/// It is deleted already, or a module needs it, as a guild its master.
 const CANNOT_BE_DELETED: u16 = 0x402;
 const NO_SUCH_CHARACTER: u16 = 0x40B;
 const NOT_DELETED: u16 = 0x419;
@@ -46,7 +45,7 @@ pub(super) fn delete(
     name: &str,
 ) -> Result<(), u16> {
     let id = id_of(world, session, name).ok_or(NO_SUCH_CHARACTER)?;
-    if is_deleted(world, id) || is_master(world, id) {
+    if is_deleted(world, id) || world.is_needed(id) {
         return Err(CANNOT_BE_DELETED);
     }
     let at = unix_now();

@@ -253,6 +253,10 @@ a module that name the character (`REFERENCES characters`) have to go in the fun
 that is left the store refuses the change set, and the server ends
 (`server/src/features/lobby/mod.rs`).
 
+`keep` stops the deletion before it begins: the lobby refuses to delete a character while the
+function is true for its `id`, as it is for the master of a guild
+(`server/src/features/guild/leave.rs`).
+
 ## When a monster is hurt or killed
 
 A module that has something to do then registers a function.
