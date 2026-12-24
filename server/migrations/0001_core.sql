@@ -107,15 +107,11 @@ CREATE TABLE items (
     UNIQUE (place, owner, slot) DEFERRABLE INITIALLY DEFERRED
 );
 
--- What has been given out so far, one row: the number of the last change set,
--- the last account's id, the last character's and the last item's serial
--- number. Every change set moves its number on by one from where the server
--- knows it to be. So a second server on this database ends at its first change
--- set, before it does harm.
+-- The last number given out of each kind: of change sets, of accounts, of
+-- characters, of items, and of whatever a feature numbers. Every change set
+-- moves its own on by one from where the server knows it to be. So a second
+-- server on this database ends at its first change set, before it does harm.
 CREATE TABLE counters (
-    change_set BIGINT PRIMARY KEY,
-    account    INTEGER NOT NULL,
-    character  INTEGER NOT NULL,
-    item       BIGINT NOT NULL
+    name TEXT PRIMARY KEY,
+    last BIGINT NOT NULL CHECK (last > 0)
 );
-INSERT INTO counters VALUES (0, 0, 0, 0);

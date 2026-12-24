@@ -7,23 +7,40 @@
 //! undoes its whole change set.
 //!
 //! The schema is the versioned migrations in `server/migrations`, applied in
-//! order when the store opens. Connection settings come from the environment
-//! only.
+//! order when the store opens. One server works on a database at a time
+//! ([`PgStore::open`]). How to run one is in `docs/server-database.md`.
 
 use std::collections::HashMap;
 use std::error::Error;
 use std::sync::Mutex;
 
 use bytes::BytesMut;
+use postgres::config::Host;
 use postgres::types::{to_sql_checked, FromSql, IsNull, ToSql, Type};
 use postgres::{Client, Config, NoTls, Statement};
 
 use crate::persist::rows::{Change, Row, Table, Value};
 use crate::store::Store;
 
-/// The migrations in order. A version once applied is never edited; a change
-/// is a new version.
-const MIGRATIONS: [(i32, &str); 1] = [(1, include_str!("../migrations/0001_core.sql"))];
+/// The migrations of the core's tables, in order. One that was applied is never
+/// edited; a change is a new one at the end.
+const CORE: [&str; 1] = [include_str!("../migrations/0001_core.sql")];
+
+/// The migrations applied so far: whose tables they are of, their numbers from
+/// 1 on, and the checksum of what was run.
+const LEDGER: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (
+    owner      TEXT NOT NULL,
+    number     INTEGER NOT NULL,
+    sha256     BYTEA NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (owner, number)
+)";
+
+/// Takes the lock that the one server on this schema holds as long as it is
+/// connected. After 5 s it is given up [S].
+const ALONE: &str = "SET lock_timeout = '5s';
+    SELECT pg_advisory_lock('schema_migrations'::regclass::oid::bigint);
+    RESET lock_timeout";
 
 pub struct PgStore {
     /// One connection, for the one thread that does the orders.
@@ -37,10 +54,16 @@ struct Connection {
 }
 
 impl PgStore {
-    /// Connects and brings the schema up to date.
-    pub fn open(config: &Config) -> Result<PgStore, postgres::Error> {
-        let mut client = config.connect(NoTls)?;
-        migrate(&mut client)?;
+    /// Connects and brings the schema up to date. Another server may work on
+    /// the database, or one that was killed may have left its last transaction
+    /// there. This one reads nothing until that connection is gone, and waits
+    /// 5 s for it at most.
+    pub fn open(config: &Config) -> Result<PgStore, String> {
+        let mut client = config.connect(NoTls).map_err(reason)?;
+        client.batch_execute(LEDGER).map_err(reason)?;
+        let alone = client.batch_execute(ALONE);
+        alone.map_err(|e| format!("another server works on this database: {}", reason(e)))?;
+        migrate(&mut client, "core", &CORE)?;
         let connection = Connection {
             client,
             prepared: HashMap::new(),
@@ -146,26 +169,50 @@ fn reason(e: postgres::Error) -> String {
     }
 }
 
-fn migrate(client: &mut Client) -> Result<(), postgres::Error> {
-    client.batch_execute(
-        "CREATE TABLE IF NOT EXISTS schema_migrations (
-             version    INTEGER PRIMARY KEY,
-             applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-         )",
-    )?;
-    for (version, sql) in MIGRATIONS {
-        let mut tx = client.transaction()?;
-        let applied = "SELECT 1 FROM schema_migrations WHERE version = $1";
-        if tx.query_opt(applied, &[&version])?.is_none() {
-            tx.batch_execute(sql)?;
-            tx.execute(
-                "INSERT INTO schema_migrations (version) VALUES ($1)",
-                &[&version],
-            )?;
+/// Where `config` leads, for the log: the database and its host.
+pub fn place(config: &Config) -> String {
+    let hosts = config.get_hosts().iter().map(|host| match host {
+        Host::Tcp(name) => name.clone(),
+        Host::Unix(path) => path.display().to_string(),
+    });
+    let hosts: Vec<String> = hosts.collect();
+    let name = config.get_dbname().unwrap_or("of the user's name");
+    format!("database {name} on {}", hosts.join(", "))
+}
+
+/// Applies those of `owner`'s migrations that are new, each in a transaction.
+/// One that is not what was applied here once is an error: nobody knows what
+/// the tables are then.
+fn migrate(client: &mut Client, owner: &str, migrations: &[&str]) -> Result<(), String> {
+    for (number, sql) in (1_i32..).zip(migrations) {
+        let applied = client.query_opt(
+            "SELECT sha256 = sha256(convert_to($3, 'UTF8')) FROM schema_migrations
+             WHERE owner = $1 AND number = $2",
+            &[&owner, &number, sql],
+        );
+        match applied.map_err(reason)?.map(|row| row.get(0)) {
+            Some(true) => continue,
+            Some(false) => {
+                return Err(format!(
+                    "the migration {owner} {number} was edited after it was applied here"
+                ))
+            }
+            None => apply(client, owner, number, sql).map_err(reason)?,
         }
-        tx.commit()?;
+        eprintln!("store: migration {owner} {number} applied");
     }
     Ok(())
+}
+
+fn apply(client: &mut Client, owner: &str, number: i32, sql: &str) -> Result<(), postgres::Error> {
+    let mut transaction = client.transaction()?;
+    transaction.batch_execute(sql)?;
+    transaction.execute(
+        "INSERT INTO schema_migrations (owner, number, sha256)
+         VALUES ($1, $2, sha256(convert_to($3, 'UTF8')))",
+        &[&owner, &number, &sql],
+    )?;
+    transaction.commit()
 }
 
 /// An integer goes into a column of any width it fits.

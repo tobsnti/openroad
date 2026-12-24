@@ -32,7 +32,7 @@ use crate::store::{AccountId, Character, Storage, Store};
 use crate::tick::{fires, STEPS_PER_SECOND};
 use crate::world::{Player, SessionId, World};
 use rows::{Change, Rows};
-use tables::{Counters, COUNTERS};
+use tables::{Counters, CHANGE_SET};
 
 /// What changes all the time, a character's place, HP and MP, is written along
 /// with any other change of the character, when it leaves, and at the latest
@@ -151,7 +151,10 @@ pub(crate) struct Saving {
     store: Option<Arc<dyn Store + Send + Sync>>,
     /// The orders given and not yet handed on.
     orders: Vec<Order>,
+    /// The numbers given out so far, and those the store has, or will have
+    /// once the orders are done.
     counters: Counters,
+    counted: Counters,
     /// The accounts that are logged in, by their session.
     held: BTreeMap<SessionId, Held>,
     /// The characters the running action may have changed, by uid, and whether
@@ -174,8 +177,10 @@ struct Held {
 
 impl Saving {
     pub fn new(store: Arc<dyn Store + Send + Sync>) -> Result<Saving, String> {
+        let counters = Counters::read(&*store)?;
         Ok(Saving {
-            counters: Counters::read(&*store)?,
+            counted: counters.clone(),
+            counters,
             store: Some(store),
             orders: Vec::new(),
             held: BTreeMap::new(),
@@ -206,7 +211,6 @@ impl Saving {
     /// Gives the store the change set of the action that ends here, if it
     /// changed anything. The items the action made get their serial numbers.
     pub fn settle(&mut self, players: &mut BTreeMap<u32, Player>) {
-        let counted = self.counters;
         self.touched.sort_unstable();
         self.touched.dedup_by(|later, first| {
             let same = later.0 == first.0;
@@ -243,20 +247,18 @@ impl Saving {
         }
         let changes = before.changes_to(after);
         if !changes.is_empty() {
-            self.write(changes, counted);
+            self.write(changes);
         }
     }
 
-    /// The counters were as `counted` when the action began.
-    fn write(&mut self, mut changes: Vec<Change>, counted: Counters) {
-        self.counters.change_set += 1;
-        changes.push(Change {
-            table: &COUNTERS,
-            before: Some(counted.row()),
-            after: Some(self.counters.row()),
-        });
-        let order = Order::Write(self.counters.change_set, changes);
-        self.orders.push(order);
+    fn write(&mut self, mut changes: Vec<Change>) {
+        let number = self.counters.next(CHANGE_SET);
+        let (mut before, mut after) = (Rows::default(), Rows::default());
+        self.counted.add_rows(&mut before);
+        self.counters.add_rows(&mut after);
+        self.counted.clone_from(&self.counters);
+        changes.append(&mut before.changes_to(after));
+        self.orders.push(Order::Write(number, changes));
     }
 
     pub fn ask(&mut self, question: Question) {
