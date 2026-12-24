@@ -85,13 +85,8 @@ pub enum InventoryOperationRequest {
     ExchangeToInventory(ExchangeTakeBackRequest),
     #[sro_packet(value = 8)]
     Buy(StoreBuyRequest),
-    /// Sell `quantity` from the player's inventory `slot` to the NPC store.
     #[sro_packet(value = 9)]
-    Sell {
-        slot: u8,
-        quantity: u16,
-        npc_unique_id: u32,
-    },
+    Sell(StoreSellRequest),
     /// Drop the whole of inventory `slot` on the ground at the player's feet.
     ///
     /// **[U], and the weakest-sourced op in this enum.** Only skrillax's
@@ -234,6 +229,20 @@ pub struct StoreBuyRequest {
 impl SubKind for StoreBuyRequest {
     type Whole = InventoryOperationRequest;
     const KIND: u8 = 8;
+}
+
+/// Op 9 of 0x7034: sell `quantity` of what lies in inventory `slot` to the NPC
+/// store.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct StoreSellRequest {
+    pub slot: u8,
+    pub quantity: u16,
+    pub npc_unique_id: u32,
+}
+
+impl SubKind for StoreSellRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 9;
 }
 
 /// Op 1 of 0x7034: move the stack in storage `source` to `target`, or onto the
@@ -1048,6 +1057,20 @@ impl InventoryOperationResult {
             tail.put_u32_le(0);
         }
         Self::Buy {
+            tail: tail.freeze(),
+        }
+    }
+
+    /// A store sell's answer in the shape [`Self::sold`] and
+    /// [`Self::sold_buyback`] read: `number` is how many stacks can be bought
+    /// back now.
+    pub fn sell(slot: u8, quantity: u16, npc_unique_id: u32, number: u8) -> Self {
+        let mut tail = BytesMut::with_capacity(8);
+        tail.put_u8(slot);
+        tail.put_u16_le(quantity);
+        tail.put_u32_le(npc_unique_id);
+        tail.put_u8(number);
+        Self::Sell {
             tail: tail.freeze(),
         }
     }
@@ -1959,11 +1982,11 @@ mod tests {
         assert_eq!(bytes[0], StoreBuyRequest::KIND);
         assert_eq!(InventoryOperationRequest::try_from(bytes).unwrap(), buy);
 
-        let sell = InventoryOperationRequest::Sell {
+        let sell = InventoryOperationRequest::Sell(StoreSellRequest {
             slot: 14,
             quantity: 2,
             npc_unique_id: 0x539,
-        };
+        });
         let bytes: Bytes = sell.clone().into();
         assert_eq!(bytes.as_ref(), &[0x09, 14, 2, 0, 0x39, 0x05, 0, 0]);
         assert_eq!(InventoryOperationRequest::try_from(bytes).unwrap(), sell);
@@ -2002,6 +2025,7 @@ mod tests {
         let op = response.operation.clone().unwrap();
         assert_eq!(op.sold(), Some((0x1b, 1)));
         assert_eq!(op.sold_buyback(), Some((0xd7, 1)));
+        assert_eq!(op, InventoryOperationResult::sell(0x1b, 1, 0xd7, 1));
         let back: Bytes = response.into();
         assert_eq!(back, bytes);
 

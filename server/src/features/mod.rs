@@ -6,7 +6,7 @@ pub(crate) mod buff;
 mod chat;
 pub(crate) mod combat;
 mod consignment;
-mod inventory;
+pub(crate) mod inventory;
 mod login;
 pub(crate) mod npc;
 mod party;

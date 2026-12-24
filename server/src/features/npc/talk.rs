@@ -11,6 +11,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use super::gate;
+use crate::combat::distance;
 use crate::monster;
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
@@ -156,6 +157,38 @@ fn closed() -> Packet {
 /// Whether the character `uid` talks to the NPC `npc` about `option`.
 pub(crate) fn talks_about(world: &World, uid: u32, npc: u32, option: u8) -> bool {
     world.state::<Talks>().0.get(&uid) == Some(&(npc, option))
+}
+
+/// How far a character may stand from the NPC it deals with
+/// [F OpenVSRO, e404152d5].
+const REACH: f32 = 300.0;
+
+/// The original's codes for an NPC a character cannot deal with
+/// [F OpenVSRO, e404152d5]. The first has a text, "Cannot find target".
+const NO_SUCH_NPC: u16 = 3;
+const UNKNOWN: u16 = 0;
+const TOO_FAR: u16 = 4;
+const NOT_SELECTED: u16 = 0x1C0D;
+
+/// Whether the character `uid` may sell, store or buy back at the NPC `npc`,
+/// or the code of the refusal: it was shown the NPC, stands near it, has it
+/// selected, and the NPC offers `option` [F OpenVSRO, e404152d5].
+pub(super) fn counter(world: &World, uid: u32, npc: u32, option: u8) -> Result<(), u16> {
+    let player = world
+        .player(uid)
+        .expect("a character in the game has a player");
+    if !world.knows(player.session, npc) {
+        return Err(UNKNOWN);
+    }
+    let there = world.npc(npc).ok_or(NO_SUCH_NPC)?;
+    if distance(player.character.position, there.position) > REACH {
+        return Err(TOO_FAR);
+    }
+    if world.selected(player.session) != Some(npc) {
+        return Err(NOT_SELECTED);
+    }
+    let offers = options(world.refdata(), there.ref_id).contains(&option);
+    offers.then_some(()).ok_or(NO_SUCH_NPC)
 }
 
 /// The model of NPC `uid`, if the client of `session` is in the game and

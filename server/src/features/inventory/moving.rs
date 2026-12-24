@@ -2,7 +2,7 @@
 
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationResult};
 
-use super::operation::operation;
+use super::operation::{operation, NOTHING_THERE, NO_AMOUNT, NO_SUCH_SLOT, TOO_MANY};
 use crate::registrar::Registrar;
 use crate::store::{Item, BAG_START};
 use crate::world::World;
@@ -13,12 +13,6 @@ pub(super) fn register(r: &mut Registrar) {
 
 /// The original has no such operation.
 const NOT_POSSIBLE: u16 = 5;
-/// The same slot twice, or one outside the bag.
-const NO_SUCH_SLOT: u16 = 0x1806;
-const NOTHING_THERE: u16 = 0x1809;
-/// More than the stack holds.
-const TOO_MANY: u16 = 0x1814;
-const NO_AMOUNT: u16 = 0x1829;
 
 /// Moves an item of the bag to another slot of it. The slots before the bag
 /// are worn; putting on and taking off is not handled yet.

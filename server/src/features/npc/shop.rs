@@ -27,11 +27,11 @@ pub(crate) fn register(r: &mut Registrar) {
 /// talk with option 01 to that NPC (`packet_dump/c2s/0x7046.log`, 2026-08-18)
 /// [V capture, peer vSRO], and the warehouses, which have stores of their own,
 /// offer it too ([`crate::placed::options`]).
-const STORE_OPTION: u8 = 0x01;
+pub(super) const STORE_OPTION: u8 = 0x01;
 
 /// The client's refusals of a buy [V original handler]: too little gold, and
 /// a full bag.
-const NOT_ENOUGH_GOLD: u16 = 0x180F;
+pub(super) const NOT_ENOUGH_GOLD: u16 = 0x180F;
 const INVENTORY_FULL: u16 = 0x1807;
 
 /// Buys what the NPC's store sells at the tab and slot, if the client has that
@@ -81,11 +81,7 @@ fn buy(world: &mut World, session: SessionId, request: StoreBuyRequest) -> Resul
     character.gold -= cost;
     let slots: Vec<u8> = stacks.iter().map(|item| item.slot).collect();
     character.bag.extend(stacks);
-    let gold = CharacterPointsUpdate::Gold {
-        amount: character.gold,
-        display: 0,
-    };
-    world.send(session, Packet::CharacterPointsUpdate(gold));
+    tell_gold(world, uid);
     let bought = InventoryOperationResponse {
         result: 1,
         operation: Some(InventoryOperationResult::buy(tab, slot, &slots, quantity)),
@@ -93,6 +89,15 @@ fn buy(world: &mut World, session: SessionId, request: StoreBuyRequest) -> Resul
     };
     world.send(session, Packet::InventoryOperationResponse(bought));
     Ok(())
+}
+
+/// The client of the character `uid` is told its gold.
+pub(super) fn tell_gold(world: &mut World, uid: u32) {
+    let player = world.player(uid);
+    let player = player.expect("a character in the game has a player");
+    let (session, amount) = (player.session, player.character.gold);
+    let gold = CharacterPointsUpdate::Gold { amount, display: 0 };
+    world.send(session, Packet::CharacterPointsUpdate(gold));
 }
 
 /// Where `quantity` of `good` lands in a bag of `size` slots holding `bag`: in

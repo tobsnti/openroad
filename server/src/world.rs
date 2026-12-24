@@ -475,6 +475,11 @@ impl World {
         }
     }
 
+    /// What the client of `session` selected last. For the counters of NPCs.
+    pub(crate) fn selected(&self, session: SessionId) -> Option<u32> {
+        self.sessions.get(&session)?.selected
+    }
+
     /// `session`'s client has nothing selected: its world was reset.
     pub(crate) fn deselect(&mut self, session: SessionId) {
         if let Some(s) = self.sessions.get_mut(&session) {

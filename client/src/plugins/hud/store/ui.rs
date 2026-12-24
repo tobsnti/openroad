@@ -31,7 +31,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::{InventoryOperationRequest, StoreBuyRequest};
+use packets::agent::prelude::{InventoryOperationRequest, StoreBuyRequest, StoreSellRequest};
 use packets::Packet;
 
 use crate::assets::textdata::shops::ShopCurrency;
@@ -1691,11 +1691,11 @@ fn on_modal_button(
                     slot: prompt.slot,
                     quantity,
                 });
-                InventoryOperationRequest::Sell {
+                InventoryOperationRequest::Sell(StoreSellRequest {
                     slot: prompt.slot,
                     quantity,
                     npc_unique_id: prompt.npc_id,
-                }
+                })
             } else {
                 pending.0 = Some(StoreOp::Buy {
                     ref_id: prompt.ref_id,
