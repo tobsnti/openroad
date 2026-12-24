@@ -27,11 +27,6 @@
 //! player could click expecting a transfer — the money button is simply not
 //! spawned yet, rather than spawned inert.
 //!
-//! One open question carried over from the wire slice: op 29
-//! (`GuildStorageToGuildStorage`) is modelled with an `amount`, op 1
-//! (`StorageToStorage`) without, and **neither has a captured frame**. A
-//! capture of one warehouse move settles both at once.
-//!
 //! Not persisted in `wndpos.dat`: the original's file has ten slots
 //! (`settings/window_positions.rs`, transcribed in file order) and none of
 //! them is the guild warehouse, so the window keeps a dragged position for
@@ -56,7 +51,7 @@ use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
-use crate::plugins::hud::storage::ui::{GoldModal, GoldTarget};
+use crate::plugins::hud::storage::ui::{stack_at, GoldModal, GoldTarget};
 use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
@@ -694,11 +689,8 @@ pub fn finish_guild_storage_carry(
             }
             None
         } else {
-            // Op 29 is the one guild op that carries a quantity. The amount is
-            // the source stack, the same value the personal warehouse feeds
-            // into op 1 — and the open question from the wire slice lives
-            // exactly here: op 1 is modelled without it, op 29 with it, and
-            // neither has a captured frame. A capture of this drop settles it.
+            // Op 29 is the one guild op that carries a quantity: the source
+            // stack, as the personal warehouse names it in op 1.
             Some(InventoryOperationRequest::GuildStorageToGuildStorage {
                 source,
                 target,
@@ -810,15 +802,6 @@ pub fn deposit_drop_on_guild_storage(
     info!("guild storage: sending {:?}", request);
     if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
         error!("network: failed to send guild storage deposit: {}", e.0);
-    }
-}
-
-/// The stack a whole-stack guild move reports. Equipment and pets are single
-/// records and report 1; only an expendable carries a count.
-fn stack_at(items: &Inventory, slot: u8) -> u16 {
-    match items.get(slot).map(|item| &item.data) {
-        Some(ItemTypeData::Expendable { stack_count, .. }) => *stack_count,
-        _ => 1,
     }
 }
 

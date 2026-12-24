@@ -426,6 +426,10 @@ packets! {
     // layout undocumented; see agent/inventory.rs).
     0x703E => ItemRepairRequest { c2s, rate: Action },
     0xB03E => ItemRepairResponse { s2c },
+    // Buying back what the shop took. The answer to one that went through is
+    // op 34 of 0xB034.
+    0x7168 => StoreBuyBackRequest { c2s, rate: Action },
+    0xB168 => StoreBuyBackResponse { s2c },
 
     // Object action: attacks (combat) + skill casting (underbar quickslots).
     0x7074 => ObjectActionRequest { c2s, rate: Action },
