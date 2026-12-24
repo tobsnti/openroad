@@ -99,13 +99,15 @@ herkunft = "A4 §7 D3; PLAN M0.9"
 pflanze = { datei = "sro_net/src/x.rs", zeile = "pub enum Handshake {" }
 
 # Rows of the opcode table without identity columns (packets/src/identity.rs).
-# The two rows of 0x3091 in the sections `inbound` and `outbound` do not count.
+# The two left are 0x3080 and 0x706D: each has a body per direction but only one
+# type, so no direction is true of both bodies. The two rows of 0x3091 in the
+# sections `inbound` and `outbound` do not count.
 [[ratsche]]
 name = "opcode_ohne_richtung"
 gruppe = "draht"
 glob = "packets/src/lib.rs"
 regex = '^\s*0x[0-9A-Fa-f]{4}\s*=>\s*\w+\b(?!\s*\{)'
-grenze = 268
+grenze = 2
 ziel = 0
 herkunft = "C E-05; KONZEPT/07 7.3.2 Nr. 4"
 pflanze = { datei = "packets/src/lib.rs", zeile = "    0x7021 => MovementRequest," }

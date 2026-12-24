@@ -18,26 +18,25 @@ table and the macro disagree, so coverage stays honest.
   direction** here. `scripts/check_opcode_ledger.py` compares the *set* of types
   per opcode, so both rows must be present and both names must match the
   `inbound`/`outbound` sections of the `packets!` registry. An opcode whose two
-  directions share a body stays one row with a combined Direction cell — that is
-  what `0x3080` does.
-- **Direction in code:** a new row of the registry names its direction and the
-  other columns of [`identity.rs`](../../packets/src/identity.rs). Its type then
+  directions share a body stays one row with the direction `both`, as `0x2001`
+  does.
+- **Direction in code:** a row of the registry names its direction and the other
+  columns of [`identity.rs`](../../packets/src/identity.rs). Its type then
   implements `C2s`, `S2c` or both, and a function that asks for one does not
   accept a packet of the other. The ratchet `opcode_ohne_richtung` rejects a new
-  row without columns; an older one that has none yet has its direction only in
-  the table below.
+  row without columns, and `scripts/check_opcode_ledger.py` rejects a Direction
+  cell below that contradicts the registry.
 - **Status legend:** `wired` = typed and fanned out; `experimental` = layout not
   yet capture-verified (marked EXPERIMENTAL in-code).
 - **Counter-list:** some ids must **never** become packet types — the original's
   internal pseudo-ids, and real opcodes dispatched outside the three handler
   tables. An absence from this ledger is therefore not automatically a gap.
 
-> Direction is inferred from the opcode range/naming convention
-> (`0x2xxx`/`0x6xxx`/`0x7xxx` client→server; `0xAxxx`/`0xBxxx`/`0x3xxx`
-> server→client) and cross-checked against the macro's own section comments.
-> Where a capture contradicts the convention, **the capture wins** and the row says so —
-> `0x6005` is the measured exception so far. A *builder* can contradict it too, without any
-> capture: `0x3053` and `0x3091` are C→S despite their range because the original builds them.
+> Direction follows the opcode range (`0x2xxx`/`0x6xxx`/`0x7xxx` client→server;
+> `0xAxxx`/`0xBxxx`/`0x3xxx` server→client), unless a capture contradicts it, or what
+> the original client builds or has a handler for: **then the proof wins**. A row of the
+> registry whose range does not say its direction names that proof in its `evidence`
+> column; without it the row does not compile.
 
 
 ## What is *not* in this ledger
@@ -55,11 +54,11 @@ same handler there.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x2001` | ModuleIdentification | both | wired | first packet on every connection; `u16`-length-prefixed module name. C→S `SR_Client` + a trailing zero (static read of the original client); S→C the peer's own name, matched against `GatewayServer`/`AgentServer`/`DownloadServer` by `ModuleIdentification::peer_kind()`. The trailing byte is optional inbound — no S→C capture exists, it is read during connection setup before the dumping receive loop |
-| `0x2002` | KeepAlive | C→S | wired | 5s ping, empty body |
-| `0x2005` | GlobalStateUpdate | S→C | wired |  |
-| `0x6005` | GlobalStateRequest | S→C | wired | **inbound**, against the `0x6xxx` convention: **3,554 received frames in 165 files over every dump root in this workspace** (`dump_census`, 215 roots, 8,133 files, 2026-10-28), every one `S2c`, all of them one single body — `0300020002`, five bytes, `distinct=1` — and **none sent**: no `0x6005.log` under any `c2s/` and no writer in the client, only the reader `on_global_state_request` (`client/src/plugins/net/plugin.rs:466`). What the dumps place it next to: **every** one of the 3,554 is preceded by a `0x2005` in the same directory, 3,550 of them within 10 ms (median 0 ms, max 774 ms), and none arrives before the first `0x2005` — this is the trailing half of the global-state exchange, and `0300020002` is its empty form (`update_flag` 3, both sections present, both lists terminated at once). Per-directory counts are equal in 163 of the 165 files and unequal in the other two (more `0x2005` than `0x6005`), so the measured property is "always preceded", not "always paired". Senders are `SessionServer` (394 — skrillax in the recorded chain) and `Ours` (3,160): no vanilla vSRO server speaks in any dump, so the frames prove the shape, not that vanilla sends it. The real server wraps it in the massive header `0x600d` (`inner=0x6005`). The `Request` in the name is still ours — the one outside source that names `0x6005` calls it `SERVER_READY`, but on the **download** session: a different peer, and a handler that reads no body, so the name does not transfer; see [the download chain](#launcher-the-file-download-chain-measured-not-wired). Renaming would have to move with `packets/src/lib.rs:211` |
-| `0x2113` | XTrapIdentification | both | wired | anti-cheat challenge/response, 1026 bytes both ways (`u8 kind`, `u8 sub`, `u8[0x400]`); the blob stays opaque, the body is kept whole, and nothing sends a reply |
+| `0x2001` | ModuleIdentification | both | wired | first packet on every connection; `u16`-length-prefixed module name. C→S `SR_Client` + a trailing zero (static read of the original client); S→C the peer's own name, matched against `GatewayServer`/`AgentServer`/`DownloadServer` by `ModuleIdentification::peer_kind()`. The trailing byte is optional inbound; captured both ways, see the type's doc comment |
+| `0x2002` | KeepAlive | C→S | wired | 5s ping, empty body; the vSRO server does not answer it. The S→C `0x2002` frames in the workspace's dumps are a test server's echoes |
+| `0x2005` | GlobalStateUpdate | S→C | wired | **inbound**, against the `0x2xxx` convention: over 2,000 received frames in the workspace's dumps, copies counted once (2026-12-24), and none sent. `0x6005` follows it |
+| `0x6005` | GlobalStateRequest | S→C | wired | **inbound**, against the `0x6xxx` convention: **3,554 received frames in 165 files over every dump root in this workspace** (`dump_census`, 215 roots, 8,133 files, 2026-10-28), every one `S2c`, all of them one single body — `0300020002`, five bytes, `distinct=1` — and **none sent**: no `0x6005.log` under any `c2s/` and no writer in the client, only the reader `on_global_state_request` (`client/src/plugins/net/plugin.rs`). What the dumps place it next to: **every** one of the 3,554 is preceded by a `0x2005` in the same directory, 3,550 of them within 10 ms (median 0 ms, max 774 ms), and none arrives before the first `0x2005` — this is the trailing half of the global-state exchange, and `0300020002` is its empty form (`update_flag` 3, both sections present, both lists terminated at once). Per-directory counts are equal in 163 of the 165 files and unequal in the other two (more `0x2005` than `0x6005`), so the measured property is "always preceded", not "always paired". Senders are the server of an original-client session (394) and our own peers (3,160). A vSRO server wraps it in the massive header `0x600d` (`inner=0x6005`) every time, and `0x2005` too: 170 of 170 frames each `[V capture, peer vSRO]`; the local test servers send both bare. The `Request` in the name is still ours — the one outside source that names `0x6005` calls it `SERVER_READY`, but on the **download** session: a different peer, and a handler that reads no body, so the name does not transfer; see [the download chain](#launcher-the-file-download-chain-measured-not-wired). Renaming would have to move with `packets/src/lib.rs` |
+| `0x2113` | XTrapIdentification | both | wired | anti-cheat challenge/response, 1026 bytes both ways (`u8 kind`, `u8 sub`, `u8[0x400]`); the blob stays opaque, the body is kept whole, and nothing sends a reply. C→S rests on the original's send site: every captured reply is the body of `stub_reply()`, not one the original computes |
 | `0x4000` | ClientIdentity | C→S | wired | the installation GUID, once after the world join: `u16` length + 38 ASCII characters. **The name is ours** — this opcode is in neither the original client's three dispatch tables (320) nor the GameServer's two (172, lowest index `0x005`; the server masks `opcode & 0x7FF`, so `0x4000` falls on the empty slot 0), so nothing names it and nothing answers it. Measured over every `0x4000.log` in the workspace (88 files): 201 frames, 182 independent observations, **201 of 201 c2s**, all 40 bytes, and one single body — every capture came from the same Windows installation. Watched live 2026-10-28: 0.3–0.5 s after `0xB001`, before the client's own `0x3012` |
 
 ## Login & gateway
@@ -70,7 +69,7 @@ same handler there.
 | `0xA102` | LoginResponse | S→C | wired |  |
 | `0x6323` | LoginCaptchaConfirmRequest | C→S | wired |  |
 | `0xA323` | LoginCaptchaConfirmResponse | S→C | wired |  |
-| `0x2322` | LoginCaptchaChallenge | S→C | wired |  |
+| `0x2322` | LoginCaptchaChallenge | S→C | wired | **inbound**, against the `0x2xxx` convention: over 500 received frames (counted like `0x2005`), and none sent |
 | `0x6100` | PatchRequest | C→S | wired | the **launcher's** version check, not ours: locale byte, `u16`-prefixed module name, build `u32`. Direction measured, not assumed — 924 c2s frames in the 2026-09-29 original-client capture plus 104 in `packet_dump/proxy/c2s/0x6100.log`, all byte-identical `16 0900 53525f436c69656e74 d0000000`. OpenRoad's client does not send it (`SV.T` preflight instead) |
 | `0xA100` | PatchResponse | S→C | wired | 680 s2c frames in the same capture, every one **two** bytes `01 00` — this type models the success case as one byte, which is what our test peer sends and what the launcher accepts, but not what the real gateway sends. The second byte is `[U]`; see the type's doc comment |
 | `0x6104` | NoticeRequest | C→S | wired | one content-id byte, the same `0x16` the patch request carries. 7 c2s frames in `packet_dump/proxy/c2s/0x6104.log`, sent 2-3 ms after `0x6100` |
@@ -163,7 +162,7 @@ dispatcher.
 | `0x3020` | CelestialPosition | S→C | wired |  |
 | `0x3027` | CelestialUpdate | S→C | wired |  |
 | `0x34BE` | ServerTime | S→C | wired | real-world server clock, packed u32, ~10 min cadence; capture-verified |
-| `0x3012` | GameReady | C→S | wired | client loading-finished ack |
+| `0x3012` | GameReady | C→S | wired | client loading-finished ack, against the `0x3xxx` convention: over 130 frames of the original client in the workspace's dumps (counted like `0x2005`), and none received |
 
 ## Entity spawn / despawn
 
@@ -464,7 +463,7 @@ carried as `unk_*`. `0x7113` stays unwired.
 | `0x3109` | GuildWarInfo | S→C | experimental | `u8` count, entries of variable length; field names `[U]` |
 | `0x30EF` | GuildRelationUpdate | S→C | wired | `u8 flag, u32 guild_id`; set polarity `[U]` |
 | `0x70FF` | SiegeAuthorityUpdateRequest | C→S | wired | `u32`, `u8` |
-| `0x7110` | GuildWarStartRequest | C→S | wired | opposing guild name + four scalars |
+| `0x7110` | GuildWarStartRequest | both | wired | opposing guild name + four scalars. The original client also has a handler for it, reads the same body and opens its guild war dialog. A vSRO server asks the other guild's master with a `0x3080` petition of type 10 instead, which ends in that handler `[F OpenVSRO, e404152d5]` |
 | `0x7112` | GuildWarEndRequest | C→S | wired | `u32` |
 | `0x7114` | GuildWarRewardRequest | C→S | wired | `u32` |
 | `0xB110` | GuildWarStartAck | S→C | wired | shared ack form; tears down the dialog on **both** arms |

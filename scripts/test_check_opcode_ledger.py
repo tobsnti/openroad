@@ -25,9 +25,11 @@ _spec.loader.exec_module(col)
 MACRO_FIXTURE = """
 packets! {
     // Handshake
-    0x2001 => ModuleIdentification,
-    0x2002 => KeepAlive,
-    0x7021 => MovementRequest,
+    0x2001 => ModuleIdentification {
+        both, evidence: "captured: 176 c2s, 243 s2c", rate: Rare
+    },
+    0x2002 => KeepAlive { c2s, rate: Rare },
+    0x7021 => MovementRequest { c2s, rate: Movement },
 }
 """
 
@@ -72,6 +74,29 @@ class TestParsers(unittest.TestCase):
     def test_name_mismatch_fails(self):
         self._write(MACRO_FIXTURE, LEDGER_FIXTURE.replace("KeepAlive", "Heartbeat"))
         self.assertEqual(col.main(), 1)
+
+    def test_direction_mismatch_fails(self):
+        self._write(MACRO_FIXTURE, LEDGER_FIXTURE.replace(
+            "MovementRequest | C→S", "MovementRequest | S→C"
+        ))
+        self.assertEqual(col.main(), 1)
+
+    def test_a_comment_neither_hides_a_direction_nor_adds_a_row(self):
+        row = "0x2002 => KeepAlive { c2s, rate: Rare },"
+        self._write(MACRO_FIXTURE.replace(
+            row, "0x2002 => KeepAlive {\n        // every 5 s\n        s2c\n    },"
+        ), LEDGER_FIXTURE)
+        self.assertEqual(col.main(), 1)
+        self._write(MACRO_FIXTURE.replace(
+            row, row + "\n    // 0x2002 => KeepAlive { s2c },"
+        ), LEDGER_FIXTURE)
+        self.assertEqual(col.main(), 0)
+
+    def test_a_row_without_columns_claims_no_direction(self):
+        self._write(
+            MACRO_FIXTURE.replace("KeepAlive { c2s, rate: Rare }", "KeepAlive"), LEDGER_FIXTURE
+        )
+        self.assertEqual(col.main(), 0)
 
 
 class TestNoHardcodedCount(unittest.TestCase):
