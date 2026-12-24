@@ -16,8 +16,9 @@ use packets::agent::ingame::{
 };
 use packets::agent::prelude::{
     AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, InventoryOperationRequest,
-    ItemUseEffect, ItemUseRequest, ItemUseResponse, MovementRequest, MovementResponse,
-    SelectEntityRequest, StoreBuyRequest, TalkRequest,
+    InventoryOperationResponse, InventoryOperationResult, ItemUseEffect, ItemUseRequest,
+    ItemUseResponse, MovementRequest, MovementResponse, SelectEntityRequest, StoreBuyRequest,
+    TalkRequest,
 };
 use packets::agent::storage::{parse_storage_items, StorageDataRequest};
 use packets::region::{sector, REGION_SIZE};
@@ -2476,7 +2477,7 @@ fn carrying() -> (World, Arc<MemoryStore>) {
 /// effect on the hero (0x305C); a worn slot and one past the bag with 0x1806,
 /// an empty slot with 0x1809, a return scroll and a quest item with 0x183E
 /// (decision 0023 E4). The last potion, a second after the first, empties its
-/// slot.
+/// slot, which the user is told behind the effect (`01 0f <slot> 02`).
 #[test]
 fn a_potion_is_used_and_other_uses_are_refused() {
     let mut shard = carrying();
@@ -2526,6 +2527,11 @@ fn a_potion_is_used_and_other_uses_are_refused() {
         refused(0x183E),
         used(0),
         effect(),
+        Packet::InventoryOperationResponse(InventoryOperationResponse {
+            result: 1,
+            operation: Some(InventoryOperationResult::Removed { slot: 13, kind: 2 }),
+            error: None,
+        }),
         refused(0x1809),
     ];
     let expected: Vec<(u16, Bytes)> = expected.into_iter().map(Packet::into_serialize).collect();

@@ -1,22 +1,22 @@
 //! Player-to-player exchange (trade) wire opcodes: the window's lifecycle
-//! (0x3085–0x3088), the peer's staged gold/items (0x3089 / 0x308C) and the
+//! (0x3085–0x3088), what a side has staged (0x3089 / 0x308C) and the
 //! confirm/approve/exit request-response pairs (0x708x / 0xB08x).
 //!
-//! **Spec-derived, not capture-verified.** No `packet_dump/` sample exists for
-//! any of these, so the layouts come from statically reading the original
-//! client's parser/builder. Byte-level notes, per-field [V]/[S]/[U] tags and the
-//! resolving capture for each unknown live in `docs/net-exchange-0x3085.md`.
+//! The layouts were read from the original client's parser and builder, and the
+//! trades recorded against vSRO on 2026-08-20 (packet_dump/admin4 and admin6)
+//! have every one of these opcodes `[V capture, peer vSRO]`.
 //!
 //! Two neighbours deliberately live elsewhere:
-//! - the **invitation** (0x7081 / 0xB081) belongs to `docs/net-invite-0x3080.md`;
-//! - **your own** staging is not an exchange opcode at all — it rides
-//!   `0x7034`/`0xB034` sub-ops `InventoryToExchange` / `ExchangeToInventory` /
-//!   `InventoryGoldToExchange`, which are themselves still missing from
+//! - the **invitation** (0x7081 / 0xB081) is in `agent/ingame.rs`;
+//! - **staging** an item or gold is not an exchange opcode: it rides
+//!   `0x7034`/`0xB034` as `InventoryToExchange`, `ExchangeToInventory` and
+//!   `InventoryGoldToExchange` of
 //!   [`InventoryOperationRequest`](crate::agent::inventory::InventoryOperationRequest).
-//!   A working trade window needs both halves; this issue is the exchange half.
+
+use std::io::Cursor;
 
 use crate::Message;
-use bytes::Bytes;
+use bytes::{BufMut, Bytes, BytesMut};
 
 use crate::agent::character_data::{InventoryItem, ItemClassResolver};
 
@@ -126,47 +126,102 @@ impl From<ExchangeGoldUpdate> for Bytes {
     }
 }
 
-/// 0x308C — server → client: the items the *partner* has staged.
+/// 0x308C — server → client: everything one side of the trade has staged.
+///
+/// `player_unique_id` names the side, and its two readers get the entries in
+/// two forms: the partner the item's number in the offer and its record
+/// ([`Self::items`]), the side's owner the bag slot in front of that
+/// ([`Self::own_items`]). vSRO sends the owner its list after every item it
+/// stages or takes back, and the list to both when the side locks
+/// (packet_dump/admin4 and admin6, 2026-08-20) `[V capture, peer vSRO]`. The
+/// original client skips the list of its own side and keeps that from 0xB034
+/// `[V original handler]`.
 ///
 /// The list is kept as a raw tail because each entry's body is
 /// class-dependent: the width of an item record is only known once its
 /// `ref_id` has been resolved through an itemdata lookup, which the wire types
 /// cannot do. This mirrors how the 0xB034 pickup payload is handled
-/// ([`InventoryOperationResult::pickup_item`](crate::agent::inventory::InventoryOperationResult::pickup_item))
-/// — decode on demand via [`Self::items`].
-///
-/// The original's parser early-returns when the updated player is *you*, so on
-/// the wire this always describes the peer; your own staging is acked through
-/// 0xB034 instead.
+/// ([`InventoryOperationResult::pickup_item`](crate::agent::inventory::InventoryOperationResult::pickup_item)).
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct ExchangeItemsUpdate {
     pub player_unique_id: u32,
     pub item_count: u8,
-    /// `item_count` records, each a slot byte followed by a class-dependent
-    /// item block. See [`Self::items`].
+    /// The `item_count` entries.
     pub tail: Bytes,
 }
 
+/// An item in an offer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StagedItem {
+    /// Where the item lies in its owner's bag.
+    pub bag_slot: u8,
+    /// The item as the partner reads it: its `slot` is its number in the offer.
+    pub item: InventoryItem,
+}
+
 impl ExchangeItemsUpdate {
-    /// Decode the staged list, given an itemdata class resolver.
-    ///
-    /// Each record is a slot byte followed by the shared item block — exactly
-    /// what [`InventoryItem::read_with`] consumes — so the list is read by
-    /// calling it `item_count` times. Returns `None` if any record fails,
-    /// because a partial list would silently misrepresent what the peer is
-    /// offering.
-    ///
-    /// Note the entry carries **no** separate exchange-slot byte: the original
-    /// reads one only inside a branch its own early return already made
-    /// unreachable, so the partner-side layout is slot-then-item. Whether a
-    /// self-targeted 0x308C with a second slot byte exists is [U].
+    /// The partner's list, given an itemdata class resolver. `None` if any
+    /// record fails, because a partial list would silently misrepresent what
+    /// the partner is offering.
     pub fn items(&self, resolver: &impl ItemClassResolver) -> Option<Vec<InventoryItem>> {
-        let mut cursor = std::io::Cursor::new(self.tail.as_ref());
-        let mut items = Vec::with_capacity(self.item_count as usize);
-        for _ in 0..self.item_count {
-            items.push(InventoryItem::read_with(&mut cursor, resolver).ok()?);
+        self.entries(|reader| InventoryItem::read_with(reader, resolver))
+    }
+
+    /// The reader's own list, `None` as in [`Self::items`].
+    pub fn own_items(&self, resolver: &impl ItemClassResolver) -> Option<Vec<StagedItem>> {
+        self.entries(|reader| {
+            Ok(StagedItem {
+                bag_slot: u8::read_from(reader)?,
+                item: InventoryItem::read_with(reader, resolver)?,
+            })
+        })
+    }
+
+    fn entries<T>(
+        &self,
+        read: impl Fn(&mut Cursor<&[u8]>) -> Result<T, SerializationError>,
+    ) -> Option<Vec<T>> {
+        let mut cursor = Cursor::new(self.tail.as_ref());
+        (0..self.item_count)
+            .map(|_| read(&mut cursor).ok())
+            .collect()
+    }
+
+    /// What `player_unique_id` has staged, for its partner; `None` when an
+    /// item's data does not fit its class.
+    pub fn for_partner(
+        player_unique_id: u32,
+        items: &[StagedItem],
+        resolver: &impl ItemClassResolver,
+    ) -> Option<Self> {
+        let mut tail = BytesMut::new();
+        for staged in items {
+            staged.item.write_with(&mut tail, resolver)?;
         }
-        Some(items)
+        Self::with_entries(player_unique_id, items.len(), tail)
+    }
+
+    /// What `player_unique_id` has staged, for itself; `None` as in
+    /// [`Self::for_partner`].
+    pub fn for_owner(
+        player_unique_id: u32,
+        items: &[StagedItem],
+        resolver: &impl ItemClassResolver,
+    ) -> Option<Self> {
+        let mut tail = BytesMut::new();
+        for staged in items {
+            tail.put_u8(staged.bag_slot);
+            staged.item.write_with(&mut tail, resolver)?;
+        }
+        Self::with_entries(player_unique_id, items.len(), tail)
+    }
+
+    fn with_entries(player_unique_id: u32, count: usize, tail: BytesMut) -> Option<Self> {
+        Some(Self {
+            player_unique_id,
+            item_count: u8::try_from(count).ok()?,
+            tail: tail.freeze(),
+        })
     }
 }
 
@@ -333,33 +388,51 @@ mod tests {
         assert_eq!(refused.unwrap().error_code, Some(0x181B));
     }
 
-    /// 0x308C keeps its list as a raw tail because an item record's width is
-    /// only knowable after resolving its `ref_id`. This drives the accessor
-    /// with two expendable records to prove the tail really is
-    /// slot-then-item-block repeated, with no exchange-slot byte between them.
+    /// The trade of 2026-08-20 as vSRO sent it: B's stack of one (ref 4) and
+    /// +8 equipment (ref 0xFD4), to B with the bag slots 0x18 and 0x19
+    /// (packet_dump/admin4, 13:14:01.567) and to A without them (admin6,
+    /// 13:14:01.565). Both are read, and written from what was read.
     #[test]
-    fn the_staged_item_list_decodes_through_the_resolver() {
-        let mut body: Vec<u8> = 0x1AB80u32.to_le_bytes().to_vec();
-        body.push(2); // item_count
-        for (slot, stack) in [(13u8, 5u16), (14u8, 50u16)] {
-            body.push(slot);
-            body.extend(0u32.to_le_bytes()); // rent_type 0 -> no tail
-            body.extend(11623u32.to_le_bytes()); // ref_id
-            body.extend(stack.to_le_bytes()); // expendable stack_count
+    fn a_staged_list_has_the_bag_slots_for_its_owner_only() {
+        struct Captured;
+        impl ItemClassResolver for Captured {
+            fn item_class(&self, ref_id: u32) -> ItemClass {
+                match ref_id {
+                    4 => ItemClass::Expendable { tid3: 1, tid4: 1 },
+                    _ => ItemClass::Equipment,
+                }
+            }
         }
-        let wire = Bytes::from(body);
+        const UID: u32 = 0x0002_990D;
+        const OWNER: &[u8] = &[
+            0x0D, 0x99, 0x02, 0x00, 2, // whose offer, how many items
+            0x18, 0, 0, 0, 0, 0, 4, 0, 0, 0, 1, 0, // bag slot, number, rent, ref, stack
+            0x19, 1, 0, 0, 0, 0, 0xD4, 0x0F, 0, 0, // bag slot, number, rent, ref
+            8, 0, 0, 0, 0, 0, 0, 0, 0, 0x4F, 0, 0, 0, 0, 1, 0, 2, 0,
+        ];
+        const PARTNER: &[u8] = &[
+            0x0D, 0x99, 0x02, 0x00, 2, // whose offer, how many items
+            0, 0, 0, 0, 0, 4, 0, 0, 0, 1, 0, // number, rent, ref, stack
+            1, 0, 0, 0, 0, 0xD4, 0x0F, 0, 0, // number, rent, ref
+            8, 0, 0, 0, 0, 0, 0, 0, 0, 0x4F, 0, 0, 0, 0, 1, 0, 2, 0,
+        ];
+        let read = |body| ExchangeItemsUpdate::try_from(Bytes::from_static(body)).unwrap();
+        let (owner, partner) = (read(OWNER), read(PARTNER));
+        assert_eq!(owner.player_unique_id, UID);
 
-        let decoded = ExchangeItemsUpdate::try_from(wire.clone()).unwrap();
-        assert_eq!(decoded.player_unique_id, 0x1AB80);
-        assert_eq!(decoded.item_count, 2);
+        let staged = owner.own_items(&Captured).expect("both records read");
+        let shown: Vec<_> = staged
+            .iter()
+            .map(|s| (s.bag_slot, s.item.slot, s.item.ref_id))
+            .collect();
+        assert_eq!(shown, [(0x18, 0, 4), (0x19, 1, 0xFD4)]);
+        let seen: Vec<_> = staged.iter().map(|s| s.item.clone()).collect();
+        assert_eq!(partner.items(&Captured), Some(seen));
 
-        let items = decoded
-            .items(&MockResolver(ItemClass::Expendable { tid3: 0, tid4: 0 }))
-            .expect("both records resolve");
-        assert_eq!(items.len(), 2);
-        assert_eq!((items[0].slot, items[1].slot), (13, 14));
-        assert_eq!(items[1].ref_id, 11623);
-        assert_eq!(Bytes::from(decoded), wire);
+        let for_owner = ExchangeItemsUpdate::for_owner(UID, &staged, &Captured);
+        let for_partner = ExchangeItemsUpdate::for_partner(UID, &staged, &Captured);
+        assert_eq!(Bytes::from(for_owner.unwrap()), OWNER);
+        assert_eq!(Bytes::from(for_partner.unwrap()), PARTNER);
     }
 
     /// A truncated tail must yield `None` rather than a partial list — half a
