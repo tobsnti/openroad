@@ -31,6 +31,7 @@ pub mod questreward;
 pub mod shops;
 pub mod siegefortress;
 pub mod skilldata;
+pub mod skilleffect;
 pub mod skillgroup;
 pub mod spawn;
 mod table;

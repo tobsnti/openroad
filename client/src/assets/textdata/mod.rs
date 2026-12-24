@@ -428,7 +428,7 @@ impl AssetLoader for TextdataLoader {
             }
         } else if file_stem.starts_with("skilleffect") {
             // #section-structured, not a row table — dedicated parser
-            Ok(Textdata::SkillEffects(parse_skilleffect(&content)))
+            Ok(Textdata::SkillEffects(parse_skilleffect(&content)?))
         } else if file_stem.starts_with("skillmasterydata") {
             Ok(Textdata::MasteryData(MasteryData::parse(&content)?))
         } else if file_stem.starts_with("skillgroup") {
