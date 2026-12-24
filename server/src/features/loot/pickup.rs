@@ -8,6 +8,7 @@ use packets::agent::inventory::{InventoryOperationResult, PlayerPickupAnimation}
 use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
+use super::ground::log_gold;
 use crate::features::combat::api as combat;
 use crate::features::inventory::api as inventory;
 use crate::features::movement::api::{approach, halt};
@@ -141,25 +142,28 @@ fn pick_up(
     Ok(got)
 }
 
-/// The character `uid` has `amount` gold more. Its client is told the new total
-/// (0x304E 1) ahead of everything else (73 gold pickups)
-/// [V capture, peer vSRO].
+/// The character `uid` has `amount` gold more, which its client is told ahead of
+/// everything else (73 gold pickups) [V capture, peer vSRO].
 fn gain(world: &mut World, uid: u32, amount: u32) -> InventoryOperationResult {
     let player = world.player_mut(uid).expect("a picker is a player");
     player.character.gold += u64::from(amount);
-    let (session, gold) = (player.session, player.character.gold);
-    let total = CharacterPointsUpdate::Gold {
-        amount: gold,
-        display: 0,
-    };
-    world.send(session, Packet::CharacterPointsUpdate(total));
+    tell_gold(world, uid);
+    log_gold(world, PICKED_UP, uid, amount);
     InventoryOperationResult::Pickup {
         slot: GOLD_SLOT,
         tail: Bytes::copy_from_slice(&amount.to_le_bytes()),
     }
 }
 
-/// The item log's number for an item picked up [F OpenVSRO, e404152d5].
+/// The client of the character `uid` is told its gold (0x304E 1).
+pub(super) fn tell_gold(world: &mut World, uid: u32) {
+    let player = world.player(uid).expect("whose gold it is");
+    let (session, amount) = (player.session, player.character.gold);
+    let total = CharacterPointsUpdate::Gold { amount, display: 0 };
+    world.send(session, Packet::CharacterPointsUpdate(total));
+}
+
+/// The item log's number for gold or an item picked up [F OpenVSRO, e404152d5].
 const PICKED_UP: u8 = 30;
 
 /// `found` goes into the bag of the character `uid`: onto the first stack of the

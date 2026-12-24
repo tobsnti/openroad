@@ -55,6 +55,14 @@ pub(super) fn lay(
     sight::item_dropped(world, uid);
 }
 
+/// Writes into the item log that the character `uid` threw `amount` gold away or
+/// picked it up, as the original does from 10,000 on [F OpenVSRO, e404152d5].
+pub(super) fn log_gold(world: &mut World, operation: u8, uid: u32, amount: u32) {
+    if amount >= 10_000 {
+        world.log_gold(operation, (uid, None), amount.into());
+    }
+}
+
 /// Where something lands that falls from `at` ([`SCATTER`]).
 fn near(chance: &mut fastrand::Rng, at: Position) -> Position {
     let (angle, roll) = (chance.f32() * TAU, chance.f32());
