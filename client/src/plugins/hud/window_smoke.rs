@@ -37,7 +37,7 @@ use crate::assets::dof::JMXVDOF;
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::resinfo::item_rare::ItemRareTable;
 use crate::assets::textdata::Textdata;
-use crate::assets::twodt::JMXV2DT;
+use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::plugins::combat::{AttackOrder, DamagePopup, LocalAttackLanded, PickupOrder};
 use crate::plugins::config::ClientConfig;
@@ -101,7 +101,7 @@ pub(super) fn hud_app() -> App {
         .init_asset::<Image>()
         .init_asset::<Mesh>()
         .init_asset::<Font>()
-        .init_asset::<JMXV2DT>()
+        .init_asset::<TwoDtAsset>()
         .init_asset::<JMXVDOF>()
         .init_asset::<SroResource>()
         .init_asset::<Textdata>()

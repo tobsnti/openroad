@@ -32,7 +32,7 @@ use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::t::{TLoader, JMXVMAPT};
 use crate::assets::textdata::characterdata::CharacterData;
 use crate::assets::textdata::{Textdata, TextdataLoader};
-use crate::assets::twodt::JMXV2DT;
+use crate::assets::twodt::TwoDtAsset;
 use crate::plugins::config::ClientConfig;
 
 // Credits to DaxterSoul
@@ -97,7 +97,7 @@ fn apply_cutout_alpha_mode(
 pub struct SroAssetStructsPlugin;
 impl Plugin for SroAssetStructsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_asset::<JMXV2DT>()
+        app.init_asset::<TwoDtAsset>()
             .init_asset_loader::<twodt::TwoDtLoader>()
             .init_asset::<JMXVDDJ>()
             .init_asset_loader::<ddj::DDJLoader>()

@@ -1,18 +1,15 @@
+//! The `.2dt` reader (`Media/res_ui`, the 4th-gen window descriptors),
+//! without Bevy. The client wraps [`JMXV2DT`] in its asset type
+//! (`TwoDtAsset`) and adds the Bevy views (`rect`, `color`, `local_rect`).
+
 use std::convert::TryFrom;
 use std::fmt::Debug;
 
-use bevy::asset::{io::Reader, Asset, AssetLoader, LoadContext};
-use bevy::color::Color;
-use bevy::math::{Rect, Vec2};
-use bevy::reflect::TypePath;
-use bytes::{Buf, Bytes};
 use num_enum::TryFromPrimitive;
-use thiserror::Error;
+use sro_textdata::decode_textdata;
 
-use crate::assets::{Argb8888, Str128, Str256, Str64};
-use crate::util::buf_ext::BufExt;
-
-#[derive(Debug, TypePath, Asset)]
+/// One `.2dt` file: the records of one window, in file order.
+#[derive(Debug)]
 pub struct JMXV2DT {
     entry_count: u32,
     entries: Vec<Jmxv2dtEntry>,
@@ -70,7 +67,9 @@ impl JMXV2DT {
             .filter(move |entry| entry.parent_id() == id)
     }
 
-    /// An entry's rect **relative to the window root**.
+    /// Parse a `.2dt` file. A file shorter than its header or its declared
+    /// count yields the whole records it has.
+    /// An entry's `x, y, w, h` **relative to the window root**.
     ///
     /// 2DT rects are absolute coordinates in one flat design space: a child is
     /// neither clipped to nor offset from its parent, and 9 of the 42 corpus
@@ -79,34 +78,24 @@ impl JMXV2DT {
     /// authored at `(0,0)`, e.g. `arena_game_result.2dt`, which the client
     /// centres at runtime. Without a root the absolute rect is returned
     /// unchanged (#447).
-    pub fn local_rect(&self, entry: &Jmxv2dtEntry) -> Rect {
-        let rect = entry.rect();
-        match self.root() {
-            Some(root) => {
-                let origin = root.rect().min;
-                Rect::from_corners(rect.min - origin, rect.max - origin)
-            }
-            None => rect,
-        }
+    pub fn local_xywh(&self, entry: &Jmxv2dtEntry) -> [i64; 4] {
+        let [x, y, w, h] = entry.xywh().map(i64::from);
+        let [rx, ry] = self.root().map_or([0, 0], |root| {
+            [root.xywh()[0], root.xywh()[1]].map(i64::from)
+        });
+        [x - rx, y - ry, w, h]
     }
 
-    fn from_bytes(bytes: &[u8]) -> JMXV2DT {
-        let mut bytes = Bytes::copy_from_slice(bytes);
-        // let entry_count:u32 = u32::from_ne_bytes(bytes[0..4].try_into().expect("i failed"));
-        let entry_count = bytes.get_u32_le();
-        let mut entries: Vec<Jmxv2dtEntry> = Vec::with_capacity(entry_count as usize);
-
-        // Entries are fixed-size and read sequentially, so the only thing the
-        // size arithmetic bought was a divide by `entry_count` — which is a
-        // divide-by-zero on an empty file. Stop before it instead.
-        let mut entries_data = Bytes::copy_from_slice(&bytes[0..]);
-        for _ in 0..entry_count {
-            if entries_data.remaining() < ENTRY_SIZE {
-                break;
-            }
-            entries.push(Jmxv2dtEntry::from(&mut entries_data));
-        }
-
+    pub fn from_bytes(bytes: &[u8]) -> JMXV2DT {
+        let (entry_count, body) = match bytes.split_first_chunk::<4>() {
+            Some((count, body)) => (u32::from_le_bytes(*count), body),
+            None => (0, &[][..]),
+        };
+        let entries = body
+            .chunks_exact(ENTRY_SIZE)
+            .take(entry_count as usize)
+            .map(|record| Jmxv2dtEntry::from_record(&mut Fields(record)))
+            .collect();
         JMXV2DT {
             entry_count,
             entries,
@@ -117,12 +106,12 @@ impl JMXV2DT {
 #[derive(Debug)]
 pub struct Jmxv2dtEntry {
     // 972 bits
-    name: Str64,
-    image: Str256,
-    background: Str256,
-    text: Str128,
-    description: Str64,
-    prototype: Str64,
+    name: String,
+    image: String,
+    background: String,
+    text: String,
+    description: String,
+    prototype: String,
     //  placeholder (lorem ipsum)
     /// Raw `NewInterfaceType`. Kept raw because the corpus is user data: an
     /// unknown value must not abort the load (it used to `expect`), and a
@@ -133,7 +122,7 @@ pub struct Jmxv2dtEntry {
     grand_parent_id: u32,
     unk_02: u32,
     unk_03: u32,
-    color: Argb8888,
+    color: u32,
     client_rectangle_x: u32,
     client_rectangle_y: u32,
     client_rectangle_width: u32,
@@ -232,82 +221,118 @@ impl Jmxv2dtEntry {
         self.style
     }
 
-    /// The entry's **absolute** rect in the descriptor's flat design space —
-    /// see [`JMXV2DT::local_rect`] before positioning anything with it.
-    pub fn rect(&self) -> Rect {
-        Rect::new(
-            self.client_rectangle_x as f32,
-            self.client_rectangle_y as f32,
-            (self.client_rectangle_x + self.client_rectangle_width) as f32,
-            (self.client_rectangle_y + self.client_rectangle_height) as f32,
-        )
+    /// `x, y, w, h` in the descriptor's flat design space (absolute, not
+    /// relative to the parent).
+    pub fn xywh(&self) -> [u32; 4] {
+        [
+            self.client_rectangle_x,
+            self.client_rectangle_y,
+            self.client_rectangle_width,
+            self.client_rectangle_height,
+        ]
     }
 
-    /// The declared colour. The field is `ARGB_8888` despite the wiki calling
-    /// it RGBA, matching the classic grammar's `COLOR` order.
-    pub fn color(&self) -> Color {
-        let [a, r, g, b] = self.color.to_be_bytes();
-        Color::srgba_u8(r, g, b, a)
+    /// The declared colour as `ARGB_8888` (despite the wiki calling it RGBA,
+    /// matching the classic grammar's `COLOR` order).
+    pub fn argb(&self) -> u32 {
+        self.color
     }
 
     /// The eight UV floats, in the file's order: top-left, top-right,
     /// bottom-right, bottom-left.
-    pub fn uvs(&self) -> [Vec2; 4] {
+    pub fn uv_quad(&self) -> [[f32; 2]; 4] {
         [
-            Vec2::new(self.top_left_x, self.top_left_y),
-            Vec2::new(self.top_right_x, self.top_right_y),
-            Vec2::new(self.bottom_right_x, self.bottom_right_y),
-            Vec2::new(self.bottom_left_x, self.bottom_left_y),
+            [self.top_left_x, self.top_left_y],
+            [self.top_right_x, self.top_right_y],
+            [self.bottom_right_x, self.bottom_right_y],
+            [self.bottom_left_x, self.bottom_left_y],
         ]
     }
 }
 
-impl<T: Buf + BufExt> From<&mut T> for Jmxv2dtEntry {
-    fn from(bytes: &mut T) -> Self {
+impl Jmxv2dtEntry {
+    fn from_record(bytes: &mut Fields) -> Self {
         Self {
-            name: bytes.get_fixed_size_string(64),
-            image: bytes.get_fixed_size_string(256),
-            background: bytes.get_fixed_size_string(256),
-            text: bytes.get_fixed_size_string(128),
-            description: bytes.get_fixed_size_string(64),
-            prototype: bytes.get_fixed_size_string(64),
-            ni_type: bytes.get_u32_le(),
-            id: bytes.get_u32_le(),
-            parent_id: bytes.get_u32_le(),
-            grand_parent_id: bytes.get_u32_le(),
-            unk_02: bytes.get_u32_le(),
-            unk_03: bytes.get_u32_le(),
-            color: bytes.get_u32_le(),
-            client_rectangle_x: bytes.get_u32_le(),
-            client_rectangle_y: bytes.get_u32_le(),
-            client_rectangle_width: bytes.get_u32_le(),
-            client_rectangle_height: bytes.get_u32_le(),
-            top_left_x: bytes.get_f32_le(),
-            top_left_y: bytes.get_f32_le(),
-            top_right_x: bytes.get_f32_le(),
-            top_right_y: bytes.get_f32_le(),
-            bottom_right_x: bytes.get_f32_le(),
-            bottom_right_y: bytes.get_f32_le(),
-            bottom_left_x: bytes.get_f32_le(),
-            bottom_left_y: bytes.get_f32_le(),
-            unk_04: bytes.get_u32_le(),
-            content_id: bytes.get_i32_le(),
-            is_root: bytes.get_u32_le(),
-            unk_07: bytes.get_u32_le(),
-            unk_08: bytes.get_u32_le(),
-            unk_09: bytes.get_u32_le(),
-            unk_10: bytes.get_u32_le(),
-            unk_11: bytes.get_u32_le(),
-            unk_12: bytes.get_u32_le(),
-            unk_13: bytes.get_u32_le(),
-            unk_14: bytes.get_u32_le(),
-            unk_15: bytes.get_u32_le(),
-            unk_16: bytes.get_u32_le(),
-            unk_17: bytes.get_u32_le(),
-            unk_18: bytes.get_u32_le(),
-            unk_19: bytes.get_u32_le(),
-            style: Jmxv2dtStyle(bytes.get_i32_le()),
+            name: bytes.string(64),
+            image: bytes.string(256),
+            background: bytes.string(256),
+            text: bytes.string(128),
+            description: bytes.string(64),
+            prototype: bytes.string(64),
+            ni_type: bytes.u32(),
+            id: bytes.u32(),
+            parent_id: bytes.u32(),
+            grand_parent_id: bytes.u32(),
+            unk_02: bytes.u32(),
+            unk_03: bytes.u32(),
+            color: bytes.u32(),
+            client_rectangle_x: bytes.u32(),
+            client_rectangle_y: bytes.u32(),
+            client_rectangle_width: bytes.u32(),
+            client_rectangle_height: bytes.u32(),
+            top_left_x: bytes.f32(),
+            top_left_y: bytes.f32(),
+            top_right_x: bytes.f32(),
+            top_right_y: bytes.f32(),
+            bottom_right_x: bytes.f32(),
+            bottom_right_y: bytes.f32(),
+            bottom_left_x: bytes.f32(),
+            bottom_left_y: bytes.f32(),
+            unk_04: bytes.u32(),
+            content_id: bytes.i32(),
+            is_root: bytes.u32(),
+            unk_07: bytes.u32(),
+            unk_08: bytes.u32(),
+            unk_09: bytes.u32(),
+            unk_10: bytes.u32(),
+            unk_11: bytes.u32(),
+            unk_12: bytes.u32(),
+            unk_13: bytes.u32(),
+            unk_14: bytes.u32(),
+            unk_15: bytes.u32(),
+            unk_16: bytes.u32(),
+            unk_17: bytes.u32(),
+            unk_18: bytes.u32(),
+            unk_19: bytes.u32(),
+            style: Jmxv2dtStyle(bytes.i32()),
         }
+    }
+}
+
+/// A cursor over one record, read in field order.
+struct Fields<'a>(&'a [u8]);
+
+impl<'a> Fields<'a> {
+    fn take<const N: usize>(&mut self) -> [u8; N] {
+        let (head, rest) = self
+            .0
+            .split_first_chunk::<N>()
+            .expect("a record is 976 bytes");
+        self.0 = rest;
+        *head
+    }
+
+    /// A fixed-size, NUL-terminated CP949 field. Cutting at the first NUL
+    /// also drops the stale exporter fill byte `0xFD` that 7 corpus files
+    /// carry after the terminator, while a `0xFD` lead byte inside real text
+    /// stays.
+    fn string(&mut self, size: usize) -> String {
+        let (field, rest) = self.0.split_at(size);
+        self.0 = rest;
+        let end = field.iter().position(|&b| b == 0).unwrap_or(size);
+        decode_textdata(&field[..end])
+    }
+
+    fn u32(&mut self) -> u32 {
+        u32::from_le_bytes(self.take())
+    }
+
+    fn i32(&mut self) -> i32 {
+        i32::from_le_bytes(self.take())
+    }
+
+    fn f32(&mut self) -> f32 {
+        f32::from_le_bytes(self.take())
     }
 }
 
@@ -381,34 +406,6 @@ pub enum Jmxv2dtType {
     CNIFSpinButtonCtrl = 20,
 }
 
-#[derive(Default, bevy::reflect::TypePath)]
-pub struct TwoDtLoader;
-
-#[derive(Error, Debug)]
-pub enum TwoDtLoaderError {}
-
-impl AssetLoader for TwoDtLoader {
-    type Asset = JMXV2DT;
-    type Settings = ();
-    type Error = TwoDtLoaderError;
-    async fn load(
-        &self,
-        reader: &mut dyn Reader,
-        _settings: &Self::Settings,
-        _load_context: &mut LoadContext<'_>,
-    ) -> Result<Self::Asset, Self::Error> {
-        let mut buf = Vec::new();
-        reader.read_to_end(&mut buf).await.unwrap();
-        let bytes = &buf;
-        let sni = SroNewInterface::from_bytes(bytes);
-        Ok(sni)
-    }
-
-    fn extensions(&self) -> &[&str] {
-        &["2dt"]
-    }
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
@@ -453,9 +450,8 @@ mod test {
     fn string_fields_decode_cp949_instead_of_transliterating() {
         let mut field = vec![0xB9, 0xDA, 0xBD, 0xBA]; // CP949 "박스"
         field.resize(64, 0);
-        let mut bytes = Bytes::from(field);
 
-        assert_eq!(bytes.get_fixed_size_string(64), "박스");
+        assert_eq!(Fields(&field).string(64), "박스");
     }
 
     /// `0xFD` is a legal CP949 lead byte *and* the stale exporter fill byte in
@@ -467,9 +463,7 @@ mod test {
     fn fd_fill_after_the_terminator_is_dropped_but_a_lead_byte_is_kept() {
         let mut field = vec![0xFD, 0xC6, 0x00]; // CP949 char with an 0xFD lead, then NUL
         field.resize(16, 0xFD); // stale exporter fill past the terminator
-        let mut bytes = Bytes::from(field);
-
-        let decoded = bytes.get_fixed_size_string(16);
+        let decoded = Fields(&field).string(16);
 
         assert_eq!(decoded.chars().count(), 1, "got {decoded:?}");
         assert!(
@@ -478,13 +472,15 @@ mod test {
         );
     }
 
-    /// A field shorter than its declared size must not slice out of bounds —
-    /// the shared helper indexes `chunk()[..size]` unchecked.
+    /// An empty file, or one cut inside its count header, is a file without
+    /// records rather than a panic.
     #[test]
-    fn a_short_field_does_not_panic() {
-        let mut bytes = Bytes::from_static(&[0x41, 0x42]);
-
-        assert_eq!(bytes.get_fixed_size_string(64), "AB");
+    fn a_file_shorter_than_its_header_has_no_records() {
+        for bytes in [&[][..], &[1, 0][..]] {
+            let parsed = JMXV2DT::from_bytes(bytes);
+            assert_eq!(parsed.declared_entry_count(), 0);
+            assert!(parsed.entries().is_empty());
+        }
     }
 
     /// Byte-exact fixture of one 976-byte entry, so the accessors are tested
@@ -556,9 +552,9 @@ mod test {
         let root = parsed.root().expect("exactly one entry carries is_root");
         assert_eq!(root.name(), "CNIFRootWnd");
         assert_eq!(root.id(), 10);
-        assert_eq!(root.rect(), Rect::new(413.0, 33.0, 785.0, 404.0));
+        assert_eq!(root.xywh(), [413, 33, 372, 371]);
         assert_eq!(root.ni_type(), Some(Jmxv2dtType::CNIFMainFrame));
-        assert_eq!(root.color(), Color::srgba_u8(0x11, 0x22, 0x33, 0x80));
+        assert_eq!(root.argb(), 0x80_11_22_33);
 
         let tab = parsed.entry(9).expect("lookup by Id");
         assert!(!tab.is_root());
@@ -585,14 +581,11 @@ mod test {
         let parsed = JMXV2DT::from_bytes(&file);
 
         let inside = parsed.entry(2).unwrap();
-        assert_eq!(parsed.local_rect(inside), Rect::new(17.0, 27.0, 97.0, 51.0));
+        assert_eq!(parsed.local_xywh(inside), [17, 27, 80, 24]);
 
         // authored above and left of its own root — absolute coords, no clip
         let above = parsed.entry(3).unwrap();
-        assert_eq!(
-            parsed.local_rect(above),
-            Rect::new(-13.0, -13.0, -3.0, -3.0)
-        );
+        assert_eq!(parsed.local_xywh(above), [-13, -13, 10, 10]);
     }
 
     /// `(filesize - 4) / entry_count == 976` holds exactly across all 42
