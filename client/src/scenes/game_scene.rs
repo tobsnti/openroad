@@ -58,6 +58,7 @@ use crate::plugins::net::entities::{
     NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop, UniqueMonster,
 };
 use crate::plugins::net::inventory::Inventory;
+use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::{
     spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
@@ -275,6 +276,7 @@ fn spawn_selected_player(
     if let Some(path) = char_row.resource_path() {
         player.insert(UnloadedResource(asset_server.load(path)));
     }
+    player.insert(StallModel::of(char_row));
     let player_entity = player.id();
 
     attach_character_equipment(
@@ -1477,9 +1479,10 @@ fn spawn_remote_entity(
             if let Some(guild) = entity.guild.clone() {
                 parent_cmd.insert(guild);
             }
+            parent_cmd.insert(StallModel::of(row));
             // a stall that was open before its owner came into view
             if let Some((title, decoration_id)) = stall.clone() {
-                parent_cmd.insert(crate::plugins::net::stall::StallOwner {
+                parent_cmd.insert(StallOwner {
                     title,
                     decoration_id,
                 });
