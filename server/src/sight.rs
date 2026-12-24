@@ -227,7 +227,8 @@ pub(crate) fn standing(heading: u16) -> EntityMovement {
 }
 
 /// The single spawn (0x3015) of a character, with the items it wears as
-/// [`crate::store::Character::shown_equipment`] lists them. What the server
+/// [`crate::store::Character::shown_equipment`] lists them, and with what the
+/// modules know of it ([`crate::registrar::Registrar::look`]). What the server
 /// holds no state for yet is empty (mask, mount, guild, stall) or carries what
 /// the vSRO server sends for an ordinary player (0x3015 player records)
 /// [V capture, peer vSRO]: alive, Hwan speed 100, 5 avatar slots; before the
@@ -247,7 +248,7 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
         },
         None => standing(c.position.heading),
     };
-    let entity = SpawnedEntity {
+    let mut entity = SpawnedEntity {
         ref_id: c.ref_id,
         unique_id: uid,
         position: c.position.into(),
@@ -287,6 +288,7 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
             },
         },
     };
+    world.complete_look(uid, &mut entity);
     let raw = write_single_spawn(
         &entity,
         &SingleTail::Figure(1),

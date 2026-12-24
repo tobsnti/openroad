@@ -12,11 +12,8 @@
 //! notice, log — is a separate piece of work (#25, #252) and nothing here
 //! anticipates it.
 //!
-//! The 0x38F5 incremental update (`GuildUpdate`) is **not** applied: only its
-//! discriminator is known and every arm's payload is `[U]`
-//! (`docs/net-guild-0x3101.md`), so folding it in would mean inventing a
-//! layout. A permission change therefore only lands on the next full push —
-//! stated rather than papered over.
+//! The 0x38F5 incremental update (`GuildUpdate`) is **not** applied yet, so
+//! what changes in the guild only lands on the next full push.
 
 use bevy::prelude::*;
 
@@ -234,22 +231,22 @@ mod tests {
     use super::*;
     use crate::net::out::sent_by;
     use bytes::Bytes;
-    use packets::agent::guild::GuildMember;
+    use packets::agent::guild::{GuildMember, GUILD_CLASS_MEMBER};
 
     fn member(name: &str, permissions: u32) -> GuildMember {
         GuildMember {
             member_id: 7,
             name: name.to_string(),
-            unk_u8_01: 0,
+            class: GUILD_CLASS_MEMBER,
             level: 40,
             guild_points: 0,
             permissions,
-            unk_u32_01: 0,
-            unk_u32_02: 0,
-            unk_u32_03: 0,
+            contribution: 0,
+            war_kills: 0,
+            war_deaths: 0,
             nickname: String::new(),
             model_id: 1907,
-            is_master: permissions == GuildPermissions::MASTER,
+            fortress_position: 0,
             is_offline: false,
         }
     }
@@ -262,11 +259,11 @@ mod tests {
             guild_points: 0,
             notice: String::new(),
             message: String::new(),
-            unk_u32_00: 0,
-            unk_u8_00: 0,
+            crest: 0,
+            mercenary_attr: 0,
             member_count: members.len() as u8,
             members,
-            unk_entries: vec![],
+            candidates: vec![],
         }
     }
 

@@ -178,21 +178,23 @@ movement (variable)
 character-state (variable)
 name:string
 3 × u8, riding:u8, u8, [riding == 1: riding_uid:u32], u8, interact_mode:u8, u8   (meanings [U] except riding and interact_mode)
-guild: name:string, u32, nick:string, 14 B   (the u32 and the 14 B [U]; go-sro names them guild id, crest rev, union id, union crest rev and two flags)
+guild: name:string, guild_id:u32, nick:string, crest:u32, union_id:u32, union_crest:u32, at_peace:u8, fortress_position:u8
 [interact_mode == 4: stall_title:string, u32]
 2 × u8
 ```
 
 **The captured players are all guildless.** The captures hold 199 player
 records (117 single, 82 in groups); the census reads each to its last byte, and
-none of them names a guild. A guilded player's block is read as go-sro's
-`WriteGuild` writes it [U].
+none of them names a guild. What the block holds for a guilded player is from
+OpenVSRO [F OpenVSRO, 3fd41c714]: the guild's number, the nick its master gave
+the player, the numbers of the guild's crest, its union and the union's crest,
+a byte that is 1 where the guild fights no other, and the player's part in a
+siege. 0x30FF carries the same with the last two the other way round.
 
 The block is **not** conditional on guild membership: a guildless player sends a
-zero-length name plus the same zeroed tail. The original client takes another
-path for a player in a job suit; what it reads there is not known [U] (go-sro's
-spec writes nothing after the guild name then). The reader reads such a record
-like any other.
+zero-length name plus the same zeroed tail. For a player in a job suit a server
+writes nothing after the guild's name [F OpenVSRO, 3fd41c714], and the original
+client takes another path. The reader reads such a record like any other.
 
 The original client reads the mask block, the stall at interact mode 4 and the
 riding uid for a riding byte of 1 exactly as above [V original handler]. The

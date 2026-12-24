@@ -31,7 +31,7 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB059, "TeleportRecallResponse"),
     (0x30D2, "StateBoard"),
     (0x3068, "PartyDistribution"),
-    (0x30FF, "GuildPlayerLog"),
+    (0x30FF, "EntityGuild"),
     (0x38F5, "GuildUpdate"),
     (0x3100, "EntityGuildRemove"),
     (0xB0F1, "GuildDisbandAck"),

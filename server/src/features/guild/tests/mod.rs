@@ -1,0 +1,141 @@
+//! Guilds in-process: three characters by the NPC for guilds, and what their
+//! clients send and get.
+
+mod founding;
+mod presence;
+
+use packets::agent::guild::{GuildCreateRequest, GuildDisbandRequest};
+use packets::agent::prelude::{CloseTalkRequest, TalkRequest};
+
+use crate::features::testing::{self, character, model_row, send, shard};
+use crate::refdata::RefData;
+use crate::store::Character;
+use crate::world::{SessionId, World};
+
+/// The general of Jangan, who is there for guilds, by the characters.
+const NPCPOS: &str = "2021\t25000\t990.0\t0.0\t1419.0\r\n";
+
+/// Hero, Kiro and Rin at level 20 with 600000 gold each, whose ids in the store
+/// are 1 to 3. All see each other and the general, whose unique id is the last
+/// value.
+fn town() -> (World, [(SessionId, u32); 3], u32) {
+    let mut refdata = RefData::default();
+    refdata
+        .add_characters(&model_row(2021, [1, 2, 2], [0, 0]))
+        .unwrap();
+    refdata.add_npcs(NPCPOS).unwrap();
+    let rich = |name, x| Character {
+        level: 20,
+        max_level: 20,
+        gold: 600_000,
+        ..character(name, x, 1419.0)
+    };
+    let cast = vec![rich("Hero", 969.0), rich("Kiro", 975.0), rich("Rin", 980.0)];
+    let (world, entered) = shard(refdata, |_| {}, cast);
+    let general = world.npcs().next().unwrap().0;
+    (world, entered.try_into().expect("three came in"), general)
+}
+
+/// 0x7046 from `session`: talk to `npc` about guilds.
+fn talk(world: &mut World, session: SessionId, npc: u32) {
+    let request = TalkRequest {
+        unique_id: npc,
+        talk_flag: 0x0F,
+    };
+    send(world, session, request);
+}
+
+/// 0x70F0 from `session`: found the guild `name` at `npc`.
+fn found(world: &mut World, session: SessionId, npc: u32, name: &str) {
+    let name = name.to_owned();
+    let request = GuildCreateRequest {
+        npc_unique_id: npc,
+        name,
+    };
+    send(world, session, request);
+}
+
+/// 0x70F1 from `session`: disband its guild at `npc`.
+fn disband(world: &mut World, session: SessionId, npc: u32) {
+    let request = GuildDisbandRequest { npc_unique_id: npc };
+    send(world, session, request);
+}
+
+/// 0x704B from `session`: close the talk with `npc`.
+fn close_talk(world: &mut World, session: SessionId, npc: u32) {
+    send(world, session, CloseTalkRequest { unique_id: npc });
+}
+
+/// [`town`], where Hero has founded guild 1, `OpenRoad`. What the clients were
+/// sent of it is dropped.
+fn guild() -> (World, [(SessionId, u32); 3], u32) {
+    let (mut world, cast, npc) = town();
+    talk(&mut world, cast[0].0, npc);
+    found(&mut world, cast[0].0, npc, "OpenRoad");
+    for (session, _) in cast {
+        world.take_frames(session);
+    }
+    (world, cast, npc)
+}
+
+/// The frames about gold and guilds `session` was sent. Others are dropped.
+fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    let mut frames = testing::frames(world, session);
+    let ours = [
+        0x304E, 0x30FF, 0x3100, 0x3101, 0x34B3, 0x34B4, 0x38F5, 0xB0F0, 0xB0F1,
+    ];
+    frames.retain(|(opcode, _)| ours.contains(opcode));
+    frames
+}
+
+fn text(text: &str) -> Vec<u8> {
+    let length = (text.len() as u16).to_le_bytes();
+    [&length, text.as_bytes()].concat()
+}
+
+/// Hero as the record has it: the master, at level 20, with every right and in
+/// command of a siege.
+fn hero_as_member(offline: bool) -> Vec<u8> {
+    let head = [&[1, 0, 0, 0][..], &text("Hero"), &[0, 20]].concat();
+    let counts = [&[0; 4][..], &[0xFF; 4], &[0; 12]].concat();
+    let tail = [1, u8::from(offline)];
+    [
+        head,
+        counts,
+        text(""),
+        1907u32.to_le_bytes().to_vec(),
+        tail.to_vec(),
+    ]
+    .concat()
+}
+
+/// The record of guild 1, `OpenRoad`, at level 1 with no points, notice, crest
+/// or mercenaries, and with these members.
+fn record(members: &[Vec<u8>]) -> Vec<u8> {
+    let head = [&[1, 0, 0, 0][..], &text("OpenRoad"), &[1], &[0; 13]].concat();
+    let members = [vec![members.len() as u8], members.concat(), vec![0]].concat();
+    [head, members].concat()
+}
+
+/// 0x30FF: the character `uid` is in guild 1, as its master or without a part
+/// in a siege.
+fn tag(uid: u32, master: bool) -> (u16, Vec<u8>) {
+    let head = [&uid.to_le_bytes()[..], &[1, 0, 0, 0], &text("OpenRoad")].concat();
+    let tail = [&[0; 14][..], &[u8::from(master), 1]].concat();
+    (0x30FF, [head, tail].concat())
+}
+
+/// 0x3100: the character `uid` is in no guild any more.
+fn untag(uid: u32) -> (u16, Vec<u8>) {
+    (0x3100, uid.to_le_bytes().to_vec())
+}
+
+/// 0x38F5 type 6 with one field: `mask` and its value.
+fn change(member: u8, mask: u8, value: &[u8]) -> (u16, Vec<u8>) {
+    (0x38F5, [&[6, member, 0, 0, 0, mask][..], value].concat())
+}
+
+/// 0x38F5: `member` is in the game, or not any more.
+fn there(member: u8, there: bool) -> (u16, Vec<u8>) {
+    change(member, 2, &[u8::from(!there)])
+}

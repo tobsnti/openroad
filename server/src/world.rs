@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use packets::agent::character_data::ItemClass;
+use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::ingame::{GROUP_DESPAWN, GROUP_SPAWN};
 use packets::agent::prelude::{
     GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementResponse,
@@ -883,6 +884,12 @@ impl World {
     /// `server/data/msgfilter.tsv` that a module gives it, 0 for none.
     pub fn occupation(&self, uid: u32) -> u8 {
         self.registrar.occupation(self, uid)
+    }
+
+    /// Lets the modules fill in what they know of the character `uid` in the
+    /// record others are shown of it ([`Registrar::look`]). For the sight.
+    pub(crate) fn complete_look(&self, uid: u32, shown: &mut SpawnedEntity) {
+        self.registrar.run_looks(self, uid, shown);
     }
 
     /// The session that plays the character `uid`, if it is in the game: the

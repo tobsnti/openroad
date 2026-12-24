@@ -166,12 +166,10 @@ fn field_text(field: GuildInfoField, data: Option<&packets::agent::guild::GuildD
     match field {
         GuildInfoField::Name => data.name.clone(),
         GuildInfoField::Level => data.level.to_string(),
-        // The record carries no "this is the master" field other than the
-        // per-member flag, so the master is the member that claims it.
         GuildInfoField::Leader => data
             .members
             .iter()
-            .find(|m| m.is_master)
+            .find(|m| m.is_master())
             .map(|m| m.name.clone())
             .unwrap_or_else(|| EMPTY.to_string()),
         // Count only — the per-level member *cap* is server-side (it never
@@ -1099,22 +1097,25 @@ fn ring(w: f32, h: f32, p: f32) -> [((f32, f32, f32, f32), &'static str); 8] {
 #[cfg(test)]
 mod test {
     use super::*;
-    use packets::agent::guild::{GuildData, GuildMember};
+    use packets::agent::guild::{GuildData, GuildMember, GUILD_CLASS_MASTER, GUILD_CLASS_MEMBER};
 
     fn member(name: &str, is_master: bool) -> GuildMember {
         GuildMember {
             member_id: 1,
             name: name.to_string(),
-            unk_u8_01: 0,
+            class: match is_master {
+                true => GUILD_CLASS_MASTER,
+                false => GUILD_CLASS_MEMBER,
+            },
             level: 40,
             guild_points: 0,
             permissions: 0,
-            unk_u32_01: 0,
-            unk_u32_02: 0,
-            unk_u32_03: 0,
+            contribution: 0,
+            war_kills: 0,
+            war_deaths: 0,
             nickname: String::new(),
             model_id: 0,
-            is_master,
+            fortress_position: 0,
             is_offline: false,
         }
     }
@@ -1127,11 +1128,11 @@ mod test {
             guild_points: 12_345,
             notice: String::new(),
             message: String::new(),
-            unk_u32_00: 0,
-            unk_u8_00: 0,
+            crest: 0,
+            mercenary_attr: 0,
             member_count: 2,
             members: vec![member("Grunt", false), member("Master", true)],
-            unk_entries: vec![],
+            candidates: vec![],
         }
     }
 
@@ -1478,12 +1479,12 @@ mod test {
         assert_eq!(field_text(GuildInfoField::GpValue, Some(&data)), "12,345");
     }
 
-    /// A record with no master flag must not invent one.
+    /// A record without a master must not invent one.
     #[test]
-    fn guild_leader_falls_back_when_no_member_claims_the_master_flag() {
+    fn guild_leader_falls_back_when_no_member_is_the_master() {
         let mut data = record();
         for m in data.members.iter_mut() {
-            m.is_master = false;
+            m.class = GUILD_CLASS_MEMBER;
         }
         assert_eq!(field_text(GuildInfoField::Leader, Some(&data)), EMPTY);
     }

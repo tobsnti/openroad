@@ -57,12 +57,11 @@ pub enum SpawnKind {
         /// Read when the interact mode is 4 [V original handler]: the stall's
         /// title and a u32 [U].
         stall: Option<(String, u32)>,
-        /// The u32 between the guild's name and its nick [U]; go-sro's
-        /// `WriteGuild` (DBAD, read only) calls it the guild id.
+        /// The guild's number [F OpenVSRO, 3fd41c714].
         guild_after_name: u32,
-        /// The 14 bytes behind the guild's nick [U]; go-sro's `WriteGuild`
-        /// names them crest revision, union id, union crest revision and two
-        /// flags.
+        /// What is behind the guild's nick: its crest, its union and the
+        /// union's crest, a u32 each, then a byte that is 1 where it fights no
+        /// other, and the player's part in a siege [F OpenVSRO, 3fd41c714].
         guild_tail: [u8; 14],
         bytes: PlayerBytes,
     },

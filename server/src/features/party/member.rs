@@ -40,14 +40,15 @@ pub(super) struct Member {
     /// HP in the low half, MP in the high one.
     bars: u8,
     place: Place,
+    guild: String,
     masteries: [u32; 2],
 }
 
 impl Member {
-    /// The character of `player`, which comes in. Its HP and MP are tenths of
-    /// their maxima, truncated: full is 0xAA [F OpenVSRO, 3fd41c714]
-    /// [V capture, peer vSRO: 35 of 35].
-    pub fn new(player: &Player, jid: u32) -> Self {
+    /// The character of `player`, in the guild named `guild`, which comes in.
+    /// Its HP and MP are tenths of their maxima, truncated: full is 0xAA
+    /// [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 35 of 35].
+    pub fn new(player: &Player, jid: u32, guild: &str) -> Self {
         let c = &player.character;
         let (hp, mp) = tenths(c);
         Self {
@@ -58,6 +59,7 @@ impl Member {
             level: c.level,
             bars: hp | mp << 4,
             place: Place::of(c.position),
+            guild: guild.to_owned(),
             masteries: masteries(c),
         }
     }
@@ -71,7 +73,7 @@ impl Member {
     /// The client takes one off HP either way, so to who came in full it is at
     /// 90 % by the first count and right by the second. The original corrects
     /// that with the member's next change, this server with the next step.
-    pub fn catch_up(&mut self, player: &Player) -> Vec<u8> {
+    pub fn catch_up(&mut self, player: &Player, guild: &str) -> Vec<u8> {
         let c = &player.character;
         let (hp, mp) = tenths(c);
         let hp = if player.dead { 0 } else { hp + 1 };
@@ -90,6 +92,10 @@ impl Member {
             self.place = place;
             parts.push(PartyMemberMask::POSITION);
         }
+        if self.guild != guild {
+            self.guild = guild.to_owned();
+            parts.push(PartyMemberMask::GUILD);
+        }
         if self.masteries != masteries {
             self.masteries = masteries;
             parts.push(PartyMemberMask::MASTERIES);
@@ -97,7 +103,7 @@ impl Member {
         parts
     }
 
-    /// The record with the parts that `mask` names. No guild and no job yet.
+    /// The record with the parts that `mask` names. No job yet.
     pub fn record(&self, mask: u8) -> PartyMemberCore {
         let mask = PartyMemberMask(mask);
         let mut record = PartyMemberCore {
@@ -121,7 +127,7 @@ impl Member {
             self.place.write(&mut record);
         }
         if mask.has(PartyMemberMask::GUILD) {
-            record.guild_name = Some(String::new());
+            record.guild_name = Some(self.guild.clone());
         }
         if mask.has(PartyMemberMask::FLAG) {
             record.flag = Some(NO_JOB);

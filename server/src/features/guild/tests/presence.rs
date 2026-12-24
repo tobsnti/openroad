@@ -1,0 +1,133 @@
+//! What a member and those around it are told while it comes and goes.
+
+use bytes::Bytes;
+use packets::agent::chat::chat_type;
+use packets::agent::party::PartyCreationRequest;
+use packets::agent::prelude::ChatRequest;
+
+use super::*;
+use crate::features::testing::{enter, steps, teleport};
+
+fn contains(body: &[u8], part: &[u8]) -> bool {
+    body.windows(part.len()).any(|at| at == part)
+}
+
+/// The record as three frames.
+fn stream(members: &[Vec<u8>]) -> [(u16, Vec<u8>); 3] {
+    [
+        (0x34B3, vec![]),
+        (0x3101, record(members)),
+        (0x34B4, vec![]),
+    ]
+}
+
+/// Hero logs in: in the record it is not in the game yet, and then it is, as
+/// in the captured logins of a master alone in its guild (`gf_guild`,
+/// 2026-08-24) [V capture, peer vSRO: 16 of 16].
+#[test]
+fn a_member_that_logs_in_is_sent_its_guild() {
+    let (mut world, [(hero, _), (kiro, _), _], _) = guild();
+    world.disconnect(hero);
+    let (hero, uid) = enter(&mut world, "Hero");
+    let shown = tag(uid, true);
+    let mut to_hero = stream(&[hero_as_member(true)]).to_vec();
+    to_hero.extend([shown.clone(), there(1, true)]);
+    assert_eq!(told(&mut world, hero), to_hero);
+    assert_eq!(told(&mut world, kiro), [shown]);
+}
+
+/// A teleport gives Hero a new unique id, so its client is sent the record
+/// again. It was in the game all along.
+#[test]
+fn a_member_that_teleports_is_sent_its_guild_again() {
+    let (mut world, [(hero, _), ..], _) = guild();
+    let uid = teleport(&mut world, hero, 969.0, 1419.0);
+    let mut to_hero = stream(&[hero_as_member(false)]).to_vec();
+    to_hero.push(tag(uid, true));
+    assert_eq!(told(&mut world, hero), to_hero);
+}
+
+/// Who comes near a member is shown its guild in the spawn record (0x3015):
+/// the name, the guild's number, no nickname and nothing else but the two flags
+/// of the master, the peace before its part in a siege.
+#[test]
+fn a_member_is_shown_with_its_guild() {
+    let (mut world, [_, _, (rin, _)], _) = guild();
+    world.disconnect(rin);
+    let (rin, _) = enter(&mut world, "Rin");
+    let block = [&text("OpenRoad")[..], &[1, 0, 0, 0], &[0; 14], &[1, 1]].concat();
+    let frames = testing::frames(&mut world, rin);
+    let with_guild = frames.iter().filter(|(_, body)| contains(body, &block));
+    assert_eq!(with_guild.map(|f| f.0).collect::<Vec<_>>(), [0x3015]);
+}
+
+#[test]
+fn the_members_hear_of_a_new_level() {
+    let (mut world, [(hero, hero_uid), ..], _) = guild();
+    world.player_mut(hero_uid).unwrap().character.level = 21;
+    steps(&mut world, 2);
+    assert_eq!(told(&mut world, hero), [change(1, 1, &[21])]);
+}
+
+/// Kiro's client gets the guild of Hero with the party's roster, and hears when
+/// it is no more.
+#[test]
+fn a_party_is_told_the_guild_of_a_member() {
+    let (mut world, [(hero, _), (kiro, kiro_uid), _], npc) = guild();
+    close_talk(&mut world, hero, npc);
+    let request = PartyCreationRequest {
+        unique_id: kiro_uid,
+        setup: 0,
+    };
+    send(&mut world, hero, request);
+    world.receive(kiro, 0x3080, Bytes::from_static(&[1, 1]));
+    let frames = testing::frames(&mut world, kiro);
+    let roster = frames.iter().find(|(opcode, _)| *opcode == 0x3065);
+    let roster = &roster.expect("Kiro is in a party").1;
+    assert!(contains(roster, &text("OpenRoad")));
+
+    talk(&mut world, hero, npc);
+    disband(&mut world, hero, npc);
+    steps(&mut world, 2);
+    let frames = testing::frames(&mut world, kiro);
+    assert!(frames.contains(&(0x3864, vec![6, 1, 0, 0, 0, 0x40, 0, 0])));
+}
+
+/// 0x7025 from `session`: `message` to the guild, the client's third line.
+fn say(world: &mut World, session: SessionId, message: &str) {
+    let line = ChatRequest {
+        chat_type: chat_type::GUILD,
+        chat_index: 3,
+        receiver: None,
+        message: message.to_owned(),
+    };
+    send(world, session, line);
+}
+
+/// The chat frames `session` was sent.
+fn chat(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    let mut frames = testing::frames(world, session);
+    frames.retain(|(opcode, _)| [0xB025, 0x3026].contains(opcode));
+    frames
+}
+
+/// Hero's line reaches its guild, which is Hero alone, after the
+/// acknowledgement. Kiro, who stands by, hears nothing.
+#[test]
+fn a_line_to_the_guild_is_heard_by_its_members() {
+    let (mut world, [(hero, _), (kiro, _), _], _) = guild();
+    say(&mut world, hero, "Hallo");
+    let line = (0x3026, b"\x05\x04\x00Hero\x05\x00Hallo".to_vec());
+    assert_eq!(chat(&mut world, hero), [(0xB025, vec![1, 5, 3]), line]);
+    assert_eq!(chat(&mut world, kiro), []);
+}
+
+/// The code of a line without a union, for the one without a guild is not known
+/// [U].
+#[test]
+fn a_line_without_a_guild_is_0x200b() {
+    let (mut world, [_, (kiro, _), _], _) = guild();
+    say(&mut world, kiro, "Hallo");
+    let refused = (0xB025, vec![2, 0x0B, 0x20, 5, 3]);
+    assert_eq!(chat(&mut world, kiro), [refused]);
+}

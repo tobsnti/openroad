@@ -536,13 +536,11 @@ packets! {
     0xB083 => ExchangeApproveResponse { s2c },
     0xB084 => ExchangeExitResponse { s2c },
 
-    // Guild data / log / notice (see agent/guild.rs, docs/net-guild-0x3101.md).
-    // Spec-derived: no packet_dump exists yet. 0x30FF and 0x38F5's per-type
-    // payload stay raw because the original has no parser for them.
+    // Guild data / tag / notice (see agent/guild.rs).
     0x34B3 => GuildDataBegin { s2c },
     0x3101 => GuildDataBody { s2c },
     0x34B4 => GuildDataEnd { s2c },
-    0x30FF => GuildPlayerLog { s2c },
+    0x30FF => EntityGuild { s2c },
     0x38F5 => GuildUpdate { s2c },
     0xB0F0 => GuildCreatedData { s2c },
     0x70F9 => GuildNoticeEditRequest { c2s, rate: Rare },
