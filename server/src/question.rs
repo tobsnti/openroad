@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::{
-    GameInvite, InvitePetition, InviteResponse, PETITION_EXCHANGE, PETITION_PARTY_CREATION,
+    InvitePetition, InviteResponse, PETITION_EXCHANGE, PETITION_PARTY_CREATION,
 };
 use packets::Packet;
 
@@ -108,7 +108,7 @@ pub(crate) fn ask(
     };
     questions.insert(target, open);
     if let Some(session) = world.session_of(target) {
-        world.send(session, Packet::GameInvite(GameInvite::Petition(petition)));
+        world.send(session, Packet::InvitePetition(petition));
     }
     Ok(())
 }

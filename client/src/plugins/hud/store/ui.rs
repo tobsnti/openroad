@@ -31,7 +31,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::{CloseTalkRequest, InventoryOperationRequest};
+use packets::agent::prelude::{CloseTalkRequest, InventoryOperationRequest, StoreBuyRequest};
 
 use crate::assets::textdata::shops::ShopCurrency;
 use crate::assets::FontAssets;

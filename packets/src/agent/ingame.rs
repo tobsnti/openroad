@@ -3531,9 +3531,6 @@ impl InviteResponse {
 impl TryFrom<Bytes> for InvitePetition {
     type Error = SerializationError;
     fn try_from(value: Bytes) -> Result<Self, Self::Error> {
-        if value.len() <= 3 {
-            return Ok(GameInvite::Response(value.try_into()?));
-        }
         let mut r = Reader::new(&value);
         let petition = r.u8()?;
         let unique_id = r.u32()?;
@@ -3577,34 +3574,6 @@ impl TryFrom<Bytes> for InviteResponse {
         let mut r = Reader::new(&value);
         Ok(match r.u8()? {
             1 => InviteResponse::Answer(r.u8()?),
-            result => InviteResponse::Refusal {
-                result,
-                code: r.u16()?,
-            },
-        })
-    }
-}
-
-impl From<InviteResponse> for Bytes {
-    fn from(p: InviteResponse) -> Self {
-        let mut buf = BytesMut::new();
-        match p {
-            InviteResponse::Answer(answer) => buf.extend_from_slice(&[0x01, answer]),
-            InviteResponse::Refusal { result, code } => {
-                buf.put_u8(result);
-                buf.put_u16_le(code);
-            }
-        }
-        buf.freeze()
-    }
-}
-
-impl TryFrom<Bytes> for InviteResponse {
-    type Error = SerializationError;
-    fn try_from(value: Bytes) -> Result<Self, Self::Error> {
-        let mut r = Reader::new(&value);
-        Ok(match r.u8()? {
-            0x01 => InviteResponse::Answer(r.u8()?),
             result => InviteResponse::Refusal {
                 result,
                 code: r.u16()?,
@@ -5387,58 +5356,6 @@ mod test {
         for body in [&[0x01][..], &[0x02, 0x0C]] {
             assert!(InviteResponse::try_from(Bytes::copy_from_slice(body)).is_err());
         }
-    }
-
-    /// C->S decodes back to the answer it was encoded from, byte for byte.
-    #[test]
-    fn invite_responses_decode_as_answers() {
-        use crate::judge::{judge, Verdict};
-        for (body, answer) in [
-            (&[0x01, 0x01][..], InviteResponse::ACCEPT),
-            (&[0x01, 0x00][..], InviteResponse::DECLINE),
-        ] {
-            let decoded = GameInvite::try_from(Bytes::copy_from_slice(body)).unwrap();
-            assert_eq!(decoded, GameInvite::Response(answer));
-            assert_eq!(judge(0x3080, body), Verdict::Exact);
-        }
-    }
-
-    /// A party decline carries its code: `02 0C 2C` and `02 17 2C`.
-    #[test]
-    fn a_party_decline_decodes_with_its_code() {
-        use crate::judge::{judge, Verdict};
-        for code in [PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED] {
-            let answer = GameInvite::Response(InviteResponse::decline_party(code));
-            let body: Bytes = answer.clone().into();
-            assert_eq!(GameInvite::try_from(body.clone()).unwrap(), answer);
-            assert_eq!(judge(0x3080, &body), Verdict::Exact);
-        }
-    }
-
-    /// `01` and any answer byte decodes with the byte kept, and any other
-    /// result byte with its code, as the original's server reads them
-    /// [F OpenVSRO, 3fd41c714]; the client sends none of these. A server reads
-    /// them strictly by the answer's own type.
-    #[test]
-    fn any_answer_byte_or_result_decodes() {
-        use crate::judge::{decode_exact_as, judge, Verdict};
-        let refusal = InviteResponse::Refusal {
-            result: 0,
-            code: 0x2C0C,
-        };
-        for (body, answer) in [
-            (&[0x01, 0x02][..], InviteResponse::Answer(2)),
-            (&[0x00, 0x0C, 0x2C][..], refusal),
-        ] {
-            let decoded = GameInvite::try_from(Bytes::copy_from_slice(body)).unwrap();
-            assert_eq!(decoded, GameInvite::Response(answer));
-            assert_eq!(judge(0x3080, body), Verdict::Exact);
-            assert_eq!(decode_exact_as::<InviteResponse>(body), Ok(answer));
-        }
-        let read = decode_exact_as::<InviteResponse>;
-        assert_eq!(read(&[0x01]), Err(Verdict::Error));
-        assert_eq!(read(&[0x01, 0x01, 0x00]), Err(Verdict::Short(1)));
-        assert_eq!(read(&[0x02, 0x0C]), Err(Verdict::Error));
     }
 
     /// The four funnel requests are a bare target uid.

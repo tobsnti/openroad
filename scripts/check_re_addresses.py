@@ -41,7 +41,7 @@ CEILING = {
     "assets": (0, 1, 0),
     "client": (15, 88, 4),
     "docs": (161, 192, 15),
-    "packets": (0, 69, 0),
+    "packets": (0, 68, 0),
     "scripts": (8, 24, 11),
     "sro_macro": (0, 1, 0),
     "sro_net": (0, 21, 0),
