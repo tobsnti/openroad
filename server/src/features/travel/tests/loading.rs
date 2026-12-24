@@ -5,6 +5,7 @@ use packets::agent::character_data::{
     parse_character_info, EquipmentData, InventoryItem, ItemTypeData, KnownSkill,
     ParsedCharacterInfo, RentInfo, COS_STATE_NEVER_SUMMONED,
 };
+use packets::agent::friend::FriendListInfo;
 use packets::agent::ingame::CharacterStatsUpdate;
 use packets::agent::prelude::LobbyItem;
 
@@ -87,7 +88,8 @@ fn record(world: &World, sent: &[(u16, Vec<u8>)]) -> ParsedCharacterInfo {
 /// The record parses as the client reads it, carries the stored level the
 /// lobby shows too, and nothing follows it until the client's 0x3012: a chat
 /// frame in that window crashes the original client. Then the character's
-/// values follow; without them the original shows HP and MP as 0/0.
+/// values follow, without which the original shows HP and MP as 0/0, and the
+/// list of its friends.
 #[test]
 fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
     let (mut world, s, out) = sent(RefData::default(), hero());
@@ -107,7 +109,7 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
     assert_eq!(info.skills, Some(vec![known]));
 
     world.receive(s, 0x3012, Bytes::new());
-    // Then only the character's values: with no items the attack of bare
+    // Then the character's values: with no items the attack of bare
     // hands (29 * 30.6 % to 29 * 34.2 % and 29 * 49 % to 29 * 54.8 %), hit and
     // parry of level 10, and the maximum HP and MP of level 10 with STR and
     // INT 29, which the stored 489 enters as.
@@ -125,7 +127,8 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
         strength: 29,
         intelligence: 29,
     };
-    assert_eq!(frames(&mut world, s), [wire(values)]);
+    let friends = FriendListInfo { friends: vec![] };
+    assert_eq!(frames(&mut world, s), [wire(values), wire(friends)]);
     assert!(matches!(world.phase(s), Some(Phase::Game { uid: u, .. }) if u == uid));
     assert_eq!(world.take_events(), [Event::Joined { session: s, uid }]);
     let players: Vec<u32> = world.players().map(|(uid, _)| uid).collect();

@@ -153,7 +153,8 @@ fn the_death_window_returns_to_the_return_point_untouchable() {
     assert_eq!(at, (25000, 969.0, 1369.0));
     assert_eq!((c.hp, c.mp), (values.max_hp, values.max_mp));
     let risen = [(0x30BF, of(uid, &[0, 1])), (0x30BF, of(uid, &[4, 2]))];
-    assert_eq!(arrived[arrived.len() - 2..], risen);
+    let states = arrived.into_iter().filter(|f| f.0 == 0x30BF);
+    assert_eq!(states.collect::<Vec<_>>(), risen);
 
     teleport(&mut world, b, 979.0, 1419.0);
     let shown = record(&mut world, b, uid).state.unwrap();
