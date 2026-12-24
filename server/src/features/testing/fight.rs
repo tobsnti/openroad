@@ -37,6 +37,15 @@ fn monster_row(values: [&str; 10], more: &[(usize, &str)]) -> String {
 /// The sword of the bench (`itemdata_5000.txt:1683`), with its attack and CHR.
 const SWORD: u32 = 3632;
 
+/// The sword's row with a durability, 0 for a sword that a fight does not wear
+/// down.
+pub(crate) fn sword(durability: &str) -> String {
+    let kind = [(1, "3632"), (9, "3"), (10, "1"), (11, "6"), (12, "2")];
+    let white = [(94, "6"), (95, "15"), (96, "16"), (97, "16"), (98, "18")];
+    let more = [(63, durability), (116, "3"), (117, "15")];
+    row(160, &[&kind[..], &white[..], &more[..]].concat())
+}
+
 /// The Mangnyang (1933) and the Tiger Woman (1954) where the rows of `npcpos`
 /// put them, the sword, and the basic attack with it
 /// (`skilldata_5000.txt:2`).
@@ -46,12 +55,7 @@ pub(crate) fn arena(npcpos: &str) -> RefData {
         refdata.add_characters(&monster_row(values, &[])).unwrap();
     }
     refdata.add_npcs(npcpos).unwrap();
-    let kind = [(1, "3632"), (9, "3"), (10, "1"), (11, "6"), (12, "2")];
-    let white = [(94, "6"), (95, "15"), (96, "16"), (97, "16"), (98, "18")];
-    let chr = [(116, "3"), (117, "15")];
-    refdata
-        .add_items(&row(160, &[&kind[..], &white[..], &chr[..]].concat()))
-        .unwrap();
+    refdata.add_items(&sword("0")).unwrap();
     let base = [(1, "2"), (3, "SKILL_CH_SWORD_BASE_01"), (7, "1"), (8, "2")];
     let times = [
         (13, "1200"),

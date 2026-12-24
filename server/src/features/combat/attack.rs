@@ -34,6 +34,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::damage::{self, Dice};
+use super::wear;
 use crate::casting;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{approach, fetch};
@@ -291,6 +292,13 @@ fn attack(world: &mut World, uid: u32) {
         fighter(world, uid).attack = Some(attack);
         land(world, uid, attack, instance);
     }
+    // A weapon that breaks ends the attack in the middle of the swing (2 of 2)
+    // [V capture, peer vSRO].
+    let skill = resolve(world, uid, attack.skill).filter(|_| attack.started);
+    if skill.is_some_and(|skill| casting::weapon_broke(world, uid, &skill)) {
+        refuse(world, uid, casting::BROKEN_WEAPON);
+        return;
+    }
     if attack.swing_ends.is_some_and(|end| now < end) {
         return;
     }
@@ -318,9 +326,7 @@ fn attack(world: &mut World, uid: u32) {
     }
     if !attack.started {
         if let Some(error) = refusal_at_start(world, uid, session, attack) {
-            let refused = ObjectActionUpdate::Failure { error };
-            world.send(session, Packet::ObjectActionUpdate(refused));
-            end(world, uid);
+            refuse(world, uid, error);
             return;
         }
         attack.started = true;
@@ -360,18 +366,27 @@ fn attack(world: &mut World, uid: u32) {
 
 /// Why `uid`'s attack may not start, if it may not. The original checks an
 /// attack when it starts, not only when it is asked for: a skill again as at
-/// its request ([`casting::refusal`]), then the target, which must be there and alive
+/// its request, a swing the same way ([`casting::refusal`]; it costs nothing, so
+/// only a broken weapon bars it), then the target, which must be there and alive
 /// [F OpenVSRO, 3fd41c714]; where the original also wants it near, here the
 /// client must know it. All 38 refusals for the target in the capture came
 /// after the request's `01 01`, or the `02 01` of one that waited; 33 of the
 /// targets were gone before the request [V capture, peer vSRO].
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
-    let skill = attack.skill.and_then(|id| resolve(world, uid, Some(id)));
+    let skill = resolve(world, uid, attack.skill);
     if let Some(error) = skill.and_then(|skill| casting::refusal(world, uid, &skill)) {
         return Some(error);
     }
     let alive = world.monster(attack.target).is_some_and(|m| m.hp > 0);
     (!alive || !world.knows(session, attack.target)).then_some(NO_TARGET)
+}
+
+/// `uid`'s attack ends for `error` (0xB070 `02 <code>`).
+fn refuse(world: &mut World, uid: u32, error: u16) {
+    let session = world.player(uid).expect("an attacker is a player").session;
+    let refused = ObjectActionUpdate::Failure { error };
+    world.send(session, Packet::ObjectActionUpdate(refused));
+    end(world, uid);
 }
 
 /// Ends `uid`'s attack, and the request waiting behind it takes its place,
@@ -405,10 +420,11 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let now = world.steps();
     let instance = world.next_action();
     let target = attack.target;
-    let mut dealt = 0;
+    let (mut dealt, mut struck) = (0, 0);
     let kind = if skill.casting_ms == 0 {
         let damage;
         (damage, dealt) = hits(world, uid, target, &skill);
+        struck = wear::struck(&damage);
         ActionKind::Attack {
             damage: Some(damage),
         }
@@ -427,6 +443,7 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let both = seeing_both(world, uid, target);
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
     if skill.casting_ms == 0 {
+        wear::weapon(world, uid, struck);
         landed(world, uid, target, &skill, dealt);
     }
     let lasts = match attack.skill {
@@ -453,6 +470,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
         return;
     };
     let (damage, dealt) = hits(world, uid, target, &skill);
+    let struck = wear::struck(&damage);
     let end = SkillEnd::Success {
         instance,
         target,
@@ -462,6 +480,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     };
     let both = seeing_both(world, uid, target);
     world.broadcast(&both, Packet::SkillEnd(end));
+    wear::weapon(world, uid, struck);
     landed(world, uid, target, &skill, dealt);
 }
 

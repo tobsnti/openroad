@@ -81,6 +81,7 @@ fn refused(code: u8, queue_len: u8) -> [(u16, Vec<u8>); 2] {
 const NO_MP: u8 = 0x04;
 const COOLING: u8 = 0x05;
 const WRONG_WEAPON: u8 = 0x0D;
+const BROKEN_WEAPON: u8 = 0x0F;
 
 /// SMASH (411 ms cast, 1022 ms action, 19 MP) at the Tiger Woman: `01 01`,
 /// its 0xB070 without hits, and 13 steps (411 ms) later a 0xB071 of the same
@@ -141,6 +142,19 @@ fn a_skill_is_refused_for_the_weapon_and_for_the_mp() {
     steps(&mut world, 1);
     let seen = opcodes(&frames(&mut world, s));
     assert!(!seen.contains(&0xB070), "{seen:x?}");
+}
+
+/// With a broken sword every skill that asks for a weapon is refused for that,
+/// SMASH as well as PIERCE, which wants a spear [F OpenVSRO, e404152d5].
+#[test]
+fn a_skill_is_refused_for_a_broken_weapon() {
+    let (mut world, s, uid, tiger) = skilled(&[3, 41], 239);
+    let hero = &mut world.player_mut(uid).unwrap().character;
+    hero.equipment[0].wear = 1;
+    for skill in [3, 41] {
+        send(&mut world, s, cast(skill, tiger));
+        assert_eq!(frames(&mut world, s), refused(BROKEN_WEAPON, 0));
+    }
 }
 
 /// PIERCE wants a spear, and Hero holds a sword. Asked for while PIERCE cools
