@@ -101,8 +101,8 @@ pub(crate) fn monster_crossed(world: &mut World, uid: u32, from: u16) {
     }
 }
 
-/// Monster `uid` came back at its row: the clients in the game that see its
-/// region are shown it alone ([`alone`]).
+/// Monster `uid` came up: the clients in the game that see its region are shown
+/// it alone ([`alone`]).
 pub(crate) fn monster_returned(world: &mut World, uid: u32) {
     let Some(region) = world.monster(uid).map(|m| m.position.region) else {
         return;

@@ -13,8 +13,8 @@
 //! (the user's characterdata). The original client reads a monster's record
 //! with more bytes [V original handler], and what is not in the client's data
 //! is not sent to it. So only NPC models (`RefData::is_npc`) are placed here;
-//! monsters stand with their own record ([`crate::monster`]), and the rest is
-//! counted and skipped.
+//! monsters come from their nests (`features/monster`), and the rest is counted
+//! and skipped.
 //!
 //! Gate buildings stand where `teleportbuilding.txt` places them, as the vSRO
 //! server stood the Jangan gate (ref 2094 at 25000 / 1254, -6, 1374, 20 of 20

@@ -172,10 +172,10 @@ pub struct World {
     /// NPCs by unique id, placed from the reference data at the start.
     npcs: BTreeMap<u32, Npc>,
     /// Gate buildings by unique id, placed from the reference data at the
-    /// start, after the NPCs and monsters ([`crate::placed`]).
+    /// start, after the NPCs ([`crate::placed`]).
     gates: BTreeMap<u32, Gate>,
-    /// Monsters by unique id, placed from the reference data and the bench's
-    /// fixture at the start.
+    /// Monsters by unique id. `features/monster` places those of the reference
+    /// data; the bench's fixture places more.
     monsters: BTreeMap<u32, Monster>,
     /// Those that walk, so that a step looks at no other. One that was stopped
     /// is still in it until the next step.
@@ -246,7 +246,7 @@ impl World {
                 let placed = world.placed_in.entry(position.region).or_default();
                 placed.push(uid);
                 world.npcs.insert(uid, Npc { ref_id, position });
-            } else if world.place_monster(ref_id, position).is_none() {
+            } else if world.refdata.monster(ref_id).is_none() {
                 world.skipped_npc_rows += 1;
             }
         }
@@ -257,9 +257,9 @@ impl World {
 
     /// Places the gate buildings that `teleportbuilding.txt` places, in the
     /// order of their ref ids, after the rows of `npcpos.txt`, so that the
-    /// NPCs and monsters keep their unique ids. The file names no heading; a
-    /// building faces 0, as the Jangan gate in the vSRO server's records
-    /// [V capture, peer vSRO].
+    /// NPCs keep their unique ids. The file names no heading; a building faces
+    /// 0, as the Jangan gate in the vSRO server's records [V capture, peer
+    /// vSRO].
     fn place_gates(&mut self) {
         let buildings = &self.refdata.teleports().buildings;
         let mut placed: Vec<(u32, Position)> = buildings
@@ -297,6 +297,7 @@ impl World {
             hp,
             walk: None,
             home: position,
+            nest: None,
             running: false,
             rest_until: self.step + monster::rest(&mut self.chance),
             hurt_by: Vec::new(),

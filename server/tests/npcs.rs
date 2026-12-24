@@ -413,7 +413,7 @@ fn the_users_npcs_around_the_start_point_come_in_one_group() {
     assert_eq!(codes, [0xB045, 0xB046, 0xB04B]);
 }
 
-/// One row is one monster, at the HP of its characterdata row.
+/// Each row has one monster, at the HP of its characterdata row.
 #[test]
 fn monsters_stand_where_the_data_puts_them() {
     let (world, _) = monster_world();
@@ -439,9 +439,9 @@ fn monsters_stand_where_the_data_puts_them() {
 fn the_monsters_around_come_in_one_group_as_the_client_reads_it() {
     let mut shard = monster_world();
     let (s, _) = enter(&mut shard);
-    let near: Vec<(u32, u32)> = (shard.0.monsters())
+    let near: Vec<(u32, u32, SpawnPosition)> = (shard.0.monsters())
         .filter(|(_, m)| m.position.region == REGION)
-        .map(|(uid, m)| (uid, m.ref_id))
+        .map(|(uid, m)| (uid, m.ref_id, m.position.into()))
         .collect();
     let seen = frames(&mut shard.0, s);
     let codes: Vec<u16> = seen.iter().map(|f| f.0).collect();
@@ -454,23 +454,17 @@ fn the_monsters_around_come_in_one_group_as_the_client_reads_it() {
     };
     let parsed = parse_group_spawn(&seen[1].1, true, 2, &client);
     assert_eq!(parsed.end, seen[1].1.len());
-    let monster = |(unique_id, ref_id), (x, z), rarity, (walk_speed, run_speed)| SpawnedEntity {
+    let monster = |(unique_id, ref_id, position), rarity, (walk_speed, run_speed)| SpawnedEntity {
         ref_id,
         unique_id,
-        position: SpawnPosition {
-            region: REGION,
-            x,
-            y: 0.0,
-            z,
-            heading: 0,
-        },
+        position,
         name: None,
         guild: None,
         movement: Some(EntityMovement {
             has_destination: false,
             move_type: 1,
             source: Some(0),
-            angle: Some(0),
+            angle: Some(position.heading),
             ..Default::default()
         }),
         state: Some(EntityState {
@@ -492,8 +486,8 @@ fn the_monsters_around_come_in_one_group_as_the_client_reads_it() {
         kind: SpawnKind::Monster { extra: None },
     };
     let expected = vec![
-        monster(near[0], (900.0, 1400.0), 0, (8.0, 22.0)),
-        monster(near[1], (1000.0, 1500.0), 3, (20.0, 90.0)),
+        monster(near[0], 0, (8.0, 22.0)),
+        monster(near[1], 3, (20.0, 90.0)),
     ];
     assert_eq!(parsed.spawns, expected);
 }

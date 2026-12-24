@@ -16,15 +16,15 @@ use crate::refdata::RefData;
 use crate::store::Character;
 
 /// The killed Mangnyang's body lies 150 steps (5 s); then Hero is told it is
-/// gone (0x3016), and it leaves the world. 420 to 510 steps (14 to 17 s) after
-/// its death, the monster of its row comes back under a new uid, standing at
-/// the row with full HP, as a single spawn whose last byte is 1.
+/// gone (0x3016), and it leaves the world. After 8 to 13 s more, the next one of
+/// its row comes up under a new uid, standing at the row with full HP, as a
+/// single spawn whose last byte is 1.
 #[test]
 fn a_killed_monster_is_taken_away_and_its_row_comes_back() {
     let (mut world, s, _, mob) = against(arena(MANGNYANG), hero());
     until_dead(&mut world, s, mob);
     let (mut gone, mut back) = (Vec::new(), None);
-    for step in 1..=510 {
+    for step in 1..=540 {
         steps(&mut world, 1);
         for (opcode, body) in frames(&mut world, s) {
             match opcode {
@@ -36,7 +36,7 @@ fn a_killed_monster_is_taken_away_and_its_row_comes_back() {
     }
     assert_eq!(gone, [(150, mob.to_le_bytes().to_vec())]);
     let (step, spawn) = back.expect("it comes back");
-    assert!(step >= 420, "{step}");
+    assert!(step > 150 + 8 * 30, "{step}");
     let (new, m) = world.monsters().next().expect("it is placed");
     assert_ne!(new, mob);
     let placed = (m.ref_id, m.position.x, m.position.z, m.hp, m.walk);

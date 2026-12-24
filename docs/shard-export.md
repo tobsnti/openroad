@@ -26,7 +26,11 @@ Each file holds every column of its table, tab-separated, in UTF-16 like the
 A row of `refnest.tsv` is a row of `npcpos.txt`, with the numbers that file
 lacks.
 
-All four are optional. A server without them runs on `npcpos.txt`.
+All four are optional. With the first three, each nest keeps as many monsters as
+its row says, and a dead one is replaced after the row's delay
+(`server/src/features/monster/life.rs`). A server without them runs on
+`npcpos.txt` and has one monster for each of its rows. The server does not read
+`refaiskill.tsv` yet.
 
 ## What the tool reads
 

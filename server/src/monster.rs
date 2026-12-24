@@ -1,9 +1,5 @@
-//! Monsters stand where the user's data puts them: one per monster row of
-//! `npcpos.txt` (characterdata type ids 1/2/1), placed when the server starts.
-//! One row is one monster, a deliberate simplification (decision 0019): the
-//! file holds a row's model and position only, while the nest's size, radius
-//! and respawn time are in the original's server data, which we do not have
-//! [U].
+//! What a monster is and how a client is shown it. Where monsters come from
+//! ([`crate::nest`]) and what they do is `features/monster`'s.
 
 use std::ops::RangeInclusive;
 
@@ -24,8 +20,12 @@ pub struct Monster {
     pub position: Position,
     pub hp: u32,
     pub walk: Option<Walk>,
-    /// Where it was placed; it wanders around it.
+    /// The place of its nest, or where it was placed without one; it wanders
+    /// around it.
     pub home: Position,
+    /// Its nest in [`crate::refdata::RefData::nests`]. A monster without one is
+    /// not replaced when it dies.
+    pub nest: Option<usize>,
     /// Whether it runs where it goes, as it does in a fight.
     pub running: bool,
     /// The step from which it may start its next wander step.
@@ -66,10 +66,9 @@ const OPTIONS: [u8; 1] = [0x05];
 /// alive, the walk and run speeds and the rarity of its characterdata row (all
 /// records but the champions, which the server makes from normal ones at run
 /// time), Hwan speed 100, no buffs, no name, and interaction flag 2 with its
-/// option. Standing, it faces its heading; `npcpos.txt` has none, so it is 0
-/// [U]. On its way, it carries its destination, with movement type 0 and
-/// motion state 2 when it walks and 1 and 3 when it runs (438 of 438 and 18 of
-/// 18 in 0x3015).
+/// option. Standing, it faces its heading. On its way, it carries its
+/// destination, with movement type 0 and motion state 2 when it walks and 1 and
+/// 3 when it runs (438 of 438 and 18 of 18 in 0x3015).
 pub(crate) fn entity(uid: u32, monster: &Monster, data: MonsterRef) -> SpawnedEntity {
     let motion_state = match monster.walk {
         None => 0,
