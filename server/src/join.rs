@@ -11,13 +11,15 @@
 //! hold yet is set to what a character without it carries in the 243 captured
 //! vSRO records [V capture, peer vSRO], each value marked where it is set.
 
+use std::slice;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bytes::BytesMut;
 use packets::agent::character_data::{
-    write_character_info, CharacterStats, CollectionBook, EntityMovement, EntityState,
-    EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, JobInfo, KnownSkill,
-    Mastery, ParsedCharacterData, ParsedCharacterInfo, PlayerExtras, RentInfo,
-    COS_STATE_NEVER_SUMMONED,
+    write_character_info, write_item_section, CharacterStats, CollectionBook, EntityMovement,
+    EntityState, EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, JobInfo,
+    KnownSkill, Mastery, MissingSection, ParsedCharacterData, ParsedCharacterInfo, PlayerExtras,
+    RentInfo, COS_STATE_NEVER_SUMMONED,
 };
 use packets::agent::prelude::{
     CelestialPosition, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
@@ -76,10 +78,10 @@ pub(crate) fn join(world: &mut World, session: SessionId, packet: Packet) -> Res
     Ok(())
 }
 
-/// The character record as the client reads it (0x34A5, 0x3013, 0x34A6) and
-/// the in-game time (0x3020), under a new unique id; the client then loads
-/// the world and says so with 0x3012. The join and a teleport end here, a
-/// teleport `rising` from death among them ([`crate::death`]).
+/// The character comes into the world under a new unique id, and its client is
+/// sent its record; it then loads the world and says so with 0x3012. The join
+/// and a teleport end here, a teleport `rising` from death among them
+/// ([`crate::death`]).
 pub(crate) fn load(
     world: &mut World,
     session: SessionId,
@@ -90,22 +92,6 @@ pub(crate) fn load(
 ) {
     let uid = world.next_uid();
     let info = record(&character, uid, speeds, account, world.refdata());
-    let raw = write_character_info(&info, world.refdata().items())
-        .expect("the record has every section, and each item what its class reads");
-    let (day, hour, minute) = game_time(world.steps());
-    world.send(session, Packet::CharacterDataBegin(CharacterDataBegin));
-    world.send(
-        session,
-        Packet::CharacterDataBody(CharacterDataBody { raw }),
-    );
-    world.send(session, Packet::CharacterDataEnd(CharacterDataEnd));
-    let time = CelestialPosition {
-        unique_id: uid,
-        day,
-        hour,
-        minute,
-    };
-    world.send(session, Packet::CelestialPosition(time));
     let player = Player {
         session,
         character,
@@ -131,6 +117,35 @@ pub(crate) fn load(
     };
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });
+    send_record(world, session, uid, &info);
+}
+
+/// The character record as the client reads it (0x34A5, 0x3013, 0x34A6) and
+/// the in-game time (0x3020). If it cannot be written, this one session ends;
+/// its character is in the world already and is stored like any that leaves.
+fn send_record(world: &mut World, session: SessionId, uid: u32, info: &ParsedCharacterInfo) {
+    let raw = match write_character_info(info, world.refdata().items()) {
+        Ok(raw) => raw,
+        Err(MissingSection(section)) => {
+            let items = info.inventory.iter().chain(&info.avatar_items).flatten();
+            report_unwritable(world, session, section, items);
+            return world.enter(session, Phase::Closed);
+        }
+    };
+    let (day, hour, minute) = game_time(world.steps());
+    world.send(session, Packet::CharacterDataBegin(CharacterDataBegin));
+    world.send(
+        session,
+        Packet::CharacterDataBody(CharacterDataBody { raw }),
+    );
+    world.send(session, Packet::CharacterDataEnd(CharacterDataEnd));
+    let time = CelestialPosition {
+        unique_id: uid,
+        day,
+        hour,
+        minute,
+    };
+    world.send(session, Packet::CelestialPosition(time));
 }
 
 /// 0x3012: the client has loaded the world.
@@ -222,6 +237,27 @@ pub(crate) fn report_unknown(
             world.report(Event::UnknownItem { session, ref_id });
         }
     }
+}
+
+/// Reports that `section` cannot be written, and which of its `items` have data
+/// that does not fit their class.
+pub(crate) fn report_unwritable<'a>(
+    world: &mut World,
+    session: SessionId,
+    section: &'static str,
+    items: impl Iterator<Item = &'a InventoryItem>,
+) {
+    let classes = world.refdata().items();
+    let fits = |item| write_item_section(&mut BytesMut::new(), 0, slice::from_ref(item), classes);
+    let unfit = items.filter(|item| fits(*item).is_none());
+    let items = unfit
+        .map(|item| (item.ref_id, classes.item_class(item.ref_id)))
+        .collect();
+    world.report(Event::Unwritable {
+        session,
+        section,
+        items,
+    });
 }
 
 fn record(
@@ -364,5 +400,85 @@ fn record(
         job: Some(job),
         extras: Some(extras),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::store::MemoryStore;
+
+    fn item(ref_id: u32) -> Item {
+        Item {
+            slot: 13,
+            ref_id,
+            count: 1,
+        }
+    }
+
+    /// [`held_item`] gives every item what its class reads, so nothing causes
+    /// this today. If something does, one session ends and no other.
+    #[test]
+    fn a_record_that_cannot_be_written_ends_only_its_session() {
+        let mut world = World::new(Arc::new(MemoryStore::default()), RefData::default());
+        let (s, other) = (world.connect(), world.connect());
+        send_record(&mut world, s, 1, &ParsedCharacterInfo::default());
+        let unwritable = Event::Unwritable {
+            session: s,
+            section: "stats",
+            items: Vec::new(),
+        };
+        assert_eq!(world.take_events(), [unwritable, Event::Closed(s)]);
+        assert_eq!(world.phase(s), Some(Phase::Closed));
+        assert_eq!(world.phase(other), Some(Phase::Title));
+    }
+
+    /// A flute written as a stack, as it once was, is named with its class.
+    #[test]
+    fn the_report_names_the_items_that_do_not_fit() {
+        let mut refdata = RefData::default();
+        for (ref_id, tid2) in [("4", "3"), ("7488", "2")] {
+            let mut row = vec!["0"; 60];
+            (row[1], row[9], row[10], row[11], row[12]) = (ref_id, "3", tid2, "1", "1");
+            refdata.add_items(&row.join("\t"));
+        }
+        let potion = held_item(&item(4), &refdata).expect("a known class");
+        let flute = InventoryItem {
+            ref_id: 7488,
+            ..potion.clone()
+        };
+        let mut world = World::new(Arc::new(MemoryStore::default()), refdata);
+        let s = world.connect();
+        report_unwritable(&mut world, s, "storage", [potion, flute].iter());
+        let unwritable = Event::Unwritable {
+            session: s,
+            section: "storage",
+            items: vec![(7488, ItemClass::Container { tid3: 1, tid4: 1 })],
+        };
+        assert_eq!(world.take_events(), [unwritable]);
+    }
+
+    /// Whatever an NPC sells or a monster will drop can be carried into the
+    /// game: every item of the user's itemdata has a record.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
+    fn every_item_of_the_user_has_a_record() {
+        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
+        let refdata = RefData::load(Path::new(&dir)).unwrap();
+        let classes = refdata.items();
+        assert!(classes.0.len() > 10_000, "{} items", classes.0.len());
+        for id in classes.0.keys() {
+            let ref_id = u32::try_from(*id).unwrap();
+            let written = held_item(&item(ref_id), &refdata)
+                .and_then(|item| write_item_section(&mut BytesMut::new(), 109, &[item], classes));
+            assert!(
+                written.is_some(),
+                "{ref_id}: {:?}",
+                classes.item_class(ref_id)
+            );
+        }
     }
 }

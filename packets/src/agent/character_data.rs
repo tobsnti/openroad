@@ -48,7 +48,7 @@ use super::ingame::ServerTime;
 
 /// Wire class of an inventory item, selecting its sub-record shape (mirrors
 /// go-sro's `WriteInventoryItem` branches over the itemdata `TypeID2..4`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemClass {
     /// `TID2 == 1`: weapons, armor, accessories, shields.
     Equipment,

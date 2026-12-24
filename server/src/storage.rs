@@ -49,8 +49,10 @@ pub(crate) fn open(world: &mut World, session: SessionId, packet: Packet) -> Res
         .iter()
         .filter_map(|item| join::held_item(item, refdata))
         .collect();
-    let raw = write_storage_items(STORAGE_SIZE, &items, refdata.items())
-        .expect("each item has what its class reads");
+    let Some(raw) = write_storage_items(STORAGE_SIZE, &items, refdata.items()) else {
+        join::report_unwritable(world, session, "storage", items.iter());
+        return Ok(());
+    };
     let stored = storage.items.iter().map(|item| item.ref_id);
     join::report_unknown(world, session, stored);
     let begin = StorageDataBegin {

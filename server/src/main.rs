@@ -338,6 +338,17 @@ impl Events {
             Event::UnknownItem { ref_id, .. } => {
                 eprintln!("item {ref_id}: no itemdata row, so its owner's client is not sent it");
             }
+            Event::Unwritable {
+                session,
+                section,
+                ref items,
+            } => {
+                eprintln!(
+                    "session {}: its {section} cannot be written, items that do not fit their \
+                     class: {items:?}",
+                    session.0
+                );
+            }
             _ => {}
         }
     }
