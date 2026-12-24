@@ -2,9 +2,12 @@
 //! clients send and get.
 
 mod founding;
+mod members;
 mod presence;
 
+use bytes::Bytes;
 use packets::agent::guild::{GuildCreateRequest, GuildDisbandRequest};
+use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::prelude::{CloseTalkRequest, TalkRequest};
 
 use crate::features::testing::{self, character, model_row, send, shard};
@@ -78,11 +81,33 @@ fn guild() -> (World, [(SessionId, u32); 3], u32) {
     (world, cast, npc)
 }
 
+/// 0x70F3 from `session`: ask `target` into the guild.
+fn invite(world: &mut World, session: SessionId, target: u32) {
+    send(world, session, GuildInviteRequest { unique_id: target });
+}
+
+/// 0x3080 from `session`: the answer `body`.
+fn answer(world: &mut World, session: SessionId, body: &[u8]) {
+    world.receive(session, 0x3080, Bytes::copy_from_slice(body));
+}
+
+/// [`guild`] with Kiro as the second member.
+fn two() -> (World, [(SessionId, u32); 3], u32) {
+    let (mut world, cast, npc) = guild();
+    invite(&mut world, cast[0].0, cast[1].1);
+    answer(&mut world, cast[1].0, &[1, 1]);
+    for (session, _) in cast {
+        world.take_frames(session);
+    }
+    (world, cast, npc)
+}
+
 /// The frames about gold and guilds `session` was sent. Others are dropped.
 fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [
-        0x304E, 0x30FF, 0x3100, 0x3101, 0x34B3, 0x34B4, 0x38F5, 0xB0F0, 0xB0F1,
+        0x304E, 0x3080, 0x30FF, 0x3100, 0x3101, 0x34B3, 0x34B4, 0x38F5, 0xB0F0, 0xB0F1, 0xB0F2,
+        0xB0F3, 0xB0F4, 0xB0F8,
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames
@@ -93,20 +118,18 @@ fn text(text: &str) -> Vec<u8> {
     [&length, text.as_bytes()].concat()
 }
 
-/// Hero as the record has it: the master, at level 20, with every right and in
-/// command of a siege.
-fn hero_as_member(offline: bool) -> Vec<u8> {
-    let head = [&[1, 0, 0, 0][..], &text("Hero"), &[0, 20]].concat();
-    let counts = [&[0; 4][..], &[0xFF; 4], &[0; 12]].concat();
-    let tail = [1, u8::from(offline)];
-    [
-        head,
-        counts,
-        text(""),
-        1907u32.to_le_bytes().to_vec(),
-        tail.to_vec(),
-    ]
-    .concat()
+/// The record of the character with the id `id` as a member at level 20: Hero, 1,
+/// is the master, with every right and in command of a siege, the others have
+/// neither.
+fn as_member(id: u8, name: &str, offline: bool) -> Vec<u8> {
+    let master = id == 1;
+    let class = if master { 0 } else { 10 };
+    let rights = if master { [0xFF; 4] } else { [0; 4] };
+    let head = [&[id, 0, 0, 0][..], &text(name), &[class, 20]].concat();
+    let counts = [&[0; 4][..], &rights, &[0; 12]].concat();
+    let model = 1907u32.to_le_bytes();
+    let tail = [u8::from(master), u8::from(offline)];
+    [&head[..], &counts, &text(""), &model, &tail].concat()
 }
 
 /// The record of guild 1, `OpenRoad`, at level 1 with no points, notice, crest
@@ -115,6 +138,15 @@ fn record(members: &[Vec<u8>]) -> Vec<u8> {
     let head = [&[1, 0, 0, 0][..], &text("OpenRoad"), &[1], &[0; 13]].concat();
     let members = [vec![members.len() as u8], members.concat(), vec![0]].concat();
     [head, members].concat()
+}
+
+/// The record as three frames.
+fn stream(members: &[Vec<u8>]) -> [(u16, Vec<u8>); 3] {
+    [
+        (0x34B3, vec![]),
+        (0x3101, record(members)),
+        (0x34B4, vec![]),
+    ]
 }
 
 /// 0x30FF: the character `uid` is in guild 1, as its master or without a part

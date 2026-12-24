@@ -112,22 +112,17 @@ fn disband(
 ) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let (number, place) = guild_of(world, uid).ok_or(Reason::NotHandled)?;
-    let error_code = if !guild(world, number).is_master(place) {
-        Some(PERMISSION_DENIED)
+    let outcome = if !guild(world, number).is_master(place) {
+        Err(PERMISSION_DENIED)
     } else if !npc::talks_to(world, uid, request.npc_unique_id, GUILD_OPTION) {
-        Some(WRONG_NPC)
+        Err(WRONG_NPC)
     } else {
-        None
-    };
-    if error_code.is_none() {
         let master = player(world, uid).character.id;
         roster::disband(world, number);
         penalty::impose(world, master);
-    }
-    let answer = GuildDisbandAck {
-        result: if error_code.is_none() { 1 } else { 2 },
-        error_code,
+        Ok(())
     };
+    let answer = GuildDisbandAck::of(outcome);
     world.send(session, Packet::GuildDisbandAck(answer));
     Ok(())
 }

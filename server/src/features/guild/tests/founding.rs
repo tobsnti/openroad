@@ -16,7 +16,7 @@ fn a_founder_pays_and_is_the_master() {
     let (mut world, [(hero, hero_uid), (kiro, _), _], npc) = town();
     talk(&mut world, hero, npc);
     found(&mut world, hero, npc, "OpenRoad");
-    let founded = [vec![1], record(&[hero_as_member(true)])].concat();
+    let founded = [vec![1], record(&[as_member(1, "Hero", true)])].concat();
     let shown = tag(hero_uid, true);
     let to_hero = [
         gold(100_000),

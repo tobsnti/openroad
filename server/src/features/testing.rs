@@ -164,6 +164,13 @@ pub(crate) fn teleport(world: &mut World, session: SessionId, x: f32, z: f32) ->
     arrive(world, session)
 }
 
+/// The character `uid` teleports to where it stands, and its client has not
+/// loaded the place yet ([`arrive`]).
+pub(crate) fn depart(world: &mut World, uid: u32) {
+    let there = world.player(uid).unwrap().character.position;
+    assert!(start_teleport(world, uid, there));
+}
+
 /// The client of `session` loads the place its character teleports to, and the
 /// character comes back; its new unique id.
 pub(crate) fn arrive(world: &mut World, session: SessionId) -> u32 {

@@ -12,8 +12,7 @@ use bytes::Bytes;
 use packets::agent::ingame::PartyInviteRequest;
 use packets::agent::party::PartyCreationRequest;
 
-use crate::features::npc::api::start_teleport;
-use crate::features::testing::{self, character, send, shard, REGION};
+use crate::features::testing::{self, character, depart, send, shard, REGION};
 use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{Event, Reason, SessionId, World};
@@ -111,13 +110,6 @@ fn three() -> (World, [(SessionId, u32); 5]) {
         party(&mut world, session);
     }
     (world, cast)
-}
-
-/// The character `uid` teleports to where it stands, and its client has not
-/// loaded the place yet ([`testing::arrive`]).
-fn depart(world: &mut World, uid: u32) {
-    let there = world.player(uid).unwrap().character.position;
-    assert!(start_teleport(world, uid, there));
 }
 
 /// The party frames `session` was sent: the questions, the answers, the roster

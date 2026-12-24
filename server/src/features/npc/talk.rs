@@ -196,7 +196,7 @@ const NOT_OFFERED: u16 = 5;
 const NOT_TALKING: u16 = 0x1C0D;
 
 /// The NPC `npc`, if the character `uid` was shown it and stands near it.
-pub(super) fn near(world: &World, uid: u32, npc: u32) -> Result<&Npc, u16> {
+pub(crate) fn near(world: &World, uid: u32, npc: u32) -> Result<&Npc, u16> {
     let player = world
         .player(uid)
         .expect("a character in the game has a player");

@@ -8,6 +8,8 @@ use packets::agent::guild::{
 };
 use packets::Packet;
 
+use super::codes::MEMBER_FULL;
+use super::penalty;
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::world::{Player, SessionId, World};
@@ -23,6 +25,9 @@ struct Guilds {
     open: BTreeMap<u32, Guild>,
     /// The number of each member's guild, by the character's id in the store.
     of: BTreeMap<u32, u32>,
+    /// How the last guild of a character ended for it whose client loaded a
+    /// place then, by the character's id in the store ([`missed`]).
+    missed: BTreeMap<u32, GuildUpdate>,
 }
 
 pub(super) struct Guild {
@@ -31,6 +36,10 @@ pub(super) struct Guild {
     points: u32,
     pub members: Vec<GuildMember>,
 }
+
+/// How many members a guild has at most at levels 1 to 5, those that are not in
+/// the game too [F OpenVSRO, 3fd41c714].
+const ROOM: [usize; 5] = [15, 20, 25, 35, 50];
 
 /// [`GuildMember::fortress_position`] of the master.
 const COMMANDER: u8 = 1;
@@ -92,24 +101,60 @@ pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
     number
 }
 
-/// The guild `number` is no more: its members hear it, and who sees one of them
-/// sees no guild [F OpenVSRO, 3fd41c714].
+/// The character `uid` becomes a member of the guild `number`, without rights.
+/// The others hear it [F OpenVSRO, 3fd41c714].
+pub(super) fn join(world: &mut World, number: u32, uid: u32) {
+    let member = member(&player(world, uid).character);
+    let joined = GuildUpdate::Joined {
+        member: member.clone(),
+    };
+    tell(world, number, joined);
+    let of = &mut world.state_mut::<Guilds>().of;
+    of.insert(member.member_id, number);
+    guild_mut(world, number).members.push(member);
+}
+
+/// The member at `place` of the guild `number` goes, for `reason`
+/// ([`packets::agent::guild::GUILD_LEFT`]). All hear it, the member too, which
+/// has the penalty from now on [F OpenVSRO, 3fd41c714].
+pub(super) fn leave(world: &mut World, number: u32, place: usize, reason: u8) {
+    let member_id = guild(world, number).members[place].member_id;
+    let left = GuildUpdate::Left { member_id, reason };
+    tell(world, number, left.clone());
+    let member = guild_mut(world, number).members.remove(place);
+    let_go(world, &member, left);
+    penalty::impose(world, member_id);
+}
+
+/// The guild `number` is no more, and all its members hear it
+/// [F OpenVSRO, 3fd41c714].
 pub(super) fn disband(world: &mut World, number: u32) {
     tell(world, number, GuildUpdate::Disbanded);
     let guild = world.state_mut::<Guilds>().open.remove(&number);
     for member in guild.expect("the guild is open").members {
-        let_go(world, member.member_id);
+        let_go(world, &member, GuildUpdate::Disbanded);
     }
 }
 
-/// The character is in no guild any more, and who sees it is told so.
-fn let_go(world: &mut World, character: u32) {
+/// `member` is in no guild any more, and who sees it is told so. `how` was told
+/// to the members in the game; one that teleports takes no frame, and gets it
+/// when it is back.
+fn let_go(world: &mut World, member: &GuildMember, how: GuildUpdate) {
+    let character = member.member_id;
     if let Some(entity_id) = uid_of(world, character) {
         let observers = world.observers(entity_id);
         let gone = EntityGuildRemove { entity_id };
         world.broadcast(&observers, Packet::EntityGuildRemove(gone));
+    } else if !member.is_offline {
+        world.state_mut::<Guilds>().missed.insert(character, how);
     }
     world.state_mut::<Guilds>().of.remove(&character);
+}
+
+/// How the character lost its guild while its client loaded a place, if it did.
+/// It is given once.
+pub(super) fn missed(world: &mut World, character: u32) -> Option<GuildUpdate> {
+    world.state_mut::<Guilds>().missed.remove(&character)
 }
 
 /// The unique id of the character, if it is in the game.
@@ -162,6 +207,17 @@ impl Guild {
     /// Whether the member at `place` is the master.
     pub fn is_master(&self, place: usize) -> bool {
         self.members[place].is_master()
+    }
+
+    /// What the member at `place` may do.
+    pub fn rights(&self, place: usize) -> GuildPermissions {
+        self.members[place].permissions()
+    }
+
+    /// Whether one more may come in, or the code of a full guild.
+    pub fn room(&self) -> Result<(), u16> {
+        let room = ROOM[usize::from(self.level) - 1];
+        (self.members.len() < room).then_some(()).ok_or(MEMBER_FULL)
     }
 
     /// The whole guild as the wire has it. No notice, crest or mercenaries yet.

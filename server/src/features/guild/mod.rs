@@ -1,5 +1,6 @@
 //! Guilds: found one at the NPC for guilds (0x70F0) and disband it there
-//! (0x70F1), be shown with it, and talk to its members.
+//! (0x70F1), ask others in (0x70F3), leave (0x70F2) or throw one out (0x70F4),
+//! and talk to the members.
 //!
 //! Idea: a guild is the list of its members, and each is kept as the record the
 //! wire has of it (0x3101) ([`roster`]). It names a member by the character's
@@ -9,6 +10,8 @@
 pub(crate) mod api;
 mod codes;
 mod found;
+mod invite;
+mod leave;
 mod penalty;
 mod presence;
 mod roster;
@@ -22,4 +25,6 @@ pub(crate) fn register(r: &mut Registrar) {
     presence::register(r);
     penalty::register(r);
     found::register(r);
+    invite::register(r);
+    leave::register(r);
 }
