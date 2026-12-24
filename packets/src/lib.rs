@@ -151,11 +151,10 @@ macro_rules! packets_impl {
 /// `0x6005`). `0x3080` has a body per direction in one type, and that type
 /// decodes only the server's.
 ///
-/// A new row carries columns, `0x…  => Type { c2s, rate: Chat }`: which side
-/// sends the packet, and what else holds for its opcode. They become a trait
-/// of the type ([`identity`]) and change nothing about decoding or encoding.
-/// The older rows without columns are valid; their direction is only in the
-/// ledger's Direction column.
+/// A row carries columns, `0x…  => Type { c2s, rate: Chat }`: which side sends
+/// the packet, and what else holds for its opcode. They become a trait of the
+/// type ([`identity`]) and change nothing about decoding or encoding. A row
+/// without columns is valid, but its type has no direction.
 ///
 /// Two optional sections carry the one case that cannot work that way — an
 /// opcode whose two directions have **different bodies**:
@@ -164,14 +163,14 @@ macro_rules! packets_impl {
 ///
 /// ```text
 ///     ;
-///     inbound  { 0x3091 => EmoteUpdate }    // decoded and encoded
-///     outbound { 0x3091 => EmoteRequest }   // encoded only
+///     inbound  { 0x3091 => EmoteUpdate { s2c } }       // decoded and encoded
+///     outbound { 0x3091 => EmoteRequest { c2s, … } }   // encoded only
 /// ```
 ///
 /// `inbound` is what arrives, so it must be decodable; `outbound` is only ever
 /// built by us, so binding it for decoding too is what would make the client
 /// read an incoming frame with the wrong body. The same opcode may appear in
-/// both sections, once per direction. Their rows may carry columns, too.
+/// both sections, once per direction. Their rows carry columns, too.
 ///
 /// The two sections are **one** optional group behind a single `;`, and they
 /// come in this order. A direction with nothing in it is written as an empty
@@ -208,26 +207,21 @@ macro_rules! packets {
 }
 
 // COUNTING RULE for this table — four planning docs once quoted four different
-// "wired opcodes" numbers (85 / 67 / 171 / 176). They were not four measures: the
-// two counting methods in use (this line-anchored grep and the macro-block parser
-// in scripts/check_opcode_ledger.py) return the same set, so those were four
-// undated snapshots of ONE number. State the date and the method, or the next
-// reader re-derives the same confusion. The number is **distinct opcodes**:
+// "wired opcodes" numbers (85 / 67 / 171 / 176). They were not four measures but
+// four undated snapshots of ONE number, the **distinct opcodes**. State the date
+// with it, or the next reader re-derives the same confusion.
 //
-//   grep -oE '^\s*0x[0-9A-Fa-f]{4} => ' packets/src/lib.rs | sort -u | wc -l
-//
-// The `sort -u` is load-bearing since the inbound/outbound sections exist: an
-// opcode whose two directions carry different bodies has TWO entries and is
-// still ONE wired opcode, so a plain `grep -c` now counts one too many. The
-// gate (`scripts/check_opcode_ledger.py`) counts the same way.
-//
-// It counts BOTH directions. A direction split needs the ledger's Direction
-// column (`docs/protocol/opcodes.md`), not this file: three opcodes (0x2001,
-// 0x2113, 0x3080) carry traffic both ways, so the two directions add up to more
-// than the total. Do not write the total into prose anywhere: since #638 the
+// `python3 scripts/check_opcode_ledger.py` prints the number and is the authority
+// a doc should cite. Do not write the total into prose anywhere: since #638 the
 // ledger deliberately carries no hand-maintained count and the gate rejects one
-// coming back — `python3 scripts/check_opcode_ledger.py` prints it instead, and
-// that command is the authority a doc should cite.
+// coming back. A grep for the rows miscounts: an opcode whose two directions
+// carry different bodies has TWO entries and is still ONE wired opcode, and the
+// entries of the two sections do not start a line.
+//
+// It counts BOTH directions. The first column of a row says which one it is. An
+// opcode that carries traffic both ways counts for each, so the two directions
+// add up to more than the total.
+
 packets! {
     // First packet on every connection, both directions: a u16-length-prefixed
     // module name (docs/protocol/opcodes.md). The client announces "SR_Client"
@@ -249,75 +243,82 @@ packets! {
     // builds the one outbound shape we have. Nothing sends it — an auto-reply is
     // non-original behaviour and needs a config flag plus a live-session test.
     0x2113 => XTrapIdentification { both, evidence: "captured: 205 c2s, 205 s2c", rate: Rare },
-    0x2005 => GlobalStateUpdate,
-    0x6005 => GlobalStateRequest,
+    // A real server wraps these two in a 0x600D multi-part [F SilkroadDoc, 21e8ccdea].
+    0x2005 => GlobalStateUpdate {
+        s2c, evidence: "captured: over 2,000 frames, all s2c", service: All, massive: true
+    },
+    0x6005 => GlobalStateRequest {
+        s2c, evidence: "captured: 3,554 frames, all s2c", service: All, massive: true
+    },
     0x6102 => LoginRequest { c2s, service: Gateway, rate: Rare },
-    0xA102 => LoginResponse,
+    0xA102 => LoginResponse { s2c, service: Gateway },
     0x6323 => LoginCaptchaConfirmRequest { c2s, service: Gateway, rate: Rare },
-    0xA323 => LoginCaptchaConfirmResponse,
-    0x2322 => LoginCaptchaChallenge,
+    0xA323 => LoginCaptchaConfirmResponse { s2c, service: Gateway },
+    0x2322 => LoginCaptchaChallenge {
+        s2c, evidence: "captured: over 500 frames, all s2c", service: Gateway
+    },
 
     // The original launcher's version check and news request, which OpenRoad's
     // own client does not send (it uses an SV.T preflight). Modelled so a proxy
     // or test peer can read a real client's request and answer it. The launcher
     // blocks on 0xA104: with a dead notice service it never offers Start.
     0x6100 => PatchRequest { c2s, service: Gateway, rate: Rare },
-    0xA100 => PatchResponse,
+    0xA100 => PatchResponse { s2c, service: Gateway, massive: true },
     0x6104 => NoticeRequest { c2s, service: Gateway, rate: Rare },
-    0xA104 => NoticeResponse,
+    0xA104 => NoticeResponse { s2c, service: Gateway, massive: true },
 
     0x6101 => ShardListRequest { c2s, service: Gateway, rate: Rare },
-    0xA101 => ShardListResponse,
+    0xA101 => ShardListResponse { s2c, service: Gateway },
     0x6106 => ShardListPingRequest { c2s, service: Gateway, rate: Rare },
-    0xA106 => ShardListPingResponse,
+    0xA106 => ShardListPingResponse { s2c, service: Gateway },
 
 
     0x6103 => AgentLoginRequest { c2s, rate: Rare },
-    0xA103 => AgentLoginResponse,
+    0xA103 => AgentLoginResponse { s2c },
     0x7007 => CharacterSelectionActionRequest { c2s, rate: Rare },
-    0xB007 => CharacterSelectionActionResponse,
+    0xB007 => CharacterSelectionActionResponse { s2c },
     0x7001 => CharacterJoinRequest { c2s, rate: Rare },
-    0xB001 => CharacterJoinResponse,
+    0xB001 => CharacterJoinResponse { s2c },
 
     // Post-join ingame packets (see agent/ingame.rs).
-    0x34A5 => CharacterDataBegin,
-    0x3013 => CharacterDataBody,
-    0x34A6 => CharacterDataEnd,
-    0x3020 => CelestialPosition,
-    0x3027 => CelestialUpdate,
+    0x34A5 => CharacterDataBegin { s2c },
+    0x3013 => CharacterDataBody { s2c },
+    0x34A6 => CharacterDataEnd { s2c },
+    0x3020 => CelestialPosition { s2c },
+    0x3027 => CelestialUpdate { s2c },
     // The real-world server clock (packed u32), pushed every ~10 min — a
     // different thing from the in-game time-of-day above.
-    0x34BE => ServerTime,
+    0x34BE => ServerTime { s2c },
     0x3012 => GameReady { c2s, evidence: "captured: 138 from the original client", rate: Rare },
 
     // Group entity spawn/despawn (remote players, NPCs, monsters, item drops).
     // Note: 0x3018 is the (empty) End marker and 0x3019 carries the data — the
     // opposite of some server docs, confirmed against a live capture.
-    0x3017 => GroupEntitySpawnBegin,
-    0x3018 => GroupEntitySpawnEnd,
-    0x3019 => GroupEntitySpawnData,
-    0x3015 => SingleEntitySpawn,
-    0x3016 => SingleEntityDespawn,
+    0x3017 => GroupEntitySpawnBegin { s2c },
+    0x3018 => GroupEntitySpawnEnd { s2c },
+    0x3019 => GroupEntitySpawnData { s2c },
+    0x3015 => SingleEntitySpawn { s2c },
+    0x3016 => SingleEntityDespawn { s2c },
 
     // Movement.
     0x7021 => MovementRequest { c2s, rate: Movement },
-    0xB021 => MovementResponse,
-    0xB023 => MovementPositionUpdate,
+    0xB021 => MovementResponse { s2c },
+    0xB023 => MovementPositionUpdate { s2c },
     // Turn-in-place, both halves. 0xB024 comes from the original's parser
     // (u32 uid + u16 angle); 0x7024 is the bare heading the client reports
     // while it turns, measured on 80 original-client frames.
-    0xB024 => MovementAngleResponse,
+    0xB024 => MovementAngleResponse { s2c },
     0x7024 => MovementAngleRequest { c2s, rate: Movement },
     // The client's own settings sent back to the server after GameReady —
     // quickslot bar and auto-potion. Kind-discriminated; kind 2 stays raw.
     0x7158 => ClientSettingsSave { c2s, rate: Rare },
-    0x30D0 => EntitySpeedUpdate,
-    0x30BF => EntityStateUpdate,
-    0x3054 => EntityLevelUp,
+    0x30D0 => EntitySpeedUpdate { s2c },
+    0x30BF => EntityStateUpdate { s2c },
+    0x3054 => EntityLevelUp { s2c },
 
     // Server notice push (unique spawned/killed). Subtype 5 is capture-verified
     // from packet_dump/0x300c.log; other subtypes keep their bytes.
-    0x300C => NoticeUpdate,
+    0x300C => NoticeUpdate { s2c },
 
     // Entity events (docs/net-entity-events-0x3011.md). Only the two with
     // evidence are wired: 0x3011 is source- and capture-verified, 0x304D rests
@@ -325,9 +326,9 @@ packets! {
     // item use below. 0x3091 EMOTE_USE is wired below in the inbound/outbound
     // sections: it is aliased in both directions AND carries a different body
     // each way, which is exactly what those sections are for.
-    0x3011 => CharacterDied,
-    0x30D2 => StateBoard,
-    0x304D => DropUnlocked,
+    0x3011 => CharacterDied { s2c },
+    0x30D2 => StateBoard { s2c },
+    0x304D => DropUnlocked { s2c },
 
     // Death / resurrect: the death window's "Return" button (0x3053 CLIENT_GETUP,
     // empty body). C→S despite the 0x3xxx range — the documented exception; see
@@ -344,14 +345,14 @@ packets! {
     // Hwan / berserk (mini-info jahwan button). The 0x70A7 action byte's enum
     // is [U] — see HwanActionRequest.
     0x70A7 => HwanActionRequest { c2s, rate: Action },
-    0xB0A7 => HwanActionResponse,
-    0x30DF => HwanLevelUpdate,
+    0xB0A7 => HwanActionResponse { s2c },
+    0x30DF => HwanLevelUpdate { s2c },
 
     // Vitals / points / stats (player mini-info HUD).
-    0x3056 => ReceiveExperience,
-    0x3057 => EntityBarsUpdate,
-    0x304E => CharacterPointsUpdate,
-    0x303D => CharacterStatsUpdate,
+    0x3056 => ReceiveExperience { s2c },
+    0x3057 => EntityBarsUpdate { s2c },
+    0x304E => CharacterPointsUpdate { s2c },
+    0x303D => CharacterStatsUpdate { s2c },
 
     // Misc captured world-join server pushes (EXPERIMENTAL — decoded from a live
     // vSRO 1.188 capture, see docs/net-captured-opcodes.md + PR #179; typed here
@@ -359,16 +360,16 @@ packets! {
     // 0x3153 own/gift/point silks are capture-VERIFIED; 0x3809 body is 2 bytes
     // capture-VERIFIED; 0x3305 and 0x3077 were captured empty, so their list
     // entry shapes are UNVERIFIED (see the struct docs).
-    0x3153 => SilkUpdate,
-    0x3809 => WeatherUpdate,
-    0x3305 => FriendListInfo,
-    0x3077 => CharacterFinished,
+    0x3153 => SilkUpdate { s2c },
+    0x3809 => WeatherUpdate { s2c },
+    0x3305 => FriendListInfo { s2c },
+    0x3077 => CharacterFinished { s2c },
     // Fortress war (see agent/siege.rs, docs/net-siege-0x385F.md). 0x385F is a
     // u8 sub-command family; only the two arms our capture holds are decoded
     // (0x00 fortress list, 0x34 application-period end), the other 52 keep
     // their bytes. Five record fields have a verified width but no naming site,
     // so they stay unk_* until a wartime capture.
-    0x385F => SiegeUpdate,
+    0x385F => SiegeUpdate { s2c },
 
     // Invite / petition (docs/net-invite-0x3080.md). 0x3080 is dual-mapped:
     // S->C it is the petition popup, C->S the accept/decline, so its type is
@@ -389,7 +390,7 @@ packets! {
     // its handler reads zero bytes, so it lives in KNOWN_IGNORED_OPCODES.
     0x7477 => AcademyNoticeEditRequest { c2s, rate: Rare },
     0x747D => AcademyMatchListRequest { c2s, rate: Rare },
-    0xB47D => AcademyMatchListResponse,
+    0xB47D => AcademyMatchListResponse { s2c },
     0xB081 => ExchangeInviteResponse { s2c },
     // 0xB060 is the party-CREATE ack, wired with the party family below (#760):
     // the wiki pairs 0x7060/0xB060 and 0x7062/0xB062, and the invite ack this
@@ -399,105 +400,105 @@ packets! {
 
     // Entity selection (target window).
     0x7045 => SelectEntityRequest { c2s, rate: Action },
-    0xB045 => SelectEntityResponse,
+    0xB045 => SelectEntityResponse { s2c },
 
     // NPC talk (EXPERIMENTAL, per SilkroadDoc: 0x7046 = CLIENT_NPC_TALK,
     // 0x704B = CLIENT_NPC_CLOSE).
     0x7046 => TalkRequest { c2s, rate: Action },
-    0xB046 => TalkResponse,
+    0xB046 => TalkResponse { s2c },
     0x704B => CloseTalkRequest { c2s, rate: Action },
-    0xB04B => CloseTalkResponse,
+    0xB04B => CloseTalkResponse { s2c },
     0x705A => TeleportRequest { c2s, rate: Action },
-    0xB05A => TeleportResponse,
+    0xB05A => TeleportResponse { s2c },
     // Cast/transition cancel — the cast gauge's own button. [V] from the
     // original's builder; vSRO never writes the 0xB05B reply, so expect silence
     // rather than an ack on a go-sro-derived server.
     0x705B => TransitionCastingCancelRequest { c2s, rate: Action },
-    0xB05B => TransitionCastingCancelResponse,
+    0xB05B => TransitionCastingCancelResponse { s2c },
     // Teleport completion handshake: the server resets the world and WAITS
     // for the client's complete ack before replaying CHARACTER_DATA.
-    0x34B5 => GameReset,
+    0x34B5 => GameReset { s2c },
     0x34B6 => GameResetComplete { c2s, evidence: "built by the original client", rate: Rare },
     // Item repair at an NPC (EXPERIMENTAL body — opcode names triple-sourced,
     // layout undocumented; see agent/inventory.rs).
     0x703E => ItemRepairRequest { c2s, rate: Action },
-    0xB03E => ItemRepairResponse,
+    0xB03E => ItemRepairResponse { s2c },
 
     // Object action: attacks (combat) + skill casting (underbar quickslots).
     0x7074 => ObjectActionRequest { c2s, rate: Action },
-    0xB074 => ObjectActionResponse,
-    0xB070 => ObjectActionUpdate,
-    0xB071 => SkillEnd,
+    0xB074 => ObjectActionResponse { s2c },
+    0xB070 => ObjectActionUpdate { s2c },
+    0xB071 => SkillEnd { s2c },
 
     // Skill/mastery learning — VERIFIED (#125, 2026-08-15). Requests read off
     // the original's builders (`sro_client.exe@0081dc60` writes one u32 for
     // 0x70A1; `@0081dd20` writes u32 + u8 for 0x70A2); acks capture-dated
     // 2026-08-05 in docs/net-skills-learn-buffs.md.
     0x70A1 => SkillLearnRequest { c2s, rate: Action },
-    0xB0A1 => SkillLearnResponse,
+    0xB0A1 => SkillLearnResponse { s2c },
     0x70A2 => MasteryLearnRequest { c2s, rate: Action },
-    0xB0A2 => MasteryLearnResponse,
+    0xB0A2 => MasteryLearnResponse { s2c },
 
     // Skill/mastery level-DOWN — the mirror of the four above
     // (docs/net-mastery-teleport-0x7202.md). Both responses are read from the
     // original's parsers; neither request has a builder there, so their bodies are
     // mirrored from the level-UP siblings and stay unverified until a capture.
     0x7202 => SkillLevelDownRequest { c2s, rate: Action },
-    0xB202 => MasterySkillLevelDownResponse,
+    0xB202 => MasterySkillLevelDownResponse { s2c },
     0x7203 => MasteryLevelDownRequest { c2s, rate: Action },
-    0xB203 => MasteryLevelDownResponse,
+    0xB203 => MasteryLevelDownResponse { s2c },
 
     // Teleport recall point (0x7059 verified from the original's builder,
     // 0xB059 from the original's reader).
     0x7059 => TeleportRecallRequest { c2s, rate: Action },
-    0xB059 => TeleportRecallResponse,
+    0xB059 => TeleportRecallResponse { s2c },
 
     // Stat point spending (EXPERIMENTAL, per SilkroadDoc:
     // 0x7050 = CLIENT_INC_STR, 0x7051 = CLIENT_INC_INT).
     0x7050 => IncreaseStrRequest { c2s, rate: Action },
-    0xB050 => IncreaseStrResponse,
+    0xB050 => IncreaseStrResponse { s2c },
     0x7051 => IncreaseIntRequest { c2s, rate: Action },
-    0xB051 => IncreaseIntResponse,
+    0xB051 => IncreaseIntResponse { s2c },
 
     // Buffs (server → client). Both VERIFIED (#125): 0xB0BD capture-verified
     // 2026-08-06; 0xB072 is a count-prefixed LIST read off the original's
     // handler `sro_client.exe@008a4de0` (captures only ever showed one id and
     // could not separate that from a result byte).
-    0xB0BD => BuffAdd,
-    0xB072 => BuffRemove,
+    0xB0BD => BuffAdd { s2c },
+    0xB072 => BuffRemove { s2c },
     // The remaining-time refresh for a running buff. A u8 sub-type selects the
     // body; an unknown one is kept whole (see BuffRemainTime).
-    0x3206 => BuffRemainTime,
+    0x3206 => BuffRemainTime { s2c },
 
     // GM commands (e.g. /invisible).
     0x7010 => GmCommand { c2s, rate: Action },
-    0xB010 => GmResponse,
+    0xB010 => GmResponse { s2c },
 
     // Logout (Esc system window Quit/Restart).
     0x7005 => LogoutRequest { c2s, rate: Rare },
-    0xB005 => LogoutResponse,
+    0xB005 => LogoutResponse { s2c },
     0x7006 => LogoutCancelRequest { c2s, rate: Rare },
-    0xB006 => LogoutCancelResponse,
-    0x300A => LogoutSuccess,
+    0xB006 => LogoutCancelResponse { s2c },
+    0x300A => LogoutSuccess { s2c },
 
     // Chat (see agent/chat.rs).
     0x7025 => ChatRequest { c2s, rate: Chat },
-    0xB025 => ChatResponse,
-    0x3026 => ChatUpdate,
-    0x302D => ChatRestriction,
+    0xB025 => ChatResponse { s2c },
+    0x3026 => ChatUpdate { s2c },
+    0x302D => ChatRestriction { s2c },
 
     // Quest marks (see agent/quest.rs, docs/net-quest.md). The only two
     // opcodes of the quest family with evidence on this machine: both are
     // capture-verified from packet_dump/, and the family's other 15 are
     // listed unwired with their reasons in that doc (#758).
-    0x30D5 => QuestJournalUpdate,
-    0x30D6 => QuestMarkAdd,
-    0x30D7 => QuestMarkRemove,
+    0x30D5 => QuestJournalUpdate { s2c },
+    0x30D6 => QuestMarkAdd { s2c },
+    0x30D7 => QuestMarkRemove { s2c },
 
     // Party wire family (see agent/party.rs, docs/net-party-0x3065.md).
     // Spec-derived: no packet_dump exists for any of these yet.
-    0x3065 => PartyData,
-    0x3864 => PartyUpdate,
+    0x3065 => PartyData { s2c },
+    0x3864 => PartyUpdate { s2c },
     0x306E => PartyMatchJoinResponse {
         c2s, evidence: "built by the original client", rate: Action
     },
@@ -509,43 +510,43 @@ packets! {
     0x706B => PartyMatchDeleteRequest { c2s, rate: Action },
     0x706C => PartyMatchListRequest { c2s, rate: Action },
     0x706D => PartyMatchJoinNotify,
-    0xB069 => PartyMatchCreationResponse,
-    0xB06A => PartyMatchEditedResponse,
-    0xB06B => PartyMatchDeleteResponse,
-    0xB06C => PartyMatchListResponse,
+    0xB069 => PartyMatchCreationResponse { s2c },
+    0xB06A => PartyMatchEditedResponse { s2c },
+    0xB06B => PartyMatchDeleteResponse { s2c },
+    0xB06C => PartyMatchListResponse { s2c },
     // The family remainder (#760): four of the five the seed never carried.
-    0xB067 => PartyJoinResponse,
-    0x3068 => PartyDistribution,
-    0xB060 => PartyCreateResponse,
-    0xB062 => PartyInviteResponse,
-    0xB06D => PartyMatchJoinAck,
+    0xB067 => PartyJoinResponse { s2c },
+    0x3068 => PartyDistribution { s2c },
+    0xB060 => PartyCreateResponse { s2c },
+    0xB062 => PartyInviteResponse { s2c },
+    0xB06D => PartyMatchJoinAck { s2c },
 
     // Player exchange / trade (see agent/exchange.rs,
     // docs/net-exchange-0x3085.md). Spec-derived: no packet_dump exists yet.
     // The own-side staging half rides 0x7034/0xB034 sub-ops 4/5/13, still
     // missing from InventoryOperationRequest/Response.
-    0x3085 => ExchangeStarted,
-    0x3086 => ExchangePlayerConfirmed,
-    0x3087 => ExchangeCompleted,
-    0x3088 => ExchangeCanceled,
-    0x3089 => ExchangeGoldUpdate,
-    0x308C => ExchangeItemsUpdate,
+    0x3085 => ExchangeStarted { s2c },
+    0x3086 => ExchangePlayerConfirmed { s2c },
+    0x3087 => ExchangeCompleted { s2c },
+    0x3088 => ExchangeCanceled { s2c },
+    0x3089 => ExchangeGoldUpdate { s2c },
+    0x308C => ExchangeItemsUpdate { s2c },
     0x7082 => ExchangeConfirmRequest { c2s, rate: Action },
     0x7083 => ExchangeApproveRequest { c2s, rate: Action },
     0x7084 => ExchangeExitRequest { c2s, rate: Action },
-    0xB082 => ExchangeConfirmResponse,
-    0xB083 => ExchangeApproveResponse,
-    0xB084 => ExchangeExitResponse,
+    0xB082 => ExchangeConfirmResponse { s2c },
+    0xB083 => ExchangeApproveResponse { s2c },
+    0xB084 => ExchangeExitResponse { s2c },
 
     // Guild data / log / notice (see agent/guild.rs, docs/net-guild-0x3101.md).
     // Spec-derived: no packet_dump exists yet. 0x30FF and 0x38F5's per-type
     // payload stay raw because the original has no parser for them.
-    0x34B3 => GuildDataBegin,
-    0x3101 => GuildDataBody,
-    0x34B4 => GuildDataEnd,
-    0x30FF => GuildPlayerLog,
-    0x38F5 => GuildUpdate,
-    0xB0F0 => GuildCreatedData,
+    0x34B3 => GuildDataBegin { s2c },
+    0x3101 => GuildDataBody { s2c },
+    0x34B4 => GuildDataEnd { s2c },
+    0x30FF => GuildPlayerLog { s2c },
+    0x38F5 => GuildUpdate { s2c },
+    0xB0F0 => GuildCreatedData { s2c },
     0x70F9 => GuildNoticeEditRequest { c2s, rate: Rare },
 
     // Guild lifecycle & membership acks (see agent/guild.rs,
@@ -554,15 +555,15 @@ packets! {
     // success payload. Still not wired here, deliberately: the union acks
     // 0xB0FB/0xB0FC/0xB0FD (guild union, #809) and the leadership acks
     // 0xB103/0xB105/0xB106/0xB107 (#811) — same cluster, different tickets.
-    0x3100 => EntityGuildRemove,
-    0xB0F1 => GuildDisbandAck,
-    0xB0F2 => GuildLeaveAck,
-    0xB0F3 => GuildInviteAck,
-    0xB0F4 => GuildKickAck,
-    0xB0F6 => GuildDonateAck,
-    0xB0F9 => GuildNoticeEditAck,
-    0xB0FA => GuildPromoteAck,
-    0xB104 => GuildPermissionUpdateAck,
+    0x3100 => EntityGuildRemove { s2c },
+    0xB0F1 => GuildDisbandAck { s2c },
+    0xB0F2 => GuildLeaveAck { s2c },
+    0xB0F3 => GuildInviteAck { s2c },
+    0xB0F4 => GuildKickAck { s2c },
+    0xB0F6 => GuildDonateAck { s2c },
+    0xB0F9 => GuildNoticeEditAck { s2c },
+    0xB0FA => GuildPromoteAck { s2c },
+    0xB104 => GuildPermissionUpdateAck { s2c },
 
     // The C->S half of the same family (builders in
     // docs/re/net/outbound/guild-union.md, all [V]). Deliberately absent:
@@ -582,9 +583,9 @@ packets! {
     0x70FB => UnionInviteRequest { c2s, rate: Rare },
     0x70FC => UnionLeaveRequest { c2s, rate: Rare },
     0x70FD => UnionExpelRequest { c2s, rate: Rare },
-    0xB0FB => UnionInviteAck,
-    0xB0FC => UnionLeaveAck,
-    0xB0FD => UnionExpelAck,
+    0xB0FB => UnionInviteAck { s2c },
+    0xB0FC => UnionLeaveAck { s2c },
+    0xB0FD => UnionExpelAck { s2c },
 
     // Guild leadership: master transfer, the three election opcodes and the GP
     // history (see agent/guild_leadership.rs, docs/net-guild-leadership.md).
@@ -594,44 +595,44 @@ packets! {
     0x7106 => GuildElectionParticipateRequest { c2s, rate: Rare },
     0x7107 => GuildElectionVoteRequest { c2s, rate: Rare },
     0x7501 => GuildGpHistoryRequest { c2s, rate: Rare },
-    0xB103 => GuildMasterTransferAck,
-    0xB105 => GuildElectionStartAck,
-    0xB106 => GuildElectionRoster,
-    0xB107 => GuildElectionVoteAck,
-    0xB501 => GuildGpHistoryResponse,
+    0xB103 => GuildMasterTransferAck { s2c },
+    0xB105 => GuildElectionStartAck { s2c },
+    0xB106 => GuildElectionRoster { s2c },
+    0xB107 => GuildElectionVoteAck { s2c },
+    0xB501 => GuildGpHistoryResponse { s2c },
 
     // Guild war & siege authority (see agent/guild_war.rs,
     // docs/net-guild-war.md). 0x3109 has no capture, but it does have a layout
     // now: the original's own reader gives it, down to the `u32` that decides
     // whether the rest of an entry is there. 0x7113 is a bare u32 whose verb
     // nobody has named, so it is documented rather than modelled.
-    0x3109 => GuildWarInfo,
-    0x30EF => GuildRelationUpdate,
+    0x3109 => GuildWarInfo { s2c },
+    0x30EF => GuildRelationUpdate { s2c },
     0x70FF => SiegeAuthorityUpdateRequest { c2s, rate: Rare },
     0x7110 => GuildWarStartRequest { c2s, rate: Rare },
     0x7112 => GuildWarEndRequest { c2s, rate: Rare },
     0x7114 => GuildWarRewardRequest { c2s, rate: Rare },
-    0xB110 => GuildWarStartAck,
-    0xB112 => GuildWarEndAck,
-    0xB114 => GuildWarRewardAck,
+    0xB110 => GuildWarStartAck { s2c },
+    0xB112 => GuildWarEndAck { s2c },
+    0xB114 => GuildWarRewardAck { s2c },
 
     // Inventory (see agent/inventory.rs).
     0x7034 => InventoryOperationRequest { c2s, rate: Action },
-    0xB034 => InventoryOperationResponse,
-    0x3036 => PlayerPickupAnimation,
-    0x3038 => EntityEquip,
-    0x3039 => EntityUnequip,
-    0x3040 => InventoryItemUpdate,
-    0x3052 => InventoryItemDurabilityUpdate,
-    0x3092 => InventoryCapacityUpdate,
+    0xB034 => InventoryOperationResponse { s2c },
+    0x3036 => PlayerPickupAnimation { s2c },
+    0x3038 => EntityEquip { s2c },
+    0x3039 => EntityUnequip { s2c },
+    0x3040 => InventoryItemUpdate { s2c },
+    0x3052 => InventoryItemDurabilityUpdate { s2c },
+    0x3092 => InventoryCapacityUpdate { s2c },
 
     // Item use (0x704C = CLIENT_ITEM_USE per SilkroadDoc). The request body is
     // switched on the item's class — three variants read off the original's two
     // builders (#454). The 0xB04C response and the 0x305C effect after it have
     // the shape of the vSRO server's answers. See agent/inventory.rs.
     0x704C => ItemUseRequest { c2s, rate: Action },
-    0xB04C => ItemUseResponse,
-    0x305C => ItemUseEffect,
+    0xB04C => ItemUseResponse { s2c },
+    0x305C => ItemUseEffect { s2c },
 
     // Storage (capture-verified 2026-08-08/10 — layouts from xBot-WinForms;
     // see agent/storage.rs and docs/net-storage-0x3047-0x3049.md). The push
@@ -639,10 +640,10 @@ packets! {
     // across several 0x3049 packets — and it arrives only ONCE per character
     // session; repeat 0x703C requests are refused with a 0xB03C error ack.
     0x703C => StorageDataRequest { c2s, rate: Rare },
-    0xB03C => StorageDataResponse,
-    0x3047 => StorageDataBegin,
-    0x3049 => StorageDataChunk,
-    0x3048 => StorageDataEnd,
+    0xB03C => StorageDataResponse { s2c },
+    0x3047 => StorageDataBegin { s2c },
+    0x3049 => StorageDataChunk { s2c },
+    0x3048 => StorageDataEnd { s2c },
 
     // Guild storage (guild warehouse) — the same begin/data/end push one
     // family over (agent/guild_storage.rs, docs/net-guild-storage-0x7250.md),
@@ -653,10 +654,10 @@ packets! {
     0x7250 => GuildStorageOpenRequest { c2s, rate: Rare },
     0x7251 => GuildStorageCloseRequest { c2s, rate: Rare },
     0x7252 => GuildStorageListRequest { c2s, rate: Rare },
-    0xB250 => GuildStorageResponse,
-    0x3253 => GuildStorageDataBegin,
-    0x3255 => GuildStorageDataChunk,
-    0x3254 => GuildStorageDataEnd,
+    0xB250 => GuildStorageResponse { s2c },
+    0x3253 => GuildStorageDataBegin { s2c },
+    0x3255 => GuildStorageDataChunk { s2c },
+    0x3254 => GuildStorageDataEnd { s2c },
 
     // Alchemy (agent/alchemy.rs). Twenty opcodes in this block, and ONE
     // grammar across the request half: `{u8 action, u8 type, u8 count,
@@ -706,12 +707,12 @@ packets! {
     // socket 0x716A/0xB16A, the abort 0x3156 and the six unnamed neighbours
     // stay unwired (#757).
     0x7150 => AlchemyReinforceRequest { c2s, rate: Action },
-    0xB150 => AlchemyReinforceResponse,
+    0xB150 => AlchemyReinforceResponse { s2c },
     0x7151 => AlchemyStoneRequest { c2s, rate: Action },
-    0xB151 => AlchemyStoneResponse,
+    0xB151 => AlchemyStoneResponse { s2c },
     0x7155 => Alchemy7155Request { c2s, rate: Action },
     0x7157 => AlchemyDismantleRequest { c2s, rate: Action },
-    0xB157 => AlchemyDismantleResponse,
+    0xB157 => AlchemyDismantleResponse { s2c },
 
     // Battle Arena scheduler broadcast (agent/barena.rs,
     // docs/re/systems/battle-arena.md §3a). Capture-verified for ops
@@ -722,7 +723,7 @@ packets! {
     // The C→S register/cancel request stays unwired: the catalog says 0x74D3
     // and the wiki header says 0x74D2, and picking one without an outbound dump
     // would be inventing the wire (battle-arena.md §9.1).
-    0x34D2 => BArenaOperation,
+    0x34D2 => BArenaOperation { s2c },
 
     // Pet / COS wire family (see agent/pet.rs, docs/re/net/{inbound,outbound}/
     // pet-cos.md). Layouts come from the original client's own handlers and
@@ -736,15 +737,15 @@ packets! {
     //
     // CLIENT_PET_DESTROY (0x706C) stays unwired: it collides with
     // PartyMatchListRequest, which already owns that number.
-    0x30C8 => PetData,
-    0x30C9 => PetUpdate,
-    0x30E7 => StuckDistanceWarning,
-    0xB0C5 => PetActionResponse,
-    0xB0C6 => PetTerminateResponse,
-    0xB0CB => PetPlayerMounted,
-    0xB116 => PetUnsummonResponse,
-    0xB117 => PetRenameResponse,
-    0xB420 => PetSettingsChangeResponse,
+    0x30C8 => PetData { s2c },
+    0x30C9 => PetUpdate { s2c },
+    0x30E7 => StuckDistanceWarning { s2c },
+    0xB0C5 => PetActionResponse { s2c },
+    0xB0C6 => PetTerminateResponse { s2c },
+    0xB0CB => PetPlayerMounted { s2c },
+    0xB116 => PetUnsummonResponse { s2c },
+    0xB117 => PetRenameResponse { s2c },
+    0xB420 => PetSettingsChangeResponse { s2c },
     0x70C5 => PetActionRequest { c2s, rate: Movement },
     0x70C6 => PetTerminateRequest { c2s, rate: Action },
     0x70CB => PetMountRequest { c2s, rate: Action },
@@ -761,7 +762,7 @@ packets! {
     // action no capture of ours shows. agent/job.rs lists each with its bodies.
     0x70E6 => JobNpcRequest { c2s, rate: Action },
     0x70EA => GameGuideFlagRequest { c2s, rate: Rare },
-    0xB0E6 => JobNpcResponse,
+    0xB0E6 => JobNpcResponse { s2c },
 
     // Mail/memo + consignment "avatar market" (see agent/mail.rs,
     // docs/net-mail-consignment-0x7309.md). Spec-derived: no packet_dump exists
@@ -774,9 +775,9 @@ packets! {
     // REQUESTS. Wiring them needs packet_dump/0xb309.log, 0x7508.log and
     // 0x7509.log respectively.
     0x750E => ConsignmentListRequest { c2s, rate: Action },
-    0xB50E => ConsignmentListResponse,
-    0xB508 => ConsignmentRegisterResponse,
-    0xB509 => ConsignmentUnregisterResponse,
+    0xB50E => ConsignmentListResponse { s2c },
+    0xB508 => ConsignmentRegisterResponse { s2c },
+    0xB509 => ConsignmentUnregisterResponse { s2c },
     0x7309 => MailSendRequest { c2s, rate: Rare },
 
     // Player stall / private shop (see agent/stall.rs, docs/net-stall-0x30B7.md).
@@ -789,19 +790,19 @@ packets! {
     0x70B4 => StallBuyRequest { c2s, rate: Action },
     0x70B5 => StallLeaveRequest { c2s, rate: Action },
     0x70BA => StallUpdateRequest { c2s, rate: Action },
-    0xB0B1 => StallCreateResponse,
-    0xB0B2 => StallDestroyResponse,
-    0xB0B4 => StallBuyResponse,
-    0xB0B5 => StallLeaveResponse,
-    0xB0BA => StallUpdateResponse,
-    0x30B7 => StallEntityAction,
-    0x30B8 => EntityStallCreate,
-    0x30B9 => EntityStallDestroy,
+    0xB0B1 => StallCreateResponse { s2c },
+    0xB0B2 => StallDestroyResponse { s2c },
+    0xB0B4 => StallBuyResponse { s2c },
+    0xB0B5 => StallLeaveResponse { s2c },
+    0xB0BA => StallUpdateResponse { s2c },
+    0x30B7 => StallEntityAction { s2c },
+    0x30B8 => EntityStallCreate { s2c },
+    0x30B9 => EntityStallDestroy { s2c },
     // 0xB0B3 stall-talk snapshot (#759). Its C→S partner 0x70B3 stays unwired:
     // no source on this machine transcribes the request body — see
     // docs/net-stall-0x30B7.md §9.
-    0xB0B3 => StallTalkResponse,
-    0x30BB => EntityStallTitleUpdate
+    0xB0B3 => StallTalkResponse { s2c },
+    0x30BB => EntityStallTitleUpdate { s2c }
 
     // --- opcodes whose two directions carry different bodies ---------------
     //
@@ -813,7 +814,7 @@ packets! {
     // Emote. We send the bare code; what arrives names the character first.
     // Builder sro_client.exe@00794278, inbound handler @008A7950 — see
     // EmoteRequest/EmoteUpdate for which half is measured and which is not.
-    inbound { 0x3091 => EmoteUpdate }
+    inbound { 0x3091 => EmoteUpdate { s2c } }
     outbound { 0x3091 => EmoteRequest { c2s, evidence: "built by the original client", rate: Action } }
 }
 

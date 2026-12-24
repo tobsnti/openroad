@@ -2,9 +2,9 @@
 """Opcode coverage ledger consistency check (EP-04).
 
 The `packets!` macro in `packets/src/lib.rs` is the single source of truth for
-which opcodes the client wires. `docs/protocol/opcodes.md` is the human-readable
-ledger. This gate fails when the two disagree, so the ledger cannot silently
-drift from the code.
+which opcodes the client wires, and which side sends each one.
+`docs/protocol/opcodes.md` is the human-readable ledger. This gate fails when the
+two disagree, so the ledger cannot silently drift from the code.
 
 It also owns the *count*. A hand-maintained "Wired opcodes: N" line in the
 ledger was a serialization point: every net PR had to bump it, so every net PR
@@ -24,20 +24,25 @@ ROOT = Path(__file__).resolve().parent.parent
 MACRO = ROOT / "packets" / "src" / "lib.rs"
 LEDGER = ROOT / "docs" / "protocol" / "opcodes.md"
 
-# `0x7021 => MovementRequest,`
-MACRO_ENTRY = re.compile(r"0x([0-9A-Fa-f]{4})\s*=>\s*(\w+)")
-# `| `0x7021` | MovementRequest | ...` — opcode in the first table column,
+# `0x7021 => MovementRequest { c2s, rate: Movement },` — the first column is the
+# direction; a row may have no columns.
+MACRO_ENTRY = re.compile(r"0x([0-9A-Fa-f]{4})\s*=>\s*(\w+)(?:\s*\{\s*(\w+))?")
+# `| `0x7021` | MovementRequest | C→S | ...` — opcode in the first table column,
 # optionally wrapped in backticks.
-LEDGER_ROW = re.compile(r"^\|\s*`?0x([0-9A-Fa-f]{4})`?\s*\|\s*`?(\w+)`?\s*\|")
+LEDGER_ROW = re.compile(
+    r"^\|\s*`?0x([0-9A-Fa-f]{4})`?\s*\|\s*`?(\w+)`?\s*\|\s*([^|]*?)\s*\|"
+)
+# How the ledger writes a direction of the macro.
+DIRECTION = {"c2s": "C→S", "s2c": "S→C", "both": "both"}
 
 
-def macro_opcodes() -> dict[str, set[str]]:
-    """Opcode -> the type names bound to it.
+def macro_opcodes() -> dict[str, dict[str, str]]:
+    """Opcode -> the type names bound to it, each with its direction as the
+    ledger writes it ("" for a row without columns).
 
-    A set, not one name: an opcode whose two directions carry different bodies
-    is bound to one type per direction (the macro's `inbound`/`outbound`
-    sections), and the ledger then carries one row per type. Every other opcode
-    has a one-element set, which is why the comparisons below did not change.
+    Several names, not one: an opcode whose two directions carry different
+    bodies is bound to one type per direction (the macro's `inbound`/`outbound`
+    sections), and the ledger then carries one row per type.
     """
     src = MACRO.read_text()
     # Anchored to the start of a line: the macro's own doc comment may show an
@@ -46,18 +51,19 @@ def macro_opcodes() -> dict[str, set[str]]:
     block = re.search(r"^packets!\s*\{(.*?)\n\}", src, re.S | re.M)
     if not block:
         sys.exit("check_opcode_ledger: could not find the packets! macro block")
-    out: dict[str, set[str]] = {}
-    for op, name in MACRO_ENTRY.findall(block.group(1)):
-        out.setdefault(op.upper(), set()).add(name)
+    out: dict[str, dict[str, str]] = {}
+    for op, name, direction in MACRO_ENTRY.findall(block.group(1)):
+        out.setdefault(op.upper(), {})[name] = DIRECTION.get(direction, direction)
     return out
 
 
-def ledger_opcodes() -> dict[str, set[str]]:
-    out: dict[str, set[str]] = {}
+def ledger_opcodes() -> dict[str, dict[str, str]]:
+    """The same from the ledger's first three columns."""
+    out: dict[str, dict[str, str]] = {}
     for line in LEDGER.read_text().splitlines():
         m = LEDGER_ROW.match(line)
         if m:
-            out.setdefault(m.group(1).upper(), set()).add(m.group(2))
+            out.setdefault(m.group(1).upper(), {})[m.group(2)] = m.group(3)
     return out
 
 
@@ -81,7 +87,7 @@ def no_hardcoded_count(text: str) -> list[str]:
     ]
 
 
-def names(bound: set[str]) -> str:
+def names(bound: dict[str, str]) -> str:
     """The types bound to one opcode, in a stable order for the messages."""
     return " + ".join(sorted(bound))
 
@@ -104,9 +110,16 @@ def main() -> int:
 
     missing = sorted(set(macro) - set(ledger))  # wired but not in the ledger
     extra = sorted(set(ledger) - set(macro))  # in the ledger but not wired
-    renamed = sorted(op for op in macro.keys() & ledger.keys() if macro[op] != ledger[op])
+    shared = macro.keys() & ledger.keys()
+    renamed = sorted(op for op in shared if macro[op].keys() != ledger[op].keys())
+    turned = sorted(
+        (op, name)
+        for op in shared
+        for name in macro[op].keys() & ledger[op].keys()
+        if macro[op][name] not in ("", ledger[op][name])
+    )
 
-    ok = not (missing or extra or renamed)
+    ok = not (missing or extra or renamed or turned)
     if ok:
         print(f"check_opcode_ledger: OK ({len(macro)} opcodes match)")
         return 0
@@ -118,6 +131,11 @@ def main() -> int:
         print(f"  in ledger but not wired: 0x{op} => {names(ledger[op])}")
     for op in renamed:
         print(f"  name mismatch 0x{op}: macro={names(macro[op])} ledger={names(ledger[op])}")
+    for op, name in turned:
+        print(
+            f"  direction mismatch 0x{op} {name}: "
+            f"macro={macro[op][name]} ledger={ledger[op][name]}"
+        )
     print("\nUpdate docs/protocol/opcodes.md to match packets/src/lib.rs.")
     return 1
 

@@ -91,10 +91,9 @@ mod tests {
 
     /// The list against the three places that hold its parts: the registry
     /// says what is decoded, the client's code what is read, and the ledger's
-    /// Direction column what the server sends. Direction comes from the ledger
-    /// because `packets!` binds a plain entry both ways and keeps no direction
-    /// (its `inbound`/`outbound` sections exist for one opcode), and because
-    /// the range is no rule: `0x6005` arrives although it is a `0x6xxx`.
+    /// Direction column what the server sends. That column agrees with the
+    /// registry's own (`scripts/check_opcode_ledger.py`). The range is no rule:
+    /// `0x6005` arrives although it is a `0x6xxx`.
     #[test]
     fn every_decoded_server_packet_is_either_read_or_declared_unread() {
         let directions = ledger_directions();
