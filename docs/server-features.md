@@ -188,7 +188,8 @@ keeps its member through a teleport and loses it with the session
 (`server/src/features/party/roster.rs`).
 
 `on_interrupt` is for a character that stays but has to drop what it is at with others: it
-dies, or its client asks to log out.
+dies, or its client asks to log out. A trade ends with either, as it does with a leaving
+(`server/src/features/exchange/mod.rs`).
 
 ## Asking another player
 
@@ -213,6 +214,7 @@ question::ask(world, target, petition, ended)
 - `question::busy_with(world, uid)` lists what keeps a character busy: the question it is
   asked, and a founding or a trade it asks for. Who asks into its own party or guild stays
   free.
+- `question::withdraw(world, target)` takes a question back. `ended` is not called then.
 
 ## A chat channel
 

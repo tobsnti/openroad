@@ -109,6 +109,31 @@ pub(crate) fn stop(world: &mut World, uid: u32) {
     (f.attack, f.queued, f.pickup) = (None, None, None);
 }
 
+/// [`stop`], and what the client that cancels is answered.
+fn cancel(world: &mut World, uid: u32) -> Vec<Packet> {
+    let now = world.steps();
+    let swing_ends = fighter(world, uid).attack.and_then(|a| a.swing_ends);
+    let swinging = swing_ends.is_some_and(|end| now < end);
+    stop(world, uid);
+    let ended = Packet::ObjectActionResponse(ObjectActionResponse::Ended { queue_len: 0 });
+    vec![ended; 1 + usize::from(swinging)]
+}
+
+/// Character `uid`, in the game, breaks off what it does, if it does anything.
+/// That its client is told so as if it had cancelled is [U].
+pub(crate) fn break_off(world: &mut World, uid: u32) {
+    let f = fighter(world, uid);
+    if f.attack.is_none() && f.queued.is_none() && f.pickup.is_none() {
+        return;
+    }
+    let answers = cancel(world, uid);
+    if let Some(session) = world.session_of(uid) {
+        for answer in answers {
+            world.send(session, answer);
+        }
+    }
+}
+
 /// The pause after a swing's duration (100 ms, see the module).
 const SWING_PAUSE: u64 = 3;
 
@@ -142,7 +167,6 @@ fn request(
     request: ObjectActionRequest,
 ) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let now = world.steps();
     let answers = match request {
         ObjectActionRequest::Execute(ActionCommand::Attack(ActionTarget::Entity {
             unique_id: target,
@@ -176,15 +200,7 @@ fn request(
                 ObjectActionResponse::Started { queue_len },
             )]
         }
-        ObjectActionRequest::Cancel => {
-            let running = fighter(world, uid).attack;
-            let swinging = running
-                .and_then(|a| a.swing_ends)
-                .is_some_and(|end| now < end);
-            stop(world, uid);
-            let ended = Packet::ObjectActionResponse(ObjectActionResponse::Ended { queue_len: 0 });
-            vec![ended; 1 + usize::from(swinging)]
-        }
+        ObjectActionRequest::Cancel => cancel(world, uid),
         _ => return Err(Reason::NotHandled),
     };
     for answer in answers {

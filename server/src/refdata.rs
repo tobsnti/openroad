@@ -256,10 +256,18 @@ impl RefData {
     /// How many of item `ref_id` one stack holds (MaxStack), 0 for an item
     /// the user's itemdata lacks.
     pub fn max_stack(&self, ref_id: u32) -> u32 {
-        let row = i32::try_from(ref_id)
-            .ok()
-            .and_then(|id| self.items.0.get(&id));
+        let row = self.item(ref_id);
         row.and_then(|row| row.max_stack()).unwrap_or(0)
+    }
+
+    /// Whether players may trade item `ref_id` with each other; not one the
+    /// user's itemdata lacks.
+    pub fn can_trade(&self, ref_id: u32) -> bool {
+        self.item(ref_id).is_some_and(ItemDataRow::can_trade)
+    }
+
+    fn item(&self, ref_id: u32) -> Option<&ItemDataRow> {
+        self.items.0.get(&i32::try_from(ref_id).ok()?)
     }
 
     /// The rows of one characterdata table, read by the client's loader: a
@@ -353,10 +361,9 @@ impl RefData {
     /// without variance (2205 of 2358 such worn items in 240 records, the rest
     /// worn below it) [V capture, peer vSRO].
     pub fn new_durability(&self, ref_id: u32) -> u32 {
-        let row = i32::try_from(ref_id)
-            .ok()
-            .and_then(|id| self.items.0.get(&id));
-        let range = row.and_then(|row| row.stat_range(StatRange::Durability));
+        let range = self
+            .item(ref_id)
+            .and_then(|row| row.stat_range(StatRange::Durability));
         range.map_or(0, |(lower, _)| lower as u32)
     }
 

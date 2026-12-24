@@ -62,6 +62,8 @@ enum ItemdataFields {
     /// RefObjCommon DecayTime: how long the item lies on the ground, in ms.
     DecayTime = 13,
     Country = 14,
+    /// 1 = players may trade the item with each other.
+    CanTrade = 16,
     /// 1 = the item may be sold to NPCs (0 on quest/mall items).
     CanSell = 17,
     /// Full repair cost (authored; the confirm dialog prorates it by lost
@@ -284,6 +286,12 @@ impl ItemDataRow {
     /// Authored full repair cost (col 27; sword: 198 = 890 × ~0.22).
     pub fn cost_repair(&self) -> Option<u64> {
         Some(self.numeric_field(ItemdataFields::CostRepair as usize)? as u64)
+    }
+
+    /// Whether players may trade the item with each other (col 16 `CanTrade`):
+    /// 10,170 of the user's 12,061 items, and none of the 55 trade goods.
+    pub fn can_trade(&self) -> bool {
+        self.numeric_field(ItemdataFields::CanTrade as usize) == Some(1.0)
     }
 
     /// Per-unit NPC sell value (col 31), when the item is sellable at all
