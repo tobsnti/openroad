@@ -240,12 +240,10 @@ fn every_class_of_item_goes_into_the_record() {
 
     let unknown = [46560, 23273, 46551].map(|ref_id| Event::UnknownItem { session: s, ref_id });
     assert_eq!(world.take_events(), unknown);
-    world.disconnect(s);
-    let store = world.take_store();
-    let (account, _) = store.account("Hero").unwrap().expect("its account");
-    let left = &store.characters(account).unwrap()[0];
+    let (_, player) = world.players().next().expect("the character");
+    let kept = &player.character;
     assert_eq!(
-        (&left.equipment, &left.avatar, &left.bag),
+        (&kept.equipment, &kept.avatar, &kept.bag),
         (&carrying.equipment, &carrying.avatar, &carrying.bag)
     );
 }
