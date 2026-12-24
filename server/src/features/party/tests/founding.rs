@@ -6,7 +6,6 @@ use packets::agent::ingame::{InvitePetition, PETITION_EXCHANGE};
 
 use super::*;
 use crate::features::combat::api::kill;
-use crate::features::npc::api::start_teleport;
 use crate::features::testing::{steps, teleport};
 use crate::question;
 
@@ -259,8 +258,7 @@ fn a_member_that_teleports_stays_in_the_party() {
     ask(&mut world, rin, kiro_uid);
     assert_eq!(party(&mut world, rin), [(0xB060, vec![2, 0x18, 0x2C])]);
 
-    let there = world.player(kiro_uid).unwrap().character.position;
-    assert!(start_teleport(&mut world, kiro_uid, there));
+    depart(&mut world, kiro_uid);
     world.disconnect(kiro);
     assert_eq!(party(&mut world, hero), [(0x3864, vec![1, 0x0B, 0x00])]);
 }

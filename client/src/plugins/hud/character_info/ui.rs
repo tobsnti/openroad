@@ -24,17 +24,15 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::prelude::{IncreaseIntRequest, IncreaseStrRequest};
-use packets::Packet;
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::character_info::model::{balance_text, CharacterInfoState, PlayerStats};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::PersistedWindow;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
@@ -673,38 +671,20 @@ fn on_close_button(_: On<Activate>, mut state: ResMut<CharacterInfoState>) {
     state.open = false;
 }
 
-fn send_stat_request(conn: &Query<&SilkroadConnection, With<AgentConnection>>, packet: Packet) {
-    let Ok(conn) = conn.single() else {
-        warn!("character info: not sending stat request, no agent connection");
-        return;
-    };
-    if let Err(e) = conn.get_sender().send(packet.into()) {
-        error!("network: failed to send stat request: {}", e.0);
-    }
-}
-
-fn on_add_str(
-    _: On<Activate>,
-    stats: Res<PlayerStats>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-) {
+fn on_add_str(_: On<Activate>, stats: Res<PlayerStats>, out: NetOut) {
     if stats.stat_points == 0 {
         return;
     }
     debug!("character info: requesting STR increase (0x7050)");
-    send_stat_request(&conn, Packet::from(IncreaseStrRequest));
+    out.send(IncreaseStrRequest);
 }
 
-fn on_add_int(
-    _: On<Activate>,
-    stats: Res<PlayerStats>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-) {
+fn on_add_int(_: On<Activate>, stats: Res<PlayerStats>, out: NetOut) {
     if stats.stat_points == 0 {
         return;
     }
     debug!("character info: requesting INT increase (0x7051)");
-    send_stat_request(&conn, Packet::from(IncreaseIntRequest));
+    out.send(IncreaseIntRequest);
 }
 
 /// Reflect `CharacterInfoState.open` in the window's display.

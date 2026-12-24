@@ -175,6 +175,22 @@ question::ask(world, target, petition, ended)
   asked, and a founding or a trade it asks for. Who asks into its own party or guild stays
   free.
 
+## A chat channel
+
+A line of the chat (0x7025) goes into a channel: the local one, a party's, a guild's.
+`server/src/features/chat/` handles the request for all of them, and the feature that has
+the channel says who hears it. `server/src/features/party/roster.rs`:
+
+```rust
+r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<SessionId>, u16>
+```
+
+- `uid` is the speaker. It hears its own line, so its session is one of the hearers.
+- A session that loads the world must not be one: the original client crashes on a chat
+  frame before its 0x3012. `world.players()` gives only characters in the game.
+- An `Err` is the code the speaker is told where it may not speak (0xB025 `{2, code}`),
+  such as 0x200A without a party.
+
 ## Tests
 
 A test needs no socket: it gives the world a frame with `World::receive`, lets time pass

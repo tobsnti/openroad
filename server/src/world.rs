@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
+use packets::agent::character_data::ItemClass;
 use packets::agent::ingame::{GROUP_DESPAWN, GROUP_SPAWN};
 use packets::agent::prelude::{
     GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementResponse,
@@ -78,6 +79,13 @@ pub enum Event {
     /// An item the character wears, carries or has in its storage has no row
     /// in the reference data: it stays there, and its client is not sent it.
     UnknownItem { session: SessionId, ref_id: u32 },
+    /// The character record or the storage of the session cannot be written:
+    /// the section, and the items in it whose data does not fit their class.
+    Unwritable {
+        session: SessionId,
+        section: &'static str,
+        items: Vec<(u32, ItemClass)>,
+    },
     /// The client has loaded the world (0x3012): its character is in the game.
     Joined { session: SessionId, uid: u32 },
 }
@@ -821,6 +829,13 @@ impl World {
     /// `opcode` ([`crate::filter`]). For the registrar.
     pub(crate) fn forbids(&self, uid: u32, opcode: u16) -> bool {
         self.registrar.forbids(self, uid, opcode)
+    }
+
+    /// Who hears the character `uid` in the chat channel `kind`, or the code
+    /// for its client; `None` for a channel no module has
+    /// ([`Registrar::channel`]). For the chat.
+    pub(crate) fn hearers(&self, kind: u8, uid: u32) -> Option<Result<Vec<SessionId>, u16>> {
+        self.registrar.hearers(self, kind, uid)
     }
 
     /// The session that plays the character `uid`, if it is in the game: the

@@ -23,11 +23,10 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
 use packets::agent::prelude::SelectEntityRequest;
-use packets::Packet;
 
 use crate::assets::bmt::rim::{rim_settings, RimExtension, SroRimMaterial};
 use crate::assets::bmt::sheen::SroSheenMaterial;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::combat::{AttackOrder, Dying, PickupOrder};
 use crate::plugins::config::selection::{HighlightColors, SelectionDecalColors};
@@ -35,7 +34,6 @@ use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{interacts_as_character, CosEntity};
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::scenes::SceneState;
 
@@ -730,11 +728,7 @@ fn update_selection_decal(
 /// Tell the server about a new selection so it answers with 0xB045 (target
 /// info). Fire-and-forget: go-sro never responds for NPCs, so nothing here may
 /// wait on the reply.
-fn send_select_request(
-    selected: Res<SelectedEntity>,
-    ids: Query<&NetworkId>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-) {
+fn send_select_request(selected: Res<SelectedEntity>, ids: Query<&NetworkId>, out: NetOut) {
     if !selected.is_changed() || selected.is_added() {
         return;
     }
@@ -742,13 +736,7 @@ fn send_select_request(
         return;
     };
     // Offline sandbox has no agent connection — selection still works locally.
-    let Ok(conn) = conn.single() else {
-        return;
-    };
-    let request = SelectEntityRequest { unique_id: id.0 };
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send SelectEntityRequest: {}", e.0);
-    }
+    out.send(SelectEntityRequest { unique_id: id.0 });
 }
 
 /// Add a neutral value to each emissive channel (the whole-model lighten).

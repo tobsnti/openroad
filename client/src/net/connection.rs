@@ -5,8 +5,10 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use bevy::log::debug;
 use bevy::prelude::Component;
+use bytes::Bytes;
 use crossbeam::channel::{Receiver, Sender, TryRecvError};
 use packets::global::ModuleIdentification;
+use packets::C2s;
 
 use crate::net::response_lock::ResponseLock;
 use crate::net::{handshake, module_identification_frame};
@@ -17,14 +19,26 @@ use sro_net::security::SilkroadSecurityState;
 /// the common post-join burst is buffered without reallocating.
 const READ_BUF_CAPACITY: usize = 4096 * 4;
 
+/// Marks the connection to the gateway server, also while it is still being
+/// opened.
+#[derive(Component)]
+pub struct GatewayConnection;
+
+/// Marks the connection to the agent server.
+#[derive(Component)]
+pub struct AgentConnection;
+
 #[derive(Component)]
 #[allow(dead_code)]
 pub struct SilkroadConnection {
     pub security: Arc<RwLock<SilkroadSecurityState>>,
     pub i_receiver: Receiver<SilkroadFrame>,
     pub i_sender: Sender<SilkroadFrame>,
+    /// The frames `send_packets` has not written yet.
     pub o_receiver: Receiver<SilkroadFrame>,
-    pub o_sender: Sender<SilkroadFrame>,
+    /// The other end, for [`Self::queue`] alone: systems send through
+    /// [`NetOut`](crate::net::out::NetOut).
+    o_sender: Sender<SilkroadFrame>,
     pub dc_receiver: Receiver<()>,
     pub dc_sender: Sender<()>,
     pub stream: Arc<Mutex<TcpStream>>,
@@ -185,13 +199,32 @@ impl SilkroadConnection {
         }
     }
 
+    /// The connection with `packet` queued as the first one it sends. It takes
+    /// the connection itself, so only the code that opened it can call it: once
+    /// the connection is an entity, [`NetOut`](crate::net::out::NetOut) sends.
+    pub fn opening_with<P: C2s + Into<Bytes>>(self, packet: P) -> Self {
+        self.queue(P::OP, packet.into());
+        self
+    }
+
+    /// Queues one frame. `send_packets` fills in counter, CRC and encryption
+    /// when it writes the frame.
+    pub(super) fn queue(&self, opcode: u16, data: Bytes) {
+        let frame = SilkroadFrame::Packet {
+            count: 0,
+            crc: 0,
+            opcode,
+            encrypted: 0,
+            data,
+        };
+        self.o_sender
+            .send(frame)
+            .expect("the receiving end is a field of this connection");
+    }
+
     #[allow(dead_code)]
     pub fn get_receiver(&self) -> Receiver<SilkroadFrame> {
         self.i_receiver.clone()
-    }
-
-    pub fn get_sender(&self) -> Sender<SilkroadFrame> {
-        self.o_sender.clone()
     }
 
     pub fn get_security(&self) -> Arc<RwLock<SilkroadSecurityState>> {
@@ -232,7 +265,8 @@ impl PendingConnection {
 impl SilkroadConnection {
     /// A connection over a loopback socket, for tests that drive the systems
     /// reading or writing it. The peer end is returned so a test can read
-    /// what went out or close it.
+    /// what went out or close it; a read that waits for more than was sent
+    /// ends after five seconds.
     pub(crate) fn loopback() -> (SilkroadConnection, TcpStream) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
         let stream = TcpStream::connect(listener.local_addr().expect("listener addr"))
@@ -241,6 +275,8 @@ impl SilkroadConnection {
             .set_nonblocking(true)
             .expect("non-blocking, as `establish` leaves it");
         let (peer, _) = listener.accept().expect("accept the loopback client");
+        peer.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("peer read timeout");
         let (i_sender, i_receiver) = crossbeam::channel::unbounded();
         let (o_sender, o_receiver) = crossbeam::channel::unbounded();
         let (dc_sender, dc_receiver) = crossbeam::channel::bounded(1);
@@ -259,6 +295,18 @@ impl SilkroadConnection {
             response_lock: Default::default(),
         };
         (connection, peer)
+    }
+
+    /// Takes what is queued and not written yet: opcode and body of every
+    /// frame, in order.
+    pub(crate) fn queued(&self) -> Vec<(u16, Vec<u8>)> {
+        self.o_receiver
+            .try_iter()
+            .map(|frame| match frame {
+                SilkroadFrame::Packet { opcode, data, .. } => (opcode, data.to_vec()),
+                other => panic!("a queued frame is a packet, got {other}"),
+            })
+            .collect()
     }
 }
 

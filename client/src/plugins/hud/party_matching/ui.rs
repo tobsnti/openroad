@@ -38,16 +38,14 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, LineBreak};
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::party::{PartyMatchDeleteRequest, PartyMatchListRequest, PartySetup};
-use packets::Packet;
-
-use bytes::Bytes;
+use packets::agent::party::{
+    PartyMatchDeleteRequest, PartyMatchJoinRequest, PartyMatchListRequest, PartySetup,
+};
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
 use bevy::log::warn_once;
-use sro_net::frame::SilkroadFrame;
 
 use crate::plugins::config::chat::parse_argb;
 use crate::plugins::config::ClientConfig;
@@ -59,7 +57,6 @@ use crate::plugins::hud::party_matching::model::{
     MatchDialog, MatchSort, PartyMatchState, ReloadMatchList, MATCH_ROWS,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::textdata::ClientUiStrings;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -1051,7 +1048,7 @@ fn on_page_step(
     activate: On<Activate>,
     steps: Query<&MatchPageStep>,
     mut state: ResMut<PartyMatchState>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     let Ok(step) = steps.get(activate.entity) else {
         return;
@@ -1061,13 +1058,15 @@ fn on_page_step(
         return;
     }
     state.page_index = next as u8;
-    request_page(&conn, state.page_index);
+    out.send(PartyMatchListRequest {
+        page_index: state.page_index,
+    });
 }
 
 fn on_action_button(
     activate: On<Activate>,
     actions: Query<&MatchAction>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut state: ResMut<PartyMatchState>,
     mut focus: ResMut<InputFocus>,
     mut chat: ResMut<ChatState>,
@@ -1086,13 +1085,14 @@ fn on_action_button(
     );
     match action {
         MatchAction::Refresh | MatchAction::Search => {
-            let page = state.page_index;
-            request_page(&conn, page);
+            out.send(PartyMatchListRequest {
+                page_index: state.page_index,
+            });
         }
         MatchAction::Join => {
             if let Some(entry) = state.selected_entry() {
                 let number = entry.number;
-                send_join_request(&conn, number);
+                out.send(PartyMatchJoinRequest { number });
                 state.dialog = MatchDialog::JoinProgress {
                     number,
                     elapsed: 0.0,
@@ -1131,57 +1131,16 @@ fn on_action_button(
         }
         MatchAction::Delete => {
             if let Some(number) = state.selected {
-                send(&conn, Packet::from(PartyMatchDeleteRequest { number }));
+                out.send(PartyMatchDeleteRequest { number });
             }
         }
-    }
-}
-
-/// 0x706C — ask the server for one page.
-pub fn request_page(conn: &Query<&SilkroadConnection, With<AgentConnection>>, page_index: u8) {
-    send(conn, Packet::from(PartyMatchListRequest { page_index }));
-}
-
-fn send(conn: &Query<&SilkroadConnection, With<AgentConnection>>, packet: Packet) {
-    let Ok(conn) = conn.single() else {
-        warn!("party match: no agent connection");
-        return;
-    };
-    if let Err(e) = conn.get_sender().send(packet.into()) {
-        error!("network: failed to send party match packet: {}", e.0);
-    }
-}
-
-/// 0x706D outbound — "let me into party `number`".
-///
-/// Built as a frame rather than as a `Packet` because `packets!` maps **one
-/// type per opcode** and 0x706D's registration belongs to the inbound
-/// `PartyMatchJoinNotify`: the opcode is genuinely bidirectional with two
-/// different bodies, and an unparsed *inbound* packet is the failure that costs
-/// something. The outbound body is a bare `u32`, so it is emitted directly with
-/// the same field values `Into<SilkroadFrame> for Packet` uses — the send path
-/// fills in count, crc and encryption afterwards.
-fn send_join_request(conn: &Query<&SilkroadConnection, With<AgentConnection>>, number: u32) {
-    let Ok(conn) = conn.single() else {
-        warn!("party match: no agent connection");
-        return;
-    };
-    let frame = SilkroadFrame::Packet {
-        count: 0,
-        crc: 0,
-        opcode: 0x706D,
-        encrypted: 0,
-        data: Bytes::copy_from_slice(&number.to_le_bytes()),
-    };
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("network: failed to send party match join: {}", e.0);
     }
 }
 
 /// Reopen the board when the roster page's "Party match" button asks.
 pub fn open_from_party_window(
     mut requests: MessageReader<crate::plugins::hud::party::ui::PartyWindowRequest>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut state: ResMut<PartyMatchState>,
 ) {
     for request in requests.read() {
@@ -1190,19 +1149,19 @@ pub fn open_from_party_window(
             crate::plugins::hud::party::ui::PartyWindowRequest::Match
         ) {
             state.open = true;
-            request_page(&conn, state.page_index);
+            out.send(PartyMatchListRequest {
+                page_index: state.page_index,
+            });
         }
     }
 }
 
 /// Ask for the first page the moment the board opens, so it is never blank.
-pub fn request_page_on_open(
-    state: Res<PartyMatchState>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-    mut was_open: Local<bool>,
-) {
+pub fn request_page_on_open(state: Res<PartyMatchState>, out: NetOut, mut was_open: Local<bool>) {
     if state.open && !*was_open {
-        request_page(&conn, state.page_index);
+        out.send(PartyMatchListRequest {
+            page_index: state.page_index,
+        });
     }
     *was_open = state.open;
 }
@@ -1264,12 +1223,14 @@ pub fn tick_join_progress(
 pub fn reload_match_list(
     mut reader: MessageReader<ReloadMatchList>,
     state: Res<PartyMatchState>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     if reader.read().count() == 0 {
         return;
     }
-    request_page(&conn, state.page_index);
+    out.send(PartyMatchListRequest {
+        page_index: state.page_index,
+    });
 }
 
 #[cfg(test)]

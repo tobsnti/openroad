@@ -22,11 +22,10 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::{InventoryOperationRequest, StorageMoveRequest};
-use packets::Packet;
+use packets::agent::prelude::{CloseTalkRequest, InventoryOperationRequest, StorageMoveRequest};
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
@@ -35,7 +34,6 @@ use crate::plugins::hud::storage::model::{
     PendingStorageOp, StorageHoveredItem, StorageOp, StorageState, STORAGE_SLOTS_PER_PAGE,
 };
 use crate::plugins::hud::window_positions::PersistedWindow;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
@@ -515,12 +513,14 @@ pub fn sync_storage_window(
 /// takes the NPC dialog down with it.
 fn on_close_button(
     _: On<Activate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut state: ResMut<StorageState>,
     mut dialog: ResMut<crate::plugins::hud::npc_dialog::model::NpcDialogState>,
 ) {
     if let Some(session) = state.session.take() {
-        crate::plugins::hud::npc_dialog::model::send_close_to(&conn, session.npc_id);
+        out.send(CloseTalkRequest {
+            unique_id: session.npc_id,
+        });
     }
     *dialog = crate::plugins::hud::npc_dialog::model::NpcDialogState::Closed;
 }
@@ -668,7 +668,7 @@ pub fn finish_storage_carry(
     storage_cells: Query<(&StorageSlotCell, &Hovered)>,
     inv_roots: Query<&Hovered, With<InventoryRoot>>,
     inventories: Query<&Inventory, With<Player>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut carry: ResMut<StorageCarry>,
     mut pending: ResMut<PendingStorageOp>,
     mut commands: Commands,
@@ -760,14 +760,9 @@ pub fn finish_storage_carry(
     let Some(request) = request else {
         return;
     };
-    let Ok(conn) = conn.single() else {
-        warn!("storage: no agent connection, dropping request");
-        pending.0 = None;
-        return;
-    };
     info!("storage: sending {:?}", request);
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send storage request: {}", e.0);
+    if !out.send(request) {
+        pending.0 = None;
     }
 }
 
@@ -781,7 +776,7 @@ pub fn deposit_drop_on_storage(
     state: Res<StorageState>,
     storage_roots: Query<&Hovered, With<StorageWindowRoot>>,
     storage_cells: Query<(&StorageSlotCell, &Hovered)>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     ghosts: Query<Entity, With<DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
     mut pending: ResMut<PendingStorageOp>,
@@ -824,14 +819,9 @@ pub fn deposit_drop_on_storage(
         target,
         npc_unique_id: session.npc_id,
     };
-    let Ok(conn) = conn.single() else {
-        warn!("storage: no agent connection, dropping deposit");
-        return;
-    };
-    pending.0 = Some(StorageOp::Deposit);
     info!("storage: sending {:?}", request);
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send storage deposit: {}", e.0);
+    if out.send(request) {
+        pending.0 = Some(StorageOp::Deposit);
     }
 }
 
@@ -1054,7 +1044,7 @@ fn on_gold_modal_button(
     state: Res<StorageState>,
     guild: Res<crate::plugins::hud::guild_storage::model::GuildStorageState>,
     inventories: Query<&Inventory, With<Player>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     amount: Res<GoldAmount>,
     mut modal: ResMut<GoldModal>,
     mut pending: ResMut<PendingStorageOp>,
@@ -1117,24 +1107,17 @@ fn on_gold_modal_button(
         return;
     }
     modal.open = false;
-    let Ok(conn) = conn.single() else {
-        warn!("storage: no agent connection, dropping gold request");
-        return;
-    };
+    info!("storage: sending {:?}", request);
     // `PendingStorageOp` guards the PERSONAL warehouse's ack application; the
     // guild side has no such guard and applies its own acks, so arming it for
     // a guild request would make the personal window swallow the next ack it
     // did not cause.
-    if modal.target == GoldTarget::Storage {
+    if out.send(request) && modal.target == GoldTarget::Storage {
         pending.0 = Some(match button {
             GoldModalButton::Deposit => StorageOp::GoldDeposit,
             GoldModalButton::Withdraw => StorageOp::GoldWithdraw,
             GoldModalButton::Cancel => unreachable!(),
         });
-    }
-    info!("storage: sending {:?}", request);
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send storage gold request: {}", e.0);
     }
 }
 

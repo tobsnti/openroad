@@ -328,7 +328,6 @@ fn rare_auras_for(
     }
     Some(AttachmentRareAura {
         auras: auras.to_vec(),
-        gate: None,
     })
 }
 

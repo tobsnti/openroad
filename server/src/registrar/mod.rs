@@ -50,6 +50,8 @@ pub struct Registrar {
     filter: Filter,
     dimensions: Vec<(&'static str, Dimension)>,
     refusals: BTreeMap<u16, Refusal>,
+    /// By the channel's number on the wire.
+    channels: BTreeMap<u8, Channel>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
@@ -57,6 +59,7 @@ type Timer = fn(&mut World);
 type Hook = fn(&mut World, u32);
 type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
+type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
 
 /// What is left to do for a frame once its handler ran.
 pub(crate) struct Outcome {
@@ -158,6 +161,18 @@ impl Registrar {
         self.refusals.insert(P::OP, refusal);
     }
 
+    /// The chat channel `kind` ([`packets::agent::chat::chat_type`]): `hearers`
+    /// gives the sessions that hear a line of the character `uid`, its own among
+    /// them, or the code its client is told when it may not speak there.
+    pub fn channel(
+        &mut self,
+        kind: u8,
+        hearers: fn(&World, uid: u32) -> Result<Vec<SessionId>, u16>,
+    ) {
+        let other = self.channels.insert(kind, hearers);
+        assert!(other.is_none(), "chat channel {kind} has two modules");
+    }
+
     /// Calls `hook` with the unique id of a character that comes into the game,
     /// at its login and after every teleport. Its client has loaded the world
     /// (0x3012), was sent its values and what stands around it, and gets what
@@ -221,6 +236,17 @@ impl Registrar {
             self.filter.refuses(name, value(world, uid), opcode)
         };
         self.dimensions.iter().any(refuses)
+    }
+
+    /// Who hears the character `uid` in the chat channel `kind`
+    /// ([`Registrar::channel`]); `None` for a channel no module has.
+    pub(crate) fn hearers(
+        &self,
+        world: &World,
+        kind: u8,
+        uid: u32,
+    ) -> Option<Result<Vec<SessionId>, u16>> {
+        Some(self.channels.get(&kind)?(world, uid))
     }
 
     pub(crate) fn run_enters(&self, world: &mut World, uid: u32) {

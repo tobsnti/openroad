@@ -2,12 +2,11 @@ use bevy::log::{error, info, warn};
 use bevy::prelude::{Commands, Entity, Name, Query, Res, ResMut, With};
 
 use packets::gateway::ShardListPingRequest;
-use packets::Packet;
 
-use crate::net::connection::{PendingConnection, SilkroadConnection};
+use crate::net::connection::{GatewayConnection, PendingConnection, SilkroadConnection};
 use crate::plugins::config::division::DivisionInfo;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::net::gateway::{GatewayConnection, GatewayConnectionStatus};
+use crate::plugins::net::gateway::GatewayConnectionStatus;
 use crate::plugins::net::plugin::NetworkState;
 
 /// Kicks off the gateway connect on a worker thread. Does nothing if a gateway
@@ -71,19 +70,13 @@ pub(crate) fn poll_gateway_connection(
                 // switched to non-blocking) before it ever reaches the ECS, so
                 // the first `receive_packets` tick that sees it cannot race the
                 // handshake.
-                let sender = conn.get_sender();
                 commands
                     .entity(entity)
                     .remove::<PendingConnection>()
-                    .insert(conn);
+                    .insert(conn.opening_with(ShardListPingRequest));
                 network_state.gateway = true;
                 *status = GatewayConnectionStatus::Connected;
                 info!("initialized gateway service");
-
-                let frame = Packet::from(ShardListPingRequest).into();
-                if let Err(e) = sender.send(frame) {
-                    error!("failed to request shard list: {}", e.0);
-                }
             }
             Err(e) => {
                 error!("failed to init gateway service: {}", e);

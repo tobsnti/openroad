@@ -26,10 +26,9 @@ use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 
 use packets::agent::prelude::{PetActionRequest, PetMountRequest, PetUnsummonRequest};
-use packets::Packet;
+use packets::identity::Service;
 
-use crate::net::connection::SilkroadConnection;
-use crate::plugins::net::agent::AgentConnection;
+use crate::net::out::NetOut;
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{NetworkEntities, RemoteMovement};
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
@@ -399,7 +398,7 @@ pub fn handle_cos_commands(
     mut commands_in: MessageReader<CosCommand>,
     list: Res<ActiveCosList>,
     index: Res<NetworkEntities>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     player: Query<(Entity, &Transform), With<Player>>,
     origin: Res<WorldOrigin>,
     mut rider: ResMut<RiderState>,
@@ -417,7 +416,7 @@ pub fn handle_cos_commands(
         let status_of = |uid: u32| list.get(uid);
         // Direct transitions bypass the wire: dev-spawned COS always, any COS
         // when offline (the server can't answer what it never spawned).
-        let offline = conn.single().is_err();
+        let offline = !out.connected(Service::Agent);
         match *command {
             CosCommand::Board(uid) => {
                 if rider.0.is_some() {
@@ -440,13 +439,10 @@ pub fn handle_cos_commands(
                     player_commands.stop();
                 } else {
                     info!("cos: sending 0x70CB mount request for {}", uid);
-                    send(
-                        &conn,
-                        PetMountRequest {
-                            mount_state: 1,
-                            cos_unique_id: uid,
-                        },
-                    );
+                    out.send(PetMountRequest {
+                        mount_state: 1,
+                        cos_unique_id: uid,
+                    });
                 }
             }
             CosCommand::Dismount => {
@@ -464,13 +460,10 @@ pub fn handle_cos_commands(
                     );
                 } else {
                     info!("cos: sending 0x70CB dismount request for {}", uid);
-                    send(
-                        &conn,
-                        PetMountRequest {
-                            mount_state: 0,
-                            cos_unique_id: uid,
-                        },
-                    );
+                    out.send(PetMountRequest {
+                        mount_state: 0,
+                        cos_unique_id: uid,
+                    });
                 }
             }
             CosCommand::Unsummon(uid) => {
@@ -493,7 +486,7 @@ pub fn handle_cos_commands(
                     }
                     list_mut.push(uid);
                 } else {
-                    send(&conn, PetUnsummonRequest { unique_id: uid });
+                    out.send(PetUnsummonRequest { unique_id: uid });
                 }
             }
             CosCommand::Follow(uid) => {
@@ -511,16 +504,13 @@ pub fn handle_cos_commands(
                         player_transform.translation,
                         &origin,
                     );
-                    send(
-                        &conn,
-                        PetActionRequest::Movement {
-                            pet_unique_id: uid,
-                            region,
-                            x: x.round() as i32,
-                            y: y.round() as i32,
-                            z: z.round() as i32,
-                        },
-                    );
+                    out.send(PetActionRequest::Movement {
+                        pet_unique_id: uid,
+                        region,
+                        x: x.round() as i32,
+                        y: y.round() as i32,
+                        z: z.round() as i32,
+                    });
                 }
             }
         }
@@ -575,14 +565,14 @@ pub fn route_move_orders_while_mounted(
     rider: Res<RiderState>,
     list: Res<ActiveCosList>,
     index: Res<NetworkEntities>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut movements: Query<(&mut RemoteMovement, Option<&MovementSpeed>)>,
 ) {
     let Some(uid) = rider.0 else {
         // Not mounted: drain nothing — the normal player path owns the orders.
         return;
     };
-    let local = list.get(uid).is_none_or(|s| s.local_only) || conn.single().is_err();
+    let local = list.get(uid).is_none_or(|s| s.local_only) || !out.connected(Service::Agent);
     for order in orders.read() {
         if !local {
             continue; // 0x70C5 sender handles it
@@ -594,18 +584,6 @@ pub fn route_move_orders_while_mounted(
             }
             movement.target = Some(order.0);
         }
-    }
-}
-
-fn send<T>(conn: &Query<&SilkroadConnection, With<AgentConnection>>, packet: T)
-where
-    Packet: From<T>,
-{
-    let Ok(conn) = conn.single() else {
-        return;
-    };
-    if let Err(e) = conn.get_sender().send(Packet::from(packet).into()) {
-        error!("cos: failed to send packet: {}", e.0);
     }
 }
 

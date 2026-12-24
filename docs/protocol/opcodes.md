@@ -231,8 +231,8 @@ shapes are unverified (see the struct docs in `agent/ingame.rs`).
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x3080` | GameInvite | S→C **and** C→S | wired | dual-mapped: the petition popup one way, accept/decline the other. **Two petition arms carry tails openroad drops** (, `NetProcessInInterface.cpp`): petition **9** (academy / training-camp join) ends with a `u16`-length **ASCII name** (`:366`, rendered into `UIIT_STT_TC_JOIN_REQUEST`), and petition **7** (enter-instance) carries **23+ bytes** parsed by (`u32, u8, u32, u8, u8, u32, u32, u16 count, count × u32`). Petitions 1–6 and 8 are byte-exact as modelled |
-| `0x3080` | InviteResponse | C→S | wired | the invitee's answer, as a server reads it: `01` and an answer byte, or any other result byte and a `u16` error code. The client sends `01 01` to accept, `01 00` to decline, and declines a party petition with `02` and its code. It names neither invite nor type; the server correlates by session. C→S in the 0x3xxx range, from the original's builder |
+| `0x3080` | InvitePetition | S→C | wired | the invite popup, keyed by its type byte. Petition **9** (academy / training-camp join) ends with a `u16`-length ASCII string (`academy_text`, rendered into `UIIT_STT_TC_JOIN_REQUEST`). Petition **7** (enter-instance) carries **23+ bytes** (`u32, u8, u32, u8, u8, u32, u32, u16 count, count × u32`), and petition **10** (guild war) the body of `0x7110` `[F OpenVSRO, e404152d5]`; openroad drops both. Petitions 1–6 and 8 are byte-exact as modelled |
+| `0x3080` | InviteResponse | C→S | wired | the invitee's answer: `01 01` accepts, `01 00` declines, and a party petition is declined with `02` and a `u16` error code. The original's server reads the answer byte by petition: for type 2 any value but `0` is a yes, for type 3 only `1` `[F OpenVSRO, 3fd41c714]`, so the codec keeps it raw. It names neither invite nor type; the server correlates by session. C→S in the 0x3xxx range, from the original's builder |
 | `0x7062` | PartyInviteRequest | C→S | wired | funnel: server raises a 0x3080 petition on the target |
 | `0x7081` | ExchangeInviteRequest | C→S | wired | funnel |
 | `0x70F3` | GuildInviteRequest | C→S | wired | funnel |
@@ -313,7 +313,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0x7034` | InventoryOperationRequest | C→S | wired |  |
 | `0xB034` | InventoryOperationResponse | S→C | wired |  |
 | `0x3036` | PlayerPickupAnimation | S→C | wired |  |
-| `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes — the trailing byte is read only when `ref_id` is TypeID 3.1.x |
+| `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes: the last one is the item's enhancement (+N), and the original reads it only when `ref_id` is TypeID 3.1.x. 24 captured frames carry 0, 1, 2, 3 and 5; 13 of them could be checked against an inventory or spawn record, and all 13 agree `[V capture, peer vSRO]` |
 | `0x3039` | EntityUnequip | S→C | wired |  |
 | `0x3052` | InventoryItemDurabilityUpdate | S→C | wired | capture-verified, 5 bytes |
 | `0x3040` | InventoryItemUpdate | S→C | wired | **byte 1 is a bitmask, not an updateType** — 8 bit-gated blocks, source-verified from ; the shipped struct models 2 of 8 |
@@ -404,13 +404,13 @@ original's reader *and* writer; no `packet_dump/` sample exists, so all are
 | `0xB0F6` | GuildDonateAck | S→C | wired | the one exception: `u32` donated GP on success |
 | `0xB0F9` | GuildNoticeEditAck | S→C | wired | the ack for the `0x70F9` we already send |
 | `0xB0FA` | GuildPromoteAck | S→C | wired | shared ack form |
-| `0xB104` | GuildPermissionUpdateAck | S→C | wired | shared ack form; the mask itself travels in the record |
+| `0xB104` | GuildPermissionUpdateAck | S→C | wired | shared ack form; the new rights come just before it in a `0x38F5`, and in the next guild record |
 | `0x70F0` | GuildCreateRequest | C→S | wired | `u32` npc id + guild name |
 | `0x70F1` | GuildDisbandRequest | C→S | wired | `u32` from the guild window's `+0x628` slot ([U]) |
 | `0x70F2` | GuildLeaveRequest | C→S | wired | same accessor, same width |
 | `0x70F4` | GuildKickRequest | C→S | wired | **by name**, not by member id |
 | `0x70FA` | GuildPromoteRequest | C→S | wired | one `u32` ([U]: target or grade) |
-| `0x7104` | GuildPermissionUpdateRequest | C→S | experimental | one `u8`; inlined ctor |
+| `0x7104` | GuildPermissionUpdateRequest | C→S | wired | `u8` count, then per member `u32` member id and `u32` rights, the whole mask and not only what changed. Six captured requests with one member each, all accepted `[V capture, peer vSRO]`; more than one member is `[F OpenVSRO, e404152d5]` |
 
 ### Guild union / alliance
 
@@ -510,7 +510,8 @@ column below says per opcode which of the two it is.
 | `0x706A` | PartyMatchEditedRequest | C→S | wired | the 0x7069 body with a real party number |
 | `0x706B` | PartyMatchDeleteRequest | C→S | wired |  |
 | `0x706C` | PartyMatchListRequest | C→S | wired | number shared with CLIENT_PET_DESTROY |
-| `0x706D` | PartyMatchJoinNotify | S→C | wired | bidirectional opcode; only the S→C notify is registered |
+| `0x706D` | PartyMatchJoinRequest | C→S | wired | ask to join the party advertised as `number`, one `u32`; `0xB06D` acknowledges it |
+| `0x706D` | PartyMatchJoinNotify | S→C | wired | the same request as the party's master receives it: the applicant's member record. S→C in the 0x7xxx range, from the original's handler |
 | `0xB069` | PartyMatchCreationResponse | S→C | wired | `01` + the match record, `02` + u16 code |
 | `0xB06A` | PartyMatchEditedResponse | S→C | wired | same shape as `0xB069` |
 | `0xB06B` | PartyMatchDeleteResponse | S→C | wired | number present only on success |
@@ -531,7 +532,7 @@ family has is listed unwired, with its handler VA and its reason, in
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
-| `0x30D5` | QuestJournalUpdate | S→C | wired | `u8 kind` + `u32 quest`, then for kinds 1 and 2 the quest's record, the one an active quest in `0x3013` has behind its id: two `u8`, a type byte, and behind it `0x04` → `u32` time (`0xFFFFFFFF` = no timer), `0x08` → `u8` state, `0x10` → counted objectives (`u8` id, `u8` enabled, key string, `u8` counter count and that many `u32`, none at `0xFF`), `0x40` → counted `u32` NPC ref ids. Kind 1 adds, 2 changes (the quest must be active), 3 and 4 take the quest out and put its id on the completed list; any other kind carries nothing. `[V original handler]`; **no captured frame exists** in any dump tree, the record's layout stands on the `0x3013` captures (765 records). The quest journal applies it (`QuestJournal::apply_update`) |
+| `0x30D5` | QuestJournalUpdate | S→C | wired | `u8 kind` + `u32 quest`, then for kinds 1 and 2 the quest's record, the one an active quest in `0x3013` has behind its id: two `u8`, a type byte, and behind it `0x04` → `u32` time left, packed like the clock of `0x34BE`: its day, hour and minute say how many are left (`0xFFFFFFFF` = no limit) `[F OpenVSRO, e404152d5]`, `0x08` → `u8` state, `0x10` → counted objectives (`u8` id, `u8` enabled, key string, `u8` counter count and that many `u32`, none at `0xFF`), `0x40` → counted `u32` NPC ref ids. Kind 1 adds, 2 changes (the quest must be active; only the blocks that changed are sent, and the rest of the quest stays `[F OpenVSRO, e404152d5]`), 3 and 4 take the quest out and put its id on the completed list; any other kind carries nothing. `[V original handler]`; **no captured frame exists** in any dump tree, the record's layout stands on the `0x3013` captures (765 records). The quest journal applies it (`QuestJournal::apply_update`) |
 | `0x30D6` | QuestMarkAdd | S→C | wired | 24 bytes; `mark_id` is a server pool handle, and the four trailing `u32`s are the target's spawn record — `x`/`y`/`z` truncated plus its `unique_id`, joined against `0x3019` over 294 captured bodies (2026-10-23). A **quest id** is not in the body, and [U] by measurement rather than by omission: no quest table in the player's data names an NPC, CHARACTER_DATA's `quest_type`-`0x40` NPC list covers 1 of the 8 captured targets and maps it to two quests, and `0x30D5` has no captured frame. Resolve by decompiling `008811e0` — see `packets/src/agent/quest.rs` |
 | `0x30D7` | QuestMarkRemove | S→C | wired | whole body is a `mark_id` an earlier `0x30D6` introduced — the capture proves the pairing |
 
@@ -622,22 +623,25 @@ implemented from the binaries alone — CAPTURE_LIST F5/F8/F9.
 |---|---|---|---|---|
 | `0x30C8` | PetData | S→C | experimental | header only; the tail layout is chosen by the model's `tid4`, which is not in the body — read through `PetData::body` |
 | `0x30C9` | PetUpdate | S→C | experimental | all seven arms modelled (`PetUpdatePayload`). Arm 3 is `{i64 exp_delta, u32 source_uid}` — **signed**, a death subtracts. Arm 2's item records need the itemdata resolver, so they are read through `PetUpdate::bag_items` |
+| `0x30CA` | PetStateUpdate | S→C | experimental | `{u32 uid, u8 mask}`, then one byte for each set mask bit (bit 0, bit 1); what the bytes mean is [U] |
 | `0x30E7` | StuckDistanceWarning | S→C | wired | one reason byte; not COS-only (1 = job trade cart, 2 = quest monster). The distances the original prints are its own literals |
 | `0xB0C5` | PetActionResponse | S→C | experimental | 0x70C5 ack. The error code sits **between** the action echo and the uid, so the uid's offset moves with `result`; `item_gid` only on action 8 |
 | `0xB0C6` | PetTerminateResponse | S→C | wired | success body empty; the guard is `result != 1`, not `== 2` |
+| `0xB0C7` | PetUnknownResponse | S→C | experimental | 0x70C7 ack: `result` 1 + `u8`, 2 + `u16` COS error code, otherwise empty; purpose [U] |
 | `0xB0CB` | PetPlayerMounted | S→C | experimental | mount/dismount ack. `riding_unique_id` is **unconditional** — a dismount is 10 bytes, and gating it on `is_mounting` (an xBot error) consumed 6 |
 | `0xB116` | PetUnsummonResponse | S→C | wired | success body empty; COS error category `0x0C` |
 | `0xB117` | PetRenameResponse | S→C | wired | success body empty — the new name arrives as `0x30C9` arm 5, so nothing is applied optimistically |
 | `0xB420` | PetSettingsChangeResponse | S→C | experimental | `settings` is present on **both** `settings_type` arms (1 = gold pet, 2 = cash pet), not just type 1 |
 | `0x70C5` | PetActionRequest | C→S | experimental | three builder shapes: `Movement`, `Turn` (`u16` heading), and the 9-byte `Attack`/`ItemPickUp`. Actions 2 and 8 are [V] from the server's own writer; `Follow` (9) is **[S]** from Hyperbot — 0xB0C5 echoes the action byte, which is what will settle it. Unknown codes keep a raw tail |
 | `0x70C6` | PetTerminateRequest | C→S | wired | `{u32}`. Distinct from unsummon |
+| `0x70C7` | PetUnknownRequest | C→S | experimental | `{u32, u8}` from the original builder; purpose [U] |
 | `0x70CB` | PetMountRequest | C→S | wired | `{u8 mount_state, u32 cos_unique_id}` — **byte first**. Previously wired as a `[U]` 4-byte guess, which was wrong in both width and order; `packet_dump/c2s/0x70cb.log` recorded those probes |
 | `0x7116` | PetUnsummonRequest | C→S | wired | `{u32}` |
 | `0x7117` | PetRenameRequest | C→S | wired | `{u32, string}` (`IFCOSInfo.cpp`) |
 | `0x7420` | PetSettingsChangeRequest | C→S | wired | shape from the vSRO server's own reader (`u32, u8, u32`), not from a client builder |
 
-Deliberately **not** wired: `0x30CA` and `0xB0C7` have [V] layouts but [U]
-semantics, so nothing could drive them honestly; `0x70C0`/`0x70C7` likewise.
+`0x30CA`, `0x70C7` and `0xB0C7` decode, but nothing uses them: their layouts are
+[V], what they mean is [U]. `0x70C0` stays unwired for the same reason.
 `0x706C CLIENT_PET_DESTROY` shares its number with `PartyMatchListRequest` above,
 and one opcode maps to one type.
 

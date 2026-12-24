@@ -6,15 +6,16 @@ use crossbeam::channel::{Receiver, TryRecvError};
 use mac_address::get_mac_address;
 
 use packets::agent::{describe_agent_auth_error, AgentLoginRequest, AgentLoginResponse};
+use packets::identity::Service;
 use packets::login::{LoginFailure, LoginRequest, LoginResponse};
-use packets::Packet;
 
-use crate::net::connection::{PendingConnection, SilkroadConnection};
+use crate::net::connection::{GatewayConnection, PendingConnection, SilkroadConnection};
+use crate::net::out::NetOut;
 use crate::plugins::config::division::DivisionInfo;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::net::agent::AgentConnectionBundle;
 use crate::plugins::net::gateway::systems::init_gateway_service;
-use crate::plugins::net::gateway::{GatewayConnection, GatewayConnectionStatus};
+use crate::plugins::net::gateway::GatewayConnectionStatus;
 use crate::plugins::net::plugin::{networking_enabled, NetworkState};
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::ClientUiStrings;
@@ -82,7 +83,7 @@ pub fn on_connect_activate(
     pw_query: Query<&EditableText, With<PwInput>>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     selected_shard: Res<SelectedShardV2>,
-    gateway_query: Query<&SilkroadConnection, With<GatewayConnection>>,
+    out: NetOut,
     assets: Res<IntroV2Assets>,
     division: Res<DivisionInfo>,
     options: Res<GameOptions>,
@@ -105,7 +106,7 @@ pub fn on_connect_activate(
     // here: `init_gateway_service` runs on entering this screen. So the click
     // starts it again. It returns early while a connection or a connect in
     // flight exists, and it is gated like its `OnEnter` call in `mod.rs`.
-    let Ok(connection) = gateway_query.single() else {
+    if !out.connected(Service::Gateway) {
         info_text_writer.write(InfoTextV2Update(
             ui_strings.get_message_or(GATEWAY_ENDED_KEY, GATEWAY_ENDED_FALLBACK),
         ));
@@ -113,7 +114,7 @@ pub fn on_connect_activate(
             commands.run_system_cached(init_gateway_service);
         }
         return;
-    };
+    }
 
     let Some(shard_id) = selected_shard.0 else {
         info_text_writer.write(InfoTextV2Update(SELECT_A_SERVER_FIRST.to_string()));
@@ -140,17 +141,12 @@ pub fn on_connect_activate(
         "...Requesting user confirmation...",
     )));
 
-    let frame = Packet::from(LoginRequest {
+    out.send(LoginRequest {
         content_id: division.content_id,
         username,
         password,
         shard_id,
-    })
-    .into();
-
-    if let Err(e) = connection.get_sender().send(frame) {
-        error!("failed to send frame: {}", e.0);
-    }
+    });
 }
 
 /// Surfaces an asynchronous gateway connect failure as intro info text. Because
@@ -266,7 +262,7 @@ pub fn on_gateway_login_response(
 /// An agent-server handoff in flight: the connect + handshake and the MAC lookup
 /// both run on worker threads, and [`poll_agent_login`] sends the
 /// [`AgentLoginRequest`] once both have delivered. Kept on its own entity rather
-/// than on an [`AgentConnection`](crate::plugins::net::agent::AgentConnection)
+/// than on an [`AgentConnection`](crate::net::connection::AgentConnection)
 /// so nothing that queries agent connections ever sees one without its socket.
 #[derive(Component)]
 pub struct PendingAgentLogin {
@@ -332,17 +328,13 @@ pub fn poll_agent_login(
             }
         };
         network_state.agent = true;
-        let frame = Packet::from(AgentLoginRequest {
+        let conn = conn.opening_with(AgentLoginRequest {
             token: login.token,
             username: std::mem::take(&mut login.username),
             password: std::mem::take(&mut login.password),
             content_id: login.content_id,
             mac_address: login.mac_address.unwrap_or([0; 6]),
-        })
-        .into();
-        if let Err(e) = conn.get_sender().send(frame) {
-            error!("failed to send frame: {}", e.0);
-        }
+        });
         commands.spawn(AgentConnectionBundle::new(conn));
     }
 }
@@ -431,12 +423,10 @@ mod login_deadend_test {
 
 #[cfg(test)]
 mod connect_click_test {
-    use std::net::{TcpListener, TcpStream};
-    use std::sync::{Arc, Mutex, RwLock};
+    use std::net::TcpStream;
 
     use bevy::ecs::message::Messages;
     use packets::login::CustomError;
-    use sro_net::security::SilkroadSecurityState;
 
     use super::*;
 
@@ -481,31 +471,11 @@ mod connect_click_test {
         (app, connect)
     }
 
-    /// A gateway whose connection is live as far as the click can tell: a
-    /// loopback socket nobody reads, and the channels `establish` makes. The
-    /// listener is handed back so the peer stays open while the test runs.
-    fn spawn_live_gateway(world: &mut World) -> (Entity, TcpListener) {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
-        let stream = TcpStream::connect(listener.local_addr().expect("listener addr"))
-            .expect("connect to the loopback listener");
-        let (i_sender, i_receiver) = crossbeam::channel::unbounded();
-        let (o_sender, o_receiver) = crossbeam::channel::unbounded();
-        let (dc_sender, dc_receiver) = crossbeam::channel::bounded(1);
-        let connection = SilkroadConnection {
-            security: Arc::new(RwLock::new(SilkroadSecurityState::new())),
-            i_receiver,
-            i_sender,
-            o_receiver,
-            o_sender,
-            dc_receiver,
-            dc_sender,
-            stream: Arc::new(Mutex::new(stream)),
-            read_buf: Vec::new(),
-            write_buf: Vec::new(),
-            peer: String::new(),
-            response_lock: Default::default(),
-        };
-        (world.spawn((connection, GatewayConnection)).id(), listener)
+    /// A gateway whose connection is live as far as the click can tell. The
+    /// peer is handed back so it stays open while the test runs.
+    fn spawn_live_gateway(world: &mut World) -> (Entity, TcpStream) {
+        let (connection, peer) = SilkroadConnection::loopback();
+        (world.spawn((connection, GatewayConnection)).id(), peer)
     }
 
     /// Clicks Connect and applies what the observer queued.
@@ -590,9 +560,9 @@ mod connect_click_test {
             .world()
             .get::<SilkroadConnection>(gateway)
             .expect("the gateway is still live")
-            .o_receiver
-            .try_recv();
-        assert!(sent.is_ok(), "the login request was not sent");
+            .queued();
+        assert_eq!(sent.len(), 1, "the login request was not sent");
+        assert_eq!(sent[0].0, 0x6102);
     }
 
     /// An answer that is neither a session nor an error used to take the client
