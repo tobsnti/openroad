@@ -127,7 +127,7 @@ fn take(world: &mut World, uid: u32, slot: u8) -> Result<(u32, u16, Use), u16> {
             return Err(ITEM_USE_ERROR_REUSE_DELAY);
         }
         (Some(kind), _) => Use::Potion(kind),
-        (None, Some(ms)) if player.scroll_due.is_none() => Use::Scroll(ms),
+        (None, Some(ms)) if !world.scroll_works(uid) => Use::Scroll(ms),
         _ => return Err(CANNOT_BE_USED),
     };
     let bag = &mut world.player_mut(uid).ok_or(NOT_IN_BAG)?.character.bag;

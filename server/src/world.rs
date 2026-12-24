@@ -32,7 +32,6 @@ use crate::outbox::{Frame, Outbox};
 use crate::recovery::{self, Cure};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
-use crate::scroll;
 use crate::sight;
 use crate::store::{AccountId, Changes, Character, Position, Storage, Store};
 use crate::tick::{fires, Stage, AI_STEPS, STEPS_PER_SECOND};
@@ -102,8 +101,7 @@ pub struct Player {
     pub rising: bool,
     /// The step its untouchability after rising ends.
     pub untouchable_until: Option<u64>,
-    /// The step its working return scroll takes it to the return point
-    /// ([`crate::scroll`]).
+    /// The step its working return scroll takes it to the return point.
     pub scroll_due: Option<u64>,
     /// The step its own one-second timer started, the step it joined
     /// ([`crate::recovery`], [`World::beat_after`]).
@@ -813,7 +811,6 @@ impl World {
         ground::tend(self);
         death::tend(self);
         self.run_timers(Stage::World);
-        scroll::tend(self);
         recovery::tend(self);
         self.run_timers(Stage::Timers);
         if fires(self.step, AI_STEPS) {
@@ -879,7 +876,7 @@ impl World {
         self.uid(session).is_ok().then_some(session)
     }
 
-    /// Whether a return scroll works on the character `uid` ([`crate::scroll`]).
+    /// Whether a return scroll works on the character `uid`.
     pub(crate) fn scroll_works(&self, uid: u32) -> bool {
         let player = self.players.get(&uid);
         player.is_some_and(|p| p.scroll_due.is_some())
