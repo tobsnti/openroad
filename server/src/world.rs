@@ -174,6 +174,9 @@ pub struct World {
     /// Monsters by unique id, placed from the reference data and the bench's
     /// fixture at the start.
     monsters: BTreeMap<u32, Monster>,
+    /// Those that walk, so that a step looks at no other. One that was stopped
+    /// is still in it until the next step.
+    walking: BTreeSet<u32>,
     /// Items on the ground by unique id.
     ground: BTreeMap<u32, GroundItem>,
     /// The NPCs, monsters, gate buildings and items on the ground of each
@@ -218,6 +221,7 @@ impl World {
             npcs: BTreeMap::new(),
             gates: BTreeMap::new(),
             monsters: BTreeMap::new(),
+            walking: BTreeSet::new(),
             ground: BTreeMap::new(),
             placed_in: HashMap::new(),
             skipped_npc_rows: 0,
@@ -318,6 +322,7 @@ impl World {
         }
         let from = walk::in_world(at);
         monster.walk = Some(Walk { from, to, steps: 0 });
+        self.walking.insert(uid);
         let (region, local) = walk::in_region(to);
         let answer = MovementResponse {
             unique_id: uid,
@@ -792,18 +797,19 @@ impl World {
             sight::update(self, uid);
         }
         let mut crossed = Vec::new();
-        let walking = self.monsters.iter_mut().filter(|(_, m)| m.walk.is_some());
-        for (uid, monster) in walking {
+        self.walking.retain(|uid| {
+            let Some(monster) = self.monsters.get_mut(uid) else {
+                return false;
+            };
             let from = monster.position.region;
-            let speed = self
-                .refdata
-                .monster(monster.ref_id)
-                .map_or(0.0, |d| d.walk_speed);
+            let data = self.refdata.monster(monster.ref_id);
+            let speed = data.map_or(0.0, |d| d.walk_speed);
             walk::advance(&mut monster.walk, speed, &mut monster.position);
             if monster.position.region != from {
                 crossed.push((*uid, from));
             }
-        }
+            monster.walk.is_some()
+        });
         for (uid, from) in crossed {
             sight::monster_crossed(self, uid, from);
         }

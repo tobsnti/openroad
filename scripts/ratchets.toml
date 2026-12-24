@@ -105,7 +105,7 @@ name = "felder_in_welt"
 gruppe = "server"
 glob = "server/src/world.rs"
 regex = '^    (?:pub(?:\([a-z]+\))? )?[a-z_]+: .+,$'
-grenze = 40
+grenze = 39
 ziel = 40
 herkunft = "PLAN M2.2 (darf nicht steigen); ADR 0015 Nr. 3"
 pflanze = { datei = "server/src/world.rs", zeile = "    pub logout: Option<u8>," }
