@@ -536,7 +536,7 @@ mod test {
 1\t2000\tInterface\t0\t1\t\tSRO_GGW_MENU_IF\n\
 1\t2001\tThe HUD\t1\t2000\tSRO_GGW_IF_1\tSRO_GGW_MENU_IF_1\n\
 0\t3000\tCut category\t0\t0\t\tSRO_GGW_MENU_CUT\n";
-        GuideIndex::parse(content).nodes
+        GuideIndex::parse(content).unwrap().nodes
     }
 
     /// Collapsed, the drawer is exactly the enabled categories in file order.

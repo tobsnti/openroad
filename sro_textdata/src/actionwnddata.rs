@@ -29,15 +29,16 @@
 //!    runtime source of truth for what a slot *is* is this file, and the
 //!    layout's `CommandID` values are stale authoring residue.
 
+use crate::{LoadError, Row, Table};
+
 /// One authored action-window command.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["actionwnddata.txt"], columns = 7)]
 pub struct ActionCommand {
     /// The `CommandID` the original sends for this action.
     pub command_id: u32,
-    /// `false` for the three `//`-commented rows — kept, because they are the
-    /// only record of what the holes in the id run were.
-    pub live: bool,
     /// textuisystem key for the tooltip/label.
+    #[row(skip = 2)]
     pub text_key: String,
     /// Icon path, media-relative (`icon/action/…`, backslashes normalized).
     pub icon: String,
@@ -51,36 +52,22 @@ pub struct ActionCommand {
 pub struct ActionWndData(pub Vec<ActionCommand>);
 
 impl ActionWndData {
-    pub fn parse(content: &str) -> Self {
-        let rows = content
-            .lines()
-            .filter_map(|line| {
-                let fields: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
-                if fields.len() < 7 {
-                    return None;
-                }
-                let id = fields[0].trim().trim_start_matches('\u{feff}');
-                let live = !id.starts_with("//");
-                let command_id = id.trim_start_matches('/').parse::<u32>().ok()?;
-                Some(ActionCommand {
-                    command_id,
-                    live,
-                    text_key: fields[3].trim().to_string(),
-                    icon: fields[4].trim().replace('\\', "/"),
-                    group: fields[5].trim().parse().ok()?,
-                    slot: fields[6].trim().parse().ok()?,
-                })
-            })
-            .collect();
-        Self(rows)
+    /// The live rows; the `//`-commented ones are no rows.
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
+        let mut rows = Table::<ActionCommand>::parse(content)?.into_rows();
+        for row in &mut rows {
+            row.text_key = row.text_key.trim().to_owned();
+            row.icon = row.icon.trim().replace('\\', "/");
+        }
+        Ok(Self(rows))
     }
 
-    /// The live command occupying `index` of `group`, if any. Commented-out
-    /// rows are skipped: their slot is taken by the live row that follows.
+    /// The command occupying `index` of `group`, if any. A commented-out
+    /// row's slot is taken by the live row that follows.
     pub fn slot(&self, group: u8, index: u8) -> Option<&ActionCommand> {
         self.0
             .iter()
-            .find(|row| row.live && row.group == group && row.slot == index)
+            .find(|row| row.group == group && row.slot == index)
     }
 }
 
@@ -94,34 +81,26 @@ mod test {
                            //1005\t1\t자동선택\tUIIT_CTL_AUTOSELECT_TT\ticon\\action\\icon_cha_autotarget.ddj\t1\t5\r\n\
                            1006\t1\t교환\tUIIT_CTL_EXCHANGE_TT\ticon\\action\\icon_cha_exchange.ddj\t1\t5\r\n\
                            4000\t1\t인사\tUIIT_CTL_EMOT_GREETING_TT\ticon\\action\\emot_act_greeting.ddj\t4\t0\r\n\
-                           5000\t1\tCOS애교\tUIIT_STT_COSNEWUI_CHARMS\ticon\\action\\cos_cmd_charm.ddj\t4\t7\r\n\
-                           garbage";
+                           5000\t1\tCOS애교\tUIIT_STT_COSNEWUI_CHARMS\ticon\\action\\cos_cmd_charm.ddj\t4\t7\r\n";
 
     #[test]
-    fn parses_action_commands_and_keeps_the_commented_rows() {
-        let table = ActionWndData::parse(FIXTURE);
-        assert_eq!(table.0.len(), 5, "the trailing garbage line is dropped");
+    fn parses_action_commands_without_the_commented_rows() {
+        let table = ActionWndData::parse(FIXTURE).unwrap();
+        assert_eq!(table.0.len(), 4, "the commented 1005 is no row");
 
         let sit = &table.0[0];
         assert_eq!(sit.command_id, 1000);
-        assert!(sit.live);
         assert_eq!(sit.text_key, "UIIT_CTL_TOG_SIT_STAND_TT");
         // backslashes are normalized so the path can be joined to media://
         assert_eq!(sit.icon, "icon/action/icon_cha_sit.ddj");
         assert_eq!((sit.group, sit.slot), (1, 0));
-
-        // 1005 is commented out and 1006 reuses its slot — the reason the live
-        // control indices are gapless while the ids are not.
-        assert!(!table.0[1].live);
-        assert_eq!(table.0[1].command_id, 1005);
-        assert_eq!(table.0[1].slot, table.0[2].slot);
     }
 
-    /// A slot resolves to the LIVE row, never to the commented-out one that
-    /// shares its index, and the two groups do not bleed into each other.
+    /// 1006 sits on the slot the commented 1005 had, and the two groups do
+    /// not bleed into each other.
     #[test]
-    fn slot_lookup_skips_commented_rows_and_is_group_local() {
-        let table = ActionWndData::parse(FIXTURE);
+    fn slot_lookup_is_group_local() {
+        let table = ActionWndData::parse(FIXTURE).unwrap();
         assert_eq!(table.slot(1, 5).map(|c| c.command_id), Some(1006));
         assert_eq!(table.slot(1, 0).map(|c| c.command_id), Some(1000));
         // group 4 index 0 is the greeting emote, not the control at index 0

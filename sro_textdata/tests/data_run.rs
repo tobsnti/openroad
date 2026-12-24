@@ -1,7 +1,8 @@
 //! The run over the whole `textdata` folder (C-BESCHLUSS E-06): every file
 //! decodes, every line splits, and each table with a row type loads whole,
 //! its rows as wide as the type says; the tables a user exports from the
-//! server's database only where they are there. It prints a data stamp: date,
+//! server's database only where they are there. `DungeonRow` is not in it: its
+//! file is `Data.pk2:dungeon/dungeoninfo.txt`. It prints a data stamp: date,
 //! commit, folder, files, rows, errors and time. Without
 //! `OPENROAD_TEXTDATA_DIR` it says so and checks nothing.
 //!
@@ -11,19 +12,29 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use sro_textdata::actionwnddata::ActionCommand;
 use sro_textdata::characterdata::CharacterDataRow;
+use sro_textdata::collectionbook::{CollectionItem, CollectionTheme};
+use sro_textdata::gameguide::GuideRow;
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::leveldata::Level;
+use sro_textdata::magicoption::MagicOptionRow;
+use sro_textdata::magicoptionassign::MagicOptionAssignRow;
+use sro_textdata::mallmenu::{MallDivision, MallTab};
+use sro_textdata::masterydata::MasteryRow;
 use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefTactics};
+use sro_textdata::npcchat::NpcChatRow;
 use sro_textdata::npcpos::NpcPos;
+use sro_textdata::optionalteleport::OptionalTeleport;
 use sro_textdata::shops::{
     PackageItemRow, PackagePriceRow, ShopGoodsRow, ShopGroupRow, ShopGroupStoreRow, ShopTabRow,
     StoreTabGroupRow,
 };
-use sro_textdata::siegefortress::Fortress;
+use sro_textdata::siegefortress::{BattleRank, Fortress};
 use sro_textdata::skilldata::SkillDataRow;
 use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
 use sro_textdata::teleportbuilding::GateBuildingRow;
+use sro_textdata::text::TextRow;
 use sro_textdata::{decode_textdata, Fields, Row, Table};
 
 /// The header of the skilldata the game ships encrypted: no text to decode.
@@ -82,6 +93,19 @@ fn every_textdata_file_reads() {
         check::<ShopGoodsRow>,
         check::<PackageItemRow>,
         check::<PackagePriceRow>,
+        check::<TextRow>,
+        check::<NpcChatRow>,
+        check::<OptionalTeleport>,
+        check::<ActionCommand>,
+        check::<MasteryRow>,
+        check::<MagicOptionRow>,
+        check::<MagicOptionAssignRow>,
+        check::<MallTab>,
+        check::<MallDivision>,
+        check::<CollectionTheme>,
+        check::<CollectionItem>,
+        check::<GuideRow>,
+        check::<BattleRank>,
     ];
     if dir.join(RefNest::FILES[0]).exists() {
         tables.extend([check::<RefNest>, check::<RefHive>, check::<RefTactics>]);
@@ -118,19 +142,20 @@ fn is_row(line: &str) -> bool {
     !line.trim().is_empty() && !line.starts_with("//")
 }
 
-/// The table loads whole, and each of its rows is `R::COLUMNS` wide; a
-/// trailing tab adds one empty column.
+/// The table loads whole, and none of its rows has a filled column past
+/// `R::COLUMNS`; a row that ends early fails the load where a field misses.
 fn check<R: Row>(dir: &Path, errors: &mut Vec<String>) {
     if let Err(error) = Table::<R>::load(dir) {
         errors.push(error.to_string());
     }
     for file in R::FILES {
         let text = decode_textdata(&std::fs::read(dir.join(file)).unwrap_or_default());
-        for (at, line) in text.lines().enumerate().filter(|(_, line)| is_row(line)) {
-            let width = Fields::new(line).len();
-            let trailing = line.ends_with('\t') && width == R::COLUMNS + 1;
-            if width != R::COLUMNS && !trailing {
-                let line = at + 1;
+        for (line, row) in Table::<R>::row_lines(&text) {
+            let mut fields = Fields::new(row);
+            let width = fields.len();
+            fields.skip(R::COLUMNS);
+            let filled = |_| matches!(fields.read::<Option<String>>(), Ok(Some(_)));
+            if (R::COLUMNS..width).any(filled) {
                 errors.push(format!(
                     "{file}:{line}: {width} columns, the row type has {}",
                     R::COLUMNS

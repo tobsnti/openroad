@@ -1,7 +1,9 @@
 //! `#[derive(Row)]` for `sro_textdata::Row`: the fields read the columns of a
 //! table line in the order they are declared, so a row type is the one place
 //! its columns are named. The struct names its files and its width
-//! (`#[row(files = [..], columns = n, service)]`); a field may skip unread
+//! (`#[row(files = [..], columns = n, service)]`, and `section = ".."` for a
+//! table in one `#section` of its file, `block_comments` where its file has
+//! `/* .. */` comments); a field may skip unread
 //! columns before it (`skip = n`), read through a function (`with = path`,
 //! `fn(&str) -> Option<T>`) or be the table's key (`key`, a type `Into<u32>`).
 //! An array field reads as many columns as it is long. Reading more columns
@@ -17,6 +19,8 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream> {
     let mut files = Vec::new();
     let mut columns: Option<LitInt> = None;
     let mut service = false;
+    let mut section: Option<LitStr> = None;
+    let mut block_comments = false;
     for attr in input.attrs.iter().filter(|a| a.path().is_ident("row")) {
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("files") {
@@ -28,8 +32,14 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream> {
                 columns = Some(meta.value()?.parse()?);
             } else if meta.path.is_ident("service") {
                 service = true;
+            } else if meta.path.is_ident("section") {
+                section = Some(meta.value()?.parse()?);
+            } else if meta.path.is_ident("block_comments") {
+                block_comments = true;
             } else {
-                return Err(meta.error("expected `files`, `columns` or `service`"));
+                return Err(meta.error(
+                    "expected `files`, `columns`, `service`, `section` or `block_comments`",
+                ));
             }
             Ok(())
         })?;
@@ -117,12 +127,18 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream> {
             }
         }
     });
+    let section = match section {
+        Some(name) => quote! { ::core::option::Option::Some(#name) },
+        None => quote! { ::core::option::Option::None },
+    };
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     Ok(quote! {
         impl #impl_generics ::sro_textdata::Row for #ident #ty_generics #where_clause {
             const FILES: &'static [&'static str] = &[#(#files),*];
             const COLUMNS: usize = #width;
             const SERVICE: bool = #service;
+            const SECTION: ::core::option::Option<&'static str> = #section;
+            const BLOCK_COMMENTS: bool = #block_comments;
 
             fn parse(
                 __fields: &mut ::sro_textdata::Fields<'_>,

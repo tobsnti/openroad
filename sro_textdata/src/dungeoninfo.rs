@@ -6,6 +6,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::{LoadError, Row, Table};
+
 #[derive(Debug, Clone)]
 pub struct DungeonEntry {
     pub id: u16,
@@ -34,13 +36,21 @@ impl DungeonEntry {
 pub struct DungeonInfo(pub BTreeMap<u16, DungeonEntry>);
 
 impl DungeonInfo {
-    pub fn parse(content: &str) -> Self {
-        let map = content
-            .lines()
-            .filter_map(parse_line)
-            .map(|e| (e.id, e))
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
+        let rows = Table::<DungeonRow>::parse(content)?.into_rows();
+        let map = rows
+            .into_iter()
+            .filter_map(|row| {
+                let dof_path = row.dof_path.trim().trim_matches('"');
+                let entry = DungeonEntry {
+                    id: row.id,
+                    region_id: 0x8000 | row.id,
+                    dof_path: dof_path.to_owned(),
+                };
+                (!dof_path.is_empty()).then_some((row.id, entry))
+            })
             .collect();
-        DungeonInfo(map)
+        Ok(DungeonInfo(map))
     }
 
     pub fn by_region(&self, region_id: u16) -> Option<&DungeonEntry> {
@@ -52,21 +62,13 @@ impl DungeonInfo {
     }
 }
 
-fn parse_line(line: &str) -> Option<DungeonEntry> {
-    let fields: Vec<&str> = line.split('\t').collect();
-    if *fields.first()? != "1" {
-        return None;
-    }
-    let id = fields.get(1)?.trim().parse::<u16>().ok()?;
-    let dof_path = fields.get(2)?.trim().trim_matches('"');
-    if dof_path.is_empty() {
-        return None;
-    }
-    Some(DungeonEntry {
-        id,
-        region_id: 0x8000 | id,
-        dof_path: dof_path.to_string(),
-    })
+/// A row of `Data.pk2:dungeon/dungeoninfo.txt`. Not the two-column
+/// `dungeoninfo.txt` of the textdata folder, which has no service column.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["dungeon/dungeoninfo.txt"], columns = 3, service)]
+pub struct DungeonRow {
+    pub id: u16,
+    pub dof_path: String,
 }
 
 #[cfg(test)]
@@ -77,9 +79,8 @@ mod test {
     fn parses_rows() {
         let content = "1\t1\t\"Dungeon\\wchina\\Dunhwang_Cv.dof\"\r\n\
                        1\t7\t\"Dungeon\\china\\jinsi_floor01.dof\"\r\n\
-                       0\t9\t\"Dungeon\\wchina\\event.dof\"\r\n\
-                       malformed";
-        let info = DungeonInfo::parse(content);
+                       0\t9\t\"Dungeon\\wchina\\event.dof\"\r\n";
+        let info = DungeonInfo::parse(content).unwrap();
         assert_eq!(info.0.len(), 2);
 
         let dh = info.by_region(0x8001).unwrap();

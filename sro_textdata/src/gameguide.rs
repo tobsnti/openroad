@@ -18,6 +18,8 @@
 
 use std::collections::HashMap;
 
+use crate::{LoadError, Row, Table};
+
 /// What a row is, and the id it relates to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GuideKind {
@@ -60,6 +62,20 @@ pub struct ChildCountMismatch {
     pub actual: u32,
 }
 
+/// A row of `gameguidedata.txt`; column 3 is `0` for a category and `1` for
+/// a leaf.
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["gameguidedata.txt"], columns = 7)]
+pub struct GuideRow {
+    pub enabled: bool,
+    pub id: u32,
+    pub title: String,
+    pub leaf: bool,
+    pub column4: u32,
+    pub body_key: String,
+    pub menu_key: String,
+}
+
 /// The body/menu columns are empty on rows that carry no string key; anything
 /// else is passed through verbatim rather than filtered against a guessed set
 /// of placeholder spellings.
@@ -69,44 +85,27 @@ fn optional_key(field: &str) -> Option<String> {
 }
 
 impl GuideIndex {
-    /// Parse the tab-separated file content (already decoded from UTF-16).
-    /// Rows that are ragged, unparsable or carry an unknown depth are skipped
-    /// rather than fatal: this is user-supplied PK2 data.
-    pub fn parse(content: &str) -> Self {
-        let mut nodes = Vec::new();
-        for line in content.lines() {
-            let fields: Vec<&str> = line.split('\t').collect();
-            if fields.len() < 7 {
-                continue;
-            }
-            let enabled = match fields[0].trim().trim_start_matches('\u{feff}') {
-                "1" => true,
-                "0" => false,
-                _ => continue,
-            };
-            let Ok(id) = fields[1].trim().parse::<u32>() else {
-                continue;
-            };
-            let Ok(column4) = fields[4].trim().parse::<u32>() else {
-                continue;
-            };
-            let kind = match fields[3].trim() {
-                "0" => GuideKind::Category {
-                    stated_children: column4,
-                },
-                "1" => GuideKind::Leaf { parent: column4 },
-                _ => continue,
-            };
-            nodes.push(GuideNode {
-                enabled,
-                id,
-                title: fields[2].trim().to_string(),
-                kind,
-                body_key: optional_key(fields[5]),
-                menu_key: optional_key(fields[6]),
-            });
-        }
-        Self { nodes }
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
+        let rows = Table::<GuideRow>::parse(content)?.into_rows();
+        let nodes = rows.into_iter().map(|row| GuideNode {
+            enabled: row.enabled,
+            id: row.id,
+            title: row.title.trim().to_owned(),
+            kind: if row.leaf {
+                GuideKind::Leaf {
+                    parent: row.column4,
+                }
+            } else {
+                GuideKind::Category {
+                    stated_children: row.column4,
+                }
+            },
+            body_key: optional_key(&row.body_key),
+            menu_key: optional_key(&row.menu_key),
+        });
+        Ok(Self {
+            nodes: nodes.collect(),
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -157,7 +156,7 @@ impl GuideIndex {
 mod test {
     use super::*;
 
-    /// Two categories, five leaves, one disabled row, one ragged line. The
+    /// Two categories, four leaves, one of them disabled. The
     /// second category states 2 children but only one leaf points at it —
     /// the shape of the six v1.188 exceptions.
     const FIXTURE: &str = "1\t1000\t플레이가이드\t0\t3\t\tSRO_GGW_MENU_PLAY\r\n\
@@ -165,13 +164,12 @@ mod test {
                            1\t1002\tInterface\t1\t1000\tSRO_GGW_PG_UI\tSRO_GGW_MENU_PG_UI\r\n\
                            0\t1003\tDisabled page\t1\t1000\tSRO_GGW_PG_OFF\tSRO_GGW_MENU_PG_OFF\r\n\
                            1\t7000\t연금술\t0\t2\t\tSRO_GGW_MENU_ALCHEMY\r\n\
-                           1\t7001\tAlchemy\t1\t7000\tSRO_GGW_PG_ALCHEMY\tSRO_GGW_MENU_PG_ALCHEMY\r\n\
-                           ragged\trow";
+                           1\t7001\tAlchemy\t1\t7000\tSRO_GGW_PG_ALCHEMY\tSRO_GGW_MENU_PG_ALCHEMY\r\n";
 
     #[test]
     fn parses_categories_and_leaves() {
-        let index = GuideIndex::parse(FIXTURE);
-        assert_eq!(index.nodes.len(), 6, "the ragged row is skipped, not fatal");
+        let index = GuideIndex::parse(FIXTURE).unwrap();
+        assert_eq!(index.nodes.len(), 6);
         assert_eq!(index.categories().count(), 2);
         assert_eq!(
             index.nodes[0].kind,
@@ -194,7 +192,7 @@ mod test {
     /// rest of the authored guide must be a data decision.
     #[test]
     fn disabled_rows_are_kept_and_marked() {
-        let index = GuideIndex::parse(FIXTURE);
+        let index = GuideIndex::parse(FIXTURE).unwrap();
         let disabled: Vec<&GuideNode> = index.nodes.iter().filter(|n| !n.enabled).collect();
         assert_eq!(disabled.len(), 1);
         assert_eq!(disabled[0].id, 1003);
@@ -207,7 +205,7 @@ mod test {
     /// of the 44 categories.
     #[test]
     fn the_child_count_is_a_checksum_not_the_tree() {
-        let index = GuideIndex::parse(FIXTURE);
+        let index = GuideIndex::parse(FIXTURE).unwrap();
         assert_eq!(index.children_of(7000).count(), 1);
         assert_eq!(
             index.child_count_mismatches(),

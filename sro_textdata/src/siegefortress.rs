@@ -11,8 +11,13 @@
 //! The file ships no header, so its six numeric middle columns are carried
 //! verbatim; the sibling `siegefortressreward.txt` is the only table in this
 //! family that names its own columns, and it names different ones.
+//!
+//! `siegefortressbattlerank.txt` is here too: the client reads the ladder
+//! behind the rank byte of `0x385F` from it.
 
-use crate::Row;
+use std::collections::BTreeMap;
+
+use crate::{LoadError, Row, Table};
 
 /// One row of `siegefortress.txt`, a `Table` keyed by the id `0x385F`
 /// carries (column 1).
@@ -40,10 +45,47 @@ pub struct Fortress {
     pub official_codename: String,
 }
 
+/// One row of `siegefortressbattlerank.txt`: six ranks with a rising point
+/// threshold (45, 75, 135, 210, 300, 450) and an icon each — the ladder behind
+/// the rank byte of `0x385F`.
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["siegefortressbattlerank.txt"], columns = 6, service)]
+pub struct BattleRank {
+    /// 1..=6 in this drop.
+    #[row(key)]
+    pub rank: u8,
+    /// Points at which the rank is reached: 45, 75, 135, 210, 300, 450.
+    #[row(skip = 1)]
+    pub points: u32,
+    /// `characterdata` id of the guard unit, **not** a text id — 21234..=21239
+    /// are `COS_GUARD_EU_BOW_01_116`..`_121` in `characterdata_25000.txt`.
+    pub guard_character_id: u32,
+    /// `etc\rank_centurion.ddj`. The file stem is the only English name this
+    /// drop carries for a rank.
+    pub icon: String,
+}
+
+/// Ordered by rank.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BattleRankTable(pub BTreeMap<u8, BattleRank>);
+
+impl BattleRankTable {
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
+        let rows = Table::<BattleRank>::parse(content)?.into_rows();
+        Ok(BattleRankTable(
+            rows.into_iter().map(|r| (r.rank, r)).collect(),
+        ))
+    }
+
+    /// The highest rank whose threshold `points` reaches, if any.
+    pub fn for_points(&self, points: u32) -> Option<&BattleRank> {
+        self.0.values().filter(|r| r.points <= points).next_back()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Table;
 
     /// Transcribed from the user's `textdata/siegefortress.txt`, tabs and all.
     /// The Korean column is replaced by `?` the way the file itself stores it
@@ -93,5 +135,44 @@ mod tests {
             error.to_string(),
             "siegefortress.txt:1: column 4 is missing"
         );
+    }
+
+    /// Transcribed from `textdata/siegefortressbattlerank.txt`.
+    const RANK_ROWS: &str = "1\t1\t???\t45\t21234\tetc\\rank_assault_soilder.ddj\t\n\
+         1\t2\t?????\t75\t21235\tetc\\rank_elite_assault_soilder.ddj\t\n\
+         1\t3\t????\t135\t21236\tetc\\rank_centurion.ddj\t\n\
+         1\t4\t????\t210\t21237\tetc\\rank_assault_leader.ddj\t\n\
+         1\t5\t?????\t300\t21238\tetc\\rank_elite_guard.ddj\t\n\
+         1\t6\t????\t450\t21239\tetc\\rank_combat_commander.ddj\t";
+
+    /// Six ranks, a rising threshold, and the fifth column read as what it
+    /// resolves to: a guard character id.
+    #[test]
+    fn the_rank_ladder_rises_and_its_fifth_column_is_a_character_id() {
+        let table = BattleRankTable::parse(RANK_ROWS).unwrap();
+        assert_eq!(
+            table.0.values().map(|r| r.points).collect::<Vec<_>>(),
+            vec![45, 75, 135, 210, 300, 450]
+        );
+        assert_eq!(
+            table
+                .0
+                .values()
+                .map(|r| r.guard_character_id)
+                .collect::<Vec<_>>(),
+            vec![21234, 21235, 21236, 21237, 21238, 21239]
+        );
+        assert_eq!(table.0[&3].icon, "etc\\rank_centurion.ddj");
+    }
+
+    /// Below the first threshold there is no rank at all — the ladder starts at
+    /// 45, so 44 points is not rank 1 by rounding down.
+    #[test]
+    fn points_below_the_first_threshold_have_no_rank() {
+        let table = BattleRankTable::parse(RANK_ROWS).unwrap();
+        assert!(table.for_points(44).is_none());
+        assert_eq!(table.for_points(45).unwrap().rank, 1);
+        assert_eq!(table.for_points(449).unwrap().rank, 5);
+        assert_eq!(table.for_points(1_000).unwrap().rank, 6);
     }
 }

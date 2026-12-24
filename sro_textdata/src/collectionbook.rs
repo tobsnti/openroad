@@ -25,14 +25,18 @@
 //! against `textdata_object.txt`, which openroad already loads as part of the
 //! `textdataname.txt` shard set.
 
+use crate::{LoadError, Row, Table};
+
 /// One collection theme (a page of the book).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["collectionbook_theme.txt"], columns = 7, service)]
 pub struct CollectionTheme {
     /// 1-based authored order.
     pub index: u32,
     /// `THEME_*` code — the identity the item rows join on.
     pub code: String,
     /// `SN_*` key of the theme's display name.
+    #[row(skip = 1)]
     pub name_key: String,
     /// `SN_*_TT_DESC` key of its description.
     pub desc_key: String,
@@ -41,12 +45,15 @@ pub struct CollectionTheme {
 }
 
 /// One talisman.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["collectionbook_item.txt"], columns = 8, service)]
 pub struct CollectionItem {
     pub code: String,
     /// `THEME_*` code this talisman belongs to.
+    #[row(skip = 1)]
     pub theme_code: String,
     /// **1-based** slot within the theme's grid.
+    #[row(skip = 1)]
     pub slot: u32,
     /// `SN_*_TT_DESC_STORY` key of the story text.
     pub story_key: String,
@@ -61,40 +68,13 @@ pub struct CollectionBookTable {
 }
 
 impl CollectionBookTable {
-    pub fn parse(themes: &str, items: &str) -> Self {
-        let themes = themes
-            .lines()
-            .filter_map(|line| {
-                let f: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
-                if f.len() < 7 || f[0].trim_start_matches('\u{feff}').trim() != "1" {
-                    return None;
-                }
-                Some(CollectionTheme {
-                    index: f[1].trim().parse().ok()?,
-                    code: f[2].trim().to_string(),
-                    name_key: f[4].trim().to_string(),
-                    desc_key: f[5].trim().to_string(),
-                    item_count: f[6].trim().parse().ok()?,
-                })
-            })
-            .collect();
-        let items = items
-            .lines()
-            .filter_map(|line| {
-                let f: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
-                if f.len() < 8 || f[0].trim_start_matches('\u{feff}').trim() != "1" {
-                    return None;
-                }
-                Some(CollectionItem {
-                    code: f[1].trim().to_string(),
-                    theme_code: f[3].trim().to_string(),
-                    slot: f[5].trim().parse().ok()?,
-                    story_key: f[6].trim().to_string(),
-                    icon: f[7].trim().replace('\\', "/"),
-                })
-            })
-            .collect();
-        Self { themes, items }
+    pub fn parse(themes: &str, items: &str) -> Result<Self, LoadError> {
+        let themes = Table::<CollectionTheme>::parse(themes)?.into_rows();
+        let mut items = Table::<CollectionItem>::parse(items)?.into_rows();
+        for item in &mut items {
+            item.icon = item.icon.trim().replace('\\', "/");
+        }
+        Ok(Self { themes, items })
     }
 
     /// The theme's items in authored slot order (1-based slots, so index 0 is
@@ -123,7 +103,7 @@ mod test {
 
     #[test]
     fn parses_themes_and_items_with_string_codes() {
-        let table = CollectionBookTable::parse(THEMES, ITEMS);
+        let table = CollectionBookTable::parse(THEMES, ITEMS).unwrap();
         assert_eq!(table.themes.len(), 2);
         assert_eq!(table.items.len(), 3);
 
@@ -143,7 +123,7 @@ mod test {
     /// stay a gap, or every talisman after it would show in the wrong cell.
     #[test]
     fn theme_items_are_placed_by_their_authored_slot() {
-        let table = CollectionBookTable::parse(THEMES, ITEMS);
+        let table = CollectionBookTable::parse(THEMES, ITEMS).unwrap();
         let slots = table.theme_items(&table.themes[0]);
         assert_eq!(slots.len(), 8);
         assert_eq!(

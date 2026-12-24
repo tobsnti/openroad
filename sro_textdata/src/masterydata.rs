@@ -10,6 +10,8 @@
 use std::collections::HashMap;
 use std::ops::Deref;
 
+use crate::{LoadError, Row, Table};
+
 /// One skillmasterydata.txt row.
 #[derive(Debug, Clone)]
 pub struct MasteryInfo {
@@ -65,6 +67,24 @@ impl Deref for MasteryData {
     }
 }
 
+/// A row of `skillmasterydata.txt`, columns as in the module text.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["skillmasterydata.txt"], columns = 13)]
+pub struct MasteryRow {
+    #[row(key)]
+    pub id: u32,
+    #[row(skip = 1)]
+    pub name_key: String,
+    #[row(skip = 1)]
+    pub tooltip_key: String,
+    pub category_key: String,
+    pub tab: u8,
+    pub group: u8,
+    #[row(skip = 3)]
+    pub icon: String,
+    pub focus_icon: String,
+}
+
 // Unlike skilldata's icon column, the path here already starts with `icon\`.
 fn icon_path(raw: &str) -> Option<String> {
     let raw = raw.trim();
@@ -73,29 +93,22 @@ fn icon_path(raw: &str) -> Option<String> {
 }
 
 impl MasteryData {
-    pub fn parse(content: &str) -> Self {
-        let rows = content
-            .lines()
-            .map(|l| l.split('\t').map(str::trim).collect::<Vec<_>>())
-            .filter(|row| row.len() > 12)
-            .filter_map(|row| {
-                let id = row[0].trim_start_matches('\u{feff}').parse::<u32>().ok()?;
-                Some((
-                    id,
-                    MasteryInfo {
-                        id,
-                        name_key: row[2].to_string(),
-                        tooltip_key: row[4].to_string(),
-                        category_key: row[5].to_string(),
-                        tab: row[6].parse().unwrap_or(0),
-                        group: row[7].parse().unwrap_or(0),
-                        icon: icon_path(row[11]),
-                        focus_icon: icon_path(row[12]),
-                    },
-                ))
-            })
-            .collect();
-        MasteryData(rows)
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
+        let rows = Table::<MasteryRow>::parse(content)?.into_rows();
+        let rows = rows.into_iter().map(|row| {
+            let info = MasteryInfo {
+                id: row.id,
+                name_key: row.name_key.trim().to_owned(),
+                tooltip_key: row.tooltip_key.trim().to_owned(),
+                category_key: row.category_key.trim().to_owned(),
+                tab: row.tab,
+                group: row.group,
+                icon: icon_path(&row.icon),
+                focus_icon: icon_path(&row.focus_icon),
+            };
+            (row.id, info)
+        });
+        Ok(MasteryData(rows.collect()))
     }
 }
 
@@ -105,11 +118,10 @@ mod tests {
 
     #[test]
     fn parses_rows_and_race_split() {
-        let content = "\u{feff}257\t비천검법101\tUIIT_STT_MASTERY_VI\t10\tUIIT_STT_MASTERY_VI_EXPLANATION\tUIIT_CTL_WEAPON_SKILL\t0\t0\t2\t3\t0\ticon\\skillmastery\\china\\mastery_sword.ddj\ticon\\skillmastery\\china\\mastery_sword_focus.ddj\n\
+        let content = "257\t비천검법101\tUIIT_STT_MASTERY_VI\t10\tUIIT_STT_MASTERY_VI_EXPLANATION\tUIIT_CTL_WEAPON_SKILL\t0\t0\t2\t3\t0\ticon\\skillmastery\\china\\mastery_sword.ddj\ticon\\skillmastery\\china\\mastery_sword_focus.ddj\n\
             289\tGM\tUIIT_STT_MASTERY_GM\t4\tUIIT_STT_MASTERY_GM_EXPLANATION\tUIIT_STT_MASTERY_GM\t2\t2\t0\t0\t0\ticon\\a.ddj\ticon\\a.ddj\n\
-            513\t워리어201\tUIIT_STT_WARRIOR\t12\tUIIT_STT_WARRIOR_TT_DESC\tUIIT_CTL_EU_SKILLWND_PHYSICAL\t0\t3\t7\t8\t9\ticon\\skillmastery\\europe\\eu_warrior.ddj\txxx\n\
-            short\trow\n";
-        let data = MasteryData::parse(content);
+            513\t워리어201\tUIIT_STT_WARRIOR\t12\tUIIT_STT_WARRIOR_TT_DESC\tUIIT_CTL_EU_SKILLWND_PHYSICAL\t0\t3\t7\t8\t9\ticon\\skillmastery\\europe\\eu_warrior.ddj\txxx\n";
+        let data = MasteryData::parse(content).unwrap();
         assert_eq!(data.len(), 3);
 
         let sword = &data[&257];
