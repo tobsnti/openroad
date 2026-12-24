@@ -42,11 +42,13 @@ pub struct Registrar {
     /// By opcode, and by sub-kind where the modules share the opcode.
     handlers: BTreeMap<(u16, Option<u8>), Box<Run>>,
     timers: Vec<(Stage, Timer)>,
+    leaves: Vec<Leave>,
     states: Vec<fn(&mut States)>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
 type Timer = fn(&mut World);
+type Leave = fn(&mut World, u32);
 
 /// What is left to do for a frame once its handler ran.
 pub(crate) struct Outcome {
@@ -129,6 +131,23 @@ impl Registrar {
         self.timers.push((stage, timer));
     }
 
+    /// Calls `hook` with the unique id of a character that leaves the world,
+    /// while [`World::player`] still has it. There are two ways to leave, and
+    /// [`World::session_of`] tells them apart:
+    /// - For another place, a teleport: it is the character's session. Its
+    ///   client still gets what the hook sends, ahead of the 0x34B5. The
+    ///   character comes back under another unique id and keeps its `id`.
+    /// - For good, when its session ends by a disconnect, a logout or an
+    ///   overflow: it is `None`, and nothing reaches the client any more. What
+    ///   the hook changes of the character is stored with it.
+    ///
+    /// A session can also end while its character is on its way into the game,
+    /// so a hook may get a unique id that never was in the game, or one that
+    /// left for another place before.
+    pub fn on_leave(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.leaves.push(hook);
+    }
+
     fn add(
         &mut self,
         opcode: u16,
@@ -157,6 +176,12 @@ impl Registrar {
     pub(crate) fn run_timers(&self, world: &mut World, stage: Stage) {
         for (_, timer) in self.timers.iter().filter(|(at, _)| *at == stage) {
             timer(world);
+        }
+    }
+
+    pub(crate) fn run_leaves(&self, world: &mut World, uid: u32) {
+        for hook in &self.leaves {
+            hook(world, uid);
         }
     }
 

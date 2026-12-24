@@ -98,8 +98,49 @@ struct Countdowns(BTreeMap<u32, u64>);
   as `world.scroll_works(uid)`, and does not read the fields of `Player`. The comment of
   such a function names who uses it.
 
+## When a character leaves
+
+A module that keeps something for a character registers a function with `on_leave`. It gets
+the character's unique id while `world.player(uid)` still has the character, and
+`world.session_of(uid)` says how it leaves:
+
+| `world.session_of(uid)` | The character | Its client |
+|---|---|---|
+| its session | teleports: it comes back under another unique id and keeps its `id` | gets what the function sends |
+| `None` | is gone: its session ended by a disconnect, a logout or an overflow | gets nothing any more |
+
+What the function changes of the character is stored with it. A session can also end on
+the way into the game, so the function has to take a unique id it does not know. A party
+keeps its member through a teleport and loses it with the session
+(`server/src/features/party/roster.rs`).
+
+## Asking another player
+
+Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer
+names neither the asker nor the kind, so `server/src/question.rs` keeps the open questions,
+and a feature asks with
+
+```rust
+question::ask(world, target, petition, ended)
+```
+
+- `petition` is what the target's client is sent: the kind, the asker's unique id, and for a
+  party its setup.
+- `ended` is a function of the feature, `fn(&mut World, Question, End)`. It is called once:
+  with the answer byte, with the client's refusal code, or after 30 s without an answer. What
+  a byte or a code means is the feature's: a founding takes any byte but 0 for a yes, a trade
+  only 1.
+- A character is asked one thing at a time. A second question gives `Err(2)`, the original's
+  code for the asker.
+- Until the end the asker is told nothing. Asker and target may both be gone by then:
+  `world.session_of` is `None` for one that logged out or teleported.
+- `question::busy_with(world, uid)` lists what keeps a character busy: the question it is
+  asked, and a founding or a trade it asks for. Who asks into its own party or guild stays
+  free.
+
 ## Tests
 
 A test needs no socket: it gives the world a frame with `World::receive`, lets time pass
 with `World::step` and looks at the answers with `World::take_frames`
-(`server/src/features/login/tests.rs`).
+(`server/src/features/login/tests.rs`). `server/src/features/testing.rs` has a world with
+characters in the game, for a test of several players.
