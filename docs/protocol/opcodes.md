@@ -315,7 +315,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0x3036` | PlayerPickupAnimation | S→C | wired |  |
 | `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes: the last one is the item's enhancement (+N), and the original reads it only when `ref_id` is TypeID 3.1.x. 24 captured frames carry 0, 1, 2, 3 and 5; 13 of them could be checked against an inventory or spawn record, and all 13 agree `[V capture, peer vSRO]` |
 | `0x3039` | EntityUnequip | S→C | wired |  |
-| `0x3052` | InventoryItemDurabilityUpdate | S→C | wired | `{u8 slot, u32 left}`, to the owner alone: after the `0xB070` whose hits cost a point, and for each item an NPC repairs, before the `0x304E`. A worn item that breaks or is whole again comes with a `0x303D` before it `[V capture, peer vSRO]` |
+| `0x3052` | InventoryItemDurabilityUpdate | S→C | wired | `{u8 slot, u32 left}`, to the owner alone: between the hits that cost a point (`0xB070`, `0xB071`) and the HP they leave (`0x3057`), and for each item an NPC repairs, before the `0x304E`. A worn item that breaks or is whole again comes with a `0x303D` before it `[V capture, peer vSRO]` |
 | `0x3040` | InventoryItemUpdate | S→C | wired | **byte 1 is a bitmask, not an updateType** — 8 bit-gated blocks, source-verified from ; the shipped struct models 2 of 8 |
 | `0x3092` | InventoryCapacityUpdate | S→C | wired | fixed 2 bytes, source-verified from : byte 0 is a **target kind** (1 inventory / 2 storage), not a success flag — there is no failure tail |
 | `0x704C` | ItemUseRequest | C→S | experimental | CLIENT_ITEM_USE; SPEC-derived, capture-pending |

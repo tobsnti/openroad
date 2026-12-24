@@ -1,5 +1,6 @@
-//! What a fight wears down [F OpenVSRO, e404152d5]. An action rolls for it once,
-//! as its hits land, and takes one point at most; nothing but a fight takes any.
+//! What a fight wears down [F OpenVSRO, e404152d5]. As its hits land, an action
+//! rolls for the weapon behind it, for what its target wears and for the shield
+//! that blocked. Each loses a point at most. Nothing but a fight takes any.
 
 use packets::agent::ingame::{DamageContent, HitEffect};
 
@@ -12,24 +13,62 @@ use crate::world::World;
 /// [V capture, peer vSRO].
 const PER_HIT: u32 = 2;
 
-/// How many hits of `damage` struck: not those that were blocked, nor those
-/// after the target's death.
-pub(super) fn struck(damage: &DamageContent) -> u32 {
-    let hits = damage.entities.iter().flat_map(|entity| &entity.hits);
-    let struck = hits.filter(|hit| !matches!(hit.effect, HitEffect::NoPayload { .. }));
-    struck.count() as u32
+const SHIELD_SLOT: u8 = 7;
+
+/// How the hits of an action went. Those after the target's death did neither.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Hits {
+    pub struck: u32,
+    pub blocked: u32,
 }
 
-/// The weapon of `uid` after an action of which `struck` hits struck.
-pub(super) fn weapon(world: &mut World, uid: u32, struck: u32) {
-    let player = world.player(uid).expect("an attacker is a player");
+impl From<&DamageContent> for Hits {
+    fn from(damage: &DamageContent) -> Self {
+        let mut hits = Hits::default();
+        for hit in damage.entities.iter().flat_map(|entity| &entity.hits) {
+            match hit.effect {
+                HitEffect::NoPayload { .. } if hit.is_avoided() => hits.blocked += 1,
+                HitEffect::NoPayload { .. } => {}
+                _ => hits.struck += 1,
+            }
+        }
+        hits
+    }
+}
+
+/// The weapon of `uid` after an action of its own.
+pub(super) fn weapon(world: &mut World, uid: u32, hits: Hits) {
+    if costs(world, hits.struck) {
+        lose(world, uid, WEAPON_SLOT);
+    }
+}
+
+/// What the character `uid` wears after an action that hit it. The slots of the
+/// armour and the shield roll in turn, and the first one that comes up loses a
+/// point, or nobody does if nothing is there. Three points in 37 hits were seen
+/// [V capture, peer vSRO]. What the shield blocked costs it another.
+pub(super) fn armour(world: &mut World, uid: u32, hits: Hits) {
+    let mut slots = [0, 1, 2, 3, 4, 5, SHIELD_SLOT].into_iter();
+    if let Some(slot) = slots.find(|_| costs(world, hits.struck)) {
+        lose(world, uid, slot);
+    }
+    if costs(world, hits.blocked) {
+        lose(world, uid, SHIELD_SLOT);
+    }
+}
+
+/// Whether `hits` hits cost a point this time.
+fn costs(world: &mut World, hits: u32) -> bool {
+    hits > 0 && world.chance().u32(0..100) < PER_HIT * hits
+}
+
+/// What the character `uid` wears in `slot` loses a point, if it has one left.
+fn lose(world: &mut World, uid: u32, slot: u8) {
+    let player = world.player(uid).expect("it fights");
     let mut worn = player.character.equipment.iter();
-    let weapon = worn.find(|item| item.slot == WEAPON_SLOT);
-    let weapon = weapon.filter(|item| left(item, world.refdata()) > 0);
-    let Some(wear) = weapon.map(|item| item.wear) else {
-        return;
-    };
-    if world.chance().u32(0..100) < PER_HIT * struck {
-        set_wear(world, uid, WEAPON_SLOT, wear + 1);
+    let item = worn.find(|item| item.slot == slot);
+    let item = item.filter(|item| left(item, world.refdata()) > 0);
+    if let Some(wear) = item.map(|item| item.wear) {
+        set_wear(world, uid, slot, wear + 1);
     }
 }

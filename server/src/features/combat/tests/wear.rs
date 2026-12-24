@@ -1,9 +1,12 @@
-//! A fight wears the weapon down until it breaks.
+//! A fight wears the weapon down until it breaks, and the armour too.
 
 use super::{against, hero, TIGER};
-use crate::features::combat::wear;
+use crate::features::combat::blow::strike;
+use crate::features::combat::wear::{self, Hits};
 use crate::features::testing::fight::{arena, attack, sword};
-use crate::features::testing::{frames, send, steps};
+use crate::features::testing::{frames, opcodes, send, steps};
+use crate::refdata::AttackSkill;
+use crate::store::Item;
 use crate::world::{SessionId, World};
 
 /// Hero beside the Tiger Woman, whom he does not kill, with a sword of 1000
@@ -17,6 +20,10 @@ fn with_a_sword(left: u32) -> (World, SessionId, u32, u32) {
     (world, s, uid, tiger)
 }
 
+fn hits(struck: u32, blocked: u32) -> Hits {
+    Hits { struck, blocked }
+}
+
 fn worn(world: &World, uid: u32) -> u32 {
     world.player(uid).unwrap().character.equipment[0].wear
 }
@@ -27,11 +34,11 @@ fn worn(world: &World, uid: u32) -> u32 {
 fn a_hit_in_fifty_costs_the_weapon_a_point() {
     let (mut world, _, uid, _) = with_a_sword(1000);
     for _ in 0..1000 {
-        wear::weapon(&mut world, uid, 0);
+        wear::weapon(&mut world, uid, hits(0, 2));
     }
     assert_eq!(worn(&world, uid), 0);
     for _ in 0..1000 {
-        wear::weapon(&mut world, uid, 2);
+        wear::weapon(&mut world, uid, hits(2, 0));
     }
     let lost = worn(&world, uid);
     assert!((22..=58).contains(&lost), "{lost}");
@@ -74,4 +81,69 @@ fn a_weapon_that_breaks_ends_the_attack_and_the_next_one() {
     answers.retain(|(opcode, _)| matches!(opcode, 0xB070 | 0xB074));
     let taken = (0xB074, vec![1, 1]);
     assert_eq!(answers, [taken, broken, (0xB074, vec![2, 0])]);
+}
+
+/// The slots of the armour and the shield.
+const ARMOUR: [u8; 7] = [0, 1, 2, 3, 4, 5, 7];
+
+/// Hero beside the Tiger Woman, with something of 1000 durability in each slot
+/// of [`ARMOUR`]; what it is does not matter.
+fn in_armour() -> (World, SessionId, u32, u32) {
+    let (mut world, s, uid, tiger) = with_a_sword(1000);
+    let hero = &mut world.player_mut(uid).unwrap().character;
+    let sword = hero.equipment[0].ref_id;
+    hero.equipment = ARMOUR.map(|slot| Item::one(slot, sword)).into();
+    (world, s, uid, tiger)
+}
+
+/// 1000 blows of one hit take 132 points, give or take three times the 11 they
+/// scatter, and some off each piece. 50 hits take one for sure, and so show whom
+/// they ask first: nobody loses it where that slot is empty. 50 blocked ones take
+/// it off the shield.
+#[test]
+fn a_blow_costs_one_piece_a_point_and_a_block_the_shield_another() {
+    let (mut world, _, uid, _) = in_armour();
+    let taken = |world: &World| -> Vec<u32> {
+        let worn = &world.player(uid).unwrap().character.equipment;
+        worn.iter().map(|item| item.wear).collect()
+    };
+    for _ in 0..1000 {
+        wear::armour(&mut world, uid, hits(1, 0));
+    }
+    let before = taken(&world);
+    let lost: u32 = before.iter().sum();
+    assert!((99..=165).contains(&lost), "{before:?}");
+    assert!(!before.contains(&0), "{before:?}");
+
+    wear::armour(&mut world, uid, hits(50, 50));
+    let mut after = before;
+    after[0] += 1;
+    after[6] += 1;
+    assert_eq!(taken(&world), after);
+    let hero = &mut world.player_mut(uid).unwrap().character;
+    hero.equipment.remove(0);
+    wear::armour(&mut world, uid, hits(50, 0));
+    assert_eq!(taken(&world), after[1..]);
+}
+
+/// The loss is told between the hits and what they leave of the HP, whether
+/// they come with the blow or land later (3 of 3) [V capture, peer vSRO].
+#[test]
+fn what_the_armour_loses_is_told_before_the_hp() {
+    for casting_ms in [0, 100] {
+        let (mut world, s, uid, tiger) = in_armour();
+        let skill = AttackSkill {
+            hits: 50,
+            casting_ms,
+            ..AttackSkill::default()
+        };
+        strike(&mut world, tiger, uid, skill);
+        steps(&mut world, 4);
+        let seen = opcodes(&frames(&mut world, s));
+        let blow: &[u16] = match casting_ms {
+            0 => &[0xB070],
+            _ => &[0xB070, 0xB071],
+        };
+        assert_eq!(seen, [blow, &[0x3052, 0x3057]].concat());
+    }
 }
