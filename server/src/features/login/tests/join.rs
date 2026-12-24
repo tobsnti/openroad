@@ -255,8 +255,8 @@ fn only_a_character_of_the_account_enters() {
     let s = choosing(&mut world, "Hero");
     frames(&mut world, s);
     join(&mut world, s, "Nobody");
-    assert_eq!(frames(&mut world, s), [(0xB001, vec![0x02, 0x0D, 0x04])]);
-    assert!(matches!(world.phase(s), Some(Phase::Lobby(_))));
+    assert_eq!(frames(&mut world, s), [(0xB001, vec![0x02, 0x0B, 0x04])]);
+    assert_eq!(world.phase(s), Some(Phase::Closed));
 }
 
 /// A character whose model is no player's in the reference data, here an NPC's
@@ -278,8 +278,8 @@ fn a_character_whose_model_is_no_players_is_refused() {
         session: s,
         ref_id: 2003,
     };
-    assert_eq!(world.take_events(), [refused]);
-    assert!(matches!(world.phase(s), Some(Phase::Lobby(_))));
+    assert_eq!(world.take_events(), [refused, Event::Closed(s)]);
+    assert_eq!(world.phase(s), Some(Phase::Closed));
 }
 
 #[test]

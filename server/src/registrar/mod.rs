@@ -32,7 +32,7 @@ pub(crate) use state::States;
 use crate::filter::{Answer, Filter};
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
-use crate::store::Store;
+use crate::store::{Character, Store};
 use crate::tick::Stage;
 use crate::world::{reason_of, Reason, SessionId, World};
 
@@ -53,6 +53,7 @@ pub struct Registrar {
     interrupts: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
+    erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
     /// Of the states that outlive the process.
     changed: Vec<Changed>,
@@ -266,6 +267,13 @@ impl Registrar {
         self.kills.push(hook);
     }
 
+    /// Calls `hook` with a character that is gone for good after this action.
+    /// Its account is not connected. The rows that a module keeps of it have to
+    /// go now: with one that is left, the store refuses the change set.
+    pub fn on_erase(&mut self, hook: fn(&mut World, &Character)) {
+        self.erases.push(hook);
+    }
+
     fn add(
         &mut self,
         opcode: u16,
@@ -291,14 +299,12 @@ impl Registrar {
         Ok(states)
     }
 
-    /// The rows of what the action that ends here touched of the modules'
-    /// states, before and after it.
-    pub(crate) fn changed(&self, states: &mut States) -> (Rows, Rows) {
-        let (mut before, mut after) = (Rows::default(), Rows::default());
+    /// Adds the rows of what the action that ends here touched of the modules'
+    /// states, as they were before it and as they are now.
+    pub(crate) fn changed(&self, states: &mut States, (before, after): (&mut Rows, &mut Rows)) {
         for changed in &self.changed {
-            changed(states, &mut before, &mut after);
+            changed(states, before, after);
         }
-        (before, after)
     }
 
     pub(crate) fn migrations(self) -> Vec<Migrations> {
@@ -393,6 +399,14 @@ impl World {
     pub(crate) fn killed(&mut self, killer: u32, monster: u32) {
         for hook in &self.registrar().kills {
             hook(self, killer, monster);
+        }
+    }
+
+    /// Tells the modules that `character` is gone for good
+    /// ([`Registrar::on_erase`]).
+    pub(crate) fn erased(&mut self, character: &Character) {
+        for hook in &self.registrar().erases {
+            hook(self, character);
         }
     }
 
