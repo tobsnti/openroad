@@ -1,5 +1,6 @@
-//! Leaving one's guild (0x70F2) and throwing a member out (0x70F4). The checks,
-//! their order and their codes are the original's [F OpenVSRO, 3fd41c714].
+//! Leaving one's guild (0x70F2), throwing a member out (0x70F4), and a member
+//! that is erased. The checks, their order and their codes are the original's
+//! [F OpenVSRO, 3fd41c714].
 
 use packets::agent::guild::{
     GuildKickAck, GuildKickRequest, GuildLeaveAck, GuildLeaveRequest, GUILD_EXPELLED, GUILD_LEFT,
@@ -7,14 +8,17 @@ use packets::agent::guild::{
 use packets::Packet;
 
 use super::codes::*;
-use super::roster::{self, guild, guild_of};
+use super::penalty;
+use super::roster::{self, guild, guild_of, place_of};
 use crate::features::npc::api as npc;
 use crate::registrar::{Phases, Registrar};
+use crate::store::Character;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     r.handle(leave, Phases::GAME);
     r.handle(expel, Phases::GAME);
+    r.on_erase(erased);
 }
 
 /// 0x70F2. Any NPC will do that stands near, without a talk. Who has no guild
@@ -58,4 +62,19 @@ fn expel(world: &mut World, session: SessionId, request: GuildKickRequest) -> Re
     let answer = GuildKickAck::of(outcome);
     world.send(session, Packet::GuildKickAck(answer));
     Ok(())
+}
+
+/// The character is gone for good, 7 days after it was deleted in the lobby. Its
+/// guild hears that it left [F OpenVSRO, e404152d5]; the reason in the frame is
+/// ours [U]. The lobby deletes no master, but a master can hand its guild over
+/// to a character that is deleted already. Such a guild ends, which is ours.
+fn erased(world: &mut World, character: &Character) {
+    if let Some((number, place)) = place_of(world, character.id) {
+        if guild(world, number).is_master(place) {
+            roster::disband(world, number);
+        } else {
+            roster::leave(world, number, place, GUILD_LEFT);
+        }
+    }
+    penalty::lift(world, character.id);
 }
