@@ -23,6 +23,10 @@ thiserror = { workspace = true }
 sro_macro = { path = "../sro_macro" }
 sro_macro_derive = { path = "../sro_macro_derive" }
 
+[dev-dependencies]
+# Compile-fail tests (tests/direction.rs).
+trybuild = "1"
+
 [features]
 # With it, every packet type is a bevy `Message` and `NetworkExt` wires them
 # into an `App`; the client asks for it. Without, the same types build with no
