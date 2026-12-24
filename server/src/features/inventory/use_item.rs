@@ -34,6 +34,10 @@ const CANNOT_BE_USED: u16 = 0x183E;
 /// [F OpenVSRO, e404152d5].
 const SITS: u16 = 5;
 
+/// The dead use no item. The original leaves them one, which raises them
+/// (TypeID 3/3/13/6) [F OpenVSRO, 3fd41c714]; it is missing here.
+const DEAD: u16 = 0x1889;
+
 /// What a used item does.
 #[derive(Clone, Copy)]
 enum Use {
@@ -103,6 +107,9 @@ fn take(world: &mut World, uid: u32, slot: u8) -> Result<(u32, u16, Use), u16> {
     }
     let held = character.bag.iter().find(|item| item.slot == slot);
     let ref_id = held.ok_or(ITEM_USE_ERROR_ITEM_GONE)?.ref_id;
+    if player.dead {
+        return Err(DEAD);
+    }
     let row = world.refdata().item(ref_id);
     let scroll = row
         .filter(|row| row.is_return_scroll())
