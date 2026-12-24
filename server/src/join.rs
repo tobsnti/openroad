@@ -25,11 +25,11 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::clock::{game_time, server_time};
-use crate::progress;
 use crate::refdata::{CharacterRef, RefData};
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
 use crate::store::{AccountId, Character, Item};
+use crate::values;
 use crate::world::{Event, Phase, Player, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -66,7 +66,7 @@ fn join(
     // A stored HP or MP above the maximum, as the bench's 1000 at level 10,
     // enters as the maximum (decision 0025 E2).
     let mut character = character.clone();
-    let (max_hp, max_mp) = progress::maxima(&character);
+    let (max_hp, max_mp) = values::maxima(&character);
     (character.hp, character.mp) = (character.hp.min(max_hp), character.mp.min(max_mp));
     let joined = CharacterJoinResponse {
         result: 1,
@@ -140,7 +140,7 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
     world.enter(session, Phase::Game { account, uid });
     if let Some(values) = world
         .player(uid)
-        .map(|p| progress::values(&p.character, world.refdata()))
+        .map(|p| values::packet(&p.character, world.refdata()))
     {
         world.send(session, Packet::CharacterStatsUpdate(values));
     }

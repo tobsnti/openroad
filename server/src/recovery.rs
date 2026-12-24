@@ -13,9 +13,9 @@
 use packets::agent::ingame::{EntityBarsUpdate, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_REGEN};
 use packets::Packet;
 
-use crate::progress::maxima;
 use crate::store::Character;
 use crate::tick::{fires, STEPS_PER_SECOND};
+use crate::values::maxima;
 use crate::world::{Phase, Player, World};
 
 /// Regeneration every fourth beat.

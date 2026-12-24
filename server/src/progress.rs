@@ -15,16 +15,16 @@
 //! once (studio decision 0025 E1).
 
 use packets::agent::ingame::{
-    CharacterPointsUpdate, CharacterStatsUpdate, EntityBarsUpdate, EntityLevelUp,
-    IncreaseIntRequest, IncreaseIntResponse, IncreaseStrRequest, IncreaseStrResponse,
-    ReceiveExperience, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_LEVEL_UP,
+    CharacterPointsUpdate, EntityBarsUpdate, EntityLevelUp, IncreaseIntRequest,
+    IncreaseIntResponse, IncreaseStrRequest, IncreaseStrResponse, ReceiveExperience, BARS_FLAG_HP,
+    BARS_FLAG_MP, BARS_SOURCE_LEVEL_UP,
 };
 use packets::Packet;
-use sro_textdata::leveldata::{max_hp_or_mp, LevelData};
+use sro_textdata::leveldata::LevelData;
 
-use crate::refdata::RefData;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Character;
+use crate::values;
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -111,14 +111,14 @@ pub fn gain(world: &mut World, uid: u32, origin: u32, exp: u32, sp_exp: u32) -> 
     c.intellect += risen;
     c.stat_points += STAT_POINTS_PER_LEVEL * risen;
     if risen > 0 {
-        (c.hp, c.mp) = maxima(c);
+        (c.hp, c.mp) = values::maxima(c);
     }
     let sp_exp_now = c.skill_exp + sp_exp;
     let points = sp_exp_now / SP_EXP_PER_POINT;
     c.skill_exp = sp_exp_now % SP_EXP_PER_POINT;
     c.skill_points += points;
     let (skill_points, (hp, mp)) = (c.skill_points, (c.hp, c.mp));
-    let values = values(&world.player(uid)?.character, world.refdata());
+    let values = values::packet(&world.player(uid)?.character, world.refdata());
     let observers = world.observers(uid);
     for (at, (amount, level_up)) in rise.frames.into_iter().enumerate() {
         if level_up {
@@ -221,39 +221,9 @@ fn spend_point(
     c.stat_points -= 1;
     *stat(c) += 1;
     let c = &world.player(uid).expect("still in the game").character;
-    let values = values(c, world.refdata());
+    let values = values::packet(c, world.refdata());
     world.send(session, Packet::CharacterStatsUpdate(values));
     Ok(true)
-}
-
-/// The character's maximum HP and MP ([`max_hp_or_mp`]).
-pub(crate) fn maxima(c: &Character) -> (u32, u32) {
-    let max = |stat| max_hp_or_mp(c.level, stat);
-    (max(c.strength), max(c.intellect))
-}
-
-/// The character's values (0x303D), which the vSRO server sends after the
-/// entry (388 frames) [V capture, peer vSRO]; without them the original client
-/// shows its HP and MP as 0/0. Attack, defence, hit and parry come from its
-/// level, stats, masteries and items ([`crate::values`]).
-pub(crate) fn values(c: &Character, refdata: &RefData) -> CharacterStatsUpdate {
-    let (max_hp, max_mp) = maxima(c);
-    let stats = (c.strength, c.intellect);
-    let v = crate::values::of(c.level, stats, &c.masteries, &c.equipment, refdata);
-    CharacterStatsUpdate {
-        phys_attack_min: v.phy_attack.0 as u32,
-        phys_attack_max: v.phy_attack.1 as u32,
-        mag_attack_min: v.mag_attack.0,
-        mag_attack_max: v.mag_attack.1,
-        phys_defense: v.phy_defense,
-        mag_defense: v.mag_defense,
-        hit_rate: v.hit,
-        parry_rate: v.parry,
-        max_hp,
-        max_mp,
-        strength: c.strength,
-        intelligence: c.intellect,
-    }
 }
 
 #[cfg(test)]
