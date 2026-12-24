@@ -152,7 +152,7 @@ fn gold_that_cannot_be_thrown_away_is_refused_with_its_code() {
     };
     let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
     let (s, hero) = cast[0];
-    let mut throw = |world: &mut World, amount| {
+    let throw = |world: &mut World, amount| {
         let gold = GoldDropRequest { amount };
         send(world, s, InventoryOperationRequest::DropGold(gold));
         frames(world, s).pop()
