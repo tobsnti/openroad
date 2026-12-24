@@ -1,13 +1,15 @@
-//! A monster that was hurt runs after its target until that is in reach. It
-//! takes its turns with the calm ones ([`super::think`]); a fight is only what
-//! it has to remember between them.
+//! A monster that was hurt fights back: it runs after its target, strikes when
+//! that is in reach, does nothing for a while, and begins again. It takes its
+//! turns with the calm ones ([`super::think`]); a fight is only what it has to
+//! remember between them.
 //!
 //! The rules are the original server's as OpenVSRO rebuilt them
-//! [F OpenVSRO, e404152d5]; the captures show the run and its frames
-//! [V capture, peer vSRO], but neither a change of target nor how far a monster
-//! follows. Not modelled yet: that the others near join in when a party
-//! attacks, and the places around a target, so that several monsters of one
-//! side stand in one spot.
+//! [F OpenVSRO, e404152d5]; the captures show the run, the frames and the
+//! pauses (47 blows) [V capture, peer vSRO], but neither a change of target nor
+//! how far a monster follows. Not modelled yet: that a monster which gets no
+//! blow in takes the next one who hits it, that the others near join in when a
+//! party attacks, and the places around a target, so that several monsters of
+//! one side stand in one spot.
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
@@ -20,7 +22,7 @@ use super::wander::HOME_RADIUS;
 use crate::features::combat::api as combat;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
-use crate::tick::STEPS_PER_SECOND;
+use crate::tick::{steps, STEPS_PER_SECOND};
 use crate::walk::{in_world, short_of, Point};
 use crate::world::World;
 
@@ -43,6 +45,8 @@ struct Fight {
     second: Option<Foe>,
     /// What it strikes with next, once it has chosen.
     next: Option<AttackSkill>,
+    /// The step until which it does nothing after a blow.
+    busy_until: u64,
 }
 
 /// A character that hurt the monster, and how much.
@@ -93,6 +97,7 @@ fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
             },
             second: None,
             next: None,
+            busy_until: 0,
         };
         world.state_mut::<Fights>().0.insert(uid, fight);
         return;
@@ -141,6 +146,10 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
         let_go(world, uid);
         return true;
     };
+    let now = world.steps();
+    if now < fight.busy_until {
+        return true;
+    }
     let radius = world.refdata().monster(ref_id).map_or(0.0, |m| m.radius);
     let radii = radius + CHARACTER_RADIUS;
     let gap = span(here, there);
@@ -152,9 +161,13 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     };
     let reach = skill.reach + radii;
     let placed = !moving || walks || gap <= PLACE * reach;
-    let fight = Fight { next, ..fight };
+    let mut fight = Fight { next, ..fight };
     if gap.trunc() <= reach && placed {
         halt(world, uid);
+        combat::strike(world, uid, fight.target.uid, skill);
+        let lasts = steps(skill.casting_ms + skill.duration_ms);
+        fight.busy_until = now + lasts + world.chance().u64(0..=lasts);
+        fight.next = None;
     } else {
         let to = if walks {
             there
@@ -217,7 +230,8 @@ fn run(world: &mut World, uid: u32, to: Point) {
 }
 
 /// Monster `uid` stops where it is. If it was on its way, whoever sees it is
-/// told where that is (0xB023) [V capture, peer vSRO].
+/// told where that is (0xB023), right before its blow (14 of 14)
+/// [V capture, peer vSRO].
 fn halt(world: &mut World, uid: u32) {
     let walking = world.monster_mut(uid).filter(|m| m.walk.is_some());
     let Some(monster) = walking else {

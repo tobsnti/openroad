@@ -113,6 +113,9 @@ pub struct AttackSkill {
     /// Whether its hits can be critical: its `'att'` kind has 4 [V original
     /// server].
     pub critical: bool,
+    /// Whether it hits against the magical defence: its `'att'` kind has 8
+    /// [F OpenVSRO, e404152d5].
+    pub magical: bool,
     /// Consume_MP.
     pub mp: u32,
     /// The weapon types it is cast with (ReqCast_Weapon1 and 2), `None` for
@@ -641,6 +644,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         percent: u16::try_from(row.attack_percent()?).ok()?,
         adds: attack_adds(row),
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
+        magical: row.param_after("att").is_some_and(|kind| kind & 8 != 0),
         mp: row.mp_cost(),
         weapons: row.required_weapons(),
         masteries: row.carries("MAAT").then(|| row.masteries()),

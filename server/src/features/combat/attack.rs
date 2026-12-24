@@ -140,8 +140,9 @@ const BODIES: f32 = 10.0;
 
 /// The `unknown` word of every captured basic-attack swing [V capture, peer
 /// vSRO: 4754 of 4754]; its meaning is open [U]. The captured casts of SMASH
-/// and of the chain carry it too (9 of 9).
-const SWING_WORD: u16 = 0x3002;
+/// and of the chain carry it too (9 of 9), and so do a monster's blows (47 of
+/// 47).
+pub(super) const SWING_WORD: u16 = 0x3002;
 
 /// Why an attack is refused whose target is dead or gone when it starts (0xB070
 /// `02 <code>`) [V capture, peer vSRO].
@@ -464,10 +465,10 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     landed(world, uid, target, &skill, dealt);
 }
 
-/// Who sees both `uid` and `target`.
-fn seeing_both(world: &World, uid: u32, target: u32) -> Vec<SessionId> {
+/// Who sees both the character `uid`, as its own client does, and `monster`.
+pub(super) fn seeing_both(world: &World, uid: u32, monster: u32) -> Vec<SessionId> {
     let observers = world.observers(uid).into_iter();
-    observers.filter(|s| world.knows(*s, target)).collect()
+    observers.filter(|s| world.knows(*s, monster)).collect()
 }
 
 /// The hits of `uid` with `skill` on `target` ([`damage::roll`]), and what they

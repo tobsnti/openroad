@@ -1,7 +1,7 @@
 //! Death and the death window (studio decision 0028 E8, E9).
 //!
-//! A character dies only by the admin's `kill` for now; monsters strike back
-//! with arc 2b. Its client is told as the vSRO server told it at each of six
+//! A character dies of a monster's blow ([`super::blow`]) or by the admin's
+//! `kill`. Its client is told as the vSRO server told it at each of six
 //! captured deaths [V capture, peer vSRO], and the original client then shows
 //! its death window. The dead are marked ([`crate::world::Player::dead`]):
 //! HP 0 alone is no death, for the original lets a character enter the world
@@ -18,9 +18,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::ingame::{
-    CharacterDied, EntityBarsUpdate, EntityStateUpdate, GetUpRequest, StateBoard, BARS_FLAG_HP,
-    BARS_SOURCE_DAMAGE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE, LIFE_STATE_ALIVE, LIFE_STATE_DEAD,
-    STATE_KIND_BODY, STATE_KIND_COMBAT, STATE_KIND_LIFE,
+    CharacterDied, EntityBarsUpdate, EntityStateUpdate, GetUpRequest, ObjectActionResponse,
+    StateBoard, BARS_FLAG_HP, BARS_SOURCE_DAMAGE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE,
+    LIFE_STATE_ALIVE, LIFE_STATE_DEAD, STATE_KIND_BODY, STATE_KIND_COMBAT, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
@@ -88,12 +88,13 @@ pub(crate) fn attackable(world: &World, uid: u32) -> bool {
     matches!(phase, Some(Phase::Game { .. })) && !untouchable.contains_key(&uid)
 }
 
-/// Player `uid`, in the game and alive, dies (the admin's `kill`), without
-/// an EXP penalty: its formula comes with arc 2b. It keeps where it died
+/// Player `uid`, in the game and alive, dies. It does not lose EXP yet, as it
+/// does on the vSRO server from level 11 on. It keeps where it died
 /// (kind 5 of 0x705A): the original writes that point [V original server];
 /// that the death does it, before 0x3011, is [U]. Its client is sent 0x3011,
 /// whoever sees the character its combat state 0 and life state 2, and its
-/// client HP 0 (0x3057) and the empty state board, in the vSRO server's order
+/// client the end of what it did (0xB074 `02 00`), HP 0 (0x3057) and the empty
+/// state board, in the vSRO server's order
 /// (2026-08-12 13:58:23; the board came 0.05 to 0.22 s after the rest, 7 of
 /// 7). A talk with an NPC ends with it (0xB04B `01`) [F OpenVSRO, e404152d5],
 /// and so does a trade; that they end first is [U]. Whether there was such a
@@ -112,6 +113,7 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     player.walk = None;
     let at = player.character.position;
     player.character.died_at = Some(Position { heading: 0, ..at });
+    let acting = attack::actions(world, uid) > 0;
     attack::stop(world, uid);
     recovery::stop(world, uid);
     npc::end_talk(world, uid);
@@ -122,6 +124,10 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     let observers = world.observers(uid);
     world.broadcast(&observers, state(uid, STATE_KIND_COMBAT, 0));
     world.broadcast(&observers, state(uid, STATE_KIND_LIFE, LIFE_STATE_DEAD));
+    if acting {
+        let ended = ObjectActionResponse::Ended { queue_len: 0 };
+        world.send(session, Packet::ObjectActionResponse(ended));
+    }
     let bars = EntityBarsUpdate {
         unique_id: uid,
         source: BARS_SOURCE_DAMAGE,
