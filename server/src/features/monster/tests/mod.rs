@@ -1,5 +1,6 @@
 mod fight;
 mod life;
+mod recovery;
 mod seek;
 
 use std::collections::BTreeMap;

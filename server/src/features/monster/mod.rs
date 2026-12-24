@@ -8,6 +8,7 @@
 
 mod fight;
 mod life;
+mod recovery;
 #[cfg(test)]
 mod tests;
 mod wander;
@@ -31,6 +32,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.timer(Stage::Ai, think);
     fight::register(r);
     life::register(r);
+    recovery::register(r);
 }
 
 /// Who is awake, as of the last [`AI_STEPS`].
