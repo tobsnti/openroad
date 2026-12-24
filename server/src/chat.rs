@@ -11,6 +11,12 @@ use packets::Packet;
 
 use crate::world::{Phase, Reason, SessionId, World};
 
+/// The longest line passed on, in bytes. The value is ours, the original's is
+/// unknown [U]: far more than anybody types and far less than a frame. 0x3026
+/// is longer than the request it answers, so a line that fills a frame has no
+/// answer that fits one.
+const MAX_LINE: usize = 1024;
+
 /// 0x7025.
 pub(crate) fn say(world: &mut World, session: SessionId, packet: Packet) -> Result<(), Reason> {
     let Packet::ChatRequest(request) = packet else {
@@ -28,6 +34,9 @@ pub(crate) fn say(world: &mut World, session: SessionId, packet: Packet) -> Resu
     else {
         return Err(Reason::NotHandled);
     };
+    if message.len() > MAX_LINE {
+        return Err(Reason::NotHandled);
+    }
     let line = ChatUpdate::All {
         sender_id: uid,
         message,
