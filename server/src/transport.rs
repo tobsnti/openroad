@@ -40,6 +40,13 @@ pub enum Broken {
     Handshake(Refused),
 }
 
+/// A server frame that cannot go out: its body is longer than [`MAX_BODY`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooLong {
+    pub opcode: u16,
+    pub len: usize,
+}
+
 /// What a read from the client completes.
 #[derive(Debug, Default)]
 pub struct Inbound {
@@ -81,7 +88,7 @@ impl Transport {
             crc: CRC::from(crc_seed),
             buf: Vec::new(),
         };
-        (transport, frame(0x5000, &opening))
+        (transport, handshake_frame(&opening))
     }
 
     /// Whether the handshake is done. Asked of the session key, not of the
@@ -107,7 +114,7 @@ impl Transport {
                 Some(handshake) => match handshake.receive(opcode, &body) {
                     Ok(Step::Answer(next, answer)) => {
                         self.handshake = Some(next);
-                        inbound.reply.extend(frame(0x5000, &answer));
+                        inbound.reply.extend(handshake_frame(&answer));
                     }
                     Ok(Step::Done(keys)) => {
                         let mut security = self.security.write().expect("one owner");
@@ -158,9 +165,13 @@ impl Transport {
     }
 }
 
+fn handshake_frame(body: &[u8]) -> Vec<u8> {
+    frame(0x5000, body).expect("the server's handshake bodies are 37 and 9 bytes")
+}
+
 /// The wire bytes of one server frame: a multi-part for the opcodes that need
 /// one, otherwise a single frame.
-pub fn frame(opcode: u16, body: &[u8]) -> Vec<u8> {
+pub fn frame(opcode: u16, body: &[u8]) -> Result<Vec<u8>, TooLong> {
     if !MULTI_PART.contains(&opcode) {
         return single(opcode, body);
     }
@@ -170,27 +181,29 @@ pub fn frame(opcode: u16, body: &[u8]) -> Vec<u8> {
         [] => vec![body],
         _ => body.chunks(MAX_BODY - 1).collect(),
     };
-    let amount = u16::try_from(parts.len()).expect("a multi-part counts its parts in a u16");
+    let len = body.len();
+    let amount = u16::try_from(parts.len()).map_err(|_| TooLong { opcode, len })?;
     let mut head = vec![1];
     head.extend(amount.to_le_bytes());
     head.extend(opcode.to_le_bytes());
-    let mut wire = single(0x600D, &head);
+    let mut wire = single(0x600D, &head)?;
     for part in parts {
-        wire.extend(single(0x600D, &[&[0][..], part].concat()));
+        wire.extend(single(0x600D, &[&[0][..], part].concat())?);
     }
-    wire
+    Ok(wire)
 }
 
 /// Size, opcode, a zero sequence byte and CRC, body.
-fn single(opcode: u16, body: &[u8]) -> Vec<u8> {
-    let size = u16::try_from(body.len())
-        .ok()
-        .filter(|&size| usize::from(size) <= MAX_BODY)
-        .expect("a frame body fits the size field");
-    let mut wire = Vec::with_capacity(6 + body.len());
+fn single(opcode: u16, body: &[u8]) -> Result<Vec<u8>, TooLong> {
+    let len = body.len();
+    let size = match u16::try_from(len) {
+        Ok(size) if len <= MAX_BODY => size,
+        _ => return Err(TooLong { opcode, len }),
+    };
+    let mut wire = Vec::with_capacity(6 + len);
     wire.extend(size.to_le_bytes());
     wire.extend(opcode.to_le_bytes());
     wire.extend([0, 0]);
     wire.extend(body);
-    wire
+    Ok(wire)
 }
