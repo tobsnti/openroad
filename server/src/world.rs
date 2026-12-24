@@ -73,6 +73,9 @@ pub enum Event {
     /// A character's model has no player row in the reference data; its
     /// join was refused.
     NoRefData { session: SessionId, ref_id: u32 },
+    /// An item the character wears, carries or has in its storage has no row
+    /// in the reference data: it stays there, and its client is not sent it.
+    UnknownItem { session: SessionId, ref_id: u32 },
     /// The client has loaded the world (0x3012): its character is in the game.
     Joined { session: SessionId, uid: u32 },
 }

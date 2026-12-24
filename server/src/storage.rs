@@ -47,10 +47,12 @@ pub(crate) fn open(world: &mut World, session: SessionId, packet: Packet) -> Res
     let items: Vec<_> = storage
         .items
         .iter()
-        .map(|item| join::held_item(item, refdata))
+        .filter_map(|item| join::held_item(item, refdata))
         .collect();
     let raw = write_storage_items(STORAGE_SIZE, &items, refdata.items())
-        .expect("a stored item's data fits its class");
+        .expect("each item has what its class reads");
+    let stored = storage.items.iter().map(|item| item.ref_id);
+    join::report_unknown(world, session, stored);
     let begin = StorageDataBegin {
         gold: storage.gold,
         tail: Bytes::new(),
