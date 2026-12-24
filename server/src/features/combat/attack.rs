@@ -100,6 +100,18 @@ pub(crate) fn actions(world: &World, uid: u32) -> u8 {
     })
 }
 
+/// Whether `uid` is in the middle of a cast: its hits are still to land, or a
+/// step of its chain is still to come. A swing is none [F OpenVSRO, e404152d5].
+pub(crate) fn casts(world: &World, uid: u32) -> bool {
+    let fighter = world.state::<Fighters>().0.get(&uid);
+    let Some(attack) = fighter.and_then(|f| f.attack) else {
+        return false;
+    };
+    let skill = attack.skill.filter(|_| attack.swing_ends.is_some());
+    let skill = skill.and_then(|id| resolve(world, uid, Some(id)));
+    attack.hits_at.is_some() || skill.is_some_and(|skill| skill.chain.is_some())
+}
+
 /// Character `uid` does no more what its client asked for, which is not told.
 pub(crate) fn stop(world: &mut World, uid: u32) {
     let f = fighter(world, uid);
