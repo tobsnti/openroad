@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
+use crate::refdata::RefData;
+use crate::store::{login, Character, Item, MemoryStore, Position, Store};
+use crate::world::{Event, Phase, Reason, SessionId, World};
 use bytes::Bytes;
 use packets::agent::ingame::{LogoutRequest, TeleportRequest, LOGOUT_MODE_EXIT};
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, ItemUseRequest};
 use packets::Packet;
-use server::refdata::RefData;
-use server::store::{login, Character, Item, MemoryStore, Position, Store};
-use server::world::{Event, Phase, Reason, SessionId, World};
 
 /// Jangan's and Donwhang's gates and the soldier EM1
 /// (`teleportdata.txt:1,2,36`).
@@ -263,7 +263,7 @@ fn the_cast_gauges_cancel_stops_the_scroll() {
 fn a_death_stops_the_scroll() {
     let (mut world, s, uid) = entered();
     use_scroll(&mut world, s);
-    assert!(server::death::kill(&mut world, uid));
+    assert!(crate::death::kill(&mut world, uid));
     frames(&mut world, s);
     for _ in 0..900 {
         world.step();

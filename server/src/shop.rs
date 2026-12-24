@@ -11,7 +11,7 @@ use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::inventory::{InventoryOperationResponse, InventoryOperationResult};
 use packets::Packet;
 
-use crate::npc;
+use crate::features::npc::api as npc;
 use crate::refdata::Good;
 use crate::store::{Item, BAG_START};
 use crate::world::{Reason, SessionId, World};

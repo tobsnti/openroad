@@ -5,6 +5,7 @@
 mod chat;
 mod consignment;
 mod login;
+pub(crate) mod npc;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -14,9 +15,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{
-    bag, combat, death, join, lobby, movement, npc, progress, scroll, skills, storage, teleport,
-};
+use crate::{bag, combat, death, join, lobby, movement, progress, skills, storage, teleport};
 
 fn register(r: &mut Registrar) {
     bag::register(r);
@@ -30,7 +29,6 @@ fn register(r: &mut Registrar) {
     movement::register(r);
     npc::register(r);
     progress::register(r);
-    scroll::register(r);
     skills::register(r);
     storage::register(r);
     teleport::register(r);

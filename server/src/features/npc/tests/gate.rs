@@ -5,6 +5,9 @@
 
 use std::sync::Arc;
 
+use crate::refdata::RefData;
+use crate::store::{login, Character, MemoryStore, Position, Store};
+use crate::world::{Phase, SessionId, World};
 use bytes::Bytes;
 use packets::agent::ingame::{
     GetUpRequest, TeleportRecallRequest, TeleportRequest, TeleportResponse,
@@ -14,9 +17,6 @@ use packets::agent::prelude::{
     SelectEntityRequest, TalkRequest,
 };
 use packets::Packet;
-use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Store};
-use server::world::{Phase, SessionId, World};
 
 /// Jangan's and Donwhang's gates, `GATE_TD`, the Roc's mountain gate and its
 /// front gate (`teleportdata.txt:1-2,8,154,157`); the links between the first
@@ -461,7 +461,7 @@ fn a_designated_gate_is_where_the_character_returns() {
         let donwhang = gate(&world, 2095);
         assert_eq!(designate(&mut world, s, donwhang), [(0xB059, vec![1])]);
         if dies {
-            server::death::kill(&mut world, hero);
+            crate::death::kill(&mut world, hero);
             let get_up = GetUpRequest {
                 option: GetUpRequest::RETURN_TO_TOWN,
             };

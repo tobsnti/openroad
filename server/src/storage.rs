@@ -13,11 +13,12 @@ use packets::agent::storage::{
 };
 use packets::Packet;
 
+use crate::features::npc::api as npc;
+use crate::join;
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
 use crate::store::STORAGE_SIZE;
 use crate::world::{Reason, SessionId, World};
-use crate::{join, npc};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(open, Phases::GAME);

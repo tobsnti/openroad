@@ -8,10 +8,11 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
+use super::gate;
+use crate::monster;
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
-use crate::{gate, monster};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(select, Phases::GAME);
