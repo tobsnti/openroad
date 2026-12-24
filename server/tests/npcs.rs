@@ -51,7 +51,7 @@ fn model_rows(refdata: &mut RefData) {
         ("2028", "2", "xxx"),
         ("15004", "2", "xxx"),
     ] {
-        let mut row = vec![String::from("0"); 60];
+        let mut row = vec![String::from("0"); 105];
         (row[1], row[9], row[10], row[11], row[55]) = (
             ref_id.into(),
             "1".into(),
@@ -59,7 +59,7 @@ fn model_rows(refdata: &mut RefData) {
             tid3.into(),
             fortress.into(),
         );
-        refdata.add_characters(&row.join("\t"));
+        refdata.add_characters(&row.join("\t")).unwrap();
     }
     refdata.add_fortresses(
         "1\t1\tFORTRESS_JANGAN\t?\tSN_FORTRESS_JANGAN\tGATE_CH\t0\t300\t30\t25\t63\t1000000\tetc\\fort_jangan.ddj\tNPC_CH_FORTRESS_OFFICIAL",
@@ -129,7 +129,7 @@ fn refdata() -> RefData {
 /// The model 1907, a player's (type ids 1/1) with its walk and run speeds.
 fn hero_model() -> RefData {
     let mut refdata = RefData::default();
-    let mut row = vec![String::from("0"); 48];
+    let mut row = vec![String::from("0"); 105];
     (row[1], row[9], row[10], row[46], row[47]) = (
         "1907".into(),
         "1".into(),
@@ -137,7 +137,7 @@ fn hero_model() -> RefData {
         "16".into(),
         "50".into(),
     );
-    refdata.add_characters(&row.join("\t"));
+    refdata.add_characters(&row.join("\t")).unwrap();
     refdata
 }
 
@@ -158,7 +158,7 @@ fn monster_rows() -> String {
                (walk, run): (&str, &str),
                (hp, exp): (&str, &str),
                (pd, par, er): (&str, &str, &str)| {
-        let mut row = vec![String::from("0"); 80];
+        let mut row = vec![String::from("0"); 105];
         (row[1], row[9], row[10], row[11], row[12]) =
             (id.into(), "1".into(), "2".into(), "1".into(), "1".into());
         (row[15], row[46], row[47], row[59]) = (rarity.into(), walk.into(), run.into(), hp.into());
@@ -197,7 +197,7 @@ fn monsters_at(npcpos: &str) -> (World, Arc<MemoryStore>) {
 
 fn monster_data(npcpos: &str) -> RefData {
     let mut refdata = hero_model();
-    refdata.add_characters(&monster_rows());
+    refdata.add_characters(&monster_rows()).unwrap();
     refdata.add_npcs(npcpos).unwrap();
     refdata
 }
@@ -484,7 +484,7 @@ fn the_monsters_around_come_in_one_group_as_the_client_reads_it() {
     let seen = frames(&mut shard.0, s);
     let codes: Vec<u16> = seen.iter().map(|f| f.0).collect();
     assert_eq!(codes, [0x3017, 0x3019, 0x3018]);
-    let characters = CharacterData::parse_shard(&monster_rows());
+    let characters = CharacterData::parse_shard(&monster_rows()).unwrap();
     let client = SpawnTables {
         characters: Some(&characters),
         items: None,
@@ -664,7 +664,7 @@ fn a_monster_walking_into_sight_comes_alone_and_walking() {
     let seen = walk(world, point(REGION + 1, 1800.0));
     let codes: Vec<u16> = seen.iter().map(|f| f.0).collect();
     assert_eq!(codes, [0x3015]);
-    let characters = CharacterData::parse_shard(&monster_rows());
+    let characters = CharacterData::parse_shard(&monster_rows()).unwrap();
     let client = SpawnTables {
         characters: Some(&characters),
         items: None,
@@ -830,7 +830,7 @@ fn carrying() -> (World, Arc<MemoryStore>) {
     ] {
         let mut values = vec![(1, id)];
         values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
-        refdata.add_items(&row(160, &values));
+        refdata.add_items(&row(160, &values)).unwrap();
     }
     let stack = |slot, ref_id, count| Item {
         slot,
@@ -923,7 +923,7 @@ fn storage_items(refdata: &mut RefData) {
     ] {
         let mut values = vec![(1, id)];
         values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
-        refdata.add_items(&row(160, &values));
+        refdata.add_items(&row(160, &values)).unwrap();
     }
 }
 
@@ -1002,7 +1002,7 @@ fn the_storage_is_opened_once_at_the_warehouse() {
 /// refpricepolicyofitem.txt:930).
 fn potion_seller() -> RefData {
     let mut refdata = hero_model();
-    let mut npc_row = vec![String::from("0"); 60];
+    let mut npc_row = vec![String::from("0"); 105];
     (npc_row[1], npc_row[2], npc_row[9], npc_row[10], npc_row[11]) = (
         "2005".into(),
         "NPC_CH_POTION".into(),
@@ -1010,32 +1010,38 @@ fn potion_seller() -> RefData {
         "2".into(),
         "2".into(),
     );
-    refdata.add_characters(&npc_row.join("\t"));
+    refdata.add_characters(&npc_row.join("\t")).unwrap();
     refdata
         .add_npcs("2005\t25000\t990.0\t0.0\t1419.0\r\n")
         .unwrap();
     let potion = [(1, "11"), (2, "ITEM_ETC_MP_POTION_01"), (9, "3"), (10, "3")];
-    refdata.add_items(&row(
-        160,
-        &[&potion[..], &[(11, "1"), (12, "2"), (57, "1000")]].concat(),
-    ));
+    refdata
+        .add_items(&row(
+            160,
+            &[&potion[..], &[(11, "1"), (12, "2"), (57, "1000")]].concat(),
+        ))
+        .unwrap();
     let scroll = [(1, "7488"), (2, "ITEM_COS_P_FLUTE"), (9, "3"), (10, "2")];
-    refdata.add_items(&row(
-        160,
-        &[&scroll[..], &[(11, "1"), (12, "1"), (57, "1")]].concat(),
-    ));
-    refdata.add_shops([
-        "1\t15\t981\tGROUP_STORE_CH_POTION\tNPC_CH_POTION",
-        "1\t15\tGROUP_STORE_CH_POTION\tSTORE_CH_POTION",
-        "1\t15\tSTORE_CH_POTION\tSTORE_CH_POTION_GROUP1",
-        "1\t15\t1\tSTORE_CH_POTION_TAB1\tSTORE_CH_POTION_GROUP1\tSN_STORE_CH_POTION_TAB1",
-        "1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_ITEM_ETC_MP_POTION_01\t5\r\n\
+    refdata
+        .add_items(&row(
+            160,
+            &[&scroll[..], &[(11, "1"), (12, "1"), (57, "1")]].concat(),
+        ))
+        .unwrap();
+    refdata
+        .add_shops([
+            "1\t15\t981\tGROUP_STORE_CH_POTION\tNPC_CH_POTION",
+            "1\t15\tGROUP_STORE_CH_POTION\tSTORE_CH_POTION",
+            "1\t15\tSTORE_CH_POTION\tSTORE_CH_POTION_GROUP1",
+            "1\t15\t1\tSTORE_CH_POTION_TAB1\tSTORE_CH_POTION_GROUP1\tSN_STORE_CH_POTION_TAB1",
+            "1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_ITEM_ETC_MP_POTION_01\t5\r\n\
          1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_ITEM_COS_P_FLUTE\t0",
-        "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\tITEM_ETC_MP_POTION_01\t0\t0\t0\r\n\
+            "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\tITEM_ETC_MP_POTION_01\t0\t0\t0\r\n\
          1\t15\tPACKAGE_ITEM_COS_P_FLUTE\tITEM_COS_P_FLUTE\t0\t0\t0",
-        "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\t1\t0\t60\r\n\
+            "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\t1\t0\t60\r\n\
          1\t15\tPACKAGE_ITEM_COS_P_FLUTE\t1\t0\t2000000",
-    ]);
+        ])
+        .unwrap();
     refdata
 }
 

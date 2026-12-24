@@ -73,8 +73,12 @@ fn run() -> Result<(), String> {
     let fixture: Value =
         serde_json::from_str(&fixture).map_err(|e| format!("BENCH_FIXTURE {path}: {e}"))?;
     let textdata = var("OPENROAD_TEXTDATA_DIR")?;
-    let refdata = RefData::load(Path::new(&textdata))
+    let mut refdata = RefData::load(Path::new(&textdata))
         .map_err(|e| format!("OPENROAD_TEXTDATA_DIR {textdata}: {e}"))?;
+    if let Ok(ids) = std::env::var("OPENROAD_ORIGINAL") {
+        let chosen = refdata.switches.choose_original(&ids);
+        chosen.map_err(|e| format!("OPENROAD_ORIGINAL: {e}"))?;
+    }
     let start = start_position(&var("BENCH_START_POS")?)?;
     let store = Arc::new(accounts(&fixture, start, &refdata)?);
     let events = var("BENCH_EVENTS")?;
@@ -759,7 +763,7 @@ mod tests {
     /// sword, in the columns the reader takes.
     fn potion_and_sword() -> RefData {
         let row = |id: u32, code: &str, tid: [u32; 4], most: u32| {
-            let mut cols = vec![String::from("0"); 70];
+            let mut cols = vec![String::from("0"); 161];
             (cols[1], cols[2], cols[57]) = (id.to_string(), code.to_owned(), most.to_string());
             for (i, t) in tid.iter().enumerate() {
                 cols[9 + i] = t.to_string();
@@ -767,8 +771,12 @@ mod tests {
             cols.join("\t")
         };
         let mut refdata = RefData::default();
-        refdata.add_items(&row(4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], 1000));
-        refdata.add_items(&row(71, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2], 1));
+        refdata
+            .add_items(&row(4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], 1000))
+            .unwrap();
+        refdata
+            .add_items(&row(71, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2], 1))
+            .unwrap();
         refdata
     }
 

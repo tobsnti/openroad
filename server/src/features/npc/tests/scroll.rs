@@ -3,14 +3,14 @@
 
 use bytes::Bytes;
 use packets::agent::ingame::{LogoutRequest, TeleportRequest, LOGOUT_MODE_EXIT};
-use packets::agent::prelude::ItemUseRequest;
+use packets::agent::prelude::{ItemUseRequest, MovementRequest};
 use packets::Packet;
 
 use crate::features::combat::api::kill;
 use crate::features::testing::{character, frames, model_row, opcodes, send, shard, steps};
 use crate::refdata::RefData;
 use crate::store::{Character, Item, Position};
-use crate::world::{Event, Reason, SessionId, World};
+use crate::world::{SessionId, World};
 
 /// Jangan's and Donwhang's gates and the soldier EM1
 /// (`teleportdata.txt:1,2,36`).
@@ -29,7 +29,7 @@ const SLOT: u8 = 14;
 /// The scroll's itemdata row as far as the server reads it: TypeID 3/3/3/1,
 /// `Param1` 30000 and `RESURRECT` beside `Param3`.
 fn scroll_row() -> String {
-    let mut row = vec![String::from("0"); 126];
+    let mut row = vec![String::from("0"); 161];
     (row[0], row[1], row[2]) = ("1".into(), SCROLL.to_string(), "SCROLL".into());
     for (at, tid) in [(9, "3"), (10, "3"), (11, "3"), (12, "1")] {
         row[at] = tid.into();
@@ -42,10 +42,12 @@ fn scroll_row() -> String {
 /// Donwhang's gate; what its client was sent so far is dropped.
 fn entered() -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
-    refdata.add_characters(&model_row(2031, [1, 2, 2], [0, 0]));
+    refdata
+        .add_characters(&model_row(2031, [1, 2, 2], [0, 0]))
+        .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     refdata.add_teleports([TELEPORTERS, "", ""]).unwrap();
-    refdata.add_items(&scroll_row());
+    refdata.add_items(&scroll_row()).unwrap();
     let hero = Character {
         position: Position {
             region: 25000,
@@ -122,8 +124,8 @@ fn a_used_scroll_keeps_where_its_user_stood() {
     );
 }
 
-/// While the scroll works, a teleporter answers 0x1C14, the original's code
-/// for it [V original server], and a second scroll is refused [U].
+/// While the scroll works, the state filter drops a request to a teleporter and
+/// a walk [F OpenVSRO, e404152d5]. A second scroll passes it and is refused [U].
 #[test]
 fn a_working_scroll_bars_a_teleporter_and_a_second_scroll() {
     let (mut world, s, _) = entered();
@@ -137,14 +139,15 @@ fn a_working_scroll_bars_a_teleporter_and_a_second_scroll() {
         extra: None,
     };
     send(&mut world, s, Packet::TeleportRequest(request));
-    assert_eq!(frames(&mut world, s), [(0xB05A, vec![2, 0x14, 0x1C])]);
+    send(&mut world, s, MovementRequest::ToAngle { angle: 90 });
+    assert_eq!(frames(&mut world, s), []);
     use_scroll(&mut world, s);
     assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x3E, 0x18])]);
 }
 
 /// While the scroll works, a logout is refused with 0x0802, the original's
-/// code for a character in a teleport [F OpenVSRO, 3fd41c714]; nothing counts
-/// down, so a cancel finds no logout.
+/// code for a character in a teleport [F OpenVSRO, 3fd41c714]. The cancel of a
+/// logout is dropped.
 #[test]
 fn a_working_scroll_bars_a_logout() {
     let (mut world, s, _) = entered();
@@ -156,12 +159,12 @@ fn a_working_scroll_bars_a_logout() {
     send(&mut world, s, Packet::LogoutRequest(request));
     assert_eq!(frames(&mut world, s), [(0xB005, vec![2, 0x02, 0x08])]);
     world.receive(s, 0x7006, Bytes::new());
-    assert_eq!(frames(&mut world, s), [(0xB006, vec![2, 0, 0])]);
+    assert_eq!(frames(&mut world, s), []);
 }
 
 /// The cast gauge's 0x705B stops the scroll: `01` and scroll state 0, no
 /// teleport after its time, and the scroll stays used. A second cancel finds
-/// nothing working.
+/// nothing working and is answered 6.
 #[test]
 fn the_cast_gauges_cancel_stops_the_scroll() {
     let (mut world, s, uid) = entered();
@@ -174,24 +177,19 @@ fn the_cast_gauges_cancel_stops_the_scroll() {
     assert!(frames(&mut world, s).is_empty());
     let bag = &world.player(uid).unwrap().character.bag;
     assert_eq!(bag[0].count, 4);
-    world.take_events();
     world.receive(s, 0x705B, Bytes::new());
-    let refused = Event::Rejected {
-        session: s,
-        opcode: 0x705B,
-        len: 0,
-        reason: Reason::NotHandled,
-    };
-    assert_eq!(world.take_events(), [refused]);
+    assert_eq!(frames(&mut world, s), [(0xB05B, vec![2, 6, 0])]);
 }
 
-/// A death stops the scroll: no teleport after its time.
+/// A death stops the scroll, which is told, and no teleport comes after its
+/// time.
 #[test]
 fn a_death_stops_the_scroll() {
     let (mut world, s, uid) = entered();
     use_scroll(&mut world, s);
     assert!(kill(&mut world, uid));
-    frames(&mut world, s);
+    let told = frames(&mut world, s);
+    assert!(told.contains(&(0x30BF, of(uid, &[11, 0]))));
     steps(&mut world, 900);
     assert!(!opcodes(&frames(&mut world, s)).contains(&0x34B5));
 }

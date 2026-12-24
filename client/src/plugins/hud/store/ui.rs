@@ -31,7 +31,9 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::{CloseTalkRequest, InventoryOperationRequest, StoreBuyRequest};
+use packets::agent::prelude::{
+    CloseTalkRequest, InventoryOperationRequest, StoreBuyRequest, StoreSellRequest,
+};
 
 use crate::assets::textdata::shops::ShopCurrency;
 use crate::assets::FontAssets;
@@ -1686,11 +1688,11 @@ fn on_modal_button(
                     slot: prompt.slot,
                     quantity,
                 });
-                InventoryOperationRequest::Sell {
+                InventoryOperationRequest::Sell(StoreSellRequest {
                     slot: prompt.slot,
                     quantity,
                     npc_unique_id: prompt.npc_id,
-                }
+                })
             } else {
                 pending.0 = Some(StoreOp::Buy {
                     ref_id: prompt.ref_id,
@@ -1865,13 +1867,15 @@ mod test {
     /// single item.
     #[test]
     fn buyback_tray_art_fills_only_the_occupied_slots() {
-        use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
+        use crate::assets::textdata::itemdata::ItemData;
         use std::collections::HashMap;
 
-        let mut fields = vec![String::new(); 161];
+        let mut fields = vec![String::from("0"); 161];
         fields[54] = String::from("item\\china\\weapon\\icon_spear.ddj");
-        let item_data =
-            ClientItemData::from_data(ItemData(HashMap::from([(7, ItemDataRow(fields))])));
+        let item_data = ClientItemData::from_data(ItemData(HashMap::from([(
+            7,
+            crate::assets::textdata::test_row(fields),
+        )])));
         let tray = [
             BuybackEntry {
                 ref_id: 7,

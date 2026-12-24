@@ -19,7 +19,7 @@ use crate::world::{Event, Phase, Reason, SessionId, World};
 
 /// The itemdata row of `id`: its type ids and the bounds of its durability.
 fn item_row(id: u32, tid: [u32; 4], durability: [u32; 2]) -> String {
-    let mut row = vec![0; 70];
+    let mut row = vec![0; 161];
     row[1] = id;
     row[9..13].copy_from_slice(&tid);
     row[63..65].copy_from_slice(&durability);
@@ -36,10 +36,18 @@ const POTION: u32 = 4;
 
 fn items() -> RefData {
     let mut refdata = RefData::default();
-    refdata.add_items(&item_row(SWORD, [3, 1, 6, 2], [62, 76]));
-    refdata.add_items(&item_row(ARMOUR, [3, 1, 3, 3], [48, 59]));
-    refdata.add_items(&item_row(FLAG, [3, 1, 13, 4], [0, 0]));
-    refdata.add_items(&item_row(POTION, [3, 3, 1, 1], [0, 0]));
+    refdata
+        .add_items(&item_row(SWORD, [3, 1, 6, 2], [62, 76]))
+        .unwrap();
+    refdata
+        .add_items(&item_row(ARMOUR, [3, 1, 3, 3], [48, 59]))
+        .unwrap();
+    refdata
+        .add_items(&item_row(FLAG, [3, 1, 13, 4], [0, 0]))
+        .unwrap();
+    refdata
+        .add_items(&item_row(POTION, [3, 3, 1, 1], [0, 0]))
+        .unwrap();
     refdata
 }
 
@@ -213,7 +221,7 @@ fn every_class_of_item_goes_into_the_record() {
     ];
     let mut refdata = items();
     for (ref_id, tid, _) in &classes {
-        refdata.add_items(&item_row(*ref_id, *tid, [0, 0]));
+        refdata.add_items(&item_row(*ref_id, *tid, [0, 0])).unwrap();
     }
     let bag = classes.iter().map(|(ref_id, ..)| *ref_id).chain([46551]);
     let bag = (BAG_START..).zip(bag).map(|(slot, ref_id)| Item {
@@ -265,7 +273,9 @@ fn only_a_character_of_the_account_enters() {
 #[test]
 fn a_character_whose_model_is_no_players_is_refused() {
     let mut refdata = RefData::default();
-    refdata.add_characters(&model_row(2003, [1, 2, 2], [16, 50]));
+    refdata
+        .add_characters(&model_row(2003, [1, 2, 2], [16, 50]))
+        .unwrap();
     let smith = Character {
         ref_id: 2003,
         ..hero()

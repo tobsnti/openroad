@@ -22,7 +22,7 @@ index, not a sector coordinate, and interiors live in a local frame reaching
   probe (`tools/src/bin/dungeon_scan`) proves all 410 unique block resources
   carry a `BmsNavMesh`, so dungeon walkability reuses the already-parsed
   per-block nav meshes. **AINavData (`ainavdata_*.dat`) is loader-only**
-  (`client/src/assets/ainav.rs`): it is the server/mob-AI all-pairs routing
+  (`sro_formats/src/ainav.rs`): it is the server/mob-AI all-pairs routing
   table, not required for client movement, and its cell indices may be
   computed on simplified meshes that don't match the `.bms` cells. It stays
   available for a later autopath/AI layer.

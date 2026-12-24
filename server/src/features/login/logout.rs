@@ -47,7 +47,9 @@ const COUNTS_DOWN: u8 = 4;
 struct Countdowns(BTreeMap<u32, u64>);
 
 /// 0x7005: the countdown starts, and the answer echoes the request's mode.
-/// While it counts, only the cancel, chat and item use come through.
+/// While it counts, only the cancel, chat and item use come through. An open
+/// trade is over before the answer (both clients of 2026-08-20 got 0x3088
+/// `2b18` first) [V capture, peer vSRO].
 fn request(world: &mut World, session: SessionId, request: LogoutRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let answer = if world.scroll_works(uid) {
@@ -58,6 +60,7 @@ fn request(world: &mut World, session: SessionId, request: LogoutRequest) -> Res
             error: Some(LOGOUT_ERROR_IN_TELEPORT),
         }
     } else {
+        world.interrupt(uid);
         let end = world.beat_after(uid, COUNTDOWN);
         world.state_mut::<Countdowns>().0.insert(uid, end);
         LogoutResponse {

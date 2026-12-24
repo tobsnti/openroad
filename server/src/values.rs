@@ -301,7 +301,7 @@ mod tests {
     fn a_full_light_set_lowers_the_mp_cost() {
         let mut refdata = RefData::default();
         for tid3 in [1, 2, 3] {
-            refdata.add_items(&armour(tid3, tid3, ["0"; 5]));
+            refdata.add_items(&armour(tid3, tid3, ["0"; 5])).unwrap();
         }
         let set = |item| (0..6).map(|slot| Item::one(slot, item)).collect::<Vec<_>>();
         let pays = |worn: &[Item]| mp_percent(worn, &refdata);
@@ -387,7 +387,7 @@ mod tests {
             weapon(9007, 7, "0", ["60", "60", "0", "0", "0", "0", "0", "0"]),
             weapon(9011, 11, "0", ["60", "60", "0", "0", "0", "0", "0", "0"]),
         ];
-        refdata.add_items(&rows.join("\n"));
+        refdata.add_items(&rows.join("\n")).unwrap();
         let skills = [
             basic(2, "SKILL_CH_SWORD_BASE_01", [2, 3], [257, 0], true),
             basic(8419, "SKILL_EU_SWORD_BASE_01", [7, 255], [513, 0], false),

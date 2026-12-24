@@ -133,7 +133,9 @@ fn a_page_has_23_entries_and_the_own_one_on_top() {
     let mut refdata = RefData::default();
     let speeds = [(46, "16"), (47, "50")];
     let model = [(1, "14717"), (9, "1"), (10, "1"), (14, "1")];
-    refdata.add_characters(&row(60, &[&model[..], &speeds[..]].concat()));
+    refdata
+        .add_characters(&row(105, &[&model[..], &speeds[..]].concat()))
+        .unwrap();
     let mut cast: Vec<Character> = (1..=25)
         .map(|n| character(&format!("P{n}"), 900.0 + n as f32, 1419.0))
         .collect();

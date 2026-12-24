@@ -37,7 +37,6 @@ pk2 = "0.1.0"
 rand = "0.9"
 rgb565 = "0.1.3"
 thiserror = { workspace = true }
-unidecode = "0.3.0"
 # The `auto` graphics preset probes the GPU before the App exists
 # (plugins/config/gpu_probe.rs), which needs wgpu's Instance, and Bevy does not
 # re-export it. The same version Bevy already pulls in, with no features of its

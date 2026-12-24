@@ -1137,10 +1137,10 @@ fn on_action_button(
     }
 }
 
-/// Reopen the board when the roster page's "Party match" button asks.
+/// Reopen the board when the roster page's "Party match" button asks. The list
+/// is asked for by [`request_page_on_open`], whatever opened the board.
 pub fn open_from_party_window(
     mut requests: MessageReader<crate::plugins::hud::party::ui::PartyWindowRequest>,
-    out: NetOut,
     mut state: ResMut<PartyMatchState>,
 ) {
     for request in requests.read() {
@@ -1149,9 +1149,6 @@ pub fn open_from_party_window(
             crate::plugins::hud::party::ui::PartyWindowRequest::Match
         ) {
             state.open = true;
-            out.send(PartyMatchListRequest {
-                page_index: state.page_index,
-            });
         }
     }
 }
@@ -1236,6 +1233,8 @@ pub fn reload_match_list(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::hud::party::ui::PartyWindowRequest;
 
     /// The original reaches the Type icon and the member cap from the **same**
     /// test on the same bit. We keep them in two boxes — `mark_art` here and
@@ -1387,6 +1386,27 @@ mod tests {
         schedule
             .initialize(&mut world)
             .expect("the match board must build a valid schedule");
+    }
+
+    /// The roster page's button opens the board as the key does, with one
+    /// request for the list. Two updates, because the two systems have no fixed
+    /// order.
+    #[test]
+    fn opening_from_the_party_window_asks_for_the_list_once() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut app = App::new();
+        app.init_resource::<PartyMatchState>()
+            .add_message::<PartyWindowRequest>()
+            .add_systems(Update, (open_from_party_window, request_page_on_open));
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+        app.world_mut().write_message(PartyWindowRequest::Match);
+
+        app.update();
+        app.update();
+
+        assert!(app.world().resource::<PartyMatchState>().open);
+        let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+        assert_eq!(connection.queued(), [(0x706C, vec![0])]);
     }
 
     /// The content size is chosen so the shell reproduces vanilla's window on

@@ -426,6 +426,11 @@ impl World {
         }
     }
 
+    /// What the client of `session` selected last. For the counters of NPCs.
+    pub(crate) fn selected(&self, session: SessionId) -> Option<u32> {
+        self.sessions.get(&session)?.selected
+    }
+
     /// `session`'s client has nothing selected: its world was reset.
     pub(crate) fn deselect(&mut self, session: SessionId) {
         if let Some(s) = self.sessions.get_mut(&session) {
@@ -542,6 +547,13 @@ impl World {
     pub(crate) fn leave(&mut self, uid: u32) {
         let registrar = Arc::clone(&self.registrar);
         registrar.run_leaves(self, uid);
+    }
+
+    /// Tells the modules that the character `uid` has to drop what it is at
+    /// ([`Registrar::on_interrupt`]).
+    pub(crate) fn interrupt(&mut self, uid: u32) {
+        let registrar = Arc::clone(&self.registrar);
+        registrar.run_interrupts(self, uid);
     }
 
     /// Ends an action: what it changed of the characters goes to the store as
@@ -868,6 +880,12 @@ impl World {
     /// ([`Registrar::channel`]). For the chat.
     pub(crate) fn hearers(&self, kind: u8, uid: u32) -> Option<Result<Vec<SessionId>, u16>> {
         self.registrar.hearers(self, kind, uid)
+    }
+
+    /// What the character `uid` is busy with: the `occupation` of
+    /// `server/data/msgfilter.tsv` that a module gives it, 0 for none.
+    pub fn occupation(&self, uid: u32) -> u8 {
+        self.registrar.occupation(self, uid)
     }
 
     /// The session that plays the character `uid`, if it is in the game: the

@@ -101,7 +101,9 @@ fn by_the_tomb() -> Character {
 /// Jangan is listed and Donwhang's is not, as in the user's data.
 fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
     let mut refdata = RefData::default();
-    refdata.add_characters(&model_row(2003, [1, 2, 2], [0, 0]));
+    refdata
+        .add_characters(&model_row(2003, [1, 2, 2], [0, 0]))
+        .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     // The tomb's gate, `STORE_TD_GATE` and the Roc's two gates stand one
     // region east here, in sight from both regions the hero walks to.
@@ -317,7 +319,8 @@ fn a_gate_of_the_four_read_further_is_not_answered() {
 }
 
 /// A talk at the gate is refused with 3 and its close answered 0x1C0D, as the
-/// vSRO server answered (4 of 4, and 6 of 8).
+/// vSRO server answered (4 of 4, and 6 of 8; before the other two an NPC was
+/// selected).
 #[test]
 fn a_gate_refuses_a_talk_with_3() {
     let (mut world, s, _, _) = entered(hero(1000.0, 1300.0));

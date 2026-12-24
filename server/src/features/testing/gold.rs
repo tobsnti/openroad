@@ -21,7 +21,7 @@ pub(crate) fn add_piles(refdata: &mut RefData) {
     ] {
         let kind = [(9, "3"), (10, "3"), (11, "5"), (13, "180000")];
         let pile = [&[(1, id), (2, code), (118, least)][..], &kind].concat();
-        refdata.add_items(&row(160, &pile));
+        refdata.add_items(&row(160, &pile)).unwrap();
     }
 }
 

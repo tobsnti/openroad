@@ -20,6 +20,9 @@ glam = "0.33"
 # (pk2/key.rs).
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
+# The string decoder of the text tables, which binread.rs reads names with.
+sro_textdata = { path = "../sro_textdata" }
 thiserror = { workspace = true }
 # The crate behind Bevy's log macros, so the client's log shows the archive's lines.
 tracing = "0.1"
+unidecode = "0.3.0"

@@ -1,5 +1,5 @@
 use crate::assets::bms::BmsAsset;
-use crate::assets::nvm::JMXVNVM;
+use crate::assets::nvm::{NvmAsset, JMXVNVM};
 use crate::plugins::cursor::GameCursorCamera;
 use crate::plugins::dev::render_debug::RenderDebugSettings;
 use crate::plugins::map::terrain::TerrainNavMeshData;
@@ -81,7 +81,7 @@ pub fn draw_debug_lines_for_nav_mesh(
     // check never marks it visible — the same reason the object gizmo below
     // silently drew nothing.
     navmesh_query: Query<(&TerrainNavMeshData, &InheritedVisibility, &GlobalTransform)>,
-    nav_meshes: Res<Assets<JMXVNVM>>,
+    nav_meshes: Res<Assets<NvmAsset>>,
 ) {
     // No hotkey here: `T` is read per frame by `dev/lighting.rs` (it adds
     // illuminance while held), so a shared letter would move the sun every time
@@ -341,7 +341,7 @@ pub fn dump_nav_snapshot(
     players: Query<(&GlobalTransform, &NavLocation), With<Player>>,
     objects: Query<(Entity, &ObjectNavMesh, &GlobalTransform, Option<&Name>)>,
     regions: Query<(&TerrainNavMeshData, &GlobalTransform)>,
-    nav_meshes: Res<Assets<JMXVNVM>>,
+    nav_meshes: Res<Assets<NvmAsset>>,
     bms_meshes: Res<Assets<BmsAsset>>,
     nav: NavMeshRaycast,
     grid: Option<Res<NavObjectGrid>>,
@@ -751,7 +751,7 @@ fn closest_point_on_segment(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
 pub fn warn_when_inside_solid_ground(
     players: Query<(&GlobalTransform, &NavLocation), With<Player>>,
     regions: Query<(&TerrainNavMeshData, &GlobalTransform)>,
-    nav_meshes: Res<Assets<JMXVNVM>>,
+    nav_meshes: Res<Assets<NvmAsset>>,
     mut was_inside: Local<bool>,
 ) {
     let Ok((transform, location)) = players.single() else {
@@ -799,7 +799,7 @@ pub fn log_nav_diagnostics(
     players: Query<(&GlobalTransform, &NavLocation), With<Player>>,
     objects: Query<(Entity, &ObjectNavMesh, &GlobalTransform, Option<&Name>)>,
     regions: Query<(&TerrainNavMeshData, &GlobalTransform)>,
-    nav_meshes: Res<Assets<JMXVNVM>>,
+    nav_meshes: Res<Assets<NvmAsset>>,
     bms_meshes: Res<Assets<BmsAsset>>,
     nav: NavMeshRaycast,
 ) {

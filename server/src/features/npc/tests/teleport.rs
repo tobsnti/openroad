@@ -31,7 +31,9 @@ fn hero() -> Character {
 fn world(cast: Vec<Character>) -> (World, Vec<(SessionId, u32)>) {
     let mut refdata = RefData::default();
     for id in [2003, 2013] {
-        refdata.add_characters(&model_row(id, [1, 2, 2], [0, 0]));
+        refdata
+            .add_characters(&model_row(id, [1, 2, 2], [0, 0]))
+            .unwrap();
     }
     refdata.add_npcs(NPCPOS).unwrap();
     shard(refdata, |_| {}, cast)
@@ -181,7 +183,7 @@ fn a_bystander_sees_the_old_uid_go_and_the_new_one_come() {
     };
     let shown = frames(&mut world, b);
     assert_eq!(opcodes(&shown), [0x3015]);
-    let characters = CharacterData::parse_shard(&model_row(1907, [1, 1, 0], [16, 50]));
+    let characters = CharacterData::parse_shard(&model_row(1907, [1, 1, 0], [16, 50])).unwrap();
     let tables = SpawnTables {
         characters: Some(&characters),
         items: None,

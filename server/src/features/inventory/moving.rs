@@ -3,7 +3,7 @@
 use packets::agent::inventory::{ChainedMove, InventoryMoveRequest, InventoryOperationResult};
 use packets::SubKind;
 
-use super::operation::{operation, NOTHING_THERE, NO_SUCH_SLOT};
+use super::operation::{operation, NOTHING_THERE, NO_AMOUNT, NO_SUCH_SLOT, TOO_MANY};
 use super::wearing;
 use crate::registrar::Registrar;
 use crate::store::{Item, BAG_START};
@@ -15,9 +15,6 @@ pub(super) fn register(r: &mut Registrar) {
 
 /// Nothing goes from one worn slot to another.
 const NOT_POSSIBLE: u16 = 5;
-/// More than the stack holds.
-const TOO_MANY: u16 = 0x1814;
-const NO_AMOUNT: u16 = 0x1829;
 
 /// Moves an item to another slot of the bag, or puts it on or takes it off
 /// ([`wearing`]): the slots before the bag are worn.

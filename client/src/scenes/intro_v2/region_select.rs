@@ -485,14 +485,13 @@ mod tests {
         assert!(PLATE_LABEL_RECT.1 + PLATE_LABEL_RECT.3 <= PLATE_BODY_RECT.1);
     }
 
-    /// Minimal characterdata row: the parser keeps any tab row with >10
-    /// columns and reads the code name from column 2, so only the id and the
-    /// code name matter for the race predicate.
+    /// Characterdata row of zeros: only the id and the code name (column 2)
+    /// matter for the race predicate.
     fn row(id: i32, code_name: &str) -> (i32, CharacterDataRow) {
-        let mut cols = vec![String::new(); 60];
+        let mut cols = vec![String::from("0"); 105];
         cols[1] = id.to_string();
         cols[2] = code_name.to_string();
-        (id, CharacterDataRow(cols))
+        (id, crate::assets::textdata::test_row(cols))
     }
 
     fn char_data(rows: Vec<(i32, CharacterDataRow)>) -> ClientCharacterData {

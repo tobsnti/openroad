@@ -32,13 +32,17 @@ pub(crate) fn arena(npcpos: &str) -> RefData {
     for values in MONSTERS {
         let kind = [(9, "1"), (10, "2"), (11, "1"), (12, "1")];
         let values: Vec<_> = COLUMNS.into_iter().zip(values).collect();
-        refdata.add_characters(&row(80, &[&kind[..], &values[..]].concat()));
+        refdata
+            .add_characters(&row(105, &[&kind[..], &values[..]].concat()))
+            .unwrap();
     }
     refdata.add_npcs(npcpos).unwrap();
     let kind = [(1, "3632"), (9, "3"), (10, "1"), (11, "6"), (12, "2")];
     let white = [(94, "6"), (95, "15"), (96, "16"), (97, "16"), (98, "18")];
     let chr = [(116, "3"), (117, "15")];
-    refdata.add_items(&row(160, &[&kind[..], &white[..], &chr[..]].concat()));
+    refdata
+        .add_items(&row(160, &[&kind[..], &white[..], &chr[..]].concat()))
+        .unwrap();
     let base = [(1, "2"), (3, "SKILL_CH_SWORD_BASE_01"), (7, "1"), (8, "2")];
     let times = [
         (13, "1200"),

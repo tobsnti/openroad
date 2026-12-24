@@ -1,6 +1,7 @@
 //! What a character does with its inventory: it uses what lies there (0x704C)
 //! and moves it, puts it on and takes it off (0x7034 op 0).
 
+pub(crate) mod api;
 mod moving;
 mod operation;
 #[cfg(test)]

@@ -1,0 +1,16 @@
+# Where this server knowingly does not do what the original does, and can be told to do it.
+#
+# `standard` is what it does unless told otherwise: "korrigiert" for its own way, "original"
+# for the original's. The environment variable OPENROAD_ORIGINAL names the ids to set to
+# "original" when the server starts, separated by commas. `faktenliste` and `beleg` say where
+# the original's way is written down and what shows it, `wirkung` what the switch changes.
+
+[[schalter]]
+id = "verkaufspreis"
+faktenliste = "2026-12-24-laden-lager-fakten.md, DA1 and W3"
+wirkung = """
+What a store pays for an item: the SellPrice of the user's itemdata, which the client shows, \
+or that of the vSRO server's database. The database has twice as much for Chinese equipment \
+and for the common potions."""
+standard = "korrigiert"
+beleg = "[V capture, peer vSRO] 0x304e.log:3: 525 gold for ref 1118, whose itemdata says 262"

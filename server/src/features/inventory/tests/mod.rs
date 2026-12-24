@@ -103,7 +103,7 @@ impl Scene {
                 row[*column] = *value;
             }
             let row: Vec<String> = row.iter().map(u32::to_string).collect();
-            refdata.add_items(&row.join("\t"));
+            refdata.add_items(&row.join("\t")).unwrap();
         }
         let hero = Character {
             equipment,

@@ -107,7 +107,7 @@ fn character(name: &str, region: u16) -> Character {
 /// run speeds, the monster with its HP.
 fn refdata() -> RefData {
     let row = |id: &str, tid: [&str; 3], (walk, run): (&str, &str), hp: &str| {
-        let mut row = vec![String::from("0"); 60];
+        let mut row = vec![String::from("0"); 105];
         (row[1], row[9], row[10], row[11]) =
             (id.into(), tid[0].into(), tid[1].into(), tid[2].into());
         (row[46], row[47], row[59]) = (walk.into(), run.into(), hp.into());
@@ -118,7 +118,7 @@ fn refdata() -> RefData {
         row("1933", ["1", "2", "1"], ("8", "22"), "54"),
     ];
     let mut refdata = RefData::default();
-    refdata.add_characters(&rows.join("\n"));
+    refdata.add_characters(&rows.join("\n")).unwrap();
     refdata
 }
 

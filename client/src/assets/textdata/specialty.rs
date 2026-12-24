@@ -21,12 +21,6 @@ use std::collections::BTreeMap;
 
 use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
 
-/// itemdata column 26 (0-based), the authored buy price ("column 27" when
-/// counted 1-based). Read here
-/// only to *prove* it is a placeholder (see [`authored_price`]); no consumer
-/// should take a specialty price from it.
-const ITEMDATA_PRICE_COLUMN: usize = 26;
-
 /// The placeholder every specialty good carries in the price column.
 ///
 /// `[V]` census over the shipped `itemdata*.txt` (10 shards, 12 061 enabled
@@ -103,11 +97,11 @@ pub fn is_specialty_good(type_ids: (u32, u32, u32, u32)) -> bool {
     matches!(type_ids, (3, 3, 8, 1 | 2))
 }
 
-/// The authored (placeholder) price of an itemdata row — see
+/// The authored (placeholder) price of an itemdata row, column 26 `Price` — see
 /// [`PLACEHOLDER_PRICE`]. Public so the test that proves the placeholder can
 /// read it; **not** a price source for the trade UI.
 pub fn authored_price(row: &ItemDataRow) -> Option<u64> {
-    row.0.get(ITEMDATA_PRICE_COLUMN)?.trim().parse().ok()
+    Some(row.price())
 }
 
 /// One specialty good. Note what is *absent*: no price. The market price and
@@ -244,7 +238,7 @@ mod test {
 
     /// Build an itemdata row with the columns this module reads.
     fn row(ref_id: i32, code_name: &str, t4: u32, price: u64, sell: u64) -> ItemDataRow {
-        let mut fields = vec![String::new(); 58];
+        let mut fields = vec![String::from("0"); 161];
         fields[1] = ref_id.to_string();
         fields[2] = code_name.to_string();
         fields[5] = format!("SN_{code_name}");
@@ -260,7 +254,7 @@ mod test {
             code_name.trim_start_matches("ITEM_ETC_").to_lowercase()
         );
         fields[57] = "40".into(); // MaxStack, 40 on all 43 rows
-        ItemDataRow(fields)
+        crate::assets::textdata::test_row(fields)
     }
 
     fn table() -> ItemData {
@@ -377,11 +371,7 @@ mod test {
         assert!(!is_specialty_good((3, 1, 7, 1)), "job suit");
         assert!(!is_specialty_good((3, 3, 3, 2)), "transport scroll");
 
-        let dumpling = {
-            let mut r = row(7554, "ITEM_ETC_E060209_WHITE_DUMPLING", 0, 348, 174);
-            r.0[12] = "0".into();
-            r
-        };
+        let dumpling = row(7554, "ITEM_ETC_E060209_WHITE_DUMPLING", 0, 348, 174);
         let table = ItemData(HashMap::from([(7554, dumpling)]));
         assert_eq!(SpecialtyGoods::from_item_data(&table).len(), 0);
     }

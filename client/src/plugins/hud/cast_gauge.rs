@@ -150,7 +150,8 @@ pub const CAST_GAUGE_SECONDS: f32 = 15.4;
 /// `→ 0` and no cast-complete push anywhere in the dump.
 const STATE_KIND_CASTING: u8 = 0x0B;
 
-/// itemdata column carrying an item's cast time in **milliseconds**.
+/// The itemdata `Param<n>` carrying an item's cast time in **milliseconds**:
+/// `Param1`, column 118 counted from 0 (the table below counts from 1).
 ///
 /// `[V]`, from two independent directions that agree exactly:
 ///
@@ -170,7 +171,7 @@ const STATE_KIND_CASTING: u8 = 0x0B;
 /// **Scoped on purpose.** This is a per-class param slot, not a global column:
 /// 9,599 rows carry `-1` and potions carry 0/5/820, all meaningless as times.
 /// [`item_cast_seconds`] reads it only for the classes that announce a cast.
-const ITEMDATA_CAST_MS_COL: usize = 119;
+const ITEMDATA_CAST_MS_PARAM: usize = 1;
 
 /// Which fill art a cast draws.
 ///
@@ -234,11 +235,11 @@ impl CastKind {
 
 /// How long an item's cast runs, from its own itemdata row.
 ///
-/// `None` when the row is missing or its [`ITEMDATA_CAST_MS_COL`] is not a
+/// `None` when the row is missing or its [`ITEMDATA_CAST_MS_PARAM`] is not a
 /// positive millisecond count — which is every item that does not cast, since
 /// that column means something different (or nothing) for other classes.
 pub fn item_cast_seconds(row: Option<&ItemDataRow>) -> Option<f32> {
-    let ms: i64 = row?.0.get(ITEMDATA_CAST_MS_COL)?.trim().parse().ok()?;
+    let ms = row?.param(ITEMDATA_CAST_MS_PARAM)?;
     (ms > 0).then(|| ms as f32 / 1000.0)
 }
 
@@ -697,9 +698,9 @@ mod test {
     #[test]
     fn the_cast_length_comes_from_the_item_row() {
         let row = |cast_ms: &str| {
-            let mut cols = vec![String::new(); ITEMDATA_CAST_MS_COL + 1];
-            cols[ITEMDATA_CAST_MS_COL] = cast_ms.to_string();
-            ItemDataRow(cols)
+            let mut cols = vec![String::from("0"); 161];
+            cols[118] = cast_ms.to_string();
+            crate::assets::textdata::test_row::<ItemDataRow>(cols)
         };
         // ITEM_ETC_SCROLL_RETURN_01 (ref 61) and _02 (ref 2198)
         assert_eq!(item_cast_seconds(Some(&row("30000"))), Some(30.0));
@@ -713,8 +714,6 @@ mod test {
         assert_eq!(item_cast_seconds(Some(&row("0"))), None);
         assert_eq!(item_cast_seconds(Some(&row(""))), None);
         assert_eq!(item_cast_seconds(None), None, "no itemdata row at all");
-        // A row too short to reach the column must not panic.
-        assert_eq!(item_cast_seconds(Some(&ItemDataRow(vec![]))), None);
     }
 
     /// **The rounds-3-and-4 bug, pinned.** The crop must be empty at fraction 0.

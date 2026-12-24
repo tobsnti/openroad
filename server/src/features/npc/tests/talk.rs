@@ -16,17 +16,18 @@ const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
 
 /// The smith (a Jangan fortress NPC) and the warehouse, selected, talked to
 /// and closed: the selection carries the options and, for the smith only,
-/// the fortress's two bytes; a talk about an option the NPC does not offer,
-/// or about an id the client was not shown, is refused.
+/// the fortress's two bytes. A talk is refused with the vSRO server's codes: 5
+/// about an option the NPC does not offer, 4 with one too far away, and 0 with
+/// one the client was not shown.
 #[test]
 fn an_npc_is_selected_talked_to_and_closed() {
     let mut refdata = RefData::default();
     for (id, fortress) in [(2003, "FORTRESS_JANGAN"), (2013, "xxx"), (2028, "xxx")] {
-        refdata.add_characters(&npc_row(id, "0", fortress));
+        refdata.add_characters(&npc_row(id, "0", fortress)).unwrap();
     }
     refdata.add_fortresses(FORTRESS).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
-    let hero = character("Hero", 969.0, 1419.0);
+    let hero = character("Hero", 350.0, 1419.0);
     let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
     let (s, _) = cast[0];
     let [smith, warehouse, far] = [2003, 2013, 2028].map(|ref_id| npc(&world, ref_id));
@@ -51,9 +52,10 @@ fn an_npc_is_selected_talked_to_and_closed() {
         ask(select(warehouse)),
         [selected(warehouse, &[0, 2, 1, 3, 0])]
     );
-    let refused = || (0xB046, vec![0x02, 0x00, 0x00]);
-    assert_eq!(ask(talk(smith, 3)), [refused()]);
-    assert_eq!(ask(talk(far, 1)), [refused()]);
+    let refused = |code| (0xB046, vec![2, code, 0]);
+    assert_eq!(ask(talk(smith, 3)), [refused(5)]);
+    assert_eq!(ask(talk(warehouse, 1)), [refused(4)]);
+    assert_eq!(ask(talk(far, 1)), [refused(0)]);
     assert_eq!(ask(talk(smith, 1)), [(0xB046, vec![0x01, 0x01])]);
     let close = CloseTalkRequest { unique_id: smith };
     assert_eq!(ask(close.into()), [(0xB04B, vec![0x01])]);
@@ -64,9 +66,9 @@ fn an_npc_is_selected_talked_to_and_closed() {
 #[test]
 fn a_talk_ends_with_its_close_or_a_teleport() {
     let mut refdata = RefData::default();
-    refdata.add_characters(&npc_row(2003, "0", "xxx"));
+    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
-    let hero = character("Hero", 969.0, 1419.0);
+    let hero = character("Hero", 350.0, 1419.0);
     let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
     let (s, uid) = cast[0];
     let smith = npc(&world, 2003);
@@ -83,4 +85,37 @@ fn a_talk_ends_with_its_close_or_a_teleport() {
     let again = teleport(&mut world, s, 969.0, 1419.0);
     assert!(!talks_about(&world, uid, smith, 1));
     assert!(!talks_about(&world, again, smith, 1));
+}
+
+/// How the vSRO server answers a close (0x704B, 73 of 74 answers): a menu that
+/// closes leaves the selection before it, which the next close ends; a talk
+/// (option 2) takes the selection along. With nothing left it is 0x1C0D.
+#[test]
+fn a_close_ends_the_menu_and_then_the_selection() {
+    let mut refdata = RefData::default();
+    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
+    refdata.add_npcs(NPCPOS).unwrap();
+    let hero = character("Hero", 350.0, 1419.0);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, unique_id) = (cast[0].0, npc(&world, 2003));
+    let mut closes = |option| {
+        send(&mut world, s, SelectEntityRequest { unique_id });
+        if let Some(talk_flag) = option {
+            let talk = TalkRequest {
+                unique_id,
+                talk_flag,
+            };
+            send(&mut world, s, talk);
+        }
+        frames(&mut world, s);
+        [(); 3].map(|()| {
+            send(&mut world, s, CloseTalkRequest { unique_id });
+            frames(&mut world, s).remove(0).1
+        })
+    };
+    let (done, nothing) = (vec![1], vec![2, 0x0D, 0x1C]);
+    let once = [done.clone(), nothing.clone(), nothing.clone()];
+    assert_eq!(closes(Some(1)), [done.clone(), done, nothing]);
+    assert_eq!(closes(Some(2)), once);
+    assert_eq!(closes(None), once);
 }

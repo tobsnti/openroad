@@ -11,9 +11,15 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use sro_textdata::characterdata::CharacterDataRow;
+use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::leveldata::Level;
 use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefTactics};
 use sro_textdata::npcpos::NpcPos;
+use sro_textdata::shops::{
+    PackageItemRow, PackagePriceRow, ShopGoodsRow, ShopGroupRow, ShopGroupStoreRow, ShopTabRow,
+    StoreTabGroupRow,
+};
 use sro_textdata::siegefortress::Fortress;
 use sro_textdata::skilldata::SkillDataRow;
 use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
@@ -67,6 +73,15 @@ fn every_textdata_file_reads() {
         check::<TeleportLinkRow>,
         check::<GateBuildingRow>,
         check::<SkillDataRow>,
+        check::<CharacterDataRow>,
+        check::<ItemDataRow>,
+        check::<ShopGroupRow>,
+        check::<ShopGroupStoreRow>,
+        check::<StoreTabGroupRow>,
+        check::<ShopTabRow>,
+        check::<ShopGoodsRow>,
+        check::<PackageItemRow>,
+        check::<PackagePriceRow>,
     ];
     if dir.join(RefNest::FILES[0]).exists() {
         tables.extend([check::<RefNest>, check::<RefHive>, check::<RefTactics>]);

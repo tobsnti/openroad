@@ -34,7 +34,7 @@ pub(crate) fn row(width: usize, values: &[(usize, &str)]) -> String {
 /// The characterdata row of model `id`: its type ids behind the first, and its
 /// walk and run speeds.
 pub(crate) fn model_row(id: u32, tid: [u32; 3], speeds: [u32; 2]) -> String {
-    let mut row = vec![0; 60];
+    let mut row = vec![0; 105];
     row[1] = id;
     row[9..12].copy_from_slice(&tid);
     row[46..48].copy_from_slice(&speeds);
@@ -107,7 +107,9 @@ pub(crate) fn empty_shard(
     extra: impl FnOnce(&mut Registrar),
     cast: Vec<Character>,
 ) -> World {
-    refdata.add_characters(&model_row(MODEL, [1, 1, 0], [16, 50]));
+    refdata
+        .add_characters(&model_row(MODEL, [1, 1, 0], [16, 50]))
+        .unwrap();
     let mut registrar = Registrar::default();
     super::register(&mut registrar);
     extra(&mut registrar);

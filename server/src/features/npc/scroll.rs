@@ -8,6 +8,10 @@
 //! 1.27 s later, for a `Param1` of 1000. Two points are
 //! [F aegiscore, 076c63663]: the cast gauge's 0x705B ends a working scroll
 //! with 0xB05B `01` and the state back at 0, and the scroll stays used [U].
+//!
+//! This state is the original's teleport state, and while it is 1 hardly any
+//! request passes [F OpenVSRO, e404152d5]. The scroll to the thieves' den
+//! (2128) alone sets 2, which bars less; it is not told apart here.
 
 use packets::agent::ingame::{
     EntityStateUpdate, TransitionCastingCancelRequest, TransitionCastingCancelResponse,
@@ -23,6 +27,7 @@ use crate::world::{Reason, SessionId, World};
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(cancel, Phases::GAME);
     r.timer(Stage::Timers, tend);
+    r.dimension("teleport", |world, uid| u8::from(world.scroll_works(uid)));
 }
 
 /// The state kind a working return scroll sets (`packet_dump/0x30bf.log:292`);
@@ -71,23 +76,32 @@ fn tend(world: &mut World) {
     }
 }
 
-/// 0x705B, the cast gauge's cancel: a working scroll stops, its user is
-/// answered `01`, and whoever sees the character is told its scroll state
-/// is 0. Without a working scroll the request is not acted on.
+/// 0x705B, the cast gauge's cancel, stops a working scroll. Its user is
+/// answered `01`, or 6 without one [F OpenVSRO, e404152d5].
 fn cancel(
     world: &mut World,
     session: SessionId,
     _: TransitionCastingCancelRequest,
 ) -> Result<(), Reason> {
+    const NOT_WORKING: u16 = 6;
     let uid = world.uid(session)?;
-    let working = world.player_mut(uid).filter(|p| p.scroll_due.is_some());
-    working.ok_or(Reason::NotHandled)?.scroll_due = None;
-    let stopped = TransitionCastingCancelResponse {
-        result: 1,
-        error: None,
+    let error = (!world.scroll_works(uid)).then_some(NOT_WORKING);
+    let answer = TransitionCastingCancelResponse {
+        result: if error.is_none() { 1 } else { 2 },
+        error,
     };
-    world.send(session, Packet::TransitionCastingCancelResponse(stopped));
-    let observers = world.observers(uid);
-    world.broadcast(&observers, state(uid, 0));
+    world.send(session, Packet::TransitionCastingCancelResponse(answer));
+    stop(world, uid);
     Ok(())
+}
+
+/// The return scroll that works on the character `uid`, if one does, stops, and
+/// whoever sees it is told its scroll state is 0.
+pub(crate) fn stop(world: &mut World, uid: u32) {
+    let player = world.player_mut(uid);
+    let due = player.and_then(|player| player.scroll_due.take());
+    if due.is_some() {
+        let observers = world.observers(uid);
+        world.broadcast(&observers, state(uid, 0));
+    }
 }
