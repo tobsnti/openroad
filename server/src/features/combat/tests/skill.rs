@@ -307,3 +307,16 @@ fn who_casts_does_not_sit_down() {
         assert_eq!(motion(&world, uid), Motion::Changes, "{skill}");
     }
 }
+
+/// The chain has not begun while Hero is on its way to the target.
+#[test]
+fn who_goes_to_cast_sits_down() {
+    let (mut world, s, uid, tiger) = skilled(&[6], 239);
+    let hero = world.player_mut(uid).expect("Hero is in the game");
+    hero.character.position.z += 200.0;
+    send(&mut world, s, cast(6, tiger));
+    steps(&mut world, 10);
+    assert_eq!(motion(&world, uid), Motion::Runs);
+    send(&mut world, s, CharacterActionRequest::sit_stand());
+    assert_eq!(motion(&world, uid), Motion::Changes);
+}
