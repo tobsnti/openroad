@@ -14,7 +14,7 @@ use packets::agent::prelude::{EntityEquip, EntityUnequip};
 use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
-use super::operation::{NOTHING_THERE, NO_SUCH_SLOT};
+use super::operation::{NOTHING_THERE, NO_ROOM, NO_SUCH_SLOT};
 use crate::features::combat::api as combat;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, BAG_START};
@@ -26,7 +26,6 @@ const OFF_HAND_SLOT: u8 = 7;
 /// The slots behind it are jewels, and no one else is told of them.
 const LAST_SEEN_SLOT: u8 = 8;
 
-const NO_ROOM: u16 = 0x1807;
 /// The client says "Cannot equip the selected item".
 const NOT_WORN_THERE: u16 = 0x180E;
 const OTHER_SEX: u16 = 0x1816;

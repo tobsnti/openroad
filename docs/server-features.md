@@ -52,11 +52,16 @@ registration does not compile.
 
 The first byte of 0x7034 says what it is: moving an item, buying, selling, trading. Each of
 these sub-kinds belongs to a feature of its own, so each is a type of its own, with
-`SubKind` naming the opcode's type and the byte (`packets/src/agent/inventory.rs`). The
-handler takes that type and registers with `handle_sub`, as `server/src/shop.rs` does:
+`SubKind` naming the opcode's type and the byte (`packets/src/agent/inventory.rs`), and
+`handle_sub` registers a handler for one of them.
+
+For 0x7034 use `operation` of `server/src/features/inventory/api.rs` instead. It stops the
+character, refuses the dead and sends the one answer (0xB034), so the handler is only the
+operation: it returns what was done or the code of the refusal, as in
+`server/src/features/npc/selling.rs`:
 
 ```rust
-r.handle_sub(buy, Phases::GAME); // fn(&mut World, SessionId, StoreBuyRequest) -> Result<(), Reason>
+operation(r, sell); // fn(&mut World, uid: u32, StoreSellRequest) -> Result<InventoryOperationResult, u16>
 ```
 
 ## What happens before the handler is called

@@ -21,7 +21,11 @@ const DEAD: u16 = 2;
 // Codes that several operations refuse with [F OpenVSRO, e404152d5].
 /// The same slot twice, or one outside its container.
 pub(crate) const NO_SUCH_SLOT: u16 = 0x1806;
+pub(crate) const NO_ROOM: u16 = 0x1807;
 pub(crate) const NOTHING_THERE: u16 = 0x1809;
+/// More than the stack holds.
+pub(crate) const TOO_MANY: u16 = 0x1814;
+pub(crate) const NO_AMOUNT: u16 = 0x1829;
 
 /// `handler` does the operation `P` for the character with the unique id it is
 /// given. It returns what was done, or the code of the refusal. What it sends
