@@ -3,8 +3,8 @@
 //! server in this process, opens N agent connections that complete the
 //! handshake and then wait, and prints the process's resident memory and thread
 //! count before and after, and how long accepting them took. Each connection
-//! needs about three file descriptors (client end, server end, the writer's
-//! copy); thread counts come from macOS `ps -M`:
+//! needs two file descriptors (client end, server end); thread counts come from
+//! macOS `ps -M`:
 //!
 //! `ulimit -n 8192; cargo run --release -p server --example idle_connections -- 1000`
 
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use server::gateway::Gateway;
 use server::refdata::RefData;
-use server::runtime::{start, Config, GATEWAY_IDLE, HANDSHAKE};
+use server::runtime::{start, Config, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE};
 use server::store::{MemoryStore, Store};
 use server::world::World;
 
@@ -45,6 +45,7 @@ fn main() {
         agent_listen: loopback,
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
+        agent_idle: AGENT_IDLE,
     };
     let world = World::new(store.clone(), RefData::default());
     let server = start(config, world, store, |_, _| {}, |_| {}).expect("the server starts");

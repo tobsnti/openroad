@@ -6,6 +6,7 @@ pub(crate) mod buff;
 mod chat;
 pub(crate) mod combat;
 mod consignment;
+mod inventory;
 mod login;
 pub(crate) mod npc;
 mod party;
@@ -19,15 +20,15 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{bag, casting, join, lobby, movement, question, shop, storage};
+use crate::{casting, join, lobby, movement, question, shop, storage};
 
 fn register(r: &mut Registrar) {
-    bag::register(r);
     buff::register(r);
     casting::register(r);
     chat::register(r);
     combat::register(r);
     consignment::register(r);
+    inventory::register(r);
     join::register(r);
     lobby::register(r);
     login::register(r);

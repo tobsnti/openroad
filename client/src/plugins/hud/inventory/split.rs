@@ -44,7 +44,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::InventoryOperationRequest;
+use packets::agent::prelude::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::Packet;
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -646,11 +646,11 @@ fn on_split_button(
                 warn!("inventory: no free slot to split into");
                 return;
             };
-            let request = InventoryOperationRequest::Move {
+            let request = InventoryOperationRequest::Move(InventoryMoveRequest {
                 source: prompt.source,
                 target,
                 amount: quantity,
-            };
+            });
             let Ok(conn) = conn.single() else {
                 warn!("inventory: not sending split, no agent connection");
                 return;

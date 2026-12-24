@@ -1,0 +1,57 @@
+//! An operation on the inventory (0x7034): one opcode with a sub-kind for each
+//! way an item or gold goes in or out.
+//!
+//! Idea: what the sub-kinds have in common is here, so that each belongs to
+//! its feature and is only the operation itself. The original checks the same
+//! things before all of them and answers each once, with 0xB034
+//! [F OpenVSRO, e404152d5].
+
+use packets::agent::inventory::{
+    InventoryOperationRequest, InventoryOperationResponse, InventoryOperationResult,
+};
+use packets::{Packet, SubKind};
+
+use crate::registrar::{Body, Phases, Registrar};
+use crate::world::World;
+
+/// The dead move nothing [F OpenVSRO, e404152d5]. The client shows no text.
+const DEAD: u16 = 2;
+
+/// `handler` does the operation `P` for the character with the unique id it is
+/// given. It returns what was done, or the code of the refusal. What it sends
+/// goes out ahead of the answer, as at the vSRO server: the new gold of a sale
+/// came 13 ms before its 0xB034 [V capture, peer vSRO].
+pub(crate) fn operation<P>(
+    r: &mut Registrar,
+    handler: fn(&mut World, u32, P) -> Result<InventoryOperationResult, u16>,
+) where
+    P: SubKind<Whole = InventoryOperationRequest> + Body,
+{
+    let run = move |world: &mut World, session, request| {
+        let uid = world.uid(session)?;
+        let done = allowed(world, uid).and_then(|()| handler(world, uid, request));
+        let answer = match done {
+            Ok(operation) => InventoryOperationResponse {
+                result: 1,
+                operation: Some(operation),
+                error: None,
+            },
+            Err(code) => InventoryOperationResponse {
+                result: 2,
+                operation: None,
+                error: Some(code),
+            },
+        };
+        world.send(session, Packet::InventoryOperationResponse(answer));
+        Ok(())
+    };
+    r.handle_sub(run, Phases::GAME);
+}
+
+/// Whether the character `uid` may do any operation now.
+fn allowed(world: &World, uid: u32) -> Result<(), u16> {
+    match world.player(uid) {
+        Some(player) if player.dead => Err(DEAD),
+        _ => Ok(()),
+    }
+}
