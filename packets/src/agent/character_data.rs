@@ -235,6 +235,15 @@ impl InventoryItem {
             data,
         })
     }
+
+    /// The record as [`Self::read_with`] reads it; `None` when the item's data
+    /// does not fit its class.
+    pub fn write_with(&self, buf: &mut BytesMut, resolver: &impl ItemClassResolver) -> Option<()> {
+        buf.put_u8(self.slot);
+        self.rent.serialize_to(buf);
+        buf.put_u32_le(self.ref_id);
+        self.data.write_body(buf, resolver.item_class(self.ref_id))
+    }
 }
 
 impl ItemTypeData {
@@ -1526,14 +1535,9 @@ pub fn write_item_section(
 ) -> Option<()> {
     buf.put_u8(size);
     buf.put_u8(count(items.len()));
-    for item in items {
-        buf.put_u8(item.slot);
-        item.rent.serialize_to(buf);
-        buf.put_u32_le(item.ref_id);
-        item.data
-            .write_body(buf, resolver.item_class(item.ref_id))?;
-    }
-    Some(())
+    items
+        .iter()
+        .try_for_each(|item| item.write_with(buf, resolver))
 }
 
 /// A list length as the record's one-byte count.

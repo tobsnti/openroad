@@ -11,12 +11,12 @@
 //! window is a protocol act (0x7084) rather than a UI hide.
 //!
 //! Staging our own items and gold is not an exchange opcode at all: it rides
-//! 0x7034/0xB034 sub-ops 4/5/13, which `InventoryOperationRequest` does not
-//! model yet (#36). Until it does, [`ExchangeSession::own_items`] stays empty
-//! and the own pane renders as empty vanilla slots — the partner mirror, the
-//! lock and the exit path are unaffected.
+//! 0x7034/0xB034 sub-ops 4/5/13, which nothing here sends yet (#36). Until
+//! then [`ExchangeSession::own_items`] stays empty and the own pane renders as
+//! empty vanilla slots — the partner mirror, the lock and the exit path are
+//! unaffected.
 //!
-//! Wire layouts: `docs/net-exchange-0x3085.md`. Lifecycle + xBot citations:
+//! Wire layouts: `packets::agent::exchange`. Lifecycle + xBot citations:
 //! `docs/re/systems/exchange.md`. Window layout: `docs/re/ui/exchange-window.md`.
 
 use bevy::prelude::*;
@@ -74,7 +74,7 @@ pub struct ExchangeSession {
     /// pane rather than diffing it.
     pub partner_items: Vec<InventoryItem>,
     pub partner_gold: u64,
-    /// Our staged offer. Stays empty until 0x7034 sub-ops 4/5/13 exist (#36).
+    /// Our staged offer. Stays empty until we send 0x7034 sub-ops 4/5/13 (#36).
     pub own_items: Vec<InventoryItem>,
     pub own_gold: u64,
     /// We sent 0x7082 and the server acked it: our offer is locked.
@@ -154,14 +154,11 @@ pub fn on_partner_items(
             warn!("exchange: 0x308C with no open trade — ignored");
             continue;
         };
-        // The original's parser early-returns for our own uid, so a 0x308C on
-        // the wire always describes the peer. Whether a self-targeted one
-        // exists at all is [U] (docs/net-exchange-0x3085.md, 0x308C): rather
-        // than guess its shape, refuse anything that is not the partner.
+        // The server also sends us the list of our own side, in the form
+        // `ExchangeItemsUpdate::own_items` reads; the original skips it.
         if msg.player_unique_id != session.partner_unique_id {
-            warn!(
-                "exchange: 0x308C for {} but the trade partner is {} — ignored; \
-                 capture packet_dump/0x308C.log if this is a self-targeted update",
+            debug!(
+                "exchange: 0x308C for {}, not for the partner {}",
                 msg.player_unique_id, session.partner_unique_id
             );
             continue;

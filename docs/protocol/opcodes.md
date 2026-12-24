@@ -638,13 +638,11 @@ semantics, so nothing could drive them honestly; `0x70C0`/`0x70C7` likewise.
 `0x706C CLIENT_PET_DESTROY` shares its number with `PartyMatchListRequest` above,
 and one opcode maps to one type.
 
-## Player exchange / trade (wire only — see EP-17)
+## Player exchange / trade
 
-Spec-derived from the original client's parser/builder; **no `packet_dump/`
-sample exists for any of them**, so all are `experimental`. Byte layouts and the
-resolving capture per unknown: .
-The own-side staging half is not here — it rides `0x7034`/`0xB034` sub-ops 4/5/13,
-still missing from `InventoryOperationRequest`.
+The layouts were read from the original client's parser and builder; the trades recorded
+against vSRO on 2026-08-20 have all twelve opcodes. Staging an item or gold is not here:
+it rides `0x7034`/`0xB034`, sub-ops 4 (put an item in), 5 (take it back) and 13 (gold).
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
@@ -653,7 +651,7 @@ still missing from `InventoryOperationRequest`.
 | `0x3087` | ExchangeCompleted | S→C | wired | empty body |
 | `0x3088` | ExchangeCanceled | S→C | wired | **fixed 2 bytes, not empty**: `u16 reason` — the original *does* read it and renders it as an exchange-failed message; the server writes exactly one field. A lost field, not a decode failure. [V] |
 | `0x3089` | ExchangeGoldUpdate | S→C | wired | the leading byte is a **mode discriminator**, not an unknown: `1` = a staged **item** (`u8 slot` + the shared item block), `2` = staged **gold** (`u64`); other modes read nothing; decoded per mode (`Gold`, `Item`, `Other`). [V] |
-| `0x308C` | ExchangeItemsUpdate | S→C | experimental | partner's staged items; raw tail, resolver-decoded |
+| `0x308C` | ExchangeItemsUpdate | S→C | wired | everything one side has staged: number and item record per entry, for the side's owner with the bag slot in front; raw tail, resolver-decoded |
 | `0x7082` | ExchangeConfirmRequest | C→S | wired | empty body |
 | `0x7083` | ExchangeApproveRequest | C→S | wired | empty body |
 | `0x7084` | ExchangeExitRequest | C→S | wired | empty body |

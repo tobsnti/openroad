@@ -321,8 +321,16 @@ pub fn on_inventory_operation_response(
                     inventory.apply_avatar_move(source, target, to_avatar);
                 }
             }
-            (Some(InventoryOperationResult::Drop { slot }), _) => {
-                debug!("inventory: dropped the item in slot {slot}");
+            // Behind a used-up stack this names a slot that 0xB04C has already
+            // emptied (`on_item_consumed`).
+            (
+                Some(
+                    InventoryOperationResult::Drop { slot }
+                    | InventoryOperationResult::Removed { slot, .. },
+                ),
+                _,
+            ) => {
+                debug!("inventory: the item in slot {slot} is gone");
                 for mut inventory in inventories.iter_mut() {
                     inventory.take_slot(*slot);
                 }
@@ -382,6 +390,16 @@ pub fn on_inventory_operation_response(
                     | InventoryOperationResult::GuildStorageToInventory { .. }
                     | InventoryOperationResult::InventoryGoldToGuildStorage { .. }
                     | InventoryOperationResult::GuildStorageGoldToInventory { .. },
+                ),
+                _,
+            ) => {}
+            // A trade moves nothing until it completes; the offer itself is
+            // `hud::exchange`'s, which does not stage anything yet (#36).
+            (
+                Some(
+                    InventoryOperationResult::InventoryToExchange { .. }
+                    | InventoryOperationResult::ExchangeToInventory { .. }
+                    | InventoryOperationResult::InventoryGoldToExchange { .. },
                 ),
                 _,
             ) => {}
