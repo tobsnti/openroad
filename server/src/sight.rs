@@ -57,8 +57,7 @@ pub(crate) fn update(world: &mut World, uid: u32) {
     // server sends them (every NPC and monster record in 0x3019)
     // [V capture, peer vSRO].
     let near: BTreeSet<u32> = around(me.character.position.region)
-        .into_iter()
-        .flat_map(|region| world.placed_in(region).to_vec())
+        .flat_map(|region| world.placed_in(region).iter().copied())
         .collect();
     let gone: Vec<u32> = world
         .shown_placed(me.session)
@@ -194,23 +193,25 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
 
 /// The regions a character in `region` sees: its own and, in the overworld,
 /// the eight around it.
-pub(crate) fn around(region: u16) -> Vec<u16> {
-    if is_dungeon(region) {
-        return vec![region];
-    }
+fn around(region: u16) -> impl Iterator<Item = u16> {
+    within(region, 1)
+}
+
+/// The regions at most `reach` regions from `region`; from a dungeon only
+/// itself.
+pub(crate) fn within(region: u16, reach: u8) -> impl Iterator<Item = u16> {
+    let dungeon = is_dungeon(region);
+    let reach = if dungeon { 0 } else { reach };
     let (x, z) = sector(region);
-    let mut regions = Vec::with_capacity(9);
-    for nz in z.saturating_sub(1)..=(z + 1).min(0x7F) {
-        for nx in x.saturating_sub(1)..=x.saturating_add(1) {
-            regions.push(region_id(nx, nz));
-        }
-    }
-    regions
+    let rows = z.saturating_sub(reach)..=(z + reach).min(0x7F);
+    let columns = x.saturating_sub(reach)..=x.saturating_add(reach);
+    let near = rows.flat_map(move |z| columns.clone().map(move |x| region_id(x, z)));
+    near.map(move |near| if dungeon { region } else { near })
 }
 
 /// Whether a character in region `a` sees one in region `b`.
 fn in_sight(a: u16, b: u16) -> bool {
-    around(a).contains(&b)
+    around(a).any(|region| region == b)
 }
 
 /// The movement block of a character standing, facing `heading`, as the vSRO

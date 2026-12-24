@@ -1,21 +1,13 @@
 //! The steps of a calm monster around its place.
 
-use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use packets::region::is_dungeon;
 
 use crate::monster::rest;
-use crate::registrar::Registrar;
-use crate::sight;
 use crate::store::Position;
-use crate::tick::{fires, Stage, AI_STEPS};
 use crate::walk::{in_world, Point};
-use crate::world::{Phase, World};
-
-pub(crate) fn register(r: &mut Registrar) {
-    r.timer(Stage::Ai, think);
-}
+use crate::world::World;
 
 /// A calm monster's wander step in units, as the vSRO server moves them (1947
 /// calm moves of monsters near their `npcpos.txt` row, the middle half; studio
@@ -28,46 +20,26 @@ const STEP_LENGTH: RangeInclusive<f32> = 63.0..=111.0;
 /// of their model (same note); one monster per row stays within that.
 const HOME_RADIUS: f32 = 250.0;
 
-/// The AI timer (A10): every monster within a region of what a character in
-/// the game sees, standing and rested long enough, starts a wander step. A
-/// monster strays at most [`HOME_RADIUS`] from its row, less than a region,
-/// so one whose row is in sight walks back in after it walked out, instead of
-/// standing just beyond. Monsters further away do not think, so the cost
-/// follows the players, not the 12,000 monsters of the user's data; a monster
+/// Monster `uid` starts its next wander step if it has rested long enough. One
 /// in a dungeon or without a walk speed stays where it is.
-fn think(world: &mut World) {
+pub(super) fn decide(world: &mut World, uid: u32) {
     let now = world.steps();
-    if !fires(now, AI_STEPS) {
+    let Some(monster) = world.monster(uid) else {
+        return;
+    };
+    let idle = monster.walk.is_none() && monster.rest_until <= now;
+    if !idle || monster.hp == 0 || is_dungeon(monster.position.region) {
         return;
     }
-    let regions: BTreeSet<u16> = world
-        .players()
-        .filter(|(_, p)| matches!(world.phase(p.session), Some(Phase::Game { .. })))
-        .flat_map(|(_, p)| sight::around(p.character.position.region))
-        .flat_map(sight::around)
-        .collect();
-    let near: Vec<u32> = regions
-        .into_iter()
-        .flat_map(|region| world.placed_in(region).to_vec())
-        .collect();
-    for uid in near {
-        let Some(monster) = world.monster(uid) else {
-            continue;
-        };
-        let speed = world
-            .refdata()
-            .monster(monster.ref_id)
-            .map_or(0.0, |d| d.walk_speed);
-        let idle = monster.walk.is_none() && monster.rest_until <= now;
-        if !idle || monster.hp == 0 || speed <= 0.0 || is_dungeon(monster.position.region) {
-            continue;
-        }
-        let to = wander_step(monster.position, monster.home, world.chance());
-        world.walk_monster(uid, to);
-        let rest = rest(world.chance());
-        if let Some(monster) = world.monster_mut(uid) {
-            monster.rest_until = now + rest;
-        }
+    let data = world.refdata().monster(monster.ref_id);
+    if data.is_none_or(|data| data.walk_speed <= 0.0) {
+        return;
+    }
+    let to = wander_step(monster.position, monster.home, world.chance());
+    world.walk_monster(uid, to);
+    let rest = rest(world.chance());
+    if let Some(monster) = world.monster_mut(uid) {
+        monster.rest_until = now + rest;
     }
 }
 
