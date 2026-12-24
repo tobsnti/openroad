@@ -146,9 +146,10 @@ macro_rules! packets_impl {
 
 /// The opcode registry. `0x…  => Type` binds one type to one opcode and travels
 /// both ways through it, which is what almost every opcode does — including the
-/// three that carry traffic in both directions with the **same** body
-/// (`0x2001`, `0x2113`, `0x3080`) and the one whose direction contradicts its
-/// range (`0x6005`).
+/// two that carry traffic in both directions with the **same** body (`0x2001`,
+/// `0x2113`) and the ones whose direction contradicts their range (such as
+/// `0x6005`). `0x3080` has a body per direction in one type, and that type
+/// decodes only the server's.
 ///
 /// A new row carries columns, `0x…  => Type { c2s, rate: Chat }`: which side
 /// sends the packet, and what else holds for its opcode. They become a trait
@@ -170,7 +171,7 @@ macro_rules! packets_impl {
 /// `inbound` is what arrives, so it must be decodable; `outbound` is only ever
 /// built by us, so binding it for decoding too is what would make the client
 /// read an incoming frame with the wrong body. The same opcode may appear in
-/// both sections, once per direction.
+/// both sections, once per direction. Their rows may carry columns, too.
 ///
 /// The two sections are **one** optional group behind a single `;`, and they
 /// come in this order. A direction with nothing in it is written as an empty
@@ -180,8 +181,8 @@ macro_rules! packets_impl {
 macro_rules! packets {
     (
         $($opcode:literal => $name:ident $({ $($columns:tt)* })?),* $(,)?
-        $(; inbound { $($in_opcode:literal => $in_name:ident),* $(,)? }
-           outbound { $($out_opcode:literal => $out_name:ident),* $(,)? })?
+        $(; inbound { $($in_opcode:literal => $in_name:ident $({ $($in_columns:tt)* })?),* $(,)? }
+           outbound { $($out_opcode:literal => $out_name:ident $({ $($out_columns:tt)* })?),* $(,)? })?
     ) => {
         packets_impl! {
             all: [
@@ -199,6 +200,10 @@ macro_rules! packets {
         }
 
         $($(identity! { $opcode => $name { $($columns)* } })?)*
+        $(
+            $($(identity! { $in_opcode => $in_name { $($in_columns)* } })?)*
+            $($(identity! { $out_opcode => $out_name { $($out_columns)* } })?)*
+        )?
     }
 }
 
@@ -794,10 +799,10 @@ packets! {
 
     // --- opcodes whose two directions carry different bodies ---------------
     //
-    // Not "opcodes that travel both ways" — 0x2001, 0x2113 and 0x3080 do that
-    // with ONE body and stay ordinary entries above. These are the ones where
-    // the two directions disagree about the body, so one type cannot serve
-    // both.
+    // Not "opcodes that travel both ways" — 0x2001 and 0x2113 do that with ONE
+    // body and stay ordinary entries above. These are the ones where the two
+    // directions disagree about the body, so one type cannot serve both. 0x3080
+    // is above although its bodies differ: its type decodes only the server's.
     ;
     // Emote. We send the bare code; what arrives names the character first.
     // Builder sro_client.exe@00794278, inbound handler @008A7950 — see

@@ -4,15 +4,14 @@
 //! Idea: a row of the `packets!` table may carry columns, and such a row
 //! implements the trait for its type. A function over `P: C2s` then refuses a
 //! server's packet at compile time. The other columns become constants of the
-//! trait, so what the transport, the rate budget and the state filter need to
-//! know about an opcode stands in the one table and not in a list of opcodes
-//! in each of them.
+//! trait. They are meant for the transport, the rate budget and the state
+//! filter, so that none of them has to keep a list of opcodes of its own.
 //!
 //! A row without columns stays valid, but its type has no direction and
 //! implements neither trait. The ratchet `opcode_ohne_richtung` counts these
 //! rows down to zero.
 
-/// A packet a client sends. The defaults are what a row leaves out.
+/// A packet a client sends. A column the row leaves out has the default below.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not marked as sent by a client",
     label = "its row in `packets!` says neither `c2s` nor `both`"
@@ -85,7 +84,9 @@ pub(crate) const fn s2c_range(opcode: u16) -> bool {
 /// ```text
 /// 0x7025 => ChatRequest { c2s, rate: Chat }
 /// 0xA100 => PatchResponse { s2c, service: Gateway, massive: true }
-/// 0x3080 => GameInvite { both, evidence: "asked s2c, answered c2s", rate: Action }
+/// 0x2001 => ModuleIdentification {
+///     both, evidence: "captured: 176 c2s, 243 s2c", service: All, rate: Rare, filter: Free
+/// }
 /// ```
 ///
 /// The direction comes first: `c2s`, `s2c`, or `both` for one body that
@@ -170,7 +171,9 @@ macro_rules! identity {
     ($opcode:literal => $name:ident { $($columns:tt)* }) => {
         compile_error!(concat!(
             stringify!($opcode), " ", stringify!($name),
-            ": cannot read these columns, see `identity!` in packets/src/identity.rs"
+            ": cannot read these columns. Their order is direction, evidence, service, ",
+            "massive, rate, filter. `c2s` needs a `rate`, `both` needs `evidence` and a ",
+            "`rate`, `s2c` has neither `rate` nor `filter`."
         ));
     };
 }
@@ -216,5 +219,14 @@ mod tests {
             (0x4001, Service::All, true, Rate::Rare, Filter::Free)
         );
         assert_eq!(s2c::<Either>(), (0x4001, Service::All, true));
+    }
+
+    /// A row has to give `evidence` where the range names the wrong side
+    /// (0x3012 is a client's, 0x6005 a server's) or none (0x4000).
+    #[test]
+    fn the_range_does_not_say_every_direction() {
+        assert!(c2s_range(0x7001) && s2c_range(0xB001));
+        assert!(!c2s_range(0x3012) && !s2c_range(0x6005));
+        assert!(!c2s_range(0x4000) && !s2c_range(0x4000));
     }
 }
