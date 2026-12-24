@@ -275,6 +275,8 @@ impl TargetLiveness<'_, '_> {
 /// still bounded, so a state update for an entity we never spawn (one that
 /// left range between the two packets) is discarded rather than retried
 /// forever.
+///
+/// Damage blocks wait on the same budget ([`hold_for_unindexed_targets`]).
 pub(crate) const STATE_UPDATE_RETRY_FRAMES: u8 = 8;
 
 pub struct CombatPlugin;
@@ -507,6 +509,43 @@ fn show_action_refusals(
     }
 }
 
+/// Holds a damage-carrying update back when it names an entity the index does
+/// not know yet, instead of losing its numbers: it is tried again next frame,
+/// until `age` — the frames it has waited — spends the budget. Returns whether
+/// it was held, so the caller skips it for now.
+///
+/// Idea: `receive_packets` drains a whole TCP read into one tick, so a monster
+/// that comes into view and is hit in the same read is created through deferred
+/// `Commands` and reaches [`NetworkEntities`] only when they apply — after this
+/// frame's damage systems have looked its uid up. An ordering edge behind the
+/// spawn consumers would not do: they despawn as well, so a killing blow in the
+/// tick of its target's despawn would find nothing to anchor to, and other
+/// systems insert [`NetworkId`] too (`cos::on_pet_mounted` documents the same
+/// race and retries for that reason). Waiting covers every producer, on the
+/// budget of the 0x30BF readers ([`STATE_UPDATE_RETRY_FRAMES`]); once it is
+/// spent the update goes through and [`queue_damage_popups`] drops what it
+/// still cannot anchor.
+///
+/// Call it before the update has changed anything, so a held update is never
+/// applied twice.
+fn hold_for_unindexed_targets<M: Clone>(
+    held: &mut Vec<(M, u8)>,
+    msg: &M,
+    age: u8,
+    damage: &DamageContent,
+    net: &NetworkEntities,
+) -> bool {
+    let unknown = damage
+        .entities
+        .iter()
+        .any(|per_entity| net.get(per_entity.target).is_none());
+    if !unknown || age >= STATE_UPDATE_RETRY_FRAMES {
+        return false;
+    }
+    held.push((msg.clone(), age + 1));
+    true
+}
+
 /// Build the popups for one damage block and apply its side effects:
 /// optimistic HP decrement per target and a [`Slain`] mark on killing blows
 /// (turning the upcoming despawn into a death animation). HP writes are
@@ -581,15 +620,15 @@ fn queue_damage_popups(
             let killing_blow = hit.killing_blow;
             total += value.amount;
             let Some(anchor) = anchor else {
-                // The target is not in `NetworkEntities` yet: `receive_packets`
-                // drains a whole TCP read into one PreUpdate, and an entity
-                // spawned in the same tick is created with deferred `Commands`,
-                // so the index cannot see it. Same shape as the mount-ack race
-                // (#35). Dropping the popup is the safe move — there is nothing
-                // to anchor it to — but it was silent, so say it.
+                // Still not in `NetworkEntities` after the callers waited for
+                // it ([`hold_for_unindexed_targets`]), so the entity is not
+                // coming — `spawn_remote_entity` builds nothing for a ref
+                // without a characterdata row, for one. Dropping the popup is
+                // the safe move — there is nothing to anchor it to — but it was
+                // silent, so say it.
                 warn_once!(
-                    "combat: damage popup dropped, target {} not in the network index yet \
-                     (same-tick spawn)",
+                    "combat: damage popup dropped, target {} not in the network index after \
+                     {STATE_UPDATE_RETRY_FRAMES} frames",
                     per_entity.target
                 );
                 continue;
@@ -679,7 +718,8 @@ fn on_object_action_update(
     mut predicted: ResMut<crate::plugins::skills::cast::PredictedCasts>,
     // Grouped: Bevy tops out at 16 system params and this system sits at the
     // limit, so the outgoing messages (plus the swing-timing lookup the echo
-    // arm needs) travel as one tuple param.
+    // arm needs, and the updates held for a target that has not spawned yet)
+    // travel as one tuple param.
     (
         mut swings,
         mut skill_swings,
@@ -688,6 +728,7 @@ fn on_object_action_update(
         mut pending_swings,
         mut running,
         mut landed,
+        mut held,
     ): (
         MessageWriter<AttackSwing>,
         MessageWriter<SkillSwing>,
@@ -696,12 +737,19 @@ fn on_object_action_update(
         ResMut<crate::plugins::skills::cast::PendingSwings>,
         ResMut<RunningSwings>,
         MessageWriter<LocalAttackLanded>,
+        Local<Vec<(ObjectActionUpdate, u8)>>,
     ),
     mut commands: Commands,
 ) {
     let local_uid = player.single().ok().map(|id| id.0);
     let now = time.elapsed_secs_f64();
-    for msg in reader.read() {
+    // Updates held from earlier frames go first, so they keep their order.
+    let waiting = std::mem::take(&mut *held);
+    for (msg, age) in waiting
+        .iter()
+        .map(|(msg, age)| (msg, *age))
+        .chain(reader.read().map(|msg| (msg, 0)))
+    {
         let ObjectActionUpdate::Success {
             skill_id,
             source,
@@ -724,6 +772,14 @@ fn on_object_action_update(
             }
             continue;
         };
+        if let ActionKind::Attack {
+            damage: Some(damage),
+        } = kind
+        {
+            if hold_for_unindexed_targets(&mut held, msg, age, damage, &net) {
+                continue;
+            }
+        }
         debug!(
             "combat: action update skill {skill_id} source {source} target {target} kind {kind:?}"
         );
@@ -1241,17 +1297,32 @@ fn on_skill_end(
     timings: Res<SkillSwingTimings>,
     mut popups: MessageWriter<DamagePopup>,
     mut local_ends: MessageWriter<LocalCastEnded>,
+    mut held: Local<Vec<(SkillEnd, u8)>>,
     mut commands: Commands,
 ) {
     let local_uid = player.single().ok().map(|id| id.0);
     let now = time.elapsed_secs_f64();
-    for msg in reader.read() {
+    // Ends held from earlier frames go first, so they keep their order.
+    let waiting = std::mem::take(&mut *held);
+    for (msg, age) in waiting
+        .iter()
+        .map(|(msg, age)| (msg, *age))
+        .chain(reader.read().map(|msg| (msg, 0)))
+    {
         match msg {
             SkillEnd::Success {
                 instance,
                 target,
                 kind,
             } => {
+                if let ActionKind::Attack {
+                    damage: Some(damage),
+                } = kind
+                {
+                    if hold_for_unindexed_targets(&mut held, msg, age, damage, &net) {
+                        continue;
+                    }
+                }
                 let info = instances.0.remove(instance);
                 debug!("combat: cast {instance} ended (target {target} kind {kind:?})");
                 // our own cast ended → the auto-attack resume trigger
@@ -1298,7 +1369,10 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use packets::agent::prelude::{LIFE_STATE_DEAD, STATE_KIND_LIFE};
+    use crate::plugins::net::entities::NetworkEntitiesPlugin;
+    use packets::agent::prelude::{
+        DamageValue, PerEntityDamage, SkillPartDamage, LIFE_STATE_DEAD, STATE_KIND_LIFE,
+    };
 
     /// A player at `player_x` engaged with a target at [`TARGET_X`] on +X.
     fn gap_app(weapon: EquippedWeapon, stop_range: Option<f32>, player_x: f32) -> App {
@@ -1491,6 +1565,207 @@ mod tests {
         app.world_mut().write_message(death_of(7));
         app.update();
         assert_eq!(deaths_seen(&mut app), 1);
+    }
+
+    /// Stands in for the spawn consumers (`game_scene::on_single_spawn` and
+    /// `on_group_spawn`): a spawn record read becomes an entity through
+    /// deferred `Commands`, which is all that matters here.
+    #[derive(Message)]
+    struct Appears(u32);
+
+    fn spawn_what_appears(mut appears: MessageReader<Appears>, mut commands: Commands) {
+        for Appears(uid) in appears.read() {
+            commands.spawn(NetworkId(*uid));
+        }
+    }
+
+    /// The two damage consumers as `CombatPlugin` registers them
+    /// (`VitalsSet::Predicted`, behind the real `NetworkEntitiesPlugin`), beside
+    /// the stand-in spawn consumer. Nothing in the game orders the two against
+    /// each other, and which runs first is not for a test to lean on: the
+    /// single-threaded executor keeps insertion order, the multi-threaded one
+    /// does not. So the stand-in is pinned to run before or after them, without
+    /// a sync point either way (`*_ignore_deferred`), and each test runs both.
+    fn damage_app(spawner_first: bool) -> App {
+        let mut app = App::new();
+        app.add_plugins(NetworkEntitiesPlugin)
+            .init_resource::<Time>()
+            .init_resource::<PlayerVitals>()
+            .init_resource::<ActiveAttack>()
+            .init_resource::<CastInstances>()
+            .init_resource::<SkillCooldowns>()
+            .init_resource::<SkillSwingTimings>()
+            .init_resource::<RunningSwings>()
+            .init_resource::<crate::plugins::skills::cast::PredictedCasts>()
+            .init_resource::<crate::plugins::skills::cast::PendingSwings>()
+            .init_resource::<crate::plugins::textdata::ClientSkillData>()
+            .init_resource::<crate::plugins::textdata::ClientSkillEffects>()
+            .add_message::<Appears>()
+            .add_message::<ObjectActionUpdate>()
+            .add_message::<SkillEnd>()
+            .add_message::<AttackSwing>()
+            .add_message::<SkillSwing>()
+            .add_message::<LocalAttackLanded>()
+            .add_message::<LocalCastEnded>()
+            .add_message::<DamagePopup>()
+            .add_systems(
+                Update,
+                (on_object_action_update, on_skill_end).in_set(VitalsSet::Predicted),
+            );
+        if spawner_first {
+            app.add_systems(
+                Update,
+                spawn_what_appears.before_ignore_deferred(VitalsSet::Predicted),
+            );
+        } else {
+            app.add_systems(
+                Update,
+                spawn_what_appears.after_ignore_deferred(VitalsSet::Predicted),
+            );
+        }
+        app
+    }
+
+    /// The uid in the playtest's log line (`target 8195`).
+    const MONSTER: u32 = 8195;
+
+    fn hit_on(target: u32, amount: u32) -> DamageContent {
+        DamageContent {
+            instance_count: 1,
+            entities: vec![PerEntityDamage {
+                target,
+                hits: vec![SkillPartDamage::hit(DamageValue {
+                    kind: DamageValue::KIND_NORMAL,
+                    amount,
+                })],
+            }],
+        }
+    }
+
+    /// A basic attack by somebody the index does not know: with no body to
+    /// swing, its numbers go out at once instead of queueing in `PendingSwings`
+    /// — the same `queue_damage_popups` output either way.
+    fn swing_on(target: u32, amount: u32) -> ObjectActionUpdate {
+        ObjectActionUpdate::Success {
+            unknown: 0x3000,
+            skill_id: 1,
+            source: 42,
+            instance: 7,
+            target,
+            kind: ActionKind::Attack {
+                damage: Some(hit_on(target, amount)),
+            },
+        }
+    }
+
+    fn cast_end_on(target: u32, amount: u32) -> SkillEnd {
+        SkillEnd::Success {
+            instance: 7,
+            target,
+            kind: ActionKind::Attack {
+                damage: Some(hit_on(target, amount)),
+            },
+        }
+    }
+
+    /// The `(amount, anchor)` of every popup raised so far.
+    fn popups_raised(app: &mut App) -> Vec<(u32, Entity)> {
+        app.world_mut()
+            .resource_mut::<Messages<DamagePopup>>()
+            .drain()
+            .map(|popup| (popup.amount, popup.anchor))
+            .collect()
+    }
+
+    /// The defect: a monster comes into view and is hit in the same read. Its
+    /// spawn is a deferred command, so the index cannot see it while the
+    /// damage system runs, and the hit's number was dropped ("damage popup
+    /// dropped, target 8195 not in the network index yet").
+    #[test]
+    fn a_hit_on_a_monster_that_appears_in_its_own_tick_still_pops_its_number() {
+        for spawner_first in [true, false] {
+            let mut app = damage_app(spawner_first);
+            app.world_mut().write_message(Appears(MONSTER));
+            app.world_mut().write_message(swing_on(MONSTER, 42));
+            app.update();
+            app.update();
+
+            let monster = app
+                .world()
+                .resource::<NetworkEntities>()
+                .get(MONSTER)
+                .expect("the spawn applied");
+            assert_eq!(
+                popups_raised(&mut app),
+                [(42, monster)],
+                "a hit on a monster that appears in its own tick lost its number \
+                 (spawn consumer first: {spawner_first})"
+            );
+        }
+    }
+
+    /// The same race on the other road: a targeted skill's damage rides the
+    /// 0xB071 cast end, which `on_skill_end` reads.
+    #[test]
+    fn a_cast_end_on_a_monster_that_appears_in_its_own_tick_still_pops_its_number() {
+        for spawner_first in [true, false] {
+            let mut app = damage_app(spawner_first);
+            app.world_mut().write_message(Appears(MONSTER));
+            app.world_mut().write_message(cast_end_on(MONSTER, 42));
+            app.update();
+            app.update();
+
+            let monster = app
+                .world()
+                .resource::<NetworkEntities>()
+                .get(MONSTER)
+                .expect("the spawn applied");
+            assert_eq!(
+                popups_raised(&mut app),
+                [(42, monster)],
+                "a cast end on a monster that appears in its own tick lost its number \
+                 (spawn consumer first: {spawner_first})"
+            );
+        }
+    }
+
+    /// The wait is bounded: a uid that never spawns (no characterdata row, say)
+    /// costs its update [`STATE_UPDATE_RETRY_FRAMES`] frames, then the update
+    /// goes through and the number it cannot anchor is dropped.
+    #[test]
+    fn a_hit_on_an_entity_that_never_appears_is_given_up_on() {
+        let mut app = damage_app(true);
+        app.world_mut().write_message(swing_on(MONSTER, 42));
+        for _ in 0..(STATE_UPDATE_RETRY_FRAMES as usize + 2) {
+            app.update();
+        }
+        assert!(popups_raised(&mut app).is_empty(), "nothing to anchor to");
+
+        // it expired rather than lingering: a late spawn finds nothing waiting
+        app.world_mut().write_message(Appears(MONSTER));
+        app.update();
+        app.update();
+        assert!(
+            popups_raised(&mut app).is_empty(),
+            "an expired hit popped when its target finally appeared"
+        );
+    }
+
+    /// The wait is for the unknown only: a target already in the index pops in
+    /// the frame its hit arrives, not one later.
+    #[test]
+    fn a_hit_on_a_monster_already_in_view_pops_in_its_own_frame() {
+        let mut app = damage_app(true);
+        app.world_mut().write_message(Appears(MONSTER));
+        app.update();
+
+        app.world_mut().write_message(swing_on(MONSTER, 42));
+        app.update();
+        assert_eq!(
+            popups_raised(&mut app).len(),
+            1,
+            "a hit on a known monster waited for a later frame"
+        );
     }
 
     /// `residual_delay` should hand back the wait still remaining until the
