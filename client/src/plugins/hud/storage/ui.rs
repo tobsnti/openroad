@@ -22,7 +22,10 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::{CloseTalkRequest, InventoryOperationRequest, StorageMoveRequest};
+use packets::agent::prelude::{
+    CloseTalkRequest, InventoryOperationRequest, StorageGoldPutRequest, StorageGoldTakeRequest,
+    StorageMoveRequest, StoragePutRequest, StorageTakeRequest,
+};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
@@ -726,11 +729,13 @@ pub fn finish_storage_carry(
         .filter(|&slot| slot >= BAG_FIRST_SLOT)
     {
         pending.0 = Some(StorageOp::Withdraw);
-        Some(InventoryOperationRequest::StorageToInventory {
-            source,
-            target,
-            npc_unique_id: npc_id,
-        })
+        Some(InventoryOperationRequest::StorageToInventory(
+            StorageTakeRequest {
+                source,
+                target,
+                npc_unique_id: npc_id,
+            },
+        ))
     } else if inv_roots.iter().any(|hovered| hovered.get()) {
         // over the inventory window but no slot: first empty bag slot
         let target = inventories
@@ -740,11 +745,13 @@ pub fn finish_storage_carry(
         match target {
             Some(target) => {
                 pending.0 = Some(StorageOp::Withdraw);
-                Some(InventoryOperationRequest::StorageToInventory {
-                    source,
-                    target,
-                    npc_unique_id: npc_id,
-                })
+                Some(InventoryOperationRequest::StorageToInventory(
+                    StorageTakeRequest {
+                        source,
+                        target,
+                        npc_unique_id: npc_id,
+                    },
+                ))
             }
             None => {
                 info!("storage: no free bag slot to withdraw into");
@@ -814,11 +821,11 @@ pub fn deposit_drop_on_storage(
         info!("storage: no free storage slot to deposit into");
         return;
     };
-    let request = InventoryOperationRequest::InventoryToStorage {
+    let request = InventoryOperationRequest::InventoryToStorage(StoragePutRequest {
         source,
         target,
         npc_unique_id: session.npc_id,
-    };
+    });
     info!("storage: sending {:?}", request);
     if out.send(request) {
         pending.0 = Some(StorageOp::Deposit);
@@ -1074,14 +1081,16 @@ fn on_gold_modal_button(
                 amount,
                 // No NPC id on the wire: the server books the gold against
                 // the session 0x703C opened (measured, see the type).
-                InventoryOperationRequest::InventoryGoldToStorage { amount },
+                InventoryOperationRequest::InventoryGoldToStorage(StorageGoldPutRequest { amount }),
             )
         }
         (GoldModalButton::Withdraw, GoldTarget::Storage) => {
             let amount = amount.0.min(stored_gold);
             (
                 amount,
-                InventoryOperationRequest::StorageGoldToInventory { amount },
+                InventoryOperationRequest::StorageGoldToInventory(StorageGoldTakeRequest {
+                    amount,
+                }),
             )
         }
         // The guild pair, ops 32/33 — same arm as 11/12 and likewise without

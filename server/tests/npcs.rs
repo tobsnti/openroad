@@ -900,7 +900,10 @@ fn the_storage_is_opened_once_at_the_warehouse() {
     let mut refdata = refdata();
     storage_items(&mut refdata);
     let mut store = MemoryStore::default();
-    let account = store.add_account("a", "a", vec![level_10("Hero")]);
+    let mut hero = level_10("Hero");
+    let at = &mut hero.position;
+    (at.region, at.x, at.z) = (25001, 970.0, 990.0);
+    let account = store.add_account("a", "a", vec![hero]);
     let one = |slot, ref_id| Item::new(slot, ref_id, 1);
     let stored = Storage {
         gold: 1234,

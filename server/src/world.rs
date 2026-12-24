@@ -931,6 +931,12 @@ impl World {
         self.saving.characters(session)
     }
 
+    /// Whether the client of `session` was sent the storage of its account. For
+    /// the operations on it.
+    pub(crate) fn storage_sent(&self, session: SessionId) -> bool {
+        self.sessions.get(&session).is_some_and(|s| s.storage_sent)
+    }
+
     /// The storage of `session`'s account, if its client was not sent it yet
     /// in this session; from then on it counts as sent.
     pub(crate) fn storage_to_send(&mut self, session: SessionId) -> Option<Storage> {
@@ -962,14 +968,12 @@ impl World {
     }
 
     /// The storage of the account that plays the character `uid`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "0x7034 op 2 and 3 are next"))]
     pub(crate) fn storage(&self, uid: u32) -> Option<&Storage> {
         self.saving.storage(self.players.get(&uid)?.session)
     }
 
     /// The one way to change a storage. What changed of it goes into the same
     /// change set as what the action changed of characters.
-    #[cfg_attr(not(test), expect(dead_code, reason = "0x7034 op 2 and 3 are next"))]
     pub(crate) fn storage_mut(&mut self, uid: u32) -> Option<&mut Storage> {
         self.saving.storage_mut(self.players.get(&uid)?.session)
     }

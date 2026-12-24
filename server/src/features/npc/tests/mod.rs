@@ -1,6 +1,7 @@
 mod gate;
 mod scroll;
 mod selling;
+mod storage;
 mod talk;
 mod teleport;
 mod teleporter;
