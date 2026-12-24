@@ -47,7 +47,9 @@ use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
 use server::refdata::RefData;
-use server::runtime::{self, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE};
+use server::runtime::{
+    self, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE,
+};
 use server::store::{
     Character, Item, MemoryStore, Position, Storage, Store, BAG_START, STORAGE_SIZE,
 };
@@ -92,6 +94,7 @@ fn run() -> Result<(), String> {
         agent_listen,
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
+        agent_idle: AGENT_IDLE,
     };
     let mut world = World::seeded(store.clone(), refdata, world_seed()?);
     if let Some(bytes) = group_part()? {
@@ -293,6 +296,19 @@ impl Events {
             Event::Joined { uid, .. } => {
                 let name = world.player(uid).map(|p| p.character.name.as_str());
                 self.write("player.joined", json!({"uid": uid, "name": name}));
+            }
+            Event::Overflowed(session) => {
+                eprintln!("session {}: cut off, its client does not read", session.0);
+            }
+            Event::TooLong {
+                session,
+                opcode,
+                len,
+            } => {
+                eprintln!(
+                    "session {}: cut off, a 0x{opcode:04X} of {len} bytes does not fit a frame",
+                    session.0
+                );
             }
             Event::Rejected {
                 session,

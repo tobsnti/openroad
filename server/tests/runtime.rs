@@ -3,25 +3,28 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, MovementRequest};
+use packets::agent::prelude::{
+    AgentLoginRequest, CharacterJoinRequest, ChatUpdate, MovementRequest,
+};
 use packets::gateway::PatchRequest;
 use packets::login::{LoginInfo, LoginRequest, LoginResponse};
 use packets::Packet;
 use server::gateway::Gateway;
 use server::refdata::RefData;
 use server::runtime::{
-    start, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE, INBOUND,
+    start, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE, INBOUND,
 };
 use server::store::{Character, MemoryStore, Position, Store};
 use server::tick::STEPS_PER_SECOND;
 use server::transport::Broken;
-use server::world::World;
+use server::world::{Phase, SessionId, World};
 use sro_net::sequence::Sequence;
 
 mod common;
@@ -101,6 +104,7 @@ fn config(capacity: u16, handshake: Duration, gateway_idle: Duration) -> Config 
         agent_listen: loopback,
         handshake,
         gateway_idle,
+        agent_idle: AGENT_IDLE,
     }
 }
 
@@ -133,12 +137,17 @@ fn bytes(packet: Packet) -> Bytes {
     packet.into_serialize().1
 }
 
+/// The client names itself, and reads the server's answer. The original client
+/// encrypts this and its logins on the way out [V capture, original client].
+fn identify(client: &mut Wire) {
+    client.send(0x2001, b"\x09\x00SR_Client\x00", true);
+    assert_eq!(client.recv().0, 0x2001);
+}
+
 /// `admin` logs in at the gateway: where it says the agent is.
 fn gateway_login(server: &Running) -> LoginInfo {
     let mut gateway = Wire::connect(server.gateway);
-    // The original client encrypts these on the way out [V capture, original client].
-    gateway.send(0x2001, b"\x09\x00SR_Client\x00", true);
-    assert_eq!(gateway.recv().0, 0x2001);
+    identify(&mut gateway);
     let patch = PatchRequest {
         locale: 22,
         module_name: "SR_Client".to_owned(),
@@ -164,24 +173,29 @@ fn gateway_login(server: &Running) -> LoginInfo {
     agent
 }
 
+/// `admin` logs in at the agent with the gateway's `token`.
+fn agent_login(server: &Running, token: u32) -> Wire {
+    let mut agent = Wire::connect(server.agent);
+    identify(&mut agent);
+    let login = AgentLoginRequest {
+        token,
+        username: "admin".to_owned(),
+        password: "secret".to_owned(),
+        content_id: 22,
+        mac_address: [0; 6],
+    };
+    agent.send(0x6103, &bytes(Packet::AgentLoginRequest(login)), true);
+    assert_eq!(agent.recv(), (0xA103, Bytes::from_static(&[0x01])));
+    agent
+}
+
 #[test]
 fn a_client_walks_the_gateway_and_enters_the_world_over_sockets() {
     let (server, store) = server(10, HANDSHAKE, GATEWAY_IDLE);
     let agent = gateway_login(&server);
     assert_eq!(agent.agent_port, server.agent.port());
 
-    let mut agent_wire = Wire::connect(server.agent);
-    agent_wire.send(0x2001, b"\x09\x00SR_Client\x00", true);
-    assert_eq!(agent_wire.recv().0, 0x2001);
-    let login = AgentLoginRequest {
-        token: agent.agent_token,
-        username: "admin".to_owned(),
-        password: "secret".to_owned(),
-        content_id: 22,
-        mac_address: [0; 6],
-    };
-    agent_wire.send(0x6103, &bytes(Packet::AgentLoginRequest(login)), true);
-    assert_eq!(agent_wire.recv(), (0xA103, Bytes::from_static(&[0x01])));
+    let mut agent_wire = agent_login(&server, agent.agent_token);
     agent_wire.send(0x7007, &[0x02], false);
     assert_eq!(agent_wire.recv().0, 0xB007);
     let join = CharacterJoinRequest {
@@ -264,6 +278,38 @@ fn a_silent_gateway_connection_is_closed() {
     assert!(until_closed(gateway.into_stream()) < Duration::from_secs(2));
 }
 
+/// A client that is gone without a word, its network for one, does not keep
+/// its account: the agent closes the silent connection, and the account logs in
+/// again.
+#[test]
+fn a_silent_agent_connection_is_closed_and_its_account_logs_in_again() {
+    let mut config = config(10, HANDSHAKE, GATEWAY_IDLE);
+    config.agent_idle = Duration::from_millis(300);
+    let (server, _) = started(config, |_| {});
+    let silent = agent_login(&server, gateway_login(&server).agent_token);
+    assert!(until_closed(silent.into_stream()) < Duration::from_secs(2));
+    agent_login(&server, gateway_login(&server).agent_token);
+}
+
+/// A client is not gone while anything of it arrives, however slowly: here its
+/// heartbeats come byte by byte, for twice the idle time.
+#[test]
+fn a_client_whose_bytes_trickle_in_stays() {
+    let mut config = config(10, HANDSHAKE, GATEWAY_IDLE);
+    config.agent_idle = Duration::from_secs(1);
+    let (server, _) = started(config, |_| {});
+    let mut slow = agent_login(&server, gateway_login(&server).agent_token);
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(2) {
+        for byte in slow.client.send(0x2002, &[], false) {
+            slow.stream().write_all(&[byte]).unwrap();
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    slow.send(0x7007, &[0x02], false);
+    assert_eq!(slow.recv().0, 0xB007);
+}
+
 /// Each connection binds threads, so a listener holds no more than the
 /// shard's capacity; the next is closed at once.
 #[test]
@@ -272,6 +318,143 @@ fn a_listener_holds_at_most_the_shards_capacity() {
     let _held = [Wire::connect(server.agent), Wire::connect(server.agent)];
     let third = TcpStream::connect(server.agent).unwrap();
     assert!(until_closed(third) < Duration::from_secs(1));
+}
+
+/// Whether `listener` serves one more connection: it opens the handshake with
+/// it, and closes one it has no place for at once.
+fn has_a_place(listener: SocketAddr) -> bool {
+    let mut next = TcpStream::connect(listener).unwrap();
+    next.read(&mut [0u8; 1]).is_ok_and(|n| n > 0)
+}
+
+/// Waits until `listener`, which has one place, has it free again, doing
+/// `meanwhile` every 10 ms.
+fn until_a_place_is_free(listener: SocketAddr, mut meanwhile: impl FnMut()) {
+    let started = Instant::now();
+    while !has_a_place(listener) {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the client keeps its place"
+        );
+        meanwhile();
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Lines of chat of `len` bytes each, numbered by their speaker.
+fn chat(lines: Range<u32>, len: usize) -> impl Iterator<Item = Packet> {
+    lines.map(move |sender_id| {
+        Packet::ChatUpdate(ChatUpdate::All {
+            sender_id,
+            message: "x".repeat(len),
+        })
+    })
+}
+
+/// The world sends its first session [`chat`], in one turn.
+fn send_chat(server: &Running, lines: Range<u32>, len: usize) {
+    server.act(move |world| chat(lines, len).for_each(|line| world.send(SessionId(1), line)));
+}
+
+/// A client that takes nothing of what the world sends it is cut off once it is
+/// as far behind as the outbox lets it be, although the thread that writes to
+/// it is stuck in the full socket.
+#[test]
+fn a_client_that_does_not_read_is_cut_off() {
+    let (server, _) = server(1, HANDSHAKE, GATEWAY_IDLE);
+    let mut deaf = Wire::connect(server.agent);
+    identify(&mut deaf);
+    until_a_place_is_free(server.agent, || send_chat(&server, 0..1000, 100));
+}
+
+/// Behind by less than that, it is cut off when its socket took nothing for the
+/// idle time, whatever it still sends.
+#[test]
+fn a_client_whose_socket_is_full_is_cut_off_after_the_idle_time() {
+    let mut config = config(1, HANDSHAKE, GATEWAY_IDLE);
+    config.agent_idle = Duration::from_millis(500);
+    let (server, _) = started(config, |_| {});
+    let mut deaf = Wire::connect(server.agent);
+    identify(&mut deaf);
+    send_chat(&server, 0..1000, 5000);
+    until_a_place_is_free(server.agent, || {
+        let heartbeat = deaf.client.send(0x2002, &[], false);
+        let _ = deaf.stream().write_all(&heartbeat);
+    });
+}
+
+/// The gateway answers on the thread that reads: a client that asks and asks
+/// and never reads leaves it stuck in writing, for the idle time.
+#[test]
+fn a_gateway_client_that_does_not_read_is_cut_off() {
+    let (server, _) = server(1, HANDSHAKE, Duration::from_millis(500));
+    let deaf = Wire::connect(server.gateway);
+    let mut socket = deaf.stream();
+    socket
+        .set_write_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let identify = || deaf.client.send(0x2001, b"\x09\x00SR_Client\x00", false);
+    while socket.write_all(&identify()).is_ok() {}
+    until_a_place_is_free(server.gateway, || {});
+}
+
+/// A client that reads slowly is not one that does not read: over twice the
+/// idle time it takes 5 MB, more than the sockets hold, and misses nothing.
+#[test]
+fn a_client_that_reads_slowly_gets_every_frame() {
+    let mut config = config(10, HANDSHAKE, GATEWAY_IDLE);
+    config.agent_idle = Duration::from_secs(1);
+    let (server, _) = started(config, |_| {});
+    let mut slow = Wire::connect(server.agent);
+    identify(&mut slow);
+    send_chat(&server, 0..1000, 5000);
+    for (n, line) in chat(0..1000, 5000).enumerate() {
+        if n % 50 == 0 {
+            thread::sleep(Duration::from_millis(100));
+            slow.send(0x2002, &[], false);
+        }
+        assert_eq!(slow.recv(), line.into_serialize());
+    }
+}
+
+/// The world closes a session whose client is behind, here over a login
+/// without a ticket: the client still gets all it was sent, the refusal last.
+#[test]
+fn a_closed_session_gets_its_last_frames() {
+    let (server, _) = server(10, HANDSHAKE, GATEWAY_IDLE);
+    let mut behind = Wire::connect(server.agent);
+    identify(&mut behind);
+    // Four turns: the thread that writes takes two and is stuck in the first.
+    for turn in 0..4 {
+        send_chat(&server, turn * 250..(turn + 1) * 250, 5000);
+    }
+    let login = AgentLoginRequest {
+        token: 0,
+        username: "admin".to_owned(),
+        password: "secret".to_owned(),
+        content_id: 22,
+        mac_address: [0; 6],
+    };
+    behind.send(0x6103, &bytes(Packet::AgentLoginRequest(login)), true);
+    while server.query(|world| world.phase(SessionId(1))) != Some(Some(Phase::Closed)) {}
+    for line in chat(0..1000, 5000) {
+        assert_eq!(behind.recv(), line.into_serialize());
+    }
+    assert_eq!(behind.recv(), (0xA103, Bytes::from_static(&[0x02, 0x01])));
+    until_closed(behind.into_stream());
+}
+
+/// A frame the wire has no size for ends the connection it was for, and not the
+/// world of the others.
+#[test]
+fn a_frame_too_long_for_the_wire_ends_its_connection_alone() {
+    let (server, _) = server(10, HANDSHAKE, GATEWAY_IDLE);
+    let (mut first, mut other) = (Wire::connect(server.agent), Wire::connect(server.agent));
+    identify(&mut first);
+    identify(&mut other);
+    send_chat(&server, 0..1, 40_000);
+    until_closed(first.into_stream());
+    identify(&mut other);
 }
 
 /// A step that is due does not wait until nobody asks anything of the world any
@@ -310,10 +493,6 @@ fn a_connection_with_too_many_frames_waiting_is_cut_off_and_no_other() {
             heard.lock().unwrap().push((peer.address, why));
         }
     });
-    let identify = |wire: &mut Wire| {
-        wire.send(0x2001, b"\x09\x00SR_Client\x00", true);
-        assert_eq!(wire.recv().0, 0x2001);
-    };
     let (mut full, mut flooding) = (Wire::connect(server.agent), Wire::connect(server.agent));
     identify(&mut full);
     identify(&mut flooding);
