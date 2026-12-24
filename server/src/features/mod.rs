@@ -17,6 +17,7 @@ mod monster;
 pub(crate) mod movement;
 mod npc;
 pub(crate) mod party;
+mod posture;
 pub(crate) mod progress;
 mod stall;
 #[cfg(test)]
@@ -49,6 +50,7 @@ fn register(r: &mut Registrar) {
     movement::register(r);
     npc::register(r);
     party::register(r);
+    posture::register(r);
     progress::register(r);
     question::register(r);
     stall::register(r);

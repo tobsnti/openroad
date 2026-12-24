@@ -1,5 +1,5 @@
 //! Walking: a client asks to go somewhere (0x7021), and the world moves its
-//! character there, a step at a time, at its run speed.
+//! character there, a step at a time, at the speed of its gait ([`pace`]).
 //!
 //! An accepted request gets exactly one 0xB021, to the client and to every
 //! client the character is shown to; a refused one gets none: the
@@ -20,6 +20,7 @@ use packets::agent::prelude::{MovementPositionUpdate, MovementRequest, MovementR
 use packets::region::{is_dungeon, REGION_SIZE};
 use packets::Packet;
 
+use super::motion::pace;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::walk::{in_region, in_world, short_of, Walk};
@@ -33,6 +34,7 @@ pub(crate) fn register(r: &mut Registrar) {
 /// 0x7021.
 fn request(world: &mut World, session: SessionId, request: MovementRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
+    let speed = pace(world, uid);
     let player = world
         .player_mut(uid)
         .expect("a character in the game has a player");
@@ -53,7 +55,7 @@ fn request(world: &mut World, session: SessionId, request: MovementRequest) -> R
             player.walk = Some(Walk {
                 from: in_world(at),
                 to: in_world(there),
-                speed: player.run_speed,
+                speed,
                 steps: 0,
             });
             MovementResponse {
@@ -129,7 +131,8 @@ pub(crate) fn halt(world: &mut World, uid: u32) {
 
 /// The character `uid` goes at the speeds of its model, in berserk at twice
 /// those [F OpenVSRO, e404152d5], and whoever sees it is told them (0x30D0). For
-/// whatever changes them. A walk goes on at the new speed from where it is.
+/// whatever changes them, or its gait. A walk goes on at the new speed from
+/// where it is.
 pub(crate) fn update_speeds(world: &mut World, uid: u32) {
     let factor = match world.body_state(uid) {
         BODY_STATE_BERSERK => 2.0,
@@ -145,9 +148,11 @@ pub(crate) fn update_speeds(world: &mut World, uid: u32) {
     };
     let player = world.player_mut(uid).expect("checked above");
     (player.walk_speed, player.run_speed) = (speeds.walk_speed, speeds.run_speed);
-    if let Some(walk) = player.walk.as_mut().filter(|w| w.speed != speeds.run_speed) {
+    let speed = pace(world, uid);
+    let player = world.player_mut(uid).expect("checked above");
+    if let Some(walk) = player.walk.as_mut().filter(|w| w.speed != speed) {
         walk.from = in_world(player.character.position);
-        walk.speed = speeds.run_speed;
+        walk.speed = speed;
         walk.steps = 0;
     }
     let observers = world.observers(uid);
@@ -157,13 +162,14 @@ pub(crate) fn update_speeds(world: &mut World, uid: u32) {
 /// Walks character `uid` straight toward `there` until it is `short` units
 /// from it; the clients that know it are told where, as for a requested walk.
 pub(crate) fn approach(world: &mut World, uid: u32, there: Position, short: f32) {
+    let speed = pace(world, uid);
     let player = world.player_mut(uid).expect("who approaches is a player");
     let here = in_world(player.character.position);
     let to = short_of(here, in_world(there), short);
     player.walk = Some(Walk {
         from: here,
         to,
-        speed: player.run_speed,
+        speed,
         steps: 0,
     });
     let (region, local) = in_region(to);

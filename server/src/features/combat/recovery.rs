@@ -3,18 +3,23 @@
 //!
 //! Each character keeps a one-second timer of its own, from the step it
 //! joined. Every fourth beat it regains 8/1000 of its maximum HP and MP, as
-//! the vSRO server did in 752 of 752 captured steps; a potion heals a fifth
-//! of its whole with its use and a fifth on each of the next four beats
-//! (`packet_dump/0x3057.log:724-729`) [V capture, peer vSRO]. There the
-//! potion's beats ran 15 to 64 ms ahead of the regeneration; one timer for
-//! both is our simplification. Whoever sees the character is told each
-//! change (0x3057); a beat that changes nothing sends nothing.
+//! the vSRO server did in 752 of 752 captured steps, and nothing while it goes:
+//! 47 of the beats that fell into a walk were left out, and 1 to 16 were not,
+//! by how fast it is taken to run [V capture, peer vSRO]. Sitting it regains
+//! ten times as much [F OpenVSRO, e404152d5].
+//!
+//! A potion heals a fifth of its whole with its use and a fifth on each of the
+//! next four beats (`packet_dump/0x3057.log:724-729`) [V capture, peer vSRO].
+//! There the potion's beats ran 15 to 64 ms ahead of the regeneration; one
+//! timer for both is our simplification. Whoever sees the character is told
+//! each change (0x3057); a beat that changes nothing sends nothing.
 
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::{EntityBarsUpdate, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_REGEN};
 use packets::Packet;
 
+use crate::features::movement::api::{motion, Motion};
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
@@ -145,13 +150,15 @@ fn tend(world: &mut World) {
         let part = drunk.map_or((0, 0), Drunk::part);
         heal(world, uid, part, SOURCE_POTION);
         if fires(age, REGEN_STEPS) {
-            let (max_hp, max_mp) = maxima(&world.player(uid).expect("listed above").character);
-            heal(
-                world,
-                uid,
-                (max_hp * 8 / 1000, max_mp * 8 / 1000),
-                BARS_SOURCE_REGEN,
-            );
+            let thousandths = match motion(world, uid) {
+                Motion::Stands => 8,
+                Motion::Sits => 80,
+                Motion::Walks | Motion::Runs | Motion::Changes => 0,
+            };
+            let maxima = maxima(&world.player(uid).expect("listed above").character);
+            let share = |max: u32| max * thousandths / 1000;
+            let regained = (share(maxima.0), share(maxima.1));
+            heal(world, uid, regained, BARS_SOURCE_REGEN);
         }
     }
 }

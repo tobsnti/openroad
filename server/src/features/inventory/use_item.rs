@@ -13,6 +13,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::features::combat::api as combat;
+use crate::features::movement::api::{motion, Motion};
 use crate::features::travel::api as travel;
 use crate::registrar::{Phases, Registrar};
 use crate::store::BAG_START;
@@ -30,6 +31,10 @@ const NOT_IN_BAG: u16 = 0x1806;
 /// The client's refusal "cannot be used" [V original handler]. Which code the
 /// vSRO server sends for an item that is not used is not recorded [U].
 const CANNOT_BE_USED: u16 = 0x183E;
+
+/// The refusal of a return scroll for a character that sits
+/// [F OpenVSRO, e404152d5].
+const SITS: u16 = 5;
 
 /// What a used item does.
 #[derive(Clone, Copy)]
@@ -89,9 +94,9 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
 
 /// Takes one from the stack in `slot` of `uid`'s bag if it is an HP or MP
 /// potion (itemdata TypeID 3/3/1/1 or 3/3/1/2) whose kind may be drunk again
-/// or a return scroll while none works: the item's ref, what is left, the slot
-/// emptied at 0, and what it does; or the code of the refusal. A second
-/// scroll while one works is refused [U].
+/// or a return scroll while none works and the character does not sit: the
+/// item's ref, what is left, the slot emptied at 0, and what it does; or the
+/// code of the refusal. A second scroll while one works is refused [U].
 fn take(world: &mut World, uid: u32, slot: u8) -> Result<(u32, u16, Use), u16> {
     let player = world.player(uid).ok_or(NOT_IN_BAG)?;
     let character = &player.character;
@@ -117,6 +122,7 @@ fn take(world: &mut World, uid: u32, slot: u8) -> Result<(u32, u16, Use), u16> {
             return Err(ITEM_USE_ERROR_REUSE_DELAY);
         }
         (Some(kind), _) => Use::Potion(kind),
+        (None, Some(_)) if motion(world, uid) == Motion::Sits => return Err(SITS),
         (None, Some(ms)) if !world.scroll_works(uid) => Use::Scroll(ms),
         _ => return Err(CANNOT_BE_USED),
     };

@@ -101,6 +101,8 @@ is another module's, so each registers `occupation` with its own values and give
 the character is not busy with it. Whether somebody else is busy a handler asks with
 `world.occupation(uid)`. The state of its body, such as untouchable, is given the same way as
 `body` and asked with `world.body_state(uid)`; whoever sees the character is shown it.
+Whether it stands, goes or sits is `movement`, which has one module: another feature asks with
+`motion` of `server/src/features/movement/api.rs`.
 
 What the client is told depends on the opcode alone (`server/data/msgfilter_antwort.tsv`):
 nothing, a code, or what the module says that handles the request

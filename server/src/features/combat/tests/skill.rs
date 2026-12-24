@@ -2,12 +2,13 @@
 //! chains.
 
 use packets::agent::ingame::{
-    ActionCommand, ActionKind, ActionTarget, ObjectActionRequest, ObjectActionResponse,
-    ObjectActionUpdate, SkillEnd,
+    ActionCommand, ActionKind, ActionTarget, CharacterActionRequest, ObjectActionRequest,
+    ObjectActionResponse, ObjectActionUpdate, SkillEnd,
 };
 use packets::Packet;
 
 use super::{against, hero, TIGER};
+use crate::features::movement::api::{motion, Motion};
 use crate::features::testing::fight::{arena, attack, over};
 use crate::features::testing::{frames, opcodes, row, send, steps};
 use crate::store::Character;
@@ -290,4 +291,19 @@ fn a_waiting_skill_is_checked_again_when_it_starts() {
         (43, 0xB074, vec![2, 0]),
     ];
     assert_eq!(answers, expected);
+}
+
+/// SMASH until its hit lands, and the chain until its last step begins.
+#[test]
+fn who_casts_does_not_sit_down() {
+    for (skill, over) in [(3, 14), (6, 33)] {
+        let (mut world, s, uid, tiger) = skilled(&[skill], 239);
+        send(&mut world, s, cast(skill, tiger));
+        steps(&mut world, over - 1);
+        send(&mut world, s, CharacterActionRequest::sit_stand());
+        assert_eq!(motion(&world, uid), Motion::Stands, "{skill}");
+        steps(&mut world, 1);
+        send(&mut world, s, CharacterActionRequest::sit_stand());
+        assert_eq!(motion(&world, uid), Motion::Changes, "{skill}");
+    }
 }
