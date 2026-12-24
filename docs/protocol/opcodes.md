@@ -550,6 +550,7 @@ resolver-taking accessors — no derive list mode can express either half.
 |---|---|---|---|---|
 | `0x70B1` | StallCreateRequest | C→S | wired | title only; the original's 63-char cap is UI policy, not wire framing |
 | `0x70B2` | StallDestroyRequest | C→S | wired | empty body |
+| `0x70B3` | StallTalkRequest | C→S | wired | the owner's uid; answered by `0xB0B3` |
 | `0x70B4` | StallBuyRequest | C→S | wired | one slot byte |
 | `0x70B5` | StallLeaveRequest | C→S | wired | empty body |
 | `0x70BA` | StallUpdateRequest | C→S | wired | derived enum over the update type; trailing `unknown0` on the item types and State only |
@@ -564,11 +565,9 @@ resolver-taking accessors — no derive list mode can express either half.
 | `0x30BB` | EntityStallTitleUpdate | S→C | wired | title edits arrive here, not on 0xB0BA |
 | `0xB0B3` | StallTalkResponse | S→C | experimental | the viewer's snapshot on entering a stall: header, the listing as raw rows, then the viewer id list (#759) |
 
-Not wired, with the reason written down rather than a guessed layout (#759,
-`net-stall-0x30B7.md` §9): **`0x70B3`** (the C→S half of stall-talk — pairing is
-[V], body transcribed nowhere on this machine), and **`0xB0BC` / `0xB0BE`**, which
-are not this family at all: their handler VAs sit in the buff neighbourhood next to
-`0xB0BD BuffAdd`, not with the stall handlers.
+Not wired (#759): **`0xB0BC` / `0xB0BE`**, which are not this family at all: their
+handler VAs sit in the buff neighbourhood next to `0xB0BD BuffAdd`, not with the
+stall handlers.
 
 ## Job league (wire only — no consumer yet)
 

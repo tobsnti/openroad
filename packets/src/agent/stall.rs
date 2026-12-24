@@ -1,25 +1,10 @@
-//! Player stall / private shop ("grocery stall"): the owner's create/destroy and
-//! edit requests, the viewer's enter/buy/leave path, and the entity pushes that
-//! show a stall in the world.
+//! A player's stall: its owner opens it, puts items in at a price and closes it,
+//! others enter, buy and leave, and whoever is near is shown it.
 //!
-//! **Spec-derived, not capture-verified.** No `packet_dump/` sample exists for any
-//! opcode in this family. Byte-level notes, per-field [V]/[S]/[U] tags and the
-//! resolving capture for each unknown live in `docs/net-stall-0x30B7.md`.
-//!
-//! Sourcing note: the doc reads the original through xBot, which is **not** on this
-//! machine, so those citations cannot be re-checked here. Two sources that are on
-//! disk carried this instead — the go-sro agent server
-//! (`sro-refs/go-sro-agent-server/handler/stall/`), which the doc does cite, and
-//! `sro-refs/SilkroadDoc-wiki` (`AGENT_STALL_*.md`, `StallAction.md`,
-//! `StallUpdateType.md`, `StallErrorCode.md`), which it does not. Several fields
-//! here are `[S]` in the doc — go-sro emits them while xBot has them commented out;
-//! those are wired, because dropping a field the server sends desyncs everything
-//! after it. The wiki additionally supplies four bodies the doc marks `[U]`; each
-//! is noted at its type.
-//!
-//! All 14 opcodes in scope are wired. The `0x70B3`/`0xB0B3` stall-talk pair is out
-//! of scope (it belongs to a separate doc — note that the cross-reference in
-//! `docs/net-stall-0x30B7.md` currently points at a section carrying no body).
+//! No capture has a frame of this family. The bodies are the ones the original
+//! client reads and builds `[V original handler]`; what a field means and who is
+//! sent what is the original server's `[F OpenVSRO, 3fd41c714]`. Notes that name
+//! xBot, go-sro or the SilkroadDoc wiki are older than both.
 //!
 //! ## Why the item-bearing pushes keep a raw tail
 //!
@@ -27,9 +12,10 @@
 //! leading stall-slot byte doubles as the terminator — and each row embeds the
 //! shared item body, whose width depends on the client's itemdata tables. The
 //! derive has no sentinel list mode, and `Deserialize` cannot take an
-//! `ItemClassResolver`, so `0xB0BA` and `0x30B7` keep their rows raw behind
-//! resolver-taking accessors, as `parse_storage_items` and
-//! `InventoryOperationResult::pickup_item` already do.
+//! `ItemClassResolver`, so `0xB0B3`, `0xB0BA` and `0x30B7` keep their rows raw
+//! behind resolver-taking accessors, as `parse_storage_items` and
+//! `InventoryOperationResult::pickup_item` already do. [`write_rows`] and
+//! [`StallSnapshot::write`] are the way back.
 
 use std::io::Cursor;
 
@@ -78,6 +64,13 @@ pub struct StallCreateRequest {
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct StallDestroyRequest;
 
+/// 0x70B3 — enter the stall of the player `unique_id`. The original client sends
+/// it on a click on that player, from at most 100 away [F OpenVSRO, 3fd41c714].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct StallTalkRequest {
+    pub unique_id: u32,
+}
+
 /// 0x70B4 — buy the item in `stall_slot` from the stall being viewed.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct StallBuyRequest {
@@ -118,8 +111,8 @@ pub enum StallUpdateRequest {
     },
     #[sro_packet(value = 3)]
     ItemRemoved { stall_slot: u8, unknown0: u16 },
-    /// Values 1 and 2 are accepted with no observable effect; anything above 3 is
-    /// refused with error `0x3C2B`.
+    /// 0 to 2; the server keeps it and repeats it in 0xB0B3, and its effect is
+    /// [U].
     #[sro_packet(value = 4)]
     FleaMarketMode { mode: u8 },
     #[sro_packet(value = 5)]
@@ -192,14 +185,13 @@ pub struct StallBuyResponse {
 pub struct EntityStallCreate {
     pub unique_id: u32,
     pub title: String,
-    /// The stall's avatar/model. go-sro's default is `0`.
+    /// The item whose model stands for the stall; 0 is the model of the owner's
+    /// race [F OpenVSRO, 3fd41c714].
     pub decoration_id: u32,
 }
 
-/// 0x30B9 — the stall on `unique_id` is gone.
-///
-/// `error_code` is [S]: the original comments the trailing `u16` out, go-sro emits
-/// it (as `0`). `packet_dump/0x30B9.log` settles the width and values.
+/// 0x30B9 — the stall on `unique_id` is gone. The `error_code` says why, and the
+/// original client does not look at it [F OpenVSRO, 3fd41c714].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct EntityStallDestroy {
     pub unique_id: u32,
@@ -279,6 +271,21 @@ fn read_rows(
 /// Decode a 0xFF-terminated row list held as raw bytes.
 fn decode_rows(raw: &Bytes, resolver: &impl ItemClassResolver) -> Option<Vec<StallItemRow>> {
     read_rows(&mut Cursor::new(&raw[..]), resolver)
+}
+
+/// `rows` as [`StallUpdateAck`] and [`StallEntityAction`] carry them, in the
+/// order of their stall slots [F OpenVSRO, 3fd41c714]. `None` when an item's data
+/// does not fit its class.
+pub fn write_rows(rows: &[StallItemRow], resolver: &impl ItemClassResolver) -> Option<Bytes> {
+    let mut buf = BytesMut::new();
+    for row in rows {
+        row.item.write_with(&mut buf, resolver)?;
+        buf.put_u8(row.inventory_slot);
+        buf.put_u16_le(row.quantity);
+        buf.put_u64_le(row.price);
+    }
+    buf.put_u8(STALL_ROW_SENTINEL);
+    Some(buf.freeze())
 }
 
 // --- 0x30B7 SERVER_STALL_ENTITY_ACTION ------------------------------------
@@ -441,6 +448,19 @@ pub struct StallSnapshot {
     pub rows: Vec<StallItemRow>,
     /// `peopleCount u8` followed by that many `u32` unique ids.
     pub viewers: Vec<u32>,
+}
+
+impl StallSnapshot {
+    /// The `raw_tail` of [`StallTalkResponse::Success`]; `None` as in
+    /// [`write_rows`].
+    pub fn write(&self, resolver: &impl ItemClassResolver) -> Option<Bytes> {
+        let mut buf = BytesMut::from(write_rows(&self.rows, resolver)?);
+        buf.put_u8(u8::try_from(self.viewers.len()).ok()?);
+        for unique_id in &self.viewers {
+            buf.put_u32_le(*unique_id);
+        }
+        Some(buf.freeze())
+    }
 }
 
 impl StallTalkResponse {
@@ -755,6 +775,13 @@ mod tests {
     }
 
     #[test]
+    fn talk_request_is_the_owners_id() {
+        let wire: Bytes = StallTalkRequest { unique_id: 7777 }.into();
+
+        assert_eq!(&wire[..], &7777u32.to_le_bytes());
+    }
+
+    #[test]
     fn buy_request_is_a_single_slot_byte() {
         let wire: Bytes = StallBuyRequest { stall_slot: 4 }.into();
 
@@ -1022,6 +1049,10 @@ mod tests {
         assert_eq!(rows[1].item.slot, 1);
         assert_eq!(rows[1].inventory_slot, 12);
         assert_eq!(rows[1].price, 50);
+        assert_eq!(
+            write_rows(&rows, &expendable()).as_deref(),
+            Some(&wire[4..])
+        );
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &wire[..]);
     }
@@ -1196,6 +1227,10 @@ mod tests {
         assert_eq!(snapshot.rows[0].inventory_slot, 13);
         assert_eq!(snapshot.rows[1].price, 12_500);
         assert_eq!(snapshot.viewers, vec![4242, 4243]);
+        let StallTalkResponse::Success { ref raw_tail, .. } = decoded else {
+            unreachable!("matched above");
+        };
+        assert_eq!(snapshot.write(&expendable()).as_ref(), Some(raw_tail));
 
         // and it round-trips byte-for-byte
         let re: Bytes = decoded.into();
