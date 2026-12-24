@@ -31,19 +31,17 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 
 use packets::agent::stall::{
-    StallBuyRequest, StallBuyResponse, StallEntityAction, StallItemRow, StallLeaveRequest,
-    StallLeaveResponse,
+    StallBuyRequest, StallBuyResponse, StallDestroyRequest, StallEntityAction, StallItemRow,
+    StallLeaveRequest, StallLeaveResponse,
 };
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::error_text::{self, error_line};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::stall::model::{StallRow, StallState};
 use crate::plugins::hud::stall::stock::StallCarry;
 use crate::plugins::hud::stall::ui::{StallSlot, STALL_SLOTS};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientTextNames, ClientUiStrings};
@@ -281,7 +279,7 @@ pub fn on_stall_slot_press(
     press: On<PointerPress>,
     cells: Query<&StallSlot>,
     state: Res<StallState>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     inv_state: Res<InventoryState>,
     item_data: Res<ClientItemData>,
     asset_server: Res<AssetServer>,
@@ -321,61 +319,34 @@ pub fn on_stall_slot_press(
         return;
     };
     info!("stall: buying slot {slot} (0x70B4)");
-    send_buy(&conn, slot);
+    out.send(StallBuyRequest { stall_slot: slot });
 }
 
 /// The close button is a **protocol act**, not a UI hide: leaving a stall is
 /// `0x70B5` and the window goes away on the `0xB0B5` ack, so a refused leave
 /// cannot desync us from a stall the server still has us in (the exchange
-/// window's exit rule, `hud/exchange/model.rs::send_exit`).
+/// window's exit rule, `hud/exchange/ui.rs::on_exit_button`).
 ///
 /// With no agent connection there is nobody to ack, so the offline preview
 /// scenes close the window locally instead of hanging it open.
-pub fn on_stall_close_button(
-    _: On<Activate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-    mut state: ResMut<StallState>,
-) {
-    if conn.single().is_err() {
-        state.open = false;
-        return;
-    }
+pub fn on_stall_close_button(_: On<Activate>, out: NetOut, mut state: ResMut<StallState>) {
     // Closing OUR stall is a destroy (0x70B2); closing somebody else's window
     // is a leave (0x70B5). Same button, two protocol acts (#781).
-    if state.owner {
-        super::owner::send_destroy(&conn);
+    let sent = if state.owner {
+        out.send(StallDestroyRequest)
     } else {
-        send_leave(&conn);
-    }
-}
-
-pub(crate) fn send(
-    conn: &Query<&SilkroadConnection, With<AgentConnection>>,
-    packet: Packet,
-    what: &str,
-) {
-    let Ok(conn) = conn.single() else {
-        return;
+        out.send(StallLeaveRequest)
     };
-    if let Err(e) = conn.get_sender().send(packet.into()) {
-        error!("network: failed to send stall {what}: {}", e.0);
+    if !sent {
+        state.open = false;
     }
-}
-
-/// `0x70B4` — buy the item in `stall_slot`.
-pub fn send_buy(conn: &Query<&SilkroadConnection, With<AgentConnection>>, stall_slot: u8) {
-    send(conn, Packet::from(StallBuyRequest { stall_slot }), "buy");
-}
-
-/// `0x70B5` — leave the stall. Closing the window is a protocol act.
-pub fn send_leave(conn: &Query<&SilkroadConnection, With<AgentConnection>>) {
-    send(conn, Packet::from(StallLeaveRequest), "leave");
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
+    use packets::Packet;
 
     fn row(stall_slot: u8, ref_id: u32, quantity: u16, price: u64) -> StallItemRow {
         StallItemRow {

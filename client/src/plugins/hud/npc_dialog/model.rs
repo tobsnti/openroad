@@ -15,12 +15,10 @@
 use bevy::prelude::*;
 
 use packets::agent::prelude::{CloseTalkRequest, CloseTalkResponse, TalkResponse};
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
 
@@ -133,7 +131,7 @@ pub fn on_close_talk_response(mut acks: MessageReader<CloseTalkResponse>) {
 /// despawns.
 pub fn close_on_deselect(
     selected: Res<SelectedEntity>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     ids: Query<&NetworkId>,
     mut state: ResMut<NpcDialogState>,
 ) {
@@ -141,7 +139,9 @@ pub fn close_on_deselect(
         return;
     };
     if selected.0 != Some(npc) || !ids.contains(npc) {
-        send_close(&conn, ids.get(npc).ok());
+        if let Ok(id) = ids.get(npc) {
+            out.send(CloseTalkRequest { unique_id: id.0 });
+        }
         *state = NpcDialogState::Closed;
     }
 }
@@ -150,7 +150,7 @@ pub fn close_on_deselect(
 pub fn close_on_walk_away(
     players: Query<&Transform, With<Player>>,
     npcs: Query<(&Transform, &NetworkId), Without<Player>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut state: ResMut<NpcDialogState>,
 ) {
     let NpcDialogState::Open { npc, .. } = *state else {
@@ -161,29 +161,7 @@ pub fn close_on_walk_away(
     };
     if player.translation.xz().distance(npc_tf.translation.xz()) > WALK_AWAY_DISTANCE {
         debug!("npc talk: walked away, closing dialog");
-        send_close(&conn, Some(id));
+        out.send(CloseTalkRequest { unique_id: id.0 });
         *state = NpcDialogState::Closed;
-    }
-}
-
-/// Send the 0x704B close (best-effort; offline previews have no connection).
-pub fn send_close(
-    conn: &Query<&SilkroadConnection, With<AgentConnection>>,
-    id: Option<&NetworkId>,
-) {
-    if let Some(id) = id {
-        send_close_to(conn, id.0);
-    }
-}
-
-/// Same, for callers that already know the NPC's network id (the store and
-/// storage sessions keep it, so they need no entity lookup).
-pub fn send_close_to(conn: &Query<&SilkroadConnection, With<AgentConnection>>, unique_id: u32) {
-    let Ok(conn) = conn.single() else {
-        return;
-    };
-    let request = CloseTalkRequest { unique_id };
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send CloseTalkRequest: {}", e.0);
     }
 }

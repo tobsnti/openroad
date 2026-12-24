@@ -33,18 +33,16 @@ use bevy::ui_widgets::Activate;
 
 use packets::agent::stall::{
     EntityStallDestroy, EntityStallTitleUpdate, StallCreateRequest, StallCreateResponse,
-    StallDestroyRequest, StallDestroyResponse, StallUpdateAck, StallUpdateRequest,
-    StallUpdateResponse, STALL_UPDATE_ITEM_ADDED, STALL_UPDATE_ITEM_REMOVED,
+    StallDestroyResponse, StallUpdateAck, StallUpdateRequest, StallUpdateResponse,
+    STALL_UPDATE_ITEM_ADDED, STALL_UPDATE_ITEM_REMOVED,
 };
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::stall::model::{StallRow, StallState, StallTradingState};
-use crate::plugins::hud::stall::net::{item_name, report_refusal, rows_to_slots, send};
+use crate::plugins::hud::stall::net::{item_name, report_refusal, rows_to_slots};
 use crate::plugins::hud::stall::ui::STALL_SLOTS;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientTextNames, ClientUiStrings};
@@ -78,7 +76,7 @@ pub fn default_stall_title(template: &str, owner_name: &str) -> String {
 /// `0x70B1` — open a stall under this title.
 pub fn on_open_stall_command(
     mut reader: MessageReader<OpenStallCommand>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     vitals: Res<PlayerVitals>,
     ui_strings: Res<ClientUiStrings>,
     state: Res<StallState>,
@@ -99,7 +97,7 @@ pub fn on_open_stall_command(
         });
         info!("stall: opening a stall titled {title:?} (0x70B1)");
         requested.0 = Some(title.clone());
-        send(&conn, Packet::from(StallCreateRequest { title }), "create");
+        out.send(StallCreateRequest { title });
     }
 }
 
@@ -302,36 +300,10 @@ pub fn on_entity_stall_destroy(
     }
 }
 
-/// `0x70B2` — close our own stall.
-pub fn send_destroy(conn: &Query<&SilkroadConnection, With<AgentConnection>>) {
-    send(conn, Packet::from(StallDestroyRequest), "destroy");
-}
-
-/// `0x70BA` type 5 — put the stall on sale (`is_open = 1`) or take it back to
-/// the edit state (`0`).
-pub fn send_state(conn: &Query<&SilkroadConnection, With<AgentConnection>>, is_open: bool) {
-    send(
-        conn,
-        Packet::from(StallUpdateRequest::State {
-            is_open: u8::from(is_open),
-            // The original writes a trailing u16 on this arm and go-sro reads
-            // it back as `stall_network_result`; it is the client's own value,
-            // and 0 is what a stall that is not using the ware network sends
-            // (`docs/net-stall-0x30B7.md`, 0x70BA type 5).
-            unknown0: 0,
-        }),
-        "state",
-    );
-}
-
 /// The `GDR_BTN_TRADINGSTATE` button: it is the owner's on-sale switch, and it
 /// only exists for the owner — a visitor's click must not send a type-5 for
 /// somebody else's stall.
-pub fn on_trading_state_button(
-    _: On<Activate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-    state: Res<StallState>,
-) {
+pub fn on_trading_state_button(_: On<Activate>, out: NetOut, state: Res<StallState>) {
     if !state.owner {
         return;
     }
@@ -339,7 +311,14 @@ pub fn on_trading_state_button(
     // the 0xB0BA type-5 ack.
     let wanted_open = state.trading == StallTradingState::Modifying;
     info!("stall: asking for trading state open={wanted_open} (0x70BA type 5)");
-    send_state(&conn, wanted_open);
+    out.send(StallUpdateRequest::State {
+        is_open: u8::from(wanted_open),
+        // The original writes a trailing u16 on this arm and go-sro reads it
+        // back as `stall_network_result`; it is the client's own value, and 0
+        // is what a stall that is not using the ware network sends
+        // (`docs/net-stall-0x30B7.md`, 0x70BA type 5).
+        unknown0: 0,
+    });
 }
 
 #[cfg(test)]

@@ -33,13 +33,12 @@ use packets::agent::prelude::{
     CharacterPointsUpdate, CharacterStatsUpdate, EntityBarsUpdate, HwanActionRequest,
     HwanActionResponse, HwanLevelUpdate,
 };
-use packets::Packet;
 
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::commands::{MeshIndexMap, SpawnedFromResource};
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::camera::CameraLayers;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::character_info::model::{balance_text, CharacterInfoState, PlayerStats};
@@ -48,7 +47,6 @@ use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge, gauge_fill_width};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
@@ -1199,7 +1197,7 @@ pub fn update_jahwan_button(
     uninit: Query<Entity, (With<MiniInfoJahwanButton>, Without<Button>)>,
     mut buttons: Query<(&Hovered, Has<Pressed>, &mut ImageNode), With<MiniInfoJahwanButton>>,
     just_pressed: Query<(), (Added<Pressed>, With<MiniInfoJahwanButton>)>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut commands: Commands,
 ) {
     for entity in uninit.iter() {
@@ -1207,7 +1205,7 @@ pub fn update_jahwan_button(
     }
     if !just_pressed.is_empty() {
         debug!("mini-info: berserk button pressed, sending 0x70A7");
-        send_hwan_activation(&conn);
+        out.send(HwanActionRequest::berserk());
     }
     for (hovered, pressed, mut image) in buttons.iter_mut() {
         let path = match (pressed, hovered.get()) {
@@ -1257,7 +1255,7 @@ pub fn berserk_hotkey(
     options: Res<GameOptions>,
     chat: Option<Res<ChatState>>,
     vitals: Res<PlayerVitals>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     let pressed = options
         .key_for(KEY_BERSERKER_MODE)
@@ -1267,20 +1265,7 @@ pub fn berserk_hotkey(
         return;
     }
     debug!("mini-info: berserk key pressed, sending 0x70A7");
-    send_hwan_activation(&conn);
-}
-
-fn send_hwan_activation(conn: &Query<&SilkroadConnection, With<AgentConnection>>) {
-    let Ok(conn) = conn.single() else {
-        warn!("mini-info: not sending berserk activation, no agent connection");
-        return;
-    };
-    if let Err(e) = conn
-        .get_sender()
-        .send(Packet::from(HwanActionRequest::berserk()).into())
-    {
-        error!("network: failed to send berserk activation: {}", e.0);
-    }
+    out.send(HwanActionRequest::berserk());
 }
 
 /// Shown when the server refuses a berserk activation (0xB0A7 `result != 1`).
@@ -1758,7 +1743,7 @@ pub fn update_caution_overlays(
 mod tests {
     use super::*;
     use bytes::Bytes;
-    use packets::NetworkExt;
+    use packets::{NetworkExt, Packet};
 
     /// What the probe's three numbers mean, pinned on a hand-built pair so the
     /// log line can be read without re-deriving the convention: a character

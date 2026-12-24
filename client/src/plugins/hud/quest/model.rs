@@ -33,7 +33,7 @@ use crate::plugins::settings::keymap::KEY_QUEST;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::ClientQuestTable;
 use crate::scenes::intro_v2::fill_placeholders;
-use packets::agent::character_data::{ActiveQuest, QuestObjective};
+use packets::agent::character_data::{ActiveQuest, QuestObjective, QUEST_NO_TIME_LIMIT};
 use packets::agent::quest::{QuestJournalUpdate, QUEST_UPDATE_CHANGE};
 
 /// Which list the window shows.
@@ -104,27 +104,56 @@ impl QuestJournal {
         let Some(record) = &update.quest else {
             return;
         };
-        if !admits(record, table) {
-            return;
-        }
         let Some(active) = self.active.as_mut() else {
             warn!("quest {id}: update dropped, the in-progress list was not read at login");
             return;
         };
         let at = active.iter().position(|quest| quest.ref_id == id);
-        match (update.kind, at) {
+        let quest = match (update.kind, at) {
             (QUEST_UPDATE_CHANGE, None) => {
-                warn!("quest {id}: changed but not in progress; update dropped")
+                warn!("quest {id}: changed but not in progress; update dropped");
+                return;
             }
-            (_, Some(at)) => active[at] = record.clone(),
-            (_, None) => active.push(record.clone()),
+            (QUEST_UPDATE_CHANGE, Some(at)) => changed(&active[at], record),
+            _ => record.clone(),
+        };
+        if !admits(&quest, table) {
+            return;
+        }
+        match at {
+            Some(at) => active[at] = quest,
+            None => active.push(quest),
         }
     }
 }
 
-/// The time a record keeps when it names none: the original's own default,
-/// which a time block of this value also leaves.
-const NO_TIMER: u32 = 0xFFFF_FFFF;
+/// `quest` after a change. The server sends only what changed: the first kill
+/// the state alone, every kill the objective it counted, the clock the time
+/// alone. The original reads that into the quest it has, so what the change
+/// does not name stays. The exception is the NPC list, which only a change
+/// with a time leaves standing `[F OpenVSRO, e404152d5]`.
+fn changed(quest: &ActiveQuest, change: &ActiveQuest) -> ActiveQuest {
+    let mut quest = ActiveQuest {
+        achievements: change.achievements,
+        auto_share_required: change.auto_share_required,
+        quest_type: quest.quest_type | change.quest_type,
+        time_remain: change.time_remain.or(quest.time_remain),
+        state: change.state.or(quest.state),
+        ..quest.clone()
+    };
+    for objective in &change.objectives {
+        let known = quest.objectives.iter_mut().find(|o| o.id == objective.id);
+        match known {
+            Some(known) => *known = objective.clone(),
+            None => quest.objectives.push(objective.clone()),
+        }
+    }
+    if change.time_remain.is_none() {
+        quest.target_npcs.clear();
+    }
+    quest.target_npcs.extend(&change.target_npcs);
+    quest
+}
 
 /// Whether the journal takes a record. The original looks a record without a
 /// time up in `questdata.txt` and crashes on a quest that has no row there
@@ -133,7 +162,9 @@ const NO_TIMER: u32 = 0xFFFF_FFFF;
 /// out, with a warning. Without a loaded table nothing is known to be missing,
 /// so nothing is left out.
 fn admits(quest: &ActiveQuest, table: Option<&QuestTable>) -> bool {
-    let timed = quest.time_remain.is_some_and(|time| time != NO_TIMER);
+    let timed = quest
+        .time_remain
+        .is_some_and(|time| time != QUEST_NO_TIME_LIMIT);
     let missing = table.is_some_and(|table| table.quest(quest.ref_id).is_none());
     if !timed && missing {
         warn!(
@@ -298,7 +329,9 @@ mod test {
     use crate::plugins::hud::window_smoke::hud_app;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::log::tracing_subscriber::fmt;
-    use packets::agent::character_data::QUEST_HAS_TIME;
+    use bytes::Bytes;
+    use packets::agent::character_data::{QUEST_HAS_STATE, QUEST_HAS_TIME};
+    use packets::agent::ingame::ServerTime;
     use packets::agent::quest::QUEST_UPDATE_ADD;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
@@ -540,9 +573,9 @@ mod test {
         }
     }
 
-    /// A quest the server adds is in progress, a change replaces its record,
-    /// and a finish takes it out and puts its id on the completed list. Kinds
-    /// 3 and 4 are the one branch of the original's handler.
+    /// A quest the server adds is in progress, a change moves its counter, and
+    /// a finish takes it out and puts its id on the completed list. Kinds 3 and
+    /// 4 are the one branch of the original's handler.
     #[test]
     fn an_update_adds_changes_and_finishes_a_quest() {
         let wolves = |counter| active(57, &[("SN_CON_QNO_CH_GENARAL_1_01", &[counter])], &[]);
@@ -562,6 +595,45 @@ mod test {
             );
             assert_eq!(journal.completed, [3, 57], "kind {finish}");
         }
+    }
+
+    /// A change leaves alone what it does not name: a time, then a state, then
+    /// one objective, each sent alone as the server sends them. Witness:
+    /// OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture holds a 0x30D5.
+    #[test]
+    fn a_change_keeps_what_it_does_not_name() {
+        let before = active(57, &[("SN_A", &[0]), ("SN_B", &[0])], &[2037]);
+        let mut journal = QuestJournal {
+            completed: vec![],
+            active: Some(vec![before.clone()]),
+        };
+        let mut change = |blocks: &[u8]| {
+            let head = [QUEST_UPDATE_CHANGE, 57, 0, 0, 0, 16, 0];
+            let body = Bytes::from([&head[..], blocks].concat());
+            let update = QuestJournalUpdate::try_from(body).expect("a whole body");
+            journal.apply_update(&update, None);
+            journal.active_quest(57).expect("in progress").clone()
+        };
+
+        let time = change(&[QUEST_HAS_TIME, 0x00, 0x04, 0xE6, 0x01]);
+        let left = time.time_remain.expect("a time");
+        assert_eq!((left.day(), left.hour(), left.minute()), (1, 12, 30));
+        assert_eq!(
+            (time.state, &time.objectives, &time.target_npcs),
+            (before.state, &before.objectives, &before.target_npcs)
+        );
+
+        let state = change(&[QUEST_HAS_STATE, 7]);
+        assert_eq!(state.state, Some(7));
+        assert_eq!(state.objectives, before.objectives);
+        assert_eq!(state.time_remain, Some(left));
+        assert!(state.target_npcs.is_empty(), "no time in it, no list in it");
+
+        // type byte 0x10, one objective: id 2, enabled, its key, one counter
+        let count = change(b"\x10\x01\x02\x01\x04\x00SN_B\x01\x03\x00\x00\x00");
+        assert_eq!(count.state, Some(7));
+        assert_eq!(count.objectives[0], before.objectives[0]);
+        assert_eq!(count.objectives[1].tasks, [3]);
     }
 
     /// What the original crashes on changes nothing and says so: a change for
@@ -603,7 +675,7 @@ mod test {
         let no_row = active(220, &[], &[]);
         let timed = |time| ActiveQuest {
             quest_type: no_row.quest_type | QUEST_HAS_TIME,
-            time_remain: Some(time),
+            time_remain: Some(ServerTime { packed: time }),
             ..no_row.clone()
         };
         let ids = |record: &ActiveQuest, table: Option<&QuestTable>| {

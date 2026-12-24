@@ -39,16 +39,14 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::prelude::TeleportRequest;
-use packets::Packet;
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenTeleport};
 use crate::plugins::hud::npc_dialog::ui::DialogClosing;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::format_template;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::{CharacterRef, NetworkId};
 use crate::plugins::textdata::{ClientTeleport, ClientTextNames, ClientUiStrings};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -426,7 +424,7 @@ fn on_pager_click(
 fn on_teleport_line(
     activate: On<Activate>,
     lines: Query<&TeleportLine>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut state: ResMut<TeleportWindowState>,
 ) {
     let Ok(line) = lines.get(activate.entity) else {
@@ -439,14 +437,8 @@ fn on_teleport_line(
         extra: None,
     };
     state.open_for = None;
-    let Ok(conn) = conn.single() else {
-        warn!("teleport: no agent connection, dropping teleport request");
-        return;
-    };
     info!("teleport: requesting teleport (0x705A) {:?}", request);
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send TeleportRequest: {}", e.0);
-    }
+    out.send(request);
 }
 
 /// OnExit cleanup.
