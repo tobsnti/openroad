@@ -26,6 +26,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.on_leave(|world, uid| {
         world.state_mut::<Visits>().0.remove(&uid);
     });
+    r.on_interrupt(interrupted);
     r.dimension("occupation", occupation);
 }
 
@@ -163,10 +164,12 @@ fn visit(world: &mut World, uid: u32) -> &mut Visit {
     world.state_mut::<Visits>().0.entry(uid).or_default()
 }
 
-/// Ends the talk of the character `uid`, if it is in one, and tells its client
-/// as if that had closed it.
-pub(crate) fn end_talk(world: &mut World, uid: u32) {
-    if occupation(world, uid) == 0 {
+/// The talk of the character `uid`, if it is in one, ends when it dies, and its
+/// client is told as if that had closed it. A wish to log out leaves an open
+/// menu as it is [U].
+fn interrupted(world: &mut World, uid: u32) {
+    let died = world.player(uid).is_some_and(|player| player.dead);
+    if !died || occupation(world, uid) == 0 {
         return;
     }
     end(world, uid);

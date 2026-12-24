@@ -116,8 +116,6 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     let acting = attack::actions(world, uid) > 0;
     attack::stop(world, uid);
     recovery::stop(world, uid);
-    npc::end_talk(world, uid);
-    npc::stop_scroll(world, uid);
     world.interrupt(uid);
     let died = CharacterDied { death_cause: CAUSE };
     world.send(session, Packet::CharacterDied(died));

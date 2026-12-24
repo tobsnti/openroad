@@ -27,6 +27,7 @@ use crate::world::{Reason, SessionId, World};
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(cancel, Phases::GAME);
     r.timer(Stage::Timers, tend);
+    r.on_interrupt(stop);
     r.dimension("teleport", |world, uid| u8::from(world.scroll_works(uid)));
 }
 
@@ -97,7 +98,7 @@ fn cancel(
 
 /// The return scroll that works on the character `uid`, if one does, stops, and
 /// whoever sees it is told its scroll state is 0.
-pub(crate) fn stop(world: &mut World, uid: u32) {
+fn stop(world: &mut World, uid: u32) {
     let player = world.player_mut(uid);
     let due = player.and_then(|player| player.scroll_due.take());
     if due.is_some() {
