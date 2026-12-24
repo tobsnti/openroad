@@ -17,7 +17,7 @@ use super::deal::{hand_over, NOTHING_OFFERED, NOT_POSSIBLE};
 use super::state::{Side, Trades, WRONG_STEP};
 use super::{asked, end, tell, tell_both, CALLED_OFF};
 use crate::features::inventory::api::{operation, NOTHING_THERE, NO_SUCH_SLOT};
-use crate::join::held_item;
+use crate::held::held_item;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
 use crate::world::{Reason, SessionId, World};
