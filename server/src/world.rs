@@ -29,7 +29,7 @@ use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
 use crate::sight;
 use crate::store::{AccountId, Character, Position, Storage, Store};
-use crate::tick::{fires, Stage, AI_STEPS, STEPS_PER_SECOND};
+use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::transport::MAX_BODY;
 use crate::walk::{self, Point, Walk};
 use crate::wirelog::{Dir, WireLog};
@@ -808,12 +808,8 @@ impl World {
         }
         self.run_timers(Stage::Movement);
         self.run_timers(Stage::Combat);
-        monster::tend(self);
         self.run_timers(Stage::World);
         self.run_timers(Stage::Timers);
-        if fires(self.step, AI_STEPS) {
-            monster::think(self);
-        }
         self.run_timers(Stage::Ai);
         let late = |s: &Session| s.phase == Phase::Title && self.step - s.since >= LOGIN_STEPS;
         let late: Vec<SessionId> = self

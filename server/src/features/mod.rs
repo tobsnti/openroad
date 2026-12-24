@@ -9,6 +9,7 @@ mod consignment;
 mod exchange;
 pub(crate) mod inventory;
 mod login;
+mod monster;
 pub(crate) mod movement;
 pub(crate) mod npc;
 pub(crate) mod party;
@@ -33,6 +34,7 @@ fn register(r: &mut Registrar) {
     exchange::register(r);
     inventory::register(r);
     login::register(r);
+    monster::register(r);
     movement::register(r);
     npc::register(r);
     party::register(r);

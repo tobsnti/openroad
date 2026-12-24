@@ -36,6 +36,7 @@ use packets::Packet;
 
 use super::damage;
 use crate::features::buff::api as buff;
+use crate::features::monster::api as monster;
 use crate::features::movement::api::{approach, fetch};
 use crate::refdata::AttackSkill;
 use crate::registrar::{Phases, Registrar};
@@ -43,7 +44,7 @@ use crate::tick::{steps, Stage};
 use crate::values::weapon;
 use crate::walk::distance;
 use crate::world::{Reason, SessionId, World};
-use crate::{casting, monster, reward};
+use crate::{casting, reward};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Fighters>();
