@@ -9,7 +9,6 @@
 //! [`features`] lists the modules. Tests drive the same world in-process,
 //! without sockets, one step at a time ([`tick`]).
 
-mod bag;
 pub mod clock;
 pub mod combat;
 mod damage;
