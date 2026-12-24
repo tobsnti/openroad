@@ -2,6 +2,7 @@
 //! (ADR 0016). The world does not know this list: [`World::new`] is here and
 //! not with it.
 
+mod inventory;
 mod login;
 mod party;
 #[cfg(test)]
@@ -14,16 +15,16 @@ use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
 use crate::{
-    bag, chat, combat, consignment, death, join, lobby, movement, npc, progress, question, scroll,
-    shop, skills, storage, teleport,
+    chat, combat, consignment, death, join, lobby, movement, npc, progress, question, scroll, shop,
+    skills, storage, teleport,
 };
 
 fn register(r: &mut Registrar) {
-    bag::register(r);
     chat::register(r);
     combat::register(r);
     consignment::register(r);
     death::register(r);
+    inventory::register(r);
     join::register(r);
     lobby::register(r);
     login::register(r);
