@@ -399,13 +399,13 @@ fn a_character_has_the_occupation_a_module_gives_it() {
     let extra = |r: &mut Registrar| {
         r.dimension("occupation", |_, _| 0);
         r.dimension("occupation", |world, uid| {
-            4 * u8::from(world.player(uid).is_some_and(|p| p.character.name == "Ada"))
+            u8::from(world.player(uid).is_some_and(|p| p.character.name == "Ada"))
         });
     };
     let cast = ["Ada", "Bela"].map(|name| testing::character(name, 969.0, 1419.0));
     let (world, entered) = testing::shard(RefData::default(), extra, cast.to_vec());
     let occupations = entered.iter().map(|(_, uid)| world.occupation(*uid));
-    assert_eq!(occupations.collect::<Vec<_>>(), [4, 0]);
+    assert_eq!(occupations.collect::<Vec<_>>(), [1, 0]);
 }
 
 /// The record others are shown of a character has what each module knows of it.

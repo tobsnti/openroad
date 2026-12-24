@@ -5,14 +5,15 @@
 //! trades of 2026-08-20].
 //!
 //! Idea: a trade owns nothing. It is the list of what each side offers
-//! ([`state`]), so a trade that ends early just goes away. The last yes
-//! computes what both characters hold afterwards ([`deal`]) and gives it to
-//! both within that one handler, so the store writes both or neither.
+//! ([`state`]), so a trade that ends early just goes away. With the last yes
+//! both offers change hands within that one handler ([`hand_over`]), so the
+//! store writes both characters or neither.
 //!
 //! The original keeps a trade byte per player. Here it follows from the open
 //! trades and the open questions, so it cannot go stale.
+//!
+//! [`hand_over`]: super::inventory::api::hand_over
 
-mod deal;
 mod invite;
 #[cfg(test)]
 mod properties;

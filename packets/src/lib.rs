@@ -782,28 +782,26 @@ packets! {
     0xB509 => ConsignmentUnregisterResponse { s2c },
     0x7309 => MailSendRequest { c2s, rate: Rare },
 
-    // Player stall / private shop (see agent/stall.rs, docs/net-stall-0x30B7.md).
-    // Spec-derived: no packet_dump exists for any of these yet. The stall listing
-    // streams as a 0xFF-sentinel-terminated row list whose rows embed the shared
-    // item body, so 0x30B7 and 0xB0BA keep their rows raw behind resolver-taking
-    // accessors — no derive list mode can express either half.
+    // Player stall / private shop (see agent/stall.rs). No packet_dump exists for
+    // any of these. The stall listing streams as a 0xFF-sentinel-terminated row
+    // list whose rows embed the shared item body, so 0x30B7, 0xB0B3 and 0xB0BA
+    // keep their rows raw behind resolver-taking accessors — no derive list mode
+    // can express either half.
     0x70B1 => StallCreateRequest { c2s, rate: Action },
     0x70B2 => StallDestroyRequest { c2s, rate: Action },
+    0x70B3 => StallTalkRequest { c2s, rate: Action },
     0x70B4 => StallBuyRequest { c2s, rate: Action },
     0x70B5 => StallLeaveRequest { c2s, rate: Action },
     0x70BA => StallUpdateRequest { c2s, rate: Action },
     0xB0B1 => StallCreateResponse { s2c },
     0xB0B2 => StallDestroyResponse { s2c },
+    0xB0B3 => StallTalkResponse { s2c },
     0xB0B4 => StallBuyResponse { s2c },
     0xB0B5 => StallLeaveResponse { s2c },
     0xB0BA => StallUpdateResponse { s2c },
     0x30B7 => StallEntityAction { s2c },
     0x30B8 => EntityStallCreate { s2c },
     0x30B9 => EntityStallDestroy { s2c },
-    // 0xB0B3 stall-talk snapshot (#759). Its C→S partner 0x70B3 stays unwired:
-    // no source on this machine transcribes the request body — see
-    // docs/net-stall-0x30B7.md §9.
-    0xB0B3 => StallTalkResponse { s2c },
     0x30BB => EntityStallTitleUpdate { s2c }
 
     // --- opcodes whose two directions carry different bodies ---------------

@@ -228,12 +228,13 @@ pub(crate) fn standing(heading: u16) -> EntityMovement {
 
 /// The single spawn (0x3015) of a character, with the items it wears as
 /// [`crate::store::Character::shown_equipment`] lists them, and with what the
-/// modules know of it ([`crate::registrar::Registrar::look`]). What the server
-/// holds no state for yet is empty (mask, mount, guild, stall) or carries what
-/// the vSRO server sends for an ordinary player (0x3015 player records)
-/// [V capture, peer vSRO]: alive, Hwan speed 100, 5 avatar slots; before the
-/// equipment the model's scale, three bytes 0 and the inventory size; behind
-/// the name 0, 1 and 0; PK flag 0xFF; last byte 1.
+/// modules know of it ([`crate::registrar::Registrar::look`]). The interact
+/// mode is its occupation [F OpenVSRO, 3fd41c714]. What the server holds no
+/// state for yet is empty (mask, mount) or carries what the vSRO server sends
+/// for an ordinary player (0x3015 player records) [V capture, peer vSRO]:
+/// alive, Hwan speed 100, 5 avatar slots; before the equipment the model's
+/// scale, three bytes 0 and the inventory size; behind the name 0, 1 and 0; PK
+/// flag 0xFF; last byte 1.
 fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
     let c = &p.character;
     let movement = match p.walk.map(|walk| in_region(walk.to)) {
@@ -274,7 +275,7 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
             riding: 0,
             riding_uid: None,
             mask: None,
-            interact_mode: 0,
+            interact_mode: world.occupation(uid),
             stall: None,
             guild_after_name: 0,
             guild_tail: [0; 14],
@@ -294,6 +295,6 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
         &SingleTail::Figure(1),
         &world.refdata().spawn_tables(),
     )
-    .expect("a character in the world has a player's model (join)");
+    .expect("a player's model (join), and a stall where the interact mode is 4");
     Packet::SingleEntitySpawn(SingleEntitySpawn { raw: raw.into() })
 }

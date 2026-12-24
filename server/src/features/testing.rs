@@ -2,6 +2,7 @@
 
 pub(crate) mod fight;
 pub(crate) mod gold;
+pub(crate) mod scene;
 
 use std::sync::Arc;
 

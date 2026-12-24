@@ -13,10 +13,11 @@ use packets::agent::inventory::{
 };
 use packets::Packet;
 
-use super::deal::{hand_over, NOTHING_OFFERED, NOT_POSSIBLE};
 use super::state::{Side, Trades, WRONG_STEP};
 use super::{asked, end, tell, tell_both, CALLED_OFF};
-use crate::features::inventory::api::{operation, NOTHING_THERE, NO_SUCH_SLOT};
+use crate::features::inventory::api::{
+    hand_over, operation, DEAL_IMPOSSIBLE, NOTHING_OFFERED, NOTHING_THERE, NO_SUCH_SLOT,
+};
 use crate::held::held_item;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
@@ -43,7 +44,7 @@ const NOT_TRADABLE: u16 = 0x183A;
 type Operation = Result<InventoryOperationResult, u16>;
 
 /// The refusals that end the trade as well.
-const ENDING: [u16; 3] = [WRONG_STEP, NOTHING_OFFERED, NOT_POSSIBLE];
+const ENDING: [u16; 3] = [WRONG_STEP, NOTHING_OFFERED, DEAL_IMPOSSIBLE];
 
 /// 0x7034 op 4: the item goes into the offer. Its owner is told the whole
 /// offer; the partner sees nothing before the lock.
@@ -185,7 +186,7 @@ fn show_own(world: &mut World, uid: u32) -> Result<(), u16> {
     let classes = world.refdata().items();
     let own = listed(world, side)
         .and_then(|items| ExchangeItemsUpdate::for_owner(uid, &items, classes))
-        .ok_or(NOT_POSSIBLE)?;
+        .ok_or(DEAL_IMPOSSIBLE)?;
     tell(world, uid, Packet::ExchangeItemsUpdate(own));
     Ok(())
 }
@@ -198,7 +199,7 @@ fn show_partner(world: &mut World, uid: u32) -> Result<(), u16> {
     let classes = world.refdata().items();
     let offered = listed(world, side)
         .and_then(|items| ExchangeItemsUpdate::for_partner(uid, &items, classes))
-        .ok_or(NOT_POSSIBLE)?;
+        .ok_or(DEAL_IMPOSSIBLE)?;
     for packet in [
         Packet::ExchangeItemsUpdate(offered),
         Packet::ExchangeGoldUpdate(ExchangeGoldUpdate::Gold(gold)),

@@ -15,6 +15,7 @@ pub(crate) mod movement;
 pub(crate) mod npc;
 pub(crate) mod party;
 pub(crate) mod progress;
+mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -44,6 +45,7 @@ fn register(r: &mut Registrar) {
     progress::register(r);
     question::register(r);
     reward::register(r);
+    stall::register(r);
 }
 
 /// What makes the modules' own tables, in the order the modules stand above.

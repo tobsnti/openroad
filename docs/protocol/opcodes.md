@@ -536,7 +536,9 @@ family has is listed unwired, with its handler VA and its reason, in
 | `0x30D6` | QuestMarkAdd | S→C | wired | 24 bytes; `mark_id` is a server pool handle, and the four trailing `u32`s are the target's spawn record — `x`/`y`/`z` truncated plus its `unique_id`, joined against `0x3019` over 294 captured bodies (2026-10-23). A **quest id** is not in the body, and [U] by measurement rather than by omission: no quest table in the player's data names an NPC, CHARACTER_DATA's `quest_type`-`0x40` NPC list covers 1 of the 8 captured targets and maps it to two quests, and `0x30D5` has no captured frame. Resolve by decompiling `008811e0` — see `packets/src/agent/quest.rs` |
 | `0x30D7` | QuestMarkRemove | S→C | wired | whole body is a `mark_id` an earlier `0x30D6` introduced — the capture proves the pairing |
 
-## Player stall / private shop (wire only — no consumer yet, see EP-16 / Trading #36)
+## Player stall / private shop
+
+The server's side is `server/src/features/stall/`, the client's `client/src/plugins/hud/stall/`.
 
 Spec-derived; **no `packet_dump/` sample exists for any of them**, so all are
 `experimental`. Byte layouts, per-field [V]/[S]/[U] tags and the resolving capture
@@ -550,6 +552,7 @@ resolver-taking accessors — no derive list mode can express either half.
 |---|---|---|---|---|
 | `0x70B1` | StallCreateRequest | C→S | wired | title only; the original's 63-char cap is UI policy, not wire framing |
 | `0x70B2` | StallDestroyRequest | C→S | wired | empty body |
+| `0x70B3` | StallTalkRequest | C→S | wired | the owner's uid; answered by `0xB0B3` |
 | `0x70B4` | StallBuyRequest | C→S | wired | one slot byte |
 | `0x70B5` | StallLeaveRequest | C→S | wired | empty body |
 | `0x70BA` | StallUpdateRequest | C→S | wired | derived enum over the update type; trailing `unknown0` on the item types and State only |
@@ -557,18 +560,16 @@ resolver-taking accessors — no derive list mode can express either half.
 | `0xB0B2` | StallDestroyResponse | S→C | wired | same result/error shape |
 | `0xB0B4` | StallBuyResponse | S→C | wired | slot on success, u16 error otherwise (branches on `!= 1`) |
 | `0xB0B5` | StallLeaveResponse | S→C | wired | the result byte, then the code after `02` |
-| `0xB0BA` | StallUpdateResponse | S→C | experimental | per-type body; add/remove carry the whole listing as raw rows |
+| `0xB0BA` | StallUpdateResponse | S→C | experimental | per-type body after `01`, the code after `02`; add/remove carry the whole listing as raw rows |
 | `0x30B7` | StallEntityAction | S→C | experimental | enter/exit carry a viewer id; buy carries the buyer and the remaining listing |
 | `0x30B8` | EntityStallCreate | S→C | wired | uid + title + decoration id |
 | `0x30B9` | EntityStallDestroy | S→C | wired | uid, then a u16 the original reads too |
 | `0x30BB` | EntityStallTitleUpdate | S→C | wired | title edits arrive here, not on 0xB0BA |
 | `0xB0B3` | StallTalkResponse | S→C | experimental | the viewer's snapshot on entering a stall: header, the listing as raw rows, then the viewer id list (#759) |
 
-Not wired, with the reason written down rather than a guessed layout (#759,
-`net-stall-0x30B7.md` §9): **`0x70B3`** (the C→S half of stall-talk — pairing is
-[V], body transcribed nowhere on this machine), and **`0xB0BC` / `0xB0BE`**, which
-are not this family at all: their handler VAs sit in the buff neighbourhood next to
-`0xB0BD BuffAdd`, not with the stall handlers.
+Not wired (#759): **`0xB0BC` / `0xB0BE`**, which are not this family at all: their
+handler VAs sit in the buff neighbourhood next to `0xB0BD BuffAdd`, not with the
+stall handlers.
 
 ## Job league (wire only — no consumer yet)
 

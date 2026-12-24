@@ -13,10 +13,9 @@ use proptest::prelude::*;
 use proptest::sample::subsequence;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
 
-use super::deal::{settle, NOTHING_OFFERED, NOT_POSSIBLE};
-use super::state::Offer;
-use super::tests::{item, itemdata, BLADE, BOLTS, POTION, TRADE_GOOD};
 use crate::features::combat::api::kill;
+use crate::features::inventory::api::{settle, Offer, DEAL_IMPOSSIBLE, NOTHING_OFFERED};
+use crate::features::testing::scene::{item, itemdata, BLADE, BOLTS, POTION, TRADE_GOOD};
 use crate::features::testing::{character, enter, frames, shard, steps, teleport};
 use crate::store::{Character, Item, BAG_START};
 use crate::world::{SessionId, World};
@@ -97,7 +96,7 @@ fn a_deal_moves_the_offers_and_nothing_else() {
                 return Ok(());
             }
             Err(code) => {
-                prop_assert_eq!(code, NOT_POSSIBLE);
+                prop_assert_eq!(code, DEAL_IMPOSSIBLE);
                 let possible = sides.iter().all(|(c, gives, gets)| {
                     let free = usize::from(c.inventory_size - BAG_START) - c.bag.len();
                     gives.items.iter().all(|item| c.bag.contains(item))
