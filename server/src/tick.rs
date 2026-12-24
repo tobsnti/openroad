@@ -29,7 +29,7 @@ pub enum Stage {
     /// monsters come back.
     World,
     /// What a character waits for: its scroll, its recovery, its logout, the
-    /// answer to its question.
+    /// answer to its question, news of its party.
     Timers,
     /// Monsters decide, every [`AI_STEPS`].
     Ai,

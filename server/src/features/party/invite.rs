@@ -38,8 +38,6 @@ const INVALID_TARGET: u16 = 3;
 const TOO_FAR: u16 = 4;
 /// The target trades.
 const BUSY: u16 = 0x2C06;
-/// The asker's state does not allow it; the client shows no text.
-const NOT_NOW: u16 = 0x2C09;
 const TOO_LOW_CREATOR_LEVEL: u16 = 0x2C0A;
 const CANT_FIND_PARTY: u16 = 0x2C0D;
 const CANT_FIND_CREATOR: u16 = 0x2C0E;
@@ -53,24 +51,17 @@ const MEMBER_OF_ANOTHER_PARTY: u16 = 0x2C18;
 const ALREADY_ASKED: u16 = 0x2C1F;
 
 /// 0x7060: found a party with the character `unique_id`; a refusal is 0xB060
-/// `{2, code}`. Who is in a party, or asks or is asked about a party or a
-/// trade, gets no answer, as the original's message filter drops the request;
-/// neither does a request for oneself.
+/// `{2, code}`. A request for oneself gets no answer [F OpenVSRO, 3fd41c714].
 fn found(
     world: &mut World,
     session: SessionId,
     request: PartyCreationRequest,
 ) -> Result<(), Reason> {
     let (uid, target) = (world.uid(session)?, request.unique_id);
-    if party_of(world, uid).is_some() || asked_about(world, uid).is_some() {
-        return Err(Reason::NotHandled);
-    }
     let me = world
         .player(uid)
         .expect("a character in the game has a player");
-    let asked = if me.dead {
-        Err(NOT_NOW)
-    } else if me.character.level < MIN_LEVEL {
+    let asked = if me.character.level < MIN_LEVEL {
         Err(TOO_LOW_CREATOR_LEVEL)
     } else if target == uid {
         return Err(Reason::NotHandled);
@@ -88,8 +79,7 @@ fn found(
 
 /// 0x7062: ask the character `unique_id` into one's own party; a refusal is
 /// 0xB062 `{2, code}`. The leader may, and with the setup's flag for it every
-/// member. Who may not, is in no party or asks itself gets no answer
-/// [F OpenVSRO, 3fd41c714].
+/// member. Who may not or asks itself gets no answer [F OpenVSRO, 3fd41c714].
 fn invite(
     world: &mut World,
     session: SessionId,
@@ -155,20 +145,18 @@ fn free(world: &World, session: SessionId, uid: u32, target: u32) -> Result<(), 
         theirs if theirs == party(uid) => return Err(EXISTING_MEMBER),
         Some(_) => return Err(MEMBER_OF_ANOTHER_PARTY),
     }
-    match asked_about(world, target) {
-        Some(PETITION_EXCHANGE) => Err(BUSY),
-        Some(_) => Err(ALREADY_ASKED),
-        None => Ok(()),
+    if asked(world, target) {
+        return Err(ALREADY_ASKED);
+    }
+    match question::busy_with(world, target).any(|q| q.petition.petition == PETITION_EXCHANGE) {
+        true => Err(BUSY),
+        false => Ok(()),
     }
 }
 
-/// The kind of the question about a party or a trade that keeps the character
-/// `uid` busy, if one does.
-fn asked_about(world: &World, uid: u32) -> Option<u8> {
-    question::busy_with(world, uid)
-        .map(|q| &q.petition)
-        .find(|p| p.is_party() || p.petition == PETITION_EXCHANGE)
-        .map(|p| p.petition)
+/// Whether the character `uid` founds a party or is asked into one.
+pub(super) fn asked(world: &World, uid: u32) -> bool {
+    question::busy_with(world, uid).any(|q| q.petition.is_party())
 }
 
 /// The end of a founding's question. Any answer byte but 0 is a yes and
