@@ -7030,6 +7030,7 @@ dependencies = [
  "sro_macro",
  "sro_macro_derive",
  "thiserror 1.0.69",
+ "trybuild",
 ]
 
 [[package]]
