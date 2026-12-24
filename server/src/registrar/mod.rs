@@ -298,72 +298,6 @@ impl Registrar {
         self.migrations
     }
 
-    pub(crate) fn run_timers(&self, world: &mut World, stage: Stage) {
-        for (_, timer) in self.timers.iter().filter(|(at, _)| *at == stage) {
-            timer(world);
-        }
-    }
-
-    /// Whether the state of the character `uid` forbids its client the request
-    /// `opcode`: one dimension that refuses it is enough.
-    pub(crate) fn forbids(&self, world: &World, uid: u32, opcode: u16) -> bool {
-        let refuses = |(name, value): &(&'static str, Dimension)| {
-            self.filter.refuses(name, value(world, uid), opcode)
-        };
-        self.dimensions.iter().any(refuses)
-    }
-
-    /// Who hears the character `uid` in the chat channel `kind`
-    /// ([`Registrar::channel`]); `None` for a channel no module has.
-    pub(crate) fn hearers(
-        &self,
-        world: &World,
-        kind: u8,
-        uid: u32,
-    ) -> Option<Result<Vec<SessionId>, u16>> {
-        Some(self.channels.get(&kind)?(world, uid))
-    }
-
-    /// The `occupation` of the character `uid`, 0 for none.
-    pub(crate) fn occupation(&self, world: &World, uid: u32) -> u8 {
-        let occupations = self
-            .dimensions
-            .iter()
-            .filter(|(name, _)| *name == "occupation");
-        let mut values = occupations.map(|(_, value)| value(world, uid));
-        values.find(|value| *value != 0).unwrap_or(0)
-    }
-
-    pub(crate) fn run_looks(&self, world: &World, uid: u32, shown: &mut SpawnedEntity) {
-        for look in &self.looks {
-            look(world, uid, shown);
-        }
-    }
-
-    pub(crate) fn run_enters(&self, world: &mut World, uid: u32) {
-        for hook in &self.enters {
-            hook(world, uid);
-        }
-    }
-
-    pub(crate) fn run_leaves(&self, world: &mut World, uid: u32) {
-        for hook in &self.leaves {
-            hook(world, uid);
-        }
-    }
-
-    pub(crate) fn run_interrupts(&self, world: &mut World, uid: u32) {
-        for hook in &self.interrupts {
-            hook(world, uid);
-        }
-    }
-
-    pub(crate) fn run_kills(&self, world: &mut World, killer: u32, monster: u32) {
-        for hook in &self.kills {
-            hook(world, killer, monster);
-        }
-    }
-
     /// Acts on one frame of `session`.
     pub(crate) fn run(
         &self,
@@ -408,6 +342,84 @@ impl Registrar {
         Outcome {
             answer: None,
             rejected: Some(read.map_or_else(reason_of, |_| Reason::NotHandled)),
+        }
+    }
+}
+
+/// What the world asks of the modules and tells them. A new hook needs its field,
+/// its method of the registrar and its function here, and no other file.
+impl World {
+    /// Tells the modules that the character `uid` has come into the game
+    /// ([`Registrar::on_enter`]).
+    pub(crate) fn entered(&mut self, uid: u32) {
+        for hook in &self.registrar().enters {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` leaves the world, before it
+    /// does ([`Registrar::on_leave`]).
+    pub(crate) fn leave(&mut self, uid: u32) {
+        for hook in &self.registrar().leaves {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` has to drop what it is at
+    /// ([`Registrar::on_interrupt`]).
+    pub(crate) fn interrupt(&mut self, uid: u32) {
+        for hook in &self.registrar().interrupts {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the last hit of the character `killer` killed
+    /// `monster` ([`Registrar::on_kill`]).
+    pub(crate) fn killed(&mut self, killer: u32, monster: u32) {
+        for hook in &self.registrar().kills {
+            hook(self, killer, monster);
+        }
+    }
+
+    pub(crate) fn run_timers(&mut self, stage: Stage) {
+        let registrar = self.registrar();
+        for (_, timer) in registrar.timers.iter().filter(|(at, _)| *at == stage) {
+            timer(self);
+        }
+    }
+
+    /// Whether the state of the character `uid` forbids its client the request
+    /// `opcode` ([`crate::filter`]): one dimension that refuses it is enough.
+    pub(crate) fn forbids(&self, uid: u32, opcode: u16) -> bool {
+        let registrar = self.registrar();
+        let refuses = |(name, value): &(&'static str, Dimension)| {
+            registrar.filter.refuses(name, value(self, uid), opcode)
+        };
+        registrar.dimensions.iter().any(refuses)
+    }
+
+    /// Who hears the character `uid` in the chat channel `kind`, or the code
+    /// for its client; `None` for a channel no module has
+    /// ([`Registrar::channel`]). For the chat.
+    pub(crate) fn hearers(&self, kind: u8, uid: u32) -> Option<Result<Vec<SessionId>, u16>> {
+        Some(self.registrar().channels.get(&kind)?(self, uid))
+    }
+
+    /// What the character `uid` is busy with: the `occupation` of
+    /// `server/data/msgfilter.tsv` that a module gives it, 0 for none.
+    pub fn occupation(&self, uid: u32) -> u8 {
+        let registrar = self.registrar();
+        let dimensions = registrar.dimensions.iter();
+        let occupations = dimensions.filter(|(name, _)| *name == "occupation");
+        let mut values = occupations.map(|(_, value)| value(self, uid));
+        values.find(|value| *value != 0).unwrap_or(0)
+    }
+
+    /// Lets the modules fill in what they know of the character `uid` in the
+    /// record others are shown of it ([`Registrar::look`]). For the sight.
+    pub(crate) fn complete_look(&self, uid: u32, shown: &mut SpawnedEntity) {
+        for look in &self.registrar().looks {
+            look(self, uid, shown);
         }
     }
 }

@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use packets::agent::character_data::ItemClass;
-use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::ingame::{GROUP_DESPAWN, GROUP_SPAWN};
 use packets::agent::prelude::{
     GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementResponse,
@@ -543,32 +542,9 @@ impl World {
         self.saving.let_go(session);
     }
 
-    /// Tells the modules that the character `uid` has come into the game
-    /// ([`Registrar::on_enter`]).
-    pub(crate) fn entered(&mut self, uid: u32) {
-        let registrar = Arc::clone(&self.registrar);
-        registrar.run_enters(self, uid);
-    }
-
-    /// Tells the modules that the character `uid` leaves the world, before it
-    /// does ([`Registrar::on_leave`]).
-    pub(crate) fn leave(&mut self, uid: u32) {
-        let registrar = Arc::clone(&self.registrar);
-        registrar.run_leaves(self, uid);
-    }
-
-    /// Tells the modules that the character `uid` has to drop what it is at
-    /// ([`Registrar::on_interrupt`]).
-    pub(crate) fn interrupt(&mut self, uid: u32) {
-        let registrar = Arc::clone(&self.registrar);
-        registrar.run_interrupts(self, uid);
-    }
-
-    /// Tells the modules that the last hit of the character `killer` killed
-    /// `monster` ([`Registrar::on_kill`]).
-    pub(crate) fn killed(&mut self, killer: u32, monster: u32) {
-        let registrar = Arc::clone(&self.registrar);
-        registrar.run_kills(self, killer, monster);
+    /// What the modules registered. The registrar asks them for the world.
+    pub(crate) fn registrar(&self) -> Arc<Registrar> {
+        Arc::clone(&self.registrar)
     }
 
     /// Ends an action: what it changed of the characters goes to the store as
@@ -633,8 +609,7 @@ impl World {
             return;
         }
         s.log.record(Dir::C2s, opcode, &body);
-        let registrar = Arc::clone(&self.registrar);
-        let Outcome { answer, rejected } = registrar.run(self, session, opcode, &body);
+        let Outcome { answer, rejected } = self.registrar().run(self, session, opcode, &body);
         if let Some(reason) = rejected {
             self.events.push(Event::Rejected {
                 session,
@@ -830,11 +805,6 @@ impl World {
         self.settle();
     }
 
-    fn run_timers(&mut self, stage: Stage) {
-        let registrar = Arc::clone(&self.registrar);
-        registrar.run_timers(self, stage);
-    }
-
     /// The frames `session` has to send, oldest first.
     pub fn take_frames(&mut self, session: SessionId) -> Vec<Frame> {
         self.sessions
@@ -867,31 +837,6 @@ impl World {
             Some(Phase::Game { uid, .. }) => Ok(uid),
             _ => Err(Reason::NotHandled),
         }
-    }
-
-    /// Whether the state of the character `uid` forbids its client the request
-    /// `opcode` ([`crate::filter`]). For the registrar.
-    pub(crate) fn forbids(&self, uid: u32, opcode: u16) -> bool {
-        self.registrar.forbids(self, uid, opcode)
-    }
-
-    /// Who hears the character `uid` in the chat channel `kind`, or the code
-    /// for its client; `None` for a channel no module has
-    /// ([`Registrar::channel`]). For the chat.
-    pub(crate) fn hearers(&self, kind: u8, uid: u32) -> Option<Result<Vec<SessionId>, u16>> {
-        self.registrar.hearers(self, kind, uid)
-    }
-
-    /// What the character `uid` is busy with: the `occupation` of
-    /// `server/data/msgfilter.tsv` that a module gives it, 0 for none.
-    pub fn occupation(&self, uid: u32) -> u8 {
-        self.registrar.occupation(self, uid)
-    }
-
-    /// Lets the modules fill in what they know of the character `uid` in the
-    /// record others are shown of it ([`Registrar::look`]). For the sight.
-    pub(crate) fn complete_look(&self, uid: u32, shown: &mut SpawnedEntity) {
-        self.registrar.run_looks(self, uid, shown);
     }
 
     /// The session that plays the character `uid`, if it is in the game: the
