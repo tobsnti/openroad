@@ -62,12 +62,38 @@ r.handle_sub(buy, Phases::GAME); // fn(&mut World, SessionId, StoreBuyRequest) -
 ## What happens before the handler is called
 
 The registrar reads the body strictly: a field that cannot be read or a byte left over is
-a refusal. Then it checks the session's phase. If either fails, the handler is not called
-and the reason is reported; a locked request is also answered with its refusal, so the
-client is never left waiting.
+a refusal. Then it checks the session's phase, and in the game whether the state of the
+character allows the request. If one of them fails, the handler is not called and the
+reason is reported; a locked request is also answered with its refusal, so the client is
+never left waiting.
 
 Two handlers for one opcode, or for one sub-kind of it, panic when the server starts; the
 test in `server/src/features/mod.rs` finds that before.
+
+## When the state of a character forbids a request
+
+The dead do not walk, and who trades does not talk to an NPC. These rules are the original
+server's and are data: `server/data/msgfilter.tsv` says for each value of a dimension
+(`life`, `occupation`, `logout` and others) which opcodes it refuses. All dimensions are
+asked, and one refusal is enough. A handler does not check them again.
+
+A dimension is a function of the module that knows the state. It gives the original's
+number for it. `server/src/features/login/logout.rs`:
+
+```rust
+r.dimension("logout", |world, uid| {
+    let counts = world.state::<Countdowns>().0.contains_key(&uid);
+    if counts { COUNTS_DOWN } else { IN_WORLD }
+});
+```
+
+A character has one occupation at a time: a trade, a stall, an NPC, a market search. Each
+is another module's, so each registers `occupation` with its own values and gives 0 while
+the character is not busy with it.
+
+What the client is told depends on the opcode alone (`server/data/msgfilter_antwort.tsv`):
+nothing, a code, or what the module says that handles the request
+(`r.refusal::<P>(..)`, as in `server/src/combat.rs`).
 
 ## What a module keeps, and what it does with time
 

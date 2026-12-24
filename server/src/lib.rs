@@ -14,6 +14,7 @@ pub mod clock;
 pub mod combat;
 mod damage;
 mod features;
+mod filter;
 pub mod gateway;
 pub mod ground;
 mod join;

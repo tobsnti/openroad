@@ -2,10 +2,13 @@
 //! in-process (studio decision 0028 E8, E9).
 
 use bytes::Bytes;
-use packets::agent::ingame::{CharacterStatsUpdate, GetUpRequest};
+use packets::agent::ingame::{
+    ActionCommand, ActionTarget, CharacterStatsUpdate, GetUpRequest, MovementRequest,
+    ObjectActionRequest,
+};
 
 use crate::features::combat::api::kill;
-use crate::features::testing::{character, frames, send, shard, steps};
+use crate::features::testing::{character, frames, opcodes, send, shard, steps};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{Event, Phase, Reason, SessionId, World};
@@ -116,6 +119,33 @@ fn the_death_window_returns_to_the_return_point_untouchable() {
     assert!(states(&mut world).is_empty());
     world.step();
     assert_eq!(states(&mut world), [(0x30BF, of(uid, &[4, 0]))]);
+}
+
+/// The dead neither walk nor strike, and the risen do not strike while they are
+/// untouchable. A walk goes unanswered; a strike is refused with 0xB074 `03`,
+/// no action that runs or waits, and 0x4004.
+#[test]
+fn the_dead_do_not_act_and_the_untouchable_do_not_strike() {
+    let (mut world, a, _, hero) = entered();
+    let turn = MovementRequest::ToAngle { angle: 90 };
+    let target = ActionTarget::Entity { unique_id: 1 };
+    let strike = ObjectActionRequest::Execute(ActionCommand::Attack(target));
+    let refused = [(0xB074, vec![3, 0, 0x04, 0x40])];
+    kill(&mut world, hero);
+    frames(&mut world, a);
+    send(&mut world, a, turn.clone());
+    assert!(frames(&mut world, a).is_empty());
+    send(&mut world, a, strike.clone());
+    assert_eq!(frames(&mut world, a), refused);
+
+    send(&mut world, a, GetUpRequest { option: 1 });
+    world.receive(a, 0x34B6, Bytes::new());
+    world.receive(a, 0x3012, Bytes::new());
+    frames(&mut world, a);
+    send(&mut world, a, strike);
+    assert_eq!(frames(&mut world, a), refused);
+    send(&mut world, a, turn);
+    assert_eq!(opcodes(&frames(&mut world, a)), [0xB021]);
 }
 
 /// The death window is a dead character's, and only its option 1 is taken:

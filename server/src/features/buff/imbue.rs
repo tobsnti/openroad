@@ -67,7 +67,7 @@ pub(crate) fn cast(world: &mut World, session: SessionId, uid: u32, id: u32) -> 
     let Some(imbue) = learned.then(|| world.refdata().imbue(id)).flatten() else {
         return Err(Reason::NotHandled);
     };
-    let queue_len = u8::from(player.attack.is_some()) + u8::from(player.queued.is_some());
+    let queue_len = combat::actions(player);
     let running = world.state::<Running>().0.get(&uid);
     let checked = match combat::refusal(world, uid, &imbue.cast) {
         Some(error) => Err(error),

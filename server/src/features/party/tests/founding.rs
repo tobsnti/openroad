@@ -1,122 +1,14 @@
-//! Parties in-process: 0x7060 asks the target through the 0x3080 popup, and
-//! its answer, a refusal or 30 s without one settles it for both. A party
-//! outlasts a teleport and is dissolved when a session ends.
+//! 0x7060 asks the target through the 0x3080 popup, and its answer, a refusal
+//! or 30 s without one settles it for both. A party outlasts a teleport and is
+//! dissolved when a session ends.
 
-use bytes::Bytes;
 use packets::agent::ingame::{InvitePetition, PETITION_EXCHANGE};
-use packets::agent::party::PartyCreationRequest;
 
+use super::*;
 use crate::features::combat::api::kill;
 use crate::features::npc::api::start_teleport;
-use crate::features::testing::{self, character, send, shard, steps, teleport, REGION};
+use crate::features::testing::{steps, teleport};
 use crate::question;
-use crate::refdata::RefData;
-use crate::store::Character;
-use crate::world::{Event, Reason, SessionId, World};
-
-/// The soldier EM1 where the user's data puts it (`npcpos.txt:7`), in the
-/// characters' region.
-const NPCPOS: &str = "2031\t25000\t1009.54\t0.0\t1902.64\r\n";
-
-/// The soldier's model 2031, an NPC's (type ids 1/2/2).
-fn soldier_model() -> String {
-    let mut row = vec![String::from("0"); 60];
-    (row[1], row[9], row[10], row[11]) = ("2031".into(), "1".into(), "2".into(), "2".into());
-    row.join("\t")
-}
-
-/// The seven Chinese masteries. The server keeps all of them for a character
-/// it loads from the user's data, the unlearned at level 0.
-const CHINESE_MASTERIES: [u32; 7] = [257, 258, 259, 273, 274, 275, 276];
-
-/// Five characters in the game, with JIDs 1 to 5: Hero with three masteries;
-/// Kiro 6 units from Hero at height -33, with 120 HP; Rin, who learned only
-/// fire (275); Low at level 4, who learned none; Far 601 units from Hero. Rin
-/// and Low hold the masteries as the user's data loads them. All see each
-/// other and the soldier.
-fn five() -> (World, [(SessionId, u32); 5]) {
-    let mut refdata = RefData::default();
-    refdata.add_characters(&soldier_model());
-    refdata.add_npcs(NPCPOS).unwrap();
-    let hero = Character {
-        masteries: vec![(257, 8), (258, 3), (274, 10)],
-        ..character("Hero", 969.0, 1419.0)
-    };
-    let mut kiro = character("Kiro", 975.0, 1419.0);
-    kiro.position.y = -33.0;
-    kiro.hp = 120;
-    let rin = Character {
-        masteries: CHINESE_MASTERIES
-            .map(|id| (id, if id == 275 { 10 } else { 0 }))
-            .to_vec(),
-        ..character("Rin", 980.0, 1419.0)
-    };
-    let low = Character {
-        level: 4,
-        masteries: CHINESE_MASTERIES.map(|id| (id, 0)).to_vec(),
-        ..character("Low", 985.0, 1419.0)
-    };
-    let cast = vec![hero, kiro, rin, low, character("Far", 1570.0, 1419.0)];
-    let (world, entered) = shard(refdata, |_| {}, cast);
-    (world, entered.try_into().expect("five came in"))
-}
-
-/// 0x7060 from `session`: found a party with `target`, setup flags 7.
-fn ask(world: &mut World, session: SessionId, target: u32) {
-    let request = PartyCreationRequest {
-        unique_id: target,
-        setup: 7,
-    };
-    send(world, session, request);
-}
-
-/// 0x3080 from `session`: the answer `body`.
-fn answer(world: &mut World, session: SessionId, body: &[u8]) {
-    world.receive(session, 0x3080, Bytes::copy_from_slice(body));
-}
-
-/// Hero and Kiro found party 1.
-fn found(world: &mut World, (hero, kiro): (SessionId, SessionId), kiro_uid: u32) {
-    ask(world, hero, kiro_uid);
-    answer(world, kiro, &[1, 1]);
-    party(world, hero);
-    party(world, kiro);
-}
-
-/// The party frames `session` was sent: the question, the answers, the roster
-/// and its update. Others, such as the HP that Kiro regains, are dropped.
-fn party(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
-    let mut frames = testing::frames(world, session);
-    frames.retain(|(opcode, _)| matches!(opcode, 0x3080 | 0xB060 | 0xB067 | 0x3065 | 0x3864));
-    frames
-}
-
-fn not_handled(session: SessionId, opcode: u16, len: usize) -> Event {
-    let reason = Reason::NotHandled;
-    Event::Rejected {
-        session,
-        opcode,
-        len,
-        reason,
-    }
-}
-
-/// A member's record in the captured shape (0x3065, 0x3864 type 2): mask
-/// 0xFF, JID, name, model, level 10, HP/MP, region and three u16, the tail
-/// `01 00 01 00`, an empty guild name, job 4 and two masteries.
-fn record(jid: u32, name: &str, hp_mp: u8, at: [u16; 3], masteries: [u32; 2]) -> Vec<u8> {
-    let mut r = vec![0xFF];
-    r.extend(jid.to_le_bytes());
-    r.extend((name.len() as u16).to_le_bytes());
-    r.extend(name.as_bytes());
-    r.extend(1907u32.to_le_bytes());
-    r.extend([10, hp_mp]);
-    r.extend(REGION.to_le_bytes());
-    at.iter().for_each(|v| r.extend(v.to_le_bytes()));
-    r.extend([0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 4]);
-    masteries.iter().for_each(|m| r.extend(m.to_le_bytes()));
-    r
-}
 
 /// Kiro is asked (0x3080 type 2, Hero's uid, the setup) and Hero hears
 /// nothing yet. Kiro's yes founds party 1 with Hero as leader. Hero gets its
@@ -134,21 +26,16 @@ fn a_yes_founds_the_party_and_tells_both_in_order() {
     answer(&mut world, kiro, &[1, 1]);
     let hero_record = record(1, "Hero", 0xAA, [969, 0, 1419], [274, 257]);
     let kiro_record = record(2, "Kiro", 0xA5, [975, 65503, 1419], [0, 0]);
-    let roster = |records: &[&[u8]]| {
-        let mut r = vec![0xFF, 1, 0, 0, 0, 1, 0, 0, 0, 7, records.len() as u8];
-        records.iter().for_each(|record| r.extend(*record));
-        r
-    };
     let came = [&[2][..], &kiro_record].concat();
     let to_hero = [
         (0xB060, vec![1, 1, 0, 0, 0]),
-        (0x3065, roster(&[&hero_record])),
+        roster(1, &[&hero_record]),
         (0x3864, came),
     ];
     assert_eq!(party(&mut world, hero), to_hero);
     let to_kiro = [
         (0xB067, vec![1, 2, 0, 0, 0]),
-        (0x3065, roster(&[&hero_record, &kiro_record])),
+        roster(1, &[&hero_record, &kiro_record]),
     ];
     assert_eq!(party(&mut world, kiro), to_kiro);
 }
@@ -223,8 +110,8 @@ fn no_answer_in_30_s_tells_both_0x2c10() {
     assert_eq!(party(&mut world, kiro), [(0xB067, vec![2, 0x10, 0x2C])]);
 }
 
-/// The asker's checks: below level 5 it is 0x2C0A, dead 0x2C09; asking
-/// oneself gets no answer.
+/// The asker's checks: below level 5 it is 0x2C0A; asking oneself gets no
+/// answer, and neither does a dead one, as the state filter drops its request.
 #[test]
 fn the_asker_must_be_alive_and_level_5() {
     let (mut world, [(hero, hero_uid), (kiro, kiro_uid), _, (low, _), _]) = five();
@@ -235,7 +122,7 @@ fn the_asker_must_be_alive_and_level_5() {
     assert_eq!(world.take_events(), [not_handled(hero, 0x7060, 5)]);
     assert!(kill(&mut world, hero_uid));
     ask(&mut world, hero, kiro_uid);
-    assert_eq!(party(&mut world, hero), [(0xB060, vec![2, 0x09, 0x2C])]);
+    assert_eq!(party(&mut world, hero), []);
     assert_eq!(party(&mut world, kiro), []);
 }
 

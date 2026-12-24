@@ -47,6 +47,10 @@ use crate::world::{Player, Point, Reason, SessionId, Walk, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(request, Phases::GAME);
+    r.refusal::<ObjectActionRequest>(|world, uid| {
+        let player = world.player(uid);
+        failed(player.map_or(0, actions))
+    });
 }
 
 /// A character's attack on a monster.
@@ -193,8 +197,7 @@ fn start(
         };
         if let Some(error) = refusal(world, uid, &cast) {
             let player = world.player(uid).expect("checked above");
-            let queue_len = u8::from(player.attack.is_some()) + u8::from(player.queued.is_some());
-            return Ok(refused(error, queue_len).into());
+            return Ok(refused(error, actions(player)).into());
         }
     }
     let player = world
@@ -220,16 +223,24 @@ fn start(
     )])
 }
 
+/// How many actions of `player` run or wait.
+pub(crate) fn actions(player: &Player) -> u8 {
+    u8::from(player.attack.is_some()) + u8::from(player.queued.is_some())
+}
+
 /// The refusal of a skill for `error` (0xB070 `02 <code>`), with the 0xB074
 /// that tells how many actions still run or wait (`queue_len`).
 pub(crate) fn refused(error: u16, queue_len: u8) -> [Packet; 2] {
-    [
-        Packet::ObjectActionUpdate(ObjectActionUpdate::Failure { error }),
-        Packet::ObjectActionResponse(ObjectActionResponse::Failed {
-            queue_len,
-            error: REFUSED,
-        }),
-    ]
+    let update = ObjectActionUpdate::Failure { error };
+    [Packet::ObjectActionUpdate(update), failed(queue_len)]
+}
+
+/// 0xB074 for a request refused on arrival.
+fn failed(queue_len: u8) -> Packet {
+    Packet::ObjectActionResponse(ObjectActionResponse::Failed {
+        queue_len,
+        error: REFUSED,
+    })
 }
 
 /// Why `uid` may not cast `skill` now, if it may not, in the order the

@@ -52,9 +52,9 @@ fn an_npc_is_selected_talked_to_and_closed() {
         [selected(warehouse, &[0, 2, 1, 3, 0])]
     );
     let refused = || (0xB046, vec![0x02, 0x00, 0x00]);
-    assert_eq!(ask(talk(smith, 1)), [(0xB046, vec![0x01, 0x01])]);
     assert_eq!(ask(talk(smith, 3)), [refused()]);
     assert_eq!(ask(talk(far, 1)), [refused()]);
+    assert_eq!(ask(talk(smith, 1)), [(0xB046, vec![0x01, 0x01])]);
     let close = CloseTalkRequest { unique_id: smith };
     assert_eq!(ask(close.into()), [(0xB04B, vec![0x01])]);
 }

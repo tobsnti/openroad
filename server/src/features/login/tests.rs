@@ -81,7 +81,7 @@ fn a_second_request_leaves_the_countdown_alone() {
         session: s,
         opcode: 0x7005,
         len: 1,
-        reason: Reason::NotHandled,
+        reason: Reason::Forbidden,
     };
     assert_eq!(world.take_events(), [ignored]);
     steps(&mut world, 110);

@@ -2375,3 +2375,53 @@ fn a_potion_is_bought_and_a_second_without_the_gold_is_refused() {
     send(world, s, buy(1));
     assert_eq!(frames(world, s), vec![refused]);
 }
+
+/// An open store holds the character, as at the vSRO server (`npc::occupation`):
+/// a walk goes unanswered and a second talk is refused with 0x1C0B. Closing the
+/// store ends that, and so does death, which closes it: the dead buy nothing.
+#[test]
+fn an_open_store_holds_the_character() {
+    let mut store = MemoryStore::default();
+    let buyer = Character {
+        gold: 1000,
+        ..hero()
+    };
+    store.add_account("a", "a", vec![buyer]);
+    let store = Arc::new(store);
+    let mut shard = (World::seeded(store.clone(), potion_seller(), 19), store);
+    let (s, uid) = enter(&mut shard);
+    let world = &mut shard.0;
+    frames(world, s);
+    let seller = uid_of(world, 2005);
+    let ask = |world: &mut World, packet| {
+        send(world, s, packet);
+        frames(world, s)
+    };
+    let turn = || Packet::MovementRequest(MovementRequest::ToAngle { angle: 90 });
+    let open = || {
+        Packet::TalkRequest(TalkRequest {
+            unique_id: seller,
+            talk_flag: 0x01,
+        })
+    };
+    let frame = |opcode, body: &'static [u8]| vec![(opcode, Bytes::from_static(body))];
+    let (opened, closed) = (frame(0xB046, &[1, 1]), frame(0xB04B, &[1]));
+
+    assert_eq!(ask(world, open()), opened);
+    assert_eq!(ask(world, turn()), []);
+    assert_eq!(ask(world, open()), frame(0xB046, &[2, 0x0B, 0x1C]));
+    let close = CloseTalkRequest { unique_id: seller };
+    assert_eq!(ask(world, Packet::CloseTalkRequest(close)), closed);
+    assert_eq!(ask(world, turn())[0].0, 0xB021);
+
+    assert_eq!(ask(world, open()), opened);
+    assert!(server::kill(world, uid));
+    assert_eq!(frames(world, s)[..1], closed);
+    let buy = InventoryOperationRequest::Buy(StoreBuyRequest {
+        tab: 0,
+        slot: 5,
+        quantity: 1,
+        npc_unique_id: seller,
+    });
+    assert_eq!(ask(world, Packet::InventoryOperationRequest(buy)), []);
+}

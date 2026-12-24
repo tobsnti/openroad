@@ -25,6 +25,22 @@ pub(crate) fn register(r: &mut Registrar) {
     r.on_leave(|world, uid| {
         world.state_mut::<Talks>().0.remove(&uid);
     });
+    r.dimension("occupation", occupation);
+}
+
+/// The value the original gives a character's occupation when an NPC agrees to
+/// talk about an option: 5 for a talk, 6 for a menu such as a store, and none
+/// for the trade rates (0x0C), which this server does not have [F OpenVSRO,
+/// e404152d5]. With the store of a warehouse keeper open the vSRO server left
+/// both walks (0x7021) unanswered, as the rule of 6 says, and answered the six
+/// just before and after (`c2s/0x7021.log`, 2026-08-17 12:02) [V capture, peer
+/// vSRO].
+fn occupation(world: &World, uid: u32) -> u8 {
+    match world.state::<Talks>().0.get(&uid) {
+        None | Some((_, TALK_OPTION_WITH_EXTRA)) => 0,
+        Some((_, 0x02 | 0x0A)) => 5,
+        Some(_) => 6,
+    }
 }
 
 /// The NPC each character talks to and the option its client chose, by the
@@ -120,11 +136,21 @@ fn close(world: &mut World, session: SessionId, request: CloseTalkRequest) -> Re
     }
     shown(world, session, request.unique_id).ok_or(Reason::NotHandled)?;
     world.state_mut::<Talks>().0.remove(&uid);
-    world.send(
-        session,
-        Packet::CloseTalkResponse(CloseTalkResponse::Success),
-    );
+    world.send(session, closed());
     Ok(())
+}
+
+/// Ends the talk of the character `uid`, if it is in one, and tells its client
+/// as if that had closed it.
+pub(crate) fn end_talk(world: &mut World, uid: u32) {
+    let ended = world.state_mut::<Talks>().0.remove(&uid);
+    if let Some(session) = ended.and_then(|_| world.session_of(uid)) {
+        world.send(session, closed());
+    }
+}
+
+fn closed() -> Packet {
+    Packet::CloseTalkResponse(CloseTalkResponse::Success)
 }
 
 /// Whether the character `uid` talks to the NPC `npc` about `option`.
