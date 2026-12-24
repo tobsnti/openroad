@@ -135,6 +135,8 @@ pub struct Imbue {
 
 pub struct RefData {
     characters: CharacterData,
+    /// What the server takes of the monster rows, read once: every step asks.
+    monsters: HashMap<u32, MonsterRef>,
     items: ItemData,
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
@@ -154,6 +156,7 @@ impl Default for RefData {
     fn default() -> Self {
         RefData {
             characters: CharacterData(HashMap::new()),
+            monsters: HashMap::new(),
             items: ItemData(HashMap::new()),
             level_gold: HashMap::new(),
             levels: LevelData::default(),
@@ -281,9 +284,11 @@ impl RefData {
 
     /// The rows of one characterdata table.
     pub fn add_characters(&mut self, table: &str) -> Result<(), LoadError> {
-        self.characters
-            .0
-            .extend(CharacterData::parse_shard(table)?.0);
+        let rows = CharacterData::parse_shard(table)?.0;
+        let read =
+            |(id, row): (&i32, &CharacterDataRow)| Some((u32::try_from(*id).ok()?, monster(row)?));
+        self.monsters.extend(rows.iter().filter_map(read));
+        self.characters.0.extend(rows);
         Ok(())
     }
 
@@ -500,22 +505,7 @@ impl RefData {
     /// The monster model `ref_id` (characterdata type ids 1/2/1); `None` for
     /// any other model and for a monster row without HP.
     pub fn monster(&self, ref_id: u32) -> Option<MonsterRef> {
-        let row = self.row(ref_id).filter(|row| row.is_monster())?;
-        Some(MonsterRef {
-            max_hp: row.max_hp()?.saturating_mul(hp_factor(row.rarity())),
-            rarity: row.rarity(),
-            level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
-            exp: row.exp_to_give().unwrap_or(0),
-            walk_speed: row.walk_speed().unwrap_or(0.0),
-            run_speed: row.run_speed().unwrap_or(0.0),
-            defense: row.physical_defence().map_or(0.0, |v| v as f32),
-            absorption: row.physical_absorption().map_or(0.0, |v| v as f32),
-            parry: row.parry_ratio().map_or(0.0, |v| v as f32),
-            block: row
-                .block_ratio()
-                .and_then(|v| i32::try_from(v).ok())
-                .unwrap_or(0),
-        })
+        self.monsters.get(&ref_id).copied()
     }
 
     /// The `'dru'` of the passive skills among `skills` added up: the percent
@@ -562,6 +552,28 @@ impl RefData {
             run_speed,
         })
     }
+}
+
+/// What the server takes of `row`, if it is a monster's.
+fn monster(row: &CharacterDataRow) -> Option<MonsterRef> {
+    if !row.is_monster() {
+        return None;
+    }
+    Some(MonsterRef {
+        max_hp: row.max_hp()?.saturating_mul(hp_factor(row.rarity())),
+        rarity: row.rarity(),
+        level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
+        exp: row.exp_to_give().unwrap_or(0),
+        walk_speed: row.walk_speed().unwrap_or(0.0),
+        run_speed: row.run_speed().unwrap_or(0.0),
+        defense: row.physical_defence().map_or(0.0, |v| v as f32),
+        absorption: row.physical_absorption().map_or(0.0, |v| v as f32),
+        parry: row.parry_ratio().map_or(0.0, |v| v as f32),
+        block: row
+            .block_ratio()
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(0),
+    })
 }
 
 /// The basic attack of each weapon type (TypeID4; bare hands are type 1,
