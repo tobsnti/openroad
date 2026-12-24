@@ -9,7 +9,7 @@ use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
 use super::ground::log_gold;
-use super::share::{gold_shares, receiver};
+use super::share::{gold_shares, receiver, tell_others};
 use crate::features::combat::api as combat;
 use crate::features::inventory::api as inventory;
 use crate::features::movement::api::{approach, halt};
@@ -74,6 +74,8 @@ const NOT_TO_PICK_UP: u16 = 0x1839;
 /// It is an event item that no quest of the character asks for. There are no
 /// quests here yet.
 const NO_QUEST: u16 = 0x1874;
+/// The one of those that share it whose turn it is has no room for it.
+const NO_ROOM_AT_RECEIVER: u16 = 0x18DA;
 
 /// The item `item`, if the character `uid` may go for it, or the code of the
 /// refusal. One that its client was not shown is not there for it. The original
@@ -125,16 +127,24 @@ fn is_kept_from(world: &World, uid: u32, owner: Option<Owner>) -> bool {
 /// clients that know it see it go (0x3016), those that know the character see it
 /// bend down (0x3036, facing the item), and its client is told what it has now
 /// (0xB034 `01 06`).
+///
+/// Where characters share what they pick up, another one may get it, whose
+/// client is told so then. If it has no room, both are told that
+/// [F OpenVSRO, e404152d5].
 fn pick_up(world: &mut World, uid: u32, item: u32, find: GroundItem) -> Result<(), u16> {
     if is_kept_from(world, uid, find.owner) {
         return Err(KEPT_FOR_ANOTHER);
     }
+    let receiver = receiver(world, uid);
     let got = match find.what {
-        Dropped::Gold { amount, .. } => {
-            let receiver = receiver(world, uid);
-            gain(world, receiver, amount)
-        }
-        Dropped::Item(found) => Some(stow(world, uid, found)?),
+        Dropped::Gold { amount, .. } => gain(world, receiver, amount),
+        Dropped::Item(found) => match stow(world, receiver, found) {
+            Err(code) if receiver != uid => {
+                answer(world, receiver, Err(code));
+                return Err(NO_ROOM_AT_RECEIVER);
+            }
+            done => Some(done?),
+        },
     };
     for session in world.observers(item) {
         world.hide(session, item);
@@ -148,7 +158,10 @@ fn pick_up(world: &mut World, uid: u32, item: u32, find: GroundItem) -> Result<(
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::PlayerPickupAnimation(bend));
     if let Some(got) = got {
-        answer(world, uid, Ok(got));
+        answer(world, receiver, Ok(got));
+    }
+    if let Dropped::Item(found) = find.what {
+        tell_others(world, receiver, &found);
     }
     Ok(())
 }

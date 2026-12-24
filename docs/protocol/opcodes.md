@@ -517,7 +517,7 @@ column below says per opcode which of the two it is.
 | `0xB06A` | PartyMatchEditedResponse | S→C | wired | same shape as `0xB069` |
 | `0xB06B` | PartyMatchDeleteResponse | S→C | wired | number present only on success |
 | `0xB06C` | PartyMatchListResponse | S→C | wired | `race_type` is the leader's country; the asker's own entry comes twice |
-| `0x3068` | PartyDistribution | S→C | experimental | item handed to a member; the tail's width is the ITEM's class, read behind a resolver |
+| `0x3068` | PartyDistribution | S→C | experimental | a member got what one of a sharing party picked up: JID, item and how many; the count's width is the ITEM's class, read behind a resolver |
 | `0xB060` | PartyCreateResponse | S→C | wired | the **create** ack (not the invite ack — attribution corrected); JID on success, `u16` code on failure |
 | `0xB062` | PartyInviteResponse | S→C | wired | the invite ack; empty on success, the invitation itself is `0x3080` |
 | `0xB06D` | PartyMatchJoinAck | S→C | wired | branches on `result == 1`, not `== 2` — both tails are `u16` |

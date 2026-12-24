@@ -5,15 +5,16 @@ use packets::agent::ingame::{CharacterPointsUpdate, PartyInviteRequest};
 use packets::agent::inventory::PlayerPickupAnimation;
 use packets::agent::party::{PartyLeave, PartySetup};
 
-use super::{goods, hero};
+use super::{bag, goods, hero, POTION, RARE_BLADE};
 use crate::features::combat::api::kill;
 use crate::features::loot::share::receiver;
-use crate::features::testing::gold::{add_piles, drop_pile, pickup};
+use crate::features::testing::gold::{add_piles, drop_pile, fall, pickup};
 use crate::features::testing::{
     character, found_party, frames, item_log, send, shard, steps, teleport, wire,
 };
 use crate::persist::rows::Value;
-use crate::placed::Owner;
+use crate::placed::{Dropped, Owner};
+use crate::store::Item;
 use crate::world::{SessionId, World};
 
 /// Hero, Kiro and Rin, 6 and 11 units east of her, in a party with `setup` that
@@ -126,6 +127,60 @@ fn what_is_kept_for_a_member_is_not_kept_from_a_party_that_shares_it() {
     };
     assert_eq!(picked_up(PartySetup::ITEM_SHARED), [17, 15, 15]);
     assert_eq!(picked_up(PartySetup::EXP_SHARED), [0, 0, 0]);
+}
+
+/// [`picks_up`] of `found`, which falls 5 units east of Kiro, by him: its uid,
+/// and what each client is told of who got it.
+fn kiro_finds(
+    world: &mut World,
+    cast: [(SessionId, u32); 3],
+    found: Item,
+) -> (u32, [Vec<(u16, Vec<u8>)>; 3]) {
+    let item = fall(world, Dropped::Item(found), 980.0, 1419.0);
+    let told = picks_up(world, cast, 1, item).map(|mut told| {
+        told.retain(|(opcode, _)| [0xB034, 0x3068].contains(opcode));
+        told
+    });
+    (item, told)
+}
+
+/// Kiro picks up ten potions and then a blade. The potions go to Hero, who
+/// leads, and the blade to Kiro, who is next. The client of who got it is told
+/// the item, and the others who got what and how many: 0x3068 names the JID.
+#[test]
+fn the_items_one_of_a_party_picks_up_go_round() {
+    let (mut world, cast) = three(PartySetup::ITEM_SHARED);
+    let (_, told) = kiro_finds(&mut world, cast, Item::new(0, POTION, 10));
+    let got = vec![(0xB034, vec![1, 6, 13, 0, 0, 0, 0, 4, 0, 0, 0, 10, 0])];
+    let heard = vec![(0x3068, vec![1, 0, 0, 0, 4, 0, 0, 0, 10, 0])];
+    assert_eq!(told, [got, heard.clone(), heard]);
+
+    let (_, told) = kiro_finds(&mut world, cast, Item::one(0, RARE_BLADE));
+    let mut got = vec![1, 6, 13, 0, 0, 0, 0, 0xD4, 0x0F, 0, 0, 0];
+    got.extend([0; 8]);
+    got.extend([79, 0, 0, 0, 0, 1, 0, 2, 0]);
+    let got = vec![(0xB034, got)];
+    let heard = vec![(0x3068, vec![2, 0, 0, 0, 0xD4, 0x0F, 0, 0, 1])];
+    assert_eq!(told, [heard.clone(), got, heard]);
+    let held = cast.map(|(_, uid)| bag(&world, uid));
+    let held = held.map(|bag| bag.iter().map(|item| item.ref_id).collect::<Vec<_>>());
+    assert_eq!(held, [vec![POTION], vec![RARE_BLADE], vec![]]);
+}
+
+/// Hero, whose turn it is, has no room for the blade. Her client is told so
+/// (0x1807), and Kiro's that a member of his party has none (0x18DA). The blade
+/// stays, and the next time it is Kiro's turn.
+#[test]
+fn an_item_stays_where_the_next_in_turn_has_no_room() {
+    let (mut world, cast) = three(PartySetup::ITEM_SHARED);
+    let hero = &mut world.player_mut(cast[0].1).unwrap().character;
+    hero.inventory_size = 13;
+    let (blade, told) = kiro_finds(&mut world, cast, Item::one(0, RARE_BLADE));
+    let full = |code| vec![(0xB034, vec![2, code, 0x18])];
+    assert_eq!(told, [full(0x07), full(0xDA), vec![]]);
+    assert!(world.ground_item(blade).is_some());
+    picks_up(&mut world, cast, 1, blade);
+    assert_eq!(bag(&world, cast[1].1).len(), 1);
 }
 
 /// What Rin picks up goes to Hero, who leads, first and then on by the places in

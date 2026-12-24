@@ -1,9 +1,13 @@
 //! Who gets what a character picks up: itself alone, or those it shares it with
 //! ([`World::sharers`]).
 
+use packets::agent::party::PartyDistribution;
+use packets::Packet;
+
 use crate::registrar::Registrar;
+use crate::store::Item;
 use crate::walk::distance;
-use crate::world::World;
+use crate::world::{SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Turns>();
@@ -78,4 +82,17 @@ pub(super) fn gold_shares(world: &World, uid: u32, amount: u32) -> Vec<(u32, u32
     };
     let shares = near.into_iter().map(|sharer| (sharer, share(sharer)));
     shares.filter(|(_, share)| *share > 0).collect()
+}
+
+/// The character `uid` got `item`, and the others that share it are told
+/// (0x3068) [F OpenVSRO, 3fd41c714].
+pub(super) fn tell_others(world: &mut World, uid: u32, item: &Item) {
+    let others = world.sharers(uid).into_iter().filter(|&other| other != uid);
+    let others = others.filter_map(|other| world.session_of(other));
+    let others: Vec<SessionId> = others.collect();
+    let jid = world.jid(uid).expect("who gets an item is in the game");
+    let items = world.refdata().items();
+    let got = PartyDistribution::new(jid, item.ref_id, item.count, items);
+    let got = got.expect("every item of the itemdata has a class");
+    world.broadcast(&others, Packet::PartyDistribution(got));
 }
