@@ -47,7 +47,11 @@ const COMMANDER: u8 = 1;
 
 /// The number of the guild the character `uid` is in, and its place in it.
 pub(super) fn guild_of(world: &World, uid: u32) -> Option<(u32, usize)> {
-    let character = world.player(uid)?.character.id;
+    place_of(world, world.player(uid)?.character.id)
+}
+
+/// [`guild_of`] by the character's id in the store: it need not be in the game.
+pub(super) fn place_of(world: &World, character: u32) -> Option<(u32, usize)> {
     let number = *world.state::<Guilds>().of.get(&character)?;
     let mut members = guild(world, number).members.iter();
     let place = members.position(|m| m.member_id == character)?;
@@ -63,6 +67,13 @@ pub(super) fn guild(world: &World, number: u32) -> &Guild {
 pub(super) fn guild_mut(world: &mut World, number: u32) -> &mut Guild {
     let open = &mut world.state_mut::<Guilds>().open;
     open.get_mut(number).expect("the guild is open")
+}
+
+/// Whether the character is the master of a guild. `character` is its id in the
+/// store.
+pub(crate) fn is_master(world: &World, character: u32) -> bool {
+    let place = place_of(world, character);
+    place.is_some_and(|(number, place)| guild(world, number).is_master(place))
 }
 
 /// The name of the guild the character is in, empty without one. `character` is
