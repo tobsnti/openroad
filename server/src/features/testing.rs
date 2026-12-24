@@ -7,7 +7,7 @@ pub(crate) mod scene;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
+use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyCharacter};
 use packets::Packet;
 
 use super::npc::api::start_teleport;
@@ -142,6 +142,16 @@ pub(crate) fn choosing(world: &mut World, name: &str) -> SessionId {
 pub(crate) fn join(world: &mut World, session: SessionId, name: &str) {
     let character_name = name.to_owned();
     send(world, session, CharacterJoinRequest { character_name });
+}
+
+/// The characters the lobby's answer (0xB007) in `seen` lists.
+pub(crate) fn listed(seen: &[(u16, Vec<u8>)]) -> Vec<LobbyCharacter> {
+    let (opcode, body) = seen.iter().find(|f| f.0 == 0xB007).expect("a list");
+    let answer = Packet::deserialize(*opcode, Bytes::copy_from_slice(body));
+    let Ok(Packet::CharacterSelectionActionResponse(answer)) = answer else {
+        panic!("0xB007 does not decode");
+    };
+    answer.characters.expect("a list on success").characters
 }
 
 /// The ticket the gateway would give out for the account `name`.

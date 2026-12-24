@@ -19,7 +19,7 @@ use packets::agent::prelude::{GameReset, GameResetComplete};
 use packets::Packet;
 use sro_textdata::teleport::TeleportTable;
 
-use crate::features::login::api as login;
+use crate::features::travel::api as travel;
 use crate::placed::{options, point, services};
 use crate::refdata::CharacterRef;
 use crate::registrar::{Phases, Registrar};
@@ -107,7 +107,7 @@ pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
 }
 
 /// 0x34B6: the client has reset; the character is loaded at its destination
-/// under a new unique id ([`login::load`]).
+/// under a new unique id ([`travel::load`]).
 fn reset_complete(
     world: &mut World,
     session: SessionId,
@@ -123,7 +123,7 @@ fn reset_complete(
         walk_speed: player.walk_speed,
         run_speed: player.run_speed,
     };
-    login::load(world, session, account, player.character, speeds);
+    travel::load(world, session, account, player.character, speeds);
     Ok(())
 }
 

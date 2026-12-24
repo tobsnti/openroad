@@ -241,7 +241,7 @@ fn hearers(world: &World, uid: u32) -> Result<Vec<SessionId>, u16> {
 }
 
 /// The members of the party `number` that are in the game; the client of one
-/// that teleports takes no frame (`features/login/join.rs`).
+/// that teleports takes no frame (`features/travel/loading.rs`).
 fn present(world: &World, number: u32) -> Vec<SessionId> {
     let party = party(world, number);
     let players = world.players().map(|(_, player)| player);

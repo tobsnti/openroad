@@ -19,6 +19,7 @@ pub(crate) mod progress;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
+mod travel;
 
 use std::sync::Arc;
 
@@ -48,6 +49,7 @@ fn register(r: &mut Registrar) {
     question::register(r);
     reward::register(r);
     stall::register(r);
+    travel::register(r);
 }
 
 /// What makes the modules' own tables, in the order the modules stand above.
