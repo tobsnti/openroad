@@ -10,7 +10,8 @@ use sro_textdata::spawn::SpawnTables;
 
 use super::npc;
 use crate::features::npc::teleport::start;
-use crate::features::testing::{character, frames, model_row, opcodes, send, shard, REGION};
+use crate::features::testing::fight::{arena, armed, attack};
+use crate::features::testing::{character, frames, model_row, opcodes, send, shard, steps, REGION};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{Event, Phase, Reason, SessionId, World};
@@ -119,6 +120,36 @@ fn a_teleport_reloads_the_character_at_the_destination_under_a_new_uid() {
     assert!(world.player(hero).is_none());
     let moved = world.player(again).unwrap().character.position;
     assert_eq!((moved.region, moved.x, moved.z), (REGION + 2, 100.0, 100.0));
+}
+
+/// Hero runs at a Mangnyang 400 units away when it leaves, and its client
+/// takes a second to reset: Hero is not carried off on the way to its target,
+/// and its client is told nothing more of the attack.
+#[test]
+fn an_attacker_that_teleports_arrives_at_its_destination() {
+    let refdata = arena("1933\t25000\t969.0\t0.0\t1019.0\r\n");
+    let (mut world, cast) = shard(refdata, |_| {}, vec![armed(hero())]);
+    let (s, hero) = cast[0];
+    let mob = world.monsters().next().expect("it is placed").0;
+    send(&mut world, s, attack(mob));
+    steps(&mut world, 1);
+    let destination = Position {
+        region: REGION + 2,
+        x: 100.0,
+        y: 0.0,
+        z: 100.0,
+        heading: 0,
+    };
+    assert!(start(&mut world, hero, destination));
+    frames(&mut world, s);
+    steps(&mut world, 30);
+    assert_eq!(frames(&mut world, s), []);
+    world.receive(s, 0x34B6, Bytes::new());
+    let Some(Phase::Joining { uid, .. }) = world.phase(s) else {
+        panic!("the client loads the world");
+    };
+    let at = world.player(uid).unwrap().character.position;
+    assert_eq!((at.region, at.x, at.z), (REGION + 2, 100.0, 100.0));
 }
 
 /// Bystander stands next to Hero. When Hero teleports within the region, the

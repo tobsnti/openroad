@@ -76,8 +76,9 @@ pub const FIRST_RETURN_POINT: u32 = 2094;
 
 /// Player `uid`, in the game, leaves for `destination` (its heading stays).
 /// Whoever sees the character is told it left (0x3016); its own client is
-/// sent the empty state board, forgets what it knows and is sent 0x34B5.
-/// Whether there was such a player in the game.
+/// sent the empty state board, forgets what it knows and is sent 0x34B5. The
+/// character stops walking and attacking, or the steps until its client has
+/// reset would carry it off again. Whether there was such a player in the game.
 pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
     let Some(session) = world.player(uid).map(|p| p.session) else {
         return false;
@@ -98,6 +99,7 @@ pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
     let player = world
         .player_mut(uid)
         .expect("a character in the game has a player");
+    (player.walk, player.attack, player.queued, player.pickup) = (None, None, None, None);
     player.character.position = Position {
         heading: player.character.position.heading,
         ..destination
