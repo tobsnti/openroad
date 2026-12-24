@@ -37,6 +37,6 @@ here `"208"` (3 chars + 5 NULs). Our launcher's `take_while(|b| **b != 0)`
 from the 1.188 data/protocol generation.
 
 Blowfish caveat for anyone reproducing it: SRO reads each 8-byte block as two
-**little-endian** u32s (`bevy_pk2/src/pk2/blowfish.rs:62-77`), so stock OpenSSL
+**little-endian** u32s (`sro_formats/src/pk2/blowfish.rs:62-77`), so stock OpenSSL
 `bf-ecb` will not reproduce the plaintext (it also defaults to a 16-byte key).
 The zero-salt path is the identity XOR at `blowfish.rs:134-143`.

@@ -66,12 +66,12 @@ threading, rendering technique, and UI layout mechanism.
 
 `bevy_pk2/` is the model example of deliberately doing better. The archive is shared as
 `Arc<File>` with no lock because all reads after indexing are positional
-(`bevy_pk2/src/pk2/archive.rs:22-31`, `read_exact_at` at `:33-58`), so concurrent asset
+(`sro_formats/src/pk2/archive.rs:20-29`, `read_exact_at` at `:31-56`), so concurrent asset
 loads from one archive do not serialise on a cursor mutex. Untrusted-input handling is
 likewise ours, not the original's: block and directory chain walks are bounded and
-loop-detected (`ChainGuard` in `bevy_pk2/src/pk2/util.rs:56-68`, `MAX_CHAIN_BLOCKS =
+loop-detected (`ChainGuard` in `sro_formats/src/pk2/util.rs:56-68`, `MAX_CHAIN_BLOCKS =
 4096` in `constants.rs:15`), and the reader returns `Error`
-(`bevy_pk2/src/pk2/errors.rs:3-12`) instead of panicking. None of that is how the
+(`sro_formats/src/pk2/errors.rs:3-12`) instead of panicking. None of that is how the
 original loaded PK2s. All of it is right.
 
 A NEGOTIABLE choice needs no justification for *being* non-original. It needs only the
