@@ -80,7 +80,7 @@ struct Field {
 const FIELDS: &[Field] = &[
     Field {
         name: "bms.vertex_flag",
-        cite: "client/src/assets/bms/header.rs:20 (consumed by the parse; not retained on JMXVBMS)",
+        cite: "sro_formats/src/bms/header.rs:20 (consumed by the parse; not retained on JMXVBMS)",
         extract: Extract::Binary {
             extension: ".bms",
             extract: bms_vertex_flag,

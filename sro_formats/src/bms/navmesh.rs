@@ -1,9 +1,9 @@
-use bevy::math::{Vec2, Vec3};
 use bytes::Buf;
+use glam::{Vec2, Vec3};
 
-use crate::assets::nvm::nav_mesh_edge_flag::NavMeshEdgeFlag;
-use crate::util::buf_ext::BufExt;
-use crate::util::xz_buckets::XzBuckets;
+use crate::buf_ext::BufExt;
+use crate::nav_mesh_edge_flag::NavMeshEdgeFlag;
+use crate::xz_buckets::XzBuckets;
 
 /// Smallest side, in object-local units, of a bucket in [`NavMeshIndex`]. A
 /// stair tread or deck plank is a few tens of units; 40 keeps a bucket to a

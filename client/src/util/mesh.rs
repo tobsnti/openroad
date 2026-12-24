@@ -39,7 +39,7 @@ pub fn mirrored(mut transform: Transform) -> Transform {
 /// Reverses the winding order of a triangle-list index buffer in place by
 /// swapping the 2nd and 3rd vertex of every triangle. Used for the terrain
 /// `u32` index buffers; `.bms` meshes reverse their `u16` indices inline while
-/// building the mesh (see `JMXVBMS::to_mesh`).
+/// building the mesh (see `BmsAsset::to_mesh`).
 pub fn reverse_winding_u32(indices: &mut [u32]) {
     for tri in indices.chunks_exact_mut(3) {
         tri.swap(1, 2);

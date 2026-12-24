@@ -2,8 +2,8 @@ use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 
-use crate::assets::bms::mesh::JMXVBMS;
 use crate::assets::bms::navmesh::{BmsNavMesh, NavCell};
+use crate::assets::bms::BmsAsset;
 use crate::assets::nvm::JMXVNVM;
 use crate::plugins::map::terrain::{TerrainNavMeshData, REGION_SIZE};
 
@@ -51,7 +51,7 @@ const STAND_TOLERANCE: f32 = 20.0;
 /// the object's `.bms` meshes carries a nav mesh section, so bridges, stairs and
 /// building floors are cast against in world space via the entity's transform.
 #[derive(Component)]
-pub struct ObjectNavMesh(pub Vec<Handle<JMXVBMS>>);
+pub struct ObjectNavMesh(pub Vec<Handle<BmsAsset>>);
 
 /// Result of a ray cast against the nav mesh (terrain height field or a map
 /// object's walkable triangle mesh).
@@ -118,7 +118,7 @@ pub struct NavMeshRaycast<'w, 's> {
     >,
     nav_meshes: Res<'w, Assets<JMXVNVM>>,
     objects: Query<'w, 's, (Entity, &'static ObjectNavMesh, &'static GlobalTransform)>,
-    bms_meshes: Res<'w, Assets<JMXVBMS>>,
+    bms_meshes: Res<'w, Assets<BmsAsset>>,
     /// Broad phase over `objects`. Optional so tests and tools work without the
     /// plugin that maintains it; absent means "consider every object".
     object_grid: Option<Res<'w, NavObjectGrid>>,
@@ -1373,6 +1373,7 @@ fn region_footprint_range(ray: &Ray3d, origin: Vec3) -> Option<(f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::bms::mesh::JMXVBMS;
     use crate::assets::bms::navmesh::{NavCell, NavEdge, NavVertex, OutlineLookupGrid};
     use crate::assets::bms::vertex::VertexData;
     use crate::assets::nvm::nav_mesh_edge_flag::NavMeshEdgeFlag;
@@ -1502,11 +1503,11 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<JMXVNVM>()
-        .init_asset::<JMXVBMS>();
+        .init_asset::<BmsAsset>();
 
         let handle = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(deck_bms(blocked_side));
 
         let transform = Transform::from_matrix(Mat4::from_scale_rotation_translation(
@@ -1701,8 +1702,8 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<JMXVNVM>()
-        .init_asset::<JMXVBMS>();
-        let handle = app.world_mut().resource_mut::<Assets<JMXVBMS>>().add(bms);
+        .init_asset::<BmsAsset>();
+        let handle = app.world_mut().resource_mut::<Assets<BmsAsset>>().add(bms);
         let transform = Transform::from_matrix(Mat4::from_scale_rotation_translation(
             Vec3::new(-1.0, 1.0, 1.0),
             Quat::IDENTITY,
@@ -1788,7 +1789,7 @@ mod tests {
     fn add_deck(app: &mut App, deck_y: f32) -> Entity {
         let handle = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(deck_bms(false));
         app.world_mut()
             .spawn((
@@ -1967,7 +1968,7 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<JMXVNVM>()
-        .init_asset::<JMXVBMS>();
+        .init_asset::<BmsAsset>();
         // Bed at 22.4, water plane at 50.0 — the two numbers of region 0x64A8.
         spawn_flat_terrain_with_plane(&mut app, 22.41, Some((PlaneType::Water, 50.0)));
 
@@ -1996,7 +1997,7 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<JMXVNVM>()
-        .init_asset::<JMXVBMS>();
+        .init_asset::<BmsAsset>();
         // Same plane, terrain above it (0x64A8's height map reaches 159.57).
         spawn_flat_terrain_with_plane(&mut app, 159.57, Some((PlaneType::Water, 50.0)));
 
@@ -2029,7 +2030,7 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<JMXVNVM>()
-        .init_asset::<JMXVBMS>();
+        .init_asset::<BmsAsset>();
         spawn_flat_terrain(&mut app, 0.0);
 
         // The solid cell spans local x 1000..1200; local x is measured back
@@ -2086,14 +2087,14 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<JMXVNVM>()
-        .init_asset::<JMXVBMS>();
+        .init_asset::<BmsAsset>();
 
         spawn_flat_terrain(&mut app, 100.0);
 
         // A deck 15 units below the ground, inside STAND_TOLERANCE (20).
         let handle = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(deck_bms(false));
         let object = app
             .world_mut()
@@ -2138,13 +2139,13 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<JMXVNVM>()
-        .init_asset::<JMXVBMS>();
+        .init_asset::<BmsAsset>();
 
         spawn_flat_terrain(&mut app, 100.0);
 
         let handle = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(deck_bms(false));
         let object = app
             .world_mut()
@@ -2189,7 +2190,7 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<JMXVNVM>()
-        .init_asset::<JMXVBMS>();
+        .init_asset::<BmsAsset>();
 
         // Flat, fully walkable terrain — nothing here blocks on its own.
         spawn_flat_terrain(&mut app, 100.0);
@@ -2199,7 +2200,7 @@ mod tests {
         // world x in [-120, -80].
         let handle = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(deck_bms(true));
         app.world_mut().spawn((
             ObjectNavMesh(vec![handle]),
@@ -2250,11 +2251,11 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<JMXVNVM>()
-        .init_asset::<JMXVBMS>();
+        .init_asset::<BmsAsset>();
 
         let handle = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(deck_bms(false));
 
         // Mirror only, no yaw: a local point (lx, _, lz) lands at world
@@ -2327,7 +2328,7 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<JMXVNVM>()
-        .init_asset::<JMXVBMS>();
+        .init_asset::<BmsAsset>();
 
         // Mirror only, no yaw: the deck's local +x border lands at world
         // x = tx - 20.
@@ -2342,7 +2343,7 @@ mod tests {
         };
         let global_side = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(deck_bms_with_side(GLOBAL));
         let deck = app
             .world_mut()
@@ -2382,12 +2383,12 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<JMXVNVM>()
-        .init_asset::<JMXVBMS>();
+        .init_asset::<BmsAsset>();
         spawn_flat_terrain(&mut app, terrain_y);
 
         let handle = app
             .world_mut()
-            .resource_mut::<Assets<JMXVBMS>>()
+            .resource_mut::<Assets<BmsAsset>>()
             .add(deck_bms(false));
         let object = app
             .world_mut()
@@ -2547,14 +2548,14 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<JMXVNVM>()
-        .init_asset::<JMXVBMS>();
+        .init_asset::<BmsAsset>();
 
         // The deck's nav mesh spans local XZ [-20, 20], but the visual box is a
         // 2x2 sliver at the origin — far smaller than the walkable area, as on
         // the real bridge. The old cull would reject everything beyond it.
         let mut bms = deck_bms(false);
         bms.bounding_box = (Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 0.0, 1.0));
-        let handle = app.world_mut().resource_mut::<Assets<JMXVBMS>>().add(bms);
+        let handle = app.world_mut().resource_mut::<Assets<BmsAsset>>().add(bms);
         let object = app
             .world_mut()
             .spawn((

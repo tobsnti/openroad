@@ -24,7 +24,7 @@ use bevy::prelude::{
     MeshMaterial3d, Mut, Name, Transform, Visibility, World,
 };
 
-use crate::assets::bms::mesh::JMXVBMS;
+use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::{material_label, BmtMaterialDefaults};
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
@@ -326,7 +326,7 @@ pub struct SpawnResource {
     /// (negative-determinant) transform. Every SRO resource — characters,
     /// world/map objects, equipment — is placed under such a mirror, so this
     /// is derived from the placement transform's determinant via the single
-    /// shared rule (`util::mesh::needs_winding_reversal`). See `JMXVBMS::to_mesh`.
+    /// shared rule (`util::mesh::needs_winding_reversal`). See `BmsAsset::to_mesh`.
     pub reverse_winding: bool,
     /// Material set to apply (champion mobs use the `_champ` recolor).
     pub material_variant: MaterialVariant,
@@ -437,7 +437,7 @@ impl SpawnResource {
             return;
         };
 
-        let bms_assets = world.resource::<Assets<JMXVBMS>>();
+        let bms_assets = world.resource::<Assets<BmsAsset>>();
         let bsk_assets = world.resource::<Assets<JMXVBSK>>();
         let ban_assets = world.resource::<Assets<JMXVBAN>>();
 
@@ -508,7 +508,7 @@ impl SpawnResource {
 
         // Meshes carrying a walkable (object-level) nav mesh; exposed on the
         // resource root so NavMeshRaycast can intersect them (see plugins/nav).
-        let nav_mesh_handles: Vec<Handle<JMXVBMS>> = resource
+        let nav_mesh_handles: Vec<Handle<BmsAsset>> = resource
             .mesh
             .iter()
             .filter(|handle| {
@@ -891,7 +891,7 @@ impl SpawnResource {
     /// from — the resource's own, or the wearing character's for clothes.
     fn prepare_mesh_groups<M: Material>(
         resource: &SroResource,
-        bms_assets: &Assets<JMXVBMS>,
+        bms_assets: &Assets<BmsAsset>,
         bind_poses: &HashMap<String, Mat4>,
         use_skinning: bool,
         reverse_winding: bool,
@@ -935,7 +935,7 @@ impl SpawnResource {
                 // One authoritative flag for this part: it decides the bone list
                 // (=> `SkinnedMesh` insertion in `spawn_mesh_groups`) AND whether
                 // the built mesh carries joint attributes. The two must agree —
-                // see `JMXVBMS::to_mesh` — so both derive from it.
+                // see `BmsAsset::to_mesh` — so both derive from it.
                 let skinned = use_skinning && mesh.has_skinning_data();
                 let bone_names = if skinned {
                     mesh.bone_data
@@ -1152,7 +1152,7 @@ impl SpawnResource {
 fn resolve_texani_targets(
     resource: &SroResource,
     bmt: Option<&JMXVBMT>,
-    bms_assets: &Assets<JMXVBMS>,
+    bms_assets: &Assets<BmsAsset>,
 ) -> HashMap<u32, (Vec2, Option<AlphaMode>)> {
     let Some(bmt) = bmt else {
         warn!(
@@ -1267,7 +1267,7 @@ impl PreparedMeshGroups {
     fn prepare(
         asset_server: &AssetServer,
         resource: &SroResource,
-        bms_assets: &Assets<JMXVBMS>,
+        bms_assets: &Assets<BmsAsset>,
         material_set: &Handle<JMXVBMT>,
         material_set_path: &AssetPath,
         variants: Option<(&SroMaterialVariants, &VariantSources)>,
