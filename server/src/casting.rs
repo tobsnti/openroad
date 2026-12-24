@@ -65,27 +65,51 @@ pub(crate) fn failed(queue_len: u8) -> Packet {
 
 /// Why `uid` may not cast `skill` now, if it may not, in the order the
 /// original checks [V original server]: the skill or its group cools down
-/// ([`Cooling`]), unless its Action_ReuseDelay is 0; the weapon it holds is
-/// broken ([`weapon_broke`]) or not one the skill names (ReqCast_Weapon1 and 2,
-/// bare hands type 1); or the MP falls short of its cost ([`cost`]). Between the
-/// cooldown and the weapon the original checks the states that bar a cast; none
+/// ([`Cooling`]), unless its Action_ReuseDelay is 0; what it wears does not do
+/// ([`unfit`]); or the MP falls short of its cost ([`cost`]). Between the
+/// cooldown and the gear the original checks the states that bar a cast; none
 /// of them exists here yet.
 pub(crate) fn refusal(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
     let c = &world.player(uid)?.character;
-    let kind = world.refdata().weapon_kind(weapon(c));
-    let named = |(a, b): (u8, u8)| kind.is_some_and(|k| k == a || k == b);
     let cooldowns = world.state::<Cooldowns>().0.get(&uid);
     let cooling = cooldowns.and_then(|c| c.get(&Cooling::of(skill)));
     if skill.reuse_ms > 0 && cooling.is_some_and(|&from| world.steps() < from) {
         Some(COOLING)
-    } else if weapon_broke(world, uid, skill) {
-        Some(BROKEN_WEAPON)
-    } else if !skill.weapons.is_none_or(named) {
-        Some(WRONG_WEAPON)
+    } else if let Some(error) = unfit(world, uid, skill) {
+        Some(error)
     } else if c.mp < cost(c, skill, world.refdata()) {
         Some(NO_MP)
     } else {
         None
+    }
+}
+
+/// Why what `uid` wears does not do for `skill`, if it does not
+/// [F OpenVSRO, e404152d5]: a skill that names gear wants a whole piece of it,
+/// whatever the weapon. Any other wants no broken weapon ([`weapon_broke`])
+/// and one of the types it names, bare hands type 1.
+fn unfit(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
+    let c = &world.player(uid)?.character;
+    let refdata = world.refdata();
+    if skill.gear.iter().any(Option::is_some) {
+        let mut error = WRONG_WEAPON;
+        for item in &c.equipment {
+            let gear = refdata.gear(item.ref_id);
+            if gear.is_some() && skill.gear.contains(&gear) {
+                if !is_broken(item, refdata) {
+                    return None;
+                }
+                error = BROKEN_WEAPON;
+            }
+        }
+        return Some(error);
+    }
+    let kind = refdata.weapon_kind(weapon(c));
+    let named = |(a, b): (u8, u8)| kind.is_some_and(|k| k == a || k == b);
+    if weapon_broke(world, uid, skill) {
+        Some(BROKEN_WEAPON)
+    } else {
+        (!skill.weapons.is_none_or(named)).then_some(WRONG_WEAPON)
     }
 }
 

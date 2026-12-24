@@ -111,6 +111,10 @@ pub struct Cast {
     /// The weapon types it is cast with (ReqCast_Weapon1 and 2), `None` for
     /// any.
     pub weapons: Option<(u8, u8)>,
+    /// The gear it is cast with one piece of (`'reqi'`), as TypeID3 and TypeID4:
+    /// (4, 1) is a shield, (6, 6) a bow. No cast skill of the user's
+    /// skilldata names more than three; 64 passive ones want all they name.
+    pub gear: [Option<(u8, u8)>; 3],
 }
 
 impl Cast {
@@ -491,6 +495,14 @@ impl RefData {
         })
     }
 
+    /// The TypeID3 and TypeID4 of a piece of equipment.
+    pub fn gear(&self, ref_id: u32) -> Option<(u8, u8)> {
+        match self.item(ref_id)?.type_ids()? {
+            (3, 1, kind, of) => Some((u8::try_from(kind).ok()?, u8::try_from(of).ok()?)),
+            _ => None,
+        }
+    }
+
     /// The type (TypeID4) of `weapon`, 1 for bare hands; `None` for an item
     /// that is no weapon.
     pub fn weapon_kind(&self, weapon: Option<u32>) -> Option<u8> {
@@ -666,6 +678,11 @@ fn basic_skills(skills: &SkillData) -> HashMap<u8, i32> {
 
 /// What casting `skill`, the skill of `row`, takes.
 fn cast(skill: u32, row: &SkillDataRow) -> Cast {
+    let named = row.params().filter(|(key, _)| *key == "reqi");
+    let mut named = named.filter_map(|(_, args)| match *args {
+        [kind, of] => Some((u8::try_from(kind).ok()?, u8::try_from(of).ok()?)),
+        _ => None,
+    });
     Cast {
         skill,
         casting_ms: row.casting_time_ms(),
@@ -674,6 +691,7 @@ fn cast(skill: u32, row: &SkillDataRow) -> Cast {
         group: cooldown_group(row),
         mp: row.mp_cost(),
         weapons: row.required_weapons(),
+        gear: std::array::from_fn(|_| named.next()),
     }
 }
 
@@ -896,6 +914,7 @@ mod tests {
                 group: 2,
                 mp: 19,
                 weapons: Some((2, 3)),
+                ..Cast::default()
             },
             chain: None,
             hits: 1,

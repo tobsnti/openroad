@@ -11,7 +11,7 @@ use super::{against, hero, TIGER};
 use crate::features::movement::api::{motion, Motion};
 use crate::features::testing::fight::{arena, attack, over};
 use crate::features::testing::{frames, opcodes, row, send, steps};
-use crate::store::Character;
+use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
 /// The sword's SKILL_CH_SWORD_SMASH_A_01, the three steps of
@@ -155,6 +155,62 @@ fn a_skill_is_refused_for_a_broken_weapon() {
     for skill in [3, 41] {
         send(&mut world, s, cast(skill, tiger));
         assert_eq!(frames(&mut world, s), refused(BROKEN_WEAPON, 0));
+    }
+}
+
+/// SKILL_EU_WARRIOR_ONEHANDA_SHIELD_A_01 (skilldata_10000.txt, id 8699) names
+/// no weapon, but the European shield (`'reqi' 4 2`): without one, or with the
+/// Chinese one, it is refused as with a wrong weapon, and with a broken one as
+/// with a broken weapon; a broken sword does not matter [F OpenVSRO,
+/// e404152d5].
+#[test]
+fn a_skill_that_names_gear_wants_a_whole_piece_of_it() {
+    let mut refdata = arena(TIGER);
+    let columns = [(1, "8699"), (8, "2"), (13, "1500"), (14, "4000")];
+    let any = [(50, "255"), (51, "255"), (53, "44")];
+    let params = [
+        "6386804",
+        "5",
+        "138",
+        "34",
+        "42",
+        "0",
+        "1919250793",
+        "4",
+        "2",
+    ];
+    let params: Vec<_> = (69..).zip(params).collect();
+    let bash = row(119, &[&columns[..], &any[..], &params[..]].concat());
+    refdata.add_skills(&bash).unwrap();
+    // ITEM_CH_SHIELD_01_A_DEF and ITEM_EU_SHIELD_01_A_DEF
+    // (itemdata_15000.txt:491 and :501).
+    for (id, of, durability) in [("10886", "1", "46"), ("10896", "2", "41")] {
+        let kind = [(1, id), (9, "3"), (10, "1"), (11, "4"), (12, of)];
+        let shield = row(160, &[&kind[..], &[(63, durability)]].concat());
+        refdata.add_items(&shield).unwrap();
+    }
+    let skills = vec![8699];
+    let (mut world, s, uid, tiger) = against(refdata, Character { skills, ..hero() });
+    let worn = |shield, wear| Item {
+        wear,
+        ..Item::one(7, shield)
+    };
+    for (shield, answer) in [
+        (None, Err(WRONG_WEAPON)),
+        (Some(worn(10886, 0)), Err(WRONG_WEAPON)),
+        (Some(worn(10896, 41)), Err(BROKEN_WEAPON)),
+        (Some(worn(10896, 40)), Ok(())),
+    ] {
+        let hero = &mut world.player_mut(uid).unwrap().character;
+        hero.equipment[0].wear = 1;
+        hero.equipment.truncate(1);
+        hero.equipment.extend(shield);
+        send(&mut world, s, cast(8699, tiger));
+        let expected = match answer {
+            Ok(()) => vec![taken(1)],
+            Err(code) => refused(code, 0).into(),
+        };
+        assert_eq!(frames(&mut world, s), expected);
     }
 }
 
