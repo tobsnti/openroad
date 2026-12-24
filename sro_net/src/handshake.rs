@@ -42,7 +42,7 @@ pub enum Refused {
     Length(usize),
     /// A challenge without a key exchange before it, which proves nothing.
     KeyExchange,
-    /// The peer did not derive the shared secret.
+    /// The peer did not prove that it derived the shared secret.
     Signature,
 }
 
@@ -349,15 +349,22 @@ pub mod client {
 
     impl Opened {
         /// The server's signature; with it, the session key.
+        ///
+        /// Deliberate deviation (ADR 0009): after a key exchange the signature
+        /// is required, whatever the original client does without it. A peer
+        /// that never proved the shared secret is not one to trust, and a
+        /// correct server always sends the proof.
         fn finish(mut self, flags: u8, mut blocks: &[u8]) -> Result<Step, Refused> {
-            if flags & CHALLENGE != 0 {
-                let Some((exchange, handshake_key)) = &self.exchange else {
-                    return Err(Refused::KeyExchange);
-                };
-                if blocks.get_u64_le() != exchange.server_signature() {
-                    return Err(Refused::Signature);
+            match (&self.exchange, flags & CHALLENGE != 0) {
+                (Some((exchange, handshake_key)), true) => {
+                    if blocks.get_u64_le() != exchange.server_signature() {
+                        return Err(Refused::Signature);
+                    }
+                    self.keys.blowfish = Some(exchange.session_cipher(*handshake_key));
                 }
-                self.keys.blowfish = Some(exchange.session_cipher(*handshake_key));
+                (Some(_), false) => return Err(Refused::Signature),
+                (None, true) => return Err(Refused::KeyExchange),
+                (None, false) => {}
             }
             Ok(Step::Done(Box::new(self.keys)))
         }
@@ -507,6 +514,13 @@ mod tests {
             let refused = client.receive(SETUP, &challenge).err();
             assert_eq!(refused, Some(Refused::Signature), "{forged:#x}");
         }
+    }
+
+    /// Leaving the signature out proves as little as forging it.
+    #[test]
+    fn a_server_that_skips_its_signature_is_refused() {
+        let (client, _) = answered();
+        assert_eq!(client.receive(SETUP, &[0]).err(), Some(Refused::Signature));
     }
 
     #[test]
