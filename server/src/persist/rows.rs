@@ -85,8 +85,12 @@ impl From<bool> for Value {
 }
 
 impl From<&str> for Value {
+    /// Without the NULs a client can send: Postgres has none in a text, and a
+    /// write that fails ends the server. In a key or a unique column that is not
+    /// enough, for two names that differ in a NUL alone would become one: a module
+    /// that names its rows so refuses them itself.
     fn from(value: &str) -> Value {
-        Value::Text(value.to_owned())
+        Value::Text(value.replace('\0', ""))
     }
 }
 
@@ -266,6 +270,11 @@ mod tests {
     #[should_panic(expected = "purses has the row")]
     fn a_row_that_is_there_twice_panics() {
         purses(&[(1, 10), (1, 20)]);
+    }
+
+    #[test]
+    fn a_text_has_no_nul() {
+        assert_eq!(Value::from("Ra\0id"), Value::from("Raid"));
     }
 
     #[test]

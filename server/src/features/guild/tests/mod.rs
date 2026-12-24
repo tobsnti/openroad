@@ -2,16 +2,21 @@
 //! clients send and get.
 
 mod founding;
+mod master;
 mod members;
+mod notice;
 mod presence;
 mod stored;
 
 use bytes::Bytes;
-use packets::agent::guild::{GuildCreateRequest, GuildDisbandRequest, GuildKickRequest};
+use packets::agent::guild::{
+    GuildCreateRequest, GuildDisbandRequest, GuildKickRequest, GuildMember, GUILD_CLASS_MEMBER,
+};
 use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::prelude::{CloseTalkRequest, TalkRequest};
 
-use crate::features::testing::{self, character, model_row, send, shard};
+use crate::features::guild::roster;
+use crate::features::testing::{self, character, model_row, on_store, send, shard};
 use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{SessionId, World};
@@ -117,12 +122,31 @@ fn two() -> (World, [(SessionId, u32); 3], u32) {
     (world, cast, npc)
 }
 
+/// The guild gets members without rights until it is full, at 15.
+fn fill(world: &mut World) {
+    let members = &mut roster::guild_mut(world, 1).members;
+    for member_id in 101..=115 - members.len() as u32 {
+        let member = members[0].clone();
+        members.push(GuildMember {
+            member_id,
+            class: GUILD_CLASS_MEMBER,
+            permissions: 0,
+            ..member
+        });
+    }
+}
+
+/// The next server, after this one ended without a logout.
+fn restart(mut world: World) -> World {
+    on_store(world.take_store(), refdata(), |_| {})
+}
+
 /// The frames about gold and guilds `session` was sent. Others are dropped.
 fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [
         0x304E, 0x3080, 0x30FF, 0x3100, 0x3101, 0x34B3, 0x34B4, 0x38F5, 0xB0F0, 0xB0F1, 0xB0F2,
-        0xB0F3, 0xB0F4, 0xB0F8,
+        0xB0F3, 0xB0F4, 0xB0F8, 0xB0F9, 0xB103, 0xB104,
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames

@@ -1,6 +1,6 @@
 //! Coming into a guild and going: by the member itself, or thrown out.
 
-use packets::agent::guild::{GuildLeaveRequest, GuildMember, GuildPermissions};
+use packets::agent::guild::{GuildLeaveRequest, GuildPermissions};
 
 use super::*;
 use crate::features::guild::roster;
@@ -10,18 +10,6 @@ use crate::features::testing::{arrive, depart, enter, steps};
 fn leave(world: &mut World, session: SessionId, npc: u32) {
     let request = GuildLeaveRequest { npc_unique_id: npc };
     send(world, session, request);
-}
-
-/// The guild gets members until it is full, at 15.
-fn fill(world: &mut World) {
-    let members = &mut roster::guild_mut(world, 1).members;
-    for member_id in 101..=115 - members.len() as u32 {
-        let member = members[0].clone();
-        members.push(GuildMember {
-            member_id,
-            ..member
-        });
-    }
 }
 
 /// Hero asks Kiro and hears nothing before the yes. Then Hero is told the new

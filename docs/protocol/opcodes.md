@@ -379,7 +379,7 @@ The record arrives chunked (BEGIN → DATA… → END) and is parsed once assemb
 | `0x3101` | GuildDataBody | S→C | experimental | one chunk, raw; assemble then `GuildData::parse` |
 | `0x34B4` | GuildDataEnd | S→C | experimental | marker |
 | `0x30FF` | EntityGuild | S→C | wired | the guild tag of a player, for all who see it: `u32 entity`, `u32 guild_id`, `u16+N guild name`, then **only if the name length ≠ 0** `u16+M grant name`, `u32 crest rev`, `u32 union id`, `u32 union crest rev`, `u8 fortress position` (a **bit-valued** enum: 1 commander, 2 sub-commander, 4 battle-manager, 8 product-manager, 0x10 trainer-manager, 0x20 engineer) and `u8 relation flag`. [V], and captured with `01 01` at the end for a master without a union |
-| `0x38F5` | GuildUpdate | S→C | wired | the first byte is the kind: 1 disbanded, 2 joined, 3 left, 5 guild fields by mask, 6 member fields by mask, 20 rights; 5, 6 and 20 are captured. Of the others (13, 14, 18 union; 22 several members; 25 to 31 war) only the kind is read |
+| `0x38F5` | GuildUpdate | S→C | wired | the first byte is the kind: 1 disbanded, 2 joined, 3 left, 5 guild fields by mask, 6 member fields by mask, 20 rights, 22 fields of several members by one mask; 5, 6, 20 and 22 are captured. Of the others (13, 14, 18 union; 25 to 31 war) only the kind is read |
 | `0xB0F0` | GuildCreatedData | S→C | experimental | success + the same record inline |
 | `0x70F9` | GuildNoticeEditRequest | C→S | wired | title + message |
 
@@ -439,7 +439,7 @@ Details: .
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7103` | GuildMasterTransferRequest | C→S | wired | `u32`, `u32` |
+| `0x7103` | GuildMasterTransferRequest | C→S | wired | `u32` NPC, `u32` member id of the new master `[F OpenVSRO, 3fd41c714]` |
 | `0x7105` | GuildElectionStartRequest | C→S | wired | `u32` |
 | `0x7106` | GuildElectionParticipateRequest | C→S | wired | `u32` |
 | `0x7107` | GuildElectionVoteRequest | C→S | wired | `u32`, `u32`, `u8` |
