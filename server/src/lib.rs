@@ -26,7 +26,6 @@ pub mod placed;
 mod question;
 pub mod refdata;
 mod registrar;
-mod reward;
 pub mod runtime;
 mod shown;
 mod sight;
@@ -42,5 +41,5 @@ pub mod world;
 /// and fixtures.
 pub use features::combat::api::kill;
 pub use features::migrations;
-pub use features::npc::api::start_teleport;
 pub use features::progress::api::grant_exp;
+pub use features::travel::api::start_teleport;

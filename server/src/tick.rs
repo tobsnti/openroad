@@ -23,9 +23,10 @@ pub const AI_STEPS: u64 = 9;
 pub enum Stage {
     /// Characters and monsters walk on.
     Movement,
-    /// Swings and casts land, items are picked up, buffs run out.
+    /// Swings and casts land, buffs run out.
     Combat,
-    /// What time brings: items and bodies go, monsters come back.
+    /// What a fight leads to and time brings: items fall, are picked up and
+    /// go, bodies go, monsters come back.
     World,
     /// What a character waits for: its scroll, its recovery, its logout, the
     /// answer to its question, news of its party.

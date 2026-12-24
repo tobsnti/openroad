@@ -1,7 +1,6 @@
-//! What becomes of an item on the ground: a character picks it up, or it goes
-//! when its DecayTime is up. For now such an item is a pile of gold. Any
-//! character may pick it up, a deliberate simplification (decision 0021 E4):
-//! how long a pile is kept for its owner is decided with the party.
+//! Picking an item up from the ground. For now such an item is a pile of gold.
+//! Any character may pick it up, a deliberate simplification (decision 0021
+//! E4): how long a pile is kept for its owner is decided with the party.
 
 use std::f32::consts::TAU;
 
@@ -12,7 +11,8 @@ use packets::agent::inventory::{
 };
 use packets::Packet;
 
-use super::walking::approach;
+use crate::features::combat::api as combat;
+use crate::features::movement::api::approach;
 use crate::placed::GroundItem;
 use crate::registrar::Registrar;
 use crate::store::Position;
@@ -20,24 +20,19 @@ use crate::tick::Stage;
 use crate::walk::{distance, in_world};
 use crate::world::World;
 
-pub(crate) fn register(r: &mut Registrar) {
-    r.timer(Stage::World, tend);
+/// The pickups run in the stage after the fight's, so that one that waited
+/// behind a swing takes over in the step the swing ends.
+pub(super) fn register(r: &mut Registrar) {
+    r.timer(Stage::World, step);
 }
 
-/// Each step: the items whose time is up go, and the clients that know them
-/// are told (0x3016).
-fn tend(world: &mut World) {
-    let now = world.steps();
-    let due: Vec<u32> = world
-        .ground_items()
-        .filter(|(_, item)| item.decays <= now)
-        .map(|(uid, _)| uid)
-        .collect();
-    for uid in due {
-        for session in world.observers(uid) {
-            world.hide(session, uid);
+/// Each step: who is to pick an item up goes for it, until it has the item or
+/// the item is gone.
+fn step(world: &mut World) {
+    for (uid, item) in combat::pickers(world) {
+        if fetch(world, uid, item) {
+            combat::picked(world, uid);
         }
-        world.remove_ground_item(uid);
     }
 }
 
@@ -55,7 +50,7 @@ const GOLD_SLOT: u8 = 0xFE;
 /// A step of character `uid` on its way to the item `item`: it walks there, or
 /// picks the item up. Whether that is over, as it also is when the item went
 /// meanwhile.
-pub(crate) fn fetch(world: &mut World, uid: u32, item: u32) -> bool {
+fn fetch(world: &mut World, uid: u32, item: u32) -> bool {
     let player = world.player(uid).expect("a picker is a player");
     let here = player.character.position;
     if player.walk.is_some() {

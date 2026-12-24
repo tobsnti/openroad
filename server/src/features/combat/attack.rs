@@ -38,7 +38,7 @@ use super::damage::{self, Dice};
 use super::wear::{self, Hits};
 use crate::casting;
 use crate::features::buff::api as buff;
-use crate::features::movement::api::{approach, fetch};
+use crate::features::movement::api::approach;
 use crate::refdata::AttackSkill;
 use crate::registrar::{Phases, Registrar};
 use crate::tick::{steps, Stage};
@@ -155,10 +155,10 @@ const NO_TARGET: u16 = 0x3006;
 /// attack; a skill may be refused first ([`casting::refusal`]), and either
 /// when it starts ([`refusal_at_start`]).
 /// Picking up an item on the ground the client knows is answered the same way
-/// and runs in [`fetch`]; a learned imbue is cast by [`buff::cast`]. A
-/// cancel ends either with `02 00`, twice while a swing runs (4 of 4 cancels
-/// during a swing, 3 of 3 outside one) [V capture, peer vSRO]. Other actions
-/// are not handled yet.
+/// and run by who asks for the [`pickers`]; a learned imbue is cast by
+/// [`buff::cast`]. A cancel ends either with `02 00`, twice while a swing runs
+/// (4 of 4 cancels during a swing, 3 of 3 outside one) [V capture, peer vSRO].
+/// Other actions are not handled yet.
 fn request(
     world: &mut World,
     session: SessionId,
@@ -259,9 +259,7 @@ fn start(
 
 /// Each step: every attack whose swing has ended swings again, walks on into
 /// reach, takes up the waiting request, or ends with its target's death; a
-/// cast lands its hits when they are due, and casts its chain's next step. Then
-/// who is to pick an item up and does not attack goes for it, until it has the
-/// item or the item is gone (`02 00`).
+/// cast lands its hits when they are due, and casts its chain's next step.
 fn step(world: &mut World) {
     let fighters = world.state::<Fighters>().0.iter();
     let attackers = fighters.filter(|(_, f)| f.attack.is_some());
@@ -269,17 +267,24 @@ fn step(world: &mut World) {
     for uid in attackers {
         attack(world, uid);
     }
+}
+
+/// The characters whose turn it is to pick an item up, each with the item. One
+/// whose swing still runs is not among them.
+pub(crate) fn pickers(world: &World) -> Vec<(u32, u32)> {
     let fighters = world.state::<Fighters>().0.iter();
-    let pickers = fighters.filter(|(_, f)| f.attack.is_none());
-    let pickers = pickers.filter_map(|(uid, f)| Some((*uid, f.pickup?)));
-    for (uid, item) in pickers.collect::<Vec<_>>() {
-        if fetch(world, uid, item) {
-            fighter(world, uid).pickup = None;
-            let session = world.player(uid).expect("a picker is a player").session;
-            let ended = ObjectActionResponse::Ended { queue_len: 0 };
-            world.send(session, Packet::ObjectActionResponse(ended));
-        }
-    }
+    let idle = fighters.filter(|(_, f)| f.attack.is_none());
+    idle.filter_map(|(uid, f)| Some((*uid, f.pickup?)))
+        .collect()
+}
+
+/// The pickup of one of the [`pickers`] is over, which its client is told
+/// (`02 00`).
+pub(crate) fn picked(world: &mut World, uid: u32) {
+    fighter(world, uid).pickup = None;
+    let session = world.player(uid).expect("a picker is a player").session;
+    let ended = ObjectActionResponse::Ended { queue_len: 0 };
+    world.send(session, Packet::ObjectActionResponse(ended));
 }
 
 fn attack(world: &mut World, uid: u32) {

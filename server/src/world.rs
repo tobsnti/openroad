@@ -399,7 +399,7 @@ impl World {
     }
 
     /// A kill drops one pile of gold with chance `permille` / 1000, instead
-    /// of the measured rule (`reward`); the bench's test knob.
+    /// of the measured rule (`features/loot`); the bench's test knob.
     pub fn fix_gold_drop(&mut self, permille: u16) {
         self.gold_drop = Some(permille);
     }

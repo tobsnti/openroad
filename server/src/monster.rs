@@ -31,7 +31,7 @@ pub struct Monster {
     /// The step from which it may start its next wander step.
     pub rest_until: u64,
     /// The players that hurt it and their damage, in the order of their first
-    /// hit; each gains for its share when it dies ([`crate::reward`]).
+    /// hit; each gains for its share when it dies (`features/progress`).
     pub hurt_by: Vec<(u32, u32)>,
 }
 

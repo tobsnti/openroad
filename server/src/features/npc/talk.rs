@@ -26,6 +26,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.on_leave(|world, uid| {
         world.state_mut::<Visits>().0.remove(&uid);
     });
+    r.on_interrupt(interrupted);
     r.dimension("occupation", occupation);
 }
 
@@ -163,10 +164,12 @@ fn visit(world: &mut World, uid: u32) -> &mut Visit {
     world.state_mut::<Visits>().0.entry(uid).or_default()
 }
 
-/// Ends the talk of the character `uid`, if it is in one, and tells its client
-/// as if that had closed it.
-pub(crate) fn end_talk(world: &mut World, uid: u32) {
-    if occupation(world, uid) == 0 {
+/// The talk of the character `uid`, if it is in one, ends when it dies, and its
+/// client is told as if that had closed it. A wish to log out leaves an open
+/// menu as it is [U].
+fn interrupted(world: &mut World, uid: u32) {
+    let died = world.player(uid).is_some_and(|player| player.dead);
+    if !died || occupation(world, uid) == 0 {
         return;
     }
     end(world, uid);
@@ -174,12 +177,6 @@ pub(crate) fn end_talk(world: &mut World, uid: u32) {
         let closed = Packet::CloseTalkResponse(CloseTalkResponse::Success);
         world.send(session, closed);
     }
-}
-
-/// Whether the character `uid` talks to the NPC `npc` about `option`.
-pub(crate) fn talks_about(world: &World, uid: u32, npc: u32, option: u8) -> bool {
-    let visit = world.state::<Visits>().0.get(&uid);
-    visit.is_some_and(|visit| visit.talk == Some((npc, option)))
 }
 
 /// How far a character may stand from the NPC it deals with
@@ -210,17 +207,17 @@ pub(crate) fn near(world: &World, uid: u32, npc: u32) -> Result<&Npc, u16> {
     Ok(npc)
 }
 
-/// Whether the character `uid` may sell, store or buy back at the NPC `npc`,
-/// or the code of the refusal: it stands near it and has it selected, and the
-/// NPC offers `option` [F OpenVSRO, e404152d5].
-pub(super) fn counter(world: &World, uid: u32, npc: u32, option: u8) -> Result<(), u16> {
+/// The model of the NPC `npc`, if the character `uid` may trade or store with
+/// it, or the code of the refusal: it stands near it and has it selected, and
+/// the NPC offers `option` [F OpenVSRO, e404152d5].
+pub(super) fn counter(world: &World, uid: u32, npc: u32, option: u8) -> Result<u32, u16> {
     let ref_id = near(world, uid, npc)?.ref_id;
     let session = world.session_of(uid);
     if session.and_then(|session| world.selected(session)) != Some(npc) {
         return Err(NOT_TALKING);
     }
     let offers = options(world.refdata(), ref_id).contains(&option);
-    offers.then_some(()).ok_or(NO_NPC)
+    offers.then_some(ref_id).ok_or(NO_NPC)
 }
 
 /// Whether the character `uid` talks to the NPC `npc`, about whatever, and the
@@ -234,7 +231,7 @@ pub(crate) fn talks_to(world: &World, uid: u32, npc: u32, option: u8) -> bool {
 
 /// The model of NPC `uid`, if the client of `session` is in the game and
 /// was shown it.
-pub(crate) fn shown(world: &World, session: SessionId, uid: u32) -> Option<u32> {
+fn shown(world: &World, session: SessionId, uid: u32) -> Option<u32> {
     let npc = world.npc(uid)?;
     sees(world, session, uid).then_some(npc.ref_id)
 }

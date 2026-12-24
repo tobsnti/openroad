@@ -2,13 +2,13 @@
 
 mod creating;
 mod deleting;
+mod join;
 
 use bytes::Bytes;
 use packets::agent::prelude::{CharacterCreate, CharacterSelectionActionRequest, LobbyCharacter};
-use packets::Packet;
 
 use crate::features::testing::{
-    character, choosing, empty_shard, frames, on_store, row, wire, MODEL,
+    self, character, choosing, empty_shard, frames, on_store, row, wire, MODEL,
 };
 use crate::refdata::RefData;
 use crate::world::{SessionId, World};
@@ -133,9 +133,5 @@ fn create(world: &mut World, session: SessionId, wish: CharacterCreate) -> Vec<u
 
 fn listed(world: &mut World, session: SessionId) -> Vec<LobbyCharacter> {
     let answer = ask(world, session, &[2]);
-    let answer = Packet::deserialize(0xB007, Bytes::from(answer));
-    let Ok(Packet::CharacterSelectionActionResponse(answer)) = answer else {
-        panic!("0xB007 does not decode");
-    };
-    answer.characters.expect("a list").characters
+    testing::listed(&[(0xB007, answer)])
 }

@@ -8,9 +8,9 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
-use crate::features::npc::api::start_teleport;
 use crate::features::testing::fight::{arena, armed, attack, over};
 use crate::features::testing::{character, frames, row, send, shard, steps};
+use crate::features::travel::api::start_teleport;
 use crate::store::Character;
 use crate::world::{SessionId, World};
 

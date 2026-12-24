@@ -11,8 +11,8 @@ use packets::global::KeepAlive;
 
 use super::*;
 use crate::features::combat::api::kill;
-use crate::features::npc::api::start_teleport;
 use crate::features::testing;
+use crate::features::travel::api::start_teleport;
 use crate::refdata::RefData;
 use crate::store::{AccountId, MemoryStore};
 use crate::tick::Stage;

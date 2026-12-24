@@ -3,16 +3,16 @@
 use bytes::Bytes;
 use packets::global::{KeepAlive, ModuleIdentification};
 
-use super::{hero, listed};
 use crate::features::testing::{
-    choosing, empty_shard, frames, join, log_in, opcodes, send, ticket,
+    character, choosing, empty_shard, frames, join, listed, log_in, opcodes, send, ticket,
 };
 use crate::refdata::RefData;
 use crate::world::{Event, Phase, Reason, World};
 
 /// A world nobody is in yet; Hero has an account of its name.
 fn shard() -> World {
-    empty_shard(RefData::default(), |_| {}, vec![hero()])
+    let hero = character("Hero", 969.0, 1419.0);
+    empty_shard(RefData::default(), |_| {}, vec![hero])
 }
 
 /// [`shard`] and the ticket the gateway would give Hero's client.
