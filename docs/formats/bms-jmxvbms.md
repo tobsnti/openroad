@@ -165,7 +165,7 @@ Corrections to the layout above:
 
 ## Loader status (2026-08-12, #279)
 
-`client/src/assets/bms/` now implements the three corrections above:
+The parser, now in `sro_formats/src/bms/`, implements the three corrections above:
 
 - **Version-keyed skinning stride.** The signature's last four bytes select 4
   influences (`0109`) or 2 (`0110`). The separation is exact — 15/15 skinned

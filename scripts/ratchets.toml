@@ -5,7 +5,7 @@
 [[ratsche]]
 name = "split_tab"
 gruppe = "daten"
-glob = ["client/**/*.rs", "sro_textdata/**/*.rs"]
+glob = ["client/**/*.rs", "sro_formats/**/*.rs", "sro_textdata/**/*.rs"]
 regex = 'split\(\x27\\t\x27\)'
 grenze = 37
 ziel = 0
