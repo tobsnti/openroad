@@ -444,6 +444,19 @@ fn a_closed_session_gets_its_last_frames() {
     until_closed(behind.into_stream());
 }
 
+/// A frame the wire has no size for ends the connection it was for, and not the
+/// world of the others.
+#[test]
+fn a_frame_too_long_for_the_wire_ends_its_connection_alone() {
+    let (server, _) = server(10, HANDSHAKE, GATEWAY_IDLE);
+    let (mut first, mut other) = (Wire::connect(server.agent), Wire::connect(server.agent));
+    identify(&mut first);
+    identify(&mut other);
+    send_chat(&server, 0..1, 40_000);
+    until_closed(first.into_stream());
+    identify(&mut other);
+}
+
 /// A step that is due does not wait until nobody asks anything of the world any
 /// more: here four callers see to it that there is always a command waiting.
 #[test]

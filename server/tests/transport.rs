@@ -3,7 +3,7 @@
 //! split of the stream, and the multi-part wrapping.
 
 use bytes::Bytes;
-use server::transport::{frame, Broken, Transport};
+use server::transport::{frame, Broken, TooLong, Transport, MAX_BODY};
 use sro_net::stream::{next_packet, FrameStep};
 
 mod common;
@@ -134,7 +134,7 @@ fn a_replayed_frame_ends_the_connection() {
 #[test]
 fn a_multi_part_opcode_leaves_only_inside_0x600d() {
     for opcode in [0xA100, 0xA104] {
-        let mut wire = frame(opcode, &[0x01]);
+        let mut wire = frame(opcode, &[0x01]).unwrap();
         let len = wire.len();
         assert_eq!(u16::from_le_bytes([wire[2], wire[3]]), 0x600D);
         let FrameStep::Ready {
@@ -148,6 +148,27 @@ fn a_multi_part_opcode_leaves_only_inside_0x600d() {
         };
         assert_eq!((inner, &data[..], consumed), (opcode, &[0x01][..], len));
     }
-    let wire = frame(0xA101, &[0x00]);
+    let wire = frame(0xA101, &[0x00]).unwrap();
     assert_eq!(u16::from_le_bytes([wire[2], wire[3]]), 0xA101);
+}
+
+/// A body past the 15 bits of the size field is no frame; the two opcodes that
+/// go out in parts carry it.
+#[test]
+fn a_body_too_long_for_the_size_field_is_refused() {
+    let body = vec![0; MAX_BODY + 1];
+    assert_eq!(
+        frame(0x3026, &body[1..]).map(|wire| wire.len()),
+        Ok(6 + MAX_BODY)
+    );
+    let refused = TooLong {
+        opcode: 0x3026,
+        len: MAX_BODY + 1,
+    };
+    assert_eq!(frame(0x3026, &body), Err(refused));
+    let mut wire = frame(0xA100, &body).unwrap();
+    let FrameStep::Ready { opcode, data, .. } = next_packet(&mut wire, &plain()) else {
+        panic!("the client reassembles it");
+    };
+    assert_eq!((opcode, &data[..]), (0xA100, &body[..]));
 }

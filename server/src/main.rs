@@ -300,6 +300,16 @@ impl Events {
             Event::Overflowed(session) => {
                 eprintln!("session {}: cut off, its client does not read", session.0);
             }
+            Event::TooLong {
+                session,
+                opcode,
+                len,
+            } => {
+                eprintln!(
+                    "session {}: cut off, a 0x{opcode:04X} of {len} bytes does not fit a frame",
+                    session.0
+                );
+            }
             Event::Rejected {
                 session,
                 opcode,

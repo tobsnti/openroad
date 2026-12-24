@@ -70,6 +70,14 @@ pub enum Event {
     Closed(SessionId),
     /// The session fell too far behind and was cut off.
     Overflowed(SessionId),
+    /// A frame for the session does not fit the wire
+    /// ([`crate::transport::TooLong`]): its client would miss it, so it was
+    /// cut off.
+    TooLong {
+        session: SessionId,
+        opcode: u16,
+        len: usize,
+    },
     /// A character's model has no player row in the reference data; its
     /// join was refused.
     NoRefData { session: SessionId, ref_id: u32 },

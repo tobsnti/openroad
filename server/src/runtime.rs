@@ -26,7 +26,7 @@ use crate::gateway::{Gateway, GatewayConnection, Shard};
 use crate::outbox::Frame;
 use crate::store::{self, AccountId, Changes, Character, Storage, Store};
 use crate::tick::STEP;
-use crate::transport::{frame, Broken, Transport};
+use crate::transport::{frame, Broken, TooLong, Transport};
 use crate::world::{Event, SessionId, World};
 
 /// The handshake is two round trips without user input: twice the 5 s our own
@@ -248,13 +248,29 @@ struct Connection {
 }
 
 impl Connection {
-    fn write(&self, frames: Vec<Frame>) {
-        if frames.is_empty() {
-            return;
+    fn write(&self, frames: Vec<Frame>) -> Result<(), TooLong> {
+        let mut wire = Vec::new();
+        for f in &frames {
+            wire.extend(frame(f.opcode, &f.body)?);
         }
-        let wire = frames.iter().flat_map(|f| frame(f.opcode, &f.body));
-        // A writer that is gone has a reader that reports the disconnect.
-        let _ = self.writer.send((wire.collect(), self.writing.clone()));
+        if !wire.is_empty() {
+            // A writer that is gone has a reader that reports the disconnect.
+            let _ = self.writer.send((wire, self.writing.clone()));
+        }
+        Ok(())
+    }
+}
+
+/// Gives the thread that writes `connection` what the world queued for it. The
+/// event of a frame that does not go out cuts the connection off.
+fn hand_over(world: &mut World, session: SessionId, connection: &Connection) {
+    let frames = world.take_frames(session);
+    if let Err(TooLong { opcode, len }) = connection.write(frames) {
+        world.report(Event::TooLong {
+            session,
+            opcode,
+            len,
+        });
     }
 }
 
@@ -302,7 +318,7 @@ fn simulate(
         for (session, connection) in &connections {
             // One of the clones is the connection's own.
             if Arc::strong_count(&connection.writing) <= WRITING {
-                connection.write(world.take_frames(*session));
+                hand_over(&mut world, *session, connection);
             }
         }
         for changes in world.take_commits() {
@@ -314,12 +330,12 @@ fn simulate(
                 // in hand; it closes the socket after them.
                 Event::Closed(session) => {
                     if let Some(connection) = connections.remove(&session) {
-                        connection.write(world.take_frames(session));
+                        hand_over(&mut world, session, &connection);
                     }
                 }
-                // The client does not read: the writing thread is stuck, and
-                // only closing the socket frees it.
-                Event::Overflowed(session) => {
+                // Nothing more goes out. The writing thread of a client that
+                // does not read is stuck, and only closing the socket frees it.
+                Event::Overflowed(session) | Event::TooLong { session, .. } => {
                     if let Some(connection) = connections.remove(&session) {
                         let _ = connection.stream.shutdown(Shutdown::Both);
                     }
@@ -501,7 +517,7 @@ fn serve_gateway(
         return;
     }
     notice(Notice::Opened(peer.clone()));
-    let why = loop {
+    let why = 'serving: loop {
         let limit = match transport.established() {
             true => idle,
             false => left(started, handshake),
@@ -520,7 +536,10 @@ fn serve_gateway(
         let mut wire = inbound.reply;
         for (opcode, body) in inbound.frames {
             match connection.receive(gateway, &mut shard, opcode, body) {
-                Ok(Some(answer)) => wire.extend(frame(answer.opcode, &answer.body)),
+                Ok(Some(answer)) => match frame(answer.opcode, &answer.body) {
+                    Ok(bytes) => wire.extend(bytes),
+                    Err(TooLong { .. }) => break 'serving None,
+                },
                 Ok(None) => {}
                 Err(_) => break,
             }
