@@ -146,7 +146,7 @@ macro_rules! packets_impl {
 
 /// The opcode registry. `0x…  => Type` binds one type to one opcode and travels
 /// both ways through it, which is what almost every opcode does — including the
-/// two that carry traffic in both directions with the **same** body (`0x2001`,
+/// ones that travel in both directions with the **same** body (such as `0x2001`,
 /// `0x2113`) and the ones whose direction contradicts their range (such as
 /// `0x6005`). `0x3080` has a body per direction in one type, and that type
 /// decodes only the server's.
@@ -242,13 +242,16 @@ packets! {
     // kind()/sub() expose the two header bytes. XTrapIdentification::stub_reply()
     // builds the one outbound shape we have. Nothing sends it — an auto-reply is
     // non-original behaviour and needs a config flag plus a live-session test.
-    0x2113 => XTrapIdentification { both, evidence: "captured: 205 c2s, 205 s2c", rate: Rare },
-    // A real server wraps these two in a 0x600D multi-part [F SilkroadDoc, 21e8ccdea].
+    0x2113 => XTrapIdentification {
+        both, evidence: "built by the original client, captured s2c", rate: Rare
+    },
+    // vSRO sends these two only as a 0x600D multi-part, 170 of 170 frames each
+    // [V capture, peer vSRO]; the local test servers send them bare.
     0x2005 => GlobalStateUpdate {
         s2c, evidence: "captured: over 2,000 frames, all s2c", service: All, massive: true
     },
     0x6005 => GlobalStateRequest {
-        s2c, evidence: "captured: 3,554 frames, all s2c", service: All, massive: true
+        s2c, evidence: "captured: over 2,000 frames, all s2c", service: All, massive: true
     },
     0x6102 => LoginRequest { c2s, service: Gateway, rate: Rare },
     0xA102 => LoginResponse { s2c, service: Gateway },
@@ -289,7 +292,7 @@ packets! {
     // The real-world server clock (packed u32), pushed every ~10 min — a
     // different thing from the in-game time-of-day above.
     0x34BE => ServerTime { s2c },
-    0x3012 => GameReady { c2s, evidence: "captured: 138 from the original client", rate: Rare },
+    0x3012 => GameReady { c2s, evidence: "captured from the original client", rate: Rare },
 
     // Group entity spawn/despawn (remote players, NPCs, monsters, item drops).
     // Note: 0x3018 is the (empty) End marker and 0x3019 carries the data — the
@@ -311,7 +314,7 @@ packets! {
     0x7024 => MovementAngleRequest { c2s, rate: Movement },
     // The client's own settings sent back to the server after GameReady —
     // quickslot bar and auto-potion. Kind-discriminated; kind 2 stays raw.
-    0x7158 => ClientSettingsSave { c2s, rate: Rare },
+    0x7158 => ClientSettingsSave { c2s, rate: Action },
     0x30D0 => EntitySpeedUpdate { s2c },
     0x30BF => EntityStateUpdate { s2c },
     0x3054 => EntityLevelUp { s2c },
@@ -389,7 +392,7 @@ packets! {
     // family, which was mistaken for "no layout exists". 0x3C81 is NOT wired —
     // its handler reads zero bytes, so it lives in KNOWN_IGNORED_OPCODES.
     0x7477 => AcademyNoticeEditRequest { c2s, rate: Rare },
-    0x747D => AcademyMatchListRequest { c2s, rate: Rare },
+    0x747D => AcademyMatchListRequest { c2s, rate: Action },
     0xB47D => AcademyMatchListResponse { s2c },
     0xB081 => ExchangeInviteResponse { s2c },
     // 0xB060 is the party-CREATE ack, wired with the party family below (#760):
@@ -605,11 +608,14 @@ packets! {
     // docs/net-guild-war.md). 0x3109 has no capture, but it does have a layout
     // now: the original's own reader gives it, down to the `u32` that decides
     // whether the rest of an entry is there. 0x7113 is a bare u32 whose verb
-    // nobody has named, so it is documented rather than modelled.
+    // nobody has named, so it is documented rather than modelled. 0x7110 travels
+    // both ways: the original also reads it, as another guild's declaration.
     0x3109 => GuildWarInfo { s2c },
     0x30EF => GuildRelationUpdate { s2c },
     0x70FF => SiegeAuthorityUpdateRequest { c2s, rate: Rare },
-    0x7110 => GuildWarStartRequest { c2s, rate: Rare },
+    0x7110 => GuildWarStartRequest {
+        both, evidence: "built and read by the original client", rate: Rare
+    },
     0x7112 => GuildWarEndRequest { c2s, rate: Rare },
     0x7114 => GuildWarRewardRequest { c2s, rate: Rare },
     0xB110 => GuildWarStartAck { s2c },
@@ -751,7 +757,7 @@ packets! {
     0x70CB => PetMountRequest { c2s, rate: Action },
     0x7116 => PetUnsummonRequest { c2s, rate: Action },
     0x7117 => PetRenameRequest { c2s, rate: Action },
-    0x7420 => PetSettingsChangeRequest { c2s, rate: Rare },
+    0x7420 => PetSettingsChangeRequest { c2s, rate: Action },
 
     // Job league (see agent/job.rs). The one pair our own captures decode:
     // 0x70E6 carries the gid of an NPC (the same four bytes the selection
@@ -761,7 +767,7 @@ packets! {
     // split from one constant value, and naming the rest would mean naming an
     // action no capture of ours shows. agent/job.rs lists each with its bodies.
     0x70E6 => JobNpcRequest { c2s, rate: Action },
-    0x70EA => GameGuideFlagRequest { c2s, rate: Rare },
+    0x70EA => GameGuideFlagRequest { c2s, rate: Action },
     0xB0E6 => JobNpcResponse { s2c },
 
     // Mail/memo + consignment "avatar market" (see agent/mail.rs,
@@ -806,7 +812,7 @@ packets! {
 
     // --- opcodes whose two directions carry different bodies ---------------
     //
-    // Not "opcodes that travel both ways" — 0x2001 and 0x2113 do that with ONE
+    // Not "opcodes that travel both ways" — the `both` rows do that with ONE
     // body and stay ordinary entries above. These are the ones where the two
     // directions disagree about the body, so one type cannot serve both. 0x3080
     // is above although its bodies differ: its type decodes only the server's.

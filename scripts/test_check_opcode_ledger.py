@@ -81,6 +81,17 @@ class TestParsers(unittest.TestCase):
         ))
         self.assertEqual(col.main(), 1)
 
+    def test_a_comment_neither_hides_a_direction_nor_adds_a_row(self):
+        row = "0x2002 => KeepAlive { c2s, rate: Rare },"
+        self._write(MACRO_FIXTURE.replace(
+            row, "0x2002 => KeepAlive {\n        // every 5 s\n        s2c\n    },"
+        ), LEDGER_FIXTURE)
+        self.assertEqual(col.main(), 1)
+        self._write(MACRO_FIXTURE.replace(
+            row, row + "\n    // 0x2002 => KeepAlive { s2c },"
+        ), LEDGER_FIXTURE)
+        self.assertEqual(col.main(), 0)
+
     def test_a_row_without_columns_claims_no_direction(self):
         self._write(
             MACRO_FIXTURE.replace("KeepAlive { c2s, rate: Rare }", "KeepAlive"), LEDGER_FIXTURE

@@ -51,8 +51,10 @@ def macro_opcodes() -> dict[str, dict[str, str]]:
     block = re.search(r"^packets!\s*\{(.*?)\n\}", src, re.S | re.M)
     if not block:
         sys.exit("check_opcode_ledger: could not find the packets! macro block")
+    # A comment may stand between any two parts of a row, and may hold a row.
+    rows = re.sub(r"//[^\n]*", "", block.group(1))
     out: dict[str, dict[str, str]] = {}
-    for op, name, direction in MACRO_ENTRY.findall(block.group(1)):
+    for op, name, direction in MACRO_ENTRY.findall(rows):
         out.setdefault(op.upper(), {})[name] = DIRECTION.get(direction, direction)
     return out
 
