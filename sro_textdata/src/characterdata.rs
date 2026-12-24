@@ -68,7 +68,7 @@ enum ChardataFields {
     TypeId4,
     // RefObjCommon: ... DecayTime(13), Country(14), Rarity(15)
     Country = 14,
-    Rarity = 15,
+    Rarity,
     // RefObjChar Speed1/Speed2: walk/run speed in world units per second
     // (players are 16/50; COS_C mounts run 90-150, COS_T transports 36-50).
     // Column numbers per docs/formats/textdata-characterdata.md §3

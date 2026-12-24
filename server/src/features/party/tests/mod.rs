@@ -1,5 +1,7 @@
 //! Parties in-process: five characters, and what their clients send and get.
 
+mod apply;
+mod board;
 mod changes;
 mod chat;
 mod founding;
@@ -113,12 +115,14 @@ fn depart(world: &mut World, uid: u32) {
     assert!(start_teleport(world, uid, there));
 }
 
-/// The party frames `session` was sent: the question, the answers, the roster
+/// The party frames `session` was sent: the questions, the answers, the roster
 /// and who comes and goes. Others are dropped, and so is what changed of a
 /// member ([`news`]).
 fn party(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
-    let ours = [0x3080, 0xB060, 0xB062, 0xB067, 0x3065, 0x3864];
+    let ours = [
+        0x3080, 0x706D, 0xB060, 0xB062, 0xB067, 0xB06D, 0x3065, 0x3864,
+    ];
     frames.retain(|frame| ours.contains(&frame.0) && !is_change(frame));
     frames
 }

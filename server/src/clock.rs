@@ -7,10 +7,18 @@
 //! 28.8 minutes. It counts from the server's start: the original's epoch for
 //! its day counter is unknown.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use packets::agent::prelude::ServerTime;
 
 /// Steps per game minute: 1.2 s of 1/30 s steps.
 pub const GAME_MINUTE_STEPS: u64 = 36;
+
+/// The seconds since 1970-01-01 UTC by the system's clock.
+pub fn unix_now() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |d| d.as_secs())
+}
 
 /// Game day, hour and minute at `step`.
 pub fn game_time(step: u64) -> (u16, u8, u8) {

@@ -281,6 +281,11 @@ impl RefData {
         Some(self.row(ref_id)?.code_name().as_str())
     }
 
+    /// The country of characterdata row `ref_id`: 0 China, 1 Europe.
+    pub fn country(&self, ref_id: u32) -> Option<u8> {
+        self.row(ref_id)?.country()?.try_into().ok()
+    }
+
     /// The rows of one itemdata table, read like a characterdata table.
     pub fn add_items(&mut self, table: &str) {
         self.items.0.extend(ItemData::parse_shard(table).0);

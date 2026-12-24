@@ -8,6 +8,7 @@ use packets::agent::party::{
 };
 use packets::Packet;
 
+use super::codes::{FULL, FULL_SHARED};
 use super::member::{self, Member};
 use crate::registrar::Registrar;
 use crate::tick::Stage;
@@ -52,6 +53,9 @@ const DISSOLVED_CODE: u16 = 0x000B;
 /// The code of 0xB025 for a line to the party from who has none.
 const NO_PARTY: u16 = 0x200A;
 
+/// The lowest level that founds a party [F OpenVSRO, 3fd41c714].
+pub(super) const MIN_LEVEL: u8 = 5;
+
 /// Why a member goes, as 0x3864 type 3 says it [F OpenVSRO, 3fd41c714]; the
 /// first two [V capture, peer vSRO].
 #[derive(Clone, Copy)]
@@ -77,17 +81,20 @@ pub(super) fn party_of(world: &World, uid: u32) -> Option<(u32, usize)> {
 
 /// The party with the number `number`, which [`party_of`] gave.
 pub(super) fn party(world: &World, number: u32) -> &Party {
-    &world.state::<Parties>().open[&number]
+    open(world, number).expect("the party is open")
 }
 
-/// Founds a party of `leader` and `member`, both in the game. They are told
-/// in the original's order [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 5 of
-/// 5 foundings]: the leader its 0xB060 with its JID and a roster of itself,
-/// then the second comes in like any other ([`join`]).
-pub(super) fn found(world: &mut World, leader: u32, member: u32, setup: u8) {
-    let Some((session, first)) = coming(world, leader) else {
-        return;
-    };
+/// The party with the number `number`, unless it is over.
+pub(super) fn open(world: &World, number: u32) -> Option<&Party> {
+    world.state::<Parties>().open.get(&number)
+}
+
+/// Founds a party of `leader` and `member`, both in the game, and returns its
+/// number. They are told in the original's order [F OpenVSRO, 3fd41c714]
+/// [V capture, peer vSRO: 5 of 5 foundings]: the leader its 0xB060 with its JID
+/// and a roster of itself, then the second comes in like any other ([`join`]).
+pub(super) fn found(world: &mut World, leader: u32, member: u32, setup: u8) -> Option<u32> {
+    let (session, first) = coming(world, leader)?;
     let founded = PartyCreateResponse {
         result: 1,
         leader_join_id: Some(first.jid),
@@ -105,6 +112,7 @@ pub(super) fn found(world: &mut World, leader: u32, member: u32, setup: u8) {
     world.send(session, Packet::PartyCreateResponse(founded));
     world.send(session, roster);
     join(world, number, member);
+    Some(number)
 }
 
 /// The character `uid`, in the game, comes into the party `number`. It is told
@@ -133,7 +141,7 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
 }
 
 /// The character `uid` as a member, with its session.
-fn coming(world: &World, uid: u32) -> Option<(SessionId, Member)> {
+pub(super) fn coming(world: &World, uid: u32) -> Option<(SessionId, Member)> {
     let (player, jid) = (world.player(uid)?, member::jid(world, uid)?);
     Some((player.session, Member::new(player, jid)))
 }
@@ -158,7 +166,7 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, why: Why) {
     party.members.remove(place);
     if place == 0 {
         let leads = PartyUpdate {
-            type9_tail: Some(party.leader()),
+            type9_tail: Some(party.leader().jid),
             ..update(NEW_LEADER)
         };
         tell(world, number, leads);
@@ -277,15 +285,27 @@ impl Party {
         self.members.len() >= usize::from(self.setup.capacity())
     }
 
+    /// Whether another member fits.
+    pub fn room(&self) -> Result<(), u16> {
+        match self.is_full() {
+            true if self.setup.is_exp_shared() => Err(FULL_SHARED),
+            true => Err(FULL),
+            false => Ok(()),
+        }
+    }
+
     /// The place of the member with the JID `jid`.
     pub fn place(&self, jid: u32) -> Option<usize> {
         let mut members = self.members.iter();
         members.position(|m| m.jid == jid)
     }
 
-    /// The leader's JID.
-    fn leader(&self) -> u32 {
-        self.members[0].jid
+    pub fn leader(&self) -> &Member {
+        &self.members[0]
+    }
+
+    pub fn size(&self) -> u8 {
+        self.members.len() as u8
     }
 
     /// Takes over what changed of the members since the last step, and adds it
@@ -322,9 +342,9 @@ impl Party {
         Packet::PartyData(PartyData {
             presence: 0xFF,
             party_number: number,
-            master_join_id: Some(self.leader()),
+            master_join_id: Some(self.leader().jid),
             setup: Some(self.setup.0),
-            member_count: Some(members.len() as u8),
+            member_count: Some(self.size()),
             members,
         })
     }
