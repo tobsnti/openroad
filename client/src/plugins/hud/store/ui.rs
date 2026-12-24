@@ -336,14 +336,14 @@ struct BuybackSlotArt {
     count: Option<String>,
 }
 
-/// The art for the five repurchase slots. An empty tray entry stays `None`,
-/// so an untouched tray leaves the frame bare.
+/// The art for the five repurchase slots. A slot past the end of the tray stays
+/// `None`, so an untouched tray leaves the frame bare.
 fn buyback_tray_art(
-    tray: &[Option<BuybackEntry>; BUYBACK_TRAY_DEPTH],
+    tray: &[BuybackEntry],
     item_data: &ClientItemData,
 ) -> [Option<BuybackSlotArt>; BUYBACK_TRAY_DEPTH] {
     std::array::from_fn(|index| {
-        let entry = tray[index]?;
+        let entry = tray.get(index)?;
         Some(BuybackSlotArt {
             icon: item_data
                 .get(&(entry.ref_id as i32))
@@ -735,12 +735,9 @@ pub fn sync_store_window(
         // The repurchase ("buy back") strip: the redeem frame, its label and
         // the five tray slots, filled from the session tray.
         //
-        // The sell ack carries the tray index the sold item landed in
-        // (`sold_buyback` in `packets/src/agent/inventory.rs`) and
-        // `model::record_buyback` mirrors it, so the tray is real data, not an
-        // invention. A slot shows but does not click: no client->server
-        // request for a repurchase is known, and guessing one would send a
-        // body the original never sends.
+        // `model::record_buyback` keeps the tray as the server keeps its list,
+        // so it is real data, not an invention. A slot shows but does not click
+        // yet; the request for it is `StoreBuyBackRequest` (0x7168).
         content.spawn((
             abs_node(BUYBACK_REDEEM_RECT, s),
             ImageNode {
@@ -1886,15 +1883,16 @@ mod test {
         fields[54] = String::from("item\\china\\weapon\\icon_spear.ddj");
         let item_data =
             ClientItemData::from_data(ItemData(HashMap::from([(7, ItemDataRow(fields))])));
-        let mut tray = [None; BUYBACK_TRAY_DEPTH];
-        tray[0] = Some(BuybackEntry {
-            ref_id: 7,
-            quantity: 1,
-        });
-        tray[3] = Some(BuybackEntry {
-            ref_id: 9,
-            quantity: 12,
-        });
+        let tray = [
+            BuybackEntry {
+                ref_id: 7,
+                quantity: 1,
+            },
+            BuybackEntry {
+                ref_id: 9,
+                quantity: 12,
+            },
+        ];
 
         let art = buyback_tray_art(&tray, &item_data);
         assert_eq!(
@@ -1906,16 +1904,14 @@ mod test {
                 count: None,
             })
         );
-        assert_eq!(art[1], None);
-        assert_eq!(art[2], None);
         // ref id 9 is not in itemdata: occupied, but no picture
         assert_eq!(
-            art[3],
+            art[1],
             Some(BuybackSlotArt {
                 icon: None,
                 count: Some(String::from("12")),
             })
         );
-        assert_eq!(art[4], None);
+        assert_eq!(art[2..], [None, None, None]);
     }
 }

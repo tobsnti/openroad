@@ -28,7 +28,7 @@ use sro_macro_derive::*;
 /// The pseudo inventory slot gold pickups report (skrillax `GOLD_SLOT`).
 pub const INVENTORY_SLOT_GOLD: u8 = 0xFE;
 
-/// A sell ack's `slot_buyback` when the sold item cannot be bought back
+/// A sell ack's buy-back number when the sold item cannot be bought back
 /// (`docs/re/systems/npc-shop.md` §3).
 pub const BUYBACK_SLOT_NONE: u8 = 0xFF;
 
@@ -862,7 +862,7 @@ pub enum InventoryOperationResult {
     /// [`Self::buy`]. Kept as bytes; three captured vSRO buys show the shape.
     Buy { tail: Bytes },
     /// Op 9 — a store sell succeeded. EXPERIMENTAL: kept raw (shape
-    /// `slot u8, quantity u16, npc_model u32, slot_buyback u8`, see
+    /// `slot u8, quantity u16, npc u32, number u8`, see
     /// [`Self::sold`] / [`Self::sold_buyback`]) until captures pin the rest.
     Sell { tail: Bytes },
     /// Op 34 — a store buyback succeeded: the tray slot `slot_buyback` came
@@ -1050,12 +1050,14 @@ impl InventoryOperationResult {
         Some((tail[0], u16::from_le_bytes(tail[1..3].try_into().unwrap())))
     }
 
-    /// The sell ack's trailing `npc_model u32, slot_buyback u8` — the shop
-    /// the item went to and the buyback-tray index it landed in
-    /// (`docs/re/systems/npc-shop.md` §3, xBot `PacketParser.cs:1857-1888`;
-    /// confirmed by `packet_dump/0xb034.log` line `01091b0100d700000001`).
-    /// [`BUYBACK_SLOT_NONE`] means the item cannot be bought back. `None`
-    /// when the tail is absent (older/shorter acks stay tolerated).
+    /// The sell ack's trailing `npc u32, number u8`: the shop the item went to,
+    /// and how many stacks can be bought back now, this one the last of them.
+    /// The first sale of a session was answered with 1
+    /// (`packet_dump/0xb034.log`, `01091b0100d700000001`)
+    /// `[V capture, peer vSRO]`; the number stays at 5 once the list is full
+    /// `[F OpenVSRO, e404152d5]`. [`BUYBACK_SLOT_NONE`] means the item cannot be
+    /// bought back. `None` when the tail is absent (older/shorter acks stay
+    /// tolerated).
     pub fn sold_buyback(&self) -> Option<(u32, u8)> {
         let InventoryOperationResult::Sell { tail } = self else {
             return None;
@@ -1978,7 +1980,7 @@ mod tests {
     }
 
     #[test]
-    fn sell_ack_tail_is_npc_model_and_buyback_slot() {
+    fn sell_ack_tail_is_npc_and_buyback_number() {
         // real capture, packet_dump/0xb034.log: 01 09 1b 0100 d7000000 01
         let bytes =
             Bytes::from_static(&[0x01, 0x09, 0x1b, 0x01, 0x00, 0xd7, 0x00, 0x00, 0x00, 0x01]);
@@ -1989,7 +1991,7 @@ mod tests {
         let back: Bytes = response.into();
         assert_eq!(back, bytes);
 
-        // short (pre-tail) acks keep working and report no buyback slot
+        // short (pre-tail) acks keep working and report no buyback number
         let short = Bytes::from_static(&[0x01, 0x09, 14, 2, 0]);
         let op = InventoryOperationResponse::try_from(short)
             .unwrap()
