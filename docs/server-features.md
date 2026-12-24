@@ -310,6 +310,23 @@ where its rider is.
   `world.mover(uid)`: the mount, or the character itself.
 - `movement::api::update_speeds` follows a change of the mount.
 
+## Using an item
+
+`server/src/features/inventory/use_item.rs` answers 0x704C and takes one from the stack. What
+the item does is up to the module that has items of its TypeIDs:
+
+```rust
+r.item_use((3, 3, 1, 1), may, used);
+// may:  fn(&World, uid: u32, ref_id: u32) -> Result<(), u16>
+// used: fn(&mut World, uid: u32, ref_id: u32)
+```
+
+- `may` says whether the character can use it now. Otherwise its client is told the code, and
+  the item stays.
+- `used` is called after the answers, when the character has one less.
+- Every kind has one module. An item of a kind that no module has cannot be used. Only return
+  scrolls are used by the inventory itself, because they start working before the answer.
+
 ## Asking another player
 
 Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer
