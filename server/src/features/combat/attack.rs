@@ -34,6 +34,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use super::damage;
 use crate::features::buff::api as buff;
 use crate::movement::approach;
 use crate::refdata::AttackSkill;
@@ -42,7 +43,7 @@ use crate::tick::{steps, Stage};
 use crate::values::weapon;
 use crate::walk::distance;
 use crate::world::{Reason, SessionId, World};
-use crate::{casting, damage, ground, monster, reward};
+use crate::{casting, ground, monster, reward};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Fighters>();

@@ -52,7 +52,7 @@ pub(crate) struct Values {
     /// Not truncated: the frame truncates it.
     pub phy_attack: (f32, f32),
     /// The physical attack before the weapon's mastery grows it, which a hit
-    /// takes whole and grows by its own skill's ([`crate::damage::hitter`]).
+    /// takes whole and grows by its own skill's (`features/combat/damage.rs`).
     pub phy_base: (f32, f32),
     pub mag_attack: (u32, u32),
     pub phy_defense: u16,

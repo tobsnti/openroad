@@ -12,8 +12,6 @@
 mod bag;
 mod casting;
 pub mod clock;
-pub mod combat;
-mod damage;
 mod features;
 mod filter;
 pub mod gateway;

@@ -27,7 +27,6 @@ fn register(r: &mut Registrar) {
     casting::register(r);
     chat::register(r);
     combat::register(r);
-    crate::combat::register(r);
     consignment::register(r);
     join::register(r);
     lobby::register(r);
