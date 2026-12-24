@@ -84,6 +84,9 @@ pub struct MonsterRef {
     pub parry: f32,
     /// Its BR, column 76: the chance in percent that it blocks a hit.
     pub block: i32,
+    /// Its HR and CHR, columns 77 and 78: what its own hits reckon with.
+    pub hit: f32,
+    pub critical: i32,
 }
 
 /// An attack as skilldata holds it: a weapon's basic attack, or a skill cast
@@ -419,6 +422,14 @@ impl RefData {
         attack(i32::try_from(id).ok()?, row, reach)
     }
 
+    /// What the monster model `ref_id` attacks with: its own skills that are
+    /// attacks, in the order of its row.
+    pub fn monster_attacks(&self, ref_id: u32) -> Vec<AttackSkill> {
+        let own = self.row(ref_id).into_iter();
+        let own = own.flat_map(|row| row.default_skills());
+        own.filter_map(|id| self.attack_skill(id, None)).collect()
+    }
+
     /// The imbue `id`: a cast skill of Activity 1 with `'att'` whose column
     /// 68 is 3 [V original server]. The
     /// user's skilldata has 553 of them.
@@ -573,6 +584,8 @@ fn monster(row: &CharacterDataRow) -> Option<MonsterRef> {
             .block_ratio()
             .and_then(|v| i32::try_from(v).ok())
             .unwrap_or(0),
+        hit: row.hit_ratio() as f32,
+        critical: i32::try_from(row.critical_ratio()).unwrap_or(0),
     })
 }
 

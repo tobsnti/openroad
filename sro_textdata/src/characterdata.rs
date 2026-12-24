@@ -85,7 +85,11 @@ pub struct CharacterDataRow {
     /// same value and converts it in exactly the shape
     /// [`CharacterDataRow::scale_factor`] copies.
     scale: f32,
-    #[row(skip = 3)]
+    /// RefObjCommon BCRadius(50): how far the body reaches from its centre, in
+    /// world units: 4 for every player model, 6 for MOB_CH_MANGNYANG.
+    #[row(skip = 1)]
+    radius: u32,
+    #[row(skip = 1)]
     resource_path: String,
     /// RefObjCommon AssocFileIcon_128 — the object's own 32x32 UI icon, the
     /// third of the `52-56 AssocFile{Obj,Drop,Icon,1,2}_128` run
@@ -120,7 +124,9 @@ pub struct CharacterDataRow {
     /// absorption in percent, parry ratio and block ratio, what a hit on the
     /// character reckons with; MD(72) and MAR(74) are the magical pair. Plain
     /// integers in all 13,685 rows of the user's data: MOB_CH_MANGNYANG 7 / 1 /
-    /// 27 / 0, and 939 of the 7,261 monster rows have a block ratio.
+    /// 27 / 0, and 939 of the 7,261 monster rows have a block ratio. HR(77) and
+    /// CHR(78) are its own: hit ratio, equal to ER in every monster row, and
+    /// critical ratio, 2 in 7,203 of them.
     #[row(skip = 4)]
     pd: u32,
     #[row(skip = 1)]
@@ -128,11 +134,12 @@ pub struct CharacterDataRow {
     #[row(skip = 1)]
     er: u32,
     br: u32,
+    hr: u32,
+    chr: u32,
     /// RefObjChar ExpToGive, the base of what killing the monster gives. For
     /// a normal monster it equals leveldata col 5 at its level (Mangnyang 24
     /// at 1, Yeoha 235 at 10, Chakji 470 at 20); col 80 is a packed value
     /// (0x14141414 for the Mangnyang), not EXP.
-    #[row(skip = 2)]
     exp_to_give: u32,
     /// RefObjChar KO_RecoverTime (col 82; Knockdown is col 81). Both map 1:1 onto go-sro
     /// `model/ref_char.go:13-36` (`… ExpToGive, Knockdown, KORecoveryTime, …`),
@@ -151,6 +158,11 @@ pub struct CharacterDataRow {
     /// trusting the column blindly — see there.
     #[row(skip = 2)]
     ko_recover_time: u32,
+    /// RefObjChar DefaultSkill_1 to _10 (83 to 92): the skills a monster has of
+    /// itself. All 12,623 entries of the 7,261 monster rows name a skilldata
+    /// row, without a gap from the first on: MOB_CH_MANGNYANG 160 and 161,
+    /// MSKILL_CH_MANGNYANG_ATTACK01 and 02.
+    default_skills: [u32; 10],
 }
 
 impl Deref for CharacterData {
@@ -313,6 +325,27 @@ impl CharacterDataRow {
     /// RefObjChar `BR` (col 76); always `Some`.
     pub fn block_ratio(&self) -> Option<u32> {
         Some(self.br)
+    }
+
+    /// RefObjCommon `BCRadius` (col 50).
+    pub fn radius(&self) -> u32 {
+        self.radius
+    }
+
+    /// RefObjChar `HR` (col 77).
+    pub fn hit_ratio(&self) -> u32 {
+        self.hr
+    }
+
+    /// RefObjChar `CHR` (col 78) in percent.
+    pub fn critical_ratio(&self) -> u32 {
+        self.chr
+    }
+
+    /// The skills a monster has of itself (RefObjChar `DefaultSkill_1` to
+    /// `_10`), by their skilldata ids.
+    pub fn default_skills(&self) -> impl Iterator<Item = u32> + '_ {
+        self.default_skills.iter().copied().filter(|id| *id != 0)
     }
 
     /// How long this body stays prone after a knockdown (RefObjChar
