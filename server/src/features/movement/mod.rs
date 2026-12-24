@@ -3,6 +3,8 @@
 
 pub(crate) mod api;
 mod ground;
+#[cfg(test)]
+mod tests;
 mod walking;
 
 use crate::registrar::Registrar;

@@ -1,6 +1,7 @@
 //! A world with characters in the game, for the tests of the modules.
 
 pub(crate) mod fight;
+pub(crate) mod gold;
 
 use std::sync::Arc;
 
