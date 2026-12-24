@@ -13,8 +13,8 @@ use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
 use crate::{
-    bag, chat, combat, consignment, death, join, lobby, movement, npc, progress, scroll, skills,
-    storage, teleport,
+    bag, chat, combat, consignment, death, join, lobby, movement, npc, progress, question, scroll,
+    skills, storage, teleport,
 };
 
 fn register(r: &mut Registrar) {
@@ -29,6 +29,7 @@ fn register(r: &mut Registrar) {
     movement::register(r);
     npc::register(r);
     progress::register(r);
+    question::register(r);
     scroll::register(r);
     skills::register(r);
     storage::register(r);

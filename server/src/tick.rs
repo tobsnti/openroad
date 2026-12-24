@@ -28,7 +28,8 @@ pub enum Stage {
     /// Items are picked up, and what time brings: items and bodies go,
     /// monsters come back.
     World,
-    /// What a character waits for: its scroll, its recovery, its logout.
+    /// What a character waits for: its scroll, its recovery, its logout, the
+    /// answer to its question.
     Timers,
     /// Monsters decide, every [`AI_STEPS`].
     Ai,

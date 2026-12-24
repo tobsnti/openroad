@@ -99,6 +99,30 @@ the character's unique id while `world.player(uid)` still has the character, and
 What the function changes of the character is stored with it. A session can also end on
 the way into the game, so the function has to take a unique id it does not know.
 
+## Asking another player
+
+Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer
+names neither the asker nor the kind, so `server/src/question.rs` keeps the open questions,
+and a feature asks with
+
+```rust
+question::ask(world, target, petition, ended)
+```
+
+- `petition` is what the target's client is sent: the kind, the asker's unique id, and for a
+  party its setup.
+- `ended` is a function of the feature, `fn(&mut World, Question, End)`. It is called once:
+  with the answer byte, with the client's refusal code, or after 30 s without an answer. What
+  a byte or a code means is the feature's: a founding takes any byte but 0 for a yes, a trade
+  only 1.
+- A character is asked one thing at a time. A second question gives `Err(2)`, the original's
+  code for the asker.
+- Until the end the asker is told nothing. Asker and target may both be gone by then:
+  `world.session_of` is `None` for one that logged out or teleported.
+- `question::busy_with(world, uid)` lists what keeps a character busy: the question it is
+  asked, and a founding or a trade it asks for. Who asks into its own party or guild stays
+  free.
+
 ## Tests
 
 A test needs no socket: it gives the world a frame with `World::receive`, lets time pass
