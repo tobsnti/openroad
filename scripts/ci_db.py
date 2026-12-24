@@ -65,7 +65,8 @@ def main() -> int:
             return 1
         return run.returncode
     finally:
-        docker("rm", "-f", NAME, check=False)
+        # The image keeps its data in a volume without a name, which stays behind without `-v`.
+        docker("rm", "-f", "-v", NAME, check=False)
 
 
 if __name__ == "__main__":
