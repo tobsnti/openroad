@@ -406,7 +406,8 @@ mod test {
             "1\t15\tMALL_ARCHEMY_ASTRAL\tPACKAGE_ITEM_ETC_ARCHEMY_MAGICSTONE_ASTRAL_01\t0\n",
             "1\t15\tPACKAGE_ITEM_ETC_ARCHEMY_MAGICSTONE_ASTRAL_01\tITEM_ETC_ARCHEMY_MAGICSTONE_ASTRAL\t0\t0\t1\n",
             "1\t15\tPACKAGE_ITEM_ETC_ARCHEMY_MAGICSTONE_ASTRAL_01\t2\t0\t2\n",
-        );
+        )
+        .unwrap();
         let shops = ClientShops::from_table(table);
         let goods = goods_of(&shops, "MALL_ARCHEMY");
         assert_eq!(goods.len(), 1);

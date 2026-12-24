@@ -2621,15 +2621,17 @@ fn potion_seller() -> RefData {
         160,
         &[&potion[..], &[(11, "1"), (12, "2"), (57, "1000")]].concat(),
     ));
-    refdata.add_shops([
-        "1\t15\t981\tGROUP_STORE_CH_POTION\tNPC_CH_POTION",
-        "1\t15\tGROUP_STORE_CH_POTION\tSTORE_CH_POTION",
-        "1\t15\tSTORE_CH_POTION\tSTORE_CH_POTION_GROUP1",
-        "1\t15\t1\tSTORE_CH_POTION_TAB1\tSTORE_CH_POTION_GROUP1\tSN_STORE_CH_POTION_TAB1",
-        "1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_ITEM_ETC_MP_POTION_01\t5",
-        "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\tITEM_ETC_MP_POTION_01\t0\t0\t0",
-        "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\t1\t0\t60",
-    ]);
+    refdata
+        .add_shops([
+            "1\t15\t981\tGROUP_STORE_CH_POTION\tNPC_CH_POTION",
+            "1\t15\tGROUP_STORE_CH_POTION\tSTORE_CH_POTION",
+            "1\t15\tSTORE_CH_POTION\tSTORE_CH_POTION_GROUP1",
+            "1\t15\t1\tSTORE_CH_POTION_TAB1\tSTORE_CH_POTION_GROUP1\tSN_STORE_CH_POTION_TAB1",
+            "1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_ITEM_ETC_MP_POTION_01\t5",
+            "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\tITEM_ETC_MP_POTION_01\t0\t0\t0",
+            "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\t1\t0\t60",
+        ])
+        .unwrap();
     refdata
 }
 

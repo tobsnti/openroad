@@ -338,7 +338,7 @@ impl AssetLoader for TextdataLoader {
                 &goods,
                 &scrap,
                 &prices,
-            )))
+            )?))
         } else if file_stem.starts_with("teleportdata") {
             // teleportdata.txt is the entry point; the link + building tables
             // ride along.

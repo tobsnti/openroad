@@ -204,7 +204,8 @@ impl RefData {
                 teleports[at] = decode_textdata(&std::fs::read(&path)?);
             }
         }
-        data.add_shops(shops.each_ref().map(String::as_str));
+        data.add_shops(shops.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
         data.add_teleports(teleports.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         Ok(data)
@@ -224,10 +225,11 @@ impl RefData {
     }
 
     /// The stores, from the seven tables of [`SHOP_FILES`] in that order.
-    pub fn add_shops(&mut self, tables: [&str; 7]) {
+    pub fn add_shops(&mut self, tables: [&str; 7]) -> Result<(), LoadError> {
         let [group, mapping_group, mapping_tab, tab, goods, scrap, prices] = tables;
         self.shops =
-            ShopTable::assemble(group, mapping_group, mapping_tab, tab, goods, scrap, prices);
+            ShopTable::assemble(group, mapping_group, mapping_tab, tab, goods, scrap, prices)?;
+        Ok(())
     }
 
     /// What NPC `npc`'s store sells for gold at tab `tab` (counted across its
@@ -653,7 +655,8 @@ mod tests {
             "1\t15\tPACKAGE_MP\t1\t0\t60\n\
              1\t15\tPACKAGE_RECIPE\t1\t0\t10\n\
              1\t15\tPACKAGE_SWORD\t1\t0\t890",
-        ]);
+        ])
+        .unwrap();
         let good = |item, price, per_piece| Good {
             item,
             price,
