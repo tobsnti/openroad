@@ -32,11 +32,11 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         return;
     }
     let data = world.refdata().monster(monster.ref_id);
-    if data.is_none_or(|data| data.walk_speed <= 0.0) {
+    let Some(speed) = data.map(|d| d.walk_speed).filter(|speed| *speed > 0.0) else {
         return;
-    }
+    };
     let to = wander_step(monster.position, monster.home, world.chance());
-    world.walk_monster(uid, to);
+    world.walk_monster(uid, to, speed);
     let rest = rest(world.chance());
     if let Some(monster) = world.monster_mut(uid) {
         monster.rest_until = now + rest;

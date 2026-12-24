@@ -311,11 +311,11 @@ impl World {
     }
 
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at
-    /// its walk speed; the clients that know it are told where (0xB021), as for
-    /// a character (4417 of 18164 monster moves carry no start position)
+    /// `speed`; the clients that know it are told where (0xB021), as for a
+    /// character (4417 of 18164 monster moves carry no start position)
     /// [V capture, peer vSRO]. False when there is no such monster, or it
     /// stands in a dungeon, whose coordinates are outside the region grid.
-    pub fn walk_monster(&mut self, uid: u32, to: Point) -> bool {
+    pub fn walk_monster(&mut self, uid: u32, to: Point, speed: f32) -> bool {
         let Some(monster) = self.monsters.get_mut(&uid) else {
             return false;
         };
@@ -324,7 +324,12 @@ impl World {
             return false;
         }
         let from = walk::in_world(at);
-        monster.walk = Some(Walk { from, to, steps: 0 });
+        monster.walk = Some(Walk {
+            from,
+            to,
+            speed,
+            steps: 0,
+        });
         self.walking.insert(uid);
         let (region, local) = walk::in_region(to);
         let answer = MovementResponse {
@@ -779,8 +784,7 @@ impl World {
         let mut crossed = Vec::new();
         for (uid, player) in &mut self.players {
             let region = player.character.position.region;
-            let at = &mut player.character.position;
-            walk::advance(&mut player.walk, player.run_speed, at);
+            walk::advance(&mut player.walk, &mut player.character.position);
             if player.character.position.region != region {
                 crossed.push(*uid);
             }
@@ -794,9 +798,7 @@ impl World {
                 return false;
             };
             let from = monster.position.region;
-            let data = self.refdata.monster(monster.ref_id);
-            let speed = data.map_or(0.0, |d| d.walk_speed);
-            walk::advance(&mut monster.walk, speed, &mut monster.position);
+            walk::advance(&mut monster.walk, &mut monster.position);
             if monster.position.region != from {
                 crossed.push((*uid, from));
             }

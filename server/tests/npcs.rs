@@ -565,7 +565,7 @@ fn a_monster_walks_at_its_walk_speed_and_is_seen_walking() {
         y: 0.0,
         z: f32::from(sz) * REGION_SIZE + 1400.0,
     };
-    assert!(world.walk_monster(mangnyang, to));
+    assert!(world.walk_monster(mangnyang, to, 8.0));
     let told = MovementResponse {
         unique_id: mangnyang,
         has_destination: true,
@@ -613,7 +613,7 @@ fn a_monster_walking_into_sight_comes_alone_and_walking() {
     };
     // What the hero was sent about this monster; the others near it wander.
     let walk = |world: &mut World, to| {
-        assert!(world.walk_monster(far, to));
+        assert!(world.walk_monster(far, to, 8.0));
         while world.monster(far).unwrap().walk.is_some() {
             world.step();
         }

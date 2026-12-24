@@ -74,7 +74,7 @@ fn a_monster_that_walked_out_of_sight_walks_back_in() {
         z: 100.0,
         heading: 0,
     };
-    assert!(world.walk_monster(edge, in_world(out)));
+    assert!(world.walk_monster(edge, in_world(out), 8.0));
     while world.monster(edge).unwrap().walk.is_some() {
         world.step();
     }

@@ -7,12 +7,13 @@ use packets::region::{region_id, sector, REGION_SIZE};
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
 
-/// A walk in world coordinates: from where, to where, and the steps it has
-/// taken so far.
+/// A walk in world coordinates: from where, to where, how fast in world units
+/// per second, and the steps it has taken so far.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walk {
     pub from: Point,
     pub to: Point,
+    pub speed: f32,
     pub steps: u32,
 }
 
@@ -25,12 +26,11 @@ pub struct Point {
     pub z: f32,
 }
 
-/// One step along `walk` at `speed` world units per second, for a character
-/// or a monster: `at` moves, and the walk ends at its target. The position
-/// follows from the steps the walk has taken, not from adding up per-step
-/// moves, so the float error does not grow with the walk. Within a millionth
-/// of a unit of the target counts as there.
-pub(crate) fn advance(walk: &mut Option<Walk>, speed: f32, at: &mut Position) {
+/// One step along `walk`, for a character or a monster: `at` moves, and the
+/// walk ends at its target. The position follows from the steps the walk has
+/// taken, not from adding up per-step moves, so the float error does not grow
+/// with the walk. Within a millionth of a unit of the target counts as there.
+pub(crate) fn advance(walk: &mut Option<Walk>, at: &mut Position) {
     let Some(w) = walk else {
         return;
     };
@@ -38,7 +38,7 @@ pub(crate) fn advance(walk: &mut Option<Walk>, speed: f32, at: &mut Position) {
     let (from, to) = (w.from, w.to);
     let (dx, dy, dz) = (to.x - from.x, to.y - from.y, to.z - from.z);
     let length = f64::from(dx).hypot(f64::from(dz));
-    let covered = f64::from(w.steps) * f64::from(speed) / STEPS_PER_SECOND as f64;
+    let covered = f64::from(w.steps) * f64::from(w.speed) / STEPS_PER_SECOND as f64;
     let now = if covered + 1e-6 >= length {
         *walk = None;
         to
