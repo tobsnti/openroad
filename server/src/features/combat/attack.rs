@@ -20,9 +20,9 @@
 //! follows that the client did not ask for (7 of 7 casts) [V capture, peer
 //! vSRO].
 //!
-//! The attacker first walks into reach. The monster stands while it is
-//! attacked and does not hit back yet (decision 0020, E4); what a hit deals is
-//! [`damage`]'s.
+//! The attacker first walks into reach. What a hit deals is [`damage`]'s, and
+//! what a monster does about it is its own business: it is told of its hurt
+//! ([`Registrar::on_hurt`]).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -256,21 +256,15 @@ fn start(
 
 /// Each step: every attack whose swing has ended swings again, walks on into
 /// reach, takes up the waiting request, or ends with its target's death; a
-/// cast lands its hits when they are due, and casts its chain's next step. The
-/// monster it is aimed at takes no wander step meanwhile. Then who is to pick
-/// an item up and does not attack goes for it, until it has the item or the
-/// item is gone (`02 00`).
+/// cast lands its hits when they are due, and casts its chain's next step. Then
+/// who is to pick an item up and does not attack goes for it, until it has the
+/// item or the item is gone (`02 00`).
 fn step(world: &mut World) {
     let fighters = world.state::<Fighters>().0.iter();
     let attackers = fighters.filter(|(_, f)| f.attack.is_some());
     let attackers: Vec<u32> = attackers.map(|(uid, _)| *uid).collect();
     for uid in attackers {
         attack(world, uid);
-        let next = world.steps() + 1;
-        let target = fighter(world, uid).attack.map(|a| a.target);
-        if let Some(monster) = target.and_then(|target| world.monster_mut(target)) {
-            monster.rest_until = monster.rest_until.max(next);
-        }
     }
     let fighters = world.state::<Fighters>().0.iter();
     let pickers = fighters.filter(|(_, f)| f.attack.is_none());

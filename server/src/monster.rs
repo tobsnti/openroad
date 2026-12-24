@@ -10,6 +10,7 @@ use std::ops::RangeInclusive;
 use bytes::{BufMut, BytesMut};
 use packets::agent::character_data::{EntityMovement, EntityState};
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
+use packets::agent::ingame::{MOTION_STATE_RUN, MOTION_STATE_WALK};
 use packets::agent::prelude::SelectEntityResponse;
 
 use crate::refdata::MonsterRef;
@@ -25,8 +26,9 @@ pub struct Monster {
     pub walk: Option<Walk>,
     /// Where it was placed; it wanders around it.
     pub home: Position,
-    /// The step from which it may start its next wander step. An attack on it
-    /// moves that on, so it stands while it is attacked.
+    /// Whether it runs where it goes, as it does in a fight.
+    pub running: bool,
+    /// The step from which it may start its next wander step.
     pub rest_until: u64,
     /// The players that hurt it and their damage, in the order of their first
     /// hit; each gains for its share when it dies ([`crate::reward`]).
@@ -65,13 +67,19 @@ const OPTIONS: [u8; 1] = [0x05];
 /// records but the champions, which the server makes from normal ones at run
 /// time), Hwan speed 100, no buffs, no name, and interaction flag 2 with its
 /// option. Standing, it faces its heading; `npcpos.txt` has none, so it is 0
-/// [U]. Walking, it carries its destination with movement type 0, as 3405 of
-/// the 3443 walking records do.
+/// [U]. On its way, it carries its destination, with movement type 0 and
+/// motion state 2 when it walks and 1 and 3 when it runs (438 of 438 and 18 of
+/// 18 in 0x3015).
 pub(crate) fn entity(uid: u32, monster: &Monster, data: MonsterRef) -> SpawnedEntity {
+    let motion_state = match monster.walk {
+        None => 0,
+        Some(_) if monster.running => MOTION_STATE_RUN,
+        Some(_) => MOTION_STATE_WALK,
+    };
     let movement = match monster.walk.map(|walk| in_region(walk.to)) {
         Some((region, to)) => EntityMovement {
             has_destination: true,
-            move_type: 0,
+            move_type: u8::from(monster.running),
             dest_region: Some(region),
             dest_x: Some(to.x as i32),
             dest_y: Some(to.y as i32),
@@ -90,7 +98,7 @@ pub(crate) fn entity(uid: u32, monster: &Monster, data: MonsterRef) -> SpawnedEn
         state: Some(EntityState {
             life_state: 1,
             unk: 0,
-            motion_state: 0,
+            motion_state,
             body_state: 0,
             walk_speed: data.walk_speed,
             run_speed: data.run_speed,

@@ -14,12 +14,25 @@ use crate::world::{SessionId, World};
 const COLUMNS: [usize; 10] = [1, 15, 46, 47, 57, 59, 71, 73, 75, 79];
 
 /// MOB_CH_MANGNYANG, a normal monster, and MOB_CH_TIGERWOMAN, a unique one.
+/// Without the skills of their rows they do not fight back.
 const MONSTERS: [[&str; 10]; 2] = [
     ["1933", "0", "8", "22", "1", "54", "7", "1", "27", "24"],
     [
         "1954", "3", "20", "90", "20", "598720", "42", "20", "65", "451200",
     ],
 ];
+
+/// The Mangnyang's two attacks (`skilldata_5000.txt`), by the arguments of
+/// their `'att'` and `'mc'`: one hit of 200 % and two of 100 %.
+const BITES: [(&str, &str, &str, &str); 2] =
+    [("160", "2400", "200", "1"), ("161", "2500", "100", "2")];
+
+/// A row of characterdata for a monster of [`MONSTERS`], with `more` columns.
+fn monster_row(values: [&str; 10], more: &[(usize, &str)]) -> String {
+    let kind = [(9, "1"), (10, "2"), (11, "1"), (12, "1")];
+    let values: Vec<_> = COLUMNS.into_iter().zip(values).collect();
+    row(105, &[&kind[..], &values[..], more].concat())
+}
 
 /// The sword of the bench (`itemdata_5000.txt:1683`), with its attack and CHR.
 const SWORD: u32 = 3632;
@@ -30,11 +43,7 @@ const SWORD: u32 = 3632;
 pub(crate) fn arena(npcpos: &str) -> RefData {
     let mut refdata = RefData::default();
     for values in MONSTERS {
-        let kind = [(9, "1"), (10, "2"), (11, "1"), (12, "1")];
-        let values: Vec<_> = COLUMNS.into_iter().zip(values).collect();
-        refdata
-            .add_characters(&row(105, &[&kind[..], &values[..]].concat()))
-            .unwrap();
+        refdata.add_characters(&monster_row(values, &[])).unwrap();
     }
     refdata.add_npcs(npcpos).unwrap();
     let kind = [(1, "3632"), (9, "3"), (10, "1"), (11, "6"), (12, "2")];
@@ -55,6 +64,26 @@ pub(crate) fn arena(npcpos: &str) -> RefData {
     let params: Vec<_> = (69..).zip(params).collect();
     let base = row(119, &[&base[..], &times[..], &params[..]].concat());
     refdata.add_skills(&base).unwrap();
+    refdata
+}
+
+/// [`arena`] with a Mangnyang that fights back: with the radius, HR and CHR of
+/// its row and its attacks, whose hits land `casting` ms after the blow.
+pub(crate) fn lair(npcpos: &str, casting: &str) -> RefData {
+    let mut refdata = arena(npcpos);
+    let own = [(50, "6"), (77, "27"), (78, "2"), (83, "160"), (84, "161")];
+    let mangnyang = monster_row(MONSTERS[0], &own);
+    refdata.add_characters(&mangnyang).unwrap();
+    for (id, duration, percent, hits) in BITES {
+        let times = [(12, casting), (13, duration), (14, "3000")];
+        let kind = [(1, id), (8, "2"), (21, "10"), (66, "100"), (67, "80")];
+        let params = [
+            "6386804", "5", percent, "17", "19", "100", "28003", "2", hits,
+        ];
+        let params: Vec<_> = (69..).zip(params).collect();
+        let bite = row(119, &[&kind[..], &times[..], &params[..]].concat());
+        refdata.add_skills(&bite).unwrap();
+    }
     refdata
 }
 

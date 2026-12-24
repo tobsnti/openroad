@@ -644,6 +644,7 @@ fn a_monster_walking_into_sight_comes_alone_and_walking() {
     };
     let read = (entity.unique_id, entity.movement, tail);
     assert_eq!(read, (far, Some(walking), SingleTail::Figure(4)));
+    assert_eq!(entity.state.unwrap().motion_state, 2);
     // Walking out, the hero is told where it goes, then sees it taken back.
     let seen = walk(world, point(REGION + 2, 100.0));
     let codes: Vec<u16> = seen.iter().map(|f| f.0).collect();

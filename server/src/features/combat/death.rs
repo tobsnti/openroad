@@ -79,6 +79,15 @@ fn state(uid: u32, kind: u8, value: u8) -> Packet {
     })
 }
 
+/// Whether a monster may attack character `uid`: it is in the game, alive and
+/// not untouchable [F OpenVSRO, e404152d5].
+pub(crate) fn attackable(world: &World, uid: u32) -> bool {
+    let player = world.player(uid).filter(|p| !p.dead);
+    let phase = player.and_then(|p| world.phase(p.session));
+    let untouchable = &world.state::<Risen>().untouchable;
+    matches!(phase, Some(Phase::Game { .. })) && !untouchable.contains_key(&uid)
+}
+
 /// Player `uid`, in the game and alive, dies (the admin's `kill`), without
 /// an EXP penalty: its formula comes with arc 2b. It keeps where it died
 /// (kind 5 of 0x705A): the original writes that point [V original server];

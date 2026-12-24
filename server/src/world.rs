@@ -305,6 +305,7 @@ impl World {
             hp,
             walk: None,
             home: position,
+            running: false,
             rest_until: self.step + monster::rest(&mut self.chance),
             hurt_by: Vec::new(),
         };
