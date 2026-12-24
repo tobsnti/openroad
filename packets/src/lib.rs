@@ -524,10 +524,8 @@ packets! {
     0xB062 => PartyInviteResponse { s2c },
     0xB06D => PartyMatchJoinAck { s2c },
 
-    // Player exchange / trade (see agent/exchange.rs,
-    // docs/net-exchange-0x3085.md). Spec-derived: no packet_dump exists yet.
-    // The own-side staging half rides 0x7034/0xB034 sub-ops 4/5/13, still
-    // missing from InventoryOperationRequest/Response.
+    // Player exchange / trade (see agent/exchange.rs). Staging an item or gold
+    // rides 0x7034/0xB034, sub-ops 4, 5 and 13.
     0x3085 => ExchangeStarted { s2c },
     0x3086 => ExchangePlayerConfirmed { s2c },
     0x3087 => ExchangeCompleted { s2c },
