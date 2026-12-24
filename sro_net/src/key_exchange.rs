@@ -1,7 +1,7 @@
 //! The arithmetic of the security handshake, the same for both roles: the
 //! Diffie-Hellman modpow, the handshake key, the challenge each side signs,
 //! and the transform that turns them into Blowfish keys. The exchange itself
-//! (who sends what, and when) lives with each role.
+//! (who sends what, and when) is [`crate::handshake`].
 
 use bytes::{Bytes, BytesMut};
 

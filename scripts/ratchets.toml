@@ -85,13 +85,14 @@ ziel = 0
 herkunft = "B2-architektur B1 (18 Handler mit Laufzeit-Typpruefung); KONZEPT/07 7.3.2 Nr. 7"
 pflanze = { datei = "server/src/x.rs", zeile = 'unreachable!("0x7001 decodes to X");' }
 
-# Two state machines for the same handshake: the client's and the server's.
+# Files that implement the handshake. Both roles belong in one, `sro_net`'s.
 [[ratsche]]
 name = "handshake_automaten"
 gruppe = "draht"
 glob = ["client/**/*.rs", "server/**/*.rs", "sro_net/**/*.rs"]
 regex = 'pub enum Handshake(?:Error)?\b'
 bis_testmodul = true
+je_datei = true
 grenze = 2
 ziel = 1
 herkunft = "A4 §7 D3; PLAN M0.9"
