@@ -316,8 +316,8 @@ pub(crate) fn carries_credentials(opcode: u16) -> bool {
 /// including the two that carry the password, so the account password ended up
 /// in terminal scrollback and in anything pasted from it
 /// (`docs/re/ui/scene-intro-autologin.md` §Security). Those two frames are
-/// summarised instead of dumped; the on-disk `packet_dump/` is unaffected,
-/// since offline payload analysis is its whole point.
+/// summarised instead of dumped; the on-disk `packet_dump/` withholds their
+/// body too.
 fn outbound_trace_line(frame: &SilkroadFrame) -> String {
     match frame_opcode(frame) {
         Some(opcode) if carries_credentials(opcode) => {
