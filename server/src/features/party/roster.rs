@@ -1,10 +1,9 @@
-//! Who is in which party: coming in, going out, and what the members are told
-//! of it.
+//! Who is in which party, and what the members are told of it.
 
 use std::collections::BTreeMap;
 
 use packets::agent::party::{
-    PartyCreateResponse, PartyData, PartyJoinResponse, PartyMemberCore, PartyUpdate,
+    PartyCreateResponse, PartyData, PartyJoinResponse, PartyMemberCore, PartySetup, PartyUpdate,
 };
 use packets::Packet;
 
@@ -14,7 +13,7 @@ use crate::world::{SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Parties>();
-    r.on_leave(left_the_world);
+    r.on_leave(gone);
 }
 
 /// The parties by their number, which counts up from 1 as the original's
@@ -25,8 +24,8 @@ struct Parties {
     open: BTreeMap<u32, Party>,
 }
 
-struct Party {
-    setup: u8,
+pub(super) struct Party {
+    pub setup: PartySetup,
     /// The leader first, then in the order they came.
     members: Vec<Member>,
 }
@@ -38,20 +37,43 @@ struct Member {
     record: PartyMemberCore,
 }
 
-// The kinds of 0x3864 [F OpenVSRO, 3fd41c714] [V capture, peer vSRO].
+// The kinds of 0x3864 [F OpenVSRO, 3fd41c714]; the first three
+// [V capture, peer vSRO].
 const DISSOLVED: u8 = 1;
 const CAME: u8 = 2;
+const WENT: u8 = 3;
+const NEW_LEADER: u8 = 9;
 
 /// The u16 of a dissolution, in both captured ones [V capture, peer vSRO];
 /// [F OpenVSRO, 3fd41c714] names 0x2C0B. The client shows the same for either.
 const DISSOLVED_CODE: u16 = 0x000B;
 
-/// The number of the party the character `uid` is in.
-pub(super) fn party_of(world: &World, uid: u32) -> Option<u32> {
+/// Why a member goes, as 0x3864 type 3 says it [F OpenVSRO, 3fd41c714]; the
+/// first two [V capture, peer vSRO].
+#[derive(Clone, Copy)]
+pub(super) enum Why {
+    SessionEnded = 1,
+    Left = 2,
+    Expelled = 4,
+}
+
+/// The number of the party the character `uid` is in, and its place in it: 0
+/// is the leader's.
+pub(super) fn party_of(world: &World, uid: u32) -> Option<(u32, usize)> {
     let character = world.player(uid)?.character.id;
     let mut open = world.state::<Parties>().open.iter();
-    open.find(|(_, party)| party.members.iter().any(|m| m.character == character))
-        .map(|(number, _)| *number)
+    open.find_map(|(number, party)| {
+        let place = party
+            .members
+            .iter()
+            .position(|m| m.character == character)?;
+        Some((*number, place))
+    })
+}
+
+/// The party with the number `number`, which [`party_of`] gave.
+pub(super) fn party(world: &World, number: u32) -> &Party {
+    &world.state::<Parties>().open[&number]
 }
 
 /// Founds a party of `leader` and `member`, both in the game. They are told
@@ -71,7 +93,7 @@ pub(super) fn found(world: &mut World, leader: u32, member: u32, setup: u8) {
     parties.last += 1;
     let number = parties.last;
     let party = Party {
-        setup,
+        setup: PartySetup(setup),
         members: vec![first],
     };
     let roster = party.roster(number);
@@ -81,10 +103,10 @@ pub(super) fn found(world: &mut World, leader: u32, member: u32, setup: u8) {
     join(world, number, member);
 }
 
-/// The character `uid`, in the game, comes into the party `number`: it is
-/// told its own JID (0xB067), the members its record (0x3864 type 2), and it
-/// the whole roster (0x3065) [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 8
-/// of 8].
+/// The character `uid`, in the game, comes into the party `number`. It is told
+/// its own JID (0xB067), the members its record (0x3864 type 2), and it the
+/// whole roster (0x3065) [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 8 of
+/// 8].
 pub(super) fn join(world: &mut World, number: u32, uid: u32) {
     let Some((session, member)) = coming(world, uid) else {
         return;
@@ -100,9 +122,7 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
     };
     world.send(session, Packet::PartyJoinResponse(joined));
     tell(world, number, came);
-    let Some(party) = world.state_mut::<Parties>().open.get_mut(&number) else {
-        return;
-    };
+    let party = party_mut(world, number);
     party.members.push(member);
     let roster = party.roster(number);
     world.send(session, roster);
@@ -118,36 +138,66 @@ fn coming(world: &World, uid: u32) -> Option<(SessionId, Member)> {
     Some((player.session, member))
 }
 
-/// A character leaves the world. By a teleport it stays a member; when its
-/// session ends, it leaves its party, and a party of two is dissolved
-/// [F OpenVSRO, 3fd41c714].
-fn left_the_world(world: &mut World, uid: u32) {
-    if world.session_of(uid).is_some() {
+/// The member at `place` goes out of the party `number`, and all members hear
+/// it, that one too. Of two no party is left. Where the leader goes, the next
+/// in the list leads [F OpenVSRO, 3fd41c714].
+pub(super) fn leave(world: &mut World, number: u32, place: usize, why: Why) {
+    let members = &party(world, number).members;
+    if members.len() <= 2 {
+        tell(world, number, dissolved());
+        world.state_mut::<Parties>().open.remove(&number);
         return;
     }
-    if let Some(number) = party_of(world, uid) {
-        let dissolved = PartyUpdate {
-            dismiss_reason: Some(DISSOLVED_CODE),
-            ..update(DISSOLVED)
+    let went = PartyUpdate {
+        member_id: members[place].record.member_id,
+        removal_code: Some(why as u8),
+        ..update(WENT)
+    };
+    tell(world, number, went);
+    let party = party_mut(world, number);
+    party.members.remove(place);
+    if place == 0 {
+        let leads = PartyUpdate {
+            type9_tail: party.leader(),
+            ..update(NEW_LEADER)
         };
-        tell(world, number, dissolved);
-        world.state_mut::<Parties>().open.remove(&number);
+        tell(world, number, leads);
     }
 }
 
-/// Sends `update` to the members of party `number` that are in the game. One
-/// that teleports is left out: its client takes no frame ([`crate::teleport`]).
-fn tell(world: &mut World, number: u32, update: PartyUpdate) {
-    let Some(party) = world.state::<Parties>().open.get(&number) else {
+/// A character leaves the world. A member that teleports stays one; a member
+/// whose session ends goes out of its party.
+fn gone(world: &mut World, uid: u32) {
+    if world.session_of(uid).is_some() {
         return;
-    };
-    let member = |id| party.members.iter().any(|m| m.character == id);
+    }
+    if let Some((number, place)) = party_of(world, uid) {
+        leave(world, number, place, Why::SessionEnded);
+    }
+}
+
+/// Sends `update` to the members of the party `number` that are in the game;
+/// the client of one that teleports takes no frame ([`crate::join`]).
+fn tell(world: &mut World, number: u32, update: PartyUpdate) {
+    let members = &party(world, number).members;
     let present: Vec<SessionId> = world
         .players()
-        .filter(|(_, player)| member(player.character.id))
-        .map(|(_, player)| player.session)
+        .filter(|(_, p)| members.iter().any(|m| m.character == p.character.id))
+        .map(|(_, p)| p.session)
         .collect();
     world.broadcast(&present, Packet::PartyUpdate(update));
+}
+
+fn party_mut(world: &mut World, number: u32) -> &mut Party {
+    let open = &mut world.state_mut::<Parties>().open;
+    open.get_mut(&number).expect("the party is open")
+}
+
+fn dissolved() -> PartyUpdate {
+    PartyUpdate {
+        dismiss_reason: Some(DISSOLVED_CODE),
+        ..update(DISSOLVED)
+    }
 }
 
 /// An 0x3864 of `kind` without its tail.
@@ -164,6 +214,21 @@ fn update(kind: u8) -> PartyUpdate {
 }
 
 impl Party {
+    pub fn is_full(&self) -> bool {
+        self.members.len() >= usize::from(self.setup.capacity())
+    }
+
+    /// The place of the member with the JID `jid`.
+    pub fn place(&self, jid: u32) -> Option<usize> {
+        let mut members = self.members.iter();
+        members.position(|m| m.record.member_id == Some(jid))
+    }
+
+    /// The leader's JID.
+    fn leader(&self) -> Option<u32> {
+        self.members[0].record.member_id
+    }
+
     /// The whole party (0x3065): its number, the leader's JID, the setup and
     /// every member's record.
     fn roster(&self, number: u32) -> Packet {
@@ -171,8 +236,8 @@ impl Party {
         Packet::PartyData(PartyData {
             presence: 0xFF,
             party_number: number,
-            master_join_id: members.first().and_then(|leader| leader.member_id),
-            setup: Some(self.setup),
+            master_join_id: self.leader(),
+            setup: Some(self.setup.0),
             member_count: Some(members.len() as u8),
             members,
         })
