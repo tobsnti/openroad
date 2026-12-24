@@ -249,7 +249,7 @@ fn answer(command: &str, running: &Running) -> Value {
             let (Some(Ok(uid)), None) = (args.next(), args.next()) else {
                 return json!({"ok": false, "error": "usage: kill <uid>"});
             };
-            match running.act(move |world| server::death::kill(world, uid)) {
+            match running.act(move |world| server::kill(world, uid)) {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "no such living player in the game"}),
             }

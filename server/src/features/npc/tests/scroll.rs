@@ -6,6 +6,7 @@ use packets::agent::ingame::{LogoutRequest, TeleportRequest, LOGOUT_MODE_EXIT};
 use packets::agent::prelude::ItemUseRequest;
 use packets::Packet;
 
+use crate::features::combat::api::kill;
 use crate::features::testing::{character, frames, model_row, opcodes, send, shard, steps};
 use crate::refdata::RefData;
 use crate::store::{Character, Item, Position};
@@ -189,7 +190,7 @@ fn the_cast_gauges_cancel_stops_the_scroll() {
 fn a_death_stops_the_scroll() {
     let (mut world, s, uid) = entered();
     use_scroll(&mut world, s);
-    assert!(crate::death::kill(&mut world, uid));
+    assert!(kill(&mut world, uid));
     frames(&mut world, s);
     steps(&mut world, 900);
     assert!(!opcodes(&frames(&mut world, s)).contains(&0x34B5));

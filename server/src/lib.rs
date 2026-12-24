@@ -13,7 +13,6 @@ mod bag;
 pub mod clock;
 pub mod combat;
 mod damage;
-pub mod death;
 mod features;
 pub mod gateway;
 pub mod ground;
@@ -25,7 +24,6 @@ pub mod outbox;
 pub mod pg_store;
 pub mod placed;
 mod question;
-mod recovery;
 pub mod refdata;
 mod registrar;
 mod reward;
@@ -41,5 +39,6 @@ pub mod wirelog;
 pub mod world;
 
 /// What the program needs of the features for its admin commands and fixtures.
+pub use features::combat::api::kill;
 pub use features::npc::api::{start_teleport, FIRST_RETURN_POINT};
 pub use features::progress::api::grant_exp;

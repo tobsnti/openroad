@@ -88,14 +88,14 @@ pub struct Player {
     /// The item on the ground the character is to pick up; while it attacks,
     /// the pickup waits behind the running swing.
     pub pickup: Option<u32>,
-    /// The character died and has not risen ([`crate::death`]). The original
+    /// The character died and has not risen ([`crate::kill`]). The original
     /// keeps this apart from HP: a character enters the world alive, with HP
     /// 0 too (atlas 8.12b) [V original server].
     pub dead: bool,
     /// The step its working return scroll takes it to the return point.
     pub scroll_due: Option<u64>,
     /// The step its own one-second timer started, the step it joined
-    /// ([`crate::recovery`], [`World::beat_after`]).
+    /// ([`World::beat_after`]).
     pub beat: u64,
     /// Each skill's critical counter in this session ([`crate::damage::comes_up`]);
     /// that it starts anew with each session is [S].

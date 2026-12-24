@@ -3,13 +3,14 @@
 
 use std::sync::Arc;
 
+use crate::features::combat::api::kill;
+use crate::refdata::RefData;
+use crate::store::{login, Character, MemoryStore, Position, Store};
+use crate::world::{Event, Phase, Reason, SessionId, World};
 use bytes::Bytes;
 use packets::agent::ingame::{CharacterStatsUpdate, GetUpRequest};
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
 use packets::Packet;
-use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Store};
-use server::world::{Event, Phase, Reason, SessionId, World};
 
 /// Jangan's gate (`teleportdata.txt:1`): the return point, arrival at
 /// (969, 0, 1369) in region 25000.
@@ -138,7 +139,7 @@ fn of(uid: u32, rest: &[u8]) -> Vec<u8> {
 #[test]
 fn a_killed_character_dies_as_on_the_vsro_server() {
     let (mut world, a, b, hero) = entered();
-    assert!(server::death::kill(&mut world, hero));
+    assert!(kill(&mut world, hero));
     let states = [(0x30BF, of(hero, &[8, 0])), (0x30BF, of(hero, &[0, 2]))];
     let died = [
         vec![(0x3011, vec![4])],
@@ -149,7 +150,7 @@ fn a_killed_character_dies_as_on_the_vsro_server() {
     assert_eq!(frames(&mut world, a), died.concat());
     assert_eq!(frames(&mut world, b), states);
     assert_eq!(world.player(hero).unwrap().character.hp, 0);
-    assert!(!server::death::kill(&mut world, hero));
+    assert!(!kill(&mut world, hero));
 }
 
 /// The dead keep where they died, which kind 5 of 0x705A goes back to; the
@@ -158,7 +159,7 @@ fn a_killed_character_dies_as_on_the_vsro_server() {
 fn a_death_keeps_where_the_character_died() {
     let (mut world, _, _, hero) = entered();
     let stood = world.player(hero).unwrap().character.position;
-    assert!(server::death::kill(&mut world, hero));
+    assert!(kill(&mut world, hero));
     let kept = world.player(hero).unwrap().character.died_at;
     assert_eq!(
         kept,
@@ -176,7 +177,7 @@ fn a_death_keeps_where_the_character_died() {
 #[test]
 fn the_death_window_returns_to_the_return_point_untouchable() {
     let (mut world, a, _, hero) = entered();
-    server::death::kill(&mut world, hero);
+    kill(&mut world, hero);
     frames(&mut world, a);
     send(
         &mut world,
@@ -231,7 +232,7 @@ fn the_death_window_acts_on_option_1_of_the_dead_only() {
     assert!(frames(&mut world, a).is_empty());
     assert_eq!(world.take_events(), [refused()]);
 
-    server::death::kill(&mut world, hero);
+    kill(&mut world, hero);
     frames(&mut world, a);
     send(
         &mut world,
@@ -254,5 +255,5 @@ fn a_character_entering_with_no_hp_is_alive() {
         Packet::GetUpRequest(GetUpRequest { option: 1 }),
     );
     assert!(frames(&mut world, a).is_empty());
-    assert!(server::death::kill(&mut world, hero));
+    assert!(kill(&mut world, hero));
 }

@@ -4,6 +4,7 @@
 use bytes::Bytes;
 use packets::agent::ingame::{LogoutRequest, LOGOUT_MODE_EXIT, LOGOUT_MODE_RESTART};
 
+use crate::features::combat::api::kill;
 use crate::features::npc::api::start_teleport;
 use crate::features::testing::{character, enter, frames, send, shard, steps};
 use crate::refdata::RefData;
@@ -107,7 +108,7 @@ fn a_teleport_ends_the_countdown() {
 #[test]
 fn a_dead_character_logs_out() {
     let (mut world, s, uid) = entered();
-    assert!(crate::death::kill(&mut world, uid));
+    assert!(kill(&mut world, uid));
     frames(&mut world, s);
     log_out(&mut world, s, LOGOUT_MODE_EXIT);
     assert_eq!(frames(&mut world, s), [(0xB005, vec![1, 5, 1])]);

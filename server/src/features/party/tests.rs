@@ -6,6 +6,7 @@ use bytes::Bytes;
 use packets::agent::ingame::{InvitePetition, PETITION_EXCHANGE};
 use packets::agent::party::PartyCreationRequest;
 
+use crate::features::combat::api::kill;
 use crate::features::npc::api::start_teleport;
 use crate::features::testing::{self, character, send, shard, steps, teleport, REGION};
 use crate::question;
@@ -232,7 +233,7 @@ fn the_asker_must_be_alive_and_level_5() {
     ask(&mut world, hero, hero_uid);
     assert_eq!(party(&mut world, hero), []);
     assert_eq!(world.take_events(), [not_handled(hero, 0x7060, 5)]);
-    assert!(crate::death::kill(&mut world, hero_uid));
+    assert!(kill(&mut world, hero_uid));
     ask(&mut world, hero, kiro_uid);
     assert_eq!(party(&mut world, hero), [(0xB060, vec![2, 0x09, 0x2C])]);
     assert_eq!(party(&mut world, kiro), []);
@@ -249,7 +250,7 @@ fn the_target_must_be_a_player_near_the_asker() {
         let refused = [(0xB060, vec![2, code, 0x00])];
         assert_eq!(party(&mut world, hero), refused, "target {target}");
     }
-    assert!(crate::death::kill(&mut world, kiro_uid));
+    assert!(kill(&mut world, kiro_uid));
     ask(&mut world, hero, kiro_uid);
     assert_eq!(party(&mut world, kiro)[0].0, 0x3080);
 }

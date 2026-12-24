@@ -106,7 +106,7 @@ pub(crate) fn drink(world: &mut World, uid: u32, ref_id: u32, kind: u32) {
 }
 
 /// The potions at work on `uid` stop.
-pub(crate) fn stop(world: &mut World, uid: u32) {
+pub(super) fn stop(world: &mut World, uid: u32) {
     if let Some(drunk) = world.state_mut::<Potions>().0.get_mut(&uid) {
         drunk.cures.clear();
     }

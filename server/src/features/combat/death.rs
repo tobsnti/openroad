@@ -24,8 +24,8 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use super::recovery;
 use crate::features::npc::api as npc;
-use crate::recovery;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};

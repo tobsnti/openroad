@@ -13,6 +13,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use super::FORTRESS;
+use crate::features::combat::api::kill;
 use crate::features::testing::{character, frames, loading, model_row, send, shard, wire};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
@@ -388,7 +389,7 @@ fn a_designated_gate_is_where_the_character_returns() {
         let donwhang = gate(&world, 2095);
         assert_eq!(designate(&mut world, s, donwhang), [(0xB059, vec![1])]);
         if dies {
-            crate::death::kill(&mut world, hero);
+            kill(&mut world, hero);
             let get_up = GetUpRequest {
                 option: GetUpRequest::RETURN_TO_TOWN,
             };
