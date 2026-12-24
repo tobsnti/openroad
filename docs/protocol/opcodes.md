@@ -401,13 +401,13 @@ original's reader *and* writer; no `packet_dump/` sample exists, so all are
 | `0xB0F6` | GuildDonateAck | S→C | wired | the one exception: `u32` donated GP on success |
 | `0xB0F9` | GuildNoticeEditAck | S→C | wired | the ack for the `0x70F9` we already send |
 | `0xB0FA` | GuildPromoteAck | S→C | wired | shared ack form |
-| `0xB104` | GuildPermissionUpdateAck | S→C | wired | shared ack form; the mask itself travels in the record |
+| `0xB104` | GuildPermissionUpdateAck | S→C | wired | shared ack form; the new rights come just before it in a `0x38F5`, and in the next guild record |
 | `0x70F0` | GuildCreateRequest | C→S | wired | `u32` npc id + guild name |
 | `0x70F1` | GuildDisbandRequest | C→S | wired | `u32` from the guild window's `+0x628` slot ([U]) |
 | `0x70F2` | GuildLeaveRequest | C→S | wired | same accessor, same width |
 | `0x70F4` | GuildKickRequest | C→S | wired | **by name**, not by member id |
 | `0x70FA` | GuildPromoteRequest | C→S | wired | one `u32` ([U]: target or grade) |
-| `0x7104` | GuildPermissionUpdateRequest | C→S | experimental | one `u8`; inlined ctor |
+| `0x7104` | GuildPermissionUpdateRequest | C→S | wired | `u8` count, then per member `u32` member id and `u32` rights, the whole mask and not only what changed. Six captured requests with one member each, all accepted `[V capture, peer vSRO]`; more than one member is `[F OpenVSRO, e404152d5]` |
 
 ### Guild union / alliance
 

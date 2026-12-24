@@ -363,8 +363,9 @@ guild_op_ack! {
     /// 0xB104 — ack for a member **permission update** (C→S `0x7104`);
     /// SilkroadDoc calls it `AGENT_GUILD_UPDATE_PERMISSION`.
     ///
-    /// Success is empty; the new bitmask itself arrives inside the guild record
-    /// as [`GuildMember::permissions`]. The original server's writer agrees.
+    /// Success is empty: the new rights came just before it, in a 0x38F5
+    /// `[V capture, peer vSRO]`, and the next guild record holds them
+    /// ([`GuildMember::permissions`]). The original server's writer agrees.
     GuildPermissionUpdateAck when "result == 2"
 }
 
@@ -464,17 +465,25 @@ pub struct GuildPromoteRequest {
     pub unk_u32_00: u32,
 }
 
-/// 0x7104 — client → server: the guild permission update, a single byte.
-/// Builder `005ace60@59` (an inlined constructor, which is why openroad's
-/// sender map never saw it), body `b1`.
+/// 0x7104 — client → server: the guild master sets the rights of members. Its
+/// ack is [`GuildPermissionUpdateAck`].
 ///
-/// Its ack is [`GuildPermissionUpdateAck`]. One byte cannot be a 32-bit
-/// permission mask, so this is a selector, not the mask itself — the mask
-/// travels in the guild record. Which selector is [U].
+/// Six captured requests name one member each, and a vSRO server took all six
+/// `[V capture, peer vSRO]`. That a request can name several is
+/// `[F OpenVSRO, e404152d5]`.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildPermissionUpdateRequest {
-    /// [U] — one byte, verbatim.
-    pub unk_u8_00: u8,
+    pub changes: Vec<GuildPermissionChange>,
+}
+
+/// One member's new rights in a [`GuildPermissionUpdateRequest`].
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct GuildPermissionChange {
+    /// [`GuildMember::member_id`].
+    pub member_id: u32,
+    /// All rights the member has from now on, not only the changed ones; see
+    /// [`GuildPermissions`].
+    pub permissions: u32,
 }
 
 #[cfg(test)]
@@ -780,12 +789,23 @@ mod tests {
         }
     }
 
-    /// 0x7104 is one byte, so it cannot be carrying the 32-bit mask.
+    /// Member 5 gets every right a member can have. Witness: capture,
+    /// 2026-08-24, our own client against a vSRO server. The server took it,
+    /// and the next guild record held member 5 with these rights.
     #[test]
-    fn the_permission_update_request_is_a_single_byte() {
-        let wire = Bytes::from_static(&[0x03]);
-        let decoded = GuildPermissionUpdateRequest::try_from(wire.clone()).unwrap();
-        assert_eq!(decoded.unk_u8_00, 0x03);
-        assert_eq!(Bytes::from(decoded), wire);
+    fn a_permission_update_names_the_member_and_its_rights() {
+        let wire = [1, 5, 0, 0, 0, 0x1F, 0, 0, 0];
+        let Ok(crate::Packet::GuildPermissionUpdateRequest(request)) =
+            crate::judge::decode_exact(0x7104, &wire)
+        else {
+            panic!("every byte of a captured body is read");
+        };
+        assert_eq!(
+            request.changes,
+            [GuildPermissionChange {
+                member_id: 5,
+                permissions: GuildPermissions::ALL,
+            }]
+        );
     }
 }
