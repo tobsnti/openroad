@@ -160,10 +160,11 @@ fn named(kind: ChatLineKind, sender: &str, message: &str) -> ChatLine {
     }
 }
 
-/// Apply 0xB025: success moves the pending own-line into the history; a
-/// failure only logs (no chat line) for now.
+/// Apply 0xB025: success moves the pending own-line into the history, a refusal
+/// puts a system line there that says why.
 pub fn on_chat_response(
     mut reader: MessageReader<ChatResponse>,
+    ui_strings: Res<ClientUiStrings>,
     mut state: ResMut<ChatState>,
     mut history: ResMut<ChatHistory>,
 ) {
@@ -173,15 +174,50 @@ pub fn on_chat_response(
             if let Some(line) = pending {
                 history.push(line);
             }
-        } else {
-            warn!(
-                "chat: send rejected (type {:#04x} index {} error {:#06x})",
-                msg.chat_type,
-                msg.chat_index,
-                msg.error.unwrap_or(0)
-            );
+            continue;
         }
+        let code = msg.error.unwrap_or(0);
+        let Some((key, fallback)) = refusal(code) else {
+            warn!(
+                "chat: send rejected (type {:#04x} index {} error {code:#06x})",
+                msg.chat_type, msg.chat_index,
+            );
+            continue;
+        };
+        let receiver = pending.and_then(|line| line.sender).unwrap_or_default();
+        let text = ui_strings.get_or(key, fallback).replace("%s", &receiver);
+        history.push(ChatLine::system(text));
     }
+}
+
+/// The textuisystem key and the English text (L1419, L1727-1731) for a refused
+/// line, by the code of 0xB025 [F OpenVSRO, e404152d5]. The `%s` is the
+/// receiver of a whisper. The original has none for the other codes, such as
+/// 0x2007 for a whisper without a text. Its text for 0x200D, said during a
+/// restriction, is left out: this client sends nothing then
+/// ([`on_chat_restriction`]).
+fn refusal(code: u16) -> Option<(&'static str, &'static str)> {
+    Some(match code {
+        3 => ("UIIT_CHATERR_CANT_FIND_TARGET", "Cannot find [%s]."),
+        0x2006 => (
+            "UIIT_CHATERR_YOU_ARE_SQUELCHED",
+            "[%s]'s whisper function is turn off.",
+        ),
+        0x2008 => ("UIIT_CHATERR_INVALID_COMMAND", "Invalid chat command."),
+        0x200A => (
+            "UIIT_CHATERR_NOT_A_PARTY_MEMBER",
+            "Not in the party status.",
+        ),
+        0x200B | 0x200C => (
+            "UIIT_CHATERR_ALLIANCE_PERMISSION_DENIED",
+            "Cannot use the Ally Chat because the selected guild is not your ally.",
+        ),
+        0x200E => (
+            "UIIT_MSG_GUILD_UNION_CHAT_LIMIT",
+            "You do not have union chatting authority, so you cannot chat.",
+        ),
+        _ => return None,
+    })
 }
 
 /// Apply 0x302D: surface the mute and block sending until it lapses.
@@ -362,6 +398,38 @@ mod tests {
             .collect();
         assert_eq!(party.len(), 1, "our own echo survived");
         assert_eq!(party[0].sender.as_deref(), Some("priavte"));
+    }
+
+    /// A whisper to somebody who is not in the game says so, and the line the
+    /// speaker typed does not show as if it had been heard.
+    #[test]
+    fn a_whisper_that_finds_nobody_says_so() {
+        use crate::plugins::hud::chat::model::ChatLineKind;
+
+        let mut app = App::new();
+        app.init_resource::<ClientUiStrings>()
+            .init_resource::<ChatHistory>()
+            .init_resource::<ChatState>()
+            .add_message::<ChatResponse>()
+            .add_systems(Update, on_chat_response);
+        let line = ChatLine {
+            kind: ChatLineKind::WhisperTo,
+            sender: Some("Devi".into()),
+            text: "hi".into(),
+        };
+        let mut state = app.world_mut().resource_mut::<ChatState>();
+        state.pending.insert(6, line);
+        app.world_mut().write_message(ChatResponse {
+            result: 2,
+            error: Some(3),
+            chat_type: 2,
+            chat_index: 6,
+        });
+        app.update();
+
+        let history = app.world().resource::<ChatHistory>();
+        let lines: Vec<_> = history.iter().map(|l| (l.kind, l.text.as_str())).collect();
+        assert_eq!(lines, [(ChatLineKind::System, "Cannot find [Devi].")]);
     }
 
     /// The two captured spawn lines name the monster, not the raw ref id.
