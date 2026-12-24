@@ -112,7 +112,48 @@ impl Item {
     }
 }
 
+/// The return point of a character that has designated none: Jangan's gate
+/// building, in the start town of the Chinese characters (decision 0028 E5)
+/// [U].
+const FIRST_RETURN_POINT: u32 = 2094;
+
 impl Character {
+    /// A new character of level 1. STR, INT, HP and MP are those of all 355
+    /// entries of level 1 in the vSRO server's lobby lists, the gold and the
+    /// slots those of the 10 records of a first entry [V capture, peer vSRO].
+    /// These also had 100,000 skill points, likely a setting of that server
+    /// [U], which are not given here. Masteries and items are the caller's to
+    /// give.
+    pub fn new(name: &str, ref_id: u32, scale: u8, position: Position) -> Character {
+        Character {
+            id: 0,
+            name: name.to_owned(),
+            ref_id,
+            scale,
+            level: 1,
+            max_level: 1,
+            exp: 0,
+            skill_exp: 0,
+            gold: 0,
+            skill_points: 0,
+            strength: 20,
+            intellect: 20,
+            stat_points: 0,
+            hp: 200,
+            mp: 200,
+            inventory_size: 109,
+            masteries: Vec::new(),
+            skills: Vec::new(),
+            position,
+            return_point: FIRST_RETURN_POINT,
+            returned_from: None,
+            died_at: None,
+            equipment: Vec::new(),
+            avatar: Vec::new(),
+            bag: Vec::new(),
+        }
+    }
+
     /// The empty slots of the bag, the first one first.
     pub fn free_slots(&self) -> impl Iterator<Item = u8> + '_ {
         let bag = BAG_START..self.inventory_size;
@@ -398,6 +439,7 @@ impl Store for MemoryStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::testing::character;
 
     #[test]
     fn only_the_password_logs_in() {
@@ -410,49 +452,14 @@ mod tests {
         assert!(hash.starts_with("$argon2id$"), "stored as {hash}");
     }
 
-    fn named(name: &str) -> Character {
-        Character {
-            id: 0,
-            name: name.to_owned(),
-            ref_id: 1907,
-            scale: 34,
-            level: 1,
-            max_level: 1,
-            exp: 0,
-            skill_exp: 0,
-            gold: 0,
-            skill_points: 0,
-            strength: 20,
-            intellect: 20,
-            stat_points: 0,
-            hp: 200,
-            mp: 200,
-            inventory_size: 45,
-            masteries: Vec::new(),
-            skills: Vec::new(),
-            position: Position {
-                region: 25000,
-                x: 969.0,
-                y: 0.0,
-                z: 1419.0,
-                heading: 0,
-            },
-            return_point: 2094,
-            returned_from: None,
-            died_at: None,
-            equipment: Vec::new(),
-            avatar: Vec::new(),
-            bag: Vec::new(),
-        }
-    }
-
     /// The store gives each character it takes in the next id, across
     /// accounts.
     #[test]
     fn each_character_gets_the_next_id() {
+        let hero = |name| character(name, 969.0, 1419.0);
         let mut store = MemoryStore::default();
-        let a = store.add_account("a", "a", vec![named("A1"), named("A2")]);
-        let b = store.add_account("b", "b", vec![named("B1")]);
+        let a = store.add_account("a", "a", vec![hero("A1"), hero("A2")]);
+        let b = store.add_account("b", "b", vec![hero("B1")]);
         let ids = |account| -> Vec<u32> {
             let characters = store.characters(account).unwrap();
             characters.iter().map(|c| c.id).collect()

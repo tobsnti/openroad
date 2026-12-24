@@ -29,6 +29,9 @@ use server::world::{Event, Phase, SessionId, World};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::spawn::SpawnTables;
 
+mod common;
+use common::level_10;
+
 const REGION: u16 = 25000;
 
 /// Rows as `npcpos.txt` has them: the smith in the start region (4 options),
@@ -66,42 +69,6 @@ fn model_rows(refdata: &mut RefData) {
     ).unwrap();
 }
 
-fn hero() -> Character {
-    Character {
-        id: 0,
-        name: "Hero".to_owned(),
-        ref_id: 1907,
-        scale: 0x22,
-        level: 10,
-        max_level: 10,
-        exp: 0,
-        skill_exp: 0,
-        gold: 0,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
-        hp: 1000,
-        mp: 1000,
-        inventory_size: 109,
-        masteries: Vec::new(),
-        skills: Vec::new(),
-        position: Position {
-            region: REGION,
-            x: 969.0,
-            y: 0.0,
-            z: 1419.0,
-            heading: 0,
-        },
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
-    }
-}
-
 fn world() -> (World, Arc<MemoryStore>) {
     world_with(refdata())
 }
@@ -113,7 +80,7 @@ fn world_with(refdata: RefData) -> (World, Arc<MemoryStore>) {
 
 fn seeded_with(refdata: RefData, seed: u64) -> (World, Arc<MemoryStore>) {
     let mut store = MemoryStore::default();
-    store.add_account("a", "a", vec![hero()]);
+    store.add_account("a", "a", vec![level_10("Hero")]);
     let store = Arc::new(store);
     (World::seeded(store.clone(), refdata, seed), store)
 }
@@ -399,7 +366,7 @@ fn the_users_npcs_around_the_start_point_come_in_one_group() {
     let textdata = std::env::var("OPENROAD_TEXTDATA_DIR").expect("OPENROAD_TEXTDATA_DIR");
     let refdata = RefData::load(std::path::Path::new(&textdata)).expect("the textdata loads");
     let mut store = MemoryStore::default();
-    store.add_account("a", "a", vec![hero()]);
+    store.add_account("a", "a", vec![level_10("Hero")]);
     let store = Arc::new(store);
     let mut shard = (World::new(store.clone(), refdata), store);
     let (s, _) = enter(&mut shard);
@@ -839,7 +806,7 @@ fn carrying() -> (World, Arc<MemoryStore>) {
     };
     let hero = Character {
         bag: vec![stack(13, 4, 2), stack(14, 10382, 5), stack(15, 5914, 1)],
-        ..hero()
+        ..level_10("Hero")
     };
     let mut store = MemoryStore::default();
     store.add_account("a", "a", vec![hero]);
@@ -937,7 +904,7 @@ fn the_storage_is_opened_once_at_the_warehouse() {
     let mut refdata = refdata();
     storage_items(&mut refdata);
     let mut store = MemoryStore::default();
-    let account = store.add_account("a", "a", vec![hero()]);
+    let account = store.add_account("a", "a", vec![level_10("Hero")]);
     let one = |slot, ref_id| Item {
         slot,
         ref_id,
@@ -1057,7 +1024,7 @@ fn a_potion_is_bought_and_a_second_without_the_gold_is_refused() {
     let buyer = Character {
         gold: 100,
         bag: vec![one_potion],
-        ..hero()
+        ..level_10("Hero")
     };
     store.add_account("a", "a", vec![buyer]);
     let store = Arc::new(store);
@@ -1109,7 +1076,7 @@ fn an_open_store_holds_the_character() {
     let mut store = MemoryStore::default();
     let buyer = Character {
         gold: 1000,
-        ..hero()
+        ..level_10("Hero")
     };
     store.add_account("a", "a", vec![buyer]);
     let store = Arc::new(store);
@@ -1160,7 +1127,7 @@ fn a_bought_pet_scroll_is_carried_through_a_teleport_and_a_new_login() {
     let mut store = MemoryStore::default();
     let buyer = Character {
         gold: 2_000_000,
-        ..hero()
+        ..level_10("Hero")
     };
     store.add_account("a", "a", vec![buyer]);
     let store = Arc::new(store);

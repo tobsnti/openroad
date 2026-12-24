@@ -15,7 +15,7 @@ use packets::Packet;
 use server::gateway::Gateway;
 use server::refdata::RefData;
 use server::runtime::{Config, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE, PER_ADDRESS};
-use server::store::Store;
+use server::store::{Character, Position, Store};
 use server::transport::{Inbound, Transport};
 use server::world::{Phase, SessionId, World};
 use sro_net::blowfish::Blowfish;
@@ -281,6 +281,25 @@ pub fn refdata_with_items() -> RefData {
         refdata.add_items(&item_row(id, code, tid, durability));
     }
     refdata
+}
+
+/// A level 10 character in the start town, with the bench's HP and MP: more
+/// than it can have, so it enters with both full.
+pub fn level_10(name: &str) -> Character {
+    let at = Position {
+        region: 25000,
+        x: 969.0,
+        y: 0.0,
+        z: 1419.0,
+        heading: 0,
+    };
+    Character {
+        level: 10,
+        max_level: 10,
+        hp: 1000,
+        mp: 1000,
+        ..Character::new(name, 1907, 0x22, at)
+    }
 }
 
 /// A world on `store`, whose accounts are named like their characters, with

@@ -3,4 +3,4 @@
 pub(crate) use super::scroll::start as start_scroll;
 pub(crate) use super::talk::{end_talk, shown, talks_about};
 pub(crate) use super::teleport::return_point;
-pub use super::teleport::{start as start_teleport, FIRST_RETURN_POINT};
+pub use super::teleport::start as start_teleport;

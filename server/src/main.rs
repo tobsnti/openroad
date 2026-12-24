@@ -53,7 +53,6 @@ use server::runtime::{
 use server::store::{Character, Item, MemoryStore, Position, Storage, BAG_START, STORAGE_SIZE};
 use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
-use server::FIRST_RETURN_POINT;
 
 fn main() -> ExitCode {
     runtime::end_on_panic();
@@ -424,15 +423,16 @@ fn character(
     refdata: &RefData,
 ) -> Result<Character, String> {
     let level = number(c, key, "level")?;
+    let new = Character::new(
+        text(c, key, "name")?,
+        number(c, key, "ref")?,
+        0x22,
+        position,
+    );
     Ok(Character {
-        id: 0,
-        name: text(c, key, "name")?.to_owned(),
-        ref_id: number(c, key, "ref")?,
-        scale: 0x22,
         level,
         max_level: level,
         exp: number(c, key, "exp")?,
-        skill_exp: 0,
         gold: number(c, key, "gold")?,
         skill_points: match c.get("sp") {
             Some(_) => number(c, key, "sp")?,
@@ -443,19 +443,14 @@ fn character(
         stat_points: number(c, key, "statuspunkte")?,
         hp: number(c, key, "hp")?,
         mp: number(c, key, "mp")?,
-        inventory_size: 109,
         masteries: masteries(c, key)?,
-        skills: Vec::new(),
-        position,
-        return_point: FIRST_RETURN_POINT,
-        returned_from: None,
-        died_at: None,
         equipment: worn(c, key, "ausruestung", refdata, 0..=7)?
             .into_iter()
             .map(|(slot, ref_id)| Item::one(slot, ref_id))
             .collect(),
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,
+        ..new
     })
 }
 
