@@ -6,19 +6,6 @@ use packets::agent::party::{PartyKickRequest, PartyLeave};
 use super::*;
 use crate::features::testing::steps;
 
-/// Hero, Kiro and Rin are in party 1, with JIDs 1 to 3.
-fn three() -> (World, [(SessionId, u32); 5]) {
-    let (mut world, cast) = five();
-    let [(hero, _), (kiro, kiro_uid), (rin, rin_uid), ..] = cast;
-    found(&mut world, (hero, kiro), kiro_uid);
-    invite(&mut world, hero, rin_uid);
-    answer(&mut world, rin, &[1, 1]);
-    for session in [hero, kiro, rin] {
-        party(&mut world, session);
-    }
-    (world, cast)
-}
-
 /// 0x7063 from `session`: expel the member with the JID `jid`.
 fn expel(world: &mut World, session: SessionId, jid: u32) {
     send(world, session, PartyKickRequest { join_id: jid });
@@ -109,8 +96,8 @@ fn an_invitation_is_refused_with_a_code() {
     invite(&mut world, hero, kiro_uid);
     found(&mut world, (hero, kiro), kiro_uid);
     invite(&mut world, hero, hero_uid);
-    let dropped = || not_handled(hero, 0x7062, 4);
-    assert_eq!(world.take_events(), [dropped(), dropped()]);
+    let dropped = [forbidden(hero, 0x7062, 4), not_handled(hero, 0x7062, 4)];
+    assert_eq!(world.take_events(), dropped);
 
     let refused = |world: &mut World, target| {
         invite(world, hero, target);
@@ -228,7 +215,7 @@ fn a_party_of_two_is_dissolved() {
         assert_eq!(party(&mut world, hero), [dissolved()]);
         assert_eq!(party(&mut world, kiro), [dissolved()]);
         send(&mut world, hero, PartyLeave);
-        assert_eq!(world.take_events(), [not_handled(hero, 0x7061, 0)]);
+        assert_eq!(world.take_events(), [forbidden(hero, 0x7061, 0)]);
         found(&mut world, (hero, kiro), kiro_uid);
     }
 }

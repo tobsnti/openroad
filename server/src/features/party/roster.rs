@@ -3,17 +3,19 @@
 use std::collections::BTreeMap;
 
 use packets::agent::party::{
-    PartyCreateResponse, PartyData, PartyJoinResponse, PartyMemberCore, PartySetup, PartyUpdate,
+    PartyCreateResponse, PartyData, PartyJoinResponse, PartyMemberMask, PartySetup, PartyUpdate,
 };
 use packets::Packet;
 
-use super::member;
+use super::member::{self, Member};
 use crate::registrar::Registrar;
-use crate::world::{SessionId, World};
+use crate::tick::Stage;
+use crate::world::{Player, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Parties>();
     r.on_leave(gone);
+    r.timer(Stage::Timers, tell_changes);
 }
 
 /// The parties by their number, which counts up from 1 as the original's
@@ -30,18 +32,12 @@ pub(super) struct Party {
     members: Vec<Member>,
 }
 
-struct Member {
-    /// The character's id in the store.
-    character: u32,
-    /// What the others were last told of it.
-    record: PartyMemberCore,
-}
-
-// The kinds of 0x3864 [F OpenVSRO, 3fd41c714]; the first three
+// The kinds of 0x3864 [F OpenVSRO, 3fd41c714]; all but the last
 // [V capture, peer vSRO].
 const DISSOLVED: u8 = 1;
 const CAME: u8 = 2;
 const WENT: u8 = 3;
+const CHANGED: u8 = 6;
 const NEW_LEADER: u8 = 9;
 
 /// The u16 of a dissolution, in both captured ones [V capture, peer vSRO];
@@ -86,7 +82,7 @@ pub(super) fn found(world: &mut World, leader: u32, member: u32, setup: u8) {
     };
     let founded = PartyCreateResponse {
         result: 1,
-        leader_join_id: first.record.member_id,
+        leader_join_id: Some(first.jid),
         error_code: None,
     };
     let parties = world.state_mut::<Parties>();
@@ -113,11 +109,11 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
     };
     let joined = PartyJoinResponse {
         result: 1,
-        own_join_id: member.record.member_id,
+        own_join_id: Some(member.jid),
         error_code: None,
     };
     let came = PartyUpdate {
-        joined: Some(member.record.clone()),
+        joined: Some(member.record(PartyMemberMask::ALL)),
         ..update(CAME)
     };
     world.send(session, Packet::PartyJoinResponse(joined));
@@ -131,11 +127,7 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
 /// The character `uid` as a member, with its session.
 fn coming(world: &World, uid: u32) -> Option<(SessionId, Member)> {
     let (player, jid) = (world.player(uid)?, member::jid(world, uid)?);
-    let member = Member {
-        character: player.character.id,
-        record: member::record(player, jid),
-    };
-    Some((player.session, member))
+    Some((player.session, Member::new(player, jid)))
 }
 
 /// The member at `place` goes out of the party `number`, and all members hear
@@ -149,7 +141,7 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, why: Why) {
         return;
     }
     let went = PartyUpdate {
-        member_id: members[place].record.member_id,
+        member_id: Some(members[place].jid),
         removal_code: Some(why as u8),
         ..update(WENT)
     };
@@ -158,7 +150,7 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, why: Why) {
     party.members.remove(place);
     if place == 0 {
         let leads = PartyUpdate {
-            type9_tail: party.leader(),
+            type9_tail: Some(party.leader()),
             ..update(NEW_LEADER)
         };
         tell(world, number, leads);
@@ -173,6 +165,25 @@ fn gone(world: &mut World, uid: u32) {
     }
     if let Some((number, place)) = party_of(world, uid) {
         leave(world, number, place, Why::SessionEnded);
+    }
+}
+
+/// Tells the members of every party what changed of the others: one part of
+/// one member in an 0x3864 type 6 [V capture, peer vSRO: 135 of 135]. A member
+/// that teleports waits until it is back.
+fn tell_changes(world: &mut World) {
+    let mut open = std::mem::take(&mut world.state_mut::<Parties>().open);
+    let mut news = Vec::new();
+    if !open.is_empty() {
+        let players = world.players().map(|(_, p)| (p.character.id, p));
+        let players: BTreeMap<u32, &Player> = players.collect();
+        for party in open.values_mut() {
+            party.catch_up(&players, &mut news);
+        }
+    }
+    world.state_mut::<Parties>().open = open;
+    for (others, change) in news {
+        world.broadcast(&others, Packet::PartyUpdate(change));
     }
 }
 
@@ -221,22 +232,49 @@ impl Party {
     /// The place of the member with the JID `jid`.
     pub fn place(&self, jid: u32) -> Option<usize> {
         let mut members = self.members.iter();
-        members.position(|m| m.record.member_id == Some(jid))
+        members.position(|m| m.jid == jid)
     }
 
     /// The leader's JID.
-    fn leader(&self) -> Option<u32> {
-        self.members[0].record.member_id
+    fn leader(&self) -> u32 {
+        self.members[0].jid
+    }
+
+    /// Takes over what changed of the members since the last step, and adds it
+    /// to `news` with the sessions that hear it. `players` are the characters
+    /// in the game by their ids in the store.
+    fn catch_up(
+        &mut self,
+        players: &BTreeMap<u32, &Player>,
+        news: &mut Vec<(Vec<SessionId>, PartyUpdate)>,
+    ) {
+        let present = |m: &Member| players.get(&m.character).map(|p| (m.jid, p.session));
+        let present: Vec<(u32, SessionId)> = self.members.iter().filter_map(present).collect();
+        for member in &mut self.members {
+            let Some(player) = players.get(&member.character) else {
+                continue;
+            };
+            for part in member.catch_up(player) {
+                let others = present.iter().filter(|(jid, _)| *jid != member.jid);
+                let change = PartyUpdate {
+                    member_id: Some(member.jid),
+                    member_update: Some(member.record(part)),
+                    ..update(CHANGED)
+                };
+                news.push((others.map(|(_, session)| *session).collect(), change));
+            }
+        }
     }
 
     /// The whole party (0x3065): its number, the leader's JID, the setup and
     /// every member's record.
     fn roster(&self, number: u32) -> Packet {
-        let members: Vec<PartyMemberCore> = self.members.iter().map(|m| m.record.clone()).collect();
+        let members = self.members.iter();
+        let members: Vec<_> = members.map(|m| m.record(PartyMemberMask::ALL)).collect();
         Packet::PartyData(PartyData {
             presence: 0xFF,
             party_number: number,
-            master_join_id: self.leader(),
+            master_join_id: Some(self.leader()),
             setup: Some(self.setup.0),
             member_count: Some(members.len() as u8),
             members,

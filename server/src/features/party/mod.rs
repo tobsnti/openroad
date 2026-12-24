@@ -8,9 +8,9 @@
 //! the others were last told ([`member`]), and that is what the roster repeats
 //! to who comes in, as the vSRO server does [V capture, peer vSRO].
 //!
-//! The original keeps a party byte per player: 0 none, 1 asking or asked, 2 in
-//! a party [F OpenVSRO, 3fd41c714]. Here it follows from the parties and the
-//! open questions ([`crate::question`]), so it cannot go stale.
+//! The original keeps a party byte per player ([`standing`]). Here it follows
+//! from the parties and the open questions ([`crate::question`]), so it cannot
+//! go stale.
 
 mod invite;
 mod leave;
@@ -20,9 +20,21 @@ mod roster;
 mod tests;
 
 use crate::registrar::Registrar;
+use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
+    r.dimension("party", standing);
     roster::register(r);
     invite::register(r);
     leave::register(r);
+}
+
+/// The original's party byte: 1 for who founds a party or is asked into one,
+/// 2 for a member, else 0 [F OpenVSRO, 3fd41c714]. It decides which requests
+/// about a party a client may send (`server/data/msgfilter.tsv`).
+fn standing(world: &World, uid: u32) -> u8 {
+    match roster::party_of(world, uid) {
+        Some(_) => 2,
+        None => u8::from(invite::asked(world, uid)),
+    }
 }
