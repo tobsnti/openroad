@@ -8777,6 +8777,7 @@ dependencies = [
  "glam 0.33.12",
  "serde",
  "serde_yaml",
+ "sha2",
  "sro_textdata",
  "thiserror 1.0.69",
  "tracing",
@@ -8821,6 +8822,9 @@ dependencies = [
  "bevy",
  "encoding_rs",
  "packets",
+ "serde",
+ "serde_json",
+ "sha2",
  "sro_macro_derive",
  "trybuild",
 ]
@@ -9390,7 +9394,8 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
- "sha2",
+ "sro_formats",
+ "sro_textdata",
  "ureq",
 ]
 
