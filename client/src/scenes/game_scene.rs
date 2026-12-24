@@ -325,7 +325,7 @@ fn attach_character_equipment(
         ));
         // +N enhancement glow (only weapons carry a skeleton and get it)
         if let Some(color) = ShineColor::for_opt_level(opt_level) {
-            item.insert(AttachmentShine::Tier(color));
+            item.insert(AttachmentShine(color));
         }
         // Rare ("Seal of …") items carry looping auras on a weapon bone, per
         // the ItemRare.txt (raretype) + ItemOptionEfp.txt (enchant) tables.
@@ -347,9 +347,7 @@ fn attach_character_equipment(
             .cloned()
             .collect();
         if !auras.is_empty() {
-            // gate: None — the min_opt rows were validated against the
-            // spawn record's opt level right above
-            item.insert(AttachmentRareAura { auras, gate: None });
+            item.insert(AttachmentRareAura { auras });
         }
     }
 }

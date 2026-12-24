@@ -313,7 +313,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0x7034` | InventoryOperationRequest | C→S | wired |  |
 | `0xB034` | InventoryOperationResponse | S→C | wired |  |
 | `0x3036` | PlayerPickupAnimation | S→C | wired |  |
-| `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes — the trailing byte is read only when `ref_id` is TypeID 3.1.x |
+| `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes: the last one is the item's enhancement (+N), and the original reads it only when `ref_id` is TypeID 3.1.x. 24 captured frames carry 0, 1, 2, 3 and 5; 13 of them could be checked against an inventory or spawn record, and all 13 agree `[V capture, peer vSRO]` |
 | `0x3039` | EntityUnequip | S→C | wired |  |
 | `0x3052` | InventoryItemDurabilityUpdate | S→C | wired | capture-verified, 5 bytes |
 | `0x3040` | InventoryItemUpdate | S→C | wired | **byte 1 is a bitmask, not an updateType** — 8 bit-gated blocks, source-verified from ; the shipped struct models 2 of 8 |
@@ -402,13 +402,13 @@ original's reader *and* writer; no `packet_dump/` sample exists, so all are
 | `0xB0F6` | GuildDonateAck | S→C | wired | the one exception: `u32` donated GP on success |
 | `0xB0F9` | GuildNoticeEditAck | S→C | wired | the ack for the `0x70F9` we already send |
 | `0xB0FA` | GuildPromoteAck | S→C | wired | shared ack form |
-| `0xB104` | GuildPermissionUpdateAck | S→C | wired | shared ack form; the mask itself travels in the record |
+| `0xB104` | GuildPermissionUpdateAck | S→C | wired | shared ack form; the new rights come just before it in a `0x38F5`, and in the next guild record |
 | `0x70F0` | GuildCreateRequest | C→S | wired | `u32` npc id + guild name |
 | `0x70F1` | GuildDisbandRequest | C→S | wired | `u32` from the guild window's `+0x628` slot ([U]) |
 | `0x70F2` | GuildLeaveRequest | C→S | wired | same accessor, same width |
 | `0x70F4` | GuildKickRequest | C→S | wired | **by name**, not by member id |
 | `0x70FA` | GuildPromoteRequest | C→S | wired | one `u32` ([U]: target or grade) |
-| `0x7104` | GuildPermissionUpdateRequest | C→S | experimental | one `u8`; inlined ctor |
+| `0x7104` | GuildPermissionUpdateRequest | C→S | wired | `u8` count, then per member `u32` member id and `u32` rights, the whole mask and not only what changed. Six captured requests with one member each, all accepted `[V capture, peer vSRO]`; more than one member is `[F OpenVSRO, e404152d5]` |
 
 ### Guild union / alliance
 
@@ -529,7 +529,7 @@ family has is listed unwired, with its handler VA and its reason, in
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
-| `0x30D5` | QuestJournalUpdate | S→C | wired | `u8 kind` + `u32 quest`, then for kinds 1 and 2 the quest's record, the one an active quest in `0x3013` has behind its id: two `u8`, a type byte, and behind it `0x04` → `u32` time (`0xFFFFFFFF` = no timer), `0x08` → `u8` state, `0x10` → counted objectives (`u8` id, `u8` enabled, key string, `u8` counter count and that many `u32`, none at `0xFF`), `0x40` → counted `u32` NPC ref ids. Kind 1 adds, 2 changes (the quest must be active), 3 and 4 take the quest out and put its id on the completed list; any other kind carries nothing. `[V original handler]`; **no captured frame exists** in any dump tree, the record's layout stands on the `0x3013` captures (765 records). The quest journal applies it (`QuestJournal::apply_update`) |
+| `0x30D5` | QuestJournalUpdate | S→C | wired | `u8 kind` + `u32 quest`, then for kinds 1 and 2 the quest's record, the one an active quest in `0x3013` has behind its id: two `u8`, a type byte, and behind it `0x04` → `u32` time left, packed like the clock of `0x34BE`: its day, hour and minute say how many are left (`0xFFFFFFFF` = no limit) `[F OpenVSRO, e404152d5]`, `0x08` → `u8` state, `0x10` → counted objectives (`u8` id, `u8` enabled, key string, `u8` counter count and that many `u32`, none at `0xFF`), `0x40` → counted `u32` NPC ref ids. Kind 1 adds, 2 changes (the quest must be active; only the blocks that changed are sent, and the rest of the quest stays `[F OpenVSRO, e404152d5]`), 3 and 4 take the quest out and put its id on the completed list; any other kind carries nothing. `[V original handler]`; **no captured frame exists** in any dump tree, the record's layout stands on the `0x3013` captures (765 records). The quest journal applies it (`QuestJournal::apply_update`) |
 | `0x30D6` | QuestMarkAdd | S→C | wired | 24 bytes; `mark_id` is a server pool handle, and the four trailing `u32`s are the target's spawn record — `x`/`y`/`z` truncated plus its `unique_id`, joined against `0x3019` over 294 captured bodies (2026-10-23). A **quest id** is not in the body, and [U] by measurement rather than by omission: no quest table in the player's data names an NPC, CHARACTER_DATA's `quest_type`-`0x40` NPC list covers 1 of the 8 captured targets and maps it to two quests, and `0x30D5` has no captured frame. Resolve by decompiling `008811e0` — see `packets/src/agent/quest.rs` |
 | `0x30D7` | QuestMarkRemove | S→C | wired | whole body is a `mark_id` an earlier `0x30D6` introduced — the capture proves the pairing |
 
