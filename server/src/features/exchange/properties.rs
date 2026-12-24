@@ -274,8 +274,9 @@ fn held(slot: u8, shown: &InventoryItem) -> Item {
 }
 
 /// Three clients do 100 things in any order. After each, all gold and all items
-/// are there once; a bag and its gold are as before, or, for whom the trade
-/// completed, as its window showed it. Every request of a trade is answered.
+/// are there once, each item under its serial number; a bag and its gold are as
+/// before, or, for whom the trade completed, as its window showed it. Every
+/// request of a trade is answered.
 #[test]
 fn trades_make_and_lose_nothing_whatever_the_clients_do() {
     let cast = ["Ada", "Bela", "Cleo"].map(|name| character(name, 969.0, 1419.0));
@@ -286,11 +287,15 @@ fn trades_make_and_lose_nothing_whatever_the_clients_do() {
     let start = (trader("Ada"), trader("Bela"), trader("Cleo"));
     holds((start, vec(act(), 100)), |((ada, bela, cleo), acts)| {
         let (world, clients) = &mut *table.borrow_mut();
-        for (client, start) in clients.iter_mut().zip([ada, bela, cleo]) {
+        for client in clients.iter() {
             world.receive(client.session, 0x7084, Bytes::new());
-            let c = &mut world.player_mut(client.uid).unwrap().character;
-            (c.bag, c.gold, c.inventory_size) = (start.bag, start.gold, start.inventory_size);
         }
+        world.act(|world| {
+            for (client, start) in clients.iter().zip([ada, bela, cleo]) {
+                let c = &mut world.player_mut(client.uid).unwrap().character;
+                (c.bag, c.gold, c.inventory_size) = (start.bag, start.gold, start.inventory_size);
+            }
+        });
         for client in clients.iter_mut() {
             frames(world, client.session);
             client.seen = Seen::default();
@@ -328,8 +333,10 @@ fn trades_make_and_lose_nothing_whatever_the_clients_do() {
             let after = characters(world, clients);
             let gold = |all: &[Character]| all.iter().map(|c| c.gold).sum::<u64>();
             prop_assert_eq!(gold(&after), gold(&before));
-            let items = |all: &[Character]| kinds(all.iter().flat_map(|c| &c.bag));
-            prop_assert_eq!(items(&after), items(&before));
+            let items = |all: &[Character]| numbered(all.iter().flat_map(|c| &c.bag));
+            let held = items(&after);
+            prop_assert!(held.windows(2).all(|two| two[0].0 < two[1].0));
+            prop_assert_eq!(held, items(&before));
             for ((before, after), (_, trade)) in before.iter().zip(&after).zip(&read) {
                 let (bag, gold) = match trade {
                     Some((gives, gets)) => traded(before, gives, gets),
@@ -355,6 +362,14 @@ fn trades_make_and_lose_nothing_whatever_the_clients_do() {
         completed > 1000 && called_off > 1000,
         "{completed} trades completed, {called_off} called off"
     );
+}
+
+/// Serial number, ref and count of items, by the number.
+fn numbered<'a>(items: impl IntoIterator<Item = &'a Item>) -> Vec<(u64, u32, u16)> {
+    let items = items.into_iter();
+    let mut numbered: Vec<_> = items.map(|i| (i.serial, i.ref_id, i.count)).collect();
+    numbered.sort_unstable();
+    numbered
 }
 
 fn characters(world: &World, clients: &[Client]) -> Vec<Character> {
