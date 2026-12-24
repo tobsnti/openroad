@@ -2,6 +2,7 @@ mod gate;
 mod repair;
 mod scroll;
 mod selling;
+mod shop;
 mod storage;
 mod talk;
 mod teleport;
