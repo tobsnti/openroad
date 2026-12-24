@@ -391,6 +391,11 @@ impl World {
         self.ground.get(&uid)
     }
 
+    /// For the loot.
+    pub(crate) fn ground_item_mut(&mut self, uid: u32) -> Option<&mut GroundItem> {
+        self.ground.get_mut(&uid)
+    }
+
     pub(crate) fn remove_monster(&mut self, uid: u32) {
         if let Some(m) = self.monsters.remove(&uid) {
             let placed = self.placed_in.entry(m.position.region).or_default();

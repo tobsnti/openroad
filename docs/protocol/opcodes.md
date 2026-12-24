@@ -190,7 +190,7 @@ dispatcher.
 | `0x300C` | NoticeUpdate | S→C | wired | unique spawned/killed; subtype 5 capture-verified, others kept raw |
 | `0x3011` | CharacterDied | S→C | wired | 1-byte `death_cause` |
 | `0x30D2` | StateBoard | S→C | wired | the local character's 32-slot state board: a `u32` mask, then per set bit `u32`, `u16`, `u16` (original reader); all 11 captured frames are the empty board, before a teleport and after a death |
-| `0x304D` | DropUnlocked | S→C | wired | drop `unique_id`; layout from a single capture |
+| `0x304D` | DropUnlocked | S→C | wired | drop `unique_id`: its owner's right to it is over, 30 s after it fell `[V capture, peer vSRO]` (2130 frames) |
 
 ## Progression & vitals
 

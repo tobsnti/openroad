@@ -3358,13 +3358,9 @@ impl From<StateBoard> for Bytes {
 /// 0x304D — server → client: a dropped item's owner-lock has expired, so
 /// anyone may pick it up now. Body is the drop entity's unique id.
 ///
-/// Layout is **supported, not verified**: the original has no parser for this
-/// opcode (an enum entry only), so the sole witness is one live capture —
-/// `packet_dump/0x304d.log` = `aa600100` → `0x000160AA` — which reads cleanly
-/// as the `u32` unique id that drop spawns and their owner field both use.
-/// With a single sample trailing fields cannot be ruled out; the generated
-/// decode ignores a tail, so a longer real body degrades to "unique id only"
-/// rather than failing.
+/// The original has no parser for this opcode (an enum entry only). All 2130
+/// captured frames are these four bytes, and 2129 of them name an item that
+/// fell 29.85 to 30.14 s before [V capture, peer vSRO].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct DropUnlocked {
     pub unique_id: u32,
@@ -5445,23 +5441,13 @@ mod test {
         }
     }
 
-    /// The single real `packet_dump/0x304d.log` line: `aa600100`.
+    /// The first line of `packet_dump/0x304d.log`: `aa600100`.
     #[test]
     fn drop_unlocked_decodes_live_capture() {
         let body = Bytes::from_static(&[0xAA, 0x60, 0x01, 0x00]);
         let decoded: DropUnlocked = body.try_into().unwrap();
         assert_eq!(decoded.unique_id, 0x0001_60AA);
         assert_eq!(decoded.unique_id, 90282);
-    }
-
-    /// Only one 0x304D sample exists, so a longer real body is possible. The
-    /// decode must ignore a tail rather than fail, leaving the unique id
-    /// usable; with one sample the layout is [U].
-    #[test]
-    fn drop_unlocked_tolerates_an_unknown_tail() {
-        let body = Bytes::from_static(&[0xAA, 0x60, 0x01, 0x00, 0xDE, 0xAD]);
-        let decoded: DropUnlocked = body.try_into().unwrap();
-        assert_eq!(decoded.unique_id, 0x0001_60AA);
     }
 
     #[test]

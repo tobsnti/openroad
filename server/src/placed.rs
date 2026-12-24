@@ -42,6 +42,16 @@ pub struct Gate {
     pub position: Position,
 }
 
+/// For whom an item on the ground is kept, and how long.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Owner {
+    /// The JID of the player it was dropped for: two characters of one account
+    /// had the same number in their gold [V capture, peer vSRO].
+    pub jid: u32,
+    /// The step from which anybody may pick it up.
+    pub until: u64,
+}
+
 /// An item on the ground.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroundItem {
@@ -49,9 +59,8 @@ pub struct GroundItem {
     /// The gold it holds.
     pub amount: u32,
     pub position: Position,
-    /// The JID of the player it was dropped for: two characters of one account
-    /// had the same number in their gold [V capture, peer vSRO].
-    pub owner: u32,
+    /// `None` once anybody may pick it up.
+    pub owner: Option<Owner>,
     /// The monster that dropped it.
     pub dropper: u32,
     /// The step it goes at.
@@ -194,8 +203,10 @@ pub(crate) fn gate_entity(uid: u32, gate: &Gate) -> SpawnedEntity {
     }
 }
 
-/// The item as its record in a spawn shows it: the owner set, rarity 0, as on
-/// all 461 gold piles of the vSRO server [V capture, peer vSRO].
+/// The item as its record in a spawn shows it: rarity 0, as on all 461 gold
+/// piles of the vSRO server, and its owner's JID while it is kept for one (none
+/// on 20 of 20 items seen again more than 30 s after their drop)
+/// [V capture, peer vSRO].
 pub(crate) fn item_entity(uid: u32, item: &GroundItem) -> SpawnedEntity {
     SpawnedEntity {
         ref_id: item.ref_id,
@@ -212,7 +223,7 @@ pub(crate) fn item_entity(uid: u32, item: &GroundItem) -> SpawnedEntity {
             amount: Some(item.amount),
             name: None,
             opt_level: None,
-            owner: Some(item.owner),
+            owner: item.owner.map(|owner| owner.jid),
         },
     }
 }

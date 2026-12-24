@@ -4,22 +4,11 @@ use std::sync::Arc;
 
 use packets::agent::entity_spawn::{parse_single_spawn, SingleTail, SpawnKind};
 
-use super::hero;
-use crate::features::testing::fight::{against, arena, armed, until_dead, MANGNYANG};
-use crate::features::testing::gold::{add_piles, LIES};
+use super::{golden, hero};
+use crate::features::testing::fight::{against, armed, until_dead};
+use crate::features::testing::gold::LIES;
 use crate::features::testing::{character, enter, on_store};
-use crate::refdata::RefData;
 use crate::store::MemoryStore;
-
-/// The Mangnyang, a level 1 monster, which drops 28 to 59 gold
-/// (`levelgold.txt:1`), and the first six columns of `leveldata.txt:1`.
-fn golden() -> RefData {
-    let mut refdata = arena(MANGNYANG);
-    refdata.add_levels("1\t118\t1\t0\t0\t24\r\n").unwrap();
-    add_piles(&mut refdata);
-    refdata.add_level_gold("1\t28\t59\r\n");
-    refdata
-}
 
 /// A killed Mangnyang drops its gold for Hero in the step it dies, after the
 /// EXP (0x3056) and each pile alone (0x3015): an ITEM_ETC_GOLD_01 of 28 to 59

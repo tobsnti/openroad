@@ -1,14 +1,15 @@
-//! Items on the ground in-process: how a character picks one up and when one
-//! goes by itself.
+//! Items on the ground in-process: how a character picks one up, whom one is
+//! kept for and when it goes by itself.
 
-use packets::agent::entity_spawn::parse_group_spawn;
+use packets::agent::entity_spawn::{parse_group_spawn, SpawnKind};
 use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::inventory::PlayerPickupAnimation;
 use packets::agent::prelude::MovementResponse;
 
-use super::hero;
+use super::{golden, hero};
+use crate::features::testing::fight::{armed, until_dead};
 use crate::features::testing::gold::{add_piles, drop_pile, pickup, LIES};
-use crate::features::testing::{enter, frames, send, shard, steps, wire, REGION};
+use crate::features::testing::{character, enter, frames, send, shard, steps, wire, REGION};
 use crate::refdata::RefData;
 use crate::world::{SessionId, World};
 
@@ -82,7 +83,7 @@ fn a_pile_in_reach_is_picked_up_at_once() {
 }
 
 /// Hero leaves and comes back while the pile lies: it is shown the pile in its
-/// group.
+/// group, without an owner.
 #[test]
 fn who_comes_later_is_shown_the_pile() {
     let (mut world, s, _, pile) = beside_gold(974.0, 1419.0);
@@ -94,13 +95,16 @@ fn who_comes_later_is_shown_the_pile() {
     assert_eq!(seen[group].1, [1, 1, 0]);
     let client = world.refdata().spawn_tables();
     let group = parse_group_spawn(&seen[group + 1].1, true, 1, &client);
-    let shown: Vec<u32> = group.spawns.iter().map(|e| e.unique_id).collect();
-    assert_eq!(shown, [pile]);
+    let [shown] = &group.spawns[..] else {
+        panic!("{group:?}");
+    };
+    assert_eq!(shown.unique_id, pile);
+    assert!(matches!(shown.kind, SpawnKind::Item { owner: None, .. }));
 }
 
 /// A pile goes when its time is up, and who knows it is told (0x3016). Hero,
-/// on its way to it, is told the end of its request (`02 00`) when it gets
-/// there, 59 steps after it set out.
+/// on its way to it, is told that it is not there when it gets there, 59 steps
+/// after it set out.
 #[test]
 fn a_pile_goes_when_its_time_is_up() {
     let (mut world, s, _, pile) = beside_gold(1069.0, 1419.0);
@@ -113,5 +117,79 @@ fn a_pile_goes_when_its_time_is_up() {
     assert_eq!(frames(&mut world, s), [gone]);
     assert_eq!(world.ground_items().count(), 0);
     steps(&mut world, 60 - 10);
-    assert_eq!(frames(&mut world, s), [(0xB074, vec![2, 0])]);
+    let nothing = [(0xB034, vec![2, 3, 0]), (0xB074, vec![2, 0])];
+    assert_eq!(frames(&mut world, s), nothing);
+}
+
+/// A pickup of what is not there is accepted and then refused with 3, as by the
+/// vSRO server where its client asked for the unique id 0x756E0007 (115
+/// refusals) [V capture, peer vSRO].
+#[test]
+fn a_pickup_of_nothing_is_refused() {
+    let (mut world, s, _, _) = beside_gold(974.0, 1419.0);
+    send(&mut world, s, pickup(0x756E_0007));
+    steps(&mut world, 1);
+    let refused = [
+        (0xB074, vec![1, 1]),
+        (0xB034, vec![2, 3, 0]),
+        (0xB074, vec![2, 0]),
+    ];
+    assert_eq!(frames(&mut world, s), refused);
+}
+
+/// Hero has just killed the Mangnyang, next to which Second stands too: the
+/// world, the session and uid of both, and the uid of its gold.
+fn spoils() -> (World, [(SessionId, u32); 2], u32) {
+    let cast = vec![armed(hero()), character("Second", 989.0, 1419.0)];
+    let (mut world, cast) = shard(golden(), |_| {}, cast);
+    let mob = world.monsters().next().expect("it is placed").0;
+    world.fix_gold_drop(1000);
+    until_dead(&mut world, cast[0].0, mob);
+    frames(&mut world, cast[1].0);
+    let pile = world.ground_items().next().expect("a pile falls").0;
+    (world, [cast[0], cast[1]], pile)
+}
+
+/// For 30 s the gold is kept for Hero, who killed the monster: Second is
+/// refused when he gets there. Then the clients that know it are told that
+/// anybody may have it (0x304D), and Second picks it up.
+#[test]
+fn gold_is_kept_30_s_for_who_killed_the_monster() {
+    let (mut world, [(hero, _), (second, uid)], pile) = spoils();
+    let until = world.steps() + 900;
+    send(&mut world, second, pickup(pile));
+    steps(&mut world, 60);
+    let mut answers = frames(&mut world, second);
+    answers.retain(|f| [0xB034, 0xB074].contains(&f.0));
+    let refused = [
+        (0xB074, vec![1, 1]),
+        (0xB034, vec![2, 0x12, 0x18]),
+        (0xB074, vec![2, 0]),
+    ];
+    assert_eq!(answers, refused);
+    let unlocked = (0x304D, pile.to_le_bytes().to_vec());
+    let left = until - world.steps();
+    steps(&mut world, left - 1);
+    for session in [hero, second] {
+        assert!(!frames(&mut world, session).contains(&unlocked));
+    }
+    steps(&mut world, 1);
+    for session in [hero, second] {
+        assert!(frames(&mut world, session).contains(&unlocked));
+    }
+    let amount = u64::from(world.ground_item(pile).unwrap().amount);
+    send(&mut world, second, pickup(pile));
+    steps(&mut world, 60);
+    assert_eq!(world.player(uid).unwrap().character.gold, amount);
+}
+
+/// Gold is kept for nobody who is not in the game [F OpenVSRO, 3fd41c714].
+#[test]
+fn the_gold_of_who_left_is_anybodys() {
+    let (mut world, [(hero, _), (second, uid)], pile) = spoils();
+    let amount = u64::from(world.ground_item(pile).unwrap().amount);
+    world.disconnect(hero);
+    send(&mut world, second, pickup(pile));
+    steps(&mut world, 60);
+    assert_eq!(world.player(uid).unwrap().character.gold, amount);
 }
