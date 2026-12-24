@@ -113,18 +113,20 @@ pub(crate) fn monster_returned(world: &mut World, uid: u32) {
 }
 
 /// Item `uid` fell to the ground: the clients in the game that see where it
-/// lies are shown it alone, with source 5 and the monster that dropped it
-/// behind its record, as behind 2310 of the 2311 drops of the vSRO server
-/// [V capture, peer vSRO]; what 5 means is [U].
+/// lies are shown it alone. Behind its record is who dropped it, after source 5
+/// a monster and after 6 a character [F OpenVSRO, e404152d5]. The vSRO server
+/// sent 5 with 2310 of 2311 drops, and 6 with a sword that a player threw away
+/// [V capture, peer vSRO].
 pub(crate) fn item_dropped(world: &mut World, uid: u32) {
     let Some(&item) = world.ground_item(uid) else {
         return;
     };
+    let thrown_away = world.player(item.dropper).is_some();
     let tail = SingleTail::Item {
-        source: 5,
+        source: if thrown_away { 6 } else { 5 },
         dropper: Some(item.dropper),
     };
-    let entity = placed::item_entity(uid, &item);
+    let entity = placed::item_entity(uid, &item, world.refdata());
     let raw = write_single_spawn(&entity, &tail, &world.refdata().spawn_tables())
         .expect("a dropped item has its itemdata row")
         .into();
@@ -184,7 +186,8 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
         placed::gate_entity(uid, gate)
     } else {
         let item = world.ground_item(uid);
-        placed::item_entity(uid, item.expect("only these four kinds are placed"))
+        let item = item.expect("only these four kinds are placed");
+        placed::item_entity(uid, item, world.refdata())
     };
     let record = write_group_spawn(&[entity], &world.refdata().spawn_tables());
     record

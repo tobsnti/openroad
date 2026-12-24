@@ -12,9 +12,9 @@ use crate::store::MemoryStore;
 
 /// A killed Mangnyang drops its gold for Hero in the step it dies, after the
 /// EXP (0x3056) and each pile alone (0x3015): an ITEM_ETC_GOLD_01 of 28 to 59
-/// gold, owned by Hero's JID, from the Mangnyang (source 5), 10 to 30 units
-/// from it, for 180 s. Hero is his account's second character, so his JID is 1
-/// and his own id 2.
+/// gold, owned by Hero's JID, from the Mangnyang (source 5), 8 to 20 units from
+/// it, for 180 s. Hero is his account's second character, so his JID is 1 and
+/// his own id 2.
 #[test]
 fn a_killed_monster_drops_gold_near_it() {
     let mut store = MemoryStore::default();
@@ -49,7 +49,7 @@ fn a_killed_monster_drops_gold_near_it() {
     assert!((28..=59).contains(&amount), "{amount}");
     assert_eq!(pile.position.region, at.region);
     let apart = (pile.position.x - at.x).hypot(pile.position.z - at.z);
-    assert!((10.0..=30.0).contains(&apart), "{apart}");
+    assert!((8.0..=20.0).contains(&apart), "{apart}");
     let decays = world.ground_item(pile.unique_id).unwrap().decays;
     assert_eq!(decays, world.steps() + LIES);
 }
