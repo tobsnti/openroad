@@ -36,9 +36,8 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(game_ready, Phases::JOINING);
 }
 
-/// The client words 0x40D as "Invalid character name." [V original handler];
-/// it has no text for a character of another account.
-const NOT_THE_ACCOUNTS: u16 = 0x40D;
+/// The account has no character of the name.
+const NO_SUCH_CHARACTER: u16 = 0x40B;
 /// "Login failed" with the code appended [V original handler].
 const LOGIN_FAILED: u16 = 0x415;
 
@@ -56,13 +55,13 @@ fn join(
         .find(|c| c.name == request.character_name)
         .cloned();
     let Some(mut character) = named else {
-        world.send(session, refusal(NOT_THE_ACCOUNTS));
+        refuse(world, session, NO_SUCH_CHARACTER);
         return Ok(());
     };
     let Some(speeds) = world.refdata().character(character.ref_id) else {
         let ref_id = character.ref_id;
         world.report(Event::NoRefData { session, ref_id });
-        world.send(session, refusal(LOGIN_FAILED));
+        refuse(world, session, LOGIN_FAILED);
         return Ok(());
     };
     // A stored HP or MP above the maximum, as the bench's 1000 at level 10,
@@ -155,12 +154,14 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
     Ok(())
 }
 
-fn refusal(code: u16) -> Packet {
+/// The original ends the session of whom it refuses [F OpenVSRO, e404152d5].
+fn refuse(world: &mut World, session: SessionId, code: u16) {
     let refused = CharacterJoinResponse {
         result: 2,
         error: Some(code),
     };
-    Packet::CharacterJoinResponse(refused)
+    world.send(session, Packet::CharacterJoinResponse(refused));
+    world.enter(session, Phase::Closed);
 }
 
 fn record(
