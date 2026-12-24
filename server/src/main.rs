@@ -189,7 +189,7 @@ fn answer(command: &str, running: &Running) -> Value {
         }
         Some("npcs") => {
             let npcs = running.query(|world| {
-                let row = |(uid, n): (u32, &server::npc::Npc)| {
+                let row = |(uid, n): (u32, &server::placed::Npc)| {
                     let at = n.position;
                     json!({"uid": uid, "ref": n.ref_id, "region": at.region, "x": at.x,
                         "y": at.y, "z": at.z})

@@ -23,12 +23,11 @@ use rand_core::{OsRng, RngCore};
 use crate::buff::{self, Buff};
 use crate::combat::{self, Attack, Cooling};
 use crate::death;
-use crate::gate::Gate;
 use crate::ground::{self, GroundItem};
 use crate::monster::{self, Monster};
 use crate::movement;
-use crate::npc::Npc;
 use crate::outbox::{Frame, Outbox};
+use crate::placed::{Gate, Npc};
 use crate::recovery::{self, Cure};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
@@ -208,7 +207,7 @@ pub struct World {
     /// NPCs by unique id, placed from the reference data at the start.
     npcs: BTreeMap<u32, Npc>,
     /// Gate buildings by unique id, placed from the reference data at the
-    /// start, after the NPCs and monsters ([`crate::gate`]).
+    /// start, after the NPCs and monsters ([`crate::placed`]).
     gates: BTreeMap<u32, Gate>,
     /// Monsters by unique id, placed from the reference data and the bench's
     /// fixture at the start.
@@ -397,7 +396,7 @@ impl World {
         self.placed_in.entry(to).or_default().push(uid);
     }
 
-    /// Rows of `npcpos.txt` that were not placed (`crate::npc`).
+    /// Rows of `npcpos.txt` that were not placed ([`crate::placed`]).
     pub fn skipped_npc_rows(&self) -> usize {
         self.skipped_npc_rows
     }
