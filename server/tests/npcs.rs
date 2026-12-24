@@ -468,47 +468,6 @@ fn the_users_npcs_around_the_start_point_come_in_one_group() {
     assert_eq!(codes, [0xB045, 0xB046, 0xB04B]);
 }
 
-/// The smith (a Jangan fortress NPC) and the warehouse, selected, talked to
-/// and closed: the selection carries the options and, for the smith only,
-/// the fortress's two bytes; a talk about an option the NPC does not offer,
-/// or about an id the client was not shown, is refused.
-#[test]
-fn an_npc_is_selected_talked_to_and_closed() {
-    let mut shard = world();
-    let (s, _) = enter(&mut shard);
-    let world = &mut shard.0;
-    frames(world, s);
-    let (smith, warehouse) = (uid_of(world, 2003), uid_of(world, 2013));
-    let ask = |world: &mut World, packet| {
-        send(world, s, packet);
-        frames(world, s)
-    };
-    let select = |uid| Packet::SelectEntityRequest(SelectEntityRequest { unique_id: uid });
-    let talk = |uid, talk_flag| {
-        Packet::TalkRequest(TalkRequest {
-            unique_id: uid,
-            talk_flag,
-        })
-    };
-    let id = |uid: u32| uid.to_le_bytes().to_vec();
-    let selected = |uid, tail: &[u8]| (0xB045, Bytes::from([&[1][..], &id(uid), tail].concat()));
-    assert_eq!(
-        ask(world, select(smith)),
-        [selected(smith, &[0, 4, 1, 2, 4, 0x20, 0, 0, 0])]
-    );
-    assert_eq!(
-        ask(world, select(warehouse)),
-        [selected(warehouse, &[0, 2, 1, 3, 0])]
-    );
-    let opened = (0xB046, Bytes::from_static(&[0x01, 0x01]));
-    let refused = || (0xB046, Bytes::from_static(&[0x02, 0x00, 0x00]));
-    assert_eq!(ask(world, talk(smith, 1)), [opened]);
-    assert_eq!(ask(world, talk(smith, 3)), [refused()]);
-    assert_eq!(ask(world, talk(uid_of(world, 2028), 1)), [refused()]);
-    let close = Packet::CloseTalkRequest(CloseTalkRequest { unique_id: smith });
-    assert_eq!(ask(world, close), [(0xB04B, Bytes::from_static(&[0x01]))]);
-}
-
 /// One row is one monster, at the HP of its characterdata row.
 #[test]
 fn monsters_stand_where_the_data_puts_them() {

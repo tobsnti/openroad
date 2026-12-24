@@ -9,6 +9,10 @@ A feature is a folder, `server/src/features/<name>/`: `mod.rs` with its one `reg
 file for each subject, and `tests.rs`. `features/login/` is the example. The modules that
 still lie in `server/src/` move there one by one.
 
+The folder's files are private. What another module may use is named in `api.rs`
+(`features/npc/api.rs`), and the world, the sight and the other parts of the server that
+are no feature use nothing of a feature.
+
 ## How a module registers its handlers
 
 1. Write the handler. The type of its third parameter is the packet, and the packet fixes
@@ -23,7 +27,8 @@ still lie in `server/src/` move there one by one.
    A `Reason` says why the server did not act. It is reported to the operator, not to the
    client.
 
-2. Register it with the session phases in which it is called. `server/src/npc.rs`:
+2. Register it with the session phases in which it is called.
+   `server/src/features/npc/talk.rs`:
 
    ```rust
    pub(crate) fn register(r: &mut Registrar) {
