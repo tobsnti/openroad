@@ -23,6 +23,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::clock::{game_time, server_time, unix_now};
+use crate::features::berserk::api as berserk;
 use crate::held::{held_item, report_unknown, report_unwritable};
 use crate::refdata::{CharacterRef, RefData};
 use crate::registrar::{Phases, Registrar};
@@ -93,7 +94,8 @@ pub(crate) fn load(
     speeds: CharacterRef,
 ) {
     let uid = world.next_uid();
-    let info = record(&character, uid, speeds, account, world.refdata());
+    let points = berserk::points(world, character.id);
+    let info = record(&character, points, uid, speeds, account, world.refdata());
     let player = Player {
         session,
         character,
@@ -165,6 +167,7 @@ fn refusal(code: u16) -> Packet {
 
 fn record(
     c: &Character,
+    berserk_points: u8,
     uid: u32,
     speeds: CharacterRef,
     account: AccountId,
@@ -182,11 +185,11 @@ fn record(
         gold: c.gold,
         skill_points: c.skill_points,
         stat_points: c.stat_points,
-        // No berserk points, auto-invest or PK record yet.
-        berserk_points: 0,
+        berserk_points,
         unk_u32: 0, // 243 of 243
         hp: c.hp,
         mp: c.mp,
+        // No auto-invest or PK record yet.
         auto_invest_exp: 0,
         daily_pk: 0,
         total_pk: 0,

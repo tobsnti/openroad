@@ -2,6 +2,7 @@
 //! (ADR 0016). The world does not know this list: [`World::new`] is here and
 //! not with it.
 
+mod berserk;
 pub(crate) mod buff;
 mod chat;
 pub(crate) mod combat;
@@ -29,6 +30,7 @@ use crate::world::World;
 use crate::{casting, question, reward};
 
 fn register(r: &mut Registrar) {
+    berserk::register(r);
     buff::register(r);
     casting::register(r);
     chat::register(r);
