@@ -89,7 +89,8 @@ r.dimension("logout", |world, uid| {
 
 A character has one occupation at a time: a trade, a stall, an NPC, a market search. Each
 is another module's, so each registers `occupation` with its own values and gives 0 while
-the character is not busy with it.
+the character is not busy with it. Whether somebody else is busy a handler asks with
+`world.occupation(uid)`.
 
 What the client is told depends on the opcode alone (`server/data/msgfilter_antwort.tsv`):
 nothing, a code, or what the module says that handles the request
@@ -185,6 +186,9 @@ What the function changes of the character is stored with it. A session can also
 the way into the game, so the function has to take a unique id it does not know. A party
 keeps its member through a teleport and loses it with the session
 (`server/src/features/party/roster.rs`).
+
+`on_interrupt` is for a character that stays but has to drop what it is at with others: it
+dies, or its client asks to log out.
 
 ## Asking another player
 
