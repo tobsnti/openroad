@@ -53,7 +53,8 @@ registration does not compile.
 The first byte of 0x7034 says what it is: moving an item, buying, selling, trading. Each of
 these sub-kinds belongs to a feature of its own, so each is a type of its own, with
 `SubKind` naming the opcode's type and the byte (`packets/src/agent/inventory.rs`). The
-handler takes that type and registers with `handle_sub`, as `server/src/shop.rs` does:
+handler takes that type and registers with `handle_sub`, as `server/src/features/npc/shop.rs`
+does:
 
 ```rust
 r.handle_sub(buy, Phases::GAME); // fn(&mut World, SessionId, StoreBuyRequest) -> Result<(), Reason>

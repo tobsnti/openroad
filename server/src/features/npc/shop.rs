@@ -13,7 +13,7 @@ use packets::agent::inventory::{
 };
 use packets::Packet;
 
-use crate::features::npc::api as npc;
+use super::talk;
 use crate::refdata::Good;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
@@ -47,8 +47,8 @@ fn buy(world: &mut World, session: SessionId, request: StoreBuyRequest) -> Resul
         npc_unique_id,
     } = request;
     let uid = world.uid(session)?;
-    let open = npc::talks_about(world, uid, npc_unique_id, STORE_OPTION);
-    let store = npc::shown(world, session, npc_unique_id)
+    let open = talk::talks_about(world, uid, npc_unique_id, STORE_OPTION);
+    let store = talk::shown(world, session, npc_unique_id)
         .filter(|_| open)
         .ok_or(Reason::NotHandled)?;
     let refdata = world.refdata();

@@ -20,7 +20,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{join, lobby, movement, question, shop, storage};
+use crate::{join, lobby, movement, question};
 
 fn register(r: &mut Registrar) {
     buff::register(r);
@@ -37,8 +37,6 @@ fn register(r: &mut Registrar) {
     party::register(r);
     progress::register(r);
     question::register(r);
-    shop::register(r);
-    storage::register(r);
 }
 
 impl World {

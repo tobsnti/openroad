@@ -4,6 +4,8 @@
 pub(crate) mod api;
 mod gate;
 mod scroll;
+mod shop;
+mod storage;
 mod talk;
 mod teleport;
 #[cfg(test)]
@@ -13,6 +15,8 @@ use crate::registrar::Registrar;
 
 pub(crate) fn register(r: &mut Registrar) {
     scroll::register(r);
+    shop::register(r);
+    storage::register(r);
     talk::register(r);
     teleport::register(r);
 }

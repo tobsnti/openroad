@@ -13,7 +13,7 @@ use packets::agent::storage::{
 };
 use packets::Packet;
 
-use crate::features::npc::api as npc;
+use super::talk;
 use crate::join;
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
@@ -33,7 +33,7 @@ const ALREADY_LOADED: u16 = 0x1C0E;
 
 /// 0x703C. At a warehouse the client was shown, the storage is sent once.
 fn open(world: &mut World, session: SessionId, request: StorageDataRequest) -> Result<(), Reason> {
-    let warehouse = npc::shown(world, session, request.npc_unique_id)
+    let warehouse = talk::shown(world, session, request.npc_unique_id)
         .is_some_and(|ref_id| options(world.refdata(), ref_id).contains(&STORAGE_OPTION));
     if !warehouse {
         return Err(Reason::NotHandled);
