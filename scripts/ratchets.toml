@@ -5,9 +5,9 @@
 [[ratsche]]
 name = "split_tab"
 gruppe = "daten"
-glob = ["client/**/*.rs", "sro_textdata/**/*.rs"]
+glob = ["client/**/*.rs", "sro_formats/**/*.rs", "sro_textdata/**/*.rs"]
 regex = 'split\(\x27\\t\x27\)'
-grenze = 35
+grenze = 31
 ziel = 0
 herkunft = "A3 §4; KONZEPT/07 7.3.2 Nr. 1"
 pflanze = { datei = "client/src/x.rs", zeile = "let f = line.split('\\t');" }
@@ -93,10 +93,22 @@ glob = ["client/**/*.rs", "server/**/*.rs", "sro_net/**/*.rs"]
 regex = 'pub enum Handshake(?:Error)?\b'
 bis_testmodul = true
 je_datei = true
-grenze = 2
+grenze = 1
 ziel = 1
 herkunft = "A4 §7 D3; PLAN M0.9"
 pflanze = { datei = "sro_net/src/x.rs", zeile = "pub enum Handshake {" }
+
+# Rows of the opcode table without identity columns (packets/src/identity.rs).
+# The two rows of 0x3091 in the sections `inbound` and `outbound` do not count.
+[[ratsche]]
+name = "opcode_ohne_richtung"
+gruppe = "draht"
+glob = "packets/src/lib.rs"
+regex = '^\s*0x[0-9A-Fa-f]{4}\s*=>\s*\w+\b(?!\s*\{)'
+grenze = 268
+ziel = 0
+herkunft = "C E-05; KONZEPT/07 7.3.2 Nr. 4"
+pflanze = { datei = "packets/src/lib.rs", zeile = "    0x7021 => MovementRequest," }
 
 # One count per reader file: the table modules that do not derive `Row`.
 [[ratsche]]
@@ -106,7 +118,20 @@ glob = ["sro_textdata/src/*.rs", "client/src/assets/textdata/*.rs", "client/src/
 regex = '\A(?![\s\S]*derive\([^)]*\bRow\b)'
 ohne = ["sro_textdata/src/lib.rs", "sro_textdata/src/decode.rs", "client/src/assets/textdata/mod.rs", "client/src/assets/textdata/decode.rs"]
 je_datei = true
-grenze = 33
+grenze = 30
 ziel = 1
 herkunft = "A3 §4; KONZEPT/05 5.1 (36 Einzelleser)"
 pflanze = { datei = "sro_textdata/src/x.rs", zeile = "pub fn parse(line: &str) {}" }
+
+# Text decoders beside `sro_textdata::decode_textdata`, the one decoder of
+# the game's text files (C-BESCHLUSS E-06). The two left go with M1.12/M1.19.
+[[ratsche]]
+name = "dekoder_ausserhalb_sro_textdata"
+gruppe = "daten"
+glob = ["client/**/*.rs", "server/**/*.rs", "tools/**/*.rs"]
+regex = 'String::from_utf16_lossy'
+bis_testmodul = true
+grenze = 2
+ziel = 0
+herkunft = "Leitung 2026-12-24 (M1.10, offener Punkt 2); KONZEPT/05 5.1"
+pflanze = { datei = "server/src/x.rs", zeile = "let text = String::from_utf16_lossy(&units);" }

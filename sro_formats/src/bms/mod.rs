@@ -48,7 +48,7 @@ impl BmsVersion {
     /// 12 B/vertex, all 5,502 skinned 0110 files only at 6 B, with no file
     /// ambiguous under both. Reading 0109 at the 0110 stride left every second
     /// vertex with `index1 == index2 == 0xFF`, whose zero weight sum then
-    /// produced NaN joint weights in `mesh.rs`.
+    /// produced NaN joint weights in the client's `to_mesh`.
     fn influences(self) -> usize {
         match self {
             Self::V0109 => 4,
@@ -57,7 +57,7 @@ impl BmsVersion {
     }
 }
 
-/// Largest `skin_end - face_offset` gap accepted as a stale offset table (see
+/// Largest gap between `skin_end` and `face_offset`, either way, accepted as a stale offset table (see
 /// [`parse_bms`]); the corpus maximum is 21.
 const MAX_REPACK_DELTA: u64 = 64;
 
@@ -114,7 +114,8 @@ fn checked_count(
 /// 224 of the user's 22,872 `.bms` (avatar/pet content added by a repack tool,
 /// reachable through `charactervisualchange.txt`) have every offset from
 /// `FaceOffset` on understated by a small constant — the tool appended a bone
-/// name without rewriting the table. Since the sections are laid out
+/// name without rewriting the table. One more file overstates them by a byte.
+/// Since the sections are laid out
 /// contiguously, the skin section's true end reveals that shift, so we read
 /// skin first and re-base the later offsets on it. The correction is a no-op
 /// on all 22,648 well-formed files by construction (`delta == 0` there), and
@@ -144,12 +145,16 @@ pub fn parse_bms(bytes: &[u8]) -> Result<JMXVBMS, BmsLoaderError> {
     let bone_data = MeshBones::from(&mut cursor, vertex_data.vertices.len(), version);
     let skin_end = cursor.position();
 
-    let delta = match skin_end.checked_sub(header.face_offset as u64) {
-        Some(d) if d <= MAX_REPACK_DELTA && bone_data.is_some() => d,
-        _ => 0,
+    let gap = skin_end as i64 - i64::from(header.face_offset);
+    let delta = if bone_data.is_some() && gap.unsigned_abs() <= MAX_REPACK_DELTA {
+        gap
+    } else {
+        0
     };
+    // An offset shifted below zero wraps and is out of range for `seek_section`.
+    let shifted = |offset: u32| (i64::from(offset) + delta) as u64;
 
-    seek_section(&mut cursor, header.face_offset as u64 + delta, "faces")?;
+    seek_section(&mut cursor, shifted(header.face_offset), "faces")?;
     need(&cursor, 4, "faces")?;
     let face_count = cursor.get_u32_le();
     let face_count = checked_count(&cursor, face_count, 6, "face")?;
@@ -164,14 +169,14 @@ pub fn parse_bms(bytes: &[u8]) -> Result<JMXVBMS, BmsLoaderError> {
 
     seek_section(
         &mut cursor,
-        header.bounding_box_offset as u64 + delta,
+        shifted(header.bounding_box_offset),
         "bounding box",
     )?;
     need(&cursor, 24, "bounding box")?;
     let bounding_box = (cursor.get_vec3(), cursor.get_vec3());
 
     let navmesh = if header.navmesh_offset > 0 {
-        seek_section(&mut cursor, header.navmesh_offset as u64 + delta, "navmesh")?;
+        seek_section(&mut cursor, shifted(header.navmesh_offset), "navmesh")?;
         Some(BmsNavMesh::parse(&mut cursor, header.nav_flag))
     } else {
         None
@@ -195,6 +200,45 @@ mod tests {
     use glam::Vec3;
 
     use super::parse_bms;
+
+    /// The parser over every `.bms` of an unpacked client: no panic, and no
+    /// rejected file beyond the three whose offsets are all shifted.
+    /// `SRO_UNPACKED_DIR=<dir> cargo test -p sro_formats unpacked_bms -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the player's unpacked client files (SRO_UNPACKED_DIR)"]
+    fn every_unpacked_bms_parses() {
+        // The same three as in the client's test over Data.pk2.
+        const UNRECOVERABLE: [&str; 3] = [
+            "avatar_m_ghost_captain_part2.bms",
+            "avatar_w_2012_new_devil_wing_part1.bms",
+            "avatar_w_2012_new_devil_wing_part2.bms",
+        ];
+        let Some(files) = crate::unpacked::files(&["Data", "Particles"], "bms") else {
+            return;
+        };
+        let (mut nav_meshes, mut known, mut failures) = (0, 0, Vec::new());
+        for path in &files {
+            let bytes = std::fs::read(path).expect("a readable file");
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            match std::panic::catch_unwind(|| parse_bms(&bytes)) {
+                Ok(Ok(bms)) => nav_meshes += usize::from(bms.navmesh.is_some()),
+                Ok(Err(_)) if UNRECOVERABLE.contains(&name.as_ref()) => known += 1,
+                Ok(Err(e)) => failures.push(format!("{}: {e}", path.display())),
+                Err(_) => failures.push(format!("{}: panicked", path.display())),
+            }
+        }
+        println!(
+            "{} .bms files read, {nav_meshes} with a nav mesh, {known} known rejects, {} failures",
+            files.len(),
+            failures.len()
+        );
+        assert!(nav_meshes > 0, "no nav mesh at all: wrong folder or parser");
+        assert!(
+            failures.is_empty(),
+            "first: {:#?}",
+            &failures[..failures.len().min(5)]
+        );
+    }
 
     /// Builds a structurally valid JMXVBMS: one sub-primitive, `vertex_count`
     /// vertices, an optional bone table, one sentinel triangle, and empty
@@ -294,7 +338,7 @@ mod tests {
 
     /// #279: `JMXVBMS 0109` stores four influences per vertex. Read at the
     /// 0110 stride of 6 B, vertex 1 decoded as `(0xFF, 0)(0xFF, 0)` — a zero
-    /// weight sum, which `mesh.rs` turns into NaN joint weights.
+    /// weight sum, which the client's `to_mesh` turns into NaN joint weights.
     #[test]
     fn v0109_reads_four_influences_per_vertex() {
         const RECORD: [u8; 12] = [0x00, 0xff, 0xff, 0xff, 0, 0, 0xff, 0, 0, 0xff, 0, 0];
@@ -394,5 +438,22 @@ mod tests {
             (Vec3::splat(-1.0), Vec3::splat(1.0)),
             "bounding box must come from the corrected offset"
         );
+    }
+
+    /// The opposite case, one file of the corpus: from FaceOffset on the table
+    /// points one byte too far.
+    #[test]
+    fn recovers_offsets_overstated_by_a_byte() {
+        const RECORD: [u8; 6] = [0x00, 0xff, 0xff, 0xff, 0, 0];
+        let mut shifted = build_bms(b"0110", 0, 1, &[], &["Bone"], &RECORD);
+        // The offsets of the faces, both cloth sections and the bounding box.
+        for at in [20, 24, 28, 32] {
+            let offset = u32::from_le_bytes(shifted[at..at + 4].try_into().unwrap());
+            shifted[at..at + 4].copy_from_slice(&(offset + 1).to_le_bytes());
+        }
+
+        let bms = parse_bms(&shifted).expect("a table one byte off must parse");
+        assert_eq!(bms.indices, vec![(1, 2, 3)]);
+        assert_eq!(bms.bounding_box, (Vec3::splat(-1.0), Vec3::splat(1.0)));
     }
 }

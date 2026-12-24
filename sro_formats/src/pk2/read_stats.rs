@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use bevy::prelude::info;
+use tracing::info;
 
 /// How many reads between summary lines. Small enough that a run killed mid-load
 /// still leaves a number behind, large enough not to spam the log.

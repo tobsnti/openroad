@@ -149,7 +149,7 @@ fn entered(hero: Character) -> (World, SessionId, u32) {
     }
     refdata.add_fortresses(FORTRESSES).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
-    refdata.add_teleports([TELEPORTERS, LINKS, ""]);
+    refdata.add_teleports([TELEPORTERS, LINKS, ""]).unwrap();
     let mut store = MemoryStore::default();
     store.add_account("a", "a", vec![hero]);
     let store = Arc::new(store);

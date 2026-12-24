@@ -9,5 +9,8 @@ pub mod buf_ext;
 pub mod mfo;
 pub mod nav_mesh_edge_flag;
 pub mod nvm;
+pub mod pk2;
 pub mod strings;
+#[cfg(test)]
+mod unpacked;
 pub mod xz_buckets;

@@ -19,7 +19,9 @@ pub struct NpcPos {
     pub z: f32,
 }
 
-fn region(raw: &str) -> Option<u16> {
+/// A region id the file writes signed (bit 15 is the dungeon flag), as the
+/// unsigned id.
+pub(crate) fn region(raw: &str) -> Option<u16> {
     raw.trim().parse::<i16>().ok().map(i16::cast_unsigned)
 }
 

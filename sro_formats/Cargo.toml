@@ -10,12 +10,19 @@ description = "Parsers of the game's file formats, without Bevy."
 license.workspace = true
 
 [dependencies]
+byteorder = { workspace = true }
 bytes = { workspace = true }
 encoding_rs = "0.8"
 # The minor that bevy_math 0.20 uses, so `glam::Vec3` here is the client's
 # `bevy::math::Vec3` and parsed types need no conversion.
 glam = "0.33"
+# Reading the user-supplied archive key out of their local config.yaml
+# (pk2/key.rs).
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
 # The string decoder of the text tables, which binread.rs reads names with.
 sro_textdata = { path = "../sro_textdata" }
 thiserror = { workspace = true }
+# The crate behind Bevy's log macros, so the client's log shows the archive's lines.
+tracing = "0.1"
 unidecode = "0.3.0"

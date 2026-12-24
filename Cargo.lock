@@ -1858,12 +1858,8 @@ name = "bevy_pk2"
 version = "0.2.0"
 dependencies = [
  "bevy",
- "byteorder",
- "bytes",
- "encoding_rs",
  "futures",
- "serde",
- "serde_yaml",
+ "sro_formats",
 ]
 
 [[package]]
@@ -2857,6 +2853,7 @@ dependencies = [
  "palette",
  "pk2",
  "rand 0.9.5",
+ "rand_core 0.6.4",
  "regex",
  "rgb565",
  "serde",
@@ -7028,6 +7025,7 @@ dependencies = [
  "sro_macro",
  "sro_macro_derive",
  "thiserror 1.0.69",
+ "trybuild",
 ]
 
 [[package]]
@@ -8740,11 +8738,15 @@ dependencies = [
 name = "sro_formats"
 version = "0.2.0"
 dependencies = [
+ "byteorder",
  "bytes",
  "encoding_rs",
  "glam 0.33.12",
+ "serde",
+ "serde_yaml",
  "sro_textdata",
  "thiserror 1.0.69",
+ "tracing",
  "unidecode",
 ]
 
