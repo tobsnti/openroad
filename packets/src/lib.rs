@@ -16,9 +16,13 @@ use crate::login::*;
 pub mod agent;
 pub mod gateway;
 pub mod global;
+#[macro_use]
+pub mod identity;
 pub mod judge;
 pub mod login;
 pub mod region;
+
+pub use identity::{C2s, S2c};
 
 /// The derive every packet type carries. With the `bevy` feature (the default,
 /// what the client builds) it is bevy's `Message`, so each type is an ECS
@@ -144,7 +148,12 @@ macro_rules! packets_impl {
 /// both ways through it, which is what almost every opcode does — including the
 /// three that carry traffic in both directions with the **same** body
 /// (`0x2001`, `0x2113`, `0x3080`) and the one whose direction contradicts its
-/// range (`0x6005`). Direction is documentation, not code: it lives in the
+/// range (`0x6005`).
+///
+/// A new row carries columns, `0x…  => Type { c2s, rate: Chat }`: which side
+/// sends the packet, and what else holds for its opcode. They become a trait
+/// of the type ([`identity`]) and change nothing about decoding or encoding.
+/// The older rows without columns are valid; their direction is only in the
 /// ledger's Direction column.
 ///
 /// Two optional sections carry the one case that cannot work that way — an
@@ -170,7 +179,7 @@ macro_rules! packets_impl {
 /// own `;`, which is not how the registry below reads.
 macro_rules! packets {
     (
-        $($opcode:literal => $name:ident),* $(,)?
+        $($opcode:literal => $name:ident $({ $($columns:tt)* })?),* $(,)?
         $(; inbound { $($in_opcode:literal => $in_name:ident),* $(,)? }
            outbound { $($out_opcode:literal => $out_name:ident),* $(,)? })?
     ) => {
@@ -188,6 +197,8 @@ macro_rules! packets {
                 $($($in_opcode => $in_name,)* $($out_opcode => $out_name,)*)?
             ]
         }
+
+        $($(identity! { $opcode => $name { $($columns)* } })?)*
     }
 }
 
@@ -358,7 +369,7 @@ packets! {
     // target uid; the server raises the 0x3080 popup on that target.
     0x3080 => GameInvite,
     0x7062 => PartyInviteRequest,
-    0x7081 => ExchangeInviteRequest,
+    0x7081 => ExchangeInviteRequest { c2s, rate: Action },
     0x70F3 => GuildInviteRequest,
     0x7472 => AcademyInviteRequest,
 
@@ -370,7 +381,7 @@ packets! {
     0x7477 => AcademyNoticeEditRequest,
     0x747D => AcademyMatchListRequest,
     0xB47D => AcademyMatchListResponse,
-    0xB081 => ExchangeInviteResponse,
+    0xB081 => ExchangeInviteResponse { s2c },
     // 0xB060 is the party-CREATE ack, wired with the party family below (#760):
     // the wiki pairs 0x7060/0xB060 and 0x7062/0xB062, and the invite ack this
     // comment was reaching for is 0xB062.

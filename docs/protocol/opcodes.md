@@ -20,6 +20,12 @@ table and the macro disagree, so coverage stays honest.
   `inbound`/`outbound` sections of the `packets!` registry. An opcode whose two
   directions share a body stays one row with a combined Direction cell — that is
   what `0x3080` does.
+- **Direction in code:** a new row of the registry names its direction and the
+  other columns of [`identity.rs`](../../packets/src/identity.rs). Its type then
+  implements `C2s`, `S2c` or both, and a function that asks for one does not
+  accept a packet of the other. The ratchet `opcode_ohne_richtung` rejects a new
+  row without columns; an older one that has none yet has its direction only in
+  the table below.
 - **Status legend:** `wired` = typed and fanned out; `experimental` = layout not
   yet capture-verified (marked EXPERIMENTAL in-code).
 - **Counter-list:** some ids must **never** become packet types — the original's

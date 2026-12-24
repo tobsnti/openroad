@@ -98,6 +98,18 @@ ziel = 1
 herkunft = "A4 §7 D3; PLAN M0.9"
 pflanze = { datei = "sro_net/src/x.rs", zeile = "pub enum Handshake {" }
 
+# Rows of the opcode table without identity columns (packets/src/identity.rs).
+# The two bodies of 0x3091 are not counted: their section says the direction.
+[[ratsche]]
+name = "opcode_ohne_richtung"
+gruppe = "draht"
+glob = "packets/src/lib.rs"
+regex = '^\s*0x[0-9A-Fa-f]{4} => \w+\b(?!\s*\{)'
+grenze = 268
+ziel = 0
+herkunft = "C E-05; KONZEPT/07 7.3.2 Nr. 4"
+pflanze = { datei = "packets/src/lib.rs", zeile = "    0x7021 => MovementRequest," }
+
 # One count per reader file: the table modules that do not derive `Row`.
 [[ratsche]]
 name = "tabellenleser"
