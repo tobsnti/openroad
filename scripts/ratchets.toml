@@ -104,7 +104,7 @@ pflanze = { datei = "sro_net/src/x.rs", zeile = "pub enum Handshake {" }
 name = "opcode_ohne_richtung"
 gruppe = "draht"
 glob = "packets/src/lib.rs"
-regex = '^\s*0x[0-9A-Fa-f]{4} => \w+\b(?!\s*\{)'
+regex = '^\s*0x[0-9A-Fa-f]{4}\s*=>\s*\w+\b(?!\s*\{)'
 grenze = 268
 ziel = 0
 herkunft = "C E-05; KONZEPT/07 7.3.2 Nr. 4"
