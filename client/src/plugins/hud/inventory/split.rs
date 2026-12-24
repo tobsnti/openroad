@@ -45,15 +45,13 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::prelude::InventoryOperationRequest;
-use packets::Packet;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientTextNames, ClientUiStrings};
@@ -604,7 +602,7 @@ fn on_split_button(
     activate: On<Activate>,
     buttons: Query<&SplitButton>,
     inventories: Query<&Inventory, With<Player>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     amount: Res<SplitAmount>,
     mut inputs: Query<(Entity, &mut EditableText), With<SplitAmountInput>>,
     mut focus: ResMut<InputFocus>,
@@ -651,17 +649,11 @@ fn on_split_button(
                 target,
                 amount: quantity,
             };
-            let Ok(conn) = conn.single() else {
-                warn!("inventory: not sending split, no agent connection");
-                return;
-            };
             debug!(
                 "inventory: splitting {} off slot {} into {}",
                 quantity, prompt.source, target
             );
-            if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-                error!("network: failed to send split move: {}", e.0);
-            }
+            out.send(request);
         }
     }
 }

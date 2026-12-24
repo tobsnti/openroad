@@ -231,8 +231,8 @@ shapes are unverified (see the struct docs in `agent/ingame.rs`).
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x3080` | GameInvite | S→C **and** C→S | wired | dual-mapped: the petition popup one way, accept/decline the other. **Two petition arms carry tails openroad drops** (, `NetProcessInInterface.cpp`): petition **9** (academy / training-camp join) ends with a `u16`-length **ASCII name** (`:366`, rendered into `UIIT_STT_TC_JOIN_REQUEST`), and petition **7** (enter-instance) carries **23+ bytes** parsed by (`u32, u8, u32, u8, u8, u32, u32, u16 count, count × u32`). Petitions 1–6 and 8 are byte-exact as modelled |
-| `0x3080` | InviteResponse | C→S | wired | the invitee's answer, as a server reads it: `01` and an answer byte, or any other result byte and a `u16` error code. The client sends `01 01` to accept, `01 00` to decline, and declines a party petition with `02` and its code. It names neither invite nor type; the server correlates by session. C→S in the 0x3xxx range, from the original's builder |
+| `0x3080` | InvitePetition | S→C | wired | the invite popup, keyed by its type byte. Petition **9** (academy / training-camp join) ends with a `u16`-length ASCII string (`academy_text`, rendered into `UIIT_STT_TC_JOIN_REQUEST`). Petition **7** (enter-instance) carries **23+ bytes** (`u32, u8, u32, u8, u8, u32, u32, u16 count, count × u32`), and petition **10** (guild war) the body of `0x7110` `[F OpenVSRO, e404152d5]`; openroad drops both. Petitions 1–6 and 8 are byte-exact as modelled |
+| `0x3080` | InviteResponse | C→S | wired | the invitee's answer: `01 01` accepts, `01 00` declines, and a party petition is declined with `02` and a `u16` error code. The original's server reads the answer byte by petition: for type 2 any value but `0` is a yes, for type 3 only `1` `[F OpenVSRO, 3fd41c714]`, so the codec keeps it raw. It names neither invite nor type; the server correlates by session. C→S in the 0x3xxx range, from the original's builder |
 | `0x7062` | PartyInviteRequest | C→S | wired | funnel: server raises a 0x3080 petition on the target |
 | `0x7081` | ExchangeInviteRequest | C→S | wired | funnel |
 | `0x70F3` | GuildInviteRequest | C→S | wired | funnel |
@@ -508,7 +508,8 @@ column below says per opcode which of the two it is.
 | `0x706A` | PartyMatchEditedRequest | C→S | wired | the 0x7069 body with a real party number |
 | `0x706B` | PartyMatchDeleteRequest | C→S | wired |  |
 | `0x706C` | PartyMatchListRequest | C→S | wired | number shared with CLIENT_PET_DESTROY |
-| `0x706D` | PartyMatchJoinNotify | S→C | wired | bidirectional opcode; only the S→C notify is registered |
+| `0x706D` | PartyMatchJoinRequest | C→S | wired | ask to join the party advertised as `number`, one `u32`; `0xB06D` acknowledges it |
+| `0x706D` | PartyMatchJoinNotify | S→C | wired | the same request as the party's master receives it: the applicant's member record. S→C in the 0x7xxx range, from the original's handler |
 | `0xB069` | PartyMatchCreationResponse | S→C | wired | `01` + the match record, `02` + u16 code |
 | `0xB06A` | PartyMatchEditedResponse | S→C | wired | same shape as `0xB069` |
 | `0xB06B` | PartyMatchDeleteResponse | S→C | wired | number present only on success |

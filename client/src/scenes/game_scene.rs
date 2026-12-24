@@ -34,7 +34,8 @@ use packets::agent::character_data::{parse_character_info, ItemClass};
 use packets::hexdump;
 
 use crate::assets::bmt::sheen::ShineColor;
-use crate::net::connection::SilkroadConnection;
+use crate::net::connection::AgentConnection;
+use crate::net::out::NetOut;
 use crate::net::{log_spawn_notes, read_single_spawn, GroupSpawnBuffer};
 use crate::plugins::camera::{
     despawn_cinematic_camera, spawn_game_camera, CinematicCamera, CinematicCamera2, PlayerCamera,
@@ -51,7 +52,6 @@ use crate::plugins::error_text::{self, error_line};
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::map::terrain::{Terrain, TerrainLoadState};
 use crate::plugins::nav::NavLocation;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
     CharacterRef, DisplayName, DropRarity, EntityVitals, MonsterRarity, NeedsGroundSnap,
@@ -589,7 +589,7 @@ pub(crate) fn render_to_server_position(
 fn send_movement_request(
     mut orders: MessageReader<PlayerMoveOrder>,
     origin: Res<WorldOrigin>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     rider: Res<crate::plugins::cos::RiderState>,
     cos_list: Res<crate::plugins::cos::ActiveCosList>,
 ) {
@@ -602,7 +602,7 @@ fn send_movement_request(
         // pet-action envelope; the server answers with a MovementResponse for
         // the COS uid and the rider is transform-slaved (mount.md §3). A
         // local-only dev mount is driven by cos::riding instead — send nothing.
-        let request = match rider.0 {
+        match rider.0 {
             Some(cos_uid) => {
                 if cos_list.get(cos_uid).is_none_or(|s| s.local_only) {
                     continue;
@@ -611,28 +611,21 @@ fn send_movement_request(
                     "network: PetActionRequest::Movement cos={} region={:#06X} local=({},{},{})",
                     cos_uid, region, x, y, z
                 );
-                Packet::from(packets::agent::pet::PetActionRequest::Movement {
+                out.send(packets::agent::pet::PetActionRequest::Movement {
                     pet_unique_id: cos_uid,
                     region,
                     x,
                     y,
                     z,
-                })
+                });
             }
             None => {
                 debug!(
                     "network: MovementRequest click_render=({:.1},{:.1},{:.1}) region={:#06X} local=({},{},{})",
                     order.0.x, order.0.y, order.0.z, region, x, y, z
                 );
-                Packet::from(MovementRequest::ToLocation { region, x, y, z })
+                out.send(MovementRequest::ToLocation { region, x, y, z });
             }
-        };
-        let Ok(conn) = conn.single() else {
-            warn!("network: no agent connection to send MovementRequest");
-            return;
-        };
-        if let Err(e) = conn.get_sender().send(request.into()) {
-            error!("network: failed to send movement request: {}", e.0);
         }
     }
 }
@@ -1104,7 +1097,7 @@ fn on_teleport_response(
 fn on_character_data_end(
     mut reader: MessageReader<CharacterDataEnd>,
     mut local: ResMut<LocalPlayer>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     let mut ended = false;
     for _ in reader.read() {
@@ -1119,17 +1112,10 @@ fn on_character_data_end(
     if local.game_ready_sent {
         return;
     }
-    let Ok(conn) = conn.single() else {
-        warn!("network: no agent connection to send GameReady");
-        return;
-    };
-    let frame = Packet::from(GameReady).into();
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("network: failed to send GameReady: {}", e.0);
-        return;
+    if out.send(GameReady) {
+        info!("network: sent GameReady (0x3012)");
+        local.game_ready_sent = true;
     }
-    info!("network: sent GameReady (0x3012)");
-    local.game_ready_sent = true;
 }
 
 /// 0x34B5 SERVER_AGENT_GAME_RESET — the world reset after a committed
@@ -1154,7 +1140,7 @@ fn on_character_data_end(
 fn on_game_reset(
     mut reader: MessageReader<GameReset>,
     mut local: ResMut<LocalPlayer>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     remotes: Query<Entity, With<RemoteEntity>>,
     mut commands: Commands,
 ) {
@@ -1175,16 +1161,7 @@ fn on_game_reset(
             swept += 1;
         }
         info!("network: swept {swept} remote entities for the world reset");
-        let Ok(conn) = conn.single() else {
-            warn!("network: no agent connection to ack GAME_RESET");
-            continue;
-        };
-        if let Err(e) = conn
-            .get_sender()
-            .send(Packet::from(GameResetComplete).into())
-        {
-            error!("network: failed to send GameResetComplete: {}", e.0);
-        } else {
+        if out.send(GameResetComplete) {
             info!("network: sent GameResetComplete (0x34B6)");
         }
     }

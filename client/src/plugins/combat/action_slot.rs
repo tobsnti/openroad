@@ -43,11 +43,9 @@ use bevy::prelude::*;
 use packets::agent::prelude::{
     ActionCommand, ActionTarget, ObjectActionRequest, ObjectActionResponse,
 };
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::NetworkId;
 
 /// One thing the player can ask the action slot to do. Everything that turns
@@ -326,7 +324,7 @@ pub fn drive_action_slot(
     players: Query<Entity, With<crate::plugins::player::Player>>,
     children: Query<&Children>,
     casting: crate::plugins::player::CastingWrappers,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     let now = time.elapsed_secs_f64();
     slot.release_stalled_send(now);
@@ -340,10 +338,6 @@ pub fn drive_action_slot(
     let Some(pending) = slot.take_ready(now, buffer_secs, mid_cast, |entity| {
         liveness.is_known_dead(entity)
     }) else {
-        return;
-    };
-    let Ok(conn) = conn.single() else {
-        // Offline sandbox: no agent connection, so nothing to send to.
         return;
     };
     let target = |entity: Entity| match ids.get(entity) {
@@ -382,14 +376,9 @@ pub fn drive_action_slot(
         },
     };
     info!("action slot: sending {:?} (0x7074)", pending.action);
-    if let Err(e) = conn
-        .get_sender()
-        .send(Packet::from(ObjectActionRequest::Execute(command)).into())
-    {
-        error!("network: failed to send ObjectActionRequest: {}", e.0);
-        return;
+    if out.send(ObjectActionRequest::Execute(command)) {
+        slot.mark_sent(&pending, now);
     }
-    slot.mark_sent(&pending, now);
 }
 
 #[cfg(test)]

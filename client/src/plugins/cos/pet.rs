@@ -22,11 +22,9 @@ use packets::agent::pet::{
     PET_ACTION_ITEM_PICKUP, PET_SETTINGS_TYPE_GOLD, STUCK_REASON_QUEST_MONSTER,
     STUCK_REASON_TRADE_CART,
 };
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::cos::state::CosState;
-use crate::plugins::net::agent::AgentConnection;
 
 /// UI → network pet orders. Kept separate from
 /// [`CosCommand`](super::CosCommand), which is the riding channel.
@@ -53,7 +51,7 @@ pub enum PetCommand {
 /// Turn [`PetCommand`]s into wire packets.
 pub fn handle_pet_commands(
     mut reader: MessageReader<PetCommand>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut state: ResMut<CosState>,
 ) {
     for command in reader.read() {
@@ -72,49 +70,34 @@ pub fn handle_pet_commands(
                 if let Some(cos) = state.get_mut(*unique_id) {
                     cos.body.unk_f = Some(settings);
                 }
-                send(
-                    &conn,
-                    PetSettingsChangeRequest {
-                        unique_id: *unique_id,
-                        settings_type: PET_SETTINGS_TYPE_GOLD,
-                        settings,
-                    },
-                );
+                out.send(PetSettingsChangeRequest {
+                    unique_id: *unique_id,
+                    settings_type: PET_SETTINGS_TYPE_GOLD,
+                    settings,
+                })
             }
             PetCommand::Attack {
                 unique_id,
                 target_unique_id,
-            } => send(
-                &conn,
-                PetActionRequest::Attack {
-                    pet_unique_id: *unique_id,
-                    target_unique_id: *target_unique_id,
-                },
-            ),
+            } => out.send(PetActionRequest::Attack {
+                pet_unique_id: *unique_id,
+                target_unique_id: *target_unique_id,
+            }),
             PetCommand::Pick {
                 unique_id,
                 item_unique_id,
-            } => send(
-                &conn,
-                PetActionRequest::ItemPickUp {
-                    pet_unique_id: *unique_id,
-                    item_unique_id: *item_unique_id,
-                },
-            ),
-            PetCommand::Rename { unique_id, name } => send(
-                &conn,
-                PetRenameRequest {
-                    unique_id: *unique_id,
-                    name: name.clone(),
-                },
-            ),
-            PetCommand::Terminate { unique_id } => send(
-                &conn,
-                PetTerminateRequest {
-                    unique_id: *unique_id,
-                },
-            ),
-        }
+            } => out.send(PetActionRequest::ItemPickUp {
+                pet_unique_id: *unique_id,
+                item_unique_id: *item_unique_id,
+            }),
+            PetCommand::Rename { unique_id, name } => out.send(PetRenameRequest {
+                unique_id: *unique_id,
+                name: name.clone(),
+            }),
+            PetCommand::Terminate { unique_id } => out.send(PetTerminateRequest {
+                unique_id: *unique_id,
+            }),
+        };
     }
 }
 
@@ -233,18 +216,6 @@ pub fn on_stuck_distance_warning(mut reader: MessageReader<StuckDistanceWarning>
             STUCK_REASON_QUEST_MONSTER => warn!("quest: too far from the quest monster"),
             other => debug!("0x30E7 reason {other} (ignored, as the original does)"),
         }
-    }
-}
-
-fn send<T>(conn: &Query<&SilkroadConnection, With<AgentConnection>>, packet: T)
-where
-    Packet: From<T>,
-{
-    let Ok(conn) = conn.single() else {
-        return;
-    };
-    if let Err(e) = conn.get_sender().send(Packet::from(packet).into()) {
-        error!("cos: failed to send pet packet: {}", e.0);
     }
 }
 

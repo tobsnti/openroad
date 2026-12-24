@@ -61,12 +61,11 @@ use packets::agent::alchemy::{
     ALCHEMY_TYPE_MAGIC_STONE,
 };
 use packets::agent::character_data::ItemTypeData;
-use packets::Packet;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::alchemy::model::{
     AlchemyPage, AlchemyState, EQUIP_SLOT, STONE_SLOTS, TALLEST_HOST_H,
 };
@@ -78,7 +77,6 @@ use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
@@ -861,7 +859,7 @@ fn slot_rect(index: usize) -> (f32, f32, f32, f32) {
 /// - no agent connection — `UIIT_MSG_REINFORCERR_CANNOT_USE_ALCHEMY`.
 fn on_fuse_button(
     press: On<PointerPress>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     inventories: Query<&Inventory, With<Player>>,
     item_data: Res<ClientItemData>,
     ui_strings: Res<ClientUiStrings>,
@@ -876,11 +874,13 @@ fn on_fuse_button(
         history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
         return;
     };
-    let packet = match state.page {
-        AlchemyPage::EquipEnhance => AlchemyReinforceRequest::fuse(slots).map(Packet::from),
+    let sent = match state.page {
+        AlchemyPage::EquipEnhance => {
+            AlchemyReinforceRequest::fuse(slots).map(|request| out.send(request))
+        }
         AlchemyPage::AttGrant => {
             let stone_type = stone_type_in_page(&state, inventories.single().ok(), &item_data);
-            AlchemyStoneRequest::fuse(stone_type, slots).map(Packet::from)
+            AlchemyStoneRequest::fuse(stone_type, slots).map(|request| out.send(request))
         }
         // No opcode carries this page's action, so it draws no button at all and
         // a press cannot reach here. Leaving the arm as a silent return keeps the
@@ -888,23 +888,17 @@ fn on_fuse_button(
         // copy of it, and says nothing to the player about slots.
         AlchemyPage::Elementation => return,
     };
-    // unreachable while fuse_slots() enforces the same minimum, and it stays
-    // checked because the two limits must not drift apart
-    let Some(packet) = packet else {
-        let (key, fallback) = FUSE_INCOMPLETE;
-        history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
-        return;
+    let (key, fallback) = match sent {
+        Some(true) => {
+            state.pending = true;
+            return;
+        }
+        Some(false) => FUSE_UNAVAILABLE,
+        // unreachable while fuse_slots() enforces the same minimum, and it stays
+        // checked because the two limits must not drift apart
+        None => FUSE_INCOMPLETE,
     };
-    let Ok(connection) = conn.single() else {
-        let (key, fallback) = FUSE_UNAVAILABLE;
-        history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
-        return;
-    };
-    if let Err(e) = connection.get_sender().send(packet.into()) {
-        error!("alchemy: failed to send the fuse request: {}", e.0);
-        return;
-    }
-    state.pending = true;
+    history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
 }
 
 /// Which stone kind the Att.Grant page is holding, read off the material's own

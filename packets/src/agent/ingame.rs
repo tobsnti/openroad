@@ -3462,8 +3462,11 @@ pub const PARTY_SETUP_EXP_SHARED: u8 = 1;
 pub const PARTY_SETUP_ITEM_SHARED: u8 = 2;
 pub const PARTY_SETUP_ANYONE_CAN_INVITE: u8 = 4;
 
-/// The petition body the server pushes to the invitee.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// 0x3080 — server → client (`SERVER_PLAYER_PETITION_REQUEST`): the popup on
+/// the invitee. One opcode serves the party, exchange, guild, academy and
+/// resurrection invites, keyed by the leading type byte. The answer goes back
+/// on the same opcode with a body of its own, [`InviteResponse`].
+#[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub struct InvitePetition {
     /// One of the `PETITION_*` constants.
     pub petition: u8,
@@ -3525,27 +3528,7 @@ impl InviteResponse {
     }
 }
 
-/// 0x3080 — the shared invite/petition popup.
-///
-/// The opcode is **dual-mapped**: server → client it is
-/// `SERVER_PLAYER_PETITION_REQUEST` (the popup on the invitee), client →
-/// server it is `CLIENT_PLAYER_INVITATION_RESPONSE` (accept/decline). One
-/// opcode services party / exchange / guild / academy / resurrection invites,
-/// keyed by the leading `type` byte.
-///
-/// Because the two directions carry different bodies under one opcode, this
-/// enum is the codec for both, told apart by length: the answer is two bytes
-/// opening with `01` or three opening with another byte, and a petition is at
-/// least five. A server reads the answer as [`InviteResponse`], its own type.
-#[derive(Message, Clone, Debug, PartialEq)]
-pub enum GameInvite {
-    /// S→C.
-    Petition(InvitePetition),
-    /// C→S.
-    Response(InviteResponse),
-}
-
-impl TryFrom<Bytes> for GameInvite {
+impl TryFrom<Bytes> for InvitePetition {
     type Error = SerializationError;
     fn try_from(value: Bytes) -> Result<Self, Self::Error> {
         if value.len() <= 3 {
@@ -3568,26 +3551,48 @@ impl TryFrom<Bytes> for GameInvite {
             let len = r.u16()? as usize;
             invite.academy_text = Some(String::from_utf8_lossy(r.take(len)?).into_owned());
         }
-        Ok(GameInvite::Petition(invite))
+        Ok(invite)
     }
 }
 
-impl From<GameInvite> for Bytes {
-    fn from(p: GameInvite) -> Self {
+impl From<InvitePetition> for Bytes {
+    fn from(p: InvitePetition) -> Self {
+        let mut buf = BytesMut::new();
+        buf.put_u8(p.petition);
+        buf.put_u32_le(p.unique_id);
+        if let Some(setup) = p.setup {
+            buf.put_u8(setup);
+        }
+        if let Some(text) = p.academy_text {
+            buf.put_u16_le(text.len() as u16);
+            buf.extend_from_slice(text.as_bytes());
+        }
+        buf.freeze()
+    }
+}
+
+impl TryFrom<Bytes> for InviteResponse {
+    type Error = SerializationError;
+    fn try_from(value: Bytes) -> Result<Self, Self::Error> {
+        let mut r = Reader::new(&value);
+        Ok(match r.u8()? {
+            1 => InviteResponse::Answer(r.u8()?),
+            result => InviteResponse::Refusal {
+                result,
+                code: r.u16()?,
+            },
+        })
+    }
+}
+
+impl From<InviteResponse> for Bytes {
+    fn from(p: InviteResponse) -> Self {
         let mut buf = BytesMut::new();
         match p {
-            GameInvite::Response(response) => return response.into(),
-            // Round-trip only: the client never sends a petition.
-            GameInvite::Petition(invite) => {
-                buf.put_u8(invite.petition);
-                buf.put_u32_le(invite.unique_id);
-                if let Some(setup) = invite.setup {
-                    buf.put_u8(setup);
-                }
-                if let Some(text) = invite.academy_text {
-                    buf.put_u16_le(text.len() as u16);
-                    buf.extend_from_slice(text.as_bytes());
-                }
+            InviteResponse::Answer(answer) => buf.extend_from_slice(&[0x01, answer]),
+            InviteResponse::Refusal { result, code } => {
+                buf.put_u8(result);
+                buf.put_u16_le(code);
             }
         }
         buf.freeze()
@@ -5294,12 +5299,10 @@ mod test {
     /// 0x3080 S->C: `{type, uid}`, plus a party-only `setup` byte and an
     /// academy-only string. The discriminator is `SRTypes.PlayerPetition`.
     #[test]
-    fn game_invite_decodes_a_petition() {
+    fn a_petition_decodes() {
         // exchange (1), uid 0x0001_60AA, no setup byte
         let body = Bytes::from_static(&[0x01, 0xAA, 0x60, 0x01, 0x00]);
-        let GameInvite::Petition(p) = GameInvite::try_from(body).unwrap() else {
-            panic!("five bytes are a petition")
-        };
+        let p = InvitePetition::try_from(body).unwrap();
         assert_eq!(p.petition, PETITION_EXCHANGE);
         assert_eq!(p.unique_id, 0x0001_60AA);
         assert_eq!(p.setup, None, "only party petitions carry setup");
@@ -5318,9 +5321,7 @@ mod test {
     #[test]
     fn a_party_petition_carries_its_setup_flags() {
         let body = Bytes::from_static(&[0x03, 0x01, 0x00, 0x00, 0x00, 0x05]);
-        let GameInvite::Petition(p) = GameInvite::try_from(body).unwrap() else {
-            panic!("petition")
-        };
+        let p = InvitePetition::try_from(body).unwrap();
         assert_eq!(p.petition, PETITION_PARTY_INVITATION);
         assert!(p.is_party());
         let setup = p.setup.expect("party petitions carry setup");
@@ -5337,27 +5338,55 @@ mod test {
     #[test]
     fn a_party_petition_without_its_setup_byte_still_decodes() {
         let body = Bytes::from_static(&[0x02, 0x01, 0x00, 0x00, 0x00]);
-        let GameInvite::Petition(p) = GameInvite::try_from(body).unwrap() else {
-            panic!("petition")
-        };
+        let p = InvitePetition::try_from(body).unwrap();
         assert_eq!(p.petition, PETITION_PARTY_CREATION);
         assert_eq!(p.setup, None);
     }
 
-    /// C->S: the answer carries no echoed id or type; the server correlates by
-    /// session. A party decline carries the code of its petition.
+    /// C->S on the same opcode: the answer carries no echoed id or type; the
+    /// server correlates by session. A party decline carries the code of its
+    /// petition.
     #[test]
-    fn invite_responses_serialize_to_the_original_bytes() {
-        let accept: Bytes = GameInvite::Response(InviteResponse::ACCEPT).into();
-        assert_eq!(&accept[..], &[0x01, 0x01]);
-        let decline: Bytes = GameInvite::Response(InviteResponse::DECLINE).into();
-        assert_eq!(&decline[..], &[0x01, 0x00]);
-        let creation: Bytes =
-            GameInvite::Response(InviteResponse::decline_party(PARTY_CREATION_REFUSED)).into();
-        assert_eq!(&creation[..], &[0x02, 0x0C, 0x2C]);
-        let join: Bytes =
-            GameInvite::Response(InviteResponse::decline_party(PARTY_JOIN_REFUSED)).into();
-        assert_eq!(&join[..], &[0x02, 0x17, 0x2C]);
+    fn invite_responses_have_the_original_bytes() {
+        for (response, wire) in [
+            (InviteResponse::ACCEPT, &[0x01, 0x01][..]),
+            (InviteResponse::DECLINE, &[0x01, 0x00]),
+            (
+                InviteResponse::decline_party(PARTY_CREATION_REFUSED),
+                &[0x02, 0x0C, 0x2C],
+            ),
+            (
+                InviteResponse::decline_party(PARTY_JOIN_REFUSED),
+                &[0x02, 0x17, 0x2C],
+            ),
+        ] {
+            let (opcode, body) = crate::Packet::from(response).into_serialize();
+            assert_eq!((opcode, &body[..]), (0x3080, wire));
+            assert_eq!(InviteResponse::try_from(body).unwrap(), response);
+        }
+    }
+
+    /// `01` and any answer byte decodes with the byte kept, and any other
+    /// result byte with its code, as the original's server reads them
+    /// [F OpenVSRO, 3fd41c714]; the client sends none of these.
+    #[test]
+    fn any_answer_byte_or_result_decodes() {
+        let refusal = InviteResponse::Refusal {
+            result: 0,
+            code: 0x2C0C,
+        };
+        for (body, answer) in [
+            (&[0x01, 0x02][..], InviteResponse::Answer(2)),
+            (&[0x00, 0x0C, 0x2C], refusal),
+        ] {
+            let decoded = InviteResponse::try_from(Bytes::copy_from_slice(body)).unwrap();
+            assert_eq!(decoded, answer);
+            assert_eq!(&Bytes::from(decoded)[..], body);
+        }
+        // a result without its answer byte or its code is cut off
+        for body in [&[0x01][..], &[0x02, 0x0C]] {
+            assert!(InviteResponse::try_from(Bytes::copy_from_slice(body)).is_err());
+        }
     }
 
     /// C->S decodes back to the answer it was encoded from, byte for byte.

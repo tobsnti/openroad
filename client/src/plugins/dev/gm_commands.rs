@@ -20,11 +20,10 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 use packets::agent::prelude::GmCommand;
-use packets::Packet;
+use packets::identity::Service;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::gm::{load_monster_command, make_item_command, zoe2_commands, GmState};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientTextNames};
 use crate::scenes::in_playable_world;
 
@@ -73,7 +72,7 @@ fn gm_commands_window(
     char_data: Option<Res<ClientCharacterData>>,
     names: Option<Res<ClientTextNames>>,
     gm: Res<GmState>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else { return };
     // A spawn of zero monsters is never what the button means. The item
@@ -86,7 +85,7 @@ fn gm_commands_window(
     egui::Window::new("GM Commands")
         .default_open(false)
         .show(ctx, |ui| {
-            if conn.single().is_err() {
+            if !out.connected(Service::Agent) {
                 ui.label("offline — GM commands need an agent connection");
             }
 
@@ -183,7 +182,7 @@ fn gm_commands_window(
                                     state.item_count,
                                     item_data.as_deref(),
                                 ) {
-                                    Ok(request) => send(&conn, request),
+                                    Ok(request) => send(&out, request),
                                     Err(reason) => warn!("gm window: /makeitem — {reason}"),
                                 }
                             }
@@ -266,7 +265,7 @@ fn gm_commands_window(
                         if ui.button("Spawn").clicked() {
                             if let Some(ref_id) = state.monster_picked {
                                 send(
-                                    &conn,
+                                    &out,
                                     load_monster_command(ref_id as u32, state.monster_count, 0),
                                 );
                             }
@@ -281,7 +280,7 @@ fn gm_commands_window(
                                 for request in
                                     zoe2_commands(ref_id as u32, state.monster_count as u16)
                                 {
-                                    send(&conn, request);
+                                    send(&out, request);
                                 }
                             }
                         }
@@ -299,22 +298,16 @@ fn gm_commands_window(
                     "Invisible: off"
                 };
                 if ui.button(invisible).clicked() {
-                    send(&conn, GmCommand::Invisible);
+                    send(&out, GmCommand::Invisible);
                 }
                 if ui.button("Invincible").clicked() {
-                    send(&conn, GmCommand::Invincible);
+                    send(&out, GmCommand::Invincible);
                 }
             });
         });
 }
 
-fn send(conn: &Query<&SilkroadConnection, With<AgentConnection>>, request: GmCommand) {
-    let Ok(conn) = conn.single() else {
-        warn!("gm window: no agent connection");
-        return;
-    };
+fn send(out: &NetOut, request: GmCommand) {
     info!("gm window: sending sub-command {:#06x}", request.code());
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("gm window: failed to send GM command: {}", e.0);
-    }
+    out.send(request);
 }

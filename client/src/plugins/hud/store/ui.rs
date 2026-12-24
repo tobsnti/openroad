@@ -31,12 +31,11 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::{InventoryOperationRequest, StoreBuyRequest};
-use packets::Packet;
+use packets::agent::prelude::{CloseTalkRequest, InventoryOperationRequest};
 
 use crate::assets::textdata::shops::ShopCurrency;
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -44,7 +43,6 @@ use crate::plugins::hud::store::model::{
     BuybackEntry, PendingStoreOp, StoreHoveredGood, StoreOp, StoreState, BUYBACK_TRAY_DEPTH,
 };
 use crate::plugins::hud::window_positions::PersistedWindow;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
@@ -1021,7 +1019,7 @@ fn on_repair_confirm_button(
     activate: On<Activate>,
     buttons: Query<&RepairConfirmButton>,
     state: Res<crate::plugins::hud::store::model::StoreState>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut confirm: ResMut<crate::plugins::hud::store::model::RepairConfirm>,
     mut pending: ResMut<crate::plugins::hud::store::model::PendingRepair>,
 ) {
@@ -1047,14 +1045,9 @@ fn on_repair_confirm_button(
             npc_unique_id: session.npc_id,
         },
     };
-    let Ok(conn) = conn.single() else {
-        warn!("store: no agent connection, dropping repair request");
-        return;
-    };
-    pending.0 = Some(prompt.op);
     info!("store: sending {:?} (experimental 0x703E v2)", request);
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send ItemRepairRequest: {}", e.0);
+    if out.send(request) {
+        pending.0 = Some(prompt.op);
     }
 }
 
@@ -1064,12 +1057,14 @@ fn on_repair_confirm_button(
 /// leave the client showing a conversation the server has ended).
 fn on_close_button(
     _: On<Activate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut state: ResMut<StoreState>,
     mut dialog: ResMut<crate::plugins::hud::npc_dialog::model::NpcDialogState>,
 ) {
     if let Some(session) = state.session.take() {
-        crate::plugins::hud::npc_dialog::model::send_close_to(&conn, session.npc_id);
+        out.send(CloseTalkRequest {
+            unique_id: session.npc_id,
+        });
     }
     *dialog = crate::plugins::hud::npc_dialog::model::NpcDialogState::Closed;
 }
@@ -1654,7 +1649,7 @@ pub fn sync_quantity_modal(
 fn on_modal_button(
     activate: On<Activate>,
     buttons: Query<&ModalButton>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     amount: Res<ModalAmount>,
     mut inputs: Query<&mut EditableText, With<ModalAmountInput>>,
     mut modal: ResMut<QuantityModal>,
@@ -1713,14 +1708,8 @@ fn on_modal_button(
                 })
             };
             modal.prompt = None;
-            let Ok(conn) = conn.single() else {
-                warn!("store: no agent connection, dropping store request");
-                return;
-            };
             info!("store: sending {:?}", request);
-            if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-                error!("network: failed to send store request: {}", e.0);
-            }
+            out.send(request);
         }
     }
 }

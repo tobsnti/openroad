@@ -14,16 +14,15 @@ use bevy::prelude::*;
 
 use packets::agent::inventory::item_use_error_message;
 use packets::agent::prelude::{ItemUseRequest, ItemUseResponse};
-use packets::Packet;
+use packets::identity::Service;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::hud::underbar::model::SlotAction;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::skills::cast::CastRequest;
@@ -146,7 +145,7 @@ pub fn dispatch_item_use(
     item_data: Res<ClientItemData>,
     config: Res<ClientConfig>,
     mut gate: ResMut<ItemUseGate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut history: ResMut<ChatHistory>,
 ) {
     for request in requests.read() {
@@ -211,10 +210,10 @@ pub fn dispatch_item_use(
                 continue;
             }
         }
-        let Ok(conn) = conn.single() else {
+        if !out.connected(Service::Agent) {
             warn!("underbar: not using item, no agent connection");
             continue;
-        };
+        }
         // `item.slot` is the server's own slot number, where 0..12 are the
         // equipment slots and the bag starts at 13 — i.e. already the wire slot
         // the original produces by adding `+0x0D` to its bag-relative index.
@@ -244,13 +243,11 @@ pub fn dispatch_item_use(
                 req.slot(),
                 req.type_id()
             );
-            // Recorded only once the send actually succeeded. Setting it first
-            // left `in_flight` poisoned by a failed send, and the next
-            // unrelated 0xB04C error was then attributed to an item that never
+            // Recorded only for a use that was sent; otherwise the next
+            // unrelated 0xB04C error would be attributed to an item that never
             // reached the wire.
-            match conn.get_sender().send(Packet::from(req).into()) {
-                Ok(()) => gate.in_flight = Some(request.ref_id),
-                Err(e) => error!("network: failed to send ItemUseRequest: {}", e.0),
+            if out.send(req) {
+                gate.in_flight = Some(request.ref_id);
             }
         } else {
             info!(

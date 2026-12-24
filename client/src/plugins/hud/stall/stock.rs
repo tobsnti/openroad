@@ -8,7 +8,7 @@
 //! produces a send, so an owner's stall could be opened, named and switched to
 //! "trading now" and stayed empty forever. This file is both halves: the
 //! question (the drop and the box) and the answer ([`on_stock_button`],
-//! `0x70BA` type 2 to list and type 1 to re-price, [`send_remove`] for type 3).
+//! `0x70BA` type 2 to list and type 1 to re-price, [`finish_stall_carry`] for 3).
 //! It still writes nothing into [`StallState`] — the server owns the stall, so
 //! the grid changes when the ack arrives and not before.
 //!
@@ -62,12 +62,9 @@ use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::stall::StallUpdateRequest;
-use packets::Packet;
-
-use crate::net::connection::SilkroadConnection;
-use crate::plugins::net::agent::AgentConnection;
 
 use crate::assets::FontAssets;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::InventoryRoot;
@@ -535,7 +532,7 @@ fn stock_request(prompt: &StockPrompt, amount: u16, price: u64) -> Option<StallU
 fn on_stock_button(
     activate: On<Activate>,
     buttons: Query<&StockButton>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     amount: Res<StockAmount>,
     price: Res<StockPrice>,
     mut modal: ResMut<StockModal>,
@@ -558,22 +555,8 @@ fn on_stock_button(
         StockTarget::Stall(_) => "reprice",
     };
     info!("stall: {what} {request:?} (0x70BA)");
-    super::net::send(&conn, Packet::from(request), what);
+    out.send(request);
     modal.prompt = None;
-}
-
-/// `0x70BA` type 3 — take our own row back off sale. The grid is not touched
-/// here: the `0xB0BA` ack re-sends the whole listing and
-/// `owner::on_stall_update_response` applies it.
-pub fn send_remove(conn: &Query<&SilkroadConnection, With<AgentConnection>>, stall_slot: u8) {
-    super::net::send(
-        conn,
-        Packet::from(StallUpdateRequest::ItemRemoved {
-            stall_slot,
-            unknown0: UPDATE_UNKNOWN0,
-        }),
-        "remove",
-    );
 }
 
 /// A row lifted off our own stall, on its way back to the bag.
@@ -697,7 +680,7 @@ pub fn finish_stall_carry(
     inv_state: Res<InventoryState>,
     cells: Query<(&StallSlot, &Hovered)>,
     inv_roots: Query<&Hovered, With<InventoryRoot>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut carry: ResMut<StallCarry>,
     mut commands: Commands,
 ) {
@@ -740,7 +723,12 @@ pub fn finish_stall_carry(
         return;
     }
     info!("stall: taking slot {source} off sale (0x70BA type 3)");
-    send_remove(&conn, source);
+    // The grid is not touched here: the `0xB0BA` ack re-sends the whole listing
+    // and `owner::on_stall_update_response` applies it.
+    out.send(StallUpdateRequest::ItemRemoved {
+        stall_slot: source,
+        unknown0: UPDATE_UNKNOWN0,
+    });
 }
 
 /// Keep the two numbers in step with the two fields.

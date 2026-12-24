@@ -28,6 +28,8 @@
 - Every received network packet is dumped to `packet_dump/<opcode>.log` (one timestamped
   hex line per packet, gitignored). Use these dumps to analyze packet payloads offline
   instead of requiring a live server session.
+- The client sends a packet with `NetOut::send` (`client/src/net/out.rs`), from a system or an
+  observer. The packet's row in `packets!` names the server it goes to.
 - **Every system under `client/src/plugins/net/**` must run without the HUD.** The headless
   netcheck harness builds `MinimalPlugins + NetworkCorePlugin` and registers no HUD
   resources, and Bevy does not skip a system whose `Res`/`ResMut` is missing — it fails

@@ -13,13 +13,11 @@ use libflate::zlib::Decoder;
 use packets::login::{
     LoginCaptchaChallenge, LoginCaptchaConfirmRequest, LoginCaptchaConfirmResponse, WrongAttempt,
 };
-use packets::Packet;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
-use crate::plugins::net::gateway::GatewayConnection;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::ClientUiStrings;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -321,24 +319,17 @@ fn captcha_modal(
                     TextColor({CONFIRM_LABEL_COLOR})
             ]
                 on(move |_activate: On<Activate>,
-                    connection_query: Query<&SilkroadConnection, With<GatewayConnection>>,
+                    out: NetOut,
                     input_query: Query<&EditableText, With<CaptchaInput>>,
                     options: Res<GameOptions>,
                     mut commands: Commands| {
-                    let Ok(connection) = connection_query.single() else {
-                        return;
-                    };
                     let Ok(input) = input_query.single() else {
                         return;
                     };
-                    let frame = Packet::from(LoginCaptchaConfirmRequest {
-                        code: input.value().to_string(),
-                    })
-                    .into();
-                    connection
-                        .get_sender()
-                        .send(frame)
-                        .expect("failed to send LoginCaptchaConfirmRequest");
+                    let code = input.value().to_string();
+                    if !out.send(LoginCaptchaConfirmRequest { code }) {
+                        return;
+                    }
                     // The window deliberately stays up until the server
                     // answers: tearing it down on the *click* would leave a
                     // rejected code nothing to retype into while
