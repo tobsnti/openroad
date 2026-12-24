@@ -164,7 +164,8 @@ fn store() -> Result<Arc<dyn Store + Send + Sync>, String> {
     let config = url.parse();
     let config = config.map_err(|_| "DATABASE_URL is no PostgreSQL connection string")?;
     let place = pg_store::place(&config);
-    let store = PgStore::open(&config).map_err(|why| format!("DATABASE_URL: {place}: {why}"))?;
+    let store = PgStore::open(&config, &server::migrations());
+    let store = store.map_err(|why| format!("DATABASE_URL: {place}: {why}"))?;
     eprintln!("store: PostgreSQL, {place}");
     Ok(Arc::new(store))
 }

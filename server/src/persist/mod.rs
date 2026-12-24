@@ -17,10 +17,13 @@
 //! itself when an action ends. A server hands the store to its storage thread
 //! ([`World::take_store`]), and nothing in the world can reach it any more.
 
+mod kept;
 pub mod rows;
 pub mod tables;
 #[cfg(test)]
 mod tests;
+
+pub use kept::{Kept, Record};
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
@@ -28,11 +31,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::store::{AccountId, Character, Storage, Store};
+use crate::store::{AccountId, Character, Item, Storage, Store};
 use crate::tick::{fires, STEPS_PER_SECOND};
 use crate::world::{Player, SessionId, World};
 use rows::{Change, Rows};
-use tables::{Counters, CHANGE_SET};
+use tables::{Counters, Passed, CHANGE_SET};
 
 /// What changes all the time, a character's place, HP and MP, is written along
 /// with any other change of the character, when it leaves, and at the latest
@@ -50,6 +53,26 @@ pub const PATIENCE: Duration = Duration::from_secs(5);
 
 /// The exit code of a server whose store failed.
 pub const STORE_FAILED: i32 = 3;
+
+/// The state of a module that outlives the process
+/// ([`Registrar::persist`](crate::registrar::Registrar::persist)).
+pub trait Persist: Sized {
+    /// All of it, when the server starts.
+    fn load(store: &dyn Store) -> Result<Self, String>;
+
+    /// The rows of what the action that ends here touched, as they were before
+    /// it and as they are now. Usually [`Kept::changed`].
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows);
+}
+
+/// What makes a module's tables, step by step. A step that was applied to a
+/// database is never edited; a change is a new one at the end.
+#[derive(Clone, Copy, Debug)]
+pub struct Migrations {
+    /// The name the database knows them by.
+    pub owner: &'static str,
+    pub steps: &'static [&'static str],
+}
 
 /// Something for the store to do. The orders are done in the order they were
 /// given.
@@ -162,6 +185,8 @@ pub(crate) struct Saving {
     touched: Vec<(u32, bool)>,
     /// The sessions whose account's storage it may have changed.
     storages: Vec<SessionId>,
+    /// What it adds to the item log.
+    passed: Vec<Passed>,
 }
 
 /// An account that is logged in.
@@ -186,6 +211,7 @@ impl Saving {
             held: BTreeMap::new(),
             touched: Vec::new(),
             storages: Vec::new(),
+            passed: Vec::new(),
         })
     }
 
@@ -209,15 +235,20 @@ impl Saving {
     }
 
     /// Gives the store the change set of the action that ends here, if it
-    /// changed anything. The items the action made get their serial numbers.
-    pub fn settle(&mut self, players: &mut BTreeMap<u32, Player>) {
+    /// changed anything. `before` and `after` are the rows of the modules, to
+    /// which those of the characters and storages come. The items the action
+    /// made get their serial numbers.
+    pub fn settle(
+        &mut self,
+        players: &mut BTreeMap<u32, Player>,
+        (mut before, mut after): (Rows, Rows),
+    ) {
         self.touched.sort_unstable();
         self.touched.dedup_by(|later, first| {
             let same = later.0 == first.0;
             first.1 |= same && later.1;
             same
         });
-        let (mut before, mut after) = (Rows::default(), Rows::default());
         for (uid, whole) in self.touched.drain(..) {
             // A teleport may have given the character another uid.
             let Some(player) = players.get_mut(&uid) else {
@@ -246,7 +277,7 @@ impl Saving {
             }
         }
         let changes = before.changes_to(after);
-        if !changes.is_empty() {
+        if !changes.is_empty() || !self.passed.is_empty() {
             self.write(changes);
         }
     }
@@ -257,8 +288,25 @@ impl Saving {
         self.counted.add_rows(&mut before);
         self.counters.add_rows(&mut after);
         self.counted.clone_from(&self.counters);
+        tables::add_passed(&mut after, number, &self.passed);
+        self.passed.clear();
         changes.append(&mut before.changes_to(after));
         self.orders.push(Order::Write(number, changes));
+    }
+
+    /// Adds a line to the item log, in the change set of the running action.
+    pub fn log(&mut self, passed: Passed) {
+        self.passed.push(passed);
+    }
+
+    /// The next number of the kind `name`.
+    pub fn next_number(&mut self, name: &str) -> u32 {
+        self.counters.next_id(name)
+    }
+
+    /// Gives `item` its serial number now, if it is new.
+    pub fn number(&mut self, item: &mut Item) {
+        self.counters.number([item]);
     }
 
     pub fn ask(&mut self, question: Question) {

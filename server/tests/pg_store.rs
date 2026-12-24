@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use postgres::{Client, Config, NoTls};
 use server::grant_exp;
-use server::persist::rows::{Change, Rows};
-use server::persist::tables::{self, Counters, CHANGE_SET};
-use server::persist::Order;
+use server::persist::rows::{Change, Rows, Value};
+use server::persist::tables::{self, Counters, Passed, CHANGE_SET, ITEM_LOG};
+use server::persist::{Migrations, Order};
 use server::pg_store::PgStore;
 use server::runtime::{self, Running};
 use server::store::{
@@ -73,7 +73,7 @@ impl Scratch {
     }
 
     fn open(&self) -> PgStore {
-        PgStore::open(&config(&self.schema)).expect("the store opens")
+        PgStore::open(&config(&self.schema), &server::migrations()).expect("the store opens")
     }
 }
 
@@ -164,10 +164,11 @@ fn seed(store: &dyn Store, name: &str, characters: &[Character]) -> Option<Accou
 }
 
 /// What every store has to do. Each check gets an empty one.
-const CONTRACT: [fn(AnyStore); 5] = [
+const CONTRACT: [fn(AnyStore); 6] = [
     it_reads_back_what_the_seed_put_in,
     it_writes_a_change_set_whole_or_not_at_all,
     it_has_an_item_once_and_one_in_a_slot,
+    it_adds_to_the_item_log,
     it_has_a_character_as_it_left,
     it_refuses_a_second_world,
 ];
@@ -291,6 +292,26 @@ fn it_has_an_item_once_and_one_in_a_slot(store: AnyStore) {
     assert_eq!(store.characters(account).unwrap(), [without, swapped]);
 }
 
+/// The lines of a change set stand behind those of the one before.
+fn it_adds_to_the_item_log(store: AnyStore) {
+    let gold = |operation, amount| Passed {
+        operation,
+        character: 1,
+        other: 2,
+        serial: 0,
+        ref_id: 0,
+        amount,
+    };
+    for (set, amount) in [(1, 100), (2, 200)] {
+        let mut lines = Rows::default();
+        tables::add_passed(&mut lines, set, &[gold(59, amount), gold(60, amount)]);
+        store.write(&Rows::default().changes_to(lines)).unwrap();
+    }
+    let log = store.read(&ITEM_LOG, &[]).unwrap();
+    let amounts: Vec<Value> = log.into_iter().map(|mut line| line.remove(7)).collect();
+    assert_eq!(amounts, [100_u64, 100, 200, 200].map(Value::from));
+}
+
 /// What a session did is in the store when it has ended.
 fn it_has_a_character_as_it_left(store: AnyStore) {
     let account = seed(&*store, "Hero", &[hero()]).unwrap();
@@ -344,9 +365,32 @@ fn a_migration_is_applied_once_and_never_edited() {
         scratch.schema
     );
     scratch.admin.batch_execute(&edit).unwrap();
-    let why = PgStore::open(&config(&scratch.schema)).err();
+    let why = PgStore::open(&config(&scratch.schema), &[]).err();
     let why = why.expect("the migration is another one");
     assert!(why.contains("migration core 1 was edited"), "{why}");
+}
+
+/// A module's tables are made with the module, behind the core's, which they
+/// may name. Without it none are made, and what it had stays.
+#[test]
+#[ignore = "needs a database: make gate db"]
+fn a_module_brings_its_own_tables() {
+    let clubs = Migrations {
+        owner: "clubs",
+        steps: &[
+            "CREATE TABLE clubs (id INTEGER PRIMARY KEY)",
+            "ALTER TABLE clubs ADD COLUMN founder INTEGER REFERENCES characters",
+        ],
+    };
+    let mut scratch = Scratch::new();
+    let table = format!("SELECT to_regclass('{}.clubs') IS NOT NULL", scratch.schema);
+    let config = config(&scratch.schema);
+    for (modules, there) in [(&[][..], false), (&[clubs][..], true), (&[][..], true)] {
+        drop(PgStore::open(&config, modules).expect("the store opens"));
+        let found: bool = scratch.admin.query_one(&table, &[]).unwrap().get(0);
+        assert_eq!(found, there, "{modules:?}");
+    }
+    PgStore::open(&config, &[clubs]).expect("nothing is applied twice");
 }
 
 /// The schema a child process is to work on.
@@ -394,7 +438,7 @@ fn change_sets(store: &PgStore) -> u64 {
 /// `None` when this is no child process.
 fn child_server() -> Option<(Running, [(SessionId, u32); 2])> {
     let schema = std::env::var(SCHEMA).ok()?;
-    let store = PgStore::open(&config(&schema)).expect("the store opens");
+    let store = PgStore::open(&config(&schema), &[]).expect("the store opens");
     let (world, entered) = world_with(Arc::new(store), &TWINS);
     let server = runtime::start(common::loopback(), world, |_, _| {}, |_| {}).unwrap();
     Some((server, entered.try_into().expect("both came in")))
@@ -435,7 +479,7 @@ fn a_killed_server_leaves_whole_actions() {
 fn a_second_server_does_not_start() {
     let scratch = Scratch::new();
     let first = scratch.open();
-    let second = PgStore::open(&config(&scratch.schema));
+    let second = PgStore::open(&config(&scratch.schema), &[]);
     let why = second.err().expect("the first one works on it");
     assert!(why.starts_with("another server works on"), "{why}");
     drop(first);

@@ -24,13 +24,14 @@ use rand_core::{OsRng, RngCore};
 
 use crate::monster::{self, Monster};
 use crate::outbox::{Frame, Outbox};
+use crate::persist::tables::Passed;
 use crate::persist::{ask_content, Order, Question, Saving};
 use crate::placed::{Gate, GroundItem, Npc};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
 use crate::shown::Shown;
 use crate::sight;
-use crate::store::{AccountId, Character, Position, Storage, Store};
+use crate::store::{AccountId, Character, Item, Position, Storage, Store};
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::transport::MAX_BODY;
 use crate::walk::{self, Point, Walk};
@@ -215,7 +216,7 @@ impl World {
     ) -> World {
         let placed = refdata.npcs().to_vec();
         let mut world = World {
-            states: registrar.states(),
+            states: registrar.states(&*store).expect("the store can be read"),
             registrar: Arc::new(registrar),
             saving: Saving::new(store).expect("the store can be read"),
             refdata,
@@ -573,7 +574,8 @@ impl World {
     /// Ends an action: what it changed of the characters goes to the store as
     /// one change set ([`crate::persist`]).
     fn settle(&mut self) {
-        self.saving.settle(&mut self.players);
+        let modules = self.registrar.changed(&mut self.states);
+        self.saving.settle(&mut self.players, modules);
         for answer in self.saving.work_off() {
             answer(self);
             self.settle();
@@ -980,6 +982,42 @@ impl World {
     /// change set as what the action changed of characters.
     pub(crate) fn storage_mut(&mut self, uid: u32) -> Option<&mut Storage> {
         self.saving.storage_mut(self.players.get(&uid)?.session)
+    }
+
+    /// The next number of the kind `name`, from 1 on. None is given twice, by
+    /// a later server on the same store neither.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the guild is next"))]
+    pub(crate) fn next_number(&mut self, name: &str) -> u32 {
+        self.saving.next_number(name)
+    }
+
+    /// Writes into the item log that `item` goes from the first of the two
+    /// characters to the second or the other way: `operation` is the original's
+    /// number of the deed, which the first one did. The line is written with
+    /// what the action changes. A new item gets its serial number here.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the trade is next"))]
+    pub(crate) fn log_item(&mut self, operation: u8, who: (u32, u32), item: &mut Item) {
+        self.saving.number(item);
+        let what = (item.serial, item.ref_id, item.count.into());
+        self.log_passed(operation, who, what);
+    }
+
+    /// [`World::log_item`] for gold.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the trade is next"))]
+    pub(crate) fn log_gold(&mut self, operation: u8, who: (u32, u32), gold: u64) {
+        self.log_passed(operation, who, (0, 0, gold));
+    }
+
+    fn log_passed(&mut self, operation: u8, who: (u32, u32), what: (u64, u32, u64)) {
+        let id = |uid| self.players[&uid].character.id;
+        self.saving.log(Passed {
+            operation,
+            character: id(who.0),
+            other: id(who.1),
+            serial: what.0,
+            ref_id: what.1,
+            amount: what.2,
+        });
     }
 
     pub(crate) fn add_player(&mut self, uid: u32, player: Player) {

@@ -30,6 +30,9 @@ pub use phases::Phases;
 pub(crate) use state::States;
 
 use crate::filter::{Answer, Filter};
+use crate::persist::rows::Rows;
+use crate::persist::{Migrations, Persist};
+use crate::store::Store;
 use crate::tick::Stage;
 use crate::world::{reason_of, Reason, SessionId, World};
 
@@ -49,7 +52,10 @@ pub struct Registrar {
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
     kills: Vec<fn(&mut World, u32, u32)>,
-    states: Vec<fn(&mut States)>,
+    states: Vec<Load>,
+    /// Of the states that outlive the process.
+    changed: Vec<Changed>,
+    migrations: Vec<Migrations>,
     filter: Filter,
     dimensions: Vec<(&'static str, Dimension)>,
     refusals: BTreeMap<u16, Refusal>,
@@ -59,6 +65,8 @@ pub struct Registrar {
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
+type Load = fn(&mut States, &dyn Store) -> Result<(), String>;
+type Changed = fn(&mut States, &mut Rows, &mut Rows);
 type Timer = fn(&mut World);
 type Hook = fn(&mut World, u32);
 type Dimension = fn(&World, u32) -> u8;
@@ -141,7 +149,31 @@ impl Registrar {
     /// What the module has to remember, empty at first. Its handlers and timers
     /// reach it with [`World::state`] and [`World::state_mut`].
     pub fn state<S: Default + Send + 'static>(&mut self) {
-        self.states.push(States::add::<S>);
+        self.states.push(|states, _| {
+            states.add(S::default());
+            Ok(())
+        });
+    }
+
+    /// As [`Registrar::state`], for what outlives the process: it is read from
+    /// the store when the server starts, and what an action changes of it is
+    /// written with the rest of the action ([`crate::persist`]). `steps` make
+    /// its tables ([`Migrations`]), which are the module's alone. The database
+    /// knows them by `owner`, so that name has to stay.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the guild is next"))]
+    pub fn persist<S: Persist + Send + 'static>(
+        &mut self,
+        owner: &'static str,
+        steps: &'static [&'static str],
+    ) {
+        self.states.push(|states, store| {
+            states.add(S::load(store)?);
+            Ok(())
+        });
+        self.changed.push(|states, before, after| {
+            states.get_mut::<S>().changed(before, after);
+        });
+        self.migrations.push(Migrations { owner, steps });
     }
 
     /// Calls `timer` on every step, at `stage`. No order is promised between
@@ -243,13 +275,27 @@ impl Registrar {
         self.handlers.insert((opcode, kind), Box::new(run));
     }
 
-    /// The state of every module, as a new world starts with it.
-    pub(crate) fn states(&self) -> States {
+    /// The state of every module, as a new world on `store` starts with it.
+    pub(crate) fn states(&self, store: &dyn Store) -> Result<States, String> {
         let mut states = States::default();
-        for add in &self.states {
-            add(&mut states);
+        for load in &self.states {
+            load(&mut states, store)?;
         }
-        states
+        Ok(states)
+    }
+
+    /// The rows of what the action that ends here touched of the modules'
+    /// states, before and after it.
+    pub(crate) fn changed(&self, states: &mut States) -> (Rows, Rows) {
+        let (mut before, mut after) = (Rows::default(), Rows::default());
+        for changed in &self.changed {
+            changed(states, &mut before, &mut after);
+        }
+        (before, after)
+    }
+
+    pub(crate) fn migrations(self) -> Vec<Migrations> {
+        self.migrations
     }
 
     pub(crate) fn run_timers(&self, world: &mut World, stage: Stage) {

@@ -87,6 +87,22 @@ const INVENTORY: u8 = 0;
 const AVATAR: u8 = 1;
 const STORAGE: u8 = 2;
 
+pub static ITEM_LOG: Table = Table {
+    name: "item_log",
+    key: 2,
+    columns: &[
+        "change_set",
+        "line",
+        "operation",
+        "character_id",
+        "other_id",
+        "serial",
+        "ref_id",
+        "amount",
+    ],
+    unique: &[],
+};
+
 pub static COUNTERS: Table = Table {
     name: "counters",
     key: 1,
@@ -140,7 +156,7 @@ impl Counters {
         self.next_id(CHARACTER)
     }
 
-    fn next_id(&mut self, name: &str) -> u32 {
+    pub fn next_id(&mut self, name: &str) -> u32 {
         let id = u32::try_from(self.next(name));
         id.expect("the game stays far below 2^32")
     }
@@ -285,6 +301,36 @@ fn add_lists(rows: &mut Rows, id: u32, lists: Lists) {
     add_items(rows, (AVATAR, id), lists.avatar);
 }
 
+/// A line of the item log: what a character gave to another or got from it.
+pub struct Passed {
+    /// The original's number of the deed.
+    pub operation: u8,
+    /// The ids of the character whose line it is and of the other one.
+    pub character: u32,
+    pub other: u32,
+    /// The item's serial number and ref, 0 and 0 for gold.
+    pub serial: u64,
+    pub ref_id: u32,
+    pub amount: u64,
+}
+
+/// The rows of what passed in a change set, in the order it did.
+pub fn add_passed(rows: &mut Rows, change_set: u64, passed: &[Passed]) {
+    for (line, passed) in (1_u32..).zip(passed) {
+        let row = vec![
+            change_set.into(),
+            line.into(),
+            passed.operation.into(),
+            passed.character.into(),
+            passed.other.into(),
+            passed.serial.into(),
+            passed.ref_id.into(),
+            passed.amount.into(),
+        ];
+        rows.add(&ITEM_LOG, row);
+    }
+}
+
 /// The rows of the items in a place, which is its kind and its owner's id.
 fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
     for item in items {
@@ -330,6 +376,36 @@ pub fn read_characters(
 ) -> Result<Vec<Character>, String> {
     let rows = store.read(&CHARACTERS, &[("account_id", account.0.into())])?;
     rows.iter().map(|row| read_character(store, row)).collect()
+}
+
+/// What is shown of a character that is not in the game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Known {
+    pub name: String,
+    pub ref_id: u32,
+    pub level: u8,
+}
+
+/// Every character there is, by its id: for a module that shows some that are
+/// not in the game, such as the members of a guild, when it is loaded. It keeps
+/// them in memory only, so that no second place says what a character is.
+pub fn read_known(store: &(impl Store + ?Sized)) -> Result<BTreeMap<u32, Known>, String> {
+    let mut known = BTreeMap::new();
+    for row in store.read(&CHARACTERS, &[])? {
+        let mut row = Reader::new(&CHARACTERS, &row);
+        let id = row.take()?;
+        let _account: u32 = row.take()?;
+        let (name, ref_id) = (row.take()?, row.take()?);
+        let _scale: u8 = row.take()?;
+        let level = row.take()?;
+        let character = Known {
+            name,
+            ref_id,
+            level,
+        };
+        known.insert(id, character);
+    }
+    Ok(known)
 }
 
 fn read_character(store: &(impl Store + ?Sized), row: &[Value]) -> Result<Character, String> {

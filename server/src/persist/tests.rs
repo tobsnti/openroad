@@ -10,6 +10,7 @@ use super::*;
 use crate::features::testing::{character, frames, log_in, send, shard, steps, teleport};
 use crate::outbox;
 use crate::refdata::RefData;
+use crate::registrar::Registrar;
 use crate::store::{Item, BAG_START};
 use crate::world::{Event, Phase, Reason};
 
@@ -161,6 +162,129 @@ fn a_move_into_the_storage_is_one_change_set() {
 
     let uid = teleport(&mut world, ada, 979.0, 1419.0);
     assert_eq!(world.storage(uid), Some(&stored));
+}
+
+/// What passes from hand to hand is in the item log with the change set that
+/// moved it: an item under its number, here one that was split off a stack in
+/// the same action, and gold.
+#[test]
+fn what_changes_hands_is_in_the_item_log() {
+    let (mut world, disk, [(_, ada), (_, bela)]) = two();
+    world.act(|world| {
+        change(world, ada, |c| {
+            (c.gold, c.bag) = (100, vec![potions(13, 50)])
+        })
+    });
+    world.act(|world| {
+        let mut part = potions(0, 0);
+        change(world, ada, |c| {
+            c.gold -= 100;
+            part = c.bag[0].split(20, 30);
+        });
+        world.log_item(57, (ada, bela), &mut part);
+        world.log_item(58, (bela, ada), &mut part);
+        world.log_gold(59, (ada, bela), 100);
+        world.log_gold(60, (bela, ada), 100);
+        change(world, bela, |c| {
+            c.gold += 100;
+            c.bag.push(part);
+        });
+    });
+    disk.work_off(&mut world);
+    let stored = disk.0.characters(AccountId(2)).unwrap().remove(0);
+    let part = Item {
+        serial: 2,
+        ..potions(20, 30)
+    };
+    assert_eq!((stored.gold, stored.bag), (100, vec![part]));
+    let set = Counters::read(&*disk.0).unwrap().last(CHANGE_SET);
+    let lines = [
+        [set, 1, 57, 1, 2, 2, 4, 30],
+        [set, 2, 58, 2, 1, 2, 4, 30],
+        [set, 3, 59, 1, 2, 0, 0, 100],
+        [set, 4, 60, 2, 1, 0, 0, 100],
+    ];
+    let lines = lines.map(|line| line.map(rows::Value::from).to_vec());
+    assert_eq!(disk.0.read(&tables::ITEM_LOG, &[]).unwrap(), lines);
+}
+
+static CLUBS: rows::Table = rows::Table {
+    name: "clubs",
+    key: 1,
+    columns: &["id", "gold"],
+    unique: &[],
+};
+
+/// A module of the test whose state outlives the process.
+#[derive(Clone, Debug, PartialEq)]
+struct Club {
+    gold: u32,
+}
+
+struct Clubs(Kept<Club>);
+
+impl Record for Club {
+    fn add_rows(&self, id: u32, rows: &mut Rows) {
+        rows.add(&CLUBS, vec![id.into(), self.gold.into()]);
+    }
+}
+
+impl Persist for Clubs {
+    fn load(store: &dyn Store) -> Result<Clubs, String> {
+        let rows = store.read(&CLUBS, &[])?;
+        let club = |row: &rows::Row| -> Result<(u32, Club), String> {
+            let mut row = rows::Reader::new(&CLUBS, row);
+            Ok((row.take()?, Club { gold: row.take()? }))
+        };
+        let clubs = rows.iter().map(club).collect::<Result<_, _>>();
+        Ok(Clubs(clubs?))
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}
+
+/// What a module keeps is written in the change set of the action: a club is
+/// there exactly if its founder paid for it. A later server finds it, and gives
+/// the next club another number, also when the last one is gone.
+#[test]
+fn a_modules_state_goes_with_the_action() {
+    let with_clubs = || |r: &mut Registrar| r.persist::<Clubs>("clubs", &[]);
+    let rich = Character {
+        gold: 500,
+        ..character("Ada", 969.0, 1419.0)
+    };
+    let (mut world, entered) = shard(RefData::default(), with_clubs(), vec![rich]);
+    let (disk, ada) = (Disk(world.take_store()), entered[0].1);
+    world.act(|world| {
+        change(world, ada, |c| c.gold -= 300);
+        for gold in [100, 200] {
+            let id = world.next_number("club");
+            world.state_mut::<Clubs>().0.insert(id, Club { gold });
+        }
+    });
+    assert_eq!(disk.work_off(&mut world), 1);
+    assert_eq!(disk.ada().gold, 200);
+
+    world.act(|world| {
+        let clubs = &mut world.state_mut::<Clubs>().0;
+        clubs.get_mut(1).unwrap().gold += 5;
+        clubs.remove(2);
+    });
+    assert_eq!(disk.work_off(&mut world), 1);
+    // Touched and as it was: nothing to write.
+    world.act(|world| {
+        world.state_mut::<Clubs>().0.get_mut(1);
+    });
+    assert_eq!(disk.work_off(&mut world), 0);
+
+    let mut registrar = Registrar::default();
+    with_clubs()(&mut registrar);
+    let mut later = World::with(registrar, disk.0.clone(), RefData::default(), 1);
+    let clubs: Vec<(u32, &Club)> = later.state::<Clubs>().0.iter().collect();
+    assert_eq!(clubs, [(1, &Club { gold: 105 })]);
+    assert_eq!(later.next_number("club"), 3);
 }
 
 /// A walk writes nothing by itself. The place goes with the next change of the
