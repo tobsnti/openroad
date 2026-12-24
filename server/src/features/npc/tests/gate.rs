@@ -12,7 +12,7 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use super::FORTRESS;
+use super::{wire, FORTRESS};
 use crate::features::testing::{character, frames, loading, model_row, send, shard};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
@@ -153,11 +153,6 @@ fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
     world.take_events();
     let uid = world.uid(s).expect("Hero is in the game");
     (world, s, uid, entry)
-}
-
-fn wire(packet: Packet) -> (u16, Vec<u8>) {
-    let (opcode, body) = packet.into_serialize();
-    (opcode, body.to_vec())
 }
 
 fn gate(world: &World, ref_id: u32) -> u32 {

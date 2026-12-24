@@ -3,8 +3,8 @@
 use packets::agent::prelude::{CloseTalkRequest, SelectEntityRequest, TalkRequest};
 use packets::Packet;
 
-use super::FORTRESS;
-use crate::features::testing::{character, frames, model_row, send, shard};
+use super::{npc, npc_row, FORTRESS};
+use crate::features::testing::{character, frames, send, shard};
 use crate::refdata::RefData;
 
 /// The smith of Jangan by the hero, a warehouse one region east, and an NPC
@@ -12,14 +12,6 @@ use crate::refdata::RefData;
 const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
                       2013\t25001\t980.79999\t-32.43\t989.13\r\n\
                       2028\t25002\t100.0\t0.0\t100.0\r\n";
-
-/// The characterdata row of an NPC model with its fortress (column 55).
-fn npc_row(id: u32, fortress: &str) -> String {
-    let row = model_row(id, [1, 2, 2], [0, 0]);
-    let mut row: Vec<&str> = row.split('\t').collect();
-    row[55] = fortress;
-    row.join("\t")
-}
 
 /// The smith (a Jangan fortress NPC) and the warehouse, selected, talked to
 /// and closed: the selection carries the options and, for the smith only,
@@ -29,15 +21,14 @@ fn npc_row(id: u32, fortress: &str) -> String {
 fn an_npc_is_selected_talked_to_and_closed() {
     let mut refdata = RefData::default();
     for (id, fortress) in [(2003, "FORTRESS_JANGAN"), (2013, "xxx"), (2028, "xxx")] {
-        refdata.add_characters(&npc_row(id, fortress));
+        refdata.add_characters(&npc_row(id, "0", fortress));
     }
     refdata.add_fortresses(FORTRESS).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     let hero = character("Hero", 969.0, 1419.0);
     let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
     let (s, _) = cast[0];
-    let uid = |ref_id| world.npcs().find(|(_, n)| n.ref_id == ref_id).unwrap().0;
-    let [smith, warehouse, far] = [2003, 2013, 2028].map(uid);
+    let [smith, warehouse, far] = [2003, 2013, 2028].map(|ref_id| npc(&world, ref_id));
     let mut ask = |packet: Packet| {
         send(&mut world, s, packet);
         frames(&mut world, s)

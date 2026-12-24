@@ -6,7 +6,7 @@ use packets::agent::ingame::{LogoutRequest, TeleportRequest, LOGOUT_MODE_EXIT};
 use packets::agent::prelude::ItemUseRequest;
 use packets::Packet;
 
-use crate::features::testing::{character, frames, model_row, send, shard, steps};
+use crate::features::testing::{character, frames, model_row, opcodes, send, shard, steps};
 use crate::refdata::RefData;
 use crate::store::{Character, Item, Position};
 use crate::world::{Event, Reason, SessionId, World};
@@ -78,10 +78,6 @@ fn use_scroll(world: &mut World, session: SessionId) {
         type_id: 0x09EC,
     };
     send(world, session, Packet::ItemUseRequest(request));
-}
-
-fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
-    frames.iter().map(|f| f.0).collect()
 }
 
 /// As at the vSRO server (2026-08-17 14:57:51, `0x30bf.log:292`,

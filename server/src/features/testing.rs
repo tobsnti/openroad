@@ -148,6 +148,10 @@ pub(crate) fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>
     frames.map(|f| (f.opcode, f.body.to_vec())).collect()
 }
 
+pub(crate) fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
+    frames.iter().map(|f| f.0).collect()
+}
+
 /// `n` steps go by.
 pub(crate) fn steps(world: &mut World, n: u64) {
     for _ in 0..n {
