@@ -359,11 +359,10 @@ packets! {
     // vSRO 1.188 capture, see docs/net-captured-opcodes.md + PR #179; typed here
     // so the fan-out exists, client-side handling lands per-epic later).
     // 0x3153 own/gift/point silks are capture-VERIFIED; 0x3809 body is 2 bytes
-    // capture-VERIFIED; 0x3305 and 0x3077 were captured empty, so their list
-    // entry shapes are UNVERIFIED (see the struct docs).
+    // capture-VERIFIED; 0x3077 was captured empty, so its list entry shapes are
+    // UNVERIFIED (see the struct docs).
     0x3153 => SilkUpdate { s2c },
     0x3809 => WeatherUpdate { s2c },
-    0x3305 => FriendListInfo { s2c },
     0x3077 => CharacterFinished { s2c },
     // Fortress war (see agent/siege.rs, docs/net-siege-0x385F.md). 0x385F is a
     // u8 sub-command family; only the two arms our capture holds are decoded
@@ -783,6 +782,17 @@ packets! {
     0xB509 => ConsignmentUnregisterResponse { s2c },
     0x7309 => MailSendRequest { c2s, rate: Rare },
 
+    // Friends (agent/friend.rs). The question itself, 0x7302, travels both ways
+    // and is in the sections below.
+    0x3305 => FriendListInfo { s2c },
+    0x3B07 => FriendUpdate { s2c },
+    0xB302 => FriendAddResponse { s2c },
+    0x3303 => FriendAnswerRequest {
+        c2s, evidence: "built by the original client", rate: Rare
+    },
+    0x7304 => FriendRemoveRequest { c2s, rate: Rare },
+    0xB304 => FriendRemoveResponse { s2c },
+
     // Player stall / private shop (see agent/stall.rs). No packet_dump exists for
     // any of these. The stall listing streams as a 0xFF-sentinel-terminated row
     // list whose rows embed the shared item body, so 0x30B7, 0xB0B3 and 0xB0BA
@@ -816,16 +826,20 @@ packets! {
     // character first. EmoteRequest/EmoteUpdate say which half is measured.
     // 0x706D is the request to join an advertised party, and the applicant's
     // record for that party's master.
+    // 0x7302 asks a character to become a friend, by its name. What arrives is
+    // that question, for the one that is asked.
     ;
     inbound {
         0x3080 => InvitePetition { s2c },
         0x3091 => EmoteUpdate { s2c },
         0x706D => PartyMatchJoinNotify { s2c, evidence: "read by the original client" },
+        0x7302 => FriendQuestion { s2c, evidence: "read by the original client" },
     }
     outbound {
         0x3080 => InviteResponse { c2s, evidence: "built by the original client", rate: Action },
         0x3091 => EmoteRequest { c2s, evidence: "built by the original client", rate: Action },
         0x706D => PartyMatchJoinRequest { c2s, rate: Action },
+        0x7302 => FriendAddRequest { c2s, rate: Rare },
     }
 }
 

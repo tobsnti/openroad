@@ -11,18 +11,13 @@
 //! `13,61,451,320`, which `community/ui.rs` already spawns — the same frame
 //! `letter.rs` and `guild.rs` draw into.
 //!
-//! **What the page shows is the wire, and the wire is thin.** The only friend
-//! opcode this tree models is the join-time roster push 0x3305, kept by
-//! [`FriendRoster`]; its entry has four fields and the only capture documented
-//! here is an *empty* roster (`packets/src/agent/ingame.rs:896`). So a row
-//! renders name + presence dot and nothing else: `char_model` is a trailing
-//! `u32` whose meaning is `[U]`, and no ref-id -> race mapping exists
-//! client-side either, so the race cell keeps `iffriendslot.txt`'s own
-//! placeholder art rather than a guess. Clicking a row selects it
-//! ([`FriendSelection`]) and its plate swaps to the selected art; the command
-//! column that acts on the selection is the next slice, because its three verbs
-//! are a separate question — one is pure client behaviour, two have no captured
-//! request body.
+//! A row renders the name and the presence dot of one entry of
+//! [`FriendRoster`], the list 0x3305 brings. The entry also names the
+//! character's row in the reference data; no ref-id -> race mapping exists
+//! client-side, so the race cell keeps `iffriendslot.txt`'s own placeholder art
+//! rather than a guess. Clicking a row selects it ([`FriendSelection`]) and its
+//! plate swaps to the selected art; the command column that acts on the
+//! selection is the next slice.
 //!
 //! No scrolling: `GDR_FRIEND_LIST_SCROLLMGR`'s pooled rows and its scrollbar
 //! are a shared widget this tree does not have, so the page draws the rows the
@@ -115,15 +110,15 @@ const ROW_BAR_CAP: f32 = 4.0;
 
 /// `GDR_FRIEND_SLOT_CONTACT:CIFStatic` (`:44`, Rect `20,6,0,0`) on
 /// `gil_contact_off.ddj` / `_on.ddj`, both **12x16** — the presence dot, the
-/// only cell whose art follows the record (`is_online`).
+/// only cell whose art follows the record (`is_offline`).
 const SLOT_CONTACT: (f32, f32, f32, f32) = (20.0, 6.0, 12.0, 16.0);
 const SLOT_CONTACT_OFF_DDJ: &str = "media://interface/guild/gil_contact_off.ddj";
 const SLOT_CONTACT_ON_DDJ: &str = "media://interface/guild/gil_contact_on.ddj";
 
 /// `GDR_FRIEND_SLOT_RACE_MARK:CIFStatic` (`:25`, Rect `73,4,16,16`) on
-/// `com_kindred_china16.ddj`, **16x16**. The prototype names *one* race mark,
-/// and the entry carries no race field we have established — so this stays the
-/// tree's own placeholder art rather than a guess off `char_model`. `[U]`.
+/// `com_kindred_china16.ddj`, **16x16**. The prototype names *one* race mark, so
+/// this stays the tree's own placeholder art until the client can tell a race by
+/// the entry's `char_model`.
 const SLOT_RACE_MARK: (f32, f32, f32, f32) = (73.0, 4.0, 16.0, 16.0);
 const SLOT_RACE_MARK_DDJ: &str = "media://interface/ifcommon/com_kindred_china16.ddj";
 
@@ -442,10 +437,7 @@ pub fn update_friend_list(
     }
     for (cell, mut image, mut node) in &mut dots {
         node.display = row_display(friends.len(), cell.0);
-        // `is_online` is the entry's trailing `u8`; nonzero reads as online per
-        // the roster node's status slot, which is the only thing the parser
-        // tells us about it (`FriendEntry`, `[U]` on the name).
-        let online = friends.get(cell.0).is_some_and(|f| f.is_online != 0);
+        let online = friends.get(cell.0).is_some_and(|f| !f.is_offline);
         let art = if online {
             SLOT_CONTACT_ON_DDJ
         } else {

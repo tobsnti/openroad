@@ -1,35 +1,16 @@
-//! Client-side friend roster: the join-time 0x3305 push, kept.
+//! The friends as the server lists them at every entry into the world (0x3305),
+//! kept for the community window's friend page, as [`super::party`] keeps
+//! 0x3065.
 //!
-//! Idea: `packets::agent::ingame::FriendListInfo` has parsed 0x3305 since the
-//! opcode was wired, but nothing in `client/` ever read the message, so the
-//! roster the server pushes shortly after world-enter was decoded and dropped.
-//! This module is the single place that keeps it, exactly like
-//! [`super::party`] keeps 0x3065 — the community window's friend page then
-//! only renders what is here.
-//!
-//! **What this deliberately does not do.** 0x3305 is the only friend opcode
-//! this tree models at all: add, delete and the presence push are not in the
-//! `packets!` table (`rg "7302|7304|3303|3B07" packets/src/lib.rs` -> empty).
-//! So the roster has no delta path and no outbound verb: a friend added or
-//! removed in this session is only reflected after the next 0x3305. Folding in
-//! a guessed presence opcode would be inventing wire semantics; saying it
-//! plainly is the cheaper honesty.
-//!
-//! Note on the capture: the only one this tree documents is an **empty**
-//! roster, a single `00` count byte (`packets/src/agent/ingame.rs:896`). The
-//! count-prefixed shell is therefore capture-VERIFIED and the *entry* layout is
-//! not; see [`FriendEntry`], whose four fields are read off the original's own
-//! parser. Nothing here adds a fifth reading of its own — the fifth field a
-//! third-party record suggested is exactly what #546 removed from the wire
-//! type.
+//! What changes in between (0x3B07) is decoded, and nothing here reads it yet
+//! (`unread.rs`): a friend won or lost shows after the next 0x3305.
 
 use bevy::prelude::*;
 
-use packets::agent::ingame::{FriendEntry, FriendListInfo};
+use packets::agent::friend::{FriendEntry, FriendListInfo};
 
 /// The friend roster as the server last pushed it (0x3305). Empty until the
-/// push arrives, and empty is also the legitimate steady state — the only
-/// capture this tree owns is exactly that.
+/// push arrives, and of a character without friends after it too.
 #[derive(Resource, Default, Debug)]
 pub struct FriendRoster {
     pub friends: Vec<FriendEntry>,
@@ -56,10 +37,7 @@ pub fn on_friend_list_info(
     mut roster: ResMut<FriendRoster>,
 ) {
     for list in reader.read() {
-        // `count` is the wire's own header and the decoder already used it to
-        // size the vector, so a mismatch cannot happen here. Logged because
-        // this is the first client-side consumer of the opcode, and a
-        // *non-empty* capture is the one thing the entry layout still lacks.
+        // A list with someone in it is what no capture has yet.
         info!(
             "friend: 0x3305 roster push, {} entr{}",
             list.friends.len(),
@@ -108,12 +86,10 @@ mod tests {
     fn a_second_push_replaces_the_roster() {
         let mut roster = FriendRoster::default();
         roster.apply_list(&FriendListInfo {
-            count: 2,
             friends: vec![entry(1, "Alpha"), entry(2, "Beta")],
         });
         assert_eq!(roster.len(), 2);
         roster.apply_list(&FriendListInfo {
-            count: 1,
             friends: vec![entry(3, "Gamma")],
         });
         assert_eq!(names(&roster), vec!["Gamma".to_string()]);
@@ -125,7 +101,6 @@ mod tests {
     fn entries_keep_their_wire_order() {
         let mut roster = FriendRoster::default();
         roster.apply_list(&FriendListInfo {
-            count: 3,
             friends: vec![entry(7, "Cho"), entry(8, "Ann"), entry(9, "Bex")],
         });
         assert_eq!(
@@ -143,7 +118,7 @@ mod tests {
             char_id,
             name: name.to_string(),
             char_model: 1907,
-            is_online: 1,
+            is_offline: false,
         }
     }
 }
