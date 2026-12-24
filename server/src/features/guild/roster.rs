@@ -10,30 +10,31 @@ use packets::Packet;
 
 use super::codes::MEMBER_FULL;
 use super::penalty;
+use crate::persist::tables::Known;
+use crate::persist::Kept;
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::world::{Player, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
-    r.state::<Guilds>();
+    r.persist::<Guilds>("guild", &[include_str!("migrations/0001_guilds.sql")]);
 }
 
-/// The guilds by their number, which counts up from 1.
-#[derive(Default)]
-struct Guilds {
-    last: u32,
-    open: BTreeMap<u32, Guild>,
+/// The guilds by their number.
+pub(super) struct Guilds {
+    pub open: Kept<Guild>,
     /// The number of each member's guild, by the character's id in the store.
-    of: BTreeMap<u32, u32>,
+    pub of: BTreeMap<u32, u32>,
     /// How the last guild of a character ended for it whose client loaded a
-    /// place then, by the character's id in the store ([`missed`]).
-    missed: BTreeMap<u32, GuildUpdate>,
+    /// place then, by the character's id in the store ([`missed`]). Not stored.
+    pub missed: BTreeMap<u32, GuildUpdate>,
 }
 
+#[derive(Clone)]
 pub(super) struct Guild {
     pub name: String,
-    level: u8,
-    points: u32,
+    pub level: u8,
+    pub points: u32,
     pub members: Vec<GuildMember>,
 }
 
@@ -56,12 +57,12 @@ pub(super) fn guild_of(world: &World, uid: u32) -> Option<(u32, usize)> {
 /// The guild with the number `number`, which [`guild_of`] gave.
 pub(super) fn guild(world: &World, number: u32) -> &Guild {
     let open = &world.state::<Guilds>().open;
-    open.get(&number).expect("the guild is open")
+    open.get(number).expect("the guild is open")
 }
 
 pub(super) fn guild_mut(world: &mut World, number: u32) -> &mut Guild {
     let open = &mut world.state_mut::<Guilds>().open;
-    open.get_mut(&number).expect("the guild is open")
+    open.get_mut(number).expect("the guild is open")
 }
 
 /// The name of the guild the character is in, empty without one. `character` is
@@ -74,23 +75,18 @@ pub(crate) fn name_of(world: &World, character: u32) -> &str {
 /// Whether a guild has this name, in small letters or capital ones. That the
 /// case makes no difference is ours [U].
 pub(super) fn name_taken(world: &World, name: &str) -> bool {
-    let mut open = world.state::<Guilds>().open.values();
-    open.any(|guild| guild.name.eq_ignore_ascii_case(name))
+    let mut open = world.state::<Guilds>().open.iter();
+    open.any(|(_, guild)| guild.name.eq_ignore_ascii_case(name))
 }
 
 /// The character `uid` founds the guild `name` and is its master; the guild's
 /// number. It starts at level 1 [F OpenVSRO, 3fd41c714].
 pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
-    let master = GuildMember {
-        class: GUILD_CLASS_MASTER,
-        permissions: GuildPermissions::MASTER,
-        fortress_position: COMMANDER,
-        ..member(&player(world, uid).character)
-    };
+    let (id, who) = known(&player(world, uid).character);
+    let master = member(id, who, GUILD_CLASS_MASTER, GuildPermissions::MASTER);
+    let number = world.next_number("guild");
     let guilds = world.state_mut::<Guilds>();
-    guilds.last += 1;
-    let number = guilds.last;
-    guilds.of.insert(master.member_id, number);
+    guilds.of.insert(id, number);
     let guild = Guild {
         name,
         level: 1,
@@ -104,13 +100,13 @@ pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
 /// The character `uid` becomes a member of the guild `number`, without rights.
 /// The others hear it [F OpenVSRO, 3fd41c714].
 pub(super) fn join(world: &mut World, number: u32, uid: u32) {
-    let member = member(&player(world, uid).character);
+    let (id, who) = known(&player(world, uid).character);
+    let member = member(id, who, GUILD_CLASS_MEMBER, 0);
     let joined = GuildUpdate::Joined {
         member: member.clone(),
     };
     tell(world, number, joined);
-    let of = &mut world.state_mut::<Guilds>().of;
-    of.insert(member.member_id, number);
+    world.state_mut::<Guilds>().of.insert(id, number);
     guild_mut(world, number).members.push(member);
 }
 
@@ -130,7 +126,7 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, reason: u8) {
 /// [F OpenVSRO, 3fd41c714].
 pub(super) fn disband(world: &mut World, number: u32) {
     tell(world, number, GuildUpdate::Disbanded);
-    let guild = world.state_mut::<Guilds>().open.remove(&number);
+    let guild = world.state_mut::<Guilds>().open.remove(number);
     for member in guild.expect("the guild is open").members {
         let_go(world, &member, GuildUpdate::Disbanded);
     }
@@ -163,21 +159,32 @@ fn uid_of(world: &World, character: u32) -> Option<u32> {
     players.find(|(_, id)| *id == character).map(|(uid, _)| uid)
 }
 
-/// The character as a member without rights that is not in the game.
-fn member(c: &Character) -> GuildMember {
-    GuildMember {
-        member_id: c.id,
+/// The id of the character in the store, and what its guild shows of it.
+fn known(c: &Character) -> (u32, Known) {
+    let who = Known {
         name: c.name.clone(),
-        class: GUILD_CLASS_MEMBER,
+        ref_id: c.ref_id,
         level: c.level,
+    };
+    (c.id, who)
+}
+
+/// The character with the id `id` as a member that is not in the game.
+pub(super) fn member(id: u32, who: Known, class: u8, permissions: u32) -> GuildMember {
+    let is_master = class == GUILD_CLASS_MASTER;
+    GuildMember {
+        member_id: id,
+        name: who.name,
+        class,
+        level: who.level,
         guild_points: 0,
-        permissions: 0,
+        permissions,
         contribution: 0,
         war_kills: 0,
         war_deaths: 0,
         nickname: String::new(),
-        model_id: c.ref_id,
-        fortress_position: 0,
+        model_id: who.ref_id,
+        fortress_position: if is_master { COMMANDER } else { 0 },
         is_offline: true,
     }
 }

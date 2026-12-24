@@ -4,9 +4,10 @@
 mod founding;
 mod members;
 mod presence;
+mod stored;
 
 use bytes::Bytes;
-use packets::agent::guild::{GuildCreateRequest, GuildDisbandRequest};
+use packets::agent::guild::{GuildCreateRequest, GuildDisbandRequest, GuildKickRequest};
 use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::prelude::{CloseTalkRequest, TalkRequest};
 
@@ -18,15 +19,19 @@ use crate::world::{SessionId, World};
 /// The general of Jangan, who is there for guilds, by the characters.
 const NPCPOS: &str = "2021\t25000\t990.0\t0.0\t1419.0\r\n";
 
-/// Hero, Kiro and Rin at level 20 with 600000 gold each, whose ids in the store
-/// are 1 to 3. All see each other and the general, whose unique id is the last
-/// value.
-fn town() -> (World, [(SessionId, u32); 3], u32) {
+fn refdata() -> RefData {
     let mut refdata = RefData::default();
     refdata
         .add_characters(&model_row(2021, [1, 2, 2], [0, 0]))
         .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
+    refdata
+}
+
+/// Hero, Kiro and Rin at level 20 with 600000 gold each, whose ids in the store
+/// are 1 to 3. All see each other and the general, whose unique id is the last
+/// value.
+fn town() -> (World, [(SessionId, u32); 3], u32) {
     let rich = |name, x| Character {
         level: 20,
         max_level: 20,
@@ -34,9 +39,13 @@ fn town() -> (World, [(SessionId, u32); 3], u32) {
         ..character(name, x, 1419.0)
     };
     let cast = vec![rich("Hero", 969.0), rich("Kiro", 975.0), rich("Rin", 980.0)];
-    let (world, entered) = shard(refdata, |_| {}, cast);
-    let general = world.npcs().next().unwrap().0;
+    let (world, entered) = shard(refdata(), |_| {}, cast);
+    let general = general(&world);
     (world, entered.try_into().expect("three came in"), general)
+}
+
+fn general(world: &World) -> u32 {
+    world.npcs().next().unwrap().0
 }
 
 /// 0x7046 from `session`: talk to `npc` about guilds.
@@ -91,6 +100,12 @@ fn answer(world: &mut World, session: SessionId, body: &[u8]) {
     world.receive(session, 0x3080, Bytes::copy_from_slice(body));
 }
 
+/// 0x70F4 from `session`: throw `name` out.
+fn expel(world: &mut World, session: SessionId, name: &str) {
+    let member_name = name.to_owned();
+    send(world, session, GuildKickRequest { member_name });
+}
+
 /// [`guild`] with Kiro as the second member.
 fn two() -> (World, [(SessionId, u32); 3], u32) {
     let (mut world, cast, npc) = guild();
@@ -111,6 +126,11 @@ fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames
+}
+
+/// The body of an answer that refuses with `code`.
+fn refusal(code: u16) -> Vec<u8> {
+    [&[2][..], &code.to_le_bytes()].concat()
 }
 
 fn text(text: &str) -> Vec<u8> {

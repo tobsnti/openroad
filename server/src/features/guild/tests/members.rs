@@ -1,8 +1,6 @@
 //! Coming into a guild and going: by the member itself, or thrown out.
 
-use packets::agent::guild::{
-    GuildKickRequest, GuildLeaveRequest, GuildMember, GuildPermissions,
-};
+use packets::agent::guild::{GuildLeaveRequest, GuildMember, GuildPermissions};
 
 use super::*;
 use crate::features::guild::roster;
@@ -12,12 +10,6 @@ use crate::features::testing::{arrive, depart, enter, steps};
 fn leave(world: &mut World, session: SessionId, npc: u32) {
     let request = GuildLeaveRequest { npc_unique_id: npc };
     send(world, session, request);
-}
-
-/// 0x70F4 from `session`: throw `name` out.
-fn expel(world: &mut World, session: SessionId, name: &str) {
-    let member_name = name.to_owned();
-    send(world, session, GuildKickRequest { member_name });
 }
 
 /// The guild gets members until it is full, at 15.
@@ -30,10 +22,6 @@ fn fill(world: &mut World) {
             ..member
         });
     }
-}
-
-fn refusal(code: u16) -> Vec<u8> {
-    [&[2][..], &code.to_le_bytes()].concat()
 }
 
 /// Hero asks Kiro and hears nothing before the yes. Then Hero is told the new

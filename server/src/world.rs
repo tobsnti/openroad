@@ -986,7 +986,6 @@ impl World {
 
     /// The next number of the kind `name`, from 1 on. None is given twice, by
     /// a later server on the same store neither.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the guild is next"))]
     pub(crate) fn next_number(&mut self, name: &str) -> u32 {
         self.saving.next_number(name)
     }
