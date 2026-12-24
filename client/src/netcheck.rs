@@ -74,7 +74,7 @@ use crate::plugins::net::gateway::shard_list::{
 };
 use crate::plugins::net::gateway::systems::{init_gateway_service, poll_gateway_connection};
 use crate::plugins::net::gateway::GatewayConnection;
-use crate::plugins::net::plugin::{NetworkCorePlugin, NetworkState};
+use crate::plugins::net::plugin::{ArrivedOpcodes, NetworkCorePlugin, NetworkState};
 use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientTeleport};
 use packets::hexdump;
 use packets::region::{is_dungeon, sector, REGION_SIZE};
@@ -98,6 +98,7 @@ pub fn run_headless(config: ClientConfig) {
             ..default()
         })
         .insert_resource(OpcodeProbe::from_env())
+        .init_resource::<ArrivedOpcodes>()
         .add_plugins(NetworkCorePlugin)
         .add_systems(Startup, log_build)
         // Kick off the (asynchronous) gateway connect. `poll_gateway_connection`
@@ -1151,7 +1152,7 @@ mod tests {
     #[test]
     fn probe_frames_wait_behind_a_held_request() {
         fn send(probe: &mut OpcodeProbe, lock: &mut ResponseLock, now: Duration) -> Vec<(u16, u8)> {
-            let ready = probe.take_ready(lock);
+            let ready = probe.take_ready(lock, now.as_secs_f64(), &[]);
             for (opcode, _) in &ready {
                 assert!(lock.admit(*opcode, now), "{opcode:#06X} would be held back");
             }
@@ -1163,7 +1164,11 @@ mod tests {
         let mut probe = OpcodeProbe {
             frames: [(0x7046, 1), (0x7034, 2), (0x7046, 3), (0x7046, 4)]
                 .into_iter()
-                .map(|(opcode, tag)| (opcode, Bytes::from(vec![tag])))
+                .map(|(opcode, tag)| ProbeFrame {
+                    opcode,
+                    body: Bytes::from(vec![tag]),
+                    wait: None,
+                })
                 .collect(),
             ..OpcodeProbe::default()
         };
@@ -1184,6 +1189,136 @@ mod tests {
         assert_eq!(lock.expire(later), Some(0x7046));
         assert_eq!(send(&mut probe, &mut lock, later), [(0x7046, 4)]);
         assert!(probe.frames.is_empty());
+    }
+
+    /// The opcodes the probe hands out at `now` seconds with `arrived` just in,
+    /// the answer lock holding nothing.
+    fn ready(probe: &mut OpcodeProbe, now: f64, arrived: &[u16]) -> Vec<u16> {
+        probe
+            .take_ready(&ResponseLock::default(), now, arrived)
+            .into_iter()
+            .map(|(opcode, _)| opcode)
+            .collect()
+    }
+
+    /// The warnings `run` logs on this thread. `with_default`, never
+    /// `set_default`: that also installs the process-wide `log` bridge.
+    fn warnings(run: impl FnOnce()) -> Vec<String> {
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct Lines(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Lines {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().expect("lines").extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let lines = Lines::default();
+        let writer = lines.clone();
+        let subscriber = bevy::log::tracing_subscriber::fmt()
+            .with_max_level(Level::WARN)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        bevy::log::tracing::subscriber::with_default(subscriber, run);
+        let text = String::from_utf8(lines.0.lock().expect("lines").clone()).expect("utf-8");
+        text.lines().map(str::to_string).collect()
+    }
+
+    /// A `wait` holds the frames behind it, tick after tick, until its reply
+    /// or its deadline. Time is the `now` a test passes, so nothing sleeps.
+    #[test]
+    fn a_wait_holds_the_frames_behind_it_until_its_reply_or_its_deadline() {
+        let mut probe = OpcodeProbe::parse("7060:aa,wait:B060:35,7062:bb");
+        for (now, sent) in [(0.0, vec![0x7060]), (10.0, vec![]), (34.0, vec![])] {
+            assert_eq!(
+                ready(&mut probe, now, &[]),
+                sent,
+                "a frame behind the wait went out before its reply or its deadline (at {now} s)"
+            );
+        }
+    }
+
+    /// The opcode a wait names ends it, and every frame behind it goes out: the
+    /// invitations after a party's first. It counts in the tick the frame
+    /// before the wait went out as well, so a quick answer is not lost. A wait
+    /// that comes first, the invitee's side, ends on it too.
+    #[test]
+    fn a_wait_ends_when_its_opcode_arrives() {
+        let mut probe = OpcodeProbe::parse("7060:aa,wait:B060:35,7062:bb,7062:cc");
+        assert_eq!(ready(&mut probe, 0.0, &[]), [0x7060]);
+        assert_eq!(
+            ready(&mut probe, 12.0, &[0xB060]),
+            [0x7062, 0x7062],
+            "the wait did not end when its opcode arrived"
+        );
+
+        let mut probe = OpcodeProbe::parse("7060:aa,wait:B060:35,7062:bb");
+        assert_eq!(
+            ready(&mut probe, 0.0, &[0xB060]),
+            [0x7060, 0x7062],
+            "the wait did not end when its opcode arrived in its frame's tick"
+        );
+
+        let mut probe = OpcodeProbe::parse("wait:3080:90,3080:0101");
+        assert_eq!(ready(&mut probe, 0.0, &[]), Vec::<u16>::new());
+        assert_eq!(
+            ready(&mut probe, 20.0, &[0x3080]),
+            [0x3080],
+            "the wait that comes first did not end when its opcode arrived"
+        );
+    }
+
+    /// A wait that comes first counts a reply that arrived before the probe
+    /// started: the invitee's question may come while its probe still waits out
+    /// its delay. Only the wait's own opcode counts, and its seconds run from
+    /// the probe's start.
+    #[test]
+    fn a_leading_wait_counts_a_reply_that_came_before_the_probe_started() {
+        let mut probe = OpcodeProbe::parse("wait:3080:90,3080:0101");
+        probe.arrived_before_start(&[0xB062, 0x3080]);
+        assert_eq!(
+            ready(&mut probe, 5.0, &[]),
+            [0x3080],
+            "a wait that comes first missed its reply from before the probe started"
+        );
+
+        let mut probe = OpcodeProbe::parse("wait:3080:90,3080:0101");
+        probe.arrived_before_start(&[0xB062]);
+        for now in [5.0, 94.0] {
+            assert_eq!(
+                ready(&mut probe, now, &[]),
+                Vec::<u16>::new(),
+                "a wait that comes first ended before its opcode or its deadline (at {now} s)"
+            );
+        }
+    }
+
+    /// A reply that never comes ends the wait at its deadline: the frames
+    /// behind it go out then, and one warning names the wait that ran out.
+    #[test]
+    fn a_wait_ends_at_its_deadline_and_says_so() {
+        let mut probe = OpcodeProbe::parse("7060:aa,wait:B060:35,7062:bb");
+        let mut sent = Vec::new();
+        let lines = warnings(|| {
+            for now in [0.0, 36.0, 40.0] {
+                sent.push(ready(&mut probe, now, &[]));
+            }
+        });
+        assert_eq!(
+            sent,
+            [vec![0x7060], vec![0x7062], vec![]],
+            "the wait did not end at its deadline"
+        );
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains("PROBE wait for 0xB060 timed out after 35 s"),
+            "{lines:?}"
+        );
     }
 
     /// A teleport is acknowledged, and the character data the server replays
@@ -1487,32 +1622,102 @@ mod tests {
 // sends the frames in order, and logs the wire bytes with a millisecond
 // timestamp so the send can be lined up against the dumps and against a
 // connection reset.
+//
+// An entry `wait:<opcode-hex>:<seconds>` holds the frames behind it until that
+// opcode arrives, whatever its body. After the seconds it logs a line and goes
+// on without it. The wait begins when the frame before it is sent, so a quick
+// answer is not missed. One that comes first has no such frame: its seconds run
+// from the probe's start, and an opcode that arrived since the agent connection
+// counts, so a question asked while the probe waits out its delay is not lost:
+// `7060:<body>,wait:B060:35,7062:<body>` sends the second invitation after the
+// first one's answer, `wait:3080:90,3080:0101` accepts a petition once it comes.
 // ---------------------------------------------------------------------------
 
-/// One parsed `opcode:body` probe plus the schedule state for firing it.
+/// A `wait:<opcode-hex>:<seconds>` entry: the frames behind it go out once
+/// `opcode` has arrived, or after `secs` seconds, whichever comes first.
+#[derive(Clone, Copy)]
+struct Wait {
+    opcode: u16,
+    secs: u32,
+}
+
+impl Wait {
+    /// What follows `wait:`, `<opcode-hex>:<seconds>`.
+    fn parse(entry: &str) -> Self {
+        let (op, secs) = entry.split_once(':').unwrap_or_else(|| {
+            panic!("NETCHECK_PROBE: a wait needs <opcode>:<seconds>, got {entry:?}")
+        });
+        Self {
+            opcode: probe_opcode(op),
+            secs: secs
+                .parse()
+                .unwrap_or_else(|e| panic!("NETCHECK_PROBE: bad wait seconds {secs:?}: {e}")),
+        }
+    }
+}
+
+/// One frame of the probe, and the wait that begins when it goes out.
+struct ProbeFrame {
+    opcode: u16,
+    body: Bytes,
+    wait: Option<Wait>,
+}
+
+/// An opcode as `NETCHECK_PROBE` writes it, in hex with or without `0x`.
+fn probe_opcode(op: &str) -> u16 {
+    u16::from_str_radix(op.trim_start_matches("0x"), 16)
+        .unwrap_or_else(|e| panic!("NETCHECK_PROBE: bad opcode {op:?}: {e}"))
+}
+
+/// One parsed probe plus the schedule state for firing it.
 #[derive(Resource, Default)]
 struct OpcodeProbe {
     /// The frames not sent yet, in order.
-    frames: Vec<(u16, Bytes)>,
+    frames: Vec<ProbeFrame>,
+    /// A wait that comes first: its seconds run from the probe's start.
+    first_wait: Option<Wait>,
+    /// Whether the opcode of `first_wait` arrived before the probe started.
+    first_wait_met: bool,
     delay: f64,
     due: Option<f64>,
     /// The paired request the rest waits behind, once it went out.
     waiting_on: Option<u16>,
+    /// The wait the rest is held behind, and the time it began, in seconds.
+    waiting_for: Option<(Wait, f64)>,
 }
 
 impl OpcodeProbe {
-    /// Parse `NETCHECK_PROBE`; an unparsable entry is a hard error rather than
-    /// a silent skip — a probe that quietly did not fire would be read as
-    /// "the server accepted it".
+    /// Read `NETCHECK_PROBE` and its delay.
     fn from_env() -> Self {
         let Ok(spec) = env::var("NETCHECK_PROBE") else {
             return Self::default();
         };
-        let mut frames = Vec::new();
+        Self {
+            delay: env::var("NETCHECK_PROBE_DELAY")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5.0),
+            ..Self::parse(&spec)
+        }
+    }
+
+    /// The probe `spec` describes; an unparsable entry is a hard error rather
+    /// than a silent skip — a probe that quietly did not fire would be read as
+    /// "the server accepted it".
+    fn parse(spec: &str) -> Self {
+        let mut frames: Vec<ProbeFrame> = Vec::new();
+        let mut first_wait = None;
         for entry in spec.split(',').filter(|s| !s.is_empty()) {
+            if let Some(wait) = entry.strip_prefix("wait:") {
+                let behind = frames.last_mut().map_or(&mut first_wait, |f| &mut f.wait);
+                assert!(
+                    behind.replace(Wait::parse(wait)).is_none(),
+                    "NETCHECK_PROBE: {entry:?} follows another wait"
+                );
+                continue;
+            }
             let (op, body) = entry.split_once(':').unwrap_or((entry, ""));
-            let opcode = u16::from_str_radix(op.trim_start_matches("0x"), 16)
-                .unwrap_or_else(|e| panic!("NETCHECK_PROBE: bad opcode {op:?}: {e}"));
+            let opcode = probe_opcode(op);
             let body = body.trim();
             let bytes: Vec<u8> = (0..body.len())
                 .step_by(2)
@@ -1521,39 +1726,85 @@ impl OpcodeProbe {
                         .unwrap_or_else(|e| panic!("NETCHECK_PROBE: bad body {body:?}: {e}"))
                 })
                 .collect();
-            frames.push((opcode, Bytes::from(bytes)));
+            frames.push(ProbeFrame {
+                opcode,
+                body: Bytes::from(bytes),
+                wait: None,
+            });
         }
         Self {
             frames,
-            delay: env::var("NETCHECK_PROBE_DELAY")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(5.0),
+            first_wait,
             ..Self::default()
+        }
+    }
+
+    /// Notes what arrived before the probe started. A wait that comes first
+    /// counts its opcode among it, so a reply the probe was not up for yet is
+    /// not lost; nothing else is kept.
+    fn arrived_before_start(&mut self, arrived: &[u16]) {
+        if let Some(wait) = self.first_wait {
+            self.first_wait_met |= arrived.contains(&wait.opcode);
         }
     }
 
     /// The frames to send now, in order: up to and including the next request
     /// of a pair the connection's [`ResponseLock`] holds, and none while that
     /// request still waits for its answer. A frame whose own request is held
-    /// waits too.
-    fn take_ready(&mut self, lock: &ResponseLock) -> Vec<(u16, Bytes)> {
-        if self.waiting_on.is_some_and(|request| lock.held(request)) {
+    /// waits too. A frame with a wait ends the batch the same way until the
+    /// wait is over. `arrived` are the opcodes received since the last call;
+    /// the wait counts them from the call that sends the frame before it, or
+    /// from the first call when it comes first.
+    fn take_ready(&mut self, lock: &ResponseLock, now: f64, arrived: &[u16]) -> Vec<(u16, Bytes)> {
+        if let Some(wait) = self.first_wait.take() {
+            if !self.first_wait_met {
+                self.waiting_for = Some((wait, now));
+            }
+        }
+        if !self.wait_over(now, arrived)
+            || self.waiting_on.is_some_and(|request| lock.held(request))
+        {
             return Vec::new();
         }
         self.waiting_on = None;
         let mut ready = Vec::new();
-        while let Some(&(opcode, _)) = self.frames.first() {
-            if lock.held(opcode) {
+        while let Some(frame) = self.frames.first() {
+            if lock.held(frame.opcode) {
                 break;
             }
-            ready.push(self.frames.remove(0));
+            let ProbeFrame { opcode, body, wait } = self.frames.remove(0);
+            ready.push((opcode, body));
+            self.waiting_for = wait.map(|wait| (wait, now));
+            let waiting = !self.wait_over(now, arrived);
             if ResponseLock::is_request(opcode) {
                 self.waiting_on = Some(opcode);
                 break;
             }
+            if waiting {
+                break;
+            }
         }
         ready
+    }
+
+    /// Whether the wait in progress, if any, is over: its opcode is among the
+    /// `arrived`, or its seconds are up, which is said once on the log. An
+    /// over wait is dropped.
+    fn wait_over(&mut self, now: f64, arrived: &[u16]) -> bool {
+        let Some((wait, since)) = self.waiting_for else {
+            return true;
+        };
+        if !arrived.contains(&wait.opcode) {
+            if now < since + f64::from(wait.secs) {
+                return false;
+            }
+            warn!(
+                "netcheck: PROBE wait for {:#06X} timed out after {} s",
+                wait.opcode, wait.secs
+            );
+        }
+        self.waiting_for = None;
+        true
     }
 }
 
@@ -1564,11 +1815,18 @@ impl OpcodeProbe {
 /// as they would behind the original's own send path. Fired all at once, the
 /// lock held back every further talk, and a buy went out before the talk it
 /// needs.
+///
+/// A `wait` ends a batch too. The opcodes that arrived are taken every tick,
+/// before anything else, and handed to the probe. A wait counts those from the
+/// send of the frame before it; one that comes first counts those since the
+/// agent connection, also from before the probe starts.
 fn netcheck_fire_probe(
     mut probe: ResMut<OpcodeProbe>,
+    mut arrivals: ResMut<ArrivedOpcodes>,
     time: Res<Time>,
     conn: Query<&SilkroadConnection, With<AgentConnection>>,
 ) {
+    let arrived = std::mem::take(&mut arrivals.0);
     if probe.frames.is_empty() {
         return;
     }
@@ -1579,9 +1837,10 @@ fn netcheck_fire_probe(
     let delay = probe.delay;
     let due = *probe.due.get_or_insert(now + delay);
     if now < due {
+        probe.arrived_before_start(&arrived);
         return;
     }
-    let frames = probe.take_ready(&conn.response_lock);
+    let frames = probe.take_ready(&conn.response_lock, now, &arrived);
     if let (Some(request), false) = (probe.waiting_on, frames.is_empty()) {
         if !probe.frames.is_empty() {
             info!(
