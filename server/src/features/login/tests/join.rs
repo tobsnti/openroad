@@ -240,6 +240,7 @@ fn every_class_of_item_goes_into_the_record() {
 
     let unknown = [46560, 23273, 46551].map(|ref_id| Event::UnknownItem { session: s, ref_id });
     assert_eq!(world.take_events(), unknown);
+    world.receive(s, 0x3012, Bytes::new());
     let (_, player) = world.players().next().expect("the character");
     let kept = &player.character;
     assert_eq!(
