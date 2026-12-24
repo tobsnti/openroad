@@ -226,9 +226,14 @@ is cosmetic or a live desync. Also note the retry is not free: on `Incomplete`
 the header and every already-seen payload are re-parsed from scratch next tick
 [V] `plugin.rs:154,177-195`, which is O(amount²) and, on an encrypted stream,
 **re-decrypts already-decrypted bytes in place** [V] `frame.rs:168-171` — the
-group then stops parsing as `0x600D` and is dispatched as garbage. Gated on the
-same UNKNOWN-2 as above. With `amount: u16` and no inbound size cap, `read_buf`
-can also be driven to ~2 GB before a group completes.
+group then stops parsing as `0x600D` and is dispatched as garbage. None of the
+3,003 massive packets in the captures (160 sessions, 2026-12-24) is encrypted,
+so that has not been seen to happen.
+
+**The parts may add up to 1 MiB** (`MASSIVE_LIMIT`, `stream.rs`). The part above
+it is `TooLong`, whether or not more are missing, and the client closes the
+connection. Without the limit, `amount: u16` lets a server have us buffer 2 GB.
+The largest massive packet in the captures has 10 bytes.
 
 ---
 
@@ -246,6 +251,7 @@ loop {
         Skip  { consumed: n }               => { consumed += n }
         Incomplete                          => break            // keep the tail
         Corrupt                             => { drop rest; break }
+        TooLong { opcode }                  => { disconnect; break }
     }
 }
 read_buf.drain(..consumed);   // the unparsed tail survives to the next read
@@ -259,6 +265,7 @@ read_buf.drain(..consumed);   // the unparsed tail survives to the next read
 | `Skip { consumed }` | a frame that carries nothing to dispatch (a stray `MassivePayload`, or a future frame kind) | advance past it |
 | `Incomplete` | not enough bytes buffered for the next frame | stop; keep the tail for the next read |
 | `Corrupt` | impossible length prefix or a frame failed to parse | drop all remaining buffered bytes and stop |
+| `TooLong { opcode }` | the parts of a massive packet add up to more than `MASSIVE_LIMIT` (§4.1) | close the connection |
 
 `next_packet` steps, in order:
 
