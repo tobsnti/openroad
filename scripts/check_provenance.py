@@ -29,7 +29,7 @@ AGPL_ALLOWED = ("server/", "tools/")
 
 # Ported before the gate, no origin line yet: path -> what it is.
 UNMARKED = {
-    "bevy_pk2/src/pk2/blowfish.rs": "Blowfish after RustCrypto block-ciphers, Apache-2.0 OR MIT",
+    "sro_formats/src/pk2/blowfish.rs": "Blowfish after RustCrypto block-ciphers, Apache-2.0 OR MIT",
     "sro_net/src/blowfish.rs": "Blowfish after RustCrypto block-ciphers, Apache-2.0 OR MIT",
     "scripts/re/safe-analyze.sh": "same-owner sibling workspace sro-rs-client",
 }

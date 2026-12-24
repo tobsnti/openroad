@@ -22,7 +22,7 @@ pub mod judge;
 pub mod login;
 pub mod region;
 
-pub use identity::{C2s, S2c};
+pub use identity::{C2s, S2c, SubKind};
 
 /// The derive every packet type carries. With the `bevy` feature (the default,
 /// what the client builds) it is bevy's `Message`, so each type is an ECS
@@ -148,8 +148,8 @@ macro_rules! packets_impl {
 /// both ways through it, which is what almost every opcode does — including the
 /// ones that travel in both directions with the **same** body (such as `0x2001`,
 /// `0x2113`) and the ones whose direction contradicts their range (such as
-/// `0x6005`). `0x3080` has a body per direction in one type, and that type
-/// decodes only the server's.
+/// `0x6005`). `0x3080` has a body per direction, and `GameInvite` reads both;
+/// the client's has a type of its own besides, for a server.
 ///
 /// A row carries columns, `0x…  => Type { c2s, rate: Chat }`: which side sends
 /// the packet, and what else holds for its opcode. They become a trait of the
@@ -376,10 +376,10 @@ packets! {
 
     // Invite / petition (docs/net-invite-0x3080.md). 0x3080 is dual-mapped:
     // S->C it is the petition popup, C->S the accept/decline, so its type is
-    // the codec for both directions. It has no columns yet: as a `C2s` it would
-    // promise a server an answer that the type cannot decode. The four funnel
-    // requests all carry a bare target uid; the server raises the 0x3080 popup
-    // on that target.
+    // the codec for both directions and has no columns. The answer alone, as a
+    // server reads it, is in the section `outbound`. The four funnel requests
+    // all carry a bare target uid; the server raises the 0x3080 popup on that
+    // target.
     0x3080 => GameInvite,
     0x7062 => PartyInviteRequest { c2s, rate: Action },
     0x7081 => ExchangeInviteRequest { c2s, rate: Action },
@@ -814,14 +814,17 @@ packets! {
     //
     // Not "opcodes that travel both ways" — the `both` rows do that with ONE
     // body and stay ordinary entries above. These are the ones where the two
-    // directions disagree about the body, so one type cannot serve both. 0x3080
-    // is above although its bodies differ: its type decodes only the server's.
+    // directions disagree about the body, so one type cannot serve both. The
+    // petition of 0x3080 is above, in a type that reads both of its bodies.
     ;
     // Emote. We send the bare code; what arrives names the character first.
     // Builder sro_client.exe@00794278, inbound handler @008A7950 — see
     // EmoteRequest/EmoteUpdate for which half is measured and which is not.
     inbound { 0x3091 => EmoteUpdate { s2c } }
-    outbound { 0x3091 => EmoteRequest { c2s, evidence: "built by the original client", rate: Action } }
+    outbound {
+        0x3080 => InviteResponse { c2s, evidence: "built by the original client", rate: Action },
+        0x3091 => EmoteRequest { c2s, evidence: "built by the original client", rate: Action },
+    }
 }
 
 /// A compact hex preview of a packet body, for validating layouts against live

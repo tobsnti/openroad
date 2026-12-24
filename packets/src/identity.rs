@@ -38,6 +38,14 @@ pub trait S2c {
     const MASSIVE: bool = false;
 }
 
+/// One sub-kind of a request that several features share, such as the buy (8)
+/// of 0x7034. The first byte of the request says which it is, and this type is
+/// the rest of the body.
+pub trait SubKind {
+    type Whole: C2s;
+    const KIND: u8;
+}
+
 /// The server role a packet belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Service {

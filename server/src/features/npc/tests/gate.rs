@@ -143,7 +143,9 @@ fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
             "FORTRESS_DONWHANG",
         ),
     ];
-    refdata.add_teleports([TELEPORTERS, LINKS, &buildings.join("\n")]);
+    refdata
+        .add_teleports([TELEPORTERS, LINKS, &buildings.join("\n")])
+        .unwrap();
     refdata.add_fortresses(FORTRESS).unwrap();
     let (mut world, _) = shard(refdata, |_| {}, Vec::new());
     let s = loading(&mut world, hero);

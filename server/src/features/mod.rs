@@ -6,6 +6,7 @@ mod chat;
 mod consignment;
 mod login;
 pub(crate) mod npc;
+mod party;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -15,7 +16,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{bag, combat, death, join, lobby, movement, progress, skills, storage};
+use crate::{bag, combat, death, join, lobby, movement, progress, question, shop, skills, storage};
 
 fn register(r: &mut Registrar) {
     bag::register(r);
@@ -28,7 +29,10 @@ fn register(r: &mut Registrar) {
     login::register(r);
     movement::register(r);
     npc::register(r);
+    party::register(r);
     progress::register(r);
+    question::register(r);
+    shop::register(r);
     skills::register(r);
     storage::register(r);
 }
@@ -44,5 +48,18 @@ impl World {
         let mut registrar = Registrar::default();
         register(&mut registrar);
         World::with(registrar, store, refdata, seed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::MemoryStore;
+
+    /// Two modules that claim the same request, or two states of one type,
+    /// panic here before a server starts with them.
+    #[test]
+    fn every_module_registers_without_a_clash() {
+        World::new(Arc::new(MemoryStore::default()), RefData::default());
     }
 }

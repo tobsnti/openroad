@@ -17,7 +17,7 @@ use packets::agent::ingame::{
 use packets::agent::prelude::{
     AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, InventoryOperationRequest,
     ItemUseEffect, ItemUseRequest, ItemUseResponse, MovementRequest, MovementResponse,
-    SelectEntityRequest, TalkRequest,
+    SelectEntityRequest, StoreBuyRequest, TalkRequest,
 };
 use packets::agent::storage::{parse_storage_items, StorageDataRequest};
 use packets::region::{sector, REGION_SIZE};
@@ -869,21 +869,25 @@ fn armed_all(mut refdata: RefData, heroes: Vec<(&str, Character)>) -> (World, Ar
         row(119, &values)
     };
     let att = |share| ["6386804", "5", share, "0", "0", share];
-    refdata.add_skills(&basic(
-        "1",
-        "SKILL_PUNCH_01",
-        "1500",
-        ["1", "255"],
-        &att("150"),
-    ));
+    refdata
+        .add_skills(&basic(
+            "1",
+            "SKILL_PUNCH_01",
+            "1500",
+            ["1", "255"],
+            &att("150"),
+        ))
+        .unwrap();
     let sword_base = [&att("60")[..], &["28003", "2", "2"]].concat();
-    refdata.add_skills(&basic(
-        "2",
-        "SKILL_CH_SWORD_BASE_01",
-        "1200",
-        ["2", "3"],
-        &sword_base,
-    ));
+    refdata
+        .add_skills(&basic(
+            "2",
+            "SKILL_CH_SWORD_BASE_01",
+            "1200",
+            ["2", "3"],
+            &sword_base,
+        ))
+        .unwrap();
     let mut store = MemoryStore::default();
     for (user, hero) in heroes {
         let armed = Character {
@@ -1299,7 +1303,7 @@ fn skilled_from(rows: &str, skills: Vec<u32>, mp: u32) -> (World, SessionId, u32
         let att = ["6386804", "5", share, least, most, share];
         let params: Vec<_> = (69..).zip(att).collect();
         let values = [&columns[..], &times[..], &more[..], &params[..]].concat();
-        refdata.add_skills(&row(119, &values));
+        refdata.add_skills(&row(119, &values)).unwrap();
     }
     let hero = Character {
         skills,
@@ -1607,7 +1611,9 @@ fn imbuing(mp: u32) -> (World, [SessionId; 2], u32, u32) {
             "100",
         ];
         let params: Vec<_> = (69..).zip(params).collect();
-        refdata.add_skills(&row(119, &[&columns[..], &more[..], &params[..]].concat()));
+        refdata
+            .add_skills(&row(119, &[&columns[..], &more[..], &params[..]].concat()))
+            .unwrap();
     }
     let caster = Character {
         skills: vec![124, 1375, 90],
@@ -2614,12 +2620,12 @@ fn a_potion_is_bought_and_a_second_without_the_gold_is_refused() {
     frames(world, s);
     let seller = uid_of(world, 2005);
     let buy = |quantity| {
-        Packet::InventoryOperationRequest(InventoryOperationRequest::Buy {
+        Packet::InventoryOperationRequest(InventoryOperationRequest::Buy(StoreBuyRequest {
             tab: 0,
             slot: 5,
             quantity,
             npc_unique_id: seller,
-        })
+        }))
     };
     send(world, s, buy(1));
     assert!(frames(world, s).is_empty(), "no store is open yet");

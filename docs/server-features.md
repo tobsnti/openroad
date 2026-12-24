@@ -48,6 +48,17 @@ are no feature use nothing of a feature.
 The packet needs a `c2s` row in the opcode table (`packets/src/lib.rs`). Without it the
 registration does not compile.
 
+### An opcode several features share
+
+The first byte of 0x7034 says what it is: moving an item, buying, selling, trading. Each of
+these sub-kinds belongs to a feature of its own, so each is a type of its own, with
+`SubKind` naming the opcode's type and the byte (`packets/src/agent/inventory.rs`). The
+handler takes that type and registers with `handle_sub`, as `server/src/shop.rs` does:
+
+```rust
+r.handle_sub(buy, Phases::GAME); // fn(&mut World, SessionId, StoreBuyRequest) -> Result<(), Reason>
+```
+
 ## What happens before the handler is called
 
 The registrar reads the body strictly: a field that cannot be read or a byte left over is
@@ -55,7 +66,8 @@ a refusal. Then it checks the session's phase. If either fails, the handler is n
 and the reason is reported; a locked request is also answered with its refusal, so the
 client is never left waiting.
 
-Two handlers for one opcode panic when the server starts.
+Two handlers for one opcode, or for one sub-kind of it, panic when the server starts; the
+test in `server/src/features/mod.rs` finds that before.
 
 ## What a module keeps, and what it does with time
 
@@ -88,7 +100,8 @@ struct Countdowns(BTreeMap<u32, u64>);
   `None`. What has to survive a teleport is kept by the character's `id` in the store, as a
   drop keeps its owner.
 - What a module has to know about a character it asks with a named function of `World`, such
-  as `world.scroll_works(uid)`, and does not read the fields of `Player`.
+  as `world.scroll_works(uid)`, and does not read the fields of `Player`. The comment of
+  such a function names who uses it.
 
 ## When a character leaves
 
@@ -102,10 +115,37 @@ the character's unique id while `world.player(uid)` still has the character, and
 | `None` | is gone: its session ended by a disconnect, a logout or an overflow | gets nothing any more |
 
 What the function changes of the character is stored with it. A session can also end on
-the way into the game, so the function has to take a unique id it does not know.
+the way into the game, so the function has to take a unique id it does not know. A party
+keeps its member through a teleport and loses it with the session
+(`server/src/features/party/roster.rs`).
+
+## Asking another player
+
+Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer
+names neither the asker nor the kind, so `server/src/question.rs` keeps the open questions,
+and a feature asks with
+
+```rust
+question::ask(world, target, petition, ended)
+```
+
+- `petition` is what the target's client is sent: the kind, the asker's unique id, and for a
+  party its setup.
+- `ended` is a function of the feature, `fn(&mut World, Question, End)`. It is called once:
+  with the answer byte, with the client's refusal code, or after 30 s without an answer. What
+  a byte or a code means is the feature's: a founding takes any byte but 0 for a yes, a trade
+  only 1.
+- A character is asked one thing at a time. A second question gives `Err(2)`, the original's
+  code for the asker.
+- Until the end the asker is told nothing. Asker and target may both be gone by then:
+  `world.session_of` is `None` for one that logged out or teleported.
+- `question::busy_with(world, uid)` lists what keeps a character busy: the question it is
+  asked, and a founding or a trade it asks for. Who asks into its own party or guild stays
+  free.
 
 ## Tests
 
 A test needs no socket: it gives the world a frame with `World::receive`, lets time pass
 with `World::step` and looks at the answers with `World::take_frames`
-(`server/src/features/login/tests.rs`).
+(`server/src/features/login/tests.rs`). `server/src/features/testing.rs` has a world with
+characters in the game, for a test of several players.

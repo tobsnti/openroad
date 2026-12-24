@@ -14,6 +14,7 @@ use crate::Message;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 
 use crate::agent::character_data::{InventoryItem, ItemClassResolver};
+use crate::SubKind;
 
 use sro_macro::ByteSize;
 use sro_macro::Deserialize;
@@ -82,14 +83,8 @@ pub enum InventoryOperationRequest {
         target: u8,
         npc_unique_id: u32,
     },
-    /// Buy `quantity` of the store good at `tab`/`slot` from the NPC store.
     #[sro_packet(value = 8)]
-    Buy {
-        tab: u8,
-        slot: u8,
-        quantity: u16,
-        npc_unique_id: u32,
-    },
+    Buy(StoreBuyRequest),
     /// Sell `quantity` from the player's inventory `slot` to the NPC store.
     #[sro_packet(value = 9)]
     Sell {
@@ -236,6 +231,21 @@ pub enum InventoryOperationRequest {
     /// slots swapped. `[U]`, see op 35.
     #[sro_packet(value = 36)]
     InventoryToAvatar { source: u8, target: u8 },
+}
+
+/// Op 8 of 0x7034: buy `quantity` of the store good at `tab`/`slot` from the
+/// NPC store.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct StoreBuyRequest {
+    pub tab: u8,
+    pub slot: u8,
+    pub quantity: u16,
+    pub npc_unique_id: u32,
+}
+
+impl SubKind for StoreBuyRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 8;
 }
 
 /// 0x703E — client → server item repair at an NPC (AGENT_INVENTORY_ITEM_REPAIR
@@ -1769,14 +1779,15 @@ mod tests {
 
     #[test]
     fn buy_and_sell_requests_roundtrip() {
-        let buy = InventoryOperationRequest::Buy {
+        let buy = InventoryOperationRequest::Buy(StoreBuyRequest {
             tab: 0,
             slot: 3,
             quantity: 5,
             npc_unique_id: 0x539,
-        };
+        });
         let bytes: Bytes = buy.clone().into();
         assert_eq!(bytes.as_ref(), &[0x08, 0, 3, 5, 0, 0x39, 0x05, 0, 0]);
+        assert_eq!(bytes[0], StoreBuyRequest::KIND);
         assert_eq!(InventoryOperationRequest::try_from(bytes).unwrap(), buy);
 
         let sell = InventoryOperationRequest::Sell {

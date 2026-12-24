@@ -538,10 +538,10 @@ fn on_petition_answer(
 /// party arm declines with its own code.
 pub fn petition_response(petition: u8, accept: bool) -> GameInvite {
     GameInvite::Response(match (accept, petition) {
-        (true, _) => InviteResponse::Accept,
-        (false, PETITION_PARTY_CREATION) => InviteResponse::DeclineParty(PARTY_CREATION_REFUSED),
-        (false, PETITION_PARTY_INVITATION) => InviteResponse::DeclineParty(PARTY_JOIN_REFUSED),
-        (false, _) => InviteResponse::Decline,
+        (true, _) => InviteResponse::ACCEPT,
+        (false, PETITION_PARTY_CREATION) => InviteResponse::decline_party(PARTY_CREATION_REFUSED),
+        (false, PETITION_PARTY_INVITATION) => InviteResponse::decline_party(PARTY_JOIN_REFUSED),
+        (false, _) => InviteResponse::DECLINE,
     })
 }
 

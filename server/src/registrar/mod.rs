@@ -7,7 +7,8 @@
 //! body strictly, checks the session's phase and calls the handler. What the
 //! client is owed in return is the handler's signature, with a method for
 //! each: [`Registrar::handle`], [`Registrar::handle_silent`] and
-//! [`Registrar::handle_locked`].
+//! [`Registrar::handle_locked`]. Where several modules share an opcode, each
+//! takes its own sub-kinds of it ([`Registrar::handle_sub`]).
 //!
 //! Each module registers its own, and [`crate::features`] lists the modules
 //! (`docs/server-features.md` shows how).
@@ -21,7 +22,7 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use packets::judge::{decode_exact, decode_exact_as};
-use packets::{C2s, Packet, S2c};
+use packets::{C2s, Packet, S2c, SubKind};
 
 pub use phases::Phases;
 pub(crate) use state::States;
@@ -29,17 +30,17 @@ pub(crate) use state::States;
 use crate::tick::Stage;
 use crate::world::{reason_of, Reason, SessionId, World};
 
-/// A packet a handler can take: a client sends it, and it can be read strictly
-/// ([`decode_exact_as`]).
-pub trait Request: C2s + Clone + TryFrom<Bytes> + Into<Bytes> + 'static {}
+/// A body a handler can take: it can be read strictly ([`decode_exact_as`]).
+pub trait Body: Clone + TryFrom<Bytes> + Into<Bytes> + 'static {}
 
-impl<P: C2s + Clone + TryFrom<Bytes> + Into<Bytes> + 'static> Request for P {}
+impl<P: Clone + TryFrom<Bytes> + Into<Bytes> + 'static> Body for P {}
 
-/// What the modules registered. Two handlers for one opcode are a mistake in
+/// What the modules registered. Two handlers for one request are a mistake in
 /// the wiring and panic when the server starts, as two states of one type do.
 #[derive(Default)]
 pub struct Registrar {
-    handlers: BTreeMap<u16, Box<Run>>,
+    /// By opcode, and by sub-kind where the modules share the opcode.
+    handlers: BTreeMap<(u16, Option<u8>), Box<Run>>,
     timers: Vec<(Stage, Timer)>,
     leaves: Vec<Leave>,
     states: Vec<fn(&mut States)>,
@@ -60,28 +61,32 @@ pub(crate) struct Outcome {
 impl Registrar {
     /// A request the handler answers with any number of frames, or does not act
     /// on for a [`Reason`], which is reported but not told the client.
-    pub fn handle<P: Request>(
+    pub fn handle<P: C2s + Body>(
         &mut self,
         handler: fn(&mut World, SessionId, P) -> Result<(), Reason>,
         phases: Phases,
     ) {
-        self.add::<P>(move |world, session, body| {
-            let request = read(world, session, body, phases);
-            let handled = request.and_then(|request| handler(world, session, request));
-            Outcome {
-                answer: None,
-                rejected: handled.err(),
-            }
-        });
+        self.add(P::OP, None, answering(handler, phases));
+    }
+
+    /// [`Registrar::handle`] for one sub-kind of a request that several modules
+    /// share, as buying is one of 0x7034. A sub-kind nobody handles is reported
+    /// like an opcode nobody handles.
+    pub fn handle_sub<P: SubKind + Body>(
+        &mut self,
+        handler: fn(&mut World, SessionId, P) -> Result<(), Reason>,
+        phases: Phases,
+    ) {
+        self.add(P::Whole::OP, Some(P::KIND), answering(handler, phases));
     }
 
     /// A request the client expects no answer to.
-    pub fn handle_silent<P: Request>(
+    pub fn handle_silent<P: C2s + Body>(
         &mut self,
         handler: fn(&mut World, SessionId, P),
         phases: Phases,
     ) {
-        self.add::<P>(move |world, session, body| {
+        self.add(P::OP, None, move |world, session, body| {
             let request = read(world, session, body, phases);
             let handled = request.map(|request| handler(world, session, request));
             Outcome {
@@ -95,13 +100,13 @@ impl Registrar {
     /// arrives: talking to an NPC (0x7046) and leaving a stall (0x70B5)
     /// [V original handler]. The handler returns the answer, so there is
     /// exactly one; when it is not called, the answer is `refusal`.
-    pub fn handle_locked<P: Request, A: S2c + Into<Packet> + 'static>(
+    pub fn handle_locked<P: C2s + Body, A: S2c + Into<Packet> + 'static>(
         &mut self,
         handler: fn(&mut World, SessionId, P) -> A,
         refusal: fn() -> A,
         phases: Phases,
     ) {
-        self.add::<P>(move |world, session, body| {
+        self.add(P::OP, None, move |world, session, body| {
             let request = read(world, session, body, phases);
             let (answer, rejected) = match request {
                 Ok(request) => (handler(world, session, request), None),
@@ -143,12 +148,20 @@ impl Registrar {
         self.leaves.push(hook);
     }
 
-    fn add<P: Request>(
+    fn add(
         &mut self,
+        opcode: u16,
+        kind: Option<u8>,
         run: impl Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync + 'static,
     ) {
-        let earlier = self.handlers.insert(P::OP, Box::new(run));
-        assert!(earlier.is_none(), "{:#06X} has two handlers", P::OP);
+        let clash = |(op, other): &(u16, Option<u8>)| {
+            *op == opcode && (kind.is_none() || other.is_none() || *other == kind)
+        };
+        assert!(
+            !self.handlers.keys().any(clash),
+            "{opcode:#06X} has two handlers (sub-kind {kind:?})"
+        );
+        self.handlers.insert((opcode, kind), Box::new(run));
     }
 
     /// The state of every module, as a new world starts with it.
@@ -180,8 +193,13 @@ impl Registrar {
         opcode: u16,
         body: &[u8],
     ) -> Outcome {
-        if let Some(run) = self.handlers.get(&opcode) {
+        if let Some(run) = self.handlers.get(&(opcode, None)) {
             return run(world, session, body);
+        }
+        if let Some((kind, rest)) = body.split_first() {
+            if let Some(run) = self.handlers.get(&(opcode, Some(*kind))) {
+                return run(world, session, rest);
+            }
         }
         // Read all the same: the report tells what the server does not handle
         // from what it does not know.
@@ -193,8 +211,22 @@ impl Registrar {
     }
 }
 
+fn answering<P: Body>(
+    handler: fn(&mut World, SessionId, P) -> Result<(), Reason>,
+    phases: Phases,
+) -> impl Fn(&mut World, SessionId, &[u8]) -> Outcome {
+    move |world, session, body| {
+        let request = read(world, session, body, phases);
+        let handled = request.and_then(|request| handler(world, session, request));
+        Outcome {
+            answer: None,
+            rejected: handled.err(),
+        }
+    }
+}
+
 /// `body` as the request of a session in one of `phases`.
-fn read<P: Request>(
+fn read<P: Body>(
     world: &World,
     session: SessionId,
     body: &[u8],

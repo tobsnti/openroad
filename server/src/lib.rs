@@ -26,6 +26,7 @@ pub mod outbox;
 pub mod pg_store;
 pub mod placed;
 pub mod progress;
+mod question;
 mod recovery;
 pub mod refdata;
 mod registrar;

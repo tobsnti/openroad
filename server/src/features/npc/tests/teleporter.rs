@@ -105,7 +105,7 @@ fn entered(hero: Character) -> (World, SessionId, u32) {
     }
     refdata.add_fortresses(FORTRESSES).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
-    refdata.add_teleports([TELEPORTERS, LINKS, ""]);
+    refdata.add_teleports([TELEPORTERS, LINKS, ""]).unwrap();
     let (world, cast) = shard(refdata, |_| {}, vec![hero]);
     let (s, uid) = cast[0];
     (world, s, uid)

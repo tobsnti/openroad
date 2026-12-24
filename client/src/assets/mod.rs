@@ -236,7 +236,7 @@ pub enum FontRole {
 
 impl FontRole {
     /// PK2 asset path for this role. Names are the archive's own, decoded from
-    /// EUC-KR by `bevy_pk2` (`pk2/entry.rs:105`), so the precomposed Hangul
+    /// EUC-KR by `sro_formats` (`pk2/entry.rs:105`), so the precomposed Hangul
     /// literals here are what the archive index yields.
     pub fn path(self) -> &'static str {
         match self {

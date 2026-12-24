@@ -859,7 +859,8 @@ impl World {
         self.states.get_mut()
     }
 
-    /// The character `session` plays, if it is in the game.
+    /// The character `session` plays, if it is in the game. For every handler
+    /// that acts for a character.
     pub(crate) fn uid(&self, session: SessionId) -> Result<u32, Reason> {
         match self.phase(session) {
             Some(Phase::Game { uid, .. }) => Ok(uid),
@@ -869,20 +870,21 @@ impl World {
 
     /// The session that plays the character `uid`, if it is in the game: the
     /// way back from [`World::uid`]. A teleport loads the character anew under
-    /// another uid, and no uid is given twice.
+    /// another uid, and no uid is given twice. For the logout.
     pub(crate) fn session_of(&self, uid: u32) -> Option<SessionId> {
         let session = self.players.get(&uid)?.session;
         self.uid(session).is_ok().then_some(session)
     }
 
-    /// Whether a return scroll works on the character `uid`.
+    /// Whether a return scroll works on the character `uid`. For the logout and
+    /// the teleport service.
     pub(crate) fn scroll_works(&self, uid: u32) -> bool {
         let player = self.players.get(&uid);
         player.is_some_and(|p| p.scroll_due.is_some())
     }
 
     /// The step on which the character `uid`'s own one-second timer fires for
-    /// the `beats`th time from now.
+    /// the `beats`th time from now. For the logout.
     pub(crate) fn beat_after(&self, uid: u32, beats: u8) -> u64 {
         let player = self.players.get(&uid);
         let started = player.expect("a character in the game has a player").beat;

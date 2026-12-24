@@ -43,7 +43,7 @@ fn entered() -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
     refdata.add_characters(&model_row(2031, [1, 2, 2], [0, 0]));
     refdata.add_npcs(NPCPOS).unwrap();
-    refdata.add_teleports([TELEPORTERS, "", ""]);
+    refdata.add_teleports([TELEPORTERS, "", ""]).unwrap();
     refdata.add_items(&scroll_row());
     let hero = Character {
         position: Position {
