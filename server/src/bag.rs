@@ -7,8 +7,8 @@
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::prelude::{
-    ItemUseEffect, ItemUseRequest, ItemUseResponse, ITEM_USE_ERROR_ITEM_GONE,
-    ITEM_USE_ERROR_REUSE_DELAY,
+    InventoryOperationResponse, InventoryOperationResult, ItemUseEffect, ItemUseRequest,
+    ItemUseResponse, ITEM_USE_ERROR_ITEM_GONE, ITEM_USE_ERROR_REUSE_DELAY,
 };
 use packets::Packet;
 
@@ -44,7 +44,9 @@ enum Use {
 /// refused with the client's code for it. A scroll starts working before the
 /// answer, a potion heals after the effect, as at the vSRO server
 /// (`0x305c.log:13`, `0x3057.log:724`). The effect goes to every client that
-/// knows the user; the captures show only the user's own [U].
+/// knows the user; the captures show only the user's own [U]. Behind it the
+/// user is told that a used-up item is gone (`0xb034.log`, seven of seven,
+/// always kind 2) [V capture, peer vSRO].
 fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let (slot, type_id) = (request.slot(), request.type_id());
@@ -65,6 +67,14 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
             });
             let observers = world.observers(uid);
             world.broadcast(&observers, effect);
+            if remaining == 0 {
+                let gone = InventoryOperationResponse {
+                    result: 1,
+                    operation: Some(InventoryOperationResult::Removed { slot, kind: 2 }),
+                    error: None,
+                };
+                world.send(session, Packet::InventoryOperationResponse(gone));
+            }
             if let Use::Potion(kind) = usage {
                 recovery::drink(world, uid, ref_id, kind);
             }
