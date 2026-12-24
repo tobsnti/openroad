@@ -232,6 +232,7 @@ shapes are unverified (see the struct docs in `agent/ingame.rs`).
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x3080` | GameInvite | S→C **and** C→S | wired | dual-mapped: the petition popup one way, accept/decline the other. **Two petition arms carry tails openroad drops** (, `NetProcessInInterface.cpp`): petition **9** (academy / training-camp join) ends with a `u16`-length **ASCII name** (`:366`, rendered into `UIIT_STT_TC_JOIN_REQUEST`), and petition **7** (enter-instance) carries **23+ bytes** parsed by (`u32, u8, u32, u8, u8, u32, u32, u16 count, count × u32`). Petitions 1–6 and 8 are byte-exact as modelled |
+| `0x3080` | InviteResponse | C→S | wired | the invitee's answer, as a server reads it: `01` and an answer byte, or any other result byte and a `u16` error code. The client sends `01 01` to accept, `01 00` to decline, and declines a party petition with `02` and its code. It names neither invite nor type; the server correlates by session. C→S in the 0x3xxx range, from the original's builder |
 | `0x7062` | PartyInviteRequest | C→S | wired | funnel: server raises a 0x3080 petition on the target |
 | `0x7081` | ExchangeInviteRequest | C→S | wired | funnel |
 | `0x70F3` | GuildInviteRequest | C→S | wired | funnel |
