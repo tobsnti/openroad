@@ -14,6 +14,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   and a symptom/cause troubleshooting table
 - [`pk2-structure.md`](pk2-structure.md) — PK2 archive structure overview
 - [`bsr2glb.md`](bsr2glb.md) — BSR → glTF/FBX exporter (`make bsr2glb`)
+- [`shard-export.md`](shard-export.md) — writes the monster tables the server uses
+  from your own vSRO database backup (`cargo run -p shard_export`)
 - [`cutscene-convert.md`](cutscene-convert.md) — how the intro cutscene is chosen and
   converted from your own `Media.pk2` at startup (`make cutscene convert`)
 - [`perf-remote.md`](perf-remote.md) — remote perf inspection over the Bevy Remote

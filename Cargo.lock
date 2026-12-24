@@ -8492,6 +8492,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "shard_export"
+version = "0.2.0"
+dependencies = [
+ "sro_textdata",
+]
+
+[[package]]
 name = "sharded-slab"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

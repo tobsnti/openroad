@@ -1,0 +1,13 @@
+[package]
+name = "shard_export"
+version.workspace = true
+publish = false
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Writes tables of the user's own vSRO database backup as text files the server reads."
+license.workspace = true
+
+[dependencies]
+sro_textdata = { path = "../../sro_textdata" }
