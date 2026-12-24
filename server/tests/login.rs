@@ -12,11 +12,11 @@ use packets::agent::prelude::*;
 use packets::global::{KeepAlive, ModuleIdentification};
 use packets::Packet;
 use server::refdata::RefData;
-use server::store::{login, AccountId, Character, Item, MemoryStore, Position, Storage, BAG_START};
+use server::store::{login, Character, Item, MemoryStore, Position, Store, BAG_START};
 use server::world::{Event, Phase, Reason, SessionId, World};
 
 mod common;
-use common::item_row;
+use common::{character_row, item_row, refdata_with_items};
 
 fn hero() -> Character {
     Character {
@@ -57,16 +57,6 @@ fn hero() -> Character {
     }
 }
 
-/// A characterdata line of a player's model (type ids 1/1) with the model's
-/// id and speeds, at the columns the game's table has them
-/// (`docs/formats/textdata-characterdata.md` §3).
-fn character_row(ref_id: u32, walk: f32, run: f32) -> String {
-    let mut cols = vec![String::from("0"); 48];
-    (cols[1], cols[9], cols[10]) = (ref_id.to_string(), "1".into(), "1".into());
-    (cols[46], cols[47]) = (walk.to_string(), run.to_string());
-    cols.join("\t")
-}
-
 /// A world whose store holds `admin` with one character, and a ticket the
 /// gateway would have issued after checking the password.
 fn admitted() -> (World, u32) {
@@ -76,9 +66,7 @@ fn admitted() -> (World, u32) {
     let mut refdata = RefData::default();
     refdata.add_characters(&character_row(hero().ref_id, 16.0, 50.0));
     let mut world = World::new(Arc::new(store), refdata);
-    let ticket = world
-        .admit(account, "admin", vec![hero()], Storage::default())
-        .expect("no agent session yet");
+    let ticket = world.admit(account, "admin").expect("no agent session yet");
     (world, ticket)
 }
 
@@ -251,27 +239,6 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
     assert_eq!(world.players().count(), 0);
 }
 
-/// The hero's model, a sword (durability 62 to 76), a heavy armour's body
-/// (48 to 59) and an avatar flag, as the user's itemdata has them.
-fn refdata_with_items() -> RefData {
-    let mut refdata = RefData::default();
-    refdata.add_characters(&character_row(hero().ref_id, 16.0, 50.0));
-    for (id, code, tid, durability) in [
-        (3632, "ITEM_CH_SWORD_01_A_DEF", [3, 1, 6, 2], (62, 76)),
-        (3637, "ITEM_CH_M_HEAVY_01_BA_A_DEF", [3, 1, 3, 3], (48, 59)),
-        (
-            5893,
-            "ITEM_ETC_E051021_BLUEDRAGON_BUNTING_M",
-            [3, 1, 13, 4],
-            (0, 0),
-        ),
-        (4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], (0, 0)),
-    ] {
-        refdata.add_items(&item_row(id, code, tid, durability));
-    }
-    refdata
-}
-
 /// A character wearing a sword, an armour's body and an avatar flag shows
 /// them in the lobby list, and its record (0x3013) carries them in slot order
 /// as new items: no rent, plus 0, variance 0, the durability its itemdata
@@ -285,9 +252,7 @@ fn a_character_wears_its_items_in_the_lobby_and_in_its_record() {
     store.add_account("admin", "secret", vec![worn.clone()]);
     let account = login(&store, "admin", "secret").expect("the seeded password logs in");
     let mut world = World::new(Arc::new(store), refdata_with_items());
-    let ticket = world
-        .admit(account, "admin", vec![worn], Storage::default())
-        .expect("no agent session yet");
+    let ticket = world.admit(account, "admin").expect("no agent session yet");
     let s = world.connect();
     log_in(&mut world, s, ticket, "admin");
     world.take_frames(s);
@@ -350,9 +315,7 @@ fn a_character_carries_its_bag_in_its_record() {
     store.add_account("admin", "secret", vec![carrying.clone()]);
     let account = login(&store, "admin", "secret").expect("the seeded password logs in");
     let mut world = World::new(Arc::new(store), refdata_with_items());
-    let ticket = world
-        .admit(account, "admin", vec![carrying], Storage::default())
-        .expect("no agent session yet");
+    let ticket = world.admit(account, "admin").expect("no agent session yet");
     let s = world.connect();
     log_in(&mut world, s, ticket, "admin");
     world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
@@ -434,10 +397,9 @@ fn every_class_of_item_goes_into_the_record() {
     let mut store = MemoryStore::default();
     store.add_account("admin", "secret", vec![carrying.clone()]);
     let account = login(&store, "admin", "secret").expect("the seeded password logs in");
-    let mut world = World::new(Arc::new(store), refdata());
-    let ticket = world
-        .admit(account, "admin", vec![carrying.clone()], Storage::default())
-        .expect("no agent session yet");
+    let store = Arc::new(store);
+    let mut world = World::new(store.clone(), refdata());
+    let ticket = world.admit(account, "admin").expect("no agent session yet");
     let s = world.connect();
     log_in(&mut world, s, ticket, "admin");
     world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
@@ -460,7 +422,7 @@ fn every_class_of_item_goes_into_the_record() {
     let unknown = [46560, 23273, 46551].map(|ref_id| Event::UnknownItem { session: s, ref_id });
     assert_eq!(world.take_events(), unknown);
     world.disconnect(s);
-    let left = &world.take_commits()[0].characters[0];
+    let left = &store.characters(account).unwrap()[0];
     assert_eq!(
         (&left.equipment, &left.avatar, &left.bag),
         (&carrying.equipment, &carrying.avatar, &carrying.bag)
@@ -495,9 +457,7 @@ fn a_character_whose_model_is_no_players_is_refused() {
     (npc[10], npc[11]) = ("2".into(), "2".into());
     refdata.add_characters(&npc.join("\t"));
     let mut world = World::new(Arc::new(store), refdata);
-    let ticket = world
-        .admit(account, "admin", vec![hero()], Storage::default())
-        .expect("no agent session yet");
+    let ticket = world.admit(account, "admin").expect("no agent session yet");
     let s = world.connect();
     log_in(&mut world, s, ticket, "admin");
     world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
@@ -567,28 +527,4 @@ fn a_heartbeat_is_taken_and_left_unanswered_in_every_phase() {
         .take_events()
         .iter()
         .all(|e| !matches!(e, Event::Rejected { .. })));
-}
-
-/// The step does not read the store: the lobby lists, and the join finds, the
-/// characters the ticket brought. Here the store has none.
-#[test]
-fn the_lobby_and_the_join_use_the_characters_of_the_ticket() {
-    let mut refdata = RefData::default();
-    refdata.add_characters(&character_row(hero().ref_id, 16.0, 50.0));
-    let mut world = World::new(Arc::new(MemoryStore::default()), refdata);
-    let ticket = world
-        .admit(AccountId(1), "admin", vec![hero()], Storage::default())
-        .unwrap();
-    let s = world.connect();
-    log_in(&mut world, s, ticket, "admin");
-    frames(&mut world, s);
-    world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
-    let listed = frames(&mut world, s);
-    let name = b"\x04\x00Hero";
-    assert!(
-        listed[0].1.windows(name.len()).any(|w| w == name),
-        "{listed:?}"
-    );
-    join(&mut world, s, "Hero");
-    assert_eq!(frames(&mut world, s)[0], (0xB001, vec![0x01]));
 }

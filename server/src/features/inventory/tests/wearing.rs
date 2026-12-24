@@ -1,5 +1,5 @@
 use super::*;
-use crate::combat::Attack;
+use crate::features::testing::fight::{arena, armed, attack};
 
 /// The physical defence that the 0x303D among `frames` tell, in order.
 fn defences(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
@@ -64,7 +64,7 @@ fn the_other_hand_follows() {
     let (sword, shield) = (Item::one(6, SWORD), Item::one(7, SHIELD));
     let (bow, arrows) = (Item::one(6, BOW), item(7, ARROWS, 200));
     let in_bag = Item::one;
-    // Worn, in the bag, the move, the one behind it, and what he has then.
+    // Worn, in the bag, the move, the one behind it, and what she has then.
     let cases = [
         (
             vec![sword, shield],
@@ -138,7 +138,7 @@ fn a_full_bag_has_only_the_slot_that_becomes_free() {
 /// wear, a garment beside a helmet, arrows without a bow, and what is for
 /// others by sex, level, race or mastery. A ring goes on either hand.
 #[test]
-fn what_he_may_not_wear_is_refused_with_its_code() {
+fn what_she_may_not_wear_is_refused_with_its_code() {
     let refused = [
         (SWORD, 7, 0x180E),
         (POTION, 0, 0x180E),
@@ -167,22 +167,17 @@ fn what_he_may_not_wear_is_refused_with_its_code() {
     assert_eq!(s.moved(13, 6, 1)[0], 1, "one of the masteries is enough");
 }
 
-/// While he attacks, weapon and shield stay where they are; a helmet comes off.
+/// While she attacks, weapon and shield stay where they are; a helmet comes
+/// off. The Tiger Woman beside her outlasts the test.
 #[test]
 fn an_attack_holds_the_weapon_and_the_shield() {
-    let worn = vec![
-        Item::one(0, HELMET),
-        Item::one(6, SWORD),
-        Item::one(7, SHIELD),
-    ];
-    let mut s = Scene::new(45, worn, vec![Item::one(13, SPEAR)]);
-    s.world.player_mut(s.uid).unwrap().attack = Some(Attack {
-        target: 1,
-        skill: None,
-        started: true,
-        swing_ends: None,
-        hits_at: None,
-    });
+    let refdata = arena("1954\t25000\t975.0\t0.0\t1369.0\r\n");
+    let worn = vec![Item::one(0, HELMET), Item::one(7, SHIELD)];
+    let hero = armed(character("Hero", 969.0, 1369.0));
+    let worn = [&hero.equipment[..], &worn[..]].concat();
+    let mut s = Scene::within(refdata, 45, worn, vec![Item::one(13, SPEAR)]);
+    let tiger = s.world.monsters().next().expect("it is placed").0;
+    send(&mut s.world, s.hero, attack(tiger));
     for (source, target) in [(13, 6), (6, 14), (7, 14)] {
         assert_eq!(s.moved(source, target, 1), [2, 0x34, 0x18]);
     }

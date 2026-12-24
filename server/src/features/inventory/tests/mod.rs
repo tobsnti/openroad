@@ -86,10 +86,14 @@ struct Scene {
 }
 
 impl Scene {
-    /// Hero wears `equipment` and has `bag` in his bag, whose slots end before
+    /// Hero wears `equipment` and has `bag` in her bag, whose slots end before
     /// `size`.
     fn new(size: u8, equipment: Vec<Item>, bag: Vec<Item>) -> Scene {
-        let mut refdata = RefData::default();
+        Scene::within(RefData::default(), size, equipment, bag)
+    }
+
+    /// [`Scene::new`] with what else is in `refdata`.
+    fn within(mut refdata: RefData, size: u8, equipment: Vec<Item>, bag: Vec<Item>) -> Scene {
         for (id, [group, family, part], columns) in ITEMS {
             let mut row = vec![0; 160];
             (row[1], row[9], row[10]) = (id, 3, group);

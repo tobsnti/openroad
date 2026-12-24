@@ -1,6 +1,7 @@
 //! NPCs and gate buildings: where they stand, what their models offer and the
 //! record that shows each to a client. How a click on one is answered is not
-//! here but with the requests (`features/npc/`).
+//! here but with the requests (`features/npc/`). Of an item on the ground, what
+//! it is and its record are here, too.
 //!
 //! NPCs stand where the user's data puts them: the server places one per NPC
 //! row of `npcpos.txt` when it starts. The vSRO server does the same; every NPC
@@ -39,6 +40,21 @@ pub struct Npc {
 pub struct Gate {
     pub ref_id: u32,
     pub position: Position,
+}
+
+/// An item on the ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundItem {
+    pub ref_id: u32,
+    /// The gold it holds.
+    pub amount: u32,
+    pub position: Position,
+    /// The id of the character it was dropped for (decision 0021 E3).
+    pub owner: u32,
+    /// The monster that dropped it.
+    pub dropper: u32,
+    /// The step it goes at.
+    pub decays: u64,
 }
 
 /// What a click on these NPCs offers besides their teleport services, as the
@@ -173,5 +189,28 @@ pub(crate) fn gate_entity(uid: u32, gate: &Gate) -> SpawnedEntity {
         talk_options: Vec::new(),
         interaction: None,
         kind: SpawnKind::Structure { tail: RECORD_TAIL },
+    }
+}
+
+/// The item as its record in a spawn shows it: the owner set, rarity 0, as on
+/// all 461 gold piles of the vSRO server [V capture, peer vSRO].
+pub(crate) fn item_entity(uid: u32, item: &GroundItem) -> SpawnedEntity {
+    SpawnedEntity {
+        ref_id: item.ref_id,
+        unique_id: uid,
+        position: item.position.into(),
+        name: None,
+        guild: None,
+        movement: None,
+        state: None,
+        spawn_rarity: Some(0),
+        talk_options: Vec::new(),
+        interaction: None,
+        kind: SpawnKind::Item {
+            amount: Some(item.amount),
+            name: None,
+            opt_level: None,
+            owner: Some(item.owner),
+        },
     }
 }

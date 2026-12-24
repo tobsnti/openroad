@@ -1,0 +1,290 @@
+//! What is written when, and in which order. The storage thread's part is done
+//! by hand here, so that a test sees the world between an action and its
+//! writing.
+
+use bytes::Bytes;
+use packets::agent::ingame::MovementRequest;
+use packets::Packet;
+
+use super::*;
+use crate::features::testing::{character, frames, log_in, send, shard, steps};
+use crate::outbox;
+use crate::refdata::RefData;
+use crate::store::{Item, BAG_START};
+use crate::world::{Event, Phase, Reason};
+
+const ADA: AccountId = AccountId(1);
+
+/// The world's store in the hands of the test.
+struct Disk(Arc<dyn Store + Send + Sync>);
+
+impl Disk {
+    /// Does the orders the world has given; how many change sets there were.
+    fn work_off(&self, world: &mut World) -> usize {
+        let mut written = 0;
+        for order in world.take_orders() {
+            written += usize::from(matches!(order, Order::Write(..)));
+            if let Some(answer) = order.run(&*self.0).unwrap() {
+                world.act(answer);
+            }
+        }
+        written
+    }
+
+    fn ada(&self) -> Character {
+        self.0.characters(ADA).unwrap().remove(0)
+    }
+}
+
+/// Ada and Bela in the game, their store with the test.
+fn two() -> (World, Disk, [(SessionId, u32); 2]) {
+    let cast = ["Ada", "Bela"].map(|name| character(name, 969.0, 1419.0));
+    let (mut world, entered) = shard(RefData::default(), |_| {}, cast.to_vec());
+    let disk = Disk(world.take_store());
+    (world, disk, entered.try_into().expect("two came in"))
+}
+
+fn change(world: &mut World, uid: u32, change: impl FnOnce(&mut Character)) {
+    change(&mut world.player_mut(uid).unwrap().character);
+}
+
+/// Has the character of `session` walk to `x`, which takes it 5 s at most.
+fn walk(world: &mut World, session: SessionId, x: i32) {
+    let there = MovementRequest::ToLocation {
+        region: 25000,
+        x,
+        y: 0,
+        z: 1500,
+    };
+    send(world, session, there);
+    steps(world, 150);
+}
+
+/// What an action does to two characters is one change set with the changed
+/// rows alone, so the store never has the one without the other.
+#[test]
+fn an_action_is_one_change_set() {
+    let (mut world, disk, [(_, ada), (_, bela)]) = two();
+    world.act(|world| {
+        change(world, ada, |c| c.gold += 300);
+        change(world, bela, |c| c.bag = vec![potions(BAG_START, 5)]);
+        change(world, ada, |c| c.gold -= 100);
+    });
+    let orders = world.take_orders();
+    let [Order::Write(_, changes)] = &orders[..] else {
+        panic!("one change set");
+    };
+    let mut rows: Vec<&str> = changes.iter().map(|c| c.table.name).collect();
+    rows.sort();
+    assert_eq!(rows, ["character_items", "characters", "counters"]);
+    for order in orders {
+        order.run(&*disk.0).unwrap();
+    }
+    assert_eq!(disk.ada().gold, 200);
+    // And with nothing changed there is nothing to write.
+    world.act(|world| change(world, ada, |c| c.gold += 0));
+    assert_eq!(disk.work_off(&mut world), 0);
+}
+
+fn potions(slot: u8, count: u16) -> Item {
+    Item {
+        slot,
+        ref_id: 4,
+        count,
+    }
+}
+
+/// A walk writes nothing by itself. The place goes with the next change of the
+/// character, and without one its snapshot has it within a minute.
+#[test]
+fn a_place_waits_for_another_change_or_the_snapshot() {
+    let (mut world, disk, [(ada, uid), _]) = two();
+    let start = disk.ada().position;
+    walk(&mut world, ada, 1100);
+    let there = world.player(uid).unwrap().character.position;
+    assert_ne!(there, start);
+    assert_eq!(disk.work_off(&mut world), 0);
+
+    world.act(|world| change(world, uid, |c| c.gold = 1));
+    assert_eq!(disk.work_off(&mut world), 1);
+    assert_eq!(disk.ada().position, there);
+
+    walk(&mut world, ada, 900);
+    let there = world.player(uid).unwrap().character.position;
+    assert_eq!(disk.work_off(&mut world), 0);
+    steps(&mut world, SNAPSHOT_STEPS);
+    // Bela has not moved, so her snapshot has nothing new.
+    assert_eq!(disk.work_off(&mut world), 1);
+    assert_eq!(disk.ada().position, there);
+}
+
+/// The next login finds what the session before it did, even if none of it was
+/// written yet when it came: it waits for its account behind the writing.
+#[test]
+fn a_login_reads_what_the_last_session_did() {
+    let (mut world, disk, [(ada, uid), _]) = two();
+    world.act(|world| change(world, uid, |c| c.gold = 77));
+    walk(&mut world, ada, 1100);
+    let there = world.player(uid).unwrap().character.position;
+    world.disconnect(ada);
+
+    let token = world.admit(ADA, "Ada").expect("nobody has the account");
+    let session = log_in(&mut world, token, "Ada");
+    assert_eq!(world.phase(session), Some(Phase::Loading(ADA)));
+    world.receive(session, 0x7007, Bytes::from_static(&[0x02]));
+    let early = Event::Rejected {
+        session,
+        opcode: 0x7007,
+        len: 1,
+        reason: Reason::NotHandled,
+    };
+    assert_eq!(world.take_events(), [early]);
+    assert_eq!(frames(&mut world, session), []);
+
+    assert_eq!(disk.work_off(&mut world), 2);
+    assert_eq!(world.phase(session), Some(Phase::Lobby(ADA)));
+    assert_eq!(frames(&mut world, session), [(0xA103, vec![1])]);
+    let loaded = world.characters(session).next().unwrap();
+    assert_eq!((loaded.gold, loaded.position), (77, there));
+}
+
+/// From the moment an account is asked for until its session has ended, no
+/// other session gets it, whatever tickets the gateway has given out.
+#[test]
+fn an_account_is_in_the_world_once() {
+    let (mut world, disk, [(ada, _), _]) = two();
+    world.disconnect(ada);
+    let tickets = [(); 4].map(|()| world.admit(ADA, "Ada").unwrap());
+    let refused = |world: &mut World, ticket: u32| {
+        let session = log_in(world, ticket, "Ada");
+        assert_eq!(frames(world, session), [(0xA103, vec![2, 3])]);
+        assert_eq!(world.phase(session), Some(Phase::Closed));
+        assert_eq!(world.admit(ADA, "Ada"), None);
+    };
+
+    let first = log_in(&mut world, tickets[0], "Ada");
+    refused(&mut world, tickets[1]);
+    disk.work_off(&mut world);
+    assert_eq!(world.phase(first), Some(Phase::Lobby(ADA)));
+    refused(&mut world, tickets[2]);
+
+    // The client stops reading and is cut off. Its character is still here.
+    for _ in 0..=outbox::CAPACITY {
+        world.send(first, Packet::LogoutSuccess(Default::default()));
+    }
+    assert_eq!(world.phase(first), None);
+    refused(&mut world, tickets[3]);
+
+    world.disconnect(first);
+    assert!(world.admit(ADA, "Ada").is_some());
+}
+
+/// A client that leaves while its account is read has nothing: the answer
+/// comes for nobody, and the next login asks again.
+#[test]
+fn a_client_may_leave_while_its_account_is_read() {
+    let (mut world, disk, [(ada, _), _]) = two();
+    world.disconnect(ada);
+    let token = world.admit(ADA, "Ada").unwrap();
+    let gone = log_in(&mut world, token, "Ada");
+    world.disconnect(gone);
+    let token = world.admit(ADA, "Ada").expect("nobody has the account");
+    let next = log_in(&mut world, token, "Ada");
+    disk.work_off(&mut world);
+    assert_eq!(world.phase(gone), None);
+    assert_eq!(world.phase(next), Some(Phase::Lobby(ADA)));
+}
+
+/// What two lists share is left out of the comparison, which must not change
+/// what comes of it: five hundred random steps of a character, each compared
+/// with all of its rows as well.
+#[test]
+fn a_change_set_is_what_all_the_rows_say() {
+    let mut chance = fastrand::Rng::with_seed(7);
+    let mut was = character("Ada", 969.0, 1419.0);
+    for _ in 0..500 {
+        let mut now = was.clone();
+        for _ in 0..chance.u8(0..4) {
+            let slot = BAG_START + chance.u8(0..8);
+            let skill = chance.u32(1..8);
+            match chance.u8(0..6) {
+                0 => now.gold += 1,
+                1 => {
+                    now.bag.retain(|item| item.slot != slot);
+                    let at = chance.usize(0..=now.bag.len());
+                    now.bag.insert(at, potions(slot, chance.u16(1..50)));
+                }
+                2 => now.bag.retain(|item| item.slot != slot),
+                3 => chance.shuffle(&mut now.bag),
+                4 if now.skills.contains(&skill) => now.skills.retain(|s| *s != skill),
+                4 => now.skills.push(skill),
+                _ => now.masteries = vec![(257, chance.u8(1..9)), (258, chance.u8(1..3))],
+            }
+        }
+        let (mut before, mut after) = (Rows::default(), Rows::default());
+        tables::add_change((&mut before, &mut after), ADA, &was, &now);
+        let short = before.changes_to(after);
+        let (mut before, mut after) = (Rows::default(), Rows::default());
+        tables::add_character(&mut before, ADA, &was);
+        tables::add_character(&mut after, ADA, &now);
+        assert_eq!(short, before.changes_to(after));
+        was = now;
+    }
+}
+
+/// A store that cannot write any more.
+struct Full;
+
+impl Store for Full {
+    fn read(
+        &self,
+        _: &'static rows::Table,
+        _: Option<(&'static str, &rows::Value)>,
+    ) -> Result<Vec<rows::Row>, String> {
+        Ok(Vec::new())
+    }
+
+    fn write(&self, _: &[Change]) -> Result<(), String> {
+        Err("no space left".to_owned())
+    }
+}
+
+/// Nothing is done after a change set that failed, or the store would have
+/// what came later without what came before.
+#[test]
+fn the_storage_thread_ends_with_the_first_failure() {
+    let (queue, orders) = mpsc::channel();
+    let (asked, answered) = mpsc::channel();
+    queue.send(Order::Write(7, Vec::new())).unwrap();
+    let question = move |_: &dyn Store| {
+        asked.send(()).unwrap();
+        Ok(None)
+    };
+    queue.send(Order::Ask(Box::new(question))).unwrap();
+    let ended = serve(&Full, orders, |_| {});
+    let why = "change set 7 was not written: no space left";
+    assert_eq!(ended, Err(why.to_owned()));
+    assert!(answered.recv().is_err());
+}
+
+/// The world waits for a full queue as long as its patience lasts, and hears
+/// of a storage thread that is gone.
+#[test]
+fn a_full_queue_is_waited_for() {
+    let order = || Order::Write(1, Vec::new());
+    let short = Duration::from_millis(20);
+    let (queue, orders) = mpsc::sync_channel(1);
+    assert_eq!(enqueue(&queue, order(), short), Ok(()));
+    let started = Instant::now();
+    assert!(enqueue(&queue, order(), short).is_err());
+    assert!(started.elapsed() >= short);
+
+    let slow = thread::spawn(move || {
+        thread::sleep(short);
+        orders.recv().unwrap();
+        orders
+    });
+    assert_eq!(enqueue(&queue, order(), PATIENCE), Ok(()));
+    drop(slow.join().unwrap());
+    assert!(enqueue(&queue, order(), PATIENCE).is_err());
+}

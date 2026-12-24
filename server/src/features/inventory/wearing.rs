@@ -15,10 +15,10 @@ use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
 use super::operation::{NOTHING_THERE, NO_SUCH_SLOT};
-use crate::combat::WEAPON_SLOT;
+use crate::features::combat::api as combat;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, BAG_START};
-use crate::values;
+use crate::values::{self, WEAPON_SLOT};
 use crate::world::{SessionId, World};
 
 /// Holds a shield, or what the weapon shoots.
@@ -127,7 +127,7 @@ pub(super) fn change(world: &mut World, uid: u32, from: u8, to: u8) -> Result<Ve
     let shield = moved.and_then(|item| kind_of(item, refdata)) == Some(Kind::Shield);
     let asked = Exchange { from, to };
     let hands = asked.worn() == WEAPON_SLOT || shield && asked.worn() == OFF_HAND_SLOT;
-    if hands && player.attack.is_some() {
+    if hands && combat::actions(world, uid) > 0 {
         return Err(BUSY);
     }
     let exchanges = if to < BAG_START {

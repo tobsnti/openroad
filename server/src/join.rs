@@ -55,8 +55,11 @@ fn join(
     let Some(Phase::Lobby(account)) = world.phase(session) else {
         return Err(Reason::NotHandled);
     };
-    let characters = world.characters(session).to_vec();
-    let Some(character) = characters.iter().find(|c| c.name == request.character_name) else {
+    let named = world
+        .characters(session)
+        .find(|c| c.name == request.character_name)
+        .cloned();
+    let Some(mut character) = named else {
         world.send(session, refusal(NOT_THE_ACCOUNTS));
         return Ok(());
     };
@@ -68,7 +71,6 @@ fn join(
     };
     // A stored HP or MP above the maximum, as the bench's 1000 at level 10,
     // enters as the maximum (decision 0025 E2).
-    let mut character = character.clone();
     let (max_hp, max_mp) = values::maxima(&character);
     (character.hp, character.mp) = (character.hp.min(max_hp), character.mp.min(max_mp));
     let worn = character.equipment.iter().map(|item| item.ref_id);
@@ -102,16 +104,9 @@ pub(crate) fn load(
         walk_speed: speeds.walk_speed,
         run_speed: speeds.run_speed,
         walk: None,
-        attack: None,
-        queued: None,
-        pickup: None,
         dead: false,
         scroll_due: None,
         beat: world.steps(),
-        criticals: Default::default(),
-        blocks: Default::default(),
-        cooldowns: Default::default(),
-        locked_until: 0,
     };
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });

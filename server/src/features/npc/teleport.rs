@@ -19,12 +19,12 @@ use packets::agent::prelude::{GameReset, GameResetComplete};
 use packets::Packet;
 use sro_textdata::teleport::TeleportTable;
 
-use crate::combat;
 use crate::join;
 use crate::placed::{options, point, services};
 use crate::refdata::CharacterRef;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Character, Position};
+use crate::walk::distance;
 use crate::world::{Phase, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -76,8 +76,9 @@ pub const FIRST_RETURN_POINT: u32 = 2094;
 
 /// Player `uid`, in the game, leaves for `destination` (its heading stays).
 /// Whoever sees the character is told it left (0x3016); its own client is
-/// sent the empty state board, forgets what it knows and is sent 0x34B5.
-/// Whether there was such a player in the game.
+/// sent the empty state board, forgets what it knows and is sent 0x34B5. The
+/// character stops walking, or the steps until its client has reset would
+/// carry it off again. Whether there was such a player in the game.
 pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
     let Some(session) = world.player(uid).map(|p| p.session) else {
         return false;
@@ -98,6 +99,7 @@ pub fn start(world: &mut World, uid: u32, destination: Position) -> bool {
     let player = world
         .player_mut(uid)
         .expect("a character in the game has a player");
+    player.walk = None;
     player.character.position = Position {
         heading: player.character.position.heading,
         ..destination
@@ -180,7 +182,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
     let found = match teleporter {
         _ if working => Err(SCROLL_WORKING),
         None => Err(NO_TELEPORTER),
-        Some((_, at, reach, _)) if combat::distance(c.position, at) > reach => Err(TOO_FAR),
+        Some((_, at, reach, _)) if distance(c.position, at) > reach => Err(TOO_FAR),
         Some((.., services)) if !services.iter().any(|s| TELEPORT_SERVICES.contains(s)) => {
             Err(NO_TELEPORTER)
         }
@@ -251,7 +253,7 @@ fn designate(
     let building = match (world.gate(id), teleporter(world, id)) {
         (_, None) => Err(NO_OBJECT),
         (None, _) => Err(NO_TELEPORTER),
-        (Some(gate), _) if combat::distance(at, gate.position) > GATE_REACH => Err(TOO_FAR),
+        (Some(gate), _) if distance(at, gate.position) > GATE_REACH => Err(TOO_FAR),
         (Some(gate), _) if !services(table, gate.ref_id).contains(&RETURN_POINT_SERVICE) => {
             Err(NO_TELEPORTER)
         }

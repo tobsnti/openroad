@@ -20,14 +20,15 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{join, lobby, movement, question, shop, storage};
+use crate::{casting, ground, join, lobby, movement, question, shop, storage};
 
 fn register(r: &mut Registrar) {
     buff::register(r);
+    casting::register(r);
     chat::register(r);
     combat::register(r);
-    crate::combat::register(r);
     consignment::register(r);
+    ground::register(r);
     inventory::register(r);
     join::register(r);
     lobby::register(r);

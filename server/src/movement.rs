@@ -8,18 +8,17 @@
 //! vSRO server leaves it out in a quarter of its frames (1,543 of 6,180)
 //! [V capture, peer vSRO], and the client walks from where it is.
 //!
-//! A walk may cross into other regions, so it runs in world coordinates
-//! (`packets::region`). Dungeons are refused: their coordinates are local to
-//! the dungeon, outside the region grid.
+//! Dungeons are refused: their coordinates are outside the region grid
+//! ([`crate::walk`]).
 
 use packets::agent::prelude::{MovementPositionUpdate, MovementRequest, MovementResponse};
-use packets::region::{is_dungeon, region_id, sector, REGION_SIZE};
+use packets::region::{is_dungeon, REGION_SIZE};
 use packets::Packet;
 
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
-use crate::tick::STEPS_PER_SECOND;
-use crate::world::{Point, Reason, SessionId, Walk, World};
+use crate::walk::{in_region, in_world, Point, Walk};
+use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(request, Phases::GAME);
@@ -38,19 +37,16 @@ fn request(world: &mut World, session: SessionId, request: MovementRequest) -> R
             if is_dungeon(region) || is_dungeon(at.region) || !inside(x) || !inside(z) {
                 return Ok(());
             }
-            let here = Point {
-                x: at.x,
-                y: at.y,
-                z: at.z,
-            };
-            let there = Point {
+            let there = Position {
+                region,
                 x: x as f32,
                 y: y as f32,
                 z: z as f32,
+                heading: 0,
             };
             player.walk = Some(Walk {
-                from: in_world(at.region, here),
-                to: in_world(region, there),
+                from: in_world(at),
+                to: in_world(there),
                 steps: 0,
             });
             MovementResponse {
@@ -103,56 +99,33 @@ pub(crate) fn halt(world: &mut World, uid: u32) {
     world.broadcast(&observers, Packet::MovementPositionUpdate(stopped));
 }
 
-/// One step along `walk` at `speed` world units per second, for a character
-/// or a monster: `at` moves, and the walk ends at its target. The position
-/// follows from the steps the walk has taken, not from adding up per-step
-/// moves, so the float error does not grow with the walk. Within a millionth
-/// of a unit of the target counts as there.
-pub(crate) fn advance(walk: &mut Option<Walk>, speed: f32, at: &mut Position) {
-    let Some(w) = walk else {
-        return;
+/// Walks character `uid` straight toward `there` until it is `short` units
+/// from it; the clients that know it are told where, as for a requested walk.
+pub(crate) fn approach(world: &mut World, uid: u32, there: Position, short: f32) {
+    let player = world.player_mut(uid).expect("who approaches is a player");
+    let (here, there) = (in_world(player.character.position), in_world(there));
+    let (dx, dz) = (there.x - here.x, there.z - here.z);
+    let share = 1.0 - short / dx.hypot(dz);
+    let to = Point {
+        x: here.x + dx * share,
+        y: there.y,
+        z: here.z + dz * share,
     };
-    w.steps += 1;
-    let (from, to) = (w.from, w.to);
-    let (dx, dy, dz) = (to.x - from.x, to.y - from.y, to.z - from.z);
-    let length = f64::from(dx).hypot(f64::from(dz));
-    let covered = f64::from(w.steps) * f64::from(speed) / STEPS_PER_SECOND as f64;
-    let now = if covered + 1e-6 >= length {
-        *walk = None;
-        to
-    } else {
-        let share = (covered / length) as f32;
-        Point {
-            x: from.x + dx * share,
-            y: from.y + dy * share,
-            z: from.z + dz * share,
-        }
+    player.walk = Some(Walk {
+        from: here,
+        to,
+        steps: 0,
+    });
+    let (region, local) = in_region(to);
+    let told = MovementResponse {
+        unique_id: uid,
+        has_destination: true,
+        region,
+        x: local.x.round() as i32,
+        y: local.y.round() as i32,
+        z: local.z.round() as i32,
+        angle: 0,
     };
-    let (region, local) = in_region(now);
-    (at.region, at.x, at.y, at.z) = (region, local.x, local.y, local.z);
-}
-
-/// A point of an overworld region in world coordinates: the region's sector
-/// times [`REGION_SIZE`], plus the point.
-pub(crate) fn in_world(region: u16, local: Point) -> Point {
-    let (x, z) = sector(region);
-    Point {
-        x: f32::from(x) * REGION_SIZE + local.x,
-        y: local.y,
-        z: f32::from(z) * REGION_SIZE + local.z,
-    }
-}
-
-/// The region a world point lies in, and the point in it.
-pub(crate) fn in_region(world: Point) -> (u16, Point) {
-    let (x, z) = (
-        (world.x / REGION_SIZE).floor(),
-        (world.z / REGION_SIZE).floor(),
-    );
-    let local = Point {
-        x: world.x - x * REGION_SIZE,
-        y: world.y,
-        z: world.z - z * REGION_SIZE,
-    };
-    (region_id(x as u8, z as u8), local)
+    let observers = world.observers(uid);
+    world.broadcast(&observers, Packet::MovementResponse(told));
 }

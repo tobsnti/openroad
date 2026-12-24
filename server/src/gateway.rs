@@ -26,7 +26,8 @@ use packets::login::{LoginError, LoginInfo, LoginRequest, LoginResponse, WrongAt
 use packets::Packet;
 
 use crate::outbox::Frame;
-use crate::store::{self, AccountId};
+use crate::persist::ask_account;
+use crate::store::{verify, AccountId};
 use crate::wirelog::{Dir, WireLog};
 use crate::world::{reason_of, Reason, World};
 
@@ -46,14 +47,16 @@ pub trait Shard {
     fn login(&mut self, username: &str, password: &str) -> Option<AccountId>;
     /// Characters in the game.
     fn online(&mut self) -> usize;
-    /// A token for one agent login, or `None` while the account has a session
-    /// on the agent ([`World::admit`]).
+    /// A token for one agent login, or `None` while the account is in the world
+    /// ([`World::admit`]).
     fn admit(&mut self, account: AccountId, username: &str) -> Option<u32>;
 }
 
 impl Shard for World {
     fn login(&mut self, username: &str, password: &str) -> Option<AccountId> {
-        store::login(self.store(), username, password)
+        let (question, answer) = ask_account(username);
+        self.act(|world| world.ask(question));
+        verify(answer.recv().ok()?, password)
     }
 
     fn online(&mut self) -> usize {
@@ -61,9 +64,7 @@ impl Shard for World {
     }
 
     fn admit(&mut self, account: AccountId, username: &str) -> Option<u32> {
-        let characters = self.store().characters(account);
-        let storage = self.store().storage(account);
-        World::admit(self, account, username, characters, storage)
+        World::admit(self, account, username)
     }
 }
 

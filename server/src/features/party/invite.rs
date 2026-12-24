@@ -14,9 +14,9 @@ use packets::agent::party::{
 use packets::Packet;
 
 use super::roster::{self, party_of};
-use crate::combat::distance;
 use crate::question::{self, End, Question};
 use crate::registrar::{Phases, Registrar};
+use crate::walk::distance;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {

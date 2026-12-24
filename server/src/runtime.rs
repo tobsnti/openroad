@@ -4,8 +4,9 @@
 //! steps it applies what the connections hand it, and after them it gives each
 //! connection the frames the world queued. A step comes when it is due,
 //! however much the connections hand over, and one that hands over more than
-//! the world takes is cut off ([`INBOUND`]). An agent connection has a thread
-//! that reads it and, once its handshake is done, one that writes it; a
+//! the world takes is cut off ([`INBOUND`]). The storage thread owns the store
+//! and does the world's orders ([`crate::persist`]). An agent connection has a
+//! thread that reads it and, once its handshake is done, one that writes it; a
 //! gateway connection has one thread, because each gateway request is answered
 //! at once. Std threads rather than an async runtime (studio decision 0009,
 //! addendum): the world and the gateway are synchronous, and the transport is
@@ -14,7 +15,7 @@
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -23,7 +24,8 @@ use bytes::Bytes;
 
 use crate::gateway::{Gateway, GatewayConnection, Shard};
 use crate::outbox::Frame;
-use crate::store::{self, AccountId, Changes, Character, Storage, Store};
+use crate::persist::{self, ask_account, Order};
+use crate::store::{verify, AccountId};
 use crate::tick::STEP;
 use crate::transport::{frame, Broken, TooLong, Transport};
 use crate::world::{Event, SessionId, World};
@@ -161,13 +163,34 @@ impl Running {
     }
 }
 
-/// Binds both listeners and starts the simulation thread. `report` hears
-/// every world event, on that thread; `notice` hears the connections, on
-/// theirs.
+/// The threads a server cannot be without, by their names.
+const WORLD: &str = "world";
+const STORE: &str = "store";
+
+/// From now on a panic of the world or of its store ends the process, once it
+/// is reported: without them the server would keep its clients waiting for
+/// nothing. A connection's thread takes only its connection with it.
+pub fn end_on_panic() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        report(panic);
+        if matches!(thread::current().name(), Some(WORLD | STORE)) {
+            std::process::abort();
+        }
+    }));
+}
+
+fn named(thread: &str) -> thread::Builder {
+    thread::Builder::new().name(thread.to_owned())
+}
+
+/// Binds both listeners and starts the simulation thread and the storage
+/// thread, which takes the world's store. `report` hears every world event, on
+/// the simulation thread; `notice` hears the connections, on theirs. A store
+/// that fails ends the process ([`persist::stop`]).
 pub fn start(
     mut config: Config,
-    world: World,
-    store: Arc<dyn Store + Send + Sync>,
+    mut world: World,
     report: impl FnMut(&World, &Event) + Send + 'static,
     notice: impl Fn(Notice) + Send + Sync + 'static,
 ) -> io::Result<Running> {
@@ -183,8 +206,19 @@ pub fn start(
         config.gateway.agent_port = running.agent.port();
     }
     let cap = usize::from(config.gateway.capacity);
-    let commits = store_writer(store.clone());
-    thread::spawn(move || simulate(world, inbox, commits, report));
+    let store = world.take_store();
+    let (orders, queue) = mpsc::sync_channel(persist::QUEUE);
+    let answers = commands.clone();
+    named(STORE).spawn(move || {
+        let answer = |answer| {
+            let _ = answers.send(Command::Query(answer));
+        };
+        if let Err(why) = persist::serve(&*store, queue, answer) {
+            persist::stop(&why);
+        }
+    })?;
+    let world_orders = orders.clone();
+    named(WORLD).spawn(move || simulate(world, inbox, world_orders, report))?;
 
     let agent_commands = commands.clone();
     let agent_idle = config.agent_idle;
@@ -207,7 +241,7 @@ pub fn start(
     thread::spawn(move || {
         listen(gateway_listener.incoming(), cap, move |stream| {
             let shard = Link {
-                store: store.clone(),
+                orders: orders.clone(),
                 commands: commands.clone(),
             };
             serve_gateway(stream, &gateway, shard, handshake, idle, &*notice)
@@ -235,8 +269,6 @@ enum Command {
     Admit {
         account: AccountId,
         username: String,
-        characters: Vec<Character>,
-        storage: Storage,
         reply: Sender<Option<u32>>,
     },
     Query(Box<dyn FnOnce(&mut World) + Send>),
@@ -278,25 +310,10 @@ fn hand_over(world: &mut World, session: SessionId, connection: &Connection) {
     }
 }
 
-/// The storage thread: writes what the world commits, in order, so the
-/// simulation never waits for the store. A failed write is logged; the
-/// world goes on.
-fn store_writer(store: Arc<dyn Store + Send + Sync>) -> Sender<Changes> {
-    let (commits, queue) = mpsc::channel::<Changes>();
-    thread::spawn(move || {
-        for changes in queue {
-            if let Err(e) = store.commit(&changes) {
-                eprintln!("store: a commit failed: {e}");
-            }
-        }
-    });
-    commits
-}
-
 fn simulate(
     mut world: World,
     inbox: Receiver<Command>,
-    commits: Sender<Changes>,
+    orders: SyncSender<Order>,
     mut report: impl FnMut(&World, &Event),
 ) {
     let mut connections: HashMap<SessionId, Connection> = HashMap::new();
@@ -325,8 +342,10 @@ fn simulate(
                 hand_over(&mut world, *session, connection);
             }
         }
-        for changes in world.take_commits() {
-            let _ = commits.send(changes);
+        for order in world.take_orders() {
+            if let Err(why) = persist::enqueue(&orders, order, persist::PATIENCE) {
+                persist::stop(&why);
+            }
         }
         for event in world.take_events() {
             match event {
@@ -377,13 +396,11 @@ fn apply(world: &mut World, connections: &mut HashMap<SessionId, Connection>, co
         Command::Admit {
             account,
             username,
-            characters,
-            storage,
             reply,
         } => {
-            let _ = reply.send(world.admit(account, &username, characters, storage));
+            let _ = reply.send(world.admit(account, &username));
         }
-        Command::Query(ask) => ask(world),
+        Command::Query(ask) => world.act(ask),
     }
 }
 
@@ -634,9 +651,10 @@ fn left(started: Instant, limit: Duration) -> Duration {
 }
 
 /// The gateway's shard in the server: the password is checked here, on the
-/// gateway connection's thread; the rest is asked of the simulation thread.
+/// gateway connection's thread; the account is asked of the storage thread and
+/// the rest of the simulation thread.
 struct Link {
-    store: Arc<dyn Store + Send + Sync>,
+    orders: SyncSender<Order>,
     commands: Sender<Command>,
 }
 
@@ -650,24 +668,20 @@ impl Link {
 
 impl Shard for Link {
     fn login(&mut self, username: &str, password: &str) -> Option<AccountId> {
-        store::login(self.store.as_ref(), username, password)
+        let (question, answer) = ask_account(username);
+        self.orders.send(Order::Ask(question)).ok()?;
+        verify(answer.recv().ok()?, password)
     }
 
     fn online(&mut self) -> usize {
         self.ask(Command::Online).unwrap_or(0)
     }
 
-    /// The account's characters and storage are read here, on the gateway's
-    /// thread, so the simulation never waits for the store.
     fn admit(&mut self, account: AccountId, username: &str) -> Option<u32> {
         let username = username.to_owned();
-        let characters = self.store.characters(account);
-        let storage = self.store.storage(account);
         self.ask(|reply| Command::Admit {
             account,
             username,
-            characters,
-            storage,
             reply,
         })
         .flatten()

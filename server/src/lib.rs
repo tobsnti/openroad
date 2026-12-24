@@ -9,18 +9,18 @@
 //! [`features`] lists the modules. Tests drive the same world in-process,
 //! without sockets, one step at a time ([`tick`]).
 
+mod casting;
 pub mod clock;
-pub mod combat;
-mod damage;
 mod features;
 mod filter;
 pub mod gateway;
-pub mod ground;
+mod ground;
 mod join;
 mod lobby;
 pub mod monster;
 mod movement;
 pub mod outbox;
+pub mod persist;
 pub mod pg_store;
 pub mod placed;
 mod question;
@@ -35,6 +35,7 @@ pub mod store;
 pub mod tick;
 pub mod transport;
 mod values;
+pub mod walk;
 pub mod wirelog;
 pub mod world;
 

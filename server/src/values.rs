@@ -27,9 +27,12 @@ use packets::agent::ingame::CharacterStatsUpdate;
 use sro_textdata::itemdata::StatRange;
 use sro_textdata::leveldata::max_hp_or_mp;
 
-use crate::combat::WEAPON_SLOT;
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
+
+/// The inventory slot of the weapon, where the vSRO server's 0x3013 lists it
+/// (24 characters with a weapon, all in slot 6) [V capture, peer vSRO].
+pub(crate) const WEAPON_SLOT: u8 = 6;
 
 /// Hit and parry before the items: 10 plus the level [V original server].
 const HIT_AND_PARRY_BASE: f32 = 10.0;
@@ -49,7 +52,7 @@ pub(crate) struct Values {
     /// Not truncated: the frame truncates it.
     pub phy_attack: (f32, f32),
     /// The physical attack before the weapon's mastery grows it, which a hit
-    /// takes whole and grows by its own skill's ([`crate::damage::hitter`]).
+    /// takes whole and grows by its own skill's (`features/combat/damage.rs`).
     pub phy_base: (f32, f32),
     pub mag_attack: (u32, u32),
     pub phy_defense: u16,
@@ -155,6 +158,13 @@ pub(crate) fn packet(c: &Character, refdata: &RefData) -> CharacterStatsUpdate {
         strength: c.strength,
         intelligence: c.intellect,
     }
+}
+
+/// The weapon `c` holds, `None` for bare hands.
+pub(crate) fn weapon(c: &Character) -> Option<u32> {
+    let mut worn = c.equipment.iter();
+    worn.find(|item| item.slot == WEAPON_SLOT)
+        .map(|item| item.ref_id)
 }
 
 /// The sums over the items of `equipment`; the one in the weapon's slot is
