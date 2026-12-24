@@ -25,23 +25,31 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(request, Phases::GAME);
     r.handle(cancel, Phases::GAME);
     r.timer(Stage::Timers, tend);
+    r.dimension("logout", |world, uid| {
+        let counts = world.state::<Countdowns>().0.contains_key(&uid);
+        if counts {
+            COUNTS_DOWN
+        } else {
+            IN_WORLD
+        }
+    });
 }
 
 /// The beats a logout counts down.
 const COUNTDOWN: u8 = 5;
 
+/// The original's values of the logout dimension (`server/data/msgfilter.tsv`).
+const IN_WORLD: u8 = 1;
+const COUNTS_DOWN: u8 = 4;
+
 /// The step on which each countdown ends, by the character's uid.
 #[derive(Default)]
 struct Countdowns(BTreeMap<u32, u64>);
 
-/// 0x7005: the countdown starts, and the answer echoes the request's mode. A
-/// second request while it counts is not acted on: the original lets only
-/// the cancel, chat and item use through then.
+/// 0x7005: the countdown starts, and the answer echoes the request's mode.
+/// While it counts, only the cancel, chat and item use come through.
 fn request(world: &mut World, session: SessionId, request: LogoutRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    if world.state::<Countdowns>().0.contains_key(&uid) {
-        return Err(Reason::NotHandled);
-    }
     let answer = if world.scroll_works(uid) {
         LogoutResponse {
             result: 2,

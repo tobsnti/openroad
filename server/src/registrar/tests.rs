@@ -2,7 +2,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
 use packets::agent::ingame::{
-    LogoutRequest, LogoutResponse, LogoutSuccess, TalkRequest, TalkResponse,
+    LogoutRequest, LogoutResponse, LogoutSuccess, MovementRequest, TalkRequest, TalkResponse,
 };
 use packets::agent::inventory::InventoryOperationRequest;
 use packets::global::KeepAlive;
@@ -195,6 +195,43 @@ fn two_handlers_for_one_request_panic_at_the_start() {
         let register = AssertUnwindSafe(|| clash(&mut Registrar::default()));
         assert!(catch_unwind(register).is_err());
     }
+}
+
+/// A dead character at a stall: each dimension is asked, and one refusal is
+/// enough. The answer is the opcode's, also for a locked request, and not that
+/// of its handler.
+#[test]
+fn a_request_the_state_forbids_does_not_reach_its_handler() {
+    let agree = |_: &mut World, _, request: TalkRequest| TalkResponse::Success {
+        talk_id: request.talk_flag,
+        extra: None,
+    };
+    let refuse = || TalkResponse::Failure(0);
+    let (mut world, s) = world_with(|r| {
+        r.dimension("life", |_, _| 2);
+        r.dimension("occupation", |_, _| 2);
+        r.state::<Noted>();
+        r.handle_sub(note::<7>, Phases::GAME);
+        r.handle(echo, Phases::GAME);
+        r.handle(|_, _, _: MovementRequest| Ok(()), Phases::GAME);
+        r.handle_locked(agree, refuse, Phases::GAME);
+        r.handle_silent(|_, _, _: KeepAlive| {}, Phases::GAME);
+    });
+    let account = AccountId(1);
+    world.enter(s, Phase::Game { account, uid: 2 });
+    // The dead may log out and use their bag, and a stall forbids neither.
+    let echoed = (vec![(0xB005, vec![1, 9, 2])], vec![]);
+    assert_eq!(receive(&mut world, s, 0x7005, &[2]), echoed);
+    let nothing = (vec![], vec![]);
+    assert_eq!(receive(&mut world, s, 0x7034, &[7, 13]), nothing);
+    assert_eq!(world.state::<Noted>(), &[(7, 13)]);
+    // A heartbeat is not checked.
+    assert_eq!(receive(&mut world, s, 0x2002, &[]), nothing);
+    let forbidden = |answers| (answers, vec![Reason::Forbidden]);
+    let talk = receive(&mut world, s, 0x7046, &[9, 0, 0, 0, 2]);
+    assert_eq!(talk, forbidden(vec![(0xB046, vec![2, 0x0B, 0x1C])]));
+    let turn = receive(&mut world, s, 0x7021, &[0, 1, 0, 0]);
+    assert_eq!(turn, forbidden(vec![]));
 }
 
 /// The order of the stages is a contract: this list changes only together with

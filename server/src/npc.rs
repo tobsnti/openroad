@@ -31,6 +31,25 @@ pub(crate) fn register(r: &mut Registrar) {
     // Outside the game the client was shown no NPC, which `talk` refuses.
     r.handle_locked(talk, talk_refusal, Phases::ANY);
     r.handle(close, Phases::GAME);
+    r.dimension("occupation", occupation);
+}
+
+/// The value the original gives a character's occupation when an NPC agrees to
+/// talk about an option: 5 for a talk, 6 for a menu such as a store, and none
+/// for the trade rates (0x0C), which this server does not have [F OpenVSRO,
+/// e404152d5]. With the store of a warehouse keeper open the vSRO server left
+/// both walks (0x7021) unanswered, as the rule of 6 says, and answered the six
+/// just before and after (`c2s/0x7021.log`, 2026-08-17 12:02) [V capture, peer
+/// vSRO].
+fn occupation(world: &World, uid: u32) -> u8 {
+    let talk = world
+        .session_of(uid)
+        .and_then(|session| world.talk(session));
+    match talk {
+        None | Some((_, TALK_OPTION_WITH_EXTRA)) => 0,
+        Some((_, 0x02 | 0x0A)) => 5,
+        Some(_) => 6,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -195,12 +214,15 @@ fn close(world: &mut World, session: SessionId, request: CloseTalkRequest) -> Re
         return Ok(());
     }
     shown(world, session, request.unique_id).ok_or(Reason::NotHandled)?;
-    world.set_talk(session, None);
-    world.send(
-        session,
-        Packet::CloseTalkResponse(CloseTalkResponse::Success),
-    );
+    end_talk(world, session);
     Ok(())
+}
+
+/// The talk with an NPC is over, if there was one, and the client is told `01`.
+pub(crate) fn end_talk(world: &mut World, session: SessionId) {
+    world.set_talk(session, None);
+    let closed = Packet::CloseTalkResponse(CloseTalkResponse::Success);
+    world.send(session, closed);
 }
 
 /// The model of NPC `uid`, if the client of `session` is in the game and

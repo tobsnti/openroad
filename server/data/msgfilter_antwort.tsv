@@ -1,0 +1,18 @@
+# What the client is told when msgfilter.tsv refuses its request (ADR 0016). It depends on
+# the opcode alone. An opcode without a line is refused without an answer.
+#
+# `code <opcode> <code>`: that opcode with the body `02 <code u16>`.
+# `module`: the module that handles the request builds the answer (`Registrar::refusal`).
+# `pass`: the request is never refused.
+#
+# Facts: [F OpenVSRO, e404152d5] Server/SR_GameServer/GObjPC.cpp, lines in the last column.
+# No capture shows one of these answers yet.
+#
+# opcode	answer	lines
+0x7034	code 0xB034 0x181D	:8369-8377
+0x7045	code 0xB045 0x6006	:8369-8377
+0x7046	code 0xB046 0x1C0B	:8369-8377
+0x7074	module	GCharAutoCommandActor.cpp:337-351, 0xB074 `03 <n> 0x4004`
+0x70C5	module	:8381-8408, 0xB0C5 for kinds 2 and 8
+0x7155	module	:8409-8427, 0xB155
+0x7158	pass	:8365-8444
