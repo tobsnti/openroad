@@ -1,5 +1,5 @@
 use crate::util::buf_ext::BufExt;
-use bevy::math::Rect;
+use bevy::math::Vec2;
 use bytes::Buf;
 use std::io::Cursor;
 
@@ -7,11 +7,28 @@ use std::io::Cursor;
 #[allow(dead_code)]
 pub struct ObjectIndices(pub Vec<u16>);
 
+/// A quad cell's bounds in region-local XZ. Replaces `bevy::math::Rect`, so the
+/// parser needs no Bevy; `contains` is inclusive on both ends, as Bevy's is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub min: Vec2,
+    pub max: Vec2,
+}
+
+impl Rect {
+    pub fn contains(&self, point: Vec2) -> bool {
+        self.min.x <= point.x
+            && point.x <= self.max.x
+            && self.min.y <= point.y
+            && point.y <= self.max.y
+    }
+}
+
 #[derive(Clone)]
 #[allow(dead_code)]
 pub struct NavCellQuad {
-    pub(crate) rectangle: Rect,
-    pub(crate) object_indices: ObjectIndices,
+    pub rectangle: Rect,
+    pub object_indices: ObjectIndices,
 }
 
 /// The region's quad cells, stored **open-first**: the first
@@ -35,7 +52,7 @@ pub struct NavCellQuadList {
 
 impl NavCellQuadList {
     /// Index of the cell containing a region-local position.
-    pub fn cell_at(&self, local: bevy::math::Vec2) -> Option<usize> {
+    pub fn cell_at(&self, local: Vec2) -> Option<usize> {
         self.items
             .iter()
             .position(|cell| cell.rectangle.contains(local))
@@ -46,7 +63,7 @@ impl NavCellQuadList {
     /// A position no cell covers counts as walkable: coverage is complete in
     /// practice (every tile belongs to a cell), so a miss means a boundary
     /// rounding case, and refusing to move on those would trap movers.
-    pub fn is_walkable_at(&self, local: bevy::math::Vec2) -> bool {
+    pub fn is_walkable_at(&self, local: Vec2) -> bool {
         self.cell_at(local)
             .is_none_or(|index| index < self.open_cell_count.max(0) as usize)
     }

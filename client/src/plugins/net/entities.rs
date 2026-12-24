@@ -20,7 +20,7 @@ use bevy::prelude::*;
 
 use packets::agent::prelude::{BadStatus, EntityBarsUpdate, SelectEntityResponse};
 
-use crate::assets::nvm::JMXVNVM;
+use crate::assets::nvm::NvmAsset;
 use crate::assets::textdata::characterdata::{hp_factor, CharacterDataRow};
 use crate::plugins::nav::{NavLocation, NavMeshRaycast};
 
@@ -499,7 +499,7 @@ impl Plugin for NetworkEntitiesPlugin {
             // plugin stands alone (unit tests build it without the net stack).
             .add_message::<EntityBarsUpdate>()
             .add_message::<SelectEntityResponse>()
-            // Both borrow `NavMeshRaycast` (which needs `Assets<JMXVNVM>`); the
+            // Both borrow `NavMeshRaycast` (which needs `Assets<NvmAsset>`); the
             // headless net-check client has no asset plugins, so gate them on the
             // nav-mesh asset collection existing — otherwise SystemParam
             // validation panics every frame before login even completes.
@@ -508,7 +508,7 @@ impl Plugin for NetworkEntitiesPlugin {
                 (snap_remote_entities_to_ground, move_remote_entities)
                     .chain()
                     .in_set(RemoteMovementSet)
-                    .run_if(resource_exists::<Assets<JMXVNVM>>),
+                    .run_if(resource_exists::<Assets<NvmAsset>>),
             )
             .configure_sets(
                 Update,
@@ -578,14 +578,14 @@ mod test {
         let mut app = App::new();
         // The plugin's systems read `Res<Time>` (movement) and the nav-mesh asset
         // collections via `NavMeshRaycast`, so `app.update()` below needs both the
-        // time plugin and the registered `JMXVNVM`/`JMXVBMS` asset resources.
+        // time plugin and the registered `NvmAsset`/`BmsAsset` asset resources.
         app.add_plugins((
             bevy::time::TimePlugin,
             bevy::app::TaskPoolPlugin::default(),
             bevy::asset::AssetPlugin::default(),
             NetworkEntitiesPlugin,
         ))
-        .init_asset::<crate::assets::nvm::JMXVNVM>()
+        .init_asset::<crate::assets::nvm::NvmAsset>()
         .init_asset::<crate::assets::bms::BmsAsset>();
 
         let e1 = app.world_mut().spawn(NetworkId(100)).id();

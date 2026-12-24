@@ -16,3 +16,4 @@ encoding_rs = "0.8"
 # `bevy::math::Vec3` and parsed types need no conversion.
 glam = "0.33"
 thiserror = { workspace = true }
+unidecode = "0.3.0"

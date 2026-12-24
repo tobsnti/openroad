@@ -7,8 +7,8 @@ use std::io::Cursor;
 #[derive(Clone)]
 #[allow(dead_code)]
 pub struct NavEdgeInternal {
-    pub(crate) line: (Vec2, Vec2),
-    pub(crate) flag: NavMeshEdgeFlag,
+    pub line: (Vec2, Vec2),
+    pub flag: NavMeshEdgeFlag,
     assoc_direction: (u8, u8),
     /// Quad cell indices either side of the edge, into
     /// [`NavCellQuadList::items`](crate::assets::nvm::nav_cell_quad::NavCellQuadList).
@@ -19,7 +19,7 @@ pub struct NavEdgeInternal {
     /// edges have both valid. Nothing reads this today; it is why blocking can
     /// safely ignore the flag's direction (see `plugins/nav/edges.rs`).
     #[allow(dead_code)]
-    pub(crate) assoc_cell: (i16, i16),
+    pub assoc_cell: (i16, i16),
 }
 
 #[derive(Default, Clone)]

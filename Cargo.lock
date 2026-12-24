@@ -2868,7 +2868,6 @@ dependencies = [
  "sro_textdata",
  "sysinfo",
  "thiserror 1.0.69",
- "unidecode",
  "uuid",
  "wgpu 30.0.2",
 ]
@@ -8745,6 +8744,7 @@ dependencies = [
  "encoding_rs",
  "glam 0.33.12",
  "thiserror 1.0.69",
+ "unidecode",
 ]
 
 [[package]]

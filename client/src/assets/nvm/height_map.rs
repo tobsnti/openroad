@@ -14,7 +14,7 @@ impl HeightMap {
     /// A region whose terrain sits at a single height everywhere. Test-only:
     /// real height maps come from the `.nvm` byte stream.
     #[cfg(test)]
-    pub(crate) fn flat(height: f32) -> Self {
+    pub fn flat(height: f32) -> Self {
         Self(vec![height; HEIGHT_MAP_SIZE])
     }
 
@@ -75,7 +75,7 @@ impl HeightMap {
 ///
 /// `even_parity` is `(cell_x % 2) == (cell_z % 2)` of the quad's own grid
 /// indices, which selects the split diagonal.
-pub(crate) fn height_in_quad(corners: [f32; 4], even_parity: bool, tx: f32, tz: f32) -> f32 {
+pub fn height_in_quad(corners: [f32; 4], even_parity: bool, tx: f32, tz: f32) -> f32 {
     let [h00, h10, h01, h11] = corners;
     if even_parity {
         // Split h00-h11.

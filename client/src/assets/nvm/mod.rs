@@ -11,26 +11,26 @@ use crate::assets::nvm::plane_type_map::PlaneTypeMap;
 use crate::assets::nvm::tile_map::TileMap;
 use crate::util::buf_ext::BufExt;
 use crate::util::xz_buckets::XzBuckets;
-use bevy::prelude::*;
-use bevy::reflect::TypePath;
+use bevy::math::Vec2;
 use std::io::Cursor;
 
-mod edge_direction;
-pub(crate) mod height_map;
-mod link_edge;
+pub mod edge_direction;
+pub mod height_map;
+pub mod link_edge;
 pub mod loader;
-mod map_object;
-pub(crate) mod nav_cell_quad;
-mod nav_edge_global;
-mod nav_edge_internal;
-pub(crate) use sro_formats::nav_mesh_edge_flag;
-mod nav_mesh_obj_inst;
-pub(crate) mod plane_height_map;
-pub(crate) mod plane_type;
-pub(crate) mod plane_type_map;
-mod tile_map;
+pub use loader::{NvmAsset, NvmLoader};
+pub mod map_object;
+pub mod nav_cell_quad;
+pub mod nav_edge_global;
+pub mod nav_edge_internal;
+pub use sro_formats::nav_mesh_edge_flag;
+pub mod nav_mesh_obj_inst;
+pub mod plane_height_map;
+pub mod plane_type;
+pub mod plane_type_map;
+pub mod tile_map;
 
-#[derive(TypePath, Clone, Asset)]
+#[derive(Clone)]
 #[allow(dead_code)]
 pub struct JMXVNVM {
     pub object_list: MapObjectList,
@@ -404,7 +404,7 @@ mod tests {
     /// to it; where it disagrees with the cell rectangles, the scan wins.
     #[test]
     fn cell_lookup_uses_the_tile_map_and_falls_back_to_the_scan() {
-        use crate::assets::nvm::nav_cell_quad::{NavCellQuad, ObjectIndices};
+        use crate::assets::nvm::nav_cell_quad::{NavCellQuad, ObjectIndices, Rect};
         use crate::assets::nvm::tile_map::{Tile, TileMap};
 
         let cell = |min: Vec2, max: Vec2| NavCellQuad {

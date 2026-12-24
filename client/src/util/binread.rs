@@ -6,7 +6,7 @@
 use bevy::math::Vec3;
 use thiserror::Error;
 
-use crate::assets::textdata::decode::decode_textdata;
+use sro_textdata::decode::decode_textdata;
 
 #[derive(Error, Debug)]
 pub enum BinReadError {

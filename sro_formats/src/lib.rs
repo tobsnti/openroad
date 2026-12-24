@@ -5,4 +5,5 @@
 pub mod bms;
 pub mod buf_ext;
 pub mod nav_mesh_edge_flag;
+pub mod strings;
 pub mod xz_buckets;

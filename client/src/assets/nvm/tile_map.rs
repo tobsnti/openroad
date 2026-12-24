@@ -1,3 +1,4 @@
+use bevy::math::Vec2;
 use bytes::Buf;
 use std::io::Cursor;
 
@@ -6,15 +7,15 @@ const TILE_MAP_SIZE: usize = 96 * 96;
 #[derive(Clone)]
 #[allow(dead_code)]
 pub struct Tile {
-    pub(crate) cell_id: u32,
-    pub(crate) flag: u16,
+    pub cell_id: u32,
+    pub flag: u16,
     texture_id: i16,
 }
 
 #[cfg(test)]
 impl Tile {
     /// A walkable tile belonging to quad cell `cell_id`.
-    pub(crate) fn new(cell_id: u32) -> Self {
+    pub fn new(cell_id: u32) -> Self {
         Self {
             cell_id,
             flag: 0,
@@ -35,7 +36,7 @@ impl TileMap {
     /// [`NavCellQuadList`](crate::assets::nvm::nav_cell_quad::NavCellQuadList)),
     /// which makes it a useful cross-check on the region-local coordinate
     /// mapping: the two can only disagree if the position handed in is wrong.
-    pub fn blocked_at(&self, local: bevy::math::Vec2) -> Option<bool> {
+    pub fn blocked_at(&self, local: Vec2) -> Option<bool> {
         let (x, z) = ((local.x / 20.0) as i32, (local.y / 20.0) as i32);
         if !(0..96).contains(&x) || !(0..96).contains(&z) {
             return None;
@@ -45,7 +46,7 @@ impl TileMap {
 
     /// The quad cell the 20-unit tile covering a region-local position belongs
     /// to. `None` outside the 96x96 grid or without a tile map.
-    pub fn cell_id_at(&self, local: bevy::math::Vec2) -> Option<u32> {
+    pub fn cell_id_at(&self, local: Vec2) -> Option<u32> {
         let (x, z) = (
             (local.x / 20.0).floor() as i32,
             (local.y / 20.0).floor() as i32,

@@ -12,12 +12,13 @@
 //! Parsing is EOF-exact by construction: trailing bytes are an error, which
 //! is how the corpus probe proves the layout.
 
-use bevy::asset::{io::Reader, Asset, AssetLoader, LoadContext};
 use bevy::math::Vec3;
-use bevy::reflect::TypePath;
 use thiserror::Error;
 
 use crate::util::binread::{BinReadError, Cur};
+
+mod loader;
+pub use loader::{AinavAsset, AinavLoader};
 
 #[derive(Error, Debug)]
 pub enum AinavError {
@@ -65,7 +66,7 @@ pub struct SimpleDungeonBlock {
     pub edge_centers: Vec<Vec3>,
 }
 
-#[derive(Debug, Clone, TypePath, Asset)]
+#[derive(Debug, Clone)]
 pub struct AINavData {
     pub region_id: u16,
     pub blocks: Vec<RefBlock>,
@@ -172,40 +173,6 @@ pub fn parse(data: &[u8]) -> Result<AINavData, AinavError> {
         simple_blocks,
         sections_contiguous,
     })
-}
-
-#[derive(Default, bevy::reflect::TypePath)]
-pub struct AinavLoader;
-
-#[derive(Error, Debug)]
-pub enum AinavLoaderError {
-    #[error("IO error: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("AINavData parse error: {0}")]
-    Parse(#[from] AinavError),
-}
-
-impl AssetLoader for AinavLoader {
-    type Asset = AINavData;
-    type Settings = ();
-    type Error = AinavLoaderError;
-
-    async fn load(
-        &self,
-        reader: &mut dyn Reader,
-        _settings: &Self::Settings,
-        _load_context: &mut LoadContext<'_>,
-    ) -> Result<Self::Asset, Self::Error> {
-        let mut buf = Vec::new();
-        reader.read_to_end(&mut buf).await?;
-        Ok(parse(&buf)?)
-    }
-
-    fn extensions(&self) -> &[&str] {
-        // Two corpus files ship as uppercase `.DAT`; Bevy extension matching
-        // is case-sensitive, so register both spellings.
-        &["dat", "DAT"]
-    }
 }
 
 #[cfg(test)]

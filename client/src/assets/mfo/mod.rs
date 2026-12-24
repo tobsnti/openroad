@@ -1,19 +1,18 @@
 use std::borrow::BorrowMut;
 use std::io::Cursor;
-use std::ops::Deref;
 
-use bevy::asset::{io::Reader, Asset, AssetLoader, LoadContext};
-use bevy::reflect::TypePath;
 use bytes::Buf;
-use thiserror::Error;
 
 use crate::assets::read_str_and_jump;
 
+mod loader;
+pub use loader::{MFOLoader, MfoAsset};
+
 /// Signature (12) + width/height + four shorts = 24 bytes before the bitmap.
-const MFO_HEADER_LEN: usize = 24;
+pub const MFO_HEADER_LEN: usize = 24;
 
 // https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVMFO
-#[derive(TypePath, Asset, Debug)]
+#[derive(Debug)]
 #[allow(dead_code)]
 pub struct JMXVMFO {
     pub signature: String, // [char, 12]
@@ -69,41 +68,5 @@ impl From<&[u8]> for JMXVMFO {
             raw_region_data: raw_region_data.to_vec(),
             region_data,
         }
-    }
-}
-
-#[derive(Default, bevy::reflect::TypePath)]
-pub struct MFOLoader;
-
-#[derive(Error, Debug)]
-pub enum MFOLoaderError {
-    #[error("io: {0}")]
-    Io(#[from] std::io::Error),
-    /// Shorter than the 24-byte header, so there is no region bitmap to read.
-    #[error("truncated mfo: {0} bytes")]
-    Truncated(usize),
-}
-
-impl AssetLoader for MFOLoader {
-    type Asset = JMXVMFO;
-    type Settings = ();
-    type Error = MFOLoaderError;
-    async fn load(
-        &self,
-        reader: &mut dyn Reader,
-        _settings: &Self::Settings,
-        _load_context: &mut LoadContext<'_>,
-    ) -> Result<Self::Asset, Self::Error> {
-        let mut buf = Vec::new();
-        reader.read_to_end(&mut buf).await?;
-        let bytes = buf.deref();
-        if bytes.len() < MFO_HEADER_LEN {
-            return Err(MFOLoaderError::Truncated(bytes.len()));
-        }
-        Ok(JMXVMFO::from(bytes))
-    }
-
-    fn extensions(&self) -> &[&str] {
-        &["mfo"]
     }
 }
