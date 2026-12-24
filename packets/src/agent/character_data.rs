@@ -3207,12 +3207,36 @@ mod test {
         body_after_inventory(inventory, 0, 0, 0, 0).0
     }
 
+    /// A record with one active quest whose only objective has a counter count
+    /// of 255. Witness: the original's reader (see [`NO_COUNTERS`]), no capture;
+    /// the captured counts are all 1.
+    fn full_body_with_an_uncounted_objective() -> Vec<u8> {
+        let inventory =
+            expendable_record(equipment_record(stats_block(Body::default()).u8(45).u8(2)));
+        body_after_inventory_with_quests(inventory, 0, 0, 0, 0, |quests| {
+            quests
+                .u16(0) // no completed quest
+                .u8(1)
+                .u32(57)
+                .u8(16)
+                .u8(0)
+                .u8(QUEST_HAS_OBJECTIVES)
+                .u8(1)
+                .u8(1)
+                .u8(1)
+                .string("SN_CON_QNO_CH_GENARAL_1_01")
+                .u8(NO_COUNTERS)
+        })
+        .0
+    }
+
     #[test]
     fn a_fully_read_record_is_written_back_byte_for_byte() {
         let bodies = [
             full_body(),
             full_body_with_autopotion(250, 300, 0, 2),
             full_body_with_active_quests(),
+            full_body_with_an_uncounted_objective(),
             full_body_with_every_item(),
         ];
         for raw in bodies {
