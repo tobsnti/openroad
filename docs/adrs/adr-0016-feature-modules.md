@@ -46,8 +46,9 @@ The most common hidden core change is a new occupation byte or a new invitation.
    lock, crafting, restraints) is a function that the module that owns the state
    registers; the filter keeps no state. The original also has a flag that a
    database job holds the player, checked before the filter; it comes with the first
-   request that waits for the database. This models the original's rule set (rule list per state value, all
-   dimensions combined, reaction by opcode); it replaces having no filter.
+   request that waits for the database. This models the original's rule set (rule list
+   per state value, all dimensions combined, reaction by opcode); it replaces having no
+   filter.
 6. **Touch budget.** A new feature touches at most five places per program outside
    its folders. Every file or list counts once, however many lines change; the
    opcode table counts on the server side. A move of an existing feature states

@@ -221,8 +221,8 @@ fn no_answer_in_30_s_tells_both_0x2c10() {
     assert_eq!(party(&mut world, kiro), [(0xB067, vec![2, 0x10, 0x2C])]);
 }
 
-/// The asker's checks: below level 5 it is 0x2C0A, dead 0x2C09; asking
-/// oneself gets no answer.
+/// The asker's checks: below level 5 it is 0x2C0A; asking oneself gets no
+/// answer, and neither does a dead one, as the state filter drops its request.
 #[test]
 fn the_asker_must_be_alive_and_level_5() {
     let (mut world, [(hero, hero_uid), (kiro, kiro_uid), _, (low, _), _]) = five();
@@ -233,7 +233,7 @@ fn the_asker_must_be_alive_and_level_5() {
     assert_eq!(world.take_events(), [not_handled(hero, 0x7060, 5)]);
     assert!(crate::death::kill(&mut world, hero_uid));
     ask(&mut world, hero, kiro_uid);
-    assert_eq!(party(&mut world, hero), [(0xB060, vec![2, 0x09, 0x2C])]);
+    assert_eq!(party(&mut world, hero), []);
     assert_eq!(party(&mut world, kiro), []);
 }
 
