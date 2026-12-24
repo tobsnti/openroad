@@ -10,8 +10,12 @@
 //!
 //! Dungeons are refused: their coordinates are outside the region grid
 //! ([`crate::walk`]).
+//!
+//! It also turns on the spot (0x7024), as its client reports.
 
-use packets::agent::ingame::{EntitySpeedUpdate, BODY_STATE_BERSERK};
+use packets::agent::ingame::{
+    EntitySpeedUpdate, MovementAngleRequest, MovementAngleResponse, BODY_STATE_BERSERK,
+};
 use packets::agent::prelude::{MovementPositionUpdate, MovementRequest, MovementResponse};
 use packets::region::{is_dungeon, REGION_SIZE};
 use packets::Packet;
@@ -23,6 +27,7 @@ use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(request, Phases::GAME);
+    r.handle(turn, Phases::GAME);
 }
 
 /// 0x7021.
@@ -77,6 +82,27 @@ fn request(world: &mut World, session: SessionId, request: MovementRequest) -> R
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::MovementResponse(answer));
+    Ok(())
+}
+
+/// 0x7024: the character turned on the spot. Whoever sees it is told (0xB024),
+/// its own client too. Nothing happens while it walks to a place
+/// [F OpenVSRO, e404152d5].
+fn turn(world: &mut World, session: SessionId, turn: MovementAngleRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
+    let player = world
+        .player_mut(uid)
+        .expect("a character in the game has a player");
+    if player.walk.is_some() {
+        return Ok(());
+    }
+    player.character.position.heading = turn.angle;
+    let turned = MovementAngleResponse {
+        unique_id: uid,
+        angle: turn.angle,
+    };
+    let observers = world.observers(uid);
+    world.broadcast(&observers, Packet::MovementAngleResponse(turned));
     Ok(())
 }
 
