@@ -10,7 +10,7 @@
 //!
 //! An item gives the lower bound of each of its itemdata columns: the
 //! original adds the item's variance and plus to it, and this server's items
-//! carry neither ([`crate::join`]). Every column is summed over every worn
+//! carry neither (`features/login/join.rs`). Every column is summed over every worn
 //! item; in the user's itemdata (8650 equipment rows) only armour has ER, only
 //! armour and shields have PD, MD, PDStr and MDInt, and only weapons have HR
 //! and attack.

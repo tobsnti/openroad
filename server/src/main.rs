@@ -560,7 +560,7 @@ fn storage(
 /// stack, its count (`anzahl`, 1 to the item's MaxStack). Where `equipment` is
 /// allowed, an item with a plus (`plus`, only 0 is kept) counts one. Only
 /// plain stacks are taken, not the stones and cards whose records carry more
-/// than a count (see `join::held_item`); anything else ends the server.
+/// than a count (`server/src/held.rs`); anything else ends the server.
 fn held(entry: &Value, at: &str, refdata: &RefData, equipment: bool) -> Result<(u32, u16), String> {
     let ref_id: u32 = number(entry, at, "ref")?;
     match refdata.items().item_class(ref_id) {

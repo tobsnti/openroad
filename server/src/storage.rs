@@ -14,7 +14,7 @@ use packets::agent::storage::{
 use packets::Packet;
 
 use crate::features::npc::api as npc;
-use crate::join;
+use crate::held::{held_item, report_unknown, report_unwritable};
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
 use crate::store::STORAGE_SIZE;
@@ -52,14 +52,14 @@ fn open(world: &mut World, session: SessionId, request: StorageDataRequest) -> R
     let items: Vec<_> = storage
         .items
         .iter()
-        .filter_map(|item| join::held_item(item, refdata))
+        .filter_map(|item| held_item(item, refdata))
         .collect();
     let Some(raw) = write_storage_items(STORAGE_SIZE, &items, refdata.items()) else {
-        join::report_unwritable(world, session, "storage", items.iter());
+        report_unwritable(world, session, "storage", items.iter());
         return Ok(());
     };
     let stored = storage.items.iter().map(|item| item.ref_id);
-    join::report_unknown(world, session, stored);
+    report_unknown(world, session, stored);
     let begin = StorageDataBegin {
         gold: storage.gold,
         tail: Bytes::new(),
