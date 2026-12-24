@@ -27,14 +27,13 @@
 use std::collections::{BTreeMap, HashMap};
 
 use packets::agent::ingame::{
-    ActionCommand, ActionKind, ActionTarget, DamageContent, DamageValue, EntityBarsUpdate,
-    EntityStateUpdate, HitEffect, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
-    PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP,
-    BARS_SOURCE_DAMAGE, HIT_ARM_AVOIDED, LIFE_STATE_DEAD, STATE_KIND_LIFE,
+    ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
+    ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, PerEntityDamage, SkillEnd,
+    BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_SOURCE_DAMAGE, LIFE_STATE_DEAD, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
-use super::damage;
+use super::damage::{self, Dice};
 use crate::casting;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{approach, fetch};
@@ -69,12 +68,8 @@ struct Fighter {
     pickup: Option<u32>,
     /// The step until which its last cast bars the next ([`attack`]).
     locked_until: u64,
-    /// Each skill's critical counter in this session ([`damage::comes_up`]);
-    /// that it starts anew with each session is [S].
-    criticals: HashMap<u32, i32>,
-    /// Each skill's block counter, kept as the critical counters are: started
-    /// at the BR of the first monster with one that the skill hits [S].
-    blocks: HashMap<u32, i32>,
+    /// Each skill's counters.
+    dice: HashMap<u32, Dice>,
 }
 
 /// A character's attack on a monster.
@@ -415,11 +410,10 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let now = world.steps();
     let instance = world.next_action();
     let target = attack.target;
-    let before = world.monster(target).map_or(0, |m| m.hp);
-    let mut killed = false;
+    let mut dealt = 0;
     let kind = if skill.casting_ms == 0 {
-        let (damage, kills) = hits(world, uid, target, &skill);
-        killed = kills;
+        let damage;
+        (damage, dealt) = hits(world, uid, target, &skill);
         ActionKind::Attack {
             damage: Some(damage),
         }
@@ -438,7 +432,7 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let both = seeing_both(world, uid, target);
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
     if skill.casting_ms == 0 {
-        landed(world, uid, target, &skill, before, killed);
+        landed(world, uid, target, &skill, dealt);
     }
     let lasts = match attack.skill {
         None => steps(skill.duration_ms) + SWING_PAUSE,
@@ -460,11 +454,10 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
 fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     let target = attack.target;
     let skill = resolve(world, uid, attack.skill);
-    let (Some(skill), Some(monster)) = (skill, world.monster(target)) else {
+    let Some(skill) = skill.filter(|_| world.monster(target).is_some()) else {
         return;
     };
-    let before = monster.hp;
-    let (damage, killed) = hits(world, uid, target, &skill);
+    let (damage, dealt) = hits(world, uid, target, &skill);
     let end = SkillEnd::Success {
         instance,
         target,
@@ -474,7 +467,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     };
     let both = seeing_both(world, uid, target);
     world.broadcast(&both, Packet::SkillEnd(end));
-    landed(world, uid, target, &skill, before, killed);
+    landed(world, uid, target, &skill, dealt);
 }
 
 /// Who sees both `uid` and `target`.
@@ -483,97 +476,42 @@ fn seeing_both(world: &World, uid: u32, target: u32) -> Vec<SessionId> {
     observers.filter(|s| world.knows(*s, target)).collect()
 }
 
-/// The hits of `uid` with `skill` on `target`, and whether one killed it:
-/// each is rolled ([`damage`]) and taken off the monster's HP, the hit that
-/// kills is marked (0x80) and the hits after it land on nothing (arm 8) (57
-/// of 57 two-hit swings that killed with the first) [V capture, peer vSRO].
-/// A hit the monster blocks is arm 2 alone and takes nothing off [V original
-/// server].
-fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (DamageContent, bool) {
+/// The hits of `uid` with `skill` on `target` ([`damage::roll`]), and what they
+/// deal together.
+fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (DamageContent, u32) {
     let player = world.player(uid).expect("an attacker is a player");
     let hitter = damage::hitter(&player.character, skill, world.refdata());
-    let f = fighter(world, uid);
-    let saved = f.criticals.get(&skill.skill).copied();
-    let mut counter = saved.unwrap_or(hitter.critical);
-    let mut blocks = f.blocks.get(&skill.skill).copied();
-    let ref_id = world.monster(target).map(|m| m.ref_id);
-    let mob = ref_id.and_then(|id| world.refdata().monster(id));
-    let mob = mob.expect("an attack hits a placed monster, which has its row");
-    let mut hits = Vec::new();
-    for _ in 0..skill.hits {
-        if world.monster(target).is_some_and(|m| m.hp == 0) {
-            let effect = HitEffect::NoPayload { arm: 8 };
-            hits.push(SkillPartDamage {
-                killing_blow: false,
-                effect,
-            });
-            continue;
-        }
-        let critical = damage::comes_up(&mut counter, hitter.critical, world.chance());
-        // The original draws the block after the critical, at the BR plus the
-        // target's block from skills, over 1 plus a hundredth of one of the
-        // attacker's blue options [V original server]; neither of those exists
-        // here yet. Every attack here carries 'att', for which the original
-        // never skips the draw [V original server].
-        let block = mob.block;
-        if block > 0 && damage::comes_up(blocks.get_or_insert(block), block, world.chance()) {
-            hits.push(SkillPartDamage {
-                killing_blow: false,
-                effect: HitEffect::NoPayload {
-                    arm: HIT_ARM_AVOIDED,
-                },
-            });
-            continue;
-        }
-        let amount = damage::hit(&hitter, &mob, critical, world.chance());
-        let monster = world
-            .monster_mut(target)
-            .expect("an attack hits a placed monster");
-        monster.hp = monster.hp.saturating_sub(amount);
-        monster.hurt(uid, amount);
-        let kind = if critical {
-            DamageValue::KIND_CRITICAL
-        } else {
-            DamageValue::KIND_NORMAL
-        };
-        let value = DamageValue { kind, amount };
-        hits.push(SkillPartDamage {
-            killing_blow: monster.hp == 0,
-            effect: HitEffect::Damage { value, unknown: 0 },
-        });
-        if monster.hp == 0 {
-            monster.walk = None;
-        }
+    let monster = world.monster(target).expect("it is there to be hit");
+    let row = world.refdata().monster(monster.ref_id);
+    let guard = row.expect("a placed monster has its row").into();
+    let mut hp = monster.hp;
+    let dice = fighter(world, uid).dice.get(&skill.skill).copied();
+    let mut dice = dice.unwrap_or_default();
+    let (hits, dealt) = damage::roll(&hitter, &guard, skill, &mut hp, &mut dice, world.chance());
+    fighter(world, uid).dice.insert(skill.skill, dice);
+    let monster = world.monster_mut(target).expect("it was hit");
+    monster.hp = hp;
+    if dealt > 0 {
+        monster.hurt(uid, dealt);
     }
-    let f = fighter(world, uid);
-    f.criticals.insert(skill.skill, counter);
-    if let Some(blocks) = blocks {
-        f.blocks.insert(skill.skill, blocks);
+    if hp == 0 {
+        monster.walk = None;
     }
-    let killed = hits.iter().any(|hit| hit.killing_blow);
     let damage = DamageContent {
         instance_count: skill.hits,
         entities: vec![PerEntityDamage { target, hits }],
     };
-    (damage, killed)
+    (damage, dealt)
 }
 
-/// After `uid`'s hits on `target`, which had `before` HP: who has the
-/// monster selected is told its HP (0x3057) if the hits changed it, who sees
-/// it its death (0x30BF) if they `killed` it, and `uid` pays the MP of
-/// `skill` ([`casting::pay`]). The original sends 0x3057 only when the monster's HP,
-/// MP or state changed since the last one [V original server]; a monster here
-/// has only HP so far.
-fn landed(
-    world: &mut World,
-    uid: u32,
-    target: u32,
-    skill: &AttackSkill,
-    before: u32,
-    killed: bool,
-) {
+/// After `uid`'s hits `dealt` damage to `target`: who has the monster selected
+/// is told its HP (0x3057), who sees it its death (0x30BF) if it died of them,
+/// and `uid` pays the MP of `skill` ([`casting::pay`]). The original sends
+/// 0x3057 only when the monster's HP, MP or state changed since the last one
+/// [V original server]; a monster here has only HP so far.
+fn landed(world: &mut World, uid: u32, target: u32, skill: &AttackSkill, dealt: u32) {
     let hp = world.monster(target).map_or(0, |m| m.hp);
-    if hp != before {
+    if dealt > 0 {
         let bars = EntityBarsUpdate {
             unique_id: target,
             source: BARS_SOURCE_DAMAGE,
@@ -587,7 +525,7 @@ fn landed(
         let selecting = world.selecting(target);
         world.broadcast(&selecting, Packet::EntityBarsUpdate(bars));
     }
-    if killed {
+    if dealt > 0 && hp == 0 {
         let dead = EntityStateUpdate {
             unique_id: target,
             kind: STATE_KIND_LIFE,

@@ -1,24 +1,24 @@
-//! The damage of an attack on a monster, by the rules of the original
-//! server (re-team reading of its GameServer, 2026-12-16) [V original server],
-//! which 7,304 captured hits of 18 sessions on five monsters bear out
-//! [V capture, peer vSRO].
+//! What a hit deals, by the rules of the original server (re-team reading of
+//! its GameServer, 2026-12-16) [V original server], which 7,304 captured hits
+//! of 18 sessions on five monsters bear out [V capture, peer vSRO].
 //!
-//! A hit lands between the attacker's least and most physical attack, where a
-//! roll in percent says. The roll centres on the hit chance, half of HR over
-//! the monster's parry plus the level lead, kept between 10 and 90, and strays
-//! to either side by the least of three draws, so it seldom strays far. The
-//! monster's absorption divides that attack and its defence takes off; the
+//! A hit lands between the attacker's least and most attack, where a roll in
+//! percent says. The roll centres on the hit chance, half of HR over the
+//! target's parry plus the level lead, kept between 10 and 90, and strays to
+//! either side by the least of three draws, so it seldom strays far. The
+//! target's absorption divides that attack and its defence takes off; the
 //! attack's share, the passive skills' 'dru', a critical, the level lead and
 //! the STR balance multiply what is left. Every step stays in single
 //! precision, as in the original.
 //!
-//! A monster with a BR blocks with that chance, drawn as a critical is: after
+//! A target with a BR blocks with that chance, drawn as a critical is: after
 //! the critical, from a counter of its own. A blocked hit deals nothing.
 //!
-//! Not modelled yet: imbues, the target's part of the critical chance, and
-//! magical attacks, which this reckons as physical.
+//! Not modelled yet: imbues, the target's part of the critical chance, and a
+//! character's magical attacks, which this reckons as physical.
 
 use fastrand::Rng;
+use packets::agent::ingame::{DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AVOIDED};
 
 use crate::refdata::{AttackSkill, MonsterRef, RefData};
 use crate::store::Character;
@@ -27,7 +27,7 @@ use crate::values;
 /// The original's draws are `rand()`, 0 to 32767.
 const RAND_MAX: u32 = 32767;
 
-/// Each level above the monster's adds 3 % to the hit chance and to the
+/// Each level above the target's adds 3 % to the hit chance and to the
 /// damage, 30 % at most.
 const LEAD_PER_LEVEL: f32 = 0.03;
 const LEAD_MOST: f32 = 0.3;
@@ -35,22 +35,46 @@ const LEAD_MOST: f32 = 0.3;
 /// The most a hit deals, what its three bytes on the wire hold.
 const MOST: f32 = 16_777_215.0;
 
-/// What a character brings to a hit.
+/// What an attacker brings to a hit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Hitter {
-    /// The physical attack, least and most, not truncated.
+    /// The attack, least and most, not truncated.
     pub attack: (f32, f32),
     pub hit: f32,
-    pub strength: f32,
-    /// The level and the highest level as they are now: the original counts
-    /// a level-up at once, before the next 0x3013 tells it.
+    /// The level as it is now: the original counts a level-up at once, before
+    /// the next 0x3013 tells it.
     pub level: u8,
-    pub max_level: u8,
+    /// The STR balance ([`balance`]).
+    pub balance: f32,
     /// The attack's share and the passive skills' 'dru', in percent.
     pub percent: f32,
     pub bonus: f32,
     /// The chance of a critical ([`comes_up`]).
     pub critical: i32,
+}
+
+/// What a target sets against a hit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Guard {
+    pub level: u8,
+    pub parry: f32,
+    /// In percent.
+    pub absorption: f32,
+    pub defense: f32,
+    /// The chance of a block ([`comes_up`]).
+    pub block: i32,
+}
+
+impl From<MonsterRef> for Guard {
+    fn from(monster: MonsterRef) -> Self {
+        Guard {
+            level: monster.level,
+            parry: monster.parry,
+            absorption: monster.absorption,
+            defense: monster.defense,
+            block: monster.block,
+        }
+    }
 }
 
 /// What `c` brings to a hit with `skill`. The skill's adds join its attack,
@@ -73,13 +97,73 @@ pub(crate) fn hitter(c: &Character, skill: &AttackSkill, refdata: &RefData) -> H
             grown(v.phy_base.1, skill.adds.1),
         ),
         hit: f32::from(v.hit),
-        strength: f32::from(c.strength),
         level: c.level,
-        max_level: c.max_level,
+        balance: balance(f32::from(c.strength), c.max_level),
         percent: f32::from(skill.percent),
         bonus: refdata.passive_bonus(&c.skills),
         critical: i32::from(chance),
     }
+}
+
+/// A skill's counters for its criticals and its blocks ([`comes_up`]). Each
+/// starts at the chance the skill has when it first draws for it; that they
+/// start anew with each session is [S].
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Dice {
+    critical: Option<i32>,
+    block: Option<i32>,
+}
+
+/// The hits of `skill` by `h` against `guard`, each taken off the target's
+/// `hp`, and what they deal together. The hit that takes the last of it is
+/// marked (0x80) and the hits after it land on nothing (arm 8) (57 of 57
+/// two-hit swings that killed with the first) [V capture, peer vSRO]. A hit
+/// the target blocks is arm 2 alone and takes nothing off [V original server].
+pub(crate) fn roll(
+    h: &Hitter,
+    guard: &Guard,
+    skill: &AttackSkill,
+    hp: &mut u32,
+    dice: &mut Dice,
+    rng: &mut Rng,
+) -> (Vec<SkillPartDamage>, u32) {
+    let nothing = |arm| SkillPartDamage {
+        killing_blow: false,
+        effect: HitEffect::NoPayload { arm },
+    };
+    let mut hits = Vec::new();
+    let mut dealt = 0;
+    for _ in 0..skill.hits {
+        if *hp == 0 {
+            hits.push(nothing(8));
+            continue;
+        }
+        let critical = comes_up(dice.critical.get_or_insert(h.critical), h.critical, rng);
+        // The original draws the block after the critical, at the BR plus the
+        // target's block from skills, over 1 plus a hundredth of one of the
+        // attacker's blue options [V original server]; neither of those exists
+        // here yet. Every attack here carries 'att', for which the original
+        // never skips the draw [V original server].
+        let block = guard.block;
+        if block > 0 && comes_up(dice.block.get_or_insert(block), block, rng) {
+            hits.push(nothing(HIT_ARM_AVOIDED));
+            continue;
+        }
+        let amount = hit(h, guard, critical, rng);
+        *hp = hp.saturating_sub(amount);
+        dealt += amount;
+        let kind = if critical {
+            DamageValue::KIND_CRITICAL
+        } else {
+            DamageValue::KIND_NORMAL
+        };
+        let value = DamageValue { kind, amount };
+        hits.push(SkillPartDamage {
+            killing_blow: *hp == 0,
+            effect: HitEffect::Damage { value, unknown: 0 },
+        });
+    }
+    (hits, dealt)
 }
 
 /// Whether a chance of `chance` percent comes up for the next hit with a
@@ -101,24 +185,24 @@ pub(crate) fn comes_up(counter: &mut i32, chance: i32, rng: &mut Rng) -> bool {
     up
 }
 
-/// The amount of one hit of `h` on `target`.
-pub(crate) fn hit(h: &Hitter, target: &MonsterRef, critical: bool, rng: &mut Rng) -> u32 {
-    let above = f32::from(h.level) - f32::from(target.level);
+/// The amount of one hit of `h` against `guard`.
+fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
+    let above = f32::from(h.level) - f32::from(guard.level);
     let lead = (above * LEAD_PER_LEVEL).clamp(0.0, LEAD_MOST);
-    let centre = ((lead + h.hit / target.parry * 0.5) * 100.0).clamp(10.0, 90.0);
+    let centre = ((lead + h.hit / guard.parry * 0.5) * 100.0).clamp(10.0, 90.0);
     let stray = 100.0 * draw(rng).min(draw(rng)).min(draw(rng));
     let side = if rng.bool() { -1.0 } else { 1.0 };
     let roll = (centre + side * stray).clamp(0.0, 100.0);
     let (least, most) = h.attack;
     let base = least + (most - least) * roll / 100.0;
-    let mut x = (base / (target.absorption / 100.0 + 1.0) - target.defense).max(0.0);
+    let mut x = (base / (guard.absorption / 100.0 + 1.0) - guard.defense).max(0.0);
     x = h.percent * x / 100.0;
     x *= 1.0 + h.bonus / 100.0;
     if critical {
         x *= 2.0;
     }
     x *= 1.0 + lead;
-    x *= balance(h.strength, h.max_level);
+    x *= h.balance;
     // At or under a twentieth of the attack rolled, the hit is a draw
     // between 1 and a tenth of that attack.
     if 0.05 * base >= x {
@@ -232,15 +316,14 @@ mod tests {
         let h = Hitter {
             attack: (f32::from(least) + fraction.0, f32::from(most) + fraction.1),
             hit: f32::from(hit),
-            strength: f32::from(strength),
             level: levels.0,
-            max_level: levels.1,
+            balance: balance(f32::from(strength), levels.1),
             percent: f32::from(percent),
             bonus: f32::from(bonus),
             critical: 0,
         };
-        let (target, mut rng) = (monster(id), Rng::with_seed(7));
-        (0..n).map(move |_| super::hit(&h, &target, critical, &mut rng))
+        let (guard, mut rng) = (Guard::from(monster(id)), Rng::with_seed(7));
+        (0..n).map(move |_| super::hit(&h, &guard, critical, &mut rng))
     }
 
     /// Every amount seen is one the rules give its group, whatever 0x303D
