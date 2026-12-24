@@ -22,7 +22,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::InventoryOperationRequest;
+use packets::agent::prelude::{InventoryOperationRequest, StorageMoveRequest};
 use packets::Packet;
 
 use crate::assets::FontAssets;
@@ -712,11 +712,14 @@ pub fn finish_storage_carry(
             None
         } else {
             pending.0 = Some(StorageOp::MoveInStorage);
-            Some(InventoryOperationRequest::StorageToStorage {
-                source,
-                target,
-                npc_unique_id: npc_id,
-            })
+            Some(InventoryOperationRequest::StorageToStorage(
+                StorageMoveRequest {
+                    source,
+                    target,
+                    amount: stack_at(&state.items, source),
+                    npc_unique_id: npc_id,
+                },
+            ))
         }
     } else if let Some(target) = inv_state
         .hovered_slot
@@ -829,6 +832,16 @@ pub fn deposit_drop_on_storage(
     info!("storage: sending {:?}", request);
     if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
         error!("network: failed to send storage deposit: {}", e.0);
+    }
+}
+
+/// The amount a move of the whole stack in `slot` names, here and in the guild
+/// warehouse. Equipment and pets are single records and count as 1; only an
+/// expendable carries a count.
+pub fn stack_at(items: &Inventory, slot: u8) -> u16 {
+    match items.get(slot).map(|item| &item.data) {
+        Some(ItemTypeData::Expendable { stack_count, .. }) => *stack_count,
+        _ => 1,
     }
 }
 

@@ -22,7 +22,7 @@
 use bevy::prelude::*;
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::inventory::InventoryOperationRequest;
+use packets::agent::inventory::{InventoryOperationRequest, PetBagMoveRequest};
 use packets::agent::pet::{CosKind, COS_INVENTORY_PAGE_SLOTS};
 
 use crate::assets::FontAssets;
@@ -311,11 +311,8 @@ pub enum BagSide {
 /// Request a pet-bag transfer.
 ///
 /// **Whole slots only**: ops 26/27 carry no quantity, so there is no split to
-/// offer and none is sent. Op 25 does echo one, and it is filled from the
-/// moved stack for symmetry with the ordinary move — the server relocates the
-/// whole slot either way (`docs/re/systems/pet-pick-cos.md` §3).
-///
-/// The request bodies are `[S]` — see [`InventoryOperationRequest::PetToPet`].
+/// offer and none is sent. The move inside the bag names the whole stack, see
+/// [`PetBagMoveRequest`].
 pub fn pet_bag_transfer(
     cos_unique_id: u32,
     from: (BagSide, u8),
@@ -324,12 +321,12 @@ pub fn pet_bag_transfer(
 ) -> Option<InventoryOperationRequest> {
     match (from, to) {
         ((BagSide::Pet, source), (BagSide::Pet, target)) => {
-            (source != target).then_some(InventoryOperationRequest::PetToPet {
+            (source != target).then_some(InventoryOperationRequest::PetToPet(PetBagMoveRequest {
                 cos_unique_id,
                 source,
                 target,
                 amount,
-            })
+            }))
         }
         ((BagSide::Pet, pet_slot), (BagSide::Inventory, inventory_slot)) => {
             Some(InventoryOperationRequest::PetToInventory {
@@ -383,12 +380,12 @@ mod test {
 
         assert_eq!(
             pet_bag_transfer(11, (Pet, 1), (Pet, 2), 5),
-            Some(InventoryOperationRequest::PetToPet {
+            Some(InventoryOperationRequest::PetToPet(PetBagMoveRequest {
                 cos_unique_id: 11,
                 source: 1,
                 target: 2,
                 amount: 5,
-            })
+            }))
         );
         assert_eq!(
             pet_bag_transfer(11, (Pet, 1), (Inventory, 13), 5),
