@@ -5,6 +5,10 @@ The module registers the function with the registrar (`server/src/registrar/`), 
 world calls it. The reasons are in [ADR 0015](adrs/adr-0015-server-runtime.md) and
 [ADR 0016](adrs/adr-0016-feature-modules.md).
 
+A feature is a folder, `server/src/features/<name>/`: `mod.rs` with its one `register`, a
+file for each subject, and `tests.rs`. `features/login/` is the example. The modules that
+still lie in `server/src/` move there one by one.
+
 ## How a module registers its handlers
 
 1. Write the handler. The type of its third parameter is the packet, and the packet fixes
@@ -30,10 +34,10 @@ world calls it. The reasons are in [ADR 0015](adrs/adr-0015-server-runtime.md) a
    }
    ```
 
-3. A new module gets one line in `server/src/features/mod.rs`:
+3. A new module gets one line in `register` of `server/src/features/mod.rs`:
 
    ```rust
-   npc::register(r);
+   login::register(r);
    ```
 
 The packet needs a `c2s` row in the opcode table (`packets/src/lib.rs`). Without it the
@@ -52,7 +56,7 @@ Two handlers for one opcode panic when the server starts.
 
 What a module has to remember is a type of its own, registered with `state`. `World` and
 `Player` get no field for it. What happens without a request is a function registered with
-`timer`; it is called on every step. `server/src/logout.rs`:
+`timer`; it is called on every step. `server/src/features/login/logout.rs`:
 
 ```rust
 pub(crate) fn register(r: &mut Registrar) {
@@ -76,7 +80,8 @@ struct Countdowns(BTreeMap<u32, u64>);
   is due, not a number to count down.
 - A teleport gives a character a new uid, and no uid is given twice. So what is kept by uid
   can outlive the character but never meets another one; `world.session_of(uid)` is then
-  `None`.
+  `None`. What has to survive a teleport is kept by the character's `id` in the store, as a
+  drop keeps its owner.
 - What a module has to know about a character it asks with a named function of `World`, such
   as `world.scroll_works(uid)`, and does not read the fields of `Player`.
 
@@ -84,4 +89,4 @@ struct Countdowns(BTreeMap<u32, u64>);
 
 A test needs no socket: it gives the world a frame with `World::receive`, lets time pass
 with `World::step` and looks at the answers with `World::take_frames`
-(`server/tests/logout.rs`).
+(`server/src/features/login/tests.rs`).

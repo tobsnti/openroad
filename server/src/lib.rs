@@ -23,7 +23,6 @@ pub mod gateway;
 pub mod ground;
 mod join;
 mod lobby;
-mod logout;
 pub mod monster;
 mod movement;
 pub mod npc;
