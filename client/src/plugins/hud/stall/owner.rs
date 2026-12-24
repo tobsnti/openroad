@@ -68,7 +68,13 @@ pub struct RequestedStallTitle(pub Option<String>);
 const DEFAULT_TITLE_KEY: &str = "UIIT_STT_STALL_DEFAULT_TITLE";
 const DEFAULT_TITLE_FALLBACK: &str = "[%s]'s stall.";
 
-/// Fill the vanilla default title's single `%s` with the owner's name.
+/// `UIIT_STT_STALL_DEFAULT_OWNERMSG`, the note visitors read when the owner has
+/// not written one; same `%s`.
+const DEFAULT_NOTE_KEY: &str = "UIIT_STT_STALL_DEFAULT_OWNERMSG";
+const DEFAULT_NOTE_FALLBACK: &str = "Welcome to [%s]'s stall.";
+
+/// Fill the single `%s` of a vanilla default, title or note, with the owner's
+/// name.
 pub fn default_stall_title(template: &str, owner_name: &str) -> String {
     template.replacen("%s", owner_name, 1)
 }
@@ -102,9 +108,15 @@ pub fn on_open_stall_command(
     }
 }
 
-/// `0xB0B1` — the create ack. The window becomes ours only here.
+/// `0xB0B1` — the create ack. The window becomes ours only here. The note goes
+/// out right behind it, as the original's client sends it with the first title
+/// [F OpenVSRO, 3fd41c714]; the greeting shows with its `0xB0BA`.
+#[allow(clippy::too_many_arguments)]
 pub fn on_stall_create_response(
     mut reader: MessageReader<StallCreateResponse>,
+    out: NetOut,
+    vitals: Res<PlayerVitals>,
+    tables: Res<Tables>,
     own: Query<&NetworkId, With<Player>>,
     mut state: ResMut<StallState>,
     mut requested: ResMut<RequestedStallTitle>,
@@ -135,6 +147,10 @@ pub fn on_stall_create_response(
         state.trading = StallTradingState::Modifying;
         state.title = title;
         state.slots = vec![None; STALL_SLOTS];
+        let ui_strings = &tables.ui_strings;
+        let template = ui_strings.get_or(DEFAULT_NOTE_KEY, DEFAULT_NOTE_FALLBACK);
+        let note = default_stall_title(template, &vitals.name);
+        out.send(StallUpdateRequest::Note { note });
     }
 }
 
@@ -304,6 +320,7 @@ pub fn on_trading_state_button(_: On<Activate>, out: NetOut, state: Res<StallSta
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::stall::model::test_row;
     use bytes::Bytes;
@@ -327,6 +344,40 @@ mod test {
         );
         // a template without the placeholder is used as-is, never appended to
         assert_eq!(default_stall_title("My stall", "Foo"), "My stall");
+    }
+
+    /// The stall is ours with the ack, under the title we asked for, and its
+    /// visitors are greeted with the default note.
+    #[test]
+    fn a_new_stall_sends_the_default_note() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut app = App::new();
+        app.init_resource::<StallState>()
+            .init_resource::<Tables>()
+            .insert_resource(RequestedStallTitle(Some("Shop".into())))
+            .insert_resource(PlayerVitals {
+                name: "Foo".into(),
+                ..default()
+            })
+            .add_message::<StallCreateResponse>()
+            .add_message::<Refusal>()
+            .add_message::<ShowToast>()
+            .add_systems(Update, on_stall_create_response);
+        app.world_mut().spawn((Player, NetworkId(77)));
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+        app.world_mut().write_message(StallCreateResponse {
+            result: 1,
+            error_code: None,
+        });
+
+        app.update();
+
+        let state = app.world().resource::<StallState>();
+        assert!(state.open && state.owner);
+        assert_eq!((state.unique_id, &*state.title), (Some(77), "Shop"));
+        let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+        let note = b"\x06\x19\x00Welcome to [Foo]'s stall.".to_vec();
+        assert_eq!(connection.queued(), [(0x70BA, note)]);
     }
 
     /// Type 5 is the on-sale switch, and the window follows the SERVER's
@@ -419,6 +470,7 @@ mod test {
         apply_update_ack(&mut state, &ack, None);
         assert!(state.slots[7].is_none());
     }
+
     /// A visitor hears of the end of a stall from 0x30B9 alone, so its window
     /// closes with it. A stall closing elsewhere closes no window.
     #[test]
