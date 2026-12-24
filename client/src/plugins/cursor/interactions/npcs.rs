@@ -14,11 +14,9 @@ use bevy::picking::mesh_picking::ray_cast::RayCastBackfaces;
 use bevy::prelude::*;
 
 use packets::agent::prelude::{CloseTalkRequest, SelectEntityRequest, TalkRequest};
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::{HitProxyVolume, SelectedEntity};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::{GateVolumeNeeded, NetworkId};
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::scenes::SceneState;
@@ -160,7 +158,7 @@ fn approach_talk_target(
     players: Query<&Transform, With<Player>>,
     targets: Query<(&Transform, &NetworkId), Without<Player>>,
     mut player_commands: ResMut<PlayerCommands>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut started: MessageWriter<TalkStarted>,
 ) {
     let Some(npc) = pending.0 else {
@@ -193,39 +191,20 @@ fn approach_talk_target(
     }
 
     pending.0 = None;
-    let Ok(conn) = conn.single() else {
-        warn!("npc talk: no agent connection, dropping talk request");
-        return;
-    };
     // Three packets back-to-back on the ordered stream (capture-informed):
     // a close first — the server answers `02 0b1c` ("session already open")
     // when a previous talk was never properly closed — then a re-select so
     // the talk never races an unprocessed selection (`02 0500`), then the
     // talk itself.
-    let sequence: [Packet; 3] = [
-        CloseTalkRequest {
-            unique_id: network_id.0,
-        }
-        .into(),
-        SelectEntityRequest {
-            unique_id: network_id.0,
-        }
-        .into(),
-        TalkRequest {
-            unique_id: network_id.0,
-            talk_flag: 1,
-        }
-        .into(),
-    ];
-    info!(
-        "npc talk: requesting talk with uid {} (0x7046)",
-        network_id.0
-    );
-    for packet in sequence {
-        if let Err(e) = conn.get_sender().send(packet.into()) {
-            error!("network: failed to send talk sequence packet: {}", e.0);
-            return;
-        }
+    let unique_id = network_id.0;
+    info!("npc talk: requesting talk with uid {unique_id} (0x7046)");
+    out.send(CloseTalkRequest { unique_id });
+    out.send(SelectEntityRequest { unique_id });
+    let talk = TalkRequest {
+        unique_id,
+        talk_flag: 1,
+    };
+    if out.send(talk) {
+        started.write(TalkStarted { npc });
     }
-    started.write(TalkStarted { npc });
 }

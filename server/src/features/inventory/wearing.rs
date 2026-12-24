@@ -16,9 +16,9 @@ use sro_textdata::itemdata::ItemDataRow;
 
 use super::operation::{NOTHING_THERE, NO_SUCH_SLOT};
 use crate::combat::WEAPON_SLOT;
-use crate::progress;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, BAG_START};
+use crate::values;
 use crate::world::{SessionId, World};
 
 /// Holds a shield, or what the weapon shoots.
@@ -156,7 +156,7 @@ fn put_on(c: &Character, refdata: &RefData, asked: Exchange) -> Result<Vec<Excha
     // when nothing comes back to it.
     let room = || {
         let left = in_slot(&c.equipment, to).is_none().then_some(from);
-        free_slots(c).next().or(left).ok_or(NO_ROOM)
+        c.free_slots().next().or(left).ok_or(NO_ROOM)
     };
     let other_hand = match new {
         Kind::Cloth | Kind::Armour => {
@@ -212,7 +212,7 @@ fn take_off(c: &Character, refdata: &RefData, from: u8) -> Result<Vec<Exchange>,
     let unload =
         kind_of(item, refdata).is_some_and(shoots) && matches!(loaded, Some(Kind::Ammunition(_)));
     let leaving = iter::once(from).chain(unload.then_some(OFF_HAND_SLOT));
-    let mut free = free_slots(c);
+    let mut free = c.free_slots();
     leaving
         .map(|from| {
             let to = free.next().ok_or(NO_ROOM)?;
@@ -277,7 +277,7 @@ fn carry_out(world: &mut World, uid: u32, exchanges: &[Exchange]) {
                     unique_id: uid,
                     slot: worn,
                     ref_id,
-                    one_handed: equipment.then_some(0),
+                    opt_level: equipment.then_some(0),
                 }),
                 None => Packet::EntityUnequip(EntityUnequip {
                     unique_id: uid,
@@ -309,7 +309,7 @@ fn carry_out(world: &mut World, uid: u32, exchanges: &[Exchange]) {
 fn tell_values(world: &mut World, uid: u32) {
     let player = world.player(uid).expect("checked by change");
     let (session, c) = (player.session, &player.character);
-    let values = progress::values(c, world.refdata());
+    let values = values::packet(c, world.refdata());
     world.send(session, Packet::CharacterStatsUpdate(values));
 }
 
@@ -330,11 +330,6 @@ fn tell_speeds(world: &mut World, uid: u32, item: Item, observers: &[SessionId])
 
 fn in_slot(items: &[Item], slot: u8) -> Option<Item> {
     items.iter().find(|item| item.slot == slot).copied()
-}
-
-/// The empty slots of the bag, the first one first.
-fn free_slots(c: &Character) -> impl Iterator<Item = u8> + '_ {
-    (BAG_START..c.inventory_size).filter(|slot| in_slot(&c.bag, *slot).is_none())
 }
 
 fn row(item: Item, refdata: &RefData) -> Option<&ItemDataRow> {

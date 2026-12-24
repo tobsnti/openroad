@@ -11,12 +11,15 @@
 //! hold yet is set to what a character without it carries in the 243 captured
 //! vSRO records [V capture, peer vSRO], each value marked where it is set.
 
+use std::slice;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bytes::BytesMut;
 use packets::agent::character_data::{
-    write_character_info, CharacterStats, CollectionBook, EntityMovement, EntityState,
-    EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, JobInfo, KnownSkill,
-    Mastery, ParsedCharacterData, ParsedCharacterInfo, PlayerExtras, RentInfo,
+    write_character_info, write_item_section, CharacterStats, CollectionBook, EntityMovement,
+    EntityState, EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, JobInfo,
+    KnownSkill, Mastery, MissingSection, ParsedCharacterData, ParsedCharacterInfo, PlayerExtras,
+    RentInfo, COS_STATE_NEVER_SUMMONED,
 };
 use packets::agent::prelude::{
     CelestialPosition, CharacterDataBegin, CharacterDataBody, CharacterDataEnd,
@@ -25,12 +28,11 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::clock::{game_time, server_time};
-use crate::death;
-use crate::progress;
 use crate::refdata::{CharacterRef, RefData};
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
 use crate::store::{AccountId, Character, Item};
+use crate::values;
 use crate::world::{Event, Phase, Player, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -67,33 +69,67 @@ fn join(
     // A stored HP or MP above the maximum, as the bench's 1000 at level 10,
     // enters as the maximum (decision 0025 E2).
     let mut character = character.clone();
-    let (max_hp, max_mp) = progress::maxima(&character);
+    let (max_hp, max_mp) = values::maxima(&character);
     (character.hp, character.mp) = (character.hp.min(max_hp), character.mp.min(max_mp));
+    let worn = character.equipment.iter().map(|item| item.ref_id);
+    let avatar = character.avatar.iter().map(|(_, ref_id)| *ref_id);
+    let carried = character.bag.iter().map(|item| item.ref_id);
+    report_unknown(world, session, worn.chain(avatar).chain(carried));
     let joined = CharacterJoinResponse {
         result: 1,
         error: None,
     };
     world.send(session, Packet::CharacterJoinResponse(joined));
-    load(world, session, account, character, speeds, false);
+    load(world, session, account, character, speeds);
     Ok(())
 }
 
-/// The character record as the client reads it (0x34A5, 0x3013, 0x34A6) and
-/// the in-game time (0x3020), under a new unique id; the client then loads
-/// the world and says so with 0x3012. The join and a teleport end here, a
-/// teleport `rising` from death among them ([`crate::death`]).
+/// The character comes into the world under a new unique id, and its client is
+/// sent its record; it then loads the world and says so with 0x3012. The join
+/// and a teleport end here.
 pub(crate) fn load(
     world: &mut World,
     session: SessionId,
     account: AccountId,
     character: Character,
     speeds: CharacterRef,
-    rising: bool,
 ) {
     let uid = world.next_uid();
     let info = record(&character, uid, speeds, account, world.refdata());
-    let raw = write_character_info(&info, world.refdata().items())
-        .expect("the record has every section, and the bench lets only equipment be worn");
+    let player = Player {
+        session,
+        character,
+        walk_speed: speeds.walk_speed,
+        run_speed: speeds.run_speed,
+        walk: None,
+        attack: None,
+        queued: None,
+        pickup: None,
+        dead: false,
+        scroll_due: None,
+        beat: world.steps(),
+        criticals: Default::default(),
+        blocks: Default::default(),
+        cooldowns: Default::default(),
+        locked_until: 0,
+    };
+    world.add_player(uid, player);
+    world.enter(session, Phase::Joining { account, uid });
+    send_record(world, session, uid, &info);
+}
+
+/// The character record as the client reads it (0x34A5, 0x3013, 0x34A6) and
+/// the in-game time (0x3020). If it cannot be written, this one session ends;
+/// its character is in the world already and is stored like any that leaves.
+fn send_record(world: &mut World, session: SessionId, uid: u32, info: &ParsedCharacterInfo) {
+    let raw = match write_character_info(info, world.refdata().items()) {
+        Ok(raw) => raw,
+        Err(MissingSection(section)) => {
+            let items = info.inventory.iter().chain(&info.avatar_items).flatten();
+            report_unwritable(world, session, section, items);
+            return world.enter(session, Phase::Closed);
+        }
+    };
     let (day, hour, minute) = game_time(world.steps());
     world.send(session, Packet::CharacterDataBegin(CharacterDataBegin));
     world.send(
@@ -108,30 +144,6 @@ pub(crate) fn load(
         minute,
     };
     world.send(session, Packet::CelestialPosition(time));
-    let player = Player {
-        session,
-        character,
-        walk_speed: speeds.walk_speed,
-        run_speed: speeds.run_speed,
-        walk: None,
-        attack: None,
-        queued: None,
-        pickup: None,
-        dead: false,
-        rising,
-        untouchable_until: None,
-        scroll_due: None,
-        beat: world.steps(),
-        cures: Vec::new(),
-        reuse_at: [0; 2],
-        criticals: Default::default(),
-        blocks: Default::default(),
-        cooldowns: Default::default(),
-        locked_until: 0,
-        buffs: Vec::new(),
-    };
-    world.add_player(uid, player);
-    world.enter(session, Phase::Joining { account, uid });
 }
 
 /// 0x3012: the client has loaded the world.
@@ -142,12 +154,12 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
     world.enter(session, Phase::Game { account, uid });
     if let Some(values) = world
         .player(uid)
-        .map(|p| progress::values(&p.character, world.refdata()))
+        .map(|p| values::packet(&p.character, world.refdata()))
     {
         world.send(session, Packet::CharacterStatsUpdate(values));
     }
     sight::update(world, uid);
-    death::arrived(world, uid);
+    world.entered(uid);
     world.report(Event::Joined { session, uid });
     Ok(())
 }
@@ -160,46 +172,90 @@ fn refusal(code: u16) -> Packet {
     Packet::CharacterJoinResponse(refused)
 }
 
-/// A worn item as a new one of its kind, as the vSRO server sends such an item
-/// (2751 worn items in 240 records) [V capture, peer vSRO]: no rent (all), plus
-/// 0, variance 0 and no magic options (most), the durability its itemdata
-/// starts it with, and the two binding lists empty (all).
-fn worn_item(slot: u8, ref_id: u32, refdata: &RefData) -> InventoryItem {
-    InventoryItem {
-        slot,
-        rent: RentInfo::default(),
-        ref_id,
-        data: ItemTypeData::Equipment(EquipmentData {
+/// An item worn, in the bag or in the storage: no rent, then what a client
+/// reads for its class. The store keeps its ref and its count, so the rest is
+/// that of a new item of its kind:
+/// - Equipment as the vSRO server sends it (2751 worn items in 240 records)
+///   [V capture, peer vSRO]: plus 0, variance 0 and no magic options (most),
+///   the durability its itemdata starts it with, and the two binding lists
+///   empty (all).
+/// - A stack has its count [V original handler], a stone assimilation 0 and a
+///   card no options [U].
+/// - A pet's scroll was never summoned ([`COS_STATE_NEVER_SUMMONED`]).
+/// - A transformation scroll has no monster and a magic cube no elixirs [U].
+///
+/// `None` for an item the user's itemdata lacks ([`report_unknown`]): the
+/// client could not tell where its record ends.
+pub(crate) fn held_item(item: &Item, refdata: &RefData) -> Option<InventoryItem> {
+    let data = match refdata.items().item_class(item.ref_id) {
+        ItemClass::Equipment => ItemTypeData::Equipment(EquipmentData {
             opt_level: 0,
             variance: 0,
-            durability: refdata.new_durability(ref_id),
+            durability: refdata.new_durability(item.ref_id),
             mag_params: Vec::new(),
             socket_tag: 1,
             sockets: Vec::new(),
             elixir_tag: 2,
             adv_elixirs: Vec::new(),
         }),
-    }
-}
-
-/// An item of the inventory or the storage as the original reads it: equipment as a
-/// new item of its kind ([`worn_item`]), anything else as a stack, no rent and
-/// then its count [V original handler]. The assimilation byte of stones and
-/// the options of cards are left out, as the fixture loader takes neither.
-pub(crate) fn held_item(item: &Item, refdata: &RefData) -> InventoryItem {
-    if refdata.items().item_class(item.ref_id) == ItemClass::Equipment {
-        return worn_item(item.slot, item.ref_id, refdata);
-    }
-    InventoryItem {
+        ItemClass::Container { tid3: 1, .. } => ItemTypeData::CosPet {
+            state: COS_STATE_NEVER_SUMMONED,
+            cos_ref_id: None,
+            name: None,
+            rent_seconds: None,
+            unk: None,
+        },
+        ItemClass::Container { tid3: 2, .. } => ItemTypeData::TransformScroll { mask_ref_id: 0 },
+        ItemClass::Container { tid3: 3, .. } => ItemTypeData::MagicCube { elixir_count: 0 },
+        ItemClass::Container { .. } => ItemTypeData::Unknown,
+        ItemClass::Expendable { tid3, tid4 } => ItemTypeData::Expendable {
+            stack_count: item.count,
+            assimilation_prob: (tid3 == 11 && matches!(tid4, 1 | 2)).then_some(0),
+            mag_params: Vec::new(),
+        },
+        ItemClass::Unknown => return None,
+    };
+    Some(InventoryItem {
         slot: item.slot,
         rent: RentInfo::default(),
         ref_id: item.ref_id,
-        data: ItemTypeData::Expendable {
-            stack_count: item.count,
-            assimilation_prob: None,
-            mag_params: Vec::new(),
-        },
+        data,
+    })
+}
+
+/// Reports the items among `held` that [`held_item`] leaves out, so that none
+/// goes unnoticed: they stay where they are stored.
+pub(crate) fn report_unknown(
+    world: &mut World,
+    session: SessionId,
+    held: impl Iterator<Item = u32>,
+) {
+    for ref_id in held {
+        if world.refdata().items().item_class(ref_id) == ItemClass::Unknown {
+            world.report(Event::UnknownItem { session, ref_id });
+        }
     }
+}
+
+/// Reports that `section` cannot be written, and which of its `items` have data
+/// that does not fit their class.
+pub(crate) fn report_unwritable<'a>(
+    world: &mut World,
+    session: SessionId,
+    section: &'static str,
+    items: impl Iterator<Item = &'a InventoryItem>,
+) {
+    let classes = world.refdata().items();
+    let fits = |item| write_item_section(&mut BytesMut::new(), 0, slice::from_ref(item), classes);
+    let unfit = items.filter(|item| fits(*item).is_none());
+    let items = unfit
+        .map(|item| (item.ref_id, classes.item_class(item.ref_id)))
+        .collect();
+    world.report(Event::Unwritable {
+        session,
+        section,
+        items,
+    });
 }
 
 fn record(
@@ -292,26 +348,24 @@ fn record(
         unk_list: Vec::new(), // 243 of 243 carry none
     };
     let masteries = c.masteries.iter();
-    let mut worn = c.equipment.clone();
-    worn.sort_unstable_by_key(|item| item.slot);
-    let mut avatar = c.avatar.clone();
-    avatar.sort_unstable();
+    let shown = |mut items: Vec<Item>| -> Vec<InventoryItem> {
+        items.sort_unstable_by_key(|item| item.slot);
+        let items = items.iter();
+        items.filter_map(|item| held_item(item, refdata)).collect()
+    };
+    let avatar = c.avatar.iter();
+    let avatar = avatar.map(|&(slot, ref_id)| Item::one(slot, ref_id));
     ParsedCharacterInfo {
         stats: Some(stats),
         inventory_size: Some(c.inventory_size),
         inventory: Some(
-            worn.iter()
-                .chain(&c.bag)
-                .map(|item| held_item(item, refdata))
+            shown(c.equipment.clone())
+                .into_iter()
+                .chain(c.bag.iter().filter_map(|item| held_item(item, refdata)))
                 .collect(),
         ),
         avatar_inventory_size: Some(5), // 243 of 243
-        avatar_items: Some(
-            avatar
-                .into_iter()
-                .map(|(slot, ref_id)| worn_item(slot, ref_id, refdata))
-                .collect(),
-        ),
+        avatar_items: Some(shown(avatar.collect())),
         masteries: Some(
             masteries
                 .map(|&(id, level)| Mastery { id, level })
@@ -336,5 +390,85 @@ fn record(
         job: Some(job),
         extras: Some(extras),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::store::MemoryStore;
+
+    fn item(ref_id: u32) -> Item {
+        Item {
+            slot: 13,
+            ref_id,
+            count: 1,
+        }
+    }
+
+    /// [`held_item`] gives every item what its class reads, so nothing causes
+    /// this today. If something does, one session ends and no other.
+    #[test]
+    fn a_record_that_cannot_be_written_ends_only_its_session() {
+        let mut world = World::new(Arc::new(MemoryStore::default()), RefData::default());
+        let (s, other) = (world.connect(), world.connect());
+        send_record(&mut world, s, 1, &ParsedCharacterInfo::default());
+        let unwritable = Event::Unwritable {
+            session: s,
+            section: "stats",
+            items: Vec::new(),
+        };
+        assert_eq!(world.take_events(), [unwritable, Event::Closed(s)]);
+        assert_eq!(world.phase(s), Some(Phase::Closed));
+        assert_eq!(world.phase(other), Some(Phase::Title));
+    }
+
+    /// A flute written as a stack, as it once was, is named with its class.
+    #[test]
+    fn the_report_names_the_items_that_do_not_fit() {
+        let mut refdata = RefData::default();
+        for (ref_id, tid2) in [("4", "3"), ("7488", "2")] {
+            let mut row = vec!["0"; 60];
+            (row[1], row[9], row[10], row[11], row[12]) = (ref_id, "3", tid2, "1", "1");
+            refdata.add_items(&row.join("\t"));
+        }
+        let potion = held_item(&item(4), &refdata).expect("a known class");
+        let flute = InventoryItem {
+            ref_id: 7488,
+            ..potion.clone()
+        };
+        let mut world = World::new(Arc::new(MemoryStore::default()), refdata);
+        let s = world.connect();
+        report_unwritable(&mut world, s, "storage", [potion, flute].iter());
+        let unwritable = Event::Unwritable {
+            session: s,
+            section: "storage",
+            items: vec![(7488, ItemClass::Container { tid3: 1, tid4: 1 })],
+        };
+        assert_eq!(world.take_events(), [unwritable]);
+    }
+
+    /// Whatever an NPC sells or a monster will drop can be carried into the
+    /// game: every item of the user's itemdata has a record.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
+    fn every_item_of_the_user_has_a_record() {
+        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
+        let refdata = RefData::load(Path::new(&dir)).unwrap();
+        let classes = refdata.items();
+        assert!(classes.0.len() > 10_000, "{} items", classes.0.len());
+        for id in classes.0.keys() {
+            let ref_id = u32::try_from(*id).unwrap();
+            let written = held_item(&item(ref_id), &refdata)
+                .and_then(|item| write_item_section(&mut BytesMut::new(), 109, &[item], classes));
+            assert!(
+                written.is_some(),
+                "{ref_id}: {:?}",
+                classes.item_class(ref_id)
+            );
+        }
     }
 }

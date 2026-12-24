@@ -144,7 +144,7 @@ fn what_he_may_not_wear_is_refused_with_its_code() {
         (POTION, 0, 0x180E),
         (GARMENT, 1, 0x1832),
         (ARROWS, 7, 0x180E),
-        (FOR_WOMEN, 0, 0x1816),
+        (FOR_MEN, 0, 0x1816),
         (FOR_LEVEL_11, 6, 0x186C),
         (FOR_EUROPEANS, 6, 0x182F),
         (FOR_ROGUES_OR_CLERICS, 6, 0x186C),

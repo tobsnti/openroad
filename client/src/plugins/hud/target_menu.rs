@@ -41,11 +41,12 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::window::PrimaryWindow;
 
-use packets::agent::prelude::{ActionCommand, ActionTarget, ObjectActionRequest};
-use packets::Packet;
+use packets::agent::prelude::{
+    ActionCommand, ActionTarget, ExchangeInviteRequest, ObjectActionRequest,
+};
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::pointer_over_ui;
 use crate::plugins::hud::chat::input::prefill_whisper_input;
@@ -59,7 +60,6 @@ use crate::plugins::hud::exchange;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::unavailable::Unavailable;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
 use crate::plugins::net::party::PartyAction;
 use crate::plugins::textdata::ClientUiStrings;
@@ -305,7 +305,7 @@ pub fn send_target_menu_party_invite(
 pub fn send_target_menu_exchange_invite(
     mut actions: MessageReader<TargetMenuAction>,
     targets: Query<(&NetworkId, Option<&DisplayName>)>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     ui_strings: Res<ClientUiStrings>,
     mut history: ResMut<ChatHistory>,
 ) {
@@ -315,7 +315,7 @@ pub fn send_target_menu_exchange_invite(
         }
         match targets.get(action.target) {
             Ok((id, name)) => {
-                exchange::model::send_invite(&conn, id.0);
+                out.send(ExchangeInviteRequest { unique_id: id.0 });
                 // The original tells the inviter it is waiting, with the
                 // target's name — `UIIT_MSG_DEAL_ASKING` (L1714). Without it
                 // an unanswered request looks like a dead click.
@@ -349,7 +349,7 @@ pub fn send_target_menu_exchange_invite(
 pub fn send_target_menu_trace(
     mut actions: MessageReader<TargetMenuAction>,
     ids: Query<&NetworkId>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     for action in actions.read() {
         if action.action != TargetAction::Trace {
@@ -364,17 +364,10 @@ pub fn send_target_menu_trace(
             );
             continue;
         };
-        let Ok(conn) = conn.single() else {
-            warn!("target menu: no agent connection to send trace on");
-            continue;
-        };
-        let request = ObjectActionRequest::Execute(ActionCommand::Trace(ActionTarget::Entity {
-            unique_id: id.0,
-        }));
         info!("target menu: tracing uid {} (0x7074)", id.0);
-        if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-            error!("network: failed to send trace: {}", e.0);
-        }
+        out.send(ObjectActionRequest::Execute(ActionCommand::Trace(
+            ActionTarget::Entity { unique_id: id.0 },
+        )));
     }
 }
 

@@ -44,18 +44,22 @@ pub struct Registrar {
     /// By opcode, and by sub-kind where the modules share the opcode.
     handlers: BTreeMap<(u16, Option<u8>), Box<Run>>,
     timers: Vec<(Stage, Timer)>,
-    leaves: Vec<Leave>,
+    enters: Vec<Hook>,
+    leaves: Vec<Hook>,
     states: Vec<fn(&mut States)>,
     filter: Filter,
     dimensions: Vec<(&'static str, Dimension)>,
     refusals: BTreeMap<u16, Refusal>,
+    /// By the channel's number on the wire.
+    channels: BTreeMap<u8, Channel>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
 type Timer = fn(&mut World);
+type Hook = fn(&mut World, u32);
 type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
-type Leave = fn(&mut World, u32);
+type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
 
 /// What is left to do for a frame once its handler ran.
 pub(crate) struct Outcome {
@@ -157,6 +161,26 @@ impl Registrar {
         self.refusals.insert(P::OP, refusal);
     }
 
+    /// The chat channel `kind` ([`packets::agent::chat::chat_type`]): `hearers`
+    /// gives the sessions that hear a line of the character `uid`, its own among
+    /// them, or the code its client is told when it may not speak there.
+    pub fn channel(
+        &mut self,
+        kind: u8,
+        hearers: fn(&World, uid: u32) -> Result<Vec<SessionId>, u16>,
+    ) {
+        let other = self.channels.insert(kind, hearers);
+        assert!(other.is_none(), "chat channel {kind} has two modules");
+    }
+
+    /// Calls `hook` with the unique id of a character that comes into the game,
+    /// at its login and after every teleport. Its client has loaded the world
+    /// (0x3012), was sent its values and what stands around it, and gets what
+    /// the hook sends. No order is promised between the hooks.
+    pub fn on_enter(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.enters.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character that leaves the world,
     /// while [`World::player`] still has it. There are two ways to leave, and
     /// [`World::session_of`] tells them apart:
@@ -212,6 +236,23 @@ impl Registrar {
             self.filter.refuses(name, value(world, uid), opcode)
         };
         self.dimensions.iter().any(refuses)
+    }
+
+    /// Who hears the character `uid` in the chat channel `kind`
+    /// ([`Registrar::channel`]); `None` for a channel no module has.
+    pub(crate) fn hearers(
+        &self,
+        world: &World,
+        kind: u8,
+        uid: u32,
+    ) -> Option<Result<Vec<SessionId>, u16>> {
+        Some(self.channels.get(&kind)?(world, uid))
+    }
+
+    pub(crate) fn run_enters(&self, world: &mut World, uid: u32) {
+        for hook in &self.enters {
+            hook(world, uid);
+        }
     }
 
     pub(crate) fn run_leaves(&self, world: &mut World, uid: u32) {

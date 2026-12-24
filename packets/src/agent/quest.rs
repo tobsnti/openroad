@@ -158,8 +158,10 @@ pub struct QuestMarkRemove {
 }
 
 /// What a `0x30D5` does, by its `kind` byte `[V original handler]`: 1 adds a
-/// quest and 2 changes one, which must be active. Both carry the quest's
-/// record. Kinds 3 and 4 take the quest out of the journal
+/// quest and 2 changes one, which must be active. Both carry a quest's record,
+/// but a change only the blocks that changed: the original reads it into the
+/// quest it has, and what the type byte does not name stays
+/// `[F OpenVSRO, e404152d5]`. Kinds 3 and 4 take the quest out of the journal
 /// ([`QuestJournalUpdate::removes_quest`]); any other kind falls out of the
 /// original's switch.
 pub const QUEST_UPDATE_ADD: u8 = 1;

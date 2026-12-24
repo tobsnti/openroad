@@ -8,6 +8,7 @@ use packets::agent::inventory::InventoryOperationRequest;
 use packets::global::KeepAlive;
 
 use super::*;
+use crate::features::npc::api::start_teleport;
 use crate::features::testing;
 use crate::refdata::RefData;
 use crate::store::{AccountId, MemoryStore};
@@ -281,15 +282,41 @@ fn note_left(world: &mut World, uid: u32) {
     world.state_mut::<Left>().0.push((uid, id, session));
 }
 
-/// Ada, in the game, whose leaving is noted.
+/// The unique id and the `id` of each character a hook saw come into the game.
+#[derive(Default)]
+struct Entered(Vec<(u32, u32)>);
+
+fn note_entered(world: &mut World, uid: u32) {
+    let id = world.player(uid).expect("it came").character.id;
+    let session = world.session_of(uid).expect("it is in the game");
+    world.send(session, Packet::LogoutSuccess(LogoutSuccess));
+    world.state_mut::<Entered>().0.push((uid, id));
+}
+
+/// Ada, in the game, whose coming and leaving is noted.
 fn ada() -> (World, SessionId, u32) {
     let extra = |r: &mut Registrar| {
+        r.state::<Entered>();
+        r.on_enter(note_entered);
         r.state::<Left>();
         r.on_leave(note_left);
     };
     let ada = testing::character("Ada", 969.0, 1419.0);
     let (world, entered) = testing::shard(RefData::default(), extra, vec![ada]);
     (world, entered[0].0, entered[0].1)
+}
+
+/// A character comes into the game with its login, and under another unique id
+/// after a teleport. Its client gets what the hook sends behind its values
+/// (0x303D).
+#[test]
+fn a_login_and_the_end_of_a_teleport_are_a_coming() {
+    let (mut world, s, uid) = ada();
+    let after = testing::teleport(&mut world, s, 100.0, 100.0);
+    assert_eq!(world.state::<Entered>().0, [(uid, 1), (after, 1)]);
+    let sent = testing::opcodes(&testing::frames(&mut world, s));
+    let values = sent.iter().position(|op| *op == 0x303D).unwrap();
+    assert!(sent[values..].contains(&0x300A));
 }
 
 /// A teleport: the character has its session, and its client gets what the
@@ -323,12 +350,12 @@ fn a_session_that_ends_is_a_leaving_without_one() {
 fn a_session_that_ends_on_the_way_is_told_too() {
     let (mut world, s, uid) = ada();
     let there = world.player(uid).unwrap().character.position;
-    assert!(crate::teleport::start(&mut world, uid, there));
+    assert!(start_teleport(&mut world, uid, there));
     world.disconnect(s);
     assert_eq!(world.state::<Left>().0, [(uid, 1, Some(s)), (uid, 1, None)]);
 
     let (mut world, s, uid) = ada();
-    assert!(crate::teleport::start(&mut world, uid, there));
+    assert!(start_teleport(&mut world, uid, there));
     world.receive(s, 0x34B6, Bytes::new());
     world.disconnect(s);
     assert_eq!(

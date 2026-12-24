@@ -13,17 +13,19 @@ use packets::agent::storage::{
 };
 use packets::Packet;
 
+use crate::features::npc::api as npc;
+use crate::join;
+use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
 use crate::store::STORAGE_SIZE;
 use crate::world::{Reason, SessionId, World};
-use crate::{join, npc};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(open, Phases::GAME);
 }
 
 /// A warehouse's talk option, storage, as the vSRO server offers it at the
-/// Jangan warehouses ([`npc::options`]).
+/// Jangan warehouses ([`options`]).
 const STORAGE_OPTION: u8 = 0x03;
 
 /// The original's code for a storage it has loaded already.
@@ -32,7 +34,7 @@ const ALREADY_LOADED: u16 = 0x1C0E;
 /// 0x703C. At a warehouse the client was shown, the storage is sent once.
 fn open(world: &mut World, session: SessionId, request: StorageDataRequest) -> Result<(), Reason> {
     let warehouse = npc::shown(world, session, request.npc_unique_id)
-        .is_some_and(|ref_id| npc::options(world.refdata(), ref_id).contains(&STORAGE_OPTION));
+        .is_some_and(|ref_id| options(world.refdata(), ref_id).contains(&STORAGE_OPTION));
     if !warehouse {
         return Err(Reason::NotHandled);
     }
@@ -50,10 +52,14 @@ fn open(world: &mut World, session: SessionId, request: StorageDataRequest) -> R
     let items: Vec<_> = storage
         .items
         .iter()
-        .map(|item| join::held_item(item, refdata))
+        .filter_map(|item| join::held_item(item, refdata))
         .collect();
-    let raw = write_storage_items(STORAGE_SIZE, &items, refdata.items())
-        .expect("a stored item's data fits its class");
+    let Some(raw) = write_storage_items(STORAGE_SIZE, &items, refdata.items()) else {
+        join::report_unwritable(world, session, "storage", items.iter());
+        return Ok(());
+    };
+    let stored = storage.items.iter().map(|item| item.ref_id);
+    join::report_unknown(world, session, stored);
     let begin = StorageDataBegin {
         gold: storage.gold,
         tail: Bytes::new(),

@@ -105,6 +105,12 @@ impl Item {
 }
 
 impl Character {
+    /// The empty slots of the bag, the first one first.
+    pub fn free_slots(&self) -> impl Iterator<Item = u8> + '_ {
+        let bag = BAG_START..self.inventory_size;
+        bag.filter(|slot| self.bag.iter().all(|item| item.slot != *slot))
+    }
+
     /// The worn items the lobby list (0xB007) and the spawn (0x3015) show, with
     /// their plus: the inventory slots 0 to 7 in slot order, as the vSRO server
     /// lists them (323 lobby characters and 117 player spawns, 6 to 8 items

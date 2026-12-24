@@ -2,8 +2,8 @@
 //! way the vSRO server answers it: 0xB04C with the used slot, what is left of
 //! the stack and the request's type word, then the item's effect on the user
 //! (0x305C) for the clients that see it. HP and MP potions are used (decision
-//! 0023 E4) and heal ([`crate::recovery`]); so are return scrolls
-//! ([`crate::scroll`]).
+//! 0023 E4) and heal ([`combat::drink`]); so are return scrolls
+//! ([`npc::start_scroll`]).
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::prelude::{
@@ -12,9 +12,9 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use crate::recovery;
+use crate::features::combat::api as combat;
+use crate::features::npc::api as npc;
 use crate::registrar::{Phases, Registrar};
-use crate::scroll;
 use crate::store::BAG_START;
 use crate::world::{Reason, SessionId, World};
 
@@ -53,7 +53,7 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
     match take(world, uid, slot) {
         Ok((ref_id, remaining, usage)) => {
             if let Use::Scroll(ms) = usage {
-                scroll::start(world, uid, ms);
+                npc::start_scroll(world, uid, ms);
             }
             let used = ItemUseResponse::Success {
                 slot,
@@ -76,7 +76,7 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
                 world.send(session, Packet::InventoryOperationResponse(gone));
             }
             if let Use::Potion(kind) = usage {
-                recovery::drink(world, uid, ref_id, kind);
+                combat::drink(world, uid, ref_id, kind);
             }
         }
         Err(code) => world.send(
@@ -113,11 +113,11 @@ fn take(world: &mut World, uid: u32, slot: u8) -> Result<(u32, u16, Use), u16> {
         .filter(|row| row.is_return_scroll())
         .and_then(|row| u64::try_from(row.param(1)?).ok());
     let usage = match (potion, scroll) {
-        (Some(kind), _) if !recovery::may_drink(player, kind, world.steps()) => {
+        (Some(kind), _) if !combat::may_drink(world, uid, kind) => {
             return Err(ITEM_USE_ERROR_REUSE_DELAY);
         }
         (Some(kind), _) => Use::Potion(kind),
-        (None, Some(ms)) if player.scroll_due.is_none() => Use::Scroll(ms),
+        (None, Some(ms)) if !world.scroll_works(uid) => Use::Scroll(ms),
         _ => return Err(CANNOT_BE_USED),
     };
     let bag = &mut world.player_mut(uid).ok_or(NOT_IN_BAG)?.character.bag;

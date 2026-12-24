@@ -1,8 +1,9 @@
 use packets::agent::prelude::{MovementPositionUpdate, MovementRequest};
 use packets::Packet;
 
-use super::super::super::testing::{steps, REGION};
 use super::*;
+use crate::features::combat::api::kill;
+use crate::features::testing::{steps, REGION};
 
 /// 40 potions: 10 go to an empty slot of their own, then all of them come back.
 /// A stack of 30 fills up to 50 with 20 of them, whatever the request says. The
@@ -53,7 +54,7 @@ fn a_move_that_cannot_be_is_refused_with_its_code() {
         let answer = s.moved(source, target, amount);
         assert_eq!(answer, [2, low, high], "{source} to {target}");
     }
-    assert!(crate::death::kill(&mut s.world, s.uid));
+    assert!(kill(&mut s.world, s.uid));
     assert_eq!(s.moved(13, 14, 1), [2, 2, 0]);
     assert_eq!(s.inventory(), [potions]);
 }

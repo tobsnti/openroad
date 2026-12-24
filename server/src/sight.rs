@@ -21,7 +21,7 @@ use packets::Packet;
 
 use crate::movement::in_region;
 use crate::world::{Phase, Player, SessionId, World};
-use crate::{gate, ground, monster, npc};
+use crate::{ground, monster, placed};
 
 /// Brings who sees the character `uid`, and whom it sees, in line with where
 /// everyone is: what came into sight is shown, what left it is taken back,
@@ -172,7 +172,7 @@ fn alone(world: &World, uid: u32) -> Bytes {
 /// ground `uid`.
 fn placed_record(world: &World, uid: u32) -> Bytes {
     let entity = if let Some(npc) = world.npc(uid) {
-        npc::entity(uid, npc, world.refdata())
+        placed::npc_entity(uid, npc, world.refdata())
     } else if let Some(m) = world.monster(uid) {
         let data = world.refdata().monster(m.ref_id);
         monster::entity(
@@ -181,7 +181,7 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
             data.expect("a placed monster has a monster's model"),
         )
     } else if let Some(gate) = world.gate(uid) {
-        gate::entity(uid, gate)
+        placed::gate_entity(uid, gate)
     } else {
         let item = world.ground_item(uid);
         ground::entity(uid, item.expect("only these four kinds are placed"))

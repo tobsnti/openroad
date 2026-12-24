@@ -53,15 +53,13 @@ use bevy::ui_widgets::{Activate, Button};
 use bevy::window::PrimaryWindow;
 
 use packets::agent::prelude::GetUpRequest;
-use packets::Packet;
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::{ray_intersects_aabb, transform_aabb_to_world};
 use crate::plugins::cursor::GameCursorCamera;
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::ClientUiStrings;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -389,15 +387,11 @@ pub fn sync_death_window(
 /// (level/scroll), so for a normal character the only accepted option is the
 /// designated resurrection point. The byte is sourced, not guessed: see
 /// [`GetUpRequest::RETURN_TO_TOWN`].
-fn on_return_to_town_button(
-    _: On<Activate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-    pending: ResMut<ResurrectRequest>,
-) {
+fn on_return_to_town_button(_: On<Activate>, out: NetOut, pending: ResMut<ResurrectRequest>) {
     send_get_up(
         GetUpRequest::return_to_town(),
         "return to town",
-        conn,
+        out,
         pending,
     );
 }
@@ -406,19 +400,15 @@ fn on_return_to_town_button(
 fn send_get_up(
     request: GetUpRequest,
     what: &str,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut pending: ResMut<ResurrectRequest>,
 ) {
-    let Ok(conn) = conn.single() else {
-        return;
-    };
     info!(
         "death: sending resurrect request ({what}, option {})",
         request.option
     );
-    match conn.get_sender().send(Packet::from(request).into()) {
-        Ok(()) => pending.waiting = Some(0.0),
-        Err(e) => error!("network: failed to send GetUp ({what}): {}", e.0),
+    if out.send(request) {
+        pending.waiting = Some(0.0);
     }
 }
 
@@ -452,17 +442,8 @@ pub fn notice_unanswered_resurrect(
 /// its respawn set (a life→Alive there clears the window); a server that
 /// refuses the option — vSRO gates it on level/scroll — simply leaves the
 /// window up, which is why the town return above exists next to it.
-fn on_resurrect_button(
-    _: On<Activate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-    pending: ResMut<ResurrectRequest>,
-) {
-    send_get_up(
-        GetUpRequest::present_point(),
-        "present point",
-        conn,
-        pending,
-    );
+fn on_resurrect_button(_: On<Activate>, out: NetOut, pending: ResMut<ResurrectRequest>) {
+    send_get_up(GetUpRequest::present_point(), "present point", out, pending);
 }
 
 /// "Waiting for other player's help.": the original's third-way option — stay

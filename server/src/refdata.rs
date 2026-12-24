@@ -118,9 +118,8 @@ pub struct AttackSkill {
     pub reach: f32,
 }
 
-/// An imbue: a cast skill that sits on its caster for its `'dura'`
-/// ([`crate::buff`]). Its cost, cooldown and weapons are read as an attack
-/// skill's.
+/// An imbue: a cast skill that sits on its caster for its `'dura'`. Its cost,
+/// cooldown and weapons are read as an attack skill's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Imbue {
     pub cast: AttackSkill,

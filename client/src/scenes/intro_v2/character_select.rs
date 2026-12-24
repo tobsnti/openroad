@@ -10,12 +10,12 @@ use bevy::ui_widgets::Activate;
 use bevy_tweening::TweenAnim;
 
 use packets::agent::prelude::*;
-use packets::Packet;
 
 use crate::assets::bmt::sheen::ShineColor;
 use crate::assets::textdata::leveldata::max_hp_or_mp;
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::connection::AgentConnection;
+use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
 use crate::plugins::cursor::interactions::entity_select::{
     merged_subtree_bounds, HitProxyVolume, HIT_PROXY_MIN_EXTENT, HIT_PROXY_PADDING,
@@ -26,7 +26,6 @@ use crate::plugins::dynamic_resource_loader::{
 };
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::map::terrain::Terrain;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{
     ClientCharacterData, ClientItemData, ClientLevelData, ClientUiStrings,
@@ -314,24 +313,16 @@ pub fn spawn_control_buttons(
     spawn_default_controls(&mut commands, &assets, &fonts, camera);
 }
 
-pub fn request_character_list(mut query: Query<&SilkroadConnection, With<AgentConnection>>) {
-    let Ok(conn) = query.single_mut() else {
-        return;
-    };
-    send_character_list_request(conn);
+pub fn request_character_list(out: NetOut) {
+    send_character_list_request(&out);
 }
 
-fn send_character_list_request(conn: &SilkroadConnection) {
-    let frame = Packet::from(CharacterSelectionActionRequest {
+fn send_character_list_request(out: &NetOut) {
+    out.send(CharacterSelectionActionRequest {
         action: CharacterSelectionAction::List,
         name: None,
         create: None,
-    })
-    .into();
-
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("failed to send frame: {}", e.0);
-    }
+    });
 }
 
 /// A fresh entry into character selection never has a join in flight; a
@@ -505,7 +496,7 @@ pub(super) fn attach_equipment(
             Name::from(format!("item {}", item_row.code_name())),
         ));
         if let Some(color) = plus.and_then(ShineColor::for_opt_level) {
-            attachment.insert(AttachmentShine::Tier(color));
+            attachment.insert(AttachmentShine(color));
         }
     }
 }
@@ -1200,7 +1191,7 @@ pub fn on_delete_confirm_activate(
     _activate: On<Activate>,
     selected: Option<Res<SelectedCharacterV2>>,
     info_query: Query<&CharacterInfoV2>,
-    conn_query: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     modal_query: Query<Entity, With<DeleteConfirmModal>>,
     mut commands: Commands,
 ) {
@@ -1214,20 +1205,12 @@ pub fn on_delete_confirm_activate(
     let Ok(info) = info_query.get(selected.0) else {
         return;
     };
-    let Ok(conn) = conn_query.single() else {
-        return;
-    };
 
-    let frame = Packet::from(CharacterSelectionActionRequest {
+    out.send(CharacterSelectionActionRequest {
         action: CharacterSelectionAction::Delete,
         name: Some(info.0.name.clone()),
         create: None,
-    })
-    .into();
-
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("failed to send frame: {}", e.0);
-    }
+    });
 }
 
 /// `Activate` observer of the Restore button shown for a deletion-pending
@@ -1241,7 +1224,7 @@ pub fn on_restore_activate(
     _activate: On<Activate>,
     selected: Option<Res<SelectedCharacterV2>>,
     info_query: Query<&CharacterInfoV2>,
-    conn_query: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     let Some(selected) = selected else {
         return;
@@ -1249,20 +1232,12 @@ pub fn on_restore_activate(
     let Ok(info) = info_query.get(selected.0) else {
         return;
     };
-    let Ok(conn) = conn_query.single() else {
-        return;
-    };
 
-    let frame = Packet::from(CharacterSelectionActionRequest {
+    out.send(CharacterSelectionActionRequest {
         action: CharacterSelectionAction::Restore,
         name: Some(info.0.name.clone()),
         create: None,
-    })
-    .into();
-
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("failed to send frame: {}", e.0);
-    }
+    });
 }
 
 /// Handles the server's answer to a deletion or restore request: on success the
@@ -1273,7 +1248,7 @@ pub fn on_character_delete_response(
     mut reader: MessageReader<CharacterSelectionActionResponse>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     characters: Query<Entity, With<SelectableCharacterV2>>,
-    conn_query: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     cam_query: Query<(Entity, &Transform), With<CinematicCamera2>>,
     char_select_scene: Res<ActiveCharSelectSceneV2>,
     assets: Res<IntroV2Assets>,
@@ -1295,9 +1270,7 @@ pub fn on_character_delete_response(
             for entity in characters.iter() {
                 commands.entity(entity).despawn();
             }
-            if let Ok(conn) = conn_query.single() {
-                send_character_list_request(conn);
-            }
+            send_character_list_request(&out);
         } else {
             let code = res.error_code.unwrap_or_default();
             warn!("character {action} rejected (error {code})");
@@ -1351,7 +1324,7 @@ pub fn on_start_activate(
     pending: Option<Res<PendingWorldJoin>>,
     selected: Option<Res<SelectedCharacterV2>>,
     info_query: Query<&CharacterInfoV2>,
-    conn_query: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
     cam_query: Query<Entity, With<Camera2d>>,
@@ -1366,13 +1339,16 @@ pub fn on_start_activate(
     let Ok(info) = info_query.get(selected.0) else {
         return;
     };
-    let Ok(conn) = conn_query.single() else {
-        return;
-    };
     let Some(camera) = cam_query.iter().next() else {
         warn!("no 2d camera found");
         return;
     };
+    let join = CharacterJoinRequest {
+        character_name: info.0.name.clone(),
+    };
+    if !out.send(join) {
+        return;
+    }
 
     // double-activation guard; also clear Pressed because the release
     // observer skips disabled buttons (same pattern as the Connect button)
@@ -1380,18 +1356,6 @@ pub fn on_start_activate(
         .entity(activate.entity)
         .insert(InteractionDisabled)
         .remove::<Pressed>();
-
-    let frame = Packet::from(CharacterJoinRequest {
-        character_name: info.0.name.clone(),
-    })
-    .into();
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("failed to send frame: {}", e.0);
-        commands
-            .entity(activate.entity)
-            .remove::<InteractionDisabled>();
-        return;
-    }
 
     commands.insert_resource(PendingWorldJoin {
         character_name: info.0.name.clone(),

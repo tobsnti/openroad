@@ -7,6 +7,7 @@ use sro_net::frame::SilkroadFrame;
 
 pub mod connection;
 mod handshake;
+pub mod out;
 pub mod response_lock;
 
 fn module_identification_frame() -> SilkroadFrame {

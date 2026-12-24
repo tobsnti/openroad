@@ -48,7 +48,7 @@ use super::ingame::ServerTime;
 
 /// Wire class of an inventory item, selecting its sub-record shape (mirrors
 /// go-sro's `WriteInventoryItem` branches over the itemdata `TypeID2..4`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemClass {
     /// `TID2 == 1`: weapons, armor, accessories, shields.
     Equipment,
@@ -397,7 +397,7 @@ pub struct QuestSection {
 /// bit `[V original handler]`. Captured records carry 24 (state + objectives,
 /// 595 of 765) and 88 (the same plus the NPC list, 170, each with one NPC).
 ///
-/// `u32` remaining time, read before the state.
+/// The time left ([`ActiveQuest::time_remain`]), read before the state.
 pub const QUEST_HAS_TIME: u8 = 0x04;
 /// `u8` state.
 pub const QUEST_HAS_STATE: u8 = 0x08;
@@ -425,6 +425,10 @@ pub struct QuestObjective {
     pub tasks: Vec<u32>,
 }
 
+/// [`ActiveQuest::time_remain`] of a quest without a time limit. The original
+/// also assumes it when a record names no time.
+pub const QUEST_NO_TIME_LIMIT: ServerTime = ServerTime { packed: u32::MAX };
+
 /// An active quest, as written between the completed-quest ids and the
 /// collection book.
 #[derive(Debug, Clone, PartialEq)]
@@ -434,7 +438,10 @@ pub struct ActiveQuest {
     pub auto_share_required: u8,
     /// Which blocks follow, one bit each ([`QUEST_HAS_TIME`] and its siblings).
     pub quest_type: u8,
-    pub time_remain: Option<u32>,
+    /// The time left, packed like the server's clock: day, hour and minute say
+    /// how many days, hours and minutes are left, the rest is 0
+    /// `[F OpenVSRO, e404152d5]`. See [`QUEST_NO_TIME_LIMIT`].
+    pub time_remain: Option<ServerTime>,
     pub state: Option<u8>,
     pub objectives: Vec<QuestObjective>,
     pub target_npcs: Vec<u32>,
@@ -1251,7 +1258,7 @@ impl ActiveQuest {
         let auto_share_required = u8::read_from(reader)?;
         let quest_type = u8::read_from(reader)?;
         let time_remain = if quest_type & QUEST_HAS_TIME != 0 {
-            Some(u32::read_from(reader)?)
+            Some(ServerTime::read_from(reader)?)
         } else {
             None
         };
@@ -1648,7 +1655,7 @@ impl ActiveQuest {
         buf.put_u8(self.achievements);
         buf.put_u8(self.auto_share_required);
         buf.put_u8(self.quest_type);
-        self.time_remain.inspect(|time| buf.put_u32_le(*time));
+        self.time_remain.inspect(|time| time.serialize_to(buf));
         self.state.inspect(|state| buf.put_u8(*state));
         if has(QUEST_HAS_OBJECTIVES) {
             buf.put_u8(count(self.objectives.len()));
@@ -3083,6 +3090,27 @@ mod test {
         assert_eq!(Bytes::from(update), wire);
     }
 
+    /// The captured quest with 1 day, 12 hours and 30 minutes left: the packed
+    /// time goes between the type byte and the state, and the blocks behind it
+    /// still line up. Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no
+    /// captured record carries a time.
+    #[test]
+    fn the_time_left_is_days_hours_and_minutes_in_one_u32() {
+        let mut timed = CAPTURED_QUEST.to_vec();
+        timed[6] |= QUEST_HAS_TIME;
+        timed.splice(7..7, [0x00, 0x04, 0xE6, 0x01]);
+        let wire = Bytes::from([&[QUEST_UPDATE_ADD][..], &timed].concat());
+
+        let update = QuestJournalUpdate::try_from(wire.clone()).unwrap();
+        let quest = update.quest.as_ref().unwrap();
+        let left = quest.time_remain.unwrap();
+        assert_eq!((left.day(), left.hour(), left.minute()), (1, 12, 30));
+        assert_eq!(quest.state, Some(1));
+        assert_eq!(quest.objectives[0].name, "SN_CON_QNO_CH_SMITH_1");
+        assert_eq!(quest.target_npcs, [2037]);
+        assert_eq!(Bytes::from(update), wire);
+    }
+
     #[test]
     fn active_quests_no_longer_end_the_forward_pass() {
         // Before: `nonzero_guard` refused any active quest, so a body carrying
@@ -3183,12 +3211,36 @@ mod test {
         body_after_inventory(inventory, 0, 0, 0, 0).0
     }
 
+    /// A record with one active quest whose only objective has a counter count
+    /// of 255. Witness: the original's reader (see [`NO_COUNTERS`]), no capture;
+    /// the captured counts are all 1.
+    fn full_body_with_an_uncounted_objective() -> Vec<u8> {
+        let inventory =
+            expendable_record(equipment_record(stats_block(Body::default()).u8(45).u8(2)));
+        body_after_inventory_with_quests(inventory, 0, 0, 0, 0, |quests| {
+            quests
+                .u16(0) // no completed quest
+                .u8(1)
+                .u32(57)
+                .u8(16)
+                .u8(0)
+                .u8(QUEST_HAS_OBJECTIVES)
+                .u8(1)
+                .u8(1)
+                .u8(1)
+                .string("SN_CON_QNO_CH_GENARAL_1_01")
+                .u8(NO_COUNTERS)
+        })
+        .0
+    }
+
     #[test]
     fn a_fully_read_record_is_written_back_byte_for_byte() {
         let bodies = [
             full_body(),
             full_body_with_autopotion(250, 300, 0, 2),
             full_body_with_active_quests(),
+            full_body_with_an_uncounted_objective(),
             full_body_with_every_item(),
         ];
         for raw in bodies {

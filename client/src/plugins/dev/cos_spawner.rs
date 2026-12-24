@@ -13,15 +13,14 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 use crate::plugins::gm::make_item_command;
-use packets::Packet;
+use packets::identity::Service;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::spawn::{spawn_cos_entity, CosSpawnParams};
 use crate::plugins::cos::{ActiveCosList, CosCommand, CosStatus, RiderState};
 use crate::plugins::hud::cos::state::{Cos, CosState, HGP_FULL};
 use crate::plugins::hud::underbar::cast::UseItemRequest;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::net::inventory::Inventory;
@@ -81,7 +80,7 @@ fn cos_spawner_window(
     rider: Res<RiderState>,
     player: Query<&Transform, With<Player>>,
     inventories: Query<&Inventory, With<Player>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut cos_commands: MessageWriter<CosCommand>,
     mut item_uses: MessageWriter<UseItemRequest>,
 ) {
@@ -174,8 +173,7 @@ fn cos_spawner_window(
             }
 
             // ── Online: scroll summon ────────────────────────────────────
-            let online = conn.single().is_ok();
-            if online {
+            if out.connected(Service::Agent) {
                 ui.separator();
                 let item_use_enabled = config
                     .as_deref()
@@ -210,7 +208,7 @@ fn cos_spawner_window(
                                 });
                             }
                             if ui.button("GM /makeitem scroll").clicked() {
-                                send_gm_makeitem(&conn, item_data.as_deref(), scroll_ref);
+                                send_gm_makeitem(&out, item_data.as_deref(), scroll_ref);
                             }
                         });
                     }
@@ -412,12 +410,7 @@ fn find_summon_scroll(
 /// clamp — scrolls are stackable, so the count must be at least 1. This used
 /// to send `opt: 0` under sub-command 0x06, which is `LoadMonster`: a monster
 /// spawn one byte short of its own layout, never a scroll.
-fn send_gm_makeitem(
-    conn: &Query<&SilkroadConnection, With<AgentConnection>>,
-    item_data: Option<&ClientItemData>,
-    ref_id: u32,
-) {
-    let Ok(conn) = conn.single() else { return };
+fn send_gm_makeitem(out: &NetOut, item_data: Option<&ClientItemData>, ref_id: u32) {
     let request = match make_item_command(ref_id, 1, item_data) {
         Ok(request) => request,
         Err(reason) => {
@@ -426,7 +419,5 @@ fn send_gm_makeitem(
         }
     };
     info!("cos spawner: GM makeitem {}", ref_id);
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("cos spawner: failed to send makeitem: {}", e.0);
-    }
+    out.send(request);
 }

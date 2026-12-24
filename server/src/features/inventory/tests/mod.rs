@@ -5,7 +5,7 @@ mod wearing;
 
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 
-use super::super::testing::{character, frames, send, shard};
+use crate::features::testing::{character, frames, send, shard};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -21,7 +21,7 @@ const HELMET: u32 = 120;
 const OTHER_HELMET: u32 = 121;
 const GARMENT: u32 = 122;
 const RING: u32 = 130;
-const FOR_WOMEN: u32 = 140;
+const FOR_MEN: u32 = 140;
 const FOR_LEVEL_11: u32 = 141;
 const FOR_EUROPEANS: u32 = 142;
 const FOR_ROGUES_OR_CLERICS: u32 = 143;
@@ -34,9 +34,11 @@ const SEX: usize = 58;
 const DEFENCE: usize = 65;
 const TWO_HANDED: usize = 93;
 
+type Columns = &'static [(usize, u32)];
+
 /// An item, its TypeIDs 2 to 4, and the columns that set it apart. Every race
 /// and both sexes may wear it unless they say otherwise.
-const ITEMS: [(u32, [u32; 3], &[(usize, u32)]); 15] = [
+const ITEMS: [(u32, [u32; 3], Columns); 15] = [
     (POTION, [3, 1, 1], &[(STACK, 50)]),
     (ARROWS, [3, 4, 1], &[(STACK, 250)]),
     (SWORD, [1, 6, 2], &[]),
@@ -48,7 +50,7 @@ const ITEMS: [(u32, [u32; 3], &[(usize, u32)]); 15] = [
     (OTHER_HELMET, [1, 2, 1], &[(DEFENCE, 200)]),
     (GARMENT, [1, 1, 3], &[]),
     (RING, [1, 5, 3], &[]),
-    (FOR_WOMEN, [1, 3, 1], &[(SEX, 0)]),
+    (FOR_MEN, [1, 3, 1], &[(SEX, 1)]),
     (
         FOR_LEVEL_11,
         [1, 6, 2],
@@ -75,7 +77,7 @@ fn item(slot: u8, ref_id: u32, count: u16) -> Item {
     }
 }
 
-/// Hero of level 10, a Chinese man, and Kiro beside him.
+/// Hero of level 10, whose model is a Chinese woman's, and Kiro beside her.
 struct Scene {
     world: World,
     hero: SessionId,

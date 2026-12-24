@@ -47,13 +47,15 @@ use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
 use server::refdata::RefData;
-use server::runtime::{self, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE};
+use server::runtime::{
+    self, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE,
+};
 use server::store::{
     Character, Item, MemoryStore, Position, Storage, Store, BAG_START, STORAGE_SIZE,
 };
-use server::teleport;
 use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
+use server::FIRST_RETURN_POINT;
 
 fn main() -> ExitCode {
     eprintln!("server build: commit {}", env!("OPENROAD_BUILD_COMMIT"));
@@ -92,6 +94,7 @@ fn run() -> Result<(), String> {
         agent_listen,
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
+        agent_idle: AGENT_IDLE,
     };
     let mut world = World::seeded(store.clone(), refdata, world_seed()?);
     if let Some(bytes) = group_part()? {
@@ -189,7 +192,7 @@ fn answer(command: &str, running: &Running) -> Value {
         }
         Some("npcs") => {
             let npcs = running.query(|world| {
-                let row = |(uid, n): (u32, &server::npc::Npc)| {
+                let row = |(uid, n): (u32, &server::placed::Npc)| {
                     let at = n.position;
                     json!({"uid": uid, "ref": n.ref_id, "region": at.region, "x": at.x,
                         "y": at.y, "z": at.z})
@@ -239,7 +242,7 @@ fn answer(command: &str, running: &Running) -> Value {
             let Some((uid, at)) = parsed else {
                 return json!({"ok": false, "error": "usage: teleport <uid> <region> <x> <y> <z>"});
             };
-            match running.act(move |world| server::teleport::start(world, uid, at)) {
+            match running.act(move |world| server::start_teleport(world, uid, at)) {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "no such player in the game"}),
             }
@@ -249,7 +252,7 @@ fn answer(command: &str, running: &Running) -> Value {
             let (Some(Ok(uid)), None) = (args.next(), args.next()) else {
                 return json!({"ok": false, "error": "usage: kill <uid>"});
             };
-            match running.act(move |world| server::death::kill(world, uid)) {
+            match running.act(move |world| server::kill(world, uid)) {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "no such living player in the game"}),
             }
@@ -260,7 +263,7 @@ fn answer(command: &str, running: &Running) -> Value {
             else {
                 return json!({"ok": false, "error": "usage: grant-exp <uid> <exp>"});
             };
-            match running.act(move |world| server::progress::grant(world, uid, exp)) {
+            match running.act(move |world| server::grant_exp(world, uid, exp)) {
                 Some(Some((leveled_up, level))) => {
                     json!({"ok": true, "leveled_up": leveled_up, "level": level})
                 }
@@ -294,6 +297,19 @@ impl Events {
                 let name = world.player(uid).map(|p| p.character.name.as_str());
                 self.write("player.joined", json!({"uid": uid, "name": name}));
             }
+            Event::Overflowed(session) => {
+                eprintln!("session {}: cut off, its client does not read", session.0);
+            }
+            Event::TooLong {
+                session,
+                opcode,
+                len,
+            } => {
+                eprintln!(
+                    "session {}: cut off, a 0x{opcode:04X} of {len} bytes does not fit a frame",
+                    session.0
+                );
+            }
             Event::Rejected {
                 session,
                 opcode,
@@ -318,6 +334,20 @@ impl Events {
                 self.write(
                     "c2s.rejected",
                     json!({"uid": uid, "op": op, "len": len, "reason": reason}),
+                );
+            }
+            Event::UnknownItem { ref_id, .. } => {
+                eprintln!("item {ref_id}: no itemdata row, so its owner's client is not sent it");
+            }
+            Event::Unwritable {
+                session,
+                section,
+                ref items,
+            } => {
+                eprintln!(
+                    "session {}: its {section} cannot be written, items that do not fit their \
+                     class: {items:?}",
+                    session.0
                 );
             }
             _ => {}
@@ -362,6 +392,7 @@ fn reason(why: &Why) -> &'static str {
         Why::Broken(Broken::SecurityBytes) => "security",
         Why::Broken(Broken::Frame) => "frame",
         Why::Broken(Broken::Handshake(_)) => "handshake",
+        Why::Flooded => "flood",
     }
 }
 
@@ -418,7 +449,7 @@ fn character(
         masteries: masteries(c, key)?,
         skills: Vec::new(),
         position,
-        return_point: teleport::FIRST_RETURN_POINT,
+        return_point: FIRST_RETURN_POINT,
         returned_from: None,
         died_at: None,
         equipment: worn(c, key, "ausruestung", refdata, 0..=7)?

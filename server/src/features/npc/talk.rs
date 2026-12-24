@@ -1,36 +1,30 @@
-//! NPCs stand where the user's data puts them: the server places one per NPC
-//! row of `npcpos.txt` when it starts. The vSRO server does the same; every NPC
-//! measured in its captures stands at its `npcpos.txt` row (0x3019, refs
-//! 2003-2014 in region 25000) [V capture, peer vSRO].
-//!
-//! The file places more than NPCs: of its 12,367 rows in the user's data,
-//! 12,110 are monsters and 12 name models that are not in the client's data
-//! (the user's characterdata). The original client reads a monster's record
-//! with more bytes [V original handler], and what is not in the client's data
-//! is not sent to it. So only NPC models (`RefData::is_npc`) are placed here;
-//! monsters stand with their own record ([`crate::monster`]), and the rest is
-//! counted and skipped.
+//! A click on what stands in the world: selecting an NPC, a monster or a gate
+//! building (0x7045), talking to an NPC (0x7046) and closing the talk (0x704B).
+
+use std::collections::BTreeMap;
 
 use bytes::{BufMut, BytesMut};
-use packets::agent::character_data::EntityState;
-use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use packets::agent::prelude::{
     CloseTalkRequest, CloseTalkResponse, SelectEntityRequest, SelectEntityResponse, TalkRequest,
     TalkResponse, TALK_OPTION_WITH_EXTRA,
 };
 use packets::Packet;
 
-use crate::refdata::RefData;
+use super::gate;
+use crate::monster;
+use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
-use crate::store::Position;
 use crate::world::{Reason, SessionId, World};
-use crate::{gate, monster, sight, teleport};
 
 pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Talks>();
     r.handle(select, Phases::GAME);
     // Outside the game the client was shown no NPC, which `talk` refuses.
     r.handle_locked(talk, talk_refusal, Phases::ANY);
     r.handle(close, Phases::GAME);
+    r.on_leave(|world, uid| {
+        world.state_mut::<Talks>().0.remove(&uid);
+    });
     r.dimension("occupation", occupation);
 }
 
@@ -42,95 +36,17 @@ pub(crate) fn register(r: &mut Registrar) {
 /// just before and after (`c2s/0x7021.log`, 2026-08-17 12:02) [V capture, peer
 /// vSRO].
 fn occupation(world: &World, uid: u32) -> u8 {
-    let talk = world
-        .session_of(uid)
-        .and_then(|session| world.talk(session));
-    match talk {
+    match world.state::<Talks>().0.get(&uid) {
         None | Some((_, TALK_OPTION_WITH_EXTRA)) => 0,
         Some((_, 0x02 | 0x0A)) => 5,
         Some(_) => 6,
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Npc {
-    pub ref_id: u32,
-    pub position: Position,
-}
-
-/// What a click on these NPCs offers besides their teleport services, as the
-/// vSRO server sends it in the NPC's spawn and in its selection (0xB045)
-/// [V capture, peer vSRO]. Where the original takes it from is open [U]: the
-/// shop groups of `refshopgroup.txt` fit option 02 for five of these but also
-/// name the warehouse, which has none.
-const OPTIONS: [(u32, &[u8]); 10] = [
-    (2003, &[0x01, 0x02, 0x04, 0x20]), // NPC_CH_SMITH
-    (2004, &[0x01, 0x02, 0x04]),       // NPC_CH_ARMOR
-    (2005, &[0x01, 0x02]),             // NPC_CH_POTION
-    (2008, &[0x01, 0x02]),             // NPC_CH_ACCESSORY
-    (2009, &[0x01, 0x02, 0x0B]),       // NPC_CH_HORSE
-    (2013, &[0x01, 0x03]),             // NPC_CH_WAREHOUSE_M
-    (2014, &[0x01, 0x03]),             // NPC_CH_WAREHOUSE_W
-    (2021, &[0x01, 0x02, 0x0F]),       // NPC_CH_GENARAL_SP, selection only
-    (2037, &[0x08]),                   // NPC_CH_SOLDIER_SO1, selection only
-    (3861, &[0x02]),                   // NPC_CH_EVENT_KISAENG1, selection only
-];
-
-/// The NPCs the original server gives service 0x1E, the guides, by a part of
-/// their code name [V original server]: 2031 and 19497 in the user's data.
-const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
-const GUIDE_SERVICE: u8 = 0x1E;
-
-/// What NPC model `ref_id` offers, ascending, as the original writes an NPC's
-/// services [V original server]: the options of [`OPTIONS`], the services of
-/// the teleport point the model owns ([`teleport::services`]) and 0x1E for a
-/// guide. An NPC with none of these offers nothing.
-pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
-    let captured = OPTIONS.iter().find(|(id, _)| *id == ref_id);
-    let mut options = captured.map_or(Vec::new(), |(_, options)| options.to_vec());
-    options.extend(teleport::services(refdata.teleports(), ref_id));
-    let name = refdata.code_name(ref_id).unwrap_or_default();
-    if GUIDES.iter().any(|guide| name.contains(guide)) {
-        options.push(GUIDE_SERVICE);
-    }
-    options.sort_unstable();
-    options.dedup();
-    options
-}
-
-/// The NPC as its record in a group spawn shows it, for the spawn writer. A
-/// standing NPC as the vSRO server sends it [V capture, peer vSRO]: alive,
-/// speeds 0, 0 and 100, no buffs, and when it offers something, interaction
-/// flag 2 with its options. `npcpos.txt` has no heading; it is 0 [U].
-pub(crate) fn entity(uid: u32, npc: &Npc, refdata: &RefData) -> SpawnedEntity {
-    let options = options(refdata, npc.ref_id);
-    let flags = if options.is_empty() { 0 } else { 2 };
-    SpawnedEntity {
-        ref_id: npc.ref_id,
-        unique_id: uid,
-        position: npc.position.into(),
-        name: None,
-        guild: None,
-        movement: Some(sight::standing(npc.position.heading)),
-        state: Some(EntityState {
-            life_state: 1,
-            unk: 0,
-            motion_state: 0,
-            body_state: 0,
-            walk_speed: 0.0,
-            run_speed: 0.0,
-            hwan_speed: 100.0,
-            buffs: Vec::new(),
-        }),
-        spawn_rarity: None,
-        talk_options: options,
-        interaction: Some(Interaction {
-            flags,
-            ..Interaction::default()
-        }),
-        kind: SpawnKind::Npc,
-    }
-}
+/// The NPC each character talks to and the option its client chose, by the
+/// character's uid: from an answered talk (0x7046) until its close (0x704B).
+#[derive(Default)]
+struct Talks(BTreeMap<u32, (u32, u8)>);
 
 /// 0x7045. Selecting an NPC the client was shown is answered with what the
 /// original client reads for one [V original handler]: no vital mask, the
@@ -183,6 +99,9 @@ fn select(
 /// else is refused, at a gate building with its own code
 /// ([`gate::talk_refusal`]).
 fn talk(world: &mut World, session: SessionId, request: TalkRequest) -> TalkResponse {
+    let Ok(uid) = world.uid(session) else {
+        return talk_refusal();
+    };
     if shown_gate(world, session, request.unique_id) {
         return gate::talk_refusal();
     }
@@ -192,7 +111,8 @@ fn talk(world: &mut World, session: SessionId, request: TalkRequest) -> TalkResp
     if !offered {
         return talk_refusal();
     }
-    world.set_talk(session, Some((request.unique_id, option)));
+    let talks = world.state_mut::<Talks>();
+    talks.0.insert(uid, (request.unique_id, option));
     TalkResponse::Success {
         talk_id: option,
         extra: (option == TALK_OPTION_WITH_EXTRA).then_some(0),
@@ -209,20 +129,33 @@ fn talk_refusal() -> TalkResponse {
 /// building, where no talk is open, as [`gate::close_answer`]. Anything else
 /// is not handled yet.
 fn close(world: &mut World, session: SessionId, request: CloseTalkRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
     if shown_gate(world, session, request.unique_id) {
         world.send(session, gate::close_answer());
         return Ok(());
     }
     shown(world, session, request.unique_id).ok_or(Reason::NotHandled)?;
-    end_talk(world, session);
+    world.state_mut::<Talks>().0.remove(&uid);
+    world.send(session, closed());
     Ok(())
 }
 
-/// The talk with an NPC is over, if there was one, and the client is told `01`.
-pub(crate) fn end_talk(world: &mut World, session: SessionId) {
-    world.set_talk(session, None);
-    let closed = Packet::CloseTalkResponse(CloseTalkResponse::Success);
-    world.send(session, closed);
+/// Ends the talk of the character `uid`, if it is in one, and tells its client
+/// as if that had closed it.
+pub(crate) fn end_talk(world: &mut World, uid: u32) {
+    let ended = world.state_mut::<Talks>().0.remove(&uid);
+    if let Some(session) = ended.and_then(|_| world.session_of(uid)) {
+        world.send(session, closed());
+    }
+}
+
+fn closed() -> Packet {
+    Packet::CloseTalkResponse(CloseTalkResponse::Success)
+}
+
+/// Whether the character `uid` talks to the NPC `npc` about `option`.
+pub(crate) fn talks_about(world: &World, uid: u32, npc: u32, option: u8) -> bool {
+    world.state::<Talks>().0.get(&uid) == Some(&(npc, option))
 }
 
 /// The model of NPC `uid`, if the client of `session` is in the game and

@@ -4,15 +4,18 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use packets::agent::character_data::{EntityMovement, EntityState, ItemTypeData, SpawnPosition};
+use packets::agent::character_data::{
+    parse_character_info, EntityMovement, EntityState, ItemTypeData, SpawnPosition,
+    COS_STATE_NEVER_SUMMONED,
+};
 use packets::agent::entity_spawn::{
     parse_group_spawn, parse_single_spawn, Interaction, SingleTail, SpawnKind, SpawnedEntity,
 };
 use packets::agent::ingame::{
-    ActionCommand, ActionKind, ActionTarget, BuffAdd, BuffRemove, CharacterPointsUpdate,
-    CharacterStatsUpdate, EntityBarsUpdate, HitEffect, ObjectActionRequest, ObjectActionResponse,
-    ObjectActionUpdate, ReceiveExperience, SkillEnd, BARS_FLAG_HP, BARS_FLAG_MP,
-    BARS_SOURCE_LEVEL_UP, BARS_SOURCE_REGEN,
+    ActionCommand, ActionKind, ActionTarget, CharacterPointsUpdate, CharacterStatsUpdate,
+    EntityBarsUpdate, HitEffect, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
+    ReceiveExperience, SkillEnd, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_LEVEL_UP,
+    BARS_SOURCE_REGEN,
 };
 use packets::agent::prelude::{
     AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, InventoryOperationRequest,
@@ -26,7 +29,7 @@ use packets::Packet;
 use server::refdata::RefData;
 use server::store::{login, Character, Item, MemoryStore, Position, Storage, Store};
 use server::tick::STEPS_PER_SECOND;
-use server::world::{Phase, Point, SessionId, World};
+use server::world::{Event, Phase, Point, SessionId, World};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::itemdata::ItemData;
 use sro_textdata::spawn::SpawnTables;
@@ -467,47 +470,6 @@ fn the_users_npcs_around_the_start_point_come_in_one_group() {
     );
     let codes: Vec<u16> = frames(&mut shard.0, s).iter().map(|f| f.0).collect();
     assert_eq!(codes, [0xB045, 0xB046, 0xB04B]);
-}
-
-/// The smith (a Jangan fortress NPC) and the warehouse, selected, talked to
-/// and closed: the selection carries the options and, for the smith only,
-/// the fortress's two bytes; a talk about an option the NPC does not offer,
-/// or about an id the client was not shown, is refused.
-#[test]
-fn an_npc_is_selected_talked_to_and_closed() {
-    let mut shard = world();
-    let (s, _) = enter(&mut shard);
-    let world = &mut shard.0;
-    frames(world, s);
-    let (smith, warehouse) = (uid_of(world, 2003), uid_of(world, 2013));
-    let ask = |world: &mut World, packet| {
-        send(world, s, packet);
-        frames(world, s)
-    };
-    let select = |uid| Packet::SelectEntityRequest(SelectEntityRequest { unique_id: uid });
-    let talk = |uid, talk_flag| {
-        Packet::TalkRequest(TalkRequest {
-            unique_id: uid,
-            talk_flag,
-        })
-    };
-    let id = |uid: u32| uid.to_le_bytes().to_vec();
-    let selected = |uid, tail: &[u8]| (0xB045, Bytes::from([&[1][..], &id(uid), tail].concat()));
-    assert_eq!(
-        ask(world, select(smith)),
-        [selected(smith, &[0, 4, 1, 2, 4, 0x20, 0, 0, 0])]
-    );
-    assert_eq!(
-        ask(world, select(warehouse)),
-        [selected(warehouse, &[0, 2, 1, 3, 0])]
-    );
-    let opened = (0xB046, Bytes::from_static(&[0x01, 0x01]));
-    let refused = || (0xB046, Bytes::from_static(&[0x02, 0x00, 0x00]));
-    assert_eq!(ask(world, talk(smith, 3)), [refused()]);
-    assert_eq!(ask(world, talk(uid_of(world, 2028), 1)), [refused()]);
-    assert_eq!(ask(world, talk(smith, 1)), [opened]);
-    let close = Packet::CloseTalkRequest(CloseTalkRequest { unique_id: smith });
-    assert_eq!(ask(world, close), [(0xB04B, Bytes::from_static(&[0x01]))]);
 }
 
 /// One row is one monster, at the HP of its characterdata row.
@@ -1615,290 +1577,6 @@ fn a_waiting_skill_is_checked_again_when_it_starts() {
     );
 }
 
-/// SKILL_CH_FIRE_GIGONGTA_A_01 and _A_07 and SKILL_CH_COLD_GIGONGTA_A_01 in
-/// the columns the server reads of the user's rows (skilldata_5000.txt:124,
-/// :1348 and :90): id, GroupID, level, MP and the 'att' adds. Each is a cast
-/// imbue (Activity 1, column 68 3) of 5 s ('dura' and Action_ReuseDelay) for
-/// any weapon, with Action_Overlap 1.
-const IMBUES: &str = "124\t271\t1\t52\t16\t26\n\
-                      1375\t271\t7\t132\t40\t66\n\
-                      90\t237\t1\t52\t13\t19";
-
-/// The hero, who learned [`IMBUES`] and has `mp`, holds the sword next to the
-/// Tiger Woman (10 units east), and a second character, who sees the hero,
-/// stands 10 units east of her. The hero's and the second's sessions, the
-/// hero's uid and the Tiger Woman's.
-fn imbuing(mp: u32) -> (World, [SessionId; 2], u32, u32) {
-    let mut refdata = monster_data("1954\t25000\t979.0\t0.0\t1419.0\r\n");
-    for line in IMBUES.lines() {
-        let values: [&str; 6] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
-        let [id, group, level, cost, least, most] = values;
-        let columns = [
-            (1, id),
-            (2, group),
-            (7, level),
-            (8, "1"),
-            (14, "5000"),
-            (18, "1"),
-        ];
-        let more = [(50, "255"), (51, "255"), (53, cost), (68, "3")];
-        let params = [
-            "1685418593",
-            "5000",
-            "6386804",
-            "8",
-            "100",
-            least,
-            most,
-            "100",
-        ];
-        let params: Vec<_> = (69..).zip(params).collect();
-        refdata
-            .add_skills(&row(119, &[&columns[..], &more[..], &params[..]].concat()))
-            .unwrap();
-    }
-    let caster = Character {
-        skills: vec![124, 1375, 90],
-        mp,
-        ..hero()
-    };
-    let second = Character {
-        name: "Second".to_owned(),
-        position: Position {
-            x: 989.0,
-            ..hero().position
-        },
-        ..hero()
-    };
-    let mut shard = armed_all(refdata, vec![("a", caster), ("b", second)]);
-    let (a, uid) = enter_as(&mut shard, "a", "Hero");
-    let (b, _) = enter_as(&mut shard, "b", "Second");
-    let mut world = shard.0;
-    let tiger = world.monsters().next().unwrap().0;
-    frames(&mut world, a);
-    frames(&mut world, b);
-    (world, [a, b], uid, tiger)
-}
-
-fn imbue(skill: u32) -> Packet {
-    let command = ActionCommand::CastSkill {
-        ref_skill_id: skill,
-        target: ActionTarget::None,
-    };
-    Packet::ObjectActionRequest(ObjectActionRequest::Execute(command))
-}
-
-/// `packets` as the frames they are sent as.
-fn encoded(packets: &[Packet]) -> Vec<(u16, Bytes)> {
-    packets
-        .iter()
-        .cloned()
-        .map(Packet::into_serialize)
-        .collect()
-}
-
-/// The instance of the first cast in the frames `sent`.
-fn instance_of(sent: &[(u16, Bytes)]) -> u32 {
-    let instance = |(op, body): &(u16, Bytes)| match Packet::deserialize(*op, body.clone()) {
-        Ok(Packet::ObjectActionUpdate(ObjectActionUpdate::Success { instance, .. })) => {
-            Some(instance)
-        }
-        _ => None,
-    };
-    sent.iter().find_map(instance).unwrap()
-}
-
-/// The buffs `session` is told have ended (0xB072) over `steps` steps, with
-/// the step it came in ([`over`]).
-fn removals(world: &mut World, session: SessionId, steps: u64) -> Vec<(u64, BuffRemove)> {
-    let sent = over(world, session, steps).into_iter();
-    let removed = |(step, packet)| match packet {
-        Packet::BuffRemove(removed) => Some((step, removed)),
-        _ => None,
-    };
-    sent.filter_map(removed).collect()
-}
-
-/// What who knows `hero` is told when it casts the imbue `skill` as the
-/// action `instance`: the cast, its end and the buff of the next instance.
-fn imbued(hero: u32, skill: u32, instance: u32) -> [Packet; 3] {
-    let cast = ObjectActionUpdate::Success {
-        unknown: 0x3000,
-        skill_id: skill,
-        source: hero,
-        instance,
-        target: 0,
-        kind: ActionKind::None,
-    };
-    let ended = SkillEnd::Success {
-        instance,
-        target: 0,
-        kind: ActionKind::None,
-    };
-    let buff = BuffAdd {
-        unique_id: hero,
-        ref_skill_id: skill,
-        buff_instance_id: instance + 1,
-        skill_fields: Bytes::new(),
-    };
-    [
-        Packet::ObjectActionUpdate(cast),
-        Packet::SkillEnd(ended),
-        Packet::BuffAdd(buff),
-    ]
-}
-
-/// FIRE A_01 without an attack is answered `01 00`. The hero and the second
-/// character, who sees it, are told of the cast (0xB070 with the word 0x3000,
-/// no target, no action), its end (0xB071) and the buff (0xB0BD of the next
-/// instance, nothing behind it), as with 37 of 37 casts [V capture, peer
-/// vSRO]. The hero alone is told of the 52 MP it pays (0x3057 from 4).
-#[test]
-fn an_imbue_is_cast_at_once_and_its_mp_told_to_its_caster_alone() {
-    let (mut world, [a, b], hero, _) = imbuing(1000);
-    let mp = world.player(hero).unwrap().character.mp;
-    send(&mut world, a, imbue(124));
-    let sent = frames(&mut world, a);
-    let told = imbued(hero, 124, instance_of(&sent));
-    let started = ObjectActionResponse::Started { queue_len: 0 };
-    let paid = EntityBarsUpdate {
-        unique_id: hero,
-        source: 4,
-        flag: BARS_FLAG_MP,
-        hp: None,
-        mp: Some(mp - 52),
-        unknown16: None,
-        bad_status: None,
-        bad_status_levels: Vec::new(),
-    };
-    let started = [Packet::ObjectActionResponse(started)];
-    let paid = [Packet::EntityBarsUpdate(paid)];
-    let all = [&started[..], &told[..], &paid[..]].concat();
-    assert_eq!(sent, encoded(&all));
-    assert_eq!(frames(&mut world, b), encoded(&told));
-}
-
-/// FIRE A_01 while the hero attacks the Tiger Woman is answered `01 01` and
-/// cast at once, and the hero swings on: the vSRO server swung 726 ms after
-/// such a cast (`.` 0xb070.log:148) [V capture, peer vSRO].
-#[test]
-fn an_imbue_does_not_wait_behind_an_attack() {
-    let (mut world, [a, _], hero, tiger) = imbuing(1000);
-    send(&mut world, a, attack(tiger));
-    over(&mut world, a, 10);
-    send(&mut world, a, imbue(124));
-    let (mut answers, mut casts) = (vec![], vec![]);
-    for (step, packet) in over(&mut world, a, 80) {
-        match packet {
-            Packet::ObjectActionResponse(r) => answers.push(r),
-            Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
-                unknown, source, ..
-            }) if source == hero => casts.push((step, unknown)),
-            _ => {}
-        }
-    }
-    assert_eq!(answers, [ObjectActionResponse::Started { queue_len: 1 }]);
-    assert_eq!(casts[0], (0, 0x3000));
-    assert!(casts[1..].iter().any(|c| c.1 == 0x3002), "{casts:?}");
-}
-
-/// FIRE A_01 ends in the 151st step after its 0xB0BD, the first in which more
-/// than its 5000 ms ('dura') have passed, and by time alone: the hero's
-/// attack does not end it [V original server]. Who knows the hero is told
-/// (0xB072 of the buff's instance).
-#[test]
-fn an_imbue_ends_once_its_duration_has_passed() {
-    let (mut world, [a, b], _, tiger) = imbuing(1000);
-    send(&mut world, a, imbue(124));
-    let buff = instance_of(&frames(&mut world, a)) + 1;
-    send(&mut world, a, attack(tiger));
-    frames(&mut world, b);
-    let removed = BuffRemove {
-        buff_instance_ids: vec![buff],
-    };
-    assert_eq!(removals(&mut world, b, 200), [(151, removed.clone())]);
-    let removed = Packet::BuffRemove(removed).into_serialize();
-    assert!(frames(&mut world, a).contains(&removed));
-}
-
-/// FIRE A_01 again within its 5 s reuse (150 steps) is refused (0xB070
-/// `02 05 30`, 0xB074 `03 00 04 40`) and taken from then on; with less MP
-/// than its 52 it is refused (0xB070 `02 04 30`) [V original server].
-#[test]
-fn an_imbue_is_refused_for_its_cooldown_and_for_the_mp() {
-    let (mut world, [a, _], _, _) = imbuing(1000);
-    send(&mut world, a, imbue(124));
-    for _ in 0..149 {
-        world.step();
-    }
-    frames(&mut world, a);
-    send(&mut world, a, imbue(124));
-    let cooling = (0xB070, Bytes::from_static(&[2, 5, 0x30]));
-    let refused = (0xB074, Bytes::from_static(&[3, 0, 4, 0x40]));
-    assert_eq!(frames(&mut world, a), [cooling, refused.clone()]);
-    world.step();
-    frames(&mut world, a);
-    send(&mut world, a, imbue(124));
-    let taken = (0xB074, Bytes::from_static(&[1, 0]));
-    assert_eq!(frames(&mut world, a)[0], taken);
-    let (mut world, [a, _], _, _) = imbuing(51);
-    send(&mut world, a, imbue(124));
-    let no_mp = (0xB070, Bytes::from_static(&[2, 4, 0x30]));
-    assert_eq!(frames(&mut world, a), [no_mp, refused]);
-}
-
-/// While FIRE A_07 runs, FIRE A_01, of its GroupID and a lower level, is
-/// refused (0xB070 `02 0C 30`), and so is COLD A_01, of another GroupID, for
-/// the overlap bit FIRE holds [V original server]; once FIRE has ended, COLD
-/// is taken.
-#[test]
-fn an_imbue_is_refused_for_a_running_one_of_a_higher_level_or_its_bits() {
-    let (mut world, [a, _], _, _) = imbuing(1000);
-    send(&mut world, a, imbue(1375));
-    frames(&mut world, a);
-    let held = (0xB070, Bytes::from_static(&[2, 0x0C, 0x30]));
-    let refused = (0xB074, Bytes::from_static(&[3, 0, 4, 0x40]));
-    for skill in [124, 90] {
-        send(&mut world, a, imbue(skill));
-        let sent = frames(&mut world, a);
-        assert_eq!(sent, [held.clone(), refused.clone()], "{skill}");
-    }
-    for _ in 0..151 {
-        world.step();
-    }
-    frames(&mut world, a);
-    send(&mut world, a, imbue(90));
-    let taken = (0xB074, Bytes::from_static(&[1, 0]));
-    assert_eq!(frames(&mut world, a)[0], taken);
-}
-
-/// FIRE A_01 cast again as its first one runs out (its 5 s reuse is over a
-/// step before its 5 s 'dura') takes the first one's place, its GroupID's and
-/// level: who knows the hero is told of the cast, its end, the new buff and
-/// then the end of the old one (0xB072) [V original server], which does not
-/// end again.
-#[test]
-fn an_imbue_takes_the_place_of_a_running_one_of_its_group_and_level() {
-    let (mut world, [a, b], hero, _) = imbuing(1000);
-    send(&mut world, a, imbue(124));
-    let first = instance_of(&frames(&mut world, a)) + 1;
-    for _ in 0..150 {
-        world.step();
-    }
-    frames(&mut world, a);
-    frames(&mut world, b);
-    send(&mut world, a, imbue(124));
-    let sent = frames(&mut world, b);
-    let instance = instance_of(&sent);
-    let removed = |buff| BuffRemove {
-        buff_instance_ids: vec![buff],
-    };
-    let old = Packet::BuffRemove(removed(first));
-    let told = [&imbued(hero, 124, instance)[..], &[old][..]].concat();
-    assert_eq!(sent, encoded(&told));
-    assert_eq!(removals(&mut world, b, 200), [(151, removed(instance + 1))]);
-}
-
 /// The killed Mangnyang's body lies 150 steps (5 s); then the hero is told it
 /// is gone (0x3016), and it leaves the world. 420 to 510 steps (14 to 17 s)
 /// after its death, the monster of its row comes back under a new uid,
@@ -2538,10 +2216,14 @@ fn a_potion_is_used_and_other_uses_are_refused() {
     assert_eq!(frames(world, s), expected);
 }
 
-/// The quest item and the sword of the bench fixture's storage, as the user's
-/// itemdata types them (3/3/9/0, 3/1/6/2).
+/// The quest item and the sword of the bench fixture's storage and a pet's
+/// scroll, as the user's itemdata types them (3/3/9/0, 3/1/6/2, 3/2/1/1).
 fn storage_items(refdata: &mut RefData) {
-    for (id, tid) in [("5914", ["3", "3", "9", "0"]), ("71", ["3", "1", "6", "2"])] {
+    for (id, tid) in [
+        ("5914", ["3", "3", "9", "0"]),
+        ("71", ["3", "1", "6", "2"]),
+        ("7488", ["3", "2", "1", "1"]),
+    ] {
         let mut values = vec![(1, id)];
         values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
         refdata.add_items(&row(160, &values));
@@ -2550,7 +2232,8 @@ fn storage_items(refdata: &mut RefData) {
 
 /// At the warehouse, the account's storage comes as the vSRO server sends it:
 /// its gold (0x3047), its 150 slots with their items (0x3049), the end
-/// (0x3048). Asked again in the session, it is refused with `02 0E1C`, and not
+/// (0x3048). An item without an itemdata row (46560) is not sent, but reported.
+/// Asked again in the session, the storage is refused with `02 0E1C`, and not
 /// answered at all when the request's byte is 1 (A6).
 #[test]
 fn the_storage_is_opened_once_at_the_warehouse() {
@@ -2565,7 +2248,7 @@ fn the_storage_is_opened_once_at_the_warehouse() {
     };
     let stored = Storage {
         gold: 1234,
-        items: vec![one(0, 5914), one(1, 71)],
+        items: vec![one(0, 5914), one(1, 71), one(2, 46560), one(3, 7488)],
     };
     store.set_storage(account, stored);
     let store = Arc::new(store);
@@ -2573,6 +2256,7 @@ fn the_storage_is_opened_once_at_the_warehouse() {
     let (s, _) = enter(&mut shard);
     let world = &mut shard.0;
     frames(world, s);
+    world.take_events();
     let warehouse = uid_of(world, 2013);
     let open = |unknown| {
         Packet::StorageDataRequest(StorageDataRequest {
@@ -2590,7 +2274,15 @@ fn the_storage_is_opened_once_at_the_warehouse() {
     let section = parse_storage_items(&out[1].1, types.items()).expect("a storage section");
     assert!(section.stopped_at.is_none());
     let held: Vec<(u8, u32)> = section.items.iter().map(|i| (i.slot, i.ref_id)).collect();
-    assert_eq!((section.size, held), (150, vec![(0, 5914), (1, 71)]));
+    assert_eq!(
+        (section.size, held),
+        (150, vec![(0, 5914), (1, 71), (3, 7488)])
+    );
+    let unknown = Event::UnknownItem {
+        session: s,
+        ref_id: 46560,
+    };
+    assert_eq!(world.take_events(), [unknown]);
     let stack = &section.items[0].data;
     assert!(matches!(
         stack,
@@ -2608,6 +2300,9 @@ fn the_storage_is_opened_once_at_the_warehouse() {
 /// as the seven ref-shop tables hold it, reduced to the MP potion at tab 0,
 /// slot 5 for 60 gold (refshopgoods.txt:329, refpricepolicyofitem.txt:1062 of
 /// the user's data), and the MP potion's itemdata row (3/3/1/2, MaxStack 1000).
+/// In slot 0 it sells, as the stable does in the user's data, a pet's scroll
+/// (3/2/1/1, MaxStack 1) for 2,000,000 gold (refshopgoods.txt:372,
+/// refpricepolicyofitem.txt:930).
 fn potion_seller() -> RefData {
     let mut refdata = hero_model();
     let mut npc_row = vec![String::from("0"); 60];
@@ -2627,14 +2322,22 @@ fn potion_seller() -> RefData {
         160,
         &[&potion[..], &[(11, "1"), (12, "2"), (57, "1000")]].concat(),
     ));
+    let scroll = [(1, "7488"), (2, "ITEM_COS_P_FLUTE"), (9, "3"), (10, "2")];
+    refdata.add_items(&row(
+        160,
+        &[&scroll[..], &[(11, "1"), (12, "1"), (57, "1")]].concat(),
+    ));
     refdata.add_shops([
         "1\t15\t981\tGROUP_STORE_CH_POTION\tNPC_CH_POTION",
         "1\t15\tGROUP_STORE_CH_POTION\tSTORE_CH_POTION",
         "1\t15\tSTORE_CH_POTION\tSTORE_CH_POTION_GROUP1",
         "1\t15\t1\tSTORE_CH_POTION_TAB1\tSTORE_CH_POTION_GROUP1\tSN_STORE_CH_POTION_TAB1",
-        "1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_ITEM_ETC_MP_POTION_01\t5",
-        "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\tITEM_ETC_MP_POTION_01\t0\t0\t0",
-        "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\t1\t0\t60",
+        "1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_ITEM_ETC_MP_POTION_01\t5\r\n\
+         1\t15\tSTORE_CH_POTION_TAB1\tPACKAGE_ITEM_COS_P_FLUTE\t0",
+        "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\tITEM_ETC_MP_POTION_01\t0\t0\t0\r\n\
+         1\t15\tPACKAGE_ITEM_COS_P_FLUTE\tITEM_COS_P_FLUTE\t0\t0\t0",
+        "1\t15\tPACKAGE_ITEM_ETC_MP_POTION_01\t1\t0\t60\r\n\
+         1\t15\tPACKAGE_ITEM_COS_P_FLUTE\t1\t0\t2000000",
     ]);
     refdata
 }
@@ -2740,7 +2443,7 @@ fn an_open_store_holds_the_character() {
     assert_eq!(ask(world, turn())[0].0, 0xB021);
 
     assert_eq!(ask(world, open()), opened);
-    assert!(server::death::kill(world, uid));
+    assert!(server::kill(world, uid));
     assert_eq!(frames(world, s)[..1], closed);
     let buy = InventoryOperationRequest::Buy(StoreBuyRequest {
         tab: 0,
@@ -2749,4 +2452,73 @@ fn an_open_store_holds_the_character() {
         npc_unique_id: seller,
     });
     assert_eq!(ask(world, Packet::InventoryOperationRequest(buy)), []);
+}
+
+/// A pet's scroll, bought and never summoned, stays in the bag over a teleport
+/// and a new login, and its record is the scroll without a pet, as the client
+/// reads it. The server could not write that record, which ended the world for
+/// everybody at the buyer's next load.
+#[test]
+fn a_bought_pet_scroll_is_carried_through_a_teleport_and_a_new_login() {
+    let mut store = MemoryStore::default();
+    let buyer = Character {
+        gold: 2_000_000,
+        ..hero()
+    };
+    store.add_account("a", "a", vec![buyer]);
+    let store = Arc::new(store);
+    let mut shard = (World::seeded(store.clone(), potion_seller(), 19), store);
+    let (s, hero) = enter(&mut shard);
+    let world = &mut shard.0;
+    let seller = uid_of(world, 2005);
+    let open = TalkRequest {
+        unique_id: seller,
+        talk_flag: 0x01,
+    };
+    send(world, s, Packet::TalkRequest(open));
+    let buy = InventoryOperationRequest::Buy(StoreBuyRequest {
+        tab: 0,
+        slot: 0,
+        quantity: 1,
+        npc_unique_id: seller,
+    });
+    send(world, s, Packet::InventoryOperationRequest(buy));
+    let bought = Item {
+        slot: 13,
+        ref_id: 7488,
+        count: 1,
+    };
+    let buyer = &world.player(hero).unwrap().character;
+    assert_eq!((buyer.gold, &buyer.bag), (0, &vec![bought]));
+
+    let here = buyer.position;
+    assert!(server::start_teleport(world, hero, here));
+    frames(world, s);
+    world.receive(s, 0x34B6, Bytes::new());
+    let loaded = frames(world, s);
+    let (_, record) = loaded.iter().find(|f| f.0 == 0x3013).expect("a record");
+    let info = parse_character_info(record, None, potion_seller().items());
+    assert!(info.fully_parsed, "failed at {:?}", info.failed_stage);
+    let carried: Vec<(u8, u32, ItemTypeData)> = info
+        .inventory
+        .expect("the record's inventory")
+        .into_iter()
+        .map(|item| (item.slot, item.ref_id, item.data))
+        .collect();
+    let no_pet = ItemTypeData::CosPet {
+        state: COS_STATE_NEVER_SUMMONED,
+        cos_ref_id: None,
+        name: None,
+        rent_seconds: None,
+        unk: None,
+    };
+    assert_eq!(carried, vec![(13, 7488, no_pet)]);
+
+    world.disconnect(s);
+    for changes in world.take_commits() {
+        shard.1.commit(&changes).unwrap();
+    }
+    let (_, again) = enter(&mut shard);
+    let bag = &shard.0.player(again).unwrap().character.bag;
+    assert_eq!(bag, &vec![bought]);
 }

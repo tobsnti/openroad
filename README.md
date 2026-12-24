@@ -292,7 +292,7 @@ and not tracked by git** — `make setup` creates it by copying
 
 Key options include:
 - `network_settings.enabled` to toggle networking.
-- `network_settings.packet_dump` (default `true`) to append every received packet to `packet_dump/<opcode>.log` (one `<timestamp> <hex> <E|P>` line per packet; the third column is the frame's wire encryption bit) for offline re-analysis.
+- `network_settings.packet_dump` (default `true`) to append every received packet to `packet_dump/<opcode>.log` and every sent one to `packet_dump/c2s/<opcode>.log` (one `<timestamp> <hex> <E|P>` line per packet; the third column is the frame's wire encryption bit) for offline re-analysis. The two logins (`0x6102`, `0x6103`) carry the account password, so their line holds `-` instead of the body.
 - `scenes.startup` to select the default scene.
 - `window_settings` for size, mode, and monitor. This is the single authority for the window: the in-game Video option can flip windowed/fullscreen for the running session, and that flip is deliberately not persisted, so every launch starts from `config.yaml`'s mode. The resolution chosen in the Video pane *is* persisted (`user_settings.yaml`) and outranks the configured size at the next launch, unless it happens to be the shipped default 1920x1080 — see `docs/formats/sroptionset.md`. `mode` is one of `Windowed`, `BorderlessFullscreen` or `Fullscreen`, and `monitor` (`Primary` or `Current`) is the one a fullscreen mode targets — set it to `Current` to land on whichever monitor the window opens on. `RESOLUTION=WxH` overrides the configured size for one run.
 - `dev_tools` (default `false`) to enable the egui world/resource inspectors and the Bevy Remote Protocol server (needed by `bevy_brp_mcp`); costs significant FPS.
