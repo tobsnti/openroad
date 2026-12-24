@@ -129,18 +129,33 @@ pub(crate) fn enter(world: &mut World, name: &str) -> (SessionId, u32) {
 /// [`enter`] up to where the client loads the world: it was sent the
 /// character's record and has not answered 0x3012 yet.
 pub(crate) fn loading(world: &mut World, name: &str) -> SessionId {
+    let session = choosing(world, name);
+    join(world, session, name);
+    session
+}
+
+/// [`loading`] up to where the client was sent the characters of the account
+/// `name`.
+pub(crate) fn choosing(world: &mut World, name: &str) -> SessionId {
+    let ticket = ticket(world, name);
+    let session = log_in(world, ticket, name);
+    world.receive(session, 0x7007, Bytes::from_static(&[0x02]));
+    session
+}
+
+pub(crate) fn join(world: &mut World, session: SessionId, name: &str) {
+    let character_name = name.to_owned();
+    send(world, session, CharacterJoinRequest { character_name });
+}
+
+/// The ticket the gateway would give out for the account `name`.
+pub(crate) fn ticket(world: &mut World, name: &str) -> u32 {
     let (question, account) = ask_account(name);
     world.act(|world| world.ask(question));
     let account = account.try_recv().expect("the world has its store");
     let (account, _) = account.expect("an account of the character's name");
-    let token = world.admit(account, name);
-    let session = log_in(world, token.expect("the account has no session"), name);
-    world.receive(session, 0x7007, Bytes::from_static(&[0x02]));
-    let join = CharacterJoinRequest {
-        character_name: name.to_owned(),
-    };
-    send(world, session, join);
-    session
+    let ticket = world.admit(account, name);
+    ticket.expect("the account has no session")
 }
 
 /// A client that has sent its login with `token` as `name`.

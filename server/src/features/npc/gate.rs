@@ -3,20 +3,10 @@
 //! layout [V original handler].
 
 use bytes::{BufMut, BytesMut};
-use packets::agent::prelude::{CloseTalkResponse, SelectEntityResponse, TalkResponse};
-use packets::Packet;
+use packets::agent::prelude::SelectEntityResponse;
 
 use crate::placed::{services, Gate};
 use crate::world::World;
-
-/// The code the vSRO server refused a talk at the Jangan gate with, option 1,
-/// 4 of 4 [V capture, peer vSRO]. No talk at a building was ever accepted, so
-/// every talk is refused; one about an offered option is [U].
-const TALK_REFUSED: u16 = 3;
-
-/// The code the vSRO server answered closing a talk at the Jangan gate with,
-/// 6 of 8 [V capture, peer vSRO]; when it answered `01` instead is [U].
-const NOT_TALKING: u16 = 0x1C0D;
 
 /// The teleport gates whose selection the original client reads with more
 /// fields, picked by codename [V original handler]; what to send for them is
@@ -53,14 +43,4 @@ pub(crate) fn selection(world: &World, uid: u32, gate: &Gate) -> Option<SelectEn
         unique_id: uid,
         tail: tail.freeze(),
     })
-}
-
-/// A talk at a gate building is refused ([`TALK_REFUSED`]).
-pub(crate) fn talk_refusal() -> TalkResponse {
-    TalkResponse::Failure(TALK_REFUSED)
-}
-
-/// Closing a talk at a gate building is answered [`NOT_TALKING`].
-pub(crate) fn close_answer() -> Packet {
-    Packet::CloseTalkResponse(CloseTalkResponse::Failure(NOT_TALKING))
 }
