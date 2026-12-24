@@ -126,8 +126,17 @@ fn is_change((opcode, body): &(u16, Vec<u8>)) -> bool {
     *opcode == 0x3864 && body[0] == 6
 }
 
+/// The handler did not act on the request.
 fn not_handled(session: SessionId, opcode: u16, len: usize) -> Event {
-    let reason = Reason::NotHandled;
+    rejected(session, opcode, len, Reason::NotHandled)
+}
+
+/// The state of the character forbids the request ([`crate::filter`]).
+fn forbidden(session: SessionId, opcode: u16, len: usize) -> Event {
+    rejected(session, opcode, len, Reason::Forbidden)
+}
+
+fn rejected(session: SessionId, opcode: u16, len: usize, reason: Reason) -> Event {
     Event::Rejected {
         session,
         opcode,
