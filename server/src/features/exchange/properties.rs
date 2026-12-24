@@ -16,7 +16,8 @@ use proptest::test_runner::{Config, RngSeed, TestRunner};
 use crate::features::combat::api::kill;
 use crate::features::inventory::api::{settle, Offer, DEAL_IMPOSSIBLE, NOTHING_OFFERED};
 use crate::features::testing::scene::{item, itemdata, BLADE, BOLTS, POTION, TRADE_GOOD};
-use crate::features::testing::{character, enter, frames, shard, steps, teleport};
+use crate::features::testing::{character, enter, frames, item_log, shard, steps, teleport};
+use crate::persist::rows::{Row, Value};
 use crate::store::{Character, Item, BAG_START};
 use crate::world::{SessionId, World};
 
@@ -276,17 +277,18 @@ fn held(slot: u8, shown: &InventoryItem) -> Item {
 /// Three clients do 100 things in any order. After each, all gold and all items
 /// are there once, each item under its serial number; a bag and its gold are as
 /// before, or, for whom the trade completed, as its window showed it. Every
-/// request of a trade is answered.
+/// request of a trade is answered. In the end the item log has what the trades
+/// moved, and nothing else.
 #[test]
 fn trades_make_and_lose_nothing_whatever_the_clients_do() {
     let cast = ["Ada", "Bela", "Cleo"].map(|name| character(name, 969.0, 1419.0));
     let (world, entered) = shard(itemdata(), |_| {}, cast.to_vec());
     let clients: Vec<Client> = entered.into_iter().map(Client::new).collect();
-    let table = RefCell::new((world, clients));
+    let table = RefCell::new((world, clients, Vec::new()));
     let (completed, called_off) = (Cell::new(0), Cell::new(0));
     let start = (trader("Ada"), trader("Bela"), trader("Cleo"));
     holds((start, vec(act(), 100)), |((ada, bela, cleo), acts)| {
-        let (world, clients) = &mut *table.borrow_mut();
+        let (world, clients, moved) = &mut *table.borrow_mut();
         for client in clients.iter() {
             world.receive(client.session, 0x7084, Bytes::new());
         }
@@ -346,6 +348,12 @@ fn trades_make_and_lose_nothing_whatever_the_clients_do() {
                 prop_assert_eq!(after.gold, gold);
                 prop_assert_eq!(after.bag.len(), by_slot(&after.bag).len());
             }
+            let traders = before.iter().zip(&read);
+            let traders = traders.filter_map(|(c, (_, trade))| Some((c, &trade.as_ref()?.0)));
+            if let [(a, from_a), (b, from_b)] = traders.collect::<Vec<_>>()[..] {
+                moved.extend(lines(a, b, from_a));
+                moved.extend(lines(b, a, from_b));
+            }
             if let Some((opcode @ (0x7034 | 0x7082..=0x7084), _)) = request {
                 let answers = read[who].0.iter().filter(|op| **op == opcode + 0x4000);
                 prop_assert_eq!(answers.count(), 1);
@@ -362,6 +370,34 @@ fn trades_make_and_lose_nothing_whatever_the_clients_do() {
         completed > 1000 && called_off > 1000,
         "{completed} trades completed, {called_off} called off"
     );
+    let (world, _, mut moved) = table.into_inner();
+    let mut log = item_log(world);
+    log.sort_unstable();
+    moved.sort_unstable();
+    let differ = log.iter().zip(&moved).find(|(line, moved)| line != moved);
+    assert_eq!((log.len(), differ), (moved.len(), None));
+}
+
+/// The lines of the item log for what `giver` gave to `taker`, as
+/// [`item_log`] has them: one for each of the two.
+fn lines(giver: &Character, taker: &Character, gives: &Offer) -> Vec<Row> {
+    let line = |operation: u64, whose: &Character, other: &Character, what: [u64; 3]| {
+        let whose = [operation, whose.id.into(), other.id.into()];
+        whose.into_iter().chain(what).map(Value::from).collect()
+    };
+    let items = gives.items.iter().map(|shown| {
+        let item = giver.bag.iter().find(|item| item.slot == shown.slot);
+        let item = item.expect("it was offered");
+        (57, [item.serial, item.ref_id.into(), item.count.into()])
+    });
+    let gold = (gives.gold > 0).then_some((59, [0, 0, gives.gold]));
+    let lines = items.chain(gold).flat_map(|(operation, what)| {
+        [
+            line(operation, giver, taker, what),
+            line(operation + 1, taker, giver, what),
+        ]
+    });
+    lines.collect()
 }
 
 /// Serial number, ref and count of items, by the number.

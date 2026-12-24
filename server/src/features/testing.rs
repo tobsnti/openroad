@@ -12,6 +12,8 @@ use packets::Packet;
 
 use super::npc::api::start_teleport;
 use crate::persist::ask_account;
+use crate::persist::rows::Row;
+use crate::persist::tables::ITEM_LOG;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::{Character, Item, MemoryStore, Position};
@@ -198,6 +200,13 @@ pub(crate) fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
 pub(crate) fn unnumbered(items: &[Item]) -> Vec<Item> {
     let items = items.iter();
     items.map(|item| Item { serial: 0, ..*item }).collect()
+}
+
+/// The lines of the item log, each without its change set and its place in it.
+/// The store goes with them, so this is the end of `world`.
+pub(crate) fn item_log(mut world: World) -> Vec<Row> {
+    let lines = world.take_store().read(&ITEM_LOG, &[]).unwrap();
+    lines.into_iter().map(|line| line[2..].to_vec()).collect()
 }
 
 /// `n` steps go by.

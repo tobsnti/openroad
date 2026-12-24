@@ -514,7 +514,8 @@ const POTIONS: Item = Item {
 
 /// The same with trades: the twins trade a stack of potions and 100 gold back
 /// and forth. Ada starts with both, so she has the potions again after an even
-/// number of change sets, one for each trade, and with them all her gold.
+/// number of change sets, one for each trade, and with them all her gold. The
+/// item log has both the potions and the gold given and got in each.
 #[test]
 #[ignore = "needs a database: make gate db"]
 fn a_killed_server_leaves_whole_trades() {
@@ -538,6 +539,8 @@ fn a_killed_server_leaves_whole_trades() {
             _ => [(Vec::new(), 900), (vec![POTIONS], 1100)],
         };
         assert_eq!(held, expected);
+        let lines = store.read(&ITEM_LOG, &[]).unwrap().len();
+        assert_eq!(lines as u64, 4 * trades);
     };
     kill_at_work(&mut scratch, store, "the_traders_that_are_killed", whole);
 }

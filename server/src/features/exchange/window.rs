@@ -16,7 +16,7 @@ use packets::Packet;
 use super::state::{Side, Trades, WRONG_STEP};
 use super::{asked, end, tell, tell_both, CALLED_OFF};
 use crate::features::inventory::api::{
-    hand_over, operation, DEAL_IMPOSSIBLE, NOTHING_OFFERED, NOTHING_THERE, NO_SUCH_SLOT,
+    hand_over, operation, Deed, DEAL_IMPOSSIBLE, NOTHING_OFFERED, NOTHING_THERE, NO_SUCH_SLOT,
 };
 use crate::held::held_item;
 use crate::registrar::{Phases, Registrar};
@@ -40,6 +40,13 @@ const MOST_GOLD: i64 = 1_000_000_000;
 const NO_TRADE: u16 = 0x181B;
 const NO_GOLD: u16 = 0x1829;
 const NOT_TRADABLE: u16 = 0x183A;
+
+/// A trade in the item log [F OpenVSRO, 3fd41c714]; which of the two for gold is
+/// whose is [U]. The original writes those only for an amount below 0, so never.
+const TRADE: Deed = Deed {
+    item: (57, 58),
+    gold: (59, 60),
+};
 
 type Operation = Result<InventoryOperationResult, u16>;
 
@@ -132,7 +139,7 @@ fn agree(world: &mut World, session: SessionId, _: ExchangeApproveRequest) -> Re
 fn complete(world: &mut World, uid: u32) -> Result<[u32; 2], u16> {
     let (side, partner) = sides(world, uid)?;
     let traders = [side, partner].map(|side| (side.uid, side.offer().clone()));
-    hand_over(world, &traders)?;
+    hand_over(world, TRADE, &traders)?;
     world.state_mut::<Trades>().close(uid);
     Ok(traders.map(|(uid, _)| uid))
 }

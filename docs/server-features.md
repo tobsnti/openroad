@@ -162,10 +162,11 @@ all its timers, or the end of one session with what `on_leave` does.
   is only offered stays with its owner until the action that hands it over.
 - The storage of the account that plays a character is `world.storage(uid)`, and it is changed
   through `world.storage_mut(uid)`.
-- What passes from one character to another goes into the item log too, a line for each side:
-  `world.log_item(57, (giver, taker), &mut item)`, `world.log_item(58, (taker, giver), &mut item)`,
-  and `world.log_gold` likewise. The number is the original's for the deed. The lines are written
-  in the change set of the action.
+- What passes from one character to another goes into the item log too, a line for each side,
+  in the change set of the action. `inventory::api::hand_over` does it for a deal between two
+  characters: it moves items and gold and writes the lines under the original's numbers, which
+  the module gives it as a `Deed`. For anything else there are
+  `world.log_item(number, (giver, taker), &mut item)` and `world.log_gold`.
 - A character's place, HP and MP are no reason to write. They go along with the next change
   that is, when the character leaves, and once a minute.
 - What a module keeps, such as a party, a countdown or an open question, ends with the process,

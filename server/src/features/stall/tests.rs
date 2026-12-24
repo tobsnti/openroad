@@ -9,7 +9,10 @@ use packets::agent::stall::{StallCreateRequest, StallTalkRequest};
 use super::state::Stalls;
 use crate::features::combat::api::kill;
 use crate::features::testing::scene::{item, itemdata, with_bag, Scene, BLADE, POTION, TRADE_GOOD};
-use crate::features::testing::{character, enter, frames, send, shard, teleport, unnumbered};
+use crate::features::testing::{
+    character, enter, frames, item_log, send, shard, teleport, unnumbered,
+};
+use crate::persist::rows::Value;
 use crate::store::{Character, Item};
 use crate::world::{Event, Reason, SessionId, World};
 
@@ -111,6 +114,15 @@ fn a_stall_from_its_opening_to_its_end() {
     assert_eq!(ada.gold, 1120);
     let left: Vec<u8> = ada.bag.iter().map(|item: &Item| item.slot).collect();
     assert_eq!(left, [13, 15, 16]);
+    // The potions are Ada's second item, and she is the first character.
+    let lines = [
+        [0x50, 2, 1, 0, 0, 120],
+        [0x50, 1, 2, 0, 0, 120],
+        [0x4B, 1, 2, 2, POTION, 5],
+        [0x4D, 2, 1, 2, POTION, 5],
+    ];
+    let lines = lines.map(|line| line.map(Value::from).to_vec());
+    assert_eq!(item_log(scene.world), lines);
 }
 
 /// What an owner may not do, and the codes for it.

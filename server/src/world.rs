@@ -995,7 +995,6 @@ impl World {
     /// characters to the second or the other way: `operation` is the original's
     /// number of the deed, which the first one did. The line is written with
     /// what the action changes. A new item gets its serial number here.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the trade is next"))]
     pub(crate) fn log_item(&mut self, operation: u8, who: (u32, u32), item: &mut Item) {
         self.saving.number(item);
         let what = (item.serial, item.ref_id, item.count.into());
@@ -1003,7 +1002,6 @@ impl World {
     }
 
     /// [`World::log_item`] for gold.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the trade is next"))]
     pub(crate) fn log_gold(&mut self, operation: u8, who: (u32, u32), gold: u64) {
         self.log_passed(operation, who, (0, 0, gold));
     }

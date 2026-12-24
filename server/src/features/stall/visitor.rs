@@ -10,7 +10,7 @@ use packets::Packet;
 use super::state::Stalls;
 use super::{is_busy, listing, rows, tell_everyone_at, BUSY, SHOWN};
 use crate::features::combat::api::break_off;
-use crate::features::inventory::api::{hand_over, Offer};
+use crate::features::inventory::api::{hand_over, Deed, Offer};
 use crate::registrar::{Phases, Registrar};
 use crate::walk::distance;
 use crate::world::{Reason, SessionId, World};
@@ -24,6 +24,13 @@ pub(super) fn register(r: &mut Registrar) {
 /// How far from its owner a stall is entered. Nobody looks at the distance
 /// again after that.
 const REACH: f32 = 100.0;
+
+/// A sale in the item log [F OpenVSRO, 3fd41c714]. The original has one number
+/// for gold, and writes it only above 100,000.
+const SALE: Deed = Deed {
+    item: (0x4B, 0x4D),
+    gold: (0x50, 0x50),
+};
 
 // The codes of `{2, code}`; most are named after the client's text keys for
 // them.
@@ -179,7 +186,7 @@ fn sell(world: &mut World, uid: u32, slot: u8) -> Result<u32, u16> {
         items: vec![ware.item],
         ..Offer::default()
     };
-    hand_over(world, &[(uid, pays), (owner, gives)]).map_err(|_| NOT_BOUGHT)?;
+    hand_over(world, SALE, &[(uid, pays), (owner, gives)]).map_err(|_| NOT_BOUGHT)?;
     let stall = world.state_mut::<Stalls>().of_mut(owner);
     stall.expect("it is visited").sold(slot);
     Ok(owner)

@@ -22,10 +22,23 @@ pub(crate) struct Offer {
     pub gold: u64,
 }
 
+/// What a deal is in the item log: the original's numbers for who gives and for
+/// who gets.
+#[derive(Clone, Copy)]
+pub(crate) struct Deed {
+    pub item: (u8, u8),
+    pub gold: (u8, u8),
+}
+
 /// Each of the two characters gets what the other offers for its own, or
-/// nothing changes. Whose gold is another now is told how much it has; that
-/// who paid and got the same is not told is [U].
-pub(crate) fn hand_over(world: &mut World, parties: &[(u32, Offer); 2]) -> Result<(), u16> {
+/// nothing changes. What changes hands goes into the item log as `deed`. Whose
+/// gold is another now is told how much it has; that who paid and got the same
+/// is not told is [U].
+pub(crate) fn hand_over(
+    world: &mut World,
+    deed: Deed,
+    parties: &[(u32, Offer); 2],
+) -> Result<(), u16> {
     let [(a, from_a), (b, from_b)] = parties;
     let (Some(one), Some(other)) = (world.player(*a), world.player(*b)) else {
         return Err(DEAL_IMPOSSIBLE);
@@ -45,7 +58,21 @@ pub(crate) fn hand_over(world: &mut World, parties: &[(u32, Offer); 2]) -> Resul
             }
         }
     }
+    log(world, deed, (*a, *b), from_a);
+    log(world, deed, (*b, *a), from_b);
     Ok(())
+}
+
+/// Writes into the item log what `giver` gave to `taker`.
+fn log(world: &mut World, deed: Deed, (giver, taker): (u32, u32), gives: &Offer) {
+    for mut item in gives.items.iter().copied() {
+        world.log_item(deed.item.0, (giver, taker), &mut item);
+        world.log_item(deed.item.1, (taker, giver), &mut item);
+    }
+    if gives.gold > 0 {
+        world.log_gold(deed.gold.0, (giver, taker), gives.gold);
+        world.log_gold(deed.gold.1, (taker, giver), gives.gold);
+    }
 }
 
 /// The part of a character a deal changes.
