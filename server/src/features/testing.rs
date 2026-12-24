@@ -7,6 +7,7 @@ pub(crate) mod scene;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use packets::agent::entity_spawn::{parse_single_spawn, SpawnedEntity};
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyCharacter};
 use packets::Packet;
 
@@ -226,6 +227,22 @@ pub(crate) fn wire(packet: impl Into<Packet>) -> (u16, Vec<u8>) {
 
 pub(crate) fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
     frames.iter().map(|f| f.0).collect()
+}
+
+/// A frame's body that opens with the unique id `uid`.
+pub(crate) fn of(uid: u32, rest: &[u8]) -> Vec<u8> {
+    [&uid.to_le_bytes()[..], rest].concat()
+}
+
+/// The last record (0x3015) of `uid` the client of `session` was sent since the
+/// last call of [`frames`].
+pub(crate) fn record(world: &mut World, session: SessionId, uid: u32) -> SpawnedEntity {
+    let seen = frames(world, session).into_iter();
+    let tables = world.refdata().spawn_tables();
+    let records = seen.filter(|(opcode, _)| *opcode == 0x3015);
+    let mut records = records.map(|(_, body)| parse_single_spawn(&body, &tables).unwrap().0);
+    let record = records.rfind(|shown| shown.unique_id == uid);
+    record.expect("the client is shown it")
 }
 
 /// `items` without their serial numbers: what they are, not which.

@@ -8,9 +8,9 @@ use packets::agent::ingame::{
     ObjectActionRequest, BODY_STATE_UNTOUCHABLE,
 };
 
-use crate::features::combat::api::{kill, strike};
+use crate::features::combat::api::{engage, kill, strike};
 use crate::features::testing::fight::lair;
-use crate::features::testing::{character, frames, opcodes, send, shard, steps, teleport};
+use crate::features::testing::{character, frames, of, opcodes, send, shard, steps, teleport};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{Event, Phase, Reason, SessionId, World};
@@ -43,11 +43,6 @@ fn entered_with(hp: u32) -> (World, SessionId, SessionId, u32) {
     (world, a, b, uid)
 }
 
-/// A body that opens with `uid`.
-fn of(uid: u32, rest: &[u8]) -> Vec<u8> {
-    [&uid.to_le_bytes()[..], rest].concat()
-}
-
 /// Hero dies as the vSRO server's characters died (2026-08-12 13:58:23,
 /// `packet_dump/0x3011.log:4`, `0x30bf.log:90-91`, `0x3057.log:278`,
 /// `0x30d2.log:4`): cause 4, combat state 0, life state 2, HP 0 and the empty
@@ -55,6 +50,10 @@ fn of(uid: u32, rest: &[u8]) -> Vec<u8> {
 #[test]
 fn a_killed_character_dies_as_on_the_vsro_server() {
     let (mut world, a, b, hero) = entered();
+    engage(&mut world, hero);
+    for session in [a, b] {
+        assert_eq!(frames(&mut world, session), [(0x30BF, of(hero, &[8, 1]))]);
+    }
     assert!(kill(&mut world, hero));
     let states = [(0x30BF, of(hero, &[8, 0])), (0x30BF, of(hero, &[0, 2]))];
     let died = [
@@ -91,11 +90,11 @@ fn a_monsters_blow_costs_exp_and_a_level() {
     strike(&mut world, mob, hero, bite);
     let seen = frames(&mut world, s);
     let codes = [
-        0xB070, 0x3056, 0x303D, 0x3011, 0x30BF, 0x30BF, 0x3057, 0x30D2,
+        0xB070, 0x30BF, 0x3056, 0x303D, 0x3011, 0x30BF, 0x30BF, 0x3057, 0x30D2,
     ];
     assert_eq!(opcodes(&seen), codes);
     let lost = [&(-3_235_i64).to_le_bytes()[..], &[0; 9]].concat();
-    assert_eq!(seen[1].1, of(hero, &lost));
+    assert_eq!(seen[2].1, of(hero, &lost));
     let c = &world.player(hero).unwrap().character;
     assert_eq!((c.level, c.max_level, c.exp), (16, 17, 124_640));
 }

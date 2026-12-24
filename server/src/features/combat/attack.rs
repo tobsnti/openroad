@@ -35,6 +35,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::damage::{self, Dice};
+use super::stance;
 use super::wear::{self, Hits};
 use crate::casting;
 use crate::features::buff::api as buff;
@@ -525,13 +526,14 @@ fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (Damag
     (damage, dealt)
 }
 
-/// After `uid`'s hits `dealt` damage to `target`: who has the monster selected
-/// is told its HP (0x3057), who sees it its death (0x30BF) if it died of them,
-/// the modules either way, and `uid` pays the MP of `skill`
+/// After `uid`'s hits `dealt` damage to `target`: `uid` is in a fight, who has
+/// the monster selected is told its HP (0x3057), who sees it its death (0x30BF)
+/// if it died of them, the modules either way, and `uid` pays the MP of `skill`
 /// ([`casting::pay`]). The original sends 0x3057 only when the monster's HP, MP
 /// or state changed since the last one [V original server]; a monster here has
 /// only HP so far.
 fn landed(world: &mut World, uid: u32, target: u32, skill: &AttackSkill, dealt: u32) {
+    stance::engage(world, uid);
     let hp = world.monster(target).map_or(0, |m| m.hp);
     if dealt > 0 {
         let bars = EntityBarsUpdate {

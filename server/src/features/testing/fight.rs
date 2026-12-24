@@ -4,7 +4,7 @@
 use packets::agent::ingame::{ActionCommand, ActionTarget, ObjectActionRequest};
 use packets::Packet;
 
-use super::{frames, opcodes, row, send, shard};
+use super::{frames, of, row, send, shard};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -123,7 +123,7 @@ pub(crate) fn until_dead(world: &mut World, session: SessionId, mob: u32) -> Vec
     for _ in 0..10 * 39 {
         world.step();
         let seen = frames(world, session);
-        if opcodes(&seen).contains(&0x30BF) {
+        if seen.contains(&(0x30BF, of(mob, &[0, 2]))) {
             return seen;
         }
     }

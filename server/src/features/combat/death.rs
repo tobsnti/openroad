@@ -20,11 +20,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use packets::agent::ingame::{
     CharacterDied, EntityBarsUpdate, EntityStateUpdate, GetUpRequest, ObjectActionResponse,
     StateBoard, BARS_FLAG_HP, BARS_SOURCE_DAMAGE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE,
-    LIFE_STATE_ALIVE, LIFE_STATE_DEAD, STATE_KIND_BODY, STATE_KIND_COMBAT, STATE_KIND_LIFE,
+    LIFE_STATE_ALIVE, LIFE_STATE_DEAD, STATE_KIND_BODY, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
-use super::{attack, recovery};
+use super::{attack, recovery, stance};
 use crate::features::travel::api as travel;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
@@ -70,7 +70,7 @@ const CAUSE: u8 = 4;
 /// How long a risen character stays untouchable: 6.2 s.
 const UNTOUCHABLE_STEPS: u64 = 62 * STEPS_PER_SECOND / 10;
 
-fn state(uid: u32, kind: u8, value: u8) -> Packet {
+pub(super) fn state(uid: u32, kind: u8, value: u8) -> Packet {
     Packet::EntityStateUpdate(EntityStateUpdate {
         unique_id: uid,
         kind,
@@ -91,7 +91,7 @@ pub(crate) fn attackable(world: &World, uid: u32) -> bool {
 /// Player `uid`, in the game and alive, dies. It keeps where it died
 /// (kind 5 of 0x705A): the original writes that point [V original server];
 /// that the death does it, before 0x3011, is [U]. Its client is sent 0x3011,
-/// whoever sees the character its combat state 0 and life state 2, and its
+/// whoever sees the character the end of its fight and life state 2, and its
 /// client the end of what it did (0xB074 `02 00`), HP 0 (0x3057) and the empty
 /// state board, in the vSRO server's order
 /// (2026-08-12 13:58:23; the board came 0.05 to 0.22 s after the rest, 7 of
@@ -118,8 +118,8 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     world.interrupt(uid);
     let died = CharacterDied { death_cause: CAUSE };
     world.send(session, Packet::CharacterDied(died));
+    stance::end(world, uid);
     let observers = world.observers(uid);
-    world.broadcast(&observers, state(uid, STATE_KIND_COMBAT, 0));
     world.broadcast(&observers, state(uid, STATE_KIND_LIFE, LIFE_STATE_DEAD));
     if acting {
         let ended = ObjectActionResponse::Ended { queue_len: 0 };
