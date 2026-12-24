@@ -886,6 +886,16 @@ mod tests {
         assert_eq!(hp.collect::<Vec<_>>(), [1, 2, 1, 20, 100, 4, 30, 1]);
     }
 
+    /// The speeds of the bench characters' model come from the user's table.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
+    fn the_users_player_speeds() {
+        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
+        let data = RefData::load(Path::new(&dir)).unwrap();
+        let speeds = data.character(1907).map(|c| (c.walk_speed, c.run_speed));
+        assert_eq!(speeds, Some((16.0, 50.0)));
+    }
+
     /// What killing the bench's monsters gives, as the user's data says:
     /// MOB_CH_MANGNYANG 24 (characterdata_5000.txt:27), MOB_CH_YEOHA 235
     /// (:37), MOB_CH_TIGERWOMAN 451200 (:48).
