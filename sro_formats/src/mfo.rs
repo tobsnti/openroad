@@ -3,10 +3,7 @@ use std::io::Cursor;
 
 use bytes::Buf;
 
-use crate::assets::read_str_and_jump;
-
-mod loader;
-pub use loader::{MFOLoader, MfoAsset};
+use crate::strings::read_str_and_jump;
 
 /// Signature (12) + width/height + four shorts = 24 bytes before the bitmap.
 pub const MFO_HEADER_LEN: usize = 24;

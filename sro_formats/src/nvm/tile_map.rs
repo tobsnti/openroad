@@ -1,5 +1,5 @@
-use bevy::math::Vec2;
 use bytes::Buf;
+use glam::Vec2;
 use std::io::Cursor;
 
 const TILE_MAP_SIZE: usize = 96 * 96;
@@ -33,7 +33,7 @@ impl TileMap {
     /// blocked. `None` if the position is outside the 96x96 grid.
     ///
     /// Independent of the quad cells, and known to agree with them exactly (see
-    /// [`NavCellQuadList`](crate::assets::nvm::nav_cell_quad::NavCellQuadList)),
+    /// [`NavCellQuadList`](crate::nvm::nav_cell_quad::NavCellQuadList)),
     /// which makes it a useful cross-check on the region-local coordinate
     /// mapping: the two can only disagree if the position handed in is wrong.
     pub fn blocked_at(&self, local: Vec2) -> Option<bool> {

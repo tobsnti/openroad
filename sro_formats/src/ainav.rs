@@ -12,13 +12,10 @@
 //! Parsing is EOF-exact by construction: trailing bytes are an error, which
 //! is how the corpus probe proves the layout.
 
-use bevy::math::Vec3;
+use glam::Vec3;
 use thiserror::Error;
 
-use crate::util::binread::{BinReadError, Cur};
-
-mod loader;
-pub use loader::{AinavAsset, AinavLoader};
+use crate::binread::{BinReadError, Cur};
 
 #[derive(Error, Debug)]
 pub enum AinavError {

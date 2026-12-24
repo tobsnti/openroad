@@ -1,8 +1,8 @@
-use crate::assets::nvm::edge_direction::EdgeDirection;
-use crate::assets::nvm::nav_mesh_edge_flag::NavMeshEdgeFlag;
-use crate::util::buf_ext::BufExt;
-use bevy::prelude::Vec2;
+use crate::buf_ext::BufExt;
+use crate::nvm::edge_direction::EdgeDirection;
+use crate::nvm::nav_mesh_edge_flag::NavMeshEdgeFlag;
 use bytes::Buf;
+use glam::Vec2;
 use std::io::Cursor;
 
 #[derive(Clone)]

@@ -11,9 +11,8 @@ const HEIGHT_MAP_STEP: f32 = 20.0;
 pub struct HeightMap(Vec<f32>);
 
 impl HeightMap {
-    /// A region whose terrain sits at a single height everywhere. Test-only:
-    /// real height maps come from the `.nvm` byte stream.
-    #[cfg(test)]
+    /// A region whose terrain sits at a single height everywhere, for tests
+    /// here and in the client; real height maps come from the `.nvm` byte stream.
     pub fn flat(height: f32) -> Self {
         Self(vec![height; HEIGHT_MAP_SIZE])
     }

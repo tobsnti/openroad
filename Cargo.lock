@@ -8743,6 +8743,7 @@ dependencies = [
  "bytes",
  "encoding_rs",
  "glam 0.33.12",
+ "sro_textdata",
  "thiserror 1.0.69",
  "unidecode",
 ]

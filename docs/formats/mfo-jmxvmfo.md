@@ -2,7 +2,7 @@
 
 Which world regions exist: a 65,536-bit bitmask, one bit per region id.
 
-Layout derived from openroad's parser (`client/src/assets/mfo.rs`,
+Layout derived from openroad's parser (`sro_formats/src/mfo.rs`,
 `MFO_HEADER_LEN = 24`) and confirmed against all three corpus files below.
 Upstream reference: `SilkroadDoc.wiki/JMXVMFO` —
 https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVMFO

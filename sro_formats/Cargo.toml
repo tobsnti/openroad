@@ -15,5 +15,7 @@ encoding_rs = "0.8"
 # The minor that bevy_math 0.20 uses, so `glam::Vec3` here is the client's
 # `bevy::math::Vec3` and parsed types need no conversion.
 glam = "0.33"
+# The string decoder of the text tables, which binread.rs reads names with.
+sro_textdata = { path = "../sro_textdata" }
 thiserror = { workspace = true }
 unidecode = "0.3.0"

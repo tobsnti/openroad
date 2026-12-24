@@ -1,4 +1,4 @@
-use crate::assets::nvm::plane_type::PlaneType;
+use crate::nvm::plane_type::PlaneType;
 use bytes::Buf;
 use std::io::Cursor;
 

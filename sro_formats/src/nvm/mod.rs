@@ -1,29 +1,27 @@
 // https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVNVM
-use crate::assets::nvm::height_map::HeightMap;
-use crate::assets::nvm::map_object::MapObjectList;
-use crate::assets::nvm::nav_cell_quad::NavCellQuadList;
-use crate::assets::nvm::nav_edge_global::NavEdgeGlobalList;
-use crate::assets::nvm::nav_edge_internal::NavEdgeInternalList;
-use crate::assets::nvm::nav_mesh_edge_flag::NavMeshEdgeFlag;
-use crate::assets::nvm::plane_height_map::PlaneHeightMap;
-use crate::assets::nvm::plane_type::PlaneType;
-use crate::assets::nvm::plane_type_map::PlaneTypeMap;
-use crate::assets::nvm::tile_map::TileMap;
-use crate::util::buf_ext::BufExt;
-use crate::util::xz_buckets::XzBuckets;
-use bevy::math::Vec2;
+use crate::buf_ext::BufExt;
+use crate::nvm::height_map::HeightMap;
+use crate::nvm::map_object::MapObjectList;
+use crate::nvm::nav_cell_quad::NavCellQuadList;
+use crate::nvm::nav_edge_global::NavEdgeGlobalList;
+use crate::nvm::nav_edge_internal::NavEdgeInternalList;
+use crate::nvm::nav_mesh_edge_flag::NavMeshEdgeFlag;
+use crate::nvm::plane_height_map::PlaneHeightMap;
+use crate::nvm::plane_type::PlaneType;
+use crate::nvm::plane_type_map::PlaneTypeMap;
+use crate::nvm::tile_map::TileMap;
+use crate::xz_buckets::XzBuckets;
+use glam::Vec2;
 use std::io::Cursor;
 
 pub mod edge_direction;
 pub mod height_map;
 pub mod link_edge;
-pub mod loader;
-pub use loader::{NvmAsset, NvmLoader};
 pub mod map_object;
 pub mod nav_cell_quad;
 pub mod nav_edge_global;
 pub mod nav_edge_internal;
-pub use sro_formats::nav_mesh_edge_flag;
+pub use crate::nav_mesh_edge_flag;
 pub mod nav_mesh_obj_inst;
 pub mod plane_height_map;
 pub mod plane_type;
@@ -404,8 +402,8 @@ mod tests {
     /// to it; where it disagrees with the cell rectangles, the scan wins.
     #[test]
     fn cell_lookup_uses_the_tile_map_and_falls_back_to_the_scan() {
-        use crate::assets::nvm::nav_cell_quad::{NavCellQuad, ObjectIndices, Rect};
-        use crate::assets::nvm::tile_map::{Tile, TileMap};
+        use crate::nvm::nav_cell_quad::{NavCellQuad, ObjectIndices, Rect};
+        use crate::nvm::tile_map::{Tile, TileMap};
 
         let cell = |min: Vec2, max: Vec2| NavCellQuad {
             rectangle: Rect { min, max },

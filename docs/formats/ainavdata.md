@@ -3,7 +3,7 @@
 Precomputed pathfinding tables for dungeon regions: per block, a cell-to-cell
 edge lookup, plus a block-to-block subgoal lookup.
 
-Layout derived from openroad's parser (`client/src/assets/ainav.rs`) and
+Layout derived from openroad's parser (`sro_formats/src/ainav.rs`) and
 corpus-verified below. Upstream reference: `SilkroadDoc.wiki/AINavData` —
 https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/AINavData
 
@@ -119,7 +119,7 @@ Invariants proven here that this doc did not state:
 
 ## Parser + second corpus (openroad, 2026-08-12)
 
-Parser implemented as `client/src/assets/ainav.rs` (`parse` is EOF-exact by
+Parser implemented as `sro_formats/src/ainav.rs` (`parse` is EOF-exact by
 construction — trailing bytes are an error; loader registered for `dat`/`DAT`
 because Bevy extension matching is case-sensitive). Runtime consumers: none by
 design — dungeon navigation runs off `.dof` geometry + per-block `BmsNavMesh`,

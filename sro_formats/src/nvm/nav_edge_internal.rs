@@ -1,7 +1,7 @@
-use crate::assets::nvm::nav_mesh_edge_flag::NavMeshEdgeFlag;
-use crate::util::buf_ext::BufExt;
-use bevy::prelude::Vec2;
+use crate::buf_ext::BufExt;
+use crate::nvm::nav_mesh_edge_flag::NavMeshEdgeFlag;
 use bytes::Buf;
+use glam::Vec2;
 use std::io::Cursor;
 
 #[derive(Clone)]
@@ -11,7 +11,7 @@ pub struct NavEdgeInternal {
     pub flag: NavMeshEdgeFlag,
     assoc_direction: (u8, u8),
     /// Quad cell indices either side of the edge, into
-    /// [`NavCellQuadList::items`](crate::assets::nvm::nav_cell_quad::NavCellQuadList).
+    /// [`NavCellQuadList::items`](crate::nvm::nav_cell_quad::NavCellQuadList).
     ///
     /// Measured over v1.188: on every one of the 1,586,920 *blocked* internal
     /// edges `.0` is valid and `.1` is `-1` — a blocked edge separates a

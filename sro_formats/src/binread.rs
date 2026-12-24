@@ -3,7 +3,7 @@
 //! returns a `Result` naming the field being read, so corpus probes can
 //! report the offending field and offset instead of crashing.
 
-use bevy::math::Vec3;
+use glam::Vec3;
 use thiserror::Error;
 
 use sro_textdata::decode::decode_textdata;

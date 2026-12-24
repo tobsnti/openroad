@@ -1,7 +1,7 @@
-use crate::assets::nvm::link_edge::{LinkEdge, LinkEdges};
-use crate::assets::nvm::nav_mesh_obj_inst::NavMeshObjInst;
-use bevy::prelude::Vec3;
+use crate::nvm::link_edge::{LinkEdge, LinkEdges};
+use crate::nvm::nav_mesh_obj_inst::NavMeshObjInst;
 use bytes::Buf;
+use glam::Vec3;
 use std::io::Cursor;
 
 #[derive(Clone)]

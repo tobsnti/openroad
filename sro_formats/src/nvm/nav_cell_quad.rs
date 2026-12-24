@@ -1,6 +1,6 @@
-use crate::util::buf_ext::BufExt;
-use bevy::math::Vec2;
+use crate::buf_ext::BufExt;
 use bytes::Buf;
+use glam::Vec2;
 use std::io::Cursor;
 
 #[derive(Clone)]
