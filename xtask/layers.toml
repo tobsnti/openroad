@@ -1,0 +1,83 @@
+# The crate layers (KONZEPT/02): data for `cargo xtask layers`.
+#
+# `ebene`: 0 wire and macros, 1 formats and data readers, 2 Bevy-side
+# libraries, 3 programs. A crate may depend on a crate of the same or a lower
+# level; a program (3) only on a lower one, never on another program.
+# `bevy_frei`: no package named `bevy` or `bevy_*` in the normal dependency
+# tree of the crate built alone with its default features.
+# `soon`: the crate does not exist yet; the entry fixes its place.
+# `[[erlaubt]]` is an edge that is wrong today and has a reason; an entry that
+# no edge needs any more is an error, so the list only shrinks.
+
+[[crate]]
+name = "packets"
+ebene = 0
+bevy_frei = true
+
+[[crate]]
+name = "sro_net"
+ebene = 0
+bevy_frei = true
+
+[[crate]]
+name = "sro_macro"
+ebene = 0
+bevy_frei = true
+
+[[crate]]
+name = "sro_macro_derive"
+ebene = 0
+bevy_frei = true
+
+[[crate]]
+name = "sro_formats"
+ebene = 1
+bevy_frei = true
+soon = true
+
+[[crate]]
+name = "sro_textdata"
+ebene = 1
+bevy_frei = true
+
+[[crate]]
+name = "sro_layout"
+ebene = 1
+bevy_frei = true
+soon = true
+
+[[crate]]
+name = "sro_ui"
+ebene = 2
+soon = true
+
+[[crate]]
+name = "bevy_pk2"
+ebene = 2
+
+[[crate]]
+name = "client"
+ebene = 3
+
+[[crate]]
+name = "server"
+ebene = 3
+bevy_frei = true
+
+[[crate]]
+name = "tools"
+ebene = 3
+
+[[crate]]
+name = "launcher"
+ebene = 3
+
+[[crate]]
+name = "xtask"
+ebene = 3
+bevy_frei = true
+
+[[erlaubt]]
+von = "tools"
+nach = "client"
+grund = "the tools reuse the client's format readers until they move to sro_formats (M1)"

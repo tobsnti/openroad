@@ -1,0 +1,125 @@
+{
+ "packages": [
+  {
+   "id": "packets",
+   "name": "packets",
+   "dependencies": [
+    {
+     "name": "bevy",
+     "kind": null,
+     "optional": true,
+     "uses_default_features": true,
+     "features": []
+    }
+   ],
+   "features": {
+    "bevy": [
+     "dep:bevy"
+    ],
+    "default": [
+     "bevy"
+    ]
+   }
+  },
+  {
+   "id": "sro_net",
+   "name": "sro_net",
+   "dependencies": [
+    {
+     "name": "packets",
+     "kind": null,
+     "optional": false,
+     "uses_default_features": true,
+     "features": []
+    }
+   ],
+   "features": {}
+  },
+  {
+   "id": "server",
+   "name": "server",
+   "dependencies": [
+    {
+     "name": "sro_net",
+     "kind": null,
+     "optional": false,
+     "uses_default_features": true,
+     "features": []
+    }
+   ],
+   "features": {}
+  },
+  {
+   "id": "client",
+   "name": "client",
+   "dependencies": [
+    {
+     "name": "packets",
+     "kind": null,
+     "optional": false,
+     "uses_default_features": true,
+     "features": [
+      "bevy"
+     ]
+    }
+   ],
+   "features": {}
+  },
+  {
+   "id": "bevy",
+   "name": "bevy",
+   "dependencies": [],
+   "features": {}
+  }
+ ],
+ "workspace_members": [
+  "packets",
+  "sro_net",
+  "server",
+  "client"
+ ],
+ "resolve": {
+  "nodes": [
+   {
+    "id": "packets",
+    "deps": [
+     {
+      "name": "bevy",
+      "pkg": "bevy"
+     }
+    ]
+   },
+   {
+    "id": "sro_net",
+    "deps": [
+     {
+      "name": "packets",
+      "pkg": "packets"
+     }
+    ]
+   },
+   {
+    "id": "server",
+    "deps": [
+     {
+      "name": "sro_net",
+      "pkg": "sro_net"
+     }
+    ]
+   },
+   {
+    "id": "client",
+    "deps": [
+     {
+      "name": "packets",
+      "pkg": "packets"
+     }
+    ]
+   },
+   {
+    "id": "bevy",
+    "deps": []
+   }
+  ]
+ }
+}

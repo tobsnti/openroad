@@ -691,7 +691,31 @@ pub fn on_entity_unequip(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::window_smoke::hud_app;
+    use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
+    use bevy::input::ButtonState;
     use packets::agent::character_data::{ItemTypeData, RentInfo};
+
+    /// The `spielbar` step "open the inventory": the key goes through
+    /// `InputPlugin` in the HUD as the game runs it, and the window opens.
+    #[test]
+    fn spielbar_the_inventory_key_opens_the_inventory() {
+        let mut app = hud_app();
+        assert!(!app.world().resource::<InventoryState>().open);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyI,
+            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+        assert!(
+            app.world().resource::<InventoryState>().open,
+            "the inventory key opened nothing"
+        );
+    }
 
     /// A player holding one stack of `count` potions in slot 13.
     fn app_with_stack(count: u16) -> App {

@@ -15,8 +15,7 @@ license.workspace = true
 # Not the workspace's bevy: that one carries the client's features (render,
 # windowing, audio). The packet types need the ECS, the app and logging only,
 # and a server or tool that builds `packets` alone should not compile a
-# renderer. In the client's build Cargo unifies the features, so nothing
-# changes there.
+# renderer. The client asks for `bevy` itself.
 bevy = { version = "0.20", default-features = false, features = ["bevy_log"], optional = true }
 bytes = { workspace = true }
 byteorder = { workspace = true }
@@ -25,7 +24,8 @@ sro_macro = { path = "../sro_macro" }
 sro_macro_derive = { path = "../sro_macro_derive" }
 
 [features]
-# On by default: every packet type is then a bevy `Message` and `NetworkExt`
-# wires them into an `App`. Off, the same types build without bevy at all.
-default = ["bevy"]
+# With it, every packet type is a bevy `Message` and `NetworkExt` wires them
+# into an `App`; the client asks for it. Without, the same types build with no
+# bevy at all (the server, `sro_net`, `sro_textdata`, the tools).
+default = []
 bevy = ["dep:bevy"]
