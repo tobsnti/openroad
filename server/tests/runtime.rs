@@ -16,7 +16,7 @@ use packets::Packet;
 use server::gateway::Gateway;
 use server::refdata::RefData;
 use server::runtime::{
-    start, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE, INBOUND,
+    start, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE, INBOUND,
 };
 use server::store::{Character, MemoryStore, Position, Store};
 use server::tick::STEPS_PER_SECOND;
@@ -101,6 +101,7 @@ fn config(capacity: u16, handshake: Duration, gateway_idle: Duration) -> Config 
         agent_listen: loopback,
         handshake,
         gateway_idle,
+        agent_idle: AGENT_IDLE,
     }
 }
 
@@ -164,24 +165,30 @@ fn gateway_login(server: &Running) -> LoginInfo {
     agent
 }
 
+/// `admin` logs in at the agent with the gateway's `token`.
+fn agent_login(server: &Running, token: u32) -> Wire {
+    let mut agent = Wire::connect(server.agent);
+    agent.send(0x2001, b"\x09\x00SR_Client\x00", true);
+    assert_eq!(agent.recv().0, 0x2001);
+    let login = AgentLoginRequest {
+        token,
+        username: "admin".to_owned(),
+        password: "secret".to_owned(),
+        content_id: 22,
+        mac_address: [0; 6],
+    };
+    agent.send(0x6103, &bytes(Packet::AgentLoginRequest(login)), true);
+    assert_eq!(agent.recv(), (0xA103, Bytes::from_static(&[0x01])));
+    agent
+}
+
 #[test]
 fn a_client_walks_the_gateway_and_enters_the_world_over_sockets() {
     let (server, store) = server(10, HANDSHAKE, GATEWAY_IDLE);
     let agent = gateway_login(&server);
     assert_eq!(agent.agent_port, server.agent.port());
 
-    let mut agent_wire = Wire::connect(server.agent);
-    agent_wire.send(0x2001, b"\x09\x00SR_Client\x00", true);
-    assert_eq!(agent_wire.recv().0, 0x2001);
-    let login = AgentLoginRequest {
-        token: agent.agent_token,
-        username: "admin".to_owned(),
-        password: "secret".to_owned(),
-        content_id: 22,
-        mac_address: [0; 6],
-    };
-    agent_wire.send(0x6103, &bytes(Packet::AgentLoginRequest(login)), true);
-    assert_eq!(agent_wire.recv(), (0xA103, Bytes::from_static(&[0x01])));
+    let mut agent_wire = agent_login(&server, agent.agent_token);
     agent_wire.send(0x7007, &[0x02], false);
     assert_eq!(agent_wire.recv().0, 0xB007);
     let join = CharacterJoinRequest {
@@ -262,6 +269,38 @@ fn a_silent_gateway_connection_is_closed() {
     let (server, _) = server(10, HANDSHAKE, Duration::from_millis(300));
     let gateway = Wire::connect(server.gateway);
     assert!(until_closed(gateway.into_stream()) < Duration::from_secs(2));
+}
+
+/// A client that is gone without a word, its network for one, does not keep
+/// its account: the agent closes the silent connection, and the account logs in
+/// again.
+#[test]
+fn a_silent_agent_connection_is_closed_and_its_account_logs_in_again() {
+    let mut config = config(10, HANDSHAKE, GATEWAY_IDLE);
+    config.agent_idle = Duration::from_millis(300);
+    let (server, _) = started(config, |_| {});
+    let silent = agent_login(&server, gateway_login(&server).agent_token);
+    assert!(until_closed(silent.into_stream()) < Duration::from_secs(2));
+    agent_login(&server, gateway_login(&server).agent_token);
+}
+
+/// A client is not gone while anything of it arrives, however slowly: here its
+/// heartbeats come byte by byte, for twice the idle time.
+#[test]
+fn a_client_whose_bytes_trickle_in_stays() {
+    let mut config = config(10, HANDSHAKE, GATEWAY_IDLE);
+    config.agent_idle = Duration::from_secs(1);
+    let (server, _) = started(config, |_| {});
+    let mut slow = agent_login(&server, gateway_login(&server).agent_token);
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(2) {
+        for byte in slow.client.send(0x2002, &[], false) {
+            slow.stream().write_all(&[byte]).unwrap();
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    slow.send(0x7007, &[0x02], false);
+    assert_eq!(slow.recv().0, 0xB007);
 }
 
 /// Each connection binds threads, so a listener holds no more than the

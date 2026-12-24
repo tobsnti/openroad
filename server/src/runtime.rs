@@ -32,10 +32,19 @@ use crate::world::{Event, SessionId, World};
 /// client allows a handshake frame in flight (`client/src/net/handshake.rs`).
 pub const HANDSHAKE: Duration = Duration::from_secs(10);
 
+/// An agent connection that sent nothing for this long is gone, as on the
+/// original server [F OpenVSRO, e404152d5]. A shorter time would end slow
+/// clients too: our own was silent for 55 s in the game on a machine that
+/// stalled, and the vSRO server kept it [V capture, peer vSRO]. The original
+/// client was never silent for more than 7 s (3.2 h, 46 joins)
+/// [V capture, original client].
+pub const AGENT_IDLE: Duration = Duration::from_secs(60);
+
 /// Frames of one connection that may wait for the world; the next one cuts the
 /// connection off. The original client sent at most 5 within a second and 24
-/// within a minute (3.2 h on the agent) [V capture, original client]: what a
-/// network that stood still for a while delivers at once stays far below.
+/// within a minute (3.2 h on the agent) [V capture, original client]. What a
+/// network that stood still delivers at once stays far below, since the
+/// connection is gone after [`AGENT_IDLE`].
 pub const INBOUND: usize = 256;
 
 /// The time the connections still get before each step while the world is
@@ -58,6 +67,7 @@ pub struct Config {
     pub agent_listen: SocketAddr,
     pub handshake: Duration,
     pub gateway_idle: Duration,
+    pub agent_idle: Duration,
 }
 
 /// The connection a [`Notice`] is about.
@@ -93,7 +103,8 @@ pub enum Notice {
 pub enum Why {
     /// The client closed before the handshake was done.
     Closed,
-    /// No frame in time: the handshake's deadline, or the gateway's idle time.
+    /// Nothing from the client in time: the handshake's deadline, or the
+    /// listener's idle time.
     Deadline,
     /// The socket failed.
     Socket(io::ErrorKind),
@@ -163,12 +174,19 @@ pub fn start(
     thread::spawn(move || simulate(world, inbox, commits, report));
 
     let agent_commands = commands.clone();
+    let agent_idle = config.agent_idle;
     let handshake = config.handshake;
     let notice: Arc<Notify> = Arc::new(notice);
     let agent_notice = notice.clone();
     thread::spawn(move || {
         listen(agent_listener, cap, move |stream| {
-            serve_agent(stream, &agent_commands, handshake, &*agent_notice)
+            serve_agent(
+                stream,
+                &agent_commands,
+                handshake,
+                agent_idle,
+                &*agent_notice,
+            )
         })
     });
     let gateway = Arc::new(config.gateway);
@@ -338,6 +356,7 @@ fn serve_agent(
     mut stream: TcpStream,
     commands: &Sender<Command>,
     handshake: Duration,
+    idle: Duration,
     notice: &Notify,
 ) {
     let started = Instant::now();
@@ -355,9 +374,12 @@ fn serve_agent(
     notice(Notice::Opened(peer.clone()));
     let waiting = Arc::new(());
     let why = 'reading: loop {
-        let limit = session.is_none().then(|| left(started, handshake));
+        let limit = match session {
+            Some(_) => idle,
+            None => left(started, handshake),
+        };
         let read = stream
-            .set_read_timeout(limit)
+            .set_read_timeout(Some(limit))
             .and_then(|_| stream.read(&mut buf));
         let n = match read {
             Ok(n @ 1..) => n,

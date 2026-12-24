@@ -47,7 +47,9 @@ use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
 use server::refdata::RefData;
-use server::runtime::{self, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE};
+use server::runtime::{
+    self, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE,
+};
 use server::store::{
     Character, Item, MemoryStore, Position, Storage, Store, BAG_START, STORAGE_SIZE,
 };
@@ -92,6 +94,7 @@ fn run() -> Result<(), String> {
         agent_listen,
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
+        agent_idle: AGENT_IDLE,
     };
     let mut world = World::seeded(store.clone(), refdata, world_seed()?);
     if let Some(bytes) = group_part()? {

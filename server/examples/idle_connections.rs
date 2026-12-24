@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use server::gateway::Gateway;
 use server::refdata::RefData;
-use server::runtime::{start, Config, GATEWAY_IDLE, HANDSHAKE};
+use server::runtime::{start, Config, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE};
 use server::store::{MemoryStore, Store};
 use server::world::World;
 
@@ -45,6 +45,7 @@ fn main() {
         agent_listen: loopback,
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
+        agent_idle: AGENT_IDLE,
     };
     let world = World::new(store.clone(), RefData::default());
     let server = start(config, world, store, |_, _| {}, |_| {}).expect("the server starts");
