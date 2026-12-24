@@ -46,6 +46,7 @@ pub struct Registrar {
     timers: Vec<(Stage, Timer)>,
     enters: Vec<Hook>,
     leaves: Vec<Hook>,
+    interrupts: Vec<Hook>,
     states: Vec<fn(&mut States)>,
     filter: Filter,
     dimensions: Vec<(&'static str, Dimension)>,
@@ -198,6 +199,13 @@ impl Registrar {
         self.leaves.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that stays in the world
+    /// but has to drop what it is at with others: it dies, or its client asks
+    /// to log out.
+    pub fn on_interrupt(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.interrupts.push(hook);
+    }
+
     fn add(
         &mut self,
         opcode: u16,
@@ -249,6 +257,16 @@ impl Registrar {
         Some(self.channels.get(&kind)?(world, uid))
     }
 
+    /// The `occupation` of the character `uid`, 0 for none.
+    pub(crate) fn occupation(&self, world: &World, uid: u32) -> u8 {
+        let occupations = self
+            .dimensions
+            .iter()
+            .filter(|(name, _)| *name == "occupation");
+        let mut values = occupations.map(|(_, value)| value(world, uid));
+        values.find(|value| *value != 0).unwrap_or(0)
+    }
+
     pub(crate) fn run_enters(&self, world: &mut World, uid: u32) {
         for hook in &self.enters {
             hook(world, uid);
@@ -257,6 +275,12 @@ impl Registrar {
 
     pub(crate) fn run_leaves(&self, world: &mut World, uid: u32) {
         for hook in &self.leaves {
+            hook(world, uid);
+        }
+    }
+
+    pub(crate) fn run_interrupts(&self, world: &mut World, uid: u32) {
+        for hook in &self.interrupts {
             hook(world, uid);
         }
     }

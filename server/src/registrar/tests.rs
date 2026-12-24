@@ -8,6 +8,7 @@ use packets::agent::inventory::InventoryOperationRequest;
 use packets::global::KeepAlive;
 
 use super::*;
+use crate::features::combat::api::kill;
 use crate::features::npc::api::start_teleport;
 use crate::features::testing;
 use crate::refdata::RefData;
@@ -363,6 +364,46 @@ fn a_session_that_ends_on_the_way_is_told_too() {
         world.state::<Left>().0,
         [(uid, 1, Some(s)), (uid + 1, 1, None)]
     );
+}
+
+/// Who was interrupted.
+#[derive(Default)]
+struct Interrupted(Vec<u32>);
+
+/// A character that asks to log out or dies is interrupted, once each time, and
+/// is still in the game then.
+#[test]
+fn a_logout_and_a_death_interrupt_a_character() {
+    let extra = |r: &mut Registrar| {
+        r.state::<Interrupted>();
+        r.on_interrupt(|world, uid| {
+            assert!(world.session_of(uid).is_some());
+            world.state_mut::<Interrupted>().0.push(uid);
+        });
+    };
+    let ada = testing::character("Ada", 969.0, 1419.0);
+    let (mut world, entered) = testing::shard(RefData::default(), extra, vec![ada]);
+    let (s, uid) = entered[0];
+    world.receive(s, 0x7005, Bytes::from_static(&[1]));
+    assert_eq!(world.state::<Interrupted>().0, [uid]);
+    assert!(kill(&mut world, uid));
+    assert!(!kill(&mut world, uid));
+    assert_eq!(world.state::<Interrupted>().0, [uid, uid]);
+}
+
+/// Each occupation is another module's; the one a character has counts.
+#[test]
+fn a_character_has_the_occupation_a_module_gives_it() {
+    let extra = |r: &mut Registrar| {
+        r.dimension("occupation", |_, _| 0);
+        r.dimension("occupation", |world, uid| {
+            4 * u8::from(world.player(uid).is_some_and(|p| p.character.name == "Ada"))
+        });
+    };
+    let cast = ["Ada", "Bela"].map(|name| testing::character(name, 969.0, 1419.0));
+    let (world, entered) = testing::shard(RefData::default(), extra, cast.to_vec());
+    let occupations = entered.iter().map(|(_, uid)| world.occupation(*uid));
+    assert_eq!(occupations.collect::<Vec<_>>(), [4, 0]);
 }
 
 #[test]

@@ -10,7 +10,8 @@
 //! A character has at most one open question, whatever the kinds
 //! [F OpenVSRO, 3fd41c714]. The question is kept by the unique id it was
 //! asked under. So one asked before a teleport cannot be answered after it,
-//! and like one whose character logged out it ends when its time is up [S].
+//! and like one whose character logged out it ends when its time is up [S],
+//! unless its feature takes it back before ([`withdraw`]).
 
 use std::collections::BTreeMap;
 
@@ -126,6 +127,12 @@ pub(crate) fn busy_with(world: &World, uid: u32) -> impl Iterator<Item = &Questi
     let waits = move |q: &Question| q.asker() == uid && ASKER_WAITS.contains(&q.petition.petition);
     open.map(|open| &open.question)
         .filter(move |q| q.target == uid || waits(q))
+}
+
+/// Takes back the question the character `target` is asked, if one is open.
+/// Its end is not told.
+pub(crate) fn withdraw(world: &mut World, target: u32) {
+    world.state_mut::<Questions>().0.remove(&target);
 }
 
 /// 0x3080 from the client: the end of the question its character was asked.
@@ -303,7 +310,7 @@ mod tests {
     #[test]
     fn a_teleport_leaves_the_question_without_an_answer() {
         let (mut world, [(_, ada), (bela, before), (_, cleo), _]) = four();
-        trade(&mut world, ada, before).unwrap();
+        guild(&mut world, ada, before).unwrap();
         let after = teleport(&mut world, bela, 100.0, 100.0);
         answer(&mut world, bela, &[1, 1]);
         assert_eq!(heard(&mut world), []);
@@ -313,7 +320,7 @@ mod tests {
         let agreed = ("guild", cleo, after, End::Answer(1));
         assert_eq!(heard(&mut world), [agreed]);
         steps(&mut world, 900);
-        let expired = ("trade", ada, before, End::Expired);
+        let expired = ("guild", ada, before, End::Expired);
         assert_eq!(heard(&mut world), [expired]);
     }
 
@@ -321,13 +328,13 @@ mod tests {
     #[test]
     fn a_target_that_left_the_game_does_not_answer() {
         let (mut world, [(_, ada), (bela, before), ..]) = four();
-        trade(&mut world, ada, before).unwrap();
+        guild(&mut world, ada, before).unwrap();
         world.disconnect(bela);
         let (bela, _) = enter(&mut world, "Bela");
         answer(&mut world, bela, &[1, 1]);
         assert_eq!(heard(&mut world), []);
         steps(&mut world, 900);
-        let expired = ("trade", ada, before, End::Expired);
+        let expired = ("guild", ada, before, End::Expired);
         assert_eq!(heard(&mut world), [expired]);
     }
 }

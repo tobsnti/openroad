@@ -73,8 +73,10 @@ pub struct ItemDataRow {
     /// RefObjCommon DecayTime: how long the item lies on the ground, in ms.
     decay_time: u32,
     country: u32,
+    /// 1 = players may trade the item with each other.
+    #[row(skip = 1)]
+    can_trade: u8,
     /// 1 = the item may be sold to NPCs (0 on quest/mall items).
-    #[row(skip = 2)]
     can_sell: u8,
     /// RefObjCommon `Price`: the authored buy price the price-policy table mirrors.
     #[row(skip = 8)]
@@ -317,6 +319,12 @@ impl ItemDataRow {
     /// Authored full repair cost (col 27; sword: 198 = 890 × ~0.22).
     pub fn cost_repair(&self) -> Option<u64> {
         Some(self.cost_repair)
+    }
+
+    /// Whether players may trade the item with each other (col 16 `CanTrade`):
+    /// 10,170 of the user's 12,061 items, and none of the 55 trade goods.
+    pub fn can_trade(&self) -> bool {
+        self.can_trade == 1
     }
 
     /// Per-unit NPC sell value (col 31), when the item is sellable at all

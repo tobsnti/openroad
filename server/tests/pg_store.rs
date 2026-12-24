@@ -8,17 +8,19 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use postgres::{Client, Config, NoTls};
 use server::grant_exp;
 use server::persist::rows::{Change, Rows};
 use server::persist::tables::{self, Counters};
 use server::persist::Order;
 use server::pg_store::PgStore;
-use server::runtime;
+use server::runtime::{self, Running};
 use server::store::{
     login, seed_account, AccountId, Character, Item, MemoryStore, Position, Storage, Store,
+    BAG_START,
 };
-use server::world::World;
+use server::world::{SessionId, World};
 
 mod common;
 use common::world_with;
@@ -265,34 +267,21 @@ fn opening_twice_changes_nothing() {
 /// The schema a child process is to work on.
 const SCHEMA: &str = "OPENROAD_TEST_SCHEMA";
 
-/// A server is killed in the middle of its work, again and again. Each of its
-/// actions gives the twins the same, so half an action would show, and so
-/// would one that is missing: each is one change set and one EXP.
-#[test]
-#[ignore = "needs a database: make gate db"]
-fn a_killed_server_leaves_whole_actions() {
-    let mut scratch = Scratch::new();
-    let store = scratch.open();
-    let twins = TWINS.map(|name| {
-        let twin = Character {
-            exp: 0,
-            ..named(name)
-        };
-        seed_account(&store, name, "", &[twin]).unwrap()
-    });
-    let change_sets = || Counters::read(&store).unwrap().change_set;
+/// Lets `child`, a test of this file that never ends, work on the schema in a
+/// process of its own and kills it in the middle, five times. After each time
+/// `check` is told how many change sets the store has had.
+fn kill_at_work(scratch: &mut Scratch, store: &PgStore, child: &str, mut check: impl FnMut(u64)) {
     let wait_for = |count: u64| {
         let started = Instant::now();
-        while change_sets() < count {
+        while change_sets(store) < count {
             assert!(started.elapsed() < Duration::from_secs(30), "it writes");
             thread::sleep(Duration::from_millis(1));
         }
     };
-    let seeded = change_sets();
     for round in 1..=5 {
-        let before = change_sets();
+        let before = change_sets(store);
         let mut server = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "the_server_that_is_killed", "--ignored"])
+            .args(["--exact", child, "--ignored"])
             .env(SCHEMA, &scratch.schema)
             .stdout(Stdio::null())
             .spawn()
@@ -312,16 +301,8 @@ fn a_killed_server_leaves_whole_actions() {
         while connected() > 0 {
             thread::sleep(Duration::from_millis(1));
         }
-
-        let [ada, bela] = twins.map(|twin| store.characters(twin).unwrap().remove(0));
-        let written = change_sets();
-        assert_eq!(ada.exp, written - seeded);
-        let alike = Character {
-            id: ada.id,
-            name: ada.name.clone(),
-            ..bela
-        };
-        assert_eq!(ada, alike);
+        let written = change_sets(store);
+        check(written);
         let rate = 300.0 * round as f64 / took.as_secs_f64();
         eprintln!(
             "round {round}: killed after {} change sets, {rate:.0} a second",
@@ -330,26 +311,150 @@ fn a_killed_server_leaves_whole_actions() {
     }
 }
 
-/// What [`a_killed_server_leaves_whole_actions`] kills: a server that gives
-/// the twins one EXP each, one action after the other.
-#[test]
-#[ignore = "a child process of a_killed_server_leaves_whole_actions"]
-fn the_server_that_is_killed() {
-    let Ok(schema) = std::env::var(SCHEMA) else {
-        return;
-    };
+fn change_sets(store: &PgStore) -> u64 {
+    Counters::read(store).unwrap().change_set
+}
+
+/// The twins in the game on the schema a child process is told, and its server.
+/// `None` when this is no child process.
+fn child_server() -> Option<(Running, [(SessionId, u32); 2])> {
+    let schema = std::env::var(SCHEMA).ok()?;
     let mut config = config(&schema);
     config.application_name(&schema);
     let store = PgStore::open(&config).expect("the store opens");
     let (world, entered) = world_with(Arc::new(store), &TWINS);
     let server = runtime::start(common::loopback(), world, |_, _| {}, |_| {}).unwrap();
-    let [ada, bela] = [entered[0].1, entered[1].1];
+    Some((server, entered.try_into().expect("both came in")))
+}
+
+/// A server is killed in the middle of its work, again and again. Each of its
+/// actions gives the twins the same, so half an action would show, and so
+/// would one that is missing: each is one change set and one EXP.
+#[test]
+#[ignore = "needs a database: make gate db"]
+fn a_killed_server_leaves_whole_actions() {
+    let mut scratch = Scratch::new();
+    let store = scratch.open();
+    let twins = TWINS.map(|name| {
+        let twin = Character {
+            exp: 0,
+            ..named(name)
+        };
+        seed_account(&store, name, "", &[twin]).unwrap()
+    });
+    let seeded = change_sets(&store);
+    kill_at_work(
+        &mut scratch,
+        &store,
+        "the_server_that_is_killed",
+        |written| {
+            let [ada, bela] = twins.map(|twin| store.characters(twin).unwrap().remove(0));
+            assert_eq!(ada.exp, written - seeded);
+            let alike = Character {
+                id: ada.id,
+                name: ada.name.clone(),
+                ..bela
+            };
+            assert_eq!(ada, alike);
+        },
+    );
+}
+
+/// What [`a_killed_server_leaves_whole_actions`] kills: a server that gives
+/// the twins one EXP each, one action after the other.
+#[test]
+#[ignore = "a child process of a_killed_server_leaves_whole_actions"]
+fn the_server_that_is_killed() {
+    let Some((server, [ada, bela])) = child_server() else {
+        return;
+    };
     loop {
         let give = move |world: &mut World| {
-            for uid in [ada, bela] {
+            for (_, uid) in [ada, bela] {
                 grant_exp(world, uid, 1).unwrap();
             }
         };
         server.act(give).expect("the server runs");
+    }
+}
+
+const POTIONS: Item = Item {
+    slot: BAG_START,
+    ref_id: 4,
+    count: 50,
+};
+
+/// The same with trades: the twins trade a stack of potions and 100 gold back
+/// and forth. Ada starts with both, so she has the potions again after an even
+/// number of change sets, one for each trade, and with them all her gold.
+#[test]
+#[ignore = "needs a database: make gate db"]
+fn a_killed_server_leaves_whole_trades() {
+    let mut scratch = Scratch::new();
+    let store = scratch.open();
+    let twins = [("Ada", vec![POTIONS]), ("Bela", Vec::new())].map(|(name, bag)| {
+        let twin = Character {
+            gold: 1000,
+            bag,
+            ..named(name)
+        };
+        seed_account(&store, name, "", &[twin]).unwrap()
+    });
+    let seeded = change_sets(&store);
+    kill_at_work(
+        &mut scratch,
+        &store,
+        "the_traders_that_are_killed",
+        |written| {
+            let held = twins.map(|twin| {
+                let twin = store.characters(twin).unwrap().remove(0);
+                (twin.bag, twin.gold)
+            });
+            let expected = match (written - seeded) % 2 {
+                0 => [(vec![POTIONS], 1000), (Vec::new(), 1000)],
+                _ => [(Vec::new(), 900), (vec![POTIONS], 1100)],
+            };
+            assert_eq!(held, expected);
+        },
+    );
+}
+
+/// What [`a_killed_server_leaves_whole_trades`] kills: a server on which the
+/// twins trade, whoever has the potions giving them.
+#[test]
+#[ignore = "a child process of a_killed_server_leaves_whole_trades"]
+fn the_traders_that_are_killed() {
+    let Some((server, twins)) = child_server() else {
+        return;
+    };
+    loop {
+        server
+            .act(move |world: &mut World| trade(world, twins))
+            .expect("the server runs");
+    }
+}
+
+fn trade(world: &mut World, [ada, bela]: [(SessionId, u32); 2]) {
+    let has_potions = |(_, uid)| world.player(uid).unwrap().character.bag == [POTIONS];
+    let (giver, taker) = match has_potions(ada) {
+        true => (ada, bela),
+        false => (bela, ada),
+    };
+    let gold = [&[13][..], &100u64.to_le_bytes()].concat();
+    for ((session, _), opcode, body) in [
+        (giver, 0x7081, taker.1.to_le_bytes().to_vec()),
+        (taker, 0x3080, vec![1, 1]),
+        (giver, 0x7034, vec![4, POTIONS.slot]),
+        (giver, 0x7034, gold),
+        (giver, 0x7082, Vec::new()),
+        (taker, 0x7082, Vec::new()),
+        (giver, 0x7083, Vec::new()),
+        (taker, 0x7083, Vec::new()),
+    ] {
+        world.receive(session, opcode, Bytes::from(body));
+    }
+    // Nobody else takes what the two are sent.
+    for (session, _) in [ada, bela] {
+        world.take_frames(session);
     }
 }

@@ -94,7 +94,8 @@ r.dimension("logout", |world, uid| {
 
 A character has one occupation at a time: a trade, a stall, an NPC, a market search. Each
 is another module's, so each registers `occupation` with its own values and gives 0 while
-the character is not busy with it.
+the character is not busy with it. Whether somebody else is busy a handler asks with
+`world.occupation(uid)`.
 
 What the client is told depends on the opcode alone (`server/data/msgfilter_antwort.tsv`):
 nothing, a code, or what the module says that handles the request
@@ -191,6 +192,10 @@ the way into the game, so the function has to take a unique id it does not know.
 keeps its member through a teleport and loses it with the session
 (`server/src/features/party/roster.rs`).
 
+`on_interrupt` is for a character that stays but has to drop what it is at with others: it
+dies, or its client asks to log out. A trade ends with either, as it does with a leaving
+(`server/src/features/exchange/mod.rs`).
+
 ## Asking another player
 
 Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer
@@ -214,6 +219,7 @@ question::ask(world, target, petition, ended)
 - `question::busy_with(world, uid)` lists what keeps a character busy: the question it is
   asked, and a founding or a trade it asks for. Who asks into its own party or guild stays
   free.
+- `question::withdraw(world, target)` takes a question back. `ended` is not called then.
 
 ## A chat channel
 

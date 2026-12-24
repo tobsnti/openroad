@@ -86,8 +86,9 @@ fn state(uid: u32, kind: u8, value: u8) -> Packet {
 /// whoever sees the character its combat state 0 and life state 2, and its
 /// client HP 0 (0x3057) and the empty state board, in the vSRO server's order
 /// (2026-08-12 13:58:23; the board came 0.05 to 0.22 s after the rest, 7 of
-/// 7). A talk with an NPC ends with it (0xB04B `01`) [F OpenVSRO, e404152d5];
-/// that it ends first is [U]. Whether there was such a player.
+/// 7). A talk with an NPC ends with it (0xB04B `01`) [F OpenVSRO, e404152d5],
+/// and so does a trade; that they end first is [U]. Whether there was such a
+/// player.
 pub fn kill(world: &mut World, uid: u32) -> bool {
     let alive = world.player(uid).filter(|p| !p.dead);
     let Some(session) = alive.map(|p| p.session) else {
@@ -106,6 +107,7 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     recovery::stop(world, uid);
     npc::end_talk(world, uid);
     npc::stop_scroll(world, uid);
+    world.interrupt(uid);
     let died = CharacterDied { death_cause: CAUSE };
     world.send(session, Packet::CharacterDied(died));
     let observers = world.observers(uid);

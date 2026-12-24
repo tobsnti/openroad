@@ -262,9 +262,8 @@ pub fn on_approve_response(
     }
 }
 
-/// 0x3087 — the trade went through. The client applies the transfer locally:
-/// the partner's staged records land in our first free bag slots and our own
-/// staged records leave the bag (`InfoManager.cs:967-1001`).
+/// 0x3087 — the trade went through. The client applies the transfer locally
+/// ([`settle`]).
 ///
 /// Gold is deliberately **not** touched here. The server sends the
 /// authoritative new total separately (0x304E), and applying the staged
@@ -286,22 +285,31 @@ pub fn on_exchange_completed(
             session.own_items.len()
         );
         for mut inventory in inventories.iter_mut() {
-            for slot in session.own_items.iter().map(|item| item.slot) {
-                if let Some(entry) = inventory.slots.get_mut(slot as usize) {
-                    *entry = None;
-                }
-            }
-            for item in session.partner_items.iter() {
-                let Some(free) = first_free_bag_slot(&inventory) else {
-                    warn!("exchange: no free bag slot for a traded item — relog to resync");
-                    break;
-                };
-                let mut item = item.clone();
-                item.slot = free;
-                inventory.gain_item(item);
+            if !settle(&mut inventory, &session) {
+                warn!("exchange: no free bag slot for a traded item — relog to resync");
             }
         }
     }
+}
+
+/// Our own staged records leave the bag and the partner's land in its free
+/// slots (`InfoManager.cs:967-1001`), first come, first slot. Free is what was
+/// free before the trade: the slots ours leave stay empty. The vSRO server
+/// placed the items of both traders of 2026-08-20 so (their 0x3013 before and
+/// after) `[V capture, peer vSRO]`. Whether every item had room.
+fn settle(inventory: &mut Inventory, session: &ExchangeSession) -> bool {
+    let free: Vec<u8> = (BAG_FIRST_SLOT..inventory.size())
+        .filter(|slot| inventory.get(*slot).is_none())
+        .collect();
+    for item in &session.own_items {
+        inventory.take_slot(item.slot);
+    }
+    for (item, slot) in session.partner_items.iter().zip(&free) {
+        let mut item = item.clone();
+        item.slot = *slot;
+        inventory.gain_item(item);
+    }
+    session.partner_items.len() <= free.len()
 }
 
 /// 0x3088 — the trade was called off by the peer or the server.
@@ -335,11 +343,6 @@ pub fn on_exit_response(
             info!("exchange: exited (0xB084)");
         }
     }
-}
-
-/// First free bag slot (equipment slots are below [`BAG_FIRST_SLOT`]).
-fn first_free_bag_slot(inventory: &Inventory) -> Option<u8> {
-    (BAG_FIRST_SLOT..inventory.size()).find(|slot| inventory.get(*slot).is_none())
 }
 
 /// 0xB081 — the inviter's side of our own 0x7081.
@@ -457,9 +460,9 @@ mod test {
         assert!(!session.can_approve(), "approve is sent once");
     }
 
-    /// 0x3087 moves the partner's records into our first free BAG slots —
-    /// never over the equipment slots below `BAG_FIRST_SLOT` — and clears the
-    /// slots our own staged records came from.
+    /// 0x3087 moves the partner's records into the BAG slots that were free
+    /// before the trade — never over the equipment slots below
+    /// `BAG_FIRST_SLOT`, nor into the slot our own staged record leaves.
     #[test]
     fn completion_lands_partner_items_in_free_bag_slots() {
         let mut inventory = Inventory {
@@ -476,25 +479,15 @@ mod test {
             ..default()
         };
 
-        // mirrors on_exchange_completed's body
-        for slot in session.own_items.iter().map(|i| i.slot) {
-            inventory.slots[slot as usize] = None;
-        }
-        for item in session.partner_items.iter() {
-            let free = first_free_bag_slot(&inventory).expect("a free slot");
-            let mut item = item.clone();
-            item.slot = free;
-            inventory.gain_item(item);
-        }
+        assert!(settle(&mut inventory, &session), "both items have room");
 
+        let bag: Vec<_> = (BAG_FIRST_SLOT..inventory.size())
+            .map(|slot| inventory.get(slot).map(|item| item.ref_id))
+            .collect();
         assert_eq!(
-            inventory.get(BAG_FIRST_SLOT).map(|i| i.ref_id),
-            Some(222),
-            "the freed slot is refilled before later ones"
-        );
-        assert_eq!(
-            inventory.get(BAG_FIRST_SLOT + 1).map(|i| i.ref_id),
-            Some(333)
+            bag,
+            [None, Some(222), Some(333)],
+            "the slot our item left stays empty"
         );
         assert!(
             (0..BAG_FIRST_SLOT).all(|slot| inventory.get(slot).is_none()),

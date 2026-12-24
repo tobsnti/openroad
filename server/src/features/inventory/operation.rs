@@ -7,7 +7,8 @@
 //! with 0xB034 [F OpenVSRO, e404152d5].
 
 use packets::agent::inventory::{
-    InventoryOperationRequest, InventoryOperationResponse, InventoryOperationResult,
+    ExchangeGoldRequest, ExchangePutRequest, ExchangeTakeBackRequest, InventoryOperationRequest,
+    InventoryOperationResponse, InventoryOperationResult,
 };
 use packets::{Packet, SubKind};
 
@@ -17,6 +18,16 @@ use crate::world::World;
 
 /// The dead move nothing [F OpenVSRO, e404152d5]. The client shows no text.
 const DEAD: u16 = 2;
+/// The character has a stall, or trades and asks for something else
+/// [F OpenVSRO, 3fd41c714].
+const BUSY: u16 = 0x1834;
+
+/// What the traders do in the window of a trade.
+const IN_A_TRADE: [u8; 3] = [
+    ExchangePutRequest::KIND,
+    ExchangeTakeBackRequest::KIND,
+    ExchangeGoldRequest::KIND,
+];
 
 // Codes that several operations refuse with [F OpenVSRO, e404152d5].
 /// The same slot twice, or one outside its container.
@@ -40,7 +51,8 @@ pub(crate) fn operation<P>(
     let run = move |world: &mut World, session, request| {
         let uid = world.uid(session)?;
         movement::halt(world, uid);
-        let done = allowed(world, uid).and_then(|()| handler(world, uid, request));
+        let allowed = allowed(world, uid, P::KIND);
+        let done = allowed.and_then(|()| handler(world, uid, request));
         let answer = match done {
             Ok(operation) => InventoryOperationResponse {
                 result: 1,
@@ -59,10 +71,16 @@ pub(crate) fn operation<P>(
     r.handle_sub(run, Phases::GAME);
 }
 
-/// Whether the character `uid` may do any operation now.
-fn allowed(world: &World, uid: u32) -> Result<(), u16> {
-    match world.player(uid) {
-        Some(player) if player.dead => Err(DEAD),
+/// Whether the character `uid` may do an operation of this `kind` now. Its
+/// occupation is 4 with a stall of its own, and 2 or 7 in a trade
+/// (`server/data/msgfilter.tsv`).
+fn allowed(world: &World, uid: u32, kind: u8) -> Result<(), u16> {
+    if world.player(uid).is_some_and(|player| player.dead) {
+        return Err(DEAD);
+    }
+    match world.occupation(uid) {
+        4 => Err(BUSY),
+        2 | 7 if !IN_A_TRADE.contains(&kind) => Err(BUSY),
         _ => Ok(()),
     }
 }
