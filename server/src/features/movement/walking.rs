@@ -17,7 +17,7 @@ use packets::Packet;
 
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
-use crate::walk::{in_region, in_world, Point, Walk};
+use crate::walk::{in_region, in_world, short_of, Walk};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -104,14 +104,8 @@ pub(crate) fn halt(world: &mut World, uid: u32) {
 /// from it; the clients that know it are told where, as for a requested walk.
 pub(crate) fn approach(world: &mut World, uid: u32, there: Position, short: f32) {
     let player = world.player_mut(uid).expect("who approaches is a player");
-    let (here, there) = (in_world(player.character.position), in_world(there));
-    let (dx, dz) = (there.x - here.x, there.z - here.z);
-    let share = 1.0 - short / dx.hypot(dz);
-    let to = Point {
-        x: here.x + dx * share,
-        y: there.y,
-        z: here.z + dz * share,
-    };
+    let here = in_world(player.character.position);
+    let to = short_of(here, in_world(there), short);
     player.walk = Some(Walk {
         from: here,
         to,

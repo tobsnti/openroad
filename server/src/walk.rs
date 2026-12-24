@@ -84,3 +84,14 @@ pub(crate) fn distance(a: Position, b: Position) -> f32 {
     let (a, b) = (in_world(a), in_world(b));
     (b.x - a.x).hypot(b.z - a.z)
 }
+
+/// Where a straight way from `here` ends `short` units before `there`.
+pub(crate) fn short_of(here: Point, there: Point, short: f32) -> Point {
+    let (dx, dz) = (there.x - here.x, there.z - here.z);
+    let share = 1.0 - short / dx.hypot(dz);
+    Point {
+        x: here.x + dx * share,
+        y: there.y,
+        z: here.z + dz * share,
+    }
+}
