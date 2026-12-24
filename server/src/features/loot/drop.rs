@@ -34,10 +34,11 @@ fn step(world: &mut World) {
     }
 }
 
-/// A pile lands 10 to 30 units from the monster, in any direction and with any
-/// heading, as 2189 of 2248 drops of the vSRO server did (median 19.4 units)
+/// How far from a normal monster its drops land, in any direction and with any
+/// heading [F OpenVSRO, e404152d5]. On the vSRO server 124 of 148 did, the other
+/// 24 nearer; those of a unique landed 10 to 30 units from it (2055 of 2055)
 /// [V capture, peer vSRO].
-const SCATTER: RangeInclusive<f32> = 10.0..=30.0;
+const SCATTER: RangeInclusive<f32> = 8.0..=20.0;
 
 /// The dead monster `uid` drops its piles of gold, and the clients that see
 /// where one lands are shown it. They fall for who did the most damage in the
