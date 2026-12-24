@@ -7,6 +7,7 @@ mod attack;
 mod blow;
 mod damage;
 mod death;
+mod penalty;
 mod recovery;
 #[cfg(test)]
 mod tests;

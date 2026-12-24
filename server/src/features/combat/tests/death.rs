@@ -8,7 +8,8 @@ use packets::agent::ingame::{
     ObjectActionRequest, BODY_STATE_UNTOUCHABLE,
 };
 
-use crate::features::combat::api::kill;
+use crate::features::combat::api::{kill, strike};
+use crate::features::testing::fight::lair;
 use crate::features::testing::{character, frames, opcodes, send, shard, steps, teleport};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
@@ -66,6 +67,37 @@ fn a_killed_character_dies_as_on_the_vsro_server() {
     assert_eq!(frames(&mut world, b), states);
     assert_eq!(world.player(hero).unwrap().character.hp, 0);
     assert!(!kill(&mut world, hero));
+}
+
+/// Hero, level 17 with 35 EXP, dies of a Mangnyang's blow. He loses 3,235 EXP,
+/// which his client is told as the vSRO server told it (`0x3056.log`, 2026-08-11
+/// 09:45:51), and so falls to level 16 and is told his new values (0x303D).
+#[test]
+fn a_monsters_blow_costs_exp_and_a_level() {
+    let mut refdata = lair("1933\t25000\t979.0\t0.0\t1419.0\r\n", "0");
+    let levels = ["16\t127840\t1\t0\t0\t376", "17\t161798\t1\t0\t0\t400"];
+    refdata.add_levels(&levels.join("\r\n")).unwrap();
+    let hero = Character {
+        level: 17,
+        max_level: 17,
+        exp: 35,
+        hp: 1,
+        ..character("Hero", 969.0, 1419.0)
+    };
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, hero) = cast[0];
+    let mob = world.monsters().next().unwrap().0;
+    let bite = world.refdata().monster_attacks(1933)[0];
+    strike(&mut world, mob, hero, bite);
+    let seen = frames(&mut world, s);
+    let codes = [
+        0xB070, 0x3056, 0x303D, 0x3011, 0x30BF, 0x30BF, 0x3057, 0x30D2,
+    ];
+    assert_eq!(opcodes(&seen), codes);
+    let lost = [&(-3_235_i64).to_le_bytes()[..], &[0; 9]].concat();
+    assert_eq!(seen[1].1, of(hero, &lost));
+    let c = &world.player(hero).unwrap().character;
+    assert_eq!((c.level, c.max_level, c.exp), (16, 17, 124_640));
 }
 
 /// The dead keep where they died, which kind 5 of 0x705A goes back to; the

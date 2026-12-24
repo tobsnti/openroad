@@ -88,8 +88,7 @@ pub(crate) fn attackable(world: &World, uid: u32) -> bool {
     matches!(phase, Some(Phase::Game { .. })) && !untouchable.contains_key(&uid)
 }
 
-/// Player `uid`, in the game and alive, dies. It does not lose EXP yet, as it
-/// does on the vSRO server from level 11 on. It keeps where it died
+/// Player `uid`, in the game and alive, dies. It keeps where it died
 /// (kind 5 of 0x705A): the original writes that point [V original server];
 /// that the death does it, before 0x3011, is [U]. Its client is sent 0x3011,
 /// whoever sees the character its combat state 0 and life state 2, and its

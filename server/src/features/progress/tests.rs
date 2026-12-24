@@ -6,6 +6,7 @@ use packets::agent::ingame::{
     SkillLearnResponse,
 };
 
+use super::api::grant_exp as grant;
 use crate::features::testing::{character, frames, row, send, shard, wire};
 use crate::refdata::RefData;
 use crate::store::Character;
@@ -62,6 +63,29 @@ fn a_free_point_raises_str_and_then_none_is_left() {
         (c.strength, c.intellect, c.stat_points, c.hp),
         (21, 20, 0, 239)
     );
+}
+
+/// A death took Hero from level 17 to 16. One gain brings him back, which gives
+/// him nothing again, and on to level 18, which gives STR, INT and three points.
+#[test]
+fn a_level_taken_by_a_death_gives_no_points_again() {
+    let fallen = Character {
+        level: 16,
+        max_level: 17,
+        exp: 127_800,
+        ..hero()
+    };
+    let levels = "16\t127840\t1\t0\t0\t376\r\n17\t161798\t1\t0\t0\t400";
+    let (mut world, s, uid) = entered(fallen, levels, &[]);
+    assert_eq!(grant(&mut world, uid, 40 + 161_798), Some((true, 18)));
+    let c = &world.player(uid).unwrap().character;
+    let has = (c.max_level, c.strength, c.intellect, c.stat_points);
+    assert_eq!(has, (18, 21, 21, 4));
+    let told = frames(&mut world, s).into_iter();
+    let told = told.filter(|(opcode, _)| *opcode == 0x3056);
+    // A level-up's frame ends with the free points.
+    let points = told.map(|(_, body)| body[body.len() - 2..].to_vec());
+    assert_eq!(points.collect::<Vec<_>>(), [[1, 0], [4, 0]]);
 }
 
 fn raise(

@@ -12,8 +12,8 @@ use packets::Packet;
 
 use super::attack::{seeing_both, SWING_WORD};
 use super::damage::{self, Dice};
-use super::death;
 use super::wear::{self, Hits};
+use super::{death, penalty};
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage};
@@ -128,7 +128,8 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
 
 /// After hits that `dealt` damage to character `uid`: what it wears may lose a
 /// point, then its client, and no other, is told its HP (0x3057), or it dies (3
-/// of 3) [V capture, peer vSRO].
+/// of 3) [V capture, peer vSRO], which costs it EXP ([`penalty`]). That it is
+/// told so before its death is [U]; both came in the same millisecond (3 of 3).
 fn hurt(world: &mut World, uid: u32, dealt: u32, counted: Hits) {
     wear::armour(world, uid, counted);
     let player = world.player(uid).expect("it was hit");
@@ -137,6 +138,7 @@ fn hurt(world: &mut World, uid: u32, dealt: u32, counted: Hits) {
         return;
     }
     if hp == 0 {
+        penalty::lose(world, uid);
         death::kill(world, uid);
         return;
     }
