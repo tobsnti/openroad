@@ -12,6 +12,19 @@ ziel = 0
 herkunft = "A3 §4; KONZEPT/07 7.3.2 Nr. 1"
 pflanze = { datei = "client/src/x.rs", zeile = "let f = line.split('\\t');" }
 
+# The backup it reads comes from the game's scene: the tool starts no program
+# and opens no connection.
+
+[[ratsche]]
+name = "shard_export_netz_prozess"
+gruppe = "daten"
+glob = "tools/shard_export/**/*.rs"
+regex = '\bCommand\b|\bstd::net\b|\b(?:Tcp|Udp|Unix)\w*(?:Stream|Socket|Listener)\b'
+grenze = 0
+ziel = 0
+herkunft = "PLAN K14"
+pflanze = { datei = "tools/shard_export/src/x.rs", zeile = "let c = std::process::Command::new(\"sh\");" }
+
 # Fensterbau: the window modules under plugins/hud, the options and system
 # panes and the intro_v2 scene (the 65 modules of A3 §3, plus whatever joins
 # them). ohne = the window shell and gauges, which are the renderer's side.
