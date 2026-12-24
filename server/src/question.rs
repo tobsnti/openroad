@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::{
-    GameInvite, InvitePetition, InviteResponse, PETITION_EXCHANGE, PETITION_PARTY_CREATION,
+    InvitePetition, InviteResponse, PETITION_EXCHANGE, PETITION_PARTY_CREATION,
 };
 use packets::Packet;
 
@@ -108,7 +108,7 @@ pub(crate) fn ask(
     };
     questions.insert(target, open);
     if let Some(session) = world.session_of(target) {
-        world.send(session, Packet::GameInvite(GameInvite::Petition(petition)));
+        world.send(session, Packet::InvitePetition(petition));
     }
     Ok(())
 }
@@ -322,9 +322,8 @@ mod tests {
     fn a_target_that_left_the_game_does_not_answer() {
         let (mut world, [(_, ada), (bela, before), ..]) = four();
         trade(&mut world, ada, before).unwrap();
-        let character = world.player(before).unwrap().character.clone();
         world.disconnect(bela);
-        let (bela, _) = enter(&mut world, character);
+        let (bela, _) = enter(&mut world, "Bela");
         answer(&mut world, bela, &[1, 1]);
         assert_eq!(heard(&mut world), []);
         steps(&mut world, 900);

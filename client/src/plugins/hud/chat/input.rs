@@ -13,14 +13,12 @@ use bevy::text::{EditableText, TextEdit};
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::chat::{chat_type, ChatRequest};
-use packets::Packet;
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::gm::SlashCommand;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::stall::owner::OpenStallCommand;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::textdata::ClientUiStrings;
@@ -295,7 +293,7 @@ pub fn handle_chat_enter(
     mut state: ResMut<ChatState>,
     mut input: Query<(Entity, &mut EditableText), With<ChatInputBox>>,
     vitals: Res<PlayerVitals>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     ui_strings: Res<ClientUiStrings>,
     mut history: ResMut<ChatHistory>,
     mut slash_commands: MessageWriter<SlashCommand>,
@@ -459,23 +457,15 @@ pub fn handle_chat_enter(
         }
     }
 
-    let Ok(conn) = conn.single() else {
-        warn!("chat: not sending, no agent connection");
-        editable.clear();
-        close(&mut state, &mut focus);
-        return;
-    };
     let chat_index = state.next_chat_index;
-    state.next_chat_index = state.next_chat_index.wrapping_add(1);
     let request = ChatRequest {
         chat_type: outgoing.chat_type,
         chat_index,
         receiver: outgoing.receiver.clone(),
         message: outgoing.message.clone(),
     };
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send ChatRequest: {}", e.0);
-    } else {
+    if out.send(request) {
+        state.next_chat_index = chat_index.wrapping_add(1);
         state
             .pending
             .insert(chat_index, own_line(&outgoing, &vitals.name));

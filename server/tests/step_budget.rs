@@ -20,7 +20,7 @@ use bytes::Bytes;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, MovementRequest};
 use packets::Packet;
 use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Storage, Store};
+use server::store::{login, Character, MemoryStore, Position};
 use server::world::{Phase, SessionId, World};
 
 const REGION: u16 = 25000;
@@ -131,14 +131,7 @@ fn send(world: &mut World, session: SessionId, packet: Packet) {
 fn enter(world: &mut World, store: &MemoryStore, n: usize) -> SessionId {
     let user = format!("u{n}");
     let account = login(store, &user, &user).unwrap();
-    let token = world
-        .admit(
-            account,
-            &user,
-            store.characters(account),
-            Storage::default(),
-        )
-        .unwrap();
+    let token = world.admit(account, &user).unwrap();
     let s = world.connect();
     let login = AgentLoginRequest {
         token,
@@ -194,6 +187,8 @@ fn the_step_of_a_busy_world_stays_within_its_budget() {
     for &s in &sessions {
         world.take_frames(s);
     }
+    // As on a server: the step gives its orders and does not do them.
+    world.take_store();
 
     let mut times = Vec::with_capacity(STEPS);
     let mut allocations = Vec::with_capacity(STEPS);
@@ -223,7 +218,7 @@ fn the_step_of_a_busy_world_stays_within_its_budget() {
                 .sum::<u64>(),
         );
         world.take_events();
-        world.take_commits();
+        world.take_orders();
     }
 
     times.sort();

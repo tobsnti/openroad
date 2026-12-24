@@ -5,12 +5,19 @@
 #![allow(dead_code)]
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
+use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
+use packets::Packet;
+use server::gateway::Gateway;
+use server::refdata::RefData;
+use server::runtime::{Config, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE};
+use server::store::Store;
 use server::transport::{Inbound, Transport};
+use server::world::{Phase, SessionId, World};
 use sro_net::blowfish::Blowfish;
 use sro_net::crc::CRC;
 use sro_net::frame::SilkroadFrame;
@@ -18,6 +25,29 @@ use sro_net::key_exchange::{calc_challenge, calc_key, g_pow_x_mod_p, key_transfo
 use sro_net::security::{SilkroadSecurity, SilkroadSecurityState};
 use sro_net::sequence::Sequence;
 use sro_net::stream::{next_packet, FrameStep};
+
+/// Loopback listeners on ports of their own; the gateway announces the
+/// agent's.
+pub fn loopback() -> Config {
+    let loopback = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    Config {
+        gateway: Gateway {
+            farm_id: 20,
+            farm_name: "OpenRoad".to_owned(),
+            farm_ip: Ipv4Addr::LOCALHOST,
+            shard_id: 64,
+            shard_name: "Testserver".to_owned(),
+            capacity: 10,
+            agent_ip: "127.0.0.1".to_owned(),
+            agent_port: 0,
+        },
+        gateway_listen: loopback,
+        agent_listen: loopback,
+        handshake: HANDSHAKE,
+        gateway_idle: GATEWAY_IDLE,
+        agent_idle: AGENT_IDLE,
+    }
+}
 
 pub fn plain() -> Arc<RwLock<SilkroadSecurityState>> {
     Arc::new(RwLock::new(SilkroadSecurityState::new()))
@@ -216,4 +246,71 @@ pub fn item_row(id: u32, code: &str, tid: [u32; 4], durability: (u32, u32)) -> S
     }
     (cols[63], cols[64]) = (durability.0.to_string(), durability.1.to_string());
     cols.join("\t")
+}
+
+/// A characterdata line of a player's model (type ids 1/1) with the model's
+/// id and speeds, at the columns the game's table has them
+/// (`docs/formats/textdata-characterdata.md` §3).
+pub fn character_row(ref_id: u32, walk: f32, run: f32) -> String {
+    let mut cols = vec![String::from("0"); 48];
+    (cols[1], cols[9], cols[10]) = (ref_id.to_string(), "1".into(), "1".into());
+    (cols[46], cols[47]) = (walk.to_string(), run.to_string());
+    cols.join("\t")
+}
+
+/// A player's model (1907), a sword (durability 62 to 76), a heavy armour's
+/// body (48 to 59), an avatar flag and a potion, as the user's itemdata has
+/// them.
+pub fn refdata_with_items() -> RefData {
+    let mut refdata = RefData::default();
+    refdata.add_characters(&character_row(1907, 16.0, 50.0));
+    for (id, code, tid, durability) in [
+        (3632, "ITEM_CH_SWORD_01_A_DEF", [3, 1, 6, 2], (62, 76)),
+        (3637, "ITEM_CH_M_HEAVY_01_BA_A_DEF", [3, 1, 3, 3], (48, 59)),
+        (
+            5893,
+            "ITEM_ETC_E051021_BLUEDRAGON_BUNTING_M",
+            [3, 1, 13, 4],
+            (0, 0),
+        ),
+        (4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], (0, 0)),
+    ] {
+        refdata.add_items(&item_row(id, code, tid, durability));
+    }
+    refdata
+}
+
+/// A world on `store`, whose accounts are named like their characters, with
+/// each of `names` in the game: its session and its unique id.
+pub fn world_with(
+    store: Arc<dyn Store + Send + Sync>,
+    names: &[&str],
+) -> (World, Vec<(SessionId, u32)>) {
+    let mut world = World::new(store.clone(), refdata_with_items());
+    let enter = |name: &&str| {
+        let (account, _) = store.account(name).unwrap().expect("seeded");
+        let token = world.admit(account, name).expect("nobody has the account");
+        let session = world.connect();
+        let mut send = |packet: Packet| {
+            let (opcode, body) = packet.into_serialize();
+            world.receive(session, opcode, body);
+        };
+        send(Packet::AgentLoginRequest(AgentLoginRequest {
+            token,
+            username: name.to_string(),
+            password: String::new(),
+            content_id: 22,
+            mac_address: [0; 6],
+        }));
+        send(Packet::CharacterJoinRequest(CharacterJoinRequest {
+            character_name: name.to_string(),
+        }));
+        world.receive(session, 0x3012, Bytes::new());
+        let Some(Phase::Game { uid, .. }) = world.phase(session) else {
+            panic!("{name} is in the game");
+        };
+        (session, uid)
+    };
+    let entered = names.iter().map(enter).collect();
+    (world, entered)
 }

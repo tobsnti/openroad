@@ -1,7 +1,8 @@
 //! Who is in which party, and what the members are told of it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use packets::agent::chat::chat_type;
 use packets::agent::party::{
     PartyCreateResponse, PartyData, PartyJoinResponse, PartyMemberMask, PartySetup, PartyUpdate,
 };
@@ -15,6 +16,8 @@ use crate::world::{Player, SessionId, World};
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Parties>();
     r.on_leave(gone);
+    r.on_enter(back);
+    r.channel(chat_type::PARTY, hearers);
     r.timer(Stage::Timers, tell_changes);
 }
 
@@ -24,6 +27,8 @@ pub(super) fn register(r: &mut Registrar) {
 struct Parties {
     last: u32,
     open: BTreeMap<u32, Party>,
+    /// The members that teleport, by their characters' ids in the store.
+    under_way: BTreeSet<u32>,
 }
 
 pub(super) struct Party {
@@ -43,6 +48,9 @@ const NEW_LEADER: u8 = 9;
 /// The u16 of a dissolution, in both captured ones [V capture, peer vSRO];
 /// [F OpenVSRO, 3fd41c714] names 0x2C0B. The client shows the same for either.
 const DISSOLVED_CODE: u16 = 0x000B;
+
+/// The code of 0xB025 for a line to the party from who has none.
+const NO_PARTY: u16 = 0x200A;
 
 /// Why a member goes, as 0x3864 type 3 says it [F OpenVSRO, 3fd41c714]; the
 /// first two [V capture, peer vSRO].
@@ -160,12 +168,39 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, why: Why) {
 /// A character leaves the world. A member that teleports stays one; a member
 /// whose session ends goes out of its party.
 fn gone(world: &mut World, uid: u32) {
-    if world.session_of(uid).is_some() {
+    let Some(character) = world.player(uid).map(|p| p.character.id) else {
+        return;
+    };
+    let member = party_of(world, uid);
+    let teleports = world.session_of(uid).is_some();
+    let under_way = &mut world.state_mut::<Parties>().under_way;
+    if teleports {
+        if member.is_some() {
+            under_way.insert(character);
+        }
         return;
     }
-    if let Some((number, place)) = party_of(world, uid) {
+    under_way.remove(&character);
+    if let Some((number, place)) = member {
         leave(world, number, place, Why::SessionEnded);
     }
+}
+
+/// A character is in the game. The client of a member that teleported was told
+/// nothing on the way, so it gets the roster, or hears that the party is over
+/// where it is no member any more [F OpenVSRO, 3fd41c714].
+fn back(world: &mut World, uid: u32) {
+    let player = world.player(uid);
+    let player = player.expect("a character in the game has a player");
+    let (session, character) = (player.session, player.character.id);
+    if !world.state_mut::<Parties>().under_way.remove(&character) {
+        return;
+    }
+    let news = match party_of(world, uid) {
+        Some((number, _)) => party(world, number).roster(number),
+        None => Packet::PartyUpdate(dissolved()),
+    };
+    world.send(session, news);
 }
 
 /// Tells the members of every party what changed of the others: one part of
@@ -187,15 +222,28 @@ fn tell_changes(world: &mut World) {
     }
 }
 
-/// Sends `update` to the members of the party `number` that are in the game;
-/// the client of one that teleports takes no frame ([`crate::join`]).
-fn tell(world: &mut World, number: u32, update: PartyUpdate) {
+/// Who hears a line of the character `uid` to its party: the members that are
+/// in the game. Without a party its client is told 0x200A
+/// [F OpenVSRO, 3fd41c714] [V capture, peer vSRO].
+fn hearers(world: &World, uid: u32) -> Result<Vec<SessionId>, u16> {
+    let (number, _) = party_of(world, uid).ok_or(NO_PARTY)?;
+    Ok(present(world, number))
+}
+
+/// The members of the party `number` that are in the game; the client of one
+/// that teleports takes no frame ([`crate::join`]).
+fn present(world: &World, number: u32) -> Vec<SessionId> {
     let members = &party(world, number).members;
-    let present: Vec<SessionId> = world
+    world
         .players()
         .filter(|(_, p)| members.iter().any(|m| m.character == p.character.id))
         .map(|(_, p)| p.session)
-        .collect();
+        .collect()
+}
+
+/// Sends `update` to the members of the party `number` that are in the game.
+fn tell(world: &mut World, number: u32, update: PartyUpdate) {
+    let present = present(world, number);
     world.broadcast(&present, Packet::PartyUpdate(update));
 }
 

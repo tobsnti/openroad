@@ -11,10 +11,10 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use super::gate;
-use crate::combat::distance;
 use crate::monster;
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
+use crate::walk::distance;
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {

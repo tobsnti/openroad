@@ -36,10 +36,9 @@ use packets::agent::party::{
     PartyMatchCreationRequest, PartyMatchEditedRequest, PartyMatchJoinResponse, PartySetup,
     PARTY_PURPOSE_HUNTING, PARTY_PURPOSE_THIEF, PARTY_PURPOSE_TRADER,
 };
-use packets::Packet;
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
@@ -48,7 +47,6 @@ use crate::plugins::hud::party::ui::PartyWindowRequest;
 use crate::plugins::hud::party_matching::model::{MatchDialog, PartyMatchState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::unavailable::Unavailable;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::party::{PartyCreateSetup, PartyRoster};
 use crate::plugins::textdata::{ClientMasteryData, ClientUiStrings};
 use crate::plugins::ui_v2::style::{ImageButtonStyle, TargetColor};
@@ -1226,7 +1224,7 @@ fn on_purpose_option(
 fn on_dialog_button(
     activate: On<Activate>,
     buttons: Query<&DialogButton>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut state: ResMut<PartyMatchState>,
     // Both optional: an observer panics on a missing `Res` exactly as a system
     // does, and the headless netcheck harness builds neither resource.
@@ -1261,8 +1259,8 @@ fn on_dialog_button(
                 pending.map(|pending| pending.0).unwrap_or_default(),
             )
             .0;
-            let packet = match editing {
-                Some(party_number) => Packet::from(PartyMatchEditedRequest {
+            match editing {
+                Some(party_number) => out.send(PartyMatchEditedRequest {
                     party_number,
                     unknown: 0,
                     setup,
@@ -1271,7 +1269,7 @@ fn on_dialog_button(
                     level_max: form.level_max,
                     title: form.title.clone(),
                 }),
-                None => Packet::from(PartyMatchCreationRequest {
+                None => out.send(PartyMatchCreationRequest {
                     party_number: 0,
                     unknown: 0,
                     setup,
@@ -1281,7 +1279,6 @@ fn on_dialog_button(
                     title: form.title.clone(),
                 }),
             };
-            send(&conn, packet);
             // The dialog stays up until the ack: 0xB069/0xB06A close it on
             // success and report on failure, so a refused registration does not
             // silently look like it worked.
@@ -1298,30 +1295,17 @@ fn on_dialog_button(
         DialogButton::JoinAccept | DialogButton::JoinDecline => {
             if let MatchDialog::ReqJoin(notify) = &state.dialog {
                 let accept = matches!(button, DialogButton::JoinAccept);
-                send(
-                    &conn,
-                    Packet::from(PartyMatchJoinResponse {
-                        request_id: notify.request_id,
-                        join_id: notify.join_id,
-                        accept: u8::from(accept),
-                    }),
-                );
+                out.send(PartyMatchJoinResponse {
+                    request_id: notify.request_id,
+                    join_id: notify.join_id,
+                    accept: u8::from(accept),
+                });
             }
             state.dialog = MatchDialog::None;
         }
         DialogButton::RegisterCancel | DialogButton::AutoCancel | DialogButton::ProgressCancel => {
             state.dialog = MatchDialog::None;
         }
-    }
-}
-
-fn send(conn: &Query<&SilkroadConnection, With<AgentConnection>>, packet: Packet) {
-    let Ok(conn) = conn.single() else {
-        warn!("party match: no agent connection");
-        return;
-    };
-    if let Err(e) = conn.get_sender().send(packet.into()) {
-        error!("network: failed to send party match packet: {}", e.0);
     }
 }
 

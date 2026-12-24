@@ -23,10 +23,9 @@ pub const AI_STEPS: u64 = 9;
 pub enum Stage {
     /// Characters and monsters walk on.
     Movement,
-    /// Swings and casts land, buffs run out.
+    /// Swings and casts land, items are picked up, buffs run out.
     Combat,
-    /// Items are picked up, and what time brings: items and bodies go,
-    /// monsters come back.
+    /// What time brings: items and bodies go, monsters come back.
     World,
     /// What a character waits for: its scroll, its recovery, its logout, the
     /// answer to its question, news of its party.
@@ -35,6 +34,11 @@ pub enum Stage {
     Ai,
     /// Sessions that took too long, as for their login, are closed.
     Deadlines,
+}
+
+/// How many steps `ms` lasts, rounded up.
+pub(crate) fn steps(ms: u32) -> u64 {
+    (u64::from(ms) * STEPS_PER_SECOND).div_ceil(1000)
 }
 
 /// True on the steps a timer of `period` steps fires (step 0 included).

@@ -23,15 +23,16 @@ use bevy::ui::{ComputedNode, Overflow, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 use bevy::window::PrimaryWindow;
 
+use packets::agent::prelude::CloseTalkRequest;
+
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::npcs::TalkOption;
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::model::{
     DialogPage, NpcDialogState, OpenGuildStorage, OpenStorage, OpenStore, OpenTeleport,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
 use crate::plugins::textdata::{
     ClientCharacterData, ClientNpcChat, ClientShops, ClientSpeechText, ClientTeleport,
@@ -538,12 +539,12 @@ fn talk_page_text<'a>(talk: &'a str, greeting: &'a str) -> &'a str {
 /// The title-band (X) button = "End conversation.".
 fn on_close_button(
     _: On<Activate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     ids: Query<&NetworkId>,
     mut state: ResMut<NpcDialogState>,
 ) {
-    if let Some(npc) = state.npc() {
-        super::model::send_close(&conn, ids.get(npc).ok());
+    if let Some(id) = state.npc().and_then(|npc| ids.get(npc).ok()) {
+        out.send(CloseTalkRequest { unique_id: id.0 });
     }
     *state = NpcDialogState::Closed;
 }
@@ -569,7 +570,7 @@ pub fn tint_dialog_lines(
 fn on_dialog_line(
     activate: On<Activate>,
     actions: Query<&DialogAction>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     ids: Query<&NetworkId>,
     mut state: ResMut<NpcDialogState>,
     mut store: MessageWriter<OpenStore>,
@@ -609,7 +610,9 @@ fn on_dialog_line(
             };
         }
         DialogAction::EndConversation => {
-            super::model::send_close(&conn, ids.get(npc).ok());
+            if let Ok(id) = ids.get(npc) {
+                out.send(CloseTalkRequest { unique_id: id.0 });
+            }
             *state = NpcDialogState::Closed;
         }
     }

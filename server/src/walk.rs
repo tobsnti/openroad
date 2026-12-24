@@ -1,0 +1,86 @@
+//! The walks of characters and monsters. A walk may cross into other regions,
+//! so it runs in world coordinates (`packets::region`). A dungeon has none: its
+//! coordinates are its own, outside the region grid.
+
+use packets::region::{region_id, sector, REGION_SIZE};
+
+use crate::store::Position;
+use crate::tick::STEPS_PER_SECOND;
+
+/// A walk in world coordinates: from where, to where, and the steps it has
+/// taken so far.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Walk {
+    pub from: Point,
+    pub to: Point,
+    pub steps: u32,
+}
+
+/// A point in world units: in world coordinates, or in those of a region
+/// ([`in_region`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+/// One step along `walk` at `speed` world units per second, for a character
+/// or a monster: `at` moves, and the walk ends at its target. The position
+/// follows from the steps the walk has taken, not from adding up per-step
+/// moves, so the float error does not grow with the walk. Within a millionth
+/// of a unit of the target counts as there.
+pub(crate) fn advance(walk: &mut Option<Walk>, speed: f32, at: &mut Position) {
+    let Some(w) = walk else {
+        return;
+    };
+    w.steps += 1;
+    let (from, to) = (w.from, w.to);
+    let (dx, dy, dz) = (to.x - from.x, to.y - from.y, to.z - from.z);
+    let length = f64::from(dx).hypot(f64::from(dz));
+    let covered = f64::from(w.steps) * f64::from(speed) / STEPS_PER_SECOND as f64;
+    let now = if covered + 1e-6 >= length {
+        *walk = None;
+        to
+    } else {
+        let share = (covered / length) as f32;
+        Point {
+            x: from.x + dx * share,
+            y: from.y + dy * share,
+            z: from.z + dz * share,
+        }
+    };
+    let (region, local) = in_region(now);
+    (at.region, at.x, at.y, at.z) = (region, local.x, local.y, local.z);
+}
+
+/// A position of the overworld in world coordinates: its region's sector times
+/// [`REGION_SIZE`], plus where it is in the region.
+pub(crate) fn in_world(at: Position) -> Point {
+    let (x, z) = sector(at.region);
+    Point {
+        x: f32::from(x) * REGION_SIZE + at.x,
+        y: at.y,
+        z: f32::from(z) * REGION_SIZE + at.z,
+    }
+}
+
+/// The region a world point lies in, and the point in it.
+pub(crate) fn in_region(world: Point) -> (u16, Point) {
+    let (x, z) = (
+        (world.x / REGION_SIZE).floor(),
+        (world.z / REGION_SIZE).floor(),
+    );
+    let local = Point {
+        x: world.x - x * REGION_SIZE,
+        y: world.y,
+        z: world.z - z * REGION_SIZE,
+    };
+    (region_id(x as u8, z as u8), local)
+}
+
+/// The distance between two positions on the ground, across regions.
+pub(crate) fn distance(a: Position, b: Position) -> f32 {
+    let (a, b) = (in_world(a), in_world(b));
+    (b.x - a.x).hypot(b.z - a.z)
+}

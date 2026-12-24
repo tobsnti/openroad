@@ -44,14 +44,16 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
+use packets::agent::exchange::{
+    ExchangeApproveRequest, ExchangeConfirmRequest, ExchangeExitRequest,
+};
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
-use crate::plugins::hud::exchange::model::{self, ExchangeSession, ExchangeState};
+use crate::net::out::NetOut;
+use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::ui::format_thousands;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -753,26 +755,22 @@ fn spawn_lattice_outline(
 
 /// The action button sends confirm while our offer is open and approve once
 /// both sides are locked — the two-stage lock, from one control.
-fn on_action_button(
-    _: On<Activate>,
-    state: Res<ExchangeState>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-) {
+fn on_action_button(_: On<Activate>, state: Res<ExchangeState>, out: NetOut) {
     let Some(session) = state.session.as_ref() else {
         return;
     };
     if session.can_confirm() {
-        model::send_confirm(&conn);
+        out.send(ExchangeConfirmRequest);
     } else if session.can_approve() {
-        model::send_approve(&conn);
+        out.send(ExchangeApproveRequest);
     }
 }
 
 /// Cancel and the title bar's X both back out of the trade. Neither clears the
 /// session: that happens on the 0xB084 ack, so a refused exit cannot leave us
 /// showing no window for a trade the server still has open.
-fn on_exit_button(_: On<Activate>, conn: Query<&SilkroadConnection, With<AgentConnection>>) {
-    model::send_exit(&conn);
+fn on_exit_button(_: On<Activate>, out: NetOut) {
+    out.send(ExchangeExitRequest);
 }
 
 /// Despawn the previous window one frame after the rebuild.

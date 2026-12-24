@@ -3,7 +3,7 @@
 
 use packets::agent::prelude::ItemUseRequest;
 
-use crate::features::testing::{character, enter, frames, row, send, shard, steps};
+use crate::features::testing::{character, empty_shard, enter, frames, row, send, steps};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -36,7 +36,6 @@ fn entered(hp: u32, mp: u32) -> (World, SessionId, u32) {
         count: 5,
     });
     let hero = Character {
-        id: 1,
         strength: 100,
         intellect: 50,
         hp,
@@ -45,9 +44,9 @@ fn entered(hp: u32, mp: u32) -> (World, SessionId, u32) {
         ..character("Hero", 969.0, 1419.0)
     };
     // The world has run before Hero joins: its timer is its own.
-    let (mut world, _) = shard(refdata, |_| {}, Vec::new());
+    let mut world = empty_shard(refdata, |_| {}, vec![hero]);
     steps(&mut world, 7);
-    let (s, uid) = enter(&mut world, hero);
+    let (s, uid) = enter(&mut world, "Hero");
     frames(&mut world, s);
     (world, s, uid)
 }

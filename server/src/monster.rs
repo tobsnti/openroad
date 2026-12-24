@@ -14,11 +14,11 @@ use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use packets::agent::prelude::SelectEntityResponse;
 use packets::region::is_dungeon;
 
-use crate::movement::{in_region, in_world};
 use crate::refdata::MonsterRef;
 use crate::sight;
 use crate::store::Position;
-use crate::world::{Phase, Point, Walk, World};
+use crate::walk::{in_region, in_world, Point, Walk};
+use crate::world::{Phase, World};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monster {
@@ -28,7 +28,8 @@ pub struct Monster {
     pub walk: Option<Walk>,
     /// Where it was placed; it wanders around it.
     pub home: Position,
-    /// The step from which it may start its next wander step.
+    /// The step from which it may start its next wander step. An attack on it
+    /// moves that on, so it stands while it is attacked.
     pub rest_until: u64,
     /// The players that hurt it and their damage, in the order of their first
     /// hit; each gains for its share when it dies ([`crate::reward`]).
@@ -202,8 +203,7 @@ pub(crate) fn think(world: &mut World) {
             .monster(monster.ref_id)
             .map_or(0.0, |d| d.walk_speed);
         let idle = monster.walk.is_none() && monster.rest_until <= now;
-        let still = monster.hp == 0 || world.attacked(uid);
-        if !idle || still || speed <= 0.0 || is_dungeon(monster.position.region) {
+        if !idle || monster.hp == 0 || speed <= 0.0 || is_dungeon(monster.position.region) {
             continue;
         }
         let to = wander_step(monster.position, monster.home, world.chance());
@@ -225,17 +225,7 @@ pub(crate) fn rest(chance: &mut fastrand::Rng) -> u64 {
 /// coordinates: [`STEP_LENGTH`] in a random direction, or toward its `home`
 /// when that step would leave [`HOME_RADIUS`].
 fn wander_step(at: Position, home: Position, chance: &mut fastrand::Rng) -> Point {
-    let point = |at: Position| {
-        in_world(
-            at.region,
-            Point {
-                x: at.x,
-                y: at.y,
-                z: at.z,
-            },
-        )
-    };
-    let (here, home) = (point(at), point(home));
+    let (here, home) = (in_world(at), in_world(home));
     let length = STEP_LENGTH.start() + chance.f32() * (STEP_LENGTH.end() - STEP_LENGTH.start());
     let angle = chance.f32() * std::f32::consts::TAU;
     let mut to = Point {
@@ -275,14 +265,7 @@ mod tests {
             x: home.x + 245.0,
             ..home
         };
-        let row = in_world(
-            home.region,
-            Point {
-                x: 900.0,
-                y: 0.0,
-                z: 1400.0,
-            },
-        );
+        let row = in_world(home);
         let mut chance = fastrand::Rng::with_seed(19);
         for _ in 0..100 {
             let to = wander_step(edge, home, &mut chance);

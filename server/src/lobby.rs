@@ -1,8 +1,9 @@
 //! Before the world: the client names itself, logs in with the ticket the
 //! gateway gave it, and lists its characters.
 //!
-//! A session starts in [`Phase::Title`] and reaches [`Phase::Lobby`] with a
-//! good ticket. A ticket is good for one login, under the account name the
+//! A session starts in [`Phase::Title`]. With a good ticket it waits in
+//! [`Phase::Loading`] until the store has read the account, and reaches
+//! [`Phase::Lobby`]. A ticket is good for one login, under the account name the
 //! gateway checked the password of; a refused login closes the session.
 
 use packets::agent::prelude::*;
@@ -37,26 +38,46 @@ fn identify(world: &mut World, session: SessionId, _: ModuleIdentification) -> R
     Ok(())
 }
 
-/// 0x6103. A refusal carries code 1, which the client shows as "Failed to
-/// connect to server" [V original handler]: it has no text for a bad ticket,
-/// and a code it does not know leaves it waiting.
+/// The client shows code 1 as "Failed to connect to server" [V original
+/// handler]. It has no text for a bad ticket, and a code it does not know
+/// leaves it waiting.
+const BAD_TICKET: u8 = 1;
+/// What the original's agent answers for an account that is logged in already
+/// [F OpenVSRO, e404152d5]; the client has a text for it.
+const ALREADY_CONNECTED: u8 = 3;
+
+/// 0x6103. A good ticket has the account loaded, and the answer follows then:
+/// what the account's last session changed is written before it is read. An
+/// account is in the world once, so while it is there no other session gets
+/// in, whatever tickets the gateway gave out before.
 fn login(world: &mut World, session: SessionId, request: AgentLoginRequest) -> Result<(), Reason> {
-    let (result, error_code, phase) = match world.take_ticket(request.token) {
-        Some(ticket) if ticket.username == request.username => {
-            world.hold_characters(session, ticket.characters);
-            world.hold_storage(session, ticket.storage);
-            (1, None, Phase::Lobby(ticket.account))
+    let ticket = world.take_ticket(request.token);
+    let refused = match ticket.filter(|ticket| ticket.username == request.username) {
+        Some(ticket) if !world.connected(ticket.account) => {
+            world.load(session, ticket.account, welcome);
+            return Ok(());
         }
-        _ => (2, Some(1), Phase::Closed),
+        Some(_) => ALREADY_CONNECTED,
+        None => BAD_TICKET,
     };
     let answer = AgentLoginResponse {
-        result,
-        error_code,
+        result: 2,
+        error_code: Some(refused),
         extra: None,
     };
     world.send(session, Packet::AgentLoginResponse(answer));
-    world.enter(session, phase);
+    world.enter(session, Phase::Closed);
     Ok(())
+}
+
+/// The account is loaded and `session` is in the lobby: `01`.
+fn welcome(world: &mut World, session: SessionId) {
+    let answer = AgentLoginResponse {
+        result: 1,
+        error_code: None,
+        extra: None,
+    };
+    world.send(session, Packet::AgentLoginResponse(answer));
 }
 
 /// 0x7007. Listing is all this lobby does yet; creating, deleting, checking a
@@ -69,11 +90,7 @@ fn lobby(
     if request.action != CharacterSelectionAction::List {
         return Err(Reason::NotHandled);
     }
-    let characters: Vec<LobbyCharacter> = world
-        .characters(session)
-        .iter()
-        .map(lobby_character)
-        .collect();
+    let characters: Vec<LobbyCharacter> = world.characters(session).map(lobby_character).collect();
     let count = u8::try_from(characters.len()).expect("a lobby lists at most 255 characters");
     let answer = CharacterSelectionActionResponse {
         action: CharacterSelectionAction::List,

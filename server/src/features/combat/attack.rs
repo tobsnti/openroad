@@ -24,52 +24,90 @@
 //! attacked and does not hit back yet (decision 0020, E4); what a hit deals is
 //! [`damage`]'s.
 
+use std::collections::{BTreeMap, HashMap};
+
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, DamageValue, EntityBarsUpdate,
-    EntityStateUpdate, HitEffect, MovementResponse, ObjectActionRequest, ObjectActionResponse,
-    ObjectActionUpdate, PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS,
-    BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_DAMAGE, HIT_ARM_AVOIDED, LIFE_STATE_DEAD,
-    STATE_KIND_LIFE,
+    EntityStateUpdate, HitEffect, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
+    PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP,
+    BARS_SOURCE_DAMAGE, HIT_ARM_AVOIDED, LIFE_STATE_DEAD, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
-use crate::damage;
+use super::damage;
 use crate::features::buff::api as buff;
-use crate::monster;
-use crate::movement::{in_region, in_world};
-use crate::refdata::{AttackSkill, RefData};
+use crate::movement::approach;
+use crate::refdata::AttackSkill;
 use crate::registrar::{Phases, Registrar};
-use crate::reward;
-use crate::store::{Character, Position};
-use crate::tick::STEPS_PER_SECOND;
-use crate::values;
-use crate::world::{Player, Point, Reason, SessionId, Walk, World};
+use crate::tick::{steps, Stage};
+use crate::values::weapon;
+use crate::walk::distance;
+use crate::world::{Reason, SessionId, World};
+use crate::{casting, ground, monster, reward};
 
 pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Fighters>();
     r.handle(request, Phases::GAME);
-    r.refusal::<ObjectActionRequest>(|world, uid| {
-        let player = world.player(uid);
-        failed(player.map_or(0, actions))
+    r.refusal::<ObjectActionRequest>(|world, uid| casting::failed(actions(world, uid)));
+    r.timer(Stage::Combat, step);
+    r.on_leave(|world, uid| {
+        world.state_mut::<Fighters>().0.remove(&uid);
     });
 }
 
-/// A character's attack on a monster.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Attack {
-    pub target: u32,
-    /// The skill it casts, `None` for the weapon's basic attack.
-    pub skill: Option<u32>,
-    /// Whether it passed the checks of its start ([`refusal_at_start`]).
-    pub started: bool,
-    /// The step its running swing or cast ends; `None` before the first.
-    pub swing_ends: Option<u64>,
-    /// A cast's hits still to land: its instance and the step they land.
-    pub hits_at: Option<(u32, u64)>,
+/// What each character does at a request (0x7074), by its uid.
+#[derive(Default)]
+struct Fighters(BTreeMap<u32, Fighter>);
+
+#[derive(Default)]
+struct Fighter {
+    attack: Option<Attack>,
+    /// An attack request waiting behind the running swing or cast.
+    queued: Option<Attack>,
+    /// The item on the ground the character is to pick up; while it attacks,
+    /// the pickup waits behind the running swing.
+    pickup: Option<u32>,
+    /// The step until which its last cast bars the next ([`attack`]).
+    locked_until: u64,
+    /// Each skill's critical counter in this session ([`damage::comes_up`]);
+    /// that it starts anew with each session is [S].
+    criticals: HashMap<u32, i32>,
+    /// Each skill's block counter, kept as the critical counters are: started
+    /// at the BR of the first monster with one that the skill hits [S].
+    blocks: HashMap<u32, i32>,
 }
 
-/// The inventory slot of the weapon, where the vSRO server's 0x3013 lists it
-/// (24 characters with a weapon, all in slot 6) [V capture, peer vSRO].
-pub(crate) const WEAPON_SLOT: u8 = 6;
+/// A character's attack on a monster.
+#[derive(Clone, Copy)]
+struct Attack {
+    target: u32,
+    /// The skill it casts, `None` for the weapon's basic attack.
+    skill: Option<u32>,
+    /// Whether it passed the checks of its start ([`refusal_at_start`]).
+    started: bool,
+    /// The step its running swing or cast ends; `None` before the first.
+    swing_ends: Option<u64>,
+    /// A cast's hits still to land: its instance and the step they land.
+    hits_at: Option<(u32, u64)>,
+}
+
+fn fighter(world: &mut World, uid: u32) -> &mut Fighter {
+    world.state_mut::<Fighters>().0.entry(uid).or_default()
+}
+
+/// How many attacks of `uid` run or wait.
+pub(crate) fn actions(world: &World, uid: u32) -> u8 {
+    let fighter = world.state::<Fighters>().0.get(&uid);
+    fighter.map_or(0, |f| {
+        u8::from(f.attack.is_some()) + u8::from(f.queued.is_some())
+    })
+}
+
+/// Character `uid` does no more what its client asked for, which is not told.
+pub(crate) fn stop(world: &mut World, uid: u32) {
+    let f = fighter(world, uid);
+    (f.attack, f.queued, f.pickup) = (None, None, None);
+}
 
 /// The pause after a swing's duration (100 ms, see the module).
 const SWING_PAUSE: u64 = 3;
@@ -85,28 +123,16 @@ const BODIES: f32 = 10.0;
 /// and of the chain carry it too (9 of 9).
 const SWING_WORD: u16 = 0x3002;
 
-/// Why a skill is refused (0xB070 `02 <code>`) [V original server], and an
-/// attack whose target is dead or gone when it starts [V capture, peer vSRO].
-const NO_MP: u16 = 0x3004;
-const COOLING: u16 = 0x3005;
+/// Why an attack is refused whose target is dead or gone when it starts (0xB070
+/// `02 <code>`) [V capture, peer vSRO].
 const NO_TARGET: u16 = 0x3006;
-const WRONG_WEAPON: u16 = 0x300D;
-
-/// The 0xB074 code that comes with a request refused on arrival [V original
-/// server]; the vSRO server sent it with 57 of 57 for cooldown or MP
-/// [V capture, peer vSRO].
-const REFUSED: u16 = 0x4004;
-
-/// The 0x3057 source of a skill's MP cost (28 of 28 near a cast)
-/// [V capture, peer vSRO]; `packets` names none for it yet.
-const SOURCE_COST: u16 = 0x04;
 
 /// 0x7074. Attacking a monster with the basic attack or a learned attack
 /// skill is answered `01 01` and runs, or waits as `01 02` behind a running
-/// attack; a skill may be refused first ([`refusal`]), and either when it
-/// starts ([`refusal_at_start`]).
+/// attack; a skill may be refused first ([`casting::refusal`]), and either
+/// when it starts ([`refusal_at_start`]).
 /// Picking up an item on the ground the client knows is answered the same way
-/// and runs in [`crate::ground`]; a learned imbue is cast by [`buff::cast`]. A
+/// and runs in [`ground::fetch`]; a learned imbue is cast by [`buff::cast`]. A
 /// cancel ends either with `02 00`, twice while a swing runs (4 of 4 cancels
 /// during a swing, 3 of 3 outside one) [V capture, peer vSRO]. Other actions
 /// are not handled yet.
@@ -128,19 +154,20 @@ fn request(
         ObjectActionRequest::Execute(ActionCommand::CastSkill {
             ref_skill_id,
             target: ActionTarget::None,
-        }) => return buff::cast(world, session, uid, ref_skill_id),
+        }) => {
+            let queue_len = actions(world, uid);
+            return buff::cast(world, session, uid, ref_skill_id, queue_len);
+        }
         ObjectActionRequest::Execute(ActionCommand::Pickup(ActionTarget::Entity {
             unique_id: item,
         })) => {
             if world.ground_item(item).is_none() || !world.knows(session, item) {
                 return Err(Reason::NotHandled);
             }
-            let player = world
-                .player_mut(uid)
-                .expect("a character in the game has a player");
-            player.pickup = Some(item);
-            let queue_len = if player.attack.is_some() {
-                player.queued = None;
+            let f = fighter(world, uid);
+            f.pickup = Some(item);
+            let queue_len = if f.attack.is_some() {
+                f.queued = None;
                 2
             } else {
                 1
@@ -150,15 +177,11 @@ fn request(
             )]
         }
         ObjectActionRequest::Cancel => {
-            let player = world
-                .player_mut(uid)
-                .expect("a character in the game has a player");
-            let swinging = player
-                .attack
-                .take()
+            let running = fighter(world, uid).attack;
+            let swinging = running
                 .and_then(|a| a.swing_ends)
                 .is_some_and(|end| now < end);
-            (player.queued, player.pickup) = (None, None);
+            stop(world, uid);
             let ended = Packet::ObjectActionResponse(ObjectActionResponse::Ended { queue_len: 0 });
             vec![ended; 1 + usize::from(swinging)]
         }
@@ -195,15 +218,12 @@ fn start(
         let Some(cast) = cast.flatten() else {
             return Err(Reason::NotHandled);
         };
-        if let Some(error) = refusal(world, uid, &cast) {
-            let player = world.player(uid).expect("checked above");
-            return Ok(refused(error, actions(player)).into());
+        if let Some(error) = casting::refusal(world, uid, &cast) {
+            return Ok(casting::refused(error, actions(world, uid)).into());
         }
     }
-    let player = world
-        .player_mut(uid)
-        .expect("a character in the game has a player");
-    player.pickup = None;
+    let f = fighter(world, uid);
+    f.pickup = None;
     let attack = Attack {
         target,
         skill,
@@ -211,11 +231,11 @@ fn start(
         swing_ends: None,
         hits_at: None,
     };
-    let queue_len = if player.attack.is_some() {
-        player.queued = Some(attack);
+    let queue_len = if f.attack.is_some() {
+        f.queued = Some(attack);
         2
     } else {
-        player.attack = Some(attack);
+        f.attack = Some(attack);
         1
     };
     Ok(vec![Packet::ObjectActionResponse(
@@ -223,120 +243,46 @@ fn start(
     )])
 }
 
-/// How many actions of `player` run or wait.
-pub(crate) fn actions(player: &Player) -> u8 {
-    u8::from(player.attack.is_some()) + u8::from(player.queued.is_some())
-}
-
-/// The refusal of a skill for `error` (0xB070 `02 <code>`), with the 0xB074
-/// that tells how many actions still run or wait (`queue_len`).
-pub(crate) fn refused(error: u16, queue_len: u8) -> [Packet; 2] {
-    let update = ObjectActionUpdate::Failure { error };
-    [Packet::ObjectActionUpdate(update), failed(queue_len)]
-}
-
-/// 0xB074 for a request refused on arrival.
-fn failed(queue_len: u8) -> Packet {
-    Packet::ObjectActionResponse(ObjectActionResponse::Failed {
-        queue_len,
-        error: REFUSED,
-    })
-}
-
-/// Why `uid` may not cast `skill` now, if it may not, in the order the
-/// original checks [V original server]: the skill or its group cools down
-/// ([`Cooling`]), unless its Action_ReuseDelay is 0; the weapon it holds is
-/// not one the skill names (ReqCast_Weapon1 and 2, bare hands type 1); or
-/// the MP falls short of its cost ([`cost`]). Between the cooldown and the
-/// weapon the original checks the states that bar a cast; none of them
-/// exists here yet.
-pub(crate) fn refusal(world: &World, uid: u32, skill: &AttackSkill) -> Option<u16> {
-    let player = world.player(uid)?;
-    let c = &player.character;
-    let kind = world.refdata().weapon_kind(weapon(c));
-    let named = |(a, b): (u8, u8)| kind.is_some_and(|k| k == a || k == b);
-    let cooling = player.cooldowns.get(&Cooling::of(skill));
-    if skill.reuse_ms > 0 && cooling.is_some_and(|&from| world.steps() < from) {
-        Some(COOLING)
-    } else if !skill.weapons.is_none_or(named) {
-        Some(WRONG_WEAPON)
-    } else if c.mp < cost(c, skill, world.refdata()) {
-        Some(NO_MP)
-    } else {
-        None
-    }
-}
-
-/// The MP `c` pays for `skill`: its Consume_MP, less for a light armour set
-/// ([`values::mp_percent`]). The original adds a share of the maximum MP
-/// (Consume_MPRatio) [V original server]; that share is 0 in all 30,661 rows
-/// of the user's skilldata, so it is left out.
-fn cost(c: &Character, skill: &AttackSkill, refdata: &RefData) -> u32 {
-    skill.mp * values::mp_percent(&c.equipment, refdata) / 100
-}
-
-/// What a cast cools down: the group of its skill, when it has one, or else
-/// the skill. A skill of a group is checked by the group's cooldown alone,
-/// which every cast of a skill of the group sets [V original server]. In the
-/// user's data SMASH A and D share group 2, and PIERCE A has 17.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Cooling {
-    Group(u8),
-    Skill(u32),
-}
-
-impl Cooling {
-    fn of(skill: &AttackSkill) -> Self {
-        match skill.group {
-            0 => Cooling::Skill(skill.skill),
-            group => Cooling::Group(group),
-        }
-    }
-}
-
-/// How long `skill` cools down from its 0xB070, in ms: its
-/// Action_ReuseDelay, and for a skill with an action at least its casting
-/// time and duration, which the original scales by the attack speed, 100
-/// for a player [V original server]; when it takes other values is open
-/// [U]. The vSRO server refused SMASH until 5.86 s after its cast and took it
-/// from 5.98 s, where the user's data says 3 s; the original adds nothing to
-/// the delay, so that server's data presumably holds about 6 s [S].
-fn cooldown(skill: &AttackSkill) -> u32 {
-    match skill.duration_ms {
-        0 => skill.reuse_ms,
-        _ => skill.reuse_ms.max(skill.casting_ms + skill.duration_ms),
-    }
-}
-
-/// `skill`, cast at step `now`, starts to cool down ([`cooldown`]).
-pub(crate) fn cool(player: &mut Player, skill: &AttackSkill, now: u64) {
-    let from = now + steps(cooldown(skill));
-    player.cooldowns.insert(Cooling::of(skill), from);
-}
-
 /// Each step: every attack whose swing has ended swings again, walks on into
 /// reach, takes up the waiting request, or ends with its target's death; a
-/// cast lands its hits when they are due, and casts its chain's next step.
-pub(crate) fn step(world: &mut World) {
-    let attackers: Vec<u32> = world
-        .players()
-        .filter(|(_, p)| p.attack.is_some())
-        .map(|(uid, _)| uid)
-        .collect();
+/// cast lands its hits when they are due, and casts its chain's next step. The
+/// monster it is aimed at takes no wander step meanwhile. Then who is to pick
+/// an item up and does not attack goes for it, until it has the item or the
+/// item is gone (`02 00`).
+fn step(world: &mut World) {
+    let fighters = world.state::<Fighters>().0.iter();
+    let attackers = fighters.filter(|(_, f)| f.attack.is_some());
+    let attackers: Vec<u32> = attackers.map(|(uid, _)| *uid).collect();
     for uid in attackers {
         attack(world, uid);
+        let next = world.steps() + 1;
+        let target = fighter(world, uid).attack.map(|a| a.target);
+        if let Some(monster) = target.and_then(|target| world.monster_mut(target)) {
+            monster.rest_until = monster.rest_until.max(next);
+        }
+    }
+    let fighters = world.state::<Fighters>().0.iter();
+    let pickers = fighters.filter(|(_, f)| f.attack.is_none());
+    let pickers = pickers.filter_map(|(uid, f)| Some((*uid, f.pickup?)));
+    for (uid, item) in pickers.collect::<Vec<_>>() {
+        if ground::fetch(world, uid, item) {
+            fighter(world, uid).pickup = None;
+            let session = world.player(uid).expect("a picker is a player").session;
+            let ended = ObjectActionResponse::Ended { queue_len: 0 };
+            world.send(session, Packet::ObjectActionResponse(ended));
+        }
     }
 }
 
 fn attack(world: &mut World, uid: u32) {
     let now = world.steps();
-    let player = world.player_mut(uid).expect("an attacker is a player");
-    let (session, Some(mut attack)) = (player.session, player.attack) else {
+    let session = world.player(uid).expect("an attacker is a player").session;
+    let Some(mut attack) = fighter(world, uid).attack else {
         return;
     };
     if let Some((instance, _)) = attack.hits_at.filter(|&(_, at)| now >= at) {
         attack.hits_at = None;
-        player.attack = Some(attack);
+        fighter(world, uid).attack = Some(attack);
         land(world, uid, attack, instance);
     }
     if attack.swing_ends.is_some_and(|end| now < end) {
@@ -346,17 +292,16 @@ fn attack(world: &mut World, uid: u32) {
     let alive = world.monster(attack.target).is_some_and(|m| m.hp > 0);
     let chain = attack.skill.filter(|_| ended && alive);
     let chain = chain.and_then(|id| resolve(world, uid, Some(id))?.chain);
-    let player = world.player_mut(uid).expect("an attacker is a player");
+    let f = fighter(world, uid);
     if let Some(next) = chain {
         attack.skill = Some(next);
-    } else if ended && player.pickup.is_some() {
-        // A pickup that waited behind the swing takes over (`02 01`); the
-        // character goes for the item in `ground::step`.
-        player.attack = None;
+    } else if ended && f.pickup.is_some() {
+        // A pickup that waited behind the swing takes over (`02 01`).
+        f.attack = None;
         let started = ObjectActionResponse::Ended { queue_len: 1 };
         world.send(session, Packet::ObjectActionResponse(started));
         return;
-    } else if let Some(next) = player.queued.take_if(|_| ended) {
+    } else if let Some(next) = f.queued.take_if(|_| ended) {
         // A request that waited behind the swing starts now (`02 01`).
         let started = ObjectActionResponse::Ended { queue_len: 1 };
         world.send(session, Packet::ObjectActionResponse(started));
@@ -375,10 +320,7 @@ fn attack(world: &mut World, uid: u32) {
         attack.started = true;
     }
     attack.swing_ends = None;
-    world
-        .player_mut(uid)
-        .expect("an attacker is a player")
-        .attack = Some(attack);
+    fighter(world, uid).attack = Some(attack);
     let at = world
         .monster(attack.target)
         .filter(|m| m.hp > 0)
@@ -394,7 +336,7 @@ fn attack(world: &mut World, uid: u32) {
     // [V original server], a swing waits in reach [F OpenVSRO, 3fd41c714].
     // A swing or cast lasts at least that long, so only a cancel lets it bite.
     let locked = skill.duration_ms > 0 && skill.reuse_ms > 0 && skill.chain.is_none();
-    let locked = locked && now < player.locked_until;
+    let locked = locked && now < fighter(world, uid).locked_until;
     if locked && attack.skill.is_some() {
         end(world, uid);
         return;
@@ -406,20 +348,20 @@ fn attack(world: &mut World, uid: u32) {
         }
     } else if !walking {
         // A unit inside reach.
-        approach(world, uid, ground(here), ground(at), reach - 1.0);
+        approach(world, uid, at, reach - 1.0);
     }
 }
 
 /// Why `uid`'s attack may not start, if it may not. The original checks an
 /// attack when it starts, not only when it is asked for: a skill again as at
-/// its request ([`refusal`]), then the target, which must be there and alive
+/// its request ([`casting::refusal`]), then the target, which must be there and alive
 /// [F OpenVSRO, 3fd41c714]; where the original also wants it near, here the
 /// client must know it. All 38 refusals for the target in the capture came
 /// after the request's `01 01`, or the `02 01` of one that waited; 33 of the
 /// targets were gone before the request [V capture, peer vSRO].
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
     let skill = attack.skill.and_then(|id| resolve(world, uid, Some(id)));
-    if let Some(error) = skill.and_then(|skill| refusal(world, uid, &skill)) {
+    if let Some(error) = skill.and_then(|skill| casting::refusal(world, uid, &skill)) {
         return Some(error);
     }
     let alive = world.monster(attack.target).is_some_and(|m| m.hp > 0);
@@ -430,10 +372,10 @@ fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack)
 /// to start in the next step; the client is told how many remain (`02 n`),
 /// as the original does when its first command ends [F OpenVSRO, 3fd41c714].
 fn end(world: &mut World, uid: u32) {
-    let player = world.player_mut(uid).expect("an attacker is a player");
-    player.attack = player.queued.take();
-    let queue_len = u8::from(player.attack.is_some());
-    let session = player.session;
+    let f = fighter(world, uid);
+    f.attack = f.queued.take();
+    let queue_len = u8::from(f.attack.is_some());
+    let session = world.player(uid).expect("an attacker is a player").session;
     let ended = ObjectActionResponse::Ended { queue_len };
     world.send(session, Packet::ObjectActionResponse(ended));
 }
@@ -447,71 +389,11 @@ fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
     }
 }
 
-/// The weapon `c` holds, `None` for bare hands.
-fn weapon(c: &Character) -> Option<u32> {
-    let mut worn = c.equipment.iter();
-    worn.find(|(slot, _)| *slot == WEAPON_SLOT)
-        .map(|(_, id)| *id)
-}
-
-/// A position in world coordinates.
-pub(crate) fn ground(p: Position) -> Point {
-    in_world(
-        p.region,
-        Point {
-            x: p.x,
-            y: p.y,
-            z: p.z,
-        },
-    )
-}
-
-/// The distance between two positions on the ground, across regions.
-pub(crate) fn distance(a: Position, b: Position) -> f32 {
-    let (a, b) = (ground(a), ground(b));
-    (b.x - a.x).hypot(b.z - a.z)
-}
-
-/// Walks character `uid` straight toward `there` until it is `short` units
-/// from it; the clients that know it are told where, as for a requested walk.
-pub(crate) fn approach(world: &mut World, uid: u32, here: Point, there: Point, short: f32) {
-    let (dx, dz) = (there.x - here.x, there.z - here.z);
-    let share = 1.0 - short / dx.hypot(dz);
-    let to = Point {
-        x: here.x + dx * share,
-        y: there.y,
-        z: here.z + dz * share,
-    };
-    let player = world.player_mut(uid).expect("an attacker is a player");
-    player.walk = Some(Walk {
-        from: here,
-        to,
-        steps: 0,
-    });
-    let (region, local) = in_region(to);
-    let told = MovementResponse {
-        unique_id: uid,
-        has_destination: true,
-        region,
-        x: local.x.round() as i32,
-        y: local.y.round() as i32,
-        z: local.z.round() as i32,
-        angle: 0,
-    };
-    let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::MovementResponse(told));
-}
-
-/// How many steps `ms` lasts, rounded up.
-fn steps(ms: u32) -> u64 {
-    (u64::from(ms) * STEPS_PER_SECOND).div_ceil(1000)
-}
-
 /// `uid` swings or casts `skill` at its attack's target, and who sees both is
 /// told (0xB070). Without a casting time its hits come along; with one they
 /// land that long after ([`land`]). A swing ends after its duration and the
 /// pause, a cast after its casting time and duration, and a skill cools down
-/// from here ([`cooldown`]); either bars the next for its casting time and
+/// from here ([`casting::cool`]); either bars the next for its casting time and
 /// duration ([`attack`]).
 fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     let now = world.steps();
@@ -542,19 +424,19 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     if skill.casting_ms == 0 {
         landed(world, uid, target, &skill, before, killed);
     }
-    let player = world.player_mut(uid).expect("an attacker is a player");
     let lasts = match attack.skill {
         None => steps(skill.duration_ms) + SWING_PAUSE,
         Some(_) => steps(skill.casting_ms + skill.duration_ms),
     };
     attack.swing_ends = Some(now + lasts);
+    let f = fighter(world, uid);
     if skill.duration_ms > 0 {
-        player.locked_until = now + steps(skill.casting_ms + skill.duration_ms);
+        f.locked_until = now + steps(skill.casting_ms + skill.duration_ms);
     }
+    f.attack = Some(attack);
     if attack.skill.is_some() {
-        cool(player, &skill, now);
+        casting::cool(world, uid, &skill);
     }
-    player.attack = Some(attack);
 }
 
 /// The hits of a cast with a casting time land (0xB071 to who sees both), if
@@ -594,9 +476,10 @@ fn seeing_both(world: &World, uid: u32, target: u32) -> Vec<SessionId> {
 fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (DamageContent, bool) {
     let player = world.player(uid).expect("an attacker is a player");
     let hitter = damage::hitter(&player.character, skill, world.refdata());
-    let saved = player.criticals.get(&skill.skill).copied();
+    let f = fighter(world, uid);
+    let saved = f.criticals.get(&skill.skill).copied();
     let mut counter = saved.unwrap_or(hitter.critical);
-    let mut blocks = player.blocks.get(&skill.skill).copied();
+    let mut blocks = f.blocks.get(&skill.skill).copied();
     let ref_id = world.monster(target).map(|m| m.ref_id);
     let mob = ref_id.and_then(|id| world.refdata().monster(id));
     let mob = mob.expect("an attack hits a placed monster, which has its row");
@@ -646,10 +529,10 @@ fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (Damag
             monster.walk = None;
         }
     }
-    let player = world.player_mut(uid).expect("an attacker is a player");
-    player.criticals.insert(skill.skill, counter);
+    let f = fighter(world, uid);
+    f.criticals.insert(skill.skill, counter);
     if let Some(blocks) = blocks {
-        player.blocks.insert(skill.skill, blocks);
+        f.blocks.insert(skill.skill, blocks);
     }
     let killed = hits.iter().any(|hit| hit.killing_blow);
     let damage = DamageContent {
@@ -662,7 +545,7 @@ fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (Damag
 /// After `uid`'s hits on `target`, which had `before` HP: who has the
 /// monster selected is told its HP (0x3057) if the hits changed it, who sees
 /// it its death (0x30BF) if they `killed` it, and `uid` pays the MP of
-/// `skill` ([`pay`]). The original sends 0x3057 only when the monster's HP,
+/// `skill` ([`casting::pay`]). The original sends 0x3057 only when the monster's HP,
 /// MP or state changed since the last one [V original server]; a monster here
 /// has only HP so far.
 fn landed(
@@ -700,33 +583,5 @@ fn landed(
         world.broadcast(&observers, Packet::EntityStateUpdate(dead));
         reward::killed(world, uid, target);
     }
-    pay(world, uid, skill);
-}
-
-/// `uid` pays the MP of `skill` ([`cost`]) as its hits land, and its client
-/// alone is told what is left (0x3057): a client that saw 7 imbues of
-/// another character was told nothing of their MP [V capture, peer vSRO].
-pub(crate) fn pay(world: &mut World, uid: u32, skill: &AttackSkill) {
-    let c = &world
-        .player(uid)
-        .expect("an attacker is a player")
-        .character;
-    let mp = cost(c, skill, world.refdata());
-    if mp == 0 {
-        return;
-    }
-    let player = world.player_mut(uid).expect("an attacker is a player");
-    player.character.mp = player.character.mp.saturating_sub(mp);
-    let bars = EntityBarsUpdate {
-        unique_id: uid,
-        source: SOURCE_COST,
-        flag: BARS_FLAG_MP,
-        hp: None,
-        mp: Some(player.character.mp),
-        unknown16: None,
-        bad_status: None,
-        bad_status_levels: Vec::new(),
-    };
-    let session = player.session;
-    world.send(session, Packet::EntityBarsUpdate(bars));
+    casting::pay(world, uid, skill);
 }

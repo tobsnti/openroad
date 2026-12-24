@@ -6,21 +6,17 @@ use packets::agent::ingame::{LogoutRequest, LOGOUT_MODE_EXIT, LOGOUT_MODE_RESTAR
 
 use crate::features::combat::api::kill;
 use crate::features::npc::api::start_teleport;
-use crate::features::testing::{character, enter, frames, send, shard, steps};
+use crate::features::testing::{character, empty_shard, enter, frames, send, steps};
 use crate::refdata::RefData;
-use crate::store::Character;
 use crate::world::{Event, Phase, Reason, SessionId, World};
 
 /// Hero, in the game from step 7: its beats fall on steps 37, 67, 97 and so
 /// on. What its client was sent so far is dropped.
 fn entered() -> (World, SessionId, u32) {
-    let (mut world, _) = shard(RefData::default(), |_| {}, Vec::new());
+    let hero = character("Hero", 969.0, 1419.0);
+    let mut world = empty_shard(RefData::default(), |_| {}, vec![hero]);
     steps(&mut world, 7);
-    let hero = Character {
-        id: 1,
-        ..character("Hero", 969.0, 1419.0)
-    };
-    let (s, uid) = enter(&mut world, hero);
+    let (s, uid) = enter(&mut world, "Hero");
     frames(&mut world, s);
     world.take_events();
     (world, s, uid)

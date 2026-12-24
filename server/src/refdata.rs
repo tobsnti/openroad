@@ -93,7 +93,7 @@ pub struct AttackSkill {
     pub casting_ms: u32,
     pub duration_ms: u32,
     pub reuse_ms: u32,
-    /// The group it cools down with, 0 for none ([`crate::combat::Cooling`]).
+    /// The group it cools down with, 0 for none ([`crate::casting`]).
     pub group: u8,
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,
@@ -271,7 +271,8 @@ impl RefData {
             .extend(CharacterData::parse_shard(table).0);
     }
 
-    fn row(&self, ref_id: u32) -> Option<&CharacterDataRow> {
+    /// Row `ref_id` of characterdata.
+    pub(crate) fn row(&self, ref_id: u32) -> Option<&CharacterDataRow> {
         self.characters.0.get(&i32::try_from(ref_id).ok()?)
     }
 

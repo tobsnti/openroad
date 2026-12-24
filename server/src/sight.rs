@@ -19,9 +19,9 @@ use packets::agent::spawn_writer::{write_group_spawn, write_single_spawn};
 use packets::region::{is_dungeon, region_id, sector};
 use packets::Packet;
 
-use crate::movement::in_region;
+use crate::walk::in_region;
 use crate::world::{Phase, Player, SessionId, World};
-use crate::{ground, monster, placed};
+use crate::{monster, placed};
 
 /// Brings who sees the character `uid`, and whom it sees, in line with where
 /// everyone is: what came into sight is shown, what left it is taken back,
@@ -124,7 +124,7 @@ pub(crate) fn item_dropped(world: &mut World, uid: u32) {
         source: 5,
         dropper: Some(item.dropper),
     };
-    let entity = ground::entity(uid, &item);
+    let entity = placed::item_entity(uid, &item);
     let raw = write_single_spawn(&entity, &tail, &world.refdata().spawn_tables())
         .expect("a dropped item has its itemdata row")
         .into();
@@ -184,11 +184,11 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
         placed::gate_entity(uid, gate)
     } else {
         let item = world.ground_item(uid);
-        ground::entity(uid, item.expect("only these four kinds are placed"))
+        placed::item_entity(uid, item.expect("only these four kinds are placed"))
     };
     let record = write_group_spawn(&[entity], &world.refdata().spawn_tables());
     record
-        .expect("a placed entity has its model's record (World::new, ground::monster_died)")
+        .expect("a placed entity has its model's record (World::with, reward::drop_gold)")
         .into()
 }
 

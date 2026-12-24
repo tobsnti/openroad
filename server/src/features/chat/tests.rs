@@ -3,7 +3,7 @@
 use bytes::Bytes;
 use packets::agent::prelude::ChatRequest;
 
-use crate::features::testing::{character, frames, loading, send, shard};
+use crate::features::testing::{character, empty_shard, enter, frames, loading, send, shard};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::transport::MAX_BODY;
@@ -84,13 +84,10 @@ fn a_line_too_long_to_pass_on_is_refused() {
 /// it, neither then nor once it is in the game.
 #[test]
 fn a_client_loading_the_world_does_not_hear_a_line() {
-    let (mut world, cast) = shard(RefData::default(), |_| {}, vec![standing("Hero")]);
-    let (a, _) = cast[0];
-    let kiro = Character {
-        id: 2,
-        ..standing("Kiro")
-    };
-    let b = loading(&mut world, kiro);
+    let cast = vec![standing("Hero"), standing("Kiro")];
+    let mut world = empty_shard(RefData::default(), |_| {}, cast);
+    let (a, _) = enter(&mut world, "Hero");
+    let b = loading(&mut world, "Kiro");
     frames(&mut world, b);
     send(&mut world, a, line(1, 1, None, "Hallo"));
     assert!(frames(&mut world, b).is_empty());

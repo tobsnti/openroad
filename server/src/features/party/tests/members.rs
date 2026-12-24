@@ -4,7 +4,7 @@
 use packets::agent::party::{PartyKickRequest, PartyLeave};
 
 use super::*;
-use crate::features::testing::steps;
+use crate::features::testing::{arrive, steps, teleport};
 
 /// 0x7063 from `session`: expel the member with the JID `jid`.
 fn expel(world: &mut World, session: SessionId, jid: u32) {
@@ -229,5 +229,47 @@ fn a_member_whose_session_ends_is_gone() {
     let leads = (0x3864, vec![9, 2, 0, 0, 0]);
     for session in [kiro, rin] {
         assert_eq!(party(&mut world, session), [went(1, 1), leads.clone()]);
+    }
+}
+
+/// Rin leaves while Kiro teleports. Kiro's client hears nothing of it on the
+/// way, and gets the roster when it is back [F OpenVSRO, 3fd41c714]. Rin, in no
+/// party any more, gets none after a teleport.
+#[test]
+fn a_member_back_from_a_teleport_gets_the_roster() {
+    let (mut world, [(hero, _), (kiro, kiro_uid), (rin, _), ..]) = three();
+    depart(&mut world, kiro_uid);
+    send(&mut world, rin, PartyLeave);
+    for session in [hero, rin] {
+        assert_eq!(party(&mut world, session), [went(3, 2)]);
+    }
+    assert_eq!(party(&mut world, kiro), []);
+    arrive(&mut world, kiro);
+    let hero_record = record(1, "Hero", 0xAA, [969, 0, 1419], [274, 257]);
+    let kiro_record = record(2, "Kiro", 0xA5, [975, 65503, 1419], [0, 0]);
+    let left = roster(1, &[&hero_record, &kiro_record]);
+    assert_eq!(party(&mut world, kiro), [left]);
+    teleport(&mut world, rin, 980.0, 1419.0);
+    assert_eq!(party(&mut world, rin), []);
+}
+
+/// Kiro is expelled while it teleports, or the others leave and no party is
+/// left. When it is back, it hears that the party is over, and not again after
+/// the next teleport [F OpenVSRO, 3fd41c714].
+#[test]
+fn a_member_back_in_no_party_hears_that_it_is_over() {
+    for expelled in [true, false] {
+        let (mut world, [(hero, _), (kiro, kiro_uid), (rin, _), ..]) = three();
+        depart(&mut world, kiro_uid);
+        if expelled {
+            expel(&mut world, hero, 2);
+        } else {
+            send(&mut world, rin, PartyLeave);
+            send(&mut world, hero, PartyLeave);
+        }
+        arrive(&mut world, kiro);
+        assert_eq!(party(&mut world, kiro), [dissolved()]);
+        teleport(&mut world, kiro, 975.0, 1419.0);
+        assert_eq!(party(&mut world, kiro), []);
     }
 }

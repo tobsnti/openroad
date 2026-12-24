@@ -1,8 +1,10 @@
-//! Moving what lies in the bag (0x7034 op 0) [F OpenVSRO, e404152d5].
+//! Moving an item of the inventory (0x7034 op 0) [F OpenVSRO, e404152d5].
 
-use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationResult};
+use packets::agent::inventory::{ChainedMove, InventoryMoveRequest, InventoryOperationResult};
+use packets::SubKind;
 
 use super::operation::{operation, NOTHING_THERE, NO_AMOUNT, NO_SUCH_SLOT, TOO_MANY};
+use super::wearing;
 use crate::registrar::Registrar;
 use crate::store::{Item, BAG_START};
 use crate::world::World;
@@ -11,11 +13,11 @@ pub(super) fn register(r: &mut Registrar) {
     operation(r, relocate);
 }
 
-/// The original has no such operation.
+/// Nothing goes from one worn slot to another.
 const NOT_POSSIBLE: u16 = 5;
 
-/// Moves an item of the bag to another slot of it. The slots before the bag
-/// are worn; putting on and taking off is not handled yet.
+/// Moves an item to another slot of the bag, or puts it on or takes it off
+/// ([`wearing`]): the slots before the bag are worn.
 fn relocate(
     world: &mut World,
     uid: u32,
@@ -26,8 +28,25 @@ fn relocate(
         target,
         amount,
     } = request;
-    if source.min(target) < BAG_START {
-        return Err(NOT_POSSIBLE);
+    match (source < BAG_START, target < BAG_START) {
+        (false, false) => {}
+        (true, true) => return Err(NOT_POSSIBLE),
+        _ => {
+            let exchanges = wearing::change(world, uid, source, target)?;
+            let (asked, others) = exchanges.split_first().expect("the one asked for");
+            let chained = others.iter().map(|other| ChainedMove {
+                op: InventoryMoveRequest::KIND,
+                source: other.from,
+                target: other.to,
+                amount: 0,
+            });
+            return Ok(InventoryOperationResult::Move {
+                source: asked.from,
+                target: asked.to,
+                amount,
+                chained: chained.collect(),
+            });
+        }
     }
     let player = world.player(uid);
     let character = &player

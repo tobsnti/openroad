@@ -69,10 +69,23 @@ gruppe = "draht"
 glob = "client/src/**/*.rs"
 regex = 'get_sender\('
 ohne = ["client/src/net/**"]
-grenze = 82
+grenze = 0
 ziel = 0
 herkunft = "A3 §6; C Nachtrag 1 L-4"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "let s = conn.get_sender();" }
+
+# `NetOut::send_raw`, a frame without its packet type: the two probes that learn
+# the opcode at run time, and the test of the answer lock.
+[[ratsche]]
+name = "roher_rahmen"
+gruppe = "draht"
+glob = "client/src/**/*.rs"
+regex = 'send_raw\('
+ohne = ["client/src/net/**"]
+grenze = 3
+ziel = 3
+herkunft = "C Nachtrag 1 L-4"
+pflanze = { datei = "client/src/plugins/x.rs", zeile = "out.send_raw(0x7021, body);" }
 
 [[ratsche]]
 name = "unreachable_in_handlern"
@@ -92,10 +105,23 @@ name = "felder_in_welt"
 gruppe = "server"
 glob = "server/src/world.rs"
 regex = '^    (?:pub(?:\([a-z]+\))? )?[a-z_]+: .+,$'
-grenze = 58
-ziel = 58
+grenze = 40
+ziel = 40
 herkunft = "PLAN M2.2 (darf nicht steigen); ADR 0015 Nr. 3"
 pflanze = { datei = "server/src/world.rs", zeile = "    pub logout: Option<u8>," }
+
+# Reads and writes past the storage thread. They would see the store as it was
+# some actions ago, or change it behind the world's back (ADR 0018).
+[[ratsche]]
+name = "direkte_store_aufrufe"
+gruppe = "server"
+glob = "server/src/**/*.rs"
+regex = '\bstore(?:\(\))?\.(?:read|write|account|characters|storage)\('
+ohne = ["server/src/persist/mod.rs", "server/src/persist/tables.rs", "server/src/store.rs", "server/src/pg_store.rs"]
+grenze = 0
+ziel = 0
+herkunft = "C-BESCHLUSS E-07 Abnahme; PLAN M2.11"
+pflanze = { datei = "server/src/x.rs", zeile = "let characters = store.characters(account)?;" }
 
 # Files that implement the handshake. Both roles belong in one, `sro_net`'s.
 [[ratsche]]
@@ -111,15 +137,12 @@ herkunft = "A4 §7 D3; PLAN M0.9"
 pflanze = { datei = "sro_net/src/x.rs", zeile = "pub enum Handshake {" }
 
 # Rows of the opcode table without identity columns (packets/src/identity.rs).
-# The two left are 0x3080 and 0x706D: each has a body per direction but only one
-# type, so no direction is true of both bodies. The two rows of 0x3091 in the
-# sections `inbound` and `outbound` do not count.
 [[ratsche]]
 name = "opcode_ohne_richtung"
 gruppe = "draht"
 glob = "packets/src/lib.rs"
 regex = '^\s*0x[0-9A-Fa-f]{4}\s*=>\s*\w+\b(?!\s*\{)'
-grenze = 2
+grenze = 0
 ziel = 0
 herkunft = "C E-05; KONZEPT/07 7.3.2 Nr. 4"
 pflanze = { datei = "packets/src/lib.rs", zeile = "    0x7021 => MovementRequest," }

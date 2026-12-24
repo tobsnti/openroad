@@ -1557,9 +1557,11 @@ pub struct EntityEquip {
     pub unique_id: u32,
     pub slot: u8,
     pub ref_id: u32,
-    /// Equipment only. go-sro sends whether the item is a one-handed weapon
-    /// (animation hint).
-    pub one_handed: Option<u8>,
+    /// The item's enhancement (+N), equipment only. The 24 captured frames
+    /// carry 0, 1, 2, 3 and 5. For 13 of them that character's inventory or
+    /// spawn record holds the same item, each time with the same level
+    /// `[V capture, peer vSRO]`.
+    pub opt_level: Option<u8>,
 }
 
 impl TryFrom<Bytes> for EntityEquip {
@@ -1575,7 +1577,7 @@ impl TryFrom<Bytes> for EntityEquip {
             unique_id: value.get_u32_le(),
             slot: value.get_u8(),
             ref_id: value.get_u32_le(),
-            one_handed: value.has_remaining().then(|| value.get_u8()),
+            opt_level: value.has_remaining().then(|| value.get_u8()),
         })
     }
 }
@@ -1586,8 +1588,8 @@ impl From<EntityEquip> for Bytes {
         buf.put_u32_le(p.unique_id);
         buf.put_u8(p.slot);
         buf.put_u32_le(p.ref_id);
-        if let Some(one_handed) = p.one_handed {
-            buf.put_u8(one_handed);
+        if let Some(opt_level) = p.opt_level {
+            buf.put_u8(opt_level);
         }
         buf.freeze()
     }
@@ -1814,23 +1816,24 @@ mod tests {
     use super::*;
     use crate::agent::character_data::{ItemClass, ItemTypeData};
 
-    /// 0x3038 reads its last byte only when one is left: the original reads it
-    /// for equipment alone. The captured frame (`packet_dump/0x3038.log`,
-    /// 2026-08-20, vSRO) carries it; the same frame without it is a whole
-    /// body too. Each writes back as read.
+    /// The last byte is the item's level, read only when it is there: the
+    /// original reads it for equipment alone. Witness: capture
+    /// (`packet_dump/0x3038.log`, 2026-08-27, vSRO). Another player takes up a
+    /// +5 weapon, and that player's spawn record says +5 too. The same frame
+    /// without the byte is a whole body as well. Each writes back as read.
     #[test]
-    fn entity_equip_reads_its_last_byte_only_when_it_is_there() {
-        let equipment = Bytes::from_static(&[0x82, 0x9B, 0x02, 0x00, 0x06, 0x4F, 0, 0, 0, 0x00]);
+    fn entity_equip_ends_with_the_items_level() {
+        let equipment = Bytes::from_static(&[0x6E, 0x21, 0x03, 0x00, 6, 0xD9, 0x0F, 0, 0, 5]);
         let other = equipment.slice(..9);
-        for (body, one_handed) in [(equipment, Some(0)), (other, None)] {
+        for (body, opt_level) in [(equipment, Some(5)), (other, None)] {
             let read = EntityEquip::try_from(body.clone()).unwrap();
             assert_eq!(
                 read,
                 EntityEquip {
-                    unique_id: 0x0002_9B82,
+                    unique_id: 0x0003_216E,
                     slot: 6,
-                    ref_id: 0x4F,
-                    one_handed,
+                    ref_id: 4057,
+                    opt_level,
                 }
             );
             let back: Bytes = read.into();
@@ -2382,7 +2385,7 @@ mod tests {
         assert_eq!(equip.unique_id, 0x539);
         assert_eq!(equip.slot, 6);
         assert_eq!(equip.ref_id, 3713);
-        assert_eq!(equip.one_handed, Some(1));
+        assert_eq!(equip.opt_level, Some(1));
 
         let unequip =
             EntityUnequip::try_from(Bytes::from_static(&[0x39, 0x05, 0, 0, 6, 0x81, 0x0E, 0, 0]))

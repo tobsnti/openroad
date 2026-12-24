@@ -30,14 +30,11 @@ use packets::agent::pet::{
     PET_SETTINGS_TYPE_GOLD,
 };
 
-use packets::Packet;
-
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::scale::text_px;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::textdata::ClientUiStrings;
 
 // --- Layout constants (resinfo/ifcossetup.txt, page-local units) ------------
@@ -452,7 +449,7 @@ fn on_command(
     commands: Query<&CosSetupCommand>,
     mut setup: ResMut<CosSetupState>,
     cos: Res<CosState>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     let Ok(command) = commands.get(activate.entity) else {
         return;
@@ -463,17 +460,11 @@ fn on_command(
             let Some(pet) = cos.first_of_kind(CosKind::GrabPet) else {
                 return;
             };
-            let Ok(conn) = conn.single() else {
-                return;
-            };
-            let request = PetSettingsChangeRequest {
+            out.send(PetSettingsChangeRequest {
                 unique_id: pet.unique_id,
                 settings_type: PET_SETTINGS_TYPE_GOLD,
                 settings: setup.edited.0,
-            };
-            if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-                error!("network: failed to send PetSettingsChangeRequest: {}", e.0);
-            }
+            });
         }
     }
 }

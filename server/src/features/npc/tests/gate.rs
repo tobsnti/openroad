@@ -14,7 +14,7 @@ use packets::Packet;
 
 use super::FORTRESS;
 use crate::features::combat::api::kill;
-use crate::features::testing::{character, frames, loading, model_row, send, shard, wire};
+use crate::features::testing::{character, empty_shard, frames, loading, model_row, send, wire};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{SessionId, World};
@@ -59,7 +59,6 @@ fn building(owner: u32, codename: &str, place: [&str; 4], fortress: &str) -> Str
 /// Hero, level 30 with 10000 gold, at `(x, z)` in Jangan's region.
 fn hero(x: f32, z: f32) -> Character {
     Character {
-        id: 1,
         level: 30,
         max_level: 30,
         gold: 10000,
@@ -148,8 +147,8 @@ fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
         .add_teleports([TELEPORTERS, LINKS, &buildings.join("\n")])
         .unwrap();
     refdata.add_fortresses(FORTRESS).unwrap();
-    let (mut world, _) = shard(refdata, |_| {}, Vec::new());
-    let s = loading(&mut world, hero);
+    let mut world = empty_shard(refdata, |_| {}, vec![hero]);
+    let s = loading(&mut world, "Hero");
     frames(&mut world, s);
     world.receive(s, 0x3012, Bytes::new());
     let entry = frames(&mut world, s);

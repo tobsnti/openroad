@@ -2,15 +2,16 @@
 //! way an item or gold goes in or out.
 //!
 //! Idea: what the sub-kinds have in common is here, so that each belongs to
-//! its feature and is only the operation itself. The original checks the same
-//! things before all of them and answers each once, with 0xB034
-//! [F OpenVSRO, e404152d5].
+//! its feature and is only the operation itself. For all of them the original
+//! first stops the character, then checks the same things, and answers once,
+//! with 0xB034 [F OpenVSRO, e404152d5].
 
 use packets::agent::inventory::{
     InventoryOperationRequest, InventoryOperationResponse, InventoryOperationResult,
 };
 use packets::{Packet, SubKind};
 
+use crate::movement;
 use crate::registrar::{Body, Phases, Registrar};
 use crate::world::World;
 
@@ -38,6 +39,7 @@ pub(crate) fn operation<P>(
 {
     let run = move |world: &mut World, session, request| {
         let uid = world.uid(session)?;
+        movement::halt(world, uid);
         let done = allowed(world, uid).and_then(|()| handler(world, uid, request));
         let answer = match done {
             Ok(operation) => InventoryOperationResponse {

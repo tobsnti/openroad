@@ -82,16 +82,14 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::prelude::{EntityStateUpdate, TransitionCastingCancelRequest};
-use packets::Packet;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_crop_node, gauge_fill_width, GaugeArt};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::underbar::cast::UseItemRequest;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::ClientItemData;
@@ -569,21 +567,8 @@ fn build_row(
 /// That is the experiment, and the log line is how it is read: if `0x34B5` still
 /// arrives after this, the opcode is not honoured here and the button is
 /// cosmetic; if the teleport does not come, it works.
-fn on_cancel(
-    _: On<Activate>,
-    mut gauge: ResMut<CastGauge>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-) {
-    if gauge.active.take().is_none() {
-        return;
-    }
-    let Ok(connection) = conn.single() else {
-        info!("cast: gauge dismissed locally (offline — would send 0x705B)");
-        return;
-    };
-    let request = TransitionCastingCancelRequest;
-    if let Err(e) = connection.get_sender().send(Packet::from(request).into()) {
-        error!("cast: failed to send the cancel: {}", e.0);
+fn on_cancel(_: On<Activate>, mut gauge: ResMut<CastGauge>, out: NetOut) {
+    if gauge.active.take().is_none() || !out.send(TransitionCastingCancelRequest) {
         return;
     }
     info!(

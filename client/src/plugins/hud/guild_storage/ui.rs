@@ -39,11 +39,10 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::InventoryOperationRequest;
-use packets::Packet;
+use packets::agent::prelude::{CloseTalkRequest, InventoryOperationRequest};
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::guild_storage::model::GuildStorageState;
 use crate::plugins::hud::inventory::model::InventoryState;
@@ -52,7 +51,6 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
 use crate::plugins::hud::storage::ui::{stack_at, GoldModal, GoldTarget};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
@@ -496,12 +494,14 @@ fn on_money_button(_: On<Activate>, mut modal: ResMut<GoldModal>) {
 /// (`docs/re/systems/guild-storage.md` §11/§15 S4).
 fn on_close_button(
     _: On<Activate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     state: Res<GuildStorageState>,
     mut dialog: ResMut<crate::plugins::hud::npc_dialog::model::NpcDialogState>,
 ) {
     if let Some(session) = state.session.as_ref() {
-        crate::plugins::hud::npc_dialog::model::send_close_to(&conn, session.npc_id);
+        out.send(CloseTalkRequest {
+            unique_id: session.npc_id,
+        });
     }
     *dialog = crate::plugins::hud::npc_dialog::model::NpcDialogState::Closed;
 }
@@ -649,7 +649,7 @@ pub fn finish_guild_storage_carry(
     guild_cells: Query<(&GuildStorageSlotCell, &Hovered)>,
     inv_roots: Query<&Hovered, With<InventoryRoot>>,
     inventories: Query<&Inventory, With<Player>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut carry: ResMut<GuildStorageCarry>,
     mut commands: Commands,
 ) {
@@ -733,14 +733,8 @@ pub fn finish_guild_storage_carry(
     let Some(request) = request else {
         return;
     };
-    let Ok(conn) = conn.single() else {
-        warn!("guild storage: no agent connection, dropping request");
-        return;
-    };
     info!("guild storage: sending {:?}", request);
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send guild storage request: {}", e.0);
-    }
+    out.send(request);
 }
 
 /// Dropping a carried inventory item onto the guild window deposits it (op 30)
@@ -753,7 +747,7 @@ pub fn deposit_drop_on_guild_storage(
     state: Res<GuildStorageState>,
     guild_roots: Query<&Hovered, With<GuildStorageWindowRoot>>,
     guild_cells: Query<(&GuildStorageSlotCell, &Hovered)>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     ghosts: Query<Entity, With<DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
     mut commands: Commands,
@@ -795,14 +789,8 @@ pub fn deposit_drop_on_guild_storage(
         target,
         npc_unique_id: session.npc_id,
     };
-    let Ok(conn) = conn.single() else {
-        warn!("guild storage: no agent connection, dropping deposit");
-        return;
-    };
     info!("guild storage: sending {:?}", request);
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send guild storage deposit: {}", e.0);
-    }
+    out.send(request);
 }
 
 /// First empty guild slot, for a drop that named no cell.
