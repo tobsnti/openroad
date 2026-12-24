@@ -1,5 +1,6 @@
 //! Parties in-process: five characters, and what their clients send and get.
 
+mod changes;
 mod founding;
 mod members;
 
@@ -90,13 +91,39 @@ fn found(world: &mut World, (hero, kiro): (SessionId, SessionId), kiro_uid: u32)
     party(world, kiro);
 }
 
+/// Hero, Kiro and Rin are in party 1, with JIDs 1 to 3.
+fn three() -> (World, [(SessionId, u32); 5]) {
+    let (mut world, cast) = five();
+    let [(hero, _), (kiro, kiro_uid), (rin, rin_uid), ..] = cast;
+    found(&mut world, (hero, kiro), kiro_uid);
+    invite(&mut world, hero, rin_uid);
+    answer(&mut world, rin, &[1, 1]);
+    for session in [hero, kiro, rin] {
+        party(&mut world, session);
+    }
+    (world, cast)
+}
+
 /// The party frames `session` was sent: the question, the answers, the roster
-/// and its update. Others, such as the HP that Kiro regains, are dropped.
+/// and who comes and goes. Others are dropped, and so is what changed of a
+/// member ([`news`]).
 fn party(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [0x3080, 0xB060, 0xB062, 0xB067, 0x3065, 0x3864];
-    frames.retain(|(opcode, _)| ours.contains(opcode));
+    frames.retain(|frame| ours.contains(&frame.0) && !is_change(frame));
     frames
+}
+
+/// What `session` was told of changes of the members.
+fn news(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    let mut frames = testing::frames(world, session);
+    frames.retain(is_change);
+    frames
+}
+
+/// 0x3864 type 6.
+fn is_change((opcode, body): &(u16, Vec<u8>)) -> bool {
+    *opcode == 0x3864 && body[0] == 6
 }
 
 fn not_handled(session: SessionId, opcode: u16, len: usize) -> Event {
