@@ -201,15 +201,17 @@ impl RefData {
             }
         }
         data.add_shops(shops.each_ref().map(String::as_str));
-        data.add_teleports(teleports.each_ref().map(String::as_str));
+        data.add_teleports(teleports.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
         Ok(data)
     }
 
     /// The teleporters, from the three tables of [`TELEPORT_FILES`] in that
     /// order.
-    pub fn add_teleports(&mut self, tables: [&str; 3]) {
+    pub fn add_teleports(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
         let [teleporters, links, buildings] = tables;
-        self.teleports = TeleportTable::parse(teleporters, links, buildings);
+        self.teleports = TeleportTable::parse(teleporters, links, buildings)?;
+        Ok(())
     }
 
     /// The teleporters, their links, fees and level floors.

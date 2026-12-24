@@ -565,7 +565,8 @@ fn read_tables() -> Result<(Tables, String), String> {
         &text("teleportdata.txt")?,
         &text("teleportlink.txt")?,
         &text("teleportbuilding.txt")?,
-    );
+    )
+    .map_err(|error| error.to_string())?;
     let report = format!(
         "from {}: characterdata {} rows, itemdata {} rows, {} bytes of textdata",
         path.display(),

@@ -346,7 +346,7 @@ impl AssetLoader for TextdataLoader {
             let buildings = read_sibling(load_context, "teleportbuilding.txt").await?;
             Ok(Textdata::Teleport(TeleportTable::parse(
                 &content, &links, &buildings,
-            )))
+            )?))
         } else if file_stem.starts_with("dungeoninfo") {
             Ok(Textdata::DungeonInfo(DungeonInfo::parse(&content)))
         } else if file_stem.starts_with("worldmap_mapinfo") {
