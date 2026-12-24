@@ -95,7 +95,8 @@ pub struct SkillDataRow {
     #[row(skip = 1)]
     tooltip_desc_id: String,
     study_desc_id: String,
-    #[row(skip = 2)]
+    ai_attack_chance: i64,
+    ai_type: i64,
     column_68: i64,
     params: [i64; 49],
 }
@@ -374,6 +375,20 @@ impl SkillDataRow {
     /// Action_Overlap (column 18); a value that is no `u32` reads as 0.
     pub fn action_overlap(&self) -> u32 {
         u32::try_from(self.action_overlap).unwrap_or(0)
+    }
+
+    /// The weight a monster chooses the skill with among its own (col 66,
+    /// AI_AttackChance): 100 for 726 of the 770 attacks of the monsters in
+    /// `npcpos.txt`.
+    pub fn ai_attack_chance(&self) -> u32 {
+        u32::try_from(self.ai_attack_chance).unwrap_or(0)
+    }
+
+    /// What a monster has the skill for (col 67), a letter: most are `P`; `S`
+    /// it casts on itself when it appears, `D` when it dies [F OpenVSRO,
+    /// e404152d5].
+    pub fn ai_type(&self) -> u8 {
+        u8::try_from(self.ai_type).unwrap_or(0)
     }
 
     /// Column 68, unnamed here; the server reads 3 in it as an imbue.
