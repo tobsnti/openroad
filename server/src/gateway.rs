@@ -109,7 +109,7 @@ impl GatewayConnection {
     /// One client frame and its answer, if it gets one. A frame that is not
     /// exactly a gateway request closes the connection: before the login there
     /// is nothing to keep. A heartbeat (0x2002) keeps it and gets no answer, as
-    /// on the agent (`lobby::keep_alive`).
+    /// on the agent (`features/login/lobby.rs`).
     pub fn receive(
         &mut self,
         gateway: &Gateway,

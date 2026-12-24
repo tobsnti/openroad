@@ -21,7 +21,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, join, lobby, question};
+use crate::{casting, question};
 
 fn register(r: &mut Registrar) {
     buff::register(r);
@@ -30,8 +30,6 @@ fn register(r: &mut Registrar) {
     combat::register(r);
     consignment::register(r);
     inventory::register(r);
-    join::register(r);
-    lobby::register(r);
     login::register(r);
     movement::register(r);
     npc::register(r);
