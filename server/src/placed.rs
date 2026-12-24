@@ -140,7 +140,8 @@ pub(crate) fn point(table: &TeleportTable, ref_id: u32) -> Option<u32> {
 /// The NPC as its record in a group spawn shows it, for the spawn writer. A
 /// standing NPC as the vSRO server sends it [V capture, peer vSRO]: alive,
 /// speeds 0, 0 and 100, no buffs, and when it offers something, interaction
-/// flag 2 with its options. `npcpos.txt` has no heading; it is 0 [U].
+/// flag 2 with its options. It faces as its nest says (8 of 8 NPCs); a server
+/// without `refnest.tsv` does not know that, and it faces 0.
 pub(crate) fn npc_entity(uid: u32, npc: &Npc, refdata: &RefData) -> SpawnedEntity {
     let options = options(refdata, npc.ref_id);
     let flags = if options.is_empty() { 0 } else { 2 };

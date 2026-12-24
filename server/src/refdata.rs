@@ -21,6 +21,7 @@ use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
 use sro_textdata::{decode_textdata, LoadError, Table};
 
+use crate::nest::{self, Nest, NEST_FILES};
 use crate::original::Switches;
 
 /// The tables of the stores, as the client's store window reads them: NPC to
@@ -151,7 +152,8 @@ pub struct RefData {
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
     levels: LevelData,
-    npcs: Vec<NpcPos>,
+    /// Where the data puts NPCs and monsters, in the order of `npcpos.txt`.
+    pub nests: Vec<Nest>,
     fortresses: Table<Fortress>,
     skills: SkillData,
     /// Weapon type (TypeID4) → its basic attack's skill id.
@@ -170,7 +172,7 @@ impl Default for RefData {
             items: ItemData(HashMap::new()),
             level_gold: HashMap::new(),
             levels: LevelData::default(),
-            npcs: Vec::new(),
+            nests: Vec::new(),
             fortresses: Table::default(),
             skills: SkillData(HashMap::new()),
             basic_skills: HashMap::new(),
@@ -185,11 +187,13 @@ impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain
     /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`,
     /// `levelgold.txt`, `leveldata.txt`, the seven files of the stores
-    /// ([`SHOP_FILES`]) and the three of the teleporters ([`TELEPORT_FILES`]).
+    /// ([`SHOP_FILES`]), the three of the teleporters ([`TELEPORT_FILES`]) and,
+    /// if the user exported them, those of the nests ([`NEST_FILES`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
         let mut teleports: [String; 3] = Default::default();
+        let mut nests: [String; 3] = Default::default();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
             let name = path
@@ -221,11 +225,15 @@ impl RefData {
                 shops[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = TELEPORT_FILES.iter().position(|file| *file == name) {
                 teleports[at] = decode_textdata(&std::fs::read(&path)?);
+            } else if let Some(at) = NEST_FILES.iter().position(|file| *file == name) {
+                nests[at] = decode_textdata(&std::fs::read(&path)?);
             }
         }
         data.add_shops(shops.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_teleports(teleports.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
+        data.add_nests(nests.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         Ok(data)
     }
@@ -511,12 +519,14 @@ impl RefData {
 
     /// The rows of `npcpos.txt`: where the data puts its NPCs and monsters.
     pub fn add_npcs(&mut self, table: &str) -> Result<(), LoadError> {
-        self.npcs.extend(Table::<NpcPos>::parse(table)?.into_rows());
+        let rows = Table::<NpcPos>::parse(table)?.into_rows();
+        self.nests.extend(rows.iter().filter_map(Nest::plain));
         Ok(())
     }
 
-    pub fn npcs(&self) -> &[NpcPos] {
-        &self.npcs
+    /// What the tables of [`NEST_FILES`], in that order, say of those rows.
+    pub fn add_nests(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
+        nest::describe(&mut self.nests, tables)
     }
 
     /// Whether `ref_id` is an NPC's model: a characterdata row with the type

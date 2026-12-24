@@ -213,7 +213,7 @@ impl World {
         refdata: RefData,
         seed: u64,
     ) -> World {
-        let placed = refdata.npcs().to_vec();
+        let nests = refdata.nests.clone();
         let mut world = World {
             states: registrar.states(&*store).expect("the store can be read"),
             registrar: Arc::new(registrar),
@@ -239,20 +239,12 @@ impl World {
             gold_drop: None,
             group_part: MAX_BODY,
         };
-        for row in placed {
-            let Ok(ref_id) = u32::try_from(row.ref_id) else {
-                continue;
-            };
-            let position = Position {
-                region: row.region,
-                x: row.x,
-                y: row.y,
-                z: row.z,
-                heading: 0,
-            };
+        for nest in nests {
+            let (ref_id, position) = (nest.ref_id, nest.position);
             if world.refdata.is_npc(ref_id) {
                 let uid = world.next_uid();
-                world.placed_in.entry(row.region).or_default().push(uid);
+                let placed = world.placed_in.entry(position.region).or_default();
+                placed.push(uid);
                 world.npcs.insert(uid, Npc { ref_id, position });
             } else if world.place_monster(ref_id, position).is_none() {
                 world.skipped_npc_rows += 1;
