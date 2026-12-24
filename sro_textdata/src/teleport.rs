@@ -26,8 +26,10 @@
 
 use std::collections::HashMap;
 
-use crate::teleportbuilding;
+use crate::npcpos::region;
 pub use crate::teleportbuilding::GateBuilding;
+use crate::teleportbuilding::{self, GateBuildingRow};
+use crate::{LoadError, Row, Source, Table};
 
 /// A point in world units, region-local, as the tables write it.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -92,72 +94,99 @@ pub struct TeleportLink {
     pub fee: u64,
 }
 
+/// One row of `teleportdata.txt`: `service|id|codename|owner_ref|name_strid|region|x|y|z|radius|…`.
+#[derive(Debug, Clone, Row)]
+#[row(files = ["teleportdata.txt"], columns = 13, service)]
+pub struct TeleportDataRow {
+    #[row(key)]
+    id: u32,
+    codename: String,
+    owner_ref: i32,
+    name_key: String,
+    #[row(with = region)]
+    region: u16,
+    x: f32,
+    y: f32,
+    z: f32,
+    radius: f32,
+    #[row(with = flag)]
+    can_be_resurrect_pos: bool,
+    #[row(with = flag)]
+    can_goto_resurrect_pos: bool,
+}
+
+/// One row of `teleportlink.txt`: `service|source|dest|fee|0|0|0|type|min|max|…`.
+#[derive(Debug, Clone, Row)]
+#[row(files = ["teleportlink.txt"], columns = 22, service)]
+pub struct TeleportLinkRow {
+    source: u32,
+    destination: u32,
+    fee: u64,
+    #[row(skip = 3)]
+    kind: u8,
+    min: u16,
+}
+
+fn flag(raw: &str) -> Option<bool> {
+    raw.trim().parse::<u8>().ok().map(|value| value != 0)
+}
+
 impl TeleportTable {
-    /// `teleportdata.txt`: `service|id|codename|owner_ref|name_strid|region|x|y|z|…`
-    /// `teleportlink.txt`: `service|source|dest|0…|type|min|max|…`
-    /// `teleportbuilding.txt`: `service|ref id|codename|kr|xxx|name_strid|…`
-    pub fn parse(data: &str, links: &str, buildings: &str) -> Self {
+    pub fn load<S: Source + ?Sized>(source: &S) -> Result<Self, LoadError> {
+        Ok(Self::new(
+            Table::load(source)?,
+            Table::load(source)?,
+            Table::load(source)?,
+        ))
+    }
+
+    /// The three files' text, already decoded: `teleportdata.txt`,
+    /// `teleportlink.txt`, `teleportbuilding.txt`.
+    pub fn parse(data: &str, links: &str, buildings: &str) -> Result<Self, LoadError> {
+        Ok(Self::new(
+            Table::parse(data)?,
+            Table::parse(links)?,
+            Table::parse(buildings)?,
+        ))
+    }
+
+    fn new(
+        data: Table<TeleportDataRow>,
+        links: Table<TeleportLinkRow>,
+        buildings: Table<GateBuildingRow>,
+    ) -> Self {
         let mut table = TeleportTable {
-            buildings: teleportbuilding::parse(buildings),
+            buildings: teleportbuilding::buildings(buildings),
             ..TeleportTable::default()
         };
-        for line in data.lines() {
-            let fields: Vec<&str> = line.split('\t').collect();
-            if fields.len() < 9 || fields[0].trim_start_matches('\u{feff}') != "1" {
-                continue;
+        for row in data.into_rows() {
+            if row.owner_ref != 0 {
+                table.by_owner_ref.insert(row.owner_ref, row.id);
             }
-            let (Ok(id), Ok(owner)) = (fields[1].parse::<u32>(), fields[3].parse::<i32>()) else {
-                continue;
-            };
-            let region = fields[5].parse::<i32>().unwrap_or(0) as u16;
-            if owner != 0 {
-                table.by_owner_ref.insert(owner, id);
-            }
-            let coord = |i: usize| {
-                fields
-                    .get(i)
-                    .and_then(|f| f.parse::<f32>().ok())
-                    .unwrap_or(0.0)
-            };
-            let flag = |i: usize| {
-                fields
-                    .get(i)
-                    .and_then(|f| f.trim().parse::<u8>().ok())
-                    .is_some_and(|value| value != 0)
-            };
             table.info.insert(
-                id,
+                row.id,
                 TeleportInfo {
-                    codename: fields[2].to_string(),
-                    name_key: fields[4].to_string(),
-                    owner_ref: owner,
-                    region,
-                    position: Point::new(coord(6), coord(7), coord(8)),
-                    radius: coord(9),
-                    can_be_resurrect_pos: flag(10),
-                    can_goto_resurrect_pos: flag(11),
+                    codename: row.codename,
+                    name_key: row.name_key,
+                    owner_ref: row.owner_ref,
+                    region: row.region,
+                    position: Point::new(row.x, row.y, row.z),
+                    radius: row.radius,
+                    can_be_resurrect_pos: row.can_be_resurrect_pos,
+                    can_goto_resurrect_pos: row.can_goto_resurrect_pos,
                 },
             );
         }
-        for line in links.lines() {
-            let fields: Vec<&str> = line.split('\t').collect();
-            if fields.len() < 10 || fields[0].trim_start_matches('\u{feff}') != "1" {
-                continue;
-            }
-            let (Ok(source), Ok(destination)) =
-                (fields[1].parse::<u32>(), fields[2].parse::<u32>())
-            else {
-                continue;
-            };
-            let min_level = (fields[7] == "1")
-                .then(|| fields[8].parse().ok().filter(|&min| min > 0))
-                .flatten();
-            let fee = fields[3].trim().parse::<u64>().unwrap_or(0);
-            table.links.entry(source).or_default().push(TeleportLink {
-                destination,
-                min_level,
-                fee,
-            });
+        for row in links.into_rows() {
+            table
+                .links
+                .entry(row.source)
+                .or_default()
+                .push(TeleportLink {
+                    destination: row.destination,
+                    min_level: (row.kind == 1 && row.min > 0).then_some(row.min),
+                    fee: row.fee,
+                });
         }
         table
     }
@@ -193,7 +222,7 @@ mod test {
              0\t1\t9\t0\t0\t0\t0\t2\t0\t0{plain}\n"
         );
         let buildings = "1\t2094\tSTORE_CH_GATE\t????\txxx\tSN_NPC_CH_GATE\txxx\t0\n";
-        let table = TeleportTable::parse(data, &links, buildings);
+        let table = TeleportTable::parse(data, &links, buildings).unwrap();
         let gate = table.buildings.get(&2094).unwrap();
         assert_eq!(gate.codename, "STORE_CH_GATE");
         assert_eq!(gate.name_key, "SN_NPC_CH_GATE");
@@ -232,7 +261,7 @@ mod test {
         let data = "1\t1\tGATE_CH\t2094\tSN_ZONE_22001\t25000\t969\t0\t1369\t150\t1\t0\t1\t\n\
                     1\t8\tGATE_TD\t2197\tSN_ZONE_25022\t24758\t760\t-28\t900\t80\t0\t1\t1\t\n\
                     1\t3\tGATE_NPC_CH_FERRY\t2011\tSN_ZONE_21002\t24993\t560\t140\t1460\t200\t0\t0\t1\t\n";
-        let table = TeleportTable::parse(data, "", "");
+        let table = TeleportTable::parse(data, "", "").unwrap();
         let flags = |id: u32| {
             let info = &table.info[&id];
             (info.can_be_resurrect_pos, info.can_goto_resurrect_pos)

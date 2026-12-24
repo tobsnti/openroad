@@ -53,7 +53,7 @@ kept and the asset load simply fails for it.
 `ui\` + `uibutton_a.wav` → `data://prim/snd/ui/uibutton_a.wav` — the path the
 client hard-coded before this table was parsed. Paths are lowercased on the way
 in; `bevy_pk2` normalizes archive lookups the same way
-(`bevy_pk2/src/pk2/archive.rs:70`), which matters because the table mixes
+(`sro_formats/src/pk2/archive.rs:68`), which matters because the table mixes
 `Player\` with `player\`.
 
 ## The `UI` block (32 rows)

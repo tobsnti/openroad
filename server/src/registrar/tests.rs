@@ -2,12 +2,13 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
 use packets::agent::ingame::{
-    LogoutRequest, LogoutResponse, MovementRequest, TalkRequest, TalkResponse,
+    LogoutRequest, LogoutResponse, LogoutSuccess, MovementRequest, TalkRequest, TalkResponse,
 };
 use packets::agent::inventory::InventoryOperationRequest;
 use packets::global::KeepAlive;
 
 use super::*;
+use crate::features::testing;
 use crate::refdata::RefData;
 use crate::store::{AccountId, MemoryStore};
 use crate::tick::Stage;
@@ -263,6 +264,77 @@ fn a_step_runs_the_timers_stage_by_stage() {
     assert_eq!(world.state::<Ran>().0, CONTRACT);
     world.step();
     assert_eq!(world.state::<Ran>().0, [CONTRACT, CONTRACT].concat());
+}
+
+/// What a hook saw of each character that left: its unique id, its `id`, and
+/// its session where it goes to another place.
+#[derive(Default)]
+struct Left(Vec<(u32, u32, Option<SessionId>)>);
+
+fn note_left(world: &mut World, uid: u32) {
+    let player = world.player_mut(uid).expect("the character is still there");
+    player.character.gold += 1;
+    let (id, session) = (player.character.id, world.session_of(uid));
+    if let Some(session) = session {
+        world.send(session, Packet::LogoutSuccess(LogoutSuccess));
+    }
+    world.state_mut::<Left>().0.push((uid, id, session));
+}
+
+/// Ada, in the game, whose leaving is noted.
+fn ada() -> (World, SessionId, u32) {
+    let extra = |r: &mut Registrar| {
+        r.state::<Left>();
+        r.on_leave(note_left);
+    };
+    let ada = testing::character("Ada", 969.0, 1419.0);
+    let (world, entered) = testing::shard(RefData::default(), extra, vec![ada]);
+    (world, entered[0].0, entered[0].1)
+}
+
+/// A teleport: the character has its session, and its client gets what the
+/// hook sends before it is told to reset its world (0x34B5). It comes back
+/// under another unique id.
+#[test]
+fn a_teleport_is_a_leaving_with_a_session() {
+    let (mut world, s, uid) = ada();
+    let after = testing::teleport(&mut world, s, 100.0, 100.0);
+    assert_ne!(after, uid);
+    assert_eq!(world.state::<Left>().0, [(uid, 1, Some(s))]);
+    let sent = testing::frames(&mut world, s);
+    let at = |opcode| sent.iter().position(|f| f.0 == opcode).unwrap();
+    assert!(at(0x300A) < at(0x34B5));
+}
+
+/// The end of a session: the character has none any more, and what the hook
+/// changes of it is stored.
+#[test]
+fn a_session_that_ends_is_a_leaving_without_one() {
+    let (mut world, s, uid) = ada();
+    world.disconnect(s);
+    assert_eq!(world.state::<Left>().0, [(uid, 1, None)]);
+    assert!(world.player(uid).is_none());
+    assert_eq!(world.take_commits()[0].characters[0].gold, 1);
+}
+
+/// A session that ends while its character is under way is told once more: for
+/// the unique id it left under, or for the new one that never was in the game.
+#[test]
+fn a_session_that_ends_on_the_way_is_told_too() {
+    let (mut world, s, uid) = ada();
+    let there = world.player(uid).unwrap().character.position;
+    assert!(crate::teleport::start(&mut world, uid, there));
+    world.disconnect(s);
+    assert_eq!(world.state::<Left>().0, [(uid, 1, Some(s)), (uid, 1, None)]);
+
+    let (mut world, s, uid) = ada();
+    assert!(crate::teleport::start(&mut world, uid, there));
+    world.receive(s, 0x34B6, Bytes::new());
+    world.disconnect(s);
+    assert_eq!(
+        world.state::<Left>().0,
+        [(uid, 1, Some(s)), (uid + 1, 1, None)]
+    );
 }
 
 #[test]

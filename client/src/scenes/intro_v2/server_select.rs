@@ -182,7 +182,7 @@ pub fn server_window(
     // is a `CIFStatic` plate, not a closable window, so the click sound alone is
     // the faithful reading. (Paths are written lowercase deliberately: the table
     // says `Error.wav` with a capital E while Data.pk2 ships `error.wav`; our
-    // archive index is case-insensitive, `bevy_pk2/src/pk2/archive.rs:66`.)
+    // archive index is case-insensitive, `sro_formats/src/pk2/archive.rs:64`.)
     let button_sound = assets.sound_button_sound_a.clone();
     let up = slider_style(
         &assets.server_list_slider_button_up,

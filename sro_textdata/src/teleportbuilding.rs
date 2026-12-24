@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use crate::teleport::Point;
+use crate::{LoadError, Row, Table};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GateBuilding {
@@ -28,42 +29,57 @@ pub struct GateBuilding {
     pub fortress: Option<String>,
 }
 
-/// `service|ref id|codename|kr|xxx|name_strid|…`; rows of a disabled service
-/// and rows too short to hold a name are skipped.
-pub fn parse(content: &str) -> HashMap<i32, GateBuilding> {
-    let mut buildings = HashMap::new();
-    for line in content.lines() {
-        let fields: Vec<&str> = line.split('\t').collect();
-        if fields.len() < 6 || fields[0].trim_start_matches('\u{feff}') != "1" {
-            continue;
-        }
-        if let Ok(owner) = fields[1].parse::<i32>() {
-            let building = GateBuilding {
-                codename: fields[2].to_string(),
-                name_key: fields[5].to_string(),
-                place: place(&fields),
-                fortress: fields
-                    .get(55)
-                    .map(|name| name.trim())
-                    .filter(|name| *name != "xxx")
-                    .map(str::to_owned),
-            };
-            buildings.insert(owner, building);
-        }
-    }
-    buildings
+/// One row of `teleportbuilding.txt` as the file has it; the table hands
+/// out [`GateBuilding`]s, which put the place columns together.
+#[derive(Debug, Clone, Row)]
+#[row(files = ["teleportbuilding.txt"], columns = 58, service)]
+pub struct GateBuildingRow {
+    #[row(key)]
+    owner: u32,
+    codename: String,
+    #[row(skip = 2)]
+    name_key: String,
+    /// Signed in the file: a dungeon region has bit 15 set.
+    #[row(skip = 35)]
+    region: Option<i16>,
+    #[row(skip = 1)]
+    x: Option<f32>,
+    y: Option<f32>,
+    z: Option<f32>,
+    #[row(skip = 9)]
+    fortress: Option<String>,
 }
 
-fn place(fields: &[&str]) -> Option<(u16, Point)> {
-    let number = |at: usize| fields.get(at)?.trim().parse::<f32>().ok();
-    let region = fields
-        .get(41)?
-        .trim()
-        .parse::<i16>()
-        .ok()
-        .filter(|r| *r != 0)?;
-    let point = Point::new(number(43)?, number(44)?, number(45)?);
-    Some((region.cast_unsigned(), point))
+/// The buildings by their ref id.
+pub fn buildings(table: Table<GateBuildingRow>) -> HashMap<i32, GateBuilding> {
+    table
+        .into_rows()
+        .into_iter()
+        .map(|row| {
+            let place = match (row.region, row.x, row.y, row.z) {
+                (Some(region), Some(x), Some(y), Some(z)) if region != 0 => {
+                    Some((region.cast_unsigned(), Point::new(x, y, z)))
+                }
+                _ => None,
+            };
+            let building = GateBuilding {
+                codename: row.codename,
+                name_key: row.name_key,
+                place,
+                fortress: row
+                    .fortress
+                    .map(|name| name.trim().to_owned())
+                    .filter(|name| name != "xxx"),
+            };
+            (row.owner as i32, building)
+        })
+        .collect()
+}
+
+/// `service|ref id|codename|kr|xxx|name_strid|…`; rows of a disabled
+/// service are no rows.
+pub fn parse(content: &str) -> Result<HashMap<i32, GateBuilding>, LoadError> {
+    Table::parse(content).map(buildings)
 }
 
 #[cfg(test)]
@@ -90,7 +106,7 @@ mod test {
             place: None,
             fortress: None,
         };
-        assert_eq!(parse(rows), HashMap::from([(2094, gate)]));
+        assert_eq!(parse(rows).unwrap(), HashMap::from([(2094, gate)]));
     }
 
     /// Jangan's gate (`teleportbuilding.txt:1`), of fortress Jangan; a gate in
@@ -113,7 +129,7 @@ mod test {
             ),
             placed("19556", "INS_QUEST_TELEPORT", ["0", "0", "0", "0"], "xxx"),
         ];
-        let buildings = parse(&rows.join("\n"));
+        let buildings = parse(&rows.join("\n")).unwrap();
         let place = |owner| buildings[&owner].place;
         assert_eq!(place(2094), Some((25000, Point::new(1254.0, -6.0, 1374.0))));
         assert_eq!(

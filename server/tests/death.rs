@@ -76,7 +76,7 @@ fn entered_with(hp: u32) -> (World, SessionId, SessionId, u32) {
         "50".into(),
     );
     refdata.add_characters(&row.join("\t"));
-    refdata.add_teleports([GATE, "", ""]);
+    refdata.add_teleports([GATE, "", ""]).unwrap();
     let mut store = MemoryStore::default();
     let hero = Character {
         hp,
