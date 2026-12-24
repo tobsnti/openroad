@@ -457,6 +457,26 @@ fn a_frame_too_long_for_the_wire_ends_its_connection_alone() {
     identify(&mut other);
 }
 
+/// A panic on a connection's thread, here out of its notice, ends that
+/// connection like any other end: its place is free again, and its session is
+/// gone from the world with its account.
+#[test]
+fn a_panic_on_a_connections_thread_frees_its_place_and_its_session() {
+    let (server, _) = noticed(1, HANDSHAKE, GATEWAY_IDLE, |notice| {
+        let is_end = matches!(notice, Notice::Ended { .. });
+        assert!(!is_end, "the panic of this test");
+    });
+    let client = agent_login(&server, gateway_login(&server).agent_token);
+    let mut broken = client.client.send(0x2002, &[], false);
+    broken[5] ^= 0xFF;
+    client.stream().write_all(&broken).unwrap();
+    until_a_place_is_free(server.agent, || {});
+    assert_eq!(
+        server.query(|world| world.phase(SessionId(1))),
+        Some(None::<Phase>)
+    );
+}
+
 /// A step that is due does not wait until nobody asks anything of the world any
 /// more: here four callers see to it that there is always a command waiting.
 #[test]

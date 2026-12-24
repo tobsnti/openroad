@@ -14,7 +14,6 @@
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -58,6 +57,11 @@ const WRITING: usize = 2;
 /// late, a quarter of a step [S]. A world whose steps take longer than their
 /// time would otherwise not hear its clients any more.
 const LATE_SHARE: Duration = Duration::from_millis(8);
+
+/// How long a listener waits after the machine had no file descriptor or no
+/// thread for a connection [S]. Tried again at once it would most likely fail
+/// again, so without a pause it would do nothing but fail and log it.
+const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 
 /// On the title screen the original client asks the gateway for the patch
 /// state and the shard list every 5 s [V capture, original client]; a gateway
@@ -188,7 +192,7 @@ pub fn start(
     let notice: Arc<Notify> = Arc::new(notice);
     let agent_notice = notice.clone();
     thread::spawn(move || {
-        listen(agent_listener, cap, move |stream| {
+        listen(agent_listener.incoming(), cap, move |stream| {
             serve_agent(
                 stream,
                 &agent_commands,
@@ -201,7 +205,7 @@ pub fn start(
     let gateway = Arc::new(config.gateway);
     let idle = config.gateway_idle;
     thread::spawn(move || {
-        listen(gateway_listener, cap, move |stream| {
+        listen(gateway_listener.incoming(), cap, move |stream| {
             let shard = Link {
                 store: store.clone(),
                 commands: commands.clone(),
@@ -385,20 +389,36 @@ fn apply(world: &mut World, connections: &mut HashMap<SessionId, Connection>, co
 
 /// Serves connections while fewer than `cap` are open; one beyond that is
 /// closed at once.
-fn listen(listener: TcpListener, cap: usize, serve: impl Fn(TcpStream) + Send + Sync + 'static) {
+fn listen(
+    incoming: impl Iterator<Item = io::Result<TcpStream>>,
+    cap: usize,
+    serve: impl Fn(TcpStream) + Send + Sync + 'static,
+) {
     let serve = Arc::new(serve);
-    let open = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
-        if open.fetch_add(1, Ordering::SeqCst) >= cap {
-            open.fetch_sub(1, Ordering::SeqCst);
-            continue;
-        }
-        let (serve, open) = (serve.clone(), open.clone());
-        thread::spawn(move || {
-            serve(stream);
-            open.fetch_sub(1, Ordering::SeqCst);
+    // Every open connection holds a clone, which its thread drops however it
+    // ends, by a panic too.
+    let places = Arc::new(());
+    for stream in incoming {
+        let taken = stream.and_then(|stream| {
+            if Arc::strong_count(&places) > cap {
+                return Ok(());
+            }
+            let (serve, place) = (serve.clone(), places.clone());
+            let serving = move || {
+                serve(stream);
+                drop(place);
+            };
+            thread::Builder::new().spawn(serving).map(drop)
         });
+        match taken {
+            Ok(()) => {}
+            // That client left before its turn; the next one may be there.
+            Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => {}
+            Err(e) => {
+                eprintln!("a listener could not take a connection: {e}");
+                thread::sleep(ACCEPT_PAUSE);
+            }
+        }
     }
 }
 
@@ -420,7 +440,7 @@ fn serve_agent(
     };
     let stream = Arc::new(stream);
     let mut socket = &*stream;
-    let mut session = None;
+    let mut session: Option<Session> = None;
     let mut buf = [0u8; 4096];
     // The limit holds for every write to the socket, on the writing thread too.
     if stream.set_write_timeout(Some(idle)).is_err() || socket.write_all(&opening).is_err() {
@@ -449,15 +469,18 @@ fn serve_agent(
         }
         if session.is_none() && transport.established() {
             session = connect(commands, &stream);
+            if session.is_none() {
+                break None;
+            }
         }
-        let Some(session) = session else { continue };
+        let Some(session) = &session else { continue };
         for (opcode, body) in inbound.frames {
             // This thread's own handle is one of the clones.
             if Arc::strong_count(&waiting) > INBOUND {
                 break 'reading Some(Why::Flooded);
             }
             let _ = commands.send(Command::Receive {
-                session,
+                session: session.id,
                 opcode,
                 body,
                 waiting: waiting.clone(),
@@ -465,35 +488,50 @@ fn serve_agent(
         }
     };
     notice_end(notice, peer, &transport, why);
-    if let Some(session) = session {
-        let _ = commands.send(Command::Disconnect(session));
+}
+
+/// A connection's session in the world. It ends with the connection's thread,
+/// however that ends, by a panic too: the world hears that the client is gone.
+struct Session<'a> {
+    id: SessionId,
+    stream: &'a TcpStream,
+    commands: &'a Sender<Command>,
+}
+
+impl Drop for Session<'_> {
+    fn drop(&mut self) {
+        let _ = self.commands.send(Command::Disconnect(self.id));
+        // The client is cut off now, not only once the world has taken the
+        // disconnect and the writing thread ends.
+        let _ = self.stream.shutdown(Shutdown::Both);
     }
-    // The client is cut off now, not only once the world has taken the
-    // disconnect and the writing thread ends.
-    let _ = stream.shutdown(Shutdown::Both);
 }
 
 /// A world session for the connection, and the thread that writes it.
-fn connect(commands: &Sender<Command>, stream: &Arc<TcpStream>) -> Option<SessionId> {
+fn connect<'a>(commands: &'a Sender<Command>, stream: &'a Arc<TcpStream>) -> Option<Session<'a>> {
     let (writer, wire) = mpsc::channel::<(Vec<u8>, Arc<()>)>();
     let connection = Connection {
         stream: stream.clone(),
         writer,
         writing: Arc::new(()),
     };
-    let (reply, session) = mpsc::channel();
-    commands.send(Command::Connect { connection, reply }).ok()?;
-    let session = session.recv().ok()?;
-    let stream = stream.clone();
-    thread::spawn(move || {
+    let writing = stream.clone();
+    let write = move || {
         for (bytes, _writing) in wire {
-            if (&*stream).write_all(&bytes).is_err() {
+            if (&*writing).write_all(&bytes).is_err() {
                 break;
             }
         }
-        let _ = stream.shutdown(Shutdown::Both);
-    });
-    Some(session)
+        let _ = writing.shutdown(Shutdown::Both);
+    };
+    thread::Builder::new().spawn(write).ok()?;
+    let (reply, id) = mpsc::channel();
+    commands.send(Command::Connect { connection, reply }).ok()?;
+    Some(Session {
+        id: id.recv().ok()?,
+        stream,
+        commands,
+    })
 }
 
 fn serve_gateway(
@@ -633,5 +671,23 @@ impl Shard for Link {
             reply,
         })
         .flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A listener that fails waits before it tries again. A client that left
+    /// before its turn is no such failure, or anybody could hold a listener up.
+    #[test]
+    fn a_listener_that_fails_waits() {
+        let failing = |kind: io::ErrorKind| {
+            let started = Instant::now();
+            listen([Err(kind.into())].into_iter(), 1, |_| {});
+            started.elapsed()
+        };
+        assert!(failing(io::ErrorKind::ConnectionAborted) < ACCEPT_PAUSE);
+        assert!(failing(io::ErrorKind::Other) >= ACCEPT_PAUSE);
     }
 }
