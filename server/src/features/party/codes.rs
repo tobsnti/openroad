@@ -8,7 +8,7 @@ pub(super) const INVALID_TARGET: u16 = 3;
 pub(super) const TOO_FAR: u16 = 4;
 /// An entry on the board keeps the setup it was put up with.
 pub(super) const ENTRY_HAS_OTHER_SETUP: u16 = 5;
-/// The target trades.
+/// The target, or who applies, has another occupation: a trade, a stall, an NPC.
 pub(super) const BUSY: u16 = 0x2C06;
 /// A full party needs no entry on the board.
 pub(super) const ALREADY_FULL: u16 = 0x2C08;

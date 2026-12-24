@@ -3,7 +3,8 @@
 
 Starts a container from the image already on this machine (never pulls), bound to
 127.0.0.1 on a port of its own so it cannot meet a local Postgres on 5432, points
-DATABASE_URL at it, runs the ignored `pg_store` tests, and removes the container.
+DATABASE_URL at it, runs the ignored tests of `pg_store` and `bench` that need a
+database, and removes the container.
 
 Run: `python3 scripts/ci_db.py`
 """
@@ -17,8 +18,11 @@ import time
 IMAGE = "pgvector/pgvector:pg17"
 NAME = "openroad-ci-db"
 PORT = 54329
-PASSWORD = "openroad"
-TEST = ["cargo", "test", "-p", "server", "--test", "pg_store", "--", "--ignored"]
+# A word of its own: a test looks for it in the server's log.
+PASSWORD = "keep-out-of-the-log"
+# The one `bench` test that is ignored for want of the bench's files stays out.
+TEST = ["cargo", "test", "-p", "server", "--test", "pg_store", "--test", "bench", "--", "--ignored",
+        "--skip", "the_benchs_own_fixture_starts_the_server"]
 
 
 def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -58,7 +62,7 @@ def main() -> int:
                     passed += int(m[1])
         print(f"ci_db: {passed} passed in {time.monotonic() - started:.1f} s, exit {run.returncode}")
         if run.returncode == 0 and passed == 0:
-            print("ci_db: no pg_store test ran; a gate that ran nothing is not green", file=sys.stderr)
+            print("ci_db: no test ran; a gate that ran nothing is not green", file=sys.stderr)
             return 1
         return run.returncode
     finally:

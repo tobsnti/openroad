@@ -20,7 +20,7 @@ use packets::agent::character_data::SpawnPosition;
 use rand_core::OsRng;
 
 use crate::persist::rows::{Change, Row, Rows, Table, Value};
-use crate::persist::tables::{self, Counters, COUNTERS};
+use crate::persist::tables::{self, Counters, CHANGE_SET};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AccountId(pub u32);
@@ -295,54 +295,41 @@ pub trait Store {
     }
 }
 
-/// The admin seed: the account `username` with `password` and its characters,
-/// unless an account of that name exists already. Each character gets the next
-/// id and each of its items the next serial number. The account's id either
-/// way.
+/// The admin seed: the account `username` with `password`, its characters and
+/// its storage. Each character gets the next id and each item the next serial
+/// number. `None` if an account of that name exists already, which stays as it
+/// is.
 pub fn seed_account(
     store: &dyn Store,
     username: &str,
     password: &str,
     characters: &[Character],
-) -> Result<AccountId, String> {
-    if let Some((account, _)) = store.account(username)? {
-        return Ok(account);
+    mut storage: Storage,
+) -> Result<Option<AccountId>, String> {
+    if store.account(username)?.is_some() {
+        return Ok(None);
     }
     let mut counters = Counters::read(store)?;
-    counters.account += 1;
-    let account = AccountId(counters.account);
-    let mut rows = Rows::default();
-    tables::add_account(&mut rows, account, username, &hash_password(password));
-    tables::add_storage(&mut rows, account, &Storage::default());
+    let (mut before, mut after) = (Rows::default(), Rows::default());
+    counters.add_rows(&mut before);
+    counters.next(CHANGE_SET);
+    let account = counters.next_account();
+    tables::add_account(&mut after, account, username, &hash_password(password));
     for character in characters {
-        counters.character += 1;
         let mut character = Character {
-            id: counters.character,
+            id: counters.next_character(),
             ..character.clone()
         };
         character.items_mut().for_each(|item| item.serial = 0);
         counters.number(character.items_mut());
-        tables::add_character(&mut rows, account, &character);
+        tables::add_character(&mut after, account, &character);
     }
-    write_alone(store, Rows::default().changes_to(rows), counters)?;
-    Ok(account)
-}
-
-/// Writes `changes` as the next change set, for a store no server runs on.
-/// `counters` are the store's, moved on by what was given out.
-fn write_alone(
-    store: &dyn Store,
-    mut changes: Vec<Change>,
-    mut counters: Counters,
-) -> Result<(), String> {
-    let before = Counters::read(store)?;
-    counters.change_set += 1;
-    changes.push(Change {
-        table: &COUNTERS,
-        before: Some(before.row()),
-        after: Some(counters.row()),
-    });
-    store.write(&changes)
+    storage.items.iter_mut().for_each(|item| item.serial = 0);
+    counters.number(&mut storage.items);
+    tables::add_storage(&mut after, account, &storage);
+    counters.add_rows(&mut after);
+    store.write(&before.changes_to(after))?;
+    Ok(Some(account))
 }
 
 /// The account `username` names, if `password` is its password.
@@ -369,22 +356,13 @@ fn hash_password(password: &str) -> String {
 
 /// The store in memory, for tests and the bench: the same rows, gone with the
 /// process.
+#[derive(Default)]
 pub struct MemoryStore {
     tables: Mutex<Tables>,
 }
 
 /// The rows of each table by their keys.
 type Tables = BTreeMap<&'static str, BTreeMap<Row, Row>>;
-
-impl Default for MemoryStore {
-    fn default() -> MemoryStore {
-        let counters = Counters::default().row();
-        let rows = BTreeMap::from([(counters[..COUNTERS.key].to_vec(), counters)]);
-        MemoryStore {
-            tables: Mutex::new(BTreeMap::from([(COUNTERS.name, rows)])),
-        }
-    }
-}
 
 impl MemoryStore {
     /// [`seed_account`], for a store that has no account of that name.
@@ -394,18 +372,8 @@ impl MemoryStore {
         password: &str,
         characters: Vec<Character>,
     ) -> AccountId {
-        seed_account(self, username, password, &characters).expect("a new account fits")
-    }
-
-    /// Fills the storage of `account`, as the bench does from its fixture.
-    pub fn set_storage(&mut self, account: AccountId, mut storage: Storage) {
-        let (mut before, mut after) = (Rows::default(), Rows::default());
-        let was = self.storage(account).expect("the account has a storage");
-        let mut counters = Counters::read(self).expect("the store has its counters");
-        counters.number(&mut storage.items);
-        tables::add_storage(&mut before, account, &was);
-        tables::add_storage(&mut after, account, &storage);
-        write_alone(self, before.changes_to(after), counters).expect("the storage was read above");
+        let account = seed_account(self, username, password, &characters, Storage::default());
+        account.expect("the store takes it").expect("a new name")
     }
 
     fn tables(&self) -> MutexGuard<'_, Tables> {
