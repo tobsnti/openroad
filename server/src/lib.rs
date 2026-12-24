@@ -11,6 +11,7 @@
 
 mod casting;
 pub mod clock;
+mod durability;
 mod features;
 mod filter;
 pub mod gateway;

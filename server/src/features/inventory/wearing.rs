@@ -15,6 +15,7 @@ use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
 use super::operation::{NOTHING_THERE, NO_ROOM, NO_SUCH_SLOT};
+use crate::durability::is_broken;
 use crate::features::combat::api as combat;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, BAG_START};
@@ -34,6 +35,7 @@ const OTHER_RACE: u16 = 0x182F;
 const MIXED_ARMOUR: u16 = 0x1832;
 /// The hands are busy while the character attacks.
 const BUSY: u16 = 0x1834;
+const BROKEN: u16 = 0x1837;
 const LEVEL_TOO_LOW: u16 = 0x186C;
 
 /// What lies in these two slots changes places. One slot is worn and one is in
@@ -146,7 +148,7 @@ fn put_on(c: &Character, refdata: &RefData, asked: Exchange) -> Result<Vec<Excha
     let item = in_slot(&c.bag, from).ok_or(NOTHING_THERE)?;
     let row = row(item, refdata).ok_or(NOT_WORN_THERE)?;
     let (new, slots) = kind(row).ok_or(NOT_WORN_THERE)?;
-    may_wear(c, refdata, row)?;
+    may_wear(c, refdata, item, row)?;
     if !slots.contains(&to) {
         return Err(NOT_WORN_THERE);
     }
@@ -220,9 +222,10 @@ fn take_off(c: &Character, refdata: &RefData, from: u8) -> Result<Vec<Exchange>,
         .collect()
 }
 
-/// Whether sex, level and race let the character wear the item, in this order.
-/// Of the masteries an item names, one is enough.
-fn may_wear(c: &Character, refdata: &RefData, item: &ItemDataRow) -> Result<(), u16> {
+/// Whether the character may wear `held`, the item of the row `item`: it is for
+/// its sex, not broken, for its level and for its race, in this order. Of the
+/// masteries an item names, one is enough.
+fn may_wear(c: &Character, refdata: &RefData, held: Item, item: &ItemDataRow) -> Result<(), u16> {
     const LEVEL: u32 = 1;
     const MASTERIES: std::ops::RangeInclusive<u32> = 0x201..=0x206;
     const EVERY_RACE: u32 = 3;
@@ -230,6 +233,9 @@ fn may_wear(c: &Character, refdata: &RefData, item: &ItemDataRow) -> Result<(), 
     let sex = item.gender();
     if sex.is_some() && sex != model.and_then(|model| model.gender()) {
         return Err(OTHER_SEX);
+    }
+    if is_broken(&held, refdata) {
+        return Err(BROKEN);
     }
     let level = |kind| match kind {
         LEVEL => c.level,
@@ -293,7 +299,7 @@ fn carry_out(world: &mut World, uid: u32, exchanges: &[Exchange]) {
         let c = &mut world.player_mut(uid).expect("checked by change").character;
         c.equipment.retain(|worn| worn.slot != item.slot);
         c.bag.push(Item { slot, ..item });
-        tell_values(world, uid);
+        values::tell(world, uid);
         tell_speeds(world, uid, item, &observers);
     }
     for (item, slot) in put_on {
@@ -301,15 +307,7 @@ fn carry_out(world: &mut World, uid: u32, exchanges: &[Exchange]) {
         c.equipment.push(Item { slot, ..item });
         tell_speeds(world, uid, item, &observers);
     }
-    tell_values(world, uid);
-}
-
-/// The client of the character `uid` is told its values.
-fn tell_values(world: &mut World, uid: u32) {
-    let player = world.player(uid).expect("checked by change");
-    let (session, c) = (player.session, &player.character);
-    let values = values::packet(c, world.refdata());
-    world.send(session, Packet::CharacterStatsUpdate(values));
+    values::tell(world, uid);
 }
 
 /// A piece of armour came or went: the speeds of the character `uid`.

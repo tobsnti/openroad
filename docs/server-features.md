@@ -158,6 +158,9 @@ all its timers, or the end of one session with what `on_leave` does.
   made with `Item::new`, and `item.split(slot, count)` takes some off a stack, which are a new
   item too. New items get their numbers when the action ends. The store refuses an item that is
   there twice and a second one in a slot, and then the server ends.
+- How far an item is worn down (`Item::wear`) changes through `set_wear` of
+  `server/src/durability.rs` alone, which tells the client. What counts a worn item asks
+  `is_broken` there first.
 - An item that nobody has when an action ends is not in the store, and a crash loses it. So what
   is only offered stays with its owner until the action that hands it over.
 - The storage of the account that plays a character is `world.storage(uid)`, and it is changed

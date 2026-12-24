@@ -91,6 +91,8 @@ pub struct Item {
     pub slot: u8,
     pub ref_id: u32,
     pub count: u16,
+    /// How much of its durability is gone, nothing of a new item's.
+    pub wear: u32,
 }
 
 /// The storage of an account: its gold and its items. The vSRO database keeps
@@ -113,6 +115,7 @@ impl Item {
             slot,
             ref_id,
             count,
+            wear: 0,
         }
     }
 

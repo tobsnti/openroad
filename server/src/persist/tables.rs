@@ -77,7 +77,9 @@ pub static STORAGES: Table = Table {
 pub static ITEMS: Table = Table {
     name: "items",
     key: 1,
-    columns: &["serial", "place", "owner", "slot", "ref_id", "count"],
+    columns: &[
+        "serial", "place", "owner", "slot", "ref_id", "count", "wear",
+    ],
     unique: &["place", "owner", "slot"],
 };
 
@@ -341,6 +343,7 @@ fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
             item.slot.into(),
             item.ref_id.into(),
             item.count.into(),
+            item.wear.into(),
         ];
         rows.add(&ITEMS, row);
     }
@@ -363,6 +366,7 @@ fn read_items(
             slot: row.take()?,
             ref_id: row.take()?,
             count: row.take()?,
+            wear: row.take()?,
         });
     }
     items.sort_unstable_by_key(|item| item.slot);

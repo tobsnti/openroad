@@ -288,7 +288,7 @@ impl RefData {
         self.item(ref_id).is_some_and(ItemDataRow::can_trade)
     }
 
-    fn item(&self, ref_id: u32) -> Option<&ItemDataRow> {
+    pub(crate) fn item(&self, ref_id: u32) -> Option<&ItemDataRow> {
         self.items.0.get(&i32::try_from(ref_id).ok()?)
     }
 
@@ -386,11 +386,11 @@ impl RefData {
         u32::try_from(*id).ok()
     }
 
-    /// The durability a new item of `ref_id` carries: the lower bound of its
-    /// itemdata range, 0 where it has none, as the vSRO server sends an item
-    /// without variance (2205 of 2358 such worn items in 240 records, the rest
-    /// worn below it) [V capture, peer vSRO].
-    pub fn new_durability(&self, ref_id: u32) -> u32 {
+    /// The durability of an item of `ref_id` that nothing wore down: the lower
+    /// bound of its itemdata range, 0 where it has none, as the vSRO server
+    /// sends an item without variance (2205 of 2358 such worn items in 240
+    /// records, the rest worn below it) [V capture, peer vSRO].
+    pub fn max_durability(&self, ref_id: u32) -> u32 {
         let range = self
             .item(ref_id)
             .and_then(|row| row.stat_range(StatRange::Durability));
