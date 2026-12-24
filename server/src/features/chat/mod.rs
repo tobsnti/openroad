@@ -5,6 +5,9 @@
 //! own line) [V capture, peer vSRO]; for an ordinary player the type stays 1
 //! [U]. The other channels come with parties, guilds and whispers.
 
+#[cfg(test)]
+mod tests;
+
 use packets::agent::chat::chat_type;
 use packets::agent::prelude::{ChatRequest, ChatResponse, ChatUpdate};
 use packets::Packet;

@@ -8,8 +8,8 @@ use packets::agent::party::{
 };
 use packets::region::is_dungeon;
 
-use crate::progress::maxima;
 use crate::store::{Character, Position};
+use crate::values::maxima;
 use crate::world::{Phase, Player, World};
 
 /// The u32 behind a member's position: 0x00010001 in every captured record

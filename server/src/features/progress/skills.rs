@@ -9,10 +9,10 @@ use packets::agent::ingame::{
 use packets::Packet;
 use sro_textdata::skilldata::SkillDataRow;
 
-use crate::progress;
 use crate::refdata::RefData;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Character;
+use crate::values;
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -110,7 +110,7 @@ fn raise_mastery(
     world.send(session, Packet::MasteryLearnResponse(answer));
     if ok {
         let c = &world.player(uid).expect("still in the game").character;
-        let values = progress::values(c, world.refdata());
+        let values = values::packet(c, world.refdata());
         world.send(session, Packet::CharacterStatsUpdate(values));
     }
     Ok(())

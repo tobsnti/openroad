@@ -14,14 +14,15 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use super::teleport;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
-use crate::teleport;
-use crate::tick::STEPS_PER_SECOND;
+use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(cancel, Phases::GAME);
+    r.timer(Stage::Timers, tend);
 }
 
 /// The state kind a working return scroll sets (`packet_dump/0x30bf.log:292`);
@@ -54,7 +55,7 @@ pub(crate) fn start(world: &mut World, uid: u32, ms: u64) {
 }
 
 /// Sends each character whose scroll has worked to its return point.
-pub(crate) fn tend(world: &mut World) {
+fn tend(world: &mut World) {
     let now = world.steps();
     let due: Vec<u32> = world
         .players()

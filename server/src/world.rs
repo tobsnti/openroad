@@ -20,19 +20,14 @@ use packets::region::is_dungeon;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
-use crate::buff::{self, Buff};
 use crate::combat::{self, Attack, Cooling};
-use crate::death;
-use crate::gate::Gate;
 use crate::ground::{self, GroundItem};
 use crate::monster::{self, Monster};
 use crate::movement;
-use crate::npc::Npc;
 use crate::outbox::{Frame, Outbox};
-use crate::recovery::{self, Cure};
+use crate::placed::{Gate, Npc};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
-use crate::scroll;
 use crate::sight;
 use crate::store::{AccountId, Changes, Character, Position, Storage, Store};
 use crate::tick::{fires, Stage, AI_STEPS, STEPS_PER_SECOND};
@@ -95,25 +90,15 @@ pub struct Player {
     /// The item on the ground the character is to pick up; while it attacks,
     /// the pickup waits behind the running swing.
     pub pickup: Option<u32>,
-    /// The character died and has not risen ([`crate::death`]). The original
+    /// The character died and has not risen ([`crate::kill`]). The original
     /// keeps this apart from HP: a character enters the world alive, with HP
     /// 0 too (atlas 8.12b) [V original server].
     pub dead: bool,
-    /// The character came back from death; it lives again once its client
-    /// has loaded the world ([`crate::death`]).
-    pub rising: bool,
-    /// The step its untouchability after rising ends.
-    pub untouchable_until: Option<u64>,
-    /// The step its working return scroll takes it to the return point
-    /// ([`crate::scroll`]).
+    /// The step its working return scroll takes it to the return point.
     pub scroll_due: Option<u64>,
     /// The step its own one-second timer started, the step it joined
-    /// ([`crate::recovery`], [`World::beat_after`]).
+    /// ([`World::beat_after`]).
     pub beat: u64,
-    /// The potions at work on it.
-    pub cures: Vec<Cure>,
-    /// The step from which it may drink the next HP and MP potion.
-    pub reuse_at: [u64; 2],
     /// Each skill's critical counter in this session ([`crate::damage::comes_up`]);
     /// that it starts anew with each session is [S].
     pub criticals: HashMap<u32, i32>,
@@ -125,8 +110,6 @@ pub struct Player {
     pub cooldowns: HashMap<Cooling, u64>,
     /// The step until which its last cast bars the next ([`crate::combat`]).
     pub locked_until: u64,
-    /// The imbues running on it ([`crate::buff`]).
-    pub buffs: Vec<Buff>,
 }
 
 /// A walk in world coordinates (it may cross regions): from where, to where,
@@ -157,8 +140,7 @@ pub enum Phase {
     /// The character record is sent; the client is loading the world.
     Joining { account: AccountId, uid: u32 },
     /// The client was told the character leaves for another place (0x34B5)
-    /// and resets its world; the record follows its 0x34B6
-    /// ([`crate::teleport`]).
+    /// and resets its world; the record follows its 0x34B6.
     Teleporting { account: AccountId, uid: u32 },
     /// In the world as the entity `uid`.
     Game { account: AccountId, uid: u32 },
@@ -191,9 +173,6 @@ struct Session {
     storage_sent: bool,
     /// The entity its client selected last.
     selected: Option<u32>,
-    /// The NPC its client talks to and the option it chose, from an answered
-    /// talk (0x7046) until it closes it (0x704B).
-    talk: Option<(u32, u8)>,
 }
 
 /// The original client sends the agent login right after the handshake, 0.05
@@ -212,7 +191,7 @@ pub struct World {
     /// NPCs by unique id, placed from the reference data at the start.
     npcs: BTreeMap<u32, Npc>,
     /// Gate buildings by unique id, placed from the reference data at the
-    /// start, after the NPCs and monsters ([`crate::gate`]).
+    /// start, after the NPCs and monsters ([`crate::placed`]).
     gates: BTreeMap<u32, Gate>,
     /// Monsters by unique id, placed from the reference data and the bench's
     /// fixture at the start.
@@ -401,7 +380,7 @@ impl World {
         self.placed_in.entry(to).or_default().push(uid);
     }
 
-    /// Rows of `npcpos.txt` that were not placed (`crate::npc`).
+    /// Rows of `npcpos.txt` that were not placed ([`crate::placed`]).
     pub fn skipped_npc_rows(&self) -> usize {
         self.skipped_npc_rows
     }
@@ -485,18 +464,14 @@ impl World {
         }
     }
 
-    /// The sessions whose clients have `uid` selected.
-    pub(crate) fn set_talk(&mut self, session: SessionId, talk: Option<(u32, u8)>) {
+    /// `session`'s client has nothing selected: its world was reset.
+    pub(crate) fn deselect(&mut self, session: SessionId) {
         if let Some(s) = self.sessions.get_mut(&session) {
-            s.talk = talk;
+            s.selected = None;
         }
     }
 
-    /// The NPC the client of `session` talks to, and the option it chose.
-    pub(crate) fn talk(&self, session: SessionId) -> Option<(u32, u8)> {
-        self.sessions.get(&session)?.talk
-    }
-
+    /// The sessions whose clients have `uid` selected.
     pub(crate) fn selecting(&self, uid: u32) -> Vec<SessionId> {
         let selects = |(_, s): &(&SessionId, &Session)| s.selected == Some(uid);
         self.sessions
@@ -574,7 +549,6 @@ impl World {
             storage: Storage::default(),
             storage_sent: false,
             selected: None,
-            talk: None,
         };
         self.sessions.insert(id, session);
         id
@@ -602,6 +576,13 @@ impl World {
                 self.hide(observer, uid);
             }
         }
+    }
+
+    /// Tells the modules that the character `uid` has come into the game
+    /// ([`Registrar::on_enter`]).
+    pub(crate) fn entered(&mut self, uid: u32) {
+        let registrar = Arc::clone(&self.registrar);
+        registrar.run_enters(self, uid);
     }
 
     /// Tells the modules that the character `uid` leaves the world, before it
@@ -816,15 +797,11 @@ impl World {
         }
         self.run_timers(Stage::Movement);
         combat::step(self);
-        buff::step(self);
         self.run_timers(Stage::Combat);
         ground::step(self);
         monster::tend(self);
         ground::tend(self);
-        death::tend(self);
         self.run_timers(Stage::World);
-        scroll::tend(self);
-        recovery::tend(self);
         self.run_timers(Stage::Timers);
         if fires(self.step, AI_STEPS) {
             monster::think(self);
@@ -896,8 +873,8 @@ impl World {
         self.uid(session).is_ok().then_some(session)
     }
 
-    /// Whether a return scroll works on the character `uid` ([`crate::scroll`]).
-    /// For the logout and the teleport service.
+    /// Whether a return scroll works on the character `uid`. For the logout and
+    /// the teleport service.
     pub(crate) fn scroll_works(&self, uid: u32) -> bool {
         let player = self.players.get(&uid);
         player.is_some_and(|p| p.scroll_due.is_some())
@@ -986,14 +963,6 @@ impl World {
             .get(&session)
             .map(|s| s.known.iter().copied().collect())
             .unwrap_or_default()
-    }
-
-    /// `session`'s client selects nothing and talks to no one: its world was
-    /// reset.
-    pub(crate) fn forget_interactions(&mut self, session: SessionId) {
-        if let Some(s) = self.sessions.get_mut(&session) {
-            (s.selected, s.talk) = (None, None);
-        }
     }
 
     /// Characters in the game.

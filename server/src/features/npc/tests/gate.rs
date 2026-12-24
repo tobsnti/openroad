@@ -3,20 +3,21 @@
 //! the Jangan gate, offer the services of their teleporter's row, teleport
 //! within 320, and a town gate becomes a character's return point (0x7059).
 
-use std::sync::Arc;
-
 use bytes::Bytes;
 use packets::agent::ingame::{
     GetUpRequest, TeleportRecallRequest, TeleportRequest, TeleportResponse,
 };
 use packets::agent::prelude::{
-    AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, MovementRequest,
-    SelectEntityRequest, TalkRequest,
+    CloseTalkRequest, MovementRequest, SelectEntityRequest, TalkRequest,
 };
 use packets::Packet;
-use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Store};
-use server::world::{Phase, SessionId, World};
+
+use super::FORTRESS;
+use crate::features::combat::api::kill;
+use crate::features::testing::{character, frames, loading, model_row, send, shard, wire};
+use crate::refdata::RefData;
+use crate::store::{Character, Position};
+use crate::world::{SessionId, World};
 
 /// Jangan's and Donwhang's gates, `GATE_TD`, the Roc's mountain gate and its
 /// front gate (`teleportdata.txt:1-2,8,154,157`); the links between the first
@@ -32,9 +33,6 @@ const LINKS: &str = "1\t1\t2\t5000\t0\t0\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\
 
 /// The smith of Jangan (`npcpos.txt`), an NPC placed before the buildings.
 const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n";
-
-/// Fortress Jangan (`siegefortress.txt:1`).
-const FORTRESS: &str = "1\t1\tFORTRESS_JANGAN\t?\tSN_FORTRESS_JANGAN\tGATE_CH\t0\t300\t30\t25\t63\t1000000\tetc\\fort_jangan.ddj\tNPC_CH_FORTRESS_OFFICIAL";
 
 const JANGAN_GATE: u32 = 2094;
 /// `STORE_TOMB_GATE_IN` (`teleportbuilding.txt`), one of the four gates whose
@@ -61,37 +59,11 @@ fn building(owner: u32, codename: &str, place: [&str; 4], fortress: &str) -> Str
 /// Hero, level 30 with 10000 gold, at `(x, z)` in Jangan's region.
 fn hero(x: f32, z: f32) -> Character {
     Character {
-        id: 0,
-        name: "Hero".to_owned(),
-        ref_id: 1907,
-        scale: 0x22,
+        id: 1,
         level: 30,
         max_level: 30,
-        exp: 0,
-        skill_exp: 0,
         gold: 10000,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
-        hp: 200,
-        mp: 200,
-        inventory_size: 109,
-        masteries: Vec::new(),
-        skills: Vec::new(),
-        position: Position {
-            region: 25000,
-            x,
-            y: 0.0,
-            z,
-            heading: 0,
-        },
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
+        ..character("Hero", x, z)
     }
 }
 
@@ -130,15 +102,7 @@ fn by_the_tomb() -> Character {
 /// Jangan is listed and Donwhang's is not, as in the user's data.
 fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
     let mut refdata = RefData::default();
-    let model = |id: &str, tid: [&str; 3], speeds: [&str; 2]| {
-        let mut row = vec![String::from("0"); 60];
-        (row[1], row[9], row[10], row[11]) =
-            (id.into(), tid[0].into(), tid[1].into(), tid[2].into());
-        (row[46], row[47]) = (speeds[0].into(), speeds[1].into());
-        row.join("\t")
-    };
-    refdata.add_characters(&model("1907", ["1", "1", "0"], ["16", "50"]));
-    refdata.add_characters(&model("2003", ["1", "2", "2"], ["0", "0"]));
+    refdata.add_characters(&model_row(2003, [1, 2, 2], [0, 0]));
     refdata.add_npcs(NPCPOS).unwrap();
     // The tomb's gate, `STORE_TD_GATE` and the Roc's two gates stand one
     // region east here, in sight from both regions the hero walks to.
@@ -184,52 +148,14 @@ fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
         .add_teleports([TELEPORTERS, LINKS, &buildings.join("\n")])
         .unwrap();
     refdata.add_fortresses(FORTRESS).unwrap();
-    let mut store = MemoryStore::default();
-    store.add_account("a", "a", vec![hero]);
-    let store = Arc::new(store);
-    let mut world = World::seeded(store.clone(), refdata, 19);
-    let account = login(store.as_ref(), "a", "a").unwrap();
-    let characters = store.characters(account);
-    let token = world
-        .admit(account, "a", characters, store.storage(account))
-        .unwrap();
-    let s = world.connect();
-    let login = AgentLoginRequest {
-        token,
-        username: "a".to_owned(),
-        password: String::new(),
-        content_id: 22,
-        mac_address: [0; 6],
-    };
-    send(&mut world, s, Packet::AgentLoginRequest(login));
-    world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
-    let join = CharacterJoinRequest {
-        character_name: "Hero".to_owned(),
-    };
-    send(&mut world, s, Packet::CharacterJoinRequest(join));
+    let (mut world, _) = shard(refdata, |_| {}, Vec::new());
+    let s = loading(&mut world, hero);
     frames(&mut world, s);
     world.receive(s, 0x3012, Bytes::new());
     let entry = frames(&mut world, s);
     world.take_events();
-    let Some(Phase::Game { uid, .. }) = world.phase(s) else {
-        panic!("Hero is in the game");
-    };
+    let uid = world.uid(s).expect("Hero is in the game");
     (world, s, uid, entry)
-}
-
-fn send(world: &mut World, session: SessionId, packet: Packet) {
-    let (opcode, body) = packet.into_serialize();
-    world.receive(session, opcode, body);
-}
-
-fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
-    let frames = world.take_frames(session).into_iter();
-    frames.map(|f| (f.opcode, f.body.to_vec())).collect()
-}
-
-fn wire(packet: Packet) -> (u16, Vec<u8>) {
-    let (opcode, body) = packet.into_serialize();
-    (opcode, body.to_vec())
 }
 
 fn gate(world: &World, ref_id: u32) -> u32 {
@@ -463,7 +389,7 @@ fn a_designated_gate_is_where_the_character_returns() {
         let donwhang = gate(&world, 2095);
         assert_eq!(designate(&mut world, s, donwhang), [(0xB059, vec![1])]);
         if dies {
-            server::death::kill(&mut world, hero);
+            kill(&mut world, hero);
             let get_up = GetUpRequest {
                 option: GetUpRequest::RETURN_TO_TOWN,
             };

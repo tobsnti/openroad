@@ -10,41 +10,36 @@
 //! without sockets, one step at a time ([`tick`]).
 
 mod bag;
-pub mod buff;
-mod chat;
 pub mod clock;
 pub mod combat;
-mod consignment;
 mod damage;
-pub mod death;
 mod features;
 mod filter;
-pub mod gate;
 pub mod gateway;
 pub mod ground;
 mod join;
 mod lobby;
 pub mod monster;
 mod movement;
-pub mod npc;
 pub mod outbox;
 pub mod pg_store;
-pub mod progress;
+pub mod placed;
 mod question;
-mod recovery;
 pub mod refdata;
 mod registrar;
 mod reward;
 pub mod runtime;
-mod scroll;
 mod shop;
 mod sight;
-mod skills;
 mod storage;
 pub mod store;
-pub mod teleport;
 pub mod tick;
 pub mod transport;
 mod values;
 pub mod wirelog;
 pub mod world;
+
+/// What the program needs of the features for its admin commands and fixtures.
+pub use features::combat::api::kill;
+pub use features::npc::api::{start_teleport, FIRST_RETURN_POINT};
+pub use features::progress::api::grant_exp;

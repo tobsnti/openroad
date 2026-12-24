@@ -25,12 +25,11 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::clock::{game_time, server_time};
-use crate::death;
-use crate::progress;
 use crate::refdata::{CharacterRef, RefData};
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
 use crate::store::{AccountId, Character, Item};
+use crate::values;
 use crate::world::{Event, Phase, Player, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -67,28 +66,26 @@ fn join(
     // A stored HP or MP above the maximum, as the bench's 1000 at level 10,
     // enters as the maximum (decision 0025 E2).
     let mut character = character.clone();
-    let (max_hp, max_mp) = progress::maxima(&character);
+    let (max_hp, max_mp) = values::maxima(&character);
     (character.hp, character.mp) = (character.hp.min(max_hp), character.mp.min(max_mp));
     let joined = CharacterJoinResponse {
         result: 1,
         error: None,
     };
     world.send(session, Packet::CharacterJoinResponse(joined));
-    load(world, session, account, character, speeds, false);
+    load(world, session, account, character, speeds);
     Ok(())
 }
 
 /// The character record as the client reads it (0x34A5, 0x3013, 0x34A6) and
 /// the in-game time (0x3020), under a new unique id; the client then loads
-/// the world and says so with 0x3012. The join and a teleport end here, a
-/// teleport `rising` from death among them ([`crate::death`]).
+/// the world and says so with 0x3012. The join and a teleport end here.
 pub(crate) fn load(
     world: &mut World,
     session: SessionId,
     account: AccountId,
     character: Character,
     speeds: CharacterRef,
-    rising: bool,
 ) {
     let uid = world.next_uid();
     let info = record(&character, uid, speeds, account, world.refdata());
@@ -118,17 +115,12 @@ pub(crate) fn load(
         queued: None,
         pickup: None,
         dead: false,
-        rising,
-        untouchable_until: None,
         scroll_due: None,
         beat: world.steps(),
-        cures: Vec::new(),
-        reuse_at: [0; 2],
         criticals: Default::default(),
         blocks: Default::default(),
         cooldowns: Default::default(),
         locked_until: 0,
-        buffs: Vec::new(),
     };
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });
@@ -142,12 +134,12 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
     world.enter(session, Phase::Game { account, uid });
     if let Some(values) = world
         .player(uid)
-        .map(|p| progress::values(&p.character, world.refdata()))
+        .map(|p| values::packet(&p.character, world.refdata()))
     {
         world.send(session, Packet::CharacterStatsUpdate(values));
     }
     sight::update(world, uid);
-    death::arrived(world, uid);
+    world.entered(uid);
     world.report(Event::Joined { session, uid });
     Ok(())
 }

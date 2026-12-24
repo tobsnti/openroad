@@ -1,17 +1,17 @@
 //! The NPC teleporter in-process (0x705A): the original's checks and codes
 //! [V original server], and a teleport for a fee.
 
-use std::sync::Arc;
-
 use bytes::Bytes;
 use packets::agent::ingame::{
     CharacterPointsUpdate, TeleportRecallRequest, TeleportRequest, TeleportResponse,
 };
-use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, SelectEntityRequest};
-use packets::Packet;
-use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Store};
-use server::world::{Event, Phase, Reason, SessionId, World};
+use packets::agent::prelude::SelectEntityRequest;
+
+use super::{npc, npc_row};
+use crate::features::testing::{character, frames, opcodes, send, shard, wire};
+use crate::refdata::RefData;
+use crate::store::{Character, Position};
+use crate::world::{Event, Phase, Reason, SessionId, World};
 
 /// The user's teleporters (`teleportdata.txt:1,3,4,36-38`): Jangan's gate,
 /// the two ferries and three of Jangan's town soldiers.
@@ -37,13 +37,13 @@ const NPCPOS: &str = "2031\t25000\t1009.54\t0.0\t1902.64\r\n\
                       2011\t24993\t362.29999\t72.480003\t1761.33\r\n\
                       2003\t25000\t332.73001\t0.0\t1406.7\r\n";
 
-/// The soldier EM1, one of the two guides that the original gives service
-/// 0x1E by their code name [V original server].
 /// Fortresses Jangan and Bijeokdan (`siegefortress.txt:1,3`), those of the
 /// smith and the ferry.
 const FORTRESSES: &str = "1\t1\tFORTRESS_JANGAN\t?\tSN_FORTRESS_JANGAN\tGATE_CH\t0\t300\t30\t25\t63\t1000000\tetc\\fort_jangan.ddj\tNPC_CH_FORTRESS_OFFICIAL\n\
                            1\t6\tFORTRESS_BIJEOKDAN\t?\tSN_FORTRESS_BIJEOKDAN\tGATE_CH\t1\t200\t15\t20\t96\t500000\tetc\\fort_bijeokdan.ddj\tNPC_KT_FORTRESS_OFFICIAL\n";
 
+/// The soldier EM1, one of the two guides that the original gives service
+/// 0x1E by their code name [V original server].
 const SOLDIER: u32 = 2031;
 const FERRY: u32 = 2011;
 const SMITH: u32 = 2003;
@@ -83,121 +83,32 @@ fn by_the_ferry() -> Position {
 
 fn hero(level: u8, gold: u64, position: Position) -> Character {
     Character {
-        id: 0,
-        name: "Hero".to_owned(),
-        ref_id: 1907,
-        scale: 0x22,
         level,
         max_level: level,
-        exp: 0,
-        skill_exp: 0,
         gold,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
-        hp: 200,
-        mp: 200,
-        inventory_size: 109,
-        masteries: Vec::new(),
-        skills: Vec::new(),
         position,
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
+        ..character("Hero", 0.0, 0.0)
     }
 }
 
-/// `hero` in the game, in a world of the teleporters above and their NPCs
-/// (1/2/2), with the fortresses of the user's data (col 55), and the player
-/// model 1907; what its client was sent and what was reported so far is
-/// dropped.
+/// `hero` in the game, in a world of the teleporters above and their NPCs,
+/// with the fortresses of the user's data.
 fn entered(hero: Character) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
-    let model = |id: u32, name: &str, tid: [&str; 3], speeds: (&str, &str), fortress: &str| {
-        let mut row = vec![String::from("0"); 60];
-        (row[1], row[2], row[9], row[10], row[11]) = (
-            id.to_string(),
-            name.into(),
-            tid[0].into(),
-            tid[1].into(),
-            tid[2].into(),
-        );
-        (row[46], row[47]) = (speeds.0.into(), speeds.1.into());
-        row[55] = fortress.into();
-        row.join("\t")
-    };
-    let player = model(
-        1907,
-        "CHAR_CH_MAN_ADVENTURER",
-        ["1", "1", "0"],
-        ("16", "50"),
-        "xxx",
-    );
-    refdata.add_characters(&player);
-    for (npc, name, fortress) in [
+    for (id, name, fortress) in [
         (SOLDIER, "NPC_CH_SOLDIER_EM1", "xxx"),
         (2037, "NPC_CH_SOLDIER_SO1", "xxx"),
         (FERRY, "NPC_CH_FERRY", "FORTRESS_BIJEOKDAN"),
         (SMITH, "NPC_CH_SMITH", "FORTRESS_JANGAN"),
     ] {
-        let row = model(npc, name, ["1", "2", "2"], ("0", "0"), fortress);
-        refdata.add_characters(&row);
+        refdata.add_characters(&npc_row(id, name, fortress));
     }
     refdata.add_fortresses(FORTRESSES).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     refdata.add_teleports([TELEPORTERS, LINKS, ""]).unwrap();
-    let mut store = MemoryStore::default();
-    store.add_account("a", "a", vec![hero]);
-    let store = Arc::new(store);
-    let mut world = World::seeded(store.clone(), refdata, 19);
-    let account = login(store.as_ref(), "a", "a").unwrap();
-    let token = world
-        .admit(
-            account,
-            "a",
-            store.characters(account),
-            store.storage(account),
-        )
-        .unwrap();
-    let s = world.connect();
-    let login = AgentLoginRequest {
-        token,
-        username: "a".to_owned(),
-        password: String::new(),
-        content_id: 22,
-        mac_address: [0; 6],
-    };
-    send(&mut world, s, Packet::AgentLoginRequest(login));
-    world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
-    let join = CharacterJoinRequest {
-        character_name: "Hero".to_owned(),
-    };
-    send(&mut world, s, Packet::CharacterJoinRequest(join));
-    world.receive(s, 0x3012, Bytes::new());
-    world.take_frames(s);
-    world.take_events();
-    let Some(Phase::Game { uid, .. }) = world.phase(s) else {
-        panic!("Hero is in the game");
-    };
+    let (world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, uid) = cast[0];
     (world, s, uid)
-}
-
-fn send(world: &mut World, session: SessionId, packet: Packet) {
-    let (opcode, body) = packet.into_serialize();
-    world.receive(session, opcode, body);
-}
-
-fn wire(packet: Packet) -> (u16, Vec<u8>) {
-    let (opcode, body) = packet.into_serialize();
-    (opcode, body.to_vec())
-}
-
-fn npc(world: &World, ref_id: u32) -> u32 {
-    world.npcs().find(|(_, n)| n.ref_id == ref_id).unwrap().0
 }
 
 /// The frames a 0x705A to `teleporter` brings.
@@ -215,29 +126,20 @@ fn ask(
         destination_id,
         extra,
     };
-    send(world, session, Packet::TeleportRequest(request));
-    let frames = world.take_frames(session).into_iter();
-    frames.map(|f| (f.opcode, f.body.to_vec())).collect()
+    send(world, session, request);
+    frames(world, session)
 }
 
 fn refused(code: u16) -> Vec<(u16, Vec<u8>)> {
-    vec![wire(Packet::TeleportResponse(TeleportResponse::Status {
-        code,
-    }))]
+    vec![wire(TeleportResponse::Status { code })]
 }
 
 /// The original's two answers on the way to a teleport: `02 01 00`, then `01`.
 fn accepted() -> [(u16, Vec<u8>); 2] {
     [
-        wire(Packet::TeleportResponse(TeleportResponse::Status {
-            code: 1,
-        })),
-        wire(Packet::TeleportResponse(TeleportResponse::Success)),
+        wire(TeleportResponse::Status { code: 1 }),
+        wire(TeleportResponse::Success),
     ]
-}
-
-fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
-    frames.iter().map(|f| f.0).collect()
 }
 
 /// After 0x34B6, where the character stands.
@@ -328,7 +230,7 @@ fn a_teleporters_selection_offers_its_services() {
         let (mut world, s, _) = entered(hero(30, 100, at));
         let uid = npc(&world, model);
         let select = SelectEntityRequest { unique_id: uid };
-        send(&mut world, s, Packet::SelectEntityRequest(select));
+        send(&mut world, s, select);
         let count = [u8::try_from(offered.len()).unwrap()];
         let answer = [
             &[1][..],
@@ -340,9 +242,7 @@ fn a_teleporters_selection_offers_its_services() {
             fortress,
         ];
         let answer = answer.concat();
-        let frames = world.take_frames(s).into_iter();
-        let frames: Vec<_> = frames.map(|f| (f.opcode, f.body.to_vec())).collect();
-        assert_eq!(frames, [(0xB045, answer)]);
+        assert_eq!(frames(&mut world, s), [(0xB045, answer)]);
     }
 }
 
@@ -375,7 +275,7 @@ fn the_ferry_charges_its_fee_above_level_20() {
         display: 0,
     };
     let [first, then] = accepted();
-    let paid = [first, wire(Packet::CharacterPointsUpdate(gold)), then];
+    let paid = [first, wire(gold), then];
     assert_eq!(frames[..3], paid);
     assert_eq!(frames.last().unwrap().1, 25761u16.to_le_bytes());
     assert_eq!(world.player(uid).unwrap().character.gold, 500);
@@ -476,9 +376,7 @@ fn a_soldier_is_no_return_point() {
     let request = TeleportRecallRequest {
         teleport_unique_id: npc(&world, SOLDIER),
     };
-    send(&mut world, s, Packet::TeleportRecallRequest(request));
-    let frames = world.take_frames(s).into_iter();
-    let frames: Vec<_> = frames.map(|f| (f.opcode, f.body.to_vec())).collect();
-    assert_eq!(frames, [(0xB059, vec![2, 3, 0])]);
+    send(&mut world, s, request);
+    assert_eq!(frames(&mut world, s), [(0xB059, vec![2, 3, 0])]);
     assert_eq!(world.player(uid).unwrap().character.return_point, 2094);
 }

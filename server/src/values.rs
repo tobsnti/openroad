@@ -23,10 +23,13 @@
 //! with the user's itemdata; why is [U]. This server reckons with the user's
 //! data (ADR 0009).
 
+use packets::agent::ingame::CharacterStatsUpdate;
 use sro_textdata::itemdata::StatRange;
+use sro_textdata::leveldata::max_hp_or_mp;
 
 use crate::combat::WEAPON_SLOT;
 use crate::refdata::RefData;
+use crate::store::Character;
 
 /// Hit and parry before the items: 10 plus the level [V original server].
 const HIT_AND_PARRY_BASE: f32 = 10.0;
@@ -121,6 +124,36 @@ pub(crate) fn of(
         hit: (base + worn.hit) as u16,
         parry: (base + worn.parry) as u16,
         critical: worn.critical as u16,
+    }
+}
+
+/// The character's maximum HP and MP ([`max_hp_or_mp`]).
+pub(crate) fn maxima(c: &Character) -> (u32, u32) {
+    let max = |stat| max_hp_or_mp(c.level, stat);
+    (max(c.strength), max(c.intellect))
+}
+
+/// The character's values (0x303D), which the vSRO server sends after the
+/// entry (388 frames) [V capture, peer vSRO]; without them the original client
+/// shows its HP and MP as 0/0. Attack, defence, hit and parry come from its
+/// level, stats, masteries and items ([`of`]).
+pub(crate) fn packet(c: &Character, refdata: &RefData) -> CharacterStatsUpdate {
+    let (max_hp, max_mp) = maxima(c);
+    let stats = (c.strength, c.intellect);
+    let v = of(c.level, stats, &c.masteries, &c.equipment, refdata);
+    CharacterStatsUpdate {
+        phys_attack_min: v.phy_attack.0 as u32,
+        phys_attack_max: v.phy_attack.1 as u32,
+        mag_attack_min: v.mag_attack.0,
+        mag_attack_max: v.mag_attack.1,
+        phys_defense: v.phy_defense,
+        mag_defense: v.mag_defense,
+        hit_rate: v.hit,
+        parry_rate: v.parry,
+        max_hp,
+        max_mp,
+        strength: c.strength,
+        intelligence: c.intellect,
     }
 }
 

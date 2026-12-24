@@ -51,9 +51,9 @@ use server::runtime::{self, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HA
 use server::store::{
     Character, Item, MemoryStore, Position, Storage, Store, BAG_START, STORAGE_SIZE,
 };
-use server::teleport;
 use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
+use server::FIRST_RETURN_POINT;
 
 fn main() -> ExitCode {
     eprintln!("server build: commit {}", env!("OPENROAD_BUILD_COMMIT"));
@@ -189,7 +189,7 @@ fn answer(command: &str, running: &Running) -> Value {
         }
         Some("npcs") => {
             let npcs = running.query(|world| {
-                let row = |(uid, n): (u32, &server::npc::Npc)| {
+                let row = |(uid, n): (u32, &server::placed::Npc)| {
                     let at = n.position;
                     json!({"uid": uid, "ref": n.ref_id, "region": at.region, "x": at.x,
                         "y": at.y, "z": at.z})
@@ -239,7 +239,7 @@ fn answer(command: &str, running: &Running) -> Value {
             let Some((uid, at)) = parsed else {
                 return json!({"ok": false, "error": "usage: teleport <uid> <region> <x> <y> <z>"});
             };
-            match running.act(move |world| server::teleport::start(world, uid, at)) {
+            match running.act(move |world| server::start_teleport(world, uid, at)) {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "no such player in the game"}),
             }
@@ -249,7 +249,7 @@ fn answer(command: &str, running: &Running) -> Value {
             let (Some(Ok(uid)), None) = (args.next(), args.next()) else {
                 return json!({"ok": false, "error": "usage: kill <uid>"});
             };
-            match running.act(move |world| server::death::kill(world, uid)) {
+            match running.act(move |world| server::kill(world, uid)) {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "no such living player in the game"}),
             }
@@ -260,7 +260,7 @@ fn answer(command: &str, running: &Running) -> Value {
             else {
                 return json!({"ok": false, "error": "usage: grant-exp <uid> <exp>"});
             };
-            match running.act(move |world| server::progress::grant(world, uid, exp)) {
+            match running.act(move |world| server::grant_exp(world, uid, exp)) {
                 Some(Some((leveled_up, level))) => {
                     json!({"ok": true, "leveled_up": leveled_up, "level": level})
                 }
@@ -418,7 +418,7 @@ fn character(
         masteries: masteries(c, key)?,
         skills: Vec::new(),
         position,
-        return_point: teleport::FIRST_RETURN_POINT,
+        return_point: FIRST_RETURN_POINT,
         returned_from: None,
         died_at: None,
         equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,

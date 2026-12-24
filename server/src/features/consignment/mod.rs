@@ -1,5 +1,8 @@
 //! The consignment trade, as far as the server holds it: no listings yet.
 
+#[cfg(test)]
+mod tests;
+
 use packets::agent::prelude::{ConsignmentListRequest, ConsignmentListResponse};
 use packets::Packet;
 
