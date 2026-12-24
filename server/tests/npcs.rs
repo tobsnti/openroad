@@ -37,7 +37,7 @@ const REGION: u16 = 25000;
 /// Rows as `npcpos.txt` has them: the smith in the start region (4 options),
 /// a warehouse one region east (2 options), an NPC without options two
 /// regions east, one in a dungeon; and, not placed, a model characterdata
-/// does not have. Monsters have tests of their own (`tests/monsters.rs`).
+/// does not have. Monsters have rows of their own ([`MONSTERPOS`]).
 const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
                       2013\t25001\t980.79999\t-32.43\t989.13\r\n\
                       2028\t25002\t100.0\t0.0\t100.0\r\n\
@@ -154,18 +154,13 @@ fn monster_rows() -> String {
 
 /// The hero's model and the monsters of [`MONSTERPOS`].
 fn monster_world() -> (World, Arc<MemoryStore>) {
-    monsters_at(MONSTERPOS)
+    world_with(monster_data())
 }
 
-/// The hero's model and the monsters of the rows `npcpos`.
-fn monsters_at(npcpos: &str) -> (World, Arc<MemoryStore>) {
-    world_with(monster_data(npcpos))
-}
-
-fn monster_data(npcpos: &str) -> RefData {
+fn monster_data() -> RefData {
     let mut refdata = hero_model();
     refdata.add_characters(&monster_rows()).unwrap();
-    refdata.add_npcs(npcpos).unwrap();
+    refdata.add_npcs(MONSTERPOS).unwrap();
     refdata
 }
 
@@ -656,110 +651,13 @@ fn a_monster_walking_into_sight_comes_alone_and_walking() {
     assert_eq!(seen[1].1[..], far.to_le_bytes());
 }
 
-/// Monsters near the hero wander: in the first minute each takes a few
-/// steps, each at most 111 units long and ending at most 250 units from its
-/// row, at least 9.2 s apart; the Tiger Woman, walking 20 units a second,
-/// rests most of that time.
-#[test]
-fn monsters_near_a_character_wander_around_their_rows() {
-    let mut shard = monster_world();
-    let (s, _) = enter(&mut shard);
-    let world = &mut shard.0;
-    frames(world, s);
-    let in_world = |region: u16, x: f32, z: f32| {
-        let (sx, sz) = sector(region);
-        (
-            f32::from(sx) * REGION_SIZE + x,
-            f32::from(sz) * REGION_SIZE + z,
-        )
-    };
-    let placed = |world: &World, x: f32, z: f32| {
-        let uid = world.monsters().find(|(_, m)| m.position.x == x).unwrap().0;
-        (uid, in_world(REGION, x, z))
-    };
-    let near = [placed(world, 900.0, 1400.0), placed(world, 1000.0, 1500.0)];
-    let mut moves: Vec<(u32, u64, (f32, f32))> = Vec::new();
-    for step in 0..60 * 30 {
-        world.step();
-        for (opcode, body) in frames(world, s) {
-            let Ok(Packet::MovementResponse(m)) = Packet::deserialize(opcode, body) else {
-                continue;
-            };
-            moves.push((
-                m.unique_id,
-                step,
-                in_world(m.region, m.x as f32, m.z as f32),
-            ));
-        }
-    }
-    let dist = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1);
-    for (uid, home) in near {
-        let mine: Vec<(u64, (f32, f32))> = (moves.iter())
-            .filter(|m| m.0 == uid)
-            .map(|m| (m.1, m.2))
-            .collect();
-        assert!(mine.len() >= 2, "{uid}: {mine:?}");
-        let mut from = (0, home);
-        for (step, to) in mine {
-            // The destinations are whole units on the wire.
-            assert!(dist(to, home) <= 250.0 + 1.0, "{to:?}");
-            assert!(dist(from.1, to) <= 111.0 + 1.0, "{from:?} {to:?}");
-            assert!(from.0 == 0 || step - from.0 >= 276, "{from:?} {step}");
-            from = (step, to);
-        }
-    }
-}
-
-/// Monsters think a region beyond what the hero sees. One whose row lies at
-/// the edge of sight and that walked out comes back within ten minutes,
-/// alone; one three regions away does not move.
-#[test]
-fn a_monster_that_walked_out_of_sight_walks_back_in() {
-    const EDGE: &str = "1933\t25001\t1880.0\t0.0\t100.0\r\n\
-                        1933\t25003\t100.0\t0.0\t100.0\r\n";
-    let mut shard = monsters_at(EDGE);
-    let (s, _) = enter(&mut shard);
-    let world = &mut shard.0;
-    let placed = |world: &World, region| {
-        let mut monsters = world.monsters();
-        monsters
-            .find(|(_, m)| m.position.region == region)
-            .unwrap()
-            .0
-    };
-    let (edge, beyond) = (placed(world, REGION + 1), placed(world, REGION + 3));
-    let (sx, sz) = sector(REGION + 2);
-    let out = Point {
-        x: f32::from(sx) * REGION_SIZE + 60.0,
-        y: 0.0,
-        z: f32::from(sz) * REGION_SIZE + 100.0,
-    };
-    assert!(world.walk_monster(edge, out));
-    while world.monster(edge).unwrap().walk.is_some() {
-        world.step();
-    }
-    frames(world, s);
-    // A single spawn whose record, after its ref, names the monster.
-    let back = (0..10 * 60 * 30).any(|_| {
-        world.step();
-        let seen: Vec<_> = (frames(world, s).into_iter())
-            .filter(|f| f.0 != 0xB021)
-            .collect();
-        let codes: Vec<u16> = seen.iter().map(|f| f.0).collect();
-        codes == [0x3015] && seen[0].1[4..8] == edge.to_le_bytes()
-    });
-    assert!(back);
-    let unmoved = world.monster(beyond).unwrap();
-    assert_eq!((unmoved.walk, unmoved.position.x), (None, 100.0));
-}
-
 /// The world's chance repeats from its seed: in a minute, two worlds of the
 /// same seed send the hero the same monster moves, and a world of another
 /// seed other ones.
 #[test]
 fn a_seeded_world_repeats_its_monsters_moves() {
     let moves = |seed: u64| {
-        let mut shard = seeded_with(monster_data(MONSTERPOS), seed);
+        let mut shard = seeded_with(monster_data(), seed);
         let (s, _) = enter(&mut shard);
         let world = &mut shard.0;
         frames(world, s);

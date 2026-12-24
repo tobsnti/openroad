@@ -7,6 +7,8 @@
 //! 0016).
 
 mod life;
+#[cfg(test)]
+mod tests;
 mod wander;
 
 use crate::registrar::Registrar;
