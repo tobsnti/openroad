@@ -349,3 +349,19 @@ fn who_dies_is_out_of_the_saddle() {
         "{sent:04X?}"
     );
 }
+
+/// In the saddle nobody attacks, casts or opens a stall [F OpenVSRO,
+/// 3fd41c714].
+#[test]
+fn a_rider_neither_fights_nor_sells() {
+    let (mut scene, horse) = riding();
+    let script = "
+        A> 7074 01 01 01 {B}
+        A< B074 03 00 0440
+        A> 7074 01 04 02000000 00
+        A< B074 03 00 0440
+        A> 70B1 0400 53686F70
+        A< B0B1 02 343C
+    ";
+    play(&mut scene, horse, script);
+}
