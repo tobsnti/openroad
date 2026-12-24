@@ -1,0 +1,5 @@
+error: the fields read 6 columns, but the table has 5
+ --> tests/ui/too_many_columns.rs:4:41
+  |
+4 | #[row(files = ["npcpos.txt"], columns = 5, service)]
+  |                                         ^

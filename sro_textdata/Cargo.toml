@@ -15,4 +15,9 @@ bevy = ["dep:bevy"]
 
 [dependencies]
 bevy = { workspace = true, optional = true }
+encoding_rs = "0.8"
 packets = { path = "../packets" }
+sro_macro_derive = { path = "../sro_macro_derive" }
+
+[dev-dependencies]
+trybuild = "1"

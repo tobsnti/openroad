@@ -153,6 +153,8 @@ pub enum TextdataError {
     UnknownTextdata(String),
     #[error("IO Error: {0}")]
     IO(std::io::Error),
+    #[error(transparent)]
+    Table(#[from] sro_textdata::LoadError),
 }
 
 impl AssetLoader for TextdataLoader {
@@ -317,7 +319,7 @@ impl AssetLoader for TextdataLoader {
         } else if file_stem.starts_with("npcchat") {
             Ok(Textdata::NpcChat(NpcChat::parse(&content)))
         } else if file_stem.starts_with("npcpos") {
-            Ok(Textdata::NpcPos(NpcPositions::parse(&content)))
+            Ok(Textdata::NpcPos(NpcPositions::parse(&content)?))
         } else if file_stem.starts_with("refshopgroup") {
             // refshopgroup.txt is the entry point of the ref-shop chain: the
             // six sibling files are read raw here (they never load standalone)
@@ -426,7 +428,7 @@ impl AssetLoader for TextdataLoader {
         } else if file_stem.starts_with("skillgroup") {
             Ok(Textdata::SkillGroups(SkillGroupTable::parse(&content)))
         } else if file_stem.starts_with("leveldata") {
-            Ok(Textdata::LevelData(LevelData::parse(&content)))
+            Ok(Textdata::LevelData(LevelData::parse(&content)?))
         } else if file_stem.starts_with("magicoptionassign") {
             // Before the `magicoption` arm on purpose: that one is a prefix of
             // this name, so the shorter test would eat this file and parse its

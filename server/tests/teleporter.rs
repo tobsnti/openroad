@@ -147,8 +147,8 @@ fn entered(hero: Character) -> (World, SessionId, u32) {
         let row = model(npc, name, ["1", "2", "2"], ("0", "0"), fortress);
         refdata.add_characters(&row);
     }
-    refdata.add_fortresses(FORTRESSES);
-    refdata.add_npcs(NPCPOS);
+    refdata.add_fortresses(FORTRESSES).unwrap();
+    refdata.add_npcs(NPCPOS).unwrap();
     refdata.add_teleports([TELEPORTERS, LINKS, ""]);
     let mut store = MemoryStore::default();
     store.add_account("a", "a", vec![hero]);

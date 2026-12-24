@@ -1,5 +1,5 @@
 //! A client for tests, built from the codec the client uses (`sro_net`): its
-//! side of the handshake as `client/src/net/handshake.rs` computes it, and its
+//! side of the handshake written out, so it checks `sro_net::handshake`, and its
 //! frames written by the client's serializer.
 
 #![allow(dead_code)]
