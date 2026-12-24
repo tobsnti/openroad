@@ -319,6 +319,9 @@ impl Events {
                     json!({"uid": uid, "op": op, "len": len, "reason": reason}),
                 );
             }
+            Event::UnknownItem { ref_id, .. } => {
+                eprintln!("item {ref_id}: no itemdata row, so its owner's client is not sent it");
+            }
             _ => {}
         }
     }
