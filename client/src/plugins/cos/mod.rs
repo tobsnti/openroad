@@ -190,11 +190,11 @@ impl Plugin for CosPlugin {
                     .after(crate::plugins::net::entities::RemoteMovementSet)
                     .run_if(in_playable_world)
                     // `align_cos_to_slope` borrows `NavMeshRaycast`, which
-                    // needs `Assets<JMXVNVM>`; the headless net-check client
+                    // needs `Assets<NvmAsset>`; the headless net-check client
                     // has no asset plugins, so gate it the same way
                     // `RemoteMovementSet` already gates its own raycasters
                     // (`net::entities`) rather than panicking every frame.
-                    .run_if(resource_exists::<Assets<crate::assets::nvm::JMXVNVM>>),
+                    .run_if(resource_exists::<Assets<crate::assets::nvm::NvmAsset>>),
             )
             .add_systems(OnExit(SceneState::GameWorld), reset_cos_state)
             .add_systems(OnExit(SceneState::WorldSandbox), reset_cos_state);

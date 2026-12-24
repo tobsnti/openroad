@@ -10,7 +10,7 @@
 // #[cfg(test)] suites run for both, which is benign. Extend the list if a
 // new transitive module reference appears.
 pub mod util {
-    pub mod binread;
+    pub use sro_formats::binread;
     pub use sro_formats::buf_ext;
     pub mod mesh;
     pub mod mips;

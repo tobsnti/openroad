@@ -14,8 +14,8 @@ use crate::assets::m::block_mesh::{merge_block_meshes, merge_block_meshes_lod};
 use crate::assets::m::block_splat_material::TerrainLightmapFallback;
 use crate::assets::m::block_splat_material::{TerrainBlockSplatMaterial, TerrainGroundTextures};
 use crate::assets::m::{TerrainBlock, WaterType, JMXVMAPM};
-use crate::assets::mfo::JMXVMFO;
-use crate::assets::nvm::JMXVNVM;
+use crate::assets::mfo::{MfoAsset, JMXVMFO};
+use crate::assets::nvm::NvmAsset;
 use crate::assets::o2::JMXVMAPO2;
 use crate::assets::t::JMXVMAPT;
 use crate::plugins::asset_residency::AssetResidency;
@@ -185,7 +185,7 @@ pub struct TerrainLightmapData(pub(crate) Handle<JMXVMAPT>);
 pub struct TerrainObjectData(pub(crate) Handle<JMXVMAPO2>);
 
 #[derive(Component)]
-pub struct TerrainNavMeshData(pub(crate) Handle<JMXVNVM>);
+pub struct TerrainNavMeshData(pub(crate) Handle<NvmAsset>);
 
 #[derive(Component, Reflect, Default)]
 pub enum TerrainLoadState {
@@ -409,7 +409,7 @@ pub fn load_terrain_dynamically(
     time: Res<Time>,
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    map_infos: Res<Assets<JMXVMFO>>,
+    map_infos: Res<Assets<MfoAsset>>,
     maps_assets: Res<MapsAssets>,
     origin: Res<WorldOrigin>,
 ) {
