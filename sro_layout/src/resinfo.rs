@@ -19,6 +19,10 @@ pub struct InterfaceText(pub Vec<Section>);
 
 pub struct Section {
     pub name: String,
+    /// `x, y, w, h` from the section line; all 476 sections of the original
+    /// files say `0,0,0,0` (the window's place is in `ginterface.txt`), our own
+    /// layout files put the window's rect here.
+    pub rect: [i32; 4],
     pub structs: Vec<Element>,
 }
 
@@ -134,7 +138,7 @@ impl Element {
 pub enum Case {
     Start,
     End,
-    Section(String),
+    Section(String, [i32; 4]),
     Struct(String, String),
     StructVal(String, String, String),
     Unknown,
@@ -148,7 +152,8 @@ impl From<&String> for Case {
 
 lazy_static! {
     static ref SECTION_REGEX: Regex =
-        Regex::new(r#"^Section = (?P<name>\w+),"(\d,)*\d","\d"$"#).expect("i failed");
+        Regex::new(r#"^Section = (?P<name>\w+),"(?P<rect>-?\d+(,-?\d+)*)","\d+"$"#)
+            .expect("SECTION_REGEX is a compile-time constant pattern");
     static ref STRUCT_NAME_REGEX: Regex =
         Regex::new(r#"^(?P<name>[a-zA-Z0-9_]+):(?P<type>[a-zA-Z0-9_]+)$"#).expect("i failed");
     /// The trailing `\.?` is not cosmetic: `ifallianceguild.txt:78` ships
@@ -169,7 +174,14 @@ impl From<&str> for Case {
                 if SECTION_REGEX.is_match(line) {
                     let capt = SECTION_REGEX.captures(line).expect("i failed");
                     let name = capt.name("name").expect("i failed").as_str();
-                    Case::Section(String::from(name))
+                    // four numbers are a rect; anything else (tests write "0")
+                    // and a number too big for i32 read as 0
+                    let n: Vec<i32> = capt["rect"]
+                        .split(',')
+                        .map(|n| n.parse().unwrap_or(0))
+                        .collect();
+                    let rect = <[i32; 4]>::try_from(n).unwrap_or_default();
+                    Case::Section(String::from(name), rect)
                 } else if STRUCT_NAME_REGEX.is_match(line) {
                     let capt = STRUCT_NAME_REGEX.captures(line).expect("i failed");
                     let name = capt.name("name").expect("i failed").as_str();
@@ -221,7 +233,7 @@ impl From<&Value> for Option<PathBuf> {
                     return None;
                 }
                 let s = s.replace(r"\\", MAIN_SEPARATOR_STR);
-                return Some(PathBuf::from(s));
+                Some(PathBuf::from(s))
             }
             other => {
                 warn!("resinfo: {other:?} is not a path; using none");
@@ -243,8 +255,10 @@ impl From<&Value> for Option<PathBuf> {
 pub fn decode_text(bytes: &[u8]) -> String {
     if let Some(body) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         let units: Vec<u16> = body
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         return String::from_utf16_lossy(&units);
     }
@@ -282,13 +296,14 @@ pub fn parse_sections(lines: &[String]) -> Vec<Section> {
         // 1-based, and the caller strips the "Interface Text" header line
         let line_no = index + 2;
         match Case::from(line) {
-            Case::Section(name) => {
+            Case::Section(name, rect) => {
                 // an unclosed previous section still yields what it collected
                 if let Some(section) = current_section.take() {
                     sections.push(section);
                 }
                 current_section = Some(Section {
                     name,
+                    rect,
                     structs: Vec::new(),
                 });
             }
