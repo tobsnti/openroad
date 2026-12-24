@@ -6,7 +6,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use packets::agent::character_data::{
     parse_character_info, EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData,
-    KnownSkill, RentInfo,
+    KnownSkill, RentInfo, COS_STATE_NEVER_SUMMONED,
 };
 use packets::agent::prelude::*;
 use packets::global::{KeepAlive, ModuleIdentification};
@@ -378,6 +378,92 @@ fn a_character_carries_its_bag_in_its_record() {
         mag_params: Vec::new(),
     };
     assert_eq!(carried, vec![(13, 4, stack)]);
+}
+
+/// Every class of item goes into the record (0x3013) with what a client reads
+/// for it, as a new item of its kind; the items are the user's, but for the
+/// container of a fourth type, which the user's data has none of. An item
+/// without an itemdata row, worn (46560, 23273) or in the bag (46551), is left
+/// out and reported, and stays the character's.
+#[test]
+fn every_class_of_item_goes_into_the_record() {
+    let no_pet = || ItemTypeData::CosPet {
+        state: COS_STATE_NEVER_SUMMONED,
+        cos_ref_id: None,
+        name: None,
+        rent_seconds: None,
+        unk: None,
+    };
+    let stack = |assimilation_prob| ItemTypeData::Expendable {
+        stack_count: 5,
+        assimilation_prob,
+        mag_params: Vec::new(),
+    };
+    let no_monster = ItemTypeData::TransformScroll { mask_ref_id: 0 };
+    let no_elixirs = ItemTypeData::MagicCube { elixir_count: 0 };
+    let classes = [
+        (7488, [3, 2, 1, 1], no_pet()),
+        (7489, [3, 2, 1, 2], no_pet()),
+        (10371, [3, 2, 2, 0], no_monster),
+        (24663, [3, 2, 3, 1], no_elixirs),
+        (9, [3, 2, 4, 0], ItemTypeData::Unknown),
+        (6679, [3, 3, 11, 1], stack(Some(0))),
+        (6895, [3, 3, 11, 2], stack(Some(0))),
+        (7101, [3, 3, 11, 4], stack(None)),
+        (9238, [3, 3, 14, 1], stack(None)),
+    ];
+    let refdata = || {
+        let mut refdata = refdata_with_items();
+        for (ref_id, tid, _) in &classes {
+            refdata.add_items(&item_row(*ref_id, "", *tid, (0, 0)));
+        }
+        refdata
+    };
+    let mut carrying = hero();
+    carrying.equipment = vec![(6, 3632), (7, 46560)];
+    carrying.avatar = vec![(0, 5893), (1, 23273)];
+    let in_bag = classes.iter().map(|(ref_id, ..)| *ref_id).chain([46551]);
+    let in_bag = (BAG_START..).zip(in_bag).map(|(slot, ref_id)| Item {
+        slot,
+        ref_id,
+        count: 5,
+    });
+    carrying.bag = in_bag.collect();
+
+    let mut store = MemoryStore::default();
+    store.add_account("admin", "secret", vec![carrying.clone()]);
+    let account = login(&store, "admin", "secret").expect("the seeded password logs in");
+    let mut world = World::new(Arc::new(store), refdata());
+    let ticket = world
+        .admit(account, "admin", vec![carrying.clone()], Storage::default())
+        .expect("no agent session yet");
+    let s = world.connect();
+    log_in(&mut world, s, ticket, "admin");
+    world.receive(s, 0x7007, Bytes::from_static(&[0x02]));
+    world.take_frames(s);
+    join(&mut world, s, "Hero");
+
+    let out = frames(&mut world, s);
+    let (_, record) = out.iter().find(|(op, _)| *op == 0x3013).expect("a record");
+    let info = parse_character_info(record, None, refdata().items());
+    assert!(info.fully_parsed, "failed at {:?}", info.failed_stage);
+    let avatar = info.avatar_items.expect("the record's avatar items");
+    let avatar: Vec<u32> = avatar.iter().map(|item| item.ref_id).collect();
+    assert_eq!(avatar, [5893]);
+    let mut inventory = info.inventory.expect("the record's inventory").into_iter();
+    assert_eq!(inventory.next().map(|item| item.ref_id), Some(3632));
+    let bodies: Vec<_> = inventory.map(|item| (item.ref_id, item.data)).collect();
+    let expected = classes.map(|(ref_id, _, data)| (ref_id, data));
+    assert_eq!(bodies, expected);
+
+    let unknown = [46560, 23273, 46551].map(|ref_id| Event::UnknownItem { session: s, ref_id });
+    assert_eq!(world.take_events(), unknown);
+    world.disconnect(s);
+    let left = &world.take_commits()[0].characters[0];
+    assert_eq!(
+        (&left.equipment, &left.avatar, &left.bag),
+        (&carrying.equipment, &carrying.avatar, &carrying.bag)
+    );
 }
 
 #[test]

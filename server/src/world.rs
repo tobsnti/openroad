@@ -66,9 +66,20 @@ pub enum Event {
     Closed(SessionId),
     /// The session fell too far behind and was cut off.
     Overflowed(SessionId),
+    /// A frame for the session does not fit the wire
+    /// ([`crate::transport::TooLong`]): its client would miss it, so it was
+    /// cut off.
+    TooLong {
+        session: SessionId,
+        opcode: u16,
+        len: usize,
+    },
     /// A character's model has no player row in the reference data; its
     /// join was refused.
     NoRefData { session: SessionId, ref_id: u32 },
+    /// An item the character wears, carries or has in its storage has no row
+    /// in the reference data: it stays there, and its client is not sent it.
+    UnknownItem { session: SessionId, ref_id: u32 },
     /// The client has loaded the world (0x3012): its character is in the game.
     Joined { session: SessionId, uid: u32 },
 }
@@ -987,7 +998,7 @@ impl World {
     }
 
     /// Steps since the world started.
-    pub(crate) fn steps(&self) -> u64 {
+    pub fn steps(&self) -> u64 {
         self.step
     }
 

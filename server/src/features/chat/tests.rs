@@ -6,6 +6,7 @@ use packets::agent::prelude::ChatRequest;
 use crate::features::testing::{character, frames, loading, send, shard};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
+use crate::transport::MAX_BODY;
 use crate::world::{Event, Reason};
 
 fn standing(name: &str) -> Character {
@@ -61,6 +62,21 @@ fn a_line_said_is_heard_by_whoever_sees_the_speaker() {
         ),
         "{rejected:?}"
     );
+}
+
+/// The longest line a frame can bring is refused. Its 0x3026 is three bytes
+/// longer than the request and fits no frame, which ended the world for
+/// everybody.
+#[test]
+fn a_line_too_long_to_pass_on_is_refused() {
+    let cast = vec![standing("Hero"), standing("Kiro")];
+    let (mut world, cast) = shard(RefData::default(), |_| {}, cast);
+    let [(a, _), (b, _)] = cast[..] else {
+        panic!("two characters");
+    };
+    send(&mut world, a, line(1, 5, None, &"a".repeat(MAX_BODY - 4)));
+    assert!(frames(&mut world, a).is_empty());
+    assert!(frames(&mut world, b).is_empty());
 }
 
 /// A client loading the world crashes on a chat frame before its own 0x3012

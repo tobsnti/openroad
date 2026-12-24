@@ -18,7 +18,9 @@
 //! the frame is serialized so the body is plaintext even once the outbound
 //! encryption policy is on. The separate directory is what keeps the two
 //! directions apart: several opcodes (`0x2001`, `0x6100`, ...) are used in
-//! both, so a shared file would interleave request and response bodies.
+//! both, so a shared file would interleave request and response bodies. The
+//! two logins carry the account password, so their line holds `-` instead of a
+//! body, as the server's wire log does.
 //!
 //! What a frame proves depends on who sent it — our stub, a vSRO server, a
 //! foreign emulator — and the dumps accumulate across runs against all of
@@ -34,6 +36,8 @@ use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::plugins::net::plugin::carries_credentials;
 
 const DUMP_DIR: &str = "packet_dump";
 /// Subdirectory of [`DUMP_DIR`] holding the client → server direction.
@@ -67,7 +71,7 @@ impl PacketDump {
     /// Record a received (server → client) payload. `encrypted` is the frame's
     /// wire `0x8000` bit, recorded as the line's third column.
     pub fn dump(&mut self, opcode: u16, data: &[u8], encrypted: bool) {
-        self.write("", opcode, data, encrypted);
+        self.write("", opcode, Some(data), encrypted);
     }
 
     /// Record that a connection to `peer` began (see the module doc).
@@ -98,10 +102,12 @@ impl PacketDump {
     /// hence the `P` column on every c2s line: it describes the bytes in the
     /// log, not what went on the wire.
     pub fn dump_sent(&mut self, opcode: u16, data: &[u8]) {
-        self.write(SENT_SUBDIR, opcode, data, false);
+        let body = (!carries_credentials(opcode)).then_some(data);
+        self.write(SENT_SUBDIR, opcode, body, false);
     }
 
-    fn write(&mut self, subdir: &'static str, opcode: u16, data: &[u8], encrypted: bool) {
+    /// `None` withholds the body.
+    fn write(&mut self, subdir: &'static str, opcode: u16, data: Option<&[u8]>, encrypted: bool) {
         if self.failed {
             return;
         }
@@ -115,7 +121,7 @@ impl PacketDump {
         &mut self,
         subdir: &'static str,
         opcode: u16,
-        data: &[u8],
+        data: Option<&[u8]>,
         encrypted: bool,
     ) -> std::io::Result<()> {
         if !self.files.contains_key(&(subdir, opcode)) {
@@ -127,11 +133,16 @@ impl PacketDump {
                 .open(dir.join(format!("{opcode:#06x}.log")))?;
             self.files.insert((subdir, opcode), file);
         }
-        let mut line = String::with_capacity(32 + data.len() * 2);
+        let mut line = String::with_capacity(32 + data.map_or(1, |data| data.len() * 2));
         line.push_str(&utc_millis(SystemTime::now()));
         line.push(' ');
-        for byte in data {
-            let _ = write!(line, "{byte:02x}");
+        match data {
+            Some(data) => {
+                for byte in data {
+                    let _ = write!(line, "{byte:02x}");
+                }
+            }
+            None => line.push('-'),
         }
         line.push(' ');
         line.push(if encrypted { 'E' } else { 'P' });
@@ -205,6 +216,27 @@ mod tests {
         let sent = std::fs::read_to_string(root.join("c2s").join("0x2001.log")).expect("c2s log");
         assert!(received.trim_end().ends_with(" aa P"), "got {received:?}");
         assert!(sent.trim_end().ends_with(" bb P"), "got {sent:?}");
+
+        std::fs::remove_dir_all(&root).expect("clean up");
+    }
+
+    /// The two logins carry the account password: their line stays, their body
+    /// never reaches the disk.
+    #[test]
+    fn a_login_body_is_withheld() {
+        let root = std::env::temp_dir().join(format!("openroad-login-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut dump = PacketDump {
+            root: root.clone(),
+            ..Default::default()
+        };
+
+        for opcode in [0x6102, 0x6103] {
+            dump.dump_sent(opcode, b"secret");
+            let log = root.join("c2s").join(format!("{opcode:#06x}.log"));
+            let line = std::fs::read_to_string(log).expect("c2s log");
+            assert!(line.trim_end().ends_with("Z - P"), "got {line:?}");
+        }
 
         std::fs::remove_dir_all(&root).expect("clean up");
     }
