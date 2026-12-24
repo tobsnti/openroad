@@ -1864,6 +1864,7 @@ dependencies = [
  "futures",
  "serde",
  "serde_yaml",
+ "tracing",
 ]
 
 [[package]]

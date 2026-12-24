@@ -1,11 +1,10 @@
-use bevy::asset::io::AssetReaderError;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Cursor;
 use std::path::PathBuf;
 
-use bevy::prelude::info;
 use bytes::Bytes;
+use tracing::info;
 
 use crate::pk2::blowfish::Blowfish;
 use crate::pk2::constants::{BLOCK_SIZE, HEADER_SIZE, MAX_DIR_DEPTH};
@@ -181,31 +180,19 @@ impl Directory {
             });
     }
 
-    pub fn load_file(&self, path: PathBuf) -> Result<(u64, usize), AssetReaderError> {
-        let p = path.clone();
-        let mut components = p.iter();
-        let entry_path = match components.next() {
-            None => return Err(AssetReaderError::NotFound(path)),
-            Some(path) => PathBuf::from(path),
-        };
-
-        let entry = self
-            .entries
-            .get(&entry_path)
-            .ok_or(AssetReaderError::NotFound(entry_path.clone()))?;
+    /// Position and size of the file at `path`, relative to this directory.
+    pub fn load_file(&self, path: PathBuf) -> Option<(u64, usize)> {
+        let mut components = path.iter();
+        let entry_path = PathBuf::from(components.next()?);
+        let entry = self.entries.get(&entry_path)?;
 
         if entry.is_dir() {
-            let dir = self
-                .directories
-                .get(&entry_path)
-                .ok_or(AssetReaderError::NotFound(entry_path.clone()))?;
-            let sub_path = PathBuf::from_iter(components);
-            return dir.load_file(sub_path);
+            let dir = self.directories.get(&entry_path)?;
+            return dir.load_file(PathBuf::from_iter(components));
         } else if entry.is_file() {
-            return Ok((entry.position, entry.size as usize));
+            return Some((entry.position, entry.size as usize));
         }
-
-        Err(AssetReaderError::NotFound(entry_path))
+        None
     }
 
     pub fn get_all_entries(&self) -> HashMap<PathBuf, Entry> {
