@@ -81,14 +81,21 @@ pub struct ItemDataRow {
     /// Bits for where the item may be put.
     #[row(skip = 1)]
     can_borrow: u8,
+    /// 1 = an NPC repairs the item.
+    #[row(skip = 2)]
+    can_repair: u8,
+    /// 1 = even when it is broken.
+    can_revive: u8,
     /// RefObjCommon `Price`: the authored buy price the price-policy table mirrors.
-    #[row(skip = 6)]
+    #[row(skip = 2)]
     price: u64,
     /// Full repair cost (authored; the confirm dialog prorates it by lost
     /// durability — an estimate, the server's deduction is authoritative).
     cost_repair: u64,
+    /// What a broken item costs on top.
+    cost_revive: u64,
     /// What storing one piece costs.
-    #[row(skip = 2)]
+    #[row(skip = 1)]
     keeping_fee: u64,
     /// NPC sell value per unit (authored, e.g. sword 890 buy → 427 sell;
     /// col 26 `Price` is the BUY price the price-policy table mirrors).
@@ -324,6 +331,18 @@ impl ItemDataRow {
     /// Authored full repair cost (col 27; sword: 198 = 890 × ~0.22).
     pub fn cost_repair(&self) -> Option<u64> {
         Some(self.cost_repair)
+    }
+
+    /// Whether an NPC repairs the item (col 22 `CanRepair`): the user's 7,342
+    /// weapons, shields and pieces of armour.
+    pub fn can_repair(&self) -> bool {
+        self.can_repair != 0
+    }
+
+    /// What repairing the item costs on top once it is broken (col 28
+    /// `CostRevive`), or `None` if nobody repairs it then (col 23 `CanRevive`).
+    pub fn revive_cost(&self) -> Option<u64> {
+        (self.can_revive != 0).then_some(self.cost_revive)
     }
 
     /// Whether players may trade the item with each other (col 16 `CanTrade`):

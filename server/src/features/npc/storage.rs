@@ -24,6 +24,7 @@ use packets::agent::storage::{
 };
 use packets::Packet;
 
+use super::character;
 use super::shop::{tell_gold, NOT_ENOUGH_GOLD};
 use super::talk::{counter, near, occupation, MENU};
 use crate::features::inventory::api::{
@@ -32,7 +33,7 @@ use crate::features::inventory::api::{
 use crate::held::{held_item, report_unknown, report_unwritable};
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
-use crate::store::{Character, Item, Storage, BAG_START, STORAGE_SIZE};
+use crate::store::{Item, Storage, BAG_START, STORAGE_SIZE};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -164,8 +165,7 @@ fn put(
     counter(world, uid, npc, STORAGE_OPTION)?;
     let c = character(world, uid);
     let item = in_slot(&c.bag, source).ok_or(NOTHING_THERE)?;
-    let row = i32::try_from(item.ref_id).ok();
-    let row = row.and_then(|id| world.refdata().items().get(&id));
+    let row = world.refdata().item(item.ref_id);
     let row = row.filter(|row| row.can_be_stored()).ok_or(NOT_STORED)?;
     let fee = u64::from(item.count) * row.keeping_fee();
     let fee = fee.clamp(1, 10_000_000);
@@ -275,11 +275,4 @@ fn landing(asked: u8, items: &[Item], mut slots: Range<u8>) -> Result<u8, u16> {
 
 fn in_slot(items: &[Item], slot: u8) -> Option<Item> {
     items.iter().find(|item| item.slot == slot).copied()
-}
-
-fn character(world: &World, uid: u32) -> &Character {
-    let player = world.player(uid);
-    &player
-        .expect("a character in the game has a player")
-        .character
 }

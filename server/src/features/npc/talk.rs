@@ -192,7 +192,7 @@ const UNKNOWN: u16 = 0;
 /// The one with a text, "Cannot find target".
 const NO_NPC: u16 = 3;
 const TOO_FAR: u16 = 4;
-const NOT_OFFERED: u16 = 5;
+pub(super) const NOT_OFFERED: u16 = 5;
 const NOT_TALKING: u16 = 0x1C0D;
 
 /// The NPC `npc`, if the character `uid` was shown it and stands near it.

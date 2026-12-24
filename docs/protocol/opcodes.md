@@ -315,7 +315,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0x3036` | PlayerPickupAnimation | S→C | wired |  |
 | `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes: the last one is the item's enhancement (+N), and the original reads it only when `ref_id` is TypeID 3.1.x. 24 captured frames carry 0, 1, 2, 3 and 5; 13 of them could be checked against an inventory or spawn record, and all 13 agree `[V capture, peer vSRO]` |
 | `0x3039` | EntityUnequip | S→C | wired |  |
-| `0x3052` | InventoryItemDurabilityUpdate | S→C | wired | capture-verified, 5 bytes |
+| `0x3052` | InventoryItemDurabilityUpdate | S→C | wired | `{u8 slot, u32 left}`, to the owner alone: after the `0xB070` whose hits cost a point, and for each item an NPC repairs, before the `0x304E`. A worn item that breaks or is whole again comes with a `0x303D` before it `[V capture, peer vSRO]` |
 | `0x3040` | InventoryItemUpdate | S→C | wired | **byte 1 is a bitmask, not an updateType** — 8 bit-gated blocks, source-verified from ; the shipped struct models 2 of 8 |
 | `0x3092` | InventoryCapacityUpdate | S→C | wired | fixed 2 bytes, source-verified from : byte 0 is a **target kind** (1 inventory / 2 storage), not a success flag — there is no failure tail |
 | `0x704C` | ItemUseRequest | C→S | experimental | CLIENT_ITEM_USE; SPEC-derived, capture-pending |
@@ -353,8 +353,8 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0x3255` | GuildStorageDataChunk | S→C | wired | concatenate before parsing |
 | `0x3254` | GuildStorageDataEnd | S→C | wired | empty marker |
 | `0x34D2` | BArenaOperation | S→C | wired | Battle Arena scheduler broadcast; tagged union, body length varies per op; ops `02/03/05/0D/0E` capture-verified from `packet_dump/0x34d2.log`, the rest and the `0xFF` sub-stream spec-derived |
-| `0x703E` | ItemRepairRequest | C→S | wired |  |
-| `0xB03E` | ItemRepairResponse | S→C | wired |  |
+| `0x703E` | ItemRepairRequest | C→S | wired | `{u32 npc, u8 type}`, and with type 1 the `u8 slot` of the one item; type 2 is everything `[V original handler]`; no capture |
+| `0xB03E` | ItemRepairResponse | S→C | wired | `{u8 result}`, and unless it is 1 a `u16 code`; repairing everything always succeeds `[F OpenVSRO, e404152d5]`; no capture |
 | `0x7168` | StoreBuyBackRequest | C→S | wired | buy back a sold stack: `{u32 npc, u8 index}`, the index from 0 through the list of what this session sold, oldest first, five at most `[F OpenVSRO, e404152d5]`; no capture. It is not a sub-op of `0x7034`: the server cuts off a client that sends sub-op 34 there |
 | `0xB168` | StoreBuyBackResponse | S→C | wired | the refusal alone, `{u8 2, u16 code}`; a buy-back that went through is answered on `0xB034`, sub-op 34 `[F OpenVSRO, e404152d5]`; no capture |
 | `0x7150` | AlchemyReinforceRequest | C→S | wired | alchemy box elixir fuse, `{u8 tag = 2, u8 op = 3, u8 count, u8[] slots}`; a bare `{u8 1}` cancels. The slot list leads with the equipment slot. **Capture-verified** (2026-10-26, proxy between an original client and a private 1.188 server): `02 03 02 32 34` for a fuse without Lucky Powder and `02 03 03 32 35 34` for the retry with it — byte for byte what our encoder emits. So the third byte is a count, Lucky Powder is the third entry of that list rather than an optional field, and `op = 3` is on the wire instead of inferred from the enum |
