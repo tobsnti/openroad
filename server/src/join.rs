@@ -121,8 +121,6 @@ pub(crate) fn load(
         untouchable_until: None,
         scroll_due: None,
         beat: world.steps(),
-        cures: Vec::new(),
-        reuse_at: [0; 2],
         criticals: Default::default(),
         blocks: Default::default(),
         cooldowns: Default::default(),

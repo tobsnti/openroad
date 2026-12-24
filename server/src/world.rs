@@ -27,7 +27,6 @@ use crate::monster::{self, Monster};
 use crate::movement;
 use crate::outbox::{Frame, Outbox};
 use crate::placed::{Gate, Npc};
-use crate::recovery::{self, Cure};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
 use crate::sight;
@@ -104,10 +103,6 @@ pub struct Player {
     /// The step its own one-second timer started, the step it joined
     /// ([`crate::recovery`], [`World::beat_after`]).
     pub beat: u64,
-    /// The potions at work on it.
-    pub cures: Vec<Cure>,
-    /// The step from which it may drink the next HP and MP potion.
-    pub reuse_at: [u64; 2],
     /// Each skill's critical counter in this session ([`crate::damage::comes_up`]);
     /// that it starts anew with each session is [S].
     pub criticals: HashMap<u32, i32>,
@@ -812,7 +807,6 @@ impl World {
         ground::tend(self);
         death::tend(self);
         self.run_timers(Stage::World);
-        recovery::tend(self);
         self.run_timers(Stage::Timers);
         if fires(self.step, AI_STEPS) {
             monster::think(self);

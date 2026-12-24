@@ -113,7 +113,7 @@ fn take(world: &mut World, uid: u32, slot: u8) -> Result<(u32, u16, Use), u16> {
         .filter(|row| row.is_return_scroll())
         .and_then(|row| u64::try_from(row.param(1)?).ok());
     let usage = match (potion, scroll) {
-        (Some(kind), _) if !recovery::may_drink(player, kind, world.steps()) => {
+        (Some(kind), _) if !recovery::may_drink(world, uid, kind) => {
             return Err(ITEM_USE_ERROR_REUSE_DELAY);
         }
         (Some(kind), _) => Use::Potion(kind),

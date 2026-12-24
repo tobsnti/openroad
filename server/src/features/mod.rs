@@ -18,7 +18,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{bag, combat, death, join, lobby, movement, question, shop, storage};
+use crate::{bag, combat, death, join, lobby, movement, question, recovery, shop, storage};
 
 fn register(r: &mut Registrar) {
     bag::register(r);
@@ -35,6 +35,7 @@ fn register(r: &mut Registrar) {
     party::register(r);
     progress::register(r);
     question::register(r);
+    recovery::register(r);
     shop::register(r);
     storage::register(r);
 }

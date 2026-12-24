@@ -10,13 +10,24 @@
 //! both is our simplification. Whoever sees the character is told each
 //! change (0x3057); a beat that changes nothing sends nothing.
 
+use std::collections::BTreeMap;
+
 use packets::agent::ingame::{EntityBarsUpdate, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_REGEN};
 use packets::Packet;
 
+use crate::registrar::Registrar;
 use crate::store::Character;
-use crate::tick::{fires, STEPS_PER_SECOND};
+use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::values::maxima;
-use crate::world::{Phase, Player, World};
+use crate::world::{Phase, World};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Potions>();
+    r.timer(Stage::Timers, tend);
+    r.on_leave(|world, uid| {
+        world.state_mut::<Potions>().0.remove(&uid);
+    });
+}
 
 /// Regeneration every fourth beat.
 const REGEN_STEPS: u64 = 4 * STEPS_PER_SECOND;
@@ -33,18 +44,44 @@ const PARTS: u32 = 5;
 /// 1 s within that is our choice [U].
 const REUSE_STEPS: u64 = STEPS_PER_SECOND;
 
-/// A potion at work: what each of its parts heals, and the parts to come.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Cure {
-    pub hp: u32,
-    pub mp: u32,
-    pub left: u32,
+/// What each character drank, by its uid.
+#[derive(Default)]
+struct Potions(BTreeMap<u32, Drunk>);
+
+#[derive(Default)]
+struct Drunk {
+    /// The potions at work.
+    cures: Vec<Cure>,
+    /// The step from which the next HP and MP potion may be drunk.
+    reuse_at: [u64; 2],
 }
 
-/// Whether `player` may drink a potion of `kind` (itemdata TypeID4: 1 HP,
-/// 2 MP) at step `now`.
-pub(crate) fn may_drink(player: &Player, kind: u32, now: u64) -> bool {
-    player.reuse_at[(kind - 1) as usize] <= now
+/// A potion at work: what each of its parts heals, and the parts to come.
+#[derive(Clone, Copy)]
+struct Cure {
+    hp: u32,
+    mp: u32,
+    left: u32,
+}
+
+impl Drunk {
+    /// The next part of each potion at work: its HP and MP together.
+    fn part(&mut self) -> (u32, u32) {
+        let add = |(hp, mp), c: &Cure| (hp + c.hp, mp + c.mp);
+        let part = self.cures.iter().fold((0, 0), add);
+        self.cures.retain_mut(|c| {
+            c.left -= 1;
+            c.left > 0
+        });
+        part
+    }
+}
+
+/// Whether `uid` may drink a potion of `kind` (itemdata TypeID4: 1 HP, 2 MP)
+/// now.
+pub(crate) fn may_drink(world: &World, uid: u32, kind: u32) -> bool {
+    let drunk = world.state::<Potions>().0.get(&uid);
+    drunk.is_none_or(|d| d.reuse_at[(kind - 1) as usize] <= world.steps())
 }
 
 /// Player `uid` drank the potion `ref_id` of `kind`: its first part heals at
@@ -62,10 +99,17 @@ pub(crate) fn drink(world: &mut World, uid: u32, ref_id: u32, kind: u32) {
         left: PARTS - 1,
     };
     let now = world.steps();
-    let player = world.player_mut(uid).expect("a user is a player");
-    player.reuse_at[(kind - 1) as usize] = now + REUSE_STEPS;
-    player.cures.push(cure);
+    let drunk = world.state_mut::<Potions>().0.entry(uid).or_default();
+    drunk.reuse_at[(kind - 1) as usize] = now + REUSE_STEPS;
+    drunk.cures.push(cure);
     heal(world, uid, (cure.hp, cure.mp), SOURCE_POTION);
+}
+
+/// The potions at work on `uid` stop.
+pub(crate) fn stop(world: &mut World, uid: u32) {
+    if let Some(drunk) = world.state_mut::<Potions>().0.get_mut(&uid) {
+        drunk.cures.clear();
+    }
 }
 
 /// A potion's whole heal for `c` from its `Param1..4`: the flat amounts
@@ -88,7 +132,7 @@ fn whole(c: &Character, [hp, hp_percent, mp, mp_percent]: [i64; 4]) -> (u32, u32
 
 /// On each living character's beat in the game: the potions working on it
 /// heal a part each, and every fourth beat it regenerates.
-pub(crate) fn tend(world: &mut World) {
+fn tend(world: &mut World) {
     let now = world.steps();
     let beating: Vec<(u32, u64)> = world
         .players()
@@ -97,16 +141,9 @@ pub(crate) fn tend(world: &mut World) {
         .map(|(uid, p)| (uid, now - p.beat))
         .collect();
     for (uid, age) in beating {
-        let player = world.player_mut(uid).expect("listed above");
-        let parts = player
-            .cures
-            .iter()
-            .fold((0, 0), |(hp, mp), c| (hp + c.hp, mp + c.mp));
-        player.cures.retain_mut(|c| {
-            c.left -= 1;
-            c.left > 0
-        });
-        heal(world, uid, parts, SOURCE_POTION);
+        let drunk = world.state_mut::<Potions>().0.get_mut(&uid);
+        let part = drunk.map_or((0, 0), Drunk::part);
+        heal(world, uid, part, SOURCE_POTION);
         if fires(age, REGEN_STEPS) {
             let (max_hp, max_mp) = maxima(&world.player(uid).expect("listed above").character);
             heal(

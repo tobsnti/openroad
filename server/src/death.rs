@@ -23,6 +23,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use crate::features::npc::api as npc;
+use crate::recovery;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
@@ -71,9 +72,9 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     player.dead = true;
     (player.walk, player.attack, player.queued, player.pickup) = (None, None, None, None);
     player.scroll_due = None;
-    player.cures.clear();
     let at = player.character.position;
     player.character.died_at = Some(Position { heading: 0, ..at });
+    recovery::stop(world, uid);
     let died = CharacterDied { death_cause: CAUSE };
     world.send(session, Packet::CharacterDied(died));
     let observers = world.observers(uid);
