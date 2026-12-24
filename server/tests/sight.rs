@@ -11,6 +11,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 use server::refdata::RefData;
 use server::store::{login, Character, MemoryStore, Position, Storage, Store};
+use server::transport::MAX_BODY;
 use server::world::{Event, Phase, Reason, SessionId, World};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::itemdata::ItemData;
@@ -407,6 +408,28 @@ fn a_line_said_is_heard_by_whoever_sees_the_speaker() {
         )
     });
     assert!(rejected);
+}
+
+/// The longest line a frame can bring is refused. Its 0x3026 is three bytes
+/// longer than the request and fits no frame, which ended the world for
+/// everybody.
+#[test]
+fn a_line_too_long_to_pass_on_is_refused() {
+    let mut shard = world();
+    let (a, _) = enter(&mut shard, "a", "Hero");
+    let (b, _) = enter(&mut shard, "b", "Kiro");
+    for s in [a, b] {
+        opcodes(&mut shard.0, s);
+    }
+    let shout = ChatRequest {
+        chat_type: 1,
+        chat_index: 5,
+        receiver: None,
+        message: "a".repeat(MAX_BODY - 4),
+    };
+    send(&mut shard.0, a, Packet::ChatRequest(shout));
+    assert!(opcodes(&mut shard.0, a).is_empty());
+    assert!(opcodes(&mut shard.0, b).is_empty());
 }
 
 /// A client loading the world crashes on a chat frame before its own 0x3012
