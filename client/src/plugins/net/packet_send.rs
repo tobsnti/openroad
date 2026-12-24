@@ -20,10 +20,10 @@ use serde_json::{json, Value};
 use crate::net::out::NetOut;
 use crate::plugins::net::plugin::carries_credentials;
 
-/// The longest body this accepts. A frame's length field is 16 bits, and a
-/// bigger body would be refused by the serialiser after the request looked
-/// like it had worked.
-const MAX_BODY_LEN: usize = u16::MAX as usize;
+/// The longest body this accepts. A frame's size field has 15 bits for it, and
+/// the serialiser would write a bigger one without complaint after the request
+/// looked like it had worked.
+const MAX_BODY_LEN: usize = 0x7FFF;
 
 /// The two login opcodes carry an account password. The frame buffer already
 /// withholds their bodies, and a tool that writes to the wire needs the same
@@ -164,6 +164,15 @@ mod tests {
         assert!(error.contains("two"), "{error}");
         assert!(parse_send_params(Some(&json!({ "opcode": "0x7021", "body": "zz" }))).is_err());
         assert!(parse_send_params(Some(&json!({ "opcode": "0x7021", "body": 12 }))).is_err());
+    }
+
+    /// The top bit of a frame's size field marks an encrypted frame, so a body
+    /// whose length reaches it would go out as another frame.
+    #[test]
+    fn a_body_longer_than_the_size_field_holds_is_refused() {
+        let params = |len: usize| json!({ "opcode": "0x7021", "body": "00".repeat(len) });
+        assert!(parse_send_params(Some(&params(0x7FFF))).is_ok());
+        assert!(parse_send_params(Some(&params(0x8000))).is_err());
     }
 
     #[test]
