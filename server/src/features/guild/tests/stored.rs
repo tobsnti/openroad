@@ -2,13 +2,8 @@
 
 use super::*;
 use crate::features::guild::penalty::Penalties;
-use crate::features::testing::{choosing, enter, on_store};
+use crate::features::testing::{choosing, enter};
 use crate::store::AccountId;
-
-/// The next server, after this one ended without a logout.
-fn restart(mut world: World) -> World {
-    on_store(world.take_store(), refdata(), |_| {})
-}
 
 /// The guild is there, and Hero has paid for it once.
 #[test]

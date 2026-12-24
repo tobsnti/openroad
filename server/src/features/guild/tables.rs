@@ -13,7 +13,7 @@ use crate::store::Store;
 static GUILDS: Table = Table {
     name: "guilds",
     key: 1,
-    columns: &["id", "name", "level", "points"],
+    columns: &["id", "name", "level", "points", "notice", "message"],
     unique: &["name"],
 };
 
@@ -33,8 +33,14 @@ static PENALTIES: Table = Table {
 
 impl Record for Guild {
     fn add_rows(&self, id: u32, rows: &mut Rows) {
-        let name = self.name.as_str().into();
-        let guild = vec![id.into(), name, self.level.into(), self.points.into()];
+        let guild = vec![
+            id.into(),
+            self.name.as_str().into(),
+            self.level.into(),
+            self.points.into(),
+            self.notice.as_str().into(),
+            self.message.as_str().into(),
+        ];
         rows.add(&GUILDS, guild);
         for m in &self.members {
             let (class, rights) = (m.class.into(), m.permissions.into());
@@ -54,6 +60,8 @@ impl Persist for Guilds {
                 name: row.take()?,
                 level: row.take()?,
                 points: row.take()?,
+                notice: row.take()?,
+                message: row.take()?,
                 members: Vec::new(),
             };
             guilds.insert(number, guild);

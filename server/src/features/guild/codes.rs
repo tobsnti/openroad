@@ -8,10 +8,14 @@ pub(super) const NO_GUILD: u16 = 2;
 pub(super) const WRONG_NPC: u16 = 3;
 /// The target is dead.
 pub(super) const INVALID_TARGET: u16 = 3;
+/// Who shall be the master is it already.
+pub(super) const MASTER_ALREADY: u16 = 3;
 /// The target has an occupation: a trade, a stall, an NPC.
 pub(super) const TARGET_BUSY: u16 = 0x4C06;
 pub(super) const TOO_LOW_CREATOR_LEVEL: u16 = 0x4C0A;
 pub(super) const NOT_ENOUGH_GOLD: u16 = 0x4C0C;
+/// The client has no text for it.
+pub(super) const NOT_IN_A_GUILD: u16 = 0x4C0D;
 /// Who asked has left the game by the yes.
 pub(super) const CANT_FIND_INVITER: u16 = 0x4C0E;
 pub(super) const TIMEOUT: u16 = 0x4C10;
@@ -23,9 +27,14 @@ pub(super) const MEMBER_OF_ANOTHER_GUILD: u16 = 0x4C17;
 pub(super) const INVALID_NAME_LENGTH: u16 = 0x4C18;
 pub(super) const NAME_NOT_ALLOWED: u16 = 0x4C19;
 pub(super) const SAME_NAME_EXISTS: u16 = 0x4C1A;
+pub(super) const NO_SUCH_MEMBER: u16 = 0x4C1D;
 /// Only the master may, or who has the right for it.
 pub(super) const PERMISSION_DENIED: u16 = 0x4C1E;
 pub(super) const CANT_EXPEL_MASTER: u16 = 0x4C1F;
+pub(super) const INVALID_NOTICE_TITLE: u16 = 0x4C22;
+pub(super) const INVALID_NOTICE_TEXT: u16 = 0x4C23;
 pub(super) const CANT_EXPEL_ONESELF: u16 = 0x4C36;
 /// The target left a guild less than three days ago.
 pub(super) const PENALTY: u16 = 0x4C3D;
+/// So many members may talk to the union, and no more.
+pub(super) const UNION_CHAT_FULL: u16 = 0x4C4B;
