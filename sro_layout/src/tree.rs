@@ -136,16 +136,22 @@ const NAMED_KEYS: [&str; 15] = [
     "VAlign",
 ];
 
-/// Read a resinfo file: decode, `#ifdef` pass with the symbols of
-/// `config/define.txt`, key parser, tree.
-pub fn read_resinfo(file: &str, bytes: &[u8], defs: &Defines) -> Result<LayoutDoc, LayoutError> {
+/// The raw stage of [`read_resinfo`]: decode, `#ifdef` pass with the
+/// symbols of `config/define.txt`, key parser. The client's asset loader
+/// reads through it too, so both see the same file.
+pub fn read_resinfo_text(bytes: &[u8], defs: &Defines) -> Result<InterfaceText, LayoutError> {
     let text = decode_textdata(bytes);
     if text.lines().next().map(str::trim) != Some("Interface Text") {
         return Err(LayoutError::NotLayout);
     }
     let text = preprocess(&text, defs)?;
     let lines: Vec<String> = text.lines().skip(1).map(str::to_owned).collect();
-    let doc = LayoutDoc::from_resinfo(file, &InterfaceText::from(lines));
+    Ok(InterfaceText::from(lines))
+}
+
+/// Read a resinfo file into a tree.
+pub fn read_resinfo(file: &str, bytes: &[u8], defs: &Defines) -> Result<LayoutDoc, LayoutError> {
+    let doc = LayoutDoc::from_resinfo(file, &read_resinfo_text(bytes, defs)?);
     for (section, key) in doc.duplicate_keys() {
         warn!(
             "resinfo: {file}: control {} twice in section {section}",
@@ -207,7 +213,8 @@ impl LayoutWindow {
 }
 
 impl LayoutNode {
-    fn from_element(element: &Element) -> Self {
+    /// The node of one parsed resinfo block.
+    pub fn from_element(element: &Element) -> Self {
         let get = |key: &str| element.entries.get(key);
         let int = |key: &str| match get(key) {
             Some(Value::Integer(i)) => Some(*i),
@@ -242,8 +249,11 @@ impl LayoutNode {
             },
             font_index: int("FontIndex").unwrap_or(0),
             font_color: match get("FontColor") {
+                // `ifparty.txt` and `ifapprenticeship.txt` write an alpha of 2255;
+                // a channel saturates instead of wrapping to 207, which keeps
+                // today's opaque label. [U] Original: saturate or wrap?
                 Some(Value::Color { a, r, g, b }) => {
-                    u32::from_be_bytes([*a as u8, *r as u8, *g as u8, *b as u8])
+                    u32::from_be_bytes([*a, *r, *g, *b].map(|c| c.clamp(0, 255) as u8))
                 }
                 _ => 0,
             },
@@ -488,6 +498,15 @@ Section = Create,"0,0,0,0","0"
     }
 }
 "#;
+
+    /// The data's one out-of-range colour (`ifparty.txt`, alpha 2255) stays opaque.
+    #[test]
+    fn a_colour_channel_saturates() {
+        let file = "Interface Text\nSection = Create,\"0,0,0,0\",\"0\"\n{\nA:CIFStatic\n{\nFontColor=COLOR,\"2255,255,255,148\"\n}\n}\n";
+        let text = read_resinfo_text(file.as_bytes(), &Defines::default()).unwrap();
+        let node = LayoutNode::from_element(&text.0[0].structs[0]);
+        assert_eq!(node.font_color, 0xFFFFFF94);
+    }
 
     /// A section becomes a window, its blocks become controls back to front,
     /// and every named key lands in its field; the rest stays raw.
