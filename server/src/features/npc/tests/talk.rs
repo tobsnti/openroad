@@ -1,11 +1,13 @@
 //! A click on an NPC in-process: its selection, a talk and its end.
 
+use packets::agent::ingame::{LogoutRequest, LOGOUT_MODE_EXIT};
 use packets::agent::prelude::{CloseTalkRequest, SelectEntityRequest, TalkRequest};
 use packets::Packet;
 
 use super::{npc, npc_row, FORTRESS};
+use crate::features::combat::api::kill;
 use crate::features::npc::api::talks_to;
-use crate::features::testing::{character, frames, send, shard, teleport};
+use crate::features::testing::{character, frames, opcodes, send, shard, teleport};
 use crate::refdata::RefData;
 
 /// The smith of Jangan by the hero, a warehouse one region east, and an NPC
@@ -84,6 +86,31 @@ fn a_talk_ends_with_its_close_or_a_teleport() {
     let again = teleport(&mut world, s, 969.0, 1419.0);
     assert!(!talks_to(&world, uid, smith, 1));
     assert!(!talks_to(&world, again, smith, 1));
+}
+
+/// A death ends an open menu, and the client is told (0xB04B `01`)
+/// [F OpenVSRO, e404152d5]. A wish to log out does not end it.
+#[test]
+fn a_death_ends_a_menu_and_a_wish_to_log_out_does_not() {
+    let mut refdata = RefData::default();
+    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
+    refdata.add_npcs(NPCPOS).unwrap();
+    let hero = character("Hero", 350.0, 1419.0);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, uid) = cast[0];
+    let smith = npc(&world, 2003);
+    let talk = TalkRequest {
+        unique_id: smith,
+        talk_flag: 1,
+    };
+    send(&mut world, s, talk);
+    let mode = LOGOUT_MODE_EXIT;
+    send(&mut world, s, LogoutRequest { mode });
+    assert_eq!(opcodes(&frames(&mut world, s)), [0xB046, 0xB005]);
+    assert!(talks_to(&world, uid, smith, 1));
+    assert!(kill(&mut world, uid));
+    assert!(frames(&mut world, s).contains(&(0xB04B, vec![1])));
+    assert!(!talks_to(&world, uid, smith, 1));
 }
 
 /// An open menu refuses every other talk with 0x1C0B until its close. A client
