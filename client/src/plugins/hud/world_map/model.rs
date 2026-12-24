@@ -655,10 +655,13 @@ mod test {
         app.init_resource::<QuestMarks>()
             .init_resource::<MapMarkers>()
             .init_resource::<NetworkEntities>()
-            .insert_resource(ClientNpcPos::from_table(NpcPositions::parse(concat!(
-                "2003\t25000\t332.73001\t0.0\t1406.7\r\n",
-                "2005\t25000\t1584.08\t0.0\t1407.29\r\n",
-            ))))
+            .insert_resource(ClientNpcPos::from_table(
+                NpcPositions::parse(concat!(
+                    "2003\t25000\t332.73001\t0.0\t1406.7\r\n",
+                    "2005\t25000\t1584.08\t0.0\t1407.29\r\n",
+                ))
+                .unwrap(),
+            ))
             .insert_resource(char_data_for_chain())
             .insert_resource(ClientTextNames::from_table(TextdataNames(
                 [

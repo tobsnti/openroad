@@ -13,6 +13,7 @@ use crate::serialize::serialize;
 use crate::size::size;
 
 mod deserialize;
+mod row;
 mod serialize;
 mod size;
 
@@ -48,6 +49,14 @@ pub(crate) struct PacketArgs {
 #[proc_macro_derive(NoMessage)]
 pub fn derive_no_message(_input: TokenStream) -> TokenStream {
     TokenStream::new()
+}
+
+/// `sro_textdata::Row` from the fields of a struct; see `row.rs`.
+#[proc_macro_derive(Row, attributes(row))]
+pub fn derive_row(input: TokenStream) -> TokenStream {
+    row::derive(parse_macro_input!(input))
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 #[proc_macro_error]

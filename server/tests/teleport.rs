@@ -80,7 +80,7 @@ fn model_rows() -> String {
 fn world() -> (World, Arc<MemoryStore>) {
     let mut refdata = RefData::default();
     refdata.add_characters(&model_rows());
-    refdata.add_npcs(NPCPOS);
+    refdata.add_npcs(NPCPOS).unwrap();
 
     let mut store = MemoryStore::default();
     store.add_account("a", "a", vec![character("Hero", 969.0)]);

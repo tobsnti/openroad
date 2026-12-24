@@ -2842,7 +2842,6 @@ dependencies = [
  "config",
  "crossbeam",
  "ddsfile 0.6.0",
- "encoding_rs",
  "futures",
  "futures-lite",
  "image 0.25.9",
@@ -4461,7 +4460,7 @@ dependencies = [
  "vec_map",
  "wasm-bindgen",
  "web-sys",
- "windows 0.52.0",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -8787,7 +8786,10 @@ name = "sro_textdata"
 version = "0.2.0"
 dependencies = [
  "bevy",
+ "encoding_rs",
  "packets",
+ "sro_macro_derive",
+ "trybuild",
 ]
 
 [[package]]
@@ -10242,7 +10244,7 @@ dependencies = [
  "js-sys",
  "log",
  "naga 0.19.2",
- "parking_lot 0.11.2",
+ "parking_lot 0.12.5",
  "profiling",
  "raw-window-handle",
  "smallvec",
@@ -10297,7 +10299,7 @@ dependencies = [
  "log",
  "naga 0.19.2",
  "once_cell",
- "parking_lot 0.11.2",
+ "parking_lot 0.12.5",
  "profiling",
  "raw-window-handle",
  "rustc-hash 1.1.0",
@@ -10410,7 +10412,7 @@ dependencies = [
  "ndk-sys 0.5.0+25.2.9519653",
  "objc",
  "once_cell",
- "parking_lot 0.11.2",
+ "parking_lot 0.12.5",
  "profiling",
  "range-alloc",
  "raw-window-handle",

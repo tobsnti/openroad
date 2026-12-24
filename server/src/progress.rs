@@ -248,7 +248,7 @@ mod tests {
 
     /// The user's rows for levels 1, 2 and 109 (`leveldata.txt:1-2,109`).
     fn levels() -> LevelData {
-        LevelData::parse("1\t118\t1\r\n2\t470\t1\r\n109\t3000000000\t1\r\n")
+        LevelData::parse("1\t118\t1\r\n2\t470\t1\r\n109\t3000000000\t1\r\n").unwrap()
     }
 
     /// The captured level-up (`packet_dump/0x3056.log`, 2026-08-12): at level
