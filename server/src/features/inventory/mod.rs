@@ -3,6 +3,7 @@
 
 pub(crate) mod api;
 mod deal;
+mod gold;
 mod moving;
 mod operation;
 #[cfg(test)]

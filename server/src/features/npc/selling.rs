@@ -15,10 +15,10 @@ use packets::Packet;
 
 use super::character;
 use super::price;
-use super::shop::{tell_gold, NOT_ENOUGH_GOLD, STORE_OPTION};
+use super::shop::{NOT_ENOUGH_GOLD, STORE_OPTION};
 use super::talk::counter;
 use crate::features::inventory::api::{
-    operation, NOTHING_THERE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT, TOO_MANY,
+    operation, tell_gold, NOTHING_THERE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT, TOO_MANY,
 };
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
@@ -101,7 +101,7 @@ fn sell(
     }
     sold.push((item, paid));
     let number = sold.len() as u8;
-    tell_gold(world, uid);
+    tell_gold(world, uid, 0);
     Ok(InventoryOperationResult::sell(slot, quantity, npc, number))
 }
 
@@ -153,7 +153,7 @@ fn bring_back(
     let c = &mut world.player_mut(uid).expect("found above").character;
     c.gold -= price;
     c.bag.push(Item { slot, ..item });
-    tell_gold(world, uid);
+    tell_gold(world, uid, 0);
     Ok(InventoryOperationResult::BuyBack {
         slot,
         slot_buyback: request.index,

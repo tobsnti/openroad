@@ -11,14 +11,14 @@
 //! character has any of these on this server yet, so nobody buys such a good:
 //! the server says what is missing ([`too_little`]).
 
-use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::inventory::{InventoryOperationResult, StoreBuyRequest};
-use packets::Packet;
 use sro_textdata::shops::ShopCurrency;
 
 use super::character;
 use super::talk::counter;
-use crate::features::inventory::api::{operation, NOTHING_THERE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT};
+use crate::features::inventory::api::{
+    operation, tell_gold, NOTHING_THERE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
+};
 use crate::refdata::Good;
 use crate::registrar::Registrar;
 use crate::store::{Character, Item};
@@ -85,7 +85,7 @@ fn buy(
     let c = &mut world.player_mut(uid).expect("found above").character;
     c.gold -= cost;
     c.bag.extend(bought);
-    tell_gold(world, uid);
+    tell_gold(world, uid, 0);
     Ok(InventoryOperationResult::buy(tab, slot, &slots, quantity))
 }
 
@@ -103,15 +103,6 @@ fn too_little(currency: ShopCurrency) -> u16 {
         // tokens
         ShopCurrency::Other(_) => 0x184A,
     }
-}
-
-/// The client of the character `uid` is told its gold.
-pub(super) fn tell_gold(world: &mut World, uid: u32) {
-    let player = world.player(uid);
-    let player = player.expect("a character in the game has a player");
-    let (session, amount) = (player.session, player.character.gold);
-    let gold = CharacterPointsUpdate::Gold { amount, display: 0 };
-    world.send(session, Packet::CharacterPointsUpdate(gold));
 }
 
 /// Where `quantity` of `good` lands in the bag of `c`: in the first free slot as

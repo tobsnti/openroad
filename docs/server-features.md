@@ -169,6 +169,8 @@ all its timers, or the end of one session with what `on_leave` does.
 - How far an item is worn down (`Item::wear`) changes through `set_wear` of
   `server/src/durability.rs` alone, which tells the client. What counts a worn item asks
   `is_broken` there first.
+- Whoever changes a character's gold tells its client (0x304E) with `tell_gold` of
+  `server/src/features/inventory/api.rs`.
 - An item that nobody has when an action ends is not in the store, and a crash loses it. So what
   is only offered stays with its owner until the action that hands it over.
 - The storage of the account that plays a character is `world.storage(uid)`, and it is changed

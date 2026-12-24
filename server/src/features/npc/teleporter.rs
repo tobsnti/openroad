@@ -2,12 +2,12 @@
 //! place (0x705A), and a gate building becomes its return point (0x7059).
 
 use packets::agent::ingame::{
-    CharacterPointsUpdate, TeleportRecallRequest, TeleportRecallResponse, TeleportRequest,
-    TeleportResponse,
+    TeleportRecallRequest, TeleportRecallResponse, TeleportRequest, TeleportResponse,
 };
 use packets::Packet;
 use sro_textdata::teleport::TeleportTable;
 
+use crate::features::inventory::api::tell_gold;
 use crate::features::travel::api as travel;
 use crate::placed::{options, point, services};
 use crate::registrar::{Phases, Registrar};
@@ -137,11 +137,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
             .expect("a character in the game has a player")
             .character;
         c.gold -= fee;
-        let gold = CharacterPointsUpdate::Gold {
-            amount: c.gold,
-            display: 0,
-        };
-        world.send(session, Packet::CharacterPointsUpdate(gold));
+        tell_gold(world, uid, 0);
     }
     world.send(session, Packet::TeleportResponse(TeleportResponse::Success));
     travel::start_teleport(world, uid, to);
