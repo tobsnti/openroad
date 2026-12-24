@@ -1,45 +1,67 @@
 //! Chat in the game (0x7025). A line goes into a channel, and the module that
-//! has the channel says who hears it ([`Registrar::channel`]). The local one
-//! (type 1, "all") is this module's: the speaker and every client it is shown
-//! to. Whispers (type 2), which name their hearer, are not handled yet.
+//! has the channel says who hears it ([`Registrar::channel`]). Two are this
+//! module's own. The local one (type 1, "all") reaches the speaker and every
+//! client it is shown to, as the original's does: it goes to the block the
+//! speaker stands in and those around it, from which the speaker is seen
+//! [F OpenVSRO, e404152d5]. A whisper (type 2) names its one hearer.
 //!
 //! The speaker gets an acknowledgement (0xB025) and hears its own line (0x3026).
 //! In the local channel the line comes first and names the speaker by its
 //! unique id. The vSRO server does it in that order for a GM's local line, as
 //! type 3 (two GM accounts, each received its own line) [V capture, peer vSRO];
-//! for an ordinary player the type stays 1 [U]. In the others the
+//! for an ordinary player the type is 1 [F OpenVSRO, e404152d5]. In the others the
 //! acknowledgement comes first and the line carries the speaker's name
 //! [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 3 of 3 lines to a party].
 
+mod flood;
 #[cfg(test)]
 mod tests;
 
-use packets::agent::chat::chat_type;
+use packets::agent::chat::{chat_type, ChatRestriction};
 use packets::agent::prelude::{ChatRequest, ChatResponse, ChatUpdate};
 use packets::Packet;
 
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
 
+use flood::Line;
+
 pub(crate) fn register(r: &mut Registrar) {
+    flood::register(r);
     r.handle(say, Phases::GAME);
-    r.channel(chat_type::ALL, |world, uid| Ok(world.observers(uid)));
 }
 
-/// The longest line passed on, in bytes. The value is ours, the original's is
-/// unknown [U]: far more than anybody types and far less than a frame. 0x3026
-/// is longer than the request it answers, so a line that fills a frame has no
-/// answer that fits one.
-const MAX_LINE: usize = 1024;
+/// The longest line passed on, in characters. The original counts bytes of a
+/// code page [F OpenVSRO, e404152d5], where a Latin letter is one; here the text
+/// is UTF-8, where some are two.
+const MAX_LINE: usize = 128;
 
-/// 0x7025. Who may not speak in the channel gets 0xB025 `{2, code}`.
+/// What 0xB025 tells who may not speak [F OpenVSRO, e404152d5].
+const NO_SUCH_HEARER: u16 = 3;
+const NOTHING_SAID: u16 = 0x2007;
+const SILENCED: u16 = 0x200D;
+
+/// 0x7025. Who may not speak there gets 0xB025 `{2, code}`.
 fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let (kind, message) = (request.chat_type, request.message);
-    if message.len() > MAX_LINE {
-        return Err(Reason::NotHandled);
-    }
-    let hearers = world.hearers(kind, uid).ok_or(Reason::NotHandled)?;
+    let (kind, message) = (request.chat_type, cut(request.message));
+    let hearers = match kind {
+        chat_type::ALL => match flood::count(world, uid) {
+            Line::Heard => Ok(world.observers(uid)),
+            Line::Unheard => Err(SILENCED),
+            Line::OneTooMany => {
+                let seconds = flood::SILENCE_SECONDS;
+                let silence = ChatRestriction { seconds };
+                world.send(session, Packet::ChatRestriction(silence));
+                return Ok(());
+            }
+        },
+        chat_type::PM => {
+            let name = request.receiver.unwrap_or_default();
+            whispered_to(world, uid, &name, &message)
+        }
+        _ => world.hearers(kind, uid).ok_or(Reason::NotHandled)?,
+    };
     let answer = Packet::ChatResponse(ChatResponse {
         result: if hearers.is_ok() { 1 } else { 2 },
         error: hearers.as_ref().err().copied(),
@@ -70,4 +92,32 @@ fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<()
         world.broadcast(&hearers, Packet::ChatUpdate(line));
     }
     Ok(())
+}
+
+/// `message` without what is too long of it, as the original passes it on
+/// [F OpenVSRO, e404152d5].
+fn cut(mut message: String) -> String {
+    if let Some((end, _)) = message.char_indices().nth(MAX_LINE) {
+        message.truncate(end);
+        message.push_str("...");
+    }
+    message
+}
+
+/// Who hears what the character `uid` whispers: the one of that very `name`,
+/// but nobody if it is the speaker itself [F OpenVSRO, e404152d5]. Who loads the
+/// world cannot be told and is not found; the original loses the line and
+/// tells the speaker it was heard [U].
+fn whispered_to(world: &World, uid: u32, name: &str, message: &str) -> Result<Vec<SessionId>, u16> {
+    if message.is_empty() {
+        return Err(NOTHING_SAID);
+    }
+    let mut players = world.players();
+    let named = players.find(|(_, player)| player.character.name == name);
+    let (hearer, player) = named.ok_or(NO_SUCH_HEARER)?;
+    Ok(if hearer == uid {
+        Vec::new()
+    } else {
+        vec![player.session]
+    })
 }
