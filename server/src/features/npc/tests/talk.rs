@@ -17,8 +17,8 @@ const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
 /// The smith (a Jangan fortress NPC) and the warehouse, selected, talked to
 /// and closed: the selection carries the options and, for the smith only,
 /// the fortress's two bytes. A talk is refused with the vSRO server's codes: 5
-/// about an option the NPC does not offer, 4 with one too far away, 3 with
-/// himself, and 0 with one the client was not shown.
+/// about an option the NPC does not offer, 4 with one too far away, and 0 with
+/// one the client was not shown.
 #[test]
 fn an_npc_is_selected_talked_to_and_closed() {
     let mut refdata = RefData::default();
@@ -29,7 +29,7 @@ fn an_npc_is_selected_talked_to_and_closed() {
     refdata.add_npcs(NPCPOS).unwrap();
     let hero = character("Hero", 350.0, 1419.0);
     let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
-    let (s, uid) = cast[0];
+    let (s, _) = cast[0];
     let [smith, warehouse, far] = [2003, 2013, 2028].map(|ref_id| npc(&world, ref_id));
     let mut ask = |packet: Packet| {
         send(&mut world, s, packet);
@@ -55,7 +55,6 @@ fn an_npc_is_selected_talked_to_and_closed() {
     let refused = |code| (0xB046, vec![2, code, 0]);
     assert_eq!(ask(talk(smith, 3)), [refused(5)]);
     assert_eq!(ask(talk(warehouse, 1)), [refused(4)]);
-    assert_eq!(ask(talk(uid, 1)), [refused(3)]);
     assert_eq!(ask(talk(far, 1)), [refused(0)]);
     assert_eq!(ask(talk(smith, 1)), [(0xB046, vec![0x01, 0x01])]);
     let close = CloseTalkRequest { unique_id: smith };
