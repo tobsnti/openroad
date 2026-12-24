@@ -6,7 +6,7 @@
 //! nothing needs a lock, and a test can drive it frame by frame.
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
@@ -191,10 +191,6 @@ pub struct World {
     /// The last action instance (0xB070), counted up per swing as the vSRO
     /// server does (5853 to 5899 over 47 swings) [V capture, peer vSRO].
     last_action: u32,
-    /// Dead monsters, oldest first, with the step their bodies go.
-    pub(crate) bodies: VecDeque<(u64, u32)>,
-    /// Monsters to come back: the step, the model and the row.
-    pub(crate) returning: Vec<(u64, u32, Position)>,
     /// The chance of a gold pile per kill in per mille, when the bench fixes
     /// it ([`World::fix_gold_drop`]).
     gold_drop: Option<u16>,
@@ -232,8 +228,6 @@ impl World {
             events: Vec::new(),
             chance: fastrand::Rng::with_seed(seed),
             last_action: 0,
-            bodies: VecDeque::new(),
-            returning: Vec::new(),
             gold_drop: None,
             group_part: MAX_BODY,
         };
@@ -554,6 +548,13 @@ impl World {
     pub(crate) fn interrupt(&mut self, uid: u32) {
         let registrar = Arc::clone(&self.registrar);
         registrar.run_interrupts(self, uid);
+    }
+
+    /// Tells the modules that the last hit of the character `killer` killed
+    /// `monster` ([`Registrar::on_kill`]).
+    pub(crate) fn killed(&mut self, killer: u32, monster: u32) {
+        let registrar = Arc::clone(&self.registrar);
+        registrar.run_kills(self, killer, monster);
     }
 
     /// Ends an action: what it changed of the characters goes to the store as

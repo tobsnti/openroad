@@ -6,7 +6,6 @@
 //! and kills, and that is `features/combat`, which the core may not name (ADR
 //! 0016).
 
-pub(crate) mod api;
 mod life;
 mod wander;
 

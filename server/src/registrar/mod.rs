@@ -47,6 +47,7 @@ pub struct Registrar {
     enters: Vec<Hook>,
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
+    kills: Vec<fn(&mut World, u32, u32)>,
     states: Vec<fn(&mut States)>,
     filter: Filter,
     dimensions: Vec<(&'static str, Dimension)>,
@@ -206,6 +207,14 @@ impl Registrar {
         self.interrupts.push(hook);
     }
 
+    /// Calls `hook` with the unique ids of a character and of the monster that
+    /// its last hit killed. The monster is still in the world, with whom it was
+    /// hurt by, and who sees it was told that it died. No order is promised
+    /// between the hooks.
+    pub fn on_kill(&mut self, hook: fn(&mut World, killer: u32, monster: u32)) {
+        self.kills.push(hook);
+    }
+
     fn add(
         &mut self,
         opcode: u16,
@@ -282,6 +291,12 @@ impl Registrar {
     pub(crate) fn run_interrupts(&self, world: &mut World, uid: u32) {
         for hook in &self.interrupts {
             hook(world, uid);
+        }
+    }
+
+    pub(crate) fn run_kills(&self, world: &mut World, killer: u32, monster: u32) {
+        for hook in &self.kills {
+            hook(world, killer, monster);
         }
     }
 

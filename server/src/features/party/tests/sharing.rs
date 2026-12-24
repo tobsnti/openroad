@@ -8,7 +8,6 @@ use crate::features::testing::fight::over;
 use crate::features::testing::gold::add_piles;
 use crate::features::testing::{row, teleport};
 use crate::refdata::RefData;
-use crate::reward;
 use crate::world::{SessionId, World};
 
 const PREY: u32 = 1933;
@@ -61,7 +60,7 @@ fn dies(
         struck_last = cast[who].1;
         world.monster_mut(prey).unwrap().hurt(struck_last, damage);
     }
-    reward::killed(world, struck_last, prey);
+    world.killed(struck_last, prey);
     cast.map(|(session, _)| {
         let mut seen = over(world, session, 1).into_iter();
         seen.find_map(|(_, packet)| match packet {

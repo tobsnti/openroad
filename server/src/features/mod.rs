@@ -23,7 +23,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, question};
+use crate::{casting, question, reward};
 
 fn register(r: &mut Registrar) {
     buff::register(r);
@@ -40,6 +40,7 @@ fn register(r: &mut Registrar) {
     party::register(r);
     progress::register(r);
     question::register(r);
+    reward::register(r);
 }
 
 impl World {
