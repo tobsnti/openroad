@@ -96,6 +96,17 @@ fn who_sits_regains_ten_times_as_much() {
     assert_eq!(bodies(&mut world, s, 0x3057), regained);
 }
 
+/// The first beat finds Hero still sitting down, the second finds it sitting.
+#[test]
+fn who_sits_down_regains_nothing_yet() {
+    let (mut world, s, uid) = entered(100, 597);
+    steps(&mut world, 100);
+    send(&mut world, s, CharacterActionRequest::sit_stand());
+    steps(&mut world, 140);
+    let regained = [bars(uid, 0x10, Some(195), None)];
+    assert_eq!(bodies(&mut world, s, 0x3057), regained);
+}
+
 /// A run of 10 s takes the first two beats; the third finds Hero standing.
 #[test]
 fn who_goes_regains_nothing() {
