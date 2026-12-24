@@ -5,6 +5,8 @@
 mod chat;
 mod consignment;
 mod login;
+#[cfg(test)]
+pub(crate) mod testing;
 
 use std::sync::Arc;
 
