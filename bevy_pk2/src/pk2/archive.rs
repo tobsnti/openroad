@@ -300,6 +300,16 @@ impl Archive {
         Some(buf)
     }
 
+    /// The path (lower case, as indexed) and size of every file in the index,
+    /// for a stamp that names a game version without reading any content.
+    pub fn file_sizes(&self) -> Vec<(String, u32)> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| entry.is_file())
+            .map(|(path, entry)| (path.to_string_lossy().into_owned(), entry.size))
+            .collect()
+    }
+
     pub fn print_all_entries(&self) {
         self.entries.iter().for_each(|(k, _v)| {
             info!("Entry: {}", k.display());
