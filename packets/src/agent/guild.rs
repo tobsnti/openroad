@@ -97,6 +97,9 @@ impl GuildMember {
     }
 }
 
+/// The most members a guild has: 50 at level 5 `[F OpenVSRO, e404152d5]`.
+pub const GUILD_MAX_MEMBERS: usize = 50;
+
 /// The assembled guild record — the concatenation of every [`GuildDataBody`]
 /// between BEGIN and END, and also the tail of a successful [`GuildCreatedData`].
 ///
@@ -115,10 +118,13 @@ pub struct GuildData {
     /// [U] — read verbatim, semantics unknown.
     pub unk_u8_00: u8,
     pub member_count: u8,
+    /// At most [`GUILD_MAX_MEMBERS`] in the original.
     #[sro_packet(list_type = "by-size-field", size_field = "member_count")]
+    #[sro_packet(max = none, reason = "s2c: another server may allow more")]
     pub members: Vec<GuildMember>,
     /// [U] — a `u8`-counted list the original reads after the members
     /// `[V original handler]`.
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub unk_entries: Vec<GuildDataEntry>,
 }
 
@@ -473,6 +479,7 @@ pub struct GuildPromoteRequest {
 /// `[F OpenVSRO, e404152d5]`.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildPermissionUpdateRequest {
+    #[sro_packet(max = GUILD_MAX_MEMBERS)]
     pub changes: Vec<GuildPermissionChange>,
 }
 

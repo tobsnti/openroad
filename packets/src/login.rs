@@ -297,6 +297,7 @@ pub struct LoginCaptchaChallenge {
     pub image_width: u16,
     pub image_height: u16,
     #[sro_packet(list_type = "by-size-field", size_field = "image_compressed")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub image_data: Vec<u8>,
 }
 

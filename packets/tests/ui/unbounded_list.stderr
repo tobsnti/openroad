@@ -1,0 +1,12 @@
+error: a list states how many entries it may have: `#[sro_packet(max = N)]`, or `#[sro_packet(max = none, reason = "...")]`
+  --> tests/ui/unbounded_list.rs:17:5
+   |
+17 |     members: Vec<u8>,
+   |     ^^^^^^^^^^^^^^^^
+
+error: `max = none` needs a `reason`
+  --> tests/ui/unbounded_list.rs:22:5
+   |
+22 | /     #[sro_packet(max = none)]
+23 | |     members: Vec<u8>,
+   | |____________________^
