@@ -100,12 +100,12 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     player.character.hp = 0;
     player.dead = true;
     player.walk = None;
-    player.scroll_due = None;
     let at = player.character.position;
     player.character.died_at = Some(Position { heading: 0, ..at });
     attack::stop(world, uid);
     recovery::stop(world, uid);
     npc::end_talk(world, uid);
+    npc::stop_scroll(world, uid);
     let died = CharacterDied { death_cause: CAUSE };
     world.send(session, Packet::CharacterDied(died));
     let observers = world.observers(uid);

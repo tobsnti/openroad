@@ -45,7 +45,6 @@ const SHORT_OF_GOLD: u16 = 0x1C07;
 const UNKNOWN_KIND: u16 = 0x1C0F;
 const OUT_OF_LEVEL: u16 = 0x1C15;
 const OVER_LEVEL_20: u16 = 0x1C20;
-const SCROLL_WORKING: u16 = 0x1C14;
 
 /// How far a character may stand from an NPC teleporter [V original server].
 const NPC_TELEPORTER_REACH: f32 = 300.0;
@@ -134,10 +133,9 @@ fn reset_complete(
 }
 
 /// 0x705A at an NPC or a gate building, checked in the original's order
-/// [V original server]: an id that names nothing is not answered; while the
-/// character's return scroll works it is 0x1C14; anything but an NPC or a
-/// gate building is 3, one out of reach 4, one without a teleport service
-/// ([`TELEPORT_SERVICES`]) 3. Then the kind:
+/// [V original server]: an id that names nothing is not answered; anything but
+/// an NPC or a gate building is 3, one out of reach 4, one without a teleport
+/// service ([`TELEPORT_SERVICES`]) 3. Then the kind:
 /// - 1 goes to the character's return point ([`designate`]), for nothing.
 /// - 2 goes to a teleporter linked from this one (else 2), for the link's fee
 ///   above level 20 (0x1C07 when the gold is short), within the link's level
@@ -176,11 +174,9 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
         .player(uid)
         .expect("a character in the game has a player")
         .character;
-    let working = world.scroll_works(uid);
     let newbie = c.max_level <= NEWBIE_LEVEL;
     let table = world.refdata().teleports();
     let found = match teleporter {
-        _ if working => Err(SCROLL_WORKING),
         None => Err(NO_TELEPORTER),
         Some((_, at, reach, _)) if distance(c.position, at) > reach => Err(TOO_FAR),
         Some((.., services)) if !services.iter().any(|s| TELEPORT_SERVICES.contains(s)) => {
