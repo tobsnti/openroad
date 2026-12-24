@@ -16,6 +16,7 @@ use bevy::asset::Asset;
 use bevy::prelude::TypePath;
 use std::collections::HashMap;
 use std::ops::Deref;
+use std::sync::LazyLock;
 
 use crate::{LoadError, Row, Table};
 
@@ -364,10 +365,30 @@ impl SkillDataRow {
         authored(&self.tooltip_desc_id)
     }
 
-    /// The value following a fourcc parameter tag in the trailing parameter
-    /// stream (col 69+), e.g. `param_after("dura")` = effect duration in ms.
-    /// The stream mixes tags and their arguments; a lookup keyed on the tag
-    /// is enough for single-argument tags.
+    /// The parameters of the row (columns 69 to 117) in its order: each key
+    /// with its arguments. Between them 1,405 rows of the user's skilldata
+    /// have a 0.
+    pub fn params(&self) -> impl Iterator<Item = (&'static str, &[i64])> {
+        let mut rest = &self.params[..];
+        std::iter::from_fn(move || {
+            let at = (rest.iter()).position(|value| ARGUMENTS.contains_key(value))?;
+            let (key, count) = ARGUMENTS[&rest[at]];
+            let behind = &rest[at + 1..];
+            let (args, behind) = behind.split_at(count.min(behind.len()));
+            rest = behind;
+            Some((key, args))
+        })
+    }
+
+    /// The arguments of the parameter `key`: the last one's where the row has
+    /// it twice, as 136 rows have `'dura'` [F OpenVSRO, e404152d5].
+    pub fn param(&self, key: &str) -> Option<&[i64]> {
+        let own = self.params().filter(|(k, _)| *k == key);
+        own.last().map(|(_, args)| args)
+    }
+
+    /// The first argument of a parameter, e.g. `param_after("dura")` = effect
+    /// duration in ms.
     pub fn param_after(&self, tag: &str) -> Option<i64> {
         self.param_arg(tag, 0)
     }
@@ -406,20 +427,18 @@ impl SkillDataRow {
     /// The `n`-th argument after a fourcc parameter tag, 0 being the one
     /// right after it.
     pub fn param_arg(&self, tag: &str, n: usize) -> Option<i64> {
-        let tag = fourcc(tag)?;
-        let at = self.params.iter().position(|&value| value == tag)?;
-        self.params.get(at + 1 + n).copied()
+        self.param(tag)?.get(n).copied()
     }
 
     /// The hits one use lands on its target: the second argument of `'mc'`,
     /// one for a row without it. The first argument is 2 in every one of the
-    /// 25,623 rows that carry `'mc'`. On the wire [V capture, peer vSRO],
+    /// 25,577 rows that carry `'mc'`. On the wire [V capture, peer vSRO],
     /// `SKILL_CH_SWORD_BASE_01` (`'mc' 2 2`) landed two hits in all 4,551
     /// captured swings, `MSKILL_CH_MANGNYANG_ATTACK01` (`'mc' 2 1`) one in
     /// 17, `MSKILL_CH_MANGNYANG_ATTACK02` (`'mc' 2 2`) two in 7, and the
     /// spear's and the fist's basic attacks, without `'mc'`, one in 203.
-    /// 36 monster skills carry `'mc' 2 0`; what a 0 there means is [U], and
-    /// this reads it as 0.
+    /// One attack of the user's skilldata, `MSKILL_EVENT_PANDORA_ATTACK01`, has
+    /// `'mc' 2 0`; what a 0 there means is [U], and this reads it as 0.
     pub fn hit_count(&self) -> u8 {
         self.param_arg("mc", 1)
             .and_then(|hits| u8::try_from(hits).ok())
@@ -515,6 +534,51 @@ fn rate_line(what: &str, flat: i64, pct: i64) -> String {
         format!("{what} +{flat}")
     }
 }
+
+/// The keys of a skill's parameters, by how many arguments follow each
+/// [F OpenVSRO, e404152d5]; `'ssou'`, a monster's summons, takes the rest of
+/// its row. All 30,661 rows of the user's skilldata read to their end with
+/// them: no number is left over, and no argument is a key.
+const KEYS: [(usize, &str); 8] = [
+    (
+        0,
+        "ao bbuf cbuf efta eshp fitp hitm hntp lks2 nbuf nmf nmh php1 pmp1 reqn rpkt slcc \
+         tctc trap",
+    ),
+    (
+        1,
+        "abnb alcu chcr ck cmcr cura da dcmp dcri dgmp dura gdr getv hst2 hst3 hste hwir \
+         hwit lfst lkcp lkdd luck mscc msid mstc mwdt mwhh mwhs mwmh mwtt ovl2 pao pchr \
+         pdm2 pdmg puls pwdt pwtt rcur reqa reqc rmut ru scls spi terd thld thrd tkss tpad \
+         tpdd",
+    ),
+    (
+        2,
+        "abir apau apru ar atca bgra br cr curt dar defr dmgt dru dru2 dtnt dtt dttp er \
+         esht expi expu fb fz hpi hr inti irgc kb ko lkag mc mcap mpi msch msr odar onff \
+         pcdu pola reat reqi resu rhru saps spda stri tant tcmd tel2 tel3 tele tnt2 tran zb",
+    ),
+    (
+        3,
+        "bldr bu ca cnsm curl defp es fe hide lkdh lkdr ps real rt se setv skc sl st stns",
+    ),
+    (
+        4,
+        "csit csmd cspd cssr dmgr dn ds heal lnks mom my pmdg pmdp pmhp pmmp pw qest tb",
+    ),
+    (5, "att bl summ"),
+    (6, "cshp csmp efr"),
+    (usize::MAX, "ssou"),
+];
+
+/// [`KEYS`] by the number the row has for each: the key and its arguments.
+static ARGUMENTS: LazyLock<HashMap<i64, (&str, usize)>> = LazyLock::new(|| {
+    let keys = |(count, keys): (usize, &'static str)| {
+        let numbered = move |key| Some((fourcc(key)?, (key, count)));
+        keys.split(' ').filter_map(numbered)
+    };
+    KEYS.into_iter().flat_map(keys).collect()
+});
 
 /// Argument count per parameter tag — the stride the `stat_lines` walk needs.
 ///
@@ -932,6 +996,41 @@ mod test {
         assert_eq!(decode_fourcc(fourcc("2tnt").expect("encodes")), None);
     }
 
+    /// `SKILL_CH_LIGHTNING_JIPJUNG_D_01` has `'dura'` twice, and the last one
+    /// counts. `'ssou'` takes the rest of its row, so the `'mc'` behind it in
+    /// `MSKILL_SD_CHIEF_HYENA_ATTACK04` is none.
+    #[test]
+    fn a_row_is_read_key_by_key() {
+        let read = |stream: &[i64]| {
+            let mut row = row();
+            row.params = [0; 49];
+            row.params[..stream.len()].copy_from_slice(stream);
+            row
+        };
+        let buff = read(&[
+            1667396966,
+            1685418593,
+            -1875767296,
+            1685418593,
+            1814400000,
+            25970,
+            32,
+            0,
+        ]);
+        let params: Vec<_> = buff.params().collect();
+        let read_out: [(&str, &[i64]); 4] = [
+            ("cbuf", &[]),
+            ("dura", &[-1875767296]),
+            ("dura", &[1814400000]),
+            ("er", &[32, 0]),
+        ];
+        assert_eq!(params, read_out);
+        assert_eq!(buff.param_after("dura"), Some(1814400000));
+
+        let summons = read(&[1936945013, 38165, 0, 1, 1, 0, 28003, 2, 1]);
+        assert_eq!(summons.param("mc"), None);
+    }
+
     #[test]
     fn fourcc_params() {
         let row = row();
@@ -977,6 +1076,27 @@ mod test {
             .0
             .into_values()
             .collect()
+    }
+
+    /// What [`KEYS`] says of the whole skilldata: outside the parameters every
+    /// number is 0, and no argument is a key but behind `'ssou'`.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, the textdata folder"]
+    fn every_row_reads_to_its_end() {
+        let shards = (5000..=35000).step_by(5000);
+        let rows: Vec<_> = shards
+            .flat_map(|first| shard(&format!("skilldata_{first}.txt")))
+            .collect();
+        assert_eq!(rows.len(), 30_661);
+        for row in rows {
+            let mut left: i64 = row.params.iter().sum();
+            for (key, args) in row.params() {
+                left -= fourcc(key).unwrap() + args.iter().sum::<i64>();
+                let swallowed = args.iter().any(|arg| ARGUMENTS.contains_key(arg));
+                assert!(!swallowed || key == "ssou", "{}: {key}", row.code_name());
+            }
+            assert_eq!(left, 0, "{}", row.code_name());
+        }
     }
 
     #[test]
