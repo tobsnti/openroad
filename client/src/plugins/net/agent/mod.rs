@@ -1,9 +1,6 @@
+pub use crate::net::connection::AgentConnection;
 use crate::net::connection::SilkroadConnection;
-use bevy::prelude::{Bundle, Component};
-
-/// Marker class
-#[derive(Component)]
-pub struct AgentConnection;
+use bevy::prelude::Bundle;
 
 #[derive(Bundle)]
 pub struct AgentConnectionBundle {

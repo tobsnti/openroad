@@ -57,28 +57,28 @@ use packets::agent::entity_spawn::{
     parse_group_spawn, RefResolver, RefType, SpawnKind, SpawnedEntity,
 };
 use packets::agent::{AgentLoginRequest, AgentLoginResponse};
+use packets::identity::Service;
 use packets::login::{
     LoginCaptchaChallenge, LoginCaptchaConfirmRequest, LoginRequest, LoginResponse,
 };
 use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::connection::{AgentConnection, GatewayConnection, SilkroadConnection};
+use crate::net::out::NetOut;
 use crate::net::response_lock::ResponseLock;
 use crate::plugins::assets::sro::open_media_pk2;
 use crate::plugins::config::division::DivisionInfo;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::dev::build_info::build_label;
-use crate::plugins::net::agent::{AgentConnection, AgentConnectionBundle};
+use crate::plugins::net::agent::AgentConnectionBundle;
 use crate::plugins::net::gateway::shard_list::{
     on_shardlist_ping_response, on_shardlist_response, ShardList,
 };
 use crate::plugins::net::gateway::systems::{init_gateway_service, poll_gateway_connection};
-use crate::plugins::net::gateway::GatewayConnection;
 use crate::plugins::net::plugin::{ArrivedOpcodes, NetworkCorePlugin, NetworkState};
 use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientTeleport};
 use packets::hexdump;
 use packets::region::{is_dungeon, sector, REGION_SIZE};
-use sro_net::frame::SilkroadFrame;
 
 /// Build and run the headless net-check app. Blocks until the process is killed.
 pub fn run_headless(config: ClientConfig) {
@@ -156,16 +156,13 @@ fn netcheck_login(
     mut fired: Local<bool>,
     config: Res<ClientConfig>,
     shard_list: Option<Res<ShardList>>,
-    gateway: Query<&SilkroadConnection, With<GatewayConnection>>,
+    out: NetOut,
     division: Res<DivisionInfo>,
 ) {
-    if *fired {
+    if *fired || !out.connected(Service::Gateway) {
         return;
     }
     let Some(shard_list) = shard_list else {
-        return;
-    };
-    let Ok(conn) = gateway.single() else {
         return;
     };
     let Some(shard) = shard_list
@@ -179,17 +176,12 @@ fn netcheck_login(
         return;
     };
 
-    let frame = Packet::from(LoginRequest {
+    out.send(LoginRequest {
         content_id: division.content_id,
         username: config.dev_fast_login.username.clone(),
         password: config.dev_fast_login.password.clone(),
         shard_id: shard.id,
-    })
-    .into();
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("netcheck: failed to send LoginRequest: {}", e.0);
-        return;
-    }
+    });
     info!(
         "netcheck: sent LoginRequest for '{}' on shard {} ({})",
         config.dev_fast_login.username, shard.id, shard.name
@@ -204,7 +196,7 @@ fn netcheck_login(
 fn netcheck_captcha(
     mut events: MessageReader<LoginCaptchaChallenge>,
     config: Res<ClientConfig>,
-    gateway: Query<&SilkroadConnection, With<GatewayConnection>>,
+    out: NetOut,
 ) {
     if events.read().count() == 0 {
         return;
@@ -216,15 +208,9 @@ fn netcheck_captcha(
         );
         return;
     };
-    let Ok(conn) = gateway.single() else {
-        return;
-    };
-    let frame = Packet::from(LoginCaptchaConfirmRequest { code }).into();
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("netcheck: failed to send captcha confirm: {}", e.0);
-        return;
+    if out.send(LoginCaptchaConfirmRequest { code }) {
+        info!("netcheck: submitted the configured captcha answer");
     }
-    info!("netcheck: submitted the configured captcha answer");
 }
 
 /// Port of `intro_v2::net::on_gateway_login_response`: open the agent connection
@@ -263,18 +249,13 @@ fn netcheck_on_login_response(
                     .flatten()
                     .map(|m| m.bytes())
                     .unwrap_or([0; 6]);
-                let sender = conn.get_sender();
-                let frame = Packet::from(AgentLoginRequest {
+                let conn = conn.opening_with(AgentLoginRequest {
                     token: info.agent_token,
                     username: config.dev_fast_login.username.clone(),
                     password: config.dev_fast_login.password.clone(),
                     content_id: division.content_id,
                     mac_address: mac,
-                })
-                .into();
-                if let Err(e) = sender.send(frame) {
-                    error!("netcheck: failed to send AgentLoginRequest: {}", e.0);
-                }
+                });
                 commands.spawn(AgentConnectionBundle::new(conn));
                 info!(
                     "netcheck: opened agent connection to {}:{}",
@@ -287,10 +268,7 @@ fn netcheck_on_login_response(
 }
 
 /// On a successful agent login, request the character list.
-fn netcheck_request_char_list(
-    mut reader: MessageReader<AgentLoginResponse>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-) {
+fn netcheck_request_char_list(mut reader: MessageReader<AgentLoginResponse>, out: NetOut) {
     let mut ok = false;
     for res in reader.read() {
         if res.error_code.is_none() {
@@ -305,30 +283,21 @@ fn netcheck_request_char_list(
             }
         }
     }
-    if !ok {
-        return;
-    }
-    let Ok(conn) = conn.single() else {
-        return;
-    };
-    let frame = Packet::from(CharacterSelectionActionRequest {
+    let list = CharacterSelectionActionRequest {
         action: CharacterSelectionAction::List,
         name: None,
         create: None,
-    })
-    .into();
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("netcheck: failed to request character list: {}", e.0);
-        return;
+    };
+    if ok && out.send(list) {
+        info!("netcheck: requested character list");
     }
-    info!("netcheck: requested character list");
 }
 
 /// Join the first character from the list response. Fires once.
 fn netcheck_join_first_character(
     mut fired: Local<bool>,
     mut reader: MessageReader<CharacterSelectionActionResponse>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     if *fired {
         return;
@@ -344,19 +313,13 @@ fn netcheck_join_first_character(
     let Some(name) = name else {
         return;
     };
-    let Ok(conn) = conn.single() else {
-        return;
-    };
-    let frame = Packet::from(CharacterJoinRequest {
+    let join = CharacterJoinRequest {
         character_name: name.clone(),
-    })
-    .into();
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("netcheck: failed to send CharacterJoinRequest: {}", e.0);
-        return;
+    };
+    if out.send(join) {
+        info!("netcheck: joining first character '{}'", name);
+        *fired = true;
     }
-    info!("netcheck: joining first character '{}'", name);
-    *fired = true;
 }
 
 /// Log the join outcome.
@@ -382,15 +345,10 @@ fn netcheck_game_ready(
     mut sent: Local<bool>,
     mut resets: MessageReader<GameReset>,
     mut ends: MessageReader<CharacterDataEnd>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
-    let Ok(conn) = conn.single() else {
-        return;
-    };
     for reset in resets.read() {
-        let frame = Packet::from(GameResetComplete).into();
-        if let Err(e) = conn.get_sender().send(frame) {
-            error!("netcheck: failed to send GameResetComplete: {}", e.0);
+        if !out.send(GameResetComplete) {
             continue;
         }
         info!(
@@ -402,9 +360,7 @@ fn netcheck_game_ready(
     if ends.read().count() == 0 || *sent {
         return;
     }
-    let frame = Packet::from(GameReady).into();
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("netcheck: failed to send GameReady: {}", e.0);
+    if !out.send(GameReady) {
         return;
     }
     info!("netcheck: sent GameReady (0x3012)");
@@ -715,22 +671,15 @@ fn lock_position(driver: &mut ActionDriver, raw: &Bytes) -> bool {
 /// Walk a small square around the spawn point (four legs, ~150 region-local
 /// units each, paced ~1.5 s apart after a 2 s settle), sending one
 /// [`MovementRequest`] per leg.
-fn netcheck_drive_actions(
-    mut driver: ResMut<ActionDriver>,
-    time: Res<Time>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-) {
+fn netcheck_drive_actions(mut driver: ResMut<ActionDriver>, time: Res<Time>, out: NetOut) {
     if !driver.enabled || !driver.pos_known || driver.moves_sent >= 4 {
         return;
     }
     let now = time.elapsed_secs_f64();
     let due = *driver.next_move_at.get_or_insert(now + 2.0);
-    if now < due {
+    if now < due || !out.connected(Service::Agent) {
         return;
     }
-    let Ok(conn) = conn.single() else {
-        return;
-    };
     const STEP: i32 = 150;
     let (dx, dz) = match driver.moves_sent {
         0 => (STEP, 0),
@@ -744,12 +693,7 @@ fn netcheck_drive_actions(
         driver.base_y,
         driver.base_z + dz,
     );
-    let req = MovementRequest::ToLocation { region, x, y, z };
-    let sender = conn.get_sender();
-    if let Err(e) = sender.send(Packet::from(req).into()) {
-        error!("netcheck: failed to send MovementRequest: {}", e.0);
-        return;
-    }
+    out.send(MovementRequest::ToLocation { region, x, y, z });
     info!(
         "netcheck: sent MovementRequest #{} -> region={} ({}, {}, {})",
         driver.moves_sent + 1,
@@ -764,16 +708,13 @@ fn netcheck_drive_actions(
     // the local channel. The server's ack (0xB025) is what counts, see
     // `netcheck_log_action_responses`.
     if !driver.chat_sent {
-        let request = ChatRequest {
+        out.send(ChatRequest {
             chat_type: chat_type::ALL,
             chat_index: 0,
             receiver: None,
             message: "spielbar".to_string(),
-        };
-        match sender.send(Packet::from(request).into()) {
-            Ok(()) => info!("netcheck: sent ChatRequest (0x7025) \"spielbar\""),
-            Err(e) => error!("netcheck: failed to send ChatRequest: {}", e.0),
-        }
+        });
+        info!("netcheck: sent ChatRequest (0x7025) \"spielbar\"");
         driver.chat_sent = true;
     }
 }
@@ -815,7 +756,7 @@ fn netcheck_select_target(
     // A `Local` so a group split across frames stays whole.
     mut group: Local<GroupSpawnBuffer>,
     game_data: Res<GameData>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     if !driver.enabled || driver.select_sent {
         return;
@@ -878,16 +819,10 @@ fn netcheck_select_target(
     let Some((uid, region)) = nearest_candidate(&driver.candidates, own) else {
         return;
     };
-    let Ok(conn) = conn.single() else {
-        return;
-    };
-    if let Err(e) = conn
-        .get_sender()
-        .send(Packet::from(SelectEntityRequest { unique_id: uid }).into())
-    {
-        error!("netcheck: failed to send SelectEntityRequest: {}", e.0);
+    if !out.connected(Service::Agent) {
         return;
     }
+    out.send(SelectEntityRequest { unique_id: uid });
     info!("netcheck: sent SelectEntityRequest for nearby entity uid={uid} at region={region}");
     driver.select_sent = true;
     driver.selected_uid = Some(uid);
@@ -909,14 +844,11 @@ fn netcheck_select_target(
 fn netcheck_attack_target(
     mut driver: ResMut<ActionDriver>,
     mut reader: MessageReader<SelectEntityResponse>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     if !driver.enabled || driver.attack_sent {
         return;
     }
-    let Ok(conn) = conn.single() else {
-        return;
-    };
     for ack in reader.read() {
         // `result != 1` is a refused selection; attacking what the server did
         // not give us would be a different test than the one this drives.
@@ -929,8 +861,7 @@ fn netcheck_attack_target(
         let request = ObjectActionRequest::Execute(ActionCommand::Attack(ActionTarget::Entity {
             unique_id: uid,
         }));
-        if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-            error!("netcheck: failed to send attack: {}", e.0);
+        if !out.send(request) {
             return;
         }
         info!("netcheck: sent attack (0x7074 Execute/Attack) on uid={uid}");
@@ -950,11 +881,7 @@ fn netcheck_attack_target(
 ///
 /// The bound exists because a harness must terminate against a server that
 /// never lets the target die.
-fn netcheck_press_attack(
-    mut driver: ResMut<ActionDriver>,
-    time: Res<Time>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-) {
+fn netcheck_press_attack(mut driver: ResMut<ActionDriver>, time: Res<Time>, out: NetOut) {
     const MAX_SWINGS: u8 = 20;
     /// Our stub's basic-attack cooldown is 1 s (30 ticks); 0.2 s over it, a
     /// paced swing never lands on the cooldown.
@@ -973,19 +900,15 @@ fn netcheck_press_attack(
     }
     let now = time.elapsed_secs_f64();
     let due = *driver.next_swing_at.get_or_insert(now + SWING_INTERVAL);
-    if now < due {
+    if now < due || !out.connected(Service::Agent) {
         return;
     }
-    let (Some(uid), Ok(conn)) = (driver.selected_uid, conn.single()) else {
+    let Some(uid) = driver.selected_uid else {
         return;
     };
-    let request = ObjectActionRequest::Execute(ActionCommand::Attack(ActionTarget::Entity {
-        unique_id: uid,
-    }));
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("netcheck: failed to send follow-up attack: {}", e.0);
-        return;
-    }
+    out.send(ObjectActionRequest::Execute(ActionCommand::Attack(
+        ActionTarget::Entity { unique_id: uid },
+    )));
     driver.swings += 1;
     driver.next_swing_at = Some(now + SWING_INTERVAL);
     info!(
@@ -1012,7 +935,7 @@ fn netcheck_pick_up_loot(
     mut driver: ResMut<ActionDriver>,
     mut reader: MessageReader<SingleEntitySpawn>,
     game_data: Res<GameData>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     if !driver.enabled
         || !driver.attack_sent
@@ -1021,9 +944,6 @@ fn netcheck_pick_up_loot(
     {
         return;
     }
-    let Ok(conn) = conn.single() else {
-        return;
-    };
     for spawn in reader.read() {
         // A frame that does not read has been reported by `read_single_spawn`;
         // without game data that is every drop but gold, so no pickup follows.
@@ -1039,16 +959,12 @@ fn netcheck_pick_up_loot(
         // was refused with `picked=false` and the chain proved only that the
         // request arrives, not that it works.
         let (uid, drop_pos) = (entity.unique_id, entity.position);
-        if let Err(e) = conn.get_sender().send(
-            Packet::from(MovementRequest::ToLocation {
-                region: drop_pos.region,
-                x: drop_pos.x as i32,
-                y: drop_pos.y as i32,
-                z: drop_pos.z as i32,
-            })
-            .into(),
-        ) {
-            error!("netcheck: failed to walk to the drop: {}", e.0);
+        if !out.send(MovementRequest::ToLocation {
+            region: drop_pos.region,
+            x: drop_pos.x as i32,
+            y: drop_pos.y as i32,
+            z: drop_pos.z as i32,
+        }) {
             return;
         }
         info!("netcheck: walking onto drop uid={uid} before picking it up");
@@ -1062,11 +978,7 @@ fn netcheck_pick_up_loot(
 /// A short wall-clock wait rather than a movement ack: the ack says the server
 /// accepted the destination, not that the walk finished, and the driver only
 /// needs to be inside the server's pickup radius.
-fn netcheck_finish_pickup(
-    mut driver: ResMut<ActionDriver>,
-    time: Res<Time>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-) {
+fn netcheck_finish_pickup(mut driver: ResMut<ActionDriver>, time: Res<Time>, out: NetOut) {
     /// The movement square leaves the player about 150 units from where the
     /// mob died (measured 2026-11-09); running, that is well under 3 s, and
     /// the pickup then lands inside the server's 80-unit radius.
@@ -1079,19 +991,12 @@ fn netcheck_finish_pickup(
     };
     let now = time.elapsed_secs_f64();
     let due = *driver.pickup_due_at.get_or_insert(now + WALK_ALLOWANCE);
-    if now < due {
+    if now < due || !out.connected(Service::Agent) {
         return;
     }
-    let Ok(conn) = conn.single() else {
-        return;
-    };
-    let request = ObjectActionRequest::Execute(ActionCommand::Pickup(ActionTarget::Entity {
-        unique_id: uid,
-    }));
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("netcheck: failed to send pickup: {}", e.0);
-        return;
-    }
+    out.send(ObjectActionRequest::Execute(ActionCommand::Pickup(
+        ActionTarget::Entity { unique_id: uid },
+    )));
     info!("netcheck: sent pickup (0x7074 Execute/Pickup) on drop uid={uid}");
     driver.pickup_sent = true;
 }
@@ -1328,24 +1233,20 @@ mod tests {
     #[test]
     fn a_teleport_is_acknowledged_and_its_replayed_stream_gets_a_second_game_ready() {
         let (connection, _peer) = SilkroadConnection::loopback();
-        let out = connection.o_receiver.clone();
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_message::<GameReset>()
             .add_message::<CharacterDataEnd>()
             .add_systems(Update, netcheck_game_ready);
-        app.world_mut()
-            .spawn(crate::plugins::net::agent::AgentConnectionBundle::new(
-                connection,
-            ));
+        let agent = app
+            .world_mut()
+            .spawn(AgentConnectionBundle::new(connection))
+            .id();
         let sent = |app: &mut App| -> Vec<u16> {
             app.update();
-            out.try_iter()
-                .filter_map(|frame| match frame {
-                    SilkroadFrame::Packet { opcode, .. } => Some(opcode),
-                    _ => None,
-                })
-                .collect()
+            let connection = app.world().get::<SilkroadConnection>(agent);
+            let queued = connection.expect("the connection").queued();
+            queued.into_iter().map(|(opcode, _)| opcode).collect()
         };
 
         app.world_mut().write_message(CharacterDataEnd);
@@ -1826,6 +1727,7 @@ fn netcheck_fire_probe(
     mut arrivals: ResMut<ArrivedOpcodes>,
     time: Res<Time>,
     conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     let arrived = std::mem::take(&mut arrivals.0);
     if probe.frames.is_empty() {
@@ -1857,15 +1759,6 @@ fn netcheck_fire_probe(
             hexdump(&data, 64),
             data.len()
         );
-        let frame = SilkroadFrame::Packet {
-            count: 0,
-            crc: 0,
-            opcode,
-            encrypted: 0,
-            data,
-        };
-        if let Err(e) = conn.get_sender().send(frame) {
-            error!("netcheck: PROBE send failed: {}", e.0);
-        }
+        out.send_raw(opcode, data);
     }
 }

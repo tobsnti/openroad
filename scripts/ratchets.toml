@@ -69,10 +69,23 @@ gruppe = "draht"
 glob = "client/src/**/*.rs"
 regex = 'get_sender\('
 ohne = ["client/src/net/**"]
-grenze = 82
+grenze = 40
 ziel = 0
 herkunft = "A3 §6; C Nachtrag 1 L-4"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "let s = conn.get_sender();" }
+
+# `NetOut::send_raw`, a frame without its packet type: the two probes that learn
+# the opcode at run time, and the test of the answer lock.
+[[ratsche]]
+name = "roher_rahmen"
+gruppe = "draht"
+glob = "client/src/**/*.rs"
+regex = 'send_raw\('
+ohne = ["client/src/net/**"]
+grenze = 3
+ziel = 3
+herkunft = "C Nachtrag 1 L-4"
+pflanze = { datei = "client/src/plugins/x.rs", zeile = "out.send_raw(0x7021, body);" }
 
 [[ratsche]]
 name = "unreachable_in_handlern"

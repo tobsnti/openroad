@@ -38,11 +38,9 @@ use packets::agent::party::{
     PartyCreateResponse, PartyCreationRequest, PartyData, PartyInviteResponse, PartyJoinResponse,
     PartyKickRequest, PartyLeave, PartyMemberCore, PartySetup, PartyUpdate,
 };
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::DisplayName;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::ClientUiStrings;
@@ -307,22 +305,10 @@ pub fn send_party_actions(
     mut reader: MessageReader<PartyAction>,
     roster: Res<PartyRoster>,
     setup: Res<PartyCreateSetup>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
-    let mut pending = reader.read().peekable();
-    if pending.peek().is_none() {
-        return;
-    }
-    let Ok(conn) = conn.single() else {
-        // Draining without a connection is the point: a queued invite must not
-        // fire at a later, unrelated session.
-        for action in pending {
-            warn!("party: no agent connection, dropping {action:?}");
-        }
-        return;
-    };
     let in_party = roster.is_active();
-    for action in pending {
+    for action in reader.read() {
         // The original gates its own kick button on "am I the master", read
         // from the flag its 0x3065 handler sets when the wire's master JID
         // equals ours — so a non-master never puts 0x7063 on the wire at all.
@@ -338,30 +324,25 @@ pub fn send_party_actions(
                 continue;
             }
         }
-        let packet = party_action_packet(*action, in_party, setup.0);
         info!("party: sending {action:?} (in_party={in_party})");
-        if let Err(e) = conn.get_sender().send(packet.into()) {
-            error!("network: failed to send party action: {}", e.0);
-        }
+        send_party_action(&out, *action, in_party, setup.0);
     }
 }
 
 /// The verb-to-opcode rule, split out so the 0x7060/0x7062 fork is testable
-/// without a live connection — it is the only decision on this path.
-pub fn party_action_packet(action: PartyAction, in_party: bool, setup: PartySetup) -> Packet {
+/// on its own — it is the only decision on this path.
+fn send_party_action(out: &NetOut, action: PartyAction, in_party: bool, setup: PartySetup) {
     match action {
         // Already in a party -> 0x7062 adds to it; otherwise 0x7060 forms one
         // around the target (and `setup` is only read on that branch).
-        PartyAction::Invite(unique_id) if in_party => {
-            Packet::from(PartyInviteRequest { unique_id })
-        }
-        PartyAction::Invite(unique_id) => Packet::from(PartyCreationRequest {
+        PartyAction::Invite(unique_id) if in_party => out.send(PartyInviteRequest { unique_id }),
+        PartyAction::Invite(unique_id) => out.send(PartyCreationRequest {
             unique_id,
             setup: setup.0,
         }),
-        PartyAction::Leave => Packet::from(PartyLeave),
-        PartyAction::Kick(join_id) => Packet::from(PartyKickRequest { join_id }),
-    }
+        PartyAction::Leave => out.send(PartyLeave),
+        PartyAction::Kick(join_id) => out.send(PartyKickRequest { join_id }),
+    };
 }
 
 /// The code → text-key table the original client itself uses.
@@ -583,6 +564,7 @@ impl Plugin for PartyPlugin {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::net::out::sent_by;
     use packets::agent::party::{PartyHpMp, PartyMemberMask, PartyPositionWorld};
 
     /// A member record with every field present — what a full roster push sends.
@@ -952,40 +934,36 @@ pub(crate) mod tests {
     /// other ack and the invitee sees the other petition type).
     #[test]
     fn invite_picks_create_or_invite_by_roster_state() {
-        let uid = 0x0001_60AA;
+        let invite = PartyAction::Invite(0x0001_60AA);
         // no party yet -> 0x7060 with the setup byte appended
-        let (opcode, body) =
-            party_action_packet(PartyAction::Invite(uid), false, PartySetup(0)).into_serialize();
-        assert_eq!(opcode, 0x7060);
-        assert_eq!(&body[..], &[0xAA, 0x60, 0x01, 0x00, 0x00]);
-
+        assert_eq!(
+            sent(invite, false, 0),
+            [(0x7060, vec![0xAA, 0x60, 0x01, 0x00, 0x00])]
+        );
         // in a party -> 0x7062, a bare uid and no setup byte
-        let (opcode, body) =
-            party_action_packet(PartyAction::Invite(uid), true, PartySetup(0)).into_serialize();
-        assert_eq!(opcode, 0x7062);
-        assert_eq!(&body[..], &[0xAA, 0x60, 0x01, 0x00]);
-
+        assert_eq!(
+            sent(invite, true, 0),
+            [(0x7062, vec![0xAA, 0x60, 0x01, 0x00])]
+        );
         // the setup byte only exists on the create branch
-        let (_, body) = party_action_packet(
-            PartyAction::Invite(uid),
-            false,
-            PartySetup(PartySetup::EXP_SHARED | PartySetup::ITEM_SHARED),
-        )
-        .into_serialize();
-        assert_eq!(body[4], 0x03);
+        let shared = PartySetup::EXP_SHARED | PartySetup::ITEM_SHARED;
+        assert_eq!(
+            sent(invite, false, shared),
+            [(0x7060, vec![0xAA, 0x60, 0x01, 0x00, 0x03])]
+        );
     }
 
     #[test]
     fn leave_is_empty_and_kick_carries_the_join_id() {
-        let (opcode, body) =
-            party_action_packet(PartyAction::Leave, true, PartySetup(0)).into_serialize();
-        assert_eq!(opcode, 0x7061);
-        assert!(body.is_empty());
+        assert_eq!(sent(PartyAction::Leave, true, 0), [(0x7061, vec![])]);
+        assert_eq!(
+            sent(PartyAction::Kick(0x0201), true, 0),
+            [(0x7063, vec![0x01, 0x02, 0x00, 0x00])]
+        );
+    }
 
-        let (opcode, body) =
-            party_action_packet(PartyAction::Kick(0x0201), true, PartySetup(0)).into_serialize();
-        assert_eq!(opcode, 0x7063);
-        assert_eq!(&body[..], &[0x01, 0x02, 0x00, 0x00]);
+    fn sent(action: PartyAction, in_party: bool, setup: u8) -> Vec<(u16, Vec<u8>)> {
+        sent_by(move |out: NetOut| send_party_action(&out, action, in_party, PartySetup(setup)))
     }
 
     /// A successful ack says nothing (the party arrives as its own push). A

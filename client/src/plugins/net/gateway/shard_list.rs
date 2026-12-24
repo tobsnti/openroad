@@ -1,17 +1,15 @@
-use bevy::prelude::{error, info, warn, Commands, MessageReader, Query, Resource, With};
+use bevy::prelude::{info, warn, Commands, MessageReader, Resource};
 
 use packets::gateway::{ShardListPingResponse, ShardListRequest, ShardListResponse};
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
-use crate::plugins::net::gateway::GatewayConnection;
+use crate::net::out::NetOut;
 
 #[derive(Resource)]
 pub struct ShardList(pub ShardListResponse);
 
 pub(crate) fn on_shardlist_ping_response(
     mut events: MessageReader<ShardListPingResponse>,
-    query: Query<&mut SilkroadConnection, With<GatewayConnection>>,
+    out: NetOut,
 ) {
     match events.read().next() {
         None => return,
@@ -28,15 +26,7 @@ pub(crate) fn on_shardlist_ping_response(
                 );
             }
 
-            let Ok(conn) = query.single() else {
-                return;
-            };
-            let sender = conn.get_sender();
-            let frame = Packet::from(ShardListRequest {}).into();
-
-            if let Err(e) = sender.send(frame) {
-                error!("failed to send frame: {}", e.0);
-            }
+            out.send(ShardListRequest {});
         }
     }
 }

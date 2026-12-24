@@ -21,15 +21,13 @@
 use bevy::prelude::*;
 
 use packets::agent::prelude::{CharacterJoinRequest, CharacterSelectionActionResponse};
+use packets::identity::Service;
 use packets::login::{LoginCaptchaChallenge, LoginCaptchaConfirmRequest, LoginRequest};
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::config::division::DivisionInfo;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::gateway::shard_list::ShardList;
-use crate::plugins::net::gateway::GatewayConnection;
 
 use super::captcha::{CaptchaImageV2, CaptchaModal};
 use super::character_select::{JoiningCharacter, PendingWorldJoin};
@@ -77,17 +75,14 @@ pub fn send_login(
     config: Res<ClientConfig>,
     shard_list: Option<Res<ShardList>>,
     mut selected_shard: ResMut<SelectedShardV2>,
-    gateway: Query<&SilkroadConnection, With<GatewayConnection>>,
+    out: NetOut,
     division: Res<DivisionInfo>,
     mut commands: Commands,
 ) {
-    if progress.login_sent {
+    if progress.login_sent || !out.connected(Service::Gateway) {
         return;
     }
     let Some(shard_list) = shard_list else {
-        return;
-    };
-    let Ok(conn) = gateway.single() else {
         return;
     };
     // Prefer an operating shard; fall back to the first listed.
@@ -111,17 +106,12 @@ pub fn send_login(
         password: password.clone(),
     });
 
-    let frame = Packet::from(LoginRequest {
+    out.send(LoginRequest {
         content_id: division.content_id,
         username,
         password,
         shard_id: shard.id,
-    })
-    .into();
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("dev_fast_login: failed to send LoginRequest: {}", e.0);
-        return;
-    }
+    });
     info!(
         "dev_fast_login: sent LoginRequest for '{}' on shard {} ({})",
         config.dev_fast_login.username, shard.id, shard.name
@@ -142,7 +132,7 @@ pub fn answer_captcha(
     mut events: MessageReader<LoginCaptchaChallenge>,
     config: Res<ClientConfig>,
     mut progress: ResMut<FastLoginProgress>,
-    gateway: Query<&SilkroadConnection, With<GatewayConnection>>,
+    out: NetOut,
     modal: Query<Entity, With<CaptchaModal>>,
     mut commands: Commands,
 ) {
@@ -157,12 +147,7 @@ pub fn answer_captcha(
         info!("dev_fast_login: no captcha_answer configured — leaving the modal up");
         return;
     };
-    let Ok(conn) = gateway.single() else {
-        return;
-    };
-    let frame = Packet::from(LoginCaptchaConfirmRequest { code }).into();
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("dev_fast_login: failed to send captcha confirm: {}", e.0);
+    if !out.send(LoginCaptchaConfirmRequest { code }) {
         return;
     }
     progress.captcha_answered = true;
@@ -180,7 +165,7 @@ pub fn answer_captcha(
 pub fn join_first_character(
     pending: Option<Res<PendingWorldJoin>>,
     mut reader: MessageReader<CharacterSelectionActionResponse>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut commands: Commands,
 ) {
     if pending.is_some() {
@@ -197,19 +182,11 @@ pub fn join_first_character(
     let Some(first) = first_character else {
         return;
     };
-    let Ok(conn) = conn.single() else {
-        return;
-    };
 
-    let frame = Packet::from(CharacterJoinRequest {
+    let join = CharacterJoinRequest {
         character_name: first.name.clone(),
-    })
-    .into();
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!(
-            "dev_fast_login: failed to send CharacterJoinRequest: {}",
-            e.0
-        );
+    };
+    if !out.send(join) {
         return;
     }
     commands.insert_resource(PendingWorldJoin {
