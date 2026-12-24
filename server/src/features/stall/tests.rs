@@ -4,13 +4,14 @@
 
 use bytes::Bytes;
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnKind};
+use packets::agent::ingame::CharacterActionRequest;
 use packets::agent::stall::{StallCreateRequest, StallTalkRequest};
 
 use super::state::Stalls;
 use crate::features::combat::api::kill;
 use crate::features::testing::scene::{item, itemdata, with_bag, Scene, BLADE, POTION, TRADE_GOOD};
 use crate::features::testing::{
-    character, enter, frames, item_log, send, shard, teleport, unnumbered,
+    character, enter, frames, item_log, send, shard, steps, teleport, unnumbered,
 };
 use crate::persist::rows::Value;
 use crate::store::{Character, Item};
@@ -123,6 +124,31 @@ fn a_stall_from_its_opening_to_its_end() {
     ];
     let lines = lines.map(|line| line.map(Value::from).to_vec());
     assert_eq!(item_log(scene.world), lines);
+}
+
+#[test]
+fn who_sits_gets_up_to_open_a_stall() {
+    let mut scene = scene();
+    let ada = scene.who[A].0;
+    send(&mut scene.world, ada, CharacterActionRequest::sit_stand());
+    steps(&mut scene.world, 45);
+    for (session, _) in scene.who.clone() {
+        frames(&mut scene.world, session);
+    }
+    scene.play(
+        "
+        A> 70B1 0400 53686F70
+        A< 30BF {A} 01 00
+        A< 30B8 {A} 0400 53686F70 00000000
+        A< B0B1 01
+        B< 30BF {A} 01 00
+        B< 30B8 {A} 0400 53686F70 00000000
+        C< 30BF {A} 01 00
+        C< 30B8 {A} 0400 53686F70 00000000
+        D< 30BF {A} 01 00
+        D< 30B8 {A} 0400 53686F70 00000000
+        ",
+    );
 }
 
 /// What an owner may not do, and the codes for it.

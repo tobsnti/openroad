@@ -4,11 +4,12 @@ use packets::agent::entity_spawn::{parse_single_spawn, SpawnedEntity};
 use packets::agent::ingame::{CharacterActionRequest, EntitySpeedUpdate, MovementAngleRequest};
 use packets::agent::prelude::MovementRequest;
 
+use crate::features::combat::api::strike;
 use crate::features::testing::fight::{against, arena, attack, MANGNYANG};
 use crate::features::testing::{
     character, frames, opcodes, send, shard, steps, teleport, wire, REGION,
 };
-use crate::refdata::RefData;
+use crate::refdata::{AttackSkill, RefData};
 use crate::world::{Event, Reason, SessionId, World};
 
 /// What a client asks for with 0x704F.
@@ -138,6 +139,23 @@ fn who_sits_down_gives_up_its_attack() {
         steps(&mut world, 60);
         assert_eq!((x_of(&world, uid), frames(&mut world, hero)), (at, vec![]));
     }
+}
+
+/// A blow does it that deals no damage too. While it still sits down it stays
+/// at that.
+#[test]
+fn a_blow_makes_it_get_up() {
+    let hero = character("Hero", 969.0, 1419.0);
+    let (mut world, hero, uid, monster) = against(arena(MANGNYANG), hero);
+    let blow = |world: &mut World| {
+        frames(world, hero);
+        strike(world, monster, uid, AttackSkill::default());
+        frames(world, hero)
+    };
+    ask(&mut world, hero, SIT_STAND);
+    assert_eq!(opcodes(&blow(&mut world)), [0xB070]);
+    steps(&mut world, 45);
+    assert_eq!(blow(&mut world)[1..], [told(uid, 0)]);
 }
 
 /// The model walks 16 units a second and runs 50.
