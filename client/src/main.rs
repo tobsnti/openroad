@@ -18,6 +18,8 @@ use bevy_egui::{EguiGlobalSettings, EguiPlugin, UiRenderOrder};
 use bevy_inspector_egui::quick::StateInspectorPlugin;
 use bevy_tweening::TweeningPlugin;
 
+#[cfg(test)]
+mod app_start;
 mod assets;
 mod commands;
 mod net;
@@ -173,139 +175,12 @@ fn render_plugin(
     }
 }
 
-fn main() {
-    let working_dir = env::current_dir().unwrap();
-    let mut assets_dir = working_dir.clone();
-    assets_dir.push("assets");
-    println!("assets dir: {}", assets_dir.display());
-
-    // Loaded before the App is built: plugin registration below is decided by
-    // config values (`dev_tools`, network), and NetworkPlugin reads the
-    // resource during Plugin::build.
-    // Read before the config, because the saved Graphics Preset row decides
-    // which preset layer goes *under* config.yaml while it is parsed.
-    let saved_options = plugins::settings::persistence::read_user_settings();
-    let mut config = plugins::config::ClientConfig::load(
-        saved_options
-            .as_ref()
-            .and_then(|options| options.video.preset_override),
-    );
-    // The options window's saved graphics rows outrank config.yaml (as the
-    // original's options file does), and some are read only while the app is
-    // built (the sampler, the sheen materials): lay them over it now, not on
-    // the first frame.
-    if let Some(options) = &saved_options {
-        plugins::options_video::overlay_saved_rows(&options.video.graphic1, &mut config);
-    }
-
-    // Headless net-check mode: drive the full network roundtrip with no window
-    // and dump packets, then exit. Reuses the net stack minus rendering/scenes.
-    if env::var("NETCHECK").is_ok() {
-        netcheck::run_headless(config);
-        return;
-    }
-
-    // `world_debug` is a renderer-floor benchmark, not a normal game scene.
-    // Starting it through SceneManagerPlugin still registers the rest of the
-    // client and merely leaves most of it idle, which makes it unable to answer
-    // how much frame time terrain itself costs.  Give this one scene its own
-    // minimal application instead.
-    let scene_override = env::var("SCENE").ok();
-    let run_terrain_benchmark = scene_override
-        .as_deref()
-        .is_some_and(|scene| scene.eq_ignore_ascii_case("world_debug"))
-        || (scene_override.is_none() && config.scenes.startup.eq_ignore_ascii_case("world_debug"));
-    if run_terrain_benchmark {
-        scenes::world_debug_scene::run_terrain_benchmark(config, assets_dir);
-        return;
-    }
-
-    let dev_tools = config.dev_tools;
-    let diagnostics = config.diagnostics_enabled();
-
-    let mut app = App::new();
-    // read by the spawn path when it builds rim/sheen material variants
-    // (`SroMaterialVariants`)
-    let material_defaults = config.graphics.to_material_defaults();
-    let present_mode = config.window_settings.present_mode.to_present_mode();
-    let desired_maximum_frame_latency = config.window_settings.frame_latency();
-    let render = render_plugin(
-        &config.graphics,
-        config.gpu.as_ref().is_some_and(|gpu| gpu.gl),
-    );
-    // `graphics.anisotropy`: the default image sampler below and the ground
-    // tiles' own sampler, both built once when the renderer starts
-    let anisotropy = config.graphics.anisotropy.clamp();
-    assets::m::block_splat_material::TILE_ANISOTROPY
-        .store(anisotropy, std::sync::atomic::Ordering::Relaxed);
-    // `performance`: task pool size and pipelined rendering
-    let mut engine = DefaultPlugins.build().set(bevy::app::TaskPoolPlugin {
-        task_pool_options: config.performance.task_pool_options(),
-    });
-    if config.performance.pipelined_rendering
-        == plugins::config::performance::PipelinedRendering::Off
-    {
-        engine = engine.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>();
-    }
-    app.insert_resource(config)
-        // Read straight out of Media.pk2 before the app ticks: the gateway
-        // connect fires on the first frame, so the asset server would deliver
-        // these two files too late (#300).
-        .insert_resource(plugins::config::division::DivisionInfo::load_or_fallback())
-        .insert_resource(material_defaults)
-        .add_plugins((
-            SroAssetPlugin,
-            engine
-                // Nothing in the client reads gamepads, yet gilrs would poll
-                // every one each frame. (`GltfPlugin` is just as unused but
-                // cannot go the same way: with the `bevy_gltf` feature on,
-                // `PbrPlugin` registers a glTF extension handler into its
-                // resource at build and panics without it.)
-                .disable::<bevy::gilrs::GilrsPlugin>()
-                .set(AssetPlugin {
-                    file_path: (String::from(assets_dir.to_str().unwrap())),
-                    // Hot-reload is a development affordance, but the `file_watcher`
-                    // bevy feature is on in the workspace manifest, so without this
-                    // a shipped release also spawns a recursive filesystem watcher
-                    // over the whole assets tree and pays its notify traffic for a
-                    // directory the user never edits. Tie it to the build profile
-                    // instead of the feature.
-                    watch_for_changes_override: Some(cfg!(debug_assertions)),
-                    ..default()
-                })
-                .set(render)
-                .set(ImagePlugin {
-                    default_sampler: ImageSamplerDescriptor {
-                        min_filter: ImageFilterMode::Linear,
-                        mag_filter: ImageFilterMode::Linear,
-                        mipmap_filter: ImageFilterMode::Linear,
-                        address_mode_u: ImageAddressMode::Repeat,
-                        address_mode_v: ImageAddressMode::Repeat,
-                        address_mode_w: ImageAddressMode::Repeat,
-                        // needs all filters Linear (they are); mostly pays
-                        // off on grazing-angle ground/water once textures
-                        // carry mip chains
-                        anisotropy_clamp: anisotropy,
-                        ..default()
-                    },
-                })
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        // Both come from `window_settings` and both default to
-                        // what this shipped with (Immediate, and wgpu's own
-                        // swapchain depth). They live here rather than in the
-                        // window plugin's later apply because bevy reads
-                        // `desired_maximum_frame_latency` once, when it creates
-                        // the surface -- setting it afterwards is silently
-                        // ignored. See `config::window::PresentModeConfig`.
-                        present_mode,
-                        desired_maximum_frame_latency,
-                        ..default()
-                    }),
-                    ..default()
-                }),
-        ))
-        .init_state::<GameState>()
+/// Everything the client adds on top of the engine and the asset source: the
+/// game's own plugins, the measurement tier and the dev tooling. `main` and the
+/// whole-app start test (`app_start.rs`) both call it, so the test starts the
+/// plugin set the player gets.
+fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
+    app.init_state::<GameState>()
         .register_type::<GameState>()
         .init_state::<AppMode>()
         .add_plugins((
@@ -511,6 +386,141 @@ fn main() {
     // `graphics.dynamic_resolution`. After the diagnostics tier: it adds the
     // pipeline timings it reads only when that tier did not.
     app.add_plugins(plugins::dynamic_resolution::DynamicResolutionPlugin);
+}
+
+fn main() {
+    let working_dir = env::current_dir().unwrap();
+    let mut assets_dir = working_dir.clone();
+    assets_dir.push("assets");
+    println!("assets dir: {}", assets_dir.display());
+
+    // Loaded before the App is built: plugin registration below is decided by
+    // config values (`dev_tools`, network), and NetworkPlugin reads the
+    // resource during Plugin::build.
+    // Read before the config, because the saved Graphics Preset row decides
+    // which preset layer goes *under* config.yaml while it is parsed.
+    let saved_options = plugins::settings::persistence::read_user_settings();
+    let mut config = plugins::config::ClientConfig::load(
+        saved_options
+            .as_ref()
+            .and_then(|options| options.video.preset_override),
+    );
+    // The options window's saved graphics rows outrank config.yaml (as the
+    // original's options file does), and some are read only while the app is
+    // built (the sampler, the sheen materials): lay them over it now, not on
+    // the first frame.
+    if let Some(options) = &saved_options {
+        plugins::options_video::overlay_saved_rows(&options.video.graphic1, &mut config);
+    }
+
+    // Headless net-check mode: drive the full network roundtrip with no window
+    // and dump packets, then exit. Reuses the net stack minus rendering/scenes.
+    if env::var("NETCHECK").is_ok() {
+        netcheck::run_headless(config);
+        return;
+    }
+
+    // `world_debug` is a renderer-floor benchmark, not a normal game scene.
+    // Starting it through SceneManagerPlugin still registers the rest of the
+    // client and merely leaves most of it idle, which makes it unable to answer
+    // how much frame time terrain itself costs.  Give this one scene its own
+    // minimal application instead.
+    let scene_override = env::var("SCENE").ok();
+    let run_terrain_benchmark = scene_override
+        .as_deref()
+        .is_some_and(|scene| scene.eq_ignore_ascii_case("world_debug"))
+        || (scene_override.is_none() && config.scenes.startup.eq_ignore_ascii_case("world_debug"));
+    if run_terrain_benchmark {
+        scenes::world_debug_scene::run_terrain_benchmark(config, assets_dir);
+        return;
+    }
+
+    let dev_tools = config.dev_tools;
+    let diagnostics = config.diagnostics_enabled();
+
+    let mut app = App::new();
+    // read by the spawn path when it builds rim/sheen material variants
+    // (`SroMaterialVariants`)
+    let material_defaults = config.graphics.to_material_defaults();
+    let present_mode = config.window_settings.present_mode.to_present_mode();
+    let desired_maximum_frame_latency = config.window_settings.frame_latency();
+    let render = render_plugin(
+        &config.graphics,
+        config.gpu.as_ref().is_some_and(|gpu| gpu.gl),
+    );
+    // `graphics.anisotropy`: the default image sampler below and the ground
+    // tiles' own sampler, both built once when the renderer starts
+    let anisotropy = config.graphics.anisotropy.clamp();
+    assets::m::block_splat_material::TILE_ANISOTROPY
+        .store(anisotropy, std::sync::atomic::Ordering::Relaxed);
+    // `performance`: task pool size and pipelined rendering
+    let mut engine = DefaultPlugins.build().set(bevy::app::TaskPoolPlugin {
+        task_pool_options: config.performance.task_pool_options(),
+    });
+    if config.performance.pipelined_rendering
+        == plugins::config::performance::PipelinedRendering::Off
+    {
+        engine = engine.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>();
+    }
+    app.insert_resource(config)
+        // Read straight out of Media.pk2 before the app ticks: the gateway
+        // connect fires on the first frame, so the asset server would deliver
+        // these two files too late (#300).
+        .insert_resource(plugins::config::division::DivisionInfo::load_or_fallback())
+        .insert_resource(material_defaults)
+        .add_plugins((
+            SroAssetPlugin,
+            engine
+                // Nothing in the client reads gamepads, yet gilrs would poll
+                // every one each frame. (`GltfPlugin` is just as unused but
+                // cannot go the same way: with the `bevy_gltf` feature on,
+                // `PbrPlugin` registers a glTF extension handler into its
+                // resource at build and panics without it.)
+                .disable::<bevy::gilrs::GilrsPlugin>()
+                .set(AssetPlugin {
+                    file_path: (String::from(assets_dir.to_str().unwrap())),
+                    // Hot-reload is a development affordance, but the `file_watcher`
+                    // bevy feature is on in the workspace manifest, so without this
+                    // a shipped release also spawns a recursive filesystem watcher
+                    // over the whole assets tree and pays its notify traffic for a
+                    // directory the user never edits. Tie it to the build profile
+                    // instead of the feature.
+                    watch_for_changes_override: Some(cfg!(debug_assertions)),
+                    ..default()
+                })
+                .set(render)
+                .set(ImagePlugin {
+                    default_sampler: ImageSamplerDescriptor {
+                        min_filter: ImageFilterMode::Linear,
+                        mag_filter: ImageFilterMode::Linear,
+                        mipmap_filter: ImageFilterMode::Linear,
+                        address_mode_u: ImageAddressMode::Repeat,
+                        address_mode_v: ImageAddressMode::Repeat,
+                        address_mode_w: ImageAddressMode::Repeat,
+                        // needs all filters Linear (they are); mostly pays
+                        // off on grazing-angle ground/water once textures
+                        // carry mip chains
+                        anisotropy_clamp: anisotropy,
+                        ..default()
+                    },
+                })
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        // Both come from `window_settings` and both default to
+                        // what this shipped with (Immediate, and wgpu's own
+                        // swapchain depth). They live here rather than in the
+                        // window plugin's later apply because bevy reads
+                        // `desired_maximum_frame_latency` once, when it creates
+                        // the surface -- setting it afterwards is silently
+                        // ignored. See `config::window::PresentModeConfig`.
+                        present_mode,
+                        desired_maximum_frame_latency,
+                        ..default()
+                    }),
+                    ..default()
+                }),
+        ));
+    add_client_plugins(&mut app, dev_tools, diagnostics);
 
     app.run();
 }
