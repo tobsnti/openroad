@@ -283,7 +283,7 @@ impl RefData {
 
     /// The country of characterdata row `ref_id`: 0 China, 1 Europe.
     pub fn country(&self, ref_id: u32) -> Option<u8> {
-        Some(self.row(ref_id)?.country())
+        self.row(ref_id)?.country()?.try_into().ok()
     }
 
     /// The rows of one itemdata table, read like a characterdata table.
