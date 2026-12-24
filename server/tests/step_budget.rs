@@ -10,12 +10,15 @@
 //! [`Budget::p99_us`], and never fails the test.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, MovementRequest};
+use packets::region::is_dungeon;
 use packets::Packet;
 use server::refdata::RefData;
 use server::store::{login, Character, MemoryStore, Position};
@@ -38,7 +41,6 @@ fn regions(first: u16, columns: u16, rows: u16) -> Vec<u16> {
 struct Load {
     world: World,
     sessions: Vec<SessionId>,
-    monsters: usize,
     /// Where characters and monsters stand at first, dealt out in turn.
     regions: Vec<u16>,
     /// How many regions to the east of its own a character walks to.
@@ -81,6 +83,7 @@ static COUNTING: Counting = Counting;
 /// The count is the process's, so one test steps at a time.
 static ALONE: Mutex<()> = Mutex::new(());
 
+/// With so many HP that no monster kills it while the test runs.
 fn character(name: &str, region: u16) -> Character {
     let new = level_10(name);
     let position = Position {
@@ -88,7 +91,12 @@ fn character(name: &str, region: u16) -> Character {
         z: 969.0,
         ..new.position
     };
-    Character { position, ..new }
+    let hp = 1_000_000_000;
+    Character {
+        position,
+        hp,
+        ..new
+    }
 }
 
 /// A player's model (type ids 1/1) and a monster's (1/2/1) with their walk and
@@ -143,6 +151,17 @@ impl Load {
     /// A world with `characters` in the game and no monsters yet. A login takes
     /// tens of milliseconds, so a test logs them in once.
     fn new(characters: usize, regions: Vec<u16>, east: u16) -> Self {
+        Self::later(0, refdata(), characters, regions, east)
+    }
+
+    /// The same with the nests of `refdata`, which had `age` steps to fill up.
+    fn later(
+        age: usize,
+        refdata: RefData,
+        characters: usize,
+        regions: Vec<u16>,
+        east: u16,
+    ) -> Self {
         let mut store = MemoryStore::default();
         for n in 0..characters {
             let user = format!("u{n}");
@@ -150,7 +169,8 @@ impl Load {
             store.add_account(&user, &user, vec![character(&format!("P{n}"), home)]);
         }
         let store = Arc::new(store);
-        let mut world = World::seeded(store.clone(), refdata(), 1);
+        let mut world = World::seeded(store.clone(), refdata, 1);
+        (0..age).for_each(|_| world.step());
         let enter = |n| enter(&mut world, &store, n);
         let sessions = (0..characters).map(enter).collect();
         // As on a server: the step gives its orders and does not do them.
@@ -158,7 +178,6 @@ impl Load {
         Load {
             world,
             sessions,
-            monsters: 0,
             regions,
             east,
             chance: fastrand::Rng::with_seed(2),
@@ -178,7 +197,6 @@ impl Load {
             let placed = self.world.place_monster(1933, at);
             placed.expect("1933 is a monster model");
         }
-        self.monsters += monsters;
     }
 
     /// Takes `steps` steps and holds what each cost against `budget`.
@@ -207,7 +225,7 @@ impl Load {
         eprintln!(
             "step_budget: {steps} steps, {} characters, {} monsters",
             self.sessions.len(),
-            self.monsters
+            self.world.monsters().count()
         );
         let (p99_us, _) = spread("wall clock us", times);
         if p99_us > budget.p99_us {
@@ -284,6 +302,34 @@ fn the_step_of_the_whole_world_stays_within_its_budget() {
         p99_us: 3_300,
     };
     load.check(900, &every_nest_full);
+}
+
+/// The same characters among the monsters of the user's data
+/// (OPENROAD_TEXTDATA_DIR), five minutes after the start, when its nests are
+/// full. Up to six monsters are after each of them.
+#[test]
+#[ignore = "needs the user's data: OPENROAD_TEXTDATA_DIR=<textdata> cargo test -p server --test step_budget -- --ignored"]
+fn the_step_among_the_users_monsters_stays_within_its_budget() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let textdata = std::env::var("OPENROAD_TEXTDATA_DIR").expect("OPENROAD_TEXTDATA_DIR");
+    let refdata = RefData::load(Path::new(&textdata)).expect("the textdata loads");
+    let regions = refdata.nests.iter().map(|nest| nest.position.region);
+    let regions: BTreeSet<u16> = regions.filter(|region| !is_dungeon(*region)).collect();
+    let regions = regions.into_iter().collect();
+    let mut load = Load::later(9_000, refdata, 1_000, regions, 1);
+    // They come all at once and wake the whole world.
+    let arriving = Budget {
+        allocations: (13_763, 14_518), // measured 11,469 and 12,098
+        frames: (22_778, 23_690),      // measured 18,981 and 19,741
+        p99_us: 3_300,
+    };
+    load.check(900, &arriving);
+    let settled = Budget {
+        allocations: (1_356, 2_164), // measured 1,130 and 1,803
+        frames: (1_757, 1_956),      // measured 1,464 and 1,630
+        p99_us: 3_300,
+    };
+    load.check(900, &settled);
 }
 
 /// Monsters with no character near cost nothing: with 200,000 of them the
