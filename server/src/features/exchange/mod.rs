@@ -14,6 +14,8 @@
 
 mod deal;
 mod invite;
+#[cfg(test)]
+mod properties;
 mod state;
 #[cfg(test)]
 mod tests;
