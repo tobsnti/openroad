@@ -193,6 +193,8 @@ r.persist::<Guilds>("guild", &[include_str!("migrations/0001_guilds.sql")]);
   and `Record::add_rows` names the rows of one guild, those of its members included.
 - That is all. The rows go into the change set of the action, next to those of the characters. So
   a guild is founded exactly if its founder paid for it.
+- The tables, their rows and `Persist` stand in the module's `tables.rs`. It is the only file of a
+  module that may read the store, and the ratchet `direkte_store_aufrufe` keeps it so.
 - The tables belong to the module. They may refer to the core's (`REFERENCES characters`), and
   the core and the other modules do not know them. The files stand in its folder. One that was
   applied to a database is never edited, or the server does not start on it: a change is a new

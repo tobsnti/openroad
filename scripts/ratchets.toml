@@ -124,13 +124,14 @@ herkunft = "PLAN M2.2 (darf nicht steigen); ADR 0015 Nr. 3"
 pflanze = { datei = "server/src/world.rs", zeile = "    pub logout: Option<u8>," }
 
 # Reads and writes past the storage thread. They would see the store as it was
-# some actions ago, or change it behind the world's back (ADR 0018).
+# some actions ago, or change it behind the world's back (ADR 0018). A module's
+# `tables.rs` reads what it keeps when the server starts.
 [[ratsche]]
 name = "direkte_store_aufrufe"
 gruppe = "server"
 glob = "server/src/**/*.rs"
 regex = '\bstore(?:\(\))?\.(?:read|write|account|characters|storage)\('
-ohne = ["server/src/persist/mod.rs", "server/src/persist/tables.rs", "server/src/store.rs", "server/src/pg_store.rs"]
+ohne = ["server/src/persist/*.rs", "server/src/features/*/tables.rs", "server/src/store.rs", "server/src/pg_store.rs"]
 grenze = 0
 ziel = 0
 herkunft = "C-BESCHLUSS E-07 Abnahme; PLAN M2.11"
