@@ -76,7 +76,7 @@ fn an_action_is_one_change_set() {
     };
     let mut rows: Vec<&str> = changes.iter().map(|c| c.table.name).collect();
     rows.sort();
-    assert_eq!(rows, ["characters", "counters", "items"]);
+    assert_eq!(rows, ["characters", "counters", "counters", "items"]);
     for order in orders {
         order.run(&*disk.0).unwrap();
     }
@@ -120,7 +120,7 @@ fn an_item_keeps_its_serial_number() {
     disk.work_off(&mut world);
     let stored = disk.0.characters(AccountId(2)).unwrap().remove(0);
     assert_eq!(stored.bag, world.player(bela).unwrap().character.bag);
-    assert_eq!(Counters::read(&*disk.0).unwrap().item, 3);
+    assert_eq!(Counters::read(&*disk.0).unwrap().last("item"), 3);
 }
 
 /// What goes from the bag into the storage is in one of the two at any time,

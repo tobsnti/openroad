@@ -2,6 +2,8 @@
 //! storage. Each kind of row is written and read here and nowhere else, its
 //! values in the order of its table's columns.
 
+use std::collections::BTreeMap;
+
 use super::rows::{Reader, Row, Rows, Table, Value};
 use crate::store::{AccountId, Character, Item, Position, Storage, Store, BAG_START};
 
@@ -88,53 +90,65 @@ const STORAGE: u8 = 2;
 pub static COUNTERS: Table = Table {
     name: "counters",
     key: 1,
-    columns: &["change_set", "account", "character", "item"],
+    columns: &["name", "last"],
     unique: &[],
 };
 
-/// What has been given out so far, one row. Every change set moves the first
-/// on by one, so a set that is missing or a second server on the same store
-/// is found out by the next set.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Counters {
-    /// The number of the last change set.
-    pub change_set: u64,
-    /// The last account's id, the last character's and the last item's serial
-    /// number.
-    pub account: u32,
-    pub character: u32,
-    pub item: u64,
-}
+/// The last number given out of each kind, by its name. Every change set moves
+/// that of the change sets on by one, so a set that is missing or a second
+/// server on the same store is found out by the next set.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Counters(BTreeMap<String, u64>);
+
+pub const CHANGE_SET: &str = "change_set";
+const ACCOUNT: &str = "account";
+const CHARACTER: &str = "character";
+const ITEM: &str = "item";
 
 impl Counters {
-    pub fn row(&self) -> Row {
-        vec![
-            self.change_set.into(),
-            self.account.into(),
-            self.character.into(),
-            self.item.into(),
-        ]
+    pub fn read(store: &(impl Store + ?Sized)) -> Result<Counters, String> {
+        let mut counters = Counters::default();
+        for row in store.read(&COUNTERS, &[])? {
+            let mut row = Reader::new(&COUNTERS, &row);
+            counters.0.insert(row.take()?, row.take()?);
+        }
+        Ok(counters)
     }
 
-    pub fn read(store: &(impl Store + ?Sized)) -> Result<Counters, String> {
-        let rows = store.read(&COUNTERS, &[])?;
-        let [row] = &rows[..] else {
-            return Err(format!("counters has {} rows, not one", rows.len()));
-        };
-        let mut row = Reader::new(&COUNTERS, row);
-        Ok(Counters {
-            change_set: row.take()?,
-            account: row.take()?,
-            character: row.take()?,
-            item: row.take()?,
-        })
+    pub fn add_rows(&self, rows: &mut Rows) {
+        for (name, last) in &self.0 {
+            rows.add(&COUNTERS, vec![name.as_str().into(), (*last).into()]);
+        }
+    }
+
+    /// 0 if none was given out yet.
+    pub fn last(&self, name: &str) -> u64 {
+        self.0.get(name).copied().unwrap_or(0)
+    }
+
+    pub fn next(&mut self, name: &str) -> u64 {
+        let next = self.last(name) + 1;
+        self.0.insert(name.to_owned(), next);
+        next
+    }
+
+    pub fn next_account(&mut self) -> AccountId {
+        AccountId(self.next_id(ACCOUNT))
+    }
+
+    pub fn next_character(&mut self) -> u32 {
+        self.next_id(CHARACTER)
+    }
+
+    fn next_id(&mut self, name: &str) -> u32 {
+        let id = u32::try_from(self.next(name));
+        id.expect("the game stays far below 2^32")
     }
 
     /// Gives those of `items` that are new their serial numbers.
     pub fn number<'a>(&mut self, items: impl IntoIterator<Item = &'a mut Item>) {
         for item in items.into_iter().filter(|item| item.serial == 0) {
-            self.item += 1;
-            item.serial = self.item;
+            item.serial = self.next(ITEM);
         }
     }
 }

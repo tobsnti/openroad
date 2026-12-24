@@ -61,10 +61,15 @@ outgoing hold per action and a way to keep later frames waiting.
    disconnect, through the same order. They change all the time and are no reason
    to write; any other change of the character takes them along.
 7. **A test store.** A store interface with an in-memory implementation stays for
-   tests; `--ephemeral` is for the test bench only. Both implementations keep the
-   same rows and pass the same tests (`server/tests/pg_store.rs`).
+   tests and the test bench. Both implementations keep the same rows and pass the
+   same tests (`server/tests/pg_store.rs`). The server runs on the one in memory
+   when `DATABASE_URL` is not set, which replaces the `--ephemeral` of ADR 0013, and
+   warns at the start that nothing will outlive it.
 8. **Item log.** Item movements that cross characters (a trade) are appended to
    an append-only table in the same transaction as the action.
+9. **One server per database.** A server holds a lock on its database as long as it
+   is connected. The next one waits for it, 5 s at most, before it reads anything:
+   one that was killed may have left its last transaction running there.
 
 ## Alternatives
 

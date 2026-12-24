@@ -12,6 +12,7 @@ use bytes::Bytes;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyCharacter, LobbyItem};
 use packets::login::{LoginRequest, LoginResponse};
 use packets::Packet;
+use postgres::{Config, NoTls};
 use serde_json::{json, Value};
 use server::refdata::RefData;
 
@@ -72,6 +73,7 @@ fn start_with(name: &str, fixture: &Path, textdata: Option<&Path>, env: &[(&str,
         .env("OPENROAD_TEXTDATA_DIR", textdata.unwrap_or(&own))
         .env("BENCH_GATEWAY", "127.0.0.1:0")
         .env("BENCH_AGENT", "127.0.0.1:0")
+        .env_remove("DATABASE_URL")
         .envs(env.iter().copied())
         .stderr(Stdio::piped())
         .spawn()
@@ -390,6 +392,97 @@ fn an_unknown_worn_item_ends_the_server_with_its_key() {
     let stderr = ended_by("unknown-item", &wrong);
     let key = "charakter.ausruestung[0].codename ITEM_NOWHERE";
     assert!(stderr.contains(key), "{stderr}");
+}
+
+/// Without a database the log says at once that nothing will outlive the
+/// server.
+#[test]
+fn a_server_without_a_database_warns_that_it_is_ephemeral() {
+    let fixture = fixture_file("ephemeral", &bench_fixture());
+    let mut server = start("ephemeral", &fixture, None);
+    let stderr = BufReader::new(server.child.stderr.take().unwrap());
+    let mut lines = stderr.lines().map(Result::unwrap);
+    let line = |l: &String| l.starts_with("WARNING: ephemeral: ") || l.starts_with("gateway on ");
+    let line = lines.find(line).unwrap();
+    assert!(line.starts_with("WARNING: ephemeral: "), "{line}");
+    let _ = std::fs::remove_file(fixture);
+}
+
+/// A database it cannot use ends the server rather than having it play on in
+/// memory, and its message keeps the password to itself.
+#[test]
+fn a_database_it_cannot_use_ends_the_server() {
+    let unreachable = "postgres://somebody:s3cret@127.0.0.1:1/none";
+    for url in [unreachable, "postgres//somebody:s3cret@", ""] {
+        let env = [("DATABASE_URL", url)];
+        let stderr = ended_with("no-database", &bench_fixture(), &env);
+        assert!(stderr.contains("openroad-server: DATABASE_URL"), "{stderr}");
+        assert!(!stderr.contains("s3cret"), "{stderr}");
+    }
+}
+
+/// With a database the server makes its tables there, and the next one goes on
+/// where the last one was killed. The log says which database it is, and
+/// never the password.
+#[test]
+#[ignore = "needs a database: make gate db"]
+fn a_database_keeps_the_accounts_over_a_kill() {
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL names the database");
+    let config: Config = url.parse().unwrap();
+    let mut database = config.connect(NoTls).unwrap();
+    let schema = format!("bench_test_{}", std::process::id());
+    database
+        .batch_execute(&format!("CREATE SCHEMA {schema}"))
+        .unwrap();
+    let url = format!("{url}?options=-csearch_path%3D{schema}");
+    let fixture = fixture_file("database", &bench_fixture());
+    let enter = || {
+        let server = start_with("database", &fixture, None, &[("DATABASE_URL", &url)]);
+        let ready = event(&server.events, "ready");
+        let token = token(address(&ready, "gateway"), "test", "test");
+        let client = enter_agent(address(&ready, "agent"), token, "test");
+        (server, client)
+    };
+    let killed = |mut server: Server| {
+        server.child.kill().unwrap();
+        let mut log = String::new();
+        let mut stderr = server.child.stderr.take().unwrap();
+        std::io::Read::read_to_string(&mut stderr, &mut log).unwrap();
+        log
+    };
+
+    let (server, mut client) = enter();
+    assert_eq!(lobby(&mut client)[0].level, 10);
+    let join = CharacterJoinRequest {
+        character_name: "Gilgamesh".to_owned(),
+    };
+    client.send(0x7001, &bytes(Packet::CharacterJoinRequest(join)), false);
+    while client.recv().0 != 0x3020 {}
+    client.send(0x3012, &[], false);
+    let joined = event(&server.events, "player.joined");
+    let grant = format!("grant-exp {} 23500", joined["uid"]);
+    assert_eq!(admin(&server.admin, &grant)["level"], 11);
+    let level = format!("SELECT level FROM {schema}.characters WHERE name = 'Gilgamesh'");
+    let started = Instant::now();
+    while database.query_one(&level, &[]).unwrap().get::<_, i16>(0) != 11 {
+        assert!(started.elapsed() < Duration::from_secs(10), "it is written");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let first = killed(server);
+
+    let (server, mut client) = enter();
+    assert_eq!(lobby(&mut client)[0].level, 11);
+    let second = killed(server);
+    let there = "BENCH_FIXTURE konto: the account test exists and stays as it is";
+    assert!(second.contains(there) && !first.contains(there), "{second}");
+    let password = String::from_utf8_lossy(config.get_password().unwrap());
+    for log in [first, second] {
+        assert!(log.contains("store: PostgreSQL, database "), "{log}");
+        assert!(!log.contains(&*password), "{log}");
+    }
+    let _ = std::fs::remove_file(fixture);
+    let drop = format!("DROP SCHEMA {schema} CASCADE");
+    database.batch_execute(&drop).unwrap();
 }
 
 /// The bench's own fixture: its monsters stand where it says, and both of its

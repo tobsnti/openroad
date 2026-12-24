@@ -12,7 +12,7 @@ use bytes::Bytes;
 use postgres::{Client, Config, NoTls};
 use server::grant_exp;
 use server::persist::rows::{Change, Rows};
-use server::persist::tables::{self, Counters};
+use server::persist::tables::{self, Counters, CHANGE_SET};
 use server::persist::Order;
 use server::pg_store::PgStore;
 use server::runtime::{self, Running};
@@ -56,6 +56,20 @@ impl Scratch {
             .batch_execute(&format!("CREATE SCHEMA {schema}"))
             .unwrap();
         Scratch { admin, schema }
+    }
+
+    /// Waits until the database has the change set `number`.
+    fn wait_for_change_set(&mut self, number: u64) {
+        let last = format!(
+            "SELECT last FROM {}.counters WHERE name = 'change_set'",
+            self.schema
+        );
+        let started = Instant::now();
+        let number = i64::try_from(number).unwrap();
+        while self.admin.query_one(&last, &[]).unwrap().get::<_, i64>(0) < number {
+            assert!(started.elapsed() < Duration::from_secs(30), "it writes");
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn open(&self) -> PgStore {
@@ -143,6 +157,12 @@ const TWINS: [&str; 2] = ["Ada", "Bela"];
 
 type AnyStore = Arc<dyn Store + Send + Sync>;
 
+/// An account with the password `secret` and an empty storage; `None` if there
+/// is one of that name.
+fn seed(store: &dyn Store, name: &str, characters: &[Character]) -> Option<AccountId> {
+    seed_account(store, name, "secret", characters, Storage::default()).unwrap()
+}
+
 /// What every store has to do. Each check gets an empty one.
 const CONTRACT: [fn(AnyStore); 5] = [
     it_reads_back_what_the_seed_put_in,
@@ -176,11 +196,16 @@ fn it_reads_back_what_the_seed_put_in(store: AnyStore) {
     kiro.masteries.clear();
     kiro.bag = vec![item(5, 14, 11, 1)];
     let both = [hero(), kiro];
-    let admin = seed_account(&*store, "admin", "secret", &both).unwrap();
-    let again = seed_account(&*store, "admin", "other", &[]).unwrap();
-    assert_eq!(again, admin);
+    let stored = Storage {
+        gold: 1000,
+        items: vec![item(6, 0, 4, 20), item(7, 149, 3637, 1)],
+    };
+    let admin = seed_account(&*store, "admin", "secret", &both, stored.clone()).unwrap();
+    let admin = admin.expect("a new account");
+    let again = seed(&*store, "admin", &[]);
+    assert_eq!(again, None);
     assert_eq!(store.characters(admin).unwrap(), both);
-    assert_eq!(store.storage(admin).unwrap(), Storage::default());
+    assert_eq!(store.storage(admin).unwrap(), stored);
     assert_eq!(login(&*store, "admin", "secret"), Some(admin));
     assert_eq!(login(&*store, "admin", "other"), None);
     assert_eq!(store.account("nobody").unwrap(), None);
@@ -199,7 +224,7 @@ fn changes(account: AccountId, before: &[Character], after: &[Character]) -> Vec
 
 /// One row that is not as the change set expects it undoes the rest.
 fn it_writes_a_change_set_whole_or_not_at_all(store: AnyStore) {
-    let admin = seed_account(&*store, "admin", "secret", &[hero()]).unwrap();
+    let admin = seed(&*store, "admin", &[hero()]).unwrap();
     let mut moved = hero();
     moved.position.x = 1119.0;
     moved.returned_from = None;
@@ -234,7 +259,7 @@ fn it_writes_a_change_set_whole_or_not_at_all(store: AnyStore) {
 /// that change hands or places in one change set are neither.
 fn it_has_an_item_once_and_one_in_a_slot(store: AnyStore) {
     let both = [hero(), named("Kiro")];
-    let account = seed_account(&*store, "both", "", &both).unwrap();
+    let account = seed(&*store, "both", &both).unwrap();
     let stored = store.characters(account).unwrap();
     let [hero, kiro] = [stored[0].clone(), stored[1].clone()];
     let becomes = |before: &[&Character], after: &[&Character]| {
@@ -268,7 +293,7 @@ fn it_has_an_item_once_and_one_in_a_slot(store: AnyStore) {
 
 /// What a session did is in the store when it has ended.
 fn it_has_a_character_as_it_left(store: AnyStore) {
-    let account = seed_account(&*store, "Hero", "", &[hero()]).unwrap();
+    let account = seed(&*store, "Hero", &[hero()]).unwrap();
     let (mut world, entered) = world_with(store.clone(), &["Hero"]);
     let (session, uid) = entered[0];
     grant_exp(&mut world, uid, 5).unwrap();
@@ -282,7 +307,7 @@ fn it_has_a_character_as_it_left(store: AnyStore) {
 /// second ends at its first change set.
 fn it_refuses_a_second_world(store: AnyStore) {
     for name in TWINS {
-        seed_account(&*store, name, "", &[named(name)]).unwrap();
+        seed(&*store, name, &[named(name)]);
     }
     let [one, other] = TWINS.map(|name| {
         let (mut world, entered) = world_with(store.clone(), &[name]);
@@ -299,78 +324,77 @@ fn it_refuses_a_second_world(store: AnyStore) {
     assert!(run(other).is_err());
 }
 
-/// Opening an up-to-date schema applies nothing.
+/// Opening an up-to-date schema applies nothing. A migration that is not what
+/// was applied once stops the start.
 #[test]
 #[ignore = "needs a database: make gate db"]
-fn opening_twice_changes_nothing() {
+fn a_migration_is_applied_once_and_never_edited() {
     let mut scratch = Scratch::new();
-    let admin = seed_account(&scratch.open(), "admin", "secret", &[hero()]).unwrap();
+    let admin = seed(&scratch.open(), "admin", &[hero()]).unwrap();
     let count = format!("SELECT count(*) FROM {}.schema_migrations", scratch.schema);
     let applied: i64 = scratch.admin.query_one(&count, &[]).unwrap().get(0);
     let again = scratch.open();
     assert_eq!(again.characters(admin).unwrap(), [hero()]);
     let now: i64 = scratch.admin.query_one(&count, &[]).unwrap().get(0);
     assert_eq!(now, applied);
+    drop(again);
+
+    let edit = format!(
+        "UPDATE {}.schema_migrations SET sha256 = ''",
+        scratch.schema
+    );
+    scratch.admin.batch_execute(&edit).unwrap();
+    let why = PgStore::open(&config(&scratch.schema)).err();
+    let why = why.expect("the migration is another one");
+    assert!(why.contains("migration core 1 was edited"), "{why}");
 }
 
 /// The schema a child process is to work on.
 const SCHEMA: &str = "OPENROAD_TEST_SCHEMA";
 
-/// Lets `child`, a test of this file that never ends, work on the schema in a
-/// process of its own and kills it in the middle, five times. After each time
-/// `check` is told how many change sets the store has had.
-fn kill_at_work(scratch: &mut Scratch, store: &PgStore, child: &str, mut check: impl FnMut(u64)) {
-    let wait_for = |count: u64| {
-        let started = Instant::now();
-        while change_sets(store) < count {
-            assert!(started.elapsed() < Duration::from_secs(30), "it writes");
-            thread::sleep(Duration::from_millis(1));
-        }
-    };
+/// Lets `child`, a test of this file that never ends, work on the schema that
+/// `store` filled, in a process of its own, and kills it in the middle, five
+/// times. The next server, here the one that looks, comes at once: `check` gets
+/// its store and how many change sets that has had since it was filled.
+fn kill_at_work(scratch: &mut Scratch, store: PgStore, child: &str, check: impl Fn(&PgStore, u64)) {
+    let filled = change_sets(&store);
+    drop(store);
+    let mut before = filled;
     for round in 1..=5 {
-        let before = change_sets(store);
         let mut server = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", child, "--ignored"])
             .env(SCHEMA, &scratch.schema)
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        wait_for(before + 1);
+        scratch.wait_for_change_set(before + 1);
         let started = Instant::now();
-        wait_for(before + 300 * round);
+        scratch.wait_for_change_set(before + 300 * round);
         let took = started.elapsed();
         server.kill().unwrap();
         server.wait().unwrap();
-        // The database may still be at the last change set it was sent.
-        let connected = "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1";
-        let mut connected = || -> i64 {
-            let row = scratch.admin.query_one(connected, &[&scratch.schema]);
-            row.unwrap().get(0)
-        };
-        while connected() > 0 {
-            thread::sleep(Duration::from_millis(1));
-        }
-        let written = change_sets(store);
-        check(written);
+
+        let store = scratch.open();
+        let written = change_sets(&store);
+        check(&store, written - filled);
         let rate = 300.0 * round as f64 / took.as_secs_f64();
         eprintln!(
             "round {round}: killed after {} change sets, {rate:.0} a second",
             written - before
         );
+        before = written;
     }
 }
 
 fn change_sets(store: &PgStore) -> u64 {
-    Counters::read(store).unwrap().change_set
+    Counters::read(store).unwrap().last(CHANGE_SET)
 }
 
 /// The twins in the game on the schema a child process is told, and its server.
 /// `None` when this is no child process.
 fn child_server() -> Option<(Running, [(SessionId, u32); 2])> {
     let schema = std::env::var(SCHEMA).ok()?;
-    let mut config = config(&schema);
-    config.application_name(&schema);
-    let store = PgStore::open(&config).expect("the store opens");
+    let store = PgStore::open(&config(&schema)).expect("the store opens");
     let (world, entered) = world_with(Arc::new(store), &TWINS);
     let server = runtime::start(common::loopback(), world, |_, _| {}, |_| {}).unwrap();
     Some((server, entered.try_into().expect("both came in")))
@@ -389,24 +413,33 @@ fn a_killed_server_leaves_whole_actions() {
             exp: 0,
             ..empty_handed(name)
         };
-        seed_account(&store, name, "", &[twin]).unwrap()
+        seed(&store, name, &[twin]).unwrap()
     });
-    let seeded = change_sets(&store);
-    kill_at_work(
-        &mut scratch,
-        &store,
-        "the_server_that_is_killed",
-        |written| {
-            let [ada, bela] = twins.map(|twin| store.characters(twin).unwrap().remove(0));
-            assert_eq!(ada.exp, written - seeded);
-            let alike = Character {
-                id: ada.id,
-                name: ada.name.clone(),
-                ..bela
-            };
-            assert_eq!(ada, alike);
-        },
-    );
+    let whole = |store: &PgStore, actions: u64| {
+        let [ada, bela] = twins.map(|twin| store.characters(twin).unwrap().remove(0));
+        assert_eq!(ada.exp, actions);
+        let alike = Character {
+            id: ada.id,
+            name: ada.name.clone(),
+            ..bela
+        };
+        assert_eq!(ada, alike);
+    };
+    kill_at_work(&mut scratch, store, "the_server_that_is_killed", whole);
+}
+
+/// One server works on a database. A second one is told so and does not start,
+/// before it could give out an id twice.
+#[test]
+#[ignore = "needs a database: make gate db"]
+fn a_second_server_does_not_start() {
+    let scratch = Scratch::new();
+    let first = scratch.open();
+    let second = PgStore::open(&config(&scratch.schema));
+    let why = second.err().expect("the first one works on it");
+    assert!(why.starts_with("another server works on"), "{why}");
+    drop(first);
+    scratch.open();
 }
 
 /// What [`a_killed_server_leaves_whole_actions`] kills: a server that gives
@@ -449,25 +482,20 @@ fn a_killed_server_leaves_whole_trades() {
             bag,
             ..empty_handed(name)
         };
-        seed_account(&store, name, "", &[twin]).unwrap()
+        seed(&store, name, &[twin]).unwrap()
     });
-    let seeded = change_sets(&store);
-    kill_at_work(
-        &mut scratch,
-        &store,
-        "the_traders_that_are_killed",
-        |written| {
-            let held = twins.map(|twin| {
-                let twin = store.characters(twin).unwrap().remove(0);
-                (twin.bag, twin.gold)
-            });
-            let expected = match (written - seeded) % 2 {
-                0 => [(vec![POTIONS], 1000), (Vec::new(), 1000)],
-                _ => [(Vec::new(), 900), (vec![POTIONS], 1100)],
-            };
-            assert_eq!(held, expected);
-        },
-    );
+    let whole = |store: &PgStore, trades: u64| {
+        let held = twins.map(|twin| {
+            let twin = store.characters(twin).unwrap().remove(0);
+            (twin.bag, twin.gold)
+        });
+        let expected = match trades % 2 {
+            0 => [(vec![POTIONS], 1000), (Vec::new(), 1000)],
+            _ => [(Vec::new(), 900), (vec![POTIONS], 1100)],
+        };
+        assert_eq!(held, expected);
+    };
+    kill_at_work(&mut scratch, store, "the_traders_that_are_killed", whole);
 }
 
 /// What [`a_killed_server_leaves_whole_trades`] kills: a server on which the

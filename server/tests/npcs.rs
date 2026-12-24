@@ -22,7 +22,7 @@ use packets::agent::storage::{parse_storage_items, StorageDataRequest};
 use packets::region::{sector, REGION_SIZE};
 use packets::Packet;
 use server::refdata::RefData;
-use server::store::{login, Character, Item, MemoryStore, Position, Storage};
+use server::store::{login, seed_account, Character, Item, MemoryStore, Position, Storage};
 use server::tick::STEPS_PER_SECOND;
 use server::walk::Point;
 use server::world::{Event, Phase, SessionId, World};
@@ -899,15 +899,14 @@ fn storage_items(refdata: &mut RefData) {
 fn the_storage_is_opened_once_at_the_warehouse() {
     let mut refdata = refdata();
     storage_items(&mut refdata);
-    let mut store = MemoryStore::default();
-    let account = store.add_account("a", "a", vec![level_10("Hero")]);
+    let store = Arc::new(MemoryStore::default());
     let one = |slot, ref_id| Item::new(slot, ref_id, 1);
     let stored = Storage {
         gold: 1234,
         items: vec![one(0, 5914), one(1, 71), one(2, 46560), one(3, 7488)],
     };
-    store.set_storage(account, stored);
-    let store = Arc::new(store);
+    let hero = [level_10("Hero")];
+    seed_account(&*store, "a", "a", &hero, stored).expect("the store takes it");
     let mut shard = (World::seeded(store.clone(), refdata, 19), store);
     let (s, _) = enter(&mut shard);
     let world = &mut shard.0;
