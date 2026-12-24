@@ -260,7 +260,7 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
             life_state: 1,
             unk: 0,
             motion_state: 0,
-            body_state: 0,
+            body_state: world.body_state(uid),
             walk_speed: p.walk_speed,
             run_speed: p.run_speed,
             hwan_speed: 100.0,

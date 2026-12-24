@@ -9,8 +9,8 @@
 //! target's parry plus the level lead, kept between 10 and 90, and strays to
 //! either side by the least of three draws, so it seldom strays far. The
 //! target's absorption divides that attack and its defence takes off; the
-//! attack's share, the passive skills' 'dru', a critical, the level lead and
-//! the STR balance multiply what is left. Every step stays in single
+//! attack's share, the passive skills' 'dru', a critical, the berserk, the level
+//! lead and the STR balance multiply what is left. Every step stays in single
 //! precision, as in the original.
 //!
 //! A target with a BR blocks with that chance, drawn as a critical is: after
@@ -53,6 +53,8 @@ pub(crate) struct Hitter {
     pub bonus: f32,
     /// The chance of a critical ([`comes_up`]).
     pub critical: i32,
+    /// It hits twice as hard and the hit is marked [F OpenVSRO, e404152d5].
+    pub berserk: bool,
 }
 
 /// What a target sets against a hit.
@@ -85,7 +87,12 @@ impl From<MonsterRef> for Guard {
 /// Its chance of a critical is the CHR of its items if the attack's 'att'
 /// kind has 4 (the melee and the bow basic attacks; the staff's and the
 /// wand's have not), 0 otherwise.
-pub(crate) fn hitter(c: &Character, skill: &AttackSkill, refdata: &RefData) -> Hitter {
+pub(crate) fn hitter(
+    c: &Character,
+    berserk: bool,
+    skill: &AttackSkill,
+    refdata: &RefData,
+) -> Hitter {
     let stats = (c.strength, c.intellect);
     let v = values::of(c.level, stats, &c.masteries, &c.equipment, refdata);
     let chance = if skill.critical { v.critical } else { 0 };
@@ -104,6 +111,7 @@ pub(crate) fn hitter(c: &Character, skill: &AttackSkill, refdata: &RefData) -> H
         percent: f32::from(skill.percent),
         bonus: refdata.passive_bonus(&c.skills),
         critical: i32::from(chance),
+        berserk,
     }
 }
 
@@ -154,11 +162,14 @@ pub(crate) fn roll(
         let amount = hit(h, guard, critical, rng);
         *hp = hp.saturating_sub(amount);
         dealt += amount;
-        let kind = if critical {
+        let mut kind = if critical {
             DamageValue::KIND_CRITICAL
         } else {
             DamageValue::KIND_NORMAL
         };
+        if h.berserk {
+            kind |= DamageValue::BERSERK;
+        }
         let value = DamageValue { kind, amount };
         hits.push(SkillPartDamage {
             killing_blow: *hp == 0,
@@ -179,6 +190,7 @@ pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitte
         percent: f32::from(skill.percent),
         bonus: 0.0,
         critical: if skill.critical { monster.critical } else { 0 },
+        berserk: false,
     }
 }
 
@@ -234,6 +246,9 @@ fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
     x = h.percent * x / 100.0;
     x *= 1.0 + h.bonus / 100.0;
     if critical {
+        x *= 2.0;
+    }
+    if h.berserk {
         x *= 2.0;
     }
     x *= 1.0 + lead;
@@ -358,6 +373,7 @@ mod tests {
             percent: f32::from(percent),
             bonus: f32::from(bonus),
             critical: 0,
+            berserk: false,
         };
         let (guard, mut rng) = (Guard::from(monster(id)), Rng::with_seed(7));
         (0..n).map(move |_| super::hit(&h, &guard, critical, &mut rng))
@@ -515,7 +531,7 @@ mod tests {
             ..character("Hero", 969.0, 1419.0)
         };
         let refdata = RefData::default();
-        let attack = |skill: &AttackSkill| hitter(&c, skill, &refdata).attack;
+        let attack = |skill: &AttackSkill| hitter(&c, false, skill, &refdata).attack;
         let plain = attack(&AttackSkill::default());
         let adds = AttackSkill {
             adds: (15.0, 18.0),

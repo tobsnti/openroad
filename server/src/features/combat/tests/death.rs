@@ -2,13 +2,14 @@
 //! in-process (studio decision 0028 E8, E9).
 
 use bytes::Bytes;
+use packets::agent::entity_spawn::parse_single_spawn;
 use packets::agent::ingame::{
     ActionCommand, ActionTarget, CharacterStatsUpdate, GetUpRequest, MovementRequest,
-    ObjectActionRequest,
+    ObjectActionRequest, BODY_STATE_UNTOUCHABLE,
 };
 
 use crate::features::combat::api::kill;
-use crate::features::testing::{character, frames, opcodes, send, shard, steps};
+use crate::features::testing::{character, frames, opcodes, send, shard, steps, teleport};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{Event, Phase, Reason, SessionId, World};
@@ -87,10 +88,11 @@ fn a_death_keeps_where_the_character_died() {
 /// Option 1 of the death window teleports Hero to Jangan's gate with HP and
 /// MP at the maxima its client is told (0x303D). Once the client has loaded
 /// the world, Hero lives (life state 1) and is untouchable (body state 2)
-/// for 6.2 s, 186 steps.
+/// for 6.2 s, 186 steps. A client that comes into sight of it meanwhile is shown
+/// it so (0x3015).
 #[test]
 fn the_death_window_returns_to_the_return_point_untouchable() {
-    let (mut world, a, _, hero) = entered();
+    let (mut world, a, b, hero) = entered();
     kill(&mut world, hero);
     frames(&mut world, a);
     send(&mut world, a, GetUpRequest { option: 1 });
@@ -110,6 +112,14 @@ fn the_death_window_returns_to_the_return_point_untouchable() {
     assert_eq!((c.hp, c.mp), (values.max_hp, values.max_mp));
     let risen = [(0x30BF, of(uid, &[0, 1])), (0x30BF, of(uid, &[4, 2]))];
     assert_eq!(arrived[arrived.len() - 2..], risen);
+
+    teleport(&mut world, b, 979.0, 1419.0);
+    let shown = frames(&mut world, b).into_iter();
+    let record = shown.filter(|f| f.0 == 0x3015).last().expect("Hero").1;
+    let tables = world.refdata().spawn_tables();
+    let (shown, _) = parse_single_spawn(&record, &tables).unwrap();
+    assert_eq!(shown.unique_id, uid);
+    assert_eq!(shown.state.unwrap().body_state, BODY_STATE_UNTOUCHABLE);
 
     let states = |world: &mut World| {
         let frames = frames(world, a).into_iter();

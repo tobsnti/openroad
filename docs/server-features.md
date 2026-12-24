@@ -99,7 +99,8 @@ r.dimension("logout", |world, uid| {
 A character has one occupation at a time: a trade, a stall, an NPC, a market search. Each
 is another module's, so each registers `occupation` with its own values and gives 0 while
 the character is not busy with it. Whether somebody else is busy a handler asks with
-`world.occupation(uid)`.
+`world.occupation(uid)`. The state of its body, such as untouchable, is given the same way as
+`body` and asked with `world.body_state(uid)`; whoever sees the character is shown it.
 
 What the client is told depends on the opcode alone (`server/data/msgfilter_antwort.tsv`):
 nothing, a code, or what the module says that handles the request

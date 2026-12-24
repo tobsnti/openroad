@@ -468,10 +468,23 @@ impl World {
     /// What the character `uid` is busy with: the `occupation` of
     /// `server/data/msgfilter.tsv` that a module gives it, 0 for none.
     pub fn occupation(&self, uid: u32) -> u8 {
+        self.dimension("occupation", uid)
+    }
+
+    /// The state the body of the character `uid` is in, such as untouchable:
+    /// the `body` that a module gives it, 0 for none. For the sight, which shows
+    /// it, and for what follows from it.
+    pub fn body_state(&self, uid: u32) -> u8 {
+        self.dimension("body", uid)
+    }
+
+    /// What the modules give the character `uid` for a dimension of which it has
+    /// one value at a time, 0 for none.
+    fn dimension(&self, name: &str, uid: u32) -> u8 {
         let registrar = self.registrar();
         let dimensions = registrar.dimensions.iter();
-        let occupations = dimensions.filter(|(name, _)| *name == "occupation");
-        let mut values = occupations.map(|(_, value)| value(self, uid));
+        let given = dimensions.filter(|(of, _)| *of == name);
+        let mut values = given.map(|(_, value)| value(self, uid));
         values.find(|value| *value != 0).unwrap_or(0)
     }
 

@@ -29,7 +29,8 @@ use std::collections::{BTreeMap, HashMap};
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
     ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, PerEntityDamage, SkillEnd,
-    BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_SOURCE_DAMAGE, LIFE_STATE_DEAD, STATE_KIND_LIFE,
+    BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, LIFE_STATE_DEAD,
+    STATE_KIND_LIFE,
 };
 use packets::Packet;
 
@@ -499,7 +500,8 @@ pub(super) fn seeing_both(world: &World, uid: u32, monster: u32) -> Vec<SessionI
 /// deal together.
 fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (DamageContent, u32) {
     let player = world.player(uid).expect("an attacker is a player");
-    let hitter = damage::hitter(&player.character, skill, world.refdata());
+    let berserk = world.body_state(uid) == BODY_STATE_BERSERK;
+    let hitter = damage::hitter(&player.character, berserk, skill, world.refdata());
     let monster = world.monster(target).expect("it is there to be hit");
     let row = world.refdata().monster(monster.ref_id);
     let guard = row.expect("a placed monster has its row").into();
