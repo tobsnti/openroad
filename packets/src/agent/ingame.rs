@@ -2963,18 +2963,14 @@ impl From<BuffRemainTime> for Bytes {
 ///   1.188 client through the proxy chain documented in
 ///   `capture-orig/STATE.md` (`dump/S1-alchemy`, `dump/S2-progress`,
 ///   2026-09-29). Every one of those seven is `04`.
-/// - `2` walk — **[U]**, two one-byte `02` frames in two other `c2s/0x704f.log`
-///   copies whose capture session is not documented. The value agrees with
-///   [`MOTION_STATE_WALK`], which is what makes it credible rather than the
-///   frame alone.
-/// - `3` run — **[U]**, it appears in **no** frame in any dump tree on this
-///   machine. It is here because it is the other half of the same gait pair
-///   and matches [`MOTION_STATE_RUN`]; a capture of one walk/run toggle in
-///   the "running" direction settles it.
+/// - `2` walk and `3` run — **[F OpenVSRO, e404152d5]**, whose server takes them
+///   as [`MOTION_STATE_WALK`] and [`MOTION_STATE_RUN`]. Two one-byte `02` frames
+///   are in two other `c2s/0x704f.log` copies whose capture session is not
+///   documented; `03` is in no frame in any dump tree on this machine.
 ///
 /// One byte total: there is no sub-command and no target. A toggle carries no
-/// state because the server owns it — the client asks, the server answers with
-/// the posture/movement push it already sends.
+/// state because the server owns it — the client asks, and the server tells
+/// whoever sees the character with [`EntityStateUpdate`].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, Default, PartialEq)]
 pub struct CharacterActionRequest {
     pub action: u8,
