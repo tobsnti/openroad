@@ -547,7 +547,7 @@ impl World {
     /// Ends an action: what it changed of the characters goes to the store as
     /// one change set ([`crate::persist`]).
     fn settle(&mut self) {
-        self.saving.settle(&self.players);
+        self.saving.settle(&mut self.players);
         for answer in self.saving.work_off() {
             answer(self);
             self.settle();
@@ -941,6 +941,19 @@ impl World {
     pub(crate) fn player_mut(&mut self, uid: u32) -> Option<&mut Player> {
         self.saving.touch(uid);
         self.players.get_mut(&uid)
+    }
+
+    /// The storage of the account that plays the character `uid`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "0x7034 op 2 and 3 are next"))]
+    pub(crate) fn storage(&self, uid: u32) -> Option<&Storage> {
+        self.saving.storage(self.players.get(&uid)?.session)
+    }
+
+    /// The one way to change a storage. What changed of it goes into the same
+    /// change set as what the action changed of characters.
+    #[cfg_attr(not(test), expect(dead_code, reason = "0x7034 op 2 and 3 are next"))]
+    pub(crate) fn storage_mut(&mut self, uid: u32) -> Option<&mut Storage> {
+        self.saving.storage_mut(self.players.get(&uid)?.session)
     }
 
     pub(crate) fn add_player(&mut self, uid: u32, player: Player) {

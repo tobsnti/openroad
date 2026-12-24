@@ -108,11 +108,7 @@ mod tests {
     use crate::store::MemoryStore;
 
     fn item(ref_id: u32) -> Item {
-        Item {
-            slot: 13,
-            ref_id,
-            count: 1,
-        }
+        Item::new(13, ref_id, 1)
     }
 
     /// A flute written as a stack, as it once was, is named with its class.

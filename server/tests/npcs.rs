@@ -30,7 +30,7 @@ use sro_textdata::characterdata::CharacterData;
 use sro_textdata::spawn::SpawnTables;
 
 mod common;
-use common::level_10;
+use common::{level_10, unnumbered};
 
 const REGION: u16 = 25000;
 
@@ -799,11 +799,7 @@ fn carrying() -> (World, Arc<MemoryStore>) {
         values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
         refdata.add_items(&row(160, &values));
     }
-    let stack = |slot, ref_id, count| Item {
-        slot,
-        ref_id,
-        count,
-    };
+    let stack = |slot, ref_id, count| Item::new(slot, ref_id, count);
     let hero = Character {
         bag: vec![stack(13, 4, 2), stack(14, 10382, 5), stack(15, 5914, 1)],
         ..level_10("Hero")
@@ -905,11 +901,7 @@ fn the_storage_is_opened_once_at_the_warehouse() {
     storage_items(&mut refdata);
     let mut store = MemoryStore::default();
     let account = store.add_account("a", "a", vec![level_10("Hero")]);
-    let one = |slot, ref_id| Item {
-        slot,
-        ref_id,
-        count: 1,
-    };
+    let one = |slot, ref_id| Item::new(slot, ref_id, 1);
     let stored = Storage {
         gold: 1234,
         items: vec![one(0, 5914), one(1, 71), one(2, 46560), one(3, 7488)],
@@ -1016,11 +1008,7 @@ fn potion_seller() -> RefData {
 #[test]
 fn a_potion_is_bought_and_a_second_without_the_gold_is_refused() {
     let mut store = MemoryStore::default();
-    let one_potion = Item {
-        slot: 13,
-        ref_id: 11,
-        count: 1,
-    };
+    let one_potion = Item::new(13, 11, 1);
     let buyer = Character {
         gold: 100,
         bag: vec![one_potion],
@@ -1147,13 +1135,9 @@ fn a_bought_pet_scroll_is_carried_through_a_teleport_and_a_new_login() {
         npc_unique_id: seller,
     });
     send(world, s, Packet::InventoryOperationRequest(buy));
-    let bought = Item {
-        slot: 13,
-        ref_id: 7488,
-        count: 1,
-    };
+    let bought = Item::new(13, 7488, 1);
     let buyer = &world.player(hero).unwrap().character;
-    assert_eq!((buyer.gold, &buyer.bag), (0, &vec![bought]));
+    assert_eq!((buyer.gold, unnumbered(&buyer.bag)), (0, vec![bought]));
 
     let here = buyer.position;
     assert!(server::start_teleport(world, hero, here));
@@ -1181,5 +1165,5 @@ fn a_bought_pet_scroll_is_carried_through_a_teleport_and_a_new_login() {
     world.disconnect(s);
     let (_, again) = enter(&mut shard);
     let bag = &shard.0.player(again).unwrap().character.bag;
-    assert_eq!(bag, &vec![bought]);
+    assert_eq!(unnumbered(bag), [bought]);
 }

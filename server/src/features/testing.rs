@@ -13,7 +13,7 @@ use super::npc::api::start_teleport;
 use crate::persist::ask_account;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
-use crate::store::{Character, MemoryStore, Position};
+use crate::store::{Character, Item, MemoryStore, Position};
 use crate::world::{SessionId, World};
 
 /// The region the characters stand in.
@@ -189,6 +189,12 @@ pub(crate) fn wire(packet: impl Into<Packet>) -> (u16, Vec<u8>) {
 
 pub(crate) fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
     frames.iter().map(|f| f.0).collect()
+}
+
+/// `items` without their serial numbers: what they are, not which.
+pub(crate) fn unnumbered(items: &[Item]) -> Vec<Item> {
+    let items = items.iter();
+    items.map(|item| Item { serial: 0, ..*item }).collect()
 }
 
 /// `n` steps go by.

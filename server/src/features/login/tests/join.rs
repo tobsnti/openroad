@@ -11,7 +11,7 @@ use packets::agent::prelude::LobbyItem;
 
 use super::{hero, listed};
 use crate::features::testing::{
-    choosing, empty_shard, frames, join, loading, model_row, opcodes, wire,
+    choosing, empty_shard, frames, join, loading, model_row, opcodes, unnumbered, wire,
 };
 use crate::refdata::RefData;
 use crate::store::{Character, Item, BAG_START};
@@ -118,7 +118,7 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
 fn a_character_wears_its_items_in_the_lobby_and_in_its_record() {
     let worn = Character {
         equipment: vec![Item::one(6, SWORD), Item::one(1, ARMOUR)],
-        avatar: vec![(0, FLAG)],
+        avatar: vec![Item::one(0, FLAG)],
         ..hero()
     };
     let (world, _, out) = sent(items(), worn);
@@ -153,11 +153,7 @@ fn a_character_wears_its_items_in_the_lobby_and_in_its_record() {
 /// in its slot, with no rent and its count.
 #[test]
 fn a_character_carries_its_bag_in_its_record() {
-    let potions = Item {
-        slot: BAG_START,
-        ref_id: POTION,
-        count: 50,
-    };
+    let potions = Item::new(BAG_START, POTION, 50);
     let carrying = Character {
         equipment: vec![Item::one(6, SWORD)],
         bag: vec![potions],
@@ -216,14 +212,12 @@ fn every_class_of_item_goes_into_the_record() {
         refdata.add_items(&item_row(*ref_id, *tid, [0, 0]));
     }
     let bag = classes.iter().map(|(ref_id, ..)| *ref_id).chain([46551]);
-    let bag = (BAG_START..).zip(bag).map(|(slot, ref_id)| Item {
-        slot,
-        ref_id,
-        count: 5,
-    });
+    let bag = (BAG_START..)
+        .zip(bag)
+        .map(|(slot, ref_id)| Item::new(slot, ref_id, 5));
     let carrying = Character {
         equipment: vec![Item::one(6, SWORD), Item::one(7, 46560)],
-        avatar: vec![(0, FLAG), (1, 23273)],
+        avatar: vec![Item::one(0, FLAG), Item::one(1, 23273)],
         bag: bag.collect(),
         ..hero()
     };
@@ -243,10 +237,8 @@ fn every_class_of_item_goes_into_the_record() {
     world.receive(s, 0x3012, Bytes::new());
     let (_, player) = world.players().next().expect("the character");
     let kept = &player.character;
-    assert_eq!(
-        (&kept.equipment, &kept.avatar, &kept.bag),
-        (&carrying.equipment, &carrying.avatar, &carrying.bag)
-    );
+    let kept = [&kept.equipment, &kept.avatar, &kept.bag].map(|items| unnumbered(items));
+    assert_eq!(kept, [carrying.equipment, carrying.avatar, carrying.bag]);
 }
 
 #[test]

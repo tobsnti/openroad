@@ -11,7 +11,7 @@
 //! milliseconds by design, so [`verify`] belongs on a gateway connection's
 //! thread, never in a step and never on the storage thread.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
 
 use argon2::password_hash::{PasswordHash, SaltString};
@@ -67,10 +67,10 @@ pub struct Character {
     /// server has none of these.
     pub returned_from: Option<Position>,
     pub died_at: Option<Position>,
-    /// The items the character wears, in the inventory slots 0 to 12. The
-    /// avatar items it wears: avatar slot and ref; nothing moves them yet.
+    /// The items the character wears, in the inventory slots 0 to 12, and the
+    /// avatar items it wears, in the avatar slots; nothing moves these yet.
     pub equipment: Vec<Item>,
-    pub avatar: Vec<(u8, u32)>,
+    pub avatar: Vec<Item>,
     /// What the bag holds.
     pub bag: Vec<Item>,
 }
@@ -84,6 +84,10 @@ pub const BAG_START: u8 = 13;
 /// stack holds (1 for an item that does not stack).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Item {
+    /// The number that tells it from every other item there ever was. It keeps
+    /// it wherever it goes: `Item { slot, ..item }`. A new item has 0, until
+    /// the action that made it ends or the store takes it in.
+    pub serial: u64,
     pub slot: u8,
     pub ref_id: u32,
     pub count: u16,
@@ -102,13 +106,25 @@ pub struct Storage {
 pub const STORAGE_SIZE: u8 = 150;
 
 impl Item {
-    /// A single piece of `ref_id` in `slot`.
-    pub fn one(slot: u8, ref_id: u32) -> Item {
+    /// A new item.
+    pub fn new(slot: u8, ref_id: u32, count: u16) -> Item {
         Item {
+            serial: 0,
             slot,
             ref_id,
-            count: 1,
+            count,
         }
+    }
+
+    /// A single piece of `ref_id` in `slot`.
+    pub fn one(slot: u8, ref_id: u32) -> Item {
+        Item::new(slot, ref_id, 1)
+    }
+
+    /// Takes `count` off the stack. They are a new item, in `slot`.
+    pub fn split(&mut self, slot: u8, count: u16) -> Item {
+        self.count -= count;
+        Item::new(slot, self.ref_id, count)
     }
 }
 
@@ -158,6 +174,12 @@ impl Character {
     pub fn free_slots(&self) -> impl Iterator<Item = u8> + '_ {
         let bag = BAG_START..self.inventory_size;
         bag.filter(|slot| self.bag.iter().all(|item| item.slot != *slot))
+    }
+
+    /// Whatever it wears and carries.
+    pub(crate) fn items_mut(&mut self) -> impl Iterator<Item = &mut Item> {
+        let worn = self.equipment.iter_mut().chain(&mut self.avatar);
+        worn.chain(&mut self.bag)
     }
 
     /// All of it but its place, HP and MP, which change all the time: what is
@@ -214,8 +236,8 @@ impl Character {
     /// The worn avatar items, in slot order, each with plus 0.
     pub fn shown_avatar(&self) -> Vec<(u32, u8)> {
         let mut worn = self.avatar.clone();
-        worn.sort_unstable();
-        worn.into_iter().map(|(_, ref_id)| (ref_id, 0)).collect()
+        worn.sort_unstable_by_key(|item| item.slot);
+        worn.into_iter().map(|item| (item.ref_id, 0)).collect()
     }
 }
 
@@ -244,16 +266,17 @@ impl From<Position> for SpawnPosition {
 /// What keeps the rows. An error is final: a server whose store failed ends
 /// ([`crate::persist::stop`]).
 pub trait Store {
-    /// The rows of `table`, only those whose column holds a value if `only`
-    /// names one, in the order of their keys.
+    /// The rows of `table` that hold these values in these columns, in the
+    /// order of their keys.
     fn read(
         &self,
         table: &'static Table,
-        only: Option<(&'static str, &Value)>,
+        only: &[(&'static str, Value)],
     ) -> Result<Vec<Row>, String>;
 
     /// Makes `changes` in one go. Each must find its row as it was before, or
-    /// no row where one is new. On an error nothing of it was written.
+    /// no row where one is new, and what a table wants to be unique has to be
+    /// so once all are made. On an error nothing of it was written.
     fn write(&self, changes: &[Change]) -> Result<(), String>;
 
     /// The account `username` names, with its password hash (PHC string).
@@ -273,8 +296,9 @@ pub trait Store {
 }
 
 /// The admin seed: the account `username` with `password` and its characters,
-/// each of which gets the next id, unless an account of that name exists
-/// already. Its id either way.
+/// unless an account of that name exists already. Each character gets the next
+/// id and each of its items the next serial number. The account's id either
+/// way.
 pub fn seed_account(
     store: &dyn Store,
     username: &str,
@@ -292,10 +316,12 @@ pub fn seed_account(
     tables::add_storage(&mut rows, account, &Storage::default());
     for character in characters {
         counters.character += 1;
-        let character = Character {
+        let mut character = Character {
             id: counters.character,
             ..character.clone()
         };
+        character.items_mut().for_each(|item| item.serial = 0);
+        counters.number(character.items_mut());
         tables::add_character(&mut rows, account, &character);
     }
     write_alone(store, Rows::default().changes_to(rows), counters)?;
@@ -372,12 +398,13 @@ impl MemoryStore {
     }
 
     /// Fills the storage of `account`, as the bench does from its fixture.
-    pub fn set_storage(&mut self, account: AccountId, storage: Storage) {
+    pub fn set_storage(&mut self, account: AccountId, mut storage: Storage) {
         let (mut before, mut after) = (Rows::default(), Rows::default());
         let was = self.storage(account).expect("the account has a storage");
+        let mut counters = Counters::read(self).expect("the store has its counters");
+        counters.number(&mut storage.items);
         tables::add_storage(&mut before, account, &was);
         tables::add_storage(&mut after, account, &storage);
-        let counters = Counters::read(self).expect("the store has its counters");
         write_alone(self, before.changes_to(after), counters).expect("the storage was read above");
     }
 
@@ -390,22 +417,16 @@ impl Store for MemoryStore {
     fn read(
         &self,
         table: &'static Table,
-        only: Option<(&'static str, &Value)>,
+        only: &[(&'static str, Value)],
     ) -> Result<Vec<Row>, String> {
-        let at = |column| table.columns.iter().position(|c| *c == column);
-        let only = match only {
-            Some((column, value)) => {
-                let at = at(column).ok_or(format!("{} has no column {column}", table.name))?;
-                Some((at, value))
-            }
-            None => None,
-        };
+        let at = only.iter().map(|(column, _)| table.position(column));
+        let at: Vec<usize> = at.collect::<Result<_, _>>()?;
         let tables = self.tables();
         let rows = tables
             .get(table.name)
             .into_iter()
             .flat_map(BTreeMap::values);
-        let wanted = |row: &&Row| only.is_none_or(|(at, value)| row[at] == *value);
+        let wanted = |row: &&Row| at.iter().zip(only).all(|(at, (_, v))| row[*at] == *v);
         Ok(rows.filter(wanted).cloned().collect())
     }
 
@@ -431,9 +452,32 @@ impl Store for MemoryStore {
                 }
             }
         }
+        for change in changes {
+            check_unique(change.table, &written[change.table.name])?;
+        }
         *tables = written;
         Ok(())
     }
+}
+
+/// An error if two of `rows` agree in what `table` wants to be unique.
+fn check_unique(table: &Table, rows: &BTreeMap<Row, Row>) -> Result<(), String> {
+    if table.unique.is_empty() {
+        return Ok(());
+    }
+    let at = table.unique.iter().map(|column| table.position(column));
+    let at: Vec<usize> = at.collect::<Result<_, _>>()?;
+    let mut seen = BTreeSet::new();
+    for row in rows.values() {
+        let values: Vec<&Value> = at.iter().map(|at| &row[*at]).collect();
+        if !seen.insert(values) {
+            let (name, unique) = (table.name, table.unique);
+            return Err(format!(
+                "{name}: {row:?} shares its {unique:?} with another"
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ use packets::Packet;
 use server::gateway::Gateway;
 use server::refdata::RefData;
 use server::runtime::{Config, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE, PER_ADDRESS};
-use server::store::{Character, Position, Store};
+use server::store::{Character, Item, Position, Store};
 use server::transport::{Inbound, Transport};
 use server::world::{Phase, SessionId, World};
 use sro_net::blowfish::Blowfish;
@@ -300,6 +300,12 @@ pub fn level_10(name: &str) -> Character {
         mp: 1000,
         ..Character::new(name, 1907, 0x22, at)
     }
+}
+
+/// `items` without their serial numbers: what they are, not which.
+pub fn unnumbered(items: &[Item]) -> Vec<Item> {
+    let items = items.iter();
+    items.map(|item| Item { serial: 0, ..*item }).collect()
 }
 
 /// A world on `store`, whose accounts are named like their characters, with

@@ -9,6 +9,7 @@ pub static ACCOUNTS: Table = Table {
     name: "accounts",
     key: 1,
     columns: &["id", "username", "password_hash"],
+    unique: &["username"],
 };
 
 pub static CHARACTERS: Table = Table {
@@ -47,42 +48,48 @@ pub static CHARACTERS: Table = Table {
         "died_y",
         "died_z",
     ],
+    unique: &["name"],
 };
 
 pub static MASTERIES: Table = Table {
     name: "masteries",
     key: 2,
     columns: &["character_id", "mastery_id", "level"],
+    unique: &[],
 };
 
 pub static SKILLS: Table = Table {
     name: "skills",
     key: 2,
     columns: &["character_id", "skill_id"],
-};
-
-pub static CHARACTER_ITEMS: Table = Table {
-    name: "character_items",
-    key: 3,
-    columns: &["character_id", "avatar", "slot", "ref_id", "count"],
+    unique: &[],
 };
 
 pub static STORAGES: Table = Table {
     name: "storages",
     key: 1,
     columns: &["account_id", "gold"],
+    unique: &[],
 };
 
-pub static STORAGE_ITEMS: Table = Table {
-    name: "storage_items",
-    key: 2,
-    columns: &["account_id", "slot", "ref_id", "count"],
+pub static ITEMS: Table = Table {
+    name: "items",
+    key: 1,
+    columns: &["serial", "place", "owner", "slot", "ref_id", "count"],
+    unique: &["place", "owner", "slot"],
 };
+
+/// The places an item can be in: a character's inventory and avatar slots, and
+/// an account's storage.
+const INVENTORY: u8 = 0;
+const AVATAR: u8 = 1;
+const STORAGE: u8 = 2;
 
 pub static COUNTERS: Table = Table {
     name: "counters",
     key: 1,
-    columns: &["change_set", "account", "character"],
+    columns: &["change_set", "account", "character", "item"],
+    unique: &[],
 };
 
 /// What has been given out so far, one row. Every change set moves the first
@@ -92,9 +99,11 @@ pub static COUNTERS: Table = Table {
 pub struct Counters {
     /// The number of the last change set.
     pub change_set: u64,
-    /// The last account's id and the last character's.
+    /// The last account's id, the last character's and the last item's serial
+    /// number.
     pub account: u32,
     pub character: u32,
+    pub item: u64,
 }
 
 impl Counters {
@@ -103,11 +112,12 @@ impl Counters {
             self.change_set.into(),
             self.account.into(),
             self.character.into(),
+            self.item.into(),
         ]
     }
 
     pub fn read(store: &(impl Store + ?Sized)) -> Result<Counters, String> {
-        let rows = store.read(&COUNTERS, None)?;
+        let rows = store.read(&COUNTERS, &[])?;
         let [row] = &rows[..] else {
             return Err(format!("counters has {} rows, not one", rows.len()));
         };
@@ -116,7 +126,16 @@ impl Counters {
             change_set: row.take()?,
             account: row.take()?,
             character: row.take()?,
+            item: row.take()?,
         })
+    }
+
+    /// Gives those of `items` that are new their serial numbers.
+    pub fn number<'a>(&mut self, items: impl IntoIterator<Item = &'a mut Item>) {
+        for item in items.into_iter().filter(|item| item.serial == 0) {
+            self.item += 1;
+            item.serial = self.item;
+        }
     }
 }
 
@@ -130,7 +149,7 @@ pub fn read_account(
     store: &(impl Store + ?Sized),
     username: &str,
 ) -> Result<Option<(AccountId, String)>, String> {
-    let named = store.read(&ACCOUNTS, Some(("username", &username.into())))?;
+    let named = store.read(&ACCOUNTS, &[("username", username.into())])?;
     let Some(row) = named.first() else {
         return Ok(None);
     };
@@ -145,7 +164,7 @@ struct Lists<'a> {
     masteries: &'a [(u32, u8)],
     skills: &'a [u32],
     equipment: &'a [Item],
-    avatar: &'a [(u8, u32)],
+    avatar: &'a [Item],
     bag: &'a [Item],
 }
 
@@ -238,8 +257,7 @@ fn character_row(account: AccountId, c: &Character) -> Row {
     row
 }
 
-/// The rows of the lists of character `id`, each avatar item with a count of
-/// one.
+/// The rows of the lists of character `id`.
 fn add_lists(rows: &mut Rows, id: u32, lists: Lists) {
     for (mastery, level) in lists.masteries {
         let row = vec![id.into(), (*mastery).into(), (*level).into()];
@@ -248,20 +266,47 @@ fn add_lists(rows: &mut Rows, id: u32, lists: Lists) {
     for skill in lists.skills {
         rows.add(&SKILLS, vec![id.into(), (*skill).into()]);
     }
-    let carried = lists.equipment.iter().chain(lists.bag);
-    let carried = carried.map(|item| (false, *item));
-    let avatar = lists.avatar.iter();
-    let avatar = avatar.map(|&(slot, ref_id)| (true, Item::one(slot, ref_id)));
-    for (avatar, item) in carried.chain(avatar) {
+    add_items(rows, (INVENTORY, id), lists.equipment);
+    add_items(rows, (INVENTORY, id), lists.bag);
+    add_items(rows, (AVATAR, id), lists.avatar);
+}
+
+/// The rows of the items in a place, which is its kind and its owner's id.
+fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
+    for item in items {
         let row = vec![
-            id.into(),
-            avatar.into(),
+            item.serial.into(),
+            place.into(),
+            owner.into(),
             item.slot.into(),
             item.ref_id.into(),
             item.count.into(),
         ];
-        rows.add(&CHARACTER_ITEMS, row);
+        rows.add(&ITEMS, row);
     }
+}
+
+/// The items in a place, by their slots.
+fn read_items(
+    store: &(impl Store + ?Sized),
+    (place, owner): (u8, u32),
+) -> Result<Vec<Item>, String> {
+    let there = [("place", place.into()), ("owner", owner.into())];
+    let mut items = Vec::new();
+    for row in store.read(&ITEMS, &there)? {
+        let mut row = Reader::new(&ITEMS, &row);
+        let serial = row.take()?;
+        let _place: u8 = row.take()?;
+        let _owner: u32 = row.take()?;
+        items.push(Item {
+            serial,
+            slot: row.take()?,
+            ref_id: row.take()?,
+            count: row.take()?,
+        });
+    }
+    items.sort_unstable_by_key(|item| item.slot);
+    Ok(items)
 }
 
 /// The characters of `account`, in the order they were made.
@@ -269,7 +314,7 @@ pub fn read_characters(
     store: &(impl Store + ?Sized),
     account: AccountId,
 ) -> Result<Vec<Character>, String> {
-    let rows = store.read(&CHARACTERS, Some(("account_id", &account.0.into())))?;
+    let rows = store.read(&CHARACTERS, &[("account_id", account.0.into())])?;
     rows.iter().map(|row| read_character(store, row)).collect()
 }
 
@@ -277,7 +322,7 @@ fn read_character(store: &(impl Store + ?Sized), row: &[Value]) -> Result<Charac
     let mut row = Reader::new(&CHARACTERS, row);
     let id: u32 = row.take()?;
     let _account: u32 = row.take()?;
-    let of_this = |table| store.read(table, Some(("character_id", &id.into())));
+    let of_this = |table| store.read(table, &[("character_id", id.into())]);
     let mut masteries = Vec::new();
     for row in of_this(&MASTERIES)? {
         let mut row = Reader::new(&MASTERIES, &row);
@@ -290,18 +335,9 @@ fn read_character(store: &(impl Store + ?Sized), row: &[Value]) -> Result<Charac
         let _character: u32 = row.take()?;
         skills.push(row.take()?);
     }
-    let (mut equipment, mut avatar, mut bag) = (Vec::new(), Vec::new(), Vec::new());
-    for row in of_this(&CHARACTER_ITEMS)? {
-        let mut row = Reader::new(&CHARACTER_ITEMS, &row);
-        let _character: u32 = row.take()?;
-        let of_avatar: bool = row.take()?;
-        let item = read_item(&mut row)?;
-        match of_avatar {
-            true => avatar.push((item.slot, item.ref_id)),
-            false if item.slot < BAG_START => equipment.push(item),
-            false => bag.push(item),
-        }
-    }
+    let carried = read_items(store, (INVENTORY, id))?;
+    let (equipment, bag) = carried.into_iter().partition(|item| item.slot < BAG_START);
+    let avatar = read_items(store, (AVATAR, id))?;
     Ok(Character {
         id,
         name: row.take()?,
@@ -337,45 +373,39 @@ fn read_character(store: &(impl Store + ?Sized), row: &[Value]) -> Result<Charac
     })
 }
 
-fn read_item(row: &mut Reader) -> Result<Item, String> {
-    Ok(Item {
-        slot: row.take()?,
-        ref_id: row.take()?,
-        count: row.take()?,
-    })
-}
-
-/// The rows of `account`'s storage: its gold, and its items from slot 0 on.
+/// The rows of `account`'s storage: its gold and its items.
 pub fn add_storage(rows: &mut Rows, account: AccountId, storage: &Storage) {
     rows.add(&STORAGES, vec![account.0.into(), storage.gold.into()]);
-    for item in &storage.items {
-        let row = vec![
-            account.0.into(),
-            item.slot.into(),
-            item.ref_id.into(),
-            item.count.into(),
-        ];
-        rows.add(&STORAGE_ITEMS, row);
-    }
+    add_items(rows, (STORAGE, account.0), &storage.items);
+}
+
+/// The rows of `account`'s storage `was`, and those of `now`, which it has
+/// become, as [`add_change`] has them of a character.
+pub fn add_storage_change(
+    (before, after): (&mut Rows, &mut Rows),
+    account: AccountId,
+    was: &Storage,
+    now: &Storage,
+) {
+    before.add(&STORAGES, vec![account.0.into(), was.gold.into()]);
+    after.add(&STORAGES, vec![account.0.into(), now.gold.into()]);
+    let (had, has) = differing(&was.items, &now.items);
+    add_items(before, (STORAGE, account.0), had);
+    add_items(after, (STORAGE, account.0), has);
 }
 
 /// The storage of `account`, which every account has from its beginning.
 pub fn read_storage(store: &(impl Store + ?Sized), account: AccountId) -> Result<Storage, String> {
-    let of_this = |table| store.read(table, Some(("account_id", &account.0.into())));
-    let rows = of_this(&STORAGES)?;
+    let rows = store.read(&STORAGES, &[("account_id", account.0.into())])?;
     let row = rows
         .first()
         .ok_or_else(|| format!("account {} has no storage", account.0))?;
     let mut row = Reader::new(&STORAGES, row);
     let _account: u32 = row.take()?;
-    let gold = row.take()?;
-    let mut items = Vec::new();
-    for row in of_this(&STORAGE_ITEMS)? {
-        let mut row = Reader::new(&STORAGE_ITEMS, &row);
-        let _account: u32 = row.take()?;
-        items.push(read_item(&mut row)?);
-    }
-    Ok(Storage { gold, items })
+    Ok(Storage {
+        gold: row.take()?,
+        items: read_items(store, (STORAGE, account.0))?,
+    })
 }
 
 /// A saved point's columns: its region and coordinates, region 0 for none, as

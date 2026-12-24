@@ -5,7 +5,7 @@ mod wearing;
 
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 
-use crate::features::testing::{character, frames, send, shard};
+use crate::features::testing::{character, frames, send, shard, unnumbered};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -70,11 +70,7 @@ const ITEMS: [(u32, [u32; 3], Columns); 15] = [
 ];
 
 fn item(slot: u8, ref_id: u32, count: u16) -> Item {
-    Item {
-        slot,
-        ref_id,
-        count,
-    }
+    Item::new(slot, ref_id, count)
 }
 
 /// Hero of level 10, whose model is a Chinese woman's, and Kiro beside her.
@@ -146,6 +142,6 @@ impl Scene {
         let c = &self.world.player(self.uid).unwrap().character;
         let mut items = [&c.equipment[..], &c.bag[..]].concat();
         items.sort_by_key(|item| item.slot);
-        items
+        unnumbered(&items)
     }
 }

@@ -23,20 +23,7 @@ use crate::store::Store;
 
 /// The migrations in order. A version once applied is never edited; a change
 /// is a new version.
-const MIGRATIONS: [(i32, &str); 6] = [
-    (
-        1,
-        include_str!("../migrations/0001_accounts_and_characters.sql"),
-    ),
-    (2, include_str!("../migrations/0002_items_and_storage.sql")),
-    (
-        3,
-        include_str!("../migrations/0003_skills_and_max_level.sql"),
-    ),
-    (4, include_str!("../migrations/0004_return_point.sql")),
-    (5, include_str!("../migrations/0005_saved_points.sql")),
-    (6, include_str!("../migrations/0006_change_sets.sql")),
-];
+const MIGRATIONS: [(i32, &str); 1] = [(1, include_str!("../migrations/0001_core.sql"))];
 
 pub struct PgStore {
     /// One connection, for the one thread that does the orders.
@@ -79,20 +66,22 @@ impl Store for PgStore {
     fn read(
         &self,
         table: &'static Table,
-        only: Option<(&'static str, &Value)>,
+        only: &[(&'static str, Value)],
     ) -> Result<Vec<Row>, String> {
         let mut connection = self.connection.lock().expect("no store user panicked");
-        let filter = only.map_or(String::new(), |(column, _)| format!("WHERE {column} = $1 "));
+        let filters = (1..).zip(only);
+        let filters = filters.map(|(at, (column, _))| format!("AND {column} = ${at} "));
+        let filters: String = filters.collect();
         let statement = connection.prepare(format!(
-            "SELECT {} FROM {} {filter}ORDER BY {}",
+            "SELECT {} FROM {} WHERE true {filters}ORDER BY {}",
             table.columns.join(", "),
             table.name,
             table.columns[..table.key].join(", ")
         ))?;
-        let value: Vec<&(dyn ToSql + Sync)> = only.iter().map(|(_, value)| *value as _).collect();
+        let values: Vec<&(dyn ToSql + Sync)> = only.iter().map(|(_, value)| value as _).collect();
         let rows = connection
             .client
-            .query(&statement, &value)
+            .query(&statement, &values)
             .map_err(reason)?;
         let read = |row: &postgres::Row| {
             let columns = 0..table.columns.len();

@@ -147,8 +147,13 @@ all its timers, or the end of one session with what `on_leave` does.
 
 - **What belongs together is done in one action.** A trade changes both characters in the
   same handler. Then the store never has one half of it, whenever the server dies.
-- An item goes from one character to another as a whole, `Item { slot, ..item }`, not as a
-  new one that looks the same.
+- An item has a serial number and keeps it wherever it goes: into another slot, to another
+  character, into the storage. So it goes as a whole, `Item { slot, ..item }`. A new one is
+  made with `Item::new`, and `item.split(slot, count)` takes some off a stack, which are a new
+  item too. New items get their numbers when the action ends. The store refuses an item that is
+  there twice and a second one in a slot, and then the server ends.
+- The storage of the account that plays a character is `world.storage(uid)`, and it is changed
+  through `world.storage_mut(uid)`.
 - A character's place, HP and MP are no reason to write. They go along with the next change
   that is, when the character leaves, and once a minute.
 - What is not a character's, such as a party, a countdown or an open question, ends with the

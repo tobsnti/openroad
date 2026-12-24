@@ -187,7 +187,7 @@ fn a_spawn_shows_the_items_the_character_wears() {
     store.add_account("a", "a", vec![character("Hero", REGION)]);
     let mut kiro = character("Kiro", REGION);
     kiro.equipment = vec![Item::one(6, 3632), Item::one(1, 3637)];
-    kiro.avatar = vec![(0, 5893)];
+    kiro.avatar = vec![Item::one(0, 5893)];
     store.add_account("b", "b", vec![kiro]);
     let store = Arc::new(store);
     let mut shard = (World::new(store.clone(), refdata()), store);

@@ -566,7 +566,7 @@ impl Store for Faulty {
     fn read(
         &self,
         table: &'static Table,
-        only: Option<(&'static str, &Value)>,
+        only: &[(&'static str, Value)],
     ) -> Result<Vec<Row>, String> {
         self.0.read(table, only)
     }

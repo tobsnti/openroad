@@ -444,10 +444,7 @@ fn character(
         hp: number(c, key, "hp")?,
         mp: number(c, key, "mp")?,
         masteries: masteries(c, key)?,
-        equipment: worn(c, key, "ausruestung", refdata, 0..=7)?
-            .into_iter()
-            .map(|(slot, ref_id)| Item::one(slot, ref_id))
-            .collect(),
+        equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,
         ..new
@@ -500,11 +497,7 @@ fn bag(c: &Value, key: &str, refdata: &RefData) -> Result<Vec<Item>, String> {
                 "BENCH_FIXTURE {at}.fach {index} is no free bag slot"
             ))?;
         let (ref_id, count) = held(entry, &at, refdata, false)?;
-        bag.push(Item {
-            slot,
-            ref_id,
-            count,
-        });
+        bag.push(Item::new(slot, ref_id, count));
     }
     Ok(bag)
 }
@@ -541,11 +534,7 @@ fn storage(
             ));
         }
         let (ref_id, count) = held(item, &at, refdata, true)?;
-        items.push(Item {
-            slot,
-            ref_id,
-            count,
-        });
+        items.push(Item::new(slot, ref_id, count));
     }
     let gold = number(entry, &key, "gold")?;
     Ok(Storage { gold, items })
@@ -598,18 +587,18 @@ fn worn(
     field: &str,
     refdata: &RefData,
     slots: RangeInclusive<u8>,
-) -> Result<Vec<(u8, u32)>, String> {
+) -> Result<Vec<Item>, String> {
     let Some(list) = c.get(field) else {
         return Ok(Vec::new());
     };
     let list = list
         .as_array()
         .ok_or(format!("BENCH_FIXTURE {key}.{field} is not a list"))?;
-    let mut worn: Vec<(u8, u32)> = Vec::new();
+    let mut worn: Vec<Item> = Vec::new();
     for (i, entry) in list.iter().enumerate() {
         let at = format!("{key}.{field}[{i}]");
         let slot: u8 = number(entry, &at, "platz")?;
-        if !slots.contains(&slot) || worn.iter().any(|(taken, _)| *taken == slot) {
+        if !slots.contains(&slot) || worn.iter().any(|taken| taken.slot == slot) {
             return Err(format!(
                 "BENCH_FIXTURE {at}.platz {slot} is no free slot of {slots:?}"
             ));
@@ -623,7 +612,7 @@ fn worn(
                 "BENCH_FIXTURE {at}.codename {code} is no equipment"
             ));
         }
-        worn.push((slot, ref_id));
+        worn.push(Item::one(slot, ref_id));
     }
     Ok(worn)
 }
@@ -773,11 +762,7 @@ mod tests {
             { "fach": 0, "ref": 4, "anzahl": 50 },
             { "fach": 2, "ref": 4, "anzahl": 1000 }
         ] });
-        let stack = |slot, count| Item {
-            slot,
-            ref_id: 4,
-            count,
-        };
+        let stack = |slot, count| Item::new(slot, 4, count);
         let bag = bag(&c, "charakter", &potion_and_sword());
         assert_eq!(bag, Ok(vec![stack(13, 50), stack(15, 1000)]));
     }
@@ -789,11 +774,7 @@ mod tests {
             { "fach": 1, "ref": 71, "plus": 0 }
         ] } });
         let entries = entries.as_object().unwrap();
-        let item = |slot, ref_id| Item {
-            slot,
-            ref_id,
-            count: 1,
-        };
+        let item = |slot, ref_id| Item::new(slot, ref_id, 1);
         let expected = Storage {
             gold: 1234,
             items: vec![item(0, 4), item(1, 71)],
