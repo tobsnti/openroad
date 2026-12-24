@@ -29,6 +29,8 @@ pub struct Monster {
     pub nest: Option<usize>,
     /// Whether it runs where it goes, as it does in a fight.
     pub running: bool,
+    /// The step until which it is new: it neither goes nor attacks of itself.
+    pub new_until: u64,
     /// The step until which it rests, if it is calm.
     pub rest_until: u64,
     /// The players that hurt it and their damage, in the order of their first
@@ -46,8 +48,8 @@ impl Monster {
     }
 }
 
-/// How long a monster only stands when it is new, before its first rest: 3 s
-/// [F OpenVSRO, e404152d5].
+/// How long a monster is new: 3 s [F OpenVSRO, e404152d5]. One attacked 3.4 s
+/// after it came up [V capture, peer vSRO].
 pub(crate) const NEW_STEPS: u64 = 3 * STEPS_PER_SECOND;
 
 /// How long a calm monster rests before it does something: 2 to 6 s

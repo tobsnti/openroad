@@ -16,7 +16,7 @@ use crate::walk::{in_world, span, Point};
 use crate::world::{SessionId, World};
 
 /// The Mangnyang 10 units east of Hero.
-const BESIDE: &str = "1933\t25000\t979.0\t0.0\t1419.0\r\n";
+pub(super) const BESIDE: &str = "1933\t25000\t979.0\t0.0\t1419.0\r\n";
 
 /// The characters of `cast`, armed, in the game beside a Mangnyang whose hits
 /// land `casting` ms after its blows; its uid.
@@ -46,7 +46,7 @@ fn hurt(world: &mut World, (session, uid): (SessionId, u32), mob: u32, damage: u
 
 /// The character of `session` walks to `x` of `region`, on the line where all
 /// of them stand.
-fn walk_to(world: &mut World, session: SessionId, region: u16, x: i32) {
+pub(super) fn walk_to(world: &mut World, session: SessionId, region: u16, x: i32) {
     let to = MovementRequest::ToLocation {
         region,
         x,

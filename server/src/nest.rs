@@ -41,6 +41,9 @@ pub struct Tactics {
     pub home_radius: f32,
     /// How far its target gets away before it lets go of it.
     pub chase: f32,
+    /// How far past its own body it sees whom it attacks of itself; `None` for
+    /// one that only fights back.
+    pub sight: Option<f32>,
 }
 
 impl Default for Tactics {
@@ -52,6 +55,7 @@ impl Default for Tactics {
         Tactics {
             home_radius: 250.0,
             chase: 500.0,
+            sight: None,
         }
     }
 }
@@ -108,11 +112,13 @@ pub(crate) fn describe(nests: &mut [Nest], tables: [&str; 3]) -> Result<(), Load
         nest.delay = (row.delay_min, row.delay_max);
         let hive = hives.get(row.hive).filter(|hive| hive.count > 0);
         nest.hive = hive.map(|hive| (hive.id, hive.count));
-        // Kind 1 of `btHomingType` strays half as far again [F OpenVSRO, e404152d5].
+        // Kind 1 of `btHomingType` strays half as far again; kinds 0 and 3 of
+        // `btAggressType` attack who comes in sight [F OpenVSRO, e404152d5].
         let homing = if tactics.homing == 1 { 1.5 } else { 1.0 };
         nest.tactics = Tactics {
             home_radius: row.radius as f32 * homing,
             chase: tactics.pursuit_range as f32,
+            sight: matches!(tactics.aggression, 0 | 3).then_some(tactics.sight as f32),
         };
     }
     Ok(())
@@ -127,8 +133,8 @@ mod tests {
 
     /// Two rows of `npcpos.txt` and the nest of the first: 15 monsters within
     /// 500 units, the next one after 8 to 12 s, at most 130 with those of its
-    /// hive. They stray 400 units and follow for 300. The second row's nest names a
-    /// tactics that is missing.
+    /// hive. They stray 400 units, see 100, follow for 300 and attack of
+    /// themselves. The second row's nest names a tactics that is missing.
     #[test]
     fn a_row_gets_what_its_nest_says() {
         let mut data = RefData::default();
@@ -140,7 +146,7 @@ mod tests {
         let hives = "2\t0\t130\t0\t0\t0\t0\t1\t1\tname\n";
         let mut tactics = vec!["0"; 43];
         tactics[..2].copy_from_slice(&["1", "1933"]);
-        tactics[35] = "300";
+        (tactics[5], tactics[35]) = ("100", "300");
         data.add_nests([nests, hives, &tactics.join("\t")]).unwrap();
         let told = Nest {
             position: Position {
@@ -154,6 +160,7 @@ mod tests {
             tactics: Tactics {
                 home_radius: 400.0,
                 chase: 300.0,
+                sight: Some(100.0),
             },
             ..plain[0]
         };

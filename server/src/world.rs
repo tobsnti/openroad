@@ -289,6 +289,7 @@ impl World {
     /// or `None` when `ref_id` is no monster model.
     pub fn place_monster(&mut self, ref_id: u32, position: Position) -> Option<u32> {
         let hp = self.refdata.monster(ref_id)?.max_hp;
+        let new_until = self.step + monster::NEW_STEPS;
         let uid = self.next_uid();
         self.placed_in.entry(position.region).or_default().push(uid);
         let monster = Monster {
@@ -299,7 +300,8 @@ impl World {
             home: position,
             nest: None,
             running: false,
-            rest_until: self.step + monster::NEW_STEPS + monster::rest(&mut self.chance),
+            new_until,
+            rest_until: new_until + monster::rest(&mut self.chance),
             hurt_by: Vec::new(),
         };
         self.monsters.insert(uid, monster);

@@ -1,7 +1,7 @@
-//! A monster that was hurt fights back: it runs after its target, strikes when
-//! that is in reach, does nothing for a while, and begins again. It takes its
-//! turns with the calm ones ([`super::think`]); a fight is only what it has to
-//! remember between them.
+//! A monster that was hurt fights back, and one that attacks of itself goes for
+//! whom it sees. It runs after its target, strikes when that is in reach, does
+//! nothing for a while, and begins again. It takes its turns with the calm ones
+//! ([`super::think`]); a fight is only what it has to remember between them.
 //!
 //! The rules are the original server's as OpenVSRO rebuilt them
 //! [F OpenVSRO, e404152d5]; the captures show the run, the frames and the
@@ -19,13 +19,14 @@ use std::f32::consts::TAU;
 use packets::agent::prelude::MovementPositionUpdate;
 use packets::Packet;
 
-use super::{set_out, tactics};
+use super::{characters_in, set_out, tactics};
 use crate::features::combat::api as combat;
 use crate::monster::rest;
 use crate::nest::Tactics;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
-use crate::tick::steps;
+use crate::sight;
+use crate::tick::{steps, AI_STEPS};
 use crate::walk::{heading, in_world, short_of, span, Point};
 use crate::world::World;
 
@@ -85,7 +86,20 @@ struct Fight {
     busy_until: u64,
 }
 
-/// A character that hurt the monster, and how much.
+impl Fight {
+    /// One that begins, with `uid`.
+    fn with(uid: u32, threat: f32) -> Fight {
+        Fight {
+            target: Foe { uid, threat },
+            place: None,
+            second: None,
+            next: None,
+            busy_until: 0,
+        }
+    }
+}
+
+/// A character the monster fights, and how much he hurt it.
 #[derive(Clone, Copy)]
 struct Foe {
     uid: u32,
@@ -98,6 +112,13 @@ const OPENING: f32 = 1.15;
 /// How many home radii a monster goes from its place before its chase shrinks by
 /// every unit more.
 const LEASH: f32 = 1.5;
+
+/// A monster that attacks of itself looks around at every fourth of its turns,
+/// every 1.2 s; the original's do every 1.0 to 1.5 s.
+const LOOKS: u64 = 4;
+
+/// No monster more goes for a character of itself when so many are after it.
+const MOST: usize = 6;
 
 /// The radius of a character's body, 4 in the row of every player model.
 const CHARACTER_RADIUS: f32 = 4.0;
@@ -123,16 +144,7 @@ const TURNED: f32 = 0.996_194_7;
 fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
     let damage = damage as f32;
     let Some(&(mut fight)) = world.state::<Fights>().of.get(&uid) else {
-        let fight = Fight {
-            target: Foe {
-                uid: by,
-                threat: damage * OPENING,
-            },
-            place: None,
-            second: None,
-            next: None,
-            busy_until: 0,
-        };
+        let fight = Fight::with(by, damage * OPENING);
         world.state_mut::<Fights>().set(uid, Some(fight));
         return;
     };
@@ -161,6 +173,44 @@ fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
         };
     }
     world.state_mut::<Fights>().set(uid, Some(fight));
+}
+
+/// The turn of monster `uid` if it attacks of itself and sees somebody whom it
+/// can attack: it goes for the nearest. False if it stays calm.
+pub(super) fn seek(world: &mut World, uid: u32, characters: &[(u16, u32)]) -> bool {
+    let now = world.steps();
+    let looks = (now / AI_STEPS + u64::from(uid)) % LOOKS == 0;
+    let monster = world.monster(uid).filter(|_| looks);
+    let Some(monster) = monster.filter(|m| m.hp > 0 && m.new_until <= now) else {
+        return false;
+    };
+    let tactics = tactics(world, monster);
+    let Some(sight) = tactics.sight else {
+        return false;
+    };
+    let row = world.refdata().monster(monster.ref_id);
+    let sight = sight + row.map_or(0.0, |row| row.radius);
+    let (here, home) = (in_world(monster.position), in_world(monster.home));
+    // On its run home it only looks around once it has run as far as it sees.
+    let way = monster.walk.filter(|_| monster.running);
+    if way.is_some_and(|way| span(way.from, here) < sight) {
+        return false;
+    }
+    let sight = sight.min(leash(here, home, tactics));
+    let near = sight::within(monster.position.region, 1);
+    let near = near.flat_map(|region| characters_in(characters, region));
+    let gaps = near.filter_map(|foe| Some((span(here, stands(world, foe)?.0), foe)));
+    let seen = gaps.filter(|(gap, _)| *gap <= sight);
+    let Some((_, foe)) = seen.min_by(|a, b| a.0.total_cmp(&b.0)) else {
+        return false;
+    };
+    let fights = world.state_mut::<Fights>();
+    let after = fights.after.range((foe, 0)..=(foe, u32::MAX));
+    if after.count() >= MOST {
+        return false;
+    }
+    fights.set(uid, Some(Fight::with(foe, 0.0)));
+    decide(world, uid)
 }
 
 /// The turn of monster `uid` if it fights; false if it does not.
