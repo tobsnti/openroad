@@ -905,8 +905,10 @@ fn the_storage_is_opened_once_at_the_warehouse() {
         gold: 1234,
         items: vec![one(0, 5914), one(1, 71), one(2, 46560), one(3, 7488)],
     };
-    let hero = [level_10("Hero")];
-    seed_account(&*store, "a", "a", &hero, stored).expect("the store takes it");
+    let mut hero = level_10("Hero");
+    let at = &mut hero.position;
+    (at.region, at.x, at.z) = (25001, 970.0, 990.0);
+    seed_account(&*store, "a", "a", &[hero], stored).expect("the store takes it");
     let mut shard = (World::seeded(store.clone(), refdata, 19), store);
     let (s, _) = enter(&mut shard);
     let world = &mut shard.0;

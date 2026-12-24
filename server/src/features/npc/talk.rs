@@ -36,7 +36,7 @@ pub(crate) fn register(r: &mut Registrar) {
 /// both walks (0x7021) unanswered, as the rule of 6 says, and answered the six
 /// just before and after (`c2s/0x7021.log`, 2026-08-17 12:02) [V capture, peer
 /// vSRO].
-fn occupation(world: &World, uid: u32) -> u8 {
+pub(super) fn occupation(world: &World, uid: u32) -> u8 {
     let visit = world.state::<Visits>().0.get(&uid);
     match visit.and_then(|visit| visit.talk) {
         None | Some((_, TALK_OPTION_WITH_EXTRA)) => 0,
@@ -46,7 +46,7 @@ fn occupation(world: &World, uid: u32) -> u8 {
 }
 
 /// The occupation while an NPC's menu is open.
-const MENU: u8 = 6;
+pub(super) const MENU: u8 = 6;
 
 /// What each character began with an NPC, by its uid.
 #[derive(Default)]
@@ -196,7 +196,7 @@ const NOT_OFFERED: u16 = 5;
 const NOT_TALKING: u16 = 0x1C0D;
 
 /// The NPC `npc`, if the character `uid` was shown it and stands near it.
-fn near(world: &World, uid: u32, npc: u32) -> Result<&Npc, u16> {
+pub(super) fn near(world: &World, uid: u32, npc: u32) -> Result<&Npc, u16> {
     let player = world
         .player(uid)
         .expect("a character in the game has a player");

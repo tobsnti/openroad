@@ -64,21 +64,10 @@ pub enum InventoryOperationRequest {
     Move(InventoryMoveRequest),
     #[sro_packet(value = 1)]
     StorageToStorage(StorageMoveRequest),
-    /// Deposit: inventory `source` → storage `target`. The fee is applied
-    /// server-side with no confirmation; gold arrives via 0x304E.
     #[sro_packet(value = 2)]
-    InventoryToStorage {
-        source: u8,
-        target: u8,
-        npc_unique_id: u32,
-    },
-    /// Withdraw: storage `source` → inventory `target`.
+    InventoryToStorage(StoragePutRequest),
     #[sro_packet(value = 3)]
-    StorageToInventory {
-        source: u8,
-        target: u8,
-        npc_unique_id: u32,
-    },
+    StorageToInventory(StorageTakeRequest),
     #[sro_packet(value = 4)]
     InventoryToExchange(ExchangePutRequest),
     #[sro_packet(value = 5)]
@@ -123,20 +112,10 @@ pub enum InventoryOperationRequest {
         inventory_slot: u8,
         pet_slot: u8,
     },
-    /// Withdraw gold: storage → inventory (op 10 is drop-gold-to-ground).
-    ///
-    /// **No NPC id.** The gold arm writes the `u64` and returns; the session
-    /// the server books it against is the one `0x703C` opened. Op 11 itself
-    /// has no capture, but its two siblings on the same arm do — see op 12.
     #[sro_packet(value = 11)]
-    StorageGoldToInventory { amount: u64 },
-    /// Deposit gold: inventory → storage. No NPC id, same arm as 11/13.
-    ///
-    /// `[V]`: two captured frames, both nine bytes —
-    /// `0c 0b00000000000000` (op 12, amount 11). A body with the NPC id this
-    /// used to declare would be thirteen.
+    StorageGoldToInventory(StorageGoldTakeRequest),
     #[sro_packet(value = 12)]
-    InventoryGoldToStorage { amount: u64 },
+    InventoryGoldToStorage(StorageGoldPutRequest),
     #[sro_packet(value = 13)]
     InventoryGoldToExchange(ExchangeGoldRequest),
     /// Op 29 — move an item between two **guild** warehouse slots.
@@ -263,6 +242,67 @@ pub struct StorageMoveRequest {
 impl SubKind for StorageMoveRequest {
     type Whole = InventoryOperationRequest;
     const KIND: u8 = 1;
+}
+
+/// Op 2 of 0x7034: put what lies in inventory `source` into the storage. The
+/// server takes a fee without asking; the gold left arrives via 0x304E.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct StoragePutRequest {
+    pub source: u8,
+    /// If something lies there, the first free slot is taken
+    /// `[F OpenVSRO, e404152d5]`.
+    pub target: u8,
+    pub npc_unique_id: u32,
+}
+
+impl SubKind for StoragePutRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 2;
+}
+
+/// Op 3 of 0x7034: take what lies in storage `source` into the inventory, to
+/// `target` as in [`StoragePutRequest`].
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct StorageTakeRequest {
+    pub source: u8,
+    pub target: u8,
+    pub npc_unique_id: u32,
+}
+
+impl SubKind for StorageTakeRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 3;
+}
+
+/// Op 11 of 0x7034: take gold out of the storage (op 10 is drop-gold-to-ground).
+///
+/// **No NPC id.** The gold arm writes the `u64` and returns; the session
+/// the server books it against is the one `0x703C` opened. Op 11 itself
+/// has no capture, but its two siblings on the same arm do, see
+/// [`StorageGoldPutRequest`].
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct StorageGoldTakeRequest {
+    pub amount: u64,
+}
+
+impl SubKind for StorageGoldTakeRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 11;
+}
+
+/// Op 12 of 0x7034: put gold into the storage. No NPC id, same arm as 11/13.
+///
+/// `[V]`: two captured frames, both nine bytes, `0c 0b00000000000000`
+/// (op 12, amount 11). A body with the NPC id this used to declare would be
+/// thirteen.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct StorageGoldPutRequest {
+    pub amount: u64,
+}
+
+impl SubKind for StorageGoldPutRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 12;
 }
 
 /// Op 16 of 0x7034: move the stack in `source` to `target` inside a pet's own
@@ -2399,20 +2439,20 @@ mod tests {
     fn storage_requests_roundtrip() {
         // layouts from xBot's MoveItem(..., uint uniqueID) overload:
         // type, slotInitial, slotFinal, npc u32
-        let deposit = InventoryOperationRequest::InventoryToStorage {
+        let deposit = InventoryOperationRequest::InventoryToStorage(StoragePutRequest {
             source: 14,
             target: 3,
             npc_unique_id: 0x539,
-        };
+        });
         let bytes: Bytes = deposit.clone().into();
         assert_eq!(bytes.as_ref(), &[0x02, 14, 3, 0x39, 0x05, 0, 0]);
         assert_eq!(InventoryOperationRequest::try_from(bytes).unwrap(), deposit);
 
-        let withdraw = InventoryOperationRequest::StorageToInventory {
+        let withdraw = InventoryOperationRequest::StorageToInventory(StorageTakeRequest {
             source: 3,
             target: 14,
             npc_unique_id: 0x539,
-        };
+        });
         let bytes: Bytes = withdraw.clone().into();
         assert_eq!(bytes.as_ref(), &[0x03, 3, 14, 0x39, 0x05, 0, 0]);
         assert_eq!(
@@ -2424,7 +2464,8 @@ mod tests {
         // Nine bytes, not thirteen: the gold arm carries no NPC id — two
         // captured frames say so (`0c 0b00000000000000`), and the session the
         // server books against is the one 0x703C opened.
-        let gold = InventoryOperationRequest::InventoryGoldToStorage { amount: 1000 };
+        let gold = StorageGoldPutRequest { amount: 1000 };
+        let gold = InventoryOperationRequest::InventoryGoldToStorage(gold);
         let bytes: Bytes = gold.clone().into();
         assert_eq!(bytes.as_ref(), &[0x0C, 0xE8, 0x03, 0, 0, 0, 0, 0, 0]);
         assert_eq!(InventoryOperationRequest::try_from(bytes).unwrap(), gold);
@@ -2722,7 +2763,9 @@ mod tests {
     fn the_gold_ops_are_nine_bytes_like_the_capture() {
         for (req, want) in [
             (
-                InventoryOperationRequest::InventoryGoldToStorage { amount: 11 },
+                InventoryOperationRequest::InventoryGoldToStorage(StorageGoldPutRequest {
+                    amount: 11,
+                }),
                 &[0x0c, 0x0b, 0, 0, 0, 0, 0, 0, 0][..],
             ),
             (

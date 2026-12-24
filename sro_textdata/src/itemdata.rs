@@ -78,15 +78,20 @@ pub struct ItemDataRow {
     can_trade: u8,
     /// 1 = the item may be sold to NPCs (0 on quest/mall items).
     can_sell: u8,
+    /// Bits for where the item may be put.
+    #[row(skip = 1)]
+    can_borrow: u8,
     /// RefObjCommon `Price`: the authored buy price the price-policy table mirrors.
-    #[row(skip = 8)]
+    #[row(skip = 6)]
     price: u64,
     /// Full repair cost (authored; the confirm dialog prorates it by lost
     /// durability — an estimate, the server's deduction is authoritative).
     cost_repair: u64,
+    /// What storing one piece costs.
+    #[row(skip = 2)]
+    keeping_fee: u64,
     /// NPC sell value per unit (authored, e.g. sword 890 buy → 427 sell;
     /// col 26 `Price` is the BUY price the price-policy table mirrors).
-    #[row(skip = 3)]
     sell_price: u64,
     /// Four pairs of a kind and the least level of it, see
     /// [`ItemDataRow::requirements`]. An unused pair has the kind -1.
@@ -325,6 +330,17 @@ impl ItemDataRow {
     /// 10,170 of the user's 12,061 items, and none of the 55 trade goods.
     pub fn can_trade(&self) -> bool {
         self.can_trade == 1
+    }
+
+    /// Whether the item may be put into the storage: bit 0x80 of col 19
+    /// `CanBorrow`. 1,052 of the user's 12,061 items may not.
+    pub fn can_be_stored(&self) -> bool {
+        self.can_borrow & 0x80 != 0
+    }
+
+    /// What storing one piece costs (col 30 `KeepingFee`).
+    pub fn keeping_fee(&self) -> u64 {
+        self.keeping_fee
     }
 
     /// Per-unit NPC sell value (col 31), when the item is sellable at all

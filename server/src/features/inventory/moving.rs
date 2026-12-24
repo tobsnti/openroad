@@ -3,7 +3,7 @@
 use packets::agent::inventory::{ChainedMove, InventoryMoveRequest, InventoryOperationResult};
 use packets::SubKind;
 
-use super::operation::{operation, NOTHING_THERE, NO_AMOUNT, NO_SUCH_SLOT, TOO_MANY};
+use super::operation::{operation, NOTHING_THERE, NOT_POSSIBLE, NO_AMOUNT, NO_SUCH_SLOT, TOO_MANY};
 use super::wearing;
 use crate::registrar::Registrar;
 use crate::store::{Item, BAG_START};
@@ -12,9 +12,6 @@ use crate::world::World;
 pub(super) fn register(r: &mut Registrar) {
     operation(r, relocate);
 }
-
-/// Nothing goes from one worn slot to another.
-const NOT_POSSIBLE: u16 = 5;
 
 /// Moves an item to another slot of the bag, or puts it on or takes it off
 /// ([`wearing`]): the slots before the bag are worn.
@@ -74,7 +71,7 @@ fn relocate(
 /// too. A stack of the same item takes what it has room for, whatever the
 /// amount. Anything else in `target` changes places with it, and an item that
 /// does not stack always goes whole.
-fn shift(
+pub(crate) fn shift(
     items: &mut Vec<Item>,
     source: u8,
     target: u8,
