@@ -3,7 +3,7 @@
 
 use packets::agent::ingame::{
     ActionKind, CharacterActionRequest, EntityBarsUpdate, HitEffect, ObjectActionRequest,
-    ObjectActionResponse, ObjectActionUpdate,
+    ObjectActionResponse, ObjectActionUpdate, STATE_KIND_COMBAT,
 };
 use packets::agent::prelude::{MovementResponse, SelectEntityRequest};
 use packets::Packet;
@@ -37,7 +37,8 @@ fn fight(select: bool) -> (Vec<(u64, Packet)>, u32, u32) {
 /// every 39 steps (1200 ms and the pause) lands two hits of 3 each, or 6 to 7
 /// for a critical one, which the sword's CHR makes happen (the damage rules
 /// for level 10 with an attack of 15 to 16 and HR 20 on the level 1
-/// Mangnyang), and the client is told the HP left after each. The hit that
+/// Mangnyang), and the client is told the HP left after each, and with the
+/// first that Hero is in a fight (0x30BF `08 01`). The hit that
 /// kills carries 0x80 and one after it lands on nothing (arm 8); the death
 /// follows (0x30BF `00 02`) with the Mangnyang's EXP (0x3056), and the end of
 /// that swing ends the attack.
@@ -81,6 +82,10 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
                 ..
             }) => {
                 assert_eq!((*unique_id, *told), (mob, Some(hp)));
+            }
+            Packet::EntityStateUpdate(fight) if fight.unique_id == hero => {
+                assert_eq!((fight.kind, fight.value), (STATE_KIND_COMBAT, 1));
+                assert_eq!(*step, swings[0].0);
             }
             Packet::EntityStateUpdate(dead) => {
                 assert_eq!((dead.unique_id, dead.is_death(), hp), (mob, true, 0));
@@ -247,7 +252,7 @@ fn an_attacker_goes_into_reach_first() {
         };
         assert_eq!(frames(&mut world, s), [wire(goes)]);
         steps(&mut world, (185.0f32 / speed * 30.0).ceil() as u64);
-        assert_eq!(opcodes(&frames(&mut world, s)), [0xB070]);
+        assert_eq!(opcodes(&frames(&mut world, s)), [0xB070, 0x30BF]);
     }
 }
 

@@ -116,7 +116,7 @@ fn the_gold_is_for_the_best_of_those_that_did_the_most() {
         world.fix_gold_drop(1000);
         dies(&mut world, cast, prey, &[(0, 30), (2, 25), (4, 45)]);
         let (_, pile) = world.ground_items().next().expect("a pile falls");
-        pile.owner
+        pile.owner.expect("it is kept for one").jid
     };
     assert_eq!((owner(1), owner(0)), (1, 5));
 }

@@ -106,8 +106,8 @@ pub enum SpawnKind {
 }
 
 /// The bytes of a player record that the original client reads
-/// [V original handler] and nothing here interprets: their meanings are [U],
-/// so each is named by its place in the record.
+/// [V original handler] and nothing here interprets. But for [`Self::fighting`]
+/// their meanings are [U], so each is named by its place in the record.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlayerBytes {
     /// The five bytes before the equipment.
@@ -116,8 +116,10 @@ pub struct PlayerBytes {
     pub between_lists: u8,
     /// The three bytes after the name.
     pub after_name: [u8; 3],
-    /// The byte after the riding flag.
-    pub after_riding: u8,
+    /// After the riding flag: 1 while the player is in a fight, as in the state
+    /// kind 8 of 0x30BF (14 of 14 records with such a frame within 25 s)
+    /// [V capture, peer vSRO].
+    pub fighting: u8,
     /// The bytes before and after the interact mode.
     pub around_mode: [u8; 2],
     /// The record's last two bytes.
@@ -655,7 +657,7 @@ fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Opt
     // desynced the batch by 4 bytes whenever a rider was in view).
     // The original reads the COS id for a riding byte of 1 only.
     let riding = r.u8()?;
-    bytes.after_riding = r.u8()?;
+    bytes.fighting = r.u8()?;
     let riding_uid = if riding == 1 { Some(r.u32()?) } else { None };
     let before_mode = r.u8()?;
     let interact_mode = r.u8()?;
@@ -2057,7 +2059,7 @@ mod test {
             head: [1, 2, 3, 4, 5],
             between_lists: 6,
             after_name: [7, 8, 9],
-            after_riding: 10,
+            fighting: 10,
             around_mode: [11, 12],
             tail: [28, 29],
         };

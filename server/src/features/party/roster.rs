@@ -9,7 +9,7 @@ use packets::agent::party::{
 use packets::Packet;
 
 use super::codes::{FULL, FULL_SHARED};
-use super::member::{self, Member};
+use super::member::Member;
 use crate::features::guild::api as guild;
 use crate::registrar::Registrar;
 use crate::tick::Stage;
@@ -143,7 +143,7 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
 
 /// The character `uid` as a member, with its session.
 pub(super) fn coming(world: &World, uid: u32) -> Option<(SessionId, Member)> {
-    let (player, jid) = (world.player(uid)?, member::jid(world, uid)?);
+    let (player, jid) = (world.player(uid)?, world.jid(uid)?);
     let guild = guild::name_of(world, player.character.id);
     Some((player.session, Member::new(player, jid, guild)))
 }

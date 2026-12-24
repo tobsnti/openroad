@@ -76,6 +76,8 @@ pub struct MonsterRef {
     pub level: u8,
     /// What killing it gives (ExpToGive), 0 for a row without.
     pub exp: u32,
+    /// What it regains every 4 s (MaxContain), 0 for a row without.
+    pub regeneration: u32,
     /// Walk and run speed in world units per second, 0 for a monster that
     /// does not move.
     pub walk_speed: f32,
@@ -359,20 +361,26 @@ impl RefData {
         self.level_gold.get(&level).cloned()
     }
 
-    /// The gold pile that holds `amount`, and how long it lies on the ground
-    /// (DecayTime, ms): of the gold items, the one with the largest Param1 not
-    /// above the amount. Param1 is 1, 1000 and 10000 for ITEM_ETC_GOLD_01 to
-    /// _03 (itemdata_5000.txt:1-3), and the vSRO server dropped _01 for 29 to
-    /// 197 gold and _02 for 2850 to 5910 (168 and 276 piles)
-    /// [V capture, peer vSRO].
-    pub fn gold_pile(&self, amount: u32) -> Option<(u32, u32)> {
+    /// The gold pile that holds `amount`: of the gold items, the one with the
+    /// largest Param1 not above the amount. Param1 is 1, 1000 and 10000 for
+    /// ITEM_ETC_GOLD_01 to _03 (itemdata_5000.txt:1-3), and the vSRO server
+    /// dropped _01 for 29 to 197 gold and _02 for 2850 to 5910 (168 and 276
+    /// piles) [V capture, peer vSRO].
+    pub fn gold_pile(&self, amount: u32) -> Option<u32> {
         let piles = self.items.0.iter().filter(|(_, row)| row.is_gold());
         let fitting = piles.filter_map(|(id, row)| {
             let least = row.param(1).filter(|least| *least <= i64::from(amount))?;
-            Some((least, u32::try_from(*id).ok()?, row.decay_time_ms()?))
+            Some((least, u32::try_from(*id).ok()?))
         });
-        let (_, ref_id, decay_ms) = fitting.max_by_key(|(least, ..)| *least)?;
-        Some((ref_id, decay_ms))
+        let (_, ref_id) = fitting.max_by_key(|(least, _)| *least)?;
+        Some(ref_id)
+    }
+
+    /// How long item `ref_id` lies on the ground (DecayTime, ms), 0 for one the
+    /// user's itemdata lacks.
+    pub fn decay_ms(&self, ref_id: u32) -> u32 {
+        let row = self.item(ref_id);
+        row.and_then(|row| row.decay_time_ms()).unwrap_or(0)
     }
 
     /// The skilldata row of skill `id`.
@@ -601,6 +609,7 @@ fn monster(row: &CharacterDataRow) -> Option<MonsterRef> {
         rarity: row.rarity(),
         level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
         exp: row.exp_to_give().unwrap_or(0),
+        regeneration: row.regeneration().unwrap_or(0),
         walk_speed: row.walk_speed().unwrap_or(0.0),
         run_speed: row.run_speed().unwrap_or(0.0),
         radius: row.radius() as f32,
@@ -941,7 +950,8 @@ mod tests {
         let level = data.monster(1933).map(|m| m.level);
         assert_eq!((level, data.gold_at(1)), (Some(1), Some(28..=59)));
         let piles = (data.gold_pile(53), data.gold_pile(2850));
-        assert_eq!(piles, (Some((1, 180000)), Some((2, 180000))));
+        assert_eq!(piles, (Some(1), Some(2)));
+        assert_eq!((data.decay_ms(1), data.decay_ms(2)), (180000, 180000));
     }
 
     /// A monster has its row's HP times its rarity's factor: 2 for rarity 1,

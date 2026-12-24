@@ -35,6 +35,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::damage::{self, Dice};
+use super::stance;
 use super::wear::{self, Hits};
 use crate::casting;
 use crate::features::buff::api as buff;
@@ -166,11 +167,11 @@ const NO_TARGET: u16 = 0x3006;
 /// skill is answered `01 01` and runs, or waits as `01 02` behind a running
 /// attack; a skill may be refused first ([`casting::refusal`]), and either
 /// when it starts ([`refusal_at_start`]).
-/// Picking up an item on the ground the client knows is answered the same way
-/// and run by who asks for the [`pickers`]; a learned imbue is cast by
-/// [`buff::cast`]. A cancel ends either with `02 00`, twice while a swing runs
-/// (4 of 4 cancels during a swing, 3 of 3 outside one) [V capture, peer vSRO].
-/// Other actions are not handled yet.
+/// Picking up an item is answered the same way, even one that is not there
+/// (115 of 115) [V capture, peer vSRO], and run by who asks for the
+/// [`pickers`]; a learned imbue is cast by [`buff::cast`]. A cancel ends either
+/// with `02 00`, twice while a swing runs (4 of 4 cancels during a swing, 3 of
+/// 3 outside one) [V capture, peer vSRO]. Other actions are not handled yet.
 fn request(
     world: &mut World,
     session: SessionId,
@@ -195,9 +196,6 @@ fn request(
         ObjectActionRequest::Execute(ActionCommand::Pickup(ActionTarget::Entity {
             unique_id: item,
         })) => {
-            if world.ground_item(item).is_none() || !world.knows(session, item) {
-                return Err(Reason::NotHandled);
-            }
             let f = fighter(world, uid);
             f.pickup = Some(item);
             let queue_len = if f.attack.is_some() {
@@ -537,27 +535,34 @@ fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (Damag
     (damage, dealt)
 }
 
-/// After `uid`'s hits `dealt` damage to `target`: who has the monster selected
-/// is told its HP (0x3057), who sees it its death (0x30BF) if it died of them,
-/// the modules either way, and `uid` pays the MP of `skill`
-/// ([`casting::pay`]). The original sends 0x3057 only when the monster's HP, MP
-/// or state changed since the last one [V original server]; a monster here has
-/// only HP so far.
+/// Who has monster `uid` selected is told the HP it has after `source` changed
+/// it (0x3057). The original sends this only when the monster's HP, MP or state
+/// changed since the last one [V original server]; a monster here has only HP so
+/// far.
+pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
+    let bars = EntityBarsUpdate {
+        unique_id: uid,
+        source,
+        flag: BARS_FLAG_HP | BARS_FLAG_BAD_STATUS,
+        hp: Some(world.monster(uid).map_or(0, |m| m.hp)),
+        mp: None,
+        unknown16: None,
+        bad_status: Some(0),
+        bad_status_levels: Vec::new(),
+    };
+    let selecting = world.selecting(uid);
+    world.broadcast(&selecting, Packet::EntityBarsUpdate(bars));
+}
+
+/// After `uid`'s hits `dealt` damage to `target`: `uid` is in a fight, who has
+/// the monster selected is told its HP ([`tell_hp`]), who sees it its death
+/// (0x30BF) if it died of them, the modules either way, and `uid` pays the MP of
+/// `skill` ([`casting::pay`]).
 fn landed(world: &mut World, uid: u32, target: u32, skill: &AttackSkill, dealt: u32) {
+    stance::engage(world, uid);
     let hp = world.monster(target).map_or(0, |m| m.hp);
     if dealt > 0 {
-        let bars = EntityBarsUpdate {
-            unique_id: target,
-            source: BARS_SOURCE_DAMAGE,
-            flag: BARS_FLAG_HP | BARS_FLAG_BAD_STATUS,
-            hp: Some(hp),
-            mp: None,
-            unknown16: None,
-            bad_status: Some(0),
-            bad_status_levels: Vec::new(),
-        };
-        let selecting = world.selecting(target);
-        world.broadcast(&selecting, Packet::EntityBarsUpdate(bars));
+        tell_hp(world, target, BARS_SOURCE_DAMAGE);
     }
     if dealt > 0 && hp == 0 {
         let dead = EntityStateUpdate {

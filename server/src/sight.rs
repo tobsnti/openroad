@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use bytes::Bytes;
 use packets::agent::character_data::{EntityMovement, EntityState};
 use packets::agent::entity_spawn::{PlayerBytes, SingleTail, SpawnKind, SpawnedEntity};
+use packets::agent::ingame::{LIFE_STATE_ALIVE, LIFE_STATE_DEAD};
 use packets::agent::prelude::SingleEntitySpawn;
 use packets::agent::spawn_writer::{write_group_spawn, write_single_spawn};
 use packets::region::{is_dungeon, region_id, sector};
@@ -112,18 +113,20 @@ pub(crate) fn monster_returned(world: &mut World, uid: u32) {
 }
 
 /// Item `uid` fell to the ground: the clients in the game that see where it
-/// lies are shown it alone, with source 5 and the monster that dropped it
-/// behind its record, as behind 2310 of the 2311 drops of the vSRO server
-/// [V capture, peer vSRO]; what 5 means is [U].
+/// lies are shown it alone. Behind its record is who dropped it, after source 5
+/// a monster and after 6 a character [F OpenVSRO, e404152d5]. The vSRO server
+/// sent 5 with 2310 of 2311 drops, and 6 with a sword that a player threw away
+/// [V capture, peer vSRO].
 pub(crate) fn item_dropped(world: &mut World, uid: u32) {
     let Some(&item) = world.ground_item(uid) else {
         return;
     };
+    let thrown_away = world.player(item.dropper).is_some();
     let tail = SingleTail::Item {
-        source: 5,
+        source: if thrown_away { 6 } else { 5 },
         dropper: Some(item.dropper),
     };
-    let entity = placed::item_entity(uid, &item);
+    let entity = placed::item_entity(uid, &item, world.refdata());
     let raw = write_single_spawn(&entity, &tail, &world.refdata().spawn_tables())
         .expect("a dropped item has its itemdata row")
         .into();
@@ -183,7 +186,8 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
         placed::gate_entity(uid, gate)
     } else {
         let item = world.ground_item(uid);
-        placed::item_entity(uid, item.expect("only these four kinds are placed"))
+        let item = item.expect("only these four kinds are placed");
+        placed::item_entity(uid, item, world.refdata())
     };
     let record = write_group_spawn(&[entity], &world.refdata().spawn_tables());
     record
@@ -232,9 +236,9 @@ pub(crate) fn standing(heading: u16) -> EntityMovement {
 /// mode is its occupation [F OpenVSRO, 3fd41c714]. What the server holds no
 /// state for yet is empty (mask, mount) or carries what the vSRO server sends
 /// for an ordinary player (0x3015 player records) [V capture, peer vSRO]:
-/// alive, Hwan speed 100, 5 avatar slots; before the equipment the model's
-/// scale, three bytes 0 and the inventory size; behind the name 0, 1 and 0; PK
-/// flag 0xFF; last byte 1.
+/// Hwan speed 100, 5 avatar slots; before the equipment the model's scale, three
+/// bytes 0 and the inventory size; behind the name 0, 1 and 0; PK flag 0xFF;
+/// last byte 1.
 fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
     let c = &p.character;
     let movement = match p.walk.map(|walk| in_region(walk.to)) {
@@ -257,7 +261,11 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
         guild: None,
         movement: Some(movement),
         state: Some(EntityState {
-            life_state: 1,
+            life_state: if p.dead {
+                LIFE_STATE_DEAD
+            } else {
+                LIFE_STATE_ALIVE
+            },
             unk: 0,
             motion_state: 0,
             body_state: world.body_state(uid),
@@ -283,7 +291,7 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
                 head: [c.scale, 0, 0, 0, c.inventory_size],
                 between_lists: 5,
                 after_name: [0, 1, 0],
-                after_riding: 0,
+                fighting: 0,
                 around_mode: [0, 0],
                 tail: [0, 0xFF],
             },

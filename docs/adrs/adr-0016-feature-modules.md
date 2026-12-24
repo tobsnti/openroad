@@ -14,17 +14,22 @@ The most common hidden core change is a new occupation byte or a new invitation.
 
 ## Decision
 
-1. **A feature is a folder per program plus one switch.**
+1. **A feature is a folder per program.**
    - `server/src/features/<g>/`: handlers, state, persistence, migrations.
    - `client/src/features/<g>/`: network receive, model, window descriptions.
    - Its packets live in `packets/src/<area>/<g>.rs`.
-   - One static Cargo feature `<g>` per program (default on), one registration
-     line per program (`Feature::register(&mut Registrar)` or a plugin).
-   - No dynamic plugins, no crate per feature (a folder can become a crate later).
-2. **Edges.** A feature imports another only through that feature's `api` module
-   and only with a declared Cargo dependency (`guild = ["party"]`). The graph is
-   acyclic. A checker in `xtask` verifies both. Everything else goes through
-   extension points.
+   - One registration line per program (`Feature::register(&mut Registrar)` or a
+     plugin).
+   - No dynamic plugins, no crate per feature (a folder can become a crate later),
+     no Cargo feature per feature (changed 2026-12-24, see below).
+   - What a user may want done the original's way (ADR 0009) is a switch in
+     `server/data/original_fehler.toml`, read at the start.
+2. **Edges.** A feature uses another only through that feature's `api` module, and
+   the uses do not go round in a circle. The foundation is `combat`, `inventory`,
+   `movement` and `travel`: every feature may use these. Uses of any other feature
+   are counted, and their number only goes down. Everything else goes through
+   extension points. `cargo xtask features` checks all of it for the server. Only a
+   decision of the project lead, recorded here, changes the foundation.
 3. **Extension points in the core** (each has at least two users today):
    - occupations: the one exclusive per-session state (trade, stall, NPC talk,
      menu, market search); features add their own values.
@@ -36,8 +41,8 @@ The most common hidden core change is a new occupation byte or a new invitation.
    - client: context-menu entries, chat commands, key bindings, window registry.
    An event kind is added only when it has a second consumer.
 4. **Central lists are few and named.** Opcode table, feature list per program,
-   Cargo features, event kinds, and the state-filter data files. Anything else
-   that every feature must know is a finding in review.
+   event kinds, and the state-filter data files. Anything else that every feature
+   must know is a finding in review.
 5. **State filter as data.** `msgfilter.tsv` has one row per (dimension, value,
    mode, opcodes), mode being block list or allow list; a message passes if every
    dimension allows it. The reaction to a refused opcode is in a second file,
@@ -58,8 +63,23 @@ The most common hidden core change is a new occupation byte or a new invitation.
 
 - The core grows by extension points; a feature that needs more than three
   moves into the core in one change is a signal to revisit these rules.
-- Check: `cargo build -p server --no-default-features --features <g>` builds
-  for the core alone, all features, and each touched group per change; every leaf
-  group is built weekly.
+- Check: `make features`, a part of `make ci`.
 - Feature crates stay possible for a large group if turning it off or build time
   demands it; the folder layout makes that a move.
+
+## Change 2026-12-24
+
+The first version asked for a static Cargo feature per feature, with the edges as
+Cargo dependencies. That was measured on the server before it was built (18 features,
+commit cebae47e):
+
+- All 23 edges are direct calls, so a feature does not compile without those it uses.
+  17 go to the foundation. The other six are combat -> buff, guild -> npc,
+  party -> guild, loot -> party, progress -> party and travel -> berserk.
+- Of the 12 features that a game can do without, only 7 could be switched off alone.
+  Without `guild`, party, loot and progress went too; without `berserk`, 12 more.
+- 16 of 18 builds with one feature off warned about unused code.
+
+What the switches were for is that features stay apart. The count of the six does that,
+in a check that runs anyway. The number of all edges would not: one ordinary feature,
+sitting and walking, brought five, all to the foundation.

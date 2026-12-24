@@ -7,7 +7,7 @@ use packets::agent::prelude::MovementRequest;
 use crate::features::combat::api::strike;
 use crate::features::testing::fight::{against, arena, attack, MANGNYANG};
 use crate::features::testing::{
-    character, frames, opcodes, send, shard, steps, teleport, wire, REGION,
+    character, frames, of, opcodes, send, shard, steps, teleport, wire, REGION,
 };
 use crate::refdata::{AttackSkill, RefData};
 use crate::world::{Event, Reason, SessionId, World};
@@ -142,7 +142,7 @@ fn who_sits_down_gives_up_its_attack() {
 }
 
 /// A blow does it that deals no damage too. While it still sits down it stays
-/// at that.
+/// at that, and whoever sees it is only told that it is in a fight.
 #[test]
 fn a_blow_makes_it_get_up() {
     let hero = character("Hero", 969.0, 1419.0);
@@ -153,7 +153,8 @@ fn a_blow_makes_it_get_up() {
         frames(world, hero)
     };
     ask(&mut world, hero, SIT_STAND);
-    assert_eq!(opcodes(&blow(&mut world)), [0xB070]);
+    let fights = (0x30BF, of(uid, &[8, 1]));
+    assert_eq!(blow(&mut world)[1..], [fights]);
     steps(&mut world, 45);
     assert_eq!(blow(&mut world)[1..], [told(uid, 0)]);
 }

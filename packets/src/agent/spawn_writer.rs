@@ -181,7 +181,7 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             // The riding byte announces the mount's id, as the interaction's
             // flags announce its parts.
             w.u8(*riding);
-            w.u8(bytes.after_riding);
+            w.u8(bytes.fighting);
             if *riding == 1 {
                 w.u32((*riding_uid)?);
             }

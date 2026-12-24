@@ -344,7 +344,8 @@ provenance:
 layers:
 	cargo xtask layers
 
-# A feature of the server uses another only through its `api`, and no circle (ADR 0016).
+# A feature of the server uses another only through its `api`, in no circle, and seldom
+# one outside the foundation (ADR 0016).
 features:
 	cargo xtask features
 
