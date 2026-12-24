@@ -18,6 +18,7 @@ mod consignment;
 mod damage;
 pub mod death;
 mod features;
+mod filter;
 pub mod gate;
 pub mod gateway;
 pub mod ground;

@@ -53,6 +53,8 @@ pub enum Reason {
     /// The packet is understood, but the server does not act on it in the
     /// session's phase.
     NotHandled,
+    /// The state of the session's character forbids it ([`crate::filter`]).
+    Forbidden,
 }
 
 /// What happened that the wire does not show.
@@ -870,6 +872,12 @@ impl World {
             Some(Phase::Game { uid, .. }) => Ok(uid),
             _ => Err(Reason::NotHandled),
         }
+    }
+
+    /// Whether the state of the character `uid` forbids its client the request
+    /// `opcode` ([`crate::filter`]). For the registrar.
+    pub(crate) fn forbids(&self, uid: u32, opcode: u16) -> bool {
+        self.registrar.forbids(self, uid, opcode)
     }
 
     /// The session that plays the character `uid`, if it is in the game: the
