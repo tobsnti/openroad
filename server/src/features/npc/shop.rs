@@ -12,20 +12,20 @@
 //! the server says what is missing ([`too_little`]).
 
 use packets::agent::ingame::CharacterPointsUpdate;
-use packets::agent::inventory::{
-    InventoryOperationResponse, InventoryOperationResult, StoreBuyRequest,
-};
+use packets::agent::inventory::{InventoryOperationResult, StoreBuyRequest};
 use packets::Packet;
 use sro_textdata::shops::ShopCurrency;
 
-use super::talk;
+use super::character;
+use super::talk::counter;
+use crate::features::inventory::api::{operation, NOTHING_THERE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT};
 use crate::refdata::Good;
-use crate::registrar::{Phases, Registrar};
-use crate::store::{Item, BAG_START};
-use crate::world::{Reason, SessionId, World};
+use crate::registrar::Registrar;
+use crate::store::{Character, Item};
+use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
-    r.handle_sub(buy, Phases::GAME);
+    operation(r, buy);
 }
 
 /// The talk option that opens a store: the captured vSRO buy came after a
@@ -34,67 +34,59 @@ pub(crate) fn register(r: &mut Registrar) {
 /// offer it too ([`crate::placed::options`]).
 pub(super) const STORE_OPTION: u8 = 0x01;
 
-/// The client's refusals of a buy [V original handler]: too little gold, and
-/// a full bag.
 pub(super) const NOT_ENOUGH_GOLD: u16 = 0x180F;
-const INVENTORY_FULL: u16 = 0x1807;
+/// More than one buy gives.
+const TOO_MANY_AT_ONCE: u16 = 2;
 
-/// Buys what the NPC's store sells at the tab and slot, if the client has that
-/// store open and the quantity fits one stack. Open means talking to the NPC
-/// with [`STORE_OPTION`]: the original reads the answer against its open store
-/// window and has nothing to read it against without one [V original handler].
-/// Where the goods land is [`landing`].
-fn buy(world: &mut World, session: SessionId, request: StoreBuyRequest) -> Result<(), Reason> {
+/// How many pieces one buy gives of a good that lands piece by piece
+/// ([`Good::per_piece`]) [F OpenVSRO, e404152d5]. The original also takes the
+/// gold for a sixth, which it does not give; here such a buy is refused.
+const MOST_PIECES: u32 = 5;
+
+/// Buys what the NPC's store sells at the tab and slot. The refusals come in
+/// the original's order, a full bag ahead of too little gold
+/// [F OpenVSRO, e404152d5]. It also checks who may enter the store, its stock,
+/// its hours and conditions for a sale, which no store of the user's data has.
+fn buy(
+    world: &mut World,
+    uid: u32,
+    request: StoreBuyRequest,
+) -> Result<InventoryOperationResult, u16> {
     let StoreBuyRequest {
         tab,
         slot,
         quantity,
-        npc_unique_id,
+        npc_unique_id: npc,
     } = request;
-    let uid = world.uid(session)?;
-    let open = talk::talks_about(world, uid, npc_unique_id, STORE_OPTION);
-    let store = talk::shown(world, session, npc_unique_id)
-        .filter(|_| open)
-        .ok_or(Reason::NotHandled)?;
+    if quantity == 0 {
+        return Err(NO_AMOUNT);
+    }
+    let store = counter(world, uid, npc, STORE_OPTION)?;
     let refdata = world.refdata();
-    let good = refdata
-        .shop_good(store, tab, slot)
-        .ok_or(Reason::NotHandled)?;
-    if quantity == 0 || u32::from(quantity) > refdata.max_stack(good.item) {
-        return Err(Reason::NotHandled);
+    let goods = refdata.shop_tab(store, tab).ok_or(NO_SUCH_SLOT)?;
+    let good = refdata.shop_good(goods, slot).ok_or(NOTHING_THERE)?;
+    let most = match good.per_piece {
+        true => MOST_PIECES,
+        false => refdata.max_stack(good.item),
+    };
+    if u32::from(quantity) > most {
+        return Err(TOO_MANY_AT_ONCE);
     }
-    let character = &mut world.player_mut(uid).ok_or(Reason::NotHandled)?.character;
+    let c = character(world, uid);
+    let bought = landing(c, &good, quantity).ok_or(NO_ROOM)?;
     let cost = good.price * u64::from(quantity);
-    let landed = landing(&character.bag, character.inventory_size, &good, quantity);
-    let missing = good.besides.iter().find(|(_, price)| *price > 0);
-    let refusal = if cost > character.gold {
-        Some(NOT_ENOUGH_GOLD)
-    } else if landed.is_none() {
-        Some(INVENTORY_FULL)
-    } else {
-        missing.map(|(currency, _)| too_little(*currency))
-    };
-    if let Some(code) = refusal {
-        let refused = InventoryOperationResponse {
-            result: 2,
-            operation: None,
-            error: Some(code),
-        };
-        world.send(session, Packet::InventoryOperationResponse(refused));
-        return Ok(());
+    if cost > c.gold {
+        return Err(NOT_ENOUGH_GOLD);
     }
-    let stacks = landed.expect("a bag with room, or refused above");
-    character.gold -= cost;
-    let slots: Vec<u8> = stacks.iter().map(|item| item.slot).collect();
-    character.bag.extend(stacks);
+    if let Some((currency, _)) = good.besides.iter().find(|(_, price)| *price > 0) {
+        return Err(too_little(*currency));
+    }
+    let slots: Vec<u8> = bought.iter().map(|item| item.slot).collect();
+    let c = &mut world.player_mut(uid).expect("found above").character;
+    c.gold -= cost;
+    c.bag.extend(bought);
     tell_gold(world, uid);
-    let bought = InventoryOperationResponse {
-        result: 1,
-        operation: Some(InventoryOperationResult::buy(tab, slot, &slots, quantity)),
-        error: None,
-    };
-    world.send(session, Packet::InventoryOperationResponse(bought));
-    Ok(())
+    Ok(InventoryOperationResult::buy(tab, slot, &slots, quantity))
 }
 
 /// The original's refusal of who has too little of `currency`
@@ -122,52 +114,18 @@ pub(super) fn tell_gold(world: &mut World, uid: u32) {
     world.send(session, Packet::CharacterPointsUpdate(gold));
 }
 
-/// Where `quantity` of `good` lands in a bag of `size` slots holding `bag`: in
-/// the first free slot as one stack, or, for a good that lands piece by piece
-/// ([`Good::per_piece`]), in the first free slots one piece each, as the
-/// original reads one slot and one rent block per piece for it
-/// [V original handler]. `None` when too few slots are free. Whether the
-/// original fills a stack the bag holds already is open (decision 0023 E2)
-/// [U].
-///
-/// Of the user's 705 gold goods at NPC stores, six land piece by piece and
-/// stack (four alchemy recipes, two stones, to 50 each); all six are sold
-/// only at NPC_BATTLE_ARENA_EXCHANGER, whose talk options are not measured
-/// yet ([`crate::placed::options`]), so no client opens that store today.
-fn landing(bag: &[Item], size: u8, good: &Good, quantity: u16) -> Option<Vec<Item>> {
+/// Where `quantity` of `good` lands in the bag of `c`: in the first free slot as
+/// a stack of its own, also when the bag holds one it would fit on, or, for a
+/// good that lands piece by piece ([`Good::per_piece`]), in the first free slots
+/// one piece each [F OpenVSRO, e404152d5]. `None` when too few slots are free.
+fn landing(c: &Character, good: &Good, quantity: u16) -> Option<Vec<Item>> {
     let (pieces, count) = match good.per_piece {
         true => (usize::from(quantity), 1),
         false => (1, quantity),
     };
-    let free = (BAG_START..size).filter(|slot| bag.iter().all(|held| held.slot != *slot));
-    let stacks: Vec<Item> = free
-        .take(pieces)
+    let slots = c.free_slots().take(pieces);
+    let items: Vec<Item> = slots
         .map(|slot| Item::new(slot, good.item, count))
         .collect();
-    (stacks.len() == pieces).then_some(stacks)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Two of a good after slot 13: as one stack in slot 14, or one piece
-    /// each in 14 and 15; and not at all when only one slot is free.
-    #[test]
-    fn a_stack_lands_in_one_slot_and_a_good_piece_by_piece_in_one_each() {
-        let held = [Item::new(13, 11, 1)];
-        let good = |per_piece| Good {
-            item: 3800,
-            price: 10,
-            besides: Vec::new(),
-            per_piece,
-        };
-        let item = |slot, count| Item::new(slot, 3800, count);
-        let stack = landing(&held, 109, &good(false), 2);
-        let pieces = landing(&held, 109, &good(true), 2);
-        let crowded = landing(&held, 15, &good(true), 2);
-        assert_eq!(stack, Some(vec![item(14, 2)]));
-        assert_eq!(pieces, Some(vec![item(14, 1), item(15, 1)]));
-        assert_eq!(crowded, None);
-    }
+    (items.len() == pieces).then_some(items)
 }

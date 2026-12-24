@@ -4,7 +4,7 @@ use packets::agent::prelude::{CloseTalkRequest, SelectEntityRequest, TalkRequest
 use packets::Packet;
 
 use super::{npc, npc_row, FORTRESS};
-use crate::features::npc::talk::talks_about;
+use crate::features::npc::api::talks_to;
 use crate::features::testing::{character, frames, send, shard, teleport};
 use crate::refdata::RefData;
 
@@ -77,14 +77,13 @@ fn a_talk_ends_with_its_close_or_a_teleport() {
         talk_flag: 1,
     };
     send(&mut world, s, talk.clone());
-    assert!(talks_about(&world, uid, smith, 1));
-    assert!(!talks_about(&world, uid, smith, 2));
+    assert!(talks_to(&world, uid, smith, 1));
     send(&mut world, s, CloseTalkRequest { unique_id: smith });
-    assert!(!talks_about(&world, uid, smith, 1));
+    assert!(!talks_to(&world, uid, smith, 1));
     send(&mut world, s, talk);
     let again = teleport(&mut world, s, 969.0, 1419.0);
-    assert!(!talks_about(&world, uid, smith, 1));
-    assert!(!talks_about(&world, again, smith, 1));
+    assert!(!talks_to(&world, uid, smith, 1));
+    assert!(!talks_to(&world, again, smith, 1));
 }
 
 /// An open menu refuses every other talk with 0x1C0B until its close. A client

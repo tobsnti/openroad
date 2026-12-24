@@ -176,12 +176,6 @@ pub(crate) fn end_talk(world: &mut World, uid: u32) {
     }
 }
 
-/// Whether the character `uid` talks to the NPC `npc` about `option`.
-pub(crate) fn talks_about(world: &World, uid: u32, npc: u32, option: u8) -> bool {
-    let visit = world.state::<Visits>().0.get(&uid);
-    visit.is_some_and(|visit| visit.talk == Some((npc, option)))
-}
-
 /// How far a character may stand from the NPC it deals with
 /// [F OpenVSRO, e404152d5].
 const REACH: f32 = 300.0;
@@ -210,17 +204,17 @@ pub(crate) fn near(world: &World, uid: u32, npc: u32) -> Result<&Npc, u16> {
     Ok(npc)
 }
 
-/// Whether the character `uid` may sell, store or buy back at the NPC `npc`,
-/// or the code of the refusal: it stands near it and has it selected, and the
-/// NPC offers `option` [F OpenVSRO, e404152d5].
-pub(super) fn counter(world: &World, uid: u32, npc: u32, option: u8) -> Result<(), u16> {
+/// The model of the NPC `npc`, if the character `uid` may trade or store with
+/// it, or the code of the refusal: it stands near it and has it selected, and
+/// the NPC offers `option` [F OpenVSRO, e404152d5].
+pub(super) fn counter(world: &World, uid: u32, npc: u32, option: u8) -> Result<u32, u16> {
     let ref_id = near(world, uid, npc)?.ref_id;
     let session = world.session_of(uid);
     if session.and_then(|session| world.selected(session)) != Some(npc) {
         return Err(NOT_TALKING);
     }
     let offers = options(world.refdata(), ref_id).contains(&option);
-    offers.then_some(()).ok_or(NO_NPC)
+    offers.then_some(ref_id).ok_or(NO_NPC)
 }
 
 /// Whether the character `uid` talks to the NPC `npc`, about whatever, and the
@@ -234,7 +228,7 @@ pub(crate) fn talks_to(world: &World, uid: u32, npc: u32, option: u8) -> bool {
 
 /// The model of NPC `uid`, if the client of `session` is in the game and
 /// was shown it.
-pub(crate) fn shown(world: &World, session: SessionId, uid: u32) -> Option<u32> {
+fn shown(world: &World, session: SessionId, uid: u32) -> Option<u32> {
     let npc = world.npc(uid)?;
     sees(world, session, uid).then_some(npc.ref_id)
 }
