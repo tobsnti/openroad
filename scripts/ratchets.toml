@@ -105,7 +105,7 @@ name = "opcode_ohne_richtung"
 gruppe = "draht"
 glob = "packets/src/lib.rs"
 regex = '^\s*0x[0-9A-Fa-f]{4}\s*=>\s*\w+\b(?!\s*\{)'
-grenze = 268
+grenze = 169
 ziel = 0
 herkunft = "C E-05; KONZEPT/07 7.3.2 Nr. 4"
 pflanze = { datei = "packets/src/lib.rs", zeile = "    0x7021 => MovementRequest," }

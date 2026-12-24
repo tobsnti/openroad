@@ -234,11 +234,13 @@ packets! {
     // (sro_client.exe 004ce8c0:16-27); the server answers with its own name,
     // which the original matches against GatewayServer/AgentServer/
     // DownloadServer (004ce9d0:62,91,138) -> ModuleIdentification::peer_kind().
-    0x2001 => ModuleIdentification,
-    0x2002 => KeepAlive,
+    0x2001 => ModuleIdentification {
+        both, evidence: "captured: 176 c2s, 243 s2c", service: All, rate: Rare, filter: Free
+    },
+    0x2002 => KeepAlive { c2s, service: All, rate: Rare, filter: Free },
     // The client's installation GUID, sent once after the world join. Named by
     // us; see the type — no dispatch table on either side carries this opcode.
-    0x4000 => ClientIdentity,
+    0x4000 => ClientIdentity { c2s, evidence: "captured: 201 frames, all c2s", rate: Rare },
     // XTrap anti-cheat challenge/response — one opcode, both directions, 1026
     // bytes each way: u8 kind, u8 sub, u8[0x400] (sro_client.exe 00842ff0:44-89,
     // docs/net-misc-0x2113.md). The original parses that framing inline in its
@@ -246,12 +248,12 @@ packets! {
     // kind()/sub() expose the two header bytes. XTrapIdentification::stub_reply()
     // builds the one outbound shape we have. Nothing sends it — an auto-reply is
     // non-original behaviour and needs a config flag plus a live-session test.
-    0x2113 => XTrapIdentification,
+    0x2113 => XTrapIdentification { both, evidence: "captured: 205 c2s, 205 s2c", rate: Rare },
     0x2005 => GlobalStateUpdate,
     0x6005 => GlobalStateRequest,
-    0x6102 => LoginRequest,
+    0x6102 => LoginRequest { c2s, service: Gateway, rate: Rare },
     0xA102 => LoginResponse,
-    0x6323 => LoginCaptchaConfirmRequest,
+    0x6323 => LoginCaptchaConfirmRequest { c2s, service: Gateway, rate: Rare },
     0xA323 => LoginCaptchaConfirmResponse,
     0x2322 => LoginCaptchaChallenge,
 
@@ -259,22 +261,22 @@ packets! {
     // own client does not send (it uses an SV.T preflight). Modelled so a proxy
     // or test peer can read a real client's request and answer it. The launcher
     // blocks on 0xA104: with a dead notice service it never offers Start.
-    0x6100 => PatchRequest,
+    0x6100 => PatchRequest { c2s, service: Gateway, rate: Rare },
     0xA100 => PatchResponse,
-    0x6104 => NoticeRequest,
+    0x6104 => NoticeRequest { c2s, service: Gateway, rate: Rare },
     0xA104 => NoticeResponse,
 
-    0x6101 => ShardListRequest,
+    0x6101 => ShardListRequest { c2s, service: Gateway, rate: Rare },
     0xA101 => ShardListResponse,
-    0x6106 => ShardListPingRequest,
+    0x6106 => ShardListPingRequest { c2s, service: Gateway, rate: Rare },
     0xA106 => ShardListPingResponse,
 
 
-    0x6103 => AgentLoginRequest,
+    0x6103 => AgentLoginRequest { c2s, rate: Rare },
     0xA103 => AgentLoginResponse,
-    0x7007 => CharacterSelectionActionRequest,
+    0x7007 => CharacterSelectionActionRequest { c2s, rate: Rare },
     0xB007 => CharacterSelectionActionResponse,
-    0x7001 => CharacterJoinRequest,
+    0x7001 => CharacterJoinRequest { c2s, rate: Rare },
     0xB001 => CharacterJoinResponse,
 
     // Post-join ingame packets (see agent/ingame.rs).
@@ -286,7 +288,7 @@ packets! {
     // The real-world server clock (packed u32), pushed every ~10 min — a
     // different thing from the in-game time-of-day above.
     0x34BE => ServerTime,
-    0x3012 => GameReady,
+    0x3012 => GameReady { c2s, evidence: "captured: 138 from the original client", rate: Rare },
 
     // Group entity spawn/despawn (remote players, NPCs, monsters, item drops).
     // Note: 0x3018 is the (empty) End marker and 0x3019 carries the data — the
@@ -298,17 +300,17 @@ packets! {
     0x3016 => SingleEntityDespawn,
 
     // Movement.
-    0x7021 => MovementRequest,
+    0x7021 => MovementRequest { c2s, rate: Movement },
     0xB021 => MovementResponse,
     0xB023 => MovementPositionUpdate,
     // Turn-in-place, both halves. 0xB024 comes from the original's parser
     // (u32 uid + u16 angle); 0x7024 is the bare heading the client reports
     // while it turns, measured on 80 original-client frames.
     0xB024 => MovementAngleResponse,
-    0x7024 => MovementAngleRequest,
+    0x7024 => MovementAngleRequest { c2s, rate: Movement },
     // The client's own settings sent back to the server after GameReady —
     // quickslot bar and auto-potion. Kind-discriminated; kind 2 stays raw.
-    0x7158 => ClientSettingsSave,
+    0x7158 => ClientSettingsSave { c2s, rate: Rare },
     0x30D0 => EntitySpeedUpdate,
     0x30BF => EntityStateUpdate,
     0x3054 => EntityLevelUp,
@@ -330,18 +332,18 @@ packets! {
     // Death / resurrect: the death window's "Return" button (0x3053 CLIENT_GETUP,
     // empty body). C→S despite the 0x3xxx range — the documented exception; see
     // agent/ingame.rs and docs/re/notes/death-resurrect.md.
-    0x3053 => GetUpRequest,
+    0x3053 => GetUpRequest { c2s, evidence: "built by the original client", rate: Action },
 
     // Character posture/gait, the action window's two toggle slots (1000
     // sit/stand, 1001 walk/run). One byte: 4 toggles sitting [V, 7 original-
     // client frames], 2/3 ask for walk/run and reuse the movement-state
     // encoding — see CharacterActionRequest for which value is measured and
     // which is not.
-    0x704F => CharacterActionRequest,
+    0x704F => CharacterActionRequest { c2s, rate: Action },
 
     // Hwan / berserk (mini-info jahwan button). The 0x70A7 action byte's enum
     // is [U] — see HwanActionRequest.
-    0x70A7 => HwanActionRequest,
+    0x70A7 => HwanActionRequest { c2s, rate: Action },
     0xB0A7 => HwanActionResponse,
     0x30DF => HwanLevelUpdate,
 
@@ -370,21 +372,23 @@ packets! {
 
     // Invite / petition (docs/net-invite-0x3080.md). 0x3080 is dual-mapped:
     // S->C it is the petition popup, C->S the accept/decline, so its type is
-    // the codec for both directions. The four funnel requests all carry a bare
-    // target uid; the server raises the 0x3080 popup on that target.
+    // the codec for both directions. It has no columns yet: as a `C2s` it would
+    // promise a server an answer that the type cannot decode. The four funnel
+    // requests all carry a bare target uid; the server raises the 0x3080 popup
+    // on that target.
     0x3080 => GameInvite,
-    0x7062 => PartyInviteRequest,
+    0x7062 => PartyInviteRequest { c2s, rate: Action },
     0x7081 => ExchangeInviteRequest { c2s, rate: Action },
-    0x70F3 => GuildInviteRequest,
-    0x7472 => AcademyInviteRequest,
+    0x70F3 => GuildInviteRequest { c2s, rate: Rare },
+    0x7472 => AcademyInviteRequest { c2s, rate: Rare },
 
     // Academy ("Training Camp") — the notice edit and the matching-board list
     // pair (agent/academy.rs, docs/net-academy-0x3C81.md). Layouts come from
     // the original's own builders/handlers (#261): xBot decodes none of this
     // family, which was mistaken for "no layout exists". 0x3C81 is NOT wired —
     // its handler reads zero bytes, so it lives in KNOWN_IGNORED_OPCODES.
-    0x7477 => AcademyNoticeEditRequest,
-    0x747D => AcademyMatchListRequest,
+    0x7477 => AcademyNoticeEditRequest { c2s, rate: Rare },
+    0x747D => AcademyMatchListRequest { c2s, rate: Rare },
     0xB47D => AcademyMatchListResponse,
     0xB081 => ExchangeInviteResponse { s2c },
     // 0xB060 is the party-CREATE ack, wired with the party family below (#760):
@@ -394,33 +398,33 @@ packets! {
     // and party-match 0x706D/0x306E has its own richer popup.
 
     // Entity selection (target window).
-    0x7045 => SelectEntityRequest,
+    0x7045 => SelectEntityRequest { c2s, rate: Action },
     0xB045 => SelectEntityResponse,
 
     // NPC talk (EXPERIMENTAL, per SilkroadDoc: 0x7046 = CLIENT_NPC_TALK,
     // 0x704B = CLIENT_NPC_CLOSE).
-    0x7046 => TalkRequest,
+    0x7046 => TalkRequest { c2s, rate: Action },
     0xB046 => TalkResponse,
-    0x704B => CloseTalkRequest,
+    0x704B => CloseTalkRequest { c2s, rate: Action },
     0xB04B => CloseTalkResponse,
-    0x705A => TeleportRequest,
+    0x705A => TeleportRequest { c2s, rate: Action },
     0xB05A => TeleportResponse,
     // Cast/transition cancel — the cast gauge's own button. [V] from the
     // original's builder; vSRO never writes the 0xB05B reply, so expect silence
     // rather than an ack on a go-sro-derived server.
-    0x705B => TransitionCastingCancelRequest,
+    0x705B => TransitionCastingCancelRequest { c2s, rate: Action },
     0xB05B => TransitionCastingCancelResponse,
     // Teleport completion handshake: the server resets the world and WAITS
     // for the client's complete ack before replaying CHARACTER_DATA.
     0x34B5 => GameReset,
-    0x34B6 => GameResetComplete,
+    0x34B6 => GameResetComplete { c2s, evidence: "built by the original client", rate: Rare },
     // Item repair at an NPC (EXPERIMENTAL body — opcode names triple-sourced,
     // layout undocumented; see agent/inventory.rs).
-    0x703E => ItemRepairRequest,
+    0x703E => ItemRepairRequest { c2s, rate: Action },
     0xB03E => ItemRepairResponse,
 
     // Object action: attacks (combat) + skill casting (underbar quickslots).
-    0x7074 => ObjectActionRequest,
+    0x7074 => ObjectActionRequest { c2s, rate: Action },
     0xB074 => ObjectActionResponse,
     0xB070 => ObjectActionUpdate,
     0xB071 => SkillEnd,
@@ -429,30 +433,30 @@ packets! {
     // the original's builders (`sro_client.exe@0081dc60` writes one u32 for
     // 0x70A1; `@0081dd20` writes u32 + u8 for 0x70A2); acks capture-dated
     // 2026-08-05 in docs/net-skills-learn-buffs.md.
-    0x70A1 => SkillLearnRequest,
+    0x70A1 => SkillLearnRequest { c2s, rate: Action },
     0xB0A1 => SkillLearnResponse,
-    0x70A2 => MasteryLearnRequest,
+    0x70A2 => MasteryLearnRequest { c2s, rate: Action },
     0xB0A2 => MasteryLearnResponse,
 
     // Skill/mastery level-DOWN — the mirror of the four above
     // (docs/net-mastery-teleport-0x7202.md). Both responses are read from the
     // original's parsers; neither request has a builder there, so their bodies are
     // mirrored from the level-UP siblings and stay unverified until a capture.
-    0x7202 => SkillLevelDownRequest,
+    0x7202 => SkillLevelDownRequest { c2s, rate: Action },
     0xB202 => MasterySkillLevelDownResponse,
-    0x7203 => MasteryLevelDownRequest,
+    0x7203 => MasteryLevelDownRequest { c2s, rate: Action },
     0xB203 => MasteryLevelDownResponse,
 
     // Teleport recall point (0x7059 verified from the original's builder,
     // 0xB059 from the original's reader).
-    0x7059 => TeleportRecallRequest,
+    0x7059 => TeleportRecallRequest { c2s, rate: Action },
     0xB059 => TeleportRecallResponse,
 
     // Stat point spending (EXPERIMENTAL, per SilkroadDoc:
     // 0x7050 = CLIENT_INC_STR, 0x7051 = CLIENT_INC_INT).
-    0x7050 => IncreaseStrRequest,
+    0x7050 => IncreaseStrRequest { c2s, rate: Action },
     0xB050 => IncreaseStrResponse,
-    0x7051 => IncreaseIntRequest,
+    0x7051 => IncreaseIntRequest { c2s, rate: Action },
     0xB051 => IncreaseIntResponse,
 
     // Buffs (server → client). Both VERIFIED (#125): 0xB0BD capture-verified
@@ -466,18 +470,18 @@ packets! {
     0x3206 => BuffRemainTime,
 
     // GM commands (e.g. /invisible).
-    0x7010 => GmCommand,
+    0x7010 => GmCommand { c2s, rate: Action },
     0xB010 => GmResponse,
 
     // Logout (Esc system window Quit/Restart).
-    0x7005 => LogoutRequest,
+    0x7005 => LogoutRequest { c2s, rate: Rare },
     0xB005 => LogoutResponse,
-    0x7006 => LogoutCancelRequest,
+    0x7006 => LogoutCancelRequest { c2s, rate: Rare },
     0xB006 => LogoutCancelResponse,
     0x300A => LogoutSuccess,
 
     // Chat (see agent/chat.rs).
-    0x7025 => ChatRequest,
+    0x7025 => ChatRequest { c2s, rate: Chat },
     0xB025 => ChatResponse,
     0x3026 => ChatUpdate,
     0x302D => ChatRestriction,
@@ -494,14 +498,16 @@ packets! {
     // Spec-derived: no packet_dump exists for any of these yet.
     0x3065 => PartyData,
     0x3864 => PartyUpdate,
-    0x306E => PartyMatchJoinResponse,
-    0x7060 => PartyCreationRequest,
-    0x7061 => PartyLeave,
-    0x7063 => PartyKickRequest,
-    0x7069 => PartyMatchCreationRequest,
-    0x706A => PartyMatchEditedRequest,
-    0x706B => PartyMatchDeleteRequest,
-    0x706C => PartyMatchListRequest,
+    0x306E => PartyMatchJoinResponse {
+        c2s, evidence: "built by the original client", rate: Action
+    },
+    0x7060 => PartyCreationRequest { c2s, rate: Action },
+    0x7061 => PartyLeave { c2s, rate: Action },
+    0x7063 => PartyKickRequest { c2s, rate: Action },
+    0x7069 => PartyMatchCreationRequest { c2s, rate: Action },
+    0x706A => PartyMatchEditedRequest { c2s, rate: Action },
+    0x706B => PartyMatchDeleteRequest { c2s, rate: Action },
+    0x706C => PartyMatchListRequest { c2s, rate: Action },
     0x706D => PartyMatchJoinNotify,
     0xB069 => PartyMatchCreationResponse,
     0xB06A => PartyMatchEditedResponse,
@@ -524,9 +530,9 @@ packets! {
     0x3088 => ExchangeCanceled,
     0x3089 => ExchangeGoldUpdate,
     0x308C => ExchangeItemsUpdate,
-    0x7082 => ExchangeConfirmRequest,
-    0x7083 => ExchangeApproveRequest,
-    0x7084 => ExchangeExitRequest,
+    0x7082 => ExchangeConfirmRequest { c2s, rate: Action },
+    0x7083 => ExchangeApproveRequest { c2s, rate: Action },
+    0x7084 => ExchangeExitRequest { c2s, rate: Action },
     0xB082 => ExchangeConfirmResponse,
     0xB083 => ExchangeApproveResponse,
     0xB084 => ExchangeExitResponse,
@@ -540,7 +546,7 @@ packets! {
     0x30FF => GuildPlayerLog,
     0x38F5 => GuildUpdate,
     0xB0F0 => GuildCreatedData,
-    0x70F9 => GuildNoticeEditRequest,
+    0x70F9 => GuildNoticeEditRequest { c2s, rate: Rare },
 
     // Guild lifecycle & membership acks (see agent/guild.rs,
     // docs/net-guild-lifecycle.md). One shared body form for the whole
@@ -562,20 +568,20 @@ packets! {
     // docs/re/net/outbound/guild-union.md, all [V]). Deliberately absent:
     // 0x70F6 (GP donation) — it has a builder but no UI path reaches it in
     // v1.188, so sending it would be inventing a feature, not cloning one.
-    0x70F0 => GuildCreateRequest,
-    0x70F1 => GuildDisbandRequest,
-    0x70F2 => GuildLeaveRequest,
-    0x70F4 => GuildKickRequest,
-    0x70FA => GuildPromoteRequest,
-    0x7104 => GuildPermissionUpdateRequest,
+    0x70F0 => GuildCreateRequest { c2s, rate: Rare },
+    0x70F1 => GuildDisbandRequest { c2s, rate: Rare },
+    0x70F2 => GuildLeaveRequest { c2s, rate: Rare },
+    0x70F4 => GuildKickRequest { c2s, rate: Rare },
+    0x70FA => GuildPromoteRequest { c2s, rate: Rare },
+    0x7104 => GuildPermissionUpdateRequest { c2s, rate: Rare },
 
     // Guild union / alliance (see agent/guild_union.rs, docs/net-guild-union.md).
     // The acks are the same body form as the guild cluster above. 0x3102
     // (union roster push) stays unwired: its record was never decoded and the
     // one published reading of it is a handler-VA misattribution.
-    0x70FB => UnionInviteRequest,
-    0x70FC => UnionLeaveRequest,
-    0x70FD => UnionExpelRequest,
+    0x70FB => UnionInviteRequest { c2s, rate: Rare },
+    0x70FC => UnionLeaveRequest { c2s, rate: Rare },
+    0x70FD => UnionExpelRequest { c2s, rate: Rare },
     0xB0FB => UnionInviteAck,
     0xB0FC => UnionLeaveAck,
     0xB0FD => UnionExpelAck,
@@ -583,11 +589,11 @@ packets! {
     // Guild leadership: master transfer, the three election opcodes and the GP
     // history (see agent/guild_leadership.rs, docs/net-guild-leadership.md).
     // 0xB106 and 0xB501 are the only guild bodies with a repeating record.
-    0x7103 => GuildMasterTransferRequest,
-    0x7105 => GuildElectionStartRequest,
-    0x7106 => GuildElectionParticipateRequest,
-    0x7107 => GuildElectionVoteRequest,
-    0x7501 => GuildGpHistoryRequest,
+    0x7103 => GuildMasterTransferRequest { c2s, rate: Rare },
+    0x7105 => GuildElectionStartRequest { c2s, rate: Rare },
+    0x7106 => GuildElectionParticipateRequest { c2s, rate: Rare },
+    0x7107 => GuildElectionVoteRequest { c2s, rate: Rare },
+    0x7501 => GuildGpHistoryRequest { c2s, rate: Rare },
     0xB103 => GuildMasterTransferAck,
     0xB105 => GuildElectionStartAck,
     0xB106 => GuildElectionRoster,
@@ -601,16 +607,16 @@ packets! {
     // nobody has named, so it is documented rather than modelled.
     0x3109 => GuildWarInfo,
     0x30EF => GuildRelationUpdate,
-    0x70FF => SiegeAuthorityUpdateRequest,
-    0x7110 => GuildWarStartRequest,
-    0x7112 => GuildWarEndRequest,
-    0x7114 => GuildWarRewardRequest,
+    0x70FF => SiegeAuthorityUpdateRequest { c2s, rate: Rare },
+    0x7110 => GuildWarStartRequest { c2s, rate: Rare },
+    0x7112 => GuildWarEndRequest { c2s, rate: Rare },
+    0x7114 => GuildWarRewardRequest { c2s, rate: Rare },
     0xB110 => GuildWarStartAck,
     0xB112 => GuildWarEndAck,
     0xB114 => GuildWarRewardAck,
 
     // Inventory (see agent/inventory.rs).
-    0x7034 => InventoryOperationRequest,
+    0x7034 => InventoryOperationRequest { c2s, rate: Action },
     0xB034 => InventoryOperationResponse,
     0x3036 => PlayerPickupAnimation,
     0x3038 => EntityEquip,
@@ -623,7 +629,7 @@ packets! {
     // switched on the item's class — three variants read off the original's two
     // builders (#454). The 0xB04C response and the 0x305C effect after it have
     // the shape of the vSRO server's answers. See agent/inventory.rs.
-    0x704C => ItemUseRequest,
+    0x704C => ItemUseRequest { c2s, rate: Action },
     0xB04C => ItemUseResponse,
     0x305C => ItemUseEffect,
 
@@ -632,7 +638,7 @@ packets! {
     // is begin/data/end like CHARACTER_DATA, with the data possibly split
     // across several 0x3049 packets — and it arrives only ONCE per character
     // session; repeat 0x703C requests are refused with a 0xB03C error ack.
-    0x703C => StorageDataRequest,
+    0x703C => StorageDataRequest { c2s, rate: Rare },
     0xB03C => StorageDataResponse,
     0x3047 => StorageDataBegin,
     0x3049 => StorageDataChunk,
@@ -644,9 +650,9 @@ packets! {
     // which the original sends itself from the 0xB250 success arm. Bodies are
     // read from the original's builders/handlers (#266); no dump exists for
     // any of the seven, so nothing here is capture-verified.
-    0x7250 => GuildStorageOpenRequest,
-    0x7251 => GuildStorageCloseRequest,
-    0x7252 => GuildStorageListRequest,
+    0x7250 => GuildStorageOpenRequest { c2s, rate: Rare },
+    0x7251 => GuildStorageCloseRequest { c2s, rate: Rare },
+    0x7252 => GuildStorageListRequest { c2s, rate: Rare },
     0xB250 => GuildStorageResponse,
     0x3253 => GuildStorageDataBegin,
     0x3255 => GuildStorageDataChunk,
@@ -699,12 +705,12 @@ packets! {
     // same grammar and is typed here (request only); its answer `0xB155`,
     // socket 0x716A/0xB16A, the abort 0x3156 and the six unnamed neighbours
     // stay unwired (#757).
-    0x7150 => AlchemyReinforceRequest,
+    0x7150 => AlchemyReinforceRequest { c2s, rate: Action },
     0xB150 => AlchemyReinforceResponse,
-    0x7151 => AlchemyStoneRequest,
+    0x7151 => AlchemyStoneRequest { c2s, rate: Action },
     0xB151 => AlchemyStoneResponse,
-    0x7155 => Alchemy7155Request,
-    0x7157 => AlchemyDismantleRequest,
+    0x7155 => Alchemy7155Request { c2s, rate: Action },
+    0x7157 => AlchemyDismantleRequest { c2s, rate: Action },
     0xB157 => AlchemyDismantleResponse,
 
     // Battle Arena scheduler broadcast (agent/barena.rs,
@@ -739,12 +745,12 @@ packets! {
     0xB116 => PetUnsummonResponse,
     0xB117 => PetRenameResponse,
     0xB420 => PetSettingsChangeResponse,
-    0x70C5 => PetActionRequest,
-    0x70C6 => PetTerminateRequest,
-    0x70CB => PetMountRequest,
-    0x7116 => PetUnsummonRequest,
-    0x7117 => PetRenameRequest,
-    0x7420 => PetSettingsChangeRequest,
+    0x70C5 => PetActionRequest { c2s, rate: Movement },
+    0x70C6 => PetTerminateRequest { c2s, rate: Action },
+    0x70CB => PetMountRequest { c2s, rate: Action },
+    0x7116 => PetUnsummonRequest { c2s, rate: Action },
+    0x7117 => PetRenameRequest { c2s, rate: Action },
+    0x7420 => PetSettingsChangeRequest { c2s, rate: Rare },
 
     // Job league (see agent/job.rs). The one pair our own captures decode:
     // 0x70E6 carries the gid of an NPC (the same four bytes the selection
@@ -753,8 +759,8 @@ packets! {
     // block stay unwired — three of them have frames whose fields cannot be
     // split from one constant value, and naming the rest would mean naming an
     // action no capture of ours shows. agent/job.rs lists each with its bodies.
-    0x70E6 => JobNpcRequest,
-    0x70EA => GameGuideFlagRequest,
+    0x70E6 => JobNpcRequest { c2s, rate: Action },
+    0x70EA => GameGuideFlagRequest { c2s, rate: Rare },
     0xB0E6 => JobNpcResponse,
 
     // Mail/memo + consignment "avatar market" (see agent/mail.rs,
@@ -767,22 +773,22 @@ packets! {
     // the mail/memo send RESPONSE, and the consignment register/unregister
     // REQUESTS. Wiring them needs packet_dump/0xb309.log, 0x7508.log and
     // 0x7509.log respectively.
-    0x750E => ConsignmentListRequest,
+    0x750E => ConsignmentListRequest { c2s, rate: Action },
     0xB50E => ConsignmentListResponse,
     0xB508 => ConsignmentRegisterResponse,
     0xB509 => ConsignmentUnregisterResponse,
-    0x7309 => MailSendRequest,
+    0x7309 => MailSendRequest { c2s, rate: Rare },
 
     // Player stall / private shop (see agent/stall.rs, docs/net-stall-0x30B7.md).
     // Spec-derived: no packet_dump exists for any of these yet. The stall listing
     // streams as a 0xFF-sentinel-terminated row list whose rows embed the shared
     // item body, so 0x30B7 and 0xB0BA keep their rows raw behind resolver-taking
     // accessors — no derive list mode can express either half.
-    0x70B1 => StallCreateRequest,
-    0x70B2 => StallDestroyRequest,
-    0x70B4 => StallBuyRequest,
-    0x70B5 => StallLeaveRequest,
-    0x70BA => StallUpdateRequest,
+    0x70B1 => StallCreateRequest { c2s, rate: Action },
+    0x70B2 => StallDestroyRequest { c2s, rate: Action },
+    0x70B4 => StallBuyRequest { c2s, rate: Action },
+    0x70B5 => StallLeaveRequest { c2s, rate: Action },
+    0x70BA => StallUpdateRequest { c2s, rate: Action },
     0xB0B1 => StallCreateResponse,
     0xB0B2 => StallDestroyResponse,
     0xB0B4 => StallBuyResponse,
@@ -808,7 +814,7 @@ packets! {
     // Builder sro_client.exe@00794278, inbound handler @008A7950 — see
     // EmoteRequest/EmoteUpdate for which half is measured and which is not.
     inbound { 0x3091 => EmoteUpdate }
-    outbound { 0x3091 => EmoteRequest }
+    outbound { 0x3091 => EmoteRequest { c2s, evidence: "built by the original client", rate: Action } }
 }
 
 /// A compact hex preview of a packet body, for validating layouts against live

@@ -50,12 +50,15 @@ pub enum Service {
 /// What a client's packet counts as in the rate budget of its session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rate {
-    /// Sets a position.
+    /// Moves or turns the character or its pet. The original client reports a
+    /// turn up to 28 times a second.
     Movement,
     /// Everything the other three do not name.
     Action,
     Chat,
-    /// Login, and the management of guild, friends and storage.
+    /// What no player does in quick succession: the traffic of the connection
+    /// itself, login, loading and logout, saved settings, and the management of
+    /// friends, guild, academy, mail and storage.
     Rare,
 }
 
