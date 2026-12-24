@@ -6,7 +6,7 @@ use packets::Packet;
 
 use super::row;
 use crate::refdata::RefData;
-use crate::store::Character;
+use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
 /// The columns of [`MONSTERS`]: id, rarity, walk and run speed, level, HP, PD,
@@ -57,7 +57,7 @@ pub(crate) fn arena(npcpos: &str) -> RefData {
 /// `character` with the sword in its hand.
 pub(crate) fn armed(character: Character) -> Character {
     Character {
-        equipment: vec![(6, SWORD)],
+        equipment: vec![Item::one(6, SWORD)],
         ..character
     }
 }

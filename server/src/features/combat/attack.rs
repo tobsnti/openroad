@@ -96,7 +96,7 @@ fn fighter(world: &mut World, uid: u32) -> &mut Fighter {
 }
 
 /// How many attacks of `uid` run or wait.
-fn actions(world: &World, uid: u32) -> u8 {
+pub(crate) fn actions(world: &World, uid: u32) -> u8 {
     let fighter = world.state::<Fighters>().0.get(&uid);
     fighter.map_or(0, |f| {
         u8::from(f.attack.is_some()) + u8::from(f.queued.is_some())

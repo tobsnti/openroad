@@ -67,10 +67,9 @@ pub struct Character {
     /// server has none of these.
     pub returned_from: Option<Position>,
     pub died_at: Option<Position>,
-    /// The items the character wears: inventory slot (0 to 12) and itemdata
-    /// ref, and the avatar items it wears: avatar slot and ref. Static for
-    /// now: nothing moves an item yet.
-    pub equipment: Vec<(u8, u32)>,
+    /// The items the character wears, in the inventory slots 0 to 12. The
+    /// avatar items it wears: avatar slot and ref; nothing moves them yet.
+    pub equipment: Vec<Item>,
     pub avatar: Vec<(u8, u32)>,
     /// What the bag holds.
     pub bag: Vec<Item>,
@@ -80,7 +79,7 @@ pub struct Character {
 /// the original numbers a bag index plus 13 on the wire [V original builder].
 pub const BAG_START: u8 = 13;
 
-/// An item in the bag or in the storage: its slot there (the bag's from
+/// An item in the inventory or in the storage: its slot there (the bag's from
 /// [`BAG_START`] on, the storage's from 0), its itemdata ref and how many the
 /// stack holds (1 for an item that does not stack).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,7 +101,24 @@ pub struct Storage {
 /// openings (0x3049 starting `96`) [V capture, peer vSRO].
 pub const STORAGE_SIZE: u8 = 150;
 
+impl Item {
+    /// A single piece of `ref_id` in `slot`.
+    pub fn one(slot: u8, ref_id: u32) -> Item {
+        Item {
+            slot,
+            ref_id,
+            count: 1,
+        }
+    }
+}
+
 impl Character {
+    /// The empty slots of the bag, the first one first.
+    pub fn free_slots(&self) -> impl Iterator<Item = u8> + '_ {
+        let bag = BAG_START..self.inventory_size;
+        bag.filter(|slot| self.bag.iter().all(|item| item.slot != *slot))
+    }
+
     /// All of it but its place, HP and MP, which change all the time: what is
     /// written as soon as it changes ([`crate::persist`]). A new field has to
     /// be put on one of the two sides here.
@@ -148,14 +164,10 @@ impl Character {
     /// each, none from slot 8 or above) [V capture, peer vSRO]. A static item
     /// has plus 0.
     pub fn shown_equipment(&self) -> Vec<(u32, u8)> {
-        let mut worn: Vec<(u8, u32)> = self
-            .equipment
-            .iter()
-            .copied()
-            .filter(|(slot, _)| *slot < 8)
-            .collect();
-        worn.sort_unstable();
-        worn.into_iter().map(|(_, ref_id)| (ref_id, 0)).collect()
+        let mut worn = self.equipment.clone();
+        worn.retain(|item| item.slot < 8);
+        worn.sort_unstable_by_key(|item| item.slot);
+        worn.into_iter().map(|item| (item.ref_id, 0)).collect()
     }
 
     /// The worn avatar items, in slot order, each with plus 0.

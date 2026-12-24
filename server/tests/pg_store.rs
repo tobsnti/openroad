@@ -105,7 +105,7 @@ fn hero() -> Character {
             heading: 0,
         }),
         died_at: None,
-        equipment: vec![(1, 3637), (6, 3632)],
+        equipment: vec![Item::one(1, 3637), Item::one(6, 3632)],
         avatar: vec![(0, 5893)],
         bag: vec![Item {
             slot: 13,

@@ -70,6 +70,8 @@ enum ItemdataFields {
     /// NPC sell value per unit (authored, e.g. sword 890 buy → 427 sell;
     /// col 26 `Price` is the BUY price the price-policy table mirrors).
     SellPrice = 31,
+    /// Four pairs of a kind and the least level of it, up to col 39.
+    ReqLevelType1 = 32,
     ReqLevel1 = 33,
     ResourcePath = 52,
     DropResourcePath = 53,
@@ -78,6 +80,7 @@ enum ItemdataFields {
     /// Required sex: 0 = woman, 1 = man, 2 = universal (weapons/shields).
     Gender = 58,
     ItemClass = 61,
+    TwoHanded = 93,
     Range = 94,
     /// RefItemData Param1/Desc1_128 (first of the 20 param/desc pairs at
     /// 118..157). On COS summon items: Param1 = rent duration in minutes
@@ -254,6 +257,24 @@ impl ItemDataRow {
         (level > 0).then_some(level)
     }
 
+    /// What wearing the item takes: pairs of a kind and the least level of it.
+    /// Kind 1 is the character's level, 0x201 to 0x206 are the ids of the
+    /// European masteries, and 2 to 4 stand on job suits only.
+    pub fn requirements(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        let first = ItemdataFields::ReqLevelType1 as usize;
+        (0..4).filter_map(move |n| {
+            let kind = self.numeric_field(first + 2 * n)?;
+            let least = self.numeric_field(first + 2 * n + 1)?;
+            (kind > 0.0).then_some((kind as u32, least as u32))
+        })
+    }
+
+    /// Whether the item is a weapon that takes both hands. Bows and crossbows
+    /// do.
+    pub fn is_two_handed(&self) -> bool {
+        self.numeric_field(ItemdataFields::TwoHanded as usize) == Some(1.0)
+    }
+
     /// The item's degree (1-based tier shown in tooltips), from the ItemClass
     /// column. Only meaningful for equipment.
     pub fn degree(&self) -> Option<u32> {
@@ -296,7 +317,8 @@ impl ItemDataRow {
         Some(self.numeric_field(ItemdataFields::SellPrice as usize)? as u64)
     }
 
-    /// Origin column: 0 = Chinese, 1 = European (equipment tooltip race line).
+    /// Origin column: 0 = Chinese, 1 = European (equipment tooltip race line),
+    /// 3 = both.
     pub fn country(&self) -> Option<u32> {
         Some(self.numeric_field(ItemdataFields::Country as usize)? as u32)
     }

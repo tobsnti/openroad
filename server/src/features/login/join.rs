@@ -71,10 +71,10 @@ fn join(
     // enters as the maximum (decision 0025 E2).
     let (max_hp, max_mp) = values::maxima(&character);
     (character.hp, character.mp) = (character.hp.min(max_hp), character.mp.min(max_mp));
-    let worn = character.equipment.iter().chain(&character.avatar);
-    let worn = worn.map(|(_, ref_id)| *ref_id);
+    let worn = character.equipment.iter().map(|item| item.ref_id);
+    let avatar = character.avatar.iter().map(|(_, ref_id)| *ref_id);
     let carried = character.bag.iter().map(|item| item.ref_id);
-    report_unknown(world, session, worn.chain(carried));
+    report_unknown(world, session, worn.chain(avatar).chain(carried));
     let joined = CharacterJoinResponse {
         result: 1,
         error: None,
@@ -255,32 +255,24 @@ fn record(
         unk_list: Vec::new(), // 243 of 243 carry none
     };
     let masteries = c.masteries.iter();
-    let worn = |items: &[(u8, u32)]| -> Vec<InventoryItem> {
-        let mut items = items.to_vec();
-        items.sort_unstable();
-        items
-            .into_iter()
-            .filter_map(|(slot, ref_id)| {
-                let one = Item {
-                    slot,
-                    ref_id,
-                    count: 1,
-                };
-                held_item(&one, refdata)
-            })
-            .collect()
+    let shown = |mut items: Vec<Item>| -> Vec<InventoryItem> {
+        items.sort_unstable_by_key(|item| item.slot);
+        let items = items.iter();
+        items.filter_map(|item| held_item(item, refdata)).collect()
     };
+    let avatar = c.avatar.iter();
+    let avatar = avatar.map(|&(slot, ref_id)| Item::one(slot, ref_id));
     ParsedCharacterInfo {
         stats: Some(stats),
         inventory_size: Some(c.inventory_size),
         inventory: Some(
-            worn(&c.equipment)
+            shown(c.equipment.clone())
                 .into_iter()
                 .chain(c.bag.iter().filter_map(|item| held_item(item, refdata)))
                 .collect(),
         ),
         avatar_inventory_size: Some(5), // 243 of 243
-        avatar_items: Some(worn(&c.avatar)),
+        avatar_items: Some(shown(avatar.collect())),
         masteries: Some(
             masteries
                 .map(|&(id, level)| Mastery { id, level })

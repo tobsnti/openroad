@@ -8,7 +8,7 @@ use packets::agent::entity_spawn::{parse_single_spawn, SingleTail, SpawnKind};
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, MovementRequest};
 use packets::Packet;
 use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position};
+use server::store::{login, Character, Item, MemoryStore, Position};
 use server::world::{Phase, SessionId, World};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::itemdata::ItemData;
@@ -213,7 +213,8 @@ fn a_spawn_shows_the_items_the_character_wears() {
     let mut store = MemoryStore::default();
     store.add_account("a", "a", vec![character("Hero", REGION)]);
     let mut kiro = character("Kiro", REGION);
-    (kiro.equipment, kiro.avatar) = (vec![(6, 3632), (1, 3637)], vec![(0, 5893)]);
+    kiro.equipment = vec![Item::one(6, 3632), Item::one(1, 3637)];
+    kiro.avatar = vec![(0, 5893)];
     store.add_account("b", "b", vec![kiro]);
     let store = Arc::new(store);
     let mut shard = (World::new(store.clone(), refdata()), store);

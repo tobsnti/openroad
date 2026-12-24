@@ -117,7 +117,7 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
 #[test]
 fn a_character_wears_its_items_in_the_lobby_and_in_its_record() {
     let worn = Character {
-        equipment: vec![(6, SWORD), (1, ARMOUR)],
+        equipment: vec![Item::one(6, SWORD), Item::one(1, ARMOUR)],
         avatar: vec![(0, FLAG)],
         ..hero()
     };
@@ -159,7 +159,7 @@ fn a_character_carries_its_bag_in_its_record() {
         count: 50,
     };
     let carrying = Character {
-        equipment: vec![(6, SWORD)],
+        equipment: vec![Item::one(6, SWORD)],
         bag: vec![potions],
         ..hero()
     };
@@ -222,7 +222,7 @@ fn every_class_of_item_goes_into_the_record() {
         count: 5,
     });
     let carrying = Character {
-        equipment: vec![(6, SWORD), (7, 46560)],
+        equipment: vec![Item::one(6, SWORD), Item::one(7, 46560)],
         avatar: vec![(0, FLAG), (1, 23273)],
         bag: bag.collect(),
         ..hero()
