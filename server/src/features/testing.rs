@@ -1,5 +1,7 @@
 //! A world with characters in the game, for the tests of the modules.
 
+pub(crate) mod fight;
+
 use std::sync::Arc;
 
 use bytes::Bytes;

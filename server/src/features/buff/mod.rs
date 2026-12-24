@@ -3,6 +3,8 @@
 
 pub(crate) mod api;
 mod imbue;
+#[cfg(test)]
+mod tests;
 
 use crate::registrar::Registrar;
 
