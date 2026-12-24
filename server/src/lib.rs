@@ -14,7 +14,7 @@ pub mod clock;
 mod features;
 mod filter;
 pub mod gateway;
-pub mod ground;
+mod ground;
 mod join;
 mod lobby;
 pub mod monster;

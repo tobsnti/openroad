@@ -214,7 +214,7 @@ fn answer(command: &str, running: &Running) -> Value {
         }
         Some("loot") => {
             let drops = running.query(|world| {
-                let row = |(uid, item): (u32, &server::ground::GroundItem)| {
+                let row = |(uid, item): (u32, &server::placed::GroundItem)| {
                     let at = item.position;
                     json!({"uid": uid, "from": item.dropper, "region": at.region, "x": at.x,
                         "y": at.y, "z": at.z})

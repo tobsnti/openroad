@@ -20,10 +20,9 @@ use packets::region::is_dungeon;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
-use crate::ground::{self, GroundItem};
 use crate::monster::{self, Monster};
 use crate::outbox::{Frame, Outbox};
-use crate::placed::{Gate, Npc};
+use crate::placed::{Gate, GroundItem, Npc};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
 use crate::sight;
@@ -395,7 +394,7 @@ impl World {
     }
 
     /// A kill drops one pile of gold with chance `permille` / 1000, instead
-    /// of the measured rule (`ground`); the bench's test knob.
+    /// of the measured rule (`reward`); the bench's test knob.
     pub fn fix_gold_drop(&mut self, permille: u16) {
         self.gold_drop = Some(permille);
     }
@@ -760,7 +759,6 @@ impl World {
         self.run_timers(Stage::Movement);
         self.run_timers(Stage::Combat);
         monster::tend(self);
-        ground::tend(self);
         self.run_timers(Stage::World);
         self.run_timers(Stage::Timers);
         if fires(self.step, AI_STEPS) {
