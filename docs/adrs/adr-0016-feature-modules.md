@@ -44,9 +44,9 @@ The most common hidden core change is a new occupation byte or a new invitation.
    `msgfilter_antwort.tsv`, per opcode (silent, a code, or the module's own answer).
    A dimension (life, movement, body mode, teleport, logout, occupation, party, quest
    lock, crafting, restraints) is a function that the module that owns the state
-   registers; the filter keeps no state. The original also has a flag for a pending
-   request, checked before the filter; it comes with the first feature that holds a
-   player for one. This models the original's rule set (rule list per state value, all
+   registers; the filter keeps no state. The original also has a flag that a
+   database job holds the player, checked before the filter; it comes with the first
+   request that waits for the database. This models the original's rule set (rule list per state value, all
    dimensions combined, reaction by opcode); it replaces having no filter.
 6. **Touch budget.** A new feature touches at most five places per program outside
    its folders. Every file or list counts once, however many lines change; the
