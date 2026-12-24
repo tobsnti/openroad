@@ -14,7 +14,8 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::iter;
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::Arc;
 use std::thread;
@@ -60,6 +61,14 @@ const WRITING: usize = 2;
 /// time would otherwise not hear its clients any more.
 const LATE_SHARE: Duration = Duration::from_millis(8);
 
+/// Connections one address may have on a listener, so that it cannot take all
+/// the places [S]: four full parties of eight behind one line, twice, because a
+/// line that broke leaves its old connections behind until [`AGENT_IDLE`] has
+/// passed. The original server counts the users of an address instead, without
+/// a limit unless one is set, and never for an internet café
+/// [F OpenVSRO, e404152d5].
+pub const PER_ADDRESS: usize = 64;
+
 /// How long a listener waits after the machine had no file descriptor or no
 /// thread for a connection [S]. Tried again at once it would most likely fail
 /// again, so without a pause it would do nothing but fail and log it.
@@ -83,6 +92,9 @@ pub struct Config {
     /// before its connection is closed.
     pub gateway_idle: Duration,
     pub agent_idle: Duration,
+    /// How many connections one address may have on each listener. All clients
+    /// of a relay come from its address.
+    pub per_address: usize,
 }
 
 /// The connection a [`Notice`] is about.
@@ -206,6 +218,7 @@ pub fn start(
         config.gateway.agent_port = running.agent.port();
     }
     let cap = usize::from(config.gateway.capacity);
+    let per_address = config.per_address;
     let store = world.take_store();
     let (orders, queue) = mpsc::sync_channel(persist::QUEUE);
     let answers = commands.clone();
@@ -226,7 +239,8 @@ pub fn start(
     let notice: Arc<Notify> = Arc::new(notice);
     let agent_notice = notice.clone();
     thread::spawn(move || {
-        listen(agent_listener.incoming(), cap, move |stream| {
+        let incoming = iter::repeat_with(|| agent_listener.accept());
+        listen(incoming, cap, per_address, move |stream| {
             serve_agent(
                 stream,
                 &agent_commands,
@@ -239,7 +253,8 @@ pub fn start(
     let gateway = Arc::new(config.gateway);
     let idle = config.gateway_idle;
     thread::spawn(move || {
-        listen(gateway_listener.incoming(), cap, move |stream| {
+        let incoming = iter::repeat_with(|| gateway_listener.accept());
+        listen(incoming, cap, per_address, move |stream| {
             let shard = Link {
                 orders: orders.clone(),
                 commands: commands.clone(),
@@ -404,23 +419,35 @@ fn apply(world: &mut World, connections: &mut HashMap<SessionId, Connection>, co
     }
 }
 
-/// Serves connections while fewer than `cap` are open; one beyond that is
-/// closed at once.
+/// Serves connections while fewer than `cap` are open, and fewer than
+/// `per_address` of the client's address; one beyond that is closed at once.
+/// The address comes with the connection: the socket of a client that has left
+/// already cannot name it any more.
 fn listen(
-    incoming: impl Iterator<Item = io::Result<TcpStream>>,
+    incoming: impl Iterator<Item = io::Result<(TcpStream, SocketAddr)>>,
     cap: usize,
+    per_address: usize,
     serve: impl Fn(TcpStream) + Send + Sync + 'static,
 ) {
     let serve = Arc::new(serve);
-    // Every open connection holds a clone, which its thread drops however it
-    // ends, by a panic too.
+    // Every open connection holds a clone of `places` and one of its address's,
+    // which its thread drops however it ends, by a panic too.
     let places = Arc::new(());
-    for stream in incoming {
-        let taken = stream.and_then(|stream| {
-            if Arc::strong_count(&places) > cap {
+    let mut addresses: HashMap<IpAddr, Arc<()>> = HashMap::new();
+    for connection in incoming {
+        let taken = connection.and_then(|(stream, client)| {
+            addresses.retain(|_, held| Arc::strong_count(held) > 1);
+            let held = addresses.entry(client.ip()).or_default();
+            // One of the clones is the map's own.
+            let open = Arc::strong_count(held) - 1;
+            if Arc::strong_count(&places) > cap || open >= per_address {
                 return Ok(());
             }
-            let (serve, place) = (serve.clone(), places.clone());
+            if open + 1 == per_address {
+                let address = client.ip();
+                eprintln!("{address} has {per_address} connections, as many as an address may");
+            }
+            let (serve, place) = (serve.clone(), (places.clone(), held.clone()));
             let serving = move || {
                 serve(stream);
                 drop(place);
@@ -698,10 +725,32 @@ mod tests {
     fn a_listener_that_fails_waits() {
         let failing = |kind: io::ErrorKind| {
             let started = Instant::now();
-            listen([Err(kind.into())].into_iter(), 1, |_| {});
+            listen([Err(kind.into())].into_iter(), 1, 1, |_| {});
             started.elapsed()
         };
         assert!(failing(io::ErrorKind::ConnectionAborted) < ACCEPT_PAUSE);
         assert!(failing(io::ErrorKind::Other) >= ACCEPT_PAUSE);
+    }
+
+    /// An address that has its connections leaves the other places to others.
+    #[test]
+    fn one_address_does_not_take_all_the_places() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let from = |address: [u8; 4]| {
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            (client, Ok((stream, SocketAddr::from((address, 0)))))
+        };
+        let (one, other) = ([192, 0, 2, 1], [192, 0, 2, 2]);
+        let (clients, incoming): (Vec<_>, Vec<_>) =
+            [one, one, one, other].map(from).into_iter().unzip();
+        listen(incoming.into_iter(), 10, 2, |mut stream| {
+            stream.write_all(&[1]).unwrap();
+            // Until the client leaves.
+            let _ = stream.read(&mut [0]);
+        });
+        let served = |mut client: &TcpStream| client.read(&mut [0]).unwrap() > 0;
+        let served: Vec<bool> = clients.iter().map(served).collect();
+        assert_eq!(served, [true, true, false, true]);
     }
 }
