@@ -1,10 +1,13 @@
 //! Walking in-process: a character asks to go somewhere and the world moves it
 //! there at its run speed.
 
+use packets::agent::ingame::MovementAngleRequest;
 use packets::agent::prelude::{MovementRequest, MovementResponse};
 
 use super::{entered, hero};
-use crate::features::testing::{empty_shard, frames, loading, opcodes, send, steps, wire, REGION};
+use crate::features::testing::{
+    character, empty_shard, frames, loading, opcodes, send, shard, steps, wire, REGION,
+};
 use crate::refdata::RefData;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{Event, Reason, SessionId, World};
@@ -66,6 +69,33 @@ fn a_turn_stops_the_walk_and_is_answered_with_the_heading() {
     let stopped = x_of(&world, uid);
     steps(&mut world, 1);
     assert_eq!(x_of(&world, uid), stopped);
+}
+
+#[test]
+fn a_turn_on_the_spot_is_shown_to_its_client_and_to_the_others() {
+    let both = vec![hero(), character("Other", 979.0, 1419.0)];
+    let (mut world, cast) = shard(RefData::default(), |_| {}, both);
+    let [(s, uid), (other, _)] = cast[..] else {
+        panic!("two characters");
+    };
+    send(&mut world, s, MovementAngleRequest { angle: 0x8000 });
+    let turned = [(0xB024, [&uid.to_le_bytes()[..], &[0x00, 0x80]].concat())];
+    assert_eq!(frames(&mut world, s), turned);
+    assert_eq!(frames(&mut world, other), turned);
+    let at = world.player(uid).unwrap().character.position;
+    assert_eq!((at.x, at.heading), (969.0, 0x8000));
+}
+
+#[test]
+fn who_walks_to_a_place_does_not_turn_on_the_spot() {
+    let (mut world, s, uid) = game();
+    send(&mut world, s, to(REGION, 1119));
+    frames(&mut world, s);
+    send(&mut world, s, MovementAngleRequest { angle: 0x8000 });
+    assert_eq!(frames(&mut world, s), []);
+    steps(&mut world, 3 * STEPS_PER_SECOND);
+    let at = world.player(uid).unwrap().character.position;
+    assert_eq!((at.x, at.heading), (1119.0, 0));
 }
 
 /// The region east of 25000 is 25001: sector x 169 instead of 168.
