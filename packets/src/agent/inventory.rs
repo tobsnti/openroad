@@ -28,7 +28,7 @@ use sro_macro_derive::*;
 /// The pseudo inventory slot gold pickups report (skrillax `GOLD_SLOT`).
 pub const INVENTORY_SLOT_GOLD: u8 = 0xFE;
 
-/// A sell ack's `slot_buyback` when the sold item cannot be bought back
+/// A sell ack's buy-back number when the sold item cannot be bought back
 /// (`docs/re/systems/npc-shop.md` §3).
 pub const BUYBACK_SLOT_NONE: u8 = 0xFF;
 
@@ -52,25 +52,18 @@ pub const PET_PICKUP_SLOT_NONE: u8 = 0xFE;
 /// inventory slot this enum already carries.
 ///
 /// The storage ops (1/2/3 items, 11/12 gold) come from xBot-WinForms'
-/// `SRTypes.InventoryItemMovement` enum + its `MoveItem` builders
-/// (2026-08-08, `docs/net-storage-0x3047-0x3049.md`), not yet verified live.
-/// The item ops use the builder's *uniqueID* overload
-/// (`type, slotInitial, slotFinal, npc u32`) — the only storage call site in
-/// that project does; the alternate overload writes a `quantity u16` instead,
-/// which is the probe variant if these are rejected. The gold ops mirror
-/// `EditGoldExchange` (`type, gold u64`) with the NPC id appended, which is
-/// the unverified part there.
+/// `SRTypes.InventoryItemMovement` enum and its `MoveItem` builders
+/// (2026-08-08). vSRO read a deposit in this form, `02 1d 10 b8000000`
+/// (packet_dump, 2026-08-25) `[V capture, peer vSRO]`. The move inside the
+/// storage also names an amount, see [`StorageMoveRequest`].
+///
+/// An op the server refuses is answered `02 <code u16>` on 0xB034.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub enum InventoryOperationRequest {
     #[sro_packet(value = 0)]
     Move { source: u8, target: u8, amount: u16 },
-    /// Move an item between two storage slots (storage session open).
     #[sro_packet(value = 1)]
-    StorageToStorage {
-        source: u8,
-        target: u8,
-        npc_unique_id: u32,
-    },
+    StorageToStorage(StorageMoveRequest),
     /// Deposit: inventory `source` → storage `target`. The fee is applied
     /// server-side with no confirmation; gold arrives via 0x304E.
     #[sro_packet(value = 2)]
@@ -113,42 +106,22 @@ pub enum InventoryOperationRequest {
     /// implement (`Inventory::apply_move` is whole-slot throughout, mirroring
     /// go-sro's own bookkeeping).
     ///
-    /// ⚠️ **A wrong op byte here is not a no-op.** A rejected 0x7034 op draws
-    /// no response at all (`docs/net-inventory-0x7034.md:113`), and repeating a
-    /// mis-shaped opcode is what reset the connection for 0x704C (#215). The
-    /// first live drop is therefore the capture that settles this: read the
-    /// leading byte back out of `packet_dump/c2s/0x7034.log` and the answer out
-    /// of `packet_dump/0xb034.log`, and record the result in
-    /// `docs/re/ui/hud-inventory.md` §U1 either way.
+    /// vSRO took `07 48` and `07 20` (2026-08-26), see
+    /// [`InventoryOperationResult::Drop`].
     #[sro_packet(value = 7)]
     Drop { slot: u8 },
-    /// Move an item between two of a pick pet's own bag slots.
-    ///
-    /// **[U] — the request bodies for ops 25/26/27 are in no recovered source.**
-    /// The 0xB034 *responses* are [V] (`docs/re/systems/pet-pick-cos.md` §3),
-    /// and go-sro names these ops but ships no handler arm, so the shape here
-    /// is inferred the way every other op pair in this packet is built: the
-    /// request carries the same subject the response echoes — the COS uid plus
-    /// the slots — in response order. `[U]` until CAPTURE_LIST F5 records one.
-    ///
-    /// Ops 26/27 carry **no quantity**: the response layout has none, so pet
-    /// moves are whole-slot and there is no split to request.
-    #[sro_packet(value = 25)]
-    PetToPet {
-        cos_unique_id: u32,
-        source: u8,
-        target: u8,
-        amount: u16,
-    },
-    /// Take out of the pet bag into the character's inventory. [U], see
-    /// [`Self::PetToPet`].
+    #[sro_packet(value = 16)]
+    PetToPet(PetBagMoveRequest),
+    /// Take out of the pet bag into the character's inventory, a whole slot:
+    /// neither this op nor 27 names a quantity `[F OpenVSRO, e404152d5]`.
     #[sro_packet(value = 26)]
     PetToInventory {
         cos_unique_id: u32,
         pet_slot: u8,
         inventory_slot: u8,
     },
-    /// Put an inventory item into the pet bag. [U], see [`Self::PetToPet`].
+    /// Put an inventory item into the pet bag, a whole slot
+    /// `[F OpenVSRO, e404152d5]`.
     #[sro_packet(value = 27)]
     InventoryToPet {
         cos_unique_id: u32,
@@ -247,6 +220,42 @@ pub struct StoreBuyRequest {
 impl SubKind for StoreBuyRequest {
     type Whole = InventoryOperationRequest;
     const KIND: u8 = 8;
+}
+
+/// Op 1 of 0x7034: move the stack in storage `source` to `target`, or onto the
+/// stack that lies there, while the storage is open.
+///
+/// `amount` stands in front of the NPC, as in op 29 for the guild warehouse. The
+/// server refuses an amount of 0, and a part of a stack onto an empty slot: a
+/// stack is split in the inventory alone `[F OpenVSRO, e404152d5]`. No capture
+/// holds one.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct StorageMoveRequest {
+    pub source: u8,
+    pub target: u8,
+    pub amount: u16,
+    pub npc_unique_id: u32,
+}
+
+impl SubKind for StorageMoveRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 1;
+}
+
+/// Op 16 of 0x7034: move the stack in `source` to `target` inside a pet's own
+/// bag, by the rules of [`StorageMoveRequest`]. The original has no op 25
+/// `[F OpenVSRO, e404152d5]`. No capture holds one.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PetBagMoveRequest {
+    pub cos_unique_id: u32,
+    pub source: u8,
+    pub target: u8,
+    pub amount: u16,
+}
+
+impl SubKind for PetBagMoveRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 16;
 }
 
 /// Op 4 of 0x7034: put the item in inventory `source` into our side of a
@@ -427,6 +436,29 @@ impl From<ItemRepairResponse> for Bytes {
         buf.extend_from_slice(&p.tail);
         buf.freeze()
     }
+}
+
+/// 0x7168: buy back something this session sold, at the NPC of a shop.
+///
+/// `index` counts from 0 through the server's list of what was sold, oldest
+/// first. The list holds five. The stack comes back as one, into the first free
+/// slot, and costs what the server paid for it; the answer is op 34 of 0xB034,
+/// [`InventoryOperationResult::BuyBack`] `[F OpenVSRO, e404152d5]`. No capture
+/// holds one.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct StoreBuyBackRequest {
+    pub npc_unique_id: u32,
+    pub index: u8,
+}
+
+/// 0xB168: the server refuses a [`StoreBuyBackRequest`], with `result` 2 and the
+/// code. It sends no 0xB168 for one that went through
+/// `[F OpenVSRO, e404152d5]`. No capture holds one.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct StoreBuyBackResponse {
+    pub result: u8,
+    #[sro_packet(when = "result == 2")]
+    pub error: Option<u16>,
 }
 
 /// 0x704C — client → server item use (CLIENT_ITEM_USE per SilkroadDoc).
@@ -830,14 +862,13 @@ pub enum InventoryOperationResult {
     /// [`Self::buy`]. Kept as bytes; three captured vSRO buys show the shape.
     Buy { tail: Bytes },
     /// Op 9 — a store sell succeeded. EXPERIMENTAL: kept raw (shape
-    /// `slot u8, quantity u16, npc_model u32, slot_buyback u8`, see
+    /// `slot u8, quantity u16, npc u32, number u8`, see
     /// [`Self::sold`] / [`Self::sold_buyback`]) until captures pin the rest.
     Sell { tail: Bytes },
     /// Op 34 — a store buyback succeeded: the tray slot `slot_buyback` came
     /// back into inventory `slot` as `quantity` pieces (xBot
-    /// `PacketParser.cs:2233-2245`). The C→S request body is UNKNOWN
-    /// (`docs/re/systems/npc-shop.md` §9.1), so nothing sends op 34 yet —
-    /// this decodes the ack should the server ever push one.
+    /// `PacketParser.cs:2233-2245`). It answers a [`StoreBuyBackRequest`], which
+    /// is no op of 0x7034.
     BuyBack {
         slot: u8,
         slot_buyback: u8,
@@ -905,9 +936,9 @@ pub enum InventoryOperationResult {
         slot: u8,
         tail: Bytes,
     },
-    /// Op 25 — a move inside the pet's own bag:
-    /// `cosUid:u32, slotFrom:u8, slotTo:u8, quantity:u16` (`:2039-2042`).
-    /// Intra-container, so this one *can* split a stack.
+    /// Op 16 — a move inside the pet's own bag:
+    /// `cosUid:u32, slotFrom:u8, slotTo:u8, quantity:u16`, the answer to a
+    /// [`PetBagMoveRequest`].
     PetToPet {
         cos_unique_id: u32,
         source: u8,
@@ -1019,12 +1050,14 @@ impl InventoryOperationResult {
         Some((tail[0], u16::from_le_bytes(tail[1..3].try_into().unwrap())))
     }
 
-    /// The sell ack's trailing `npc_model u32, slot_buyback u8` — the shop
-    /// the item went to and the buyback-tray index it landed in
-    /// (`docs/re/systems/npc-shop.md` §3, xBot `PacketParser.cs:1857-1888`;
-    /// confirmed by `packet_dump/0xb034.log` line `01091b0100d700000001`).
-    /// [`BUYBACK_SLOT_NONE`] means the item cannot be bought back. `None`
-    /// when the tail is absent (older/shorter acks stay tolerated).
+    /// The sell ack's trailing `npc u32, number u8`: the shop the item went to,
+    /// and how many stacks can be bought back now, this one the last of them.
+    /// The first sale of a session was answered with 1
+    /// (`packet_dump/0xb034.log`, `01091b0100d700000001`)
+    /// `[V capture, peer vSRO]`; the number stays at 5 once the list is full
+    /// `[F OpenVSRO, e404152d5]`. [`BUYBACK_SLOT_NONE`] means the item cannot be
+    /// bought back. `None` when the tail is absent (older/shorter acks stay
+    /// tolerated).
     pub fn sold_buyback(&self) -> Option<(u32, u8)> {
         let InventoryOperationResult::Sell { tail } = self else {
             return None;
@@ -1220,7 +1253,7 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                 slot: value[6],
                 tail: value.slice(7..),
             },
-            25 if value.len() >= 10 => InventoryOperationResult::PetToPet {
+            16 if value.len() >= 10 => InventoryOperationResult::PetToPet {
                 cos_unique_id: u32::from_le_bytes(value[2..6].try_into().unwrap()),
                 source: value[6],
                 target: value[7],
@@ -1410,7 +1443,7 @@ impl From<InventoryOperationResponse> for Bytes {
                 target,
                 amount,
             }) => {
-                buf.put_u8(25);
+                buf.put_u8(16);
                 buf.put_u32_le(cos_unique_id);
                 buf.put_u8(source);
                 buf.put_u8(target);
@@ -1947,7 +1980,7 @@ mod tests {
     }
 
     #[test]
-    fn sell_ack_tail_is_npc_model_and_buyback_slot() {
+    fn sell_ack_tail_is_npc_and_buyback_number() {
         // real capture, packet_dump/0xb034.log: 01 09 1b 0100 d7000000 01
         let bytes =
             Bytes::from_static(&[0x01, 0x09, 0x1b, 0x01, 0x00, 0xd7, 0x00, 0x00, 0x00, 0x01]);
@@ -1958,7 +1991,7 @@ mod tests {
         let back: Bytes = response.into();
         assert_eq!(back, bytes);
 
-        // short (pre-tail) acks keep working and report no buyback slot
+        // short (pre-tail) acks keep working and report no buyback number
         let short = Bytes::from_static(&[0x01, 0x09, 14, 2, 0]);
         let op = InventoryOperationResponse::try_from(short)
             .unwrap()
@@ -2088,26 +2121,12 @@ mod tests {
         }
     }
 
-    /// The five COS-bag ops of `docs/re/systems/pet-pick-cos.md` §3, each with
+    /// Four COS-bag ops of `docs/re/systems/pet-pick-cos.md` §3, each with
     /// the exact body the doc records — and each round-tripping, which is what
-    /// proves no field was invented or dropped.
+    /// proves no field was invented or dropped. The fifth is
+    /// [`a_move_inside_a_pets_bag_is_op_16`].
     #[test]
     fn pick_pet_bag_ops_decode_the_documented_bodies() {
-        // op 25 PetToPet — the only pet op that carries a quantity (:2039-2042)
-        let bytes = Bytes::from_static(&[0x01, 25, 0x39, 0x05, 0, 0, 3, 7, 0x05, 0x00]);
-        let response = InventoryOperationResponse::try_from(bytes.clone()).unwrap();
-        assert_eq!(
-            response.operation,
-            Some(InventoryOperationResult::PetToPet {
-                cos_unique_id: 0x539,
-                source: 3,
-                target: 7,
-                amount: 5,
-            })
-        );
-        let back: Bytes = response.into();
-        assert_eq!(back, bytes);
-
         // op 26 PetToInventory — pet slot then inventory slot (:2094-2096)
         let bytes = Bytes::from_static(&[0x01, 26, 0x39, 0x05, 0, 0, 4, 13]);
         let response = InventoryOperationResponse::try_from(bytes.clone()).unwrap();
@@ -2171,7 +2190,7 @@ mod tests {
     }
 
     /// Ops 26/27 carry **no** quantity, so a pet<->inventory move is
-    /// whole-slot only; only the intra-container op 25 can split a stack
+    /// whole-slot only; the move inside the bag (op 16) names one
     /// (`pet-pick-cos.md` §3, second trap). Pinned on the byte lengths so a
     /// later "helpful" quantity field cannot be added silently.
     #[test]
@@ -2339,15 +2358,6 @@ mod tests {
     fn storage_requests_roundtrip() {
         // layouts from xBot's MoveItem(..., uint uniqueID) overload:
         // type, slotInitial, slotFinal, npc u32
-        let mv = InventoryOperationRequest::StorageToStorage {
-            source: 2,
-            target: 7,
-            npc_unique_id: 0x539,
-        };
-        let bytes: Bytes = mv.clone().into();
-        assert_eq!(bytes.as_ref(), &[0x01, 2, 7, 0x39, 0x05, 0, 0]);
-        assert_eq!(InventoryOperationRequest::try_from(bytes).unwrap(), mv);
-
         let deposit = InventoryOperationRequest::InventoryToStorage {
             source: 14,
             target: 3,
@@ -2895,5 +2905,49 @@ mod tests {
         );
         let back: Bytes = effect.into();
         assert_eq!(back, captured);
+    }
+
+    /// `body` through the opcode table: read to its end, then written back.
+    fn written_back(opcode: u16, body: &[u8]) -> Bytes {
+        let packet = crate::judge::decode_exact(opcode, body).expect("read to its end");
+        packet.into_serialize().1
+    }
+
+    /// Op 1 names the amount in front of the NPC `[F OpenVSRO, e404152d5]`; no
+    /// capture holds one.
+    #[test]
+    fn a_move_inside_the_storage_names_its_amount() {
+        let body = [1, 2, 7, 5, 0, 0x39, 0x05, 0, 0];
+        assert_eq!(written_back(0x7034, &body)[..], body);
+    }
+
+    /// A move inside a pet's bag is op 16, in the request and in its answer
+    /// `[F OpenVSRO, e404152d5]`; no capture holds one.
+    #[test]
+    fn a_move_inside_a_pets_bag_is_op_16() {
+        let body = [16, 0x39, 0x05, 0, 0, 3, 7, 5, 0];
+        assert_eq!(written_back(0x7034, &body)[..], body);
+
+        let answer = [&[1], &body[..]].concat();
+        let response = InventoryOperationResponse::try_from(Bytes::from(answer)).unwrap();
+        assert_eq!(
+            response.operation,
+            Some(InventoryOperationResult::PetToPet {
+                cos_unique_id: 0x539,
+                source: 3,
+                target: 7,
+                amount: 5,
+            })
+        );
+    }
+
+    /// A buy-back names the NPC and the place in the list. Only a refusal is
+    /// answered with 0xB168 `[F OpenVSRO, e404152d5]`; no capture holds either.
+    #[test]
+    fn a_buy_back_has_a_request_of_its_own() {
+        let body = [0xD7, 0, 0, 0, 2];
+        assert_eq!(written_back(0x7168, &body)[..], body);
+        let refused = [2, 0xD3, 0x18];
+        assert_eq!(written_back(0xB168, &refused)[..], refused);
     }
 }

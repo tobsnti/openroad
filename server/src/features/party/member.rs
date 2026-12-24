@@ -1,4 +1,5 @@
-//! A member as the wire describes it.
+//! A member of a party as the others were last told of it, and the record the
+//! wire describes it with.
 
 use std::cmp::Reverse;
 
@@ -7,6 +8,7 @@ use packets::agent::party::{
 };
 use packets::region::is_dungeon;
 
+use crate::store::{Character, Position};
 use crate::values::maxima;
 use crate::world::{Phase, Player, World};
 
@@ -28,45 +30,163 @@ pub(super) fn jid(world: &World, uid: u32) -> Option<u32> {
     }
 }
 
-/// A member's record with every part (mask 0xFF), as 0x3065 and 0x3864 type
-/// 2 carry it [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 35 of 35]. HP
-/// and MP are tenths of their maxima, truncated, HP in the low half; full is
-/// 0xAA. The position is region-local and truncated: in the overworld three
-/// u16, where a height below 0 wraps (-33 is 65503), in a dungeon three i32.
-/// No guild, no job, and the two learned masteries of the highest levels,
-/// the smaller id first of two equal levels, 0 for one missing; a mastery at
-/// level 0 is not learned [F OpenVSRO, 3fd41c714].
-pub(super) fn record(player: &Player, jid: u32) -> PartyMemberCore {
-    let c = &player.character;
+pub(super) struct Member {
+    /// The character's id in the store.
+    pub character: u32,
+    pub jid: u32,
+    name: String,
+    model: u32,
+    level: u8,
+    /// HP in the low half, MP in the high one.
+    bars: u8,
+    place: Place,
+    masteries: [u32; 2],
+}
+
+impl Member {
+    /// The character of `player`, which comes in. Its HP and MP are tenths of
+    /// their maxima, truncated: full is 0xAA [F OpenVSRO, 3fd41c714]
+    /// [V capture, peer vSRO: 35 of 35].
+    pub fn new(player: &Player, jid: u32) -> Self {
+        let c = &player.character;
+        let (hp, mp) = tenths(c);
+        Self {
+            character: c.id,
+            jid,
+            name: c.name.clone(),
+            model: c.ref_id,
+            level: c.level,
+            bars: hp | mp << 4,
+            place: Place::of(c.position),
+            masteries: masteries(c),
+        }
+    }
+
+    /// Takes over what changed of the character since, and names the parts
+    /// that did ([`PartyMemberMask`]). HP and MP change by a tenth, and here HP
+    /// counts one more, for 0 is dead: full is 0xAB. The place changes with
+    /// the block [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 30 and 105 of
+    /// 135].
+    ///
+    /// The client takes one off HP either way, so to who came in full it is at
+    /// 90 % by the first count and right by the second. The original corrects
+    /// that with the member's next change, this server with the next step.
+    pub fn catch_up(&mut self, player: &Player) -> Vec<u8> {
+        let c = &player.character;
+        let (hp, mp) = tenths(c);
+        let hp = if player.dead { 0 } else { hp + 1 };
+        let bars = hp | mp << 4;
+        let (place, masteries) = (Place::of(c.position), masteries(c));
+        let mut parts = Vec::new();
+        if self.level != c.level {
+            self.level = c.level;
+            parts.push(PartyMemberMask::LEVEL);
+        }
+        if self.bars != bars {
+            self.bars = bars;
+            parts.push(PartyMemberMask::HP_MP);
+        }
+        if self.place.block() != place.block() {
+            self.place = place;
+            parts.push(PartyMemberMask::POSITION);
+        }
+        if self.masteries != masteries {
+            self.masteries = masteries;
+            parts.push(PartyMemberMask::MASTERIES);
+        }
+        parts
+    }
+
+    /// The record with the parts that `mask` names. No guild and no job yet.
+    pub fn record(&self, mask: u8) -> PartyMemberCore {
+        let mask = PartyMemberMask(mask);
+        let mut record = PartyMemberCore {
+            presence: mask.0,
+            ..PartyMemberCore::default()
+        };
+        if mask.has(PartyMemberMask::MEMBER_ID) {
+            record.member_id = Some(self.jid);
+        }
+        if mask.has(PartyMemberMask::NAME) {
+            record.name = Some(self.name.clone());
+            record.model_id = Some(self.model);
+        }
+        if mask.has(PartyMemberMask::LEVEL) {
+            record.level = Some(self.level);
+        }
+        if mask.has(PartyMemberMask::HP_MP) {
+            record.hp_mp = Some(self.bars);
+        }
+        if mask.has(PartyMemberMask::POSITION) {
+            self.place.write(&mut record);
+        }
+        if mask.has(PartyMemberMask::GUILD) {
+            record.guild_name = Some(String::new());
+        }
+        if mask.has(PartyMemberMask::FLAG) {
+            record.flag = Some(NO_JOB);
+        }
+        if mask.has(PartyMemberMask::MASTERIES) {
+            record.mastery_primary = Some(self.masteries[0]);
+            record.mastery_secondary = Some(self.masteries[1]);
+        }
+        record
+    }
+}
+
+/// HP and MP in tenths of their maxima, truncated.
+fn tenths(c: &Character) -> (u8, u8) {
     let (max_hp, max_mp) = maxima(c);
     let tenths = |value: u32, max: u32| (value * 10 / max) as u8;
-    let mut masteries = c.masteries.clone();
-    masteries.retain(|&(_, level)| level > 0);
-    masteries.sort_by_key(|&(id, level)| (Reverse(level), id));
-    let mastery = |i: usize| masteries.get(i).map_or(0, |&(id, _)| id);
-    let p = c.position;
-    let (position_world, position_dungeon) = if is_dungeon(p.region) {
+    (tenths(c.hp, max_hp), tenths(c.mp, max_mp))
+}
+
+/// The two learned masteries of the highest levels, the smaller id first of
+/// two equal levels, 0 for one missing; a mastery at level 0 is not learned
+/// [F OpenVSRO, 3fd41c714].
+fn masteries(c: &Character) -> [u32; 2] {
+    let mut learned = c.masteries.clone();
+    learned.retain(|&(_, level)| level > 0);
+    learned.sort_by_key(|&(id, level)| (Reverse(level), id));
+    [0, 1].map(|i| learned.get(i).map_or(0, |&(id, _)| id))
+}
+
+/// A place in its region, truncated.
+#[derive(Clone, Copy)]
+struct Place {
+    region: u16,
+    x: i32,
+    y: i32,
+    z: i32,
+}
+
+impl Place {
+    fn of(p: Position) -> Self {
         let (x, y, z) = (p.x as i32, p.y as i32, p.z as i32);
-        (None, Some(PartyPositionDungeon { x, y, z }))
-    } else {
-        let wrap = |v: f32| v as i16 as u16;
-        let (x, y, z) = (wrap(p.x), wrap(p.y), wrap(p.z));
-        (Some(PartyPositionWorld { x, y, z }), None)
-    };
-    PartyMemberCore {
-        presence: PartyMemberMask::ALL,
-        member_id: Some(jid),
-        name: Some(c.name.clone()),
-        model_id: Some(c.ref_id),
-        level: Some(c.level),
-        hp_mp: Some(tenths(c.hp, max_hp) | tenths(c.mp, max_mp) << 4),
-        region: Some(p.region),
-        position_dungeon,
-        position_world,
-        position_tail: Some(WORLD_AND_LAYER),
-        guild_name: Some(String::new()),
-        flag: Some(NO_JOB),
-        mastery_primary: Some(mastery(0)),
-        mastery_secondary: Some(mastery(1)),
+        Self {
+            region: p.region,
+            x,
+            y,
+            z,
+        }
+    }
+
+    /// The block of 320 by 320 units it lies in.
+    fn block(self) -> (u16, i32, i32) {
+        (self.region, self.x.div_euclid(320), self.z.div_euclid(320))
+    }
+
+    /// In the overworld three u16, where a height below 0 wraps (-33 is
+    /// 65503), in a dungeon three i32.
+    fn write(self, record: &mut PartyMemberCore) {
+        let Self { region, x, y, z } = self;
+        record.region = Some(region);
+        if is_dungeon(region) {
+            record.position_dungeon = Some(PartyPositionDungeon { x, y, z });
+        } else {
+            let (x, y, z) = (x as u16, y as u16, z as u16);
+            record.position_world = Some(PartyPositionWorld { x, y, z });
+        }
+        record.position_tail = Some(WORLD_AND_LAYER);
     }
 }

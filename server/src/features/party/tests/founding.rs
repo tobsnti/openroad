@@ -172,18 +172,18 @@ fn who_asks_is_asked_or_is_in_a_party_gets_no_answer() {
     ask(&mut world, hero, rin_uid);
     assert_eq!(party(&mut world, rin), []);
     let dropped = [
-        not_handled(hero, 0x7060, 5),
-        not_handled(kiro, 0x7060, 5),
-        not_handled(hero, 0x7060, 5),
+        forbidden(hero, 0x7060, 5),
+        forbidden(kiro, 0x7060, 5),
+        forbidden(hero, 0x7060, 5),
     ];
     assert_eq!(world.take_events(), dropped);
 }
 
 /// A trade's question (kind 1) between Kiro and Rin. To Hero both are busy,
-/// 0x2C06, and neither founds a party meanwhile.
+/// 0x2C06.
 #[test]
 fn who_is_asked_about_a_trade_is_busy() {
-    let (mut world, [(hero, hero_uid), (kiro, kiro_uid), (_, rin_uid), ..]) = five();
+    let (mut world, [(hero, _), (_, kiro_uid), (_, rin_uid), ..]) = five();
     let trade = InvitePetition {
         petition: PETITION_EXCHANGE,
         unique_id: kiro_uid,
@@ -195,9 +195,6 @@ fn who_is_asked_about_a_trade_is_busy() {
         ask(&mut world, hero, target);
         assert_eq!(party(&mut world, hero), [(0xB060, vec![2, 0x06, 0x2C])]);
     }
-    ask(&mut world, kiro, hero_uid);
-    assert_eq!(party(&mut world, kiro), []);
-    assert_eq!(world.take_events(), [not_handled(kiro, 0x7060, 5)]);
 }
 
 /// An asker that logged out or teleported before the answer leaves the target

@@ -346,7 +346,7 @@ impl Cos {
         self.body.items.push(item);
     }
 
-    /// Move a bag entry between two of the pet's own slots (op 25). Whole-slot
+    /// Move a bag entry between two of the pet's own slots (op 16). Whole-slot
     /// relocate-or-swap, exactly like [`crate::plugins::net::inventory::Inventory::apply_move`]:
     /// the ack echoes a quantity, but the authoritative server relocates whole
     /// slots, and splitting here would drift from it.
@@ -663,7 +663,7 @@ mod test {
         }
     }
 
-    /// Op 25 is the one pet op that stays inside the bag, and it is a
+    /// Op 16 is the one pet op that stays inside the bag, and it is a
     /// whole-slot relocate-or-swap — the same rule `Inventory::apply_move`
     /// follows, so the client cannot drift from the authoritative server.
     #[test]

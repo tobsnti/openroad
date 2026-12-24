@@ -6,8 +6,8 @@
 # line refuses nothing. All dimensions are asked, and one refusal is enough.
 # What the client is told is in msgfilter_antwort.tsv.
 #
-# Facts: [F OpenVSRO, e404152d5] Server/SR_GameServer/GMsgFilterRule.cpp; the last column
-# gives the lines of the rule and of its list. The names are ours, [U] is not known.
+# Facts: [F OpenVSRO, e404152d5], the filter rules of the game server; the last column gives
+# the lines of the rule and of its list there. The names are ours, [U] is not known.
 # Its rule for riding (entry 9) is left out: the original never asks for it.
 #
 # dimension	value	name	mode	opcodes	lines
