@@ -237,13 +237,14 @@ fn fill(mut stream: &TcpStream, buf: &mut Vec<u8>) {
 
 /// An itemdata line with the item's id, code name, type ids and durability
 /// bounds, at the columns the game's table has them (63 and 64 for the
-/// durability).
+/// durability). It can be traded (16).
 pub fn item_row(id: u32, code: &str, tid: [u32; 4], durability: (u32, u32)) -> String {
     let mut cols = vec![String::from("0"); 70];
     (cols[1], cols[2]) = (id.to_string(), code.to_owned());
     for (i, t) in tid.iter().enumerate() {
         cols[9 + i] = t.to_string();
     }
+    cols[16] = "1".into();
     (cols[63], cols[64]) = (durability.0.to_string(), durability.1.to_string());
     cols.join("\t")
 }
@@ -260,7 +261,7 @@ pub fn character_row(ref_id: u32, walk: f32, run: f32) -> String {
 
 /// A player's model (1907), a sword (durability 62 to 76), a heavy armour's
 /// body (48 to 59), an avatar flag and a potion, as the user's itemdata has
-/// them.
+/// them, but that the sword and the armour cannot be traded there.
 pub fn refdata_with_items() -> RefData {
     let mut refdata = RefData::default();
     refdata.add_characters(&character_row(1907, 16.0, 50.0));
