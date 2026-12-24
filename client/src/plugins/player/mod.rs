@@ -5,8 +5,8 @@ use bevy::prelude::*;
 
 use packets::agent::prelude::PlayerPickupAnimation;
 
-use crate::assets::ban::JMXVBAN;
-use crate::assets::bsk::JMXVBSK;
+use crate::assets::ban::BanAsset;
+use crate::assets::bsk::{BskAsset, JMXVBSK};
 use crate::assets::bsr::resource::{
     SroResource, ANIM_GROUP_RIDING, ANIM_TYPE_ATTACKS, ANIM_TYPE_DAMAGE, ANIM_TYPE_DIE,
     ANIM_TYPE_DOWN_DAMAGE, ANIM_TYPE_DOWN_DIE, ANIM_TYPE_DOWN_ENTER, ANIM_TYPE_DOWN_LOOP,
@@ -873,7 +873,7 @@ fn build_movement_clip(
     resource: &SroResource,
     skeleton: &JMXVBSK,
     idx: usize,
-    ban_assets: &Assets<JMXVBAN>,
+    ban_assets: &Assets<BanAsset>,
     animation_clips: &mut SharedClips,
 ) -> Option<Handle<AnimationClip>> {
     let ban_handle = resource.animation.animations.get(idx)?;
@@ -995,8 +995,8 @@ fn drive_character_animation(
     wrapper_query: &mut CharacterWrapperQuery,
     knocked: &Query<(), With<KnockedDown>>,
     sro_resources: &Assets<SroResource>,
-    bsk_assets: &Assets<JMXVBSK>,
-    ban_assets: &Assets<JMXVBAN>,
+    bsk_assets: &Assets<BskAsset>,
+    ban_assets: &Assets<BanAsset>,
     animation_clips: &mut SharedClips,
     animation_graphs: &mut Assets<AnimationGraph>,
     budget: &mut i32,
@@ -1377,8 +1377,8 @@ fn update_character_animation(
     mut wrapper_query: CharacterWrapperQuery,
     knocked: Query<(), With<KnockedDown>>,
     sro_resources: Res<Assets<SroResource>>,
-    bsk_assets: Res<Assets<JMXVBSK>>,
-    ban_assets: Res<Assets<JMXVBAN>>,
+    bsk_assets: Res<Assets<BskAsset>>,
+    ban_assets: Res<Assets<BanAsset>>,
     mut animation_clips: SharedClips,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
 ) {
@@ -1512,8 +1512,8 @@ fn play_mounted_pose(
     mut wrapper_query: CharacterWrapperQuery,
     mut libraries: Query<&mut crate::commands::AnimationLibrary>,
     sro_resources: Res<Assets<SroResource>>,
-    bsk_assets: Res<Assets<JMXVBSK>>,
-    ban_assets: Res<Assets<JMXVBAN>>,
+    bsk_assets: Res<Assets<BskAsset>>,
+    ban_assets: Res<Assets<BanAsset>>,
     mut animation_clips: SharedClips,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
     mut commands: Commands,
@@ -1724,8 +1724,8 @@ fn play_skill_swings(
     mut wrapper_query: CharacterWrapperQuery,
     mut libraries: Query<&mut crate::commands::AnimationLibrary>,
     sro_resources: Res<Assets<SroResource>>,
-    bsk_assets: Res<Assets<JMXVBSK>>,
-    ban_assets: Res<Assets<JMXVBAN>>,
+    bsk_assets: Res<Assets<BskAsset>>,
+    ban_assets: Res<Assets<BanAsset>>,
     mut animation_clips: SharedClips,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
     transforms: Query<&GlobalTransform>,
@@ -2062,8 +2062,8 @@ fn add_skill_clip_to_graph(
     group: Option<&str>,
     typ: u32,
     sro_resources: &Assets<SroResource>,
-    bsk_assets: &Assets<JMXVBSK>,
-    ban_assets: &Assets<JMXVBAN>,
+    bsk_assets: &Assets<BskAsset>,
+    ban_assets: &Assets<BanAsset>,
     animation_clips: &mut SharedClips,
     animation_graphs: &mut Assets<AnimationGraph>,
 ) -> Option<(AnimationNodeIndex, Vec<f32>)> {
@@ -2116,8 +2116,8 @@ fn resolve_or_add_clip(
     graph_handle: &AnimationGraphHandle,
     libraries: &mut Query<&mut crate::commands::AnimationLibrary>,
     sro_resources: &Assets<SroResource>,
-    bsk_assets: &Assets<JMXVBSK>,
-    ban_assets: &Assets<JMXVBAN>,
+    bsk_assets: &Assets<BskAsset>,
+    ban_assets: &Assets<BanAsset>,
     animation_clips: &mut SharedClips,
     animation_graphs: &mut Assets<AnimationGraph>,
 ) -> Option<(AnimationNodeIndex, Vec<f32>)> {
@@ -2501,8 +2501,8 @@ fn play_knockdowns(
     mut wrapper_query: CharacterWrapperQuery,
     mut libraries: Query<&mut crate::commands::AnimationLibrary>,
     sro_resources: Res<Assets<SroResource>>,
-    bsk_assets: Res<Assets<JMXVBSK>>,
-    ban_assets: Res<Assets<JMXVBAN>>,
+    bsk_assets: Res<Assets<BskAsset>>,
+    ban_assets: Res<Assets<BanAsset>>,
     mut animation_clips: SharedClips,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
 ) {

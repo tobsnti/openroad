@@ -2,7 +2,7 @@ use bevy::animation::graph::{AnimationGraphHandle, AnimationNodeIndex};
 use bevy::animation::{AnimatedBy, AnimationPlayer, AnimationTargetId};
 use std::collections::HashMap;
 
-use crate::assets::ban::{bone_target_id, JMXVBAN};
+use crate::assets::ban::{bone_target_id, BanAsset};
 use crate::plugins::config::graphics::ObjectLodSettings;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::map::objects::{
@@ -28,7 +28,7 @@ use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::{material_label, BmtMaterialDefaults};
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
-use crate::assets::bsk::JMXVBSK;
+use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::bsr::PrimitiveAnimationTypeData;
 use crate::assets::bsr::resource::{
     EffectModOwner, ParticleModEntry, SoundModEntry, SroResource, ANIM_TYPE_STAND,
@@ -438,8 +438,8 @@ impl SpawnResource {
         };
 
         let bms_assets = world.resource::<Assets<BmsAsset>>();
-        let bsk_assets = world.resource::<Assets<JMXVBSK>>();
-        let ban_assets = world.resource::<Assets<JMXVBAN>>();
+        let bsk_assets = world.resource::<Assets<BskAsset>>();
+        let ban_assets = world.resource::<Assets<BanAsset>>();
 
         // Pick the material set by variant: champions use `*_champ.bmt` and
         // clones `*_clone.bmt` when the resource ships one; the base variant
@@ -800,8 +800,8 @@ impl SpawnResource {
     /// animation group file indices stay valid.
     fn prepare_skeleton(
         resource: &SroResource,
-        bsk_assets: &Assets<JMXVBSK>,
-        ban_assets: &Assets<JMXVBAN>,
+        bsk_assets: &Assets<BskAsset>,
+        ban_assets: &Assets<BanAsset>,
         clip_cache: &mut SroAnimationClips,
         clips: &mut Assets<AnimationClip>,
     ) -> Option<(
@@ -895,7 +895,7 @@ impl SpawnResource {
         bind_poses: &HashMap<String, Mat4>,
         use_skinning: bool,
         reverse_winding: bool,
-        skeleton: Option<&Handle<JMXVBSK>>,
+        skeleton: Option<&Handle<BskAsset>>,
         mesh_cache: &mut SroMeshes,
         bind_pose_cache: &mut SroBindPoses,
         meshes: &mut Assets<Mesh>,
@@ -1274,7 +1274,7 @@ impl PreparedMeshGroups {
         bind_poses: &HashMap<String, Mat4>,
         use_skinning: bool,
         reverse_winding: bool,
-        skeleton: Option<&Handle<JMXVBSK>>,
+        skeleton: Option<&Handle<BskAsset>>,
         mesh_cache: &mut SroMeshes,
         bind_pose_cache: &mut SroBindPoses,
         meshes: &mut Assets<Mesh>,

@@ -1,20 +1,15 @@
 use std::collections::HashMap;
-use std::io::Cursor;
 
-use bevy::asset::{io::Reader, Asset, AssetLoader, LoadContext};
-use bevy::math::Mat4;
-use bevy::prelude::{Quat, Vec3};
-use bevy::reflect::TypePath;
+use bevy::math::{Mat4, Quat, Vec3};
 use bytes::Buf;
-use thiserror::Error;
 
 use crate::assets::bsk::BoneType::{PrimBone, PrimDummy};
 use crate::util::buf_ext::BufExt;
 
-/// `JMXVBSK 0101`.
-const SIGNATURE_LEN: usize = 12;
+mod loader;
+pub use loader::{BskAsset, BskLoader};
 
-#[derive(TypePath, Debug, Asset, Clone)]
+#[derive(Debug, Clone)]
 pub struct JMXVBSK {
     pub int0: u32,
     pub int1: u32,
@@ -101,53 +96,6 @@ impl<T: Buf> From<&mut T> for JMXVBSK {
         debug_assert_eq!(int0, 0);
         debug_assert_eq!(int1, 0);
         Self { bones, int0, int1 }
-    }
-}
-
-#[derive(Default, bevy::reflect::TypePath)]
-pub struct BskLoader;
-
-#[derive(Error, Debug)]
-pub enum BskLoaderError {
-    #[error("invalid signature: {0}")]
-    Signature(String),
-    #[error("io: {0}")]
-    Io(#[from] std::io::Error),
-    /// Shorter than the 12-byte signature - 4 zero-byte `.bsk` files ship in
-    /// the corpus (e.g. `Data/Prim/ani/dun/demon/demon_air rock01.bsk`).
-    #[error("truncated bsk: {0} bytes")]
-    Truncated(usize),
-}
-
-impl AssetLoader for BskLoader {
-    type Asset = JMXVBSK;
-    type Settings = ();
-    type Error = BskLoaderError;
-
-    async fn load(
-        &self,
-        reader: &mut dyn Reader,
-        _settings: &Self::Settings,
-        _load_context: &mut LoadContext<'_>,
-    ) -> Result<Self::Asset, Self::Error> {
-        let mut buf = Vec::new();
-        reader.read_to_end(&mut buf).await?;
-        if buf.len() < SIGNATURE_LEN {
-            return Err(BskLoaderError::Truncated(buf.len()));
-        }
-        let bytes = &buf;
-        let mut cursor = Cursor::new(bytes);
-        let sig = cursor.get_fixed_size_string(SIGNATURE_LEN);
-        if sig != "JMXVBSK 0101" {
-            return Err(BskLoaderError::Signature(sig));
-        }
-        let skeleton = JMXVBSK::from(&mut cursor);
-
-        Ok(skeleton)
-    }
-
-    fn extensions(&self) -> &[&str] {
-        &["bsk"]
     }
 }
 

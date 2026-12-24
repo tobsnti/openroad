@@ -1,88 +1,41 @@
+//! The Bevy side of `.ban`: the asset type, its loader, and the step from a
+//! parsed animation to Bevy's `AnimationClip`. The parser (`JMXVBAN::from`)
+//! knows nothing of Bevy.
+
 use std::collections::HashMap;
 use std::io::Cursor;
-use std::time::Duration;
+use std::ops::Deref;
 
 use bevy::animation::{animated_field, AnimationClip, AnimationTargetId};
 use bevy::asset::{io::Reader, Asset, AssetLoader, LoadContext};
 use bevy::curve::UnevenSampleAutoCurve;
-use bevy::prelude::{warn, AnimatableCurve, Name, Quat, Transform, Vec3};
+use bevy::prelude::{warn, AnimatableCurve, Name, Transform};
 use bevy::reflect::TypePath;
-use bytes::Buf;
 use thiserror::Error;
 
+use crate::assets::ban::JMXVBAN;
 use crate::assets::bsk::JMXVBSK;
 use crate::util::buf_ext::BufExt;
 
-#[derive(TypePath, Debug, Asset)]
-pub struct JMXVBAN {
-    pub int0: i32,
-    pub int1: i32,
-    pub name: String,
-    pub duration: Duration,
-    pub frames_per_second: i32,
-    pub animation_type: AnimationType,
-    pub key_frame_times: Vec<u32>,
-    pub animated_bones: Vec<AnimatedBone>,
-}
+/// A parsed `.ban` as a Bevy asset.
+#[derive(Asset, TypePath, Debug)]
+pub struct BanAsset(pub JMXVBAN);
 
-#[derive(Debug)]
-pub struct AnimatedBone {
-    pub name: String,
-    pub keyframes: Vec<(Vec3, Quat)>,
-}
+impl Deref for BanAsset {
+    type Target = JMXVBAN;
 
-#[derive(Debug)]
-pub enum AnimationType {
-    OneShot,
-    Cyclic,
-}
-
-impl<T: Buf> From<&mut T> for JMXVBAN {
-    fn from(buf: &mut T) -> Self {
-        let int0 = buf.get_i32_le();
-        let int1 = buf.get_i32_le();
-        let name = buf.get_double_len_string();
-        let duration = Duration::from_millis(buf.get_i32_le() as u64);
-        let frames_per_second = buf.get_i32_le();
-        let animation_type = match buf.get_i32_le() {
-            1 => AnimationType::Cyclic,
-            0 | _ => AnimationType::OneShot,
-        };
-
-        let num_keyframe_times = buf.get_u32_le();
-        let key_frame_times: Vec<u32> = (0..num_keyframe_times).map(|_| buf.get_u32_le()).collect();
-
-        let num_animated_bones = buf.get_u32_le();
-        let animated_bones: Vec<AnimatedBone> = (0..num_animated_bones)
-            .map(|_| {
-                let name = buf.get_double_len_string();
-                let count = buf.get_u32_le();
-                let keyframes: Vec<(Vec3, Quat)> = (0..count)
-                    .map(|_| {
-                        let quat = buf.get_vec4();
-                        let quat = Quat::from_vec4(quat);
-                        let trans = buf.get_vec3();
-                        (trans, quat)
-                    })
-                    .collect();
-                AnimatedBone { name, keyframes }
-            })
-            .collect();
-
-        Self {
-            int0,
-            int1,
-            name,
-            duration,
-            frames_per_second,
-            animation_type,
-            key_frame_times,
-            animated_bones,
-        }
+    fn deref(&self) -> &JMXVBAN {
+        &self.0
     }
 }
 
-#[derive(Default, bevy::reflect::TypePath)]
+impl From<JMXVBAN> for BanAsset {
+    fn from(ban: JMXVBAN) -> Self {
+        Self(ban)
+    }
+}
+
+#[derive(Default, TypePath)]
 pub struct BanLoader;
 
 #[derive(Error, Debug)]
@@ -92,7 +45,7 @@ pub enum BanLoaderError {
 }
 
 impl AssetLoader for BanLoader {
-    type Asset = JMXVBAN;
+    type Asset = BanAsset;
     type Settings = ();
     type Error = BanLoaderError;
     async fn load(
@@ -109,7 +62,7 @@ impl AssetLoader for BanLoader {
         if sig != "JMXVBAN 0102" {
             return Err(BanLoaderError::Signature(sig));
         }
-        let animation = JMXVBAN::from(&mut cursor);
+        let animation = BanAsset(JMXVBAN::from(&mut cursor));
         // let anim_clip = AnimationClip::from(&animation);
         // info!("loaded animation");
         Ok(animation)
@@ -120,16 +73,7 @@ impl AssetLoader for BanLoader {
     }
 }
 
-impl From<&JMXVBAN> for AnimationClip {
-    fn from(ban: &JMXVBAN) -> Self {
-        // Note: This impl requires skeleton context for proper entity paths.
-        // Use JMXVBAN::to_animation_clip(skeleton, wrapper_name) instead for full animation.
-        let _ = ban;
-        AnimationClip::default()
-    }
-}
-
-impl JMXVBAN {
+impl BanAsset {
     pub fn to_animation_clip(
         &self,
         skeleton: &JMXVBSK,
@@ -213,7 +157,7 @@ impl JMXVBAN {
 }
 
 /// Computes the [`AnimationTargetId`] for a bone from the name path
-/// `[wrapper, ..., parent, bone]`. Clip curves ([`JMXVBAN::to_animation_clip`])
+/// `[wrapper, ..., parent, bone]`. Clip curves ([`BanAsset::to_animation_clip`])
 /// and the spawned bone entities must use this same function, otherwise the
 /// hashes differ and the curves silently animate nothing.
 pub fn bone_target_id(
