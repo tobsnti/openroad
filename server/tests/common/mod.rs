@@ -14,7 +14,7 @@ use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
 use packets::Packet;
 use server::gateway::Gateway;
 use server::refdata::RefData;
-use server::runtime::{Config, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE};
+use server::runtime::{Config, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE, PER_ADDRESS};
 use server::store::Store;
 use server::transport::{Inbound, Transport};
 use server::world::{Phase, SessionId, World};
@@ -46,6 +46,7 @@ pub fn loopback() -> Config {
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
         agent_idle: AGENT_IDLE,
+        per_address: PER_ADDRESS,
     }
 }
 
