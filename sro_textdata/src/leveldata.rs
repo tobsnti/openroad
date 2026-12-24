@@ -6,10 +6,23 @@
 //! SP cost of raising a mastery to that level (1, 1, 1, 2, 2, 4, ...). Column
 //! 5 is the EXP of a monster of that level (24, 47, 71, ...)
 //! [V Shard, _RefLevel.GUST_Mob_Exp]; the original server divides the SP of a
-//! kill by the killer's row [V original server]. The caller hands over the
-//! file already decoded from UTF-16.
+//! kill by the killer's row [V original server].
 
 use std::collections::HashMap;
+
+use crate::{LoadError, Row, Table};
+
+/// One row of `leveldata.txt`, the columns the game uses so far.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["leveldata.txt"], columns = 9)]
+pub struct Level {
+    #[row(key)]
+    pub level: u8,
+    pub exp: u64,
+    pub mastery_sp: u32,
+    #[row(skip = 2)]
+    pub mob_exp: Option<u32>,
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct LevelData {
@@ -22,28 +35,16 @@ pub struct LevelData {
 }
 
 impl LevelData {
-    /// The rows of the file; a line that does not read as one is skipped.
-    pub fn parse(content: &str) -> Self {
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
         let mut data = LevelData::default();
-        for line in content.lines() {
-            let fields: Vec<&str> = line.split('\t').collect();
-            if fields.len() < 3 {
-                continue;
-            }
-            let Ok(level) = fields[0].trim_start_matches('\u{feff}').parse::<u8>() else {
-                continue;
-            };
-            if let Ok(exp) = fields[1].parse::<u64>() {
-                data.exp.insert(level, exp);
-            }
-            if let Ok(sp) = fields[2].parse::<u32>() {
-                data.mastery_sp.insert(level, sp);
-            }
-            if let Some(Ok(exp)) = fields.get(5).map(|f| f.parse::<u32>()) {
-                data.mob_exp.insert(level, exp);
+        for row in Table::<Level>::parse(content)?.into_rows() {
+            data.exp.insert(row.level, row.exp);
+            data.mastery_sp.insert(row.level, row.mastery_sp);
+            if let Some(exp) = row.mob_exp {
+                data.mob_exp.insert(row.level, exp);
             }
         }
-        data
+        Ok(data)
     }
 
     /// Exp required to advance from `level` to `level + 1`.
@@ -77,17 +78,17 @@ pub fn max_hp_or_mp(level: u8, stat: u16) -> u32 {
 mod test {
     use super::*;
 
-    /// Literal rows from the player's `leveldata.txt`, the first behind the
-    /// file's byte-order mark.
+    /// Literal rows from the player's `leveldata.txt`; a row without a level
+    /// is an error.
     #[test]
     fn reads_the_exp_and_the_mastery_cost_of_each_level() {
-        let rows = "\u{feff}1\t118\t1\t0\t0\t24\t70875\t70875\t70875\t\r\n\
-                    6\t5640\t4\t0\t0\t141\t240187500\t240187500\t240187500\t\r\n\
-                    x\t1\t1\r\n";
-        let data = LevelData::parse(rows);
+        let rows = "1\t118\t1\t0\t0\t24\t70875\t70875\t70875\t\r\n\
+                    6\t5640\t4\t0\t0\t141\t240187500\t240187500\t240187500\t\r\n";
+        let data = LevelData::parse(rows).unwrap();
         assert_eq!((data.max_exp(1), data.max_exp(6)), (Some(118), Some(5640)));
         assert_eq!(data.mastery_sp_cost(6), Some(4));
         assert_eq!(data.exp.len(), 2);
+        assert!(LevelData::parse("x\t1\t1\r\n").is_err());
     }
 
     /// Column 5 of the same rows; a row that ends before it has none.
@@ -96,7 +97,7 @@ mod test {
         let rows = "1\t118\t1\t0\t0\t24\t70875\t70875\t70875\t\r\n\
                     6\t5640\t4\t0\t0\t141\t240187500\t240187500\t240187500\t\r\n\
                     2\t470\t1\r\n";
-        let data = LevelData::parse(rows);
+        let data = LevelData::parse(rows).unwrap();
         let got = (data.mob_exp(1), data.mob_exp(6), data.mob_exp(2));
         assert_eq!(got, (Some(24), Some(141), None));
     }

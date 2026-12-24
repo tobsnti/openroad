@@ -50,7 +50,7 @@ fn entered() -> (World, SessionId, u32) {
     };
     refdata.add_characters(&model(1907, ["1", "1", "0"], ["16", "50"]));
     refdata.add_characters(&model(2031, ["1", "2", "2"], ["0", "0"]));
-    refdata.add_npcs(NPCPOS);
+    refdata.add_npcs(NPCPOS).unwrap();
     refdata.add_teleports([TELEPORTERS, "", ""]);
     refdata.add_items(&scroll_row());
     let hero = Character {

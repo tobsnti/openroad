@@ -13,12 +13,13 @@ use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
 use sro_textdata::leveldata::LevelData;
-use sro_textdata::npcpos::{self, NpcPos};
+use sro_textdata::npcpos::NpcPos;
 use sro_textdata::shops::{ShopCurrency, ShopTable};
-use sro_textdata::siegefortress::FortressTable;
+use sro_textdata::siegefortress::Fortress;
 use sro_textdata::skilldata::{SkillData, SkillDataRow};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
+use sro_textdata::{decode_textdata, LoadError, Table};
 
 /// The tables of the stores, as the client's store window reads them: NPC to
 /// shop group, group to store, store to tab groups, tabs, goods, packages and
@@ -138,7 +139,7 @@ pub struct RefData {
     level_gold: HashMap<u8, RangeInclusive<u32>>,
     levels: LevelData,
     npcs: Vec<NpcPos>,
-    fortresses: FortressTable,
+    fortresses: Table<Fortress>,
     skills: SkillData,
     shops: ShopTable,
     teleports: TeleportTable,
@@ -152,7 +153,7 @@ impl Default for RefData {
             level_gold: HashMap::new(),
             levels: LevelData::default(),
             npcs: Vec::new(),
-            fortresses: FortressTable::default(),
+            fortresses: Table::default(),
             skills: SkillData(HashMap::new()),
             shops: ShopTable::default(),
             teleports: TeleportTable::default(),
@@ -177,23 +178,26 @@ impl RefData {
                 .unwrap_or_default();
             let name = name.to_ascii_lowercase();
             if name.starts_with("characterdata") && name.ends_with(".txt") {
-                data.add_characters(&text(&std::fs::read(&path)?));
+                data.add_characters(&decode_textdata(&std::fs::read(&path)?));
             } else if name.starts_with("itemdata") && name.ends_with(".txt") {
-                data.add_items(&text(&std::fs::read(&path)?));
+                data.add_items(&decode_textdata(&std::fs::read(&path)?));
             } else if name == "npcpos.txt" {
-                data.add_npcs(&text(&std::fs::read(&path)?));
+                data.add_npcs(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
             } else if name == "siegefortress.txt" {
-                data.add_fortresses(&text(&std::fs::read(&path)?));
+                data.add_fortresses(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
             } else if name == "levelgold.txt" {
-                data.add_level_gold(&text(&std::fs::read(&path)?));
+                data.add_level_gold(&decode_textdata(&std::fs::read(&path)?));
             } else if name == "leveldata.txt" {
-                data.add_levels(&text(&std::fs::read(&path)?));
+                data.add_levels(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
             } else if name.starts_with("skilldata_") && !name.ends_with("enc.txt") {
-                data.add_skills(&text(&std::fs::read(&path)?));
+                data.add_skills(&decode_textdata(&std::fs::read(&path)?));
             } else if let Some(at) = SHOP_FILES.iter().position(|file| *file == name) {
-                shops[at] = text(&std::fs::read(&path)?);
+                shops[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = TELEPORT_FILES.iter().position(|file| *file == name) {
-                teleports[at] = text(&std::fs::read(&path)?);
+                teleports[at] = decode_textdata(&std::fs::read(&path)?);
             }
         }
         data.add_shops(shops.each_ref().map(String::as_str));
@@ -322,8 +326,9 @@ impl RefData {
         self.skills.get(&i32::try_from(id).ok()?)
     }
 
-    pub fn add_levels(&mut self, table: &str) {
-        self.levels = LevelData::parse(table);
+    pub fn add_levels(&mut self, table: &str) -> Result<(), LoadError> {
+        self.levels = LevelData::parse(table)?;
+        Ok(())
     }
 
     /// The EXP each level needs and what raising a mastery costs.
@@ -461,8 +466,9 @@ impl RefData {
     }
 
     /// The rows of `npcpos.txt`: where the data puts its NPCs and monsters.
-    pub fn add_npcs(&mut self, table: &str) {
-        self.npcs.extend(npcpos::parse(table));
+    pub fn add_npcs(&mut self, table: &str) -> Result<(), LoadError> {
+        self.npcs.extend(Table::<NpcPos>::parse(table)?.into_rows());
+        Ok(())
     }
 
     pub fn npcs(&self) -> &[NpcPos] {
@@ -506,8 +512,9 @@ impl RefData {
     }
 
     /// The rows of `siegefortress.txt`.
-    pub fn add_fortresses(&mut self, table: &str) {
-        self.fortresses.0.extend(FortressTable::parse(table).0);
+    pub fn add_fortresses(&mut self, table: &str) -> Result<(), LoadError> {
+        self.fortresses = Table::parse(table)?;
+        Ok(())
     }
 
     /// Whether the original client reads a fortress's two bytes when an
@@ -516,7 +523,7 @@ impl RefData {
     /// 4 rows of the user's data are the gate buildings of
     /// `teleportbuilding.txt`.
     pub fn in_listed_fortress(&self, ref_id: u32) -> bool {
-        let listed = |name: &str| self.fortresses.0.values().any(|f| f.codename == name);
+        let listed = |name: &str| self.fortresses.rows().iter().any(|f| f.codename == name);
         if let Some(row) = self.row(ref_id) {
             let typed = matches!(row.type_ids(), Some((1, 2, 2, _) | (4, _, _, _)));
             return typed && row.fortress().is_some_and(listed);
@@ -587,18 +594,6 @@ fn cooldown_group(row: &SkillDataRow) -> u8 {
 fn action_overlap(row: &SkillDataRow) -> u32 {
     let overlap = row.0.get(18).and_then(|v| v.trim().parse().ok());
     overlap.unwrap_or(0)
-}
-
-/// UTF-16LE behind its byte-order mark, as the game ships its tables, or UTF-8.
-fn text(bytes: &[u8]) -> String {
-    match bytes.strip_prefix(&[0xFF, 0xFE]) {
-        Some(utf16) => {
-            let (pairs, _) = utf16.as_chunks::<2>();
-            let units: Vec<u16> = pairs.iter().map(|p| u16::from_le_bytes(*p)).collect();
-            String::from_utf16_lossy(&units)
-        }
-        None => String::from_utf8_lossy(bytes).into_owned(),
-    }
 }
 
 #[cfg(test)]
