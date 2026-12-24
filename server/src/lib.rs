@@ -10,7 +10,7 @@
 //! without sockets, one step at a time ([`tick`]).
 
 mod bag;
-pub mod buff;
+mod buff;
 pub mod clock;
 pub mod combat;
 mod damage;

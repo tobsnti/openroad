@@ -6,6 +6,8 @@
 //! when asked, in the same order, so there is no cast in between to keep
 //! (ADR-0009).
 
+use std::collections::BTreeMap;
+
 use bytes::Bytes;
 use packets::agent::ingame::{
     ActionKind, BuffAdd, BuffRemove, ObjectActionResponse, ObjectActionUpdate, SkillEnd,
@@ -14,8 +16,17 @@ use packets::Packet;
 
 use crate::combat;
 use crate::refdata::Imbue;
-use crate::tick::STEPS_PER_SECOND;
+use crate::registrar::Registrar;
+use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Running>();
+    r.timer(Stage::Combat, step);
+    r.on_leave(|world, uid| {
+        world.state_mut::<Running>().0.remove(&uid);
+    });
+}
 
 /// The word of an imbue's 0xB070, where an attack's has 0x3002 (37 of 37
 /// casts) [V capture, peer vSRO].
@@ -24,14 +35,17 @@ const CAST_WORD: u16 = 0x3000;
 /// Why an imbue is refused for one that runs ([`place`]) [V original server].
 const HELD: u16 = 0x300C;
 
+/// The imbues running on each character, by its uid.
+#[derive(Default)]
+struct Running(BTreeMap<u32, Vec<Buff>>);
+
 /// An imbue running on a character.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Buff {
-    pub imbue: Imbue,
+struct Buff {
+    imbue: Imbue,
     /// The instance its 0xB0BD names, and its 0xB072 again.
-    pub instance: u32,
+    instance: u32,
     /// The step it started.
-    pub since: u64,
+    since: u64,
 }
 
 /// `uid` casts the imbue `id` it learned, or else it is not handled. Its
@@ -54,9 +68,10 @@ pub(crate) fn cast(world: &mut World, session: SessionId, uid: u32, id: u32) -> 
         return Err(Reason::NotHandled);
     };
     let queue_len = u8::from(player.attack.is_some()) + u8::from(player.queued.is_some());
+    let running = world.state::<Running>().0.get(&uid);
     let checked = match combat::refusal(world, uid, &imbue.cast) {
         Some(error) => Err(error),
-        None => place(&player.buffs, &imbue),
+        None => place(running.map_or(&[][..], Vec::as_slice), &imbue),
     };
     let replaced = match checked {
         Ok(replaced) => replaced,
@@ -101,7 +116,8 @@ pub(crate) fn cast(world: &mut World, session: SessionId, uid: u32, id: u32) -> 
     world.broadcast(&observers, Packet::BuffAdd(added));
     let player = world.player_mut(uid).expect("checked above");
     combat::cool(player, &imbue.cast, now);
-    player.buffs.push(buff);
+    let running = world.state_mut::<Running>();
+    running.0.entry(uid).or_default().push(buff);
     if let Some(old) = replaced {
         end(world, uid, old);
     }
@@ -125,16 +141,16 @@ fn place(running: &[Buff], imbue: &Imbue) -> Result<Option<u32>, u16> {
 
 /// Each step: an imbue ends once more than its `'dura'` has passed since its
 /// 0xB0BD, by time alone [V original server].
-pub(crate) fn step(world: &mut World) {
+fn step(world: &mut World) {
     let now = world.steps();
     let over = |b: &Buff| (now - b.since) * 1000 > u64::from(b.imbue.dura_ms) * STEPS_PER_SECOND;
     let ended: Vec<(u32, u32)> = world
-        .players()
-        .flat_map(|(uid, p)| {
-            p.buffs
-                .iter()
-                .filter(|&b| over(b))
-                .map(move |b| (uid, b.instance))
+        .state::<Running>()
+        .0
+        .iter()
+        .flat_map(|(uid, buffs)| {
+            let ended = buffs.iter().filter(|&b| over(b));
+            ended.map(move |b| (*uid, b.instance))
         })
         .collect();
     for (uid, instance) in ended {
@@ -144,8 +160,10 @@ pub(crate) fn step(world: &mut World) {
 
 /// `uid`'s buff `instance` ends, and who knows `uid` is told (0xB072).
 fn end(world: &mut World, uid: u32, instance: u32) {
-    let player = world.player_mut(uid).expect("a buff's caster is a player");
-    player.buffs.retain(|b| b.instance != instance);
+    let running = world.state_mut::<Running>().0.get_mut(&uid);
+    running
+        .expect("the buff runs on it")
+        .retain(|b| b.instance != instance);
     let removed = BuffRemove {
         buff_instance_ids: vec![instance],
     };

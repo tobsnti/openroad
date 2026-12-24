@@ -16,10 +16,13 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{bag, combat, death, join, lobby, movement, progress, question, shop, skills, storage};
+use crate::{
+    bag, buff, combat, death, join, lobby, movement, progress, question, shop, skills, storage,
+};
 
 fn register(r: &mut Registrar) {
     bag::register(r);
+    buff::register(r);
     chat::register(r);
     combat::register(r);
     consignment::register(r);

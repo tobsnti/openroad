@@ -127,7 +127,6 @@ pub(crate) fn load(
         blocks: Default::default(),
         cooldowns: Default::default(),
         locked_until: 0,
-        buffs: Vec::new(),
     };
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });
