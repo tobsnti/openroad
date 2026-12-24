@@ -322,9 +322,8 @@ mod tests {
     fn a_target_that_left_the_game_does_not_answer() {
         let (mut world, [(_, ada), (bela, before), ..]) = four();
         trade(&mut world, ada, before).unwrap();
-        let character = world.player(before).unwrap().character.clone();
         world.disconnect(bela);
-        let (bela, _) = enter(&mut world, character);
+        let (bela, _) = enter(&mut world, "Bela");
         answer(&mut world, bela, &[1, 1]);
         assert_eq!(heard(&mut world), []);
         steps(&mut world, 900);

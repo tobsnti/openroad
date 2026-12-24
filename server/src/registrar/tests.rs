@@ -341,7 +341,8 @@ fn a_session_that_ends_is_a_leaving_without_one() {
     world.disconnect(s);
     assert_eq!(world.state::<Left>().0, [(uid, 1, None)]);
     assert!(world.player(uid).is_none());
-    assert_eq!(world.take_commits()[0].characters[0].gold, 1);
+    let stored = world.take_store().characters(AccountId(1)).unwrap();
+    assert_eq!(stored[0].gold, 1);
 }
 
 /// A session that ends while its character is under way is told once more: for
@@ -379,6 +380,7 @@ fn a_phase_is_in_its_own_set_and_in_any() {
     let uid = 2;
     let each = [
         (Phases::TITLE, Phase::Title),
+        (Phases::LOADING, Phase::Loading(account)),
         (Phases::LOBBY, Phase::Lobby(account)),
         (Phases::JOINING, Phase::Joining { account, uid }),
         (Phases::TELEPORTING, Phase::Teleporting { account, uid }),
