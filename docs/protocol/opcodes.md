@@ -217,14 +217,13 @@ Small S→C pushes decoded from a live vSRO 1.188 world-join capture
 (`docs/net-captured-opcodes.md`, PR #179). Typed so the fan-out exists;
 client-side handling lands per-epic — `0x3153` has it since the silk balance
 landed (`client/src/plugins/net/silk.rs`). `0x3153`/`0x3809` bodies are
-capture-verified; `0x3305`/`0x3077` were captured empty, so their list-entry
-shapes are unverified (see the struct docs in `agent/ingame.rs`).
+capture-verified; `0x3077` was captured empty, so its list-entry shapes are
+unverified (see the struct docs in `agent/ingame.rs`).
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x3153` | SilkUpdate | S→C | wired | account silks `{own, gift, point}` (u32×3); capture-verified; kept in `net::silk::SilkBalance` and reported as a chat line when it changes. The original's surface is the mall's My-Info pane (`resinfo/ifitemmallmyinfo.txt:120,139,158`); that window waits on a purchase opcode, which is [U] |
 | `0x3809` | WeatherUpdate | S→C | experimental | `{weather_type, intensity}` (u8×2); EP-27 (environment/weather) |
-| `0x3305` | FriendListInfo | S→C | wired | friend roster; captured empty; EP-32 / #154 (social) |
 | `0x3077` | CharacterFinished | S→C | wired | join-time cooldown replay (item + skill lists); captured empty; EP-07 |
 
 ## Invites & petitions
@@ -609,6 +608,24 @@ original's opcode enum but it has no parser and no dispatch case at all),
 CLIENT_CONSIGNMENT_UNREGISTER_REQUEST` (enum-only, no builder). They need
 `packet_dump/0xb309.log`, `0x7508.log` and `0x7509.log` respectively.
 
+## Friends (`packets/src/agent/friend.rs`)
+
+`0x3305` is captured, 239 times and every time empty. Its entry is as the
+original client reads it. Two sends of `0x7302` by the original client are
+captured (2026-09-29, 10 and 15 B). The meanings and all other bodies are
+`[F OpenVSRO, e404152d5]`. A character goes by its id in the server's database.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x3305` | FriendListInfo | S→C | wired | all friends, at every entry into the world: id, name, reference row, and `0` for in the game or `1` for not |
+| `0x7302` | FriendAddRequest | C→S | wired | ask the character of this name |
+| `0x7302` | FriendQuestion | S→C | wired | the question as the asked one gets it: its number, the asker's JID and the asker's name. S→C in the 0x7xxx range, from the original client's handler |
+| `0x3303` | FriendAnswerRequest | C→S | wired | the question's two numbers and the answer: `1` yes, `0` no. C→S in the 0x3xxx range, from the original client's builder |
+| `0xB302` | FriendAddResponse | S→C | wired | `2` and a `u16` code. With `0x640B` the question ended without a yes, which both hear: how (`0` refused, `2` no answer in time) and the name of who was asked. After a yes both hear `0x3B07` instead |
+| `0x3B07` | FriendUpdate | S→C | wired | by its kind: `2` a new friend, `3` one less, `4` one came or left. The kinds `8` and `9` are about letters |
+| `0x7304` | FriendRemoveRequest | C→S | wired | part with a friend, by its id |
+| `0xB304` | FriendRemoveResponse | S→C | wired | `1` and the id, after the `0x3B07` that both hear, or `2` and a `u16` code |
+
 ## Pet / COS (consumed by `client/src/plugins/cos/`, EP-19 #101)
 
 Layouts come from the original client's own handlers and builders, cross-checked
@@ -680,8 +697,7 @@ Major subsystems with **no** opcodes wired yet. These are the coverage frontier:
 - **Storage** — EP-17 (player exchange is wired above; own-side staging still missing)
 - **Quest** — EP-21
 - **Alchemy** (elixir/stone fusion) — P4/P5
-- **Friends / block list** — the join-time roster push `0x3305` is wired
-  (experimental, empty-capture only); the request/manage path is still later
+- **Block list** — whom a character hears no whisper from
 - **Item cooldown replay** — `0x3077` CharacterFinished is wired (experimental,
   empty-capture only); its entry shape needs a capture with active cooldowns.
   (Item use `0x704C`/`0xB04C` itself is now wired — see Inventory & equipment.)

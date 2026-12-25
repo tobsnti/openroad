@@ -6,6 +6,7 @@ pub mod chat;
 pub(crate) mod cursor;
 pub mod entity_spawn;
 pub mod exchange;
+pub mod friend;
 pub mod guide;
 pub mod guild;
 pub mod guild_leadership;
@@ -42,6 +43,7 @@ pub mod prelude {
     pub use crate::agent::character_data::ClientSettingsSave;
     pub use crate::agent::chat::*;
     pub use crate::agent::exchange::*;
+    pub use crate::agent::friend::*;
     pub use crate::agent::guide::*;
     pub use crate::agent::guild::*;
     pub use crate::agent::guild_leadership::*;

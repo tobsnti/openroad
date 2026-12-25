@@ -235,11 +235,11 @@ fn group(frames: &[(u16, Bytes)]) -> (u8, Vec<u32>) {
 }
 
 /// The frames `session` was sent, but for the entering character's own values
-/// (0x303D), which are not about sight.
+/// (0x303D) and its friends (0x3305), which are not about sight.
 fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Bytes)> {
     let frames = world.take_frames(session).into_iter();
     frames
-        .filter(|f| f.opcode != 0x303D)
+        .filter(|f| ![0x303D, 0x3305].contains(&f.opcode))
         .map(|f| (f.opcode, f.body))
         .collect()
 }
