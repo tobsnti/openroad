@@ -6,6 +6,7 @@ use packets::agent::prelude::CharacterCreate;
 use sro_textdata::itemdata::ItemDataRow;
 
 use crate::features::inventory::api as inventory;
+use crate::features::travel::api as travel;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, Position};
 use crate::values::WEAPON_SLOT;
@@ -23,7 +24,7 @@ const NAME_TAKEN: u16 = 0x410;
 
 pub(super) const CHINA: u8 = 0;
 
-/// Where a Chinese character starts, at one of three places by chance [F
+/// Where a Chinese character starts, around one of three places by chance [F
 /// OpenVSRO, e404152d5]. Eight of ten first entries stood within 24 units of
 /// one of them, on these heights and facing anywhere [V capture, peer vSRO].
 const STARTS: [(u16, [f32; 3]); 3] = [
@@ -95,13 +96,14 @@ pub(super) fn create(
 fn start(world: &mut World) -> Position {
     let chance = world.chance();
     let (region, [x, y, z]) = STARTS[chance.usize(..STARTS.len())];
-    Position {
+    let place = Position {
         region,
         x,
         y,
         z,
         heading: chance.u16(..),
-    }
+    };
+    travel::around(world, place)
 }
 
 /// Whether height and volume, a half of the byte each, are ones that the client

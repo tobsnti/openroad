@@ -129,6 +129,11 @@ impl Ground {
         (self.regions.iter().flatten().count(), self.objects.len())
     }
 
+    /// Whether the ground and the walls of `region` are known.
+    pub(crate) fn knows(&self, region: u16) -> bool {
+        self.region(region).is_some()
+    }
+
     fn region(&self, id: u16) -> Option<&Region> {
         self.regions.get(usize::from(id))?.as_deref()
     }
@@ -197,7 +202,7 @@ impl Ground {
     /// there the original puts whoever comes into the world [F OpenVSRO,
     /// e404152d5]. Where no ground is known, it stays as high as it is.
     pub(crate) fn nearest(&self, at: Position) -> Position {
-        if self.region(at.region).is_none() {
+        if !self.knows(at.region) {
             return at;
         }
         let view = View::from(self, at.region);

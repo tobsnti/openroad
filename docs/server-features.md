@@ -391,9 +391,12 @@ where its rider is.
 before a wall. A monster or a character asks once, when it sets out: who sees it is told where
 it wants to go (0xB021) and, if a wall stops it, where it stands then (0xB023). On its way, its
 position has the height of a straight line. `ground.place(walk, at)` puts it on the ground, for
-a frame or before it takes another way. Whoever comes into the world is put on the ground
-nearest to its height (`ground.nearest(at)` in `server/src/features/travel/loading.rs`): the
-places of the user's data are not all on it.
+a frame or before it takes another way.
+
+Whoever comes into the world is put on the ground nearest to its height (`ground.nearest(at)` in
+`server/src/features/travel/loading.rs`): the places of the user's data are not all on it. Where
+a teleporter brings everyone, and where a new character starts, it stands up to 30 units away
+from the place, or on it if there is a wall between (`around` in the same file).
 
 A character sees what it could walk straight up to. An attack on anything else is refused
 (0xB070 `02 10 30`, `sees` in `server/src/features/combat/attack.rs`). A monster strikes through
