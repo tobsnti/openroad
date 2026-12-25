@@ -2088,6 +2088,8 @@ pub fn update_skill_tooltip(
         return;
     };
 
+    let text = |name, word| ui_strings.get_or(name, word);
+
     // a hovered branch badge shows the series' own title + description; a
     // hovered skill cell adds the next rung's requirements (unmet in red)
     // and its SP cost (red when the wallet is short)
@@ -2128,7 +2130,7 @@ pub fn update_skill_tooltip(
             let mut req_lines: Vec<(String, bool)> = shown.map(consume_lines).unwrap_or_default();
             req_lines.extend(
                 shown
-                    .map(|row| row.stat_lines())
+                    .map(|row| row.stat_lines(text))
                     .unwrap_or_default()
                     .into_iter()
                     .map(|line| (line, true)),
@@ -2204,7 +2206,7 @@ pub fn update_skill_tooltip(
                 .unwrap_or("")
                 .to_string();
             let mut stats: Vec<(String, bool)> = consume_lines(shown);
-            stats.extend(shown.stat_lines().into_iter().map(|line| (line, true)));
+            stats.extend(shown.stat_lines(text).into_iter().map(|line| (line, true)));
             (
                 format!("{display_name}  Lv {level}"),
                 description,
@@ -2282,7 +2284,7 @@ pub fn update_skill_tooltip(
                 lines.push((format!("Remaining: {}s", remaining.ceil() as u32), true));
             }
             lines.extend(
-                row.map(|r| r.stat_lines())
+                row.map(|r| r.stat_lines(text))
                     .unwrap_or_default()
                     .into_iter()
                     .map(|line| (line, true)),

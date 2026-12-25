@@ -458,54 +458,88 @@ impl SkillDataRow {
         Some(self.param_after("dura")? as u32)
     }
 
-    /// Human-readable stat lines from the row's parameters — the damage /
-    /// buff numbers the vanilla tooltip lists (attack power, critical,
-    /// attack distance, duration, …).
-    pub fn stat_lines(&self) -> Vec<String> {
+    /// The lines the original's tooltip has for the parameters read here (attack
+    /// power, critical, duration, ...) [F OpenVSRO, e404152d5]; a number that is
+    /// 0 has none. `text` looks a name up in `textuisystem.txt`, with the word
+    /// for it if the file lacks it. A space parts every number from the word
+    /// behind it, which the original has in some lines only ("28Day").
+    pub fn stat_lines<'a>(
+        &self,
+        text: impl Fn(&'static str, &'static str) -> &'a str,
+    ) -> Vec<String> {
+        let line = |name: &str, number: i64, unit: &str, what: &str| {
+            (number != 0).then(|| format!("{name} {number}{unit} {what}"))
+        };
+        let more = text("PARAM_INCREASE", "increase");
+        // the kind of an attack has the bit 4 if it is physical, else 8
+        let power = |kind: i64| match kind & 4 {
+            0 => text("PARAM_MA", "Magical attack power"),
+            _ => text("PARAM_PA", "Physical attack power"),
+        };
         let mut lines = Vec::new();
         for (key, args) in self.params() {
             let arg = |n: usize| args.get(n - 1).copied().unwrap_or(0);
-            let line: Option<String> = match key {
+            // <flat> <pct>
+            let rate = |name: &str| {
+                let (flat, pct) = (line(name, arg(1), "", more), line(name, arg(2), "%", more));
+                flat.into_iter().chain(pct)
+            };
+            match key {
                 // 'att' <kind> <pct> <min> <max> <x>
-                "att" => {
-                    let (pct, min, max) = (arg(2), arg(3), arg(4));
-                    Some(if min > 0 || max > 0 {
-                        format!("Attack power {pct}% + {min} ~ {max}")
-                    } else {
-                        format!("Attack power {pct}%")
-                    })
+                "att" if arg(3) != 0 && arg(4) != 0 => {
+                    let (name, pct, min, max) = (power(arg(1)), arg(2), arg(3), arg(4));
+                    lines.push(format!("{name} {min}~{max} ({pct}%)"));
                 }
                 // 'mc' 2 <hits>, read where the server reads it (`hit_count`)
-                "mc" => {
-                    let hits = self.hit_count();
-                    (hits > 1).then(|| format!("{hits} consecutive hits"))
+                "mc" if self.hit_count() > 1 => {
+                    let name = text("PARAM_MC_COUNT", "Consecutive hits");
+                    let times = text("UIIT_STT_COUNT", "times");
+                    lines.push(format!("{name} {} {times}", self.hit_count()));
                 }
                 // of two the last counts (`param`)
-                "dura" if self.param(key) == Some(args) => self.duration_ms().map(duration_line),
-                "cr" => Some(format!("Critical +{}", arg(1))),
-                "ru" => Some(format!("Attack distance +{}", arg(1))),
-                // 'heal' <hp> <hp%> <mp> <mp%> — arg 1 is the HP amount
-                "heal" => Some(format!("HP recovery +{}", arg(1))),
-                // 'defp' <phy> <mag> <x>: many buffs add to one of them only
-                "defp" => {
-                    let defense = |kind: &str, points: i64| {
-                        (points != 0).then(|| format!("{kind} defense power +{points}"))
-                    };
-                    lines.extend(defense("Physical", arg(1)));
-                    defense("Magical", arg(2))
+                "dura" if self.param(key) == Some(args) => {
+                    lines.extend(self.duration_ms().map(|ms| duration_line(ms, &text)));
                 }
-                // 'hr'/'er' <flat> <pct> — hit/parry rate; exactly one of the
-                // two args is non-zero across the corpus
-                "hr" => Some(rate_line("Hit rate", arg(1), arg(2))),
-                "er" => Some(rate_line("Parry rate", arg(1), arg(2))),
-                // 'summ' <lifetime_ms> <10> <3500> <power> — the Hawk
-                // Training attack bird (args 2/3 are corpus-wide constants)
-                "summ" => Some(format!("Summons an attack hawk (attack power {})", arg(4))),
+                "cr" => lines.extend(rate(text("PARAM_CRITICAL", "Critical"))),
+                "hr" => lines.extend(rate(text("PARAM_HR", "Hit rate"))),
+                "er" => lines.extend(rate(text("PARAM_ER", "Parry rate"))),
+                // 'ru' <reach>, 10 to the metre
+                "ru" if arg(1) != 0 => {
+                    let name = text("PARAM_RU", "Attack distance");
+                    lines.push(format!("{name} {:.1}m {more}", arg(1) as f64 / 10.0));
+                }
+                // 'defp' <phy> <mag> <x>
+                "defp" => {
+                    let physical = text("PARAM_PD", "Physical defense power");
+                    let magical = text("PARAM_MD", "Magical defense power");
+                    lines.extend(line(physical, arg(1), "", more));
+                    lines.extend(line(magical, arg(2), "", more));
+                }
+                // 'heal' <hp> <hp%> <mp> <mp%>
+                "heal" => {
+                    let recovery = text("PARAM_RECOVERY", "recovery");
+                    let (hp, mp) = (text("PARAM_HP", "HP"), text("PARAM_MP", "MP"));
+                    lines.extend(line(hp, arg(1), "", recovery));
+                    lines.extend(line(hp, arg(2), "%", recovery));
+                    lines.extend(line(mp, arg(3), "", recovery));
+                    lines.extend(line(mp, arg(4), "%", recovery));
+                }
+                // 'summ' <lifetime_ms> <10> <3500> <power>: the attack hawk,
+                // whose rows all have 'dura' too
+                "summ" => lines.push(format!("{} {}", power(4), arg(4))),
                 // 'st' <duration_ms> <prob%> <level> (see skills/status.rs)
-                "st" => Some(format!("Stun {}% for {}s", arg(2), arg(1) / 1000)),
-                _ => None,
-            };
-            lines.extend(line);
+                "st" => {
+                    let name = text("PARAM_STUN", "Stun");
+                    let grade = text("UIIT_STT_GRADE", "level");
+                    let chance = text("UIIT_STT_PROBABILITY", "chance");
+                    let second = text("PARAM_SECOND", "seconds");
+                    let (seconds, pct, level) = (arg(1) as f64 / 1000.0, arg(2), arg(3));
+                    lines.push(format!(
+                        "{name} {level} {grade} ({chance} {pct}%, {seconds:.1} {second})"
+                    ));
+                }
+                _ => {}
+            }
         }
         lines
     }
@@ -517,22 +551,15 @@ fn authored(value: &str) -> Option<&str> {
     (!value.is_empty() && value != "xxx" && value != "0").then_some(value)
 }
 
-/// "Duration: Ns", or in days, which the times of a day and more in the user's
-/// skilldata are whole ones of (3, 21 and 28).
-fn duration_line(ms: u32) -> String {
-    match ms / 86_400_000 {
-        0 => format!("Duration: {}s", ms / 1000),
-        days => format!("Duration: {days} days"),
-    }
-}
-
-/// "<what> +N" / "+N%" for the two-arg rate tags (`hr`/`er`), whichever arg
-/// is authored.
-fn rate_line(what: &str, flat: i64, pct: i64) -> String {
-    if pct != 0 {
-        format!("{what} +{pct}%")
-    } else {
-        format!("{what} +{flat}")
+/// How long a skill's effect lasts: with one decimal below ten seconds, and in
+/// days from a day on, which are whole ones in the user's skilldata (3, 21, 28).
+fn duration_line<'a>(ms: u32, text: impl Fn(&'static str, &'static str) -> &'a str) -> String {
+    let name = text("PARAM_DURA", "Duration");
+    let second = text("PARAM_SECOND", "seconds");
+    match ms {
+        0..10_000 => format!("{name} {:.1} {second}", f64::from(ms) / 1000.0),
+        10_000..86_400_000 => format!("{name} {} {second}", ms / 1000),
+        _ => format!("{name} {} {}", ms / 86_400_000, text("PARAM_DAY", "days")),
     }
 }
 
@@ -767,58 +794,75 @@ mod test {
         assert_eq!(row.study_key(), Some("SN_SKILL_CH_COLD_BINGBYEOK_B_STUDY"));
     }
 
+    /// The tooltip lines of a row with the parameters `stream`, with the names in
+    /// `textuisystem.txt` in place of their words.
+    fn lines(stream: &[i64]) -> Vec<String> {
+        let mut r = row();
+        r.params[..stream.len()].copy_from_slice(stream);
+        r.stat_lines(|name, _| name)
+    }
+
     #[test]
     fn stat_lines_walk_the_param_stream() {
         // real corpus streams: Anti Devil Bow - Missile lvl 1
-        // ('att' 6 150 13 18 150, 'cnsm' 4 1 1, 'cr' 20, 'getv' 'MAAT')
-        let mut r = row();
+        // ('att' 6 150 13 18 150, 'cnsm' 4 1 1, 'cr' 20 0, 'getv' 'MAAT')
         let stream = [
-            6386804, 6, 150, 13, 18, 150, 1668182893, 4, 1, 1, 25458, 20, 1734702198, 1296122196,
+            6386804, 6, 150, 13, 18, 150, 1668182893, 4, 1, 1, 25458, 20, 0, 1734702198, 1296122196,
         ];
-        r.params[..stream.len()].copy_from_slice(&stream);
         assert_eq!(
-            r.stat_lines(),
-            vec!["Attack power 150% + 13 ~ 18", "Critical +20"]
+            lines(&stream),
+            ["PARAM_PA 13~18 (150%)", "PARAM_CRITICAL 20 PARAM_INCREASE"]
         );
 
         // Demon Soul Arrow lvl 1: 'dura' 390756, 'ru' 20, 'reqi' 6 6
-        let mut r = row();
-        let stream = [1685418593, 390756, 29301, 20, 1919250793, 6, 6];
-        r.params[..stream.len()].copy_from_slice(&stream);
         assert_eq!(
-            r.stat_lines(),
-            vec!["Duration: 390s", "Attack distance +20"]
+            lines(&[1685418593, 390756, 29301, 20, 1919250793, 6, 6]),
+            [
+                "PARAM_DURA 390 PARAM_SECOND",
+                "PARAM_RU 2.0m PARAM_INCREASE"
+            ]
         );
 
         // Sword Down Attack lvl 1 (skilldata_10000.txt:2222): 'cr' 5 stands
         // behind 'da' 150 and 'reqc' 1, which have no line
-        let mut r = row();
         let stream = [
             6386804, 5, 121, 636, 777, 121, 25697, 150, 1919250787, 1, 25458, 5, 0, 1734702198,
             1296122196,
         ];
-        r.params[..stream.len()].copy_from_slice(&stream);
         assert_eq!(
-            r.stat_lines(),
-            vec!["Attack power 121% + 636 ~ 777", "Critical +5"]
+            lines(&stream),
+            ["PARAM_PA 636~777 (121%)", "PARAM_CRITICAL 5 PARAM_INCREASE"]
         );
 
         // Hawk Training: White Hawk Summon lvl 1 = 'dura' 345378, 'hr' 9 0
-        let mut r = row();
-        let stream = [1685418593, 345378, 26738, 9, 0];
-        r.params[..stream.len()].copy_from_slice(&stream);
-        assert_eq!(r.stat_lines(), vec!["Duration: 345s", "Hit rate +9"]);
+        assert_eq!(
+            lines(&[1685418593, 345378, 26738, 9, 0]),
+            ["PARAM_DURA 345 PARAM_SECOND", "PARAM_HR 9 PARAM_INCREASE"]
+        );
 
         // Black Hawk Summon lvl 1 = 'dura' 456303, 'summ' 456303 10 3500 255 0
+        assert_eq!(
+            lines(&[1685418593, 456303, 1937075565, 456303, 10, 3500, 255, 0]),
+            ["PARAM_DURA 456 PARAM_SECOND", "PARAM_PA 255"]
+        );
+
+        // SKILL_FORT_STRUCTURE_HEALING_FLAG: 'heal' 0 5 0 5
+        assert_eq!(
+            lines(&[1751474540, 0, 5, 0, 5]),
+            ["PARAM_HP 5% PARAM_RECOVERY", "PARAM_MP 5% PARAM_RECOVERY"]
+        );
+    }
+
+    /// SKILL_CH_FIRE_GIGONGTA_A_01 ('dura' 5000, 'att' 8 100 16 26 100), where the
+    /// file has no names.
+    #[test]
+    fn a_name_the_file_lacks_has_its_word() {
         let mut r = row();
-        let stream = [1685418593, 456303, 1937075565, 456303, 10, 3500, 255, 0];
+        let stream = [1685418593, 5000, 6386804, 8, 100, 16, 26, 100];
         r.params[..stream.len()].copy_from_slice(&stream);
         assert_eq!(
-            r.stat_lines(),
-            vec![
-                "Duration: 456s",
-                "Summons an attack hawk (attack power 255)"
-            ]
+            r.stat_lines(|_, word| word),
+            ["Duration 5.0 seconds", "Magical attack power 16~26 (100%)"]
         );
     }
 
@@ -839,26 +883,20 @@ mod test {
 
     #[test]
     fn stat_lines_read_behind_any_key() {
-        let case = |stream: &[i64]| {
-            let mut r = row();
-            r.params[..stream.len()].copy_from_slice(stream);
-            r.stat_lines()
-        };
-
         // skilldata_15000.txt:1844 MSKILL_AM_IVY_ATTACK05:
         // 'dura' 60000, 'dru' 20 0, 'defp' 31 50
         assert_eq!(
-            case(&[1685418593, 60000, 6582901, 20, 0, 1684366960, 31, 50]),
-            vec![
-                "Duration: 60s",
-                "Physical defense power +31",
-                "Magical defense power +50"
+            lines(&[1685418593, 60000, 6582901, 20, 0, 1684366960, 31, 50]),
+            [
+                "PARAM_DURA 60 PARAM_SECOND",
+                "PARAM_PD 31 PARAM_INCREASE",
+                "PARAM_MD 50 PARAM_INCREASE"
             ]
         );
 
         // SKILL_CH_FIRE_GANGGI_A_01: 'cbuf', 'dura' twice, 'defp' 0 6 0
         assert_eq!(
-            case(&[
+            lines(&[
                 1667396966,
                 1685418593,
                 -1875767296,
@@ -868,28 +906,34 @@ mod test {
                 0,
                 6,
             ]),
-            vec!["Duration: 21 days", "Magical defense power +6"]
+            ["PARAM_DURA 21 PARAM_DAY", "PARAM_MD 6 PARAM_INCREASE"]
         );
 
         // skilldata_15000.txt:1760 SKILL_TC_COPPER_BUFF_01: 'nbuf' takes no
         // argument at all, so 'hr' 0 10 right behind it is a real tag
-        assert_eq!(case(&[1851946342, 26738, 0, 10]), vec!["Hit rate +10%"]);
+        assert_eq!(
+            lines(&[1851946342, 26738, 0, 10]),
+            ["PARAM_HR 10% PARAM_INCREASE"]
+        );
 
         // skilldata_10000.txt:3151 SKILL_EU_WARRIOR_DUALA_TWIST_A_01:
         // 'bl' 30000 25 1 10 20 — five arguments, and 'st' follows it; its
         // 'mc' 2 1 is one hit, so no hit line
         assert_eq!(
-            case(&[
+            lines(&[
                 6386804, 5, 131, 34, 42, 0, 28003, 2, 1, 25196, 30000, 25, 1, 10, 20, 29556, 5000,
                 20, 1, 1734702198, 1160921409,
             ]),
-            vec!["Attack power 131% + 34 ~ 42", "Stun 20% for 5s"]
+            [
+                "PARAM_PA 34~42 (131%)",
+                "PARAM_STUN 1 UIIT_STT_GRADE (UIIT_STT_PROBABILITY 20%, 5.0 PARAM_SECOND)"
+            ]
         );
 
         // skilldata_5000.txt:2 SKILL_CH_SWORD_BASE_01: 'mc' 2 2, two hits
         assert_eq!(
-            case(&[6386804, 5, 60, 0, 0, 60, 28003, 2, 2]),
-            vec!["Attack power 60%", "2 consecutive hits"]
+            lines(&[6386804, 5, 60, 0, 0, 60, 28003, 2, 2]),
+            ["PARAM_MC_COUNT 2 UIIT_STT_COUNT"]
         );
     }
 
