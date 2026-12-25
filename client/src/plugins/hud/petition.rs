@@ -78,7 +78,9 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::community::mailbox::PickedLetter;
 use crate::plugins::hud::layer;
-use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
+use crate::plugins::hud::modal_dialog::{
+    modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
+};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
@@ -361,18 +363,6 @@ fn friend_body(asker: &str, ui: &ClientUiStrings) -> Vec<String> {
         format!("'{asker}' {}", ui.get_or(FRIEND_WHO.0, FRIEND_WHO.1)),
         ui.get_or(FRIEND_ASK.0, FRIEND_ASK.1).to_string(),
     ]
-}
-
-/// An absolutely-positioned node from a plate-local rect.
-fn plate_node((x, y, w, h): (f32, f32, f32, f32)) -> Node {
-    Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(x * hud_scale()),
-        top: Val::Px(y * hud_scale()),
-        width: Val::Px(w * hud_scale()),
-        height: Val::Px(h * hud_scale()),
-        ..default()
-    }
 }
 
 /// Spawn/despawn the box to match [`PendingPetition`].

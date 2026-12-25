@@ -34,7 +34,9 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::spawn_blacksquare;
 use crate::plugins::hud::layer;
-use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
+use crate::plugins::hud::modal_dialog::{
+    modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
+};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
@@ -248,18 +250,6 @@ struct SliderStep(BodyRow, f32);
 /// A sex button.
 #[derive(Component)]
 struct SexButton(Sex);
-
-fn plate_node((x, y, w, h): (f32, f32, f32, f32)) -> Node {
-    let s = hud_scale();
-    Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(x * s),
-        top: Val::Px(y * s),
-        width: Val::Px(w * s),
-        height: Val::Px(h * s),
-        ..default()
-    }
-}
 
 /// A nine-slice ring from a `*_left_up`/`_mid_up`/... kit, laid out as a 3x3
 /// grid with an open centre — the same construction `hud/autopotion/ui.rs`

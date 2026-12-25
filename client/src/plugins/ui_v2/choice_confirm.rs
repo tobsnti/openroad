@@ -38,7 +38,9 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::spawn_blacksquare;
 use crate::plugins::hud::layer;
-use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
+use crate::plugins::hud::modal_dialog::{
+    modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
+};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
 
@@ -154,18 +156,6 @@ fn label_rect(row: usize) -> (f32, f32, f32, f32) {
 /// them down with the plate instead of landing on the last option.
 fn footer_rect((x, y): (f32, f32), rows: usize) -> (f32, f32, f32, f32) {
     (x, y + (plate_height(rows) - PLATE.1), BUTTON.0, BUTTON.1)
-}
-
-fn plate_node((x, y, w, h): (f32, f32, f32, f32)) -> Node {
-    let s = hud_scale();
-    Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(x * s),
-        top: Val::Px(y * s),
-        width: Val::Px(w * s),
-        height: Val::Px(h * s),
-        ..default()
-    }
 }
 
 fn toggle_art(selected: bool) -> String {
