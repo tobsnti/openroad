@@ -357,7 +357,9 @@ To give another quest that asks for kills:
 
 1. Add its code name to `GIVEN` in `server/src/quests.rs`. If its text does not call the NPC by
    its name, add the NPC to `GIVERS`.
-2. Start the server with the user's files. It does not start if the texts of a quest in `GIVEN`
+2. Run the test `the_users_quests_can_be_given` with the user's files (`OPENROAD_TEXTDATA_DIR`,
+   `--ignored`). It fails if the quest gives an item or follows another, or if its NPC or its
+   monsters are not in the world. The server does not start if the texts of a quest in `GIVEN`
    leave something open, such as which monsters count.
 3. Play the quest from its offer to its reward.
 

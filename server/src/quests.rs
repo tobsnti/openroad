@@ -21,13 +21,39 @@ pub const QUEST_FILES: [&str; 6] = [
     "textdata_object.txt",
 ];
 
-/// The quests that are given. One comes on the list when it has been played from
-/// its offer to its reward.
-const GIVEN: [&str; 2] = ["QNO_CH_SOLDIER_EA1_1", "QNO_EU_CONS_5"];
+/// The quests that are given. Each asks for kills, pays in gold and experience, can
+/// be done once and follows no other: the user's files say so of every one.
+const GIVEN: [&str; 22] = [
+    "QNO_CH_SOLDIER_EA1_1",
+    "QNO_EU_CONS_5",
+    "QNO_WC_HORSE_3",
+    "QNO_KT_PLUS_002",
+    "QNO_KT_PLUS_005",
+    "QNO_KT_PLUS_006",
+    "QNO_KT_PLUS_008",
+    "QNO_KT_PLUS_009",
+    "QNO_KT_PLUS_010",
+    "QNO_KT_PLUS_015",
+    "QNO_KT_PLUS_016",
+    "QNO_KT_PLUS_019",
+    "QNO_KT_PLUS_020",
+    "QNO_KT_PLUS_021",
+    "QNO_KT_PLUS_022",
+    "QNO_KT_PLUS_027",
+    "QNO_KT_PLUS_031",
+    "QNO_KT_PLUS_032",
+    "QNO_KT_PLUS_033",
+    "QNO_KT_PLUS_034",
+    "QNO_KT_PLUS_037",
+    "QNO_KT_PLUS_040",
+];
 
 /// The quests whose text does not call the NPC by its name, with that NPC:
 /// "Iyang, solider of Jangan's east gate" is the Soldier Iyang.
-const GIVERS: [(&str, &str); 1] = [("QNO_CH_SOLDIER_EA1_1", "NPC_CH_SOLDIER_EA1")];
+const GIVERS: [(&str, &str); 2] = [
+    ("QNO_CH_SOLDIER_EA1_1", "NPC_CH_SOLDIER_EA1"),
+    ("QNO_WC_HORSE_3", "NPC_WC_HORSE"),
+];
 
 /// A quest that asks for kills and gives gold and experience.
 #[derive(Clone, Debug, PartialEq)]
@@ -200,17 +226,23 @@ fn count(line: &str) -> Option<u32> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::path::Path;
+    use std::path::PathBuf;
+
+    use sro_textdata::decode_textdata;
+    use sro_textdata::questreward::QuestRewardItems;
 
     use super::*;
     use crate::features::testing::row;
     use crate::refdata::RefData;
 
+    const WEASELS: &str = "QNO_CH_SOLDIER_EA1_1";
+    const WOLVES: &str = "QNO_EU_CONS_5";
+
     fn text(key: &str, english: &str) -> String {
         format!("1\t{key}\t\t\t\t\t\t\t\t{english}\n")
     }
 
-    /// The tables of [`QUEST_FILES`] with the two quests that are given, as the
+    /// The tables of [`QUEST_FILES`] with two of the quests that are given, as the
     /// user's data has them, and one that is not and has no texts here.
     fn tables() -> [String; 6] {
         let quest = |id: u32, code: &str, level: u8| {
@@ -227,7 +259,7 @@ pub(crate) mod tests {
         let monster = |names: &str| {
             format!("<strong><font>• Monster</font></strong><br>{names}<br><br><font>")
         };
-        let [weasels, wolves] = GIVEN;
+        let (weasels, wolves) = (WEASELS, WOLVES);
         [
             [
                 quest(3, "QNO_CH_SMITH_1", 0),
@@ -345,13 +377,35 @@ pub(crate) mod tests {
         assert_eq!(given().quests(), the_two());
     }
 
-    /// The same from the user's own files.
+    /// The whole list against the user's own files: none of its quests gives an item
+    /// or follows another, and each has its NPC and its monsters in the world.
     #[test]
     #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
-    fn the_users_quests() {
-        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
-        let data = RefData::load(Path::new(&dir)).unwrap();
-        assert_eq!(data.quests(), the_two());
+    fn the_users_quests_can_be_given() {
+        let dir = PathBuf::from(std::env::var("OPENROAD_TEXTDATA_DIR").unwrap());
+        let file = |name: &str| decode_textdata(&std::fs::read(dir.join(name)).unwrap());
+        let data = RefData::load(&dir).unwrap();
+        let table = QuestTable::parse(&file(QUEST_FILES[0]), &file(QUEST_FILES[1])).unwrap();
+        let items = QuestRewardItems::parse(&file("refquestrewarditems.txt")).unwrap();
+
+        let rows = table.by_id.values();
+        let contents = rows.filter_map(|row| table.contents(&row.codename));
+        let next = contents.filter_map(|contents| contents.follow_up.as_deref());
+        let next: Vec<&str> = next.flat_map(|quests| quests.split(',')).collect();
+        let placed = |model: &u32| data.nests.iter().any(|nest| nest.ref_id == *model);
+
+        let quests = data.quests();
+        assert_eq!(quests.len(), GIVEN.len());
+        for quest in quests {
+            let code = quest.code.as_str();
+            assert!(items.items(quest.id).is_empty(), "{code} gives an item");
+            assert!(!next.contains(&code), "{code} follows another quest");
+            assert!(placed(&quest.npc), "{code} has no NPC");
+            for goal in &quest.goals {
+                assert!(goal.monsters.iter().any(placed), "{code} has no monsters");
+            }
+        }
+        assert!(the_two().iter().all(|quest| quests.contains(quest)));
     }
 
     #[test]
