@@ -44,8 +44,14 @@ its row says, and a dead one is replaced after the row's delay
 (`server/src/features/monster/life.rs`). How far its monsters stray, see and
 follow, and whether they attack of themselves, is in the rows too
 (`server/src/nest.rs`). A server without them runs on `npcpos.txt`: it has one
-monster for each of its rows, and none attacks of itself. The server does not
-read `refaiskill.tsv` and the drop tables yet.
+monster for each of its rows, and none attacks of itself.
+
+With the drop tables, monsters drop items as the original's do
+(`server/src/features/loot/roll.rs`). Without them, there are only gold, whose
+amounts are in the client's `levelgold.txt` too, and the elixirs and return
+scrolls of unique monsters. The server does not read `refdropgold.tsv`: its
+amounts are those of `levelgold.txt`, and its chances are in the code. It does
+not read `refdropoptlvlsel.tsv` and `refaiskill.tsv` yet.
 
 ## What the tool reads
 

@@ -3,7 +3,6 @@
 use super::ground::lay;
 use super::roll::roll;
 use crate::features::combat::api as combat;
-use crate::placed::Dropped;
 use crate::registrar::Registrar;
 use crate::tick::Stage;
 use crate::world::World;
@@ -28,8 +27,8 @@ fn step(world: &mut World) {
     }
 }
 
-/// The dead monster `uid` drops its piles of gold. They fall for who did the
-/// most damage in the group that did the most, not for who struck last
+/// The dead monster `uid` drops its loot. It falls for who did the most damage
+/// in the group that did the most, not for who struck last
 /// [F OpenVSRO, 3fd41c714].
 fn drop_loot(world: &mut World, uid: u32) {
     let Some(monster) = world.monster(uid) else {
@@ -37,15 +36,14 @@ fn drop_loot(world: &mut World, uid: u32) {
     };
     let (ref_id, at) = (monster.ref_id, monster.position);
     let groups = combat::groups(world, &monster.hurt_by);
-    let Some(jid) = groups.first().and_then(|group| world.jid(group.best)) else {
+    let Some(killer) = groups.first().map(|group| group.best) else {
         return;
     };
-    let Some(data) = world.refdata().monster(ref_id) else {
+    let (Some(jid), Some(player)) = (world.jid(killer), world.player(killer)) else {
         return;
     };
-    for amount in roll(world, &data) {
-        if let Some(ref_id) = world.refdata().gold_pile(amount) {
-            lay(world, Dropped::Gold { ref_id, amount }, uid, at, Some(jid));
-        }
+    let level = player.character.max_level;
+    for what in roll(world, ref_id, level) {
+        lay(world, what, uid, at, Some(jid));
     }
 }
