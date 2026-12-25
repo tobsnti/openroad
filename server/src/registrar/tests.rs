@@ -462,16 +462,20 @@ fn the_modules_complete_the_look_of_a_character() {
 #[test]
 fn the_modules_complete_a_characters_own_record() {
     let parts = |r: &mut Registrar| {
-        r.record(|extras| &mut extras.auto_hp, |_, id| 100 + id as u16);
-        r.record(|extras| &mut extras.auto_potion_delay, |_, id| id as u8);
+        r.record(
+            |record| Some(&mut record.extras.as_mut()?.auto_hp),
+            |_, id| 100 + id as u16,
+        );
+        r.record(|record| record.completed_quests.as_mut(), |_, id| vec![id]);
     };
     let cast = ["Ada", "Bela"].map(|name| testing::character(name, 100.0, 100.0));
     let mut world = testing::empty_shard(RefData::default(), parts, cast.to_vec());
     testing::enter(&mut world, "Ada");
     let bela = testing::loading(&mut world, "Bela");
     let sent = testing::frames(&mut world, bela);
-    let extras = testing::own_record(&world, &sent).extras.unwrap();
-    assert_eq!((extras.auto_hp, extras.auto_potion_delay), (102, 2));
+    let record = testing::own_record(&world, &sent);
+    assert_eq!(record.extras.unwrap().auto_hp, 102);
+    assert_eq!(record.completed_quests, Some(vec![2]));
 }
 
 #[test]

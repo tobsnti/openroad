@@ -825,8 +825,9 @@ impl ClientTeleport {
 pub struct ClientSpeechText(Option<UiSystemText>);
 
 impl ClientSpeechText {
-    /// NPC/quest speech string for an `SN_*` key, from
-    /// `textquest_speech&name.txt`.
+    /// The text of an `SN_*` key: a name or a greeting
+    /// (`textquest_speech&name.txt`), or what an NPC says about a quest
+    /// (`textquest_queststring.txt`).
     pub fn get(&self, key: &str) -> Option<&str> {
         self.0.as_ref().and_then(|strings| strings.get(key))
     }
@@ -896,8 +897,8 @@ impl ClientQuestRewards {
             .is_some_and(|(modes, _, _)| modes.choose_one(quest))
     }
 
-    /// The quest's gold/exp reward (`refqusetreward.txt` columns 10/11),
-    /// `None` for an id the table does not carry. Read by the quest journal.
+    /// What the quest pays (`refqusetreward.txt` columns 10 to 12), `None` for
+    /// an id the table does not carry.
     pub fn values(&self, quest: u32) -> Option<QuestRewardValue> {
         self.0.as_ref().and_then(|(_, values, _)| values.get(quest))
     }
@@ -1184,9 +1185,10 @@ impl Tables {
             Ok(SkillGroupTable::parse(&textdata("skillgroup.txt")?)?)
         });
         let speech_text = table("textquest_speech&name", || {
-            Ok(UiSystemText::parse(&textdata(
-                "textquest_speech&name.txt",
-            )?)?)
+            let mut speech = UiSystemText::parse(&textdata("textquest_speech&name.txt")?)?;
+            let quests = UiSystemText::parse(&textdata("textquest_queststring.txt")?)?;
+            speech.0.extend(quests.0);
+            Ok(speech)
         });
         let teleport = table("teleportdata", || {
             Ok(TeleportTable::parse(

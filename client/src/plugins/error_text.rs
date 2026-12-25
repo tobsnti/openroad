@@ -27,6 +27,7 @@ pub enum Refusal {
     Guild(u16),
     Action(u16),
     Letter(u16),
+    QuestReward(u16),
 }
 
 impl Refusal {
@@ -41,6 +42,7 @@ impl Refusal {
             Refusal::Guild(code) => (GUILD, code),
             Refusal::Action(code) => (ACTION, code),
             Refusal::Letter(code) => (LETTER, code),
+            Refusal::QuestReward(code) => (QUEST_REWARD, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -651,6 +653,15 @@ const ACTION: &[ErrorRow] = &[
         fallback: "When a transport is summoned, you cannot use the follow function.",
     },
 ];
+
+/// The reward of a quest refused, by 0xB515. The original has a text for a wrong
+/// choice only [F OpenVSRO, e404152d5].
+const QUEST_REWARD: &[ErrorRow] = &[ErrorRow {
+    code: 2,
+    shown: Shown::Line,
+    key: "UIIT_STT_QUESTREWARD_ERROR",
+    fallback: "The reward was not given due to an unknown error.",
+}];
 
 /// Category 20 — a letter refused, by a failed 0xB309 or by the write window
 /// itself. The original tells the sender of a full mailbox in words meant for

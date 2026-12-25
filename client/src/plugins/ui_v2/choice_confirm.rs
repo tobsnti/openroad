@@ -36,6 +36,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
+use crate::plugins::hud::game_window::spawn_blacksquare;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
 };
@@ -286,11 +287,7 @@ pub fn sync_choice_confirm(
                         grown(BG_RECT),
                         format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj"),
                     ));
-                    plate.spawn((
-                        plate_node(grown(BLACK_RECT)),
-                        BackgroundColor(Color::BLACK),
-                        Pickable::IGNORE,
-                    ));
+                    spawn_blacksquare(plate, &asset_server, grown(BLACK_RECT), s);
                     plate.spawn(img(
                         grown(TILE_RECT),
                         format!("{ART}ifcommon/bg_tile/com_bg_tile_e.ddj"),

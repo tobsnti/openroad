@@ -9,12 +9,13 @@ use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use packets::agent::ingame::{MOTION_STATE_RUN, MOTION_STATE_WALK};
 use packets::agent::prelude::SelectEntityResponse;
 
+use crate::ground::Ground;
 use crate::nest::Tactics;
 use crate::refdata::MonsterRef;
 use crate::sight;
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
-use crate::walk::{in_region, Walk};
+use crate::walk::{in_region, in_world, Walk};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monster {
@@ -62,6 +63,31 @@ impl Monster {
         let speeds = [self.data.walk_speed, self.data.run_speed];
         speeds.map(|speed| speed * self.pace).into()
     }
+
+    /// Where it is on the `ground`, for a frame: all 3,596 monsters that the
+    /// vSRO server showed on a way stood on it [V capture, peer vSRO].
+    ///
+    /// On a way, `position` has the height of the straight line between its
+    /// ends, though a hill may be in between. The ground there is looked up only
+    /// here, as few of those that walk are told of at any one step.
+    pub(crate) fn place(&self, ground: &Ground) -> Position {
+        let Some(walk) = self.walk else {
+            return self.position;
+        };
+        let (region, from) = in_region(walk.from);
+        let from = Position {
+            region,
+            x: from.x,
+            y: from.y,
+            z: from.z,
+            heading: 0,
+        };
+        let height = ground.way(from, in_world(self.position));
+        Position {
+            y: height.unwrap_or_else(|stop| stop.y),
+            ..self.position
+        }
+    }
 }
 
 /// How long a monster is new: 3 s [F OpenVSRO, e404152d5]. One attacked 3.4 s
@@ -91,7 +117,7 @@ const OPTIONS: [u8; 1] = [0x05];
 /// destination, with movement type 0 and motion state 2 when it walks and 1 and
 /// 3 when it runs (438 of 438 and 18 of 18 in 0x3015). Under a frostbite it
 /// goes at half its speeds, with Hwan speed 200 [F OpenVSRO, e404152d5].
-pub(crate) fn entity(uid: u32, monster: &Monster) -> SpawnedEntity {
+pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEntity {
     let (walk_speed, run_speed) = monster.speeds();
     let motion_state = match monster.walk {
         None => 0,
@@ -113,7 +139,7 @@ pub(crate) fn entity(uid: u32, monster: &Monster) -> SpawnedEntity {
     SpawnedEntity {
         ref_id: monster.ref_id,
         unique_id: uid,
-        position: monster.position.into(),
+        position: monster.place(ground).into(),
         name: None,
         guild: None,
         movement: Some(movement),

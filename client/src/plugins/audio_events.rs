@@ -38,6 +38,7 @@ use crate::plugins::settings::options::{AudioOptions, GameOptions};
 use crate::plugins::textdata::{ClientEffectSounds, Tables};
 
 use packets::agent::prelude::{EntityEquip, EntityLevelUp, ItemRepairResponse};
+use packets::agent::quest::{QuestNotice, QUEST_FINISHED};
 
 /// The four sounds `scenes/intro_v2/assets.rs` still loads by fixed path, and
 /// the table address each of them is a copy of.
@@ -97,6 +98,8 @@ const WINDOW_CLOSE: (&str, &str) = ("UI", "SND_WINDOW_CLOSE");
 const LEVUP: (&str, &str) = ("UI", "SND_LEVUP");
 /// `UI / SND_REPAIR` -> `ui\itRepair_a|b|c.wav` (80).
 const REPAIR: (&str, &str) = ("UI", "SND_REPAIR");
+/// `UI / SND_QUEST_END` -> `ui\ItQuest.wav` (80).
+const QUEST_END: (&str, &str) = ("UI", "SND_QUEST_END");
 /// `ITEM / SND_EQUIP` -> one row per equipment class (38 rows, `event1` is
 /// the class).
 const EQUIP: (&str, &str) = ("ITEM", "SND_EQUIP");
@@ -140,6 +143,7 @@ impl Plugin for AudioEventsPlugin {
                 play_window_sounds,
                 play_level_up_sound.run_if(resource_exists::<Messages<EntityLevelUp>>),
                 play_repair_sound.run_if(resource_exists::<Messages<ItemRepairResponse>>),
+                play_quest_end_sound.run_if(resource_exists::<Messages<QuestNotice>>),
                 play_equip_sound.run_if(resource_exists::<Messages<EntityEquip>>),
             ),
         );
@@ -348,6 +352,27 @@ fn play_repair_sound(
             );
         }
     }
+}
+
+/// `SND_QUEST_END` on the notice of a finished quest [F OpenVSRO, e404152d5].
+fn play_quest_end_sound(
+    mut reader: MessageReader<QuestNotice>,
+    options: Res<GameOptions>,
+    tables: Option<Res<Tables>>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    let finished = reader.read().any(|notice| notice.text == QUEST_FINISHED);
+    let Some(tables) = tables.filter(|_| finished) else {
+        return;
+    };
+    play(
+        &mut commands,
+        &asset_server,
+        &tables.effect_sounds,
+        &options.audio,
+        &address(QUEST_END),
+    );
 }
 
 /// `event1` of the `ITEM / SND_EQUIP` rows for a weapon, from its `TypeID4`.

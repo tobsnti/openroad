@@ -170,7 +170,7 @@ fn record(
         job_contribution: 0,
         job_reward: 0,
     };
-    let mut extras = PlayerExtras {
+    let extras = PlayerExtras {
         pvp_state: 0, // with the next two: 243 of 243
         transport_flag: 0,
         in_combat: 0,
@@ -189,14 +189,13 @@ fn record(
         unk_u32: 0x0001_0001, // 243 of 243, meaning unknown
         unk_list: Vec::new(), // 243 of 243 carry none
     };
-    world.complete_record(c.id, &mut extras);
     let masteries = c.masteries.iter();
     let shown = |mut items: Vec<Item>| -> Vec<InventoryItem> {
         items.sort_unstable_by_key(|item| item.slot);
         let items = items.iter();
         items.filter_map(|item| held_item(item, refdata)).collect()
     };
-    ParsedCharacterInfo {
+    let mut record = ParsedCharacterInfo {
         stats: Some(stats),
         inventory_size: Some(c.inventory_size),
         inventory: Some(
@@ -231,7 +230,9 @@ fn record(
         job: Some(job),
         extras: Some(extras),
         ..Default::default()
-    }
+    };
+    world.complete_record(c.id, &mut record);
+    record
 }
 
 #[cfg(test)]

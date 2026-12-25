@@ -22,6 +22,7 @@ mod npc;
 pub(crate) mod party;
 mod posture;
 pub(crate) mod progress;
+mod quest;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -34,7 +35,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, mount, question};
+use crate::{casting, mount, question, talk};
 
 fn register(r: &mut Registrar) {
     berserk::register(r);
@@ -59,8 +60,10 @@ fn register(r: &mut Registrar) {
     party::register(r);
     posture::register(r);
     progress::register(r);
+    quest::register(r);
     question::register(r);
     stall::register(r);
+    talk::register(r);
     travel::register(r);
 }
 

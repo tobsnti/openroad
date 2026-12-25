@@ -47,7 +47,7 @@ use bevy::ui::widget::NodeImageMode;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::character_data::ActiveQuest;
+use packets::agent::character_data::{ActiveQuest, OBJECTIVE_OPEN};
 
 use crate::assets::twodt::{EntryExt, Jmxv2dtType, TwoDtAsset, TwoDtExt, JMXV2DT};
 use crate::assets::FontAssets;
@@ -116,9 +116,9 @@ fn load_descriptor(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.insert_resource(QuestStripDescriptor(asset_server.load(DESCRIPTOR)));
 }
 
-/// The objective sentence for one active quest: the first objective that has a
-/// line in the quest window ([`objective_line`]), so both follow one rule;
-/// `None` when no objective has one.
+/// The objective sentence for one active quest: the first open objective that has
+/// a line in the quest window ([`objective_line`]), so both follow one rule;
+/// `None` when no objective has one [F OpenVSRO, e404152d5].
 ///
 /// Records carry 1 or 3 objectives in our captures and a row has one line, so a
 /// three-objective quest shows the first with a line.
@@ -129,6 +129,7 @@ pub(crate) fn condition_line<'a>(
     quest
         .objectives
         .iter()
+        .filter(|objective| objective.state == OBJECTIVE_OPEN)
         .find_map(|objective| objective_line(objective, &speech))
 }
 
@@ -280,7 +281,7 @@ impl Plugin for QuestStripPlugin {
 mod test {
     use super::*;
     use crate::plugins::hud::window_smoke::hud_app;
-    use packets::agent::character_data::QuestObjective;
+    use packets::agent::character_data::{QuestObjective, OBJECTIVE_DONE};
 
     /// A record with nothing but its id: `shown_quests` keys on `ref_id` alone,
     /// and `quest_type` 0 sets none of the block bits
@@ -323,10 +324,10 @@ mod test {
     }
 
     /// One objective of a record, `tasks` being its counters.
-    fn objective(enabled: bool, tasks: &[u32]) -> QuestObjective {
+    fn objective(state: u8, tasks: &[u32]) -> QuestObjective {
         QuestObjective {
             id: 1,
-            enabled,
+            state,
             name: "SN_CON_QNO_CH_GENARAL_1_01".to_string(),
             counted: true,
             tasks: tasks.to_vec(),
@@ -339,18 +340,21 @@ mod test {
     fn the_strip_shows_the_first_objective_with_a_line() {
         let speech = |_: &str| Some("Hunt 10 wolves (%d)");
         let two_counters_first = ActiveQuest {
-            objectives: vec![objective(true, &[3, 4]), objective(true, &[5])],
+            objectives: vec![
+                objective(OBJECTIVE_OPEN, &[3, 4]),
+                objective(OBJECTIVE_OPEN, &[5]),
+            ],
             ..quest(57)
         };
         assert_eq!(
             condition_line(&two_counters_first, speech).as_deref(),
             Some("Hunt 10 wolves (5)")
         );
-        let disabled_only = ActiveQuest {
-            objectives: vec![objective(false, &[5])],
+        let done_only = ActiveQuest {
+            objectives: vec![objective(OBJECTIVE_DONE, &[5])],
             ..quest(57)
         };
-        assert_eq!(condition_line(&disabled_only, speech), None);
+        assert_eq!(condition_line(&done_only, speech), None);
     }
 
     /// The strip follows the journal, not the character record: a change to

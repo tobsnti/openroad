@@ -42,11 +42,9 @@ use crate::plugins::hud::community::letter_guild::GuildLetter;
 use crate::plugins::hud::community::model::{
     CommunityPage, CommunityState, LetterSubWindow, Receivers,
 };
-use crate::plugins::hud::community::page::{
-    caption, image, label_static, scroll_by_wheel, spawn_blacksquare, tiles, BLACKSQUARE_PIECE,
-};
+use crate::plugins::hud::community::page::{caption, image, label_static, scroll_by_wheel, tiles};
 use crate::plugins::hud::focus::{enter_pressed, EnterConsumed, HudWindow};
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, BLACKSQUARE_PIECE};
 use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SCRIM, MODAL_SIDE, MODAL_TOP};
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::{hud_scale, text_px};

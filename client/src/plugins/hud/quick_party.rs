@@ -191,6 +191,9 @@ pub fn spawn_quick_party_board(
         .spawn((
             QuickPartyRoot,
             Name::from("Quick Party Board"),
+            // Only its rows take the pointer: without a party the board is an
+            // empty area over the left edge of whatever window lies there.
+            Pickable::IGNORE,
             GlobalZIndex(50),
             Node {
                 position_type: PositionType::Absolute,

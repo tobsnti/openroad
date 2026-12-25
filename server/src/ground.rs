@@ -7,6 +7,8 @@
 //! has no region, as in a dungeon, the world is flat and has no walls.
 
 use std::collections::{BTreeSet, HashMap};
+#[cfg(test)]
+use std::io::Cursor;
 use std::path::Path;
 
 use glam::{Affine3A, Quat, Vec2, Vec3, Vec3A, Vec3Swizzles};
@@ -371,10 +373,23 @@ impl NavMeshes for View<'_> {
 impl Ground {
     /// `region` alone, flat at `height`, with `walls` in its own coordinates.
     pub(crate) fn flat(region: u16, height: f32, walls: Vec<(Vec2, Vec2)>) -> Ground {
+        Ground::ridges(region, |_| height, walls)
+    }
+
+    /// `region` alone, at every x as high as `height` says of the z, with `walls`
+    /// in its own coordinates.
+    pub(crate) fn ridges(
+        region: u16,
+        height: impl Fn(f32) -> f32,
+        walls: Vec<(Vec2, Vec2)>,
+    ) -> Ground {
+        let corners = TILES + 1;
+        let heights = (0..corners * corners).map(|at| height((at / corners) as f32 * TILE));
+        let heights: Vec<u8> = heights.flat_map(f32::to_le_bytes).collect();
         let mut ground = Ground::default();
         ground.regions.resize_with(1 << 15, || None);
         ground.regions[usize::from(region)] = Some(Box::new(Region {
-            heights: HeightMap::flat(height),
+            heights: HeightMap::from(&mut Cursor::new(&heights[..])),
             ice: None,
             closed: [0; TILES],
             walls: Walls::new(walls),

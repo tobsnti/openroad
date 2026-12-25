@@ -5,11 +5,12 @@ use packets::agent::inventory::{ItemRepairRequest, ItemRepairResponse};
 use packets::Packet;
 
 use super::character;
-use super::talk::{near, NOT_OFFERED};
+use super::talk::NOT_OFFERED;
 use crate::durability::set_wear;
 use crate::features::inventory::api::tell_gold;
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
+use crate::talk::near;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
