@@ -279,13 +279,13 @@ impl RefData {
     /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`,
     /// `levelgold.txt`, `leveldata.txt`, the seven files of the stores
     /// ([`SHOP_FILES`]), the three of the teleporters ([`TELEPORT_FILES`]), the
-    /// six of the quests ([`QUEST_FILES`]) and, if the user exported them, those
+    /// seven of the quests ([`QUEST_FILES`]) and, if the user exported them, those
     /// of the nests ([`NEST_FILES`]) and of what monsters drop ([`Drops`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
         let mut teleports: [String; 3] = Default::default();
-        let mut quests: [String; 6] = Default::default();
+        let mut quests: [String; 7] = Default::default();
         let mut exported = HashMap::new();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
@@ -350,11 +350,11 @@ impl RefData {
         &self.teleports
     }
 
-    /// The quests, from the six tables of [`QUEST_FILES`] in that order. The
-    /// rows of the monsters and the NPCs come before
-    /// ([`RefData::add_characters`]).
-    pub fn add_quests(&mut self, tables: [&str; 6]) -> Result<(), String> {
-        self.quests = quests::read(tables, &self.characters)?;
+    /// The quests, from the seven tables of [`QUEST_FILES`] in that order. The
+    /// rows of the monsters, the NPCs and the items come before
+    /// ([`RefData::add_characters`], [`RefData::add_items`]).
+    pub fn add_quests(&mut self, tables: [&str; 7]) -> Result<(), String> {
+        self.quests = quests::read(tables, &self.characters, &self.items)?;
         Ok(())
     }
 

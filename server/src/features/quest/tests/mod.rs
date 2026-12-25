@@ -1,5 +1,7 @@
 //! A character plays a quest in-process.
 
+mod gather;
+
 use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, OBJECTIVE_OPEN,
 };
@@ -25,13 +27,16 @@ const SOLDIER: u32 = 2033;
 /// Who gives the hunt for wolves from level 5 on.
 const HUNTRESS: u32 = 7500;
 
-/// The quests that are given, with the two that give them by the hero.
+/// Who asks for the molars of tigers from level 13 on.
+const MERCHANT: u32 = 2010;
+
+/// The quests that are given, with the three that give them by the hero.
 fn refdata() -> RefData {
     with_givers(given())
 }
 
 fn with_givers(mut refdata: RefData) -> RefData {
-    for model in [SOLDIER, HUNTRESS] {
+    for model in [SOLDIER, HUNTRESS, MERCHANT] {
         let row = format!("{model}\t25000\t350.0\t0.0\t1400.0");
         refdata.add_npcs(&row).unwrap();
     }
@@ -180,7 +185,12 @@ fn a_denied_quest_is_offered_again() {
 /// The character takes the hunt for weasels. What its client is sent for that,
 /// before it ends the talk.
 fn take(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
-    talk(world, session);
+    take_from(world, session, SOLDIER)
+}
+
+/// [`take`] with the first quest of the NPC `model`.
+fn take_from(world: &mut World, session: SessionId, model: u32) -> Vec<(u16, Vec<u8>)> {
+    talk_to(world, session, model);
     choose(world, session, 0);
     let taken = choose(world, session, 0);
     choose(world, session, 0);
@@ -223,18 +233,44 @@ fn hunted(kills: u32, line: u8) -> ActiveQuest {
     quest
 }
 
-/// The blocks of the type `quest_type` of the hunt changed.
-fn change(quest_type: u8, blocks: ActiveQuest) -> (u16, Vec<u8>) {
+/// The blocks of the type `quest_type` of the quest `id` changed.
+fn change(id: u32, quest_type: u8, blocks: ActiveQuest) -> (u16, Vec<u8>) {
     wire(QuestJournalUpdate {
         kind: QUEST_UPDATE_CHANGE,
-        quest_id: 5,
+        quest_id: id,
         quest: Some(ActiveQuest {
-            ref_id: 5,
+            ref_id: id,
             achievements: 0x10,
             quest_type,
             ..blocks
         }),
     })
+}
+
+fn state(id: u32, state: u8) -> (u16, Vec<u8>) {
+    let blocks = ActiveQuest {
+        state: Some(state),
+        ..Default::default()
+    };
+    change(id, 0x08, blocks)
+}
+
+fn line(quest: ActiveQuest) -> (u16, Vec<u8>) {
+    let blocks = ActiveQuest {
+        objectives: quest.objectives,
+        ..Default::default()
+    };
+    change(quest.ref_id, 0x10, blocks)
+}
+
+/// The quest `id` is done, and the NPC to go to is `npc`.
+fn done(id: u32, npc: u32) -> (u16, Vec<u8>) {
+    let blocks = ActiveQuest {
+        state: Some(8),
+        target_npcs: vec![npc],
+        ..Default::default()
+    };
+    change(id, 0x48, blocks)
 }
 
 /// Fourteen weasels of either kind. The client learns that the hunt runs with the
@@ -244,35 +280,20 @@ fn change(quest_type: u8, blocks: ActiveQuest) -> (u16, Vec<u8>) {
 fn the_kills_that_a_quest_asks_for_count() {
     const WEASELS: [u32; 2] = [1936, 1937];
     const WOLF: u32 = 5854;
-    let state = |state| ActiveQuest {
-        state: Some(state),
-        ..Default::default()
-    };
-    let line = |kills, line| ActiveQuest {
-        objectives: hunted(kills, line).objectives,
-        ..Default::default()
-    };
     let (mut world, s, uid) = hunter();
     assert_eq!(kill(&mut world, s, uid, WOLF), []);
-    let first = [
-        change(0x08, state(7)),
-        change(0x10, line(1, OBJECTIVE_OPEN)),
-    ];
+    let first = [state(5, 7), line(hunted(1, OBJECTIVE_OPEN))];
     assert_eq!(kill(&mut world, s, uid, WEASELS[0]), first);
     for kills in 2..14 {
-        let more = [change(0x10, line(kills, OBJECTIVE_OPEN))];
+        let more = [line(hunted(kills, OBJECTIVE_OPEN))];
         assert_eq!(kill(&mut world, s, uid, WEASELS[kills as usize % 2]), more);
     }
-    let soldier = ActiveQuest {
-        target_npcs: vec![SOLDIER],
-        ..state(8)
-    };
     let last = [
-        change(0x10, line(14, OBJECTIVE_COMPLETED)),
+        line(hunted(14, OBJECTIVE_COMPLETED)),
         wire(QuestNotice {
             text: "SN_TALK_QNO_CH_SOLDIER_EA1_1_06".to_owned(),
         }),
-        change(0x48, soldier),
+        done(5, SOLDIER),
     ];
     assert_eq!(kill(&mut world, s, uid, WEASELS[0]), last);
     assert_eq!(kill(&mut world, s, uid, WEASELS[1]), []);

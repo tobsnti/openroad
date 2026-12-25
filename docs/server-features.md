@@ -372,19 +372,25 @@ r.topics(topics); // fn(&World, uid: u32, npc: u32) -> Vec<Entry>, with crate::t
 What a quest asks and gives stands in the user's own files. `server/src/quests.rs` reads it, and
 `server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
 
-To give another quest that asks for kills:
+To give another quest that asks for kills or for what monsters drop:
 
-1. Add its code name to `GIVEN` in `server/src/quests.rs`. If its text does not call the NPC by
-   its name, add the NPC to `GIVERS`.
+1. Add its code name to `GIVEN` in `server/src/quests.rs`. Its NPC and its items go by that name.
+   If the NPC has neither that nor its own name in the text, add it to `GIVERS`. If the description
+   names no monster, add its monsters to `PREY`.
 2. Run the test `the_users_quests_can_be_given` with the user's files (`OPENROAD_TEXTDATA_DIR`,
    `--ignored`). It fails if the quest gives an item or follows another, or if its NPC or its
    monsters are not in the world. The server does not start if the texts of a quest in `GIVEN`
    leave something open, such as which monsters count.
 3. Play the quest from its offer to its reward.
 
-Only the kills of a quest are stored. How far it is follows from them (`record` in `journal.rs`),
-so there is no second place that could disagree. A kill counts for the character whose hit it
-was, and for nobody it hunts with.
+Only the kills of a quest are stored. How far it is follows from them and from the items in the
+bag (`Journal::counts` in `journal.rs`), so there is no second place that could disagree. `news.rs`
+has what the client is told when that changes. A kill counts for the character whose hit it was,
+and for nobody it hunts with.
+
+What a quest asks for falls from its monsters (`gather.rs`), for the character whose hit it was and
+only as long as it needs more. How often is our own choice (`CHANCE`). The NPC takes every piece of
+it before it pays.
 
 The NPC that gave a quest pays for it, once each time it is done (`reward.rs`). A quest that also
 gives items cannot be given yet.

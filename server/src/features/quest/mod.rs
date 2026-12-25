@@ -1,4 +1,4 @@
-//! Quests: an NPC gives one, and the character hunts what it asks for.
+//! Quests: an NPC gives one, and the character hunts or gathers what it asks for.
 //!
 //! Idea: what a quest asks and gives is in the reference data
 //! ([`crate::quests`]), and one set of rules plays all of them. Kept is only
@@ -7,8 +7,10 @@
 //! No capture has a quest that is taken. All here is [F OpenVSRO, e404152d5],
 //! and what is not has its mark.
 
+mod gather;
 mod hunt;
 mod journal;
+mod news;
 mod reward;
 mod tables;
 mod talk;
@@ -20,16 +22,17 @@ use crate::registrar::Registrar;
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
+    gather::register(r);
     hunt::register(r);
     journal::register(r);
     reward::register(r);
     talk::register(r);
 }
 
-/// The texts of a quest, by the number at the end of their keys.
+/// What the NPC of a quest says, in the order of [`Quest::texts`].
 #[derive(Clone, Copy)]
 enum Text {
-    Offer = 1,
+    Offer,
     Taken,
     Denied,
     Running,
@@ -39,7 +42,8 @@ enum Text {
 
 /// The key of what the player reads at a point of `quest`.
 fn text(quest: &Quest, text: Text) -> String {
-    format!("SN_TALK_{}_{:02}", quest.code, text as u8)
+    let number = quest.texts[text as usize];
+    format!("SN_TALK_{}_{number:02}", quest.code)
 }
 
 /// The quest with the number `id`.

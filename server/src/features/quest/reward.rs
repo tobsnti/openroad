@@ -4,6 +4,7 @@ use packets::agent::quest::{
     QuestNotice, QuestRewardOffer, QuestRewardRequest, QuestRewardResponse, QUEST_FINISHED,
 };
 
+use super::gather::hand_in;
 use super::journal::{self, DONE};
 use super::{quest, text, Text};
 use crate::features::inventory::api::tell_gold;
@@ -48,9 +49,9 @@ fn claim(world: &mut World, session: SessionId, request: QuestRewardRequest) -> 
 const NO_SUCH_QUEST: u8 = 1;
 const WRONG_CHOICE: u8 = 2;
 
-/// Pays the character `uid` for the quest it names, which is over with that. The
-/// original pays for any quest the client names; here it has to be done, and
-/// `npc` the one that gave it.
+/// Pays the character `uid` for the quest it names, which is over with that. What
+/// it gathered for it is gone before. The original pays for any quest the client
+/// names; here it has to be done, and `npc` the one that gave it.
 fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> Result<(), u8> {
     let id = request.quest;
     let quest = quest(world, id).ok_or(NO_SUCH_QUEST)?;
@@ -64,6 +65,9 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     }
     let (gold, exp, skill_exp) = (quest.gold, quest.exp, quest.skill_exp);
     let skill_points = quest.skill_points;
+    let items = quest.goals.iter().filter_map(|goal| goal.item);
+    let items: Vec<u32> = items.collect();
+    hand_in(world, uid, &items);
     gain(world, uid, npc, exp, skill_exp);
     let player = world.player_mut(uid).ok_or(NO_SUCH_QUEST)?;
     player.character.gold += gold;
