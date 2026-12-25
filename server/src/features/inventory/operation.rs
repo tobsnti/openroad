@@ -56,22 +56,24 @@ pub(crate) fn operation<P>(
         movement::halt(world, uid);
         let allowed = allowed(world, uid, P::KIND);
         let done = allowed.and_then(|()| handler(world, uid, request));
-        let answer = match done {
-            Ok(operation) => InventoryOperationResponse {
-                result: 1,
-                operation: Some(operation),
-                error: None,
-            },
-            Err(code) => InventoryOperationResponse {
-                result: 2,
-                operation: None,
-                error: Some(code),
-            },
-        };
-        world.send(session, Packet::InventoryOperationResponse(answer));
+        world.send(session, answer(done));
         Ok(())
     };
     r.handle_sub(run, Phases::GAME);
+}
+
+/// What the client is told of an operation (0xB034): what was done, or the code
+/// of the refusal.
+pub(crate) fn answer(done: Result<InventoryOperationResult, u16>) -> Packet {
+    let (result, operation, error) = match done {
+        Ok(operation) => (1, Some(operation), None),
+        Err(code) => (2, None, Some(code)),
+    };
+    Packet::InventoryOperationResponse(InventoryOperationResponse {
+        result,
+        operation,
+        error,
+    })
 }
 
 /// Whether the character `uid` may do an operation of this `kind` now. Its

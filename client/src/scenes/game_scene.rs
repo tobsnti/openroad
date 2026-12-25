@@ -1741,7 +1741,7 @@ mod test {
     };
 
     use super::*;
-    use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
+    use crate::assets::textdata::characterdata::CharacterData;
     use crate::plugins::map::terrain::TerrainId;
 
     /// 0x34A5 drops a body left from an earlier stream, as the original

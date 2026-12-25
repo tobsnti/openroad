@@ -21,6 +21,7 @@ mod tests;
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
+use packets::agent::character_data::PlayerExtras;
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
@@ -66,6 +67,11 @@ pub struct Registrar {
     /// By the channel's number on the wire.
     channels: BTreeMap<u8, Channel>,
     looks: Vec<Look>,
+    records: Vec<Box<Record>>,
+    hunters: Option<Together>,
+    sharers: Option<Together>,
+    /// What becomes of a used item, by its TypeIDs.
+    item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
@@ -77,6 +83,15 @@ type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
 type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
 type Look = fn(&World, u32, &mut SpawnedEntity);
+type Record = dyn Fn(&World, u32, &mut PlayerExtras) + Send + Sync;
+type Together = fn(&World, u32) -> Option<Vec<u32>>;
+
+/// What a module has said of the use of an item ([`Registrar::item_use`]).
+#[derive(Clone, Copy)]
+pub(crate) struct ItemUse {
+    pub may: fn(&World, u32, u32) -> Result<(), u16>,
+    pub used: fn(&mut World, u32, u32),
+}
 
 /// What is left to do for a frame once its handler ran.
 pub(crate) struct Outcome {
@@ -222,6 +237,21 @@ impl Registrar {
         self.looks.push(look);
     }
 
+    /// Puts what the module keeps of a character into the record that its own
+    /// client is sent on the way into the world (0x3013), at the login and after
+    /// every teleport: `part` gives it for the character with this id in the
+    /// store, and `place` names the one field where it goes.
+    pub fn record<T: 'static>(
+        &mut self,
+        place: fn(&mut PlayerExtras) -> &mut T,
+        part: fn(&World, character: u32) -> T,
+    ) {
+        let put = move |world: &World, character: u32, extras: &mut PlayerExtras| {
+            *place(extras) = part(world, character);
+        };
+        self.records.push(Box::new(put));
+    }
+
     /// Calls `hook` once, when the world has its NPCs and gate buildings and
     /// nobody is in it yet.
     pub fn on_start(&mut self, hook: fn(&mut World)) {
@@ -273,6 +303,37 @@ impl Registrar {
     /// between the hooks.
     pub fn on_kill(&mut self, hook: fn(&mut World, killer: u32, monster: u32)) {
         self.kills.push(hook);
+    }
+
+    /// Who hunts as one: `hunters` gives the unique ids of the characters in the
+    /// game that hunt together with the character `uid`, itself among them, or
+    /// `None` where it hunts alone. One module says so.
+    pub fn hunters(&mut self, hunters: fn(&World, uid: u32) -> Option<Vec<u32>>) {
+        let other = self.hunters.replace(hunters);
+        assert!(other.is_none(), "two modules say who hunts together");
+    }
+
+    /// Who shares what it picks up: `sharers` gives the unique ids of the
+    /// characters in the game that share it with the character `uid`, itself
+    /// among them and first who has the first turn, or `None` where it keeps it.
+    /// One module says so.
+    pub fn sharers(&mut self, sharers: fn(&World, uid: u32) -> Option<Vec<u32>>) {
+        let other = self.sharers.replace(sharers);
+        assert!(other.is_none(), "two modules say who shares");
+    }
+
+    /// The use of the items with the TypeIDs `kind` (0x704C): `may` says whether
+    /// the character `uid` can use the item `ref_id` now, or the code its client
+    /// is told while it keeps the item. `used` is called when it has one less
+    /// and everyone who has to know was told.
+    pub fn item_use(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&World, uid: u32, ref_id: u32) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, ref_id: u32),
+    ) {
+        let other = self.item_uses.insert(kind, ItemUse { may, used });
+        assert!(other.is_none(), "two modules use the items {kind:?}");
     }
 
     /// Keeps the lobby from deleting a character for as long as `needed` is true
@@ -425,6 +486,28 @@ impl World {
         }
     }
 
+    /// The unique ids of the characters that hunt together with the character
+    /// `uid`, itself among them ([`Registrar::hunters`]).
+    pub(crate) fn hunters(&self, uid: u32) -> Vec<u32> {
+        let together = self.registrar().hunters.and_then(|of| of(self, uid));
+        together.unwrap_or_else(|| vec![uid])
+    }
+
+    /// The unique ids of the characters that share what they pick up with the
+    /// character `uid`, itself among them ([`Registrar::sharers`]). For the
+    /// loot; quests are to share what happens to one of them the same way.
+    pub(crate) fn sharers(&self, uid: u32) -> Vec<u32> {
+        let together = self.registrar().sharers.and_then(|of| of(self, uid));
+        together.unwrap_or_else(|| vec![uid])
+    }
+
+    /// What a module does with the item `ref_id` when it is used, `None` where no
+    /// module has its kind ([`Registrar::item_use`]). For the inventory.
+    pub(crate) fn item_use(&self, ref_id: u32) -> Option<ItemUse> {
+        let kind = self.refdata().item(ref_id)?.type_ids()?;
+        self.registrar().item_uses.get(&kind).copied()
+    }
+
     /// Whether a module needs the character with this id in the store, so that it
     /// must not be deleted ([`Registrar::keep`]). For the lobby.
     pub(crate) fn is_needed(&self, character: u32) -> bool {
@@ -493,6 +576,15 @@ impl World {
     pub(crate) fn complete_look(&self, uid: u32, shown: &mut SpawnedEntity) {
         for look in &self.registrar().looks {
             look(self, uid, shown);
+        }
+    }
+
+    /// Lets the modules put what they keep of the character with the id
+    /// `character` in the store into the record its own client is sent
+    /// ([`Registrar::record`]). For the way into the world.
+    pub(crate) fn complete_record(&self, character: u32, extras: &mut PlayerExtras) {
+        for put in &self.registrar().records {
+            put(self, character, extras);
         }
     }
 }

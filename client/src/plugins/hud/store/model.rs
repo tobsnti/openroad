@@ -9,42 +9,58 @@
 //! 0xB034 ack applies it — inserting the bought item at the server-named
 //! slots (best-effort tail decode, see `packets::agent::inventory`) or
 //! shrinking the sold stack. Gold flows through the already-consumed 0x304E.
-//! What was sold also goes to the end of the session's buyback tray. It holds
-//! five, and out of a full one the oldest goes first, as in the server's list.
+//!
+//! What was sold goes to the end of the buyback list too. It holds five, and out
+//! of a full one the oldest goes first, as in the server's list. Like that one it
+//! outlives the window: a place in it is what a `StoreBuyBackRequest` names.
 
 use bevy::prelude::*;
 
-use packets::agent::character_data::{EquipmentData, InventoryItem, ItemTypeData, RentInfo};
+use packets::agent::character_data::{InventoryItem, ItemClassResolver, ItemTypeData, RentInfo};
 use packets::agent::inventory::{
-    InventoryOperationResponse, InventoryOperationResult, ItemRepairResponse, BUYBACK_SLOT_NONE,
+    InventoryOperationResponse, InventoryOperationResult, ItemRepairResponse, StoreBuyBackResponse,
+    BUYBACK_SLOT_NONE,
 };
 
-use crate::assets::textdata::shops::ShopLayout;
+use crate::assets::textdata::shops::{ShopCurrency, ShopLayout};
+use crate::plugins::error_text::{self, error_line};
+use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId};
-use crate::plugins::net::inventory::Inventory;
+use crate::plugins::net::inventory::{max_durability, set_stack, Inventory};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientShops};
+use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientShops, ClientUiStrings};
 
 #[derive(Resource, Default)]
 pub struct StoreState {
     pub session: Option<StoreSession>,
+    /// What can be bought back, oldest first, at most [`BUYBACK_DEPTH`]: each
+    /// item as it was, since the server names only its place when it comes back.
+    pub buyback: Vec<InventoryItem>,
 }
 
-/// The itemdata ref id of the shop good under the cursor, for the shared item
-/// tooltip (`inventory::tooltip`).
-///
-/// A ref id and not an [`InventoryItem`] because a shop good is a CATALOG row,
-/// not an instance: it has no opt level, no variance roll, no durability and
-/// no magic options yet — those are rolled by the server at purchase. The
-/// tooltip renders the type-level block for it (see `catalog_tooltip_lines`).
+/// What the store window has under the cursor, for the shared item tooltip
+/// (`inventory::tooltip`).
 ///
 /// Deliberately its own resource rather than a field of [`StoreState`], for
 /// the same reason [`super::super::storage::model::StorageHoveredItem`] is:
 /// `sync_store_window` rebuilds the whole window when `StoreState` changes,
 /// so hover state living there would respawn the grid on every mouse move.
-#[derive(Resource, Default)]
-pub struct StoreHoveredGood(pub Option<u32>);
+#[derive(Resource, Default, PartialEq)]
+pub enum StoreHover {
+    #[default]
+    Nothing,
+    /// A good: its itemdata ref id and all that one costs. Not an
+    /// [`InventoryItem`], because it is a CATALOG row and no instance: it has no
+    /// opt level, no variance roll, no durability and no magic options yet —
+    /// those are rolled by the server at purchase.
+    Good {
+        ref_id: u32,
+        prices: Vec<(ShopCurrency, u64)>,
+    },
+    /// An item that can be bought back.
+    Sold(InventoryItem),
+}
 
 #[derive(Clone, Debug)]
 pub struct StoreSession {
@@ -60,22 +76,11 @@ pub struct StoreSession {
     /// Spinner page — an index into `ui::page_entries` (tab group × slot
     /// chunk), NOT a raw group index.
     pub page: usize,
-    /// The buyback tray: what this session sold, oldest first, at most
-    /// [`BUYBACK_TRAY_DEPTH`]. A place in it is the index a
-    /// `StoreBuyBackRequest` names.
-    pub buyback: Vec<BuybackEntry>,
 }
 
-/// The 5 buyback slots the original tray holds (xBot
+/// How many items can be bought back, one for each slot of the strip (xBot
 /// `PacketParser.cs:1872-1874`).
-pub const BUYBACK_TRAY_DEPTH: usize = 5;
-
-/// One item sitting in the buyback tray, as named by a sell ack.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BuybackEntry {
-    pub ref_id: u32,
-    pub quantity: u16,
-}
+const BUYBACK_DEPTH: usize = 5;
 
 /// The last store request sent, so the ack can be applied server-confirmed.
 #[derive(Resource, Default)]
@@ -104,11 +109,6 @@ pub enum StoreOp {
 #[derive(Resource, Default)]
 pub struct RepairMode(pub bool);
 
-/// The last repair request sent, applied on the 0xB03E ack (never
-/// optimistically — like every store op).
-#[derive(Resource, Default)]
-pub struct PendingRepair(pub Option<RepairOp>);
-
 #[derive(Clone, Copy, Debug)]
 pub enum RepairOp {
     One(u8),
@@ -133,8 +133,10 @@ pub struct RepairPrompt {
     pub cost: u64,
 }
 
-/// Client-side repair cost estimate: itemdata's authored full-repair cost
-/// (col 27) prorated by lost durability, summed over the op's slots.
+/// What the repair costs if the gold goes far enough, as the original shows it
+/// and its server takes it [F OpenVSRO, e404152d5]: each lost point its share of
+/// the item's CostRepair (col 27), and at least 1 gold. A broken item pays its
+/// CostRevive (col 28) on top and gets one point for that.
 pub fn repair_cost_estimate(
     inventory: &Inventory,
     item_data: &ClientItemData,
@@ -151,17 +153,20 @@ pub fn repair_cost_estimate(
         let Some(row) = item_data.get(&(item.ref_id as i32)) else {
             return 0;
         };
-        let (Some(cost), Some(max)) = (
-            row.cost_repair(),
-            crate::plugins::net::inventory::max_durability(row, eq),
-        ) else {
+        let (Some(cost), Some(max)) = (row.cost_repair(), max_durability(row, eq)) else {
             return 0;
         };
-        if max == 0 || eq.durability >= max {
+        if eq.durability >= max {
             return 0;
         }
-        let lost = (max - eq.durability) as u64;
-        (cost * lost).div_ceil(max as u64)
+        let (left, revive) = match eq.durability {
+            0 => (1, row.revive_cost()),
+            left => (left, Some(0)),
+        };
+        let per_point = (cost as f64 / f64::from(max)).max(1.0);
+        revive.map_or(0, |revive| {
+            revive + (per_point * f64::from(max - left)) as u64
+        })
     };
     match op {
         RepairOp::One(slot) => slot_cost(slot),
@@ -173,35 +178,19 @@ pub fn repair_cost_estimate(
     }
 }
 
-/// Apply the 0xB03E repair ack: restore durability on the pending slot (or all
-/// damaged equipment).
+/// 0xB03E ends a repair. What it changed was told before, the durability with
+/// 0x3052 and the gold with 0x304E: the gold may have paid for a part only. So a
+/// success changes nothing here, and a refusal shows its text, as in the original
+/// [F OpenVSRO, e404152d5].
 pub fn on_repair_response(
     mut reader: MessageReader<ItemRepairResponse>,
-    mut pending: ResMut<PendingRepair>,
-    mut inventories: Query<&mut Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
-    magic_options: Res<crate::plugins::textdata::ClientMagicOptions>,
+    ui: Res<ClientUiStrings>,
+    mut history: ResMut<ChatHistory>,
 ) {
-    for msg in reader.read() {
-        info!("store: repair ack (0xB03E) {msg:?}");
-        let Some(op) = pending.0.take() else {
-            warn!("store: unsolicited repair ack");
-            continue;
-        };
-        if !msg.is_success() {
-            warn!("store: repair {op:?} rejected");
-            continue;
-        }
-        let Ok(mut inventory) = inventories.single_mut() else {
-            continue;
-        };
-        match op {
-            RepairOp::One(slot) => inventory.repair_slot(slot, &item_data),
-            RepairOp::All => {
-                for slot in inventory.damaged_slots(&item_data, &magic_options) {
-                    inventory.repair_slot(slot, &item_data);
-                }
-            }
+    for code in reader.read().filter_map(|msg| msg.error) {
+        info!("store: repair refused, code {code:#06X}");
+        if let Some(line) = error_line(error_text::INTERACTION, code, &ui) {
+            history.push(ChatLine::system(line));
         }
     }
 }
@@ -258,7 +247,6 @@ pub fn open_store(
             layout: layout.clone(),
             tab: 0,
             page: 0,
-            buyback: Vec::new(),
         });
         inventory.open = true;
     }
@@ -278,7 +266,8 @@ pub fn close_store_with_dialog(dialog: Res<NpcDialogState>, mut state: ResMut<St
     }
 }
 
-/// Apply the 0xB034 buy/sell acks against the pending request.
+/// Apply the 0xB034 buy/sell acks against the pending request, and the answer
+/// to a buy-back, which names all it changes.
 pub fn on_store_response(
     mut reader: MessageReader<InventoryOperationResponse>,
     mut pending: ResMut<PendingStoreOp>,
@@ -304,7 +293,7 @@ pub fn on_store_response(
                     warn!("store: unsolicited 0xB034 buy ack");
                     continue;
                 };
-                let Some((slots, echoed_quantity)) = op.bought() else {
+                let Some((slots, quantity)) = op.bought() else {
                     warn!(
                         "store: buy ack tail {} not understood — capture 0xB034 for decode \
                          (inventory now stale until next login)",
@@ -312,31 +301,19 @@ pub fn on_store_response(
                     );
                     continue;
                 };
-                let stackable = item_data
-                    .get(&ref_id)
-                    .and_then(|row| row.type_ids())
-                    .map(|(_, tid2, _, _)| tid2 == 3)
-                    .unwrap_or(false);
+                // One stack in one slot, or one piece in each.
+                let count = quantity / (slots.len() as u16).max(1);
+                let class = item_data.item_class(ref_id as u32);
+                let mut data =
+                    ItemTypeData::new_item(class, count, 0).unwrap_or(ItemTypeData::Unknown);
+                if let (ItemTypeData::Equipment(equipment), Some(row)) =
+                    (&mut data, item_data.get(&ref_id))
+                {
+                    equipment.opt_level = opt_level;
+                    equipment.durability = max_durability(row, equipment).unwrap_or(0);
+                }
+                debug!("store: bought ref {ref_id} x{quantity} into slots {slots:?}");
                 for slot in slots {
-                    let data = if stackable {
-                        ItemTypeData::Expendable {
-                            stack_count: echoed_quantity,
-                            assimilation_prob: None,
-                            mag_params: Vec::new(),
-                        }
-                    } else {
-                        ItemTypeData::Equipment(EquipmentData {
-                            opt_level,
-                            variance: 0,
-                            durability: 0,
-                            mag_params: Vec::new(),
-                            socket_tag: 1,
-                            sockets: Vec::new(),
-                            elixir_tag: 2,
-                            adv_elixirs: Vec::new(),
-                        })
-                    };
-                    debug!("store: bought ref {ref_id} x{echoed_quantity} into slot {slot}");
                     for mut inventory in inventories.iter_mut() {
                         inventory.gain_item(InventoryItem {
                             slot,
@@ -360,17 +337,32 @@ pub fn on_store_response(
                     (slot, quantity)
                 });
                 debug!("store: sold x{quantity} from slot {slot}");
-                let sold_ref_id = inventories
+                let sold = inventories
                     .iter()
-                    .find_map(|inventory| inventory.get(slot).map(|item| item.ref_id));
+                    .find_map(|inventory| inventory.get(slot).cloned());
                 for mut inventory in inventories.iter_mut() {
                     inventory.remove_amount(slot, quantity);
                 }
-                if let (Some(session), Some(ref_id), Some((_, number))) =
-                    (store.session.as_mut(), sold_ref_id, op.sold_buyback())
-                {
-                    let sold = BuybackEntry { ref_id, quantity };
-                    record_buyback(&mut session.buyback, number, sold);
+                if let (Some(mut sold), Some((_, number))) = (sold, op.sold_buyback()) {
+                    set_stack(Some(&mut sold), quantity);
+                    record_buyback(&mut store.buyback, number, sold);
+                }
+            }
+            InventoryOperationResult::BuyBack {
+                slot,
+                slot_buyback,
+                quantity,
+            } => {
+                let index = usize::from(*slot_buyback);
+                if index >= store.buyback.len() {
+                    warn!("store: bought back number {index}, which the list does not hold");
+                    continue;
+                }
+                let mut item = store.buyback.remove(index);
+                item.slot = *slot;
+                set_stack(Some(&mut item), *quantity);
+                for mut inventory in inventories.iter_mut() {
+                    inventory.gain_item(item.clone());
                 }
             }
             _ => {}
@@ -378,37 +370,247 @@ pub fn on_store_response(
     }
 }
 
-/// Put a sold stack at the end of the tray; out of a full one the oldest goes
-/// first, as in the server's list. The `number` of the sell ack only tells
-/// whether that list took it ([`BUYBACK_SLOT_NONE`] if not).
-fn record_buyback(tray: &mut Vec<BuybackEntry>, number: u8, sold: BuybackEntry) {
+/// Put a sold stack at the end of the list; out of a full one the oldest goes
+/// first, as in the server's. The `number` of the sell ack only tells whether
+/// that one took it ([`BUYBACK_SLOT_NONE`] if not).
+fn record_buyback(list: &mut Vec<InventoryItem>, number: u8, sold: InventoryItem) {
     if number == BUYBACK_SLOT_NONE {
         return;
     }
-    if tray.len() == BUYBACK_TRAY_DEPTH {
-        tray.remove(0);
+    if list.len() == BUYBACK_DEPTH {
+        list.remove(0);
     }
-    tray.push(sold);
+    list.push(sold);
+}
+
+/// 0xB168 refuses a buy-back, and the player reads why. One that went through is
+/// answered with 0xB034 alone.
+pub fn on_buyback_refused(
+    mut reader: MessageReader<StoreBuyBackResponse>,
+    ui: Res<ClientUiStrings>,
+    mut history: ResMut<ChatHistory>,
+) {
+    for code in reader.read().filter_map(|msg| msg.error) {
+        info!("store: buy-back refused, code {code:#06X}");
+        if let Some(line) = error_line(error_text::ITEM_OPERATION, code, &ui) {
+            history.push(ChatLine::system(line));
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::textdata::itemdata::ItemData;
 
-    /// Seven sales, the second of which cannot be bought back: the tray keeps the
+    const BLADE: u32 = 107;
+    const POTION: u32 = 4;
+
+    /// A blade of 42 durability that costs 198 gold to repair and 297 on top
+    /// once it is broken, and a potion.
+    fn item_data() -> ClientItemData {
+        let of_the_blade = [
+            (9, 3),
+            (10, 1),
+            (11, 6),
+            (23, 1),
+            (27, 198),
+            (28, 297),
+            (63, 42),
+            (64, 42),
+        ];
+        let of_the_potion = [(9, 3), (10, 3), (11, 1), (12, 1)];
+        let row = |values: &[(usize, u32)]| {
+            let mut columns = vec![String::from("0"); 161];
+            for (column, value) in values {
+                columns[*column] = value.to_string();
+            }
+            crate::assets::textdata::test_row(columns)
+        };
+        let rows = [
+            (BLADE as i32, row(&of_the_blade)),
+            (POTION as i32, row(&of_the_potion)),
+        ];
+        ClientItemData::from_data(ItemData(rows.into()))
+    }
+
+    fn item(slot: u8, ref_id: u32, count: u16, durability: u32) -> InventoryItem {
+        let class = item_data().item_class(ref_id);
+        InventoryItem {
+            slot,
+            rent: RentInfo::default(),
+            ref_id,
+            data: ItemTypeData::new_item(class, count, durability).unwrap(),
+        }
+    }
+
+    fn blade(slot: u8, durability: u32) -> InventoryItem {
+        item(slot, BLADE, 1, durability)
+    }
+
+    fn potions(slot: u8, count: u16) -> InventoryItem {
+        item(slot, POTION, count, 0)
+    }
+
+    /// A player with `bag` behind the 13 slots of what it wears.
+    fn app_with_bag(bag: Vec<Option<InventoryItem>>) -> App {
+        let mut app = App::new();
+        app.init_resource::<StoreState>()
+            .init_resource::<PendingStoreOp>()
+            .insert_resource(item_data())
+            .add_message::<InventoryOperationResponse>()
+            .add_systems(Update, on_store_response);
+        let mut slots = vec![None; 13];
+        slots.extend(bag);
+        app.world_mut()
+            .spawn((Player, Inventory { slots, ..default() }));
+        app
+    }
+
+    /// The bag after the server answered `asked` with `operation`.
+    fn bag_after(
+        app: &mut App,
+        asked: Option<StoreOp>,
+        operation: InventoryOperationResult,
+    ) -> Vec<Option<InventoryItem>> {
+        app.world_mut().resource_mut::<PendingStoreOp>().0 = asked;
+        app.world_mut().write_message(InventoryOperationResponse {
+            result: 1,
+            operation: Some(operation),
+            error: None,
+        });
+        app.update();
+        let mut inventories = app.world_mut().query::<&Inventory>();
+        let inventory = inventories.single(app.world()).unwrap();
+        inventory.slots[13..].to_vec()
+    }
+
+    /// A worn, a broken and a whole blade: the server takes the same
+    /// (`npc/repair.rs`).
+    #[test]
+    fn a_repair_costs_what_the_server_takes() {
+        let worn = [(0, 32), (1, 0), (2, 42)].map(|(slot, durability)| blade(slot, durability));
+        let inventory = Inventory {
+            slots: worn.map(Some).into(),
+            ..default()
+        };
+        let cost = |op| repair_cost_estimate(&inventory, &item_data(), &default(), op);
+        let each = [0, 1, 2].map(|slot| cost(RepairOp::One(slot)));
+        assert_eq!(each, [47, 490, 0]);
+        assert_eq!(cost(RepairOp::All), 537);
+    }
+
+    /// 0xB03E after a repair that went through says nothing, and what was
+    /// refused is said in the original's words. A code without a text stays
+    /// silent.
+    #[test]
+    fn a_repair_that_is_refused_says_why() {
+        let mut app = App::new();
+        app.init_resource::<ClientUiStrings>()
+            .init_resource::<ChatHistory>()
+            .add_message::<ItemRepairResponse>()
+            .add_systems(Update, on_repair_response);
+        for error in [None, Some(0x1C07), Some(0x1C09), Some(0x1C12)] {
+            let result = if error.is_none() { 1 } else { 2 };
+            let answer = ItemRepairResponse { result, error };
+            app.world_mut().write_message(answer);
+        }
+        app.update();
+
+        let history = app.world().resource::<ChatHistory>();
+        let lines: Vec<&str> = history.iter().map(|line| line.text.as_str()).collect();
+        let not_revived = "The selected item is unreproducable.";
+        assert_eq!(lines, ["Not enough gold", not_revived]);
+    }
+
+    /// Seven sales, the second of which cannot be bought back: the list keeps the
     /// last five of the others, the newest at the end.
     #[test]
-    fn the_buyback_tray_keeps_the_last_five_sales_in_order() {
-        let mut tray = Vec::new();
+    fn the_buyback_list_keeps_the_last_five_sales_in_order() {
+        let mut list = Vec::new();
         let numbers = [1, BUYBACK_SLOT_NONE, 2, 3, 4, 5, 5];
-        for (ref_id, number) in (1..).zip(numbers) {
-            let sold = BuybackEntry {
-                ref_id,
-                quantity: 1,
-            };
-            record_buyback(&mut tray, number, sold);
+        for (slot, number) in (1..).zip(numbers) {
+            record_buyback(&mut list, number, blade(slot, 42));
         }
-        let kept: Vec<u32> = tray.iter().map(|sold| sold.ref_id).collect();
+        let kept: Vec<u8> = list.iter().map(|sold| sold.slot).collect();
         assert_eq!(kept, [3, 4, 5, 6, 7]);
+    }
+
+    /// Two blades come whole, and so do two pieces of a good that stacks but
+    /// lands piece by piece: one to a slot. Seven potions of a stack share one.
+    #[test]
+    fn what_was_bought_is_new_and_lies_as_the_server_put_it() {
+        let mut app = app_with_bag(vec![None; 5]);
+        let mut buy = |ref_id: u32, slots: &[u8], quantity| {
+            let asked = StoreOp::Buy {
+                ref_id: ref_id as i32,
+                opt_level: 0,
+                quantity,
+            };
+            let bought = InventoryOperationResult::buy(0, 0, slots, quantity);
+            bag_after(&mut app, Some(asked), bought)
+        };
+        buy(BLADE, &[13, 14], 2);
+        buy(POTION, &[15, 16], 2);
+        let bag = buy(POTION, &[17], 7);
+        let bought = [
+            blade(13, 42),
+            blade(14, 42),
+            potions(15, 1),
+            potions(16, 1),
+            potions(17, 7),
+        ];
+        assert_eq!(bag, bought.map(Some));
+    }
+
+    /// A worn blade and a part of a stack are sold and bought back: each comes
+    /// back as it was sold, into the slot the server names, and leaves the list.
+    /// No store window has to be open for it.
+    #[test]
+    fn what_was_sold_comes_back_as_it_was() {
+        let mut app = app_with_bag(vec![Some(blade(13, 32)), Some(potions(14, 50))]);
+        for (slot, quantity, number) in [(13, 1, 1), (14, 30, 2)] {
+            let sale = InventoryOperationResult::sell(slot, quantity, 0xD7, number);
+            bag_after(&mut app, Some(StoreOp::Sell { slot, quantity }), sale);
+        }
+        let blade_back = InventoryOperationResult::BuyBack {
+            slot: 15,
+            slot_buyback: 0,
+            quantity: 1,
+        };
+        let bag = bag_after(&mut app, None, blade_back);
+        assert_eq!(bag, [None, Some(potions(14, 20)), Some(blade(15, 32))]);
+        let list = |app: &App| app.world().resource::<StoreState>().buyback.clone();
+        assert_eq!(list(&app), [potions(14, 30)]);
+        let potions_back = InventoryOperationResult::BuyBack {
+            slot: 13,
+            slot_buyback: 0,
+            quantity: 30,
+        };
+        let bag = bag_after(&mut app, None, potions_back);
+        assert_eq!(bag[0], Some(potions(13, 30)));
+        assert!(list(&app).is_empty());
+    }
+
+    /// A refused buy-back is told like a refused repair, out of another category.
+    #[test]
+    fn a_buy_back_that_is_refused_says_why() {
+        let mut app = App::new();
+        app.init_resource::<ClientUiStrings>()
+            .init_resource::<ChatHistory>()
+            .add_message::<StoreBuyBackResponse>()
+            .add_systems(Update, on_buyback_refused);
+        for error in [0x18D3, 0x1C0D, 0x180F].map(Some) {
+            let answer = StoreBuyBackResponse { result: 2, error };
+            app.world_mut().write_message(answer);
+        }
+        app.update();
+
+        let history = app.world().resource::<ChatHistory>();
+        let lines: Vec<&str> = history.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(
+            lines,
+            ["This item cannot be repurchased.", "Not enough gold"]
+        );
     }
 }

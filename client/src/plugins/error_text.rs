@@ -18,9 +18,158 @@ pub struct ErrorRow {
     pub fallback: &'static str,
 }
 
-/// Category 13 — an NPC interaction refused (teleport and its kin). The rows
-/// are the codes the original server's 0x705A handler can answer with a text;
-/// its other codes (1, 2, 3, `0x1C0F`) have none in the original either.
+/// Category 1 — an item operation refused, by 0xB034 or, for a buy-back, by
+/// 0xB168. The rows are the codes with a text that our server refuses with what
+/// this client can ask for; the others of that kind (`0x0002`, `0x0005`,
+/// `0x1806`, `0x1809`, `0x1842`, `0x1C0D`) have none in the original either
+/// [F OpenVSRO, e404152d5].
+pub const ITEM_OPERATION: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0003,
+        key: "UIIT_MSG_STRGERR_INVALID_TARGET",
+        fallback: "Cannot find target",
+    },
+    ErrorRow {
+        code: 0x1807,
+        key: "UIIT_MSG_STRGERR_INVENTORY_FULL",
+        fallback: "The inventory is full.",
+    },
+    ErrorRow {
+        code: 0x180E,
+        key: "UIIT_MSG_STRGERR_EQUIPITEM",
+        fallback: "Cannot equip the selected item",
+    },
+    ErrorRow {
+        code: 0x180F,
+        key: "UIIT_MSG_STRGERR_NOT_ENOUGH_GOLD",
+        fallback: "Not enough gold",
+    },
+    ErrorRow {
+        code: 0x1812,
+        key: "UIIT_MSG_STRGERR_LOCKED_BY_OTHER_ONE",
+        fallback: "Cannot obtain the selected item because it is other player's.",
+    },
+    ErrorRow {
+        code: 0x1814,
+        key: "UIIT_MSG_STRGERR_ENABLEINPUT_FEWERTHAN_REMAIN",
+        fallback: "Only a number lower than the number left over can be entered.",
+    },
+    ErrorRow {
+        code: 0x1815,
+        key: "UIIT_MSG_STRGERR_ENABLEINPUT_FEWERTHAN_REMAIN",
+        fallback: "Only a number lower than the number left over can be entered.",
+    },
+    ErrorRow {
+        code: 0x1816,
+        key: "UIIT_MSG_STRGERR_GENDER_MISMATCH",
+        fallback: "Cannot equip because of gender difference.",
+    },
+    ErrorRow {
+        code: 0x1829,
+        key: "UIIT_MSG_STRGERR_SPECIFY_POSITIVE_NUMBER_ONLY",
+        fallback: "Invalid numbers",
+    },
+    ErrorRow {
+        code: 0x182F,
+        key: "UIIT_MSG_STRGERR_COUNTRY_MISMATCH",
+        fallback: "Cannot equip because of tribe difference.",
+    },
+    ErrorRow {
+        code: 0x1832,
+        key: "UIIT_MSG_STRGERR_CANT_MIX_EXCLUSIVE_ARMOR_TYPE",
+        fallback: "Armor and garment cannot be worn at the same time.",
+    },
+    ErrorRow {
+        code: 0x1834,
+        key: "UIIT_MSG_STRGERR_STORAGE_OPERATION_BLOCKED",
+        fallback: "You are now in the state of being unable to move or trade items.",
+    },
+    ErrorRow {
+        code: 0x1837,
+        key: "UIIT_MSG_STRGERR_CANT_EQUIP_RAZED_ITEM",
+        fallback: "Cannot equip a broken item.",
+    },
+    ErrorRow {
+        code: 0x1838,
+        key: "UIIT_MSG_STRGERR_CANNOT_BE_DROPPED",
+        fallback: "The selected item is indisposable.",
+    },
+    ErrorRow {
+        code: 0x1839,
+        key: "UIIT_MSG_STRGERR_CANNOT_BE_PICKED",
+        fallback: "The selected item cannot be obtained.",
+    },
+    ErrorRow {
+        code: 0x183B,
+        key: "UIIT_MSG_STRGERR_CANNOT_DEAL_AT_SHOP",
+        fallback: "Cannot trade the selected item at the current shop.",
+    },
+    ErrorRow {
+        code: 0x183F,
+        key: "UIIT_MSG_STRGERR_CANT_SELL_EQUIPED_ITEM",
+        fallback: "Cannot sell item when equipped.",
+    },
+    ErrorRow {
+        code: 0x1843,
+        key: "UIIT_MSG_STRGERR_INVALID_TARGET_STORAGE",
+        fallback: "The selected item cannot be stored.",
+    },
+    ErrorRow {
+        code: 0x184A,
+        key: "UIIT_MSG_NOT_ENOUGH_COIN",
+        fallback: "Not enough gold to purchase that item",
+    },
+    ErrorRow {
+        code: 0x184D,
+        key: "UIIT_MGS_ARENA_NOT_ENOUGH_COIN",
+        fallback: "Not enough coin to purchase that item",
+    },
+    ErrorRow {
+        code: 0x186C,
+        key: "UIIT_MSG_STRGERR_HIGHER_LEVEL_REQUIRED_TO_USE_THISITEM",
+        fallback: "The selected item is unusable because your character's level is too low.",
+    },
+    ErrorRow {
+        code: 0x186D,
+        key: "UIIT_MSG_STRGERR_CANT_DROP_EQUIPED_ITEM_DIRECTLY",
+        fallback: "Cannot drop the equipped item.",
+    },
+    ErrorRow {
+        code: 0x1874,
+        key: "UIIT_MSG_STRGERR_CANNOT_BE_PICKED_AT_QUEST_ACHIEVE_CONDITION",
+        fallback: "Cannot collect quest items anymore since requirements for completion have been met.",
+    },
+    ErrorRow {
+        code: 0x1880,
+        key: "UIIT_MSG_STRGERR_NOT_ENOUGH_SILK_TO_BUY_ITEM",
+        fallback: "This purchase cannot complete due to insufficient silks.",
+    },
+    ErrorRow {
+        code: 0x18C4,
+        key: "UIIT_MSG_GUILD_STORE_BUY_LIMIT",
+        fallback: "You are not qualified to purchase the item.",
+    },
+    ErrorRow {
+        code: 0x18D3,
+        key: "UIIT_MSG_ERROR_RE_BUY_OBJECT_CANT",
+        fallback: "This item cannot be repurchased.",
+    },
+    ErrorRow {
+        code: 0x18D4,
+        key: "UIIT_MSG_TC_LACK_HONOR_POINT",
+        fallback: "Selected item cannot be purchased due to insufficient amount of honor points.",
+    },
+    ErrorRow {
+        code: 0x18DA,
+        key: "UIIT_MSG_STRGERR_PARTY_INVENTORY_FULL",
+        fallback: "Inventory slot of the target to be distributed to is full, thus item distribution has failed.",
+    },
+];
+
+/// Category 13 — an NPC interaction refused: a teleport (0x705A), a repair
+/// (0x703E) and their kin. The rows are the codes with a text that the original
+/// server answers these two with; their other codes (1, 2, 3, 5, `0x1C09`,
+/// `0x1C0F`) have none in the original either.
 pub const INTERACTION: &[ErrorRow] = &[
     ErrorRow {
         code: 0x0000,
@@ -36,6 +185,16 @@ pub const INTERACTION: &[ErrorRow] = &[
         code: 0x1C07,
         key: "UIIT_MSG_INTERACTION_FAIL_NOT_ENOUGH_MONEY",
         fallback: "Not enough gold",
+    },
+    ErrorRow {
+        code: 0x1C11,
+        key: "UIIT_MSG_INTERACTION_FAIL_CANNOT_BE_REPAIRED",
+        fallback: "The selected item is unrepairable.",
+    },
+    ErrorRow {
+        code: 0x1C12,
+        key: "UIIT_MSG_INTERACTION_FAIL_CANNOT_BE_REVIVED",
+        fallback: "The selected item is unreproducable.",
     },
     ErrorRow {
         code: 0x1C14,

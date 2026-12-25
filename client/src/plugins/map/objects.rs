@@ -4,7 +4,7 @@ use bevy::camera::Camera3d;
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::prelude::*;
 
-use crate::assets::ban::JMXVBAN;
+use crate::assets::ban::BanAsset;
 use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::{
     rim_material_label, sheen_cutout_material_label, sheen_material_label, sheen_probe_textures,
@@ -12,7 +12,7 @@ use crate::assets::bmt::material::{
 };
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
-use crate::assets::bsk::JMXVBSK;
+use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::cpd::JMXVCPD;
 use crate::assets::ifo::object::{ObjectInfo, ObjectInfoIndex};
@@ -107,11 +107,11 @@ pub struct SroMeshes(pub HashMap<(AssetId<BmsAsset>, bool, bool), AssetId<Mesh>>
 /// Weak `AssetId` entries, same lifetime scheme as [`SroMeshes`].
 #[derive(Resource, Default)]
 pub struct SroBindPoses(
-    pub HashMap<(AssetId<BmsAsset>, AssetId<JMXVBSK>), AssetId<SkinnedMeshInverseBindposes>>,
+    pub HashMap<(AssetId<BmsAsset>, AssetId<BskAsset>), AssetId<SkinnedMeshInverseBindposes>>,
 );
 
 /// Caches retargeted animation clips by (`.ban`, skeleton, wrapper name) —
-/// together these fully determine the clip `JMXVBAN::to_animation_clip`
+/// together these fully determine the clip `BanAsset::to_animation_clip`
 /// builds (the name roots every bone's `AnimationTargetId`). Converting a clip
 /// builds a curve per animated bone, and a resource carries dozens of `.ban`s,
 /// so building them per *instance* made every spawn of a common monster or NPC
@@ -120,7 +120,7 @@ pub struct SroBindPoses(
 /// Weak `AssetId` entries, same lifetime scheme as [`SroMeshes`].
 #[derive(Resource, Default)]
 pub struct SroAnimationClips(
-    pub HashMap<(AssetId<JMXVBAN>, AssetId<JMXVBSK>, String), AssetId<AnimationClip>>,
+    pub HashMap<(AssetId<BanAsset>, AssetId<BskAsset>, String), AssetId<AnimationClip>>,
 );
 
 impl SroAnimationClips {
@@ -131,8 +131,8 @@ impl SroAnimationClips {
     pub fn get_or_build(
         &mut self,
         clips: &mut Assets<AnimationClip>,
-        (ban_id, ban): (AssetId<JMXVBAN>, &JMXVBAN),
-        (skeleton_id, skeleton): (AssetId<JMXVBSK>, &JMXVBSK),
+        (ban_id, ban): (AssetId<BanAsset>, &BanAsset),
+        (skeleton_id, skeleton): (AssetId<BskAsset>, &BskAsset),
         wrapper_name: &String,
     ) -> Handle<AnimationClip> {
         let key = (ban_id, skeleton_id, wrapper_name.clone());
@@ -339,8 +339,8 @@ impl SharedClips<'_> {
     /// See [`SroAnimationClips::get_or_build`].
     pub fn get_or_build(
         &mut self,
-        ban: (AssetId<JMXVBAN>, &JMXVBAN),
-        skeleton: (AssetId<JMXVBSK>, &JMXVBSK),
+        ban: (AssetId<BanAsset>, &BanAsset),
+        skeleton: (AssetId<BskAsset>, &BskAsset),
         wrapper_name: &String,
     ) -> Handle<AnimationClip> {
         self.cache
@@ -491,7 +491,7 @@ pub struct LoadingResource(pub Handle<SroResource>);
 
 #[derive(Component, Clone)]
 #[allow(dead_code)]
-pub struct LoadingSkeleton(Handle<JMXVBSK>);
+pub struct LoadingSkeleton(Handle<BskAsset>);
 
 #[derive(Component, Default, Clone, Reflect)]
 #[reflect(Component)]

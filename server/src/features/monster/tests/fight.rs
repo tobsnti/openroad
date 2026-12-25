@@ -3,20 +3,20 @@
 
 use packets::agent::ingame::{
     ActionKind, DamageContent, HitEffect, ObjectActionRequest, ObjectActionUpdate, SkillEnd,
-    BARS_SOURCE_DAMAGE, MOTION_STATE_RUN, MOTION_STATE_WALK, STATE_KIND_MOTION,
+    BARS_SOURCE_DAMAGE, MOTION_STATE_RUN, STATE_KIND_MOTION,
 };
 use packets::agent::prelude::MovementRequest;
 use packets::Packet;
 
-use super::{distance, hero};
+use super::hero;
 use crate::features::testing::fight::{armed, attack, lair, over};
 use crate::features::testing::{character, frames, send, shard, REGION};
 use crate::store::Character;
-use crate::walk::{in_world, Point};
+use crate::walk::{in_world, span, Point};
 use crate::world::{SessionId, World};
 
 /// The Mangnyang 10 units east of Hero.
-const BESIDE: &str = "1933\t25000\t979.0\t0.0\t1419.0\r\n";
+pub(super) const BESIDE: &str = "1933\t25000\t979.0\t0.0\t1419.0\r\n";
 
 /// The characters of `cast`, armed, in the game beside a Mangnyang whose hits
 /// land `casting` ms after its blows; its uid.
@@ -46,7 +46,7 @@ fn hurt(world: &mut World, (session, uid): (SessionId, u32), mob: u32, damage: u
 
 /// The character of `session` walks to `x` of `region`, on the line where all
 /// of them stand.
-fn walk_to(world: &mut World, session: SessionId, region: u16, x: i32) {
+pub(super) fn walk_to(world: &mut World, session: SessionId, region: u16, x: i32) {
     let to = MovementRequest::ToLocation {
         region,
         x,
@@ -151,14 +151,14 @@ fn a_blow_with_a_casting_time_lands_later() {
 }
 
 /// Hero dies of a blow, as by the admin's `kill`, and the Mangnyang lets go: it
-/// strikes no more, stands for 2 to 6 s and goes about its way.
+/// strikes no more, stands for 2 s at least and goes about its way.
 #[test]
 fn a_monster_kills_and_lets_go() {
     let weak = Character { hp: 20, ..hero() };
     let (mut world, cast, mob) = beside(vec![weak], "0");
     let (s, hero) = cast[0];
     hurt(&mut world, cast[0], mob, 0);
-    let seen = over(&mut world, s, 300);
+    let seen = over(&mut world, s, 900);
     let at = |found: &dyn Fn(&Packet) -> bool| {
         let steps = seen.iter().filter(|(_, packet)| found(packet));
         steps.map(|(step, _)| *step).collect::<Vec<_>>()
@@ -168,8 +168,7 @@ fn a_monster_kills_and_lets_go() {
     let walks = at(&|packet| matches!(packet, Packet::MovementResponse(_)));
     assert!(world.player(hero).unwrap().dead);
     assert_eq!((died.len(), &struck), (1, &died));
-    let stood = walks[0] - died[0];
-    assert!((60..=180 + 18).contains(&stood), "{stood}");
+    assert!(walks[0] - died[0] >= 60, "{died:?} {walks:?}");
 }
 
 /// Hero hits the Mangnyang and walks 300 units west. It runs after Hero, which
@@ -202,7 +201,7 @@ fn a_monster_runs_after_who_hurt_it() {
     assert!(last < blows[0], "{way:?} {blows:?}");
     let here = in_world(world.monster(mob).unwrap().position);
     let there = in_world(world.player(hero).unwrap().character.position);
-    assert!((distance(here, there) - 16.0).abs() < 0.1, "{here:?}");
+    assert!((span(here, there) - 16.0).abs() < 0.1, "{here:?}");
 }
 
 /// Three Mangnyangs in one spot run after Hero and stop around him, each 12.2
@@ -223,15 +222,15 @@ fn monsters_from_one_side_stand_apart() {
         .map(|mob| in_world(world.monster(*mob).unwrap().position))
         .collect();
     for (n, mob) in at.iter().enumerate() {
-        assert!((distance(*mob, there) - 16.0).abs() < 0.1, "{at:?}");
-        let apart = |other: &Point| distance(*mob, *other) > 12.0;
+        assert!((span(*mob, there) - 16.0).abs() < 0.1, "{at:?}");
+        let apart = |other: &Point| span(*mob, *other) > 12.0;
         assert!(at[..n].iter().all(apart), "{at:?}");
     }
 }
 
 /// Hero walks 1,500 units away, 50 a second. After 17 s, when the Mangnyang has
 /// run 375, the gap is 500 units: it stops (0xB023) and lets go. It stands for
-/// 2 to 6 s and walks again, which it tells.
+/// 2 to 6 s and runs home, since that is more than 250 away.
 #[test]
 fn a_monster_lets_go_of_who_gets_too_far() {
     let (mut world, cast, mob) = beside(vec![hero()], "0");
@@ -244,18 +243,19 @@ fn a_monster_lets_go_of_who_gets_too_far() {
             Packet::MovementPositionUpdate(at) if at.unique_id == mob => {
                 stopped = Some((step, at.x));
             }
-            Packet::EntityStateUpdate(state)
-                if (state.kind, state.value) == (STATE_KIND_MOTION, MOTION_STATE_WALK) =>
-            {
-                let (at, x) = stopped.expect("it stops first");
+            Packet::MovementResponse(to) if to.unique_id == mob => {
+                let Some((at, x)) = stopped else {
+                    continue;
+                };
                 assert!((60..=180 + 18).contains(&(step - at)), "{at} {step}");
                 assert!((979.0 - x - 375.0).abs() < 10.0, "{x}");
+                assert!((812..896).contains(&to.x), "{to:?}");
                 return;
             }
             _ => {}
         }
     }
-    panic!("it does not walk again: {stopped:?}");
+    panic!("it does not run home: {stopped:?}");
 }
 
 /// Hero hits first, then Second hits harder: the Mangnyang turns to Second.

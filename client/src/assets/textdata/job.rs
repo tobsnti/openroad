@@ -151,9 +151,9 @@ mod test {
     fn strings() -> UiSystemText {
         let content: String = CLASS_ROWS
             .iter()
-            .map(|(key, value)| format!("1\t{key}\t\t\t\t\t\t\t{value}\r\n"))
+            .map(|(key, value)| format!("1\t{key}\t\t\t\t\t\t\t\t{value}\r\n"))
             .collect();
-        UiSystemText::parse(&content)
+        UiSystemText::parse(&content).unwrap()
     }
 
     #[test]

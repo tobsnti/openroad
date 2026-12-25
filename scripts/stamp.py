@@ -25,6 +25,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def short_hash_of_file(path: Path) -> str:
+    """`fehlt` for a manifest that is not there: the server then runs on
+    unchecked data, and a stamp saying so counts as no evidence (E-11)."""
+    if not path.is_file():
+        return "fehlt"
     return hashlib.sha256(path.read_bytes()).hexdigest()[:8]
 
 

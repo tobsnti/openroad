@@ -5,9 +5,9 @@ use packets::agent::inventory::{ItemRepairRequest, ItemRepairResponse};
 use packets::Packet;
 
 use super::character;
-use super::shop::tell_gold;
 use super::talk::{near, NOT_OFFERED};
 use crate::durability::set_wear;
+use crate::features::inventory::api::tell_gold;
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
@@ -85,7 +85,7 @@ fn mend(world: &mut World, uid: u32, slot: u8) -> Result<(), u16> {
     let player = world.player_mut(uid).expect("found above");
     player.character.gold -= price;
     set_wear(world, uid, slot, wear);
-    tell_gold(world, uid);
+    tell_gold(world, uid, 0);
     Ok(())
 }
 

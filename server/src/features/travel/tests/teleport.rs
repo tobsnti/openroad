@@ -53,8 +53,8 @@ impl ItemClassResolver for NoItems {
 /// (0x30D2), is told the smith is gone (one despawn group), then 0x34B5 with
 /// the region, and nothing else until
 /// it reset: a walk in between is not answered. After 0x34B6 comes the
-/// record at the destination under a new uid, after 0x3012 the values and
-/// the warehouse there; the old uid is gone.
+/// record at the destination under a new uid, after 0x3012 the values, the
+/// warehouse there and the list of friends; the old uid is gone.
 #[test]
 fn a_teleport_reloads_the_character_at_the_destination_under_a_new_uid() {
     let (mut world, cast) = world(vec![hero()]);
@@ -110,7 +110,7 @@ fn a_teleport_reloads_the_character_at_the_destination_under_a_new_uid() {
 
     world.receive(s, 0x3012, Bytes::new());
     let seen = frames(&mut world, s);
-    assert_eq!(opcodes(&seen), [0x303D, 0x3017, 0x3019, 0x3018]);
+    assert_eq!(opcodes(&seen), [0x303D, 0x3017, 0x3019, 0x3018, 0x3305]);
     assert_eq!(seen[1].1[0], 1);
     assert_eq!(seen[2].1[4..8], npc(&world, 2013).to_le_bytes());
     assert_eq!(

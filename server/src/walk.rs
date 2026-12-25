@@ -83,7 +83,11 @@ pub(crate) fn in_region(world: Point) -> (u16, Point) {
 
 /// The distance between two positions on the ground, across regions.
 pub(crate) fn distance(a: Position, b: Position) -> f32 {
-    let (a, b) = (in_world(a), in_world(b));
+    span(in_world(a), in_world(b))
+}
+
+/// The distance between two points on the ground.
+pub(crate) fn span(a: Point, b: Point) -> f32 {
     (b.x - a.x).hypot(b.z - a.z)
 }
 

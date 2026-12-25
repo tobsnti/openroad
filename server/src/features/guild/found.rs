@@ -7,12 +7,12 @@ use packets::agent::guild::{
     GuildCreateRequest, GuildCreatedData, GuildDisbandAck, GuildDisbandRequest,
     GUILD_SECESSION_PENALTY,
 };
-use packets::agent::ingame::CharacterPointsUpdate;
 use packets::Packet;
 
 use super::codes::*;
 use super::roster::{self, guild, guild_of, player};
 use super::{penalty, presence};
+use crate::features::inventory::api::tell_gold;
 use crate::features::npc::api as npc;
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
@@ -48,11 +48,7 @@ fn found(world: &mut World, session: SessionId, request: GuildCreateRequest) -> 
     }
     let player = world.player_mut(uid).ok_or(Reason::NotHandled)?;
     player.character.gold -= PRICE;
-    let gold = CharacterPointsUpdate::Gold {
-        amount: player.character.gold,
-        display: 0,
-    };
-    world.send(session, Packet::CharacterPointsUpdate(gold));
+    tell_gold(world, uid, 0);
     let number = roster::found(world, uid, request.name);
     let founded = GuildCreatedData {
         result: 1,

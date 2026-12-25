@@ -4,15 +4,16 @@ use bevy::prelude::{default, Handle};
 
 use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::JMXVBMT;
-use crate::assets::bsk::JMXVBSK;
+use crate::assets::bsk::BskAsset;
+use crate::assets::bsr::bsr::BsrLoaderError;
 use crate::assets::bsr::bsr::{
-    parse_bsr, parse_dyvertex_mods, parse_particle_mods, parse_sound_mods, AnimationData,
+    parse_bsr, parse_dyvertex_mods, parse_particle_mods, parse_sound_mods,
 };
+use crate::assets::bsr::resource::AnimationData;
 use crate::assets::bsr::resource::{
     BlendModEntry, DyVertexModEntry, EffectModOwner, ParticleModEntry, SoundModEntry, SroResource,
     TexAniModEntry,
 };
-use crate::assets::bsr::BsrLoaderError;
 
 /// Loads a .bsr into an [`SroResource`]: the byte-level section walk lives
 /// in [`parse_bsr`] (shared with standalone tools); this loader only turns
@@ -61,7 +62,7 @@ impl AssetLoader for BsrLoaderV2 {
             .collect();
 
         let mut attachment_bone = None;
-        let skeleton: Option<Handle<JMXVBSK>> =
+        let skeleton: Option<Handle<BskAsset>> =
             parsed.skeleton.as_ref().map(|(bsk_path, prim_bone)| {
                 // for attachable items (e.g. weapons) this names the bone of
                 // the *target* skeleton the item gets attached to

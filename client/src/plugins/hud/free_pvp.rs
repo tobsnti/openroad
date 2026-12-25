@@ -45,7 +45,7 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
-use crate::assets::twodt::{Jmxv2dtType, JMXV2DT};
+use crate::assets::twodt::{EntryExt, Jmxv2dtType, TwoDtAsset, TwoDtExt, JMXV2DT};
 use crate::assets::FontAssets;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::character_info::CharacterInfo;
@@ -168,7 +168,7 @@ impl FreePvpState {
 }
 
 #[derive(Resource)]
-struct FreePvpDescriptor(Handle<JMXV2DT>);
+struct FreePvpDescriptor(Handle<TwoDtAsset>);
 
 #[derive(Component)]
 pub struct FreePvpPanel;
@@ -246,7 +246,7 @@ fn rebuild_free_pvp_panel(
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     ui_strings: Res<ClientUiStrings>,
-    descriptors: Res<Assets<JMXV2DT>>,
+    descriptors: Res<Assets<TwoDtAsset>>,
     handle: Option<Res<FreePvpDescriptor>>,
     state: Res<FreePvpState>,
     panels: Query<Entity, With<FreePvpPanel>>,

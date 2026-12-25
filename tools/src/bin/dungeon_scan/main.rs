@@ -98,7 +98,7 @@ fn scan_dungeoninfo(archive: &Archive) -> DungeonInfo {
         println!("!! dungeon/dungeoninfo.txt not found");
         return DungeonInfo::default();
     };
-    let info = DungeonInfo::parse(&decode_textdata(&bytes));
+    let info = DungeonInfo::parse(&decode_textdata(&bytes)).expect("dungeon/dungeoninfo.txt reads");
     println!("\n== dungeoninfo.txt: {} enabled rows", info.0.len());
     let mut missing = 0;
     for entry in info.entries() {

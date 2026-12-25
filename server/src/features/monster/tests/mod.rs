@@ -1,14 +1,14 @@
 mod fight;
 mod life;
+mod recovery;
+mod seek;
 
 use std::collections::BTreeMap;
 
-use packets::Packet;
-
-use crate::features::testing::fight::{arena, over};
+use crate::features::testing::fight::arena;
 use crate::features::testing::{character, frames, opcodes, shard, REGION};
 use crate::store::{Character, Position};
-use crate::walk::{in_world, Point};
+use crate::walk::{in_world, span, Point};
 use crate::world::{SessionId, World};
 
 fn hero() -> Character {
@@ -21,42 +21,41 @@ fn among(npcpos: &str) -> (World, SessionId) {
     (world, cast[0].0)
 }
 
-fn distance(a: Point, b: Point) -> f32 {
-    (a.x - b.x).hypot(a.z - b.z)
-}
-
-/// A Mangnyang and a Tiger Woman near Hero start a few wander steps in a
-/// minute, 9.2 s apart at least, each at most 111 units long and ending at
-/// most 250 units from the row.
+/// A Mangnyang and a Tiger Woman near Hero walk steps of 46 to 124 units for ten
+/// minutes. One that gets 250 units from its row runs back, to between a third
+/// and two thirds of that.
 #[test]
 fn monsters_near_a_character_wander_around_their_rows() {
     let rows = "1933\t25000\t900.0\t0.0\t1400.0\r\n1954\t25000\t1000.0\t0.0\t1500.0\r\n";
-    let (mut world, s) = among(rows);
-    let homes = world.monsters().map(|(uid, m)| (uid, in_world(m.home)));
-    let homes: BTreeMap<u32, Point> = homes.collect();
-    let mut last: BTreeMap<u32, (u64, Point)> = BTreeMap::new();
-    let mut taken = 0;
-    for (step, packet) in over(&mut world, s, 60 * 30) {
-        let Packet::MovementResponse(m) = packet else {
-            continue;
-        };
-        let to = in_world(Position {
-            region: m.region,
-            x: m.x as f32,
-            y: m.y as f32,
-            z: m.z as f32,
-            heading: 0,
-        });
-        let home = homes[&m.unique_id];
-        let (before, from) = last.insert(m.unique_id, (step, to)).unwrap_or((0, home));
-        // The destinations are whole units on the wire.
-        assert!(distance(to, home) <= 250.0 + 1.0, "{to:?}");
-        assert!(distance(from, to) <= 111.0 + 1.0, "{from:?} {to:?}");
-        assert!(before == 0 || step - before >= 276, "{before} {step}");
-        taken += 1;
+    let (mut world, _) = among(rows);
+    let mut last: BTreeMap<u32, Point> = BTreeMap::new();
+    let (mut steps, mut runs) = (0, 0);
+    for _ in 0..10 * 60 * 30 {
+        world.step();
+        for (uid, monster) in world.monsters() {
+            let home = in_world(monster.home);
+            // It decides every 300 ms and walks up to 20 units a second.
+            let away = span(in_world(monster.position), home);
+            assert!(away < 250.0 + 6.1, "{away}");
+            let Some(way) = monster.walk else {
+                continue;
+            };
+            if last.insert(uid, way.from) == Some(way.from) {
+                continue;
+            }
+            if monster.running {
+                runs += 1;
+                let ends = span(way.to, home);
+                assert!((83.3..166.7).contains(&ends), "{ends}");
+            } else {
+                steps += 1;
+                let length = span(way.from, way.to);
+                assert!((45.9..124.1).contains(&length), "{length}");
+            }
+        }
     }
     assert_eq!(last.len(), 2, "both wander");
-    assert!(taken >= 2 * 3, "{taken}");
+    assert!(steps > 2 * 30 && runs > 2, "{steps} {runs}");
 }
 
 /// Monsters are awake a region beyond what Hero sees. One whose row lies at

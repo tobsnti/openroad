@@ -25,10 +25,10 @@ use packets::agent::storage::{
 use packets::Packet;
 
 use super::character;
-use super::shop::{tell_gold, NOT_ENOUGH_GOLD};
+use super::shop::NOT_ENOUGH_GOLD;
 use super::talk::{counter, near, occupation, MENU};
 use crate::features::inventory::api::{
-    operation, shift, NOTHING_THERE, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
+    operation, shift, tell_gold, NOTHING_THERE, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
 };
 use crate::held::{held_item, report_unknown, report_unwritable};
 use crate::placed::options;
@@ -178,7 +178,7 @@ fn put(
     c.gold -= fee;
     let storage = world.storage_mut(uid).expect("opened above");
     storage.items.push(Item { slot, ..item });
-    tell_gold(world, uid);
+    tell_gold(world, uid, 0);
     Ok(InventoryOperationResult::InventoryToStorage {
         source,
         target: slot,
@@ -223,7 +223,7 @@ fn put_gold(
     let amount = gold(world, uid, request.amount, character(world, uid).gold)?;
     world.player_mut(uid).expect("found above").character.gold -= amount;
     world.storage_mut(uid).expect("opened by now").gold += amount;
-    tell_gold(world, uid);
+    tell_gold(world, uid, 0);
     Ok(InventoryOperationResult::InventoryGoldToStorage { amount })
 }
 
@@ -236,7 +236,7 @@ fn take_gold(
     let amount = gold(world, uid, request.amount, opened(world, uid)?.gold)?;
     world.storage_mut(uid).expect("opened by now").gold -= amount;
     world.player_mut(uid).expect("found above").character.gold += amount;
-    tell_gold(world, uid);
+    tell_gold(world, uid, 0);
     Ok(InventoryOperationResult::StorageGoldToInventory { amount })
 }
 

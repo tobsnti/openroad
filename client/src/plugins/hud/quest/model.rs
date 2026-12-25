@@ -345,7 +345,7 @@ mod test {
          QNO_CH_SMITH_1\t<KOR>\t0\txxx\t1\tSN_CON_QNO_CH_SMITH_1\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0";
 
     fn table() -> QuestTable {
-        QuestTable::parse(QUESTDATA, QUESTCONTENTS)
+        QuestTable::parse(QUESTDATA, QUESTCONTENTS).unwrap()
     }
 
     fn speech() -> HashMap<&'static str, &'static str> {

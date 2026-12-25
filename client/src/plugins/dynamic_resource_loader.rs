@@ -10,7 +10,7 @@ use bevy::prelude::{
 
 use crate::assets::bmt::material::sheen_probe_textures;
 use crate::assets::bmt::sheen::{set_shine, ShineColor, SroSheenMaterial};
-use crate::assets::bsk::JMXVBSK;
+use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::resinfo::item_rare::RareEffect;
 use crate::commands::{MaterialVariant, SkeletonBinding, SpawnedFromResource};
@@ -160,7 +160,7 @@ fn spawn_resources_when_loaded(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     sro_resource_assets: Res<Assets<SroResource>>,
-    sro_skeleton_assets: Res<Assets<JMXVBSK>>,
+    sro_skeleton_assets: Res<Assets<BskAsset>>,
     query: Query<(
         Entity,
         &UnloadedResource,
@@ -244,7 +244,7 @@ fn spawn_resources_when_loaded(
 fn attach_pending_items(
     asset_server: Res<AssetServer>,
     sro_resource_assets: Res<Assets<SroResource>>,
-    bsk_assets: Res<Assets<JMXVBSK>>,
+    bsk_assets: Res<Assets<BskAsset>>,
     pending: Query<(
         Entity,
         &PendingItemAttachment,

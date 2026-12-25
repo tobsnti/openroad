@@ -34,7 +34,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::{MasteryLearnRequest, SkillLearnRequest};
 
-use crate::assets::resinfo::interface_text::{InterfaceText, Value};
+use crate::assets::resinfo::interface_text::{InterfaceTextAsset, Value};
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
@@ -426,7 +426,7 @@ pub fn spawn_skill_layout(
     fonts: Res<FontAssets>,
     ui_strings: Res<ClientUiStrings>,
     layouts: Res<HudLayouts>,
-    texts: Res<Assets<InterfaceText>>,
+    texts: Res<Assets<InterfaceTextAsset>>,
     pending: Query<Entity, With<SkillLayoutPending>>,
     boards: Query<Entity, With<SkillBoardNode>>,
 ) {

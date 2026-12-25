@@ -23,7 +23,7 @@ const SYSCOLPARS: u32 = 41;
 
 pub struct Backup {
     bytes: Vec<u8>,
-    /// Where each object's data pages start.
+    /// Where each object's data pages in use start.
     pages: HashMap<u32, Vec<usize>>,
 }
 
@@ -49,8 +49,8 @@ enum Kind {
 }
 
 impl Backup {
-    pub fn new(mut bytes: Vec<u8>) -> Backup {
-        let mut pages: HashMap<u32, Vec<usize>> = HashMap::new();
+    pub fn new(mut bytes: Vec<u8>) -> Result<Backup, String> {
+        let (mut data, mut maps) = (Vec::new(), HashMap::new());
         let mut at = 0;
         while let Some(page) = bytes.get_mut(at..at + PAGE) {
             if !is_page(page) {
@@ -58,12 +58,25 @@ impl Backup {
                 continue;
             }
             restore_torn_bits(page);
-            if page[1] == DATA_PAGE {
-                pages.entry(u32_at(page, 24)).or_default().push(at);
+            match page[1] {
+                DATA_PAGE => data.push(at),
+                MAP_PAGE => drop(maps.insert(place(page), at)),
+                _ => {}
             }
             at += PAGE;
         }
-        Backup { bytes, pages }
+        let mut pages: HashMap<u32, Vec<usize>> = HashMap::new();
+        for at in data {
+            let page = &bytes[at..at + PAGE];
+            let (file, number) = place(page);
+            let first = number / MAPPED * MAPPED;
+            let map = maps.get(&(file, first.max(1)));
+            let map = map.ok_or_else(|| format!("no map says whether page {number} is in use"))?;
+            if bytes[map + 100 + (number - first) as usize] & IN_USE != 0 {
+                pages.entry(u32_at(page, 24)).or_default().push(at);
+            }
+        }
+        Ok(Backup { bytes, pages })
     }
 
     /// The user table `name`.
@@ -131,6 +144,19 @@ impl Backup {
 
 /// The page type of a table's rows.
 const DATA_PAGE: u8 = 1;
+
+/// The page type that has a byte for each of the next `MAPPED` pages of its
+/// file, its own too. A page the database gave back keeps its header and its
+/// rows; only this byte tells it from one in use.
+const MAP_PAGE: u8 = 11;
+const MAPPED: u32 = 8088;
+const IN_USE: u8 = 0x40;
+
+/// The file of a page and its number there. Page 0 is the file's header, so
+/// the first map is page 1.
+fn place(page: &[u8]) -> (u16, u32) {
+    (u16_at(page, 36), u32_at(page, 32))
+}
 
 /// The page is protected by torn-page detection.
 const TORN: u16 = 0x100;

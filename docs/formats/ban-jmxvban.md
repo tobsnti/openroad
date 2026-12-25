@@ -3,7 +3,7 @@
 Skeletal animation: keyframe timings plus, per animated bone, a rotation and
 translation at each keyframe.
 
-Layout derived from openroad's parser (`client/src/assets/ban.rs`). Upstream
+Layout derived from openroad's parser (`sro_formats/src/ban.rs`). Upstream
 reference: `SilkroadDoc.wiki/JMXVBAN` —
 https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVBAN
 

@@ -20,6 +20,7 @@ glam = "0.33"
 # (pk2/key.rs).
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
+sha2 = "0.11"
 # The string decoder of the text tables, which binread.rs reads names with.
 sro_textdata = { path = "../sro_textdata" }
 thiserror = { workspace = true }

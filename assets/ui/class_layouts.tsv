@@ -1,0 +1,218 @@
+class	file	section	zeuge	geprueft	ebene	wndpos
+CAlramGuideMgrWnd			eigen	2026-12-24		
+CCountBox	ifbattery.txt	Create	reimagined	2026-12-24		
+CEquipStateImg			eigen	2026-12-24		
+CGInterface	ginterface.txt	Create	reimagined	2026-12-24		
+CIFAction	ifaction.txt	Create	reimagined	2026-12-24		
+CIFAlchemyBox	ifnewalchemybox.txt	Create	reimagined	2026-12-24		
+CIFAlchemyProcess	ifalchemyprocess.txt	Create	reimagined	2026-12-24		
+CIFAlchemyReinforce	ifnewalchemyreinforce.txt	Create	reimagined	2026-12-24		
+CIFAllianceGuild	ifallianceguild.txt	Create	reimagined	2026-12-24		
+CIFAllianceGuildSlot	ifallianceguildslot.txt	Create	reimagined	2026-12-24		
+CIFApprenticeShip	ifapprenticeship.txt	Create	reimagined	2026-12-24		
+CIFApprenticeShipHonorRanking	ifapprenticeshiphonorranking.txt	Create	reimagined	2026-12-24		
+CIFApprenticeShipHonorSlot	ifapprenticeshiphonorslot.txt	Create	reimagined	2026-12-24		
+CIFApprenticeShipJudge	ifapprenticeshipjudge.txt	Create	reimagined	2026-12-24		
+CIFApprenticeShipSlot	ifapprenticeshipslot.txt	Create	reimagined	2026-12-24		
+CIFAutoPotion	ifautopotion.txt	Create	reimagined	2026-12-24		
+CIFAutoPotionSlot	ifautopotionslot.txt	Create	reimagined	2026-12-24		
+CIFBlocking	ifblocking.txt	Create	reimagined	2026-12-24		
+CIFCASChatView	ifcaschatview.txt	Create	reimagined	2026-12-24		
+CIFCASRequestHelp	ifcasrequesthelp.txt	Create	reimagined	2026-12-24		
+CIFCASRequestService	ifcasrequestservice.txt	Create	reimagined	2026-12-24		
+CIFCASResultSlot	ifcasresultslot.txt	Create	reimagined	2026-12-24		
+CIFCASUserAnswer	ifcasuseranswer.txt	Create	reimagined	2026-12-24		
+CIFCOS	ifcos.txt	Create	reimagined	2026-12-24		
+CIFCOSCommand	ifcoscommand.txt	Create	reimagined	2026-12-24		
+CIFCOSInfo	ifcosinfo.txt	Create	reimagined	2026-12-24		
+CIFCOSInventory	ifcosinventory.txt	Create	reimagined	2026-12-24		
+CIFCOSManager			eigen	2026-12-24		
+CIFCOSSetup	ifcossetup.txt	Create	reimagined	2026-12-24		
+CIFCOSStatus	ifcosstatus.txt	Create	reimagined	2026-12-24		
+CIFChangePlayerModel	ifchangeplayermodel.txt	Create	reimagined	2026-12-24		
+CIFChatBubbleWindow	ifchatbubblewindow.txt	Create	reimagined	2026-12-24		
+CIFChatModule	ifchatmodule.txt	Create	reimagined	2026-12-24		
+CIFChatOptionBoard	ifchatoptionboard.txt	Create	reimagined	2026-12-24		
+CIFChatViewer	ifchatviewer.txt	Create	reimagined	2026-12-24		
+CIFChattingBlocking	ifchattingblocking.txt	Create	reimagined	2026-12-24		
+CIFChattingBlockingSlot	ifchattingblockingslot.txt	Create	reimagined	2026-12-24		
+CIFCheckBox	ifcheckbox.txt	Create	reimagined	2026-12-24		
+CIFCheckConfirmWnd	ifcheckconfirmwnd.txt	Create	reimagined	2026-12-24		
+CIFCommunity	ifcommunity.txt	Create	reimagined	2026-12-24		
+CIFCompositeItemWnd	ifcompositeitemwnd.txt	Create	reimagined	2026-12-24		
+CIFConfirmbox	ifconfirmbox.txt	Create	reimagined	2026-12-24		
+CIFCosInfoSlot	ifcosinfoslot.txt	Create	reimagined	2026-12-24		
+CIFDelayGaugeBoard			eigen	2026-12-24		
+CIFDelayInfo	ifdelayinfo.txt	Create	reimagined	2026-12-24		
+CIFDraggedStatic			eigen	2026-12-24		
+CIFDurabilityErr	ifdurabilityerr.txt	Create	reimagined	2026-12-24		
+CIFEquipment	ifequipment.txt	Create	reimagined	2026-12-24		
+CIFEventGather	ifeventfestival.txt	Create	reimagined	2026-12-24		
+CIFEventGuide			eigen	2026-12-24		
+CIFEventGuideSecond			eigen	2026-12-24		
+CIFExchange	ifexchange.txt	Create	reimagined	2026-12-24		
+CIFExtQuickSlot	ifextquickslot.txt		reimagined	2026-12-24		
+CIFExtQuickSlotOption	ifextquickslotoption.txt	Create	reimagined	2026-12-24		
+CIFFortressBusiness	iffortressbusiness.txt	Create	reimagined	2026-12-24		
+CIFFortressBusinessSlot	iffortressbusinessslot.txt	Create	reimagined	2026-12-24		
+CIFFortressMakeItemWnd	iffortressmakeitemwnd.txt	Create	reimagined	2026-12-24		
+CIFFortressMakeItemWndSlot	iffortressmakeitemwndslot.txt	Create	reimagined	2026-12-24		
+CIFFortressMap	iffortressmap.txt	Create	reimagined	2026-12-24		
+CIFFortressWarApplyWnd	iffortresswarapplywnd.txt	Create	reimagined	2026-12-24		
+CIFFortressWarApplyWndSlot	iffortresswarapplywndslot.txt	Create	reimagined	2026-12-24		
+CIFFriend	iffriend.txt	Create	reimagined	2026-12-24		
+CIFFriendSlot	iffriendslot.txt	Create	reimagined	2026-12-24		
+CIFGGMainSlot	ifggmainslot.txt	Create	reimagined	2026-12-24		
+CIFGGMenu	ifggmenu.txt	Create	reimagined	2026-12-24		
+CIFGGSubSlot	ifggsubslot.txt	Create	reimagined	2026-12-24		
+CIFGNGWCRank	ifgngwcrank.txt	Create	reimagined	2026-12-24		
+CIFGNGWCRankSlot	ifgngwcrankslot.txt	Create	reimagined	2026-12-24		
+CIFGameGuide	ifgameguide.txt	Create	reimagined	2026-12-24		
+CIFGameOptionSlot	ifgameoptionslot.txt	Create	reimagined	2026-12-24		
+CIFGhaCha	ifghacha.txt	Create	reimagined	2026-12-24		
+CIFGrantMagicAttributeSlot	ifgrantmagicattributeslot.txt	Create	reimagined	2026-12-24		
+CIFGrantMagicAttributeWnd	ifgrantmagicattributewnd.txt	Create	reimagined	2026-12-24		
+CIFGuild	ifguild.txt	Create	reimagined	2026-12-24		
+CIFGuildGrantPower	ifguildgrantpower.txt	Create	reimagined	2026-12-24		
+CIFGuildGrantPowerSlot	ifguildgrantpowerslot.txt	Create	reimagined	2026-12-24		
+CIFGuildLevelUp	ifguildlevelup.txt	Create	reimagined	2026-12-24		
+CIFGuildMasterElection	ifguildmasterelection.txt	Create	reimagined	2026-12-24		
+CIFGuildMasterElectionSlot	ifguildmasterelectionslot.txt	Create	reimagined	2026-12-24		
+CIFGuildMasterLeave	ifguildmasterleave.txt	Create	reimagined	2026-12-24		
+CIFGuildMasterLeaveSlot	ifguildmasterleaveslot.txt	Create	reimagined	2026-12-24		
+CIFGuildMemberSlot	ifguildmemberslot.txt	Create	reimagined	2026-12-24		
+CIFGuildNotifyContents	ifguildnotifycontents.txt	Create	reimagined	2026-12-24		
+CIFGuildNotifyWrite	ifguildnotifywrite.txt	Create	reimagined	2026-12-24		
+CIFGuildPointUp	ifguildpointup.txt	Create	reimagined	2026-12-24		
+CIFGuildPositionGrant	ifguildpositiongrant.txt	Create	reimagined	2026-12-24		
+CIFGuildRelations	ifguildrelations.txt	Create	reimagined	2026-12-24		
+CIFGuildSummonReq	ifmessagebox.txt	Create	reimagined	2026-12-24		
+CIFGuildWar	ifguildwar.txt	Create	reimagined	2026-12-24		
+CIFHScroll_Option	ifhscroll_option.txt	Create	reimagined	2026-12-24		
+CIFHelperBubbleWindow	ifhelpbubblewindow.txt	Create	reimagined	2026-12-24		
+CIFHorizontalScroll	ifhorizontalscroll.txt	Create	reimagined	2026-12-24		
+CIFHostileGuild	ifhostileguild.txt	Create	reimagined	2026-12-24		
+CIFHostileGuildSlot	ifallianceguildslot.txt	Create	reimagined	2026-12-24		
+CIFInventory	ifinventory.txt	Create	reimagined	2026-12-24		
+CIFItemMall	ifitemmall.txt	Create	reimagined	2026-12-24		
+CIFItemMallConfirmSlot	ifitemmallconfirmslot.txt	Create	reimagined	2026-12-24		
+CIFItemMallInventory	ifitemmallinventory.txt	Create	reimagined	2026-12-24		
+CIFItemMallMyInfo	ifitemmallmyinfo.txt	Create	reimagined	2026-12-24		
+CIFItemMallShop	ifitemmallshop.txt	Create	reimagined	2026-12-24		
+CIFItemMallShopSlot	ifitemmallshopslot.txt	Create	reimagined	2026-12-24		
+CIFItemMallStorageRoom	ifitemmallstorageroom.txt	Create	reimagined	2026-12-24		
+CIFItemMallTrunk	ifitemmalltrunk.txt	Create	reimagined	2026-12-24		
+CIFItemMallTrunkExpandBar	ifitemmalltrunkexpbar.txt	Create	reimagined	2026-12-24		
+CIFJobAlias	ifjobalias.txt	Create	reimagined	2026-12-24		
+CIFJobContributionRank	ifjobcontributionrank.txt	Create	reimagined	2026-12-24		
+CIFJobContributionRankSlot	ifjobcontributionrankslot.txt	Create	reimagined	2026-12-24		
+CIFJobRank	ifjobrank.txt	Create	reimagined	2026-12-24		
+CIFJobRankSlot	ifjobrankslot.txt	Create	reimagined	2026-12-24		
+CIFKeyOptionSlot	ifkeyoptionslot.txt	Create	reimagined	2026-12-24		
+CIFLetter	ifletter.txt	Create	reimagined	2026-12-24		
+CIFLetterAlarmGuide			eigen	2026-12-24		
+CIFLetterRead	ifletterread.txt	Create	reimagined	2026-12-24		
+CIFLetterSlot	ifletterslot.txt	Create	reimagined	2026-12-24		
+CIFLetterWrite	ifletterwrite.txt	Create	reimagined	2026-12-24		
+CIFLoading			eigen	2026-12-24		
+CIFMagicStateBoard			eigen	2026-12-24		
+CIFMainPopup	ifmainpopup.txt	Create	reimagined	2026-12-24		
+CIFMallNotifyWnd	ifmallnotifywnd.txt	Create	reimagined	2026-12-24		
+CIFMentorMatch	ifmentormatch.txt	Create	reimagined	2026-12-24		
+CIFMentorMatchSlot	ifmentormatchslot.txt	Create	reimagined	2026-12-24		
+CIFMessageBox	ifmessagebox.txt	Create	reimagined	2026-12-24		
+CIFMinimap	ifminimap.txt	Create	reimagined	2026-12-24		
+CIFMultiLetter	ifmultiletter.txt	Create	reimagined	2026-12-24		
+CIFMultiLetterSlot	ifmultiletterslot.txt	Create	reimagined	2026-12-24		
+CIFNewItemMall			eigen	2026-12-24		
+CIFNotify	ifnotify.txt	Create	reimagined	2026-12-24		
+CIFOption	ifoption.txt	Create	reimagined	2026-12-24		
+CIFOption_Audio	ifoption_audio.txt	Create	reimagined	2026-12-24		
+CIFOption_Camera	ifoption_camera.txt	Create	reimagined	2026-12-24		
+CIFOption_Game	ifoption_game.txt	Create	reimagined	2026-12-24		
+CIFOption_Input	ifoption_input.txt	Create	reimagined	2026-12-24		
+CIFOption_Quit	ifoption_quit.txt	Create	reimagined	2026-12-24		
+CIFOption_Video	ifoption_video.txt	Create	reimagined	2026-12-24		
+CIFPageManager	ifpagemanager.txt	Create	reimagined	2026-12-24		
+CIFParty	ifparty.txt	Create	reimagined	2026-12-24		
+CIFPartyJoinProgress	ifpartyjoinprogress.txt	Create	reimagined	2026-12-24		
+CIFPartyMatch	ifpartymatch.txt	Create	reimagined	2026-12-24		
+CIFPartyMatchAuto	ifpartymatchauto.txt	Create	reimagined	2026-12-24		
+CIFPartyMatchRegister	ifpartymatchregister.txt	Create	reimagined	2026-12-24		
+CIFPartyMatchReqJoin	ifpartymatchreqjoin.txt	Create	reimagined	2026-12-24		
+CIFPartyMatchSlot	ifpartymatchslot.txt	Create	reimagined	2026-12-24		
+CIFPartySlot	ifpartyslot.txt	Create	reimagined	2026-12-24		
+CIFPetMiniInfo	ifpetminiinfo.txt	Create	reimagined	2026-12-24		
+CIFPlayerInfo	ifplayerinfo_trijob2.txt	Create	reimagined	2026-12-24		
+CIFPlayerMiniInfo	ifplayerminiinfo.txt	Create	reimagined	2026-12-24		
+CIFPrevJobInfo	ifprevjobinfo.txt	Create	reimagined	2026-12-24		
+CIFQuest	ifquest.txt	Create	reimagined	2026-12-24		
+CIFQuestInfo	ifquestinfo.txt	Create	reimagined	2026-12-24		
+CIFQuestInfoGuide			eigen	2026-12-24		
+CIFQuestInfoSlot	ifquestinfoslot.txt	Create	reimagined	2026-12-24		
+CIFQuestReward	ifquestreward.txt	Create	reimagined	2026-12-24		
+CIFQuestSlot	ifquestslot.txt	Create	reimagined	2026-12-24		
+CIFQuestSlotMain	ifquestslotmain.txt	Create	reimagined	2026-12-24		
+CIFQuestSlotSub	ifquestslotsub.txt	Create	reimagined	2026-12-24		
+CIFQuickPartySlot	ifquickpartyslot.txt	Create	reimagined	2026-12-24		
+CIFQuickPartyWnd			eigen	2026-12-24		
+CIFQuickStateHalfWnd	ifquickstatehalfwnd.txt	Create	reimagined	2026-12-24		
+CIFQuickStateWnd	ifquickstatewnd.txt	Create	reimagined	2026-12-24		
+CIFRegionView	ifregionview.txt	Create	reimagined	2026-12-24		
+CIFRequestGuildWar			eigen	2026-12-24		
+CIFScrollManager	ifscrollmanager.txt	Create	reimagined	2026-12-24		
+CIFSetPartyMode	ifsetpartymode.txt	Create	reimagined	2026-12-24		
+CIFSilkRecieveListSlot	ifsilkrecievelistslot.txt	Create	reimagined	2026-12-24		
+CIFSkill	ifskill.txt	Create	reimagined	2026-12-24		
+CIFSkillBoard	ifskillboard.txt	Create	reimagined	2026-12-24		
+CIFSkillGroup	ifskill_group.txt	Create	reimagined	2026-12-24		
+CIFSkillMastery	ifskill_mastery.txt	Create	reimagined	2026-12-24		
+CIFSkillPracticeBox	ifskillpracticebox.txt	Create	reimagined	2026-12-24		
+CIFSkillRemovalBox	ifskillremovalbox.txt	Create	reimagined	2026-12-24		
+CIFSkillSlot	ifskill_slot.txt	Create	reimagined	2026-12-24		
+CIFSkillWithdrawal	ifskillwithdrawal.txt	Create	reimagined	2026-12-24		
+CIFSliderCtrl	ifsliderctrl.txt	Create	reimagined	2026-12-24		
+CIFSpecialtyDeal	ifspecialtydeal.txt	Create	reimagined	2026-12-24		
+CIFSpinButtonCtrl	ifspincontrol.txt	Create	reimagined	2026-12-24		
+CIFSpin_Option	ifspin_option.txt	Create	reimagined	2026-12-24		
+CIFStall	ifstall.txt	Create	reimagined	2026-12-24		
+CIFStallNetwork	ifstallnetwork.txt	Create	reimagined	2026-12-24		
+CIFStallNetworkSlot	ifstallnetworkslot.txt	Create	reimagined	2026-12-24		
+CIFStallSlot	ifstallslot.txt	Create	reimagined	2026-12-24		
+CIFStatic			eigen	2026-12-24		
+CIFStorageRoom	ifstorageroom.txt	Create	reimagined	2026-12-24		
+CIFStore	ifstore.txt	Create	reimagined	2026-12-24		
+CIFStoreForPackage	ifstore.txt	Create	reimagined	2026-12-24		
+CIFSupporterChatWnd	ifsupporterchatwnd.txt	Create	reimagined	2026-12-24		
+CIFSystemMessage	ifsystemmessage.txt	Create	reimagined	2026-12-24		
+CIFSystemWnd	ifsystemwnd.txt	Create	reimagined	2026-12-24		
+CIFTargetWindow	iftargetwindow.txt	Create	reimagined	2026-12-24		
+CIFTargetWindowCommonEnemy	iftw_commonenemy.txt	Create	reimagined	2026-12-24		
+CIFTargetWindowFortressStructure	iftw_fortressstructure.txt	Create	reimagined	2026-12-24		
+CIFTargetWindowJobPlayer	iftw_jobplayer_trijob2.txt	Create	reimagined	2026-12-24		
+CIFTargetWindowPlayer	iftw_player.txt	Create	reimagined	2026-12-24		
+CIFTargetWindowSpecialMob	iftw_specialmob.txt	Create	reimagined	2026-12-24		
+CIFTaxManagement	iftaxmanagement.txt	Create	reimagined	2026-12-24		
+CIFTimeDrivenWnd	iftimedrivenwnd.txt	Create	reimagined	2026-12-24		
+CIFTimerSummonedMob			eigen	2026-12-24		
+CIFTimerWnd	iftimerwnd.txt	Create	reimagined	2026-12-24		
+CIFTradeInfoWnd	iftradeinfo.txt	Create	reimagined	2026-12-24		
+CIFTradeInfoWndQuotationSlot	iftradeinfoquotationslot.txt	Create	reimagined	2026-12-24		
+CIFUnderBar	ifunderbar.txt	Create	reimagined	2026-12-24		
+CIFVerticalScroll	ifverticalscroll.txt	Create	reimagined	2026-12-24		
+CIFVideoOptionSlot	ifvideooptionslot.txt	Create	reimagined	2026-12-24		
+CIFWarState	ifwarstate.txt	Create	reimagined	2026-12-24		
+CIFWhisperBlocking	ifwhisperblocking.txt	Create	reimagined	2026-12-24		
+CIFWhisperBlockingSlot	ifwhisperblockingslot.txt	Create	reimagined	2026-12-24		
+CIFWhisperList	ifwhisperlist.txt	Create	reimagined	2026-12-24		
+CIFWholeChat	ifwholechat.txt	Create	reimagined	2026-12-24		
+CIFWorldMap	ifworldmap.txt	Create	reimagined	2026-12-24		
+CIF_NPCTalk	if_npctalk.txt	Create	reimagined	2026-12-24		
+CIF_NPCWindow	if_npcwindow.txt	Create	reimagined	2026-12-24		
+CItemMallConfirmBuy	ifitemmallconfirmbuy.txt	Create	reimagined	2026-12-24		
+CItemMallUsePoint	ifitemmallusepoint.txt	Create	reimagined	2026-12-24		
+CPSCharacterCreateChina	pscharactercreatechina.txt		reimagined	2026-12-24		
+CPSCharacterCreateEurope	pscharactercreate_europe.txt		reimagined	2026-12-24		
+CPSCharacterSelect	pscharacterselect.txt		reimagined	2026-12-24		
+CPSMission	psmission.txt		reimagined	2026-12-24		
+CPSTitle	pstitle.txt		reimagined	2026-12-24		

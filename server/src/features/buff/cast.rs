@@ -1,0 +1,185 @@
+//! The buffs a character casts on itself with 0x7074 `01 04 <id> 00`, and how
+//! long they run. What they give their caster, an imbue's attack too, comes in
+//! a later change.
+//!
+//! Idea: a cast is two steps, [`begin`] and [`finish`], with the casting time
+//! between them. A buff that waits its turn is cast in the queue of the
+//! caster's attacks, which calls both. One that runs at once, as an imbue does,
+//! takes no place in that queue: it is cast while an attack runs, which goes on
+//! [V capture, peer vSRO], and its two steps are one. The original ends such a
+//! cast in its next 0.3 s round (0xB071 0 to 323 ms after the 0xB070); this
+//! server sends all of it when asked, in the same order (ADR-0009).
+
+use std::collections::BTreeMap;
+
+use bytes::Bytes;
+use packets::agent::ingame::{ActionKind, BuffAdd, BuffRemove, ObjectActionUpdate, SkillEnd};
+use packets::Packet;
+
+use crate::casting;
+use crate::refdata::Buff;
+use crate::registrar::Registrar;
+use crate::tick::{Stage, STEPS_PER_SECOND};
+use crate::world::World;
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Running>();
+    r.timer(Stage::Combat, step);
+    r.on_leave(|world, uid| {
+        world.state_mut::<Running>().0.remove(&uid);
+    });
+}
+
+/// The word of a buff's 0xB070, where an attack's has 0x3002 (37 of 37 casts
+/// of imbues) [V capture, peer vSRO].
+const CAST_WORD: u16 = 0x3000;
+
+/// Why a buff is refused for one that runs ([`place`]) [V original server].
+const HELD: u16 = 0x300C;
+
+/// The buffs running on each character, by its uid.
+#[derive(Default)]
+struct Running(BTreeMap<u32, Vec<Active>>);
+
+/// A buff running on a character.
+struct Active {
+    buff: Buff,
+    /// The instance its 0xB0BD names, and its 0xB072 again.
+    instance: u32,
+    /// The step it started.
+    since: u64,
+}
+
+fn running(world: &World, uid: u32) -> &[Active] {
+    let running = world.state::<Running>().0.get(&uid);
+    running.map_or(&[], Vec::as_slice)
+}
+
+/// The buff `id`, if `uid` learned it.
+pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
+    let c = &world.player(uid)?.character;
+    let learned = c.skills.contains(&id);
+    learned.then(|| world.refdata().buff(id)).flatten()
+}
+
+/// Why `uid` may not cast `buff` now, if it may not: as an attack skill
+/// ([`casting::refusal`]), and then for the buffs that run ([`place`]), as the
+/// original checks [V original server].
+pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
+    let refusal = casting::refusal(world, uid, &buff.cast);
+    refusal.or_else(|| place(running(world, uid), buff).err())
+}
+
+/// `uid` starts to cast `buff`, which cools down from here
+/// ([`casting::cool`]), and who knows `uid` is told (0xB070, no target). The
+/// instance of the cast, for [`finish`].
+pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff) -> u32 {
+    let instance = world.next_action();
+    let update = ObjectActionUpdate::Success {
+        unknown: CAST_WORD,
+        skill_id: buff.cast.skill,
+        source: uid,
+        instance,
+        target: 0,
+        kind: ActionKind::None,
+    };
+    let observers = world.observers(uid);
+    world.broadcast(&observers, Packet::ObjectActionUpdate(update));
+    casting::cool(world, uid, &buff.cast);
+    instance
+}
+
+/// The cast `instance` of `buff` ends, and `buff` runs on `uid` from here. Who
+/// knows `uid` is told of the end (0xB071), the buff of the next instance
+/// (0xB0BD, with nothing behind it: the rows cast here name none of the fields
+/// that would add some) and then the end of the one it takes the place of
+/// (0xB072 0 to 2 ms after the 0xB0BD of an imbue, 12 of 12) [V capture, peer
+/// vSRO]; `uid` pays the MP ([`casting::pay`]).
+///
+/// It fails if `uid` is no longer able to cast it ([`casting::unable`]) or
+/// another buff holds its place, which who knows `uid` is told (0xB071 `02`
+/// without a code), and `uid` pays nothing [F OpenVSRO, e404152d5]. The
+/// original checks the first in every round of the cast, and ends the buff
+/// that gives way when the cast begins. Of the buffs cast here only
+/// FRENZYA_DAMAGE has both a casting time, 500 ms, and one that gives way.
+pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32) {
+    let observers = world.observers(uid);
+    let unable = casting::unable(world, uid, &buff.cast);
+    let replaced = unable.map_or_else(|| place(running(world, uid), buff), Err);
+    let Ok(replaced) = replaced else {
+        let failed = SkillEnd::Failure { error: 0, instance };
+        world.broadcast(&observers, Packet::SkillEnd(failed));
+        return;
+    };
+    let ended = SkillEnd::Success {
+        instance,
+        target: 0,
+        kind: ActionKind::None,
+    };
+    let active = Active {
+        buff: *buff,
+        instance: world.next_action(),
+        since: world.steps(),
+    };
+    let added = BuffAdd {
+        unique_id: uid,
+        ref_skill_id: buff.cast.skill,
+        buff_instance_id: active.instance,
+        skill_fields: Bytes::new(),
+    };
+    world.broadcast(&observers, Packet::SkillEnd(ended));
+    world.broadcast(&observers, Packet::BuffAdd(added));
+    let running = world.state_mut::<Running>();
+    running.0.entry(uid).or_default().push(active);
+    if let Some(old) = replaced {
+        end(world, uid, old);
+    }
+    casting::pay(world, uid, &buff.cast);
+}
+
+/// Whether `buff` may join the buffs `running` [V original server]: one of its
+/// GroupID that is not [`Buff::kept`] refuses it if of a higher level, or else
+/// gives way to it; any other must leave it its places. The instance of the
+/// buff it takes the place of, or the refusal.
+fn place(running: &[Active], buff: &Buff) -> Result<Option<u32>, u16> {
+    let same = |b: &&Active| b.buff.group_id == buff.group_id && !b.buff.kept;
+    let held = running.iter().flat_map(|b| b.buff.places);
+    match running.iter().find(same) {
+        Some(b) if b.buff.level > buff.level => Err(HELD),
+        Some(b) => Ok(Some(b.instance)),
+        None if { held }.any(|p| p != 0 && buff.places.contains(&p)) => Err(HELD),
+        None => Ok(None),
+    }
+}
+
+/// Each step: a buff ends once more than its `'dura'` has passed since its
+/// 0xB0BD, by time alone [V original server].
+fn step(world: &mut World) {
+    let now = world.steps();
+    let over = |b: &Active| (now - b.since) * 1000 > u64::from(b.buff.dura_ms) * STEPS_PER_SECOND;
+    let ended: Vec<(u32, u32)> = world
+        .state::<Running>()
+        .0
+        .iter()
+        .flat_map(|(uid, buffs)| {
+            let ended = buffs.iter().filter(|&b| over(b));
+            ended.map(move |b| (*uid, b.instance))
+        })
+        .collect();
+    for (uid, instance) in ended {
+        end(world, uid, instance);
+    }
+}
+
+/// `uid`'s buff `instance` ends, and who knows `uid` is told (0xB072).
+fn end(world: &mut World, uid: u32, instance: u32) {
+    let running = world.state_mut::<Running>().0.get_mut(&uid);
+    running
+        .expect("the buff runs on it")
+        .retain(|b| b.instance != instance);
+    let removed = BuffRemove {
+        buff_instance_ids: vec![instance],
+    };
+    let observers = world.observers(uid);
+    world.broadcast(&observers, Packet::BuffRemove(removed));
+}

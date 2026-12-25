@@ -10,7 +10,7 @@ use packets::region::is_dungeon;
 
 use crate::store::{Character, Position};
 use crate::values::maxima;
-use crate::world::{Phase, Player, World};
+use crate::world::Player;
 
 /// The u32 behind a member's position: 0x00010001 in every captured record
 /// [V capture, peer vSRO], the world and the layer the member is in
@@ -19,16 +19,6 @@ const WORLD_AND_LAYER: u32 = 0x0001_0001;
 
 /// A member's job type: 4, none [F OpenVSRO, 3fd41c714] [V capture, peer vSRO].
 const NO_JOB: u8 = 4;
-
-/// The JID of the character `uid`, in the game: its account's id, as its own
-/// record tells its client (`features/travel/loading.rs`). The captured JIDs are the peer's
-/// small account numbers [V capture, peer vSRO].
-pub(super) fn jid(world: &World, uid: u32) -> Option<u32> {
-    match world.phase(world.session_of(uid)?)? {
-        Phase::Game { account, .. } => Some(account.0),
-        _ => None,
-    }
-}
 
 pub(super) struct Member {
     /// The character's id in the store.
