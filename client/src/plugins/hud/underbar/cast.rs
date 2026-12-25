@@ -137,11 +137,9 @@ fn unpack_type_id(word: u16) -> (u32, u32, u32, u32) {
 /// resets the connection on receipt (in any body form). The send is behind the
 /// `network_settings.item_use_enabled` config flag (default off); enable it only
 /// against a server that implements 0x704C.
-#[allow(clippy::too_many_arguments)]
 pub fn dispatch_item_use(
     mut requests: MessageReader<UseItemRequest>,
     inventories: Query<&Inventory, With<Player>>,
-    characters: Query<&crate::plugins::net::character_info::CharacterInfo, With<Player>>,
     item_data: Res<ClientItemData>,
     config: Res<ClientConfig>,
     mut gate: ResMut<ItemUseGate>,
@@ -187,29 +185,6 @@ pub fn dispatch_item_use(
         // (A refused item used to be blocked here for 30s; see `ItemUseGate`
         // for why that is gone. Every click now reaches the server, which is
         // the only thing that actually knows whether the use is legal.)
-        // Level requirement (itemdata ReqLevel1): the server refuses these
-        // anyway, so catching it here turns a wire refusal into a clear reason.
-        let required = item_data
-            .get(&(request.ref_id as i32))
-            .and_then(|row| row.required_level());
-        let level = characters
-            .single()
-            .ok()
-            .and_then(|info| info.stats.as_ref())
-            .map(|stats| stats.level as u32);
-        if let (Some(required), Some(level)) = (required, level) {
-            if level < required {
-                // Say it where the player can see it, for the same reason the
-                // #215 gate below does: a refusal that only reaches the log is
-                // indistinguishable from a broken client. This gate used to be
-                // `info!`-only, three lines above a comment stating exactly
-                // that principle.
-                let notice = format!("You need level {required} to use this item.");
-                info!("underbar: not using item {} — {notice}", request.ref_id);
-                history.push(ChatLine::system(notice));
-                continue;
-            }
-        }
         if !out.connected(Service::Agent) {
             warn!("underbar: not using item, no agent connection");
             continue;
