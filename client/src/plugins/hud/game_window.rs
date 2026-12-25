@@ -10,7 +10,7 @@
 //! caller's close behavior via an `Activate` observer).
 //!
 //! `spawn_blacksquare` is the other frame many windows share: the thin trim
-//! around a plate of the content.
+//! around a plate of the content. `slot_count` is the number on a slot.
 //!
 //! Frame geometry (measured off the decoded textures): all pieces are fully
 //! opaque; corners/sides are 40px wide, the top strip is 68px tall and
@@ -576,6 +576,26 @@ pub fn spawn_blacksquare(
     ] {
         parent.spawn(piece(rect, name));
     }
+}
+
+/// How many pieces a slot holds, in its upper left corner.
+pub fn slot_count(text: impl Into<String>, fonts: &FontAssets, s: f32) -> impl Bundle {
+    (
+        Text::new(text),
+        TextFont {
+            font: fonts.nine.clone().into(),
+            font_size: FontSize::Px(text_px(6.0, s)),
+            ..default()
+        },
+        TextColor(Color::WHITE),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(2.0 * s),
+            top: Val::Px(1.0 * s),
+            ..default()
+        },
+        Pickable::IGNORE,
+    )
 }
 
 /// The close (X) button's box, right-anchored in the title band. Split out of

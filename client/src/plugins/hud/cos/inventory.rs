@@ -27,7 +27,7 @@ use packets::agent::pet::{CosKind, COS_INVENTORY_PAGE_SLOTS};
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::cos::state::CosState;
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, slot_count};
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::textdata::Tables;
 
@@ -188,23 +188,7 @@ pub fn build_inventory_page(
                     Visibility::Hidden,
                     Pickable::IGNORE,
                 ));
-                cell.spawn((
-                    CosSlotCount,
-                    Text::new(""),
-                    TextFont {
-                        font: fonts.nine.clone().into(),
-                        font_size: FontSize::Px(text_px(6.0, s)),
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(2.0 * s),
-                        top: Val::Px(1.0 * s),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
+                cell.spawn((CosSlotCount, slot_count("", fonts, s)));
                 cell.spawn((
                     CosSlotBlocked,
                     Node {

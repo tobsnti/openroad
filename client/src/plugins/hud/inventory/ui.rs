@@ -37,7 +37,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window;
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, slot_count};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::paperdoll::{PaperDollTarget, PaperDollView, PaperDollYaw};
 use crate::plugins::hud::inventory::tooltip;
@@ -720,24 +720,7 @@ fn spawn_inventory_panel(
 /// arrows sit in wire slot 7 carrying a stack of up to 10000, so the equipment
 /// holes need the same label the bag has always had.
 fn spawn_slot_count(cell: &mut ChildSpawnerCommands, fonts: &FontAssets, s: f32) {
-    cell.spawn((
-        SlotCount,
-        Text::new(""),
-        TextFont {
-            font: fonts.nine.clone().into(),
-            font_size: FontSize::Px(text_px(6.0, s)),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(2.0 * s),
-            top: Val::Px(1.0 * s),
-            ..default()
-        },
-        Visibility::Hidden,
-        Pickable::IGNORE,
-    ));
+    cell.spawn((SlotCount, slot_count("", fonts, s), Visibility::Hidden));
 }
 
 /// Right panel: equipment frame, paper-doll view, the 13 slots and the

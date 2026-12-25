@@ -46,7 +46,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::game_window::{
-    anchor_of, outer_size, spawn_blacksquare, spawn_game_window,
+    anchor_of, outer_size, slot_count, spawn_blacksquare, spawn_game_window,
 };
 use crate::plugins::hud::layout::{rect_of, spawn_node};
 use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
@@ -346,8 +346,8 @@ pub fn sync_quest_reward_window(
                     if picked == Some(index) {
                         entity.insert(Outline::new(Val::Px(2.0), Val::ZERO, SELECTED_RING));
                     }
-                    let icon = items
-                        .get(index)
+                    let item = items.get(index);
+                    let icon = item
                         .and_then(|item| tables.item_index.id(&item.codename))
                         .and_then(|id| tables.item_data.get(&id))
                         .and_then(|row| row.icon_path());
@@ -357,6 +357,9 @@ pub fn sync_quest_reward_window(
                             image_mode: NodeImageMode::Stretch,
                             ..default()
                         });
+                    }
+                    if let Some(item) = item.filter(|item| item.count > 1) {
+                        entity.with_child(slot_count(item.count.to_string(), &fonts, s));
                     }
                 }
                 _ => {}
