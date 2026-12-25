@@ -38,12 +38,21 @@ struct Kind {
 
 /// The two strengths of the captured fires, 30 and 54, make 22.5 and 40.5 s
 /// here, but they burned 14.3 and 25.5 s: what weakened them is not known [U].
-static KINDS: [Kind; 1] = [Kind {
-    key: "bu",
-    ailment: Ailment::Burn,
-    point_ms: 750,
-    takes: |level, monster| burn(level, monster.data.mag_absorption),
-}];
+/// A poison takes its argument, but never the last HP; none was captured.
+static KINDS: [Kind; 2] = [
+    Kind {
+        key: "bu",
+        ailment: Ailment::Burn,
+        point_ms: 750,
+        takes: |level, monster| burn(level, monster.data.mag_absorption),
+    },
+    Kind {
+        key: "ps",
+        ailment: Ailment::Poison,
+        point_ms: 1000,
+        takes: |damage, monster| damage.min(monster.hp - 1),
+    },
+];
 
 /// How often a state takes HP: every 2.07 to 2.13 s [V capture, peer vSRO], as
 /// the original lets more than 2 s pass [F OpenVSRO, e404152d5].

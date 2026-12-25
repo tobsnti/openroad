@@ -19,16 +19,21 @@ use crate::world::{SessionId, World};
 /// no MAR.
 const FIRE: &str = "124 271 1 1 0 0 5000 1 52 dura 5000 att 8 100 16 26 100 bu 30 100 1";
 
+/// The imbue SKILL_EU_ROG_POISONA_BLADE_A_01, with a poison in every hit instead
+/// of 20 in 100.
+const POISON: &str = "9402 594 1 1 0 0 6000 1 26 dura 6000 att 8 0 0 0 0 ps 48 100 27";
+
 /// What tells the states only (0x3057 with flag 4), after its unique id: a fire
 /// was lit by a hit, and it went out.
 const LIT: [u8; 7] = [1, 1, 4, 8, 0, 0, 0];
 const OUT: [u8; 7] = [0, 1, 4, 0, 0, 0, 0];
 
-/// Hero under [`FIRE`] attacks the monster of `refdata`, which it has selected;
+/// Hero under `imbue` attacks the monster of `refdata`, which it has selected;
 /// Second looks on, and Third has yet to come into the game. The two sessions
 /// and the monster's uid. The monster's HP outlasts Hero's blows.
-fn at_the_monster(mut refdata: RefData) -> (World, [SessionId; 2], u32) {
-    let skills = learn(&mut refdata, FIRE);
+fn at_the_monster(mut refdata: RefData, imbue: &str) -> (World, [SessionId; 2], u32) {
+    let skills = learn(&mut refdata, imbue);
+    let imbue = cast(skills[0]);
     let hero = Character {
         skills,
         ..armed(novice())
@@ -40,24 +45,25 @@ fn at_the_monster(mut refdata: RefData) -> (World, [SessionId; 2], u32) {
     let (mob, _) = world.monsters().next().expect("it is placed");
     world.monster_mut(mob).unwrap().hp = 9999;
     send(&mut world, a, SelectEntityRequest { unique_id: mob });
-    send(&mut world, a, cast(124));
+    send(&mut world, a, imbue);
     steps(&mut world, 2);
     send(&mut world, a, attack(mob));
     frames(&mut world, b);
     (world, [a, b], mob)
 }
 
-/// The steps up to the hit that lights the fire. What was sent until then is
+/// The steps up to the hit that brings the state. What was sent until then is
 /// dropped.
-fn until_lit(world: &mut World, [a, b]: [SessionId; 2], mob: u32) {
+fn until_brought(world: &mut World, [a, b]: [SessionId; 2], mob: u32) {
     for _ in 0..60 {
         world.step();
         frames(world, a);
-        if frames(world, b).contains(&(0x3057, of(mob, &LIT))) {
+        let mut seen = frames(world, b).into_iter();
+        if seen.any(|(opcode, body)| opcode == 0x3057 && body.starts_with(&of(mob, &LIT[..3]))) {
             return;
         }
     }
-    panic!("no hit lights a fire");
+    panic!("no hit brings a state");
 }
 
 /// The bars (0x3057) among `seen`, with the step they came in.
@@ -76,7 +82,7 @@ fn bars(seen: &[(u64, Packet)]) -> Vec<(u64, EntityBarsUpdate)> {
 /// does not prolong it [F OpenVSRO, e404152d5].
 #[test]
 fn a_fire_burns_until_its_strength_is_used_up() {
-    let (mut world, [a, b], tiger) = at_the_monster(arena(TIGER));
+    let (mut world, [a, b], tiger) = at_the_monster(arena(TIGER), FIRE);
     let seen = over(&mut world, a, 800);
     let changes = bars(&seen)
         .into_iter()
@@ -119,8 +125,8 @@ fn a_fire_burns_until_its_strength_is_used_up() {
 /// next [F OpenVSRO, e404152d5].
 #[test]
 fn who_comes_later_is_told_of_a_fire_when_the_hp_changes() {
-    let (mut world, both, tiger) = at_the_monster(arena(TIGER));
-    until_lit(&mut world, both, tiger);
+    let (mut world, both, tiger) = at_the_monster(arena(TIGER), FIRE);
+    until_brought(&mut world, both, tiger);
     let (c, _) = enter(&mut world, "Third");
     send(&mut world, c, SelectEntityRequest { unique_id: tiger });
     let hp = world.monster(tiger).unwrap().hp;
@@ -138,8 +144,8 @@ fn who_comes_later_is_told_of_a_fire_when_the_hp_changes() {
 /// [V capture, peer vSRO], and that it is dead, and Hero gains.
 #[test]
 fn a_monster_that_burns_to_death_is_the_kill_of_who_lit_the_fire() {
-    let (mut world, both, mob) = at_the_monster(levels());
-    until_lit(&mut world, both, mob);
+    let (mut world, both, mob) = at_the_monster(levels(), FIRE);
+    until_brought(&mut world, both, mob);
     world.monster_mut(mob).unwrap().hp = 3;
     steps(&mut world, 1);
     let [a, b] = both.map(|session| frames(&mut world, session));
@@ -156,8 +162,8 @@ fn a_monster_that_burns_to_death_is_the_kill_of_who_lit_the_fire() {
 /// by it.
 #[test]
 fn a_fire_outlasts_who_lit_it() {
-    let (mut world, [a, b], mob) = at_the_monster(levels());
-    until_lit(&mut world, [a, b], mob);
+    let (mut world, [a, b], mob) = at_the_monster(levels(), FIRE);
+    until_brought(&mut world, [a, b], mob);
     world.disconnect(a);
     let hp = |world: &World| world.monster(mob).unwrap().hp;
     let before = hp(&world);
@@ -169,4 +175,25 @@ fn a_fire_outlasts_who_lit_it() {
     let empty = (0x3057, of(mob, &[2, 0, 5, 0, 0, 0, 0, 8, 0, 0, 0]));
     let dead = (0x30BF, of(mob, &[0, 2]));
     assert_eq!(frames(&mut world, b), [empty, dead]);
+}
+
+/// A poison takes the 27 HP of its row every 2.1 s for 48 s, and never the last
+/// HP: of 28, it takes 27 once and then nothing [F OpenVSRO, e404152d5].
+#[test]
+fn a_poison_leaves_one_hp() {
+    let (mut world, [a, b], tiger) = at_the_monster(arena(TIGER), POISON);
+    until_brought(&mut world, [a, b], tiger);
+    world.disconnect(a);
+    let hp = |world: &World| world.monster(tiger).unwrap().hp;
+    let before = hp(&world);
+    steps(&mut world, 64);
+    assert_eq!(hp(&world), before - 2 * 27);
+    world.monster_mut(tiger).unwrap().hp = 28;
+    steps(&mut world, 2 * 63);
+    assert_eq!(hp(&world), 1);
+    frames(&mut world, b);
+    let left = 48 * 30 - 64 - 2 * 63;
+    let told = bars(&over(&mut world, b, left + 1)).into_iter();
+    let told: Vec<_> = told.map(|(step, bars)| (step, bars.bad_status)).collect();
+    assert_eq!(told, [(left, Some(0))]);
 }
