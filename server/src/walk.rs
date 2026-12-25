@@ -116,10 +116,12 @@ pub(crate) fn heading(from: Point, to: Point) -> u16 {
     (turn.rem_euclid(1.0) * 65_536.0) as u16
 }
 
-/// Where a straight way from `here` ends `short` units before `there`.
+/// Where a straight way from `here` ends `short` units before `there`; `here` if
+/// both are one place.
 pub(crate) fn short_of(here: Point, there: Point, short: f32) -> Point {
     let (dx, dz) = (there.x - here.x, there.z - here.z);
-    let share = 1.0 - short / dx.hypot(dz);
+    let way = dx.hypot(dz);
+    let share = if way > 0.0 { 1.0 - short / way } else { 0.0 };
     Point {
         x: here.x + dx * share,
         y: there.y,

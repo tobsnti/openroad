@@ -129,18 +129,34 @@ pub(crate) fn learn(refdata: &mut RefData, skills: &str) -> Vec<u32> {
 }
 
 /// Puts the skill row `line` into `refdata`, for any weapon, cast at a target or
-/// not; its id. It has these columns of the user's: id, GroupID, level, Activity,
-/// casting time, duration, reuse, Action_Overlap, MP and the parameters, of which
-/// column 68 comes first: 0 for a heal, 3 for any other.
+/// not; its id.
 pub(crate) fn learn_one(refdata: &mut RefData, line: &str, targeted: bool) -> u32 {
+    let targeted = if targeted { "1" } else { "0" };
+    learn_for(refdata, line, &[(22, targeted)])
+}
+
+/// The same for a skill that is cast on a character within 150 units, on its
+/// caster only if `own`.
+pub(crate) fn learn_aid(refdata: &mut RefData, line: &str, own: bool) -> u32 {
+    let own = if own { "1" } else { "0" };
+    let target = [(21, "150"), (22, "1"), (26, own), (27, "1"), (28, "1")];
+    learn_for(refdata, line, &target)
+}
+
+/// Puts the skill row `line` with the target columns `target` into `refdata`; its
+/// id. It has these columns of the user's: id, GroupID, level, Activity, casting
+/// time, duration, reuse, Action_Overlap, MP and the parameters, of which column
+/// 68 comes first: 0 for a heal, 3 for any other.
+fn learn_for(refdata: &mut RefData, line: &str, target: &[(usize, &str)]) -> u32 {
     let words: Vec<String> = line.split(' ').map(number).collect();
     let columns = [1, 2, 7, 8, 12, 13, 14, 18, 53].into_iter().chain(69..);
-    let targeted = if targeted { "1" } else { "0" };
     let kind = if line.contains(" heal ") { "0" } else { "3" };
-    let any_weapon = [(22, targeted), (50, "255"), (51, "255"), (68, kind)];
+    let any_weapon = [(50, "255"), (51, "255"), (68, kind)];
     let values = columns.zip(words.iter().map(String::as_str));
-    let values: Vec<_> = values.chain(any_weapon).collect();
-    refdata.add_skills(&row(119, &values)).unwrap();
+    let values = values.chain(any_weapon).chain(target.iter().copied());
+    refdata
+        .add_skills(&row(119, &values.collect::<Vec<_>>()))
+        .unwrap();
     words[0].parse().unwrap()
 }
 

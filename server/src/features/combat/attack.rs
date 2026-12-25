@@ -20,8 +20,9 @@
 //! follows that the client did not ask for (7 of 7 casts) [V capture, peer
 //! vSRO].
 //!
-//! A buff that a character casts on itself takes its turn among its attacks and
-//! runs once its casting time has passed; what it does is [`buff`]'s.
+//! A buff takes its turn among a character's attacks and runs once its casting
+//! time has passed; what it does is [`buff`]'s. One for someone else goes the
+//! same way as an attack: its caster walks into reach first.
 //!
 //! The attacker first walks into reach, and strikes only what it sees. What a
 //! hit deals is [`damage`]'s, and what a monster does about it is its own
@@ -94,10 +95,11 @@ impl Fighter {
     }
 }
 
-/// A character's attack on a monster, or its cast of a buff on itself.
+/// A character's attack on a monster, or its cast of a buff.
 #[derive(Clone, Copy)]
 struct Attack {
-    /// The monster, `None` for a buff and for an attack around the caster.
+    /// The monster, or the character a buff is for ([`Buff::targeted`]); `None`
+    /// for any other buff and for an attack around the caster.
     target: Option<u32>,
     /// The skill it casts, `None` for the weapon's basic attack.
     skill: Option<u32>,
@@ -231,7 +233,7 @@ fn request(
         ObjectActionRequest::Execute(ActionCommand::CastSkill {
             ref_skill_id,
             target: ActionTarget::None,
-        }) => start_buff(world, session, uid, ref_skill_id)?,
+        }) => start(world, session, uid, None, Some(ref_skill_id))?,
         ObjectActionRequest::Execute(ActionCommand::CancelBuff { ref_skill_id, .. }) => {
             let queue_len = actions(world, uid);
             let started = ObjectActionResponse::Started { queue_len };
@@ -265,9 +267,10 @@ fn request(
 }
 
 /// The answers to `uid`'s request to attack `target` with `skill`, `None` for
-/// the basic attack. A skill that needs no target hits around `uid` and drops the
-/// one it is asked for with [F OpenVSRO, e404152d5]. In a town the original
-/// refuses it (0x3018); where the towns end is not read here yet.
+/// the basic attack, or to cast the buff `skill` ([`start_buff`]). A skill that
+/// needs no target drops the one it is asked for with, and an attack then hits
+/// around `uid` [F OpenVSRO, e404152d5]. In a town the original refuses that
+/// (0x3018); where the towns end is not read here yet.
 fn start(
     world: &mut World,
     session: SessionId,
@@ -275,6 +278,9 @@ fn start(
     mut target: Option<u32>,
     skill: Option<u32>,
 ) -> Result<Vec<Packet>, Reason> {
+    if let Some(buff) = skill.and_then(|id| buff::learned(world, uid, id)) {
+        return start_buff(world, session, uid, target, &buff);
+    }
     // Only monsters are attacked yet: a target the client knows that is
     // something else is not handled. One it does not know, or no longer, is
     // taken and refused when the attack starts.
@@ -302,32 +308,34 @@ fn start(
     Ok(vec![queue(world, uid, target, skill)])
 }
 
-/// The answers to `uid`'s request to cast the buff `id` it learned on itself,
-/// which may be refused first ([`buff::refusal`]). One that runs at once is
-/// cast here, and `uid` goes on with what it does: the answer counts the
-/// attack running and the request waiting (`01 00` 12 times, `01 01` 5 times,
-/// `01 02` once) [V capture, peer vSRO]. Any other takes its turn
+/// The answers to `uid`'s request to cast `buff`, for `target` if it is
+/// [`Buff::targeted`], which may be refused first ([`buff::refusal`]). One that
+/// runs at once is cast here, and `uid` goes on with what it does: the answer
+/// counts the attack running and the request waiting (`01 00` 12 times, `01 01` 5
+/// times, `01 02` once) [V capture, peer vSRO]. Any other takes its turn
 /// ([`queue`]).
 fn start_buff(
     world: &mut World,
     session: SessionId,
     uid: u32,
-    id: u32,
+    target: Option<u32>,
+    buff: &Buff,
 ) -> Result<Vec<Packet>, Reason> {
-    let Some(buff) = buff::learned(world, uid, id) else {
-        return start(world, session, uid, None, Some(id));
-    };
+    let target = target.filter(|_| buff.targeted);
+    if buff.targeted && target.is_none() {
+        return Err(Reason::NotHandled);
+    }
     let queue_len = actions(world, uid);
-    if let Some(error) = buff::refusal(world, uid, &buff) {
+    if let Some(error) = buff::refusal(world, uid, buff) {
         return Ok(casting::refused(error, queue_len).into());
     }
     if !buff.at_once {
-        return Ok(vec![queue(world, uid, None, Some(id))]);
+        return Ok(vec![queue(world, uid, target, Some(buff.cast.skill))]);
     }
     let started = ObjectActionResponse::Started { queue_len };
     world.send(session, Packet::ObjectActionResponse(started));
-    let instance = buff::begin(world, uid, &buff);
-    buff::finish(world, uid, &buff, instance);
+    let instance = buff::begin(world, uid, buff, None);
+    buff::finish(world, uid, buff, instance, Some(uid));
     Ok(Vec::new())
 }
 
@@ -437,35 +445,35 @@ fn attack(world: &mut World, uid: u32) {
     }
     attack.swing_ends = None;
     fighter(world, uid).attack = Some(attack);
-    if let Some(buff) = buff_of(world, uid, attack) {
-        if locked(world, uid, &buff.cast) {
-            end(world, uid);
-        } else {
-            cast_buff(world, uid, attack, &buff);
-        }
-        return;
-    }
-    let target = living(world, attack).map(|(_, m)| (m.position, m.data.radius));
+    let buff = buff_of(world, uid, attack);
+    let skill = resolve(world, uid, attack.skill);
+    let done = buff.map(|b| (b.cast, b.reach));
+    let done = done.or(skill.map(|s| (s.cast, s.reach)));
+    let target = aim(world, uid, attack);
     let there = target.is_some() || attack.target.is_none();
-    let Some(skill) = resolve(world, uid, attack.skill).filter(|_| there) else {
+    let Some((takes, reach)) = done.filter(|_| there) else {
         end(world, uid);
         return;
     };
     let player = world.player(uid).expect("an attacker is a player");
     let (here, walking) = (player.character.position, player.walk.is_some());
-    let locked = skill.chain.is_none() && locked(world, uid, &skill.cast);
+    let chained = skill.is_some_and(|skill| skill.chain.is_some());
+    let locked = !chained && locked(world, uid, &takes);
     if locked && attack.skill.is_some() {
         end(world, uid);
         return;
     }
     // Between the centres, so past both bodies [F OpenVSRO, e404152d5].
-    let reach = |body| skill.reach + CHARACTER_RADIUS + body;
+    let reach = |body| reach + CHARACTER_RADIUS + body;
     let far = target.filter(|&(at, body)| distance(here, at) > reach(body));
     // A swing wants to see its target when it is asked for, however far that is
     // (refused at 124, 349 and 364 units) [V capture, peer vSRO], and whatever
     // strikes when it does. The original tries the later swings of an attack
-    // again and again and refuses each [F OpenVSRO, e404152d5]; here it ends.
+    // again and again and refuses each [F OpenVSRO, e404152d5]; here it ends. A
+    // heal wants to see its target too, a buff that runs does not [F OpenVSRO,
+    // e404152d5].
     let looks = starts && attack.skill.is_none() || far.is_none() && !locked;
+    let looks = looks && buff.is_none_or(|buff| buff.dura_ms.is_none());
     if looks && target.is_some_and(|(at, _)| !sees(world, uid, at)) {
         refuse(world, uid, OBSTACLE);
         return;
@@ -480,8 +488,11 @@ fn attack(world: &mut World, uid: u32) {
     if starts {
         halt(world, uid);
     }
-    if !locked {
-        cast(world, uid, attack, skill);
+    match (buff, skill) {
+        _ if locked => {}
+        (Some(buff), _) => cast_buff(world, uid, attack, &buff),
+        (None, Some(skill)) => cast(world, uid, attack, skill),
+        (None, None) => {}
     }
 }
 
@@ -516,28 +527,41 @@ fn sees(world: &World, uid: u32, there: Position) -> bool {
 
 /// The buff that `attack` is the cast of, if it is one.
 fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
-    let id = attack.skill.filter(|_| attack.target.is_none())?;
-    buff::learned(world, uid, id)
+    buff::learned(world, uid, attack.skill?)
+}
+
+/// Where the target of `uid`'s `attack` is, and the radius of its body, if it is
+/// there, alive and one to be aimed at: a monster, or for a buff a character,
+/// any one while characters do not fight each other yet, but `uid` only for a
+/// buff that goes on its caster [F OpenVSRO, e404152d5].
+fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
+    let Some(buff) = buff_of(world, uid, attack) else {
+        let (_, monster) = living(world, attack)?;
+        return Some((monster.position, monster.data.radius));
+    };
+    let target = attack.target.filter(|t| *t != uid || buff.on_caster)?;
+    let character = &world.player(target)?.character;
+    (character.hp > 0).then_some((character.position, CHARACTER_RADIUS))
 }
 
 /// Why `uid`'s attack may not start, if it may not. The original checks an
 /// attack when it starts, not only when it is asked for: a skill again as at
 /// its request, a swing the same way ([`casting::refusal`]; it costs nothing, so
-/// only a broken weapon bars it), then the target, which must be there and alive
-/// [F OpenVSRO, 3fd41c714]; where the original also wants it near, here the
-/// client must know it. All 38 refusals for the target in the capture came
+/// only a broken weapon bars it), then the target ([`aim`]) [F OpenVSRO,
+/// 3fd41c714]; where the original also wants it near, here the client must know
+/// it. All 38 refusals for the target in the capture came
 /// after the request's `01 01`, or the `02 01` of one that waited; 33 of the
 /// targets were gone before the request [V capture, peer vSRO].
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
-    if let Some(buff) = buff_of(world, uid, attack) {
-        return buff::refusal(world, uid, &buff);
-    }
-    let skill = resolve(world, uid, attack.skill);
-    if let Some(error) = skill.and_then(|skill| casting::refusal(world, uid, &skill.cast)) {
-        return Some(error);
-    }
-    let known = living(world, attack).filter(|(target, _)| world.knows(session, *target));
-    (attack.target.is_some() && known.is_none()).then_some(NO_TARGET)
+    let skill = || resolve(world, uid, attack.skill);
+    let refusal = match buff_of(world, uid, attack) {
+        Some(buff) => buff::refusal(world, uid, &buff),
+        None => skill().and_then(|skill| casting::refusal(world, uid, &skill.cast)),
+    };
+    let known = |target| target == uid || world.knows(session, target);
+    let there = |target| known(target) && aim(world, uid, attack).is_some();
+    let lost = attack.target.is_some_and(|target| !there(target));
+    refusal.or(lost.then_some(NO_TARGET))
 }
 
 /// `uid`'s attack ends for `error` (0xB070 `02 <code>`).
@@ -630,12 +654,11 @@ fn occupy(world: &mut World, uid: u32, attack: Attack, cast: &Cast) {
     f.attack = Some(attack);
 }
 
-/// `uid` stops and casts `buff` on itself, which runs once its casting time
-/// has passed ([`land`]); its duration later the cast ends.
+/// `uid` casts `buff`, which runs once its casting time has passed ([`land`]);
+/// its duration later the cast ends.
 fn cast_buff(world: &mut World, uid: u32, mut attack: Attack, buff: &Buff) {
-    halt(world, uid);
     let now = world.steps();
-    let instance = buff::begin(world, uid, buff);
+    let instance = buff::begin(world, uid, buff, attack.target);
     attack.hits_at = Some((instance, now + steps(buff.cast.casting_ms)));
     attack.swing_ends = Some(now + steps(buff.cast.lasts_ms()));
     occupy(world, uid, attack, &buff.cast);
@@ -645,7 +668,9 @@ fn cast_buff(world: &mut World, uid: u32, mut attack: Attack, buff: &Buff) {
 /// its target is still there, or its buff runs ([`buff::finish`]).
 fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     if let Some(buff) = buff_of(world, uid, attack) {
-        buff::finish(world, uid, &buff, instance);
+        let there = aim(world, uid, attack).is_some();
+        let on = attack.target.map_or(Some(uid), |t| there.then_some(t));
+        buff::finish(world, uid, &buff, instance, on);
         return;
     }
     let there = attack.target.is_none_or(|t| world.monster(t).is_some());

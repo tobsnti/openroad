@@ -24,6 +24,8 @@ use crate::store::{Character, Item};
 use crate::values::maxima;
 use crate::world::{Event, Reason, SessionId, World};
 
+mod others;
+
 /// The skills the hero learned, rows of the user's as [`learn`] takes them: the
 /// imbues SKILL_CH_FIRE_GIGONGTA_A_01 and _A_07 and SKILL_CH_COLD_GIGONGTA_A_01;
 /// the protections SKILL_CH_COLD_GANGGI_A_01 and SKILL_CH_FIRE_GANGGI_A_01, which
@@ -129,27 +131,34 @@ fn removals(world: &mut World, session: SessionId, steps: u64) -> Vec<(u64, Buff
 /// What who knows `hero` is told when it casts the buff `skill` as the action
 /// `instance`: the cast, its end and the buff of the next instance.
 fn buffed(hero: u32, skill: u32, instance: u32) -> [Packet; 3] {
-    told(hero, skill, 0x3000, [instance, instance + 1])
+    let instances = [instance, instance + 1];
+    told(hero, skill, 0x3000, instances, [0, 0, hero])
 }
 
 /// The cast of `skill` with `word` as the action `instance`, its end and what it
-/// puts on `hero`, of the instance `added`.
-fn told(hero: u32, skill: u32, word: u16, [instance, added]: [u32; 2]) -> [Packet; 3] {
+/// adds as the instance `added`; whom each of the three names.
+fn told(
+    hero: u32,
+    skill: u32,
+    word: u16,
+    [instance, added]: [u32; 2],
+    [target, ends_on, on]: [u32; 3],
+) -> [Packet; 3] {
     let cast = ObjectActionUpdate::Success {
         unknown: word,
         skill_id: skill,
         source: hero,
         instance,
-        target: 0,
+        target,
         kind: ActionKind::None,
     };
     let ended = SkillEnd::Success {
         instance,
-        target: 0,
+        target: ends_on,
         kind: ActionKind::None,
     };
     let buff = BuffAdd {
-        unique_id: hero,
+        unique_id: on,
         ref_skill_id: skill,
         buff_instance_id: added,
         skill_fields: Bytes::new(),
@@ -263,7 +272,8 @@ fn a_heal_gives_its_caster_hp_and_does_not_run() {
         send(&mut world, a, cast(143));
         steps(&mut world, 3);
         let sent = frames(&mut world, a);
-        let mut seen = told(hero, 143, 0x3002, [instance_of(&sent), 0]).to_vec();
+        let instances = [instance_of(&sent), 0];
+        let mut seen = told(hero, 143, 0x3002, instances, [0, 0, hero]).to_vec();
         if healed > 0 {
             seen.push(bars(hero, 0x40, Some(hp + healed), None));
         }
