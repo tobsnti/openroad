@@ -22,11 +22,11 @@ pub const QUEST_FILES: [&str; 6] = [
 ];
 
 /// The quests that are given. Each asks for kills, pays in gold, experience and
-/// skill points, can be done once and follows no other: the user's files say so of
-/// every one.
-const GIVEN: [&str; 25] = [
+/// skill points and follows no other: the user's files say so of every one.
+const GIVEN: [&str; 27] = [
     "QNO_CH_SOLDIER_EA1_1",
     "QNO_EU_CONS_5",
+    "QNO_WC_SOLDIER_EA2_1",
     "QNO_WC_HORSE_3",
     "QNO_KT_PLUS_002",
     "QNO_KT_PLUS_005",
@@ -50,12 +50,14 @@ const GIVEN: [&str; 25] = [
     "QNO_SD_NO_003",
     "QNO_SD_NO_049",
     "QNO_SD_NO_054",
+    "QNO_SD_SU_001",
 ];
 
 /// The quests whose text does not call the NPC by its name, with that NPC:
 /// "Iyang, solider of Jangan's east gate" is the Soldier Iyang.
-const GIVERS: [(&str, &str); 2] = [
+const GIVERS: [(&str, &str); 3] = [
     ("QNO_CH_SOLDIER_EA1_1", "NPC_CH_SOLDIER_EA1"),
+    ("QNO_WC_SOLDIER_EA2_1", "NPC_WC_SOLDIER_EA2"),
     ("QNO_WC_HORSE_3", "NPC_WC_HORSE"),
 ];
 
@@ -67,6 +69,8 @@ pub struct Quest {
     pub code: String,
     /// The level it is given from.
     pub level: u8,
+    /// How often a character can do it, 0 for as often as it likes.
+    pub times: u8,
     /// The NPC that gives it and takes it back.
     pub npc: u32,
     pub goals: Vec<Goal>,
@@ -147,11 +151,13 @@ impl Tables<'_> {
                 count: count.ok_or_else(|| format!("{line} says no number"))?,
             });
         }
+        let often = self.text(row.times_key.as_deref())?;
         let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
         Ok(Quest {
             id,
             code: row.codename.clone(),
             level: row.required_level,
+            times: times(often).ok_or_else(|| format!("how often is {often:?}"))?,
             npc: self.giver(row)?,
             goals,
             gold: reward.gold,
@@ -220,6 +226,16 @@ fn means(text: &str, name: &str) -> bool {
     let (text, name) = (bare(text), bare(name));
     let wolves = name.strip_suffix('f').map(|stem| format!("{stem}ves"));
     text == name || text == format!("{name}s") || Some(text) == wolves
+}
+
+/// How often a quest can be done: "Available Once", "Available 3 Times", or "Can
+/// be repeat" for 0. The client is told in four bits.
+fn times(text: &str) -> Option<u8> {
+    match text {
+        "Can be repeat" => Some(0),
+        "Available Once" => Some(1),
+        _ => count(text)?.try_into().ok().filter(|times| *times < 16),
+    }
 }
 
 /// How many a line asks for: the one number in "Hunt 14 Weasel (%d)".
@@ -298,6 +314,8 @@ pub(crate) mod tests {
                     &format!("SN_NN_{wolves}"),
                     "Constantinople Specialty Trader Tina",
                 ),
+                text(&format!("SN_NC_{weasels}"), "Available 1 Time Only"),
+                text(&format!("SN_NC_{wolves}"), "Available 1 Time Only"),
             ]
             .concat(),
             [
@@ -317,11 +335,9 @@ pub(crate) mod tests {
         refdata(tables()).unwrap()
     }
 
-    /// The same with skill points for the weasels.
-    pub(crate) fn given_for_points(points: u32) -> RefData {
-        let mut tables = tables();
-        tables[2] = tables[2].replace("2752\t0\t0", &format!("2752\t0\t{points}"));
-        refdata(tables).unwrap()
+    /// The same where the tables have `instead` for `said`.
+    pub(crate) fn given_with(said: &str, instead: &str) -> RefData {
+        refdata(tables().map(|table| table.replace(said, instead))).unwrap()
     }
 
     /// The quests of `tables`, over the monsters and NPCs that they name. The
@@ -366,6 +382,7 @@ pub(crate) mod tests {
                 id: 5,
                 code: "QNO_CH_SOLDIER_EA1_1".to_owned(),
                 level: 3,
+                times: 1,
                 npc: 2033,
                 goals: vec![goal("SN_CON_QNO_CH_SOLDIER_EA1_1", &[1936, 1937], 14)],
                 gold: 1000,
@@ -377,6 +394,7 @@ pub(crate) mod tests {
                 id: 154,
                 code: "QNO_EU_CONS_5".to_owned(),
                 level: 5,
+                times: 1,
                 npc: 7500,
                 goals: vec![goal("SN_CON_QNO_EU_CONS_5", &[5854], 20)],
                 gold: 950,
@@ -440,7 +458,8 @@ pub(crate) mod tests {
     }
 
     /// Without a number, with a monster nobody is called, with one monster for
-    /// two lines, or with an NPC that is not there.
+    /// two lines, with an NPC that is not there, or for more times than the client
+    /// can be told.
     #[test]
     fn a_quest_whose_texts_leave_something_open_is_an_error() {
         for (said, instead) in [
@@ -454,9 +473,23 @@ pub(crate) mod tests {
                 "Constantinople Specialty Trader Tina",
                 "Specialty Trader Marta",
             ),
+            ("Available 1 Time Only", "Available 16 Times"),
         ] {
             let tables = tables().map(|table| table.replace(said, instead));
             assert!(refdata(tables).is_err(), "{instead}");
+        }
+    }
+
+    #[test]
+    fn a_text_says_how_often_a_quest_can_be_done() {
+        for (text, often) in [
+            ("Available Once", Some(1)),
+            ("Available 1 Time Only", Some(1)),
+            ("Available 3 Times", Some(3)),
+            ("Can be repeat", Some(0)),
+            ("Not available", None),
+        ] {
+            assert_eq!(times(text), often, "{text}");
         }
     }
 

@@ -367,8 +367,11 @@ Only the kills of a quest are stored. How far it is follows from them (`record` 
 so there is no second place that could disagree. A kill counts for the character whose hit it
 was, and for nobody it hunts with.
 
-The NPC that gave a quest pays for it, once (`reward.rs`). A quest that also gives items cannot be
-given yet.
+The NPC that gave a quest pays for it, once each time it is done (`reward.rs`). A quest that also
+gives items cannot be given yet.
+
+How often a character can do a quest stands in its texts (`Quest::times`). The server keeps how often
+it was done and sends both with every record of the quest.
 
 ## What a character rides
 

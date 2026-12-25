@@ -15,16 +15,17 @@ pub(super) fn register(r: &mut Registrar) {
 }
 
 /// The quests the NPC `npc` has for the character `uid`: those it took, and those
-/// it is of the level for and has not finished.
+/// it is of the level for and can do again or for the first time.
 fn topics(world: &World, uid: u32, npc: u32) -> Vec<Entry> {
     let (Some(player), Some(npc)) = (world.player(uid), world.npc(npc)) else {
         return Vec::new();
     };
     let journal = world.state::<Journals>().0.get(player.character.id);
     let has = |quest: &&Quest| {
-        let finished = journal.is_some_and(|journal| journal.finished.contains(&quest.id));
+        let times = journal.map_or(0, |journal| journal.times(quest.id));
         let taken = journal.is_some_and(|journal| journal.taken.contains_key(&quest.id));
-        quest.npc == npc.ref_id && !finished && (taken || player.character.level >= quest.level)
+        let left = quest.times == 0 || times < quest.times.into();
+        quest.npc == npc.ref_id && (taken || left && player.character.level >= quest.level)
     };
     let quests = world.refdata().quests().iter().filter(has);
     let entries = quests.map(|quest| Entry::new(format!("SN_{}", quest.code), open, quest.id));

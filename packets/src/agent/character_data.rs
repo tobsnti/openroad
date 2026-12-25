@@ -489,6 +489,8 @@ pub const QUEST_NO_TIME_LIMIT: ServerTime = ServerTime { packed: u32::MAX };
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ActiveQuest {
     pub ref_id: u32,
+    /// How often the quest was done, in the low four bits, and how often it can be,
+    /// in the others: 0 for one without an end `[F OpenVSRO, e404152d5]`.
     pub achievements: u8,
     pub auto_share_required: u8,
     /// Which blocks follow, one bit each ([`QUEST_HAS_TIME`] and its siblings).

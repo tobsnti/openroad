@@ -17,7 +17,7 @@ static GOALS: Table = Table {
 static FINISHED: Table = Table {
     name: "finished_quests",
     key: 2,
-    columns: &["character_id", "quest_id"],
+    columns: &["character_id", "quest_id", "times"],
     unique: &[],
 };
 
@@ -34,8 +34,9 @@ impl Record for Journal {
                 rows.add(&GOALS, row);
             }
         }
-        for quest in &self.finished {
-            rows.add(&FINISHED, vec![character.into(), (*quest).into()]);
+        for (quest, times) in &self.finished {
+            let row = vec![character.into(), (*quest).into(), (*times).into()];
+            rows.add(&FINISHED, row);
         }
     }
 }
@@ -53,7 +54,7 @@ impl Persist for Journals {
         for row in store.read(&FINISHED, &[])? {
             let mut row = Reader::new(&FINISHED, &row);
             let journal = journals.entry(row.take()?).or_default();
-            journal.finished.insert(row.take()?);
+            journal.finished.insert(row.take()?, row.take()?);
         }
         Ok(Self(journals.into_iter().collect()))
     }

@@ -20,14 +20,14 @@
 //! of the 29):
 //!
 //! `questdata.txt` (12 columns): `[1] id`, `[2] codename`, `[3] required
-//! level`, `[5] SN_<codename>` = title key, `[8] SN_PAYCON_*` = description key
-//! and `[9] SN_NN_*` = the key of who gives it; the texts of the last two are in
+//! level`, `[5] SN_<codename>` = title key, `[8] SN_PAYCON_*` = description key,
+//! `[9] SN_NN_*` = the key of who gives it and `[10] SN_NC_*` = the key of how
+//! often it can be done; the texts of the last three are in
 //! `textquest_otherstring.txt`. **Not read:** `[0] service` (only
 //! used as the row filter — `1` in all 706 data rows, the one other line is
 //! the literal `//DBtoMedia` comment), `[4]` the Korean name (we display the
-//! string table, not the raw table text), `[6] SN_PAY_*` and `[10] SN_NC_*`, two
-//! more keys of the *detail pane*; `[7]` is `xxx` in all 706 rows and `[11]` is
-//! empty.
+//! string table, not the raw table text), `[6] SN_PAY_*`, one more key of the
+//! *detail pane*; `[7]` is `xxx` in all 706 rows and `[11]` is empty.
 //!
 //! `questcontentsdata.txt` (17 columns): `[0] codename`, `[3]` follow-up quest
 //! codename (`xxx` = none; 373 of 985 rows carry one), `[5..=12]` up to eight
@@ -56,6 +56,7 @@ pub struct QuestDataRow {
     #[row(skip = 2)]
     pub description_key: String,
     pub giver_key: String,
+    pub times_key: String,
 }
 
 /// A row of `questcontentsdata.txt`; the objective keys are columns 5..=12.
@@ -85,6 +86,8 @@ pub struct QuestRow {
     pub description_key: Option<String>,
     /// Column 9: the key of the text that says who gives the quest.
     pub giver_key: Option<String>,
+    /// Column 10: the key of the text that says how often it can be done.
+    pub times_key: Option<String>,
 }
 
 /// One `questcontentsdata.txt` row, reduced likewise.
@@ -119,6 +122,7 @@ impl QuestTable {
                     title_key: present(&row.title_key),
                     description_key: present(&row.description_key),
                     giver_key: present(&row.giver_key),
+                    times_key: present(&row.times_key),
                 };
                 (row.id, quest)
             })
@@ -233,11 +237,17 @@ mod test {
             Some("SN_PAYCON_QNO_CH_SMITH_1")
         );
         assert_eq!(smith.giver_key.as_deref(), Some("SN_NN_QNO_CH_SMITH_1"));
+        assert_eq!(smith.times_key.as_deref(), Some("SN_NC_QNO_CH_SMITH_1"));
         assert_eq!(table.quest(57).map(|r| r.required_level), Some(13));
         // the one row whose text columns are the `xxx` placeholder
         let guide = table.quest(1).expect("id 1");
-        let keys = [&guide.title_key, &guide.description_key, &guide.giver_key];
-        assert_eq!(keys, [&None, &None, &None]);
+        let keys = [
+            &guide.title_key,
+            &guide.description_key,
+            &guide.giver_key,
+            &guide.times_key,
+        ];
+        assert_eq!(keys, [&None; 4]);
         // and the ids the server really sends that this table does not have
         assert!(table.quest(220).is_none());
         assert!(table.quest(399).is_none());

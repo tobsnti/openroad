@@ -14,7 +14,7 @@ use super::journal::Journals;
 use crate::features::testing::{
     character, enter, frames, loading, npc, on_store, own_record, send, shard, steps, wire,
 };
-use crate::quests::tests::{given, given_for_points};
+use crate::quests::tests::{given, given_with};
 use crate::refdata::RefData;
 use crate::store::{AccountId, Character};
 use crate::world::{SessionId, World};
@@ -40,12 +40,16 @@ fn with_givers(mut refdata: RefData) -> RefData {
 
 /// A hero of `level` is in the game.
 fn hero(level: u8) -> (World, SessionId, u32) {
+    hero_among(refdata(), level)
+}
+
+fn hero_among(refdata: RefData, level: u8) -> (World, SessionId, u32) {
     let hero = Character {
         level,
         max_level: level,
         ..character("Hero", 350.0, 1419.0)
     };
-    let (world, cast) = shard(refdata(), |_| {}, vec![hero]);
+    let (world, cast) = shard(refdata, |_| {}, vec![hero]);
     let (session, uid) = cast[0];
     (world, session, uid)
 }
@@ -111,11 +115,12 @@ fn offer() -> (u16, Vec<u8>) {
 }
 
 /// The hunt as the journal has it before the first kill: the client shows the
-/// line and the state only with the bits 0x08 and 0x10 of the type.
+/// line and the state only with the bits 0x08 and 0x10 of the type. The hero did it
+/// 0 times of the 1 it can.
 fn hunt() -> ActiveQuest {
     ActiveQuest {
         ref_id: 5,
-        achievements: 0,
+        achievements: 0x10,
         auto_share_required: 0,
         quest_type: 0x18,
         time_remain: None,
@@ -172,13 +177,20 @@ fn a_denied_quest_is_offered_again() {
     assert_eq!(choose(&mut world, s, 0), [offer()]);
 }
 
+/// The character takes the hunt for weasels. What its client is sent for that,
+/// before it ends the talk.
+fn take(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    talk(world, session);
+    choose(world, session, 0);
+    let taken = choose(world, session, 0);
+    choose(world, session, 0);
+    taken
+}
+
 /// A hero that took the hunt for weasels, and could take the other.
 fn hunter() -> (World, SessionId, u32) {
     let (mut world, s, uid) = hero(5);
-    talk(&mut world, s);
-    for _the_quest_yes_ok in 0..3 {
-        choose(&mut world, s, 0);
-    }
+    take(&mut world, s);
     (world, s, uid)
 }
 
@@ -218,6 +230,7 @@ fn change(quest_type: u8, blocks: ActiveQuest) -> (u16, Vec<u8>) {
         quest_id: 5,
         quest: Some(ActiveQuest {
             ref_id: 5,
+            achievements: 0x10,
             quest_type,
             ..blocks
         }),
@@ -324,7 +337,7 @@ fn a_quest_that_is_done_is_paid_once() {
 fn a_quest_can_give_skill_points() {
     let (mut world, s, _) = after(14);
     world.disconnect(s);
-    let refdata = with_givers(given_for_points(1600));
+    let refdata = with_givers(given_with("2752\t0\t0", "2752\t0\t1600"));
     let mut world = on_store(world.take_store(), refdata, |_| {});
     let (s, uid) = enter(&mut world, "Hero");
     talk(&mut world, s);
@@ -336,6 +349,46 @@ fn a_quest_can_give_skill_points() {
     };
     assert_eq!(paid[2], wire(points));
     assert_eq!(world.player(uid).unwrap().character.skill_points, 1600);
+}
+
+/// The client is told how often the hero did the hunt before, and how often it
+/// can, which is 0 for one without an end. A restart forgets neither. A quest that
+/// the hero does again is not a finished one.
+#[test]
+fn a_quest_can_be_done_as_often_as_its_text_says() {
+    for (text, times) in [("Available 3 Times", 3), ("Can be repeat", 0)] {
+        let quests = || with_givers(given_with("Available 1 Time Only", text));
+        let (mut world, mut s, _) = hero_among(quests(), 3);
+        for done in 0..3 {
+            let quest = ActiveQuest {
+                achievements: times << 4 | done,
+                ..hunt()
+            };
+            let entry = QuestJournalUpdate {
+                kind: QUEST_UPDATE_ADD,
+                quest_id: 5,
+                quest: Some(quest.clone()),
+            };
+            assert_eq!(take(&mut world, s)[0], wire(entry), "{text}");
+
+            world.disconnect(s);
+            world = on_store(world.take_store(), quests(), |_| {});
+            let (session, uid) = enter(&mut world, "Hero");
+            s = session;
+            let sent = frames(&mut world, s);
+            let record = own_record(&world, &sent);
+            assert_eq!(record.completed_quests, Some(vec![]));
+            assert_eq!(record.active_quests, Some(vec![quest]));
+
+            for _ in 0..14 {
+                kill(&mut world, s, uid, 1936);
+            }
+            talk(&mut world, s);
+            choose(&mut world, s, 0);
+            claim(&mut world, s, 5, vec![]);
+        }
+        assert_eq!(talk(&mut world, s) == [nothing()], times == 3, "{text}");
+    }
 }
 
 /// Neither before the quest is done, nor from another NPC, nor for a quest that
