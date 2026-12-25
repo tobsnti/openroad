@@ -23,7 +23,7 @@ use sro_formats::nvm::{JMXVNVM, REGION_SIZE};
 use sro_formats::object_ifo::ObjectInfo;
 use sro_formats::pk2::{Archive, Pk2Key};
 use sro_formats::xz_buckets::XzBuckets;
-use sro_nav::{Location, NavMeshes, Step, Walk};
+use sro_nav::{ray_triangle_intersection, Location, NavMeshes, Step, Walk};
 use sro_textdata::decode::decode_textdata;
 
 use crate::store::Position;
@@ -163,6 +163,23 @@ impl Ground {
         }
         let ground = walk.ground(end, at.y, on);
         Ok(ground.map_or(at.y, |(height, _)| height))
+    }
+
+    /// `at` on the ground nearest to its height, be it the land or an object:
+    /// there the original puts whoever comes into the world [F OpenVSRO,
+    /// e404152d5]. Where no ground is known, it stays as high as it is.
+    pub(crate) fn nearest(&self, at: Position) -> Position {
+        if self.region(at.region).is_none() {
+            return at;
+        }
+        let view = View::from(self, at.region);
+        let heights = view.heights(view.point(in_world(at)).xz());
+        let off = |height: &f32| (height - at.y).abs();
+        let nearest = heights.min_by(|a, b| off(a).total_cmp(&off(b)));
+        Position {
+            y: nearest.unwrap_or(at.y),
+            ..at
+        }
     }
 
     /// Where who is `at` a place on its `walk` stands on the ground, for a frame:
@@ -337,6 +354,28 @@ impl View<'_> {
         let id = region_id(u8::try_from(x).ok()?, u8::try_from(z).ok()?);
         Some((self.corner(id), self.ground.region(id)?))
     }
+
+    /// Every height to stand at above or below `at`: on the objects there and on
+    /// the land.
+    fn heights(&self, at: Vec2) -> impl Iterator<Item = f32> + '_ {
+        let objects = self
+            .objects(at, at)
+            .filter_map(|object| self.object(object));
+        let on_objects = objects.flat_map(move |(transform, meshes)| {
+            let at = transform
+                .inverse()
+                .transform_point3(Vec3::new(at.x, 0.0, at.y));
+            meshes.flat_map(move |mesh| {
+                let above = at.with_y(mesh.bounds.1.y + 1.0);
+                mesh.cells_under(at.xz()).filter_map(move |cell| {
+                    let (a, b, c) = mesh.cell_triangle(cell);
+                    let down = ray_triangle_intersection(above, Vec3::NEG_Y, a, b, c)?;
+                    Some(transform.transform_point3(above + Vec3::NEG_Y * down).y)
+                })
+            })
+        });
+        on_objects.chain(Walk(self).surface_height(at))
+    }
 }
 
 impl NavMeshes for View<'_> {
@@ -505,5 +544,8 @@ mod tests {
             let is_there = height.is_ok_and(|height| (height - y).abs() < 0.05);
             assert!(is_there, "{there:?} {height:?}");
         }
+        // The gate, 0.6 above the land, where `teleportdata.txt` says 0.
+        let gate = ground.nearest(at(969.0, 1369.0)).y;
+        assert!((gate + 32.609).abs() < 0.05, "{gate}");
     }
 }

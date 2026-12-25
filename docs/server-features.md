@@ -396,7 +396,9 @@ where its rider is.
 before a wall. A monster or a character asks once, when it sets out: who sees it is told where
 it wants to go (0xB021) and, if a wall stops it, where it stands then (0xB023). On its way, its
 position has the height of a straight line. `ground.place(walk, at)` puts it on the ground, for
-a frame or before it takes another way.
+a frame or before it takes another way. Whoever comes into the world is put on the ground
+nearest to its height (`ground.nearest(at)` in `server/src/features/travel/loading.rs`): the
+places of the user's data are not all on it.
 
 The server reads the ground at its start from the user's `Data.pk2`, for the regions in
 `refregion.txt`: nobody gets into another one. It finds the archive and its key as the client

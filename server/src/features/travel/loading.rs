@@ -34,16 +34,22 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(game_ready, Phases::JOINING);
 }
 
-/// The character comes into the world under a new unique id, and its client is
-/// sent its record; it then loads the world and says so with 0x3012. The join
-/// and a teleport end here.
+/// The character comes into the world under a new unique id, on the ground, and
+/// its client is sent its record; it then loads the world and says so with
+/// 0x3012. The join and a teleport end here.
+///
+/// The places of `teleportdata.txt` are not on the ground: Jangan's gate is said
+/// to be at height 0 and is at -32.6, where the vSRO server put who arrived [V
+/// capture, peer vSRO]. A client that was told 0 beside a building there did not
+/// walk any more.
 pub(crate) fn load(
     world: &mut World,
     session: SessionId,
     account: AccountId,
-    character: Character,
+    mut character: Character,
     speeds: CharacterRef,
 ) {
+    character.position = world.refdata().ground.nearest(character.position);
     let uid = world.next_uid();
     let info = record(world, &character, uid, speeds, account);
     let player = Player {
