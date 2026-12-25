@@ -21,6 +21,7 @@ pub mod leveldata;
 pub mod magicoption;
 pub mod magicoptionassign;
 pub mod mallmenu;
+pub mod manifest;
 pub mod masterydata;
 pub mod names;
 pub mod nest;

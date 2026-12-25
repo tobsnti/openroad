@@ -20,6 +20,7 @@ test = false
 
 [[bin]]
 name = "data_manifest"
+test = false
 
 [[bin]]
 name = "ddj"
@@ -62,7 +63,6 @@ name = "worldmap_ncc"
 test = false
 
 [dependencies]
-sha2 = "0.11"
 regex = "1"
 lazy_static = "1"
 serde = { version = "1.0", features = ["derive"] }
@@ -75,6 +75,8 @@ bevy = { workspace = true }
 bytes = { workspace = true }
 futures-lite = "2.5"
 bevy_pk2 = { path = "../bevy_pk2" }
+sro_formats = { path = "../sro_formats" }
+sro_textdata = { path = "../sro_textdata" }
 client = { path = "../client" }
 # `dump_census` reads captured frames back through the client's own opcode registry.
 packets = { path = "../packets" }
