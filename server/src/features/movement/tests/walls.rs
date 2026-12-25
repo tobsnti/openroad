@@ -4,9 +4,9 @@ use glam::Vec2;
 use packets::agent::prelude::{MovementPositionUpdate, MovementRequest, MovementResponse};
 
 use super::hero;
-use crate::features::movement::walking::halt;
+use crate::features::movement::walking::{approach, halt};
 use crate::features::testing::{
-    character, frames, record, send, shard, steps, teleport, wire, REGION,
+    character, frames, opcodes, record, send, shard, steps, teleport, wire, REGION,
 };
 use crate::ground::Ground;
 use crate::refdata::RefData;
@@ -106,4 +106,21 @@ fn a_character_on_its_way_is_told_on_the_ground() {
     assert_eq!((way.dest_region, way.dest_z), (Some(REGION), Some(1569)));
     halt(&mut world, uid);
     assert_eq!(frames(&mut world, other), [stands(&world, uid)]);
+}
+
+/// Hero goes for something beyond the wall. He runs up to the wall and stands
+/// there without another word, until what he goes for is on his side.
+#[test]
+fn who_approaches_stands_at_a_wall_until_there_is_a_way() {
+    let (mut world, [(hero, uid), _]) = walled();
+    let there = |z| character("", 969.0, z).position;
+    for _ in 0..2 * STEPS_PER_SECOND {
+        if world.player(uid).unwrap().walk.is_none() {
+            approach(&mut world, uid, there(1571.0), 2.0);
+        }
+        world.step();
+    }
+    assert_eq!(frames(&mut world, hero), [goes(uid), stands(&world, uid)]);
+    approach(&mut world, uid, there(1421.0), 2.0);
+    assert_eq!(opcodes(&frames(&mut world, hero)), [0xB021]);
 }

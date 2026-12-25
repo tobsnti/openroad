@@ -22,6 +22,9 @@ pub struct Walk {
     pub steps: u32,
 }
 
+/// Who has less than this between it and a wall stands at it.
+pub(crate) const AT_A_WALL: f32 = 1.0;
+
 impl Walk {
     /// Whether a wall ends it, short of its goal.
     pub(crate) fn ends_at_a_wall(&self) -> bool {

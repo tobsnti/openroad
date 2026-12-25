@@ -25,7 +25,7 @@ use packets::Packet;
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::tick::{Stage, AI_STEPS, STEPS_PER_SECOND};
-use crate::walk::{in_world, span, Point};
+use crate::walk::{in_world, span, Point, AT_A_WALL};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -35,9 +35,6 @@ pub(crate) fn register(r: &mut Registrar) {
     life::register(r);
     recovery::register(r);
 }
-
-/// A monster with less than this between it and a wall stands at it.
-const AT_A_WALL: f32 = 1.0;
 
 /// How far a monster goes aside when there is a wall in its way.
 const ASIDE: f32 = 20.0;

@@ -30,7 +30,7 @@ use crate::boosts::Value;
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
 use crate::store::Position;
-use crate::walk::{heading, in_region, in_world, short_of, span, Point, Walk};
+use crate::walk::{heading, in_region, in_world, short_of, span, Point, Walk, AT_A_WALL};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -234,15 +234,15 @@ pub(crate) fn update_speeds(world: &mut World, uid: u32) {
 
 /// Walks character `uid` straight toward `there` until it is `short` units
 /// from it; the clients that know it are told where, as for a requested walk.
+/// At a wall it stands until there is a way. The vSRO server tried again about
+/// every 100 ms and told each try, a way and a halt [V capture, peer vSRO];
+/// this one says nothing until the character moves.
 pub(crate) fn approach(world: &mut World, uid: u32, there: Position, short: f32) {
-    let from = in_world(place(world, uid));
-    let goal = short_of(from, in_world(there), short);
-    let walk = Walk {
-        from,
-        to: goal,
-        goal,
-        speed: pace(world, uid),
-        steps: 0,
-    };
-    set_out(world, uid, walk);
+    let here = in_world(place(world, uid));
+    let walk = way(world, uid, short_of(here, in_world(there), short));
+    if walk.ends_at_a_wall() && span(walk.from, walk.to) < AT_A_WALL {
+        halt(world, uid);
+    } else {
+        set_out(world, uid, walk);
+    }
 }
