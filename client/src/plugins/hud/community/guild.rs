@@ -10,10 +10,9 @@
 //! What is still missing is inside those sections rather than a section of its
 //! own, and each piece is missing for a stated reason: the **GP gauge fill**
 //! stays at zero (the required-GP threshold is server-authoritative — see
-//! below), the roster's **Grade column** stays blank (the `0x3101` record
-//! carries no grade), and **four of the five command verbs** have no wire
-//! (only Join sends `0x70F3`; the rest would each need an invented value, per
-//! §Command's own note).
+//! below), and **four of the five command verbs** have no wire (only Join
+//! sends `0x70F3`; the rest would each need an invented value, per §Command's
+//! own note).
 //!
 //! Rects are page-local: the six community pages all share
 //! `ifcommunity.txt`'s `13,61,451,320`, and `community/ui.rs` already spawns
@@ -50,7 +49,7 @@ use crate::plugins::hud::inventory::ui::format_thousands;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 // --- §Create — page chrome, `ifguild.txt:4-63` (3 controls) -----------------
 
@@ -233,6 +232,10 @@ const SORT_CAP_RIGHT_DDJ: &str = "media://interface/guild/gil_shape.ddj";
 /// 170+44 = 214 vs 211 (−3), 211+52 = 263 vs 261 (−2). Those seams are how
 /// vanilla butts the header plates together, so they are reproduced verbatim
 /// rather than "corrected" to a clean tiling.
+///
+/// The third one is `UIIT_STT_GRADE` in the tree, which the English text data
+/// calls "Level", like the second. What its column shows is the position, so it
+/// is headed by that word here.
 const SORT_BUTTONS: [(f32, f32, &str, &str, &str); 4] = [
     (
         39.0,
@@ -252,8 +255,8 @@ const SORT_BUTTONS: [(f32, f32, &str, &str, &str); 4] = [
         211.0,
         52.0,
         "media://interface/guild/gil_subj_button04.ddj",
-        "UIIT_STT_GRADE",
-        "Grade",
+        "UIIT_STT_GUILD_POSITION",
+        "Position",
     ),
     (
         261.0,
@@ -282,7 +285,7 @@ const SLOT_NAME: (f32, f32, f32, f32) = (62.0, 7.0, 84.0, 14.0);
 /// `GDR_GMS_LEVEL` (`:53`, `160,7,26,14`, HAlign 1).
 const SLOT_LEVEL: (f32, f32, f32, f32) = (160.0, 7.0, 26.0, 14.0);
 /// `GDR_GMS_GRADE` (`:34`, `199,7,40,14`, HAlign 1).
-const SLOT_GRADE: (f32, f32, f32, f32) = (199.0, 7.0, 40.0, 14.0);
+const SLOT_POSITION: (f32, f32, f32, f32) = (199.0, 7.0, 40.0, 14.0);
 /// `GDR_GMS_DONATEDGP` (`:15`, `254,7,48,14`, HAlign 1).
 const SLOT_DONATED_GP: (f32, f32, f32, f32) = (254.0, 7.0, 48.0, 14.0);
 
@@ -298,13 +301,8 @@ pub struct GuildRosterCell {
 pub enum RosterColumn {
     Name,
     Level,
-    /// `UIIT_STT_GRADE`. **Deliberately blank**: the `0x3101` roster record
-    /// (`packets::agent::guild::GuildMember`) carries no grade/rank field —
-    /// it has the character level, the guild points, the permission bits and
-    /// the grant-name `nickname`, none of which *is* a grade. Filling this
-    /// from `nickname` or from the permission bits would be inventing the
-    /// column's meaning, so it renders empty until a capture names it.
-    Grade,
+    /// Master or member `[F OpenVSRO, e404152d5]`.
+    Position,
     DonatedGp,
 }
 
@@ -313,14 +311,24 @@ pub enum RosterColumn {
 pub struct GuildRosterOnline(pub usize);
 
 /// The per-row cells for a member, or the empty state past the roster's end.
-fn cell_text(column: RosterColumn, member: Option<&packets::agent::guild::GuildMember>) -> String {
+fn cell_text(
+    column: RosterColumn,
+    member: Option<&packets::agent::guild::GuildMember>,
+    ui_strings: &ClientUiStrings,
+) -> String {
     let Some(member) = member else {
         return String::new();
     };
     match column {
         RosterColumn::Name => member.name.clone(),
         RosterColumn::Level => member.level.to_string(),
-        RosterColumn::Grade => String::new(),
+        RosterColumn::Position => {
+            let (key, fallback) = match member.is_master() {
+                true => ("UIIT_STT_LEADER", "Master"),
+                false => ("UIIT_STT_GUILDSMAN", "Member"),
+            };
+            ui_strings.get_or(key, fallback).to_string()
+        }
         RosterColumn::DonatedGp => format_thousands(u64::from(member.guild_points)),
     }
 }
@@ -804,7 +812,7 @@ pub fn spawn_guild_page(
         for (column, rect) in [
             (RosterColumn::Name, SLOT_NAME),
             (RosterColumn::Level, SLOT_LEVEL),
-            (RosterColumn::Grade, SLOT_GRADE),
+            (RosterColumn::Position, SLOT_POSITION),
             (RosterColumn::DonatedGp, SLOT_DONATED_GP),
         ] {
             page.spawn((
@@ -973,6 +981,7 @@ pub fn spawn_guild_page(
 pub fn update_guild_roster(
     roster: Res<GuildRoster>,
     asset_server: Res<AssetServer>,
+    tables: Res<Tables>,
     mut cells: Query<(&GuildRosterCell, &mut Text)>,
     mut dots: Query<(&GuildRosterOnline, &mut Node, &mut ImageNode)>,
 ) {
@@ -985,7 +994,7 @@ pub fn update_guild_roster(
         .map(|data| data.members.as_slice())
         .unwrap_or(&[]);
     for (cell, mut text) in cells.iter_mut() {
-        let next = cell_text(cell.column, members.get(cell.row));
+        let next = cell_text(cell.column, members.get(cell.row), &tables.ui_strings);
         if text.0 != next {
             text.0 = next;
         }
@@ -1119,7 +1128,7 @@ pub(super) mod test {
             SLOT_RACE_MARK,
             SLOT_NAME,
             SLOT_LEVEL,
-            SLOT_GRADE,
+            SLOT_POSITION,
             SLOT_DONATED_GP,
         ] {
             assert!(
@@ -1136,22 +1145,22 @@ pub(super) mod test {
         assert_eq!(SLOT_DONATED_GP.0 + SLOT_DONATED_GP.2, 302.0);
     }
 
-    /// The roster cells bind the record, and the Grade column stays blank:
-    /// `GuildMember` carries no grade field, so filling it would be inventing
-    /// the column's meaning.
     #[test]
-    fn roster_cells_bind_the_member_record_and_leave_grade_blank() {
+    fn roster_cells_bind_the_member_record() {
         let members = record().members;
+        let ui_strings = ClientUiStrings::default();
+        let cell_text = |column, member| cell_text(column, member, &ui_strings);
         let grunt = members.first();
         assert_eq!(cell_text(RosterColumn::Name, grunt), "Grunt");
         assert_eq!(cell_text(RosterColumn::Level, grunt), "40");
+        assert_eq!(cell_text(RosterColumn::Position, grunt), "Member");
+        assert_eq!(cell_text(RosterColumn::Position, members.get(1)), "Master");
         assert_eq!(cell_text(RosterColumn::DonatedGp, grunt), "0");
-        assert_eq!(cell_text(RosterColumn::Grade, grunt), "");
         // past the roster's end every cell is empty, not a stale row
         for column in [
             RosterColumn::Name,
             RosterColumn::Level,
-            RosterColumn::Grade,
+            RosterColumn::Position,
             RosterColumn::DonatedGp,
         ] {
             assert_eq!(cell_text(column, None), "");
