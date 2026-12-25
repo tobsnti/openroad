@@ -140,8 +140,8 @@ pub struct Check {
     /// One line per listed file that is missing or changed; empty when the
     /// folder matches.
     pub differences: Vec<String>,
-    /// The files the manifest does not list. The server does not load them,
-    /// so they are worth a warning, not a refusal.
+    /// The files the manifest does not list, so nothing checks them and the
+    /// stamp leaves them out. The server reads those it knows by name.
     pub extra: Vec<String>,
 }
 

@@ -82,15 +82,16 @@ fn main() -> ExitCode {
 /// The textdata against the manifest next to it (C-BESCHLUSS E-06). A missing
 /// manifest is no data error, so a new installation still starts; the warning
 /// names the data stamp it leaves, which no data run counts as evidence. A
-/// file the manifest does not list is not loaded, so it only warns; a listed
-/// file that is missing or changed ends the server.
+/// file the manifest does not list only warns, so that exported tables can be
+/// tried out: the server reads them, and the stamp says nothing about them. A
+/// listed file that is missing or changed ends the server.
 fn check_manifest(dir: &Path) -> Result<(), String> {
     let shown = dir.display();
     let check = manifest::check(dir).map_err(|e| format!("OPENROAD_TEXTDATA_DIR {shown}: {e}"))?;
     if let Some(check) = &check {
         for file in &check.extra {
             eprintln!(
-                "manifest.json does not list {shown}/{file}: not loaded, data stamp unchanged"
+                "manifest.json does not list {shown}/{file}: unchecked, the data stamp leaves it out"
             );
         }
     }

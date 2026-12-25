@@ -387,7 +387,7 @@ fn a_textdata_file_the_manifest_does_not_match_ends_the_server() {
     let stderr = ended_in("changed", &bench_fixture(), Some(&textdata), &[]);
     assert!(stderr.contains("leveldata.txt: expected "), "{stderr}");
     // An unlisted file only warns, and Finder's `.DS_Store` is no data at all.
-    assert!(stderr.contains("/extra.txt: not loaded"), "{stderr}");
+    assert!(stderr.contains("/extra.txt: unchecked"), "{stderr}");
     assert!(!stderr.contains(".DS_Store"), "{stderr}");
     let _ = std::fs::remove_dir_all(root);
 }
