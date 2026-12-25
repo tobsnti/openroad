@@ -3,9 +3,11 @@ pub mod alchemy;
 pub mod barena;
 pub mod character_data;
 pub mod chat;
+pub mod consignment;
 pub(crate) mod cursor;
 pub mod entity_spawn;
 pub mod exchange;
+pub mod friend;
 pub mod guide;
 pub mod guild;
 pub mod guild_leadership;
@@ -15,8 +17,8 @@ pub mod guild_war;
 pub mod ingame;
 pub mod inventory;
 pub mod job;
+pub mod letter;
 pub mod lobby;
-pub mod mail;
 pub mod party;
 pub mod pet;
 pub mod quest;
@@ -41,7 +43,9 @@ pub mod prelude {
     pub use crate::agent::barena::*;
     pub use crate::agent::character_data::ClientSettingsSave;
     pub use crate::agent::chat::*;
+    pub use crate::agent::consignment::*;
     pub use crate::agent::exchange::*;
+    pub use crate::agent::friend::*;
     pub use crate::agent::guide::*;
     pub use crate::agent::guild::*;
     pub use crate::agent::guild_leadership::*;
@@ -51,8 +55,8 @@ pub mod prelude {
     pub use crate::agent::ingame::*;
     pub use crate::agent::inventory::*;
     pub use crate::agent::job::*;
+    pub use crate::agent::letter::*;
     pub use crate::agent::lobby::*;
-    pub use crate::agent::mail::*;
     pub use crate::agent::party::*;
     pub use crate::agent::pet::*;
     pub use crate::agent::quest::*;
@@ -158,6 +162,18 @@ pub fn describe_agent_auth_error(code: u8) -> &'static str {
         5 => "IP limit reached",
         _ => "unknown error",
     }
+}
+
+/// `packet` is written as `body`, and read from it.
+#[cfg(test)]
+pub(crate) fn both_ways<P>(packet: P, body: &'static [u8])
+where
+    P: TryFrom<Bytes, Error = SerializationError> + Into<Bytes>,
+    P: Clone + PartialEq + std::fmt::Debug,
+{
+    let body = Bytes::from_static(body);
+    assert_eq!(P::try_from(body.clone()).unwrap(), packet);
+    assert_eq!(Into::<Bytes>::into(packet), body);
 }
 
 #[cfg(test)]

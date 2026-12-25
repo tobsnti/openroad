@@ -267,18 +267,25 @@ that is left the store refuses the change set, and the server ends
 function is true for its `id`, as it is for the master of a guild
 (`server/src/features/guild/leave.rs`).
 
-## When a monster is hurt or killed
+A character need not be in the game to be found by its name: `World::character_named` gives its
+`id` until it is erased. The lobby goes by it, so that no name is given twice
+(`server/src/features/lobby/creation.rs`).
+
+## When a monster is hurt or killed, or a character dies
 
 A module that has something to do then registers a function.
 
 - `on_kill`: it gets the unique ids of the character whose hit killed it and of the monster.
   The monster is still in the world, and its `hurt_by` says who took how much of its HP. That
-  is how EXP is given (`server/src/features/progress/kill.rs`), how the monster drops gold
+  is how EXP is given (`server/src/features/progress/kill.rs`), how the monster drops its loot
   (`server/src/features/loot/drop.rs`) and how the next one of its nest comes
   (`server/src/features/monster/life.rs`). No order is promised between these functions. One
-  that needs an order notes the kill and acts at a later stage of the step, as the gold does.
+  that needs an order notes the kill and acts at a later stage of the step, as the loot does.
 - `on_hurt`: it gets the damage as well, once for all the hits of an attack that the monster
   survives. That is how a monster fights back (`server/src/features/monster/fight.rs`).
+- `on_death`: a blow killed the character whose unique id it gets. The character is still in the
+  world, and what it was at is over. That is how it may lose something from its bag
+  (`server/src/features/loot/loss.rs`).
 
 Who hunts together counts as one there. The party says who that is, with
 `r.hunters(hunters); // fn(&World, uid: u32) -> Option<Vec<u32>>`, and any module asks the world:
@@ -300,6 +307,21 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
 - Each module fills in fields of its own; no order is promised between them.
 - It is called for whoever comes near later. A client that sees the character already hears
   of a change from the module's own packets.
+
+## What a character's own client is told of it
+
+On its way into the world, at the login and after every teleport, the client of a character is
+sent its record (0x3013). `server/src/features/travel/loading.rs` writes what is stored with the
+character. A module that keeps more of it, such as whose whispers it does not hear, puts that in.
+`server/src/features/chat/blocked.rs`:
+
+```rust
+r.record(|extras| &mut extras.blocked_whispers, names); // fn(&World, character: u32) -> Vec<String>
+```
+
+- The first function names the field, the second gives what goes there. So each module fills in
+  its own field and no other.
+- `character` is the character's `id`. Its uid is not in the world yet.
 
 ## What a character rides
 

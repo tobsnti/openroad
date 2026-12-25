@@ -24,7 +24,7 @@ pub mod spawn;
 use bevy::prelude::*;
 
 use crate::assets::dof::format::{DofBlock, DofBlockObject};
-use crate::assets::dof::JMXVDOF;
+use crate::assets::dof::DofAsset;
 use crate::scenes::SceneState;
 use crate::GameState;
 
@@ -95,7 +95,7 @@ pub struct ActiveDungeon {
     pub region_id: u16,
     /// Root entity of the spawned interior (blocks are its children).
     pub root: Entity,
-    pub dof: Handle<JMXVDOF>,
+    pub dof: Handle<DofAsset>,
     /// Block index the player currently stands in (bbox resolve until the
     /// nav runtime provides a surface-accurate one).
     pub current_block: Option<usize>,

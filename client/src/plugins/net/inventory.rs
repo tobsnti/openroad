@@ -585,7 +585,7 @@ mod test {
 
     /// Itemdata declaring one stackable ref, so the merge path can engage.
     fn stackable(ref_id: i32, max_stack: u32) -> crate::plugins::textdata::ClientItemData {
-        use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
+        use crate::assets::textdata::itemdata::ItemData;
         let mut fields = vec![String::from("0"); 161];
         fields[57] = max_stack.to_string(); // ItemdataFields::MaxStack
         crate::plugins::textdata::ClientItemData::from_data(ItemData(

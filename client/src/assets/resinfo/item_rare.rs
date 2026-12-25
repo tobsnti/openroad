@@ -10,8 +10,9 @@ use bevy::asset::io::Reader;
 use bevy::asset::{Asset, AssetLoader, LoadContext};
 use bevy::prelude::TypePath;
 
-use crate::assets::textdata::decode::decode_textdata;
 use std::collections::HashMap;
+
+use sro_textdata::{decode_textdata, LoadError, Row, Table};
 
 /// The aura attached to one rare item when equipped.
 #[derive(Clone, Debug)]
@@ -51,7 +52,9 @@ impl AssetLoader for ItemRareLoader {
     ) -> Result<Self::Asset, Self::Error> {
         let mut buf = Vec::new();
         reader.read_to_end(&mut buf).await?;
-        Ok(ItemRareTable(parse_table(&buf)))
+        Ok(ItemRareTable(
+            parse_table(&buf).map_err(std::io::Error::other)?,
+        ))
     }
 
     fn extensions(&self) -> &[&str] {
@@ -61,51 +64,49 @@ impl AssetLoader for ItemRareLoader {
     }
 }
 
-/// Parse `itemoptionefp.txt` into `item codename -> effects`.
-///
-/// CP949, not Latin-1: the file carries Korean in its `//` header comment.
-/// `decode_textdata` picks the encoding by BOM and falls back to CP949, which
-/// decodes plain ASCII unchanged.
-///
-/// The `//` header row is filtered explicitly: it has 8 columns, so the arity
-/// check below let it through and it landed in the table keyed
-/// `"//Item Code Name"`.
-fn parse_table(bytes: &[u8]) -> HashMap<String, Vec<RareEffect>> {
-    let text = decode_textdata(bytes);
+/// A row of `itemoptionefp.txt` (8 columns) or `ItemRare.txt` (5, no
+/// enhancement level): code, particle, scale percent, bone, offset, level.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["itemoptionefp.txt", "itemrare.txt"], columns = 8)]
+pub struct RareEffectRow {
+    pub code: String,
+    pub effect: String,
+    pub scale: f32,
+    pub bone: String,
+    #[row(skip = 1)]
+    pub min_opt: Option<u8>,
+}
+
+/// Parse `itemoptionefp.txt` or `ItemRare.txt` into `item codename ->
+/// effects`. CP949, not Latin-1: the files carry Korean in their `//` header
+/// comment.
+fn parse_table(bytes: &[u8]) -> Result<HashMap<String, Vec<RareEffect>>, LoadError> {
     let mut table: HashMap<String, Vec<RareEffect>> = HashMap::new();
-    for line in text.lines() {
-        if line.trim_start().starts_with("//") {
-            continue;
-        }
-        let cols: Vec<&str> = line.split('\t').collect();
-        if cols.len() < 4 {
-            continue;
-        }
-        let scale = cols[2].trim().parse::<f32>().unwrap_or(100.0) / 100.0;
+    for row in Table::<RareEffectRow>::parse(&decode_textdata(bytes))?.into_rows() {
         table
-            .entry(cols[0].trim().to_string())
+            .entry(row.code.trim().to_string())
             .or_default()
             .push(RareEffect {
-                effect: format!("particles://{}", cols[1].trim().replace('\\', "/")),
-                scale,
-                bone: cols[3].trim().to_string(),
-                min_opt: cols.get(5).and_then(|c| c.trim().parse().ok()),
+                effect: format!("particles://{}", row.effect.trim().replace('\\', "/")),
+                scale: row.scale / 100.0,
+                bone: row.bone.trim().to_string(),
+                min_opt: row.min_opt,
             });
     }
-    table
+    Ok(table)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The `//` header row has 8 columns, so the `cols.len() < 4` guard let it
-    /// through and it was inserted keyed "//Item Code Name" (#296).
+    /// The `//` header row has 8 columns and was once inserted keyed
+    /// "//Item Code Name" (#296).
     #[test]
     fn the_header_comment_row_is_not_data() {
         let text = "//Item Code Name\tEffect\tScale\tBone\tx\tMinOpt\ty\tz\r\n\
                     ITEM_A\tres\\fx\\a.efp\t150\tBip01\t0\t3\r\n";
-        let table = parse_table(text.as_bytes());
+        let table = parse_table(text.as_bytes()).unwrap();
         assert!(
             !table.keys().any(|k| k.starts_with("//")),
             "header leaked in"
@@ -126,7 +127,7 @@ mod tests {
         let mut cp949 = b"//".to_vec();
         cp949.extend_from_slice(&[0xC7, 0xD1, 0xB1, 0xB9]); // "\ud55c\uad6d"
         cp949.extend_from_slice(b"\r\nITEM_B\tres\\b.efp\t100\tBip01\r\n");
-        let table = parse_table(&cp949);
+        let table = parse_table(&cp949).unwrap();
         assert_eq!(table.len(), 1);
         assert!(table.contains_key("ITEM_B"));
 
@@ -137,7 +138,7 @@ mod tests {
         for u in utf16 {
             bytes.extend_from_slice(&u.to_le_bytes());
         }
-        let table = parse_table(&bytes);
+        let table = parse_table(&bytes).unwrap();
         assert!(
             table.contains_key("ITEM_C"),
             "BOM-prefixed UTF-16LE decodes"

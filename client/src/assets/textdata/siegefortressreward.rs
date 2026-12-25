@@ -40,6 +40,9 @@
 
 use std::collections::BTreeMap;
 
+use sro_textdata::siegefortress::FortressRewardRow;
+use sro_textdata::{LoadError, Table};
+
 use crate::util::region;
 
 /// One row of `siegefortressreward.txt`.
@@ -74,40 +77,27 @@ impl FortressReward {
 pub struct FortressRewardTable(pub BTreeMap<String, FortressReward>);
 
 impl FortressRewardTable {
-    pub fn parse(content: &str) -> Self {
-        FortressRewardTable(
-            content
-                .lines()
-                .filter_map(parse_row)
-                .map(|r| (r.codename.clone(), r))
-                .collect(),
-        )
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
+        let rows = Table::<FortressRewardRow>::parse(content)?.into_rows();
+        let rows = rows.into_iter().map(|row| {
+            let city = row.city_region_key.trim();
+            let reward = FortressReward {
+                codename: row.codename.trim().to_owned(),
+                // `xxx` is this corpus's written "no value"; it is not a key.
+                city_region_key: (city != "xxx" && !city.is_empty()).then(|| city.to_owned()),
+                region_x: row.region_x,
+                region_y: row.region_y,
+                pos_x: row.pos_x,
+                pos_y: row.pos_y,
+            };
+            (reward.codename.clone(), reward)
+        });
+        Ok(FortressRewardTable(rows.collect()))
     }
 
     pub fn get(&self, codename: &str) -> Option<&FortressReward> {
         self.0.get(codename)
     }
-}
-
-fn parse_row(line: &str) -> Option<FortressReward> {
-    let line = line.trim_start_matches('\u{feff}');
-    if line.starts_with("//") {
-        return None;
-    }
-    let c: Vec<&str> = line.trim_end().split('\t').collect();
-    if c.len() < 7 || c[0].trim() != "1" {
-        return None;
-    }
-    let city = c[2].trim();
-    Some(FortressReward {
-        codename: c[1].trim().to_string(),
-        // `xxx` is this corpus's written "no value"; it is not a key.
-        city_region_key: (city != "xxx" && !city.is_empty()).then(|| city.to_string()),
-        region_x: c[3].trim().parse().ok()?,
-        region_y: c[4].trim().parse().ok()?,
-        pos_x: c[5].trim().parse().ok()?,
-        pos_y: c[6].trim().parse().ok()?,
-    })
 }
 
 #[cfg(test)]
@@ -116,7 +106,7 @@ mod tests {
 
     /// The file verbatim, both comment lines included — the second one is the
     /// column naming this module leans on.
-    const ROWS: &str = "\u{feff}//\tfortress codename (Korean)\n\
+    const ROWS: &str = "//\tfortress codename (Korean)\n\
          // Service\tFortressCodeName\tDependentCityRegionCodeName\tRGx\tRGy\tPosX\tPosY\n\
          1\tFORTRESS_HOTAN\tRN_OA_OASISKINGDOM\t135\t96\t6\t28\n\
          1\tFORTRESS_BIJEOKDAN\txxx\t163\t91\t9\t17\n\
@@ -124,7 +114,7 @@ mod tests {
 
     #[test]
     fn the_three_rows_parse_and_both_headers_are_skipped() {
-        let table = FortressRewardTable::parse(ROWS);
+        let table = FortressRewardTable::parse(ROWS).unwrap();
         assert_eq!(table.0.len(), 3);
         let jangan = table.get("FORTRESS_JANGAN").expect("Jangan");
         assert_eq!(jangan.city_region_key.as_deref(), Some("RN_CH_JANGAN"));
@@ -136,7 +126,7 @@ mod tests {
     /// lookup on it would miss in every string table.
     #[test]
     fn an_unset_city_key_is_none_not_the_literal_xxx() {
-        let table = FortressRewardTable::parse(ROWS);
+        let table = FortressRewardTable::parse(ROWS).unwrap();
         assert_eq!(
             table.get("FORTRESS_BIJEOKDAN").unwrap().city_region_key,
             None
@@ -150,7 +140,7 @@ mod tests {
     /// crest x 135.
     #[test]
     fn the_crest_region_agrees_with_the_world_maps_own_city_rects() {
-        let table = FortressRewardTable::parse(ROWS);
+        let table = FortressRewardTable::parse(ROWS).unwrap();
         let jangan = table.get("FORTRESS_JANGAN").unwrap();
         assert_eq!(jangan.region_id(), region::region_id(168, 91));
         assert!((166..=170).contains(&jangan.region_x));
@@ -160,11 +150,13 @@ mod tests {
         assert!((134..=136).contains(&hotan.region_x));
     }
 
-    /// A short row and a row from another service are skipped rather than
-    /// half-parsed — the next client version is the likely source of both.
+    /// A row out of service is skipped; a short row is an error, not half a
+    /// fortress.
     #[test]
-    fn short_and_foreign_rows_are_skipped() {
-        let mixed = format!("{ROWS}\n0\tFORTRESS_X\txxx\t1\t1\t1\t1\n1\tFORTRESS_SHORT\txxx\t1");
-        assert_eq!(FortressRewardTable::parse(&mixed).0.len(), 3);
+    fn out_of_service_rows_are_skipped_and_short_rows_are_errors() {
+        let off = format!("{ROWS}\n0\tFORTRESS_X\txxx\t1\t1\t1\t1");
+        assert_eq!(FortressRewardTable::parse(&off).unwrap().0.len(), 3);
+        let short = format!("{ROWS}\n1\tFORTRESS_SHORT\txxx\t1");
+        assert!(FortressRewardTable::parse(&short).is_err());
     }
 }

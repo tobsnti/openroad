@@ -7,6 +7,7 @@ pub(crate) mod scene;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use packets::agent::character_data::{parse_character_info, ParsedCharacterInfo};
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnedEntity};
 use packets::agent::ingame::PartyInviteRequest;
 use packets::agent::party::PartyCreationRequest;
@@ -251,6 +252,14 @@ pub(crate) fn send(world: &mut World, session: SessionId, packet: impl Into<Pack
 pub(crate) fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let frames = world.take_frames(session).into_iter();
     frames.map(|f| (f.opcode, f.body.to_vec())).collect()
+}
+
+/// The character's own record (0x3013) in `sent` as its client reads it, whole.
+pub(crate) fn own_record(world: &World, sent: &[(u16, Vec<u8>)]) -> ParsedCharacterInfo {
+    let (_, body) = sent.iter().find(|f| f.0 == 0x3013).expect("a record");
+    let info = parse_character_info(body, None, world.refdata().items());
+    assert!(info.fully_parsed, "failed at {:?}", info.failed_stage);
+    info
 }
 
 /// The frame `packet` travels in.

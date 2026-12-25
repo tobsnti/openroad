@@ -217,14 +217,13 @@ Small S→C pushes decoded from a live vSRO 1.188 world-join capture
 (`docs/net-captured-opcodes.md`, PR #179). Typed so the fan-out exists;
 client-side handling lands per-epic — `0x3153` has it since the silk balance
 landed (`client/src/plugins/net/silk.rs`). `0x3153`/`0x3809` bodies are
-capture-verified; `0x3305`/`0x3077` were captured empty, so their list-entry
-shapes are unverified (see the struct docs in `agent/ingame.rs`).
+capture-verified; `0x3077` was captured empty, so its list-entry shapes are
+unverified (see the struct docs in `agent/ingame.rs`).
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x3153` | SilkUpdate | S→C | wired | account silks `{own, gift, point}` (u32×3); capture-verified; kept in `net::silk::SilkBalance` and reported as a chat line when it changes. The original's surface is the mall's My-Info pane (`resinfo/ifitemmallmyinfo.txt:120,139,158`); that window waits on a purchase opcode, which is [U] |
 | `0x3809` | WeatherUpdate | S→C | experimental | `{weather_type, intensity}` (u8×2); EP-27 (environment/weather) |
-| `0x3305` | FriendListInfo | S→C | wired | friend roster; captured empty; EP-32 / #154 (social) |
 | `0x3077` | CharacterFinished | S→C | wired | join-time cooldown replay (item + skill lists); captured empty; EP-07 |
 
 ## Invites & petitions
@@ -305,6 +304,8 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0xB025` | ChatResponse | S→C | wired | the refusals [F OpenVSRO, e404152d5]: 3 no character of that very name is in the game, `0x2007` an empty whisper, 5 no stall, `0x200A` no party, `0x200B` no guild, `0x200D` silenced (`0x302D`) |
 | `0x3026` | ChatUpdate | S→C | wired |  |
 | `0x302D` | ChatRestriction | S→C | wired | `{10}` in place of the `0xB025` for the fourth line within 4 s or the sixth within 10 s in the local channel; nothing more is heard there for these 10 s [F OpenVSRO, e404152d5]. In no capture |
+| `0x730D` | WhisperBlockRequest | C→S | wired | `1` and a name to hear no more whispers from that character, `2` to hear them again. The original client's `{1, "Testmate"}` is captured (2026-09-29) |
+| `0xB30D` | WhisperBlockResponse | S→C | wired | the action, then `0` and the name, or why not [F OpenVSRO, e404152d5]: 1 the name is on the list, 2 it is the character's own or, to unblock, not on the list, 3 the list is full (20 names), 4 anything else. The whole list comes in `0x3013` alone |
 
 ## Inventory & equipment
 
@@ -588,7 +589,7 @@ inventory of the rest (`0x70E2`/`0xB0E2` have the same shapes but an unknown act
 | `0x70E6` | JobNpcRequest | C→S | wired | one `u32`, captured twice (`00000000`, `57010000`); the same four bytes are the whole body of the selection request `0x7045`, and 343 resolves through `0x3019` to an NPC's `unique_id` (ref 2037). What it asks of the NPC is `[U]` — both captures were refused |
 | `0xB0E6` | JobNpcResponse | S→C | wired | `u8 result` + `u16` code on the error arm; both captured frames are `02 03 00`, 43–51 ms after their request. Code 3 is **not** "no target" (a real NPC's gid got it too) and the success tail is unknown, so nothing is decoded past the code |
 
-## Mail/memo + consignment (wire only — no consumer yet, see EP-17)
+## Consignment (wire only — no consumer yet, see EP-17)
 
 Spec-derived; **no `packet_dump/` sample exists for any of them**, so all are
 `experimental`. Byte layouts, per-field [V]/[S]/[U] tags and the resolving capture
@@ -600,14 +601,48 @@ for each unknown: .
 | `0xB50E` | ConsignmentListResponse | S→C | experimental | the answer to `0x750E`; 41-byte rows in the original client's reading order, field meanings open; the vSRO server answered both captured requests with `01 00` |
 | `0xB508` | ConsignmentRegisterResponse | S→C | experimental | fixed 30-byte listing rows; `result == 2` carries a u16 error code |
 | `0xB509` | ConsignmentUnregisterResponse | S→C | experimental | records are variable-length and itemdata-dependent, so the list stays raw behind a resolver-taking accessor |
-| `0x7309` | MailSendRequest | C→S | wired | receiver + message, two `u16`-length strings and nothing after them — the original's builder and its one captured send (2026-09-29, 43 B) |
 
-Deliberately **not** wired — all three bodies are entirely unverified, so a layout
-would have to be invented: `0xB309 SERVER_MAIL_SEND_RESPONSE` (declared in the
-original's opcode enum but it has no parser and no dispatch case at all),
-`0x7508 CLIENT_CONSIGNMENT_REGISTER_REQUEST` and `0x7509
+Deliberately **not** wired — both bodies are entirely unverified, so a layout
+would have to be invented: `0x7508 CLIENT_CONSIGNMENT_REGISTER_REQUEST` and `0x7509
 CLIENT_CONSIGNMENT_UNREGISTER_REQUEST` (enum-only, no builder). They need
-`packet_dump/0xb309.log`, `0x7508.log` and `0x7509.log` respectively.
+`packet_dump/0x7508.log` and `0x7509.log` respectively.
+
+## Friends (`packets/src/agent/friend.rs`)
+
+`0x3305` is captured, 239 times and every time empty. Its entry is as the
+original client reads it. Two sends of `0x7302` by the original client are
+captured (2026-09-29, 10 and 15 B). The meanings and all other bodies are
+`[F OpenVSRO, e404152d5]`. A character goes by its id in the server's database.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x3305` | FriendListInfo | S→C | wired | all friends, at every entry into the world: id, name, reference row, and `0` for in the game or `1` for not |
+| `0x7302` | FriendAddRequest | C→S | wired | ask the character of this name |
+| `0x7302` | FriendQuestion | S→C | wired | the question as the asked one gets it: its number, the asker's JID and the asker's name. S→C in the 0x7xxx range, from the original client's handler |
+| `0x3303` | FriendAnswerRequest | C→S | wired | the question's two numbers and the answer: `1` yes, `0` no. C→S in the 0x3xxx range, from the original client's builder |
+| `0xB302` | FriendAddResponse | S→C | wired | `2` and a `u16` code. With `0x640B` the question ended without a yes, which both hear: how (`0` refused, `2` no answer in time) and the name of who was asked. After a yes both hear `0x3B07` instead |
+| `0x3B07` | FriendUpdate | S→C | wired | by its kind: `2` a new friend, `3` one less, `4` one came or left. Of letters: `8` a new one, with its sender, the sender's reference row and the date, and `9` once at the login, how many are not read yet; none is sent if all are |
+| `0x7304` | FriendRemoveRequest | C→S | wired | part with a friend, by its id |
+| `0xB304` | FriendRemoveResponse | S→C | wired | `1` and the id, after the `0x3B07` that both hear, or `2` and a `u16` code |
+
+## Letters (`packets/src/agent/letter.rs`)
+
+The original client is captured asking for the list (`0x730B`, empty) and
+sending one letter (`0x7309`, 2026-09-29, 43 B). No answer is captured: they and
+all meanings are `[F OpenVSRO, e404152d5]`. A letter goes by its place in the
+server's list, from 0, the newest last. A character has at most 20. To the
+members of a guild or a union goes `0x730C`, which is not modelled yet.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x730B` | LetterListRequest | C→S | wired | empty. The original client asks once, when it first shows its page of letters |
+| `0xB30B` | LetterListResponse | S→C | wired | `1` and the letters without their texts: sender, the sender's reference row, date, and `1` for read or `0` for not. Or `2` and a `u16` code |
+| `0x7308` | LetterReadRequest | C→S | wired | the letter's place. It counts as read from then on |
+| `0xB308` | LetterReadResponse | S→C | wired | `1`, the place and the text, or `2` and a `u16` code: `0x6411` for a place past the 20, `0x6412` for one without a letter |
+| `0x730A` | LetterDeleteRequest | C→S | wired | the letter's place. The ones behind it move up |
+| `0xB30A` | LetterDeleteResponse | S→C | wired | `1` and the place, or `2` and a `u16` code, as in `0xB308` |
+| `0x7309` | LetterSendRequest | C→S | wired | the receiver's name and the text |
+| `0xB309` | LetterSendResponse | S→C | wired | `1`, or `2` and a `u16` code: `3` without a receiver, `0x6410` without a text or for one of more than 1000 bytes, `0x640D` for a receiver there is not, `0x6414` for one who has 20 letters |
 
 ## Pet / COS (consumed by `client/src/plugins/cos/`, EP-19 #101)
 
@@ -680,8 +715,6 @@ Major subsystems with **no** opcodes wired yet. These are the coverage frontier:
 - **Storage** — EP-17 (player exchange is wired above; own-side staging still missing)
 - **Quest** — EP-21
 - **Alchemy** (elixir/stone fusion) — P4/P5
-- **Friends / block list** — the join-time roster push `0x3305` is wired
-  (experimental, empty-capture only); the request/manage path is still later
 - **Item cooldown replay** — `0x3077` CharacterFinished is wired (experimental,
   empty-capture only); its entry shape needs a capture with active cooldowns.
   (Item use `0x704C`/`0xB04C` itself is now wired — see Inventory & equipment.)

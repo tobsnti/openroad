@@ -42,7 +42,7 @@ use crate::plugins::hud::art::art_path;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 
-use crate::assets::twodt::{Jmxv2dtType, JMXV2DT};
+use crate::assets::twodt::{EntryExt, Jmxv2dtType, TwoDtAsset, JMXV2DT};
 use crate::assets::FontAssets;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::scenes::SceneState;
@@ -66,8 +66,8 @@ const SCORE_FONT: f32 = 12.0;
 
 #[derive(Resource)]
 struct ArenaBoardDescriptors {
-    rank: Handle<JMXV2DT>,
-    score: Handle<JMXV2DT>,
+    rank: Handle<TwoDtAsset>,
+    score: Handle<TwoDtAsset>,
 }
 
 #[derive(Component)]
@@ -146,7 +146,7 @@ fn rebuild_board(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    descriptors: Res<Assets<JMXV2DT>>,
+    descriptors: Res<Assets<TwoDtAsset>>,
     handles: Option<Res<ArenaBoardDescriptors>>,
     state: Res<ArenaState>,
     boards: Query<Entity, With<ArenaBoard>>,

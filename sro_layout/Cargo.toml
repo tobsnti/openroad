@@ -1,0 +1,19 @@
+[package]
+name = "sro_layout"
+version.workspace = true
+publish = false
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The UI layout files of the game (resinfo), read into one tree, without Bevy."
+license.workspace = true
+
+[dependencies]
+lazy_static = "1.4"
+num_enum = "0.7.3"
+regex = "1.10"
+sro_textdata = { path = "../sro_textdata" }
+thiserror = { workspace = true }
+# The crate behind Bevy's log macros, so the client's log shows the parser's lines.
+tracing = "0.1"

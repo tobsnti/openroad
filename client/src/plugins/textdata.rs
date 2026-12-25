@@ -525,7 +525,7 @@ impl ClientUiStrings {
     #[cfg(test)]
     pub(crate) fn from_tsv(content: &str) -> Self {
         Self(Some(
-            crate::assets::textdata::uisystem::UiSystemText::parse(content),
+            crate::assets::textdata::uisystem::UiSystemText::parse(content).unwrap(),
         ))
     }
 
@@ -1329,7 +1329,7 @@ mod tests {
 
     fn strings() -> ClientUiStrings {
         ClientUiStrings(Some(
-            crate::assets::textdata::uisystem::UiSystemText::parse(TEXTUISYSTEM_ROWS),
+            crate::assets::textdata::uisystem::UiSystemText::parse(TEXTUISYSTEM_ROWS).unwrap(),
         ))
     }
 
@@ -1431,7 +1431,7 @@ mod tests {
         assert!(empty.first(&click).is_none());
         assert!(empty.sounds(&click).is_empty());
 
-        let loaded = ClientEffectSounds(Some(EffectSoundTable::parse(EFFECTSOUND_ROWS)));
+        let loaded = ClientEffectSounds(Some(EffectSoundTable::parse(EFFECTSOUND_ROWS).unwrap()));
         let row = loaded.first(&click).expect("UI/SND_BUTTON_CLICK");
         assert_eq!(row.asset_path(), "data://prim/snd/ui/uibutton_a.wav");
         assert_eq!(row.gain(), 0.8);
@@ -1446,10 +1446,15 @@ mod tests {
     /// on both; the hit-ratio stone is the one the classes separate.
     #[test]
     fn a_stone_and_a_target_decide_fusion_from_their_own_rows() {
-        let assign = ClientMagicOptionAssign::from_table(MagicOptionAssign::parse(
-            "1\t0\t6\t2\tMATTR_STR\tMATTR_HR\tMATTR_REPAIR\txxx\txxx\n\
-             1\t0\t1\t1\tMATTR_STR\tMATTR_HP\tMATTR_MP\txxx\txxx\n",
-        ));
+        // 26 attribute slots: the rows' own three, padded with `xxx`.
+        let pad = "\txxx".repeat(23);
+        let assign = ClientMagicOptionAssign::from_table(
+            MagicOptionAssign::parse(&format!(
+                "1\t0\t6\t2\tMATTR_STR\tMATTR_HR\tMATTR_REPAIR{pad}\n\
+                 1\t0\t1\t1\tMATTR_STR\tMATTR_HP\tMATTR_MP{pad}\n",
+            ))
+            .unwrap(),
+        );
         let item = |tid3: &str, tid4: &str, desc: &str| {
             let mut row = vec![String::from("0"); 161];
             row[9] = "3".to_string();

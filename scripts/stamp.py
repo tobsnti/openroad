@@ -17,6 +17,7 @@ Run: `python3 scripts/stamp.py [--manifest FILE] [--pk2 HEX] [--tests LIST]
 import argparse
 import datetime
 import hashlib
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -25,7 +26,24 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def short_hash_of_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()[:8]
+    """`fehlt` for a manifest that is not there: the server then runs on
+    unchecked data, and a stamp saying so counts as no evidence (E-11)."""
+    if not path.is_file():
+        return "fehlt"
+    n = unlisted(path)
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:8] + (f"+ungelistet:{n}" if n else "")
+
+
+def unlisted(manifest: Path) -> int:
+    """How many files the data folder has that its manifest does not list: the server reads those it knows, so a stamp
+    with them counts as no evidence either. The folder is the one next to the manifest that has the first listed file;
+    names beginning with `.` are no data (`sro_textdata::manifest`)."""
+    listed = json.loads(manifest.read_text()).get("files", {})
+    for folder in manifest.parent.iterdir():
+        if listed and (folder / min(listed)).is_file():
+            found = (p.relative_to(folder) for p in folder.rglob("*") if p.is_file())
+            return sum(p.as_posix() not in listed and not any(part.startswith(".") for part in p.parts) for p in found)
+    return 0
 
 
 def stamp(date: str, commit: str, manifest=None, pk2=None, tests=None, korpus=None,

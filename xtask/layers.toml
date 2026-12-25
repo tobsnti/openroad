@@ -43,7 +43,6 @@ bevy_frei = true
 name = "sro_layout"
 ebene = 1
 bevy_frei = true
-soon = true
 
 [[crate]]
 name = "sro_ui"

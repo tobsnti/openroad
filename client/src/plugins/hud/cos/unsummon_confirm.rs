@@ -315,6 +315,7 @@ mod test {
 
     use super::*;
     use crate::assets::resinfo::interface_text::loader::InterfaceTextLoader;
+    use crate::assets::resinfo::interface_text::InterfaceTextAsset;
     use crate::plugins::cos::CosStatus;
     use crate::plugins::hud::modal_dialog::modal_interior;
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
@@ -374,7 +375,7 @@ mod test {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<Image>()
-        .init_asset::<InterfaceText>()
+        .init_asset::<InterfaceTextAsset>()
         .init_asset_loader::<InterfaceTextLoader>()
         .init_resource::<ClientUiStrings>()
         .insert_resource(FontAssets {
@@ -393,7 +394,7 @@ mod test {
             app.update();
             let server = app.world().resource::<AssetServer>();
             let state = server
-                .get_handle::<InterfaceText>(RESINFO)
+                .get_handle::<InterfaceTextAsset>(RESINFO)
                 .map(|file| server.load_state(&file));
             if matches!(state, Some(LoadState::Loaded | LoadState::Failed(_))) {
                 return (app, system);

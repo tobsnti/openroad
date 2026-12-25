@@ -19,8 +19,6 @@ use packets::agent::ingame::{
 use packets::region::is_dungeon;
 use packets::Packet;
 
-use crate::monster::Monster;
-use crate::nest::Tactics;
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::tick::{Stage, AI_STEPS, STEPS_PER_SECOND};
@@ -98,39 +96,32 @@ fn characters_in(characters: &[(u16, u32)], region: u16) -> impl Iterator<Item =
     here.map(|(_, uid)| *uid)
 }
 
-/// How `monster` behaves: as its nest says.
-fn tactics(world: &World, monster: &Monster) -> Tactics {
-    let nest = monster.nest.map(|at| world.refdata().nests[at].tactics);
-    nest.unwrap_or_default()
-}
-
 /// Monster `uid` sets out for `to`, running or walking, if its row has a speed
 /// for it and it does not stand in a dungeon. When that is not how it went
 /// last, who sees it is told its speeds (0x30D0) and then its gait (0x30BF)
 /// (240 runs) [V capture, peer vSRO]. Returns how many steps the way takes, 0 if
 /// it does not go.
 fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
-    let monster = world.monster(uid);
-    let monster = monster.filter(|m| !is_dungeon(m.position.region));
-    let Some(row) = monster.and_then(|m| world.refdata().monster(m.ref_id)) else {
+    let monster = world.monster_mut(uid);
+    let Some(monster) = monster.filter(|m| !is_dungeon(m.position.region)) else {
         return 0;
     };
+    let data = monster.data;
     let (speed, gait) = if running {
-        (row.run_speed, MOTION_STATE_RUN)
+        (data.run_speed, MOTION_STATE_RUN)
     } else {
-        (row.walk_speed, MOTION_STATE_WALK)
+        (data.walk_speed, MOTION_STATE_WALK)
     };
     if speed <= 0.0 {
         return 0;
     }
-    let monster = world.monster_mut(uid).expect("looked up above");
     let way = span(in_world(monster.position), to);
     if monster.running != running {
         monster.running = running;
         let speeds = EntitySpeedUpdate {
             unique_id: uid,
-            walk_speed: row.walk_speed,
-            run_speed: row.run_speed,
+            walk_speed: data.walk_speed,
+            run_speed: data.run_speed,
         };
         let gait = EntityStateUpdate {
             unique_id: uid,

@@ -62,17 +62,17 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
         skill,
         instance: world.next_action(),
     };
-    let (kind, dealt, counted) = if skill.casting_ms == 0 {
+    let (kind, dealt, counted) = if skill.cast.casting_ms == 0 {
         hits(world, &blow)
     } else {
-        let at = world.steps() + steps(skill.casting_ms);
+        let at = world.steps() + steps(skill.cast.casting_ms);
         let landing = &mut world.state_mut::<Blows>().landing;
         landing.entry(at).or_default().push(blow);
         (ActionKind::None, 0, Hits::default())
     };
     let update = ObjectActionUpdate::Success {
         unknown: SWING_WORD,
-        skill_id: skill.skill,
+        skill_id: skill.cast.skill,
         source: by,
         instance: blow.instance,
         target: blow.takes,
@@ -80,7 +80,7 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
     };
     let both = seeing_both(world, target, by);
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
-    if skill.casting_ms == 0 {
+    if skill.cast.casting_ms == 0 {
         hurt(world, target, dealt, counted);
     }
 }
@@ -119,9 +119,7 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
         ..
     } = blow;
     let monster = world.monster(by).expect("who strikes is there");
-    let row = world.refdata().monster(monster.ref_id);
-    let row = row.expect("a placed monster has its row");
-    let hitter = damage::monster_hitter(&row, &skill);
+    let hitter = damage::monster_hitter(&monster.data, &skill);
     let player = world.player(target).expect("it is there to be hit");
     let (guard, mut hp) = match world.mount(target) {
         Some(mount) => {
@@ -129,16 +127,17 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
             (Guard::from(row.expect("a mount has its row")), mount.hp)
         }
         None => {
-            let guard = damage::guard(&player.character, &skill, world.refdata());
+            let boosts = world.boosts(target);
+            let guard = damage::guard(&player.character, &boosts, &skill, world.refdata());
             (guard, player.character.hp)
         }
     };
     let dice = &world.state::<Blows>().dice;
-    let dice = dice.get(&by).and_then(|dice| dice.get(&skill.skill));
+    let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
     let mut dice = dice.copied().unwrap_or_default();
     let (hits, dealt) = damage::roll(&hitter, &guard, &skill, &mut hp, &mut dice, world.chance());
     let all = &mut world.state_mut::<Blows>().dice;
-    all.entry(by).or_default().insert(skill.skill, dice);
+    all.entry(by).or_default().insert(skill.cast.skill, dice);
     match world.mount_mut(target) {
         Some(mount) => mount.hp = hp,
         None => world.player_mut(target).expect("it was hit").character.hp = hp,
@@ -159,8 +158,9 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
 /// even if they dealt none [F OpenVSRO, e404152d5], and is in a fight; what it
 /// wears may lose a point, then its client, and no other, is told its HP
 /// (0x3057), or it dies (3 of 3) [V capture, peer vSRO], which costs it EXP
-/// ([`penalty`]). That it is told so before its death is [U]; both came in the
-/// same millisecond (3 of 3).
+/// ([`penalty`]) and is told to the modules ([`Registrar::on_death`]). That it
+/// is told of the EXP before its death is [U]; both came in the same
+/// millisecond (3 of 3).
 ///
 /// In the saddle it is in the fight too [U], but they cost the mount HP: without
 /// any left that is gone, and its rider on foot [F OpenVSRO, 3fd41c714].
@@ -184,6 +184,7 @@ fn hurt(world: &mut World, uid: u32, dealt: u32, counted: Hits) {
     if hp == 0 {
         penalty::lose(world, uid);
         death::kill(world, uid);
+        world.died(uid);
         return;
     }
     let bars = EntityBarsUpdate {

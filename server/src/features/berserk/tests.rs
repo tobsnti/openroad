@@ -1,6 +1,5 @@
 //! Berserk in-process: the points, the minute they buy, and what ends it.
 
-use packets::agent::character_data::parse_character_info;
 use packets::agent::entity_spawn::parse_single_spawn;
 use packets::agent::ingame::{
     ActionKind, CharacterPointsUpdate, DamageValue, EntitySpeedUpdate, HitEffect,
@@ -12,7 +11,7 @@ use super::points::{Gauge, Points};
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{arena, armed, attack, over};
 use crate::features::testing::{
-    character, frames, loading, on_store, send, shard, steps, teleport, wire, REGION,
+    character, frames, loading, on_store, own_record, send, shard, steps, teleport, wire, REGION,
 };
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
@@ -266,10 +265,8 @@ fn a_leaving_ends_it() {
 fn stored(world: &mut World) -> u8 {
     let mut world = on_store(world.take_store(), arena(""), |_| {});
     let hero = loading(&mut world, "Hero");
-    let mut sent = frames(&mut world, hero).into_iter();
-    let record = sent.find(|f| f.0 == 0x3013).expect("a record").1;
-    let record = parse_character_info(&record, None, world.refdata().items());
-    record.stats.unwrap().berserk_points
+    let sent = frames(&mut world, hero);
+    own_record(&world, &sent).stats.unwrap().berserk_points
 }
 
 #[test]

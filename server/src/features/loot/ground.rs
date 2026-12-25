@@ -24,13 +24,20 @@ pub(super) fn register(r: &mut Registrar) {
 /// times [V capture, peer vSRO].
 const KEPT: u64 = 30 * STEPS_PER_SECOND;
 
-/// How far what a normal monster or a character drops lands from it, in any
-/// direction and with any heading [F OpenVSRO, e404152d5]. On the vSRO server
-/// 124 of 148 drops of normal monsters did, the other 24 nearer: what cannot lie
-/// there falls at its feet, but this server does not know the ground. The drops
-/// of a unique landed 10 to 30 units from it (2055 of 2055)
+/// How far from `dropper`, a monster or a character, lands what it drops
+/// [F OpenVSRO, e404152d5]. On the vSRO server the drops of uniques did (2055 of
+/// 2055), and of normal monsters 124 of 148, the other 24 nearer: what cannot
+/// lie there falls at its feet, but this server does not know the ground
 /// [V capture, peer vSRO].
-const SCATTER: RangeInclusive<f32> = 8.0..=20.0;
+fn scatter(world: &World, dropper: u32) -> RangeInclusive<f32> {
+    let monster = world.monster(dropper);
+    match monster.map(|monster| monster.data.rarity) {
+        Some(3 | 8) => 10.0..=30.0,
+        Some(4) => 10.0..=40.0,
+        Some(5) => 20.0..=100.0,
+        _ => 8.0..=20.0,
+    }
+}
 
 /// `dropper`, which is at `from`, drops `what`, and the clients that see where
 /// it lands are shown it. It is kept for the player `jid`, if there is one.
@@ -44,9 +51,10 @@ pub(super) fn lay(
     let now = world.steps();
     let decay_ms = world.refdata().decay_ms(what.ref_id());
     let until = now + KEPT;
+    let scatter = scatter(world, dropper);
     let item = GroundItem {
         what,
-        position: near(world.chance(), from),
+        position: near(world.chance(), from, scatter),
         owner: jid.map(|jid| Owner { jid, until }),
         dropper,
         decays: now + u64::from(decay_ms) * STEPS_PER_SECOND / 1000,
@@ -63,10 +71,11 @@ pub(super) fn log_gold(world: &mut World, operation: u8, uid: u32, amount: u32) 
     }
 }
 
-/// Where something lands that falls from `at` ([`SCATTER`]).
-fn near(chance: &mut fastrand::Rng, at: Position) -> Position {
+/// A place as far as `scatter` says from `at`, in any direction and with any
+/// heading.
+fn near(chance: &mut fastrand::Rng, at: Position, scatter: RangeInclusive<f32>) -> Position {
     let (angle, roll) = (chance.f32() * TAU, chance.f32());
-    let distance = SCATTER.start() + roll * (SCATTER.end() - SCATTER.start());
+    let distance = scatter.start() + roll * (scatter.end() - scatter.start());
     let here = in_world(at);
     let (region, local) = in_region(Point {
         x: here.x + distance * angle.cos(),

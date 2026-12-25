@@ -43,8 +43,7 @@ fn killed(world: &mut World, killer: u32, monster: u32) {
         return;
     };
     let (character, level) = (player.character.id, player.character.level);
-    let row = world.refdata().monster(dead.ref_id);
-    let (chance, gain) = gain(level, &row.expect("a placed monster has its row"));
+    let (chance, gain) = gain(level, &dead.data);
     let before = points(world, character);
     let after = FULL.min(before + gain);
     if world.body_state(killer) == BODY_STATE_BERSERK || after == before {

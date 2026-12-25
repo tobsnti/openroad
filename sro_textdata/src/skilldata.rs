@@ -387,8 +387,7 @@ impl SkillDataRow {
         own.last().map(|(_, args)| args)
     }
 
-    /// The first argument of a parameter, e.g. `param_after("dura")` = effect
-    /// duration in ms.
+    /// The first argument of a parameter.
     pub fn param_after(&self, tag: &str) -> Option<i64> {
         self.param_arg(tag, 0)
     }
@@ -452,31 +451,21 @@ impl SkillDataRow {
         self.param_arg("att", 1)
     }
 
-    /// Human-readable stat lines from the parameter stream — the damage /
+    /// How long the skill's effect lasts, in ms (`'dura'`). The table writes the
+    /// number signed: 142 rows of the user's skilldata have -1,875,767,296, the
+    /// 28 days `SKILL_MALL_PRE_APRU_4W_01` has in its name.
+    pub fn duration_ms(&self) -> Option<u32> {
+        Some(self.param_after("dura")? as u32)
+    }
+
+    /// Human-readable stat lines from the row's parameters — the damage /
     /// buff numbers the vanilla tooltip lists (attack power, critical,
     /// attack distance, duration, …).
-    ///
-    /// The stream is a linear list of fourcc tags each followed by a fixed
-    /// argument count, so it is walked left to right: `param_argc` supplies
-    /// the stride, displayed tags emit a line, the rest are consumed
-    /// silently, and the walk STOPS at a tag whose argument count the corpus
-    /// does not pin down — a misaligned walk would read arguments as tags
-    /// (`'getv'` carries the literal fourcc `'MAAT'` as its argument).
-    /// Better to drop trailing stats than show wrong ones.
     pub fn stat_lines(&self) -> Vec<String> {
-        let vals = &self.params;
         let mut lines = Vec::new();
-        let mut i = 0;
-        while i < vals.len() {
-            let Some(tag) = decode_fourcc(vals[i]) else {
-                // plain number outside any known tag: skip it
-                i += 1;
-                continue;
-            };
-            // unmeasured tag: stop rather than risk a misaligned read
-            let Some(argc) = param_argc(&tag) else { break };
-            let arg = |n: usize| vals.get(i + n).copied().unwrap_or(0);
-            let line: Option<String> = match tag.as_str() {
+        for (key, args) in self.params() {
+            let arg = |n: usize| args.get(n - 1).copied().unwrap_or(0);
+            let line: Option<String> = match key {
                 // 'att' <kind> <pct> <min> <max> <x>
                 "att" => {
                     let (pct, min, max) = (arg(2), arg(3), arg(4));
@@ -486,21 +475,25 @@ impl SkillDataRow {
                         format!("Attack power {pct}%")
                     })
                 }
-                // 'mc' 2 <hits>, read where the server reads it (`hit_count`).
-                // The first argument is 2 in all 25,623 rows with 'mc'; the
-                // second is 1 in 21,581, 2 in 3,737, 3 in 231, 4 in 34, 5 in 4
-                // and 0 in 36, and it counts the hits [V capture, peer vSRO].
+                // 'mc' 2 <hits>, read where the server reads it (`hit_count`)
                 "mc" => {
                     let hits = self.hit_count();
                     (hits > 1).then(|| format!("{hits} consecutive hits"))
                 }
-                "dura" => Some(format!("Duration: {}s", arg(1) / 1000)),
+                // of two the last counts (`param`)
+                "dura" if self.param(key) == Some(args) => self.duration_ms().map(duration_line),
                 "cr" => Some(format!("Critical +{}", arg(1))),
                 "ru" => Some(format!("Attack distance +{}", arg(1))),
                 // 'heal' <hp> <hp%> <mp> <mp%> — arg 1 is the HP amount
                 "heal" => Some(format!("HP recovery +{}", arg(1))),
-                // 'defp' <phy> <mag> <x>
-                "defp" => Some(format!("Defense power +{}", arg(1))),
+                // 'defp' <phy> <mag> <x>: many buffs add to one of them only
+                "defp" => {
+                    let defense = |kind: &str, points: i64| {
+                        (points != 0).then(|| format!("{kind} defense power +{points}"))
+                    };
+                    lines.extend(defense("Physical", arg(1)));
+                    defense("Magical", arg(2))
+                }
                 // 'hr'/'er' <flat> <pct> — hit/parry rate; exactly one of the
                 // two args is non-zero across the corpus
                 "hr" => Some(rate_line("Hit rate", arg(1), arg(2))),
@@ -513,7 +506,6 @@ impl SkillDataRow {
                 _ => None,
             };
             lines.extend(line);
-            i += 1 + argc;
         }
         lines
     }
@@ -523,6 +515,15 @@ impl SkillDataRow {
 fn authored(value: &str) -> Option<&str> {
     let value = value.trim();
     (!value.is_empty() && value != "xxx" && value != "0").then_some(value)
+}
+
+/// "Duration: Ns", or in days, which the times of a day and more in the user's
+/// skilldata are whole ones of (3, 21 and 28).
+fn duration_line(ms: u32) -> String {
+    match ms / 86_400_000 {
+        0 => format!("Duration: {}s", ms / 1000),
+        days => format!("Duration: {days} days"),
+    }
 }
 
 /// "<what> +N" / "+N%" for the two-arg rate tags (`hr`/`er`), whichever arg
@@ -579,64 +580,6 @@ static ARGUMENTS: LazyLock<HashMap<i64, (&str, usize)>> = LazyLock::new(|| {
     };
     KEYS.into_iter().flat_map(keys).collect()
 });
-
-/// Argument count per parameter tag — the stride the `stat_lines` walk needs.
-///
-/// Each count is the one the player's own skilldata corpus admits. Walking all
-/// 30 661 rows of `skilldata_*.txt` with a wrong count derails the walk, so the
-/// counts kept here are those that let the corpus parse to the end of its
-/// authored parameter region; that is what raised the share of rows walking
-/// clean from 46.6 % to 90.4 %. Tag names and the candidate counts come from
-/// VSRO_188_SilkroadSkillParam (MIT, `data/parameters.py`); the corpus
-/// contradicted eleven of them — `atca`, `bbuf`, `cr`, `cshp`, `fitp`, `mpi`,
-/// `my`, `nbuf`, `pmhp`, `setv`, `tant` — and `mwmh`, `nmh` and `reqn` occur in
-/// the data without appearing in that catalogue at all; the measured value wins
-/// in both cases. Tags the corpus does not pin down are deliberately absent, so
-/// the walk stops there rather than guessing. `er` and `MAAT` are carried over
-/// from the earlier table: the corpus does not decide `er`, and never shows
-/// `MAAT` at a tag position — it only ever appears as the argument of `getv`.
-fn param_argc(tag: &str) -> Option<usize> {
-    Some(match tag {
-        "fitp" | "MAAT" | "nbuf" | "nmh" | "reqn" => 0,
-        "cr" | "da" | "dgmp" | "dmgt" | "dura" | "getv" | "hst2" | "hste" | "mpi" | "mscc"
-        | "mwdt" | "mwmh" | "pdm2" | "puls" | "rcur" | "reqc" | "ru" | "tant" => 1,
-        "apau" | "bgra" | "br" | "dru" | "dtt" | "er" | "fb" | "hr" | "irgc" | "kb" | "ko"
-        | "mc" | "mcap" | "msch" | "my" | "odar" | "pola" | "reqi" | "resu" | "setv" | "tele"
-        | "tnt2" | "zb" => 2,
-        "bu" | "cnsm" | "defp" | "es" | "fe" | "ps" | "real" | "rt" | "skc" | "sl" | "st" => 3,
-        "csit" | "csmd" | "cspd" | "cssr" | "dn" | "ds" | "heal" | "lnks" | "pdmg" | "pmhp"
-        | "pw" | "ssou" | "summ" => 4,
-        "att" | "bl" | "cshp" => 5,
-        "bbuf" | "csmp" | "efr" => 6,
-        "atca" => 7,
-        "efta" => 12,
-        _ => return None,
-    })
-}
-
-/// Decodes a parameter value back into its ASCII fourcc tag (2-4 chars, the
-/// first a letter and the rest alphanumeric); `None` for plain numbers.
-fn decode_fourcc(value: i64) -> Option<String> {
-    if value <= 0 {
-        return None;
-    }
-    let mut s = String::new();
-    let mut x = value;
-    while x > 0 {
-        s.insert(0, (x & 0xff) as u8 as char);
-        x >>= 8;
-    }
-    // A tag may carry digits after its first letter: `tnt2` stands at a real
-    // tag position in 340 corpus rows (e.g. `skilldata_10000.txt`,
-    // `SKILL_EU_WARRIOR_FRENZYA_TOUNT_A_01`: `… 'tnt2' 1016 0 'pwtt' 2000`),
-    // and an alphabetic-only rule rejected it, which stopped the walk there.
-    // The first character stays a letter so a plain number cannot pass as a
-    // tag.
-    let mut chars = s.chars();
-    let first_is_alpha = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
-    let rest_is_alnum = chars.all(|c| c.is_ascii_alphanumeric());
-    ((2..=4).contains(&s.len()) && first_is_alpha && rest_is_alnum).then_some(s)
-}
 
 /// Encodes an ASCII tag (`att`, `dura`) as the big-endian integer the
 /// skilldata parameter stream uses.
@@ -847,11 +790,8 @@ mod test {
             vec!["Duration: 390s", "Attack distance +20"]
         );
 
-        // Sword Down Attack lvl 1 (skilldata_10000.txt:2222). `reqc` used to
-        // be unmeasured and stopped the walk here, dropping the trailing
-        // `'cr' 5`. It is measured now (one argument, ahead by 19 rows), so the
-        // crit line comes through — this row is what the change buys, visible
-        // in a single skill's tooltip.
+        // Sword Down Attack lvl 1 (skilldata_10000.txt:2222): 'cr' 5 stands
+        // behind 'da' 150 and 'reqc' 1, which have no line
         let mut r = row();
         let stream = [
             6386804, 5, 121, 636, 777, 121, 25697, 150, 1919250787, 1, 25458, 5, 0, 1734702198,
@@ -898,9 +838,7 @@ mod test {
     }
 
     #[test]
-    fn param_argc_strides_follow_the_corpus() {
-        // Rows that only parse once the stride of a previously unmeasured tag
-        // is known — each line below sits *behind* such a tag.
+    fn stat_lines_read_behind_any_key() {
         let case = |stream: &[i64]| {
             let mut r = row();
             r.params[..stream.len()].copy_from_slice(stream);
@@ -908,10 +846,29 @@ mod test {
         };
 
         // skilldata_15000.txt:1844 MSKILL_AM_IVY_ATTACK05:
-        // 'dura' 60000, 'dru' 20 0, 'defp' 31 50 — 'dru' used to stop the walk
+        // 'dura' 60000, 'dru' 20 0, 'defp' 31 50
         assert_eq!(
             case(&[1685418593, 60000, 6582901, 20, 0, 1684366960, 31, 50]),
-            vec!["Duration: 60s", "Defense power +31"]
+            vec![
+                "Duration: 60s",
+                "Physical defense power +31",
+                "Magical defense power +50"
+            ]
+        );
+
+        // SKILL_CH_FIRE_GANGGI_A_01: 'cbuf', 'dura' twice, 'defp' 0 6 0
+        assert_eq!(
+            case(&[
+                1667396966,
+                1685418593,
+                -1875767296,
+                1685418593,
+                1814400000,
+                1684366960,
+                0,
+                6,
+            ]),
+            vec!["Duration: 21 days", "Magical defense power +6"]
         );
 
         // skilldata_15000.txt:1760 SKILL_TC_COPPER_BUFF_01: 'nbuf' takes no
@@ -934,66 +891,6 @@ mod test {
             case(&[6386804, 5, 60, 0, 0, 60, 28003, 2, 2]),
             vec!["Attack power 60%", "2 consecutive hits"]
         );
-    }
-
-    #[test]
-    fn param_argc_keeps_unmeasured_tags_out() {
-        // Counts the corpus corrected against the MIT catalogue and against our
-        // own earlier guesses; they change no visible line today, they keep the
-        // walk aligned for whatever follows.
-        assert_eq!(param_argc("heal"), Some(4));
-        assert_eq!(param_argc("defp"), Some(3));
-        assert_eq!(param_argc("summ"), Some(4));
-        assert_eq!(param_argc("cr"), Some(1));
-
-        // Tags the corpus does not pin down stay absent, so the walk stops
-        // instead of guessing a stride. `fz` is the biggest of them: it stops
-        // 1,184 rows, and its best stride beats the runner-up by 7 - under the
-        // ten-row rule the rest of this table follows.
-        assert_eq!(param_argc("fz"), None);
-        assert_eq!(param_argc("cbuf"), None);
-        assert_eq!(param_argc("nope"), None);
-    }
-
-    /// Strides measured 2026-11-02 with a walk that must hit the described
-    /// range EXACTLY - overshooting counts as failure, because a stride that is
-    /// too large swallows the zero padding and any unknown tag behind it for
-    /// free. Scored over the same 30,661 corpus rows; each is adopted only
-    /// where its best value beats every alternative in 0..=15 by ten rows or
-    /// more.
-    #[test]
-    fn param_argc_strides_measured_with_an_exact_range_walk() {
-        // `tnt2` is the clearest of them: 271 rows separate it from the next
-        // candidate, and the stream reads by eye -
-        // `skilldata_10000.txt`, `SKILL_EU_WARRIOR_FRENZYA_TOUNT_A_01`:
-        // `… 'tnt2' 1016 0 'pwtt' 2000` - two values, then the next tag. It
-        // also explains the name: `tant` (taunt) is already here with one.
-        assert_eq!(param_argc("tnt2"), Some(2));
-        assert_eq!(param_argc("pdm2"), Some(1));
-        assert_eq!(param_argc("pdmg"), Some(4));
-        assert_eq!(param_argc("reqc"), Some(1));
-        assert_eq!(param_argc("skc"), Some(3));
-        assert_eq!(param_argc("hst2"), Some(1));
-        assert_eq!(param_argc("dmgt"), Some(1));
-        // The widest one in the table. Not at the search bound (the scan runs
-        // to 15) and ahead by 19 rows, so it is measured rather than clamped.
-        assert_eq!(param_argc("efta"), Some(12));
-    }
-
-    /// A tag may carry digits after its first letter. Before 2026-11-02
-    /// `decode_fourcc` required every character to be alphabetic, which
-    /// rejected `tnt2` where it really stands at a tag position.
-    #[test]
-    fn decode_fourcc_accepts_a_digit_after_the_first_letter() {
-        let tnt2 = fourcc("tnt2").expect("encodes");
-        assert_eq!(decode_fourcc(tnt2).as_deref(), Some("tnt2"));
-        assert_eq!(
-            decode_fourcc(fourcc("dura").expect("encodes")).as_deref(),
-            Some("dura")
-        );
-        // A leading digit is still not a tag - otherwise a plain number in the
-        // stream could pass as one.
-        assert_eq!(decode_fourcc(fourcc("2tnt").expect("encodes")), None);
     }
 
     /// `SKILL_CH_LIGHTNING_JIPJUNG_D_01` has `'dura'` twice, and the last one
@@ -1025,7 +922,9 @@ mod test {
             ("er", &[32, 0]),
         ];
         assert_eq!(params, read_out);
-        assert_eq!(buff.param_after("dura"), Some(1814400000));
+        assert_eq!(buff.duration_ms(), Some(21 * 24 * 3_600_000));
+        let four_weeks = read(&[1667396966, 1685418593, -1875767296]);
+        assert_eq!(four_weeks.duration_ms(), Some(28 * 24 * 3_600_000));
 
         let summons = read(&[1936945013, 38165, 0, 1, 1, 0, 28003, 2, 1]);
         assert_eq!(summons.param("mc"), None);

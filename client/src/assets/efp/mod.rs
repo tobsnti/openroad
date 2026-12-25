@@ -13,7 +13,7 @@ use bevy::asset::{Asset, Handle};
 use bevy::image::Image;
 use bevy::reflect::TypePath;
 
-use crate::assets::ban::JMXVBAN;
+use crate::assets::ban::BanAsset;
 use crate::assets::bms::BmsAsset;
 use format::EfStoredEffect;
 
@@ -24,7 +24,7 @@ pub struct JMXVEFF {
     pub effect: EfStoredEffect,
     pub textures: HashMap<String, Handle<Image>>,
     pub meshes: HashMap<String, Handle<BmsAsset>>,
-    pub animations: HashMap<String, Handle<JMXVBAN>>,
+    pub animations: HashMap<String, Handle<BanAsset>>,
 }
 
 /// Normalize a resource path stored inside an .efp to asset-path form.

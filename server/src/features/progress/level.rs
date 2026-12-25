@@ -127,7 +127,6 @@ pub(super) fn gain(
     c.skill_exp = sp_exp_now % SP_EXP_PER_POINT;
     c.skill_points += points;
     let (skill_points, (hp, mp)) = (c.skill_points, (c.hp, c.mp));
-    let values = values::packet(&world.player(uid)?.character, world.refdata());
     let observers = world.observers(uid);
     for (at, (amount, level_up)) in rise.frames.into_iter().enumerate() {
         if level_up && usize::from(level) + at >= usize::from(highest) {
@@ -156,7 +155,7 @@ pub(super) fn gain(
         world.send(session, Packet::CharacterPointsUpdate(sp));
     }
     if risen > 0 {
-        world.send(session, Packet::CharacterStatsUpdate(values));
+        values::tell(world, uid);
         let filled = EntityBarsUpdate {
             unique_id: uid,
             source: BARS_SOURCE_LEVEL_UP,
@@ -229,9 +228,7 @@ fn spend_point(
     }
     c.stat_points -= 1;
     *stat(c) += 1;
-    let c = &world.player(uid).expect("still in the game").character;
-    let values = values::packet(c, world.refdata());
-    world.send(session, Packet::CharacterStatsUpdate(values));
+    values::tell(world, uid);
     Ok(true)
 }
 

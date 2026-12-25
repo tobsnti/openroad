@@ -43,7 +43,7 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
-use crate::assets::twodt::{Jmxv2dtEntry, Jmxv2dtType, JMXV2DT};
+use crate::assets::twodt::{EntryExt, Jmxv2dtEntry, Jmxv2dtType, TwoDtAsset, TwoDtExt, JMXV2DT};
 use crate::assets::FontAssets;
 use crate::plugins::hud::art::art_path;
 use crate::plugins::hud::inventory::model::InventoryState;
@@ -246,7 +246,7 @@ impl EnchantState {
 }
 
 #[derive(Resource)]
-struct EnchantDescriptor(Handle<JMXV2DT>);
+struct EnchantDescriptor(Handle<TwoDtAsset>);
 
 #[derive(Component)]
 pub struct EnchantWindow;
@@ -363,7 +363,7 @@ fn rebuild_enchant_window(
     fonts: Res<FontAssets>,
     ui_strings: Res<ClientUiStrings>,
     item_data: Res<ClientItemData>,
-    descriptors: Res<Assets<JMXV2DT>>,
+    descriptors: Res<Assets<TwoDtAsset>>,
     handle: Option<Res<EnchantDescriptor>>,
     state: Res<EnchantState>,
     inventories: Query<&Inventory, With<Player>>,

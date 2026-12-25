@@ -23,7 +23,7 @@ use packets::Packet;
 use crate::clock::{game_time, server_time, unix_now};
 use crate::features::berserk::api as berserk;
 use crate::held::{held_item, report_unwritable};
-use crate::refdata::{CharacterRef, RefData};
+use crate::refdata::CharacterRef;
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
 use crate::store::{AccountId, Character, Item};
@@ -45,8 +45,7 @@ pub(crate) fn load(
     speeds: CharacterRef,
 ) {
     let uid = world.next_uid();
-    let points = berserk::points(world, character.id);
-    let info = record(&character, points, uid, speeds, account, world.refdata());
+    let info = record(world, &character, uid, speeds, account);
     let player = Player {
         session,
         character,
@@ -96,12 +95,7 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
         return Err(Reason::NotHandled);
     };
     world.enter(session, Phase::Game { account, uid });
-    if let Some(values) = world
-        .player(uid)
-        .map(|p| values::packet(&p.character, world.refdata()))
-    {
-        world.send(session, Packet::CharacterStatsUpdate(values));
-    }
+    values::tell(world, uid);
     sight::update(world, uid);
     world.entered(uid);
     world.report(Event::Joined { session, uid });
@@ -109,13 +103,13 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
 }
 
 fn record(
+    world: &World,
     c: &Character,
-    berserk_points: u8,
     uid: u32,
     speeds: CharacterRef,
     account: AccountId,
-    refdata: &RefData,
 ) -> ParsedCharacterInfo {
+    let refdata = world.refdata();
     let at = c.position;
     let stats = CharacterStats {
         server_time: server_time(unix_now()),
@@ -128,7 +122,7 @@ fn record(
         gold: c.gold,
         skill_points: c.skill_points,
         stat_points: c.stat_points,
-        berserk_points,
+        berserk_points: berserk::points(world, c.id),
         unk_u32: 0, // 243 of 243
         hp: c.hp,
         mp: c.mp,
@@ -165,7 +159,7 @@ fn record(
         walk_speed: speeds.walk_speed,
         run_speed: speeds.run_speed,
         hwan_speed: 100.0, // 243 of 243; no characterdata column is known for it
-        buffs: Vec::new(),
+        buffs: Vec::new(), // a teleport ends them all
     };
     // No job: 158 of 243.
     let job = JobInfo {
@@ -176,7 +170,7 @@ fn record(
         job_contribution: 0,
         job_reward: 0,
     };
-    let extras = PlayerExtras {
+    let mut extras = PlayerExtras {
         pvp_state: 0, // with the next two: 243 of 243
         transport_flag: 0,
         in_combat: 0,
@@ -195,6 +189,7 @@ fn record(
         unk_u32: 0x0001_0001, // 243 of 243, meaning unknown
         unk_list: Vec::new(), // 243 of 243 carry none
     };
+    world.complete_record(c.id, &mut extras);
     let masteries = c.masteries.iter();
     let shown = |mut items: Vec<Item>| -> Vec<InventoryItem> {
         items.sort_unstable_by_key(|item| item.slot);
@@ -226,7 +221,7 @@ fn record(
         ),
         mastery_skill_unknown: Some([0, 0]), // 243 of 243
         completed_quests: Some(Vec::new()),
-        // Active quests and buffs stay out until their layout is read [U].
+        // Active quests stay out until their layout is read [U].
         active_quests: Some(Vec::new()),
         collection: Some(CollectionBook::default()), // 243 of 243 have none started
         spawn: Some(spawn),
@@ -244,6 +239,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::refdata::RefData;
     use crate::store::MemoryStore;
 
     /// [`held_item`] gives every item what its class reads, so nothing causes

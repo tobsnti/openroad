@@ -6,7 +6,8 @@ and a free port, points DATABASE_URL at it, runs the ignored tests of `pg_store`
 `bench` that need a database, and removes the container. Two runs do not meet: each
 has a container of its own.
 
-Run: `python3 scripts/ci_db.py`
+Run: `python3 scripts/ci_db.py`, or with `--workspace` in a target folder that holds a build
+of the whole workspace: the server alone is built with other features and would be built anew.
 """
 
 import os
@@ -20,8 +21,8 @@ NAME = f"openroad-ci-db-{os.getpid()}"
 # A word of its own: a test looks for it in the server's log.
 PASSWORD = "keep-out-of-the-log"
 # The one `bench` test that is ignored for want of the bench's files stays out.
-TEST = ["cargo", "test", "-p", "server", "--test", "pg_store", "--test", "bench", "--", "--ignored",
-        "--skip", "the_benchs_own_fixture_starts_the_server"]
+TEST = ["cargo", "test", *(sys.argv[1:] or ["-p", "server"]), "--test", "pg_store", "--test", "bench",
+        "--", "--ignored", "--skip", "the_benchs_own_fixture_starts_the_server"]
 
 
 def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:

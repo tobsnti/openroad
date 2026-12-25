@@ -12,6 +12,7 @@ use super::{against, hero, until_dead, MANGNYANG, TIGER};
 use crate::features::testing::fight::{arena, attack, over};
 use crate::features::testing::gold::{add_piles, drop_pile, pickup};
 use crate::features::testing::{frames, opcodes, row, send, steps, wire, REGION};
+use crate::monster::Monster;
 use crate::world::{SessionId, World};
 
 /// What Hero's client is sent, with the step it came in, from an attack on the
@@ -120,6 +121,7 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
 fn blocker(br: &str) -> (World, SessionId, u32) {
     let model = [(1, "3809"), (9, "1"), (10, "2"), (11, "1"), (12, "1")];
     let values = [
+        (50, "10"),
         (57, "80"),
         (59, "14614"),
         (71, "838"),
@@ -227,15 +229,19 @@ fn a_cancel_during_a_swing_ends_the_attack() {
     assert!(!seen.contains(&0xB070), "{seen:x?}");
 }
 
-/// A Mangnyang 200 units south: Hero is answered `01 01`, told where it walks,
-/// a unit inside reach of it (the sword's 6 and 10 for the bodies), and swings
-/// when it gets there, at its run speed (50 units a second) or its walk speed
-/// (16), as it goes.
+/// A monster 200 units south: Hero is answered `01 01`, told where it walks, a
+/// unit inside reach of it, and swings when it gets there, at its run speed (50
+/// units a second) or its walk speed (16), as it goes. Its sword reaches 6 past
+/// the bodies: its own of 4 and a Mangnyang's of 6 or the Tiger Woman's of 28.
 #[test]
 fn an_attacker_goes_into_reach_first() {
-    let south = "1933\t25000\t969.0\t0.0\t1219.0\r\n";
-    for (walking, speed) in [(false, 50.0), (true, 16.0)] {
-        let (mut world, s, hero, mob) = against(arena(south), hero());
+    for (ref_id, gap, walking, speed) in [
+        ("1933", 15, false, 50.0),
+        ("1933", 15, true, 16.0),
+        ("1954", 37, false, 50.0),
+    ] {
+        let south = format!("{ref_id}\t25000\t969.0\t0.0\t1219.0\r\n");
+        let (mut world, s, hero, mob) = against(arena(&south), hero());
         send(&mut world, s, CharacterActionRequest::gait(walking));
         frames(&mut world, s);
         send(&mut world, s, attack(mob));
@@ -247,12 +253,42 @@ fn an_attacker_goes_into_reach_first() {
             region: REGION,
             x: 969,
             y: 0,
-            z: 1219 + 15,
+            z: 1219 + gap,
             angle: 0,
         };
         assert_eq!(frames(&mut world, s), [wire(goes)]);
-        steps(&mut world, (185.0f32 / speed * 30.0).ceil() as u64);
+        let way = (200 - gap) as f32;
+        steps(&mut world, (way / speed * 30.0).ceil() as u64);
         assert_eq!(opcodes(&frames(&mut world, s)), [0xB070, 0x30BF]);
+    }
+}
+
+/// On its way to a Mangnyang, Hero is asked to attack another one, the other
+/// way: the request is answered `01 01` again, and in the next step Hero turns
+/// to that one, which its first swing hits. One within reach it attacks where
+/// it is: its client is told that it stops (0xB023) before it swings.
+#[test]
+fn a_request_on_the_way_takes_the_place_of_the_attack() {
+    let south = "1933\t25000\t969.0\t0.0\t1219.0\r\n";
+    for (north, turns) in [(1619.0, 0xB021), (1409.0, 0xB023)] {
+        let north_row = format!("1933\t25000\t969.0\t0.0\t{north}\r\n");
+        let (mut world, s, _, _) = against(arena(&[south, &north_row].concat()), hero());
+        let at = |z: f32| move |(_, m): &(u32, &Monster)| m.position.z == z;
+        let there = world.monsters().find(at(1219.0)).unwrap().0;
+        let back = world.monsters().find(at(north)).unwrap().0;
+        send(&mut world, s, attack(there));
+        steps(&mut world, 10);
+        frames(&mut world, s);
+        send(&mut world, s, attack(back));
+        assert_eq!(frames(&mut world, s), [(0xB074, vec![1, 1])]);
+        steps(&mut world, 1);
+        assert_eq!(opcodes(&frames(&mut world, s))[0], turns);
+        let mut struck = over(&mut world, s, 200).into_iter();
+        let struck = struck.find_map(|(_, packet)| match packet {
+            Packet::ObjectActionUpdate(ObjectActionUpdate::Success { target, .. }) => Some(target),
+            _ => None,
+        });
+        assert_eq!(struck, Some(back));
     }
 }
 
@@ -289,10 +325,8 @@ fn a_request_during_a_swing_waits_behind_it() {
 /// it, the Mangnyang waits (`01 02`); when the swing ends, the request starts
 /// (`02 01`), is refused for the target (0xB070 `02 06 30`) and ends (`02
 /// 00`), as on the vSRO server (`packet_dump/0xb070.log:531`) [V capture, peer
-/// vSRO]. Asked for twice while its body lies, the first is answered `01 01`
-/// and the second waits; each is refused so in the next step, the first
-/// ending with `02 01`, as one request waits behind it [F OpenVSRO,
-/// 3fd41c714]. When the body is gone, it is the same.
+/// vSRO]. Asked for while its body lies, and when that is gone, it is refused
+/// so in the next step.
 #[test]
 fn an_attack_is_checked_for_its_target_when_it_starts() {
     let (mut world, s, _, mob) = against(arena(MANGNYANG), hero());
@@ -307,10 +341,7 @@ fn an_attack_is_checked_for_its_target_when_it_starts() {
     let waited = [&[b074(2, 1)][..], &refused].concat();
     assert_eq!(frames(&mut world, s), waited);
     send(&mut world, s, attack(mob));
-    send(&mut world, s, attack(mob));
-    assert_eq!(frames(&mut world, s), [b074(1, 1), b074(1, 2)]);
-    steps(&mut world, 1);
-    assert_eq!(frames(&mut world, s), [refused[0].clone(), b074(2, 1)]);
+    assert_eq!(frames(&mut world, s), [b074(1, 1)]);
     steps(&mut world, 1);
     assert_eq!(frames(&mut world, s), refused);
     steps(&mut world, 150);

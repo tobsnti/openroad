@@ -46,8 +46,11 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use sro_layout::tree::{self, LayoutNode};
 
-use crate::assets::resinfo::interface_text::{Element, InterfaceText, Properties, Section, Value};
+use crate::assets::resinfo::interface_text::{
+    Element, InterfaceText, InterfaceTextAsset, Properties, Section, Value,
+};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::textdata::ClientUiStrings;
@@ -70,7 +73,7 @@ impl Plugin for HudLayoutPlugin {
 /// frame [`HudLayouts::get`] answers.
 #[derive(Resource, Default)]
 pub struct HudLayouts {
-    files: HashMap<String, Handle<InterfaceText>>,
+    files: HashMap<String, Handle<InterfaceTextAsset>>,
 }
 
 impl HudLayouts {
@@ -85,9 +88,9 @@ impl HudLayouts {
     pub fn get<'a>(
         &self,
         file: &str,
-        assets: &'a Assets<InterfaceText>,
+        assets: &'a Assets<InterfaceTextAsset>,
     ) -> Option<&'a InterfaceText> {
-        assets.get(self.files.get(file)?)
+        assets.get(self.files.get(file)?).map(|asset| &asset.0)
     }
 
     /// Whether `file` was requested and its load failed (missing from the
@@ -169,19 +172,19 @@ pub fn media_path(ddj: &str) -> String {
 
 /// Classify a control's art.
 pub fn art_of(element: &Element) -> Art {
-    let ddj = match element.entries.get("DDJ") {
-        Some(Value::Str(s)) if !s.is_empty() => s.as_str(),
-        _ => return Art::None,
-    };
-    if ddj.ends_with('_') {
-        Art::Frame {
-            prefix: media_path(ddj),
-        }
-    } else {
-        Art::Image {
-            path: media_path(ddj),
-            tiled: element.typ == "CIFNormalTile",
-        }
+    node_art(&LayoutNode::from_element(element))
+}
+
+fn node_art(node: &LayoutNode) -> Art {
+    match &node.art {
+        tree::Art::None => Art::None,
+        tree::Art::Frame { prefix } => Art::Frame {
+            prefix: media_path(prefix),
+        },
+        tree::Art::Image(path) => Art::Image {
+            path: media_path(path),
+            tiled: node.class == "CIFNormalTile",
+        },
     }
 }
 
@@ -225,7 +228,7 @@ pub fn frame_piece_rects(w: f32, h: f32, sizes: [Vec2; 8]) -> [(f32, f32, f32, f
 /// only needs the data's placement of an area it fills itself (a scroll
 /// region, a slot row).
 pub fn control_rect(element: &Element) -> (f32, f32, f32, f32) {
-    rect_of(&Properties::from(&element.entries))
+    rect_of(&LayoutNode::from_element(element))
 }
 
 /// A control of a window that grows upward from its lower edge, as the original's chat and its
@@ -254,9 +257,9 @@ pub fn lower_edge_node(x: f32, bottom: f32, (w, h): (f32, f32), s: f32) -> Node 
     }
 }
 
-fn rect_of(props: &Properties) -> (f32, f32, f32, f32) {
-    let r = props.rect;
-    (r.min.x, r.min.y, r.width(), r.height())
+fn rect_of(node: &LayoutNode) -> (f32, f32, f32, f32) {
+    let r = node.rect;
+    (r.x as f32, r.y as f32, r.w as f32, r.h as f32)
 }
 
 /// Spawn `controls` (in file order) as children of `parent` at HUD scale `s`.
@@ -297,8 +300,8 @@ fn spawn_control(
     parent: Entity,
     s: f32,
 ) -> (Entity, Option<Entity>) {
-    let props = Properties::from(&element.entries);
-    let rect = rect_of(&props);
+    let node = LayoutNode::from_element(element);
+    let rect = rect_of(&node);
     let art_sized = rect.2 == 0.0 || rect.3 == 0.0;
     let mut entity = commands.spawn((
         Name::new(element.name.clone()),
@@ -307,7 +310,7 @@ fn spawn_control(
         ChildOf(parent),
     ));
 
-    let art = art_of(element);
+    let art = node_art(&node);
     // An art-less control is a label: it gets its text node even when the
     // data leaves `Text` empty, because that is the control a window fills
     // with a live value (a counter, a name).
@@ -331,7 +334,7 @@ fn spawn_control(
                 image_mode,
                 ..default()
             });
-            let cut = uv_cut(&props);
+            let cut = node.uv.map(|[lt, rb]| (Vec2::from(lt), Vec2::from(rb)));
             if cut.is_some() || art_sized {
                 entity.insert(LayoutArt {
                     image,
@@ -353,8 +356,9 @@ fn spawn_control(
     // A frame's `Text` (the party sub-frame's `UIIT_STT_PARTY_INFO`) is a
     // caption its window code places, not a label over the ring.
     let mut text_entity = None;
-    if is_label || (!props.text.is_empty() && !is_frame) {
-        let text = strings.get(&props.text).unwrap_or(&props.text).to_string();
+    if is_label || (node.text_key.is_some() && !is_frame) {
+        let key = node.text_key.as_deref().unwrap_or_default();
+        let text = strings.get(key).unwrap_or(key).to_string();
         let mut font = font.clone();
         font.font_size = scaled_font_size(&font.font_size, s);
         let id = entity.id();
@@ -364,16 +368,24 @@ fn spawn_control(
                 .spawn((
                     Text::new(text),
                     font,
-                    TextColor(props.font_color),
+                    TextColor(argb(node.font_color)),
                     Pickable::IGNORE,
                     ChildOf(id),
                 ))
                 .id(),
         );
-        let mut node = abs_node(rect, s);
-        node.justify_content = props.horizontal_align;
-        node.align_items = align_items(props.vertical_align);
-        entity.insert(node);
+        let mut ui = abs_node(rect, s);
+        ui.justify_content = match align_arm("HAlign", node.halign) {
+            1 => JustifyContent::Center,
+            2 => JustifyContent::FlexEnd,
+            _ => JustifyContent::FlexStart,
+        };
+        ui.align_items = match align_arm("VAlign", node.valign) {
+            1 => AlignItems::Center,
+            2 => AlignItems::FlexEnd,
+            _ => AlignItems::FlexStart,
+        };
+        entity.insert(ui);
     }
     (entity.id(), text_entity)
 }
@@ -385,14 +397,20 @@ fn scaled_font_size(size: &bevy::text::FontSize, s: f32) -> bevy::text::FontSize
     }
 }
 
-/// `Properties` keeps the vertical arm as an `AlignSelf`; a container lays
-/// its text out with the matching `AlignItems`.
-fn align_items(v: bevy::ui::AlignSelf) -> AlignItems {
-    match v {
-        bevy::ui::AlignSelf::Center => AlignItems::Center,
-        bevy::ui::AlignSelf::FlexEnd => AlignItems::FlexEnd,
-        _ => AlignItems::FlexStart,
+/// `HAlign`/`VAlign`: 0 = start, 1 = centre, 2 = end. The data holds one
+/// value outside (`ifnewitemmallmessagebox.txt:868`, `HAlign` 1900); it falls
+/// back to the start and says so.
+fn align_arm(key: &str, value: i32) -> i32 {
+    if !(0..=2).contains(&value) {
+        warn!("resinfo: {key}={value} is outside 0..=2; using 0");
+        return 0;
     }
+    value
+}
+
+fn argb(color: u32) -> Color {
+    let [a, r, g, b] = color.to_be_bytes();
+    Color::srgba_u8(r, g, b, a)
 }
 
 /// An image control waiting for its art's pixel size: to cut its UV

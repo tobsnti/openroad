@@ -76,6 +76,6 @@ fn a_blow_at_a_horse_does_not_land_on_who_got_off() {
     dismount(&mut world, uid);
     frames(&mut world, s);
     steps(&mut world, STEPS_PER_SECOND);
-    assert_eq!(opcodes(&frames(&mut world, s)), []);
+    assert_eq!(frames(&mut world, s), []);
     assert_eq!(left(&world, uid), (239, None));
 }

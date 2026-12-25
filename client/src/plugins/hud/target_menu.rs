@@ -26,14 +26,12 @@
 //! anchored to the target window rather than to the cursor (`[S]`, §9-U1) — the
 //! offsets below are that reading, expressed against our own panel.
 //!
-//! The five verbs are emitted as [`TargetMenuAction`] messages and each needs
-//! its own path. "Invite party" has one now
-//! ([`send_target_menu_party_invite`] → `net::party::PartyAction`) and so does
-//! "Exchange" ([`send_target_menu_exchange_invite`] → 0x7081); "Whisper" opens
-//! the chat's whisper input ([`open_target_menu_whisper`]). Friend still has
-//! none, and inventing one here would be a guess.
-//! The menu stays honest about what exists — it opens, it is localized, it
-//! names the action — and the wiring is a separate issue per verb.
+//! The five verbs are emitted as [`TargetMenuAction`] messages and each has its
+//! own path: "Invite party" ([`send_target_menu_party_invite`] →
+//! `net::party::PartyAction`), "Exchange" ([`send_target_menu_exchange_invite`]
+//! → 0x7081), "Add friend" ([`send_target_menu_friend_request`] → 0x7302) and
+//! "Trace" ([`send_target_menu_trace`] → 0x7074); "Whisper" opens the chat's
+//! whisper input ([`open_target_menu_whisper`]).
 
 use bevy::input_focus::InputFocus;
 use bevy::picking::hover::{HoverMap, Hovered};
@@ -41,6 +39,7 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::window::PrimaryWindow;
 
+use packets::agent::friend::FriendAddRequest;
 use packets::agent::prelude::{
     ActionCommand, ActionTarget, ExchangeInviteRequest, ObjectActionRequest,
 };
@@ -59,7 +58,6 @@ use crate::plugins::hud::context_menu::{
 use crate::plugins::hud::exchange;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::format_template;
-use crate::plugins::hud::unavailable::Unavailable;
 use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
 use crate::plugins::net::party::PartyAction;
 use crate::plugins::textdata::ClientUiStrings;
@@ -395,29 +393,28 @@ pub fn open_target_menu_whisper(
     }
 }
 
-/// Until each verb has a path, name the picked action so the menu is
-/// observable and the backlog is visible (the under-bar menu does the same for
-/// its unbuilt rows). "Invite party", "Exchange", "Trace" and "Whisper" are
-/// wired (see [`send_target_menu_party_invite`],
-/// [`send_target_menu_exchange_invite`], [`send_target_menu_trace`] and
-/// [`open_target_menu_whisper`]) and are therefore not reported here.
-pub fn report_unwired_target_actions(
+/// "Add friend" — asks the target by its name, as the original's row does
+/// `[F OpenVSRO, e404152d5]`. What comes of it is `net::friend`'s to say.
+pub fn send_target_menu_friend_request(
     mut actions: MessageReader<TargetMenuAction>,
-    ui_strings: Res<ClientUiStrings>,
-    mut unavailable: MessageWriter<Unavailable>,
+    names: Query<&DisplayName>,
+    out: NetOut,
 ) {
     for action in actions.read() {
-        if matches!(
-            action.action,
-            TargetAction::InviteParty
-                | TargetAction::Exchange
-                | TargetAction::Trace
-                | TargetAction::Whisper
-        ) {
+        if action.action != TargetAction::AddFriend {
             continue;
         }
-        let (key, fallback) = action.action.label();
-        unavailable.write(Unavailable(ui_strings.get_or(key, fallback).to_string()));
+        match names.get(action.target) {
+            Ok(name) => {
+                out.send(FriendAddRequest {
+                    name: name.0.clone(),
+                });
+            }
+            Err(_) => warn!(
+                "target menu: add friend on {:?}, which has no name",
+                action.target
+            ),
+        }
     }
 }
 
@@ -485,29 +482,23 @@ mod test {
     }
 
     /// "Whisper" opens the chat input addressed to the target, as a click on a
-    /// sender's name in the chat does, and says nothing; "Add friend", which
-    /// has no path, still says so.
+    /// sender's name in the chat does.
     #[test]
-    fn whisper_opens_the_chat_input_and_add_friend_still_says_so() {
+    fn whisper_opens_the_chat_input() {
         let mut app = App::new();
         app.init_resource::<InputFocus>()
             .init_resource::<ChatState>()
-            .init_resource::<ClientUiStrings>()
             .add_message::<TargetMenuAction>()
-            .add_message::<Unavailable>()
-            .add_systems(
-                Update,
-                (open_target_menu_whisper, report_unwired_target_actions),
-            );
+            .add_systems(Update, open_target_menu_whisper);
         let input = app
             .world_mut()
             .spawn((ChatInputBox, EditableText::new("")))
             .id();
         let target = app.world_mut().spawn(DisplayName("Alice".into())).id();
-        for action in [TargetAction::Whisper, TargetAction::AddFriend] {
-            app.world_mut()
-                .write_message(TargetMenuAction { target, action });
-        }
+        app.world_mut().write_message(TargetMenuAction {
+            target,
+            action: TargetAction::Whisper,
+        });
         app.update();
 
         let text = app.world().get::<EditableText>(input).unwrap();
@@ -516,13 +507,6 @@ mod test {
             Some(&TextEdit::Insert("$Alice ".into()))
         );
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
-        let said: Vec<String> = app
-            .world_mut()
-            .resource_mut::<Messages<Unavailable>>()
-            .drain()
-            .map(|said| said.0)
-            .collect();
-        assert_eq!(said, ["Add friend"]);
     }
 }
 
@@ -550,7 +534,7 @@ impl Plugin for TargetMenuPlugin {
                     send_target_menu_exchange_invite,
                     send_target_menu_trace,
                     open_target_menu_whisper,
-                    report_unwired_target_actions,
+                    send_target_menu_friend_request,
                 )
                     .chain()
                     .run_if(in_state(SceneState::GameWorld)),

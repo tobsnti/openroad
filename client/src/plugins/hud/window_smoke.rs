@@ -38,11 +38,11 @@ use super::system_message::model::{
 use super::system_message::ui::{Chrome, Lines, SystemMessageWindow};
 use super::HudPlugin;
 use crate::assets::bsr::resource::SroResource;
-use crate::assets::dof::JMXVDOF;
-use crate::assets::resinfo::interface_text::InterfaceText;
+use crate::assets::dof::DofAsset;
+use crate::assets::resinfo::interface_text::{InterfaceText, InterfaceTextAsset};
 use crate::assets::resinfo::item_rare::ItemRareTable;
 use crate::assets::textdata::Textdata;
-use crate::assets::twodt::JMXV2DT;
+use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::plugins::combat::{AttackOrder, DamagePopup, LocalAttackLanded, PickupOrder};
 use crate::plugins::config::ClientConfig;
@@ -106,12 +106,12 @@ pub(super) fn hud_app() -> App {
         .init_asset::<Image>()
         .init_asset::<Mesh>()
         .init_asset::<Font>()
-        .init_asset::<JMXV2DT>()
-        .init_asset::<JMXVDOF>()
+        .init_asset::<TwoDtAsset>()
+        .init_asset::<DofAsset>()
         .init_asset::<SroResource>()
         .init_asset::<Textdata>()
         .init_asset::<ItemRareTable>()
-        .init_asset::<InterfaceText>()
+        .init_asset::<InterfaceTextAsset>()
         // InputDispatchPlugin
         .init_resource::<InputFocus>()
         // PickingPlugin
@@ -366,11 +366,11 @@ Rect=RECT,"10,15,316,252"
     let handle = app
         .world()
         .resource::<AssetServer>()
-        .get_handle::<InterfaceText>("media://resinfo/ifsystemmessage.txt")
+        .get_handle::<InterfaceTextAsset>("media://resinfo/ifsystemmessage.txt")
         .expect("the window asks for its file");
     app.world_mut()
-        .resource_mut::<Assets<InterfaceText>>()
-        .insert(&handle, file)
+        .resource_mut::<Assets<InterfaceTextAsset>>()
+        .insert(&handle, file.into())
         .expect("the handle is alive");
 
     let push = |app: &mut App, text: &str| {

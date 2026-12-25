@@ -1597,9 +1597,7 @@ fn spawn_remote_entity(
                 .map(|state| &state.buffs)
                 .filter(|buffs| !buffs.is_empty())
             {
-                cmd.insert(crate::plugins::net::entities::RemoteBuffs(
-                    buffs.iter().map(|buff| buff.ref_skill_id).collect(),
-                ));
+                cmd.insert(crate::plugins::net::entities::RemoteBuffs(buffs.clone()));
             }
             if matches!(marker, RemoteEntity::Npc) && !entity.talk_options.is_empty() {
                 cmd.insert(crate::plugins::net::entities::NpcTalkOptions(
@@ -1741,7 +1739,7 @@ mod test {
     };
 
     use super::*;
-    use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
+    use crate::assets::textdata::characterdata::CharacterData;
     use crate::plugins::map::terrain::TerrainId;
 
     /// 0x34A5 drops a body left from an earlier stream, as the original
