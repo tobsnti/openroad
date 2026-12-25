@@ -496,8 +496,12 @@ pub struct EntitySpeedUpdate {
 
 /// [`EntityBarsUpdate::source`] display hints.
 pub const BARS_SOURCE_DAMAGE: u16 = 0x01;
+/// What an ailment took off [V capture, peer vSRO].
+pub const BARS_SOURCE_AILMENT: u16 = 0x02;
 pub const BARS_SOURCE_REGEN: u16 = 0x10;
 pub const BARS_SOURCE_LEVEL_UP: u16 = 0x80;
+/// The ailments changed: a burn began or ended [V capture, peer vSRO].
+pub const BARS_SOURCE_BAD_STATUS: u16 = 0x100;
 
 /// [`EntityBarsUpdate::flag`] bits — the body carries one block per set bit.
 pub const BARS_FLAG_HP: u8 = 0x01;
@@ -554,7 +558,8 @@ pub const BAD_STATUS_LEVELED: u32 = 0x017F_EFC0;
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct EntityBarsUpdate {
     pub unique_id: u32,
-    /// [`BARS_SOURCE_DAMAGE`] / [`BARS_SOURCE_REGEN`] / [`BARS_SOURCE_LEVEL_UP`].
+    /// What changed since the last one, a bit each ([`BARS_SOURCE_DAMAGE`] and
+    /// the others): `0x12` is a burn and a recovery in one [V capture, peer vSRO].
     pub source: u16,
     pub flag: u8,
     pub hp: Option<u32>,
@@ -652,6 +657,17 @@ impl ByteSize for EntityBarsUpdate {
             + self.bad_status.map_or(0, |_| 4)
             + self.bad_status_levels.len()
     }
+}
+
+/// 0x3058 — server → client: what an ailment took off `unique_id`, for the
+/// number over its head. It goes to the character that brought the ailment,
+/// whatever it has selected, and to a character that suffers one
+/// [F OpenVSRO, e404152d5]. 34 bodies of a burn: 24, 26 and 6 [V capture, peer
+/// vSRO].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AilmentDamage {
+    pub unique_id: u32,
+    pub damage: u32,
 }
 
 /// The 0x3057 abnormal-state bitmask.

@@ -141,6 +141,11 @@ impl SkillDataRow {
         authored(&self.name_str_id)
     }
 
+    /// Skill id (col 1).
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
     /// Skill group id (col 2) — shared by all levels of one skill and what
     /// the prereq columns of other skills reference.
     pub fn group_id(&self) -> i32 {

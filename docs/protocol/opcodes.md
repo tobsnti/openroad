@@ -201,6 +201,7 @@ dispatcher.
 | `0x3091` | EmoteUpdate | S→C | wired | another character's emote: `u32` entity id + the same code byte. One opcode, two bodies — the registry binds one type per direction. **No frame exists in any dump tree**; what is measured is that the original registers a handler for it (`@008A7950`, `NetProcessInObject.cpp`), so the field order is `[S]` |
 | `0x3056` | ReceiveExperience | S→C | wired |  |
 | `0x3057` | EntityBarsUpdate | S→C | wired |  |
+| `0x3058` | AilmentDamage | S→C | wired | `{u32 entity, u32 damage}`: what a burn took off, to the character that lit it |
 | `0x304E` | CharacterPointsUpdate | S→C | wired |  |
 | `0x303D` | CharacterStatsUpdate | S→C | wired |  |
 | `0x70A7` | HwanActionRequest | C→S | wired | jahwan/berserk activation; action byte [U] |

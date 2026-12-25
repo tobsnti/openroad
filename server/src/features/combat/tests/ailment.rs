@@ -1,0 +1,172 @@
+//! The states a hit brings, in-process: the fire that an imbue lights, what it
+//! takes and until when, who is told, and who gains by it.
+
+use packets::agent::prelude::{
+    AilmentDamage, EntityBarsUpdate, SelectEntityRequest, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP,
+};
+use packets::Packet;
+
+use super::kill::{levels, novice};
+use super::TIGER;
+use crate::features::testing::fight::{arena, armed, attack, cast, learn, over};
+use crate::features::testing::{character, empty_shard, enter, frames, of, send, steps};
+use crate::refdata::RefData;
+use crate::store::Character;
+use crate::world::{SessionId, World};
+
+/// The imbue SKILL_CH_FIRE_GIGONGTA_A_01, with a fire that every hit lights
+/// instead of 25 in 100: it burns 22.5 s and takes 8 HP, as these monsters have
+/// no MAR.
+const FIRE: &str = "124 271 1 1 0 0 5000 1 52 dura 5000 att 8 100 16 26 100 bu 30 100 1";
+
+/// What tells the states only (0x3057 with flag 4), after its unique id: a fire
+/// was lit by a hit, and it went out.
+const LIT: [u8; 7] = [1, 1, 4, 8, 0, 0, 0];
+const OUT: [u8; 7] = [0, 1, 4, 0, 0, 0, 0];
+
+/// Hero under [`FIRE`] attacks the monster of `refdata`, which it has selected;
+/// Second looks on, and Third has yet to come into the game. The two sessions
+/// and the monster's uid. The monster's HP outlasts Hero's blows.
+fn at_the_monster(mut refdata: RefData) -> (World, [SessionId; 2], u32) {
+    let skills = learn(&mut refdata, FIRE);
+    let hero = Character {
+        skills,
+        ..armed(novice())
+    };
+    let others = ["Second", "Third"].map(|name| character(name, 989.0, 1419.0));
+    let cast_of = [vec![hero], others.into()].concat();
+    let mut world = empty_shard(refdata, |_| {}, cast_of);
+    let [a, b] = ["Hero", "Second"].map(|name| enter(&mut world, name).0);
+    let (mob, _) = world.monsters().next().expect("it is placed");
+    world.monster_mut(mob).unwrap().hp = 9999;
+    send(&mut world, a, SelectEntityRequest { unique_id: mob });
+    send(&mut world, a, cast(124));
+    steps(&mut world, 2);
+    send(&mut world, a, attack(mob));
+    frames(&mut world, b);
+    (world, [a, b], mob)
+}
+
+/// The steps up to the hit that lights the fire. What was sent until then is
+/// dropped.
+fn until_lit(world: &mut World, [a, b]: [SessionId; 2], mob: u32) {
+    for _ in 0..60 {
+        world.step();
+        frames(world, a);
+        if frames(world, b).contains(&(0x3057, of(mob, &LIT))) {
+            return;
+        }
+    }
+    panic!("no hit lights a fire");
+}
+
+/// The bars (0x3057) among `seen`, with the step they came in.
+fn bars(seen: &[(u64, Packet)]) -> Vec<(u64, EntityBarsUpdate)> {
+    let bars = |(step, packet): &(u64, Packet)| match packet {
+        Packet::EntityBarsUpdate(bars) => Some((*step, bars.clone())),
+        _ => None,
+    };
+    seen.iter().filter_map(bars).collect()
+}
+
+/// A fire is told with the hit that lights it: its HP and the fire to who has
+/// the monster selected, the fire to all who see it. It takes 8 HP in the next
+/// step and every 2.1 s after, which only Hero is told as a number, and goes out
+/// after 22.5 s, though Hero's next hits would have lit it again: one as strong
+/// does not prolong it [F OpenVSRO, e404152d5].
+#[test]
+fn a_fire_burns_until_its_strength_is_used_up() {
+    let (mut world, [a, b], tiger) = at_the_monster(arena(TIGER));
+    let seen = over(&mut world, a, 800);
+    let changes = bars(&seen)
+        .into_iter()
+        .filter(|(_, b)| b.source & 0x100 != 0);
+    let changes: Vec<_> = changes
+        .map(|(step, b)| (step, b.source, b.flag, b.bad_status))
+        .collect();
+    let lit = changes[0].0;
+    let (hp, states) = (BARS_FLAG_HP, BARS_FLAG_BAD_STATUS);
+    assert_eq!(
+        changes,
+        [
+            (lit, 0x101, hp | states, Some(8)),
+            (lit, 0x101, states, Some(8)),
+            (lit + 675, 0x100, hp | states, Some(0)),
+            (lit + 675, 0x100, states, Some(0)),
+        ]
+    );
+    let number = |(step, packet): &(u64, Packet)| match packet {
+        Packet::AilmentDamage(number) => Some((step - lit, number.clone())),
+        _ => None,
+    };
+    let numbers: Vec<_> = seen.iter().filter_map(number).collect();
+    let taken = AilmentDamage {
+        unique_id: tiger,
+        damage: 8,
+    };
+    let ticks = (0..11).map(|n| (1 + 63 * n, taken.clone()));
+    assert_eq!(numbers, ticks.collect::<Vec<_>>());
+    let of_it = |(opcode, body): &(u16, Vec<u8>)| {
+        [0x3057, 0x3058].contains(opcode) && body.starts_with(&tiger.to_le_bytes())
+    };
+    let told = frames(&mut world, b).into_iter().filter(of_it);
+    let told: Vec<_> = told.collect();
+    assert_eq!(told, [LIT, OUT].map(|states| (0x3057, of(tiger, &states))));
+}
+
+/// Who comes to see a burning monster is not told that it burns, neither with
+/// the monster nor as an answer to selecting it, but only when its HP changes
+/// next [F OpenVSRO, e404152d5].
+#[test]
+fn who_comes_later_is_told_of_a_fire_when_the_hp_changes() {
+    let (mut world, both, tiger) = at_the_monster(arena(TIGER));
+    until_lit(&mut world, both, tiger);
+    let (c, _) = enter(&mut world, "Third");
+    send(&mut world, c, SelectEntityRequest { unique_id: tiger });
+    let hp = world.monster(tiger).unwrap().hp;
+    let hp_only = [&[1][..], &of(tiger, &[1]), &hp.to_le_bytes()].concat();
+    let (opcode, answer) = frames(&mut world, c).pop().unwrap();
+    assert_eq!((opcode, &answer[..10]), (0xB045, &hp_only[..]));
+    let told = bars(&over(&mut world, c, 3));
+    let (step, first) = &told[0];
+    assert_eq!((*step, first.source, first.bad_status), (1, 2, Some(8)));
+}
+
+/// A monster that burns to death is the kill of who lit the fire, as if a hit
+/// had killed it: Hero is told the number, all who see the monster that it has
+/// no HP and still burns, as in the captured deaths of burning monsters (2 of 2)
+/// [V capture, peer vSRO], and that it is dead, and Hero gains.
+#[test]
+fn a_monster_that_burns_to_death_is_the_kill_of_who_lit_the_fire() {
+    let (mut world, both, mob) = at_the_monster(levels());
+    until_lit(&mut world, both, mob);
+    world.monster_mut(mob).unwrap().hp = 3;
+    steps(&mut world, 1);
+    let [a, b] = both.map(|session| frames(&mut world, session));
+    let empty = (0x3057, of(mob, &[2, 0, 5, 0, 0, 0, 0, 8, 0, 0, 0]));
+    let dead = (0x30BF, of(mob, &[0, 2]));
+    assert_eq!(b, [empty.clone(), dead.clone()]);
+    let number = (0x3058, of(mob, &[8, 0, 0, 0]));
+    assert_eq!(a[..4], [number, empty.clone(), empty, dead]);
+    let gain = a.iter().find(|f| f.0 == 0x3056).expect("Hero gains");
+    assert_eq!(gain.1[..4], mob.to_le_bytes());
+}
+
+/// A fire burns on when who lit it has left the game, and kills; nobody gains
+/// by it.
+#[test]
+fn a_fire_outlasts_who_lit_it() {
+    let (mut world, [a, b], mob) = at_the_monster(levels());
+    until_lit(&mut world, [a, b], mob);
+    world.disconnect(a);
+    let hp = |world: &World| world.monster(mob).unwrap().hp;
+    let before = hp(&world);
+    steps(&mut world, 1);
+    assert_eq!(hp(&world), before - 8);
+    world.monster_mut(mob).unwrap().hp = 3;
+    frames(&mut world, b);
+    steps(&mut world, 63);
+    let empty = (0x3057, of(mob, &[2, 0, 5, 0, 0, 0, 0, 8, 0, 0, 0]));
+    let dead = (0x30BF, of(mob, &[0, 2]));
+    assert_eq!(frames(&mut world, b), [empty, dead]);
+}
