@@ -21,6 +21,9 @@ use sro_macro::SerializationError;
 use sro_macro::Serialize;
 use sro_macro_derive::*;
 
+/// How many friends a character can have.
+pub const MOST_FRIENDS: usize = 20;
+
 /// 0x3305 — server → client: all friends, by their ids. It comes at every entry
 /// into the world, after a teleport too.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]

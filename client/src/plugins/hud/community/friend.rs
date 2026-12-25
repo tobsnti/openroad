@@ -43,6 +43,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui_widgets::Activate;
+use packets::agent::friend::MOST_FRIENDS;
 
 use crate::assets::FontAssets;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
@@ -50,7 +51,7 @@ use crate::plugins::hud::chat::input::{prefill_input, prefill_whisper_input};
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::community::page::{
-    bar, bar_art, caption, image, spawn_base, spawn_command, spawn_count, text_font,
+    bar, bar_art, caption, count_text, image, spawn_base, spawn_command, spawn_count, text_font,
     HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT, RACE_MARK_DDJ, ROW_HEIGHT, ROW_PITCH,
     VALUE_COLOR,
 };
@@ -166,7 +167,8 @@ pub fn spawn_friend_page(
 
     // The "Friend  n" readout.
     let label = ui_strings.get_or("UIIT_CTL_FRIEND", "Friend");
-    spawn_count(page, FriendCountText, label, "0".to_string(), &font, s);
+    let count = count_text(0, MOST_FRIENDS);
+    spawn_count(page, FriendCountText, label, count, &font, s);
 
     // The eleven visible rows: plate, cells, and the pick target over them.
     let (lx, ly, lw, _) = LIST_RECT;
@@ -332,8 +334,7 @@ pub fn update_friend_list(
     // component(s) Node in a way that conflicts with a previous system
     // parameter`. Requiring a different marker is **not** disjointness to
     // Bevy's access check — only a `Without` is, which is why every row query
-    // below names the other three. `count` needs the same treatment for
-    // `&mut Text`, which it shares with `names`.
+    // below names the other three.
     mut names: Query<
         (&FriendRowName, &mut Text, &mut Node),
         (
@@ -366,7 +367,7 @@ pub fn update_friend_list(
             Without<FriendRowRace>,
         ),
     >,
-    mut count: Query<&mut Text, (With<FriendCountText>, Without<FriendRowName>)>,
+    mut count: Query<&mut TextSpan, With<FriendCountText>>,
 ) {
     if !roster.is_changed() && !selection.is_changed() {
         return;
@@ -403,7 +404,7 @@ pub fn update_friend_list(
         image.image = asset_server.load(bar_art(bar.piece, selected));
     }
     if let Ok(mut text) = count.single_mut() {
-        let next = friends.len().to_string();
+        let next = count_text(friends.len(), MOST_FRIENDS);
         if text.0 != next {
             text.0 = next;
         }
@@ -423,23 +424,21 @@ fn row_display(len: usize, row: usize) -> Display {
 mod tests {
     use super::*;
     use crate::assets::resinfo::interface_text::font_index_px;
-    use crate::plugins::hud::community::page::{
-        COUNT_LABEL_RECT, COUNT_VALUE_RECT, TEXT_FONT_INDEX,
-    };
+    use crate::plugins::hud::community::page::{COUNT_RECT, TEXT_FONT_INDEX};
     use bevy::text::TextEdit;
     use packets::agent::friend::FriendEntry;
 
     /// The query set of [`update_friend_list`] must stay disjoint.
     ///
     /// This is the regression test for the startup crash of 2026-10-26: four
-    /// of its queries take `&mut Node` and two take `&mut Text`, and a
-    /// *partial* `Without` set compiles fine and then panics on the first run
+    /// of its queries take `&mut Node`, and a *partial* `Without` set compiles
+    /// fine and then panics on the first run
     /// with `error[B0001]`. Running the system once is the only way to find
     /// that — `cargo check` cannot, and neither can a test that only reads
     /// constants, which is why the window had five of those and still shipped
     /// a scene that could not start.
     #[test]
-    fn the_row_queries_do_not_conflict_on_node_or_text() {
+    fn the_row_queries_do_not_conflict_on_node() {
         let mut app = App::new();
         // `asset_server.load()` inside the system spawns an IO task, so the
         // pools have to exist first (`loading_screen`'s chrome_app note).
@@ -467,11 +466,17 @@ mod tests {
             ImageNode::default(),
             Node::default(),
         ));
-        app.world_mut().spawn((FriendCountText, Text::default()));
+        let count = app
+            .world_mut()
+            .spawn((FriendCountText, TextSpan::default()));
+        let count = count.id();
 
         // A change is needed, or the system returns before touching anything.
         app.world_mut().resource_mut::<FriendRoster>().set_changed();
         app.update();
+
+        let text = app.world().get::<TextSpan>(count).expect("the count");
+        assert_eq!(text.0, ": 0 / 20");
     }
 
     /// The commands go by the friend that was clicked, wherever its row is by
@@ -552,7 +557,7 @@ mod tests {
     fn no_text_box_on_this_page_is_a_one_line_box() {
         let line = font_index_px(TEXT_FONT_INDEX);
         assert_eq!(line, 12.0);
-        for box_h in [COUNT_LABEL_RECT.3, COUNT_VALUE_RECT.3, SLOT_NAME.3] {
+        for box_h in [COUNT_RECT.3, SLOT_NAME.3] {
             assert!(box_h > line * 1.2, "{box_h} would need a pinned line box");
         }
     }
