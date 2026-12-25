@@ -1,6 +1,7 @@
 mod drop;
 mod ground;
 mod item;
+mod loss;
 mod party;
 mod roll;
 mod throw;
@@ -47,12 +48,16 @@ const GOODS: [[&str; 10]; 4] = [
 /// The items as the user's data has them.
 fn goods() -> RefData {
     let mut refdata = RefData::default();
+    add_goods(&mut refdata);
+    refdata
+}
+
+fn add_goods(refdata: &mut RefData) {
     for values in GOODS {
         let values: Vec<_> = COLUMNS.into_iter().zip(values).collect();
         let item = row(161, &[&[(9, "3")][..], &values].concat());
         refdata.add_items(&item).unwrap();
     }
-    refdata
 }
 
 /// What the character `uid` has in its bag, by slot.

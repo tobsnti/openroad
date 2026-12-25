@@ -5,4 +5,5 @@ pub(crate) use super::blow::strike;
 pub(crate) use super::credit::groups;
 pub(crate) use super::death::attackable;
 pub use super::death::kill;
+pub(crate) use super::penalty::SPARED_LEVEL;
 pub(crate) use super::stance::{engage, fights};
