@@ -55,6 +55,8 @@ allocation of that size.
   one line per opcode.
 - Identity columns are additive. The direction types can be relaxed to a run-time
   check if they get in the way.
+- Check: a ratchet counts packet tests with fixed bytes and no `Witness:` line
+  (`bytes_ohne_zeuge`, may only fall; existing tests are not marked in bulk).
 - Check: a ratchet counts rows without direction (must be 0); a round trip over
   the recorded frames must be byte-identical; compile-fail tests cover wrong
   direction and a missing collection bound.

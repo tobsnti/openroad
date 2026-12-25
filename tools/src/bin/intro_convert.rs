@@ -20,7 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use client::assets::intro_scene::IntroScene;
-use client::assets::textdata::decode::decode_textdata;
+use sro_textdata::decode_textdata;
 
 fn main() {
     let matches = clap::App::new("intro_convert")

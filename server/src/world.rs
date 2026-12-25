@@ -13,8 +13,8 @@ use bytes::{Bytes, BytesMut};
 use packets::agent::character_data::ItemClass;
 use packets::agent::ingame::{GROUP_DESPAWN, GROUP_SPAWN};
 use packets::agent::prelude::{
-    GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementResponse,
-    SingleEntityDespawn,
+    GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementPositionUpdate,
+    MovementResponse, SingleEntityDespawn,
 };
 use packets::judge::Verdict;
 use packets::region::is_dungeon;
@@ -303,6 +303,8 @@ impl World {
             nest: None,
             tactics: Tactics::default(),
             running: false,
+            pace: 1.0,
+            still_until: 0,
             new_until,
             rest_until: new_until + monster::rest(&mut self.chance),
             hurt_by: Vec::new(),
@@ -331,6 +333,7 @@ impl World {
             to,
             speed,
             steps: 0,
+            wall: false,
         });
         self.walking.insert(uid);
         let (region, local) = walk::in_region(to);
@@ -346,6 +349,35 @@ impl World {
         let observers = self.observers(uid);
         self.broadcast(&observers, Packet::MovementResponse(answer));
         true
+    }
+
+    /// Monster `uid` stops where it is. If it was on its way, whoever sees it is
+    /// told where that is (0xB023), right before its blow (14 of 14)
+    /// [V capture, peer vSRO].
+    pub fn halt_monster(&mut self, uid: u32) {
+        let walking = self.monster_mut(uid).filter(|m| m.walk.is_some());
+        if let Some(monster) = walking {
+            monster.walk = None;
+            self.tell_stop(uid);
+        }
+    }
+
+    /// Who sees monster `uid` is told where it stopped (0xB023).
+    fn tell_stop(&mut self, uid: u32) {
+        let Some(monster) = self.monsters.get(&uid) else {
+            return;
+        };
+        let at = monster.position;
+        let stopped = MovementPositionUpdate {
+            unique_id: uid,
+            region: at.region,
+            x: at.x,
+            y: at.y,
+            z: at.z,
+            heading: at.heading,
+        };
+        let observers = self.observers(uid);
+        self.broadcast(&observers, Packet::MovementPositionUpdate(stopped));
     }
 
     /// Moves NPC or monster `uid` from the index of region `from` to that of
@@ -777,20 +809,27 @@ impl World {
         for uid in crossed {
             sight::update(self, uid);
         }
-        let mut crossed = Vec::new();
+        let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
         self.walking.retain(|uid| {
             let Some(monster) = self.monsters.get_mut(uid) else {
                 return false;
             };
             let from = monster.position.region;
+            let wall = monster.walk.is_some_and(|walk| walk.wall);
             walk::advance(&mut monster.walk, &mut monster.position);
             if monster.position.region != from {
                 crossed.push((*uid, from));
+            }
+            if wall && monster.walk.is_none() {
+                stopped.push(*uid);
             }
             monster.walk.is_some()
         });
         for (uid, from) in crossed {
             sight::monster_crossed(self, uid, from);
+        }
+        for uid in stopped {
+            self.tell_stop(uid);
         }
         self.run_timers(Stage::Movement);
         self.run_timers(Stage::Combat);

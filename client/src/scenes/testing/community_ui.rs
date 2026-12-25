@@ -1,6 +1,7 @@
 //! Idea: an offline preview of the community window with its letters. Run with
 //! `SCENE=ui_testing UI_ONLY=community`. Letters come from the network alone, so
-//! three of them, one opened, are seeded here.
+//! three of them, one opened, are seeded here. `UI_ONLY=guild_letter` shows a
+//! letter to the guild instead, next to the list of its members.
 //!
 //! In the game an opened letter stands in the middle of the screen and darkens
 //! the list behind it. Here the two stand side by side in full light, so that
@@ -8,16 +9,24 @@
 
 use bevy::prelude::*;
 
+use packets::agent::guild::{GuildData, GuildMember, GUILD_CLASS_MEMBER};
 use packets::agent::ingame::ServerTime;
 use packets::agent::letter::LetterEntry;
 
+use crate::plugins::hud::community::letter_guild::{GuildLetter, GuildLetterTick};
 use crate::plugins::hud::community::letter_sub::LetterSubRoot;
 use crate::plugins::hud::community::mailbox::{Letters, PickedLetter};
-use crate::plugins::hud::community::model::{CommunityPage, CommunityState, LetterSubWindow};
+use crate::plugins::hud::community::model::{
+    CommunityPage, CommunityState, LetterSubWindow, Receivers,
+};
 use crate::plugins::hud::community::ui::{spawn_community_window, CommunityWindowRoot};
+use crate::plugins::net::guild::GuildRoster;
 use crate::scenes::SceneState;
 
-pub struct CommunityUiPreviewPlugin;
+pub enum CommunityUiPreviewPlugin {
+    Letters,
+    GuildLetter,
+}
 
 impl Plugin for CommunityUiPreviewPlugin {
     fn build(&self, app: &mut App) {
@@ -29,6 +38,16 @@ impl Plugin for CommunityUiPreviewPlugin {
             Update,
             move_letter_right.run_if(in_state(SceneState::UiTesting)),
         );
+        if let Self::GuildLetter = self {
+            app.add_systems(
+                OnEnter(SceneState::UiTesting),
+                seed_mock_guild.after(seed_mock_letters),
+            )
+            .add_systems(
+                Update,
+                tick_two_members.run_if(in_state(SceneState::UiTesting)),
+            );
+        }
     }
 }
 
@@ -64,6 +83,53 @@ fn letter(sender: &str, (day, hour, minute): (u32, u32, u32), is_read: bool) -> 
         char_model: 1907,
         sent: ServerTime { packed },
         is_read,
+    }
+}
+
+/// Three members and a letter to two of them.
+fn seed_mock_guild(mut roster: ResMut<GuildRoster>, mut state: ResMut<CommunityState>) {
+    let member = |(member_id, name): (u32, &str)| GuildMember {
+        member_id,
+        name: name.into(),
+        class: GUILD_CLASS_MEMBER,
+        level: 40,
+        guild_points: 0,
+        permissions: 0,
+        contribution: 0,
+        war_kills: 0,
+        war_deaths: 0,
+        nickname: String::new(),
+        model_id: 1907,
+        fortress_position: 0,
+        is_offline: false,
+    };
+    let members = [(1, "Yuwen"), (2, "Solveig"), (3, "Baekho")].map(member);
+    roster.data = Some(GuildData {
+        guild_id: 1,
+        name: "Roadmen".into(),
+        level: 3,
+        guild_points: 0,
+        notice: String::new(),
+        message: String::new(),
+        crest: 0,
+        mercenary_attr: 0,
+        member_count: 3,
+        members: members.into(),
+        candidates: vec![],
+    });
+    state.letter_sub = LetterSubWindow::Write {
+        to: Receivers::Guild(vec!["Solveig".into(), "Baekho".into()]),
+        text: "The caravan to Hotan leaves at nine.".into(),
+    };
+}
+
+/// Goes on until the list is drawn, for which its two files have to load.
+fn tick_two_members(
+    drawn: Query<(), With<GuildLetterTick>>,
+    mut guild_letter: ResMut<GuildLetter>,
+) {
+    if drawn.is_empty() {
+        guild_letter.0 = Some([2, 3].into());
     }
 }
 

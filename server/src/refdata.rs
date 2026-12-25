@@ -24,6 +24,7 @@ use sro_textdata::{decode_textdata, LoadError, Table};
 
 use crate::boosts::{Boosts, Value};
 use crate::drops::Drops;
+use crate::ground::Ground;
 use crate::nest::{self, Nest, NEST_FILES};
 use crate::original::Switches;
 
@@ -242,6 +243,8 @@ pub struct RefData {
     basic_skills: HashMap<u8, i32>,
     shops: ShopTable,
     teleports: TeleportTable,
+    /// What the monsters stand on; the program reads it ([`Ground::read`]).
+    pub ground: Ground,
     /// Where this server takes the original's way ([`crate::original`]).
     pub switches: Switches,
 }
@@ -262,6 +265,7 @@ impl Default for RefData {
             basic_skills: HashMap::new(),
             shops: ShopTable::default(),
             teleports: TeleportTable::default(),
+            ground: Ground::default(),
             switches: Switches::default(),
         }
     }

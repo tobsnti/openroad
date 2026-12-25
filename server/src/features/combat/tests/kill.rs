@@ -44,7 +44,7 @@ fn a_killed_monster_is_taken_away_and_its_row_comes_back() {
 }
 
 /// The Mangnyang, and the first six columns of `leveldata.txt:1` and `:2`.
-fn levels() -> RefData {
+pub(super) fn levels() -> RefData {
     let mut refdata = arena(MANGNYANG);
     let rows = "1\t118\t1\t0\t0\t24\r\n2\t470\t1\t0\t0\t47\r\n";
     refdata.add_levels(rows).unwrap();
@@ -52,7 +52,7 @@ fn levels() -> RefData {
 }
 
 /// Hero at level 1, where STR and INT 20 make 200 maximum HP and MP.
-fn novice() -> Character {
+pub(super) fn novice() -> Character {
     Character {
         level: 1,
         max_level: 1,

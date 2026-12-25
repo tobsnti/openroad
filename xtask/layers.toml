@@ -35,6 +35,11 @@ ebene = 1
 bevy_frei = true
 
 [[crate]]
+name = "sro_nav"
+ebene = 1
+bevy_frei = true
+
+[[crate]]
 name = "sro_textdata"
 ebene = 1
 bevy_frei = true

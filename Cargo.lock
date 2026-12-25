@@ -2833,7 +2833,6 @@ dependencies = [
  "bevy_render",
  "bevy_tweening",
  "bytemuck",
- "byteorder",
  "bytes",
  "config",
  "crossbeam",
@@ -2862,6 +2861,7 @@ dependencies = [
  "serde_yaml",
  "sro_formats",
  "sro_layout",
+ "sro_nav",
  "sro_net",
  "sro_textdata",
  "sro_ui",
@@ -8460,12 +8460,15 @@ dependencies = [
  "argon2",
  "bytes",
  "fastrand",
+ "glam 0.33.12",
  "packets",
  "postgres",
  "proptest",
  "rand_core 0.6.4",
  "serde_json",
+ "sro_formats",
  "sro_macro",
+ "sro_nav",
  "sro_net",
  "sro_textdata",
  "toml 1.1.8+spec-1.1.0",
@@ -8775,8 +8778,10 @@ version = "0.2.0"
 dependencies = [
  "byteorder",
  "bytes",
+ "ddsfile 0.6.0",
  "encoding_rs",
  "glam 0.33.12",
+ "num_enum",
  "serde",
  "serde_yaml",
  "sha2",
@@ -8819,6 +8824,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sro_nav"
+version = "0.2.0"
+dependencies = [
+ "glam 0.33.12",
+ "sro_formats",
+]
+
+[[package]]
 name = "sro_net"
 version = "0.2.0"
 dependencies = [
@@ -8835,6 +8848,7 @@ version = "0.2.0"
 dependencies = [
  "bevy",
  "encoding_rs",
+ "glam 0.33.12",
  "packets",
  "serde",
  "serde_json",

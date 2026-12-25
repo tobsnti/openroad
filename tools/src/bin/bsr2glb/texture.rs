@@ -9,7 +9,7 @@
 
 use std::io::Cursor;
 
-use client::assets::ddj::dds_to_rgba8;
+use sro_formats::ddj::dds_to_rgba8;
 
 const DDJ_HEADER_LEN: usize = 20;
 

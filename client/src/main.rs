@@ -273,6 +273,8 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
         // and the rest waits a frame, so assets appear slightly later instead
         // of the frame freezing. See `UPLOAD_BYTES_PER_FRAME`.
         .insert_resource(RenderAssetBytesPerFrame::new(UPLOAD_BYTES_PER_FRAME))
+        // Bevy forgets the entities whose mesh had to wait
+        .add_plugins(plugins::late_meshes::LateMeshesPlugin)
         // `window_settings.fps_limit` / `unfocused_fps_limit`
         .add_plugins(plugins::frame_pacing::FramePacingPlugin)
         // `graphics.gpu_light_clustering`

@@ -25,8 +25,12 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 # The world's chance (monsters' wander steps and rests), seeded so that a run
 # can be repeated; small, and already in the workspace through bevy.
 fastrand = "2"
+# The minor of sro_formats and sro_nav.
+glam = "0.33"
 serde_json = "1"
+sro_formats = { path = "../sro_formats" }
 sro_macro = { path = "../sro_macro" }
+sro_nav = { path = "../sro_nav" }
 sro_net = { path = "../sro_net" }
 sro_textdata = { path = "../sro_textdata" }
 toml = "1"

@@ -12,20 +12,19 @@ use packets::Packet;
 
 use crate::durability::set_wear;
 use crate::features::combat::api::kill;
-use crate::features::testing::fight::{against, arena, armed, attack, lair, over, MANGNYANG};
+use crate::features::testing::fight::{
+    against, arena, armed, attack, cast, lair, learn, over, MANGNYANG,
+};
 use crate::features::testing::{
     character, frames, opcodes, record, row, send, shard, steps, teleport, REGION,
 };
 use crate::features::travel::api::start_teleport;
-use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{Event, Reason, SessionId, World};
 
-/// The skills the hero learned, in the columns the server reads of the user's
-/// rows: id, GroupID, level, Activity, casting time, duration, reuse,
-/// Action_Overlap, MP and the parameters. The imbues
-/// SKILL_CH_FIRE_GIGONGTA_A_01 and _A_07 and SKILL_CH_COLD_GIGONGTA_A_01; the
-/// protections SKILL_CH_COLD_GANGGI_A_01 and SKILL_CH_FIRE_GANGGI_A_01, which
+/// The skills the hero learned, rows of the user's as [`learn`] takes them: the
+/// imbues SKILL_CH_FIRE_GIGONGTA_A_01 and _A_07 and SKILL_CH_COLD_GIGONGTA_A_01;
+/// the protections SKILL_CH_COLD_GANGGI_A_01 and SKILL_CH_FIRE_GANGGI_A_01, which
 /// run for 21 days; SKILL_CH_SPEAR_SPIN_A_01 and SKILL_EU_ROG_DAGGERA_SPEED_A_01,
 /// which run for 15 s; SKILL_EU_WARLOCK_SOULA_RETURN_A_01, with a parameter
 /// that is not known here (`'dmgr'`); and an attack, SKILL_CH_SWORD_SMASH_A_01.
@@ -39,29 +38,6 @@ const SKILLS: &str = "\
     9834 628 1 1 0 0 120000 78 30 dura 15000 hst2 48\n\
     11110 711 1 2 0 1166 120000 91 230 dura 45000 dmgr 35 30 30 150 reqi 6 10\n\
     3 3 1 2 411 1022 3000 33554432 19 att 5 143 15 18 143";
-
-/// The number a skill row has for the parameter `key`: its letters. A number
-/// stays what it is.
-fn number(word: &str) -> String {
-    let letters = |key: &str| key.bytes().fold(0, |n, b| n << 8 | i64::from(b));
-    let number = word.parse().unwrap_or_else(|_| letters(word));
-    number.to_string()
-}
-
-/// Puts rows as those of [`SKILLS`] into `refdata`, for any weapon; their ids.
-fn learn(refdata: &mut RefData, skills: &str) -> Vec<u32> {
-    let mut ids = Vec::new();
-    for line in skills.lines() {
-        let words: Vec<String> = line.split(' ').map(number).collect();
-        let columns = [1, 2, 7, 8, 12, 13, 14, 18, 53].into_iter().chain(69..);
-        let any_weapon = [(50, "255"), (51, "255"), (68, "3")];
-        let values = columns.zip(words.iter().map(String::as_str));
-        let values: Vec<_> = values.chain(any_weapon).collect();
-        refdata.add_skills(&row(119, &values)).unwrap();
-        ids.push(words[0].parse().unwrap());
-    }
-    ids
-}
 
 /// The hero, who learned [`SKILLS`] and has `mp`, holds the sword next to the
 /// Tiger Woman (10 units east), and a second character, who sees the hero,
@@ -81,13 +57,6 @@ fn versed(mp: u32) -> (World, [SessionId; 2], u32, u32) {
     };
     let tiger = world.monsters().next().unwrap().0;
     (world, [a, b], uid, tiger)
-}
-
-fn cast(skill: u32) -> ObjectActionRequest {
-    ObjectActionRequest::Execute(ActionCommand::CastSkill {
-        ref_skill_id: skill,
-        target: ActionTarget::None,
-    })
 }
 
 /// `packets` as the frames they are sent as.

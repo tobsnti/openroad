@@ -240,7 +240,10 @@ fn add_ui_previews(app: &mut App) {
         app.add_plugins(PartyMatchingUiPreviewPlugin);
     }
     if wanted("community") {
-        app.add_plugins(CommunityUiPreviewPlugin);
+        app.add_plugins(CommunityUiPreviewPlugin::Letters);
+    } else if wanted("guild_letter") {
+        // Another state of the same window, which is there once.
+        app.add_plugins(CommunityUiPreviewPlugin::GuildLetter);
     }
 
     // The preview character is registered here, once, for whichever of these
@@ -266,7 +269,7 @@ const PLAYER_PREVIEWS: [&str; 5] = [
 
 /// Every name [`add_ui_previews`] knows, for the gallery runner and for the
 /// test that keeps the two in step.
-pub const UI_PREVIEW_NAMES: [&str; 20] = [
+pub const UI_PREVIEW_NAMES: [&str; 21] = [
     "char_select",
     "mini_info",
     "minimap",
@@ -287,6 +290,7 @@ pub const UI_PREVIEW_NAMES: [&str; 20] = [
     "skill_window",
     "party_matching",
     "community",
+    "guild_letter",
 ];
 
 #[allow(dead_code)]

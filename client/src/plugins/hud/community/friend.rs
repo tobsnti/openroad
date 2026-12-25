@@ -42,7 +42,7 @@ use bevy::input_focus::InputFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::EditableText;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::Activate;
 
 use crate::assets::FontAssets;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
@@ -226,7 +226,6 @@ pub fn spawn_friend_page(
     for (index, (y, (key, fallback))) in COMMAND_YS.iter().zip(COMMAND_KEYS).enumerate() {
         let text = ui_strings.get_or(key, fallback);
         let mut button = spawn_command(page, asset_server, *y, text, &font, s);
-        button.insert((Button, Hovered::default(), Pickable::default()));
         match index {
             0 => button.observe(on_friend_whisper),
             1 => button.observe(on_friend_add),

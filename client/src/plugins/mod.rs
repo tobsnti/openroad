@@ -18,6 +18,7 @@ pub mod gm;
 pub mod gpu_culling;
 pub mod hud;
 pub mod input_watchdog;
+pub mod late_meshes;
 pub mod light_clustering;
 pub mod map;
 pub mod nav;

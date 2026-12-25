@@ -37,8 +37,9 @@ pub(crate) fn register(r: &mut Registrar) {
 struct Nests {
     /// How many monsters each has, the bodies among them.
     having: Vec<u32>,
-    /// Those whose next monster is due, by the step.
-    due: BTreeMap<u64, Vec<usize>>,
+    /// Those whose next monster is due, by the step, and for how many steps
+    /// each has waited then.
+    due: BTreeMap<u64, Vec<(usize, u64)>>,
     /// The nests of each limited hive.
     hives: HashMap<u32, Vec<usize>>,
     /// The bodies to take away, by the step.
@@ -72,7 +73,7 @@ fn settle(world: &mut World) {
         }
         match nest.hive {
             Some((hive, most)) => hives.entry(hive).or_insert((most, vec![])).1.push(at),
-            None => hatch(world, at),
+            None => hatch(world, at, 0),
         }
     }
     for (hive, (most, mut of)) in hives {
@@ -80,7 +81,7 @@ fn settle(world: &mut World) {
         let room: u32 = of.iter().map(|at| nests[*at].count).sum();
         let first = of.len().min(most as usize);
         for at in &of[..first] {
-            hatch(world, *at);
+            hatch(world, *at, 0);
         }
         world.state_mut::<Nests>().hives.insert(hive, of);
         for _ in first..most.min(room) as usize {
@@ -138,8 +139,8 @@ fn tend(world: &mut World) {
             vacate(world, at);
         }
     }
-    for at in due {
-        hatch(world, at);
+    for (at, waited) in due {
+        hatch(world, at, waited);
     }
 }
 
@@ -157,16 +158,24 @@ fn vacate(world: &mut World, at: usize) {
     }
 }
 
-/// The delay of nest `at` is over, or it is the first time: a monster comes up.
-fn hatch(world: &mut World, at: usize) {
+/// Nest `at` has waited for `waited` steps, or not at all when the world
+/// starts: a monster comes up. But none does behind a wall: then the nest tries
+/// again after half that time [F OpenVSRO, e404152d5].
+fn hatch(world: &mut World, at: usize, waited: u64) {
     let nest = world.refdata().nests[at];
-    let having = &mut world.state_mut::<Nests>().having[at];
-    if *having < nest.count {
-        *having += 1;
-        let more = *having < nest.count;
+    if world.state::<Nests>().having[at] < nest.count {
         let row = world.refdata().monster(nest.ref_id);
         let row = row.expect("only a nest of monsters waits");
-        let up = place(&nest, row.is_unique(), world.chance());
+        let mut up = place(&nest, row.is_unique(), world.chance());
+        let ground = &world.refdata().ground;
+        let Ok(height) = ground.way(nest.position, in_world(up)) else {
+            wait_for(world, at, (waited / 2).max(STEPS_PER_SECOND));
+            return;
+        };
+        up.y = height;
+        let having = &mut world.state_mut::<Nests>().having[at];
+        *having += 1;
+        let more = *having < nest.count;
         let party = party_comes(world, at);
         let (data, tactics) = next(&nest, row, party, world.chance());
         let uid = world.place_monster(nest.ref_id, up).expect("it has a row");
@@ -202,9 +211,14 @@ fn wait(world: &mut World, at: usize) {
     let (least, most) = world.refdata().nests[at].delay;
     let (least, most) = (u64::from(least), u64::from(most) + 1);
     let steps = least * STEPS_PER_SECOND..most * STEPS_PER_SECOND;
-    let due = world.steps() + 1 + world.chance().u64(steps);
+    let steps = world.chance().u64(steps);
+    wait_for(world, at, steps);
+}
+
+fn wait_for(world: &mut World, at: usize, steps: u64) {
+    let due = world.steps() + 1 + steps;
     let nests = world.state_mut::<Nests>();
-    nests.due.entry(due).or_default().push(at);
+    nests.due.entry(due).or_default().push((at, steps));
 }
 
 /// Whether the next monster of nest `at` is to be a party monster. After a party
@@ -245,8 +259,7 @@ fn next(nest: &Nest, row: MonsterRef, party: bool, chance: &mut Rng) -> (Monster
 
 /// Where a monster of `nest` comes up: in any direction, at 70 % in the outer
 /// third of the nest's spread, at 20 % in the middle one and at 10 % in the
-/// inner one. It faces anywhere, but a unique one as its nest does. The
-/// original does not let one come up behind a wall; this server knows none.
+/// inner one. It faces anywhere, but a unique one as its nest does.
 fn place(nest: &Nest, unique: bool, chance: &mut Rng) -> Position {
     let mut up = nest.position;
     if !unique {

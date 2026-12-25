@@ -24,9 +24,9 @@ use std::path::{Path, PathBuf};
 
 use bevy_pk2::prelude::Archive;
 use bytes::Bytes;
-use client::assets::ban::JMXVBAN;
-use client::assets::ddj::D3dResourceType;
-use client::assets::textdata::decode::decode_textdata;
+use sro_formats::ban::JMXVBAN;
+use sro_formats::ddj::D3dResourceType;
+use sro_textdata::decode_textdata;
 
 /// A histogram bucket key. Values are rendered as decimal, plus hex for the
 /// bit-flag fields where that is the readable form.

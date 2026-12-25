@@ -341,6 +341,21 @@ where its rider is.
 - A monster's blow at a rider hits the mount (`server/src/features/combat/blow.rs`). A mount
   without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
 
+## The ground and its walls
+
+`world.refdata().ground` is the land with its walls and the objects on it
+(`server/src/ground.rs`). The rules are those the client walks by, the crate `sro_nav`.
+`ground.way(from, to)` says how high the end of a straight way is, or where the way stops
+before a wall. A monster asks once, when it sets out: who sees it is told where it wants to go
+(0xB021) and, if a wall stops it, where it stands then (0xB023).
+
+The server reads the ground at its start from the user's `Data.pk2`, for the regions with
+nests and those next to them. It finds the archive and its key as the client does, in
+`SRO_PK2_PATH`, `SRO_PK2_KEY` and `SRO_PK2_SALT`. Without `SRO_PK2_PATH`, and in a dungeon,
+no ground is known: every way is free then and keeps its height.
+
+A test lays its own ground with `Ground::flat`.
+
 ## Using an item
 
 `server/src/features/inventory/use_item.rs` answers 0x704C and takes one from the stack. What

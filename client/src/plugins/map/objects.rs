@@ -14,7 +14,7 @@ use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
-use crate::assets::cpd::JMXVCPD;
+use crate::assets::cpd::CpdAsset;
 use crate::assets::ifo::object::{ObjectInfo, ObjectInfoIndex};
 use crate::assets::ifo::IFOAsset;
 use crate::assets::o2::{MapObject, JMXVMAPO2};
@@ -404,7 +404,7 @@ pub fn prune_spawn_caches(
 pub fn load_compound_system(
     mut commands: Commands,
     query: Query<(Entity, &LoadingCompound)>,
-    compound_assets: Res<Assets<JMXVCPD>>,
+    compound_assets: Res<Assets<CpdAsset>>,
     asset_server: Res<AssetServer>,
 ) {
     query.iter().for_each(|(entity, loading_compound)| {
@@ -472,7 +472,7 @@ pub struct EnMat {
 }
 
 #[derive(Component, Clone)]
-pub struct LoadingCompound(Handle<JMXVCPD>);
+pub struct LoadingCompound(Handle<CpdAsset>);
 
 #[derive(Component, Clone)]
 pub struct LoadingResources(pub Vec<Handle<SroResource>>);
@@ -733,7 +733,7 @@ pub fn load_terrain_objects_system(
                                                     object_entity
                                                         .insert(GameCursorTarget::default());
                                                 }
-                                                let compound_handle: Handle<JMXVCPD> =
+                                                let compound_handle: Handle<CpdAsset> =
                                                     asset_server.load(path);
                                                 object_entity
                                                     .insert(LoadingCompound(compound_handle));

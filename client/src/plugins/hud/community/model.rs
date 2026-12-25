@@ -62,8 +62,8 @@ impl CommunityPage {
 /// `ifletter.txt` hosts read (`CIFLetterRead`, id 55) and write
 /// (`CIFLetterWrite`, id 51) on the *same* `0,0,439,271` rect, so they are
 /// mutually exclusive by construction rather than by a rule we added. The
-/// third section, `MultiLetter` (`GDR_GUILD_LETTER`, id 60), is the guild
-/// broadcast composer and is not built here.
+/// third section, `MultiLetter` (`GDR_GUILD_LETTER`, id 60), is no window but
+/// the list of whom one letter goes to ([`super::letter_guild`]).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum LetterSubWindow {
     /// Neither sub-window is up — the list page shows.
@@ -72,8 +72,17 @@ pub enum LetterSubWindow {
     /// `GDR_LETTER_READ:CIFLetterRead`, id 55.
     Read { sender: String, text: String },
     /// `GDR_LETTER_WRITE:CIFLetterWrite`, id 51. An answer starts with its
-    /// receiver filled in.
-    Write { receiver: String },
+    /// receiver filled in. While the window is up its fields know better; this
+    /// is what it starts with, and what was typed when the page went.
+    Write { to: Receivers, text: String },
+}
+
+/// Whom a letter goes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Receivers {
+    One(String),
+    /// Members of the player's guild, by name.
+    Guild(Vec<String>),
 }
 
 /// Open/closed state and page selection of the community window.
