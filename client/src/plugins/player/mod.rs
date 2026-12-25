@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use packets::agent::prelude::PlayerPickupAnimation;
 
 use crate::assets::ban::BanAsset;
-use crate::assets::bsk::{BskAsset, JMXVBSK};
+use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::{
     SroResource, ANIM_GROUP_RIDING, ANIM_TYPE_ATTACKS, ANIM_TYPE_DAMAGE, ANIM_TYPE_DIE,
     ANIM_TYPE_DOWN_DAMAGE, ANIM_TYPE_DOWN_DIE, ANIM_TYPE_DOWN_ENTER, ANIM_TYPE_DOWN_LOOP,
@@ -871,7 +871,7 @@ struct DeadWrapper;
 /// to its own skeleton. `None` if the `.ban` file hasn't finished loading.
 fn build_movement_clip(
     resource: &SroResource,
-    skeleton: &JMXVBSK,
+    skeleton: &BskAsset,
     idx: usize,
     ban_assets: &Assets<BanAsset>,
     animation_clips: &mut SharedClips,

@@ -42,7 +42,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
-use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText, InterfaceTextAsset};
+use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText};
 use crate::assets::FontAssets;
 use crate::plugins::cos::{ActiveCosList, CosCommand};
 use crate::plugins::hud::cos::state::Cos;
@@ -315,6 +315,7 @@ mod test {
 
     use super::*;
     use crate::assets::resinfo::interface_text::loader::InterfaceTextLoader;
+    use crate::assets::resinfo::interface_text::InterfaceTextAsset;
     use crate::plugins::cos::CosStatus;
     use crate::plugins::hud::modal_dialog::modal_interior;
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
