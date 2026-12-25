@@ -170,8 +170,9 @@ impl Plugin for SkillsPlugin {
             .add_message::<cast::SkillSwingStarted>()
             .add_message::<cast::LocalCastEnded>()
             .add_message::<cast::CancelSwing>()
-            // model preload is scene-agnostic (warms the cache at load time)
-            .add_systems(Update, preload_skill_models)
+            // Both are scene-agnostic: they work up a table once it is there,
+            // and the previews of `SCENE=ui_testing` show the skills too.
+            .add_systems(Update, (preload_skill_models, book::index_skill_groups))
             // Its own registration, not the `in_skill_scenes` tuple below:
             // that tuple is at Bevy's 20-system limit, and this is
             // GameWorld-only anyway — the offline Skills scene sets the
@@ -191,7 +192,6 @@ impl Plugin for SkillsPlugin {
             .add_systems(
                 Update,
                 (
-                    book::index_skill_groups,
                     book::seed_skillbook_from_character_info
                         .run_if(in_state(SceneState::GameWorld)),
                     book::apply_learn_responses.run_if(in_state(SceneState::GameWorld)),
