@@ -106,8 +106,8 @@ pub fn skip_far_poses(
         if !evaluates_on(*frame, root.index_u32(), interval) {
             commands
                 .entity(root)
-                .insert(SkippedPose(graph.clone()))
-                .remove::<AnimationGraphHandle>();
+                .try_insert(SkippedPose(graph.clone()))
+                .try_remove::<AnimationGraphHandle>();
         }
     }
 }
@@ -117,8 +117,8 @@ pub fn restore_skipped_poses(mut commands: Commands, skipped: Query<(Entity, &Sk
     for (root, SkippedPose(graph)) in &skipped {
         commands
             .entity(root)
-            .insert(graph.clone())
-            .remove::<SkippedPose>();
+            .try_insert(graph.clone())
+            .try_remove::<SkippedPose>();
     }
 }
 
