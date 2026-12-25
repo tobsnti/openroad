@@ -33,6 +33,12 @@
 //! builds one, so sending an unverified decline would be the guess this file
 //! is built to avoid (§9.1/9.2).
 //!
+//! Two questions about friends share the slot and the box: whether to become
+//! one (0x7302) and whether to part with one (0x7304). The first carries its own
+//! number, so the wire would let it stand beside a petition, and the original
+//! has a box of its own for it; one question at a time is ours. One that a newer
+//! one replaces ends at the server without an answer.
+//!
 //! **Chrome and geometry** come from the user's own PK2, not from this file's
 //! judgement: `resinfo/ifmessagebox.txt` `Section = MsgBoxSimple` authors Yes
 //! at `72,99,76,24` and No at `152,99,76,24` (both `com_button.ddj`, native
@@ -56,6 +62,10 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::exchange::ExchangeCanceled;
+use packets::agent::friend::{
+    FriendAddResponse, FriendAnswerRequest, FriendQuestion, FriendRemoveRequest, FRIEND_ACCEPTED,
+    FRIEND_EXPIRED, FRIEND_REFUSED,
+};
 use packets::agent::ingame::{
     InvitePetition, InviteResponse, PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED, PETITION_ACADEMY,
     PETITION_EXCHANGE, PETITION_GUILD, PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
@@ -68,6 +78,7 @@ use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
 };
+use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::unavailable::Unavailable;
@@ -134,6 +145,18 @@ const RESURRECTION_LINES: [(&str, &str); 3] = [
         "Will you resurrect yourself to continue the adventure?",
     ),
 ];
+/// The question to become a friend, L2709/L2710. The original puts the asker's
+/// name in front of the first row, in these quotes `[F OpenVSRO, e404152d5]`.
+const FRIEND_WHO: (&str, &str) = (
+    "UIIT_MSG_FRIEND_REQUEST_01",
+    "proposed to make friends with you.",
+);
+const FRIEND_ASK: (&str, &str) = ("UIIT_MSG_FRIEND_REQUEST_02", "Will you accept it?");
+/// L2705.
+const UNFRIEND_ASK: (&str, &str) = (
+    "UIIT_MSG_FRIEND_IDDELET",
+    "Will you delete [%s] in the friends list?",
+);
 /// The share-mode pairs the petition's `setup` byte selects, L502-L505.
 const EXP_SHARE: (&str, &str) = ("UIIT_STT_PARTY_EXP_SHARE", "Exp Auto Share");
 const EXP_SELF: (&str, &str) = ("UIIT_STT_PARTY_EXP_SELF", "Exp Free-For-All");
@@ -144,9 +167,20 @@ const ITEM_SELF: (&str, &str) = ("UIIT_STT_PARTY_ITEM_SELF", "Item Free-For-All"
 /// no `UIIT_*` key covers "some player we cannot see".
 const UNKNOWN_INVITER: &str = "Someone";
 
-/// The one open petition. See the module doc for why exactly one.
+/// What the box asks.
+#[derive(Debug, Clone)]
+pub enum Question {
+    /// 0x3080: somebody invites the player.
+    Invite(InvitePetition),
+    /// 0x7302: somebody wants to become a friend.
+    Friend(FriendQuestion),
+    /// The player's own wish to part with a friend, before 0x7304 goes out.
+    Unfriend { char_id: u32, name: String },
+}
+
+/// The one open question. See the module doc for why exactly one.
 #[derive(Resource, Default, Debug)]
-pub struct PendingPetition(pub Option<InvitePetition>);
+pub struct PendingPetition(pub Option<Question>);
 
 #[derive(Component)]
 pub struct PetitionDialog;
@@ -260,7 +294,17 @@ pub fn on_petition(
         if pending.0.is_some() {
             warn!("petition: a second petition replaced the pending one (overlap is [U])");
         }
-        pending.0 = Some(petition.clone());
+        pending.0 = Some(Question::Invite(petition.clone()));
+    }
+}
+
+/// 0x7302 S->C: somebody wants to become a friend.
+pub fn on_friend_question(
+    mut reader: MessageReader<FriendQuestion>,
+    mut pending: ResMut<PendingPetition>,
+) {
+    for question in reader.read() {
+        pending.0 = Some(Question::Friend(question.clone()));
     }
 }
 
@@ -306,6 +350,14 @@ fn party_body(petition: &InvitePetition, inviter: &str, ui: &ClientUiStrings) ->
     lines
 }
 
+/// Who wants to become a friend, and the question.
+fn friend_body(asker: &str, ui: &ClientUiStrings) -> Vec<String> {
+    vec![
+        format!("'{asker}' {}", ui.get_or(FRIEND_WHO.0, FRIEND_WHO.1)),
+        ui.get_or(FRIEND_ASK.0, FRIEND_ASK.1).to_string(),
+    ]
+}
+
 /// An absolutely-positioned node from a plate-local rect.
 fn plate_node((x, y, w, h): (f32, f32, f32, f32)) -> Node {
     Node {
@@ -337,25 +389,35 @@ pub fn sync_petition_dialog(
     for entity in open.iter() {
         commands.entity(entity).despawn();
     }
-    let Some(petition) = pending.0.as_ref() else {
+    let Some(question) = pending.0.as_ref() else {
         return;
     };
     let Some(camera) = cameras.iter().next() else {
         return;
     };
 
-    // The inviter is named by spawn id; the original resolves the same way
-    // (entity lookup on uniqueID). A stranger off-screen is possible, so the
-    // lookup degrades to a neutral word instead of printing a number.
-    let inviter = entities
-        .get(petition.unique_id)
-        .and_then(|entity| names.get(entity).ok())
-        .map(|name| name.0.clone())
-        .unwrap_or_else(|| UNKNOWN_INVITER.to_string());
-    let lines = match petition.petition {
-        PETITION_EXCHANGE => vec![ui_strings.get_or(DEAL_ASK.0, DEAL_ASK.1).to_string()],
-        PETITION_RESURRECTION => resurrection_body(&ui_strings),
-        _ => party_body(petition, &inviter, &ui_strings),
+    let lines = match question {
+        Question::Invite(petition) => match petition.petition {
+            PETITION_EXCHANGE => vec![ui_strings.get_or(DEAL_ASK.0, DEAL_ASK.1).to_string()],
+            PETITION_RESURRECTION => resurrection_body(&ui_strings),
+            _ => {
+                // The inviter is named by spawn id; the original resolves the
+                // same way (entity lookup on uniqueID). A stranger off-screen
+                // is possible, so the lookup degrades to a neutral word instead
+                // of printing a number.
+                let inviter = entities
+                    .get(petition.unique_id)
+                    .and_then(|entity| names.get(entity).ok())
+                    .map(|name| name.0.clone())
+                    .unwrap_or_else(|| UNKNOWN_INVITER.to_string());
+                party_body(petition, &inviter, &ui_strings)
+            }
+        },
+        Question::Friend(question) => friend_body(&question.name, &ui_strings),
+        Question::Unfriend { name, .. } => vec![format_template(
+            ui_strings.get_or(UNFRIEND_ASK.0, UNFRIEND_ASK.1),
+            &[name.as_str()],
+        )],
     };
 
     let text_font = TextFont {
@@ -489,9 +551,9 @@ fn message_rect(index: usize) -> (f32, f32, f32, f32) {
     )
 }
 
-/// Yes/No: answer on the same opcode and close.
+/// Yes/No: answer and close. An invite is answered on its own opcode.
 ///
-/// The decline encoding is arm-dependent — a party arm declines with `02` and
+/// Its decline encoding is arm-dependent — a party arm declines with `02` and
 /// its own error code, not the generic `01 00` — which is the only
 /// reason the pending petition's `kind` is remembered at all: the response
 /// itself carries neither id nor type.
@@ -504,15 +566,37 @@ fn on_petition_answer(
     let Ok(answer) = answers.get(activate.entity) else {
         return;
     };
-    let Some(petition) = pending.0.take() else {
+    let Some(question) = pending.0.take() else {
         return;
     };
-    let response = petition_response(petition.petition, *answer == PetitionAnswer::Accept);
-    info!(
-        "petition: answering type {} with {:?}",
-        petition.petition, response
-    );
-    out.send(response);
+    let yes = *answer == PetitionAnswer::Accept;
+    match question {
+        Question::Invite(petition) => {
+            let response = petition_response(petition.petition, yes);
+            info!(
+                "petition: answering type {} with {:?}",
+                petition.petition, response
+            );
+            out.send(response);
+        }
+        Question::Friend(question) => {
+            out.send(friend_answer(&question, yes));
+        }
+        Question::Unfriend { char_id, .. } => {
+            if yes {
+                out.send(FriendRemoveRequest { char_id });
+            }
+        }
+    }
+}
+
+/// 0x3303 repeats the two numbers of its question.
+fn friend_answer(question: &FriendQuestion, yes: bool) -> FriendAnswerRequest {
+    FriendAnswerRequest {
+        question: question.question,
+        asker: question.asker,
+        answer: if yes { FRIEND_ACCEPTED } else { FRIEND_REFUSED },
+    }
 }
 
 /// Accept is `01 01` for every arm; decline branches on the arm, and each
@@ -538,8 +622,25 @@ pub fn close_exchange_petition(
     if cancels.read().count() == 0 {
         return;
     }
-    if pending.0.as_ref().map(|p| p.petition) == Some(PETITION_EXCHANGE) {
+    if matches!(&pending.0, Some(Question::Invite(p)) if p.petition == PETITION_EXCHANGE) {
         pending.0 = None;
+    }
+}
+
+/// 0xB302 also ends a question that this player let run out, and then names
+/// this player: the server has dropped it, so its box goes.
+pub fn close_friend_question(
+    mut responses: MessageReader<FriendAddResponse>,
+    vitals: Res<PlayerVitals>,
+    mut pending: ResMut<PendingPetition>,
+) {
+    for response in responses.read() {
+        if response.answer == Some(FRIEND_EXPIRED)
+            && response.asked.as_ref() == Some(&vitals.name)
+            && matches!(pending.0, Some(Question::Friend(_)))
+        {
+            pending.0 = None;
+        }
     }
 }
 
@@ -567,7 +668,13 @@ impl Plugin for PetitionPlugin {
             .add_systems(OnExit(SceneState::GameWorld), cleanup_petitions)
             .add_systems(
                 Update,
-                (on_petition, close_exchange_petition, sync_petition_dialog)
+                (
+                    on_petition,
+                    close_exchange_petition,
+                    close_friend_question,
+                    on_friend_question,
+                    sync_petition_dialog,
+                )
                     .chain()
                     .run_if(in_state(SceneState::GameWorld)),
             );
@@ -581,6 +688,7 @@ mod test {
     // scope would be an unused import in a non-test build, which `make
     // warnings` rejects.
     use crate::plugins::hud::modal_dialog::modal_interior;
+    use packets::agent::friend::FRIEND_DECLINED;
     use packets::agent::party::PartySetup;
     use packets::Packet;
 
@@ -674,7 +782,7 @@ mod test {
     /// pending slot.
     #[test]
     fn a_refused_arm_never_becomes_a_pending_petition() {
-        fn run(kind: u8, toggles: &[(u16, bool)]) -> (Option<InvitePetition>, usize) {
+        fn run(kind: u8, toggles: &[(u16, bool)]) -> (Option<Question>, usize) {
             let mut app = App::new();
             let mut options = GameOptions::default();
             for (id, on) in toggles {
@@ -709,9 +817,8 @@ mod test {
 
             // positive control: the same petition with the switch on
             let (pending, lines) = run(kind, &[(id, true)]);
-            assert_eq!(
-                pending.map(|p| p.petition),
-                Some(kind),
+            assert!(
+                matches!(&pending, Some(Question::Invite(p)) if p.petition == kind),
                 "arm {kind} must still open a box when option {id} is on"
             );
             assert_eq!(lines, 0);
@@ -859,6 +966,10 @@ mod test {
         .init_resource::<ChatHistory>()
         .init_resource::<ClientUiStrings>()
         .init_resource::<NetworkEntities>()
+        .insert_resource(PlayerVitals {
+            name: "Me".into(),
+            ..default()
+        })
         // `on_petition` consults the gameplay toggles to decide whether an
         // arm is auto-refused; shipped defaults refuse nothing.
         .init_resource::<GameOptions>()
@@ -870,10 +981,19 @@ mod test {
         })
         .add_message::<InvitePetition>()
         .add_message::<ExchangeCanceled>()
+        .add_message::<FriendQuestion>()
+        .add_message::<FriendAddResponse>()
         .add_message::<Unavailable>()
         .add_systems(
             Update,
-            (on_petition, close_exchange_petition, sync_petition_dialog).chain(),
+            (
+                on_petition,
+                close_exchange_petition,
+                close_friend_question,
+                on_friend_question,
+                sync_petition_dialog,
+            )
+                .chain(),
         );
         app.world_mut().spawn(Camera2d);
         app
@@ -958,6 +1078,58 @@ mod test {
             1,
             "a trade's cancel closed a party box"
         );
+    }
+
+    /// The box of a question that this player let run out goes, and it stays
+    /// when a question ends that this player asked somebody else.
+    #[test]
+    fn a_friends_question_closes_when_it_ran_out() {
+        let ran_out = |asked: &str| FriendAddResponse {
+            result: 2,
+            code: FRIEND_DECLINED,
+            answer: Some(FRIEND_EXPIRED),
+            asked: Some(asked.into()),
+        };
+        let mut app = petition_app();
+        app.world_mut().write_message(ann_asks());
+        app.update();
+        assert_eq!(open_dialogs(&mut app), 1, "no box opened");
+
+        app.world_mut().write_message(ran_out("Bex"));
+        app.update();
+        assert_eq!(open_dialogs(&mut app), 1, "another's question closed it");
+
+        app.world_mut().write_message(ran_out("Me"));
+        app.update();
+        assert_eq!(open_dialogs(&mut app), 0, "the box outlived its question");
+    }
+
+    /// The answer carries the numbers of its question, not those of who answers.
+    #[test]
+    fn a_friends_question_and_its_answer() {
+        assert_eq!(
+            friend_body("Ann", &ClientUiStrings::default()),
+            [
+                "'Ann' proposed to make friends with you.",
+                "Will you accept it?"
+            ]
+        );
+        for (yes, answer) in [(true, 1), (false, 0)] {
+            let sent = FriendAnswerRequest {
+                question: 7,
+                asker: 40,
+                answer,
+            };
+            assert_eq!(friend_answer(&ann_asks(), yes), sent);
+        }
+    }
+
+    fn ann_asks() -> FriendQuestion {
+        FriendQuestion {
+            question: 7,
+            asker: 40,
+            name: "Ann".into(),
+        }
     }
 
     /// The `setup` byte must reach the UI (§8 fidelity checklist): it is the

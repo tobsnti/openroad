@@ -16,8 +16,14 @@
 //! character's row in the reference data; no ref-id -> race mapping exists
 //! client-side, so the race cell keeps `iffriendslot.txt`'s own placeholder art
 //! rather than a guess. Clicking a row selects it ([`FriendSelection`]) and its
-//! plate swaps to the selected art; the command column that acts on the
-//! selection is the next slice.
+//! plate swaps to the selected art. The command column's three buttons whisper
+//! to the selected friend, ask somebody to become one, and part with the
+//! selected one.
+//!
+//! **One stated deviation (ADR 0009).** The original asks for a new friend's
+//! name in an input box of its own (`UIIT_MSG_FRIEND_IDINPUT`). Here the button
+//! begins its chat command, `/friend `, in the chat's input. Both begin with the
+//! name of the player who is targeted.
 //!
 //! No scrolling: `GDR_FRIEND_LIST_SCROLLMGR`'s pooled rows and its scrollbar
 //! are a shared widget this tree does not have, so the page draws the rows the
@@ -31,13 +37,22 @@
 //! 24), so Bevy's 1.2 line box fits and `font_index_px`'s "One-line boxes" rule
 //! has no subject on this page.
 
+use bevy::input_focus::InputFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::EditableText;
+use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+use crate::plugins::hud::chat::input::{prefill_input, prefill_whisper_input};
+use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::text_px;
+use crate::plugins::net::entities::{DisplayName, RemoteEntity};
 use crate::plugins::net::friend::FriendRoster;
 use crate::plugins::textdata::ClientUiStrings;
 
@@ -106,6 +121,22 @@ const ROW_BAR_DIR: &str = "media://interface/ifcommon/com_bar01_";
 const ROW_BAR_SELECTED_DIR: &str = "media://interface/ifcommon/com_bar01select_";
 const ROW_BAR_CAP: f32 = 4.0;
 
+// --- §CommandButton — the command column, `iffriend.txt:184-242` (3) --------
+
+/// `GDR_FRIEND_COMMAND_BUTTON_1..3:CIFButton` (`:224`, `:205`, `:186`), top to
+/// bottom, on `com_mid_button.ddj`, **88x24**.
+const COMMAND_X: f32 = 352.0;
+const COMMAND_YS: [f32; 3] = [55.0, 84.0, 113.0];
+const COMMAND_KEYS: [(&str, &str); 3] = [
+    ("UIIT_STT_GET_WHISPER", "Whisper"),
+    ("UIIT_CTL_FRIENDADD", "Add friend"),
+    ("UIIT_CTL_FRIENDDEL", "Delete friend"),
+];
+const COMMAND_BTN_SIZE: (f32, f32) = (88.0, 24.0);
+const COMMAND_BTN_DDJ: &str = "media://interface/ifcommon/com_mid_button.ddj";
+/// `FontColor=255,255,245,218` on all three.
+const COMMAND_TEXT_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
+
 // --- The row prototype, `iffriendslot.txt` (3), slot-local ------------------
 
 /// `GDR_FRIEND_SLOT_CONTACT:CIFStatic` (`:44`, Rect `20,6,0,0`) on
@@ -133,10 +164,10 @@ const LABEL_COLOR: Color = Color::srgb(239.0 / 255.0, 218.0 / 255.0, 164.0 / 255
 /// row names.
 const VALUE_COLOR: Color = Color::srgb(1.0, 1.0, 1.0);
 
-/// Which list row the player last clicked. The command column will act on it —
-/// the original's own model (three buttons beside a single-selection list).
+/// The friend the player last clicked, by its id, as the original keeps it: the
+/// rows move when a friend comes or goes.
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
-pub struct FriendSelection(pub Option<usize>);
+pub struct FriendSelection(pub Option<u32>);
 
 /// A clickable row of the list, by index into the roster.
 #[derive(Component, Clone, Copy)]
@@ -196,6 +227,25 @@ pub fn spawn_friend_page(
         )
     };
 
+    // The caption of a header plate or a button: all of them are 24 tall and the
+    // line 12, centred by hand because the caption is a child of an image node.
+    // The buttons' own `ClientRect` says the same 6.
+    let caption = |text: &str, color: Color| {
+        (
+            Text::new(text.to_string()),
+            text_font.clone(),
+            TextColor(color),
+            TextLayout::justify(Justify::Center),
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(text_px(6.0, s)),
+                width: Val::Percent(100.0),
+                ..default()
+            },
+            Pickable::IGNORE,
+        )
+    };
+
     // GDR_FRIEND_FRAME
     let (fx, fy, fw, fh) = FRAME_RECT;
     for ((x, y, w, h), piece) in ring(fw, fh, FRAME_PIECE) {
@@ -238,25 +288,8 @@ pub fn spawn_friend_page(
     page.spawn(image(HEADER_CAP_LEFT, HEADER_CAP_LEFT_DDJ.to_string()));
     page.spawn(image(HEADER_SORT, HEADER_SORT_DDJ.to_string()))
         .with_children(|header| {
-            header.spawn((
-                Text::new(
-                    ui_strings
-                        .get_or("UIIT_STT_FRIENDLIST", "Friends list")
-                        .to_string(),
-                ),
-                text_font.clone(),
-                TextColor(VALUE_COLOR),
-                TextLayout::justify(Justify::Center),
-                Node {
-                    position_type: PositionType::Absolute,
-                    // the plate is 24 tall and the line 12: centred by hand
-                    // because the caption is a child of an image node
-                    top: Val::Px(text_px(6.0, s)),
-                    width: Val::Percent(100.0),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
+            let text = ui_strings.get_or("UIIT_STT_FRIENDLIST", "Friends list");
+            header.spawn(caption(text, VALUE_COLOR));
         });
     page.spawn(image(HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ.to_string()));
 
@@ -332,6 +365,24 @@ pub fn spawn_friend_page(
         ))
         .observe(on_friend_row_press);
     }
+
+    // The command column.
+    for (index, (y, (key, fallback))) in COMMAND_YS.iter().zip(COMMAND_KEYS).enumerate() {
+        let mut button = page.spawn(image(
+            (COMMAND_X, *y, COMMAND_BTN_SIZE.0, COMMAND_BTN_SIZE.1),
+            COMMAND_BTN_DDJ.to_string(),
+        ));
+        button.insert((Button, Hovered::default(), Pickable::default()));
+        match index {
+            0 => button.observe(on_friend_whisper),
+            1 => button.observe(on_friend_add),
+            _ => button.observe(on_friend_delete),
+        };
+        button.with_children(|button| {
+            let text = ui_strings.get_or(key, fallback);
+            button.spawn(caption(text, COMMAND_TEXT_COLOR));
+        });
+    }
 }
 
 /// A slot-local prototype rect placed on the list row at `top`.
@@ -361,7 +412,54 @@ fn on_friend_row_press(
     };
     // An empty row is not selectable: the command column acts on a *friend*,
     // and "row 7 of an empty list" is not one.
-    selection.0 = (row.0 < roster.len()).then_some(row.0);
+    selection.0 = roster.friends.get(row.0).map(|friend| friend.char_id);
+}
+
+/// "Whisper" — the chat's input, addressed to the selected friend.
+fn on_friend_whisper(
+    _: On<Activate>,
+    roster: Res<FriendRoster>,
+    selection: Res<FriendSelection>,
+    mut focus: ResMut<InputFocus>,
+    mut chat: ResMut<ChatState>,
+    mut input: Query<(Entity, &mut EditableText), With<ChatInputBox>>,
+) {
+    if let Some(friend) = selection.0.and_then(|id| roster.find(id)) {
+        prefill_whisper_input(&friend.name, &mut focus, &mut chat, &mut input);
+    }
+}
+
+/// "Add friend" — the chat's command for it, with the name of the player who is
+/// targeted, if one is. Enter sends it.
+fn on_friend_add(
+    _: On<Activate>,
+    selected: Res<SelectedEntity>,
+    remotes: Query<(&RemoteEntity, &DisplayName)>,
+    mut focus: ResMut<InputFocus>,
+    mut chat: ResMut<ChatState>,
+    mut input: Query<(Entity, &mut EditableText), With<ChatInputBox>>,
+) {
+    let name = selected
+        .0
+        .and_then(|entity| remotes.get(entity).ok())
+        .filter(|(kind, _)| **kind == RemoteEntity::Player)
+        .map_or("", |(_, name)| name.0.as_str());
+    prefill_input(format!("/friend {name}"), &mut focus, &mut chat, &mut input);
+}
+
+/// "Delete friend" — asks first, as the original does. The box sends 0x7304.
+fn on_friend_delete(
+    _: On<Activate>,
+    roster: Res<FriendRoster>,
+    selection: Res<FriendSelection>,
+    mut pending: ResMut<PendingPetition>,
+) {
+    if let Some(friend) = selection.0.and_then(|id| roster.find(id)) {
+        pending.0 = Some(Question::Unfriend {
+            char_id: friend.char_id,
+            name: friend.name.clone(),
+        });
+    }
 }
 
 /// Push [`FriendRoster`] onto the eleven visible rows and the count.
@@ -450,7 +548,10 @@ pub fn update_friend_list(
     }
     for (bar, mut image, mut node) in &mut bars {
         node.display = row_display(friends.len(), bar.row);
-        let dir = if selection.0 == Some(bar.row) {
+        let selected = friends
+            .get(bar.row)
+            .is_some_and(|friend| selection.0 == Some(friend.char_id));
+        let dir = if selected {
             ROW_BAR_SELECTED_DIR
         } else {
             ROW_BAR_DIR
@@ -518,6 +619,8 @@ fn ring(w: f32, h: f32, p: f32) -> [((f32, f32, f32, f32), &'static str); 8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::text::TextEdit;
+    use packets::agent::friend::FriendEntry;
 
     /// The query set of [`update_friend_list`] must stay disjoint.
     ///
@@ -562,6 +665,45 @@ mod tests {
         // A change is needed, or the system returns before touching anything.
         app.world_mut().resource_mut::<FriendRoster>().set_changed();
         app.update();
+    }
+
+    /// The commands go by the friend that was clicked, wherever its row is by
+    /// then, and one that is no friend any more gets none of them.
+    #[test]
+    fn the_commands_act_on_the_selected_friend() {
+        let friend = |char_id, name: &str| FriendEntry {
+            char_id,
+            name: name.into(),
+            char_model: 1907,
+            is_offline: false,
+        };
+        let mut app = App::new();
+        app.init_resource::<InputFocus>()
+            .init_resource::<ChatState>()
+            .init_resource::<PendingPetition>()
+            .insert_resource(FriendSelection(Some(5)))
+            .insert_resource(FriendRoster {
+                friends: vec![friend(3, "Ann"), friend(5, "Bex")],
+            });
+        let world = app.world_mut();
+        let input = world.spawn((ChatInputBox, EditableText::new(""))).id();
+        let whisper = world.spawn_empty().observe(on_friend_whisper).id();
+        let delete = world.spawn_empty().observe(on_friend_delete).id();
+
+        world.trigger(Activate { entity: whisper });
+        let text = world.get::<EditableText>(input).unwrap();
+        assert_eq!(
+            text.pending_edits.last(),
+            Some(&TextEdit::Insert("$Bex ".into()))
+        );
+
+        world.trigger(Activate { entity: delete });
+        let asked = world.resource_mut::<PendingPetition>().0.take();
+        assert!(matches!(asked, Some(Question::Unfriend { char_id: 5, .. })));
+
+        world.resource_mut::<FriendRoster>().friends.pop();
+        world.trigger(Activate { entity: delete });
+        assert!(world.resource::<PendingPetition>().0.is_none());
     }
 
     /// Eleven rows at the authored 23-unit pitch have to stay inside the
