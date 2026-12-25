@@ -37,10 +37,11 @@ use packets::agent::prelude::{InventoryOperationResponse, InventoryOperationResu
 use packets::hexdump;
 
 use crate::net::out::NetOut;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::error_text::{Refusal, GUILD_LEVEL_TOO_LOW, GUILD_NOT_PERMITTED};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenGuildStorage};
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
 use crate::plugins::hud::system_message::model::format_template;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::guild::GuildRoster;
@@ -54,18 +55,6 @@ use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
 pub const IN_USE_KEY: &str = "UIIT_MSG_GUILD_WAREHOUSE_USE";
 pub const IN_USE_FALLBACK: &str =
     "At the moment guild member %s is using guild storage, so it cannot be opened.";
-
-/// "Guild level must be 2 or higher to use guild storage."
-/// (`textuisystem.txt:1424`) — the gate the dialog label itself advertises
-/// ("Use guild storage. (level 2 or above)").
-pub const LEVEL_KEY: &str = "UIIT_MSG_GUILD_WAREHOUSE_LIMIT";
-pub const LEVEL_FALLBACK: &str = "Guild level must be 2 or higher to use guild storage.";
-
-/// "You are not authorized." (`textuisystem.txt:1406`) — the guild family's own
-/// permission refusal, reused for the `Storage = 8` bit rather than inventing a
-/// storage-specific string.
-pub const DENIED_KEY: &str = "UIIT_MSG_GUILDERR_PERMISSION_DENIED";
-pub const DENIED_FALLBACK: &str = "You are not authorized.";
 
 /// The guild level the client's own string names as the minimum
 /// (`UIIT_MSG_GUILD_WAREHOUSE_LIMIT`, and the dialog label "(level 2 or
@@ -150,11 +139,10 @@ pub fn open_guild_storage(
     npcs: Query<&NetworkId>,
     players: Query<&CharacterInfo, With<Player>>,
     roster: Res<GuildRoster>,
-    ui_strings: Res<ClientUiStrings>,
     out: NetOut,
     mut state: ResMut<GuildStorageState>,
     mut buffer: ResMut<GuildStorageDataBuffer>,
-    mut history: ResMut<ChatHistory>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for OpenGuildStorage { npc } in requests.read() {
         let Ok(network_id) = npcs.get(*npc) else {
@@ -166,15 +154,11 @@ pub fn open_guild_storage(
         match gate(roster.level(), permissions) {
             GuildStorageGate::Allowed => {}
             GuildStorageGate::GuildLevelTooLow => {
-                history.push(ChatLine::system(
-                    ui_strings.get_or(LEVEL_KEY, LEVEL_FALLBACK),
-                ));
+                refusals.write(Refusal::Guild(GUILD_LEVEL_TOO_LOW));
                 continue;
             }
             GuildStorageGate::NotAuthorized | GuildStorageGate::NotAMember => {
-                history.push(ChatLine::system(
-                    ui_strings.get_or(DENIED_KEY, DENIED_FALLBACK),
-                ));
+                refusals.write(Refusal::Guild(GUILD_NOT_PERMITTED));
                 continue;
             }
         }
@@ -201,21 +185,26 @@ pub fn on_guild_storage_response(
     ui_strings: Res<ClientUiStrings>,
     out: NetOut,
     state: Res<GuildStorageState>,
-    mut history: ResMut<ChatHistory>,
+    mut log: ResMut<SystemMessageLog>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for msg in reader.read() {
         if !msg.is_success() {
             match msg.lock_holder() {
                 Some(holder) => {
-                    let text = format_template(ui_strings.get_or(IN_USE_KEY, IN_USE_FALLBACK), &[holder]);
+                    let text =
+                        format_template(ui_strings.get_or(IN_USE_KEY, IN_USE_FALLBACK), &[holder]);
                     warn!("guild storage: in use by '{holder}' (0xB250 0x4C48)");
-                    history.push(ChatLine::system(text));
+                    log.tell(text);
                 }
-                None => warn!(
-                    "guild storage: open refused (0xB250 result {}, error {:#06X}) — code table is uncaptured, record it in docs/net-guild-storage-0x7250.md",
-                    msg.result,
-                    msg.error_code.unwrap_or_default()
-                ),
+                None => {
+                    warn!(
+                        "guild storage: open refused (0xB250 result {}, error {:#06X})",
+                        msg.result,
+                        msg.error_code.unwrap_or_default()
+                    );
+                    refusals.write_batch(msg.error_code.map(Refusal::Guild));
+                }
             }
             continue;
         }

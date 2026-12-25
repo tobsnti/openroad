@@ -36,7 +36,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::error_text::{Refusal, GUILD_NOT_PERMITTED};
 use crate::plugins::hud::community::guild::{blacksquare_ring, BLACKSQUARE_DIR, NOTICE_OK_COLOR};
 use crate::plugins::hud::community::letter_sub::plate_ring;
 use crate::plugins::hud::community::model::CommunityState;
@@ -91,13 +91,6 @@ const BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 /// `FontColor=255,239,218,164` on both statics (`:164`, `:183`).
 const CAPTION_COLOR: Color = Color::srgb(239.0 / 255.0, 218.0 / 255.0, 164.0 / 255.0);
 
-/// "You are not authorized." — the guild family's own refusal string, the same
-/// one guild storage uses for its client-side gate
-/// (`hud/guild_storage/model.rs`), and the message the server's own
-/// `0x4C1E`/`0x4C52` codes map to.
-const DENIED_KEY: &str = "UIIT_MSG_GUILDERR_PERMISSION_DENIED";
-const DENIED_FALLBACK: &str = "You are not authorized.";
-
 // --- State ------------------------------------------------------------------
 
 /// Is the write modal up? A resource rather than a field on `CommunityState`
@@ -130,7 +123,7 @@ pub enum GuildNoticeWriteButton {
 }
 
 /// The edit button on the notice strip: open the modal if this member may edit
-/// the notice, and say so in the chat if not.
+/// the notice, and refuse it if not.
 ///
 /// Name-matched against the roster because the guild record carries no "this
 /// is you" marker — the same lookup, for the same reason, that guild storage
@@ -139,8 +132,7 @@ pub fn on_notice_edit(
     _: On<Activate>,
     roster: Res<GuildRoster>,
     players: Query<&CharacterInfo, With<Player>>,
-    ui_strings: Res<ClientUiStrings>,
-    mut history: ResMut<ChatHistory>,
+    mut refusals: MessageWriter<Refusal>,
     mut write: ResMut<GuildNoticeWrite>,
 ) {
     let name = players.single().ok().and_then(|info| info.name.clone());
@@ -149,9 +141,7 @@ pub fn on_notice_edit(
         .and_then(|n| roster.permissions_for(n))
         .is_some_and(|p| p.can_edit_notice());
     if !permitted {
-        history.push(ChatLine::system(
-            ui_strings.get_or(DENIED_KEY, DENIED_FALLBACK),
-        ));
+        refusals.write(Refusal::Guild(GUILD_NOT_PERMITTED));
         return;
     }
     write.0 = true;
