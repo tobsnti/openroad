@@ -119,9 +119,7 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
         ..
     } = blow;
     let monster = world.monster(by).expect("who strikes is there");
-    let row = world.refdata().monster(monster.ref_id);
-    let row = row.expect("a placed monster has its row");
-    let hitter = damage::monster_hitter(&row, &skill);
+    let hitter = damage::monster_hitter(&monster.data, &skill);
     let player = world.player(target).expect("it is there to be hit");
     let (guard, mut hp) = match world.mount(target) {
         Some(mount) => {

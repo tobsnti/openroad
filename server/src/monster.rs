@@ -18,6 +18,8 @@ use crate::walk::{in_region, Walk};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monster {
     pub ref_id: u32,
+    /// What it is by its row.
+    pub data: MonsterRef,
     pub position: Position,
     pub hp: u32,
     pub walk: Option<Walk>,
@@ -74,7 +76,7 @@ const OPTIONS: [u8; 1] = [0x05];
 /// option. Standing, it faces its heading. On its way, it carries its
 /// destination, with movement type 0 and motion state 2 when it walks and 1 and
 /// 3 when it runs (438 of 438 and 18 of 18 in 0x3015).
-pub(crate) fn entity(uid: u32, monster: &Monster, data: MonsterRef) -> SpawnedEntity {
+pub(crate) fn entity(uid: u32, monster: &Monster) -> SpawnedEntity {
     let motion_state = match monster.walk {
         None => 0,
         Some(_) if monster.running => MOTION_STATE_RUN,
@@ -104,12 +106,12 @@ pub(crate) fn entity(uid: u32, monster: &Monster, data: MonsterRef) -> SpawnedEn
             unk: 0,
             motion_state,
             body_state: 0,
-            walk_speed: data.walk_speed,
-            run_speed: data.run_speed,
+            walk_speed: monster.data.walk_speed,
+            run_speed: monster.data.run_speed,
             hwan_speed: 100.0,
             buffs: Vec::new(),
         }),
-        spawn_rarity: Some(data.rarity),
+        spawn_rarity: Some(monster.data.rarity),
         talk_options: OPTIONS.to_vec(),
         interaction: Some(Interaction {
             flags: 2,

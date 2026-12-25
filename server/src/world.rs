@@ -288,14 +288,15 @@ impl World {
     /// row's times its rarity's factor), as the original does; its unique id,
     /// or `None` when `ref_id` is no monster model.
     pub fn place_monster(&mut self, ref_id: u32, position: Position) -> Option<u32> {
-        let hp = self.refdata.monster(ref_id)?.max_hp;
+        let data = self.refdata.monster(ref_id)?;
         let new_until = self.step + monster::NEW_STEPS;
         let uid = self.next_uid();
         self.placed_in.entry(position.region).or_default().push(uid);
         let monster = Monster {
             ref_id,
+            data,
             position,
-            hp,
+            hp: data.max_hp,
             walk: None,
             home: position,
             nest: None,

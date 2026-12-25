@@ -35,19 +35,16 @@ fn recover(world: &mut World) {
     let hurt = world.state::<Hurt>().0.iter().copied();
     let beating = hurt.filter(|uid| fires(now + u64::from(*uid), RECOVERY_STEPS));
     for uid in beating.collect::<Vec<_>>() {
-        let row = world
-            .monster(uid)
-            .and_then(|m| world.refdata().monster(m.ref_id));
-        let monster = world.monster_mut(uid).filter(|m| m.hp > 0);
-        let Some((monster, row)) = monster.zip(row) else {
+        let Some(monster) = world.monster_mut(uid).filter(|m| m.hp > 0) else {
             world.state_mut::<Hurt>().0.remove(&uid);
             continue;
         };
-        if monster.walk.is_some() || row.regeneration == 0 {
+        let data = monster.data;
+        if monster.walk.is_some() || data.regeneration == 0 {
             continue;
         }
-        monster.hp = (monster.hp + row.regeneration).min(row.max_hp);
-        if monster.hp == row.max_hp {
+        monster.hp = (monster.hp + data.regeneration).min(data.max_hp);
+        if monster.hp == data.max_hp {
             world.state_mut::<Hurt>().0.remove(&uid);
         }
         tell_hp(world, uid, BARS_SOURCE_REGEN);

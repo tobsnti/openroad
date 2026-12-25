@@ -110,27 +110,26 @@ fn tactics(world: &World, monster: &Monster) -> Tactics {
 /// (240 runs) [V capture, peer vSRO]. Returns how many steps the way takes, 0 if
 /// it does not go.
 fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
-    let monster = world.monster(uid);
-    let monster = monster.filter(|m| !is_dungeon(m.position.region));
-    let Some(row) = monster.and_then(|m| world.refdata().monster(m.ref_id)) else {
+    let monster = world.monster_mut(uid);
+    let Some(monster) = monster.filter(|m| !is_dungeon(m.position.region)) else {
         return 0;
     };
+    let data = monster.data;
     let (speed, gait) = if running {
-        (row.run_speed, MOTION_STATE_RUN)
+        (data.run_speed, MOTION_STATE_RUN)
     } else {
-        (row.walk_speed, MOTION_STATE_WALK)
+        (data.walk_speed, MOTION_STATE_WALK)
     };
     if speed <= 0.0 {
         return 0;
     }
-    let monster = world.monster_mut(uid).expect("looked up above");
     let way = span(in_world(monster.position), to);
     if monster.running != running {
         monster.running = running;
         let speeds = EntitySpeedUpdate {
             unique_id: uid,
-            walk_speed: row.walk_speed,
-            run_speed: row.run_speed,
+            walk_speed: data.walk_speed,
+            run_speed: data.run_speed,
         };
         let gait = EntityStateUpdate {
             unique_id: uid,

@@ -34,7 +34,7 @@ fn drop_loot(world: &mut World, uid: u32) {
     let Some(monster) = world.monster(uid) else {
         return;
     };
-    let (ref_id, at) = (monster.ref_id, monster.position);
+    let (ref_id, data, at) = (monster.ref_id, monster.data, monster.position);
     let groups = combat::groups(world, &monster.hurt_by);
     let Some(killer) = groups.first().map(|group| group.best) else {
         return;
@@ -43,7 +43,7 @@ fn drop_loot(world: &mut World, uid: u32) {
         return;
     };
     let level = player.character.max_level;
-    for what in roll(world, ref_id, level) {
+    for what in roll(world, ref_id, &data, level) {
         lay(world, what, uid, at, Some(jid));
     }
 }
