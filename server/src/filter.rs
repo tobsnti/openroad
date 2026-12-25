@@ -139,11 +139,11 @@ mod tests {
         assert_eq!(talk("life"), [0, 2, 3]);
         assert_eq!(talk("movement"), [4, 9, 10, 13, 18, 19]);
         assert_eq!(talk("restraint"), [9, 10, 19]);
-        assert_eq!(talk("body"), []);
+        assert_eq!(talk("body"), [0u8; 0]);
         assert_eq!(talk("teleport"), [1]);
         assert_eq!(talk("logout"), [2, 3, 4, 5]);
         assert_eq!(talk("occupation"), [1, 2, 4, 5, 6, 7, 9]);
-        assert_eq!(talk("party"), []);
+        assert_eq!(talk("party"), [0u8; 0]);
         assert_eq!(talk("quest"), [1]);
         assert_eq!(talk("alchemy"), [1, 2]);
     }
