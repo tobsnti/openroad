@@ -120,7 +120,7 @@ pub(crate) fn actions(world: &World, uid: u32) -> u8 {
 
 /// Whether `uid` is in the middle of a cast: its hits are still to land, or a
 /// step of its chain is still to come. A swing is none [F OpenVSRO, e404152d5].
-fn casts(world: &World, uid: u32) -> bool {
+pub(crate) fn casts(world: &World, uid: u32) -> bool {
     let fighter = world.state::<Fighters>().0.get(&uid);
     let Some(attack) = fighter.and_then(|f| f.attack) else {
         return false;
@@ -196,7 +196,8 @@ const NO_TARGET: u16 = 0x3006;
 /// Picking up an item is answered the same way, even one that is not there
 /// (115 of 115) [V capture, peer vSRO], and run by who asks for the
 /// [`pickers`]; a buff is cast by [`start_buff`]. What a cancel does is
-/// [`cancel`]'s. Other actions are not handled yet.
+/// [`cancel`]'s. In the saddle an attack and any skill are refused [F OpenVSRO,
+/// 3fd41c714]. Other actions are not handled yet.
 ///
 /// A buff ends as soon as its caster asks for that, and an attack goes on. In
 /// the original that is an action of its own, which waits behind a swing, ends
@@ -209,6 +210,11 @@ fn request(
 ) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let answers = match request {
+        ObjectActionRequest::Execute(
+            ActionCommand::Attack(_) | ActionCommand::CastSkill { .. },
+        ) if world.rides(uid) => {
+            vec![casting::failed(actions(world, uid))]
+        }
         ObjectActionRequest::Execute(ActionCommand::Attack(ActionTarget::Entity {
             unique_id: target,
         })) => start(world, session, uid, target, None)?,

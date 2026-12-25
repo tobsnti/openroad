@@ -5,11 +5,12 @@
 //! same mapping as in the client ([`SpawnTables`]); this module only finds
 //! the files. Only what the server uses so far is read.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 use std::path::Path;
 
-use packets::agent::character_data::{ItemClass, ItemClassResolver};
+use packets::agent::character_data::ItemClassResolver;
+use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
 use sro_textdata::leveldata::LevelData;
@@ -49,8 +50,7 @@ pub const TELEPORT_FILES: [&str; 3] = [
 
 /// A good a store sells for gold: its item, its price in gold and what it costs
 /// besides (`sro_textdata::shops::ShopGood::besides`), and whether a buy of it
-/// lands piece by piece, one slot each, which is anything but a stack whose
-/// package row has Data 0 (`sro_textdata::shops::ShopGood::data`).
+/// lands piece by piece (`sro_textdata::shops::ShopGood::per_piece`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Good {
     pub item: u32,
@@ -67,7 +67,8 @@ pub struct CharacterRef {
     pub run_speed: f32,
 }
 
-/// What a monster's record, selection and hits take from its characterdata row.
+/// What a monster's record, selection and hits take from its characterdata row,
+/// or a mount's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MonsterRef {
     /// Its row's HP times what its rarity gives ([`hp_factor`]).
@@ -177,6 +178,8 @@ pub struct RefData {
     characters: CharacterData,
     /// What the server takes of the monster rows, read once: every step asks.
     monsters: HashMap<u32, MonsterRef>,
+    /// The same of the mounts.
+    mounts: BTreeMap<u32, MonsterRef>,
     items: ItemData,
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
@@ -198,6 +201,7 @@ impl Default for RefData {
         RefData {
             characters: CharacterData(HashMap::new()),
             monsters: HashMap::new(),
+            mounts: BTreeMap::new(),
             items: ItemData(HashMap::new()),
             level_gold: HashMap::new(),
             levels: LevelData::default(),
@@ -304,12 +308,11 @@ impl RefData {
             return None;
         }
         let item = self.item_named(&good.item_codename)?;
-        let stack = matches!(self.items.item_class(item), ItemClass::Expendable { .. });
         Some(Good {
             item,
             price: good.price,
             besides: good.besides.clone(),
-            per_piece: !stack || good.data != 0,
+            per_piece: good.per_piece(self.items.item_class(item)),
         })
     }
 
@@ -333,9 +336,13 @@ impl RefData {
     /// The rows of one characterdata table.
     pub fn add_characters(&mut self, table: &str) -> Result<(), LoadError> {
         let rows = CharacterData::parse_shard(table)?.0;
-        let read =
-            |(id, row): (&i32, &CharacterDataRow)| Some((u32::try_from(*id).ok()?, monster(row)?));
-        self.monsters.extend(rows.iter().filter_map(read));
+        let read = |wanted: fn(&CharacterDataRow) -> bool| {
+            let rows = rows.iter().filter(move |(_, row)| wanted(row));
+            rows.filter_map(|(id, row)| Some((u32::try_from(*id).ok()?, figure(row)?)))
+        };
+        self.monsters.extend(read(CharacterDataRow::is_monster));
+        self.mounts
+            .extend(read(|row| row.cos_kind() == Some(CosKind::Vehicle)));
         self.characters.0.extend(rows);
         Ok(())
     }
@@ -603,6 +610,18 @@ impl RefData {
         self.monsters.get(&ref_id).copied()
     }
 
+    /// The mount `ref_id` (characterdata type ids 1/2/3/1): a horse or what is
+    /// ridden like one. `None` for any other model and for a row without HP.
+    pub fn mount(&self, ref_id: u32) -> Option<MonsterRef> {
+        self.mounts.get(&ref_id).copied()
+    }
+
+    /// The mount with the code name `name`: a scroll names what it calls.
+    pub fn mount_named(&self, name: &str) -> Option<u32> {
+        let mut models = self.mounts.keys().copied();
+        models.find(|model| self.code_name(*model) == Some(name))
+    }
+
     /// The `'dru'` of the passive skills among `skills` added up: the percent
     /// a physical hit grows by (re-team reading, 2026-12-16).
     pub fn passive_bonus(&self, skills: &[u32]) -> f32 {
@@ -649,11 +668,8 @@ impl RefData {
     }
 }
 
-/// What the server takes of `row`, if it is a monster's.
-fn monster(row: &CharacterDataRow) -> Option<MonsterRef> {
-    if !row.is_monster() {
-        return None;
-    }
+/// What the server takes of `row`, a monster's or a mount's.
+fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
     Some(MonsterRef {
         max_hp: row.max_hp()?.saturating_mul(hp_factor(row.rarity())),
         rarity: row.rarity(),
@@ -1066,6 +1082,27 @@ mod tests {
         }
         let hp = (1..=8).map(|id| data.monster(id).map_or(0, |m| m.max_hp) / 100);
         assert_eq!(hp.collect::<Vec<_>>(), [1, 2, 1, 20, 100, 4, 30, 1]);
+    }
+
+    /// What is ridden is found by its number and its name; the transporter in
+    /// the row below is no mount, and neither is a monster.
+    #[test]
+    fn a_mount_is_found_by_its_name() {
+        let mut data = RefData::default();
+        for (id, name, tid) in [
+            ("2191", "COS_C_HORSE1", ["1", "2", "3", "1"]),
+            ("2197", "COS_T_DHORSE1", ["1", "2", "3", "2"]),
+        ] {
+            let mut values = vec![(1, id), (2, name), (59, "983")];
+            values.extend((9..).zip(tid));
+            data.add_characters(&row(100, &values)).unwrap();
+        }
+        let horse = data.mount_named("COS_C_HORSE1");
+        assert_eq!(horse, Some(2191));
+        assert_eq!(data.mount(2191).map(|m| m.max_hp), Some(983));
+        assert_eq!(data.monster(2191), None);
+        assert_eq!(data.mount_named("COS_T_DHORSE1"), None);
+        assert_eq!(data.mount(2197), None);
     }
 
     /// The speeds of the bench characters' model come from the user's table.

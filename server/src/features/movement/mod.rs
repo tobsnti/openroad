@@ -3,6 +3,7 @@
 
 pub(crate) mod api;
 mod motion;
+mod riding;
 #[cfg(test)]
 mod tests;
 mod walking;

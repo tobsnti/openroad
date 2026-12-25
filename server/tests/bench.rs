@@ -287,8 +287,13 @@ fn ended_by(name: &str, wrong: &Value) -> String {
 
 /// [`ended_by`] with the further settings `env`.
 fn ended_with(name: &str, fixture: &Value, env: &[(&str, &str)]) -> String {
+    ended_in(name, fixture, None, env)
+}
+
+/// [`ended_with`] on the textdata folder `textdata`.
+fn ended_in(name: &str, fixture: &Value, textdata: Option<&Path>, env: &[(&str, &str)]) -> String {
     let fixture = fixture_file(name, fixture);
-    let mut server = start_with(name, &fixture, None, env);
+    let mut server = start_with(name, &fixture, textdata, env);
     let started = Instant::now();
     let status = loop {
         if let Some(status) = server.child.try_wait().unwrap() {
@@ -354,6 +359,31 @@ fn the_log_names_the_world_seed() {
         wrong.contains("BENCH_WORLD_SEED is not a number: x"),
         "{wrong}"
     );
+}
+
+/// Without a manifest next to its textdata the server starts and says the data
+/// are unchecked; with one that a file no longer matches it refuses to start,
+/// naming the file (C-BESCHLUSS E-06).
+#[test]
+fn a_textdata_file_the_manifest_does_not_match_ends_the_server() {
+    let fixture = fixture_file("no-manifest", &bench_fixture());
+    let mut server = start("no-manifest", &fixture, None);
+    let stderr = BufReader::new(server.child.stderr.take().unwrap());
+    let mut lines = stderr.lines().map(Result::unwrap);
+    let line = |l: &String| l.starts_with("manifest.json missing") || l.starts_with("gateway on ");
+    let warned = lines.find(line).unwrap();
+    assert!(warned.contains("data unchecked"), "{warned}");
+    let _ = std::fs::remove_file(fixture);
+
+    let root = std::env::temp_dir().join(format!("or-manifest-{}", std::process::id()));
+    let textdata = root.join("textdata");
+    std::fs::create_dir_all(&textdata).unwrap();
+    std::fs::write(textdata.join("leveldata.txt"), "10\t23500\t9\r\n").unwrap();
+    sro_textdata::manifest::write(&textdata, "").unwrap();
+    std::fs::write(textdata.join("leveldata.txt"), "10\t23501\t9\r\n").unwrap();
+    let stderr = ended_in("changed", &bench_fixture(), Some(&textdata), &[]);
+    assert!(stderr.contains("leveldata.txt: expected "), "{stderr}");
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// A gold chance above 1000 per mille ends the server with its key.

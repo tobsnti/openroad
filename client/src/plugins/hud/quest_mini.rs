@@ -49,7 +49,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::ActiveQuest;
 
-use crate::assets::twodt::{Jmxv2dtType, JMXV2DT};
+use crate::assets::twodt::{EntryExt, Jmxv2dtType, TwoDtAsset, TwoDtExt, JMXV2DT};
 use crate::assets::FontAssets;
 use crate::plugins::hud::art::art_path;
 use crate::plugins::hud::quest::model::{objective_line, quest_title, QuestJournal};
@@ -78,7 +78,7 @@ struct QuestStrip;
 
 /// Holds the descriptor handle so the strip can rebuild when the asset lands.
 #[derive(Resource)]
-struct QuestStripDescriptor(Handle<JMXV2DT>);
+struct QuestStripDescriptor(Handle<TwoDtAsset>);
 
 /// Which active quests the strip shows: the first `rows` that are not
 /// dismissed, in the order the server sent them.
@@ -137,7 +137,7 @@ fn rebuild_quest_strip(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    descriptors: Res<Assets<JMXV2DT>>,
+    descriptors: Res<Assets<TwoDtAsset>>,
     handle: Option<Res<QuestStripDescriptor>>,
     dismissed: Res<DismissedQuests>,
     journal: Res<QuestJournal>,

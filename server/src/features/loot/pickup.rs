@@ -3,7 +3,6 @@
 use std::f32::consts::TAU;
 
 use bytes::Bytes;
-use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::inventory::{InventoryOperationResult, PlayerPickupAnimation};
 use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
@@ -177,20 +176,11 @@ fn gain(world: &mut World, uid: u32, amount: u32) -> Option<InventoryOperationRe
         log_gold(world, PICKED_UP, sharer, share);
         let player = world.player_mut(sharer).expect("who shares is a player");
         player.character.gold += u64::from(share);
-        tell_gold(world, sharer, shared.into());
+        inventory::tell_gold(world, sharer, shared.into());
     }
     let tail = Bytes::copy_from_slice(&amount.to_le_bytes());
     let slot = GOLD_SLOT;
     (!shared).then_some(InventoryOperationResult::Pickup { slot, tail })
-}
-
-/// The client of the character `uid` is told its gold (0x304E 1), and to show
-/// what came in if `display` is 1.
-pub(super) fn tell_gold(world: &mut World, uid: u32, display: u8) {
-    let player = world.player(uid).expect("whose gold it is");
-    let (session, amount) = (player.session, player.character.gold);
-    let total = CharacterPointsUpdate::Gold { amount, display };
-    world.send(session, Packet::CharacterPointsUpdate(total));
 }
 
 /// The item log's number for gold or an item picked up [F OpenVSRO, e404152d5].

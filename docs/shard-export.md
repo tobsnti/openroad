@@ -2,8 +2,8 @@
 
 The original server keeps some game data only in its shard database; the
 client's `textdata` does not have it. `shard_export` writes the tables our
-server uses from the user's own backup of that database to text files. The
-server reads them with the same reader as the `textdata` tables.
+server uses, or will use, from the user's own backup of that database to text
+files. The server reads them with the same reader as the `textdata` tables.
 
 ```sh
 cargo run -p shard_export -- "<folder>/SRO_VT_SHARD.bak" "<textdata folder>"
@@ -21,18 +21,31 @@ repository. A data manifest of the folder has to be written anew afterwards
 | `reftactics.tsv` | `Tab_RefTactics` | `RefTactics` | which monster a nest makes, how far it sees and follows, whether it attacks first |
 | `refaiskill.tsv` | `Tab_RefAISkill` | `RefAiSkill` | skills a monster casts at a share of its HP or at an interval |
 
+What monsters drop:
+
+| File | Table | Row type (`sro_textdata::drops`) | Holds |
+|---|---|---|---|
+| `refdropgold.tsv` | `_RefDropGold` | `RefDropGold` | the gold of a pile and its chance, by the monster's level |
+| `refdropclasssel_*.tsv` (10) | `_RefDropClassSel_*` | `RefDropClassSel*` | for one kind of item the chance of each class, by the monster's level |
+| `refdropitemassign.tsv` | `_RefDropItemAssign` | `RefDropItemAssign` | the items of the classes |
+| `refdropoptlvlsel.tsv` | `_RefDropOptLvlSel` | `RefDropOptLvlSel` | how many plus an equipment drops with |
+| `refmonster_assigneditemdrop.tsv` | `_RefMonster_AssignedItemDrop` | `RefMonsterAssignedItemDrop` | items that one monster drops |
+| `refmonster_assigneditemrnddrop.tsv` | `_RefMonster_AssignedItemRndDrop` | `RefMonsterAssignedItemRndDrop` | groups of items that one monster drops from |
+| `refdropitemgroup.tsv` | `_RefDropItemGroup` | `RefDropItemGroup` | the items of those groups |
+| `refcustomizingreserveditemdropformonster.tsv` | `_RefCustomizingReservedItemDropForMonster` | `RefCustomizingReservedItemDropForMonster` | monsters whose loot is counted differently |
+
 Each file holds every column of its table, tab-separated, in UTF-16 like the
 `textdata` tables, with the column names in a first line that starts with `//`.
 A row of `refnest.tsv` is a row of `npcpos.txt`, with the numbers that file
 lacks.
 
-All four are optional. With the first three, each nest keeps as many monsters as
+All are optional. With the first three, each nest keeps as many monsters as
 its row says, and a dead one is replaced after the row's delay
 (`server/src/features/monster/life.rs`). How far its monsters stray, see and
 follow, and whether they attack of themselves, is in the rows too
 (`server/src/nest.rs`). A server without them runs on `npcpos.txt`: it has one
 monster for each of its rows, and none attacks of itself. The server does not
-read `refaiskill.tsv` yet.
+read `refaiskill.tsv` and the drop tables yet.
 
 ## What the tool reads
 
@@ -41,6 +54,9 @@ other program and opens no connection, and a ratchet
 (`shard_export_netz_prozess`) keeps it so. The backup has to be uncompressed,
 as the vSRO ones are. `tools/shard_export/src/backup.rs` explains how the
 tables are found.
+
+A page that the database gave back keeps its old rows in the backup. The tool
+goes by the database's own map of the pages in use and leaves such pages out.
 
 A table that is missing, or whose rows do not match its columns, is an error;
 nothing is guessed. The tool reads every file back before it reports it.
@@ -60,3 +76,22 @@ source:
   (unique) or 8 in `characterdata`.
 - `refaiskill.tsv`: 198 rows. `skilldata` has every skill, and `characterdata`
   gives 192 of them to the monster in question.
+- `refdropgold.tsv`: 140 rows. The least and the most gold of every level are
+  those of `levelgold.txt`.
+- `refdropitemassign.tsv`: 8,966 rows, 7,244 of them for monsters. `itemdata`
+  has all of these items, and the table of each one's kind has its class.
+- `refmonster_assigneditemdrop.tsv`: 991 rows, `refmonster_assigneditemrnddrop.tsv`:
+  97, `refcustomizingreserveditemdropformonster.tsv`: 659. `characterdata` has
+  every monster, `itemdata` every item.
+- `refdropitemgroup.tsv`: 126 rows. The chances of each of the 11 groups add up
+  to 1.
+- `refdropoptlvlsel.tsv`: 13 rows, the ten `refdropclasssel_*.tsv`: 180 each.
+
+The drop tables together, against what monsters of a known kind drop in the
+captures:
+
+- All 394 piles of gold are within the range of the monster's level, those of
+  unique monsters times 30.
+- Of 1,812 items, 593 are return scrolls of unique monsters, which the server
+  adds by itself. Every other item is assigned to its monster, or is of a class
+  that the monster's level gives or, for equipment, of one below.

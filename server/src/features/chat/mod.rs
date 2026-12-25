@@ -12,8 +12,12 @@
 //! for an ordinary player the type is 1 [F OpenVSRO, e404152d5]. In the others the
 //! acknowledgement comes first and the line carries the speaker's name
 //! [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 3 of 3 lines to a party].
+//!
+//! Whose whispers a character does not hear is in [`blocked`].
 
+mod blocked;
 mod flood;
+mod tables;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +31,7 @@ use crate::world::{Reason, SessionId, World};
 use flood::Line;
 
 pub(crate) fn register(r: &mut Registrar) {
+    blocked::register(r);
     flood::register(r);
     r.handle(say, Phases::GAME);
 }
@@ -105,9 +110,9 @@ fn cut(mut message: String) -> String {
 }
 
 /// Who hears what the character `uid` whispers: the one of that very `name`,
-/// but nobody if it is the speaker itself [F OpenVSRO, e404152d5]. Who loads the
-/// world cannot be told and is not found; the original loses the line and
-/// tells the speaker it was heard [U].
+/// but nobody if it is the speaker itself or blocks it [F OpenVSRO, e404152d5].
+/// Who loads the world cannot be told and is not found; the original loses the
+/// line and tells the speaker it was heard [U].
 fn whispered_to(world: &World, uid: u32, name: &str, message: &str) -> Result<Vec<SessionId>, u16> {
     if message.is_empty() {
         return Err(NOTHING_SAID);
@@ -115,7 +120,7 @@ fn whispered_to(world: &World, uid: u32, name: &str, message: &str) -> Result<Ve
     let mut players = world.players();
     let named = players.find(|(_, player)| player.character.name == name);
     let (hearer, player) = named.ok_or(NO_SUCH_HEARER)?;
-    Ok(if hearer == uid {
+    Ok(if hearer == uid || blocked::blocks(world, hearer, uid) {
         Vec::new()
     } else {
         vec![player.session]

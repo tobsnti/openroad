@@ -28,6 +28,9 @@ use std::collections::HashMap;
 
 use bevy::math::Vec2;
 
+use sro_textdata::worldmap::{DungeonMapRow, LocalInfoRow, WorldMapRow};
+use sro_textdata::{LoadError, Table};
+
 use crate::util::region::{world_to_du, REGION_SIZE, WORLD_UNITS_PER_DU};
 
 /// Display units per region edge, derived from the grid step rather than
@@ -276,158 +279,103 @@ impl WorldMapTable {
             .find(|def| def.floor_string.eq_ignore_ascii_case(floor_string))
     }
 
-    pub fn parse(mapinfo: &str, localinfo: &str) -> Self {
+    pub fn parse(mapinfo: &str, localinfo: &str) -> Result<Self, LoadError> {
         let mut table = WorldMapTable::default();
 
-        // --- worldmap_mapinfo.txt: #section WLocalmap + #section Dungeonmap -
-        #[derive(PartialEq)]
-        enum Section {
-            Other,
-            Local,
-            Dungeon,
+        for row in Table::<WorldMapRow>::parse(mapinfo)?.into_rows() {
+            table.maps.push(MapDef {
+                id: row.id,
+                tiled: row.kind == 0,
+                texture: row.texture.trim().replace('\\', "/"),
+                tex_w: row.tex_w,
+                tex_h: row.tex_h,
+                used_w: row.used_w,
+                used_h: row.used_h,
+                logical_w: row.logical_w,
+                logical_h: row.logical_h,
+                x1: row.x1,
+                z1: row.z1,
+                x2: row.x2,
+                z2: row.z2,
+                off_left: row.off_left,
+                off_top: row.off_top,
+                off_right: row.off_right,
+                off_bottom: row.off_bottom,
+                name_key: row.name_key.trim().to_owned(),
+                // the world map row itself carries 0 here; kind-1 rows use it
+                enabled: row.enabled || row.kind == 0,
+            });
         }
-        let mut section = Section::Other;
-        for line in mapinfo.lines() {
-            let fields: Vec<&str> = line.split('\t').map(str::trim).collect();
-            let head = fields[0].trim_start_matches('\u{feff}');
-            if head == "#section" {
-                section = match fields.get(1).copied() {
-                    Some("WLocalmap") => Section::Local,
-                    Some("Dungeonmap") => Section::Dungeon,
-                    _ => Section::Other,
-                };
-                continue;
+        for row in Table::<DungeonMapRow>::parse(mapinfo)?.into_rows() {
+            if !row.enabled {
+                continue; // disabled floor row
             }
-            let num = |index: usize| {
-                fields
-                    .get(index)
-                    .and_then(|f| f.parse::<f32>().ok())
-                    .unwrap_or(0.0)
-            };
-            let int = |index: usize| {
-                fields
-                    .get(index)
-                    .and_then(|f| f.parse::<i32>().ok())
-                    .unwrap_or(0)
-            };
-            match section {
-                Section::Local if fields.len() >= 21 => {
-                    let (Ok(id), Ok(kind)) = (head.parse::<u32>(), fields[1].parse::<u8>()) else {
-                        continue;
-                    };
-                    table.maps.push(MapDef {
-                        id,
-                        tiled: kind == 0,
-                        texture: fields[3].replace('\\', "/"),
-                        tex_w: num(4),
-                        tex_h: num(5),
-                        used_w: num(6),
-                        used_h: num(7),
-                        logical_w: num(8),
-                        logical_h: num(9),
-                        x1: int(10),
-                        z1: int(11),
-                        x2: int(12),
-                        z2: int(13),
-                        off_left: num(14),
-                        off_top: num(15),
-                        off_right: num(16),
-                        off_bottom: num(17),
-                        name_key: fields[19].to_string(),
-                        // the world map row itself carries 0 here; kind-1 rows use it
-                        enabled: fields[20] == "1" || kind == 0,
-                    });
-                }
-                Section::Dungeon if fields.len() >= 19 => {
-                    let Ok(map_id) = head.parse::<u32>() else {
-                        continue;
-                    };
-                    if fields[18] != "1" {
-                        continue; // disabled floor row
-                    }
-                    let region_id = int(5) as u16;
-                    table
-                        .dungeon_maps
-                        .entry(region_id)
-                        .or_default()
-                        .push(DungeonMapDef {
-                            map_id,
-                            basement: fields[2].eq_ignore_ascii_case("B"),
-                            floor_number: int(3).max(0) as u32,
-                            floor_count: int(4).max(0) as u32,
-                            region_id,
-                            tiles_x: int(6).max(0) as u32,
-                            tiles_z: int(7).max(0) as u32,
-                            logical_w: num(8),
-                            logical_h: num(9),
-                            x1: int(10),
-                            z1: int(11),
-                            x2: int(12),
-                            z2: int(13),
-                            scale: num(14),
-                            tile_prefix: fields[15].replace('\\', "/"),
-                            dungeon_id: int(16) as u16,
-                            floor_string: fields[17].to_string(),
-                        });
-                }
-                _ => {}
-            }
+            let region_id = row.region_id as u16;
+            table
+                .dungeon_maps
+                .entry(region_id)
+                .or_default()
+                .push(DungeonMapDef {
+                    map_id: row.map_id,
+                    basement: row.level_kind.trim().eq_ignore_ascii_case("B"),
+                    floor_number: row.floor_number.max(0) as u32,
+                    floor_count: row.floor_count.max(0) as u32,
+                    region_id,
+                    tiles_x: row.tiles_x.max(0) as u32,
+                    tiles_z: row.tiles_z.max(0) as u32,
+                    logical_w: row.logical_w,
+                    logical_h: row.logical_h,
+                    x1: row.x1,
+                    z1: row.z1,
+                    x2: row.x2,
+                    z2: row.z2,
+                    scale: row.scale,
+                    tile_prefix: row.tile_prefix.trim().replace('\\', "/"),
+                    dungeon_id: row.dungeon_id as u16,
+                    floor_string: row.floor_string.trim().to_owned(),
+                });
         }
         for floors in table.dungeon_maps.values_mut() {
             floors.sort_by_key(|def| def.floor_number);
         }
 
-        // --- worldmap_localinfo.txt ----------------------------------------
-        for line in localinfo.lines() {
-            let fields: Vec<&str> = line.split('\t').map(str::trim).collect();
-            if fields.len() < 15 || fields[0].trim_start_matches('\u{feff}') != "1" {
+        for row in Table::<LocalInfoRow>::parse(localinfo)?.into_rows() {
+            if !row.live {
                 continue;
             }
-            let kind = match fields[2] {
-                "1" => PoiKind::Label(fields[3].to_string()),
+            let text = row.text.trim();
+            let kind = match row.kind {
+                1 => PoiKind::Label(text.to_owned()),
                 // Icon rows without a texture path exist in the data; keeping
                 // them would queue an asset load for an empty path.
-                "2" if fields[3].is_empty() => continue,
-                "2" => PoiKind::Icon(fields[3].replace('\\', "/")),
+                2 if text.is_empty() => continue,
+                2 => PoiKind::Icon(text.replace('\\', "/")),
                 _ => continue,
             };
-            let Ok(map_id) = fields[8].parse::<u32>() else {
+            let Some(map_id) = row.map_id else {
                 continue;
             };
-            let link_map = fields[7].parse::<u32>().ok().filter(|&link| link > 0);
-            let region = match (fields[9].parse::<i32>(), fields[10].parse::<i32>()) {
-                (Ok(rx), Ok(rz)) if rx >= 0 && rz >= 0 => Some((rx, rz)),
+            let region = match (row.region_x, row.region_z) {
+                (Some(rx), Some(rz)) if rx >= 0 && rz >= 0 => Some((rx, rz)),
                 _ => None,
-            };
-            let num = |index: usize| {
-                fields
-                    .get(index)
-                    .and_then(|f| f.parse::<f32>().ok())
-                    .unwrap_or(0.0)
             };
             // A handful of label rows are truncated and carry no style
             // fields at all. White is the file's own dominant value and what
             // their neighbours use, so it is the fallback rather than a
             // colour of our choosing.
-            let channel = |index: usize| {
-                fields
-                    .get(index)
-                    .and_then(|f| f.parse::<u8>().ok())
-                    .unwrap_or(255)
-            };
             table.pois.push(PoiDef {
                 map_id,
                 kind,
-                link_map,
+                link_map: row.link_map.filter(|&link| link > 0),
                 region,
-                px: num(11),
-                pz: num(12),
-                w: num(13),
-                h: num(14),
-                color: [channel(15), channel(16), channel(17)],
+                px: row.px.unwrap_or(0.0),
+                pz: row.pz.unwrap_or(0.0),
+                w: row.w.unwrap_or(0.0),
+                h: row.h.unwrap_or(0.0),
+                color: row.color.map(|channel| channel.unwrap_or(255)),
             });
         }
-        table
+        Ok(table)
     }
 }
 
@@ -451,13 +399,13 @@ mod test {
 
     #[test]
     fn skips_icon_rows_without_a_texture_path() {
-        let table = WorldMapTable::parse(MAPINFO, LOCALINFO_EMPTY_ICON);
+        let table = WorldMapTable::parse(MAPINFO, LOCALINFO_EMPTY_ICON).unwrap();
         assert!(table.pois.is_empty());
     }
 
     #[test]
     fn parses_maps_and_projects() {
-        let table = WorldMapTable::parse(MAPINFO, LOCALINFO);
+        let table = WorldMapTable::parse(MAPINFO, LOCALINFO).unwrap();
         assert_eq!(table.maps.len(), 2);
 
         let world = table.map(0).unwrap();
@@ -483,7 +431,7 @@ mod test {
 
     #[test]
     fn parses_dungeonmap_rows() {
-        let table = WorldMapTable::parse(MAPINFO, LOCALINFO);
+        let table = WorldMapTable::parse(MAPINFO, LOCALINFO).unwrap();
         // Dungeonmap rows never leak into the WLocalmap set.
         assert_eq!(table.maps.len(), 2);
 
@@ -531,7 +479,7 @@ mod test {
 
     #[test]
     fn label_colour_comes_from_the_row() {
-        let table = WorldMapTable::parse(MAPINFO, LOCALINFO_COLOURS);
+        let table = WorldMapTable::parse(MAPINFO, LOCALINFO_COLOURS).unwrap();
         assert_eq!(table.pois.len(), 3);
         // Vanilla gives each label row its own colour; one house colour for
         // all of them is what this replaces.
@@ -544,7 +492,7 @@ mod test {
 
     #[test]
     fn parses_pois() {
-        let table = WorldMapTable::parse(MAPINFO, LOCALINFO);
+        let table = WorldMapTable::parse(MAPINFO, LOCALINFO).unwrap();
         assert_eq!(table.pois.len(), 2);
 
         let city_poi = &table.pois[0];

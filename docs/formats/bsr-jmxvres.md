@@ -50,7 +50,7 @@ sheen mask rather than transparency — see the flag discussion in
 
 ## Mod Palette: verified findings (openroad, from real Data.pk2 bytes + sro_client.exe)
 The wiki's ModData payload layouts do NOT match the real bytes; the client
-scans for entry tags instead of walking the palette (`client/src/assets/bsr/bsr.rs`).
+scans for entry tags instead of walking the palette (`sro_formats/src/bsr/mod.rs`).
 
 ModData entry tags are `type << 16`; the exe's creator dispatch (@0xc797f0)
 switches on the high word:
@@ -97,7 +97,7 @@ animation-layout scales back to 1.0.
 **Material** (tag `0x00000000`): raw D3D render states + an animated
 material-color gradient. Verified layout (census 2026-07-23: 478 entries
 across 463 resources parse cleanly, `parse_material_mods` in
-`client/src/assets/bsr/bsr.rs`):
+`sro_formats/src/bsr/mod.rs`):
 
 ```
 u32 tag 0 | f32 Float0 (0.5) | i32 Int0 (1..8) | i32 Int1 | i32 mtrlIdx (-1 = all) |
@@ -130,7 +130,7 @@ resources.
 **TexAni** (tag `0x00010000`): continuously animates the UVs of the meshes
 using the target material. Verified layout (full-corpus scan of all 7,715
 res/ .bsr, 2026-08-15: **282 entries across 271 files**, `parse_texani_mods`
-in `client/src/assets/bsr/bsr.rs` matches the palette walk exactly — 0 false
+in `sro_formats/src/bsr/mod.rs` matches the palette walk exactly — 0 false
 positives, 0 false negatives), 116 bytes from the tag:
 
 ```
@@ -231,7 +231,7 @@ the name, then scan the set's mod span (up to the next set header — mod
 payloads are variable-length) for the tag with the generic IModData
 header fields validated: Float0 in 0..=1, two small ints, mtrlIdx in
 -1..=63, a zero pad dword (`envmap_mod_alpha_test` in
-`client/src/assets/bsr/bsr.rs`). An earlier first-mod-slot-only census
+`sro_formats/src/bsr/mod.rs`). An earlier first-mod-slot-only census
 counted **1,344** resources (1,339 `res/item`, rest: 2 dun, 1 each
 interface/cos/bldg) — an undercount, since it missed later-mod carriers
 like shield_12..14. Buildings, nature, mobs and characters have **no**
@@ -247,7 +247,7 @@ confirmed **decisively for this build** by a 25,757-entry probe over 7,714
 `.bsr`: length-first gives 100% monotone normalized x with last-x = 1.0 in 99.9%
 of entries, and `walkLength > 0` appears only on locomotion types (WALK ×561
 6.8–666.4, RUN ×997 3.2–1499.4, WALK_BACK ×33, READY01 ×4). The alternative
-points-first reading (what `client/src/assets/bsr/bsr.rs:290-296` currently
+points-first reading (what `sro_formats/src/bsr/mod.rs` currently
 does) yields last-x = 1.0 in 0.0% of entries and a flat ≈1.0 "length" — ruled
 out.
 

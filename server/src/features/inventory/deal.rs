@@ -2,9 +2,7 @@
 //! out of one calculation, and nothing is changed before it is known: a deal
 //! happens as a whole or not at all.
 
-use packets::agent::ingame::CharacterPointsUpdate;
-use packets::Packet;
-
+use super::gold::tell_gold;
 use crate::store::{Character, Item};
 use crate::world::World;
 
@@ -49,13 +47,7 @@ pub(crate) fn hand_over(
         player.character.bag = holding.bag;
         let before = std::mem::replace(&mut player.character.gold, holding.gold);
         if before != holding.gold {
-            let gold = CharacterPointsUpdate::Gold {
-                amount: holding.gold,
-                display: 0,
-            };
-            if let Some(session) = world.session_of(uid) {
-                world.send(session, Packet::CharacterPointsUpdate(gold));
-            }
+            tell_gold(world, uid, 0);
         }
     }
     log(world, deed, (*a, *b), from_a);

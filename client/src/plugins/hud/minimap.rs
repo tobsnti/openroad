@@ -23,7 +23,7 @@ use bevy::text::LineHeight;
 use bevy::ui::{Overflow, UiTargetCamera, UiTransform};
 use bevy::ui_widgets::Activate;
 
-use crate::assets::dof::JMXVDOF;
+use crate::assets::dof::DofAsset;
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::worldmap::DUNGEON_CENTER_REGION;
 use crate::assets::FontAssets;
@@ -356,7 +356,7 @@ fn build_dungeon_groups(archive: &bevy_pk2::prelude::Archive) -> MinimapDungeonG
 #[allow(clippy::too_many_arguments)]
 pub fn sync_minimap_dungeon_context(
     active: Option<Res<ActiveDungeon>>,
-    dofs: Res<Assets<JMXVDOF>>,
+    dofs: Res<Assets<DofAsset>>,
     worldmap: Res<ClientWorldMap>,
     media: Option<Res<MediaArchive>>,
     groups: Option<Res<MinimapDungeonGroups>>,

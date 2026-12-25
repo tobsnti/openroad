@@ -22,6 +22,9 @@
 //!   left before its handshake was done; also a line on stderr).
 //! - `BENCH_ADMIN`: a Unix socket; one command line in, one JSON line out.
 //! - `OPENROAD_TEXTDATA_DIR`: the user's textdata, for the reference data.
+//!   When a `manifest.json` lies next to it (`tools/data_manifest`), a file
+//!   that does not match it ends the server, naming the file; without one the
+//!   server starts with a warning that the data are unchecked.
 //! - `BENCH_GATEWAY`, `BENCH_AGENT`: where to listen; the bench's ports
 //!   127.0.0.1:4011 and 4012 unless set.
 //! - `BENCH_AGENT_ADVERTISE`: the agent address the gateway tells clients
@@ -61,6 +64,7 @@ use server::store::{
 };
 use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
+use sro_textdata::manifest;
 
 fn main() -> ExitCode {
     runtime::end_on_panic();
@@ -74,12 +78,38 @@ fn main() -> ExitCode {
     }
 }
 
+/// The textdata against the manifest next to it (C-BESCHLUSS E-06). A missing
+/// manifest is no data error, so a new installation still starts; the warning
+/// names the data stamp it leaves, which no data run counts as evidence.
+fn check_manifest(dir: &Path) -> Result<(), String> {
+    let shown = dir.display();
+    match manifest::check(dir).map_err(|e| format!("OPENROAD_TEXTDATA_DIR {shown}: {e}"))? {
+        None => eprintln!(
+            "manifest.json missing next to {shown}: data unchecked (data stamp manifest=fehlt) \
+             — `data_manifest {shown}` (tools) writes it"
+        ),
+        Some(check) if check.differences.is_empty() => eprintln!(
+            "manifest.json: manifest={}, {} files match",
+            check.stamp, check.files
+        ),
+        Some(check) => {
+            return Err(format!(
+                "OPENROAD_TEXTDATA_DIR {shown} differs from its manifest.json (manifest={}):\n  {}",
+                check.stamp,
+                check.differences.join("\n  ")
+            ))
+        }
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let path = var("BENCH_FIXTURE")?;
     let fixture = fs::read_to_string(&path).map_err(|e| format!("BENCH_FIXTURE {path}: {e}"))?;
     let fixture: Value =
         serde_json::from_str(&fixture).map_err(|e| format!("BENCH_FIXTURE {path}: {e}"))?;
     let textdata = var("OPENROAD_TEXTDATA_DIR")?;
+    check_manifest(Path::new(&textdata))?;
     let mut refdata = RefData::load(Path::new(&textdata))
         .map_err(|e| format!("OPENROAD_TEXTDATA_DIR {textdata}: {e}"))?;
     if let Ok(ids) = std::env::var("OPENROAD_ORIGINAL") {

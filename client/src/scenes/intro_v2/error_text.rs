@@ -91,7 +91,7 @@ mod test {
     #[test]
     fn an_unfilled_row_does_not_become_the_error_message() {
         let strings = ClientUiStrings::from_tsv(
-            "1\tUIIO_CLIENT_START_CONTENT_FAIL_BILLING_FAILED\t\t\t\t\t\t\t0\r\n",
+            "1\tUIIO_CLIENT_START_CONTENT_FAIL_BILLING_FAILED\t\t\t\t\t\t\t\t0\r\n",
         );
         let line = login_failure_line(&strings, 0x0B).expect("0x0B has a row");
         assert_ne!(line, "0");
@@ -104,7 +104,7 @@ mod test {
     #[test]
     fn a_filled_row_still_beats_the_shipped_fallback() {
         let strings = ClientUiStrings::from_tsv(
-            "1\tUIO_MSG_ERROR_OVERLAP\t\t\t\t\t\t\tAlready connected, from the data.\r\n",
+            "1\tUIO_MSG_ERROR_OVERLAP\t\t\t\t\t\t\t\tAlready connected, from the data.\r\n",
         );
         assert_eq!(
             login_failure_line(&strings, 3),

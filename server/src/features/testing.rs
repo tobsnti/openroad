@@ -7,6 +7,7 @@ pub(crate) mod scene;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use packets::agent::character_data::{parse_character_info, ParsedCharacterInfo};
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnedEntity};
 use packets::agent::ingame::PartyInviteRequest;
 use packets::agent::party::PartyCreationRequest;
@@ -46,6 +47,25 @@ pub(crate) fn model_row(id: u32, tid: [u32; 3], speeds: [u32; 2]) -> String {
     row[46..48].copy_from_slice(&speeds);
     let row: Vec<String> = row.iter().map(u32::to_string).collect();
     row.join("\t")
+}
+
+/// COS_C_HORSE1 of the user's characterdata.
+pub(crate) const HORSE: u32 = 2191;
+
+/// The characterdata row of [`HORSE`]: it walks 45 and runs 90 units a second,
+/// and has 983 HP, a PAR of 20 % and an ER of 65.
+pub(crate) fn horse_row() -> String {
+    let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, "1")];
+    let rest = [
+        (1, "2191"),
+        (2, "COS_C_HORSE1"),
+        (46, "45"),
+        (47, "90"),
+        (59, "983"),
+        (73, "20"),
+        (75, "65"),
+    ];
+    row(105, &[&type_ids[..], &rest[..]].concat())
 }
 
 /// A level 10 character at (`x`, `z`) of [`REGION`]. Its 20 STR and INT make
@@ -232,6 +252,14 @@ pub(crate) fn send(world: &mut World, session: SessionId, packet: impl Into<Pack
 pub(crate) fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let frames = world.take_frames(session).into_iter();
     frames.map(|f| (f.opcode, f.body.to_vec())).collect()
+}
+
+/// The character's own record (0x3013) in `sent` as its client reads it, whole.
+pub(crate) fn own_record(world: &World, sent: &[(u16, Vec<u8>)]) -> ParsedCharacterInfo {
+    let (_, body) = sent.iter().find(|f| f.0 == 0x3013).expect("a record");
+    let info = parse_character_info(body, None, world.refdata().items());
+    assert!(info.fully_parsed, "failed at {:?}", info.failed_stage);
+    info
 }
 
 /// The frame `packet` travels in.

@@ -1,6 +1,10 @@
 //! A monster's blow at a character: [`super::attack`] the other way round, with
 //! the same frames, counters and rules of damage. When it strikes, at whom and
 //! with what is its own business (`features/monster/fight.rs`).
+//!
+//! In the saddle the mount takes the blow for its rider: the frames name the
+//! mount, and its row and its HP are what the hits reckon with [F OpenVSRO,
+//! 3fd41c714].
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -11,10 +15,10 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::attack::{seeing_both, SWING_WORD};
-use super::damage::{self, Dice};
+use super::damage::{self, Dice, Guard};
 use super::wear::{self, Hits};
 use super::{death, penalty, stance};
-use crate::features::movement::api::rise;
+use crate::features::movement::api::{dismount, rise, tell_mount_hp};
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage};
@@ -39,7 +43,10 @@ struct Blows {
 #[derive(Clone, Copy)]
 struct Blow {
     by: u32,
+    /// The character it is meant for.
     target: u32,
+    /// Who takes it: the character, or the mount under it.
+    takes: u32,
     skill: AttackSkill,
     instance: u32,
 }
@@ -51,6 +58,7 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
     let blow = Blow {
         by,
         target,
+        takes: world.mover(target),
         skill,
         instance: world.next_action(),
     };
@@ -67,7 +75,7 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
         skill_id: skill.cast.skill,
         source: by,
         instance: blow.instance,
-        target,
+        target: blow.takes,
         kind,
     };
     let both = seeing_both(world, target, by);
@@ -77,20 +85,21 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
     }
 }
 
-/// Each step: the hits that are due land, unless the monster has died or the
-/// character cannot be attacked any more.
+/// Each step: the hits that are due land, unless the monster has died, the
+/// character cannot be attacked any more, or it got on or off a mount since.
 fn step(world: &mut World) {
     let now = world.steps();
     let due = world.state_mut::<Blows>().landing.remove(&now);
     for blow in due.unwrap_or_default() {
         let alive = world.monster(blow.by).is_some_and(|m| m.hp > 0);
-        if !alive || !death::attackable(world, blow.target) {
+        let there = world.mover(blow.target) == blow.takes;
+        if !alive || !there || !death::attackable(world, blow.target) {
             continue;
         }
         let (kind, dealt, counted) = hits(world, &blow);
         let end = SkillEnd::Success {
             instance: blow.instance,
-            target: blow.target,
+            target: blow.takes,
             kind,
         };
         let both = seeing_both(world, blow.target, blow.by);
@@ -99,31 +108,48 @@ fn step(world: &mut World) {
     }
 }
 
-/// The hits of `blow`, taken off its target's HP, what they deal together and
-/// how they went.
+/// The hits of `blow`, taken off the HP of who takes them, what they deal
+/// together and how they went.
 fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
     let &Blow {
-        by, target, skill, ..
+        by,
+        target,
+        takes,
+        skill,
+        ..
     } = blow;
     let monster = world.monster(by).expect("who strikes is there");
     let row = world.refdata().monster(monster.ref_id);
     let row = row.expect("a placed monster has its row");
     let hitter = damage::monster_hitter(&row, &skill);
     let player = world.player(target).expect("it is there to be hit");
-    let boosts = world.boosts(target);
-    let guard = damage::guard(&player.character, &boosts, &skill, world.refdata());
-    let mut hp = player.character.hp;
+    let (guard, mut hp) = match world.mount(target) {
+        Some(mount) => {
+            let row = world.refdata().mount(mount.ref_id);
+            (Guard::from(row.expect("a mount has its row")), mount.hp)
+        }
+        None => {
+            let boosts = world.boosts(target);
+            let guard = damage::guard(&player.character, &boosts, &skill, world.refdata());
+            (guard, player.character.hp)
+        }
+    };
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
     let mut dice = dice.copied().unwrap_or_default();
     let (hits, dealt) = damage::roll(&hitter, &guard, &skill, &mut hp, &mut dice, world.chance());
     let all = &mut world.state_mut::<Blows>().dice;
     all.entry(by).or_default().insert(skill.cast.skill, dice);
-    let player = world.player_mut(target).expect("it was hit");
-    player.character.hp = hp;
+    match world.mount_mut(target) {
+        Some(mount) => mount.hp = hp,
+        None => world.player_mut(target).expect("it was hit").character.hp = hp,
+    }
     let damage = DamageContent {
         instance_count: skill.hits,
-        entities: vec![PerEntityDamage { target, hits }],
+        entities: vec![PerEntityDamage {
+            target: takes,
+            hits,
+        }],
     };
     let counted = Hits::from(&damage);
     let damage = Some(damage);
@@ -136,9 +162,20 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
 /// (0x3057), or it dies (3 of 3) [V capture, peer vSRO], which costs it EXP
 /// ([`penalty`]). That it is told so before its death is [U]; both came in the
 /// same millisecond (3 of 3).
+///
+/// In the saddle it is in the fight too [U], but they cost the mount HP: without
+/// any left that is gone, and its rider on foot [F OpenVSRO, 3fd41c714].
 fn hurt(world: &mut World, uid: u32, dealt: u32, counted: Hits) {
     rise(world, uid);
     stance::engage(world, uid);
+    if let Some(mount) = world.mount(uid) {
+        if mount.hp == 0 {
+            dismount(world, uid);
+        } else if dealt > 0 {
+            tell_mount_hp(world, uid, BARS_SOURCE_DAMAGE);
+        }
+        return;
+    }
     wear::armour(world, uid, counted);
     let player = world.player(uid).expect("it was hit");
     let (session, hp) = (player.session, player.character.hp);

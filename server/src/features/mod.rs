@@ -7,7 +7,9 @@ pub(crate) mod buff;
 mod chat;
 pub(crate) mod combat;
 mod consignment;
+mod cos;
 mod exchange;
+mod friends;
 mod guild;
 pub(crate) mod inventory;
 mod lobby;
@@ -31,7 +33,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, question};
+use crate::{casting, mount, question};
 
 fn register(r: &mut Registrar) {
     berserk::register(r);
@@ -40,13 +42,16 @@ fn register(r: &mut Registrar) {
     chat::register(r);
     combat::register(r);
     consignment::register(r);
+    cos::register(r);
     exchange::register(r);
+    friends::register(r);
     guild::register(r);
     inventory::register(r);
     lobby::register(r);
     login::register(r);
     loot::register(r);
     monster::register(r);
+    mount::register(r);
     movement::register(r);
     npc::register(r);
     party::register(r);

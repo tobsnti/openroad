@@ -84,8 +84,15 @@ pub(crate) fn motion(world: &World, uid: u32) -> Motion {
         Habit { settled_at, .. } if world.steps() < settled_at => Motion::Changes,
         Habit { sits: true, .. } => Motion::Sits,
         _ if !goes => Motion::Stands,
-        Habit { walks: true, .. } => Motion::Walks,
-        _ => Motion::Runs,
+        _ => gait(world, uid),
+    }
+}
+
+/// How the character `uid` goes where it goes: it walks or runs.
+pub(super) fn gait(world: &World, uid: u32) -> Motion {
+    match habit(world, uid).walks {
+        true => Motion::Walks,
+        false => Motion::Runs,
     }
 }
 
@@ -98,8 +105,12 @@ pub(super) fn pace(world: &World, uid: u32) -> f32 {
     }
 }
 
-/// The character `uid`, which stands or goes, stops and sits down.
+/// The character `uid`, which stands or goes, stops and sits down. In the saddle
+/// nothing happens [F OpenVSRO, 3fd41c714].
 pub(crate) fn sit(world: &mut World, uid: u32) {
+    if world.rides(uid) {
+        return;
+    }
     halt(world, uid);
     settle(world, uid, true);
 }
@@ -119,22 +130,27 @@ fn settle(world: &mut World, uid: u32, sits: bool) {
     tell(world, uid, into);
 }
 
-/// From here on the character `uid` walks, or runs, where it goes.
+/// From here on the character `uid` walks, or runs, where it goes, and so does
+/// its mount, of which it is told too [F OpenVSRO, 3fd41c714].
 pub(crate) fn change_gait(world: &mut World, uid: u32, walks: bool) {
     let habits = &mut world.state_mut::<Habits>().0;
     habits.entry(uid).or_default().walks = walks;
     update_speeds(world, uid);
     let gait = if walks { Motion::Walks } else { Motion::Runs };
+    if world.rides(uid) {
+        tell(world, world.mover(uid), gait);
+    }
     tell(world, uid, gait);
 }
 
-fn tell(world: &mut World, uid: u32, motion: Motion) {
+/// Whoever knows the character or the mount `unique_id` is told what it is at.
+pub(super) fn tell(world: &mut World, unique_id: u32, motion: Motion) {
     let changed = EntityStateUpdate {
-        unique_id: uid,
+        unique_id,
         kind: STATE_KIND_MOTION,
         value: motion as u8,
         unk_u8_00: None,
     };
-    let observers = world.observers(uid);
+    let observers = world.observers(unique_id);
     world.broadcast(&observers, Packet::EntityStateUpdate(changed));
 }

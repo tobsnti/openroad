@@ -23,7 +23,7 @@ use packets::Packet;
 use crate::clock::{game_time, server_time, unix_now};
 use crate::features::berserk::api as berserk;
 use crate::held::{held_item, report_unwritable};
-use crate::refdata::{CharacterRef, RefData};
+use crate::refdata::CharacterRef;
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
 use crate::store::{AccountId, Character, Item};
@@ -45,8 +45,7 @@ pub(crate) fn load(
     speeds: CharacterRef,
 ) {
     let uid = world.next_uid();
-    let points = berserk::points(world, character.id);
-    let info = record(&character, points, uid, speeds, account, world.refdata());
+    let info = record(world, &character, uid, speeds, account);
     let player = Player {
         session,
         character,
@@ -104,13 +103,13 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
 }
 
 fn record(
+    world: &World,
     c: &Character,
-    berserk_points: u8,
     uid: u32,
     speeds: CharacterRef,
     account: AccountId,
-    refdata: &RefData,
 ) -> ParsedCharacterInfo {
+    let refdata = world.refdata();
     let at = c.position;
     let stats = CharacterStats {
         server_time: server_time(unix_now()),
@@ -123,7 +122,7 @@ fn record(
         gold: c.gold,
         skill_points: c.skill_points,
         stat_points: c.stat_points,
-        berserk_points,
+        berserk_points: berserk::points(world, c.id),
         unk_u32: 0, // 243 of 243
         hp: c.hp,
         mp: c.mp,
@@ -171,7 +170,7 @@ fn record(
         job_contribution: 0,
         job_reward: 0,
     };
-    let extras = PlayerExtras {
+    let mut extras = PlayerExtras {
         pvp_state: 0, // with the next two: 243 of 243
         transport_flag: 0,
         in_combat: 0,
@@ -190,6 +189,7 @@ fn record(
         unk_u32: 0x0001_0001, // 243 of 243, meaning unknown
         unk_list: Vec::new(), // 243 of 243 carry none
     };
+    world.complete_record(c.id, &mut extras);
     let masteries = c.masteries.iter();
     let shown = |mut items: Vec<Item>| -> Vec<InventoryItem> {
         items.sort_unstable_by_key(|item| item.slot);
@@ -239,6 +239,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::refdata::RefData;
     use crate::store::MemoryStore;
 
     /// [`held_item`] gives every item what its class reads, so nothing causes

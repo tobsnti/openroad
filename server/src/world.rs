@@ -100,7 +100,7 @@ pub struct Player {
     /// The character as it is now. What changes of it in an action is written
     /// when the action ends ([`crate::persist`]).
     pub character: Character,
-    /// World units per second, the model's.
+    /// World units per second, the model's or its mount's.
     pub walk_speed: f32,
     pub run_speed: f32,
     pub walk: Option<Walk>,

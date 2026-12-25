@@ -17,6 +17,7 @@
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::{EntityBarsUpdate, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_REGEN};
+use packets::agent::prelude::ITEM_USE_ERROR_REUSE_DELAY;
 use packets::Packet;
 
 use crate::features::movement::api::{motion, Motion};
@@ -28,6 +29,16 @@ use crate::world::{Phase, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Potions>();
+    r.item_use(
+        (3, 3, 1, 1),
+        |world, uid, _| may_drink(world, uid, HP),
+        |world, uid, potion| drink(world, uid, potion, HP),
+    );
+    r.item_use(
+        (3, 3, 1, 2),
+        |world, uid, _| may_drink(world, uid, MP),
+        |world, uid, potion| drink(world, uid, potion, MP),
+    );
     r.timer(Stage::Timers, tend);
     r.on_leave(|world, uid| {
         world.state_mut::<Potions>().0.remove(&uid);
@@ -44,6 +55,10 @@ const SOURCE_POTION: u16 = 0x20;
 /// The parts a potion heals in.
 const PARTS: u32 = 5;
 
+/// The kinds of potions, as they stand in [`Drunk::reuse_at`].
+const HP: usize = 0;
+const MP: usize = 1;
+
 /// How long the next potion of a kind waits. The vSRO server refused one
 /// 0.42 s after the last and took one after 1.65 s (`0xb04c.log:22-24`);
 /// 1 s within that is our choice [U].
@@ -57,7 +72,7 @@ struct Potions(BTreeMap<u32, Drunk>);
 struct Drunk {
     /// The potions at work.
     cures: Vec<Cure>,
-    /// The step from which the next HP and MP potion may be drunk.
+    /// The step from which the next potion of each kind may be drunk.
     reuse_at: [u64; 2],
 }
 
@@ -82,19 +97,19 @@ impl Drunk {
     }
 }
 
-/// Whether `uid` may drink a potion of `kind` (itemdata TypeID4: 1 HP, 2 MP)
-/// now.
-pub(crate) fn may_drink(world: &World, uid: u32, kind: u32) -> bool {
-    let drunk = world.state::<Potions>().0.get(&uid);
-    drunk.is_none_or(|d| d.reuse_at[(kind - 1) as usize] <= world.steps())
+/// Whether `uid` may drink a potion of `kind` now, or the refusal.
+fn may_drink(world: &World, uid: u32, kind: usize) -> Result<(), u16> {
+    match world.state::<Potions>().0.get(&uid) {
+        Some(drunk) if drunk.reuse_at[kind] > world.steps() => Err(ITEM_USE_ERROR_REUSE_DELAY),
+        _ => Ok(()),
+    }
 }
 
 /// Player `uid` drank the potion `ref_id` of `kind`: its first part heals at
 /// once, the next of its kind waits [`REUSE_STEPS`]. A potion working does
 /// not hold up another [U].
-pub(crate) fn drink(world: &mut World, uid: u32, ref_id: u32, kind: u32) {
-    let items = world.refdata().items();
-    let row = i32::try_from(ref_id).ok().and_then(|id| items.get(&id));
+fn drink(world: &mut World, uid: u32, ref_id: u32, kind: usize) {
+    let row = world.refdata().item(ref_id);
     let param = |n| row.and_then(|row| row.param(n)).unwrap_or(0);
     let c = &world.player(uid).expect("a user is a player").character;
     let (hp, mp) = whole(c, [param(1), param(2), param(3), param(4)]);
@@ -105,7 +120,7 @@ pub(crate) fn drink(world: &mut World, uid: u32, ref_id: u32, kind: u32) {
     };
     let now = world.steps();
     let drunk = world.state_mut::<Potions>().0.entry(uid).or_default();
-    drunk.reuse_at[(kind - 1) as usize] = now + REUSE_STEPS;
+    drunk.reuse_at[kind] = now + REUSE_STEPS;
     drunk.cures.push(cure);
     heal(world, uid, (cure.hp, cure.mp), SOURCE_POTION);
 }

@@ -250,6 +250,49 @@ impl InventoryItem {
 }
 
 impl ItemTypeData {
+    /// What an item of `class` holds that nothing has changed yet; `None` for an
+    /// unknown class, which no record can carry. An item that does not stack
+    /// ignores `count`, one without a durability `durability`.
+    /// - Equipment as the vSRO server sends it (2751 worn items in 240 records)
+    ///   [V capture, peer vSRO]: plus 0, variance 0 and no magic options (most),
+    ///   and the two binding lists empty (all).
+    /// - A stack has its count [V original handler], a stone assimilation 0 and
+    ///   a card no options [U].
+    /// - A pet's scroll was never summoned ([`COS_STATE_NEVER_SUMMONED`]).
+    /// - A transformation scroll has no monster and a magic cube no elixirs [U].
+    pub fn new_item(class: ItemClass, count: u16, durability: u32) -> Option<Self> {
+        Some(match class {
+            ItemClass::Equipment => ItemTypeData::Equipment(EquipmentData {
+                opt_level: 0,
+                variance: 0,
+                durability,
+                mag_params: Vec::new(),
+                socket_tag: 1,
+                sockets: Vec::new(),
+                elixir_tag: 2,
+                adv_elixirs: Vec::new(),
+            }),
+            ItemClass::Container { tid3: 1, .. } => ItemTypeData::CosPet {
+                state: COS_STATE_NEVER_SUMMONED,
+                cos_ref_id: None,
+                name: None,
+                rent_seconds: None,
+                unk: None,
+            },
+            ItemClass::Container { tid3: 2, .. } => {
+                ItemTypeData::TransformScroll { mask_ref_id: 0 }
+            }
+            ItemClass::Container { tid3: 3, .. } => ItemTypeData::MagicCube { elixir_count: 0 },
+            ItemClass::Container { .. } => ItemTypeData::Unknown,
+            ItemClass::Expendable { tid3, tid4 } => ItemTypeData::Expendable {
+                stack_count: count,
+                assimilation_prob: (tid3 == 11 && matches!(tid4, 1 | 2)).then_some(0),
+                mag_params: Vec::new(),
+            },
+            ItemClass::Unknown => return None,
+        })
+    }
+
     /// The COS container's summon state, for the two callers that care what a
     /// scroll's pet is doing (the inventory's tint and its tooltip).
     pub fn cos_state(&self) -> Option<u8> {
