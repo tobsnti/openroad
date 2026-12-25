@@ -10,28 +10,23 @@
 //! runtime-only by construction. See `docs/re/ui/hud-system-message.md` §3/§4.4.
 //!
 //! So the load-bearing piece is the composition rule, and it is what this module
-//! owns: the class taxonomy and a formatter for the original's specifier set.
-//! The surface itself is not spawned yet — its placement is provably co-located
-//! with the chat frame and the arbitration is not in the data (§8-1, §9-U1/U6),
-//! so drawing it before that read would overlap our collapsed chat on every
-//! pixel.
+//! owns: the class taxonomy, a formatter for the original's specifier set and
+//! the log the window (`super::ui`) draws.
 
 use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
-/// Ring buffer capacity. Mirrors `chat::model::CHAT_HISTORY_CAP`; the original's
-/// own scrollback depth is not in the data.
-pub const SYSTEM_MESSAGE_HISTORY_CAP: usize = 1000;
+/// How many lines are kept [F OpenVSRO, e404152d5].
+pub const SYSTEM_MESSAGE_HISTORY_CAP: usize = 100;
 
 /// The five message **classes** of the filter board (`CIFChatOptionBoard`,
 /// `ifsystemmessage.txt:6`), with their `textuisystem.txt` labels.
 ///
 /// These are classes, not channels: chat's five tabs are a different axis, so
 /// relabelling chat tabs into these loses information (`docs/re/ui/hud-system-message.md`
-/// §3). Which of the 69 templates each class gates is **UNKNOWN** (§9-U2) — the
-/// mapping lives in the original's code, not in its data — so no template is
-/// assigned to a class here.
+/// §3). Which class a template belongs to is not in the data: whoever pushes a
+/// line names the class the original's code gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemMessageClass {
     /// textuisystem :2105 `Acquisition`
@@ -78,10 +73,11 @@ pub struct SystemMessageLine {
 }
 
 /// The scrollback. A resource for the same reason chat's is: the feed systems
-/// write it, the (not yet built) view reads it.
+/// write it, the window reads it.
 #[derive(Resource, Default)]
 pub struct SystemMessageLog {
     lines: VecDeque<SystemMessageLine>,
+    pushed: usize,
 }
 
 impl SystemMessageLog {
@@ -90,6 +86,18 @@ impl SystemMessageLog {
             self.lines.pop_front();
         }
         self.lines.push_back(line);
+        self.pushed += 1;
+    }
+
+    /// How many lines were ever pushed, the dropped ones too.
+    pub fn pushed(&self) -> usize {
+        self.pushed
+    }
+
+    /// The kept lines that came after the first `seen` ones.
+    pub fn after(&self, seen: usize) -> impl ExactSizeIterator<Item = &SystemMessageLine> {
+        let new = (self.pushed - seen).min(self.lines.len());
+        self.lines.range(self.lines.len() - new..)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &SystemMessageLine> {
@@ -235,5 +243,14 @@ mod tests {
         }
         assert_eq!(log.len(), SYSTEM_MESSAGE_HISTORY_CAP);
         assert_eq!(log.iter().next().expect("oldest").text, "5");
+
+        // the window asks only for what it has not drawn yet
+        assert_eq!(log.after(0).len(), SYSTEM_MESSAGE_HISTORY_CAP);
+        let new: Vec<_> = log
+            .after(log.pushed() - 2)
+            .map(|line| line.text.as_str())
+            .collect();
+        assert_eq!(new, ["103", "104"]);
+        assert_eq!(log.after(log.pushed()).len(), 0);
     }
 }

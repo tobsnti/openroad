@@ -1282,15 +1282,20 @@ fn follow_player_camera(
             With<crate::plugins::hud::skill_window::ui::SkillWindowRoot>,
         )>,
     >,
+    system_messages: Query<
+        &bevy::ui::RelativeCursorPosition,
+        With<crate::plugins::hud::system_message::ui::SystemMessageWindow>,
+    >,
 ) {
     let roles = mouse_camera_roles(
         config.input.mouse_scheme,
         options.keymap.mouse_shortcut_swapped,
     );
 
-    // Wheeling over the chat list or the skill window scrolls that UI,
-    // not the camera.
-    let ui_hovered = ui_hover.iter().any(|hovered| hovered.get());
+    // Wheeling over the chat list, the skill window or the system messages
+    // scrolls that UI, not the camera.
+    let ui_hovered = ui_hover.iter().any(|hovered| hovered.get())
+        || system_messages.iter().any(|cursor| cursor.cursor_over());
     for event in scroll.read() {
         if ui_hovered || !roles.wheel_changes_view {
             continue;
