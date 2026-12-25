@@ -58,7 +58,7 @@ pub struct Registrar {
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<Hook>,
-    topics: Vec<fn(&World, u32, u32) -> Vec<Entry>>,
+    topics: Vec<Topics>,
     keeps: Vec<fn(&World, u32) -> bool>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
@@ -87,6 +87,7 @@ type Load = fn(&mut States, &dyn Store) -> Result<(), String>;
 type Changed = fn(&mut States, &mut Rows, &mut Rows);
 type Timer = fn(&mut World);
 type Hook = fn(&mut World, u32);
+type Topics = fn(&World, u32, u32) -> Vec<Entry>;
 type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
 type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
