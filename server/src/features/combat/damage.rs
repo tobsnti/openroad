@@ -19,12 +19,16 @@
 //! critical is: after the critical, from a counter of its own. A blocked hit
 //! deals nothing.
 //!
-//! Not modelled yet: imbues and the target's part of the critical chance.
+//! Under an imbue each hit also deals a share of what the imbue would as an
+//! attack of its own ([`imbued`]), and tells one amount for both
+//! [F OpenVSRO, e404152d5].
+//!
+//! Not modelled yet: the target's part of the critical chance.
 
 use fastrand::Rng;
 use packets::agent::ingame::{DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AVOIDED};
 
-use crate::boosts::{Boosts, Value};
+use crate::boosts::{Boosts, Imbue, Value};
 use crate::refdata::{AttackSkill, MonsterRef, RefData};
 use crate::store::Character;
 use crate::values;
@@ -134,11 +138,25 @@ pub(crate) fn hitter(
         level: c.level,
         balance,
         percent: f32::from(skill.percent),
-        bonus,
+        bonus: if skill.dru { bonus } else { 0.0 },
         critical: i32::from(chance),
         berserk,
         class: 1.0,
         magical: skill.magical,
+    }
+}
+
+/// The attack an imbue adds to each hit of `skill`: a magical one that no
+/// critical doubles and no 'dru' grows, while the masteries of `skill` do
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn imbued(skill: &AttackSkill, imbue: Imbue) -> AttackSkill {
+    AttackSkill {
+        percent: imbue.percent,
+        adds: imbue.adds,
+        critical: false,
+        magical: true,
+        dru: false,
+        ..*skill
     }
 }
 
@@ -156,9 +174,11 @@ pub(crate) struct Dice {
 /// marked (0x80) and the hits after it land on nothing (arm 8) (57 of 57
 /// two-hit swings that killed with the first) [V capture, peer vSRO]. A hit
 /// the target blocks is arm 2 alone and takes nothing off [V original server].
+/// The part of an `imbue` goes with its hit: a block stops both, and one amount
+/// tells both, 1 at least [F OpenVSRO, e404152d5].
 pub(crate) fn roll(
-    h: &Hitter,
-    guard: &Guard,
+    (h, guard): &(Hitter, Guard),
+    imbue: Option<&(Hitter, Guard)>,
     skill: &AttackSkill,
     hp: &mut u32,
     dice: &mut Dice,
@@ -186,7 +206,11 @@ pub(crate) fn roll(
             hits.push(nothing(HIT_ARM_AVOIDED));
             continue;
         }
-        let amount = hit(h, guard, critical, rng);
+        let mut amount = hit(h, guard, critical, rng);
+        if let Some((h, guard)) = imbue {
+            amount += hit(h, guard, false, rng) * u32::from(skill.imbued) / 100;
+        }
+        let amount = amount.max(1);
         *hp = hp.saturating_sub(amount);
         dealt += amount;
         let mut kind = if critical {
@@ -416,9 +440,9 @@ mod tests {
         }
     }
 
-    /// `n` hits of group `g`, `fraction` the parts of its attack that 0x303D
-    /// truncated.
-    fn hits(g: &Group, fraction: (f32, f32), n: usize) -> impl Iterator<Item = u32> {
+    /// Who hits and who is hit in group `g`, `fraction` the parts of its attack
+    /// that 0x303D truncated.
+    fn sides(g: &Group, fraction: (f32, f32)) -> (Hitter, Guard) {
         let ((least, most), hit, strength, levels, id, percent, critical, bonus, _) = *g;
         let h = Hitter {
             attack: (f32::from(least) + fraction.0, f32::from(most) + fraction.1),
@@ -427,12 +451,17 @@ mod tests {
             balance: balance(f32::from(strength), levels.1),
             percent: f32::from(percent),
             bonus: f32::from(bonus),
-            critical: 0,
+            critical: if critical { 100 } else { 0 },
             berserk: false,
             class: 1.0,
             magical: false,
         };
-        let guard = monster_guard(&monster(id), &AttackSkill::default());
+        (h, monster_guard(&monster(id), &AttackSkill::default()))
+    }
+
+    /// `n` hits of group `g`.
+    fn hits(g: &Group, fraction: (f32, f32), n: usize) -> impl Iterator<Item = u32> {
+        let ((h, guard), critical) = (sides(g, fraction), g.6);
         let mut rng = Rng::with_seed(7);
         (0..n).map(move |_| super::hit(&h, &guard, critical, &mut rng))
     }
@@ -445,6 +474,56 @@ mod tests {
         const N: usize = 50_000;
         for g in &GROUPS {
             let all = hits(g, (0.0, 0.0), N).chain(hits(g, (0.999, 0.999), N));
+            let (lo, hi) = all.fold((u32::MAX, 0), |(lo, hi), a| (lo.min(a), hi.max(a)));
+            let seen = g.8;
+            assert!(lo <= seen.0 && seen.1 <= hi, "{g:?}: {lo}..={hi}");
+        }
+    }
+
+    /// The hits of a spear's basic attack under SKILL_CH_FIRE_GIGONGTA_A_07
+    /// (`skilldata_5000.txt:1375`, `'att' 8 100 40 66`), by a character that
+    /// 0x303D told a magical attack of 139 to 163 and an INT of 84. Three more of
+    /// one session, 275 twice from 1943 and 383 from 1933, are 2 above the most
+    /// the rules give [U].
+    const IMBUED: [Group; 4] = [
+        ((89, 107), 76, 36, (17, 17), 1943, 117, false, 1, (238, 271)), // 17
+        ((89, 107), 76, 36, (17, 17), 1956, 117, false, 1, (63, 107)),  // 15
+        ((89, 107), 76, 36, (17, 17), 1933, 117, false, 1, (345, 363)), // 2
+        ((89, 107), 76, 36, (17, 17), 1943, 117, true, 1, (284, 284)),  // 1
+    ];
+
+    /// The critical one of them shows that a critical doubles the spear's part
+    /// alone: with the imbue's doubled too it would be over 400.
+    #[test]
+    fn every_hit_seen_under_an_imbue_is_one_the_rules_give() {
+        let spear = AttackSkill {
+            hits: 1,
+            imbued: 117,
+            ..AttackSkill::default()
+        };
+        let adds = (40.0, 66.0);
+        let imbue = imbued(&spear, Imbue { percent: 100, adds });
+        for g in &IMBUED {
+            let mut rng = Rng::with_seed(7);
+            let all = [0.0, 0.999].into_iter().flat_map(|fraction| {
+                let blow = sides(g, (fraction, fraction));
+                // The spear's mastery is at level 0, which counts as 1.
+                let attack = |told: f32, add: f32| (told + fraction + add) * 1.01;
+                let part = Hitter {
+                    attack: (attack(139.0, adds.0), attack(163.0, adds.1)),
+                    balance: int_balance(84.0, 17),
+                    percent: f32::from(imbue.percent),
+                    bonus: 0.0,
+                    magical: true,
+                    ..blow.0
+                };
+                let part = (part, monster_guard(&monster(g.4), &imbue));
+                let hit = |_| {
+                    let (mut hp, mut dice) = (u32::MAX, Dice::default());
+                    roll(&blow, Some(&part), &spear, &mut hp, &mut dice, &mut rng).1
+                };
+                (0..50_000).map(hit).collect::<Vec<_>>()
+            });
             let (lo, hi) = all.fold((u32::MAX, 0), |(lo, hi), a| (lo.min(a), hi.max(a)));
             let seen = g.8;
             assert!(lo <= seen.0 && seen.1 <= hi, "{g:?}: {lo}..={hi}");
@@ -626,7 +705,8 @@ mod tests {
     }
 
     /// The first number of a 'dru' is for physical hits and the second one for
-    /// magical ones. FIRE_PASSIVE_A_05 has 5 and 0, this made-up buff 3 and 7.
+    /// magical ones, but neither for an imbue's part. FIRE_PASSIVE_A_05 has 5 and
+    /// 0, this made-up buff 3 and 7.
     #[test]
     fn a_dru_is_for_the_hits_of_its_kind() {
         let mut refdata = RefData::default();
@@ -639,14 +719,18 @@ mod tests {
             ..character("Hero", 969.0, 1419.0)
         };
         let buff = Boosts::of(refdata.skill(9).unwrap());
-        let bonus = |magical| {
-            let skill = AttackSkill {
-                magical,
-                ..AttackSkill::default()
-            };
-            hitter(&c, &buff, false, &skill, &refdata).bonus
+        let physical = AttackSkill {
+            dru: true,
+            ..AttackSkill::default()
         };
-        assert_eq!((bonus(false), bonus(true)), (8.0, 7.0));
+        let magical = AttackSkill {
+            magical: true,
+            ..physical
+        };
+        let adds = (16.0, 26.0);
+        let imbue = imbued(&magical, Imbue { percent: 100, adds });
+        let bonus = |skill| hitter(&c, &buff, false, &skill, &refdata).bonus;
+        assert_eq!([physical, magical, imbue].map(bonus), [8.0, 7.0, 0.0]);
     }
 
     /// A magical skill hits with the magical attack, for bare hands 49 to

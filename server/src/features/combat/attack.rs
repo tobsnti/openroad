@@ -40,6 +40,7 @@ use packets::Packet;
 use super::damage::{self, Dice};
 use super::stance;
 use super::wear::{self, Hits};
+use crate::boosts::Imbue;
 use crate::casting;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{approach, halt};
@@ -104,6 +105,8 @@ struct Attack {
     /// A cast's hits still to land, or its buff still to run: its instance and
     /// the step they do.
     hits_at: Option<(u32, u64)>,
+    /// The imbue its running swing or cast began under.
+    imbue: Option<Imbue>,
 }
 
 fn fighter(world: &mut World, uid: u32) -> &mut Fighter {
@@ -325,6 +328,7 @@ fn queue(world: &mut World, uid: u32, target: Option<u32>, skill: Option<u32>) -
         started: false,
         swing_ends: None,
         hits_at: None,
+        imbue: None,
     };
     let queue_len = if f.swings() {
         f.queued = Some(attack);
@@ -532,14 +536,18 @@ fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
 /// told (0xB070). Without a casting time its hits come along; with one they
 /// land that long after ([`land`]). A swing ends after its duration and the
 /// pause, a cast after its casting time and duration, and a skill cools down
-/// from here ([`casting::cool`]).
+/// from here ([`casting::cool`]). It is under the imbue that runs now, and a
+/// chain's next step without one under that of the step before
+/// [F OpenVSRO, e404152d5].
 fn cast(world: &mut World, uid: u32, mut attack: Attack, target: u32, skill: AttackSkill) {
     let now = world.steps();
     let instance = world.next_action();
+    let chained = attack.imbue.filter(|_| attack.skill.is_some());
+    attack.imbue = world.boosts(uid).imbue.or(chained);
     let (mut dealt, mut counted) = (0, Hits::default());
     let kind = if skill.cast.casting_ms == 0 {
         let damage;
-        (damage, dealt) = hits(world, uid, target, &skill);
+        (damage, dealt) = hits(world, uid, target, &skill, attack.imbue);
         counted = Hits::from(&damage);
         ActionKind::Attack {
             damage: Some(damage),
@@ -606,7 +614,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     let (Some(target), Some(skill)) = (target, resolve(world, uid, attack.skill)) else {
         return;
     };
-    let (damage, dealt) = hits(world, uid, target, &skill);
+    let (damage, dealt) = hits(world, uid, target, &skill, attack.imbue);
     let counted = Hits::from(&damage);
     let end = SkillEnd::Success {
         instance,
@@ -628,18 +636,37 @@ pub(super) fn seeing_both(world: &World, uid: u32, monster: u32) -> Vec<SessionI
 }
 
 /// The hits of `uid` with `skill` on `target` ([`damage::roll`]), and what they
-/// deal together.
-fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (DamageContent, u32) {
+/// deal together, under the imbue that runs or else `imbue`, the one the cast
+/// began under [F OpenVSRO, e404152d5].
+fn hits(
+    world: &mut World,
+    uid: u32,
+    target: u32,
+    skill: &AttackSkill,
+    imbue: Option<Imbue>,
+) -> (DamageContent, u32) {
     let player = world.player(uid).expect("an attacker is a player");
     let berserk = world.body_state(uid) == BODY_STATE_BERSERK;
     let boosts = world.boosts(uid);
-    let hitter = damage::hitter(&player.character, &boosts, berserk, skill, world.refdata());
     let monster = world.monster(target).expect("it is there to be hit");
-    let guard = damage::monster_guard(&monster.data, skill);
+    let part = |skill: &AttackSkill| {
+        let hitter = damage::hitter(&player.character, &boosts, berserk, skill, world.refdata());
+        (hitter, damage::monster_guard(&monster.data, skill))
+    };
+    let blow = part(skill);
+    let imbue = boosts.imbue.or(imbue).filter(|_| skill.imbued > 0);
+    let imbue = imbue.map(|imbue| part(&damage::imbued(skill, imbue)));
     let mut hp = monster.hp;
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
     let mut dice = dice.unwrap_or_default();
-    let (hits, dealt) = damage::roll(&hitter, &guard, skill, &mut hp, &mut dice, world.chance());
+    let (hits, dealt) = damage::roll(
+        &blow,
+        imbue.as_ref(),
+        skill,
+        &mut hp,
+        &mut dice,
+        world.chance(),
+    );
     fighter(world, uid).dice.insert(skill.cast.skill, dice);
     let monster = world.monster_mut(target).expect("it was hit");
     monster.hp = hp;
