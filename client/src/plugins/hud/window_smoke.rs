@@ -474,6 +474,32 @@ Rect=RECT,"10,15,316,252"
     }
 }
 
+/// A root without art of its own only places its children, and a click between them belongs to the
+/// world or to the window under it. With every window closed the roots shown are the surfaces that
+/// stand on the screen all the time.
+#[test]
+fn a_standing_surface_takes_no_click_where_it_draws_nothing() {
+    let mut app = hud_app();
+    let mut roots = app.world_mut().query_filtered::<(
+        NameOrEntity,
+        &Node,
+        &Visibility,
+        &BackgroundColor,
+        Option<&Pickable>,
+    ), (Without<ChildOf>, Without<ImageNode>)>();
+    let catchers: Vec<String> = roots
+        .iter(app.world())
+        .filter(|(_, node, visibility, background, pickable)| {
+            node.display != Display::None
+                && **visibility != Visibility::Hidden
+                && background.0.is_fully_transparent()
+                && pickable.is_none_or(|pickable| pickable.should_block_lower)
+        })
+        .map(|(name, ..)| name.to_string())
+        .collect();
+    assert!(catchers.is_empty(), "these take the click: {catchers:?}");
+}
+
 /// A toast takes the place of the one its instance showed before, also within a frame, and leaves
 /// the other instances alone.
 #[test]
