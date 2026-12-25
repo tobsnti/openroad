@@ -6,7 +6,8 @@
 //!   (`<parent>/manifest.json`, never inside it): the SHA-256 and size of every
 //!   file, sorted by path (`sro_textdata::manifest`, which the server checks at
 //!   its start). `--pruefen` compares the folder with that file and exits
-//!   non-zero, naming each file, when they differ. `--fassung <text>` records
+//!   non-zero, naming each file, when a listed file is missing or changed; an
+//!   unlisted file is named as a warning. Names beginning with `.` are skipped. `--fassung <text>` records
 //!   the game version.
 //! - `data_manifest --pk2 <folder>` prints the PK2 stamp
 //!   (`sro_formats::pk2::stamp`, which the client prints at its start). It
@@ -64,10 +65,14 @@ fn run(args: &[String]) -> Result<bool, String> {
         for line in &check.differences {
             println!("{line}");
         }
+        for file in &check.extra {
+            println!("{file}: not in the manifest (warning only)");
+        }
         println!(
-            "data_manifest: {} files, {} differ",
+            "data_manifest: {} files, {} differ, {} not listed",
             check.files,
-            check.differences.len()
+            check.differences.len(),
+            check.extra.len()
         );
         return Ok(check.differences.is_empty());
     }
