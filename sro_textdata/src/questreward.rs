@@ -9,10 +9,9 @@
 //! candidate pool (at most 14 in this corpus), for a `SelectionCnt=0` quest
 //! they are all granted.
 //!
-//! Only the three columns the doc pins are consumed: quest id, item codename
-//! and the count. Neither file has a header row, the other columns of
-//! `refqusetreward.txt` (gold/exp-looking numbers, `xxx` placeholders) are
-//! unlabelled in the data, so they are deliberately not interpreted here.
+//! Neither file has a header row, so only the columns are read that a second
+//! source names: the client's own reward texts do for gold and experience
+//! ([`QuestRewardRow`]).
 //! `refquestrewarditems.txt` also carries the literal comment line
 //! `//DBtoMedia`, which is why a line count of that file is one more than its
 //! row count (`docs/re/ui/quest-reward-window.md` §3).
@@ -28,6 +27,9 @@ use crate::{LoadError, Row, Table};
 /// it is non-zero, `[11]` in 502 of 610, and every miss inspected is the
 /// text's thousands separator (`186,120` for `186120`), not a disagreement.
 /// `QNO_CH_SMITH_1`: `[10]=205 [11]=270` vs "Exp 270 / GOLD 205".
+/// Column 12 **[V]** is skill experience by the same texts: 244 of the 252
+/// rows where it is non-zero say so, 3 have no text and 5 say it otherwise.
+/// `QNO_EU_CONS_5`: `[12]=1500` vs "Skill Exp 1500".
 #[derive(Debug, Clone, PartialEq, Row)]
 #[row(files = ["refqusetreward.txt"], columns = 25)]
 pub struct QuestRewardRow {
@@ -38,6 +40,7 @@ pub struct QuestRewardRow {
     #[row(skip = 2)]
     pub gold: u64,
     pub exp: u64,
+    pub skill_exp: u64,
 }
 
 /// A row of `refquestrewarditems.txt`: quest id, item codename, count.
@@ -143,8 +146,8 @@ mod test {
     /// pick-one quests — the two shapes the mode switch has to separate.
     #[test]
     fn selection_cnt_decides_the_mode() {
-        let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\r\n\
-                       9\tQNO_CH_SHAMAN_1\t1\t0\t1\t1\t1\t1\t0\t0\t0\t0\r\n\
+        let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\t0\r\n\
+                       9\tQNO_CH_SHAMAN_1\t1\t0\t1\t1\t1\t1\t0\t0\t0\t0\t0\r\n\
                        //comment";
         let modes = QuestRewardModes::parse(content).unwrap();
         assert_eq!(modes.0.len(), 2);
@@ -158,8 +161,8 @@ mod test {
     /// client's own reward text.
     #[test]
     fn gold_and_exp_come_from_columns_ten_and_eleven() {
-        let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\r\n\
-                       11\tQNO_CH_GENARAL_SP_1\t1\t1\t0\t0\t0\t0\t0\t0\t0\t14500\r\n\
+        let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\t0\r\n\
+                       11\tQNO_CH_GENARAL_SP_1\t1\t1\t0\t0\t0\t0\t0\t0\t0\t14500\t0\r\n\
                        //comment";
         let values = QuestRewardValues::parse(content).unwrap();
         assert_eq!(

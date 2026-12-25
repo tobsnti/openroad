@@ -28,6 +28,7 @@ pub mod persist;
 pub mod pg_store;
 pub mod placed;
 mod question;
+pub mod quests;
 pub mod refdata;
 mod registrar;
 pub mod runtime;

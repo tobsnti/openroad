@@ -27,6 +27,7 @@ use crate::drops::Drops;
 use crate::ground::Ground;
 use crate::nest::{self, Nest, NEST_FILES};
 use crate::original::Switches;
+use crate::quests::{self, Quest, QUEST_FILES};
 
 /// The tables of the stores, as the client's store window reads them: NPC to
 /// shop group, group to store, store to tab groups, tabs, goods, packages and
@@ -245,6 +246,7 @@ pub struct RefData {
     teleports: TeleportTable,
     /// What the monsters stand on; the program reads it ([`Ground::read`]).
     pub ground: Ground,
+    quests: Vec<Quest>,
     /// Where this server takes the original's way ([`crate::original`]).
     pub switches: Switches,
 }
@@ -266,6 +268,7 @@ impl Default for RefData {
             shops: ShopTable::default(),
             teleports: TeleportTable::default(),
             ground: Ground::default(),
+            quests: Vec::new(),
             switches: Switches::default(),
         }
     }
@@ -275,13 +278,14 @@ impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain
     /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`,
     /// `levelgold.txt`, `leveldata.txt`, the seven files of the stores
-    /// ([`SHOP_FILES`]), the three of the teleporters ([`TELEPORT_FILES`]) and,
-    /// if the user exported them, those of the nests ([`NEST_FILES`]) and of
-    /// what monsters drop ([`Drops`]).
+    /// ([`SHOP_FILES`]), the three of the teleporters ([`TELEPORT_FILES`]), the
+    /// six of the quests ([`QUEST_FILES`]) and, if the user exported them, those
+    /// of the nests ([`NEST_FILES`]) and of what monsters drop ([`Drops`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
         let mut teleports: [String; 3] = Default::default();
+        let mut quests: [String; 6] = Default::default();
         let mut exported = HashMap::new();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
@@ -314,6 +318,8 @@ impl RefData {
                 shops[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = TELEPORT_FILES.iter().position(|file| *file == name) {
                 teleports[at] = decode_textdata(&std::fs::read(&path)?);
+            } else if let Some(at) = QUEST_FILES.iter().position(|file| *file == name) {
+                quests[at] = decode_textdata(&std::fs::read(&path)?);
             } else if name.ends_with(".tsv") {
                 exported.insert(name, decode_textdata(&std::fs::read(&path)?));
             }
@@ -321,6 +327,8 @@ impl RefData {
         data.add_shops(shops.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_teleports(teleports.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
+        data.add_quests(quests.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         let exported = |file: &str| exported.get(file).map_or("", String::as_str);
         data.add_nests(NEST_FILES.map(exported))
@@ -340,6 +348,19 @@ impl RefData {
     /// The teleporters, their links, fees and level floors.
     pub fn teleports(&self) -> &TeleportTable {
         &self.teleports
+    }
+
+    /// The quests, from the six tables of [`QUEST_FILES`] in that order. The
+    /// rows of the monsters and the NPCs come before
+    /// ([`RefData::add_characters`]).
+    pub fn add_quests(&mut self, tables: [&str; 6]) -> Result<(), String> {
+        self.quests = quests::read(tables, &self.characters)?;
+        Ok(())
+    }
+
+    /// The quests the server gives, by their numbers.
+    pub fn quests(&self) -> &[Quest] {
+        &self.quests
     }
 
     /// The stores, from the seven tables of [`SHOP_FILES`] in that order.
