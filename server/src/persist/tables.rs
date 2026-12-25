@@ -303,11 +303,13 @@ fn add_lists(rows: &mut Rows, id: u32, lists: Lists) {
     add_items(rows, (AVATAR, id), lists.avatar);
 }
 
-/// A line of the item log: what a character gave to another or got from it.
+/// A line of the item log: what a character gave to another or got from it, or
+/// threw away or picked up.
 pub struct Passed {
     /// The original's number of the deed.
     pub operation: u8,
-    /// The ids of the character whose line it is and of the other one.
+    /// The ids of the character whose line it is and of the other one, 0 for the
+    /// ground.
     pub character: u32,
     pub other: u32,
     /// The item's serial number and ref, 0 and 0 for gold.

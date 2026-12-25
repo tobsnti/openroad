@@ -919,51 +919,6 @@ pub struct WeatherUpdate {
     pub intensity: u8,
 }
 
-/// 0x3305 — SERVER_AGENT_COMMUNITY_FRIEND_INFO: the join-time friend roster
-/// (skrillax `FriendList`). The captured body was a single `00` count byte —
-/// an empty roster — so only the count-prefixed shell is capture-VERIFIED. The
-/// per-entry [`FriendEntry`] record is not capture-backed (no friends to
-/// observe) but is read off the original's own parser (#546); the empty case
-/// round-trips exactly. Relevant to EP-32 / #154
-/// (social / friends). Confidence: HIGH on name/direction, entry layout SPEC.
-#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
-pub struct FriendListInfo {
-    /// Number of roster entries that follow (0 in the only capture).
-    pub count: u8,
-    #[sro_packet(list_type = "by-size-field", size_field = "count")]
-    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
-    pub friends: Vec<FriendEntry>,
-}
-
-/// One friend roster entry: `u32, u16 len + ASCII, u32, u8` — **four** fields.
-///
-/// Read straight off the original's parser [V original handler]
-/// (`docs/re/net/inbound/chat-social.md`, 0x3305): it reads id, name length,
-/// the name bytes, then a `u32` and a `u8`, and hands exactly those four to
-/// the roster's constructor. The roster node it builds is
-/// 0x28 bytes with slots for precisely those four, and no fifth.
-///
-/// This used to carry a `group_id: u16` taken from skrillax' community record.
-/// It is not on this wire, so every entry after the first shifted by two bytes
-/// as soon as the roster was non-empty (#546). It stayed invisible because
-/// the only capture (`packet_dump/0x3305.log`, 5/5 lines `00`) is an empty
-/// roster and nothing in `client/src` consumes the list yet.
-///
-/// UNKNOWN: the *names* of the two trailing scalars. The parser names neither
-/// and the roster constructor is not in the corpus; a model/ref-object id and an
-/// online flag are the obvious reading (and the original's status setter
-/// changes one of the node's fields), but that is inference, so the layout is
-/// closed while the semantics are not.
-#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
-pub struct FriendEntry {
-    pub char_id: u32,
-    pub name: String,
-    /// Trailing `u32` — very likely the character's ref-object id. [U]
-    pub char_model: u32,
-    /// Trailing `u8` — nonzero = online, per the roster node's status slot. [U]
-    pub is_online: u8,
-}
-
 /// 0x3077 — CharacterFinished: the join-time cooldown replay. Two
 /// count-prefixed lists — item cooldowns then skill cooldowns, keyed by ref-id
 /// (openroad RE wave A3 / skrillax `item_cooldowns` + `skill_cooldowns`).
@@ -1908,9 +1863,10 @@ impl From<ObjectActionUpdate> for Bytes {
 /// same trailing layout as [`ObjectActionUpdate`]. This server delivers
 /// TARGETED SKILL DAMAGE here (~0.5 s after the kind-None 0xB070 cast
 /// start, roughly the visual hit moment); the 10-byte majority shape is the
-/// same layout with target 0, kind 0 (self-buffs / auto-attack ends).
-/// Anything else — error shapes, other server builds — lands in
-/// [`Self::Unknown`] raw. No Failure variant: none was ever captured.
+/// same layout with target 0, kind 0 (self-buffs / auto-attack ends). A cast
+/// that fails at its end is `02 <error u16> <instance u32>` [F OpenVSRO,
+/// e404152d5]; none was captured. Anything else lands in [`Self::Unknown`]
+/// raw.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum SkillEnd {
     Success {
@@ -1919,6 +1875,11 @@ pub enum SkillEnd {
         /// Unique id of the damaged/affected entity, 0 when none.
         target: u32,
         kind: ActionKind,
+    },
+    Failure {
+        error: u16,
+        /// As in [`Self::Success`].
+        instance: u32,
     },
     Unknown {
         result: u8,
@@ -1932,6 +1893,10 @@ impl TryFrom<Bytes> for SkillEnd {
         let mut r = Reader::new(&value);
         let result = r.u8()?;
         let parsed = (|| -> Option<SkillEnd> {
+            if result == 2 {
+                let (error, instance) = (r.u16().ok()?, r.u32().ok()?);
+                return Some(SkillEnd::Failure { error, instance });
+            }
             if result != 1 {
                 return None;
             }
@@ -1978,6 +1943,11 @@ impl From<SkillEnd> for Bytes {
                 buf.put_u32_le(instance);
                 buf.put_u32_le(target);
                 write_action_kind(&mut buf, &kind);
+            }
+            SkillEnd::Failure { error, instance } => {
+                buf.put_u8(2);
+                buf.put_u16_le(error);
+                buf.put_u32_le(instance);
             }
             SkillEnd::Unknown { result, tail } => {
                 buf.put_u8(result);
@@ -2963,18 +2933,14 @@ impl From<BuffRemainTime> for Bytes {
 ///   1.188 client through the proxy chain documented in
 ///   `capture-orig/STATE.md` (`dump/S1-alchemy`, `dump/S2-progress`,
 ///   2026-09-29). Every one of those seven is `04`.
-/// - `2` walk — **[U]**, two one-byte `02` frames in two other `c2s/0x704f.log`
-///   copies whose capture session is not documented. The value agrees with
-///   [`MOTION_STATE_WALK`], which is what makes it credible rather than the
-///   frame alone.
-/// - `3` run — **[U]**, it appears in **no** frame in any dump tree on this
-///   machine. It is here because it is the other half of the same gait pair
-///   and matches [`MOTION_STATE_RUN`]; a capture of one walk/run toggle in
-///   the "running" direction settles it.
+/// - `2` walk and `3` run — **[F OpenVSRO, e404152d5]**, whose server takes them
+///   as [`MOTION_STATE_WALK`] and [`MOTION_STATE_RUN`]. Two one-byte `02` frames
+///   are in two other `c2s/0x704f.log` copies whose capture session is not
+///   documented; `03` is in no frame in any dump tree on this machine.
 ///
 /// One byte total: there is no sub-command and no target. A toggle carries no
-/// state because the server owns it — the client asks, the server answers with
-/// the posture/movement push it already sends.
+/// state because the server owns it — the client asks, and the server tells
+/// whoever sees the character with [`EntityStateUpdate`].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, Default, PartialEq)]
 pub struct CharacterActionRequest {
     pub action: u8,
@@ -3358,13 +3324,9 @@ impl From<StateBoard> for Bytes {
 /// 0x304D — server → client: a dropped item's owner-lock has expired, so
 /// anyone may pick it up now. Body is the drop entity's unique id.
 ///
-/// Layout is **supported, not verified**: the original has no parser for this
-/// opcode (an enum entry only), so the sole witness is one live capture —
-/// `packet_dump/0x304d.log` = `aa600100` → `0x000160AA` — which reads cleanly
-/// as the `u32` unique id that drop spawns and their owner field both use.
-/// With a single sample trailing fields cannot be ruled out; the generated
-/// decode ignores a tail, so a longer real body degrades to "unique id only"
-/// rather than failing.
+/// The original has no parser for this opcode (an enum entry only). All 2130
+/// captured frames are these four bytes, and 2129 of them name an item that
+/// fell 29.85 to 30.14 s before [V capture, peer vSRO].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct DropUnlocked {
     pub unique_id: u32,
@@ -4423,6 +4385,16 @@ mod test {
         let back: Bytes = decoded.into();
         assert_eq!(back, wire);
 
+        let wire = Bytes::from_static(&[0x02, 0x00, 0x00, 0x3B, 0x00, 0x00, 0x00]);
+        let decoded: SkillEnd = wire.clone().try_into().unwrap();
+        let failed = SkillEnd::Failure {
+            error: 0,
+            instance: 0x3B,
+        };
+        assert_eq!(decoded, failed);
+        let back: Bytes = decoded.into();
+        assert_eq!(back, wire);
+
         // junk / truncated bodies stay raw
         for wire in [
             Bytes::from_static(&[0x02, 0x06, 0x30]),
@@ -5445,23 +5417,13 @@ mod test {
         }
     }
 
-    /// The single real `packet_dump/0x304d.log` line: `aa600100`.
+    /// The first line of `packet_dump/0x304d.log`: `aa600100`.
     #[test]
     fn drop_unlocked_decodes_live_capture() {
         let body = Bytes::from_static(&[0xAA, 0x60, 0x01, 0x00]);
         let decoded: DropUnlocked = body.try_into().unwrap();
         assert_eq!(decoded.unique_id, 0x0001_60AA);
         assert_eq!(decoded.unique_id, 90282);
-    }
-
-    /// Only one 0x304D sample exists, so a longer real body is possible. The
-    /// decode must ignore a tail rather than fail, leaving the unique id
-    /// usable; with one sample the layout is [U].
-    #[test]
-    fn drop_unlocked_tolerates_an_unknown_tail() {
-        let body = Bytes::from_static(&[0xAA, 0x60, 0x01, 0x00, 0xDE, 0xAD]);
-        let decoded: DropUnlocked = body.try_into().unwrap();
-        assert_eq!(decoded.unique_id, 0x0001_60AA);
     }
 
     #[test]
@@ -6046,65 +6008,6 @@ mod test {
         );
         // the good case still decodes — the guard costs the live path nothing
         assert!(WeatherUpdate::try_from(Bytes::from_static(&[0x01, 0xB4])).is_ok());
-    }
-
-    #[test]
-    fn friend_list_info_decodes_empty_roster() {
-        // packet_dump/0x3305.log: 00 (empty roster)
-        let body = Bytes::from_static(&[0x00]);
-        let decoded: FriendListInfo = body.clone().try_into().unwrap();
-        assert_eq!(decoded.count, 0);
-        assert!(decoded.friends.is_empty());
-        let reencoded: Bytes = decoded.into();
-        assert_eq!(reencoded, body);
-    }
-
-    /// The record the original's parser reads is `u32, u16 len + ASCII, u32,
-    /// u8` — four fields ([V original handler], `docs/re/net/inbound/chat-social.md`
-    /// §0x3305). We modelled a fifth (`group_id: u16`) that is not on the
-    /// wire, so from the *second* entry onwards everything shifted by two
-    /// bytes (#546). Two entries is the smallest roster that shows it, which
-    /// is why the empty-roster test above never could.
-    ///
-    /// Synthetic bytes: the only live capture of 0x3305 is an empty roster.
-    #[test]
-    fn friend_list_info_decodes_two_entries_without_drift() {
-        let body = Bytes::from_static(&[
-            0x02, // count
-            // entry 1: id 0x00000101, "ab", model 7, online 1
-            0x01, 0x01, 0x00, 0x00, //
-            0x02, 0x00, b'a', b'b', //
-            0x07, 0x00, 0x00, 0x00, //
-            0x01, //
-            // entry 2: id 0x00000202, "xyz", model 8, offline
-            0x02, 0x02, 0x00, 0x00, //
-            0x03, 0x00, b'x', b'y', b'z', //
-            0x08, 0x00, 0x00, 0x00, //
-            0x00,
-        ]);
-        let decoded: FriendListInfo = body.clone().try_into().unwrap();
-        assert_eq!(decoded.count, 2);
-        assert_eq!(
-            decoded.friends,
-            vec![
-                FriendEntry {
-                    char_id: 0x0101,
-                    name: "ab".to_string(),
-                    char_model: 7,
-                    is_online: 1,
-                },
-                FriendEntry {
-                    char_id: 0x0202,
-                    name: "xyz".to_string(),
-                    char_model: 8,
-                    is_online: 0,
-                },
-            ]
-        );
-        // The record has no trailing padding: 1 + 2 * (11 + name_len).
-        let reencoded: Bytes = decoded.into();
-        assert_eq!(reencoded, body);
-        assert_eq!(body.len(), 1 + (11 + 2) + (11 + 3));
     }
 
     #[test]

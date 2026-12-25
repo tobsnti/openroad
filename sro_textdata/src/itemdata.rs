@@ -73,16 +73,19 @@ pub struct ItemDataRow {
     /// RefObjCommon DecayTime: how long the item lies on the ground, in ms.
     decay_time: u32,
     country: u32,
+    rarity: u8,
     /// 1 = players may trade the item with each other.
-    #[row(skip = 1)]
     can_trade: u8,
     /// 1 = the item may be sold to NPCs (0 on quest/mall items).
     can_sell: u8,
     /// Bits for where the item may be put.
     #[row(skip = 1)]
     can_borrow: u8,
+    /// Bits for who may drop the item.
+    can_drop: u8,
+    /// 1 = the item can be picked up from the ground.
+    can_pick: u8,
     /// 1 = an NPC repairs the item.
-    #[row(skip = 2)]
     can_repair: u8,
     /// 1 = even when it is broken.
     can_revive: u8,
@@ -357,6 +360,24 @@ impl ItemDataRow {
         self.can_borrow & 0x80 != 0
     }
 
+    /// Whether a character may throw the item away: bit 1 of col 20 `CanDrop`,
+    /// set on 9,328 of the user's 12,061 items.
+    pub fn can_drop(&self) -> bool {
+        self.can_drop & 1 != 0
+    }
+
+    /// Whether the item can be picked up from the ground (col 21 `CanPick`):
+    /// 11,913 of the user's 12,061 items.
+    pub fn can_pick(&self) -> bool {
+        self.can_pick != 0
+    }
+
+    /// The rarity its record on the ground names (col 15 `Rarity`): 0 on 7,297
+    /// of the user's 12,061 items, 2 or 6 on every Seal entry.
+    pub fn rarity(&self) -> u8 {
+        self.rarity
+    }
+
     /// What storing one piece costs (col 30 `KeepingFee`).
     pub fn keeping_fee(&self) -> u64 {
         self.keeping_fee
@@ -393,13 +414,14 @@ impl ItemDataRow {
 
     /// Which Seal grade this item carries, from the code-name tier suffix.
     ///
-    /// There is **no per-item rarity field** anywhere — not in itemdata and not
-    /// in the 0x3013 stream (`docs/formats/textdata-itemdata.md:73-74`):
-    /// Seal-of-X items are separate itemdata entries distinguished only by the
-    /// suffix. This lives here rather than in the tooltip because two surfaces
-    /// now need it — the tooltip's footer line and the inventory slot's glow —
-    /// and a second copy of the suffix table is how they would come to disagree
-    /// about what a given item is.
+    /// There is **no field for the grade** anywhere: [`Self::rarity`] does not
+    /// tell the three apart, and the 0x3013 stream has none
+    /// (`docs/formats/textdata-itemdata.md:73-74`). Seal-of-X items are separate
+    /// itemdata entries distinguished only by the suffix. This lives here rather
+    /// than in the tooltip because two surfaces now need it — the tooltip's
+    /// footer line and the inventory slot's glow — and a second copy of the
+    /// suffix table is how they would come to disagree about what a given item
+    /// is.
     pub fn seal_tier(&self) -> Option<SealTier> {
         if !self.is_rare() {
             return None;

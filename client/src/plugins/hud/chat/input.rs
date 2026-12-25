@@ -12,7 +12,8 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, TextEdit};
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::chat::{chat_type, ChatRequest};
+use packets::agent::chat::{chat_type, ChatRequest, WhisperBlockAction, WhisperBlockRequest};
+use packets::agent::friend::FriendAddRequest;
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
@@ -82,30 +83,36 @@ const WHISPER_COMMANDS: [&str; 4] = ["/Whisper", "/whisper", "/W", "/w"];
 /// newest whisper without retyping the name.
 const REPLY_COMMANDS: [&str; 4] = ["/Reply", "/r", "/re", "/R"];
 
+/// The three commands that ask somebody by name to become a friend (0x7302),
+/// textuisystem L681, L682 and L691. The original's client acts on the first two
+/// `[F OpenVSRO, e404152d5]`; the third is in the data with them.
+const FRIEND_COMMANDS: [&str; 3] = ["/invite", "/friend", "/f"];
+
+/// Block the whispers of a character, textuisystem L689, and hear them again,
+/// L690 (0x730D). `/ban` and `/unban` beside them are for a list that the
+/// original's client keeps on its own computer `[F OpenVSRO, e404152d5]`.
+const WHISPER_BLOCK_COMMAND: &str = "/mute";
+const WHISPER_UNBLOCK_COMMAND: &str = "/unmute";
+
 /// The rest of the original's vocabulary, verbatim from the same table. Every
-/// one of these needs a request path we do not have (party/guild/friend/trade
-/// invites, stall, sit, PvP proposal, block lists), so they are **named here
+/// one of these needs a request path we do not have (guild and trade invites,
+/// sit, PvP proposal, block lists), so they are **named here
 /// rather than implemented**: a command that parses and then silently does
 /// nothing is the dead wire this file is trying to remove. Reaching one of
 /// them answers with `UIIT_CHATERR_INVALID_COMMAND` and logs the command, so
 /// the player gets feedback and the gap stays visible.
 ///
 /// L663-671, L681-692 and L4584-4589 in reading order:
-const UNSUPPORTED_COMMANDS: [&str; 18] = [
+const UNSUPPORTED_COMMANDS: [&str; 13] = [
     "/Acquire",                // L663 _FINDUSER
     "/Exchange",               // L664 _TRADE
     "/Fight",                  // L665 _PVP_PROPOSAL
     "/SitDown",                // L670 _SITDOWN
-    "/invite",                 // L681 _FRIEND_INVITE1
-    "/friend",                 // L682 _FRIEND_INVITE2
     "/join",                   // L684 _GUILD_INVITE1
     "/guild",                  // L685 _GUILD_INVITE2
     "/trade",                  // L686 _TRADE2
     "/ban",                    // L687 _BLOCK
     "/unban",                  // L688 _ADMISSION
-    "/mute",                   // L689 _WHISPER_BLOCK
-    "/unmute",                 // L690 _WHISPER_ADMISSION
-    "/f",                      // L691 _FRIEND_INVITE
     "/g",                      // L692 _GUILD_INVITE
     "/BlockFriendInvitation",  // L4584 _FRIEND_BLOCK
     "/AcceptFriendInvitation", // L4585 _FRIEND_ADMISSION
@@ -165,6 +172,11 @@ pub enum SlashRoute {
     Unsupported,
     /// Not in the chat vocabulary — a client-side GM command.
     Gm,
+    /// Ask the character of this name to become a friend. The wire takes the
+    /// name, so there is nothing to resolve.
+    Friend(String),
+    /// Block the whispers of the character of this name, or hear them again.
+    WhisperBlock(WhisperBlockAction, String),
     /// One of the four party verbs. The name is still unresolved here:
     /// `route_slash` is a pure parser with no view of the world or the roster,
     /// so resolution happens at the call site.
@@ -249,6 +261,28 @@ pub fn route_slash(text: &str, last_whisper_from: Option<&str>) -> SlashRoute {
         } else {
             PartySlash::Invite(name.to_string())
         });
+    }
+
+    if FRIEND_COMMANDS.contains(&command) {
+        let name = rest.trim();
+        if name.is_empty() {
+            return SlashRoute::Incomplete;
+        }
+        return SlashRoute::Friend(name.to_string());
+    }
+
+    let block = match command {
+        WHISPER_BLOCK_COMMAND => Some(WhisperBlockAction::Block),
+        WHISPER_UNBLOCK_COMMAND => Some(WhisperBlockAction::Unblock),
+        _ => None,
+    };
+    if let Some(action) = block {
+        // The server blocks a name whether or not somebody has it, so a word too
+        // many must not become part of it.
+        let Some(name) = rest.split_whitespace().next() else {
+            return SlashRoute::Incomplete;
+        };
+        return SlashRoute::WhisperBlock(action, name.to_string());
     }
 
     if command == STALL_COMMAND {
@@ -364,6 +398,18 @@ pub fn handle_chat_enter(
                 history.push(ChatLine::system(
                     &ui_strings.get_plain_or(INVALID_COMMAND_KEY, INVALID_COMMAND_FALLBACK),
                 ));
+                editable.clear();
+                close(&mut state, &mut focus);
+                return;
+            }
+            SlashRoute::Friend(name) => {
+                out.send(FriendAddRequest { name });
+                editable.clear();
+                close(&mut state, &mut focus);
+                return;
+            }
+            SlashRoute::WhisperBlock(action, name) => {
+                out.send(WhisperBlockRequest { action, name });
                 editable.clear();
                 close(&mut state, &mut focus);
                 return;
@@ -559,6 +605,17 @@ pub fn prefill_whisper_input(
     state: &mut ChatState,
     input: &mut Query<(Entity, &mut EditableText), With<ChatInputBox>>,
 ) {
+    prefill_input(format!("${name} "), focus, state, input);
+}
+
+/// Put `text` into the input (caret at the end) and focus it, for the player to
+/// finish and send.
+pub fn prefill_input(
+    text: String,
+    focus: &mut InputFocus,
+    state: &mut ChatState,
+    input: &mut Query<(Entity, &mut EditableText), With<ChatInputBox>>,
+) {
     let Ok((entity, mut editable)) = input.single_mut() else {
         return;
     };
@@ -566,7 +623,7 @@ pub fn prefill_whisper_input(
     // parley's selection at a stale byte index, and a same-frame Insert then
     // panics inside apply_text_edits.
     editable.queue_edit(TextEdit::SelectAll);
-    editable.queue_edit(TextEdit::Insert(format!("${name} ").into()));
+    editable.queue_edit(TextEdit::Insert(text.into()));
     state.input_open = true;
     focus.set(entity, FocusCause::Navigated);
 }
@@ -693,11 +750,12 @@ mod tests {
     fn the_vocabulary_is_the_whole_data_table() {
         assert_eq!(WHISPER_COMMANDS.len(), 4);
         assert_eq!(REPLY_COMMANDS, ["/Reply", "/r", "/re", "/R"]);
-        // 26 without a request path, minus the four party verbs and `/Stall`,
-        // which now have one and moved to their own constants.
+        // 26 without a request path, minus the four party verbs, the three for
+        // a friend, the two for whispers and `/Stall`, which now have one and
+        // moved to their own constants.
         assert_eq!(
             UNSUPPORTED_COMMANDS.len() + UNSUPPORTED_COMMANDS_TAIL.len(),
-            21
+            16
         );
         assert_eq!(PARTY_INVITE_COMMANDS.len(), 2);
         let party_commands = [PARTY_EXPEL_COMMAND, PARTY_LEAVE_COMMAND];
@@ -705,6 +763,8 @@ mod tests {
             .iter()
             .chain(REPLY_COMMANDS.iter())
             .chain([STALL_COMMAND].iter())
+            .chain(FRIEND_COMMANDS.iter())
+            .chain([WHISPER_BLOCK_COMMAND, WHISPER_UNBLOCK_COMMAND].iter())
             .chain(UNSUPPORTED_COMMANDS.iter())
             .chain(UNSUPPORTED_COMMANDS_TAIL.iter())
             .chain(PARTY_INVITE_COMMANDS.iter())
@@ -782,7 +842,41 @@ mod tests {
         );
     }
 
-    /// `/Stall` is the one command that left [`UNSUPPORTED_COMMANDS`]: its
+    /// The name goes out as it was typed; without one there is nothing to send.
+    #[test]
+    fn the_friend_commands_ask_by_name() {
+        for command in FRIEND_COMMANDS {
+            assert_eq!(
+                route_slash(&format!("{command} Alice "), None),
+                SlashRoute::Friend("Alice".to_string()),
+                "{command}"
+            );
+            assert_eq!(
+                route_slash(command, None),
+                SlashRoute::Incomplete,
+                "{command}"
+            );
+        }
+    }
+
+    /// Only the first word is the name.
+    #[test]
+    fn the_mute_commands_block_a_name_and_unblock_it() {
+        use WhisperBlockAction::{Block, Unblock};
+
+        for (command, action) in [("/mute", Block), ("/unmute", Unblock)] {
+            let block = SlashRoute::WhisperBlock(action, "Alice".to_string());
+            for typed in ["Alice", " Alice ", "Alice please"] {
+                assert_eq!(route_slash(&format!("{command} {typed}"), None), block);
+            }
+            for nobody in ["", "  "] {
+                let route = route_slash(&format!("{command}{nobody}"), None);
+                assert_eq!(route, SlashRoute::Incomplete, "{command}");
+            }
+        }
+    }
+
+    /// `/Stall` left [`UNSUPPORTED_COMMANDS`] as the party verbs did: its
     /// request path (`0x70B1`) now exists, and this file's own rule is that a
     /// command with a path is wired rather than answered with
     /// `UIIT_CHATERR_INVALID_COMMAND` (#781).

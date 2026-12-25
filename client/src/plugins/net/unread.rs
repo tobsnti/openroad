@@ -63,7 +63,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB508, "ConsignmentRegisterResponse"),
     (0xB509, "ConsignmentUnregisterResponse"),
     (0xB0B3, "StallTalkResponse"),
-    (0xB168, "StoreBuyBackResponse"),
     (0x30CA, "PetStateUpdate"),
     (0xB0C7, "PetUnknownResponse"),
     (0x3091, "EmoteUpdate"),

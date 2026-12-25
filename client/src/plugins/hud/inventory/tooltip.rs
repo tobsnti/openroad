@@ -35,7 +35,8 @@ use crate::plugins::hud::inventory::ui::{
 };
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::storage::model::StorageHoveredItem;
-use crate::plugins::hud::store::model::StoreHoveredGood;
+use crate::plugins::hud::store::model::StoreHover;
+use crate::plugins::hud::store::ui::priced;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
@@ -148,16 +149,16 @@ pub fn on_slot_out(
 ///
 /// Serves three windows: the inventory publishes its hovered slot in
 /// [`InventoryState`], the storage window publishes the hovered item itself in
-/// [`StorageHoveredItem`], and the NPC shop publishes the hovered good's ref id
-/// in [`StoreHoveredGood`] (neither of the latter two has Over/Out observers —
-/// both poll `Hovered`). The inventory wins when several are hovered, since it
-/// draws on top; the shop comes last because it is a catalog row rather than a
-/// real item and renders the reduced block (see [`catalog_tooltip_lines`]).
+/// [`StorageHoveredItem`], and the NPC shop publishes a good or a sold item in
+/// [`StoreHover`] (neither of the latter two has Over/Out observers — both poll
+/// `Hovered`). The inventory wins when several are hovered, since it draws on
+/// top. A good is a catalog row rather than a real item and renders the reduced
+/// block (see [`catalog_tooltip_lines`]) with its prices below.
 #[allow(clippy::too_many_arguments)]
 pub fn refresh_tooltip(
     state: Res<InventoryState>,
     hovered_storage: Res<StorageHoveredItem>,
-    hovered_good: Res<StoreHoveredGood>,
+    hovered_store: Res<StoreHover>,
     inventories: Query<&Inventory, With<Player>>,
     changed: Query<(), (With<Player>, Changed<Inventory>)>,
     players: Query<&CharacterInfo, With<Player>>,
@@ -174,7 +175,7 @@ pub fn refresh_tooltip(
 ) {
     if !state.is_changed()
         && !hovered_storage.is_changed()
-        && !hovered_good.is_changed()
+        && !hovered_store.is_changed()
         && changed.is_empty()
     {
         return;
@@ -186,7 +187,11 @@ pub fn refresh_tooltip(
         .hovered_slot
         .filter(|_| state.open && state.drag.is_none())
         .and_then(|slot| inventories.single().ok().and_then(|inv| inv.get(slot)))
-        .or(hovered_storage.0.as_ref());
+        .or(hovered_storage.0.as_ref())
+        .or(match &*hovered_store {
+            StoreHover::Sold(item) => Some(item),
+            _ => None,
+        });
     // The requirement lines are reddened for the criteria *this* character
     // fails, through the same evaluator the slot wash uses — see
     // `ui::equip_criteria`.
@@ -197,7 +202,7 @@ pub fn refresh_tooltip(
         row.map(|row| equip_criteria(row, player_level, player_gender, &item_data, inventory))
             .unwrap_or(EquipCriteria::MET)
     };
-    let lines = match (item, hovered_good.0) {
+    let lines = match (item, &*hovered_store) {
         (Some(item), _) => {
             let row = item_data.get(&(item.ref_id as i32));
             // Rarity probe. Seal grade is derived purely from the code-name
@@ -228,11 +233,19 @@ pub fn refresh_tooltip(
                 },
             )
         }
-        (None, Some(ref_id)) => {
-            let row = item_data.get(&(ref_id as i32));
-            catalog_tooltip_lines(ref_id, row, &names, criteria(row))
+        (None, StoreHover::Good { ref_id, prices }) => {
+            let row = item_data.get(&(*ref_id as i32));
+            let mut lines = catalog_tooltip_lines(*ref_id, row, &names, criteria(row));
+            let title = ui_strings.get_or("UIIT_STT_PRICE", "Price");
+            lines.push((String::new(), TEXT_COLOR));
+            lines.push((format!("<{title}>"), NAME_COLOR));
+            let price_lines = prices
+                .iter()
+                .map(|price| (priced(&[*price], 1), TEXT_COLOR));
+            lines.extend(price_lines);
+            lines
         }
-        (None, None) => {
+        (None, _) => {
             for mut visibility in visibilities.iter_mut() {
                 *visibility = Visibility::Hidden;
             }
@@ -931,6 +944,7 @@ fn sort_of_item(row: &ItemDataRow) -> Option<&'static str> {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::textdata::shops::ShopCurrency;
     use packets::agent::character_data::RentInfo;
     use packets::agent::pet::{CosBody, CosGrowth, CosKind};
 
@@ -1047,7 +1061,7 @@ mod test {
             ..default()
         })
         .init_resource::<StorageHoveredItem>()
-        .init_resource::<StoreHoveredGood>()
+        .init_resource::<StoreHover>()
         .init_resource::<ClientItemData>()
         .init_resource::<ClientCharacterData>()
         .init_resource::<CosState>()
@@ -1134,6 +1148,30 @@ mod test {
         let (visibility, lines) = tooltip_state(&app, root);
         assert_eq!(visibility, Visibility::Inherited);
         assert!(lines > 0);
+    }
+
+    /// Nothing else in the shop window says what a good costs, so its tooltip
+    /// names every price, each on a line of its own.
+    #[test]
+    fn the_tooltip_of_a_good_ends_with_its_prices() {
+        let (mut app, root) = tooltip_app(None);
+        *app.world_mut().resource_mut::<StoreHover>() = StoreHover::Good {
+            ref_id: 4,
+            prices: vec![
+                (ShopCurrency::Gold, 2_700_000),
+                (ShopCurrency::HonorPoints, 1000),
+            ],
+        };
+        app.update();
+        assert_eq!(tooltip_state(&app, root).0, Visibility::Inherited);
+        let world = app.world();
+        let lines: Vec<&str> = world.get::<Children>(root).unwrap()[..]
+            .iter()
+            .map(|line| world.get::<Text>(*line).unwrap().as_str())
+            .collect();
+        let prices = ["<Price>", "2700000 Gold", "1000 Honor Points"];
+        assert_eq!(lines[0], "Item #4");
+        assert_eq!(lines[2..], prices);
     }
 
     #[test]

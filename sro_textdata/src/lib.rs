@@ -11,6 +11,7 @@ extern crate self as sro_textdata;
 
 pub mod characterdata;
 pub mod decode;
+pub mod drops;
 pub mod itemdata;
 pub mod leveldata;
 pub mod nest;

@@ -2,7 +2,9 @@
 //! it works for its `Param1` and then takes its user to the return point.
 
 use bytes::Bytes;
-use packets::agent::ingame::{LogoutRequest, TeleportRequest, LOGOUT_MODE_EXIT};
+use packets::agent::ingame::{
+    CharacterActionRequest, LogoutRequest, TeleportRequest, LOGOUT_MODE_EXIT,
+};
 use packets::agent::prelude::{ItemUseRequest, MovementRequest};
 use packets::Packet;
 
@@ -102,6 +104,17 @@ fn a_return_scroll_takes_its_user_home_after_its_param1() {
     assert_eq!(ends.1 .1, 26265u16.to_le_bytes());
 }
 
+#[test]
+fn who_sits_reads_no_scroll() {
+    let (mut world, s, uid) = entered();
+    send(&mut world, s, CharacterActionRequest::sit_stand());
+    steps(&mut world, 45);
+    frames(&mut world, s);
+    use_scroll(&mut world, s);
+    assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 5, 0])]);
+    assert_eq!(world.player(uid).unwrap().character.bag[0].count, 5);
+}
+
 /// The user keeps where it stood as the point it returned from, which kind 5
 /// of 0x705A goes back to; the original likely keeps it when the scroll is
 /// used [U].
@@ -188,4 +201,14 @@ fn a_death_stops_the_scroll() {
     assert!(told.contains(&(0x30BF, of(uid, &[11, 0]))));
     steps(&mut world, 900);
     assert!(!opcodes(&frames(&mut world, s)).contains(&0x34B5));
+}
+
+/// Who is dead uses nothing from its bag [F OpenVSRO, 3fd41c714].
+#[test]
+fn the_dead_use_no_scroll() {
+    let (mut world, s, uid) = entered();
+    assert!(kill(&mut world, uid));
+    frames(&mut world, s);
+    use_scroll(&mut world, s);
+    assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x89, 0x18])]);
 }

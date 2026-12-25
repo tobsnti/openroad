@@ -14,8 +14,9 @@ The folder's files are private. What another module may use is named in `api.rs`
 are no feature use nothing of a feature.
 
 One feature uses another only through that one's `api`, and the uses do not go round in a
-circle. `make features` checks both. Where a feature would use one that already needs it, a
-hook of the registrar or a type of the core takes the place of the use.
+circle. Every feature may use `combat`, `inventory`, `movement` and `travel`; the uses of
+any other feature only become fewer. `make features` checks all of it. Where a feature may
+not use another, a hook of the registrar or a type of the core takes the place of the use.
 
 ## How a module registers its handlers
 
@@ -101,6 +102,8 @@ is another module's, so each registers `occupation` with its own values and give
 the character is not busy with it. Whether somebody else is busy a handler asks with
 `world.occupation(uid)`. The state of its body, such as untouchable, is given the same way as
 `body` and asked with `world.body_state(uid)`; whoever sees the character is shown it.
+Whether it stands, goes or sits is `movement`, which has one module: another feature asks with
+`motion` of `server/src/features/movement/api.rs`.
 
 What the client is told depends on the opcode alone (`server/data/msgfilter_antwort.tsv`):
 nothing, a code, or what the module says that handles the request
@@ -166,6 +169,8 @@ all its timers, or the end of one session with what `on_leave` does.
 - How far an item is worn down (`Item::wear`) changes through `set_wear` of
   `server/src/durability.rs` alone, which tells the client. What counts a worn item asks
   `is_broken` there first.
+- Whoever changes a character's gold tells its client (0x304E) with `tell_gold` of
+  `server/src/features/inventory/api.rs`.
 - An item that nobody has when an action ends is not in the store, and a crash loses it. So what
   is only offered stays with its owner until the action that hands it over.
 - The storage of the account that plays a character is `world.storage(uid)`, and it is changed
@@ -275,6 +280,13 @@ A module that has something to do then registers a function.
 - `on_hurt`: it gets the damage as well, once for all the hits of an attack that the monster
   survives. That is how a monster fights back (`server/src/features/monster/fight.rs`).
 
+Who hunts together counts as one there. The party says who that is, with
+`r.hunters(hunters); // fn(&World, uid: u32) -> Option<Vec<u32>>`, and any module asks the world:
+`world.hunters(uid)` gives the unique ids of the characters in the game that hunt together with
+`uid`, itself among them, and only its own where it hunts alone. Who shares what it picks up is
+asked in the same way: `r.sharers(sharers)` and `world.sharers(uid)`
+(`server/src/features/loot/pickup.rs`).
+
 ## How others see a character
 
 When a character comes into the sight of a client, the client is sent its record (0x3015).
@@ -288,6 +300,53 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
 - Each module fills in fields of its own; no order is promised between them.
 - It is called for whoever comes near later. A client that sees the character already hears
   of a change from the module's own packets.
+
+## What a character's own client is told of it
+
+On its way into the world, at the login and after every teleport, the client of a character is
+sent its record (0x3013). `server/src/features/travel/loading.rs` writes what is stored with the
+character. A module that keeps more of it, such as whose whispers it does not hear, puts that in.
+`server/src/features/chat/blocked.rs`:
+
+```rust
+r.record(|extras| &mut extras.blocked_whispers, names); // fn(&World, character: u32) -> Vec<String>
+```
+
+- The first function names the field, the second gives what goes there. So each module fills in
+  its own field and no other.
+- `character` is the character's `id`. Its uid is not in the world yet.
+
+## What a character rides
+
+`world.mount(uid)` is what a character sits on (`server/src/mount.rs`): an entity of its own
+for the clients, with a unique id, a model and HP. It has no place, because it is always
+where its rider is.
+
+- Whoever is shown the rider is shown the mount first, and both are taken back together.
+- In the saddle the mount walks. A frame about a character's way or its speed names
+  `world.mover(uid)`: the mount, or the character itself.
+- `movement::api::mount` puts a character into the saddle of a new mount, and `dismount` out
+  of it: the mount is gone then. `go` and `face` move the mount for its rider. When all this
+  happens is up to a feature, for the horse `server/src/features/cos/`.
+- A monster's blow at a rider hits the mount (`server/src/features/combat/blow.rs`). A mount
+  without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
+
+## Using an item
+
+`server/src/features/inventory/use_item.rs` answers 0x704C and takes one from the stack. What
+the item does is up to the module that has items of its TypeIDs:
+
+```rust
+r.item_use((3, 3, 1, 1), may, used);
+// may:  fn(&World, uid: u32, ref_id: u32) -> Result<(), u16>
+// used: fn(&mut World, uid: u32, ref_id: u32)
+```
+
+- `may` says whether the character can use it now. Otherwise its client is told the code, and
+  the item stays.
+- `used` is called after the answers, when the character has one less.
+- Every kind has one module. An item of a kind that no module has cannot be used. Only return
+  scrolls are used by the inventory itself, because they start working before the answer.
 
 ## Asking another player
 
@@ -331,6 +390,10 @@ r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<Sess
   frame before its 0x3012. `world.players()` gives only characters in the game.
 - An `Err` is the code the speaker is told where it may not speak (0xB025 `{2, code}`),
   such as 0x200A without a party.
+- The line itself is the chat's: it cuts what is longer than 128 characters.
+
+The local channel and the whisper are the chat's own. Who says too much in the local
+channel is not heard there for 10 s (`server/src/features/chat/flood.rs`).
 
 ## Tests
 

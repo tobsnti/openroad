@@ -235,11 +235,11 @@ fn group(frames: &[(u16, Bytes)]) -> (u8, Vec<u32>) {
 }
 
 /// The frames `session` was sent, but for the entering character's own values
-/// (0x303D), which are not about sight.
+/// (0x303D) and its friends (0x3305), which are not about sight.
 fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Bytes)> {
     let frames = world.take_frames(session).into_iter();
     frames
-        .filter(|f| f.opcode != 0x303D)
+        .filter(|f| ![0x303D, 0x3305].contains(&f.opcode))
         .map(|f| (f.opcode, f.body))
         .collect()
 }
@@ -539,8 +539,8 @@ fn a_monster_is_selected_with_its_hp() {
     assert_eq!(select(far), []);
 }
 
-/// The monster's walk speed: a Mangnyang (8 units per second) sent 88 units
-/// east walks 11 s, 330 steps; the client that sees it is told where it
+/// The monster's walk speed: a Mangnyang (8 units per second) sent 32 units
+/// east walks 4 s, 120 steps; the client that sees it is told where it
 /// goes, as for a character.
 #[test]
 fn a_monster_walks_at_its_walk_speed_and_is_seen_walking() {
@@ -555,7 +555,7 @@ fn a_monster_walks_at_its_walk_speed_and_is_seen_walking() {
         .0;
     let (sx, sz) = sector(REGION);
     let to = Point {
-        x: f32::from(sx) * REGION_SIZE + 988.0,
+        x: f32::from(sx) * REGION_SIZE + 932.0,
         y: 0.0,
         z: f32::from(sz) * REGION_SIZE + 1400.0,
     };
@@ -564,14 +564,14 @@ fn a_monster_walks_at_its_walk_speed_and_is_seen_walking() {
         unique_id: mangnyang,
         has_destination: true,
         region: REGION,
-        x: 988,
+        x: 932,
         y: 0,
         z: 1400,
         angle: 0,
     };
     let (opcode, body) = Packet::MovementResponse(told).into_serialize();
     assert_eq!(frames(world, s), [(opcode, body)]);
-    for _ in 0..329 {
+    for _ in 0..119 {
         world.step();
     }
     assert!(world.monster(mangnyang).unwrap().walk.is_some());
@@ -579,7 +579,7 @@ fn a_monster_walks_at_its_walk_speed_and_is_seen_walking() {
     let m = world.monster(mangnyang).unwrap();
     assert_eq!(
         (m.walk, m.position.region, m.position.x),
-        (None, REGION, 988.0)
+        (None, REGION, 932.0)
     );
 }
 
@@ -605,17 +605,13 @@ fn a_monster_walking_into_sight_comes_alone_and_walking() {
         );
         Point { x, y: 0.0, z }
     };
-    // What the hero was sent about this monster; the others near it wander.
+    // What the hero was sent meanwhile; no monster takes a step of its own yet.
     let walk = |world: &mut World, to| {
-        assert!(world.walk_monster(far, to, 8.0));
+        assert!(world.walk_monster(far, to, 200.0));
         while world.monster(far).unwrap().walk.is_some() {
             world.step();
         }
-        let about = |f: &(u16, Bytes)| f.0 != 0xB021 || f.1[..4] == far.to_le_bytes();
         frames(world, s)
-            .into_iter()
-            .filter(about)
-            .collect::<Vec<_>>()
     };
     let seen = walk(world, point(REGION + 1, 1800.0));
     let codes: Vec<u16> = seen.iter().map(|f| f.0).collect();

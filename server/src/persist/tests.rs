@@ -183,10 +183,10 @@ fn what_changes_hands_is_in_the_item_log() {
             c.gold -= 100;
             part = c.bag[0].split(20, 30);
         });
-        world.log_item(57, (ada, bela), &mut part);
-        world.log_item(58, (bela, ada), &mut part);
-        world.log_gold(59, (ada, bela), 100);
-        world.log_gold(60, (bela, ada), 100);
+        world.log_item(57, (ada, Some(bela)), &mut part);
+        world.log_item(58, (bela, Some(ada)), &mut part);
+        world.log_gold(59, (ada, Some(bela)), 100);
+        world.log_gold(60, (bela, Some(ada)), 100);
         change(world, bela, |c| {
             c.gold += 100;
             c.bag.push(part);

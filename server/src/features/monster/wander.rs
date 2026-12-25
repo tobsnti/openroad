@@ -1,95 +1,118 @@
-//! The steps of a calm monster around its place.
+//! What a calm monster does: it rests, walks a step, rests again, and runs home
+//! when it got too far from its place.
+//!
+//! The rules are the original server's as OpenVSRO rebuilt them
+//! [F OpenVSRO, e404152d5]. They fit the captures: half of 1947 calm moves of
+//! monsters are longer than 86 units and 11 s after the last one (studio note
+//! 2026-11-20-monster-wander-messung), and 136 of 145 runs home end between 0.34
+//! and 0.67 home radii from the nest [V capture, peer vSRO]. Left out are the
+//! arc in which the original runs home, and that it gives up after 50 s.
 
+use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
 use packets::region::is_dungeon;
 
-use super::set_out;
+use super::{set_out, tactics};
 use crate::monster::rest;
-use crate::store::Position;
-use crate::walk::{in_world, Point};
+use crate::tick::STEPS_PER_SECOND;
+use crate::walk::{in_world, short_of, span, Point};
 use crate::world::World;
 
-/// A calm monster's wander step in units, as the vSRO server moves them (1947
-/// calm moves of monsters near their `npcpos.txt` row, the middle half; studio
-/// note 2026-11-20-monster-wander-messung) [V capture, peer vSRO].
-const STEP_LENGTH: RangeInclusive<f32> = 63.0..=111.0;
+/// How often in 100 a monster that has rested walks a step, instead of resting
+/// again.
+const WALKS: u8 = 75;
 
-/// How far a monster strays from its row. The original keeps a nest's
-/// monsters within a radius from its server data, which we do not have [U]. A
-/// quarter of the captured calm moves end within 252 units of the nearest row
-/// of their model (same note); one monster per row stays within that.
-pub(super) const HOME_RADIUS: f32 = 250.0;
+/// The length of a step in units.
+const LENGTH: RangeInclusive<f32> = 46.0..=124.0;
 
-/// Monster `uid` starts its next wander step if it has rested long enough. One
-/// in a dungeon or without a walk speed stays where it is.
+/// How far a step turns from where the monster faces, to either side, in parts
+/// of a full circle: 45 to 135 degrees.
+const TURN: RangeInclusive<f32> = 0.125..=0.375;
+
+/// After this time the next rest begins, even if the step is not at its end:
+/// the monster goes on to it.
+const STEP_STEPS: RangeInclusive<u64> = 5 * STEPS_PER_SECOND..=6 * STEPS_PER_SECOND;
+
+/// How far from its place a run home ends, in home radii.
+const HOME: RangeInclusive<f32> = 1.0 / 3.0..=2.0 / 3.0;
+
+/// The turn of monster `uid`, which does not fight. It runs home as soon as a
+/// step takes it out of its home radius, or else after its rest. One in a
+/// dungeon, or without a speed, stays where it is.
 pub(super) fn decide(world: &mut World, uid: u32) {
     let now = world.steps();
     let Some(monster) = world.monster(uid) else {
         return;
     };
-    let idle = monster.walk.is_none() && monster.rest_until <= now;
-    if !idle || monster.hp == 0 || is_dungeon(monster.position.region) {
+    let rests = monster.rest_until > now;
+    let steps = monster.walk.is_some() && !monster.running;
+    let bound = monster.hp == 0 || is_dungeon(monster.position.region);
+    if bound || rests && !steps {
         return;
     }
-    let (at, home) = (monster.position, monster.home);
-    let to = wander_step(at, home, world.chance());
-    set_out(world, uid, to, false);
+    let (here, home) = (in_world(monster.position), in_world(monster.home));
+    let (facing, radius) = (
+        monster.position.heading,
+        tactics(world, monster).home_radius,
+    );
+    let mut lasts = 0;
+    if span(here, home) > radius {
+        let ends = radius * draw(HOME, world.chance());
+        lasts = set_out(world, uid, short_of(here, home, ends), true);
+    } else if rests {
+        return;
+    } else if world.chance().u8(0..100) < WALKS {
+        let to = step(here, facing, world.chance());
+        let most = world.chance().u64(STEP_STEPS);
+        lasts = set_out(world, uid, to, false).min(most);
+    }
     let rest = rest(world.chance());
     if let Some(monster) = world.monster_mut(uid) {
-        monster.rest_until = now + rest;
+        monster.rest_until = now + lasts + rest;
     }
 }
 
-/// Where a monster standing `at` takes its next wander step, in world
-/// coordinates: [`STEP_LENGTH`] in a random direction, or toward its `home`
-/// when that step would leave [`HOME_RADIUS`].
-fn wander_step(at: Position, home: Position, chance: &mut fastrand::Rng) -> Point {
-    let (here, home) = (in_world(at), in_world(home));
-    let length = STEP_LENGTH.start() + chance.f32() * (STEP_LENGTH.end() - STEP_LENGTH.start());
-    let angle = chance.f32() * std::f32::consts::TAU;
-    let mut to = Point {
-        x: here.x + length * angle.cos(),
+/// Where a monster at `here` that faces `facing` walks next.
+fn step(here: Point, facing: u16, chance: &mut fastrand::Rng) -> Point {
+    let length = draw(LENGTH, chance);
+    let turn = draw(TURN, chance) * if chance.bool() { 1.0 } else { -1.0 };
+    let (sin, cos) = ((f32::from(facing) / 65_536.0 + turn) * TAU).sin_cos();
+    Point {
+        x: here.x + length * cos,
         y: here.y,
-        z: here.z + length * angle.sin(),
-    };
-    if (to.x - home.x).hypot(to.z - home.z) > HOME_RADIUS {
-        let (dx, dz) = (home.x - here.x, home.z - here.z);
-        let back = dx.hypot(dz).min(length);
-        let share = back / dx.hypot(dz).max(f32::EPSILON);
-        to = Point {
-            x: here.x + dx * share,
-            y: here.y,
-            z: here.z + dz * share,
-        };
+        z: here.z + length * sin,
     }
-    to
+}
+
+fn draw(range: RangeInclusive<f32>, chance: &mut fastrand::Rng) -> f32 {
+    range.start() + chance.f32() * (range.end() - range.start())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::walk::heading;
 
-    /// Every step drawn for a monster at the edge of its home radius, 245
-    /// units east of its row, ends within 250 units of the row.
+    /// 1000 steps of a monster that faces along z: 46 to 124 units long, to its
+    /// left and to its right, never ahead or back.
     #[test]
-    fn a_wander_step_stays_within_the_home_radius() {
-        let home = Position {
-            region: 25000,
-            x: 900.0,
+    fn a_step_goes_to_one_side() {
+        let here = Point {
+            x: 48_900.0,
             y: 0.0,
-            z: 1400.0,
-            heading: 0,
+            z: 187_800.0,
         };
-        let edge = Position {
-            x: home.x + 245.0,
-            ..home
-        };
-        let row = in_world(home);
         let mut chance = fastrand::Rng::with_seed(19);
-        for _ in 0..100 {
-            let to = wander_step(edge, home, &mut chance);
-            assert!((to.x - row.x).hypot(to.z - row.z) <= 250.0, "{to:?}");
+        let mut left = 0;
+        for _ in 0..1000 {
+            let to = step(here, 0x4000, &mut chance);
+            let turn = i32::from(heading(here, to)) - 0x4000;
+            let turn = if turn > 0x8000 { turn - 0x10000 } else { turn };
+            assert!((0x1FF0..=0x6010).contains(&turn.abs()), "{turn:x}");
+            assert!((45.9..124.1).contains(&span(here, to)), "{to:?}");
+            left += i32::from(turn > 0);
         }
+        assert!((400..600).contains(&left), "{left}");
     }
 }

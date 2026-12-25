@@ -1,9 +1,10 @@
 //! Recovery in-process (studio slice 11): a character regenerates every 4 s,
 //! a potion heals in five parts, and the next potion of a kind waits a second.
 
-use packets::agent::prelude::ItemUseRequest;
+use packets::agent::ingame::CharacterActionRequest;
+use packets::agent::prelude::{ItemUseRequest, MovementRequest};
 
-use crate::features::testing::{character, empty_shard, enter, frames, row, send, steps};
+use crate::features::testing::{character, empty_shard, enter, frames, row, send, steps, REGION};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -83,6 +84,43 @@ fn a_character_regains_eight_thousandths_of_its_maxima_every_four_seconds() {
         bodies(&mut world, s, 0x3057),
         [bars(uid, 0x10, Some(109), None)]
     );
+}
+
+/// 80/1000 of 1195 are 95.
+#[test]
+fn who_sits_regains_ten_times_as_much() {
+    let (mut world, s, uid) = entered(100, 597);
+    send(&mut world, s, CharacterActionRequest::sit_stand());
+    steps(&mut world, 120);
+    let regained = [bars(uid, 0x10, Some(195), None)];
+    assert_eq!(bodies(&mut world, s, 0x3057), regained);
+}
+
+/// The first beat finds Hero still sitting down, the second finds it sitting.
+#[test]
+fn who_sits_down_regains_nothing_yet() {
+    let (mut world, s, uid) = entered(100, 597);
+    steps(&mut world, 100);
+    send(&mut world, s, CharacterActionRequest::sit_stand());
+    steps(&mut world, 140);
+    let regained = [bars(uid, 0x10, Some(195), None)];
+    assert_eq!(bodies(&mut world, s, 0x3057), regained);
+}
+
+/// A run of 10 s takes the first two beats; the third finds Hero standing.
+#[test]
+fn who_goes_regains_nothing() {
+    let (mut world, s, uid) = entered(100, 597);
+    let run = MovementRequest::ToLocation {
+        region: REGION,
+        x: 1469,
+        y: 0,
+        z: 1419,
+    };
+    send(&mut world, s, run);
+    steps(&mut world, 360);
+    let regained = [bars(uid, 0x10, Some(109), None)];
+    assert_eq!(bodies(&mut world, s, 0x3057), regained);
 }
 
 /// The HP potion heals Hero 177 (120 grown by STR 100 and level 10) in five

@@ -3,9 +3,10 @@
 //! A character rises a level when its EXP reaches what the user's leveldata
 //! asks of its level, the table the client reckons with too, and the rest
 //! carries over. Each level brings STR and INT +1 and three free stat points
-//! (2 of 2 level-ups) [V capture, peer vSRO]. The original stops at level 110
-//! [V original server]; there this server gives no more EXP, so the client
-//! never counts a level the server did not grant [S].
+//! (2 of 2 level-ups) [V capture, peer vSRO], but one that a death took and the
+//! character has again brings nothing [F OpenVSRO, e404152d5]. The original
+//! stops at level 110 [V original server]; there this server gives no more EXP,
+//! so the client never counts a level the server did not grant [S].
 //!
 //! A gain within a level, or across one level, is one 0x3056, as on vSRO. A
 //! gain across several levels goes out as one 0x3056 per level, each ending in
@@ -102,20 +103,22 @@ pub(super) fn gain(
     sp_exp: u32,
 ) -> Option<bool> {
     let player = world.player(uid)?;
-    let (session, level, had, mut free) = (
+    let (session, level, highest, had, mut free) = (
         player.session,
         player.character.level,
+        player.character.max_level.max(player.character.level),
         player.character.exp,
         player.character.stat_points,
     );
     let rise = rise(world.refdata().levels(), level, had, exp);
-    let risen = u16::from(rise.level - level);
+    let risen = rise.level - level;
+    let new = u16::from(rise.level.saturating_sub(highest));
     let c = &mut world.player_mut(uid)?.character;
     (c.level, c.exp) = (rise.level, rise.exp);
     c.max_level = c.max_level.max(c.level);
-    c.strength += risen;
-    c.intellect += risen;
-    c.stat_points += STAT_POINTS_PER_LEVEL * risen;
+    c.strength += new;
+    c.intellect += new;
+    c.stat_points += STAT_POINTS_PER_LEVEL * new;
     if risen > 0 {
         (c.hp, c.mp) = values::maxima(c);
     }
@@ -127,7 +130,7 @@ pub(super) fn gain(
     let values = values::packet(&world.player(uid)?.character, world.refdata());
     let observers = world.observers(uid);
     for (at, (amount, level_up)) in rise.frames.into_iter().enumerate() {
-        if level_up {
+        if level_up && usize::from(level) + at >= usize::from(highest) {
             free += STAT_POINTS_PER_LEVEL;
         }
         let gained = ReceiveExperience {

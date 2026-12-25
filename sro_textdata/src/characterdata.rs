@@ -69,11 +69,16 @@ pub struct CharacterDataRow {
     #[row(skip = 1)]
     country: u32,
     rarity: u8,
+    /// RefObjCommon MaxContain(40): on a monster the HP it regains every 4 s
+    /// (101 of 108 regains, the others filled it up) [V capture, peer vSRO], 3 on
+    /// MOB_CH_MANGNYANG; -1 on the players and some NPCs.
+    #[row(skip = 24)]
+    max_contain: i32,
     /// RefObjChar Speed1/Speed2: walk/run speed in world units per second
     /// (players are 16/50; COS_C mounts run 90-150, COS_T transports 36-50).
     /// Column numbers per docs/formats/textdata-characterdata.md §3
     /// (SR_Db2Media/Settings.cs:43-51).
-    #[row(skip = 30)]
+    #[row(skip = 5)]
     speed1: f32,
     speed2: f32,
     /// RefObjChar Scale, the column right after the two speeds: the character's
@@ -301,6 +306,12 @@ impl CharacterDataRow {
         (self.max_hp > 0).then_some(self.max_hp)
     }
 
+    /// The HP this monster regains every 4 s (RefObjCommon `MaxContain`), or
+    /// `None` where it is not above zero.
+    pub fn regeneration(&self) -> Option<u32> {
+        u32::try_from(self.max_contain).ok().filter(|hp| *hp > 0)
+    }
+
     /// What killing this monster gives (RefObjChar `ExpToGive`), or `None`
     /// when the column is zero.
     pub fn exp_to_give(&self) -> Option<u32> {
@@ -522,6 +533,18 @@ mod test {
                 "'{broken}' must fall back to normal size"
             );
         }
+    }
+
+    #[test]
+    fn regeneration_is_column_40_when_above_zero() {
+        let row = |value: &str| {
+            let mut fields = zeros();
+            fields[40] = value.to_string();
+            parse_row(fields)
+        };
+        assert_eq!(row("3").regeneration(), Some(3));
+        assert_eq!(row("0").regeneration(), None);
+        assert_eq!(row("-1").regeneration(), None);
     }
 
     #[test]

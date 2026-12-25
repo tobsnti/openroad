@@ -2,14 +2,16 @@
 //! in-process (studio decision 0028 E8, E9).
 
 use bytes::Bytes;
-use packets::agent::entity_spawn::parse_single_spawn;
 use packets::agent::ingame::{
     ActionCommand, ActionTarget, CharacterStatsUpdate, GetUpRequest, MovementRequest,
-    ObjectActionRequest, BODY_STATE_UNTOUCHABLE,
+    ObjectActionRequest, BODY_STATE_UNTOUCHABLE, LIFE_STATE_ALIVE, LIFE_STATE_DEAD,
 };
 
-use crate::features::combat::api::kill;
-use crate::features::testing::{character, frames, opcodes, send, shard, steps, teleport};
+use crate::features::combat::api::{engage, kill, strike};
+use crate::features::testing::fight::lair;
+use crate::features::testing::{
+    character, frames, of, opcodes, record, send, shard, steps, teleport,
+};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{Event, Phase, Reason, SessionId, World};
@@ -42,11 +44,6 @@ fn entered_with(hp: u32) -> (World, SessionId, SessionId, u32) {
     (world, a, b, uid)
 }
 
-/// A body that opens with `uid`.
-fn of(uid: u32, rest: &[u8]) -> Vec<u8> {
-    [&uid.to_le_bytes()[..], rest].concat()
-}
-
 /// Hero dies as the vSRO server's characters died (2026-08-12 13:58:23,
 /// `packet_dump/0x3011.log:4`, `0x30bf.log:90-91`, `0x3057.log:278`,
 /// `0x30d2.log:4`): cause 4, combat state 0, life state 2, HP 0 and the empty
@@ -54,6 +51,10 @@ fn of(uid: u32, rest: &[u8]) -> Vec<u8> {
 #[test]
 fn a_killed_character_dies_as_on_the_vsro_server() {
     let (mut world, a, b, hero) = entered();
+    engage(&mut world, hero);
+    for session in [a, b] {
+        assert_eq!(frames(&mut world, session), [(0x30BF, of(hero, &[8, 1]))]);
+    }
     assert!(kill(&mut world, hero));
     let states = [(0x30BF, of(hero, &[8, 0])), (0x30BF, of(hero, &[0, 2]))];
     let died = [
@@ -66,6 +67,47 @@ fn a_killed_character_dies_as_on_the_vsro_server() {
     assert_eq!(frames(&mut world, b), states);
     assert_eq!(world.player(hero).unwrap().character.hp, 0);
     assert!(!kill(&mut world, hero));
+}
+
+/// Who dies outside a fight is not told that one is over: the original tells
+/// only what changes [F OpenVSRO, e404152d5]. Each captured death ended a fight
+/// (`packet_dump/0x30bf.log:87-110`).
+#[test]
+fn a_death_outside_a_fight_ends_none() {
+    let (mut world, _, b, hero) = entered();
+    assert!(kill(&mut world, hero));
+    assert_eq!(frames(&mut world, b), [(0x30BF, of(hero, &[0, 2]))]);
+}
+
+/// Hero, level 17 with 35 EXP, dies of a Mangnyang's blow. He loses 3,235 EXP,
+/// which his client is told as the vSRO server told it (`0x3056.log`, 2026-08-11
+/// 09:45:51), and so falls to level 16 and is told his new values (0x303D).
+#[test]
+fn a_monsters_blow_costs_exp_and_a_level() {
+    let mut refdata = lair("1933\t25000\t979.0\t0.0\t1419.0\r\n", "0");
+    let levels = ["16\t127840\t1\t0\t0\t376", "17\t161798\t1\t0\t0\t400"];
+    refdata.add_levels(&levels.join("\r\n")).unwrap();
+    let hero = Character {
+        level: 17,
+        max_level: 17,
+        exp: 35,
+        hp: 1,
+        ..character("Hero", 969.0, 1419.0)
+    };
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, hero) = cast[0];
+    let mob = world.monsters().next().unwrap().0;
+    let bite = world.refdata().monster_attacks(1933)[0];
+    strike(&mut world, mob, hero, bite);
+    let seen = frames(&mut world, s);
+    let codes = [
+        0xB070, 0x30BF, 0x3056, 0x303D, 0x3011, 0x30BF, 0x30BF, 0x3057, 0x30D2,
+    ];
+    assert_eq!(opcodes(&seen), codes);
+    let lost = [&(-3_235_i64).to_le_bytes()[..], &[0; 9]].concat();
+    assert_eq!(seen[2].1, of(hero, &lost));
+    let c = &world.player(hero).unwrap().character;
+    assert_eq!((c.level, c.max_level, c.exp), (16, 17, 124_640));
 }
 
 /// The dead keep where they died, which kind 5 of 0x705A goes back to; the
@@ -83,6 +125,16 @@ fn a_death_keeps_where_the_character_died() {
             ..stood
         })
     );
+}
+
+/// A client that comes into sight of the dead Hero is shown him dead (0x3015).
+#[test]
+fn who_comes_later_is_shown_the_dead_as_dead() {
+    let (mut world, _, b, hero) = entered();
+    kill(&mut world, hero);
+    teleport(&mut world, b, 979.0, 1419.0);
+    let shown = record(&mut world, b, hero).state.unwrap();
+    assert_eq!(shown.life_state, LIFE_STATE_DEAD);
 }
 
 /// Option 1 of the death window teleports Hero to Jangan's gate with HP and
@@ -111,15 +163,13 @@ fn the_death_window_returns_to_the_return_point_untouchable() {
     assert_eq!(at, (25000, 969.0, 1369.0));
     assert_eq!((c.hp, c.mp), (values.max_hp, values.max_mp));
     let risen = [(0x30BF, of(uid, &[0, 1])), (0x30BF, of(uid, &[4, 2]))];
-    assert_eq!(arrived[arrived.len() - 2..], risen);
+    let states = arrived.into_iter().filter(|f| f.0 == 0x30BF);
+    assert_eq!(states.collect::<Vec<_>>(), risen);
 
     teleport(&mut world, b, 979.0, 1419.0);
-    let shown = frames(&mut world, b).into_iter();
-    let record = shown.filter(|f| f.0 == 0x3015).last().expect("Hero").1;
-    let tables = world.refdata().spawn_tables();
-    let (shown, _) = parse_single_spawn(&record, &tables).unwrap();
-    assert_eq!(shown.unique_id, uid);
-    assert_eq!(shown.state.unwrap().body_state, BODY_STATE_UNTOUCHABLE);
+    let shown = record(&mut world, b, uid).state.unwrap();
+    let states = (shown.life_state, shown.body_state);
+    assert_eq!(states, (LIFE_STATE_ALIVE, BODY_STATE_UNTOUCHABLE));
 
     let states = |world: &mut World| {
         let frames = frames(world, a).into_iter();

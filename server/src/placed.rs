@@ -24,11 +24,12 @@
 
 use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
+use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::teleport::TeleportTable;
 
 use crate::refdata::RefData;
 use crate::sight;
-use crate::store::Position;
+use crate::store::{Item, Position};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Npc {
@@ -42,16 +43,42 @@ pub struct Gate {
     pub position: Position,
 }
 
+/// For whom an item on the ground is kept, and how long.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Owner {
+    /// The JID of the player it was dropped for: two characters of one account
+    /// had the same number in their gold [V capture, peer vSRO].
+    pub jid: u32,
+    /// The step from which anybody may pick it up.
+    pub until: u64,
+}
+
+/// What fell to the ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dropped {
+    /// A pile of gold: its model and how much it holds.
+    Gold { ref_id: u32, amount: u32 },
+    /// An item as it is in a bag. Its slot says nothing here.
+    Item(Item),
+}
+
+impl Dropped {
+    pub(crate) fn ref_id(&self) -> u32 {
+        match self {
+            Dropped::Gold { ref_id, .. } => *ref_id,
+            Dropped::Item(item) => item.ref_id,
+        }
+    }
+}
+
 /// An item on the ground.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroundItem {
-    pub ref_id: u32,
-    /// The gold it holds.
-    pub amount: u32,
+    pub what: Dropped,
     pub position: Position,
-    /// The id of the character it was dropped for (decision 0021 E3).
-    pub owner: u32,
-    /// The monster that dropped it.
+    /// `None` once anybody may pick it up.
+    pub owner: Option<Owner>,
+    /// The monster or the character that dropped it.
     pub dropper: u32,
     /// The step it goes at.
     pub decays: u64,
@@ -193,25 +220,35 @@ pub(crate) fn gate_entity(uid: u32, gate: &Gate) -> SpawnedEntity {
     }
 }
 
-/// The item as its record in a spawn shows it: the owner set, rarity 0, as on
-/// all 461 gold piles of the vSRO server [V capture, peer vSRO].
-pub(crate) fn item_entity(uid: u32, item: &GroundItem) -> SpawnedEntity {
+/// The item as its record in a spawn shows it: the rarity of its row, which one
+/// with magic options has 1 above it (no item here has any yet)
+/// [F OpenVSRO, e404152d5], and its owner's JID while it is kept for one (none
+/// on 20 of 20 items seen again more than 30 s after their drop)
+/// [V capture, peer vSRO]. A record holds one of the amount of gold, the plus of
+/// equipment and the name of who made an event item, as its row wants it. No
+/// item here has a plus or a maker.
+pub(crate) fn item_entity(uid: u32, item: &GroundItem, refdata: &RefData) -> SpawnedEntity {
+    let amount = match item.what {
+        Dropped::Gold { amount, .. } => Some(amount),
+        Dropped::Item(_) => None,
+    };
+    let ref_id = item.what.ref_id();
     SpawnedEntity {
-        ref_id: item.ref_id,
+        ref_id,
         unique_id: uid,
         position: item.position.into(),
         name: None,
         guild: None,
         movement: None,
         state: None,
-        spawn_rarity: Some(0),
+        spawn_rarity: refdata.item(ref_id).map(ItemDataRow::rarity),
         talk_options: Vec::new(),
         interaction: None,
         kind: SpawnKind::Item {
-            amount: Some(item.amount),
-            name: None,
-            opt_level: None,
-            owner: Some(item.owner),
+            amount,
+            name: Some(String::new()),
+            opt_level: Some(0),
+            owner: item.owner.map(|owner| owner.jid),
         },
     }
 }

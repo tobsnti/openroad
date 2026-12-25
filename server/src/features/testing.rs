@@ -7,6 +7,10 @@ pub(crate) mod scene;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use packets::agent::character_data::{parse_character_info, ParsedCharacterInfo};
+use packets::agent::entity_spawn::{parse_single_spawn, SpawnedEntity};
+use packets::agent::ingame::PartyInviteRequest;
+use packets::agent::party::PartyCreationRequest;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyCharacter};
 use packets::Packet;
 
@@ -43,6 +47,25 @@ pub(crate) fn model_row(id: u32, tid: [u32; 3], speeds: [u32; 2]) -> String {
     row[46..48].copy_from_slice(&speeds);
     let row: Vec<String> = row.iter().map(u32::to_string).collect();
     row.join("\t")
+}
+
+/// COS_C_HORSE1 of the user's characterdata.
+pub(crate) const HORSE: u32 = 2191;
+
+/// The characterdata row of [`HORSE`]: it walks 45 and runs 90 units a second,
+/// and has 983 HP, a PAR of 20 % and an ER of 65.
+pub(crate) fn horse_row() -> String {
+    let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, "1")];
+    let rest = [
+        (1, "2191"),
+        (2, "COS_C_HORSE1"),
+        (46, "45"),
+        (47, "90"),
+        (59, "983"),
+        (73, "20"),
+        (75, "65"),
+    ];
+    row(105, &[&type_ids[..], &rest[..]].concat())
 }
 
 /// A level 10 character at (`x`, `z`) of [`REGION`]. Its 20 STR and INT make
@@ -178,6 +201,19 @@ pub(crate) fn log_in(world: &mut World, token: u32, name: &str) -> SessionId {
     session
 }
 
+/// The characters of `members` are in a party with `setup`, which the first
+/// leads: its client asks the others, and theirs say yes.
+pub(crate) fn found_party(world: &mut World, members: &[(SessionId, u32)], setup: u8) {
+    let (leader, _) = members[0];
+    for (at, &(member, unique_id)) in members[1..].iter().enumerate() {
+        match at {
+            0 => send(world, leader, PartyCreationRequest { unique_id, setup }),
+            _ => send(world, leader, PartyInviteRequest { unique_id }),
+        }
+        world.receive(member, 0x3080, Bytes::from_static(&[1, 1]));
+    }
+}
+
 /// The unique id of the NPC of model `ref_id`.
 pub(crate) fn npc(world: &World, ref_id: u32) -> u32 {
     world.npcs().find(|(_, n)| n.ref_id == ref_id).unwrap().0
@@ -218,6 +254,14 @@ pub(crate) fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>
     frames.map(|f| (f.opcode, f.body.to_vec())).collect()
 }
 
+/// The character's own record (0x3013) in `sent` as its client reads it, whole.
+pub(crate) fn own_record(world: &World, sent: &[(u16, Vec<u8>)]) -> ParsedCharacterInfo {
+    let (_, body) = sent.iter().find(|f| f.0 == 0x3013).expect("a record");
+    let info = parse_character_info(body, None, world.refdata().items());
+    assert!(info.fully_parsed, "failed at {:?}", info.failed_stage);
+    info
+}
+
 /// The frame `packet` travels in.
 pub(crate) fn wire(packet: impl Into<Packet>) -> (u16, Vec<u8>) {
     let (opcode, body) = packet.into().into_serialize();
@@ -226,6 +270,22 @@ pub(crate) fn wire(packet: impl Into<Packet>) -> (u16, Vec<u8>) {
 
 pub(crate) fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
     frames.iter().map(|f| f.0).collect()
+}
+
+/// A frame's body that opens with the unique id `uid`.
+pub(crate) fn of(uid: u32, rest: &[u8]) -> Vec<u8> {
+    [&uid.to_le_bytes()[..], rest].concat()
+}
+
+/// The last record (0x3015) of `uid` the client of `session` was sent since the
+/// last call of [`frames`].
+pub(crate) fn record(world: &mut World, session: SessionId, uid: u32) -> SpawnedEntity {
+    let seen = frames(world, session).into_iter();
+    let tables = world.refdata().spawn_tables();
+    let records = seen.filter(|(opcode, _)| *opcode == 0x3015);
+    let mut records = records.map(|(_, body)| parse_single_spawn(&body, &tables).unwrap().0);
+    let record = records.rfind(|shown| shown.unique_id == uid);
+    record.expect("the client is shown it")
 }
 
 /// `items` without their serial numbers: what they are, not which.
