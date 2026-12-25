@@ -23,9 +23,9 @@
 //! A buff that a character casts on itself takes its turn among its attacks and
 //! runs once its casting time has passed; what it does is [`buff`]'s.
 //!
-//! The attacker first walks into reach. What a hit deals is [`damage`]'s, and
-//! what a monster does about it is its own business: it is told of its hurt
-//! ([`Registrar::on_hurt`]).
+//! The attacker first walks into reach, and strikes only what it sees. What a
+//! hit deals is [`damage`]'s, and what a monster does about it is its own
+//! business: it is told of its hurt ([`Registrar::on_hurt`]).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -45,12 +45,14 @@ use crate::boosts::Imbue;
 use crate::casting;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{approach, halt};
+use crate::ground::GAP;
 use crate::monster::Monster;
 use crate::refdata::{Area, AttackSkill, Buff, Cast, Shape};
 use crate::registrar::{Phases, Registrar};
+use crate::store::Position;
 use crate::tick::{steps, Stage};
 use crate::values::weapon;
-use crate::walk::{distance, in_world, span, Point};
+use crate::walk::{distance, in_world, short_of, span, Point};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -189,6 +191,9 @@ pub(super) const SWING_WORD: u16 = 0x3002;
 /// Why an attack is refused whose target is dead or gone when it starts (0xB070
 /// `02 <code>`) [V capture, peer vSRO].
 const NO_TARGET: u16 = 0x3006;
+
+/// "Cannot attack due to an obstacle." [V capture, peer vSRO].
+const OBSTACLE: u16 = 0x3010;
 
 /// 0x7074. Attacking a monster with the basic attack or a learned attack
 /// skill is answered `01 01` and runs, or waits as `01 02` behind a swing or a
@@ -447,7 +452,17 @@ fn attack(world: &mut World, uid: u32) {
     }
     // Between the centres, so past both bodies [F OpenVSRO, e404152d5].
     let reach = skill.reach + CHARACTER_RADIUS + body;
-    if distance(here, at) <= reach {
+    let near = distance(here, at) <= reach;
+    // A swing wants to see its target when it is asked for, however far that is
+    // (refused at 124, 349 and 364 units) [V capture, peer vSRO], and whatever
+    // strikes when it does. The original tries the later swings of an attack
+    // again and again and refuses each [F OpenVSRO, e404152d5]; here it ends.
+    let looks = starts && attack.skill.is_none() || near && !locked;
+    if looks && !sees(world, uid, at) {
+        refuse(world, uid, OBSTACLE);
+        return;
+    }
+    if near {
         if starts {
             halt(world, uid);
         }
@@ -475,6 +490,18 @@ fn locked(world: &World, uid: u32, cast: &Cast) -> bool {
 fn living(world: &World, attack: Attack) -> Option<(u32, &Monster)> {
     let target = attack.target?;
     Some((target, world.monster(target).filter(|m| m.hp > 0)?))
+}
+
+/// Whether nothing stands between the character `uid` and `there`: it sees what
+/// it could walk straight up to [F OpenVSRO, e404152d5].
+fn sees(world: &World, uid: u32, there: Position) -> bool {
+    let ground = &world.refdata().ground;
+    let player = world.player(uid).expect("an attacker is a player");
+    let here = ground.place(player.walk, player.character.position);
+    // A way is tried a GAP further than it goes, and who stands at a wall has
+    // one behind it.
+    let to = short_of(in_world(here), in_world(there), GAP);
+    ground.way(here, to).is_ok()
 }
 
 /// The buff that `attack` is the cast of, if it is one.
