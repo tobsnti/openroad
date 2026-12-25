@@ -355,8 +355,9 @@ impl World {
     /// told where that is (0xB023), right before its blow (14 of 14)
     /// [V capture, peer vSRO].
     pub fn halt_monster(&mut self, uid: u32) {
-        let walking = self.monster_mut(uid).filter(|m| m.walk.is_some());
-        if let Some(monster) = walking {
+        let monster = self.monsters.get_mut(&uid);
+        if let Some(monster) = monster.filter(|m| m.walk.is_some()) {
+            monster.position = monster.place(&self.refdata.ground);
             monster.walk = None;
             self.tell_stop(uid);
         }

@@ -1,4 +1,4 @@
-//! Monsters and walls near Hero, who stands at 969 and 1419.
+//! Monsters, walls and a hill near Hero, who stands at 969 and 1419.
 
 use glam::Vec2;
 use packets::Packet;
@@ -9,6 +9,7 @@ use crate::features::monster::set_out;
 use crate::features::testing::fight::{arena, lair, over};
 use crate::features::testing::{shard, REGION};
 use crate::ground::Ground;
+use crate::monster::entity;
 use crate::walk::{in_world, span, Point};
 use crate::world::{SessionId, World};
 
@@ -56,6 +57,36 @@ fn a_wall_stops_a_monster_on_its_way() {
     };
     assert!((WALL - 0.3..WALL - 0.1).contains(&stop), "{stop}");
     assert_eq!(set_out(&mut world, mob, there, true), 0);
+}
+
+/// The Mangnyang runs over a ridge, from as high on the one side to as high on
+/// the other. On its way it is shown on the slope, not on the straight line
+/// through the hill, and so is Hero told where it halts (0xB023).
+#[test]
+fn a_monster_on_its_way_is_told_on_the_ground() {
+    let height = |z: f32| 100.0 - (z - 1440.0).abs();
+    let mut refdata = arena(&format!("1933\t{REGION}\t900.0\t0.0\t1400.0\r\n"));
+    refdata.ground = Ground::ridges(REGION, height, Vec::new());
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero()]);
+    let (mob, monster) = world.monsters().next().expect("it came up");
+    let here = in_world(monster.position);
+    let there = Point {
+        z: here.z + 80.0,
+        ..here
+    };
+    set_out(&mut world, mob, there, true);
+    over(&mut world, cast[0].0, 40);
+    let shown = entity(mob, world.monster(mob).unwrap(), &world.refdata().ground);
+    let (y, z) = (shown.position.y, shown.position.z);
+    assert!((1425.0..1435.0).contains(&z), "{z}");
+    assert!((y - height(z)).abs() < 0.01, "{y} at {z}");
+    world.halt_monster(mob);
+    let told = over(&mut world, cast[0].0, 1);
+    let halts = told.into_iter().filter_map(|(_, packet)| match packet {
+        Packet::MovementPositionUpdate(at) if at.unique_id == mob => Some((at.y, at.z)),
+        _ => None,
+    });
+    assert_eq!(halts.collect::<Vec<_>>(), [(y, z)]);
 }
 
 /// Ten minutes 20 units beside the wall: no step of the Mangnyang starts
