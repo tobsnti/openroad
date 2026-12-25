@@ -112,7 +112,8 @@ pub(crate) const TALK: u8 = 0x02;
 /// What NPC model `ref_id` offers, ascending, as the original writes an NPC's
 /// services [V original server]: the options of [`OPTIONS`], the services of
 /// the teleport point the model owns ([`services`]) and 0x1E for a
-/// guide. An NPC with none of these offers nothing.
+/// guide. An NPC that gives a quest talks [F OpenVSRO, e404152d5]. One with none
+/// of these offers nothing.
 pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let captured = OPTIONS.iter().find(|(id, _)| *id == ref_id);
     let mut options = captured.map_or(Vec::new(), |(_, options)| options.to_vec());
@@ -120,6 +121,9 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let name = refdata.code_name(ref_id).unwrap_or_default();
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE_SERVICE);
+    }
+    if refdata.quests().iter().any(|quest| quest.npc == ref_id) {
+        options.push(TALK);
     }
     options.sort_unstable();
     options.dedup();

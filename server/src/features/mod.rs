@@ -22,6 +22,7 @@ mod npc;
 pub(crate) mod party;
 mod posture;
 pub(crate) mod progress;
+mod quest;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -59,6 +60,7 @@ fn register(r: &mut Registrar) {
     party::register(r);
     posture::register(r);
     progress::register(r);
+    quest::register(r);
     question::register(r);
     stall::register(r);
     talk::register(r);

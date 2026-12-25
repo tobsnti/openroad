@@ -348,6 +348,19 @@ r.topics(topics); // fn(&World, uid: u32, npc: u32) -> Vec<Entry>, with crate::t
 - The topics of all modules stand in the same menu. A shop, a warehouse or a guild is no topic:
   it has an option of its own.
 
+## Which quests there are
+
+What a quest asks and gives stands in the user's own files. `server/src/quests.rs` reads it, and
+`server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
+
+To give another quest that asks for kills:
+
+1. Add its code name to `GIVEN` in `server/src/quests.rs`. If its text does not call the NPC by
+   its name, add the NPC to `GIVERS`.
+2. Start the server with the user's files. It does not start if the texts of a quest in `GIVEN`
+   leave something open, such as which monsters count.
+3. Play the quest from its offer to its reward.
+
 ## What a character rides
 
 `world.mount(uid)` is what a character sits on (`server/src/mount.rs`): an entity of its own

@@ -198,7 +198,7 @@ fn count(line: &str) -> Option<u32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
 
     use super::*;
@@ -273,9 +273,14 @@ mod tests {
         ]
     }
 
+    /// The quests that are given, with their NPCs and monsters.
+    pub(crate) fn given() -> RefData {
+        refdata(tables()).unwrap()
+    }
+
     /// The quests of `tables`, over the monsters and NPCs that they name. The
     /// wolf of an event has the name of the ordinary one.
-    fn quests(tables: [String; 6]) -> Result<Vec<Quest>, String> {
+    fn refdata(tables: [String; 6]) -> Result<RefData, String> {
         let mut data = RefData::default();
         for (id, code, kind) in [
             ("2033", "NPC_CH_SOLDIER_EA1", "2"),
@@ -297,7 +302,7 @@ mod tests {
             data.add_characters(&row(105, &values)).unwrap();
         }
         data.add_quests(tables.each_ref().map(String::as_str))?;
-        Ok(data.quests().to_vec())
+        Ok(data)
     }
 
     fn goal(line: &str, monsters: &[u32], count: u32) -> Goal {
@@ -335,7 +340,7 @@ mod tests {
 
     #[test]
     fn a_quest_is_what_its_texts_say() {
-        assert_eq!(quests(tables()).unwrap(), the_two());
+        assert_eq!(given().quests(), the_two());
     }
 
     /// The same from the user's own files.
@@ -360,7 +365,7 @@ mod tests {
             goal("SN_CON_QNO_EU_CONS_5", &[5854], 20),
             goal("SN_CON_QNO_EU_CONS_5_2", &[1937], 7),
         ];
-        assert_eq!(quests(tables).unwrap()[1].goals, goals);
+        assert_eq!(refdata(tables).unwrap().quests()[1].goals, goals);
     }
 
     /// Without a number, with a monster nobody is called, with one monster for
@@ -380,7 +385,7 @@ mod tests {
             ),
         ] {
             let tables = tables().map(|table| table.replace(said, instead));
-            assert!(quests(tables).is_err(), "{instead}");
+            assert!(refdata(tables).is_err(), "{instead}");
         }
     }
 
