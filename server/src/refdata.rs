@@ -207,6 +207,19 @@ pub struct AttackSkill {
     pub reach: f32,
     /// The weight a monster chooses it with among its attacks.
     pub weight: u32,
+    /// The circle around its target that it hits too.
+    pub area: Option<Area>,
+}
+
+/// The monsters an attack hits besides its target, in a circle around it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    /// How far the circle reaches past the bodies, in world units.
+    pub radius: f32,
+    /// How many it takes in at most.
+    pub others: usize,
+    /// What each of them takes of the damage of the one before, in percent.
+    pub share: u32,
 }
 
 /// A buff that sits on its caster for its `'dura'` ([`RefData::buff`]).
@@ -885,6 +898,23 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
         weight: row.ai_attack_chance(),
+        area: area(row),
+    })
+}
+
+/// The circle of an attack: `'efr'` 1 (whom a hit takes in) with the shape 2
+/// (around the target), its radius, how many it hits with the target, 0 for any
+/// number, and how much less each takes than the one before, in percent
+/// [F OpenVSRO, e404152d5]. The other shapes hit their target alone here.
+fn area(row: &SkillDataRow) -> Option<Area> {
+    let &[1, 2, radius, most, less, _] = row.param("efr")? else {
+        return None;
+    };
+    let most = usize::try_from(most).ok()?;
+    Some(Area {
+        radius: radius as f32,
+        others: most.checked_sub(1).unwrap_or(usize::MAX),
+        share: u32::try_from(100 - less).ok()?,
     })
 }
 

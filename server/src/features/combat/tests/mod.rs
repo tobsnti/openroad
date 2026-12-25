@@ -1,4 +1,5 @@
 mod ailment;
+mod area;
 mod attack;
 mod blow;
 mod death;
