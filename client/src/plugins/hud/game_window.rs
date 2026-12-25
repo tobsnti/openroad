@@ -353,6 +353,8 @@ pub fn spawn_game_window_with(
                 ..default()
             },
             UiTargetCamera(camera),
+            // for what is dropped on the window (`hud::inventory`)
+            Hovered::default(),
         ))
         .id();
 

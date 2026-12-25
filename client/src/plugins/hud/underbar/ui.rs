@@ -180,11 +180,6 @@ pub fn spawn_underbar(
     commands
         .spawn((
             UnderbarRoot,
-            // Hovered so the inventory's drop detector can tell "released on
-            // the quickslot bar" from "released on nothing". The bar takes a
-            // carried item through per-slot observers, which say nothing about
-            // the strip between them.
-            Hovered::default(),
             Name::from("Underbar"),
             Node {
                 position_type: PositionType::Absolute,

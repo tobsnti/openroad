@@ -19,19 +19,24 @@ use bevy::input::mouse::MouseButtonInput;
 use bevy::input::{ButtonState, InputPlugin};
 use bevy::input_focus::InputFocus;
 use bevy::picking::backend::HitData;
-use bevy::picking::hover::HoverMap;
+use bevy::picking::hover::{update_is_hovered, HoverMap};
 use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
 use bevy::scene::ScenePlugin;
 use bevy::state::app::StatesPlugin;
 use bevy::ui::RelativeCursorPosition;
 use bevy::window::PrimaryWindow;
+use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::death::PlayerDeath;
+use super::inventory::drop_item::DropConfirm;
+use super::inventory::model::InventoryState;
 use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
+use super::stall::model::{StallState, StallTradingState};
+use super::stall::stock::{StockModal, StockTarget};
 use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
 use super::toast::{ShowToast, Toast, ToastKind};
@@ -48,7 +53,9 @@ use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, Selecte
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::gm::SlashCommand;
 use crate::plugins::net::entities::RemoteEntity;
+use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::plugin::NetworkCorePlugin;
+use crate::plugins::player::Player;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::skills::book::{SkillBook, SkillGroupIndex};
 use crate::plugins::skills::cast::{CastRequest, SkillCooldowns};
@@ -408,6 +415,81 @@ fn a_right_click_on_the_ui_leaves_the_popups_to_the_ui() {
             want,
             "over the UI: {over_ui}, a player selected: {selected}"
         );
+    }
+}
+
+/// An item let go goes to the window under the pointer, or back to the bag if that window
+/// does not take it. Only over the world does the game ask to throw it away.
+#[test]
+fn an_item_let_go_goes_to_what_is_under_the_pointer() {
+    for (under, want) in [
+        (
+            Some("Stall Window"),
+            (Some(StockTarget::Inventory(13)), None),
+        ),
+        (Some("Minimap"), (None, None)),
+        (None, (None, Some(13))),
+    ] {
+        let mut app = hud_app();
+        // PickingPlugin
+        app.add_systems(PreUpdate, update_is_hovered);
+        let world = app.world_mut();
+        *world.resource_mut::<StallState>() = StallState {
+            open: true,
+            owner: true,
+            trading: StallTradingState::Modifying,
+            ..default()
+        };
+        world.resource_mut::<InventoryState>().open = true;
+        let mut slots = vec![None; 45];
+        slots[13] = Some(InventoryItem {
+            slot: 13,
+            rent: default(),
+            ref_id: 42,
+            data: ItemTypeData::MagicCube { elixir_count: 1 },
+        });
+        world.spawn((Player, Inventory { slots, ..default() }));
+        let window = world.spawn((Window::default(), PrimaryWindow)).id();
+        let left = |state| MouseButtonInput {
+            button: MouseButton::Left,
+            state,
+            window,
+        };
+        world.write_message(left(ButtonState::Pressed));
+        for _ in 0..3 {
+            app.update();
+        }
+
+        let mut roots = app
+            .world_mut()
+            .query_filtered::<(Entity, &Name), Without<ChildOf>>();
+        let hits: EntityHashMap<HitData> = roots
+            .iter(app.world())
+            .filter(|(_, name)| Some(name.as_str()) == under)
+            .map(|(root, _)| (root, HitData::new(window, 0.0, None, None)))
+            .collect();
+        assert_eq!(hits.is_empty(), under.is_none(), "no root named {under:?}");
+        let world = app.world_mut();
+        world
+            .resource_mut::<HoverMap>()
+            .insert(PointerId::Mouse, hits);
+        world.resource_mut::<InventoryState>().drag = Some(13);
+        world.write_message(left(ButtonState::Released));
+        app.update();
+
+        let world = app.world();
+        let price = world.resource::<StockModal>().prompt.as_ref();
+        let throw = world.resource::<DropConfirm>().prompt.as_ref();
+        assert_eq!(
+            (
+                price.map(|asked| asked.target),
+                throw.map(|asked| asked.slot)
+            ),
+            want,
+            "let go over {under:?}"
+        );
+        let carried = world.resource::<InventoryState>().drag;
+        assert_eq!(carried, None, "still carried over {under:?}");
     }
 }
 
