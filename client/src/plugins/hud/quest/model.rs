@@ -328,8 +328,8 @@ pub(crate) fn objective_line<'a>(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::plugins::textdata::ClientQuestTable;
     use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::textdata::ClientQuestTable;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::log::tracing_subscriber::fmt;
     use bytes::Bytes;
