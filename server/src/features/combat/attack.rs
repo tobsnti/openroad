@@ -32,8 +32,8 @@ use std::collections::{BTreeMap, HashMap};
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
     ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, PerEntityDamage, SkillEnd,
-    BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_SOURCE_BAD_STATUS, BARS_SOURCE_DAMAGE,
-    BODY_STATE_BERSERK, LIFE_STATE_DEAD, STATE_KIND_LIFE,
+    SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_SOURCE_BAD_STATUS,
+    BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, LIFE_STATE_DEAD, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
@@ -545,7 +545,7 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, target: u32, skill: Att
     let instance = world.next_action();
     let chained = attack.imbue.filter(|_| attack.skill.is_some());
     attack.imbue = world.boosts(uid).imbue.or(chained);
-    let (mut dealt, mut counted) = (0, Hits::default());
+    let (mut dealt, mut counted) = (Vec::new(), Hits::default());
     let kind = if skill.cast.casting_ms == 0 {
         let damage;
         (damage, dealt) = hits(world, uid, target, &skill, attack.imbue);
@@ -569,7 +569,7 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, target: u32, skill: Att
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
     if skill.cast.casting_ms == 0 {
         wear::weapon(world, uid, counted);
-        landed(world, uid, target, &skill, dealt);
+        landed(world, uid, &skill, &dealt);
     }
     let lasts = match attack.skill {
         None => steps(skill.cast.duration_ms) + SWING_PAUSE,
@@ -627,7 +627,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     let both = seeing_both(world, uid, target);
     world.broadcast(&both, Packet::SkillEnd(end));
     wear::weapon(world, uid, counted);
-    landed(world, uid, target, &skill, dealt);
+    landed(world, uid, &skill, &dealt);
 }
 
 /// Who sees both the character `uid`, as its own client does, and `monster`.
@@ -636,16 +636,71 @@ pub(super) fn seeing_both(world: &World, uid: u32, monster: u32) -> Vec<SessionI
     observers.filter(|s| world.knows(*s, monster)).collect()
 }
 
-/// The hits of `uid` with `skill` on `target` ([`damage::roll`]), and what they
-/// deal together, under the imbue that runs or else `imbue`, the one the cast
-/// began under [F OpenVSRO, e404152d5].
+/// Whom `skill` of `uid` hits on `target`, and what share of its damage each
+/// takes, in percent: the target, then the living monsters in the circle around
+/// it ([`AttackSkill::area`]), past the bodies of the caster and of the one hit.
+/// Height counts and a wall does not: the original looks for one only on the way
+/// to the target, before the cast. It takes them by the cells of its map
+/// [F OpenVSRO, e404152d5], this server by their uids, so where more stand in
+/// the circle than the skill hits, it may hit others.
+fn reached(world: &World, uid: u32, target: u32, skill: &AttackSkill) -> Vec<(u32, u32)> {
+    let mut reached = vec![(target, 100)];
+    let centre = world.monster(target).expect("it is there to be hit");
+    let Some(area) = skill.area.filter(|_| centre.hp > 0) else {
+        return reached;
+    };
+    let session = world.player(uid).expect("an attacker is a player").session;
+    let around = world.monsters().filter(|(other, m)| {
+        let (a, b) = (centre.position, m.position);
+        let near = CHARACTER_RADIUS + area.radius + m.data.radius;
+        *other != target
+            && m.hp > 0
+            && distance(a, b).hypot(b.y - a.y) <= near
+            && world.knows(session, *other)
+    });
+    let mut share = 100;
+    for (other, _) in around.take(area.others) {
+        share = share * area.share / 100;
+        reached.push((other, share));
+    }
+    reached
+}
+
+/// The hits of `uid` with `skill` on `target` and those around it
+/// ([`reached`]), and what each loses by them ([`strike`]).
 fn hits(
     world: &mut World,
     uid: u32,
     target: u32,
     skill: &AttackSkill,
     imbue: Option<Imbue>,
-) -> (DamageContent, u32) {
+) -> (DamageContent, Vec<(u32, u32)>) {
+    let (mut entities, mut dealt) = (Vec::new(), Vec::new());
+    for (target, share) in reached(world, uid, target, skill) {
+        let (hits, lost) = strike(world, uid, target, share, skill, imbue);
+        entities.push(PerEntityDamage { target, hits });
+        dealt.push((target, lost));
+    }
+    let instance_count = skill.hits;
+    let damage = DamageContent {
+        instance_count,
+        entities,
+    };
+    (damage, dealt)
+}
+
+/// The hits of `uid` with `skill` on `target`, which takes `share` percent of
+/// their damage ([`damage::roll`]), and what they deal together, under the imbue
+/// that runs or else `imbue`, the one the cast began under
+/// [F OpenVSRO, e404152d5].
+fn strike(
+    world: &mut World,
+    uid: u32,
+    target: u32,
+    share: u32,
+    skill: &AttackSkill,
+    imbue: Option<Imbue>,
+) -> (Vec<SkillPartDamage>, u32) {
     let player = world.player(uid).expect("an attacker is a player");
     let berserk = world.body_state(uid) == BODY_STATE_BERSERK;
     let boosts = world.boosts(uid);
@@ -667,22 +722,19 @@ fn hits(
         &blow,
         added.as_ref(),
         skill,
+        share,
         &mut hp,
         &mut dice,
         world.chance(),
     );
     fighter(world, uid).dice.insert(skill.cast.skill, dice);
     world.monster_mut(target).expect("it was hit").hp = hp;
-    let damage = DamageContent {
-        instance_count: skill.hits,
-        entities: vec![PerEntityDamage { target, hits }],
-    };
-    let struck = Hits::from(&damage).struck;
+    let struck = hits.iter().filter(|hit| hit.value().is_some()).count() as u32;
     let imbue = imbue.map(|imbue| imbue.skill);
     for skill in imbue.into_iter().chain([skill.cast.skill]) {
         ailment::bring(world, uid, target, skill, struck);
     }
-    (damage, dealt)
+    (hits, dealt)
 }
 
 /// Who has monster `uid` selected is told its HP and its states after `source`
@@ -719,13 +771,13 @@ pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
     }
 }
 
-/// After `uid`'s hits `dealt` damage to `target`: `uid` is in a fight, the
-/// damage is told ([`lost`]), and `uid` pays the MP of `skill`
+/// After `uid`'s hits `dealt` each of these monsters its damage: `uid` is in a
+/// fight, the damage is told ([`lost`]), and `uid` pays the MP of `skill` once
 /// ([`casting::pay`]).
-fn landed(world: &mut World, uid: u32, target: u32, skill: &AttackSkill, dealt: u32) {
+fn landed(world: &mut World, uid: u32, skill: &AttackSkill, dealt: &[(u32, u32)]) {
     stance::engage(world, uid);
-    if dealt > 0 {
-        lost(world, uid, target, dealt, BARS_SOURCE_DAMAGE);
+    for &(target, damage) in dealt.iter().filter(|(_, damage)| *damage > 0) {
+        lost(world, uid, target, damage, BARS_SOURCE_DAMAGE);
     }
     casting::pay(world, uid, &skill.cast);
 }

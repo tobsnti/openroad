@@ -175,11 +175,13 @@ pub(crate) struct Dice {
 /// two-hit swings that killed with the first) [V capture, peer vSRO]. A hit
 /// the target blocks is arm 2 alone and takes nothing off [V original server].
 /// The part of an `imbue` goes with its hit: a block stops both, and one amount
-/// tells both, 1 at least [F OpenVSRO, e404152d5].
+/// tells both, of which the target takes `share` percent, 1 at least
+/// [F OpenVSRO, e404152d5].
 pub(crate) fn roll(
     (h, guard): &(Hitter, Guard),
     imbue: Option<&(Hitter, Guard)>,
     skill: &AttackSkill,
+    share: u32,
     hp: &mut u32,
     dice: &mut Dice,
     rng: &mut Rng,
@@ -210,7 +212,7 @@ pub(crate) fn roll(
         if let Some((h, guard)) = imbue {
             amount += hit(h, guard, false, rng) * u32::from(skill.imbued) / 100;
         }
-        let amount = amount.max(1);
+        let amount = (amount * share / 100).max(1);
         *hp = hp.saturating_sub(amount);
         dealt += amount;
         let mut kind = if critical {
@@ -530,7 +532,16 @@ mod tests {
                 let part = (part, monster_guard(&monster(g.4), &imbue));
                 let hit = |_| {
                     let (mut hp, mut dice) = (u32::MAX, Dice::default());
-                    roll(&blow, Some(&part), &spear, &mut hp, &mut dice, &mut rng).1
+                    roll(
+                        &blow,
+                        Some(&part),
+                        &spear,
+                        100,
+                        &mut hp,
+                        &mut dice,
+                        &mut rng,
+                    )
+                    .1
                 };
                 (0..50_000).map(hit).collect::<Vec<_>>()
             });
