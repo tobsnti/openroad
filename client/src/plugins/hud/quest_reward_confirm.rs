@@ -232,11 +232,12 @@ pub fn sync_quest_reward_confirm(
                         BG_A_RECT,
                         format!("{ART}ifcommon/bg_tile/com_bg_tile_a.ddj"),
                     ));
-                    plate.spawn((
-                        plate_node(BLACK_RECT),
-                        BackgroundColor(Color::BLACK),
-                        Pickable::IGNORE,
-                    ));
+                    crate::plugins::hud::game_window::spawn_blacksquare(
+                        plate,
+                        &asset_server,
+                        BLACK_RECT,
+                        hud_scale(),
+                    );
                     plate.spawn(img(
                         BG_B_RECT,
                         format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj"),
