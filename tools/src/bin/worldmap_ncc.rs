@@ -32,13 +32,13 @@ use bevy::asset::io::AssetReader;
 use bevy_pk2::prelude::Archive;
 use clap::{App, Arg};
 use client::assets::ddj::{ddj_dds_payload, dds_to_rgba8};
-use client::assets::textdata::decode::decode_textdata;
 use client::assets::textdata::worldmap::{WorldMapTable, DU_PER_REGION};
 use futures_lite::future::block_on;
 use futures_lite::io::AsyncReadExt;
 use image::imageops::FilterType;
 use image::RgbImage;
 use serde_json::{json, Value};
+use sro_textdata::decode_textdata;
 
 /// Entry points inside Media.pk2 (the client loads the same two through
 /// `media://`, see `client/src/plugins/textdata.rs`).

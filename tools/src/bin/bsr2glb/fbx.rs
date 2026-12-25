@@ -29,7 +29,7 @@ use fbxcel::low::v7400::ArrayAttributeEncoding;
 use fbxcel::low::FbxVersion;
 use fbxcel::writer::v7400::binary::{AttributesWriter, FbxFooter, Writer};
 
-use client::assets::ban::AnimationType;
+use sro_formats::ban::AnimationType;
 
 use crate::bundle::ResourceBundle;
 use crate::gltf::{inverse_bind_matrices, resolve_joint_weights, safe_normalize};
