@@ -17,8 +17,8 @@ const HERB: u32 = 5;
 /// hand lost 10 points, the one in slot 13 is broken, and in 14 is a herb.
 fn at_the_smith(gold: u64) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
-    for id in [2003, 2005] {
-        refdata.add_characters(&npc_row(id, "0", "xxx")).unwrap();
+    for (id, name) in [(2003, "NPC_CH_SMITH"), (2005, "NPC_CH_POTION")] {
+        refdata.add_characters(&npc_row(id, name, "xxx")).unwrap();
         let place = format!("{id}\t25000\t990.0\t0.0\t1419.0\r\n");
         refdata.add_npcs(&place).unwrap();
     }

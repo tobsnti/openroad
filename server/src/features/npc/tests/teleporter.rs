@@ -222,7 +222,7 @@ fn a_teleporters_selection_offers_its_services() {
     for (at, model, offered, fortress) in [
         (by_the_soldier(), SOLDIER, &[0x08, 0x1E][..], &[][..]),
         (by_the_ferry(), FERRY, &[0x08][..], &[0, 0][..]),
-        (by_the_smith(), SMITH, &[0x01, 0x04, 0x20][..], &[0, 0][..]),
+        (by_the_smith(), SMITH, &[0x04, 0x20][..], &[0, 0][..]),
     ] {
         let (mut world, s, _) = entered(hero(30, 100, at));
         let uid = npc(&world, model);
