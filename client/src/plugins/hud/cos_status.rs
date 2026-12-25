@@ -106,6 +106,7 @@ pub fn spawn_cos_status(mut commands: Commands, cam_query: Query<Entity, With<Ca
                 row_gap: Val::Px(SLOT_GAP * s),
                 ..default()
             },
+            Pickable::IGNORE,
             GlobalZIndex(40),
             Visibility::default(),
             UiTargetCamera(camera),
