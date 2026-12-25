@@ -81,12 +81,13 @@ fn a_circle_hits_those_around_the_target_for_less_and_less() {
     }
 }
 
-/// A line hits who stands on it at any height, the one behind Hero too: past the
-/// bodies it ends after the 6 units that the skill reaches, or at the target, 10
-/// units away.
+/// A circle around Hero hits who stands near Hero. A line hits who stands on it
+/// at any height, the one behind Hero too: past the bodies it ends after the 6
+/// units that the skill reaches, or at the target, 10 units away.
 #[test]
-fn a_line_hits_those_on_it() {
+fn the_other_shapes_hit_those_in_them() {
     for (efr, places) in [
+        ("1 1 10 0 35 24", [0, 5, 6, 7]),
         ("1 3 10 0 35 24", [0, 3, 6, 7]),
         ("1 4 8 0 35 24", [0, 3, 5, 6]),
     ] {
