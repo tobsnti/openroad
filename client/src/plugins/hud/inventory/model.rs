@@ -424,7 +424,7 @@ pub fn on_inventory_operation_response(
                 _,
             ) => {}
             // A trade moves nothing until it completes; the offer itself is
-            // `hud::exchange`'s, which does not stage anything yet (#36).
+            // `hud::exchange`'s.
             (
                 Some(
                     InventoryOperationResult::InventoryToExchange { .. }

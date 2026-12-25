@@ -31,6 +31,7 @@ use packets::agent::character_data::{InventoryItem, ItemTypeData};
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::death::PlayerDeath;
+use super::exchange::model::ExchangeState;
 use super::inventory::drop_item::DropConfirm;
 use super::inventory::model::InventoryState;
 use super::quest_reward::QuestRewardState;
@@ -46,6 +47,7 @@ use crate::assets::dof::DofAsset;
 use crate::assets::resinfo::interface_text::{InterfaceText, InterfaceTextAsset};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
+use crate::net::connection::{AgentConnection, SilkroadConnection};
 use crate::plugins::combat::{AttackOrder, DamagePopup, LocalAttackLanded, PickupOrder};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, CosStatus, RiderState};
@@ -143,6 +145,8 @@ pub(super) fn hud_app() -> App {
     // `hud::scale`'s test asserts on the process-global HUD scale. An invalid
     // value is refused by `set_hud_scale`, so these tests never write it.
     config.hud.hud_scale = 0.0;
+    // a test writes no files
+    config.network_settings.packet_dump = false;
 
     let mut app = App::new();
     // the DefaultPlugins members the HUD reaches, minus window and renderer
@@ -418,6 +422,10 @@ fn a_right_click_on_the_ui_leaves_the_popups_to_the_ui() {
     }
 }
 
+/// Opcode and body of every frame the HUD sent.
+#[derive(Resource, Default)]
+struct Sent(Vec<(u16, Vec<u8>)>);
+
 /// An item let go goes to the window under the pointer, or back to the bag if that window
 /// does not take it. Only over the world does the game ask to throw it away.
 #[test]
@@ -425,15 +433,27 @@ fn an_item_let_go_goes_to_what_is_under_the_pointer() {
     for (under, want) in [
         (
             Some("Stall Window"),
-            (Some(StockTarget::Inventory(13)), None),
+            (Some(StockTarget::Inventory(13)), None, None),
         ),
-        (Some("Minimap"), (None, None)),
-        (None, (None, Some(13))),
+        (Some("Exchange Window"), (None, None, Some(vec![4, 13]))),
+        (Some("Minimap"), (None, None, None)),
+        (None, (None, Some(13), None)),
     ] {
         let mut app = hud_app();
         // PickingPlugin
         app.add_systems(PreUpdate, update_is_hovered);
+        // off the queue before `PostUpdate` writes it to the socket
+        app.init_resource::<Sent>().add_systems(
+            SpawnScene,
+            |connections: Query<&SilkroadConnection>, mut sent: ResMut<Sent>| {
+                let queued = connections.iter().flat_map(SilkroadConnection::queued);
+                sent.0.extend(queued);
+            },
+        );
+        let (connection, _peer) = SilkroadConnection::loopback();
         let world = app.world_mut();
+        world.spawn((connection, AgentConnection));
+        world.resource_mut::<ExchangeState>().session = Some(default());
         *world.resource_mut::<StallState>() = StallState {
             open: true,
             owner: true,
@@ -480,10 +500,13 @@ fn an_item_let_go_goes_to_what_is_under_the_pointer() {
         let world = app.world();
         let price = world.resource::<StockModal>().prompt.as_ref();
         let throw = world.resource::<DropConfirm>().prompt.as_ref();
+        let mut sent = world.resource::<Sent>().0.iter();
+        let moved = sent.find(|(opcode, _)| *opcode == 0x7034);
         assert_eq!(
             (
                 price.map(|asked| asked.target),
-                throw.map(|asked| asked.slot)
+                throw.map(|asked| asked.slot),
+                moved.map(|(_, body)| body.clone()),
             ),
             want,
             "let go over {under:?}"

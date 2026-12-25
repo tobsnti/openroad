@@ -50,11 +50,13 @@ use packets::agent::exchange::{
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::exchange::carry::on_offered_press;
 use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::ui::format_thousands;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::storage::ui::{GoldModal, GoldTarget};
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -199,9 +201,7 @@ impl ExchangeSide {
 
 #[derive(Component)]
 pub struct ExchangeSlotCell {
-    #[allow(dead_code)]
-    pub side: ExchangeSide,
-    #[allow(dead_code)]
+    /// The number in the offer of the item it shows.
     pub index: usize,
 }
 
@@ -291,13 +291,14 @@ pub fn sync_exchange_window(
             Name::from("Exchange Body"),
         ))
         .with_children(|body| {
+            let own_items = session.own_items.iter().map(|own| &own.item).collect();
             for (side, items, gold) in [
                 (
                     ExchangeSide::Partner,
-                    &session.partner_items,
+                    session.partner_items.iter().collect(),
                     session.partner_gold,
                 ),
-                (ExchangeSide::Own, &session.own_items, session.own_gold),
+                (ExchangeSide::Own, own_items, session.own_gold),
             ] {
                 spawn_pane(
                     body,
@@ -432,7 +433,7 @@ fn spawn_pane(
     text_font: &impl Fn(f32) -> TextFont,
     session: &ExchangeSession,
     side: ExchangeSide,
-    items: &[InventoryItem],
+    items: Vec<&InventoryItem>,
     gold: u64,
     s: f32,
 ) {
@@ -465,17 +466,18 @@ fn spawn_pane(
     // slots at their exact vanilla rects, over the lattice chrome
     for index in 0..(SLOT_COLS * SLOT_ROWS) {
         let mut cell = body.spawn((
-            ExchangeSlotCell { side, index },
+            ExchangeSlotCell { index },
             Hovered::default(),
             abs_node(slot_rect(side, index), s),
             // the vanilla control id, so the two panes stay tellable apart in
             // an entity inspector
             Name::from(format!("Exchange Slot {}", side.slot_id(index))),
         ));
-        // The staged list is add-ordered, not slot-indexed: the partner's
-        // 0x308C carries each record's *inventory* slot, which says nothing
-        // about which exchange cell it occupies. So fill left to right.
-        let Some(item) = items.get(index) else {
+        if !partner {
+            cell.observe(on_offered_press);
+        }
+        // in the cell of its number in the offer
+        let Some(item) = items.iter().find(|item| usize::from(item.slot) == index) else {
             continue;
         };
         let Some(icon) = item_data
@@ -564,22 +566,28 @@ fn spawn_pane(
     ));
     // The partner's money control is a CIFStatic wearing the *disabled* art
     // (`:612`), not a button — you can never edit the other side's gold.
-    // Ours is a real CIFButton (`:593`), but staging rides 0x7034 sub-op 13,
-    // which is not wired yet (#36), so it is drawn disabled until it is.
-    let own_editable = !partner && session.gold_editable();
-    body.spawn((
+    // Ours is a real CIFButton (`:593`), until we lock our offer.
+    let editable = !partner && session.offer_open();
+    let money_art = asset_server.load(if editable {
+        MONEY_BTN_DDJ
+    } else {
+        MONEY_BTN_DISABLED_DDJ
+    });
+    let mut money = body.spawn((
         abs_node(money_btn, s),
         ImageNode {
-            image: asset_server.load(if own_editable {
-                MONEY_BTN_DDJ
-            } else {
-                MONEY_BTN_DISABLED_DDJ
-            }),
+            image: money_art,
             image_mode: NodeImageMode::Stretch,
             ..default()
         },
-        Pickable::IGNORE,
     ));
+    if editable {
+        money
+            .insert((Button, Hovered::default()))
+            .observe(on_money_button);
+    } else {
+        money.insert(Pickable::IGNORE);
+    }
     body.spawn((
         abs_node((money_box.0, money_box.1, EXC_BOX_W, EXC_BOX_H), s),
         ImageNode {
@@ -766,6 +774,10 @@ fn on_action_button(_: On<Activate>, state: Res<ExchangeState>, out: NetOut) {
     } else if session.can_approve() {
         out.send(ExchangeApproveRequest);
     }
+}
+
+fn on_money_button(_: On<Activate>, mut modal: ResMut<GoldModal>) {
+    modal.open_for(GoldTarget::Exchange);
 }
 
 /// Cancel and the title bar's X both back out of the trade. Neither clears the

@@ -19,7 +19,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle};
 use bevy::ui::UiTargetCamera;
-use bevy::ui_widgets::{Activate, Button, TextInput};
+use bevy::ui_widgets::{Activate, Button, SelectAllOnFocus, TextInput};
 
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::prelude::{
@@ -30,6 +30,8 @@ use packets::agent::prelude::{
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
+use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
+use crate::plugins::hud::exchange::offer;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::guild_storage::model::GuildStorageState;
 use crate::plugins::hud::inventory::model::InventoryState;
@@ -148,17 +150,18 @@ pub struct StorageCarryData {
 #[require(Carried)]
 pub struct StorageGhost;
 
-/// Which warehouse the gold popup is acting on.
+/// Which window the gold popup is acting for.
 ///
-/// One popup, two targets, rather than a second copy for the guild window:
-/// the two differ only in which state holds the stored total and which pair of
-/// `0x7034` ops the buttons send (11/12 against 32/33). A second
-/// implementation would be the same 165 lines of layout twice.
+/// One popup rather than a copy per window: the two warehouses differ only in
+/// which state holds the stored total and which pair of `0x7034` ops the
+/// buttons send (11/12 against 32/33), and a trade has one op, 13.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GoldTarget {
     #[default]
     Storage,
     GuildStorage,
+    /// Our side of a trade.
+    Exchange,
 }
 
 /// The gold deposit/withdraw popup behind the money button.
@@ -169,7 +172,7 @@ pub struct GoldModal {
 }
 
 impl GoldModal {
-    /// Open the popup for one warehouse. The target is set together with the
+    /// Open the popup for one window. The target is set together with the
     /// flag so a popup can never be open against the window that did not ask
     /// for it.
     pub fn open_for(&mut self, target: GoldTarget) {
@@ -192,6 +195,8 @@ pub struct GoldAmountInput;
 enum GoldModalButton {
     Deposit,
     Withdraw,
+    /// All the gold we offer in a trade.
+    Offer,
     Cancel,
 }
 
@@ -880,9 +885,26 @@ pub fn sync_gold_modal(
     };
     amount.0 = 0;
     let player_gold = inventories.single().map(|inv| inv.gold).unwrap_or(0);
-    let stored_gold = match modal.target {
-        GoldTarget::Storage => state.items.gold,
-        GoldTarget::GuildStorage => guild.items.gold,
+    let stored = match modal.target {
+        GoldTarget::Storage => Some(("Storage", state.items.gold)),
+        GoldTarget::GuildStorage => Some(("Guild", guild.items.gold)),
+        GoldTarget::Exchange => None,
+    };
+    // the trade's box is the original's: one amount, "1" to type over
+    let (caption, initial): (_, &str) = match modal.target {
+        GoldTarget::Exchange => (("UIIT_STT_AMOUNT_MONEY", "Amount"), "1"),
+        _ => (("UIIT_STT_DEPOSITMONEY", "Deposit Amount"), ""),
+    };
+    let buttons: &[_] = match modal.target {
+        GoldTarget::Exchange => &[
+            (GoldModalButton::Offer, "UIIT_CTL_CONFIRM", "Confirm", 47.0),
+            (GoldModalButton::Cancel, "UIIT_CTL_CANCEL", "Cancel", 123.0),
+        ],
+        _ => &[
+            (GoldModalButton::Deposit, "UIIT_STT_DEPOSIT", "Store", 10.0),
+            (GoldModalButton::Withdraw, "UIIT_STT_WITHDRAW", "Take", 85.0),
+            (GoldModalButton::Cancel, "UIIT_CTL_CANCEL", "Cancel", 160.0),
+        ],
     };
     let s = hud_scale();
     let text_font = |size: f32| TextFont {
@@ -901,7 +923,7 @@ pub fn sync_gold_modal(
     commands
         .spawn((
             GoldModalRoot,
-            Name::from("Storage Gold Modal"),
+            Name::from("Gold Modal"),
             Node {
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.0),
@@ -931,31 +953,23 @@ pub fn sync_gold_modal(
                 ))
                 .with_children(|panel| {
                     panel.spawn((
-                        Text::new(
-                            ui_strings
-                                .get_or("UIIT_STT_DEPOSITMONEY", "Deposit Amount")
-                                .to_string(),
-                        ),
+                        Text::new(ui_strings.get_or(caption.0, caption.1).to_string()),
                         text_font(8.5),
                         TextColor(NAME_COLOR),
                         TextLayout::justify(Justify::Center),
                         abs_node((0.0, 10.0, 240.0, 14.0), s),
                         Pickable::IGNORE,
                     ));
-                    panel.spawn((
-                        Text::new(format!(
-                            "Inventory: {player_gold}   {}: {stored_gold}",
-                            match modal.target {
-                                GoldTarget::Storage => "Storage",
-                                GoldTarget::GuildStorage => "Guild",
-                            }
-                        )),
-                        text_font(7.5),
-                        TextColor(PRICE_COLOR),
-                        TextLayout::justify(Justify::Center),
-                        abs_node((0.0, 28.0, 240.0, 12.0), s),
-                        Pickable::IGNORE,
-                    ));
+                    if let Some((place, gold)) = stored {
+                        panel.spawn((
+                            Text::new(format!("Inventory: {player_gold}   {place}: {gold}")),
+                            text_font(7.5),
+                            TextColor(PRICE_COLOR),
+                            TextLayout::justify(Justify::Center),
+                            abs_node((0.0, 28.0, 240.0, 12.0), s),
+                            Pickable::IGNORE,
+                        ));
+                    }
                     let mut input_box = abs_node((60.0, 44.0, 120.0, 18.0), s);
                     input_box.padding = UiRect::top(Val::Px(2.0 * s));
                     input_entity = Some(
@@ -963,11 +977,12 @@ pub fn sync_gold_modal(
                             .spawn((
                                 GoldAmountInput,
                                 TextInput,
+                                SelectAllOnFocus,
                                 EditableText {
                                     visible_lines: Some(1.0),
                                     allow_newlines: false,
                                     max_characters: Some(12),
-                                    ..default()
+                                    ..EditableText::new(initial)
                                 },
                                 EditableTextFilter::new(|c: char| c.is_ascii_digit()),
                                 input_box,
@@ -982,11 +997,7 @@ pub fn sync_gold_modal(
                             ))
                             .id(),
                     );
-                    for (button, key, fallback, x) in [
-                        (GoldModalButton::Deposit, "UIIT_STT_DEPOSIT", "Store", 10.0),
-                        (GoldModalButton::Withdraw, "UIIT_STT_WITHDRAW", "Take", 85.0),
-                        (GoldModalButton::Cancel, "UIIT_CTL_CANCEL", "Cancel", 160.0),
-                    ] {
+                    for &(button, key, fallback, x) in buttons {
                         panel
                             .spawn((
                                 button,
@@ -1055,6 +1066,7 @@ fn on_gold_modal_button(
     buttons: Query<&GoldModalButton>,
     state: Res<StorageState>,
     guild: Res<GuildStorageState>,
+    exchange: Res<ExchangeState>,
     inventories: Query<&Inventory, With<Player>>,
     out: NetOut,
     amount: Res<GoldAmount>,
@@ -1064,7 +1076,15 @@ fn on_gold_modal_button(
     let Ok(button) = buttons.get(activate.entity) else {
         return;
     };
-    if matches!(button, GoldModalButton::Cancel) {
+    let player_gold = inventories.single().map(|inv| inv.gold).unwrap_or(0);
+    if matches!(button, GoldModalButton::Offer) {
+        let session = exchange.session.as_ref();
+        let request = session.and_then(|session| offer::gold(session, amount.0, player_gold));
+        if let Some(request) = request {
+            out.send(request);
+        }
+    }
+    if matches!(button, GoldModalButton::Offer | GoldModalButton::Cancel) {
         modal.open = false;
         return;
     }
@@ -1073,12 +1093,12 @@ fn on_gold_modal_button(
     let (has_session, stored_gold) = match modal.target {
         GoldTarget::Storage => (state.session.is_some(), state.items.gold),
         GoldTarget::GuildStorage => (guild.session.is_some(), guild.items.gold),
+        GoldTarget::Exchange => return,
     };
     if !has_session {
         modal.open = false;
         return;
     }
-    let player_gold = inventories.single().map(|inv| inv.gold).unwrap_or(0);
     let (amount, request) = match (button, modal.target) {
         (GoldModalButton::Deposit, GoldTarget::Storage) => {
             let amount = amount.0.min(player_gold);
@@ -1114,7 +1134,7 @@ fn on_gold_modal_button(
                 InventoryOperationRequest::GuildStorageGoldToInventory { amount },
             )
         }
-        (GoldModalButton::Cancel, _) => unreachable!(),
+        (GoldModalButton::Offer | GoldModalButton::Cancel, _) | (_, GoldTarget::Exchange) => return,
     };
     if amount == 0 {
         info!("storage: gold amount is 0, nothing to send");
@@ -1129,21 +1149,24 @@ fn on_gold_modal_button(
     if out.send(request) && modal.target == GoldTarget::Storage {
         pending.0 = Some(match button {
             GoldModalButton::Deposit => StorageOp::GoldDeposit,
-            GoldModalButton::Withdraw => StorageOp::GoldWithdraw,
-            GoldModalButton::Cancel => unreachable!(),
+            _ => StorageOp::GoldWithdraw,
         });
     }
 }
 
-/// The gold popup goes with the window that asked for it.
+/// The gold popup goes with the window that asked for it, and with the lock of
+/// our offer.
 pub fn close_gold_modal_with_its_window(
     state: Res<StorageState>,
     guild: Res<GuildStorageState>,
+    exchange: Res<ExchangeState>,
     mut modal: ResMut<GoldModal>,
 ) {
+    let trade = exchange.session.as_ref();
     let asked = match modal.target {
         GoldTarget::Storage => state.session.is_some(),
         GoldTarget::GuildStorage => guild.session.is_some(),
+        GoldTarget::Exchange => trade.is_some_and(ExchangeSession::offer_open),
     };
     if modal.open && !asked {
         modal.open = false;
@@ -1228,11 +1251,19 @@ mod test {
             title: String::new(),
         };
         let guild = GuildStorageSession { npc, npc_id };
-        for (target, storage, guild, stays) in [
-            (GoldTarget::Storage, Some(storage.clone()), None, true),
-            (GoldTarget::Storage, None, Some(guild.clone()), false),
-            (GoldTarget::GuildStorage, None, Some(guild), true),
-            (GoldTarget::GuildStorage, Some(storage), None, false),
+        let trade = |own_confirmed| ExchangeSession {
+            own_confirmed,
+            ..default()
+        };
+        let (at_storage, at_guild) = (Some(storage), Some(guild));
+        for (target, storage, guild, trade, stays) in [
+            (GoldTarget::Storage, at_storage.clone(), None, None, true),
+            (GoldTarget::Storage, None, at_guild.clone(), None, false),
+            (GoldTarget::GuildStorage, None, at_guild, None, true),
+            (GoldTarget::GuildStorage, at_storage, None, None, false),
+            (GoldTarget::Exchange, None, None, Some(trade(false)), true),
+            (GoldTarget::Exchange, None, None, Some(trade(true)), false),
+            (GoldTarget::Exchange, None, None, None, false),
         ] {
             let mut world = World::new();
             world.insert_resource(StorageState {
@@ -1243,6 +1274,7 @@ mod test {
                 session: guild,
                 ..default()
             });
+            world.insert_resource(ExchangeState { session: trade });
             world.insert_resource(GoldModal { open: true, target });
             world
                 .run_system_once(close_gold_modal_with_its_window)
