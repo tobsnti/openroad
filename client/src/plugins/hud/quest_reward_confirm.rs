@@ -50,12 +50,12 @@ const PLATE: (f32, f32) = (379.0, 250.0);
 const PLATE_ART: &str = "media://interface/messagebox/msgbox2_window_";
 const ART: &str = "media://interface/";
 
-/// idx 1, id 2 — `com_bg_tile_a.ddj` over the plate's interior.
-const BG_A_RECT: (f32, f32, f32, f32) = (16.0, 40.0, 348.0, 196.0);
+/// idx 1, id 2 — `com_bg_tile_b.ddj` over the plate's interior.
+const BG_B_RECT: (f32, f32, f32, f32) = (16.0, 40.0, 348.0, 196.0);
 /// idx 5, id 23 — the `com_blacksquare_` well behind the slot strip.
 const BLACK_RECT: (f32, f32, f32, f32) = (58.0, 72.0, 271.0, 60.0);
-/// idx 6, id 25 — `com_bg_tile_b.ddj` inside that well.
-const BG_B_RECT: (f32, f32, f32, f32) = (60.0, 75.0, 262.0, 53.0);
+/// idx 6, id 25 — `com_bg_tile_a.ddj` inside that well.
+const BG_A_RECT: (f32, f32, f32, f32) = (60.0, 75.0, 262.0, 53.0);
 /// idx 2, id 52 — the body line, `UIIT_STT_QUESTREWARD_MSG02`.
 const BODY_RECT: (f32, f32, f32, f32) = (17.0, 152.0, 344.0, 16.0);
 /// idx 3/4, ids 7/8 — `com_button.ddj`, authored at its own art size 76x24.
@@ -228,17 +228,18 @@ pub fn sync_quest_reward_confirm(
                     }
 
                     plate.spawn(img(
-                        BG_A_RECT,
-                        format!("{ART}ifcommon/bg_tile/com_bg_tile_a.ddj"),
-                    ));
-                    plate.spawn((
-                        plate_node(BLACK_RECT),
-                        BackgroundColor(Color::BLACK),
-                        Pickable::IGNORE,
-                    ));
-                    plate.spawn(img(
                         BG_B_RECT,
                         format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj"),
+                    ));
+                    crate::plugins::hud::game_window::spawn_blacksquare(
+                        plate,
+                        &asset_server,
+                        BLACK_RECT,
+                        hud_scale(),
+                    );
+                    plate.spawn(img(
+                        BG_A_RECT,
+                        format!("{ART}ifcommon/bg_tile/com_bg_tile_a.ddj"),
                     ));
 
                     // the five mirror frames and their slots
@@ -406,9 +407,9 @@ mod test {
     #[test]
     fn every_transcribed_rect_fits_the_plate() {
         let mut rects = vec![
-            BG_A_RECT,
-            BLACK_RECT,
             BG_B_RECT,
+            BLACK_RECT,
+            BG_A_RECT,
             BODY_RECT,
             CONFIRM_RECT,
             CANCEL_RECT,
@@ -431,11 +432,11 @@ mod test {
     /// recorded there as an authored overshoot, not corrected here).
     #[test]
     fn the_background_tile_is_the_authored_rect() {
-        assert_eq!(BG_A_RECT, (16.0, 40.0, 348.0, 196.0));
-        assert_eq!((BG_A_RECT.0, BG_A_RECT.1), (MODAL_SIDE, MODAL_TOP));
+        assert_eq!(BG_B_RECT, (16.0, 40.0, 348.0, 196.0));
+        assert_eq!((BG_B_RECT.0, BG_B_RECT.1), (MODAL_SIDE, MODAL_TOP));
         let predicted = crate::plugins::hud::modal_dialog::modal_interior(PLATE.0, PLATE.1);
         assert_eq!(
-            (BG_A_RECT.2 - predicted.2, BG_A_RECT.3 - predicted.3),
+            (BG_B_RECT.2 - predicted.2, BG_B_RECT.3 - predicted.3),
             (1.0, 2.0)
         );
     }

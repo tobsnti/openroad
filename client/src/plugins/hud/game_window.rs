@@ -9,6 +9,9 @@
 //! container (for the caller's actual UI) and the close button (for the
 //! caller's close behavior via an `Activate` observer).
 //!
+//! `spawn_blacksquare` is the other frame many windows share: the thin trim
+//! around a plate of the content.
+//!
 //! Frame geometry (measured off the decoded textures): all pieces are fully
 //! opaque; corners/sides are 40px wide, the top strip is 68px tall and
 //! carries the integrated title band (dark bar between gold trim lines at
@@ -26,7 +29,7 @@
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::UiTargetCamera;
+use bevy::ui::{UiTargetCamera, UiTransform};
 use bevy::ui_widgets::Button;
 pub use sro_ui::node::{abs_node, scaled};
 
@@ -60,6 +63,10 @@ pub const CONTENT_TOP: f32 = FRAME_VIS_TOP + CHROME_PAD;
 /// piece before adding a family here.
 const CHROME_DIR: &str = "media://interface/frame/mframe_wnd_";
 pub const BG_TILE_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_d.ddj";
+
+/// The six pieces of the `com_blacksquare_` trim are 4x4 each.
+pub const BLACKSQUARE_PIECE: f32 = 4.0;
+const BLACKSQUARE_DIR: &str = "media://interface/ifcommon/com_blacksquare_";
 
 /// The per-window parts of the shell that the data does **not** hold constant.
 ///
@@ -137,6 +144,24 @@ fn edge_image_mode(piece: &str, s: f32) -> NodeImageMode {
         },
         _ => NodeImageMode::Stretch,
     }
+}
+
+/// One piece of a frame over `rect`.
+fn art_piece(
+    image: Handle<Image>,
+    image_mode: NodeImageMode,
+    rect: (f32, f32, f32, f32),
+    s: f32,
+) -> impl Bundle {
+    (
+        abs_node(rect, s),
+        ImageNode {
+            image,
+            image_mode,
+            ..default()
+        },
+        Pickable::IGNORE,
+    )
 }
 
 /// Outer window size (window units) wrapping a content area.
@@ -359,15 +384,7 @@ pub fn spawn_game_window_with(
             ((window_w - sw, window_h - bh, sw, bh), "right_down"),
         ];
         for (rect, name) in edges {
-            window.spawn((
-                abs_node(rect, s),
-                ImageNode {
-                    image: piece(name),
-                    image_mode: edge_image_mode(name, s),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
+            window.spawn(art_piece(piece(name), edge_image_mode(name, s), rect, s));
         }
 
         // interior bg tiling on top of the ring's flat black, out to the
@@ -520,6 +537,38 @@ pub fn spawn_game_window_with(
         root,
         content: content.expect("content spawned"),
         close_button,
+    }
+}
+
+/// The trim of a `com_blacksquare_` plate over `rect`. The art has no pieces for
+/// the top and the bottom: they are the left and the right side, a quarter turned
+/// [F OpenVSRO, e404152d5].
+pub fn spawn_blacksquare(
+    parent: &mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    (x, y, w, h): (f32, f32, f32, f32),
+    s: f32,
+) {
+    let p = BLACKSQUARE_PIECE;
+    let piece = |rect, name: &str| {
+        let art = asset_server.load(format!("{BLACKSQUARE_DIR}{name}.ddj"));
+        art_piece(art, NodeImageMode::Stretch, rect, s)
+    };
+    for (edge, name) in [(y, "left_side"), (y + h - p, "right_side")] {
+        // The node turns about its middle.
+        let upright = (x + (w - p) / 2.0, edge + (p - w) / 2.0, p, w);
+        let turned = UiTransform::from_rotation(Rot2::FRAC_PI_2);
+        parent.spawn((piece(upright, name), turned));
+    }
+    for (rect, name) in [
+        ((x, y + p, p, h - 2.0 * p), "left_side"),
+        ((x + w - p, y + p, p, h - 2.0 * p), "right_side"),
+        ((x, y, p, p), "left_up"),
+        ((x + w - p, y, p, p), "right_up"),
+        ((x, y + h - p, p, p), "left_down"),
+        ((x + w - p, y + h - p, p, p), "right_down"),
+    ] {
+        parent.spawn(piece(rect, name));
     }
 }
 
