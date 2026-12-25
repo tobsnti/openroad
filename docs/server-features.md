@@ -391,10 +391,10 @@ where its rider is.
 before a wall. A monster asks once, when it sets out: who sees it is told where it wants to go
 (0xB021) and, if a wall stops it, where it stands then (0xB023).
 
-The server reads the ground at its start from the user's `Data.pk2`, for the regions with
-nests and those next to them. It finds the archive and its key as the client does, in
-`SRO_PK2_PATH`, `SRO_PK2_KEY` and `SRO_PK2_SALT`. Without `SRO_PK2_PATH`, and in a dungeon,
-no ground is known: every way is free then and keeps its height.
+The server reads the ground at its start from the user's `Data.pk2`, for the regions in
+`refregion.txt`: nobody gets into another one. It finds the archive and its key as the client
+does, in `SRO_PK2_PATH`, `SRO_PK2_KEY` and `SRO_PK2_SALT`. Without `SRO_PK2_PATH`, and in a
+dungeon, no ground is known: every way is free then and keeps its height.
 
 A test lays its own ground with `Ground::flat`.
 

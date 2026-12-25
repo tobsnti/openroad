@@ -316,8 +316,8 @@ fn the_step_among_the_users_monsters_stays_within_its_budget() {
     let textdata = std::env::var("OPENROAD_TEXTDATA_DIR").expect("OPENROAD_TEXTDATA_DIR");
     let mut refdata = RefData::load(Path::new(&textdata)).expect("the textdata loads");
     if let Ok(folder) = std::env::var("SRO_PK2_PATH") {
-        let regions = refdata.nests.iter().map(|nest| nest.position.region);
-        refdata.ground = Ground::read(Path::new(&folder), regions).expect("the ground loads");
+        let ground = Ground::read(Path::new(&folder), &refdata.regions);
+        refdata.ground = ground.expect("the ground loads");
     }
     let regions = refdata.nests.iter().map(|nest| nest.position.region);
     let regions: BTreeSet<u16> = regions.filter(|region| !is_dungeon(*region)).collect();
