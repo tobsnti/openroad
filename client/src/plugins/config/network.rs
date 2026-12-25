@@ -15,11 +15,9 @@ pub struct NetworkSettings {
     /// packet) for offline re-analysis.
     #[serde(default = "default_true")]
     pub packet_dump: bool,
-    /// Whether to send item-use (0x704C) requests. Off by default: the
-    /// maintainer's go-sro build does not implement 0x704C and resets the
-    /// connection on receipt (#215). Enable only against a server that
-    /// supports it.
-    #[serde(default)]
+    /// Whether to send item-use (0x704C) requests. Turn it off for a go-sro
+    /// server without 0x704C: it resets the connection on receipt (#215).
+    #[serde(default = "default_true")]
     pub item_use_enabled: bool,
     /// Apply the original client's outbound Blowfish policy: encrypt the
     /// identity/login opcodes (`ENCRYPTED_SEND_OPCODES`), leave everything
@@ -60,6 +58,17 @@ mod tests {
             item_use_enabled: false,
             outbound_encryption: false,
         }
+    }
+
+    /// Whoever has no entry for it can drink a potion.
+    #[test]
+    fn items_can_be_used_unless_the_config_says_otherwise() {
+        let use_enabled = |yaml| {
+            let settings: NetworkSettings = serde_yaml::from_str(yaml).expect("the block parses");
+            settings.item_use_enabled
+        };
+        assert!(use_enabled("enabled: true"));
+        assert!(!use_enabled("enabled: true\nitem_use_enabled: false"));
     }
 
     fn pk2_division() -> DivisionInfo {

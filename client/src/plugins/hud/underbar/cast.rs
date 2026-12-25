@@ -34,9 +34,9 @@ use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
 /// message because the original's server implements `0x704C`. No `UIIT_MSG_*`
 /// id covers "this server does not implement item use", and inventing a string
 /// *id* would be the defect — so this is plain text with its rationale. It
-/// disappears with the gate, once a server that answers `0x704C` exists.
+/// names the entry that turns item use on again.
 pub const ITEM_USE_DISABLED_NOTICE: &str =
-    "Item use is disabled for this server (no 0x704C support — see issue #215).";
+    "Item use is turned off in config.yaml (item_use_enabled, see issue #215).";
 
 /// Use an item, identified by its ref id. Emitted by the underbar and by
 /// right-clicking an inventory slot; resolved to a 0x704C send by
@@ -133,10 +133,8 @@ fn unpack_type_id(word: u16) -> (u32, u32, u32, u32) {
 /// login snapshot) and pack its TypeInfo word from itemdata. Fire-and-forget —
 /// the authoritative stack decrement rides the 0xB04C ack's inventory update.
 ///
-/// GATED (#215): 0x704C is unsupported on the maintainer's go-sro build — it
-/// resets the connection on receipt (in any body form). The send is behind the
-/// `network_settings.item_use_enabled` config flag (default off); enable it only
-/// against a server that implements 0x704C.
+/// A go-sro server without 0x704C resets the connection on receipt, in any body
+/// form (#215). For it, `network_settings.item_use_enabled` turns the send off.
 pub fn dispatch_item_use(
     mut requests: MessageReader<UseItemRequest>,
     inventories: Query<&Inventory, With<Player>>,
@@ -436,12 +434,11 @@ mod tests {
     }
 
     /// The #215 gate must never be silent. Pin the notice's substance rather
-    /// than its wording: it has to name the gate (so a player knows the client
-    /// is not broken) and carry the issue, because it is invented copy that has
-    /// to be deletable the day a server answers 0x704C.
+    /// than its wording: it has to name the entry (so a player knows the client
+    /// is not broken, and what to change) and carry the issue that says why.
     #[test]
     fn the_gated_item_use_notice_explains_itself() {
-        assert!(ITEM_USE_DISABLED_NOTICE.contains("0x704C"));
+        assert!(ITEM_USE_DISABLED_NOTICE.contains("item_use_enabled"));
         assert!(ITEM_USE_DISABLED_NOTICE.contains("#215"));
         // It goes out as a system line, which is what the All tab renders
         // unprefixed — no "sender:" glued in front of it.
