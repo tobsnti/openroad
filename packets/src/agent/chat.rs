@@ -1,5 +1,6 @@
 //! Chat packets (0x7025 request / 0xB025 response / 0x3026 update / 0x302D
-//! restriction).
+//! restriction), and whose whispers a character does not hear (0x730D request /
+//! 0xB30D response).
 //!
 //! Layouts follow the SilkroadDoc AGENT_CHAT pages, with encodings matched to
 //! the go-sro server this client plays against
@@ -114,6 +115,37 @@ pub enum ChatUpdate {
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct ChatRestriction {
     pub seconds: u8,
+}
+
+/// 0x730D — client → server: whose whispers to hear no more, or to hear again.
+/// The list of them comes with the character record
+/// ([`PlayerExtras::blocked_whispers`](super::character_data::PlayerExtras)).
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct WhisperBlockRequest {
+    pub action: WhisperBlockAction,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
+#[repr(u8)]
+pub enum WhisperBlockAction {
+    #[sro_packet(value = 1)]
+    Block,
+    #[sro_packet(value = 2)]
+    Unblock,
+}
+
+/// 0xB30D — server → client: the answer to a [`WhisperBlockRequest`]
+/// `[F OpenVSRO, e404152d5]`.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct WhisperBlockResponse {
+    pub action: WhisperBlockAction,
+    /// 0 when it is done, 1 for a name that is on the list, 2 for the
+    /// character's own or, to unblock, one that is not on the list, 3 for a full
+    /// list, 4 for anything else.
+    pub result: u8,
+    #[sro_packet(when = "result == 0")]
+    pub name: Option<String>,
 }
 
 #[cfg(test)]
@@ -298,6 +330,42 @@ mod tests {
         let bytes: Bytes = restriction.clone().into();
         assert_eq!(bytes.as_ref(), &[30]);
         assert_eq!(ChatRestriction::try_from(bytes).unwrap(), restriction);
+    }
+
+    /// The bytes are the original client's own.
+    #[test]
+    fn a_block_is_asked_for_by_name() {
+        let body = Bytes::from_static(b"\x01\x08\0Testmate");
+        let request = WhisperBlockRequest {
+            action: WhisperBlockAction::Block,
+            name: "Testmate".to_string(),
+        };
+        assert_eq!(
+            WhisperBlockRequest::try_from(body.clone()).unwrap(),
+            request
+        );
+        assert_eq!(Bytes::from(request), body);
+    }
+
+    #[test]
+    fn a_block_is_answered_by_name_only_when_it_is_done() {
+        let answers = [
+            (0, Some("Foo".to_string()), &b"\x02\0\x03\0Foo"[..]),
+            (2, None, b"\x02\x02"),
+        ];
+        for (result, name, body) in answers {
+            let body = Bytes::from_static(body);
+            let answer = WhisperBlockResponse {
+                action: WhisperBlockAction::Unblock,
+                result,
+                name,
+            };
+            assert_eq!(
+                WhisperBlockResponse::try_from(body.clone()).unwrap(),
+                answer
+            );
+            assert_eq!(Bytes::from(answer), body);
+        }
     }
 
     // Not a wire packet: pins the derive's UTF-16 (`size = 2`) support —
