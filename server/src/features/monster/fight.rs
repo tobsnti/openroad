@@ -125,9 +125,6 @@ const JOINING: usize = 10;
 /// How near the monster a member of the party counts for that.
 const HUNTING: f32 = 1000.0;
 
-/// The radius of a character's body, 4 in the row of every player model.
-const CHARACTER_RADIUS: f32 = 4.0;
-
 /// The places around a target, 45 degrees apart.
 const PLACES: u16 = 8;
 
@@ -278,7 +275,7 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
         return true;
     };
     let (ref_id, moving) = (monster.ref_id, monster.walk.is_some());
-    let radii = monster.data.radius + CHARACTER_RADIUS;
+    let radii = monster.data.radius + combat::CHARACTER_RADIUS;
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let leash = leash(here, home, monster.tactics);
     let target = stands(world, fight.target.uid);

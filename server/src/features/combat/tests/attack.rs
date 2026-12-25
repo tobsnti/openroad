@@ -121,6 +121,7 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
 fn blocker(br: &str) -> (World, SessionId, u32) {
     let model = [(1, "3809"), (9, "1"), (10, "2"), (11, "1"), (12, "1")];
     let values = [
+        (50, "10"),
         (57, "80"),
         (59, "14614"),
         (71, "838"),
@@ -228,15 +229,19 @@ fn a_cancel_during_a_swing_ends_the_attack() {
     assert!(!seen.contains(&0xB070), "{seen:x?}");
 }
 
-/// A Mangnyang 200 units south: Hero is answered `01 01`, told where it walks,
-/// a unit inside reach of it (the sword's 6 and 10 for the bodies), and swings
-/// when it gets there, at its run speed (50 units a second) or its walk speed
-/// (16), as it goes.
+/// A monster 200 units south: Hero is answered `01 01`, told where it walks, a
+/// unit inside reach of it, and swings when it gets there, at its run speed (50
+/// units a second) or its walk speed (16), as it goes. Its sword reaches 6 past
+/// the bodies: its own of 4 and a Mangnyang's of 6 or the Tiger Woman's of 28.
 #[test]
 fn an_attacker_goes_into_reach_first() {
-    let south = "1933\t25000\t969.0\t0.0\t1219.0\r\n";
-    for (walking, speed) in [(false, 50.0), (true, 16.0)] {
-        let (mut world, s, hero, mob) = against(arena(south), hero());
+    for (ref_id, gap, walking, speed) in [
+        ("1933", 15, false, 50.0),
+        ("1933", 15, true, 16.0),
+        ("1954", 37, false, 50.0),
+    ] {
+        let south = format!("{ref_id}\t25000\t969.0\t0.0\t1219.0\r\n");
+        let (mut world, s, hero, mob) = against(arena(&south), hero());
         send(&mut world, s, CharacterActionRequest::gait(walking));
         frames(&mut world, s);
         send(&mut world, s, attack(mob));
@@ -248,11 +253,12 @@ fn an_attacker_goes_into_reach_first() {
             region: REGION,
             x: 969,
             y: 0,
-            z: 1219 + 15,
+            z: 1219 + gap,
             angle: 0,
         };
         assert_eq!(frames(&mut world, s), [wire(goes)]);
-        steps(&mut world, (185.0f32 / speed * 30.0).ceil() as u64);
+        let way = (200 - gap) as f32;
+        steps(&mut world, (way / speed * 30.0).ceil() as u64);
         assert_eq!(opcodes(&frames(&mut world, s)), [0xB070, 0x30BF]);
     }
 }
