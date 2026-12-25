@@ -1,0 +1,268 @@
+//! What the Friend page and the Letter page share.
+//!
+//! `resinfo/iffriend.txt` and `resinfo/ifletter.txt` build their pages alike: the
+//! frame, the list plate, the list's scroll manager, the header strip's end, the
+//! count and the command column carry the same rects, the same art, the same
+//! `FontIndex` and the same colours. They are transcribed once, here. The line
+//! numbers are those of `iffriend.txt`, and every `GDR_FRIEND_*` named below has a
+//! `GDR_LETTER_*` twin.
+//!
+//! Rects are page-local: the six community pages share `ifcommunity.txt`'s
+//! `13,61,451,320`, which `community/ui.rs` spawns.
+
+use bevy::prelude::*;
+
+use crate::assets::resinfo::interface_text::font_index_px;
+use crate::assets::FontAssets;
+use crate::plugins::hud::community::guild::{blacksquare_ring, BLACKSQUARE_DIR};
+use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::scale::text_px;
+
+/// `GDR_FRIEND_FRAME:CIFFrame` (`:83`, Rect `6,6,440,308`) — the `frameg01_wnd_`
+/// skeleton, 16 px pieces.
+const FRAME_RECT: (f32, f32, f32, f32) = (6.0, 6.0, 440.0, 308.0);
+const FRAME_PIECE: f32 = 16.0;
+const FRAME_DIR: &str = "media://interface/frame/frameg01_wnd_";
+
+/// `GDR_FRIEND_BLACKSQUARE:CIFStretchWnd` (`:44`, Rect `14,18,333,282`) — the
+/// list plate: flat black with six 4 px `com_blacksquare_` trim pieces.
+const LIST_PLATE_RECT: (f32, f32, f32, f32) = (14.0, 18.0, 333.0, 282.0);
+
+/// `GDR_FRIEND_BG_01:CIFNormalTile` (`:64`, Rect `328,22,102,276`) — the
+/// command column's tiled fill, `com_bg_tile_b.ddj`.
+const COMMAND_BG_RECT: (f32, f32, f32, f32) = (328.0, 22.0, 102.0, 276.0);
+const BG_TILE_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
+
+/// `GDR_FRIEND_NUMBER_STA:CIFStatic` (`:25`, Rect `353,27,33,15`) and
+/// `GDR_FRIEND_NUMBER:CIFStatic` (`:6`, Rect `380,27,40,15`) — the count and the
+/// word before it.
+pub(super) const COUNT_LABEL_RECT: (f32, f32, f32, f32) = (353.0, 27.0, 33.0, 15.0);
+pub(super) const COUNT_VALUE_RECT: (f32, f32, f32, f32) = (380.0, 27.0, 40.0, 15.0);
+
+/// `GDR_FRIEND_LIST_SCROLLMGR:CIFScrollManager` (`:106`, Rect `17,43,328,256`).
+pub(super) const LIST_RECT: (f32, f32, f32, f32) = (17.0, 43.0, 328.0, 256.0);
+
+/// `GDR_FRIEND_LIST_BTN_SHAPE_END:CIFStatic` (`:125`, Rect `329,21,0,0`) on
+/// `gil_shape.ddj`, **16x24**.
+pub(super) const HEADER_CAP_RIGHT: (f32, f32, f32, f32) = (329.0, 21.0, 16.0, 24.0);
+pub(super) const HEADER_CAP_RIGHT_DDJ: &str = "media://interface/guild/gil_shape.ddj";
+
+/// Row pitch and height. The manager's `256` of height over the slot
+/// prototypes' 24-tall row gives **eleven** rows at a 23-unit pitch
+/// (`11*23 + 1 = 254`), which is the same packing `guild.rs` reads out of its own
+/// manager.
+pub(super) const ROW_PITCH: f32 = 23.0;
+pub(super) const ROW_HEIGHT: f32 = 24.0;
+
+/// The race mark both slot prototypes name, **16x16**.
+pub(super) const RACE_MARK_DDJ: &str = "media://interface/ifcommon/com_kindred_china16.ddj";
+
+/// A row's plate: three `com_bar01_` pieces, 4 px caps. The selected row swaps
+/// to `com_bar01select_`, which is how the original marks the selection.
+const ROW_BAR_DIR: &str = "media://interface/ifcommon/com_bar01_";
+const ROW_BAR_SELECTED_DIR: &str = "media://interface/ifcommon/com_bar01select_";
+const ROW_BAR_CAP: f32 = 4.0;
+
+/// `GDR_FRIEND_COMMAND_BUTTON_1..3:CIFButton` (`:224`, `:205`, `:186`) and the
+/// letter page's five, on `com_mid_button.ddj`, **88x24**.
+const COMMAND_X: f32 = 352.0;
+const COMMAND_BTN_SIZE: (f32, f32) = (88.0, 24.0);
+const COMMAND_BTN_DDJ: &str = "media://interface/ifcommon/com_mid_button.ddj";
+/// `FontColor=255,255,245,218` on all of them.
+const COMMAND_TEXT_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
+
+/// Every control of both trees carries `FontIndex=0` = 12 px.
+pub(super) const TEXT_FONT_INDEX: usize = 0;
+/// `FontColor=255,239,218,164` on `GDR_FRIEND_NUMBER_STA` — the count's label.
+const LABEL_COLOR: Color = Color::srgb(239.0 / 255.0, 218.0 / 255.0, 164.0 / 255.0);
+/// `FontColor=255,255,255,255` on the count, the header captions and the rows.
+pub(super) const VALUE_COLOR: Color = Color::srgb(1.0, 1.0, 1.0);
+
+/// The font of both pages, at the one size their trees ask for, rounded to a
+/// whole pixel by the one rounding rule (`scale::text_px`).
+pub(super) fn text_font(fonts: &FontAssets, s: f32) -> TextFont {
+    TextFont {
+        font: fonts.two.clone().into(),
+        font_size: FontSize::Px(text_px(font_index_px(TEXT_FONT_INDEX), s)),
+        ..default()
+    }
+}
+
+/// Art stretched over `rect`, deaf to the pointer.
+pub(super) fn image(
+    asset_server: &AssetServer,
+    rect: (f32, f32, f32, f32),
+    s: f32,
+    path: String,
+) -> impl Bundle {
+    (
+        abs_node(rect, s),
+        ImageNode {
+            image: asset_server.load(path),
+            image_mode: NodeImageMode::Stretch,
+            ..default()
+        },
+        Pickable::IGNORE,
+    )
+}
+
+/// The caption of a header plate or a button: all of them are 24 tall and the
+/// line 12, centred by hand because the caption is a child of an image node.
+/// The buttons' own `ClientRect` says the same 6.
+pub(super) fn caption(text: &str, font: &TextFont, color: Color, s: f32) -> impl Bundle {
+    (
+        Text::new(text.to_string()),
+        font.clone(),
+        TextColor(color),
+        TextLayout::justify(Justify::Center),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(text_px(6.0, s)),
+            width: Val::Percent(100.0),
+            ..default()
+        },
+        Pickable::IGNORE,
+    )
+}
+
+/// The frame, the command column's tiles and the list plate.
+pub(super) fn spawn_base(page: &mut ChildSpawnerCommands, asset_server: &AssetServer, s: f32) {
+    let (fx, fy, fw, fh) = FRAME_RECT;
+    for ((x, y, w, h), piece) in ring(fw, fh, FRAME_PIECE) {
+        let path = format!("{FRAME_DIR}{piece}.ddj");
+        page.spawn(image(asset_server, (fx + x, fy + y, w, h), s, path));
+    }
+    page.spawn((
+        abs_node(COMMAND_BG_RECT, s),
+        ImageNode {
+            image: asset_server.load(BG_TILE_DDJ),
+            image_mode: NodeImageMode::Tiled {
+                tile_x: true,
+                tile_y: true,
+                stretch_value: s,
+            },
+            ..default()
+        },
+        Pickable::IGNORE,
+    ));
+    let (bx, by, bw, bh) = LIST_PLATE_RECT;
+    page.spawn((
+        abs_node(LIST_PLATE_RECT, s),
+        BackgroundColor(Color::BLACK),
+        Pickable::IGNORE,
+    ));
+    for ((x, y, w, h), piece) in blacksquare_ring(bw, bh) {
+        let path = format!("{BLACKSQUARE_DIR}{piece}.ddj");
+        page.spawn(image(asset_server, (bx + x, by + y, w, h), s, path));
+    }
+}
+
+/// The count over the command column, after its label. `marker` is what the page
+/// finds the count by; the text may run past its 40 units, on one line.
+pub(super) fn spawn_count(
+    page: &mut ChildSpawnerCommands,
+    marker: impl Component,
+    label: &str,
+    count: String,
+    font: &TextFont,
+    s: f32,
+) {
+    page.spawn((
+        Text::new(label.to_string()),
+        font.clone(),
+        TextColor(LABEL_COLOR),
+        TextLayout::justify(Justify::Left),
+        abs_node(COUNT_LABEL_RECT, s),
+        Pickable::IGNORE,
+    ));
+    page.spawn((
+        marker,
+        Text::new(count),
+        font.clone(),
+        TextColor(VALUE_COLOR),
+        TextLayout::new(Justify::Left, LineBreak::NoWrap),
+        abs_node(COUNT_VALUE_RECT, s),
+        Pickable::IGNORE,
+    ));
+}
+
+/// One plate of the command column with its caption. It is only drawn: the page
+/// inserts the button and what a press does.
+pub(super) fn spawn_command<'a>(
+    page: &'a mut ChildSpawnerCommands<'_>,
+    asset_server: &AssetServer,
+    y: f32,
+    text: &str,
+    font: &TextFont,
+    s: f32,
+) -> EntityCommands<'a> {
+    let (w, h) = COMMAND_BTN_SIZE;
+    let path = COMMAND_BTN_DDJ.to_string();
+    let mut plate = page.spawn(image(asset_server, (COMMAND_X, y, w, h), s, path));
+    plate.with_children(|plate| {
+        plate.spawn(caption(text, font, COMMAND_TEXT_COLOR, s));
+    });
+    plate
+}
+
+/// The 3 pieces of a row's plate over a rect: two caps and the middle.
+pub(super) fn bar(rect: (f32, f32, f32, f32)) -> [((f32, f32, f32, f32), &'static str); 3] {
+    let (x, y, w, h) = rect;
+    let cap = ROW_BAR_CAP;
+    [
+        ((x, y, cap, h), "left"),
+        ((x + cap, y, w - 2.0 * cap, h), "mid"),
+        ((x + w - cap, y, cap, h), "right"),
+    ]
+}
+
+/// The art of one piece of a row's plate.
+pub(super) fn bar_art(piece: &str, selected: bool) -> String {
+    let dir = if selected {
+        ROW_BAR_SELECTED_DIR
+    } else {
+        ROW_BAR_DIR
+    };
+    format!("{dir}{piece}.ddj")
+}
+
+/// The 8 pieces of a `*_wnd_` frame ring over a `w x h` box, at `p` px pieces.
+pub(super) fn ring(w: f32, h: f32, p: f32) -> [((f32, f32, f32, f32), &'static str); 8] {
+    [
+        ((0.0, 0.0, p, p), "left_up"),
+        ((p - 1.0, 0.0, w - 2.0 * p + 2.0, p), "mid_up"),
+        ((w - p, 0.0, p, p), "right_up"),
+        ((0.0, p - 1.0, p, h - 2.0 * p + 2.0), "left_side"),
+        ((w - p, p - 1.0, p, h - 2.0 * p + 2.0), "right_side"),
+        ((0.0, h - p, p, p), "left_down"),
+        ((p - 1.0, h - p, w - 2.0 * p + 2.0, p), "mid_down"),
+        ((w - p, h - p, p, p), "right_down"),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every rect must stay inside the shared community page rect
+    /// (`ifcommunity.txt` `13,61,451,320`): the pages are drawn *into* it, so a
+    /// rect past it would mean a bad transcription.
+    #[test]
+    fn the_shared_parts_fit_the_page_rect() {
+        let (pw, ph) = (451.0, 320.0);
+        let (bw, bh) = COMMAND_BTN_SIZE;
+        for (x, y, w, h) in [
+            FRAME_RECT,
+            LIST_PLATE_RECT,
+            LIST_RECT,
+            HEADER_CAP_RIGHT,
+            COMMAND_BG_RECT,
+            COUNT_LABEL_RECT,
+            COUNT_VALUE_RECT,
+            (COMMAND_X, 171.0, bw, bh),
+        ] {
+            assert!(x + w <= pw, "rect {x},{y},{w},{h} overflows width");
+            assert!(y + h <= ph, "rect {x},{y},{w},{h} overflows height");
+        }
+    }
+}

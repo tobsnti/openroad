@@ -9,7 +9,8 @@
 //!
 //! Rects are page-local: the six community pages share `ifcommunity.txt`'s
 //! `13,61,451,320`, which `community/ui.rs` already spawns — the same frame
-//! `letter.rs` and `guild.rs` draw into.
+//! `letter.rs` and `guild.rs` draw into. What the Letter page shares with this
+//! one — the frame, the plates, the count, the command column — is `page.rs`.
 //!
 //! A row renders the name and the presence dot of one entry of
 //! [`FriendRoster`], the list 0x3305 brings. The entry also names the
@@ -32,10 +33,10 @@
 //! with six.
 //!
 //! **No field here needs a pinned line box**, and that is measured: all 12
-//! controls carry `FontIndex=0` = 12 px ([`font_index_px`]) while every authored
-//! text box is taller than that line (count cells 15, name cell 16, header plate
-//! 24), so Bevy's 1.2 line box fits and `font_index_px`'s "One-line boxes" rule
-//! has no subject on this page.
+//! controls carry `FontIndex=0` = 12 px while every authored text box is taller
+//! than that line (count cells 15, name cell 16, header plate 24), so Bevy's 1.2
+//! line box fits and the "One-line boxes" rule of `font_index_px` has no subject
+//! on this page.
 
 use bevy::input_focus::InputFocus;
 use bevy::picking::hover::Hovered;
@@ -43,48 +44,23 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui_widgets::{Activate, Button};
 
-use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::chat::input::{prefill_input, prefill_whisper_input};
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
+use crate::plugins::hud::community::page::{
+    bar, bar_art, caption, image, spawn_base, spawn_command, spawn_count, text_font,
+    HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT, RACE_MARK_DDJ, ROW_HEIGHT, ROW_PITCH,
+    VALUE_COLOR,
+};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::petition::{PendingPetition, Question};
-use crate::plugins::hud::scale::text_px;
 use crate::plugins::net::entities::{DisplayName, RemoteEntity};
 use crate::plugins::net::friend::FriendRoster;
 use crate::plugins::textdata::ClientUiStrings;
 
-// --- §Create — page chrome, `iffriend.txt:4-102` (5 controls) ---------------
-
-/// `GDR_FRIEND_FRAME:CIFFrame` (`:83`, Rect `6,6,440,308`) — the same
-/// `frameg01_wnd_` skeleton the letter and guild pages use, 16 px pieces.
-const FRAME_RECT: (f32, f32, f32, f32) = (6.0, 6.0, 440.0, 308.0);
-const FRAME_PIECE: f32 = 16.0;
-const FRAME_DIR: &str = "media://interface/frame/frameg01_wnd_";
-
-/// `GDR_FRIEND_BLACKSQUARE:CIFStretchWnd` (`:44`, Rect `14,18,333,282`) — the
-/// list plate: flat black with six 4 px `com_blacksquare_` trim pieces.
-const LIST_PLATE_RECT: (f32, f32, f32, f32) = (14.0, 18.0, 333.0, 282.0);
-const BLACKSQUARE_PIECE: f32 = 4.0;
-const BLACKSQUARE_DIR: &str = "media://interface/ifcommon/com_blacksquare_";
-
-/// `GDR_FRIEND_BG_01:CIFNormalTile` (`:64`, Rect `328,22,102,276`) — the
-/// command column's tiled fill, `com_bg_tile_b.ddj`.
-const COMMAND_BG_RECT: (f32, f32, f32, f32) = (328.0, 22.0, 102.0, 276.0);
-const BG_TILE_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
-
-/// `GDR_FRIEND_NUMBER_STA:CIFStatic` (`:25`, Rect `353,27,33,15`,
-/// `Text="UIIT_CTL_FRIEND"`) and `GDR_FRIEND_NUMBER:CIFStatic` (`:6`, Rect
-/// `380,27,40,15`) — the "Friend  n" readout.
-const COUNT_LABEL_RECT: (f32, f32, f32, f32) = (353.0, 27.0, 33.0, 15.0);
-const COUNT_VALUE_RECT: (f32, f32, f32, f32) = (380.0, 27.0, 40.0, 15.0);
-
-// --- §FriendList — the list, `iffriend.txt:104-182` (4 controls) ------------
-
-/// `GDR_FRIEND_LIST_SCROLLMGR:CIFScrollManager` (`:106`, Rect `17,43,328,256`).
-const LIST_RECT: (f32, f32, f32, f32) = (17.0, 43.0, 328.0, 256.0);
+// --- The page, `iffriend.txt`; what the Letter page shares is in `page.rs` ---
 
 /// `GDR_FRIEND_LIST_BTN_SHAPE_BEGIN:CIFStatic` (`:163`, Rect `17,21,0,0`) on
 /// `gil_subj_button04.ddj`, whose DDS header measures **52x24**.
@@ -101,41 +77,18 @@ const HEADER_CAP_LEFT_DDJ: &str = "media://interface/guild/gil_subj_button04.ddj
 const HEADER_SORT: (f32, f32, f32, f32) = (67.0, 21.0, 264.0, 24.0);
 const HEADER_SORT_DDJ: &str = "media://interface/guild/gil_subj_button09.ddj";
 
-/// `GDR_FRIEND_LIST_BTN_SHAPE_END:CIFStatic` (`:125`, Rect `329,21,0,0`) on
-/// `gil_shape.ddj`, **16x24**.
-const HEADER_CAP_RIGHT: (f32, f32, f32, f32) = (329.0, 21.0, 16.0, 24.0);
-const HEADER_CAP_RIGHT_DDJ: &str = "media://interface/guild/gil_shape.ddj";
-
-/// Row pitch and height. The manager's `256` of height over `iffriendslot`'s
-/// 24-tall row gives **eleven** rows at a 23-unit pitch (`11*23 + 1 = 254`),
-/// which is the same packing `guild.rs` reads out of its own manager.
-const ROW_PITCH: f32 = 23.0;
-const ROW_HEIGHT: f32 = 24.0;
-/// How many rows the manager's height holds; a longer roster shows its first
-/// eleven (see the module note).
+/// How many rows the manager's height holds ([`ROW_PITCH`]); a longer roster
+/// shows its first eleven (see the module note).
 const VISIBLE_ROWS: usize = 11;
 
-/// A row's plate: three `com_bar01_` pieces, 4 px caps. The selected row swaps
-/// to `com_bar01select_`, which is how the original marks the selection.
-const ROW_BAR_DIR: &str = "media://interface/ifcommon/com_bar01_";
-const ROW_BAR_SELECTED_DIR: &str = "media://interface/ifcommon/com_bar01select_";
-const ROW_BAR_CAP: f32 = 4.0;
-
-// --- §CommandButton — the command column, `iffriend.txt:184-242` (3) --------
-
 /// `GDR_FRIEND_COMMAND_BUTTON_1..3:CIFButton` (`:224`, `:205`, `:186`), top to
-/// bottom, on `com_mid_button.ddj`, **88x24**.
-const COMMAND_X: f32 = 352.0;
+/// bottom.
 const COMMAND_YS: [f32; 3] = [55.0, 84.0, 113.0];
 const COMMAND_KEYS: [(&str, &str); 3] = [
     ("UIIT_STT_GET_WHISPER", "Whisper"),
     ("UIIT_CTL_FRIENDADD", "Add friend"),
     ("UIIT_CTL_FRIENDDEL", "Delete friend"),
 ];
-const COMMAND_BTN_SIZE: (f32, f32) = (88.0, 24.0);
-const COMMAND_BTN_DDJ: &str = "media://interface/ifcommon/com_mid_button.ddj";
-/// `FontColor=255,255,245,218` on all three.
-const COMMAND_TEXT_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 
 // --- The row prototype, `iffriendslot.txt` (3), slot-local ------------------
 
@@ -146,23 +99,14 @@ const SLOT_CONTACT: (f32, f32, f32, f32) = (20.0, 6.0, 12.0, 16.0);
 const SLOT_CONTACT_OFF_DDJ: &str = "media://interface/guild/gil_contact_off.ddj";
 const SLOT_CONTACT_ON_DDJ: &str = "media://interface/guild/gil_contact_on.ddj";
 
-/// `GDR_FRIEND_SLOT_RACE_MARK:CIFStatic` (`:25`, Rect `73,4,16,16`) on
-/// `com_kindred_china16.ddj`, **16x16**. The prototype names *one* race mark, so
-/// this stays the tree's own placeholder art until the client can tell a race by
-/// the entry's `char_model`.
+/// `GDR_FRIEND_SLOT_RACE_MARK:CIFStatic` (`:25`, Rect `73,4,16,16`). The
+/// prototype names *one* race mark ([`RACE_MARK_DDJ`]), so this stays the tree's
+/// own placeholder art until the client can tell a race by the entry's
+/// `char_model`.
 const SLOT_RACE_MARK: (f32, f32, f32, f32) = (73.0, 4.0, 16.0, 16.0);
-const SLOT_RACE_MARK_DDJ: &str = "media://interface/ifcommon/com_kindred_china16.ddj";
 
 /// `GDR_FRIEND_SLOT_NAME:CIFStatic` (`:6`, Rect `95,7,89,16`).
 const SLOT_NAME: (f32, f32, f32, f32) = (95.0, 7.0, 89.0, 16.0);
-
-/// Every one of the 12 controls in both trees carries `FontIndex=0` = 12 px.
-const TEXT_FONT_INDEX: usize = 0;
-/// `FontColor=255,239,218,164` on `GDR_FRIEND_NUMBER_STA` — the count label.
-const LABEL_COLOR: Color = Color::srgb(239.0 / 255.0, 218.0 / 255.0, 164.0 / 255.0);
-/// `FontColor=255,255,255,255` on the count value, the header caption and the
-/// row names.
-const VALUE_COLOR: Color = Color::srgb(1.0, 1.0, 1.0);
 
 /// The friend the player last clicked, by its id, as the original keeps it: the
 /// rows move when a friend comes or goes.
@@ -207,121 +151,33 @@ pub fn spawn_friend_page(
     ui_strings: &ClientUiStrings,
     s: f32,
 ) {
-    // One size for the page, from the trees' own `FontIndex`, rounded to a
-    // whole pixel by the one rounding rule (`scale::text_px`).
-    let size = text_px(font_index_px(TEXT_FONT_INDEX), s);
-    let text_font = TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(size),
-        ..default()
-    };
-    let image = |rect: (f32, f32, f32, f32), path: String| {
-        (
-            abs_node(rect, s),
-            ImageNode {
-                image: asset_server.load(path),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        )
-    };
-
-    // The caption of a header plate or a button: all of them are 24 tall and the
-    // line 12, centred by hand because the caption is a child of an image node.
-    // The buttons' own `ClientRect` says the same 6.
-    let caption = |text: &str, color: Color| {
-        (
-            Text::new(text.to_string()),
-            text_font.clone(),
-            TextColor(color),
-            TextLayout::justify(Justify::Center),
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(text_px(6.0, s)),
-                width: Val::Percent(100.0),
-                ..default()
-            },
-            Pickable::IGNORE,
-        )
-    };
-
-    // GDR_FRIEND_FRAME
-    let (fx, fy, fw, fh) = FRAME_RECT;
-    for ((x, y, w, h), piece) in ring(fw, fh, FRAME_PIECE) {
-        page.spawn(image(
-            (fx + x, fy + y, w, h),
-            format!("{FRAME_DIR}{piece}.ddj"),
-        ));
-    }
-
-    // GDR_FRIEND_BG_01 — the command column's tile.
-    page.spawn((
-        abs_node(COMMAND_BG_RECT, s),
-        ImageNode {
-            image: asset_server.load(BG_TILE_DDJ),
-            image_mode: NodeImageMode::Tiled {
-                tile_x: true,
-                tile_y: true,
-                stretch_value: s,
-            },
-            ..default()
-        },
-        Pickable::IGNORE,
-    ));
-
-    // GDR_FRIEND_BLACKSQUARE — flat black plate plus its 4 px trim.
-    let (bx, by, bw, bh) = LIST_PLATE_RECT;
-    page.spawn((
-        abs_node(LIST_PLATE_RECT, s),
-        BackgroundColor(Color::BLACK),
-        Pickable::IGNORE,
-    ));
-    for ((x, y, w, h), piece) in blacksquare_ring(bw, bh) {
-        page.spawn(image(
-            (bx + x, by + y, w, h),
-            format!("{BLACKSQUARE_DIR}{piece}.ddj"),
-        ));
-    }
+    let font = text_font(fonts, s);
+    let image = |rect, path: &str| image(asset_server, rect, s, path.to_string());
+    spawn_base(page, asset_server, s);
 
     // The header strip: left cap, the sort plate with its caption, right cap.
-    page.spawn(image(HEADER_CAP_LEFT, HEADER_CAP_LEFT_DDJ.to_string()));
-    page.spawn(image(HEADER_SORT, HEADER_SORT_DDJ.to_string()))
+    page.spawn(image(HEADER_CAP_LEFT, HEADER_CAP_LEFT_DDJ));
+    page.spawn(image(HEADER_SORT, HEADER_SORT_DDJ))
         .with_children(|header| {
             let text = ui_strings.get_or("UIIT_STT_FRIENDLIST", "Friends list");
-            header.spawn(caption(text, VALUE_COLOR));
+            header.spawn(caption(text, &font, VALUE_COLOR, s));
         });
-    page.spawn(image(HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ.to_string()));
+    page.spawn(image(HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ));
 
     // The "Friend  n" readout.
-    page.spawn((
-        Text::new(ui_strings.get_or("UIIT_CTL_FRIEND", "Friend").to_string()),
-        text_font.clone(),
-        TextColor(LABEL_COLOR),
-        TextLayout::justify(Justify::Left),
-        abs_node(COUNT_LABEL_RECT, s),
-        Pickable::IGNORE,
-    ));
-    page.spawn((
-        FriendCountText,
-        Text::new("0".to_string()),
-        text_font.clone(),
-        TextColor(VALUE_COLOR),
-        TextLayout::justify(Justify::Left),
-        abs_node(COUNT_VALUE_RECT, s),
-        Pickable::IGNORE,
-    ));
+    let label = ui_strings.get_or("UIIT_CTL_FRIEND", "Friend");
+    spawn_count(page, FriendCountText, label, "0".to_string(), &font, s);
 
     // The eleven visible rows: plate, cells, and the pick target over them.
     let (lx, ly, lw, _) = LIST_RECT;
     for row in 0..VISIBLE_ROWS {
         let top = ly + row as f32 * ROW_PITCH;
-        for ((x, y, w, h), piece) in bar((lx, top, lw, ROW_HEIGHT), ROW_BAR_CAP) {
+        for ((x, y, w, h), piece) in bar((lx, top, lw, ROW_HEIGHT)) {
             page.spawn((
                 FriendRowBar { row, piece },
                 hidden_node((x, y, w, h), s),
                 ImageNode {
-                    image: asset_server.load(format!("{ROW_BAR_DIR}{piece}.ddj")),
+                    image: asset_server.load(bar_art(piece, false)),
                     image_mode: NodeImageMode::Stretch,
                     ..default()
                 },
@@ -342,7 +198,7 @@ pub fn spawn_friend_page(
             FriendRowRace(row),
             hidden_node(slot_rect(lx, top, SLOT_RACE_MARK), s),
             ImageNode {
-                image: asset_server.load(SLOT_RACE_MARK_DDJ),
+                image: asset_server.load(RACE_MARK_DDJ),
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             },
@@ -351,7 +207,7 @@ pub fn spawn_friend_page(
         page.spawn((
             FriendRowName(row),
             Text::new(String::new()),
-            text_font.clone(),
+            font.clone(),
             TextColor(VALUE_COLOR),
             TextLayout::justify(Justify::Left),
             hidden_node(slot_rect(lx, top, SLOT_NAME), s),
@@ -368,20 +224,14 @@ pub fn spawn_friend_page(
 
     // The command column.
     for (index, (y, (key, fallback))) in COMMAND_YS.iter().zip(COMMAND_KEYS).enumerate() {
-        let mut button = page.spawn(image(
-            (COMMAND_X, *y, COMMAND_BTN_SIZE.0, COMMAND_BTN_SIZE.1),
-            COMMAND_BTN_DDJ.to_string(),
-        ));
+        let text = ui_strings.get_or(key, fallback);
+        let mut button = spawn_command(page, asset_server, *y, text, &font, s);
         button.insert((Button, Hovered::default(), Pickable::default()));
         match index {
             0 => button.observe(on_friend_whisper),
             1 => button.observe(on_friend_add),
             _ => button.observe(on_friend_delete),
         };
-        button.with_children(|button| {
-            let text = ui_strings.get_or(key, fallback);
-            button.spawn(caption(text, COMMAND_TEXT_COLOR));
-        });
     }
 }
 
@@ -551,12 +401,7 @@ pub fn update_friend_list(
         let selected = friends
             .get(bar.row)
             .is_some_and(|friend| selection.0 == Some(friend.char_id));
-        let dir = if selected {
-            ROW_BAR_SELECTED_DIR
-        } else {
-            ROW_BAR_DIR
-        };
-        image.image = asset_server.load(format!("{dir}{}.ddj", bar.piece));
+        image.image = asset_server.load(bar_art(bar.piece, selected));
     }
     if let Ok(mut text) = count.single_mut() {
         let next = friends.len().to_string();
@@ -575,50 +420,13 @@ fn row_display(len: usize, row: usize) -> Display {
     }
 }
 
-/// The 3 pieces of a `com_bar0*_` plate over a rect: two caps and the middle.
-fn bar(rect: (f32, f32, f32, f32), cap: f32) -> [((f32, f32, f32, f32), &'static str); 3] {
-    let (x, y, w, h) = rect;
-    [
-        ((x, y, cap, h), "left"),
-        ((x + cap, y, w - 2.0 * cap, h), "mid"),
-        ((x + w - cap, y, cap, h), "right"),
-    ]
-}
-
-/// The six 4 px trim pieces of a `com_blacksquare_` plate over a `w x h` box.
-fn blacksquare_ring(w: f32, h: f32) -> [((f32, f32, f32, f32), &'static str); 6] {
-    let p = BLACKSQUARE_PIECE;
-    [
-        ((0.0, 0.0, p, p), "left_up"),
-        ((w - p, 0.0, p, p), "right_up"),
-        ((0.0, p, p, h - 2.0 * p), "left_side"),
-        ((w - p, p, p, h - 2.0 * p), "right_side"),
-        ((0.0, h - p, p, p), "left_down"),
-        ((w - p, h - p, p, p), "right_down"),
-    ]
-}
-
-/// The 8 pieces of a `*_wnd_` frame ring over a `w x h` box, at `p` px pieces.
-///
-/// The fourth copy of this shape in `hud/community/` (`letter.rs:303`,
-/// `letter_sub.rs:412`, `guild.rs`) — noted rather than extracted here,
-/// because hoisting it edits three ported pages in a commit that adds one.
-fn ring(w: f32, h: f32, p: f32) -> [((f32, f32, f32, f32), &'static str); 8] {
-    [
-        ((0.0, 0.0, p, p), "left_up"),
-        ((p - 1.0, 0.0, w - 2.0 * p + 2.0, p), "mid_up"),
-        ((w - p, 0.0, p, p), "right_up"),
-        ((0.0, p - 1.0, p, h - 2.0 * p + 2.0), "left_side"),
-        ((w - p, p - 1.0, p, h - 2.0 * p + 2.0), "right_side"),
-        ((0.0, h - p, p, p), "left_down"),
-        ((p - 1.0, h - p, w - 2.0 * p + 2.0, p), "mid_down"),
-        ((w - p, h - p, p, p), "right_down"),
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::resinfo::interface_text::font_index_px;
+    use crate::plugins::hud::community::page::{
+        COUNT_LABEL_RECT, COUNT_VALUE_RECT, TEXT_FONT_INDEX,
+    };
     use bevy::text::TextEdit;
     use packets::agent::friend::FriendEntry;
 

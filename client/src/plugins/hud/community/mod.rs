@@ -4,6 +4,7 @@ pub mod letter;
 pub mod letter_sub;
 pub mod model;
 pub mod notice_write;
+pub mod page;
 pub mod ui;
 
 use bevy::prelude::*;
