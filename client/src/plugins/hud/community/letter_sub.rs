@@ -39,7 +39,9 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, Shown, LETTER_NOT_SENT};
 use crate::plugins::hud::community::model::{CommunityState, LetterSubWindow};
-use crate::plugins::hud::community::page::{caption, image, scroll_by_wheel, tiles};
+use crate::plugins::hud::community::page::{
+    caption, image, label_static, scroll_by_wheel, spawn_blacksquare, tiles, BLACKSQUARE_PIECE,
+};
 use crate::plugins::hud::focus::{enter_pressed, EnterConsumed, HudWindow};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SCRIM, MODAL_SIDE, MODAL_TOP};
@@ -66,11 +68,9 @@ const NAME_BG_RECT: (f32, f32, f32, f32) = (98.0, 58.0, 247.0, 17.0);
 const BODY_BG_RECT: (f32, f32, f32, f32) = (19.0, 103.0, 402.0, 117.0);
 const BG_TILE_B: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
 const BG_TILE_E: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";
-/// `GDR_LETTER_*_BLACKSQUARE_1` and `_2:CIFStretchWnd` — the fields' plates.
-const NAME_PLATE_RECT: (f32, f32, f32, f32) = (94.0, 54.0, 255.0, 25.0);
-const BODY_PLATE_RECT: (f32, f32, f32, f32) = (15.0, 99.0, 410.0, 125.0);
-const BLACKSQUARE_PIECE: f32 = 4.0;
-const BLACKSQUARE_DIR: &str = "media://interface/ifcommon/com_blacksquare_";
+/// The title, which only the later tree of the same window names:
+/// `cumunity_note.2dt`, record 53 in 800, plate-local.
+const TITLE_RECT: (f32, f32, f32, f32) = (154.0, 10.0, 120.0, 16.0);
 /// `GDR_LETTER_READ_SENDER_STA` / `GDR_LETTER_WRITE_RECEIVER_STA:CIFStatic`,
 /// the field caption — the same rect in both trees.
 const CAPTION_RECT: (f32, f32, f32, f32) = (31.0, 60.0, 59.0, 15.0);
@@ -127,6 +127,13 @@ pub struct LetterContentsInput;
 
 // --- Spawning ---------------------------------------------------------------
 
+/// `GDR_LETTER_*_BLACKSQUARE_1` and `_2:CIFStretchWnd` — the plate of a field,
+/// whose ring in both trees runs just outside the field's tiles.
+fn field_plate((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    let ring = BLACKSQUARE_PIECE;
+    (x - ring, y - ring, w + 2.0 * ring, h + 2.0 * ring)
+}
+
 /// Spawn / despawn the sub-window when [`CommunityState::letter_sub`] changes.
 /// One reactive system rather than two hidden trees: the two windows share a
 /// rect and are mutually exclusive in the data, so only one can ever be up.
@@ -171,14 +178,7 @@ pub fn apply_letter_sub_window(
     };
     let image = |rect, path: String| image(&asset_server, rect, s, path);
     let line = |rect: (f32, f32, f32, f32), text: &str| {
-        (
-            Text::new(text.to_string()),
-            font.clone(),
-            TextColor(LABEL_COLOR),
-            TextLayout::justify(Justify::Left),
-            abs_node(rect, s),
-            Pickable::IGNORE,
-        )
+        label_static(rect, text.to_string(), LABEL_COLOR, Justify::Left, &font, s)
     };
 
     let mut close_button = None;
@@ -224,11 +224,16 @@ pub fn apply_letter_sub_window(
                     ] {
                         plate.spawn(tiles(&asset_server, rect, s, art));
                     }
-                    for field in [NAME_PLATE_RECT, BODY_PLATE_RECT] {
-                        for (rect, piece) in blacksquare(field) {
-                            plate.spawn(image(rect, format!("{BLACKSQUARE_DIR}{piece}.ddj")));
-                        }
+                    for field in [NAME_BG_RECT, BODY_BG_RECT] {
+                        spawn_blacksquare(plate, &asset_server, field_plate(field), s);
                     }
+                    let (key, fallback) = match state.letter_sub {
+                        LetterSubWindow::Read { .. } => ("UIIT_STT_LETTER_READ", "Read msg"),
+                        _ => ("UIIT_STT_LETTER_LETTERWRITE", "Write message"),
+                    };
+                    let title = ui_strings.get_or(key, fallback).to_string();
+                    let (color, middle) = (Color::WHITE, Justify::Center);
+                    plate.spawn(label_static(TITLE_RECT, title, color, middle, &font, s));
 
                     match &state.letter_sub {
                         LetterSubWindow::None => {}
@@ -431,20 +436,6 @@ pub(super) fn plate_ring(w: f32, h: f32) -> [((f32, f32, f32, f32), &'static str
     ]
 }
 
-/// The 6 `com_blacksquare_` trim pieces around a field plate.
-fn blacksquare(rect: (f32, f32, f32, f32)) -> [((f32, f32, f32, f32), &'static str); 6] {
-    let (x, y, w, h) = rect;
-    let p = BLACKSQUARE_PIECE;
-    [
-        ((x, y, p, p), "left_up"),
-        ((x + w - p, y, p, p), "right_up"),
-        ((x, y + p, p, h - 2.0 * p), "left_side"),
-        ((x + w - p, y + p, p, h - 2.0 * p), "right_side"),
-        ((x, y + h - p, p, p), "left_down"),
-        ((x + w - p, y + h - p, p, p), "right_down"),
-    ]
-}
-
 // --- Behavior ---------------------------------------------------------------
 
 /// Every button but Send leaves its window, whatever comes next.
@@ -553,8 +544,8 @@ mod test {
             BUTTONS_BG_RECT,
             NAME_BG_RECT,
             BODY_BG_RECT,
-            NAME_PLATE_RECT,
-            BODY_PLATE_RECT,
+            field_plate(NAME_BG_RECT),
+            field_plate(BODY_BG_RECT),
             CAPTION_RECT,
             SENDER_RECT,
             RECEIVER_RECT,

@@ -43,6 +43,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+use crate::plugins::hud::community::page::{label_static, spawn_blacksquare};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::inventory::ui::format_thousands;
@@ -184,11 +185,9 @@ fn field_text(field: GuildInfoField, data: Option<&packets::agent::guild::GuildD
 // --- §MemberView — the roster pane, `ifguild.txt:415-476` (3) ---------------
 
 /// `GDR_GUILD_MEMBER_VIEW_BLACKSQUARE:CIFStretchWnd` (`:445`, Rect
-/// `14,138,333,166`) — the list plate; `com_blacksquare_` is six 4 px trim
-/// pieces around a flat black interior, the same family `letter.rs` uses.
+/// `14,138,333,166`) — the list plate; `com_blacksquare_` is a 4 px trim
+/// around a flat black interior, the same family `letter.rs` uses.
 const MEMBER_PLATE_RECT: (f32, f32, f32, f32) = (14.0, 138.0, 333.0, 166.0);
-const BLACKSQUARE_PIECE: f32 = 4.0;
-pub(super) const BLACKSQUARE_DIR: &str = "media://interface/ifcommon/com_blacksquare_";
 /// `GDR_GUILD_USERVIEW_SCROLLMGR:CIFScrollManager` (`:426`, Rect
 /// `17,163,328,139`) — the row area. The manager itself (its pooled rows and
 /// its `CIFVerticalScroll`) is the shared widget of #56 and is **not** built
@@ -744,18 +743,12 @@ pub fn spawn_guild_page(
     ));
 
     // GDR_GUILD_MEMBER_VIEW_BLACKSQUARE: the list plate + its 4px trim.
-    let (mx, my, mw, mh) = MEMBER_PLATE_RECT;
     page.spawn((
         abs_node(MEMBER_PLATE_RECT, s),
         BackgroundColor(Color::BLACK),
         Pickable::IGNORE,
     ));
-    for ((x, y, w, h), piece) in blacksquare_ring(mw, mh) {
-        page.spawn(image(
-            (mx + x, my + y, w, h),
-            format!("{BLACKSQUARE_DIR}{piece}.ddj"),
-        ));
-    }
+    spawn_blacksquare(page, asset_server, MEMBER_PLATE_RECT, s);
 
     // The header strip: left cap, the four sort plates, right cap — then the
     // condition button *on top of* the left cap (see SORT_CONDITION).
@@ -876,18 +869,7 @@ pub fn spawn_guild_page(
                 BackgroundColor(Color::BLACK),
                 Pickable::IGNORE,
             ));
-            let (px, py, pw, ph) = NOTICE_PLATE_RECT;
-            for ((x, y, w, h), piece) in blacksquare_ring(pw, ph) {
-                pane.spawn((
-                    abs_node((px + x, py + y, w, h), s),
-                    ImageNode {
-                        image: asset_server.load(format!("{BLACKSQUARE_DIR}{piece}.ddj")),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            }
+            spawn_blacksquare(pane, asset_server, NOTICE_PLATE_RECT, s);
             for (rect, ddj) in [
                 (NOTICE_BG02_RECT, NOTICE_BG02_DDJ),
                 (NOTICE_BG01_RECT, BG_TILE_DDJ),
@@ -981,39 +963,6 @@ pub fn spawn_guild_page(
             ));
         });
     }
-}
-
-/// A plain `CIFStatic` label bundle — the roster/notice sections spawn enough
-/// of them that the tuple is worth a name.
-fn label_static(
-    rect: (f32, f32, f32, f32),
-    text: String,
-    color: Color,
-    justify: Justify,
-    font: &TextFont,
-    s: f32,
-) -> impl Bundle {
-    (
-        Text::new(text),
-        font.clone(),
-        TextColor(color),
-        TextLayout::justify(justify),
-        abs_node(rect, s),
-        Pickable::IGNORE,
-    )
-}
-
-/// The six 4px trim pieces of a `com_blacksquare_` plate over a `w x h` box.
-pub(super) fn blacksquare_ring(w: f32, h: f32) -> [((f32, f32, f32, f32), &'static str); 6] {
-    let p = BLACKSQUARE_PIECE;
-    [
-        ((0.0, 0.0, p, p), "left_up"),
-        ((w - p, 0.0, p, p), "right_up"),
-        ((0.0, p, p, h - 2.0 * p), "left_side"),
-        ((w - p, p, p, h - 2.0 * p), "right_side"),
-        ((0.0, h - p, p, p), "left_down"),
-        ((w - p, h - p, p, p), "right_down"),
-    ]
 }
 
 /// Push `GuildRoster`'s members onto the six visible rows.
