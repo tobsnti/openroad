@@ -193,7 +193,7 @@ mod test {
             guide_flag: 0,
             jid: 0,
             gm: false,
-            activation_flag: 0,
+            settings_mark: 0,
             hotkeys: Vec::new(),
             auto_hp: hp,
             auto_mp: mp,
