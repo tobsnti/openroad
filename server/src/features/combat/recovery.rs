@@ -1,5 +1,5 @@
-//! A character's recovery: its own regeneration and the HP and MP potions it
-//! drinks (studio slice 11).
+//! A character's recovery: its own regeneration and the potions for HP, for MP
+//! and for both that it drinks (studio slice 11).
 //!
 //! Each character keeps a one-second timer of its own, from the step it
 //! joined. Every fourth beat it regains 8/1000 of its maximum HP and MP, as
@@ -39,6 +39,11 @@ pub(crate) fn register(r: &mut Registrar) {
         |world, uid, _| may_drink(world, uid, MP),
         |world, uid, potion| drink(world, uid, potion, MP),
     );
+    r.item_use(
+        (3, 3, 1, 3),
+        |world, uid, _| may_drink(world, uid, VIGOR),
+        |world, uid, potion| drink(world, uid, potion, VIGOR),
+    );
     r.timer(Stage::Timers, tend);
     r.on_leave(|world, uid| {
         world.state_mut::<Potions>().0.remove(&uid);
@@ -55,9 +60,12 @@ const SOURCE_POTION: u16 = 0x20;
 /// The parts a potion heals in.
 const PARTS: u32 = 5;
 
-/// The kinds of potions, as they stand in [`Drunk::reuse_at`].
+/// The kinds of potions, as they stand in [`Drunk::reuse_at`]. The vigor potions
+/// heal both HP and MP; each kind waits only for its own
+/// [F OpenVSRO, e404152d5].
 const HP: usize = 0;
 const MP: usize = 1;
+const VIGOR: usize = 2;
 
 /// How long the next potion of a kind waits. The vSRO server refused one
 /// 0.42 s after the last and took one after 1.65 s (`0xb04c.log:22-24`);
@@ -73,7 +81,7 @@ struct Drunk {
     /// The potions at work.
     cures: Vec<Cure>,
     /// The step from which the next potion of each kind may be drunk.
-    reuse_at: [u64; 2],
+    reuse_at: [u64; 3],
 }
 
 /// A potion at work: what each of its parts heals, and the parts to come.

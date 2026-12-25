@@ -9,29 +9,39 @@ use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
-/// `ITEM_ETC_HP_POTION_01` and `ITEM_ETC_MP_POTION_01`
-/// (`itemdata_5000.txt:4,10`), five of each in the bag, and the type words
-/// their uses carry (`0xb04c.log:22`).
+/// `ITEM_ETC_HP_POTION_01`, `ITEM_ETC_MP_POTION_01` and `ITEM_ETC_ALL_POTION_01`
+/// of the user's itemdata, five of each in the bag, and the type words their uses
+/// carry (`0xb04c.log:22`).
 const HP_POTION: (u32, u8, u16) = (4, 13, 0x08EC);
 const MP_POTION: (u32, u8, u16) = (11, 14, 0x10EC);
+const VIGOR_POTION: (u32, u8, u16) = (18, 15, 0x18EC);
 
 /// A potion's itemdata row as far as the server reads it: TypeID
-/// 3/3/1/`kind` and 120 in `Param<param>`, as in the user's data.
-fn potion_row(ref_id: u32, kind: &str, param: usize) -> String {
+/// 3/3/1/`kind` and 120 in each `Param` of `params`, as in the user's data.
+fn potion_row(ref_id: u32, kind: &str, params: &[usize]) -> String {
     let id = ref_id.to_string();
     let named = [(0, "1"), (1, &id), (2, "POTION")];
     let kind = [(9, "3"), (10, "3"), (11, "1"), (12, kind)];
-    let heal = [(118 + 2 * (param - 1), "120")];
-    row(161, &[&named[..], &kind[..], &heal[..]].concat())
+    let heal = params.iter().map(|param| (118 + 2 * (param - 1), "120"));
+    let heal: Vec<(usize, &str)> = heal.collect();
+    row(161, &[&named[..], &kind[..], &heal].concat())
 }
 
 /// Hero, level 10 with STR 100 and INT 50 (maxima 1195 and 597), in the
 /// game at step 7 with `hp` and `mp`; what its client was sent is dropped.
 fn entered(hp: u32, mp: u32) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
-    refdata.add_items(&potion_row(HP_POTION.0, "1", 1)).unwrap();
-    refdata.add_items(&potion_row(MP_POTION.0, "2", 3)).unwrap();
-    let potions = [HP_POTION, MP_POTION].map(|(ref_id, slot, _)| Item::new(slot, ref_id, 5));
+    let potions = [
+        (HP_POTION, "1", &[1][..]),
+        (MP_POTION, "2", &[3]),
+        (VIGOR_POTION, "3", &[1, 3]),
+    ];
+    let potions = potions.map(|((ref_id, slot, _), kind, params)| {
+        refdata
+            .add_items(&potion_row(ref_id, kind, params))
+            .unwrap();
+        Item::new(slot, ref_id, 5)
+    });
     let hero = Character {
         strength: 100,
         intellect: 50,
@@ -176,4 +186,18 @@ fn the_next_potion_of_a_kind_waits_a_second() {
         bodies(&mut world, s, 0xB04C),
         [vec![1, 13, 3, 0, 0xEC, 0x08]]
     );
+}
+
+/// A vigor potion heals HP and MP together. The next one waits, an HP potion does
+/// not.
+#[test]
+fn a_vigor_potion_heals_both() {
+    let (mut world, s, uid) = entered(100, 100);
+    drink(&mut world, s, VIGOR_POTION);
+    let first = bars(uid, 0x20, Some(135), Some(132));
+    assert_eq!(bodies(&mut world, s, 0x3057), [first]);
+    drink(&mut world, s, VIGOR_POTION);
+    drink(&mut world, s, HP_POTION);
+    let answers = [vec![2, 0x5B, 0x18], vec![1, 13, 4, 0, 0xEC, 0x08]];
+    assert_eq!(bodies(&mut world, s, 0xB04C), answers);
 }
