@@ -119,12 +119,12 @@ impl SystemMessageLog {
 
 /// Fill one `UIIT_MSG_STATE_*` template with its arguments.
 ///
-/// The original's templates are C `printf` strings and use exactly three
-/// specifiers across the 16 that carry any: `%s`, `%d` and MSVC's 64-bit
-/// `%I64d` (`docs/re/ui/hud-system-message.md` §4.4b, e.g. `[%I64d]Experience
-/// Points gained.`, `[%d]gold gained.`, `Dropped [%s] amount of gold on the
-/// ground.`). Substitution is positional, and the caller supplies already
-/// formatted arguments — the numeric grouping/locale rules are not in the data.
+/// The original's templates are C `printf` strings and use `%s`, `%d`, `%u` and
+/// MSVC's 64-bit `%I64d` (`docs/re/ui/hud-system-message.md` §4.4b, e.g.
+/// `[%I64d]Experience Points gained.`, `[%d]gold gained.`, `Dropped [%s] amount
+/// of gold on the ground.`). Substitution is positional, and the caller supplies
+/// already formatted arguments — the numeric grouping/locale rules are not in
+/// the data.
 ///
 /// Deliberately not a printf implementation: unknown specifiers and a short
 /// argument list are left **verbatim** rather than guessed at or panicked on, so
@@ -140,7 +140,7 @@ pub fn format_template(template: &str, args: &[&str]) -> String {
         let tail = &rest[pos..];
 
         // Longest specifier first: `%I64d` must not be read as `%I` + `64d`.
-        let spec = ["%I64d", "%s", "%d", "%%"]
+        let spec = ["%I64d", "%s", "%d", "%u", "%%"]
             .into_iter()
             .find(|spec| tail.starts_with(spec));
 
@@ -210,7 +210,7 @@ mod tests {
     fn format_template_degrades_visibly_instead_of_guessing() {
         assert_eq!(format_template(GAIN_EXP, &[]), GAIN_EXP);
         assert_eq!(format_template("100%% sure", &[]), "100% sure");
-        assert_eq!(format_template("%u unknown", &["x"]), "%u unknown");
+        assert_eq!(format_template("%x unknown", &["7"]), "%x unknown");
         // `%I64d` must win over `%d` inside it
         assert_eq!(format_template("%I64d", &["7"]), "7");
     }

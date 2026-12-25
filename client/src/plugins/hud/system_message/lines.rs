@@ -22,6 +22,27 @@ pub fn item_gained(name: &str, pieces: Option<u16>, ui: &ClientUiStrings) -> Sys
     acquired(template, &[name, &pieces.to_string()])
 }
 
+/// EXP that came in, or that a death took.
+pub fn exp_changed(change: i64, ui: &ClientUiStrings) -> SystemMessageLine {
+    let template = if change < 0 {
+        ui.get_or("UIIT_MSG_STATE_LOSE_EXP", "[%I64d]Experience Points lost.")
+    } else {
+        ui.get_or(
+            "UIIT_MSG_STATE_GAIN_EXP",
+            "[%I64d]Experience Points gained.",
+        )
+    };
+    acquired(template, &[&change.unsigned_abs().to_string()])
+}
+
+pub fn skill_exp_gained(amount: u64, ui: &ClientUiStrings) -> SystemMessageLine {
+    let template = ui.get_or(
+        "UIIT_MSG_STATE_GET_SKILL_EXP",
+        "[%u]skill experience point gained.",
+    );
+    acquired(template, &[&amount.to_string()])
+}
+
 fn acquired(template: &str, args: &[&str]) -> SystemMessageLine {
     SystemMessageLine {
         class: SystemMessageClass::Acquisition,
