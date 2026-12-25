@@ -12,7 +12,6 @@
 
 use bevy::prelude::*;
 
-use packets::agent::inventory::item_use_error_message;
 use packets::agent::prelude::{ItemUseRequest, ItemUseResponse};
 use packets::identity::Service;
 
@@ -20,6 +19,7 @@ use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::effects::EffectCommandsExt;
+use crate::plugins::error_text::{self, error_line};
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::hud::underbar::model::SlotAction;
@@ -137,11 +137,9 @@ fn unpack_type_id(word: u16) -> (u32, u32, u32, u32) {
 /// resets the connection on receipt (in any body form). The send is behind the
 /// `network_settings.item_use_enabled` config flag (default off); enable it only
 /// against a server that implements 0x704C.
-#[allow(clippy::too_many_arguments)]
 pub fn dispatch_item_use(
     mut requests: MessageReader<UseItemRequest>,
     inventories: Query<&Inventory, With<Player>>,
-    characters: Query<&crate::plugins::net::character_info::CharacterInfo, With<Player>>,
     item_data: Res<ClientItemData>,
     config: Res<ClientConfig>,
     mut gate: ResMut<ItemUseGate>,
@@ -187,29 +185,6 @@ pub fn dispatch_item_use(
         // (A refused item used to be blocked here for 30s; see `ItemUseGate`
         // for why that is gone. Every click now reaches the server, which is
         // the only thing that actually knows whether the use is legal.)
-        // Level requirement (itemdata ReqLevel1): the server refuses these
-        // anyway, so catching it here turns a wire refusal into a clear reason.
-        let required = item_data
-            .get(&(request.ref_id as i32))
-            .and_then(|row| row.required_level());
-        let level = characters
-            .single()
-            .ok()
-            .and_then(|info| info.stats.as_ref())
-            .map(|stats| stats.level as u32);
-        if let (Some(required), Some(level)) = (required, level) {
-            if level < required {
-                // Say it where the player can see it, for the same reason the
-                // #215 gate below does: a refusal that only reaches the log is
-                // indistinguishable from a broken client. This gate used to be
-                // `info!`-only, three lines above a comment stating exactly
-                // that principle.
-                let notice = format!("You need level {required} to use this item.");
-                info!("underbar: not using item {} — {notice}", request.ref_id);
-                history.push(ChatLine::system(notice));
-                continue;
-            }
-        }
         if !out.connected(Service::Agent) {
             warn!("underbar: not using item, no agent connection");
             continue;
@@ -262,12 +237,13 @@ pub fn dispatch_item_use(
     }
 }
 
-/// Log the server's 0xB04C item-use result for the capture-verification loop.
-/// Cooldown UI is out of scope (#135/EP-07); the stack decrement rides the
-/// ack's own inventory update.
+/// Log the server's 0xB04C item-use result and tell the player what refused an
+/// item, in the original's words ([`error_text::ITEM_OPERATION`]). Cooldown UI
+/// is out of scope (#135/EP-07); the stack decrement rides the ack's own
+/// inventory update.
 pub fn log_item_use_response(
     mut reader: MessageReader<ItemUseResponse>,
-    ui_strings: Option<Res<ClientUiStrings>>,
+    ui: Res<ClientUiStrings>,
     mut gate: ResMut<ItemUseGate>,
     mut history: ResMut<ChatHistory>,
     mut toasts: MessageWriter<ShowToast>,
@@ -285,30 +261,14 @@ pub fn log_item_use_response(
                 gate.in_flight = None;
             }
             ItemUseResponse::Error { code } => {
-                // The code table is non-exhaustive and one documented label is
-                // already refuted (0x1889 — see `item_use_error_message`), so
-                // the raw code always goes to the log even when we can name it.
                 warn!(
                     "item use rejected: code {code:#06x} for item {:?} (0xB04C)",
                     gate.in_flight.take(),
                 );
-                // A rejection the player cannot see is indistinguishable from
-                // a broken client — the same lesson the #215 gate above and
-                // the death window (#236/#143) already learned.
-                //
-                // Where the archive gives us the vanilla wording, use it. Where
-                // it does not, say so with the raw code rather than staying
-                // silent: half the codes seen live are unmapped (0x18A5 alone
-                // accounts for 7 of 11 refusals in the capture), and silence
-                // there is exactly the "I clicked and nothing happened" report.
-                // The code is what the player can quote back to us.
-                let named = item_use_error_message(*code).and_then(|key| {
-                    ui_strings
-                        .as_deref()
-                        .and_then(|strings| strings.get(key))
-                        .map(str::to_string)
-                });
-                let text = named
+                // The original says nothing for a code without a text. A press
+                // that does nothing looks like a broken client, so the player
+                // reads the code and can quote it.
+                let text = error_line(error_text::ITEM_OPERATION, *code, &ui)
                     .unwrap_or_else(|| format!("The server refused this item (code {code:#06x})."));
                 toasts.write(ShowToast::new(ToastKind::Notice, text.clone()));
                 history.push(ChatLine::system(text));
@@ -487,5 +447,33 @@ mod tests {
         // unprefixed — no "sender:" glued in front of it.
         let line = ChatLine::system(ITEM_USE_DISABLED_NOTICE);
         assert_eq!(line.display(), ITEM_USE_DISABLED_NOTICE);
+    }
+
+    /// A second horse is refused in the original's words, a scroll during a
+    /// teleport by its number: the original has no text for that one.
+    #[test]
+    fn an_item_that_is_refused_says_why() {
+        let mut app = App::new();
+        app.init_resource::<ClientUiStrings>()
+            .init_resource::<ItemUseGate>()
+            .init_resource::<ChatHistory>()
+            .add_message::<ItemUseResponse>()
+            .add_message::<ShowToast>()
+            .add_systems(Update, log_item_use_response);
+        for code in [0x185C, 0x1869] {
+            app.world_mut()
+                .write_message(ItemUseResponse::Error { code });
+        }
+        app.update();
+
+        let history = app.world().resource::<ChatHistory>();
+        let lines: Vec<&str> = history.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "Cannot summon more than one transport.",
+                "The server refused this item (code 0x1869)."
+            ]
+        );
     }
 }
