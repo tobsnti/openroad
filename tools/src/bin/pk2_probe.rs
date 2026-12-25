@@ -96,7 +96,7 @@ const FIELDS: &[Field] = &[
     },
     Field {
         name: "ban.AnimationType",
-        cite: "client/src/assets/ban.rs:36-39 (0 = OneShot, 1 = Cyclic)",
+        cite: "sro_formats/src/ban.rs:27-30 (0 = OneShot, 1 = Cyclic)",
         extract: Extract::Binary {
             extension: ".ban",
             extract: ban_animation_type,

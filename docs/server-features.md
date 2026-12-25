@@ -169,6 +169,8 @@ all its timers, or the end of one session with what `on_leave` does.
 - How far an item is worn down (`Item::wear`) changes through `set_wear` of
   `server/src/durability.rs` alone, which tells the client. What counts a worn item asks
   `is_broken` there first.
+- Whoever changes a character's gold tells its client (0x304E) with `tell_gold` of
+  `server/src/features/inventory/api.rs`.
 - An item that nobody has when an action ends is not in the store, and a crash loses it. So what
   is only offered stays with its owner until the action that hands it over.
 - The storage of the account that plays a character is `world.storage(uid)`, and it is changed
@@ -317,6 +319,38 @@ r.record(|extras| &mut extras.blocked_whispers, names); // fn(&World, character:
 - The first function names the field, the second gives what goes there. So each module fills in
   its own field and no other.
 - `character` is the character's `id`. Its uid is not in the world yet.
+
+## What a character rides
+
+`world.mount(uid)` is what a character sits on (`server/src/mount.rs`): an entity of its own
+for the clients, with a unique id, a model and HP. It has no place, because it is always
+where its rider is.
+
+- Whoever is shown the rider is shown the mount first, and both are taken back together.
+- In the saddle the mount walks. A frame about a character's way or its speed names
+  `world.mover(uid)`: the mount, or the character itself.
+- `movement::api::mount` puts a character into the saddle of a new mount, and `dismount` out
+  of it: the mount is gone then. `go` and `face` move the mount for its rider. When all this
+  happens is up to a feature, for the horse `server/src/features/cos/`.
+- A monster's blow at a rider hits the mount (`server/src/features/combat/blow.rs`). A mount
+  without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
+
+## Using an item
+
+`server/src/features/inventory/use_item.rs` answers 0x704C and takes one from the stack. What
+the item does is up to the module that has items of its TypeIDs:
+
+```rust
+r.item_use((3, 3, 1, 1), may, used);
+// may:  fn(&World, uid: u32, ref_id: u32) -> Result<(), u16>
+// used: fn(&mut World, uid: u32, ref_id: u32)
+```
+
+- `may` says whether the character can use it now. Otherwise its client is told the code, and
+  the item stays.
+- `used` is called after the answers, when the character has one less.
+- Every kind has one module. An item of a kind that no module has cannot be used. Only return
+  scrolls are used by the inventory itself, because they start working before the answer.
 
 ## Asking another player
 

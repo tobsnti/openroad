@@ -80,7 +80,7 @@ pub fn cull_effect_simulation(
     cameras: Query<(&Camera, &RenderTarget, &GlobalTransform), With<Camera3d>>,
     view: Res<crate::plugins::map::view_range::ViewRange>,
     active_dungeon: Option<Res<crate::plugins::dungeon::ActiveDungeon>>,
-    dofs: Res<Assets<crate::assets::dof::JMXVDOF>>,
+    dofs: Res<Assets<crate::assets::dof::DofAsset>>,
     mut roots: Query<
         (
             Entity,
@@ -564,7 +564,7 @@ pub fn run_programs(
     time: Res<Time>,
     speed: Res<crate::plugins::effects::EffectPlaybackSpeed>,
     effects: Res<Assets<JMXVEFF>>,
-    bans: Res<Assets<crate::assets::ban::JMXVBAN>>,
+    bans: Res<Assets<crate::assets::ban::BanAsset>>,
     mut nodes: Query<
         (
             &EffectNode,
@@ -804,9 +804,9 @@ fn sample_mat_rotation(keys: &[bevy::math::Mat4], frac: f32) -> Option<Quat> {
 /// spawn ([`EffectProgramCache::ban`]) — the controller scan and the
 /// path-normalize String allocation no longer run per frame.
 fn apply_ban_controller(
-    ban_handle: &bevy::asset::Handle<crate::assets::ban::JMXVBAN>,
+    ban_handle: &bevy::asset::Handle<crate::assets::ban::BanAsset>,
     age: f32,
-    bans: &Assets<crate::assets::ban::JMXVBAN>,
+    bans: &Assets<crate::assets::ban::BanAsset>,
     motion: &mut EffectMotion,
     transform: &mut Transform,
 ) {
@@ -1420,7 +1420,7 @@ mod tests {
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<SroEffectMaterial>>();
         world.init_resource::<Assets<BmsAsset>>();
-        world.init_resource::<Assets<crate::assets::ban::JMXVBAN>>();
+        world.init_resource::<Assets<crate::assets::ban::BanAsset>>();
         world.init_resource::<EffectQuad>();
         world.init_resource::<EffectMeshes>();
         world.init_resource::<EffectMaterials>();
@@ -1910,7 +1910,7 @@ mod tests {
 
         let mut world = World::new();
         world.init_resource::<Assets<JMXVEFF>>();
-        world.init_resource::<Assets<crate::assets::ban::JMXVBAN>>();
+        world.init_resource::<Assets<crate::assets::ban::BanAsset>>();
         world.init_resource::<crate::plugins::effects::EffectPlaybackSpeed>();
         world.insert_resource(Time::<()>::default());
         let handle = world.resource_mut::<Assets<JMXVEFF>>().add(asset);

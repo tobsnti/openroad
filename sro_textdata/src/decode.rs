@@ -6,11 +6,12 @@
 //! `docs/formats/textdata-encoding.md`. The encrypted `skilldata_*enc.txt`
 //! (`0xE2 0xB0` header) are no text and stay out of scope (EP-09).
 
-use encoding_rs::{EUC_KR, UTF_16BE, UTF_16LE};
+use encoding_rs::{EUC_KR, UTF_16BE, UTF_16LE, UTF_8};
 
 /// Decode raw textdata bytes into a `String`.
 ///
-/// The encoding is chosen by BOM: `FF FE` -> UTF-16LE, `FE FF` -> UTF-16BE.
+/// The encoding is chosen by BOM: `FF FE` -> UTF-16LE, `FE FF` -> UTF-16BE,
+/// `EF BB BF` -> UTF-8 (a re-saved resinfo layout).
 /// With no recognized BOM the bytes are treated as CP949 (WHATWG euc-kr, a
 /// superset of EUC-KR), which also decodes plain ASCII unchanged. Invalid
 /// sequences become U+FFFD rather than failing, matching the previous
@@ -19,6 +20,7 @@ pub fn decode_textdata(bytes: &[u8]) -> String {
     let (encoding, rest) = match bytes {
         [0xFF, 0xFE, rest @ ..] => (UTF_16LE, rest),
         [0xFE, 0xFF, rest @ ..] => (UTF_16BE, rest),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => (UTF_8, rest),
         _ => (EUC_KR, bytes),
     };
     encoding.decode_without_bom_handling(rest).0.into_owned()
@@ -33,6 +35,11 @@ mod test {
         // "Fire" as UTF-16LE preceded by an FF FE BOM.
         let bytes = [0xFF, 0xFE, 0x46, 0x00, 0x69, 0x00, 0x72, 0x00, 0x65, 0x00];
         assert_eq!(decode_textdata(&bytes), "Fire");
+    }
+
+    #[test]
+    fn decodes_utf8_with_bom() {
+        assert_eq!(decode_textdata(&[0xEF, 0xBB, 0xBF, b'F', b'i']), "Fi");
     }
 
     #[test]

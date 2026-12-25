@@ -2,16 +2,16 @@
 //! chains.
 
 use packets::agent::ingame::{
-    ActionCommand, ActionKind, ActionTarget, CharacterActionRequest, ObjectActionRequest,
-    ObjectActionResponse, ObjectActionUpdate, SkillEnd,
+    ActionCommand, ActionKind, ActionTarget, CharacterActionRequest, MovementRequest,
+    ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, SkillEnd,
 };
 use packets::Packet;
 
 use super::{against, hero, TIGER};
 use crate::features::movement::api::{motion, Motion};
 use crate::features::testing::fight::{arena, attack, over};
-use crate::features::testing::{frames, opcodes, row, send, steps};
-use crate::store::Character;
+use crate::features::testing::{frames, opcodes, row, send, steps, REGION};
+use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
 /// The sword's SKILL_CH_SWORD_SMASH_A_01, the three steps of
@@ -158,6 +158,62 @@ fn a_skill_is_refused_for_a_broken_weapon() {
     }
 }
 
+/// SKILL_EU_WARRIOR_ONEHANDA_SHIELD_A_01 (skilldata_10000.txt, id 8699) names
+/// no weapon, but the European shield (`'reqi' 4 2`): without one, or with the
+/// Chinese one, it is refused as with a wrong weapon, and with a broken one as
+/// with a broken weapon; a broken sword does not matter [F OpenVSRO,
+/// e404152d5].
+#[test]
+fn a_skill_that_names_gear_wants_a_whole_piece_of_it() {
+    let mut refdata = arena(TIGER);
+    let columns = [(1, "8699"), (8, "2"), (13, "1500"), (14, "4000")];
+    let any = [(50, "255"), (51, "255"), (53, "44")];
+    let params = [
+        "6386804",
+        "5",
+        "138",
+        "34",
+        "42",
+        "0",
+        "1919250793",
+        "4",
+        "2",
+    ];
+    let params: Vec<_> = (69..).zip(params).collect();
+    let bash = row(119, &[&columns[..], &any[..], &params[..]].concat());
+    refdata.add_skills(&bash).unwrap();
+    // ITEM_CH_SHIELD_01_A_DEF and ITEM_EU_SHIELD_01_A_DEF
+    // (itemdata_15000.txt:491 and :501).
+    for (id, of, durability) in [("10886", "1", "46"), ("10896", "2", "41")] {
+        let kind = [(1, id), (9, "3"), (10, "1"), (11, "4"), (12, of)];
+        let shield = row(160, &[&kind[..], &[(63, durability)]].concat());
+        refdata.add_items(&shield).unwrap();
+    }
+    let skills = vec![8699];
+    let (mut world, s, uid, tiger) = against(refdata, Character { skills, ..hero() });
+    let worn = |shield, wear| Item {
+        wear,
+        ..Item::one(7, shield)
+    };
+    for (shield, answer) in [
+        (None, Err(WRONG_WEAPON)),
+        (Some(worn(10886, 0)), Err(WRONG_WEAPON)),
+        (Some(worn(10896, 41)), Err(BROKEN_WEAPON)),
+        (Some(worn(10896, 40)), Ok(())),
+    ] {
+        let hero = &mut world.player_mut(uid).unwrap().character;
+        hero.equipment[0].wear = 1;
+        hero.equipment.truncate(1);
+        hero.equipment.extend(shield);
+        send(&mut world, s, cast(8699, tiger));
+        let expected = match answer {
+            Ok(()) => vec![taken(1)],
+            Err(code) => refused(code, 0).into(),
+        };
+        assert_eq!(frames(&mut world, s), expected);
+    }
+}
+
 /// PIERCE wants a spear, and Hero holds a sword. Asked for while PIERCE cools
 /// down, it is refused for the cooldown, which the original checks before the
 /// weapon [V original server]. As Hero cannot change weapons yet, CHAIN_A's
@@ -204,19 +260,18 @@ fn a_skill_cools_down_with_its_group() {
     assert_eq!(frames(&mut world, s), [taken(1)]);
 }
 
-/// SMASH A, cancelled in its cast, still bars the next attack for its casting
-/// time and duration (43 steps from its 0xB070): SMASH B, of another group, is
-/// taken (`01 01`) and ends without a word (`02 00`), and a swing at the Tiger
-/// Woman waits in reach until then.
+/// A swing, even cancelled, bars the next attack for its duration (36 steps
+/// from its 0xB070): SMASH is taken (`01 01`) and ends without a word
+/// (`02 00`), and a new swing at the Tiger Woman waits in reach until then.
 #[test]
-fn a_cancelled_cast_still_bars_the_next_attack() {
-    let (mut world, s, _, tiger) = skilled(&[3, 4], 239);
-    send(&mut world, s, cast(3, tiger));
+fn a_cancelled_swing_still_bars_the_next_attack() {
+    let (mut world, s, _, tiger) = skilled(&[3], 239);
+    send(&mut world, s, attack(tiger));
     steps(&mut world, 1);
     send(&mut world, s, ObjectActionRequest::Cancel);
     steps(&mut world, 1);
     frames(&mut world, s);
-    send(&mut world, s, cast(4, tiger));
+    send(&mut world, s, cast(3, tiger));
     assert_eq!(frames(&mut world, s), [taken(1)]);
     steps(&mut world, 1);
     assert_eq!(frames(&mut world, s), [(0xB074, vec![2, 0])]);
@@ -224,7 +279,31 @@ fn a_cancelled_cast_still_bars_the_next_attack() {
     let swing = over(&mut world, s, 50)
         .into_iter()
         .find(|(_, p)| matches!(p, Packet::ObjectActionUpdate(_)));
-    assert_eq!(swing.expect("it swings").0, 41);
+    assert_eq!(swing.expect("it swings").0, 34);
+}
+
+/// A cancel during SMASH drops the swing that waits behind it (`02 01`), and
+/// the next is refused (`03 01 04 40`): SMASH hits and ends as if nobody had
+/// asked [F OpenVSRO, e404152d5].
+#[test]
+fn a_cancel_does_not_end_a_cast() {
+    let (mut world, s, _, tiger) = skilled(&[3], 239);
+    send(&mut world, s, cast(3, tiger));
+    steps(&mut world, 1);
+    send(&mut world, s, attack(tiger));
+    frames(&mut world, s);
+    for answer in [vec![2, 1], vec![3, 1, 4, 0x40]] {
+        send(&mut world, s, ObjectActionRequest::Cancel);
+        assert_eq!(frames(&mut world, s), [(0xB074, answer)]);
+    }
+    let sent = over(&mut world, s, 60).into_iter();
+    let sent = sent.filter_map(|(step, packet)| match packet {
+        Packet::SkillEnd(_) => Some((step, 0xB071)),
+        Packet::ObjectActionResponse(_) => Some((step, 0xB074)),
+        Packet::ObjectActionUpdate(_) => Some((step, 0xB070)),
+        _ => None,
+    });
+    assert_eq!(sent.collect::<Vec<_>>(), [(13, 0xB071), (43, 0xB074)]);
 }
 
 /// CHAIN_A at the Tiger Woman: its first step, without casting time, hits in
@@ -293,18 +372,31 @@ fn a_waiting_skill_is_checked_again_when_it_starts() {
     assert_eq!(answers, expected);
 }
 
-/// SMASH until its hit lands, and the chain until its last step begins.
+/// Until SMASH hits, and until the last step of the chain begins, Hero neither
+/// sits down nor walks, and its client is told nothing [F OpenVSRO,
+/// e404152d5].
 #[test]
-fn who_casts_does_not_sit_down() {
-    for (skill, over) in [(3, 14), (6, 33)] {
-        let (mut world, s, uid, tiger) = skilled(&[skill], 239);
-        send(&mut world, s, cast(skill, tiger));
-        steps(&mut world, over - 1);
-        send(&mut world, s, CharacterActionRequest::sit_stand());
-        assert_eq!(motion(&world, uid), Motion::Stands, "{skill}");
-        steps(&mut world, 1);
-        send(&mut world, s, CharacterActionRequest::sit_stand());
-        assert_eq!(motion(&world, uid), Motion::Changes, "{skill}");
+fn who_casts_stays_where_it_is() {
+    let way = MovementRequest::ToLocation {
+        region: REGION,
+        x: 969,
+        y: 0,
+        z: 1219,
+    };
+    let seat = Packet::from(CharacterActionRequest::sit_stand());
+    for (request, does) in [(seat, Motion::Changes), (way.into(), Motion::Runs)] {
+        for (skill, over) in [(3, 14), (6, 33)] {
+            let (mut world, s, uid, tiger) = skilled(&[skill], 239);
+            send(&mut world, s, cast(skill, tiger));
+            steps(&mut world, over - 1);
+            frames(&mut world, s);
+            send(&mut world, s, request.clone());
+            assert_eq!(frames(&mut world, s), []);
+            assert_eq!(motion(&world, uid), Motion::Stands, "{skill}");
+            steps(&mut world, 1);
+            send(&mut world, s, request.clone());
+            assert_eq!(motion(&world, uid), does, "{skill}");
+        }
     }
 }
 

@@ -123,15 +123,17 @@ pub struct RefAiSkill {
 }
 
 #[cfg(test)]
-mod test {
+pub(crate) mod test {
     use super::*;
     use crate::Table;
 
     /// The row `R` reads from a line whose every column holds its own number,
-    /// but for `text`: a field read from the wrong column shows its number.
-    fn numbered<R: Row>(text: Option<usize>) -> Table<R> {
-        let column = |at| match text {
+    /// but for `text`, and the service flag, which is not 0: a field read from
+    /// the wrong column shows its number.
+    pub(crate) fn numbered<R: Row>(text: Option<usize>) -> Table<R> {
+        let column = |at: usize| match text {
             Some(t) if t == at => "SKILL_X".to_owned(),
+            _ if at == 0 && R::SERVICE => "255".to_owned(),
             _ => at.to_string(),
         };
         let line: Vec<_> = (0..R::COLUMNS).map(column).collect();

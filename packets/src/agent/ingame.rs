@@ -1863,9 +1863,10 @@ impl From<ObjectActionUpdate> for Bytes {
 /// same trailing layout as [`ObjectActionUpdate`]. This server delivers
 /// TARGETED SKILL DAMAGE here (~0.5 s after the kind-None 0xB070 cast
 /// start, roughly the visual hit moment); the 10-byte majority shape is the
-/// same layout with target 0, kind 0 (self-buffs / auto-attack ends).
-/// Anything else — error shapes, other server builds — lands in
-/// [`Self::Unknown`] raw. No Failure variant: none was ever captured.
+/// same layout with target 0, kind 0 (self-buffs / auto-attack ends). A cast
+/// that fails at its end is `02 <error u16> <instance u32>` [F OpenVSRO,
+/// e404152d5]; none was captured. Anything else lands in [`Self::Unknown`]
+/// raw.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum SkillEnd {
     Success {
@@ -1874,6 +1875,11 @@ pub enum SkillEnd {
         /// Unique id of the damaged/affected entity, 0 when none.
         target: u32,
         kind: ActionKind,
+    },
+    Failure {
+        error: u16,
+        /// As in [`Self::Success`].
+        instance: u32,
     },
     Unknown {
         result: u8,
@@ -1887,6 +1893,10 @@ impl TryFrom<Bytes> for SkillEnd {
         let mut r = Reader::new(&value);
         let result = r.u8()?;
         let parsed = (|| -> Option<SkillEnd> {
+            if result == 2 {
+                let (error, instance) = (r.u16().ok()?, r.u32().ok()?);
+                return Some(SkillEnd::Failure { error, instance });
+            }
             if result != 1 {
                 return None;
             }
@@ -1933,6 +1943,11 @@ impl From<SkillEnd> for Bytes {
                 buf.put_u32_le(instance);
                 buf.put_u32_le(target);
                 write_action_kind(&mut buf, &kind);
+            }
+            SkillEnd::Failure { error, instance } => {
+                buf.put_u8(2);
+                buf.put_u16_le(error);
+                buf.put_u32_le(instance);
             }
             SkillEnd::Unknown { result, tail } => {
                 buf.put_u8(result);
@@ -4367,6 +4382,16 @@ mod test {
                 },
             }
         );
+        let back: Bytes = decoded.into();
+        assert_eq!(back, wire);
+
+        let wire = Bytes::from_static(&[0x02, 0x00, 0x00, 0x3B, 0x00, 0x00, 0x00]);
+        let decoded: SkillEnd = wire.clone().try_into().unwrap();
+        let failed = SkillEnd::Failure {
+            error: 0,
+            instance: 0x3B,
+        };
+        assert_eq!(decoded, failed);
         let back: Bytes = decoded.into();
         assert_eq!(back, wire);
 

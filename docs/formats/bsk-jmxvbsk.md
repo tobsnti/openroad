@@ -3,7 +3,7 @@
 The bone hierarchy: per bone, three transforms (relative to parent, to world
 origin, and to the local armature) plus its children's names.
 
-Layout derived from openroad's parser (`client/src/assets/bsk.rs`). Upstream
+Layout derived from openroad's parser (`sro_formats/src/bsk.rs`). Upstream
 reference: `SilkroadDoc.wiki/JMXVBSK` —
 https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVBSK
 

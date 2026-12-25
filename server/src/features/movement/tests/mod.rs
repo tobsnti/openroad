@@ -1,4 +1,5 @@
 mod motion;
+mod riding;
 mod walking;
 
 use crate::features::testing::{character, shard};

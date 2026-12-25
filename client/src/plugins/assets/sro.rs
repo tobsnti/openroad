@@ -1,5 +1,5 @@
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bevy::app::{App, Plugin};
 use bevy::asset::io::AssetSourceBuilder;
@@ -7,6 +7,7 @@ use bevy::asset::AssetApp;
 use bevy::ecs::resource::Resource;
 
 use bevy_pk2::prelude::{Archive, Pk2Key};
+use sro_formats::pk2::stamp::{stamp, ARCHIVES};
 
 use crate::plugins::assets::fallback_reader::FallbackAssetReader;
 
@@ -40,6 +41,20 @@ pub fn open_media_pk2() -> Result<(PathBuf, Archive), String> {
     Ok((path, archive))
 }
 
+/// The data stamp of the archives (`sro_formats::pk2::stamp`), the hash
+/// `data_manifest --pk2` prints for the same folder.
+fn pk2_stamp(dir: &Path, archives: &[Archive]) -> String {
+    let rows: Vec<_> = ARCHIVES
+        .iter()
+        .zip(archives)
+        .map(|(name, archive)| {
+            let len = std::fs::metadata(dir.join(name)).map_or(0, |m| m.len());
+            (name.to_string(), len, archive.file_sizes())
+        })
+        .collect();
+    stamp(&rows)
+}
+
 pub struct SroAssetPlugin;
 
 impl Plugin for SroAssetPlugin {
@@ -47,18 +62,14 @@ impl Plugin for SroAssetPlugin {
         let sro_path = pk2_dir();
         println!("PK2 directory: {}", sro_path.display());
 
-        let media_path = sro_path.join("Media.pk2");
-        let map_path = sro_path.join("Map.pk2");
-        let data_path = sro_path.join("Data.pk2");
-        let music_path = sro_path.join("Music.pk2");
-        let particles_path = sro_path.join("Particles.pk2");
-
         // The archive key is the user's, not ours: it is not compiled in, so a
         // missing one is a configuration error rather than a fallback. This
         // runs before the window exists, so the message is all the user gets.
         let key = Pk2Key::resolve().unwrap_or_else(|err| panic!("{err}"));
 
-        let media_archive = Archive::open_or_panic(media_path, &key);
+        let archives = ARCHIVES.map(|name| Archive::open_or_panic(sro_path.join(name), &key));
+        println!("PK2 stamp: {}", pk2_stamp(&sro_path, &archives));
+        let [media_archive, map_archive, data_archive, music_archive, particles_archive] = archives;
         app.insert_resource(MediaArchive(media_archive.clone()));
         // Wrapped in `FallbackAssetReader` so one missing `.ddj`/`.wav` file
         // substitutes a warned-about placeholder instead of leaving its
@@ -66,19 +77,10 @@ impl Plugin for SroAssetPlugin {
         // `bevy_asset_loader`'s `AssetCollection` gate — and therefore the
         // loading screen — forever (see `fallback_reader` module docs).
         let media_reader = Box::new(FallbackAssetReader::new(media_archive));
-        let map_reader = Box::new(FallbackAssetReader::new(Archive::open_or_panic(
-            map_path, &key,
-        )));
-        let music_reader = Box::new(FallbackAssetReader::new(Archive::open_or_panic(
-            music_path, &key,
-        )));
-        let data_reader = Box::new(FallbackAssetReader::new(Archive::open_or_panic(
-            data_path, &key,
-        )));
-        let particles_reader = Box::new(FallbackAssetReader::new(Archive::open_or_panic(
-            particles_path,
-            &key,
-        )));
+        let map_reader = Box::new(FallbackAssetReader::new(map_archive));
+        let music_reader = Box::new(FallbackAssetReader::new(music_archive));
+        let data_reader = Box::new(FallbackAssetReader::new(data_archive));
+        let particles_reader = Box::new(FallbackAssetReader::new(particles_archive));
 
         app.register_asset_source(
             "media",

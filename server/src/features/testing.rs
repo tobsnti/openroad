@@ -49,6 +49,25 @@ pub(crate) fn model_row(id: u32, tid: [u32; 3], speeds: [u32; 2]) -> String {
     row.join("\t")
 }
 
+/// COS_C_HORSE1 of the user's characterdata.
+pub(crate) const HORSE: u32 = 2191;
+
+/// The characterdata row of [`HORSE`]: it walks 45 and runs 90 units a second,
+/// and has 983 HP, a PAR of 20 % and an ER of 65.
+pub(crate) fn horse_row() -> String {
+    let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, "1")];
+    let rest = [
+        (1, "2191"),
+        (2, "COS_C_HORSE1"),
+        (46, "45"),
+        (47, "90"),
+        (59, "983"),
+        (73, "20"),
+        (75, "65"),
+    ];
+    row(105, &[&type_ids[..], &rest[..]].concat())
+}
+
 /// A level 10 character at (`x`, `z`) of [`REGION`]. Its 20 STR and INT make
 /// 239 maximum HP and MP, and it enters with both full.
 pub(crate) fn character(name: &str, x: f32, z: f32) -> Character {

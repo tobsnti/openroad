@@ -8,6 +8,7 @@
 #
 # Facts: [F OpenVSRO, e404152d5], the filter rules of the game server; the last column gives
 # the lines of the rule and of its list there. The names are ours, [U] is not known.
+# `cast` is no filter rule of the original: its handlers of the two requests drop them.
 # Its rule for riding (entry 9) is left out: the original never asks for it.
 #
 # dimension	value	name	mode	opcodes	lines
@@ -36,6 +37,7 @@ restraint	9	status 14 [U]	allow	0x704C,0x7025,0x3053,0x7005,0x7006,0x7045,0x706A
 restraint	10	frozen	allow	0x7045,0x704C,0x7025,0x3053,0x7005,0x7006,0x706A,0x706B,0x706C,0x706D,0x306E,0x7069,0x7074,0x7070	:186 :137
 restraint	19	status 6 [U]	allow	0x7045,0x704C,0x7025,0x3053,0x7005,0x7006,0x706A,0x706B,0x706C,0x706D,0x306E,0x7069,0x7074,0x7070	:192 :137
 body	2	untouchable	block	0x7070,0x7074	:212 :159
+cast	1	casts a skill	block	0x7021,0x704F	:183 :305
 teleport	1	under way	allow	0x7025,0x704C,0x705B,0x7005,0x34BF	:214 :160
 logout	2	leaves	allow	-	:217
 logout	3	leaves	allow	-	:218

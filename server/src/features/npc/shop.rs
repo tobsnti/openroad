@@ -11,14 +11,14 @@
 //! character has any of these on this server yet, so nobody buys such a good:
 //! the server says what is missing ([`too_little`]).
 
-use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::inventory::{InventoryOperationResult, StoreBuyRequest};
-use packets::Packet;
-use sro_textdata::shops::ShopCurrency;
+use sro_textdata::shops::{ShopCurrency, ShopGood};
 
 use super::character;
 use super::talk::counter;
-use crate::features::inventory::api::{operation, NOTHING_THERE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT};
+use crate::features::inventory::api::{
+    operation, tell_gold, NOTHING_THERE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
+};
 use crate::refdata::Good;
 use crate::registrar::Registrar;
 use crate::store::{Character, Item};
@@ -38,15 +38,12 @@ pub(super) const NOT_ENOUGH_GOLD: u16 = 0x180F;
 /// More than one buy gives.
 const TOO_MANY_AT_ONCE: u16 = 2;
 
-/// How many pieces one buy gives of a good that lands piece by piece
-/// ([`Good::per_piece`]) [F OpenVSRO, e404152d5]. The original also takes the
-/// gold for a sixth, which it does not give; here such a buy is refused.
-const MOST_PIECES: u32 = 5;
-
 /// Buys what the NPC's store sells at the tab and slot. The refusals come in
 /// the original's order, a full bag ahead of too little gold
 /// [F OpenVSRO, e404152d5]. It also checks who may enter the store, its stock,
 /// its hours and conditions for a sale, which no store of the user's data has.
+/// The original takes the gold for one more than [`ShopGood::MOST_PIECES`],
+/// which it does not give; here such a buy is refused.
 fn buy(
     world: &mut World,
     uid: u32,
@@ -66,7 +63,7 @@ fn buy(
     let goods = refdata.shop_tab(store, tab).ok_or(NO_SUCH_SLOT)?;
     let good = refdata.shop_good(goods, slot).ok_or(NOTHING_THERE)?;
     let most = match good.per_piece {
-        true => MOST_PIECES,
+        true => u32::from(ShopGood::MOST_PIECES),
         false => refdata.max_stack(good.item),
     };
     if u32::from(quantity) > most {
@@ -85,7 +82,7 @@ fn buy(
     let c = &mut world.player_mut(uid).expect("found above").character;
     c.gold -= cost;
     c.bag.extend(bought);
-    tell_gold(world, uid);
+    tell_gold(world, uid, 0);
     Ok(InventoryOperationResult::buy(tab, slot, &slots, quantity))
 }
 
@@ -100,18 +97,12 @@ fn too_little(currency: ShopCurrency) -> u16 {
         ShopCurrency::GuildPoints => 0x18C4,
         ShopCurrency::HonorPoints => 0x18D4,
         ShopCurrency::ArenaCoins => 0x184D,
-        // tokens
-        ShopCurrency::Other(_) => 0x184A,
+        ShopCurrency::CopperCoins
+        | ShopCurrency::IronCoins
+        | ShopCurrency::SilverCoins
+        | ShopCurrency::GoldCoins
+        | ShopCurrency::Other(_) => 0x184A,
     }
-}
-
-/// The client of the character `uid` is told its gold.
-pub(super) fn tell_gold(world: &mut World, uid: u32) {
-    let player = world.player(uid);
-    let player = player.expect("a character in the game has a player");
-    let (session, amount) = (player.session, player.character.gold);
-    let gold = CharacterPointsUpdate::Gold { amount, display: 0 };
-    world.send(session, Packet::CharacterPointsUpdate(gold));
 }
 
 /// Where `quantity` of `good` lands in the bag of `c`: in the first free slot as

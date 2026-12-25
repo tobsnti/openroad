@@ -796,7 +796,7 @@ mod test {
 
     #[test]
     fn captcha_keys_resolve_against_the_shipped_string_table() {
-        let strings = UiSystemText::parse(TEXTUISYSTEM_ROWS);
+        let strings = UiSystemText::parse(TEXTUISYSTEM_ROWS).unwrap();
 
         assert_eq!(strings.get(CAPTION_KEY), Some("Image code verification"));
         assert_eq!(strings.get(CONFIRM_KEY), Some("Confirm"));

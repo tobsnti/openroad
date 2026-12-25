@@ -3,10 +3,10 @@
 //!
 //! The original server keeps in its shard database what the client's
 //! `textdata` lacks: where monsters come from and how they behave
-//! ([`sro_textdata::nest`]). This tool reads a backup of that database as
-//! plain data ([`backup`]) and writes those tables next to the `textdata`
-//! ones, so one reader serves both. The files are the user's game data and
-//! never go into the repository.
+//! ([`sro_textdata::nest`]), and what they drop ([`sro_textdata::drops`]).
+//! This tool reads a backup of that database as plain data ([`backup`]) and
+//! writes those tables next to the `textdata` ones, so one reader serves
+//! both. The files are the user's game data and never go into the repository.
 //!
 //! `cargo run -p shard_export -- <backup> <textdata folder>`
 
@@ -17,6 +17,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use backup::Backup;
+use sro_textdata::drops::*;
 use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefTactics};
 use sro_textdata::{Row, Table};
 
@@ -37,11 +38,40 @@ fn main() -> ExitCode {
 
 fn run(path: &Path, folder: &Path) -> Result<(), String> {
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let backup = Backup::new(bytes);
+    let backup = Backup::new(bytes)?;
     export::<RefNest>(&backup, "Tab_RefNest", folder)?;
     export::<RefHive>(&backup, "Tab_RefHive", folder)?;
     export::<RefTactics>(&backup, "Tab_RefTactics", folder)?;
-    export::<RefAiSkill>(&backup, "Tab_RefAISkill", folder)
+    export::<RefAiSkill>(&backup, "Tab_RefAISkill", folder)?;
+    export::<RefDropGold>(&backup, "_RefDropGold", folder)?;
+    export::<RefDropOptLvlSel>(&backup, "_RefDropOptLvlSel", folder)?;
+    export::<RefDropClassSelEquip>(&backup, "_RefDropClassSel_Equip", folder)?;
+    export::<RefDropClassSelRareEquip>(&backup, "_RefDropClassSel_RareEquip", folder)?;
+    export::<RefDropClassSelRecover>(&backup, "_RefDropClassSel_Recover", folder)?;
+    export::<RefDropClassSelCure>(&backup, "_RefDropClassSel_Cure", folder)?;
+    export::<RefDropClassSelAmmo>(&backup, "_RefDropClassSel_Ammo", folder)?;
+    export::<RefDropClassSelScroll>(&backup, "_RefDropClassSel_Scroll", folder)?;
+    export::<RefDropClassSelReinforce>(&backup, "_RefDropClassSel_Reinforce", folder)?;
+    export::<RefDropClassSelAlchemyTablet>(&backup, "_RefDropClassSel_Alchemy_Tablet", folder)?;
+    export::<RefDropClassSelAlchemyMagicStone>(
+        &backup,
+        "_RefDropClassSel_Alchemy_MagicStone",
+        folder,
+    )?;
+    export::<RefDropClassSelAlchemyAttrStone>(
+        &backup,
+        "_RefDropClassSel_Alchemy_ATTRStone",
+        folder,
+    )?;
+    export::<RefDropItemAssign>(&backup, "_RefDropItemAssign", folder)?;
+    export::<RefDropItemGroup>(&backup, "_RefDropItemGroup", folder)?;
+    export::<RefMonsterAssignedItemDrop>(&backup, "_RefMonster_AssignedItemDrop", folder)?;
+    export::<RefMonsterAssignedItemRndDrop>(&backup, "_RefMonster_AssignedItemRndDrop", folder)?;
+    export::<RefCustomizingReservedItemDropForMonster>(
+        &backup,
+        "_RefCustomizingReservedItemDropForMonster",
+        folder,
+    )
 }
 
 /// Writes the table `name` to the file `R` reads, and reads it back.
@@ -63,8 +93,11 @@ fn export<R: Row>(backup: &Backup, name: &str, folder: &Path) -> Result<(), Stri
     let file = folder.join(R::FILES[0]);
     fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
     let read = Table::<R>::load(folder).map_err(|e| e.to_string())?;
-    if read.len() != rows {
-        return Err(format!("{name}: {rows} rows, {} read back", read.len()));
+    // The reader leaves out the rows that are out of service.
+    let in_service = |row: &&Vec<String>| !R::SERVICE || row[0] != "0";
+    let expected = table.rows.iter().filter(in_service).count();
+    if read.len() != expected {
+        return Err(format!("{name}: {expected} rows, {} read back", read.len()));
     }
     println!("{}: {rows} rows", file.display());
     Ok(())

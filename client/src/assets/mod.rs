@@ -6,16 +6,16 @@ use bevy::prelude::{
 use bevy_asset_loader::prelude::AssetCollection;
 
 use crate::assets::ainav::{AinavAsset, AinavLoader};
-use crate::assets::ban::{BanLoader, JMXVBAN};
+use crate::assets::ban::{BanAsset, BanLoader};
 use crate::assets::bms::{BmsAsset, BmsLoader};
 use crate::assets::bmt::material::{BmtLoader, SroMaterial, JMXVBMT};
-use crate::assets::bsk::{BskLoader, JMXVBSK};
+use crate::assets::bsk::{BskAsset, BskLoader};
 use crate::assets::bsr::loader::BsrLoaderV2;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::char_select_scene::CharSelectScene;
 use crate::assets::cpd::{CpdLoader, JMXVCPD};
 use crate::assets::ddj::JMXVDDJ;
-use crate::assets::dof::{DofLoader, JMXVDOF};
+use crate::assets::dof::{DofAsset, DofLoader};
 use crate::assets::efp::loader::EfpLoader;
 use crate::assets::efp::JMXVEFF;
 use crate::assets::ifo::IFOAsset;
@@ -28,11 +28,11 @@ use crate::assets::nvm::{NvmAsset, NvmLoader};
 use crate::assets::o::JMXVMAPO;
 use crate::assets::o2::JMXVMAPO2;
 use crate::assets::resinfo::interface_text::loader::InterfaceTextLoader;
-use crate::assets::resinfo::interface_text::InterfaceText;
+use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::t::{TLoader, JMXVMAPT};
 use crate::assets::textdata::characterdata::CharacterData;
 use crate::assets::textdata::{Textdata, TextdataLoader};
-use crate::assets::twodt::JMXV2DT;
+use crate::assets::twodt::TwoDtAsset;
 use crate::plugins::config::ClientConfig;
 
 // Credits to DaxterSoul
@@ -97,7 +97,7 @@ fn apply_cutout_alpha_mode(
 pub struct SroAssetStructsPlugin;
 impl Plugin for SroAssetStructsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_asset::<JMXV2DT>()
+        app.init_asset::<TwoDtAsset>()
             .init_asset_loader::<twodt::TwoDtLoader>()
             .init_asset::<JMXVDDJ>()
             .init_asset_loader::<ddj::DDJLoader>()
@@ -126,8 +126,6 @@ impl Plugin for SroAssetStructsPlugin {
             .init_asset_loader::<o::OLoader>()
             .init_asset::<JMXVMAPT>()
             .init_asset_loader::<TLoader>()
-            // .init_asset::<JMXVRES>()
-            // .init_asset_loader::<bsr::BsrLoader>()
             .init_asset::<SroResource>()
             .init_asset_loader::<BsrLoaderV2>()
             .init_asset::<BmsAsset>()
@@ -142,19 +140,19 @@ impl Plugin for SroAssetStructsPlugin {
             // two types has exactly one loader, so typed loads resolve by type
             // and never reach that fallback; keeping `Textdata` last leaves the
             // untyped `.txt` fallback pointing where it pointed before.
-            .init_asset::<InterfaceText>()
+            .init_asset::<InterfaceTextAsset>()
             .init_asset_loader::<InterfaceTextLoader>()
             .init_asset::<JMXVBMT>()
             .init_asset::<SroMaterial>()
             .init_asset_loader::<BmtLoader>();
         app.init_asset::<TerrainBlockSplatMaterial>();
-        app.init_asset::<JMXVBAN>()
+        app.init_asset::<BanAsset>()
             .init_asset_loader::<BanLoader>()
-            .init_asset::<JMXVBSK>()
+            .init_asset::<BskAsset>()
             .init_asset_loader::<BskLoader>()
             .init_asset::<NvmAsset>()
             .init_asset_loader::<NvmLoader>()
-            .init_asset::<JMXVDOF>()
+            .init_asset::<DofAsset>()
             .init_asset_loader::<DofLoader>()
             .init_asset::<AinavAsset>()
             .init_asset_loader::<AinavLoader>()
@@ -408,7 +406,7 @@ mod tests {
 
         assert!(
             app.world()
-                .get_resource::<bevy::asset::Assets<InterfaceText>>()
+                .get_resource::<bevy::asset::Assets<InterfaceTextAsset>>()
                 .is_some(),
             "InterfaceText is not registered — the resinfo loader is dead again"
         );

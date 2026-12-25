@@ -5,11 +5,12 @@
 //! same mapping as in the client ([`SpawnTables`]); this module only finds
 //! the files. Only what the server uses so far is read.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 use std::path::Path;
 
-use packets::agent::character_data::{ItemClass, ItemClassResolver};
+use packets::agent::character_data::ItemClassResolver;
+use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
 use sro_textdata::leveldata::LevelData;
@@ -48,8 +49,7 @@ pub const TELEPORT_FILES: [&str; 3] = [
 
 /// A good a store sells for gold: its item, its price in gold and what it costs
 /// besides (`sro_textdata::shops::ShopGood::besides`), and whether a buy of it
-/// lands piece by piece, one slot each, which is anything but a stack whose
-/// package row has Data 0 (`sro_textdata::shops::ShopGood::data`).
+/// lands piece by piece (`sro_textdata::shops::ShopGood::per_piece`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Good {
     pub item: u32,
@@ -66,7 +66,8 @@ pub struct CharacterRef {
     pub run_speed: f32,
 }
 
-/// What a monster's record, selection and hits take from its characterdata row.
+/// What a monster's record, selection and hits take from its characterdata row,
+/// or a mount's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MonsterRef {
     /// Its row's HP times what its rarity gives ([`hp_factor`]).
@@ -96,17 +97,39 @@ pub struct MonsterRef {
     pub critical: i32,
 }
 
-/// An attack as skilldata holds it: a weapon's basic attack, or a skill cast
-/// at a monster.
+/// What casting a skill takes, whatever the skill does ([`crate::casting`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct AttackSkill {
+pub struct Cast {
     pub skill: u32,
     /// Action_CastingTime, Action_ActionDuration and Action_ReuseDelay, in ms.
     pub casting_ms: u32,
     pub duration_ms: u32,
     pub reuse_ms: u32,
-    /// The group it cools down with, 0 for none ([`crate::casting`]).
+    /// The group it cools down with, 0 for none.
     pub group: u8,
+    /// Consume_MP.
+    pub mp: u32,
+    /// The weapon types it is cast with (ReqCast_Weapon1 and 2), `None` for
+    /// any.
+    pub weapons: Option<(u8, u8)>,
+    /// The gear it is cast with one piece of (`'reqi'`), as TypeID3 and TypeID4:
+    /// (4, 1) is a shield, (6, 6) a bow. No cast skill of the user's
+    /// skilldata names more than three; 64 passive ones want all they name.
+    pub gear: [Option<(u8, u8)>; 3],
+}
+
+impl Cast {
+    /// How long its caster is busy with it, in ms.
+    pub fn lasts_ms(&self) -> u32 {
+        self.casting_ms + self.duration_ms
+    }
+}
+
+/// An attack as skilldata holds it: a weapon's basic attack, or a skill cast
+/// at a monster.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AttackSkill {
+    pub cast: Cast,
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,
     pub hits: u8,
@@ -121,11 +144,6 @@ pub struct AttackSkill {
     /// Whether it hits against the magical defence: its `'att'` kind has 8
     /// [F OpenVSRO, e404152d5].
     pub magical: bool,
-    /// Consume_MP.
-    pub mp: u32,
-    /// The weapon types it is cast with (ReqCast_Weapon1 and 2), `None` for
-    /// any.
-    pub weapons: Option<(u8, u8)>,
     /// The masteries whose higher level grows its attack, if it carries
     /// 'MAAT' ([`crate::values::growth`]).
     pub masteries: Option<(u32, u32)>,
@@ -135,23 +153,30 @@ pub struct AttackSkill {
     pub weight: u32,
 }
 
-/// An imbue: a cast skill that sits on its caster for its `'dura'`. Its cost,
-/// cooldown and weapons are read as an attack skill's.
+/// A buff that sits on its caster for its `'dura'` ([`RefData::buff`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Imbue {
-    pub cast: AttackSkill,
+pub struct Buff {
+    pub cast: Cast,
+    /// Whether it runs at once, whatever its caster does (Basic_Activity 1);
+    /// any other waits its turn and is cast over its casting time.
+    pub at_once: bool,
     pub dura_ms: u32,
+    /// Whether no other of its group takes its place (`'cbuf'`).
+    pub kept: bool,
     /// Basic_GroupID and Basic_Level (columns 2 and 7).
     pub group_id: i32,
     pub level: u8,
-    /// The bits of Action_Overlap below its highest byte, the cooldown group.
-    pub overlap: u32,
+    /// The places it holds, 0 for none: the numbers in the three lower bytes
+    /// of Action_Overlap; the fourth is the cooldown group.
+    pub places: [u8; 3],
 }
 
 pub struct RefData {
     characters: CharacterData,
     /// What the server takes of the monster rows, read once: every step asks.
     monsters: HashMap<u32, MonsterRef>,
+    /// The same of the mounts.
+    mounts: BTreeMap<u32, MonsterRef>,
     items: ItemData,
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
@@ -173,6 +198,7 @@ impl Default for RefData {
         RefData {
             characters: CharacterData(HashMap::new()),
             monsters: HashMap::new(),
+            mounts: BTreeMap::new(),
             items: ItemData(HashMap::new()),
             level_gold: HashMap::new(),
             levels: LevelData::default(),
@@ -279,12 +305,11 @@ impl RefData {
             return None;
         }
         let item = self.item_named(&good.item_codename)?;
-        let stack = matches!(self.items.item_class(item), ItemClass::Expendable { .. });
         Some(Good {
             item,
             price: good.price,
             besides: good.besides.clone(),
-            per_piece: !stack || good.data != 0,
+            per_piece: good.per_piece(self.items.item_class(item)),
         })
     }
 
@@ -308,9 +333,13 @@ impl RefData {
     /// The rows of one characterdata table.
     pub fn add_characters(&mut self, table: &str) -> Result<(), LoadError> {
         let rows = CharacterData::parse_shard(table)?.0;
-        let read =
-            |(id, row): (&i32, &CharacterDataRow)| Some((u32::try_from(*id).ok()?, monster(row)?));
-        self.monsters.extend(rows.iter().filter_map(read));
+        let read = |wanted: fn(&CharacterDataRow) -> bool| {
+            let rows = rows.iter().filter(move |(_, row)| wanted(row));
+            rows.filter_map(|(id, row)| Some((u32::try_from(*id).ok()?, figure(row)?)))
+        };
+        self.monsters.extend(read(CharacterDataRow::is_monster));
+        self.mounts
+            .extend(read(|row| row.cos_kind() == Some(CosKind::Vehicle)));
         self.characters.0.extend(rows);
         Ok(())
     }
@@ -462,21 +491,38 @@ impl RefData {
         own.filter_map(|id| self.attack_skill(id, None)).collect()
     }
 
-    /// The imbue `id`: a cast skill of Activity 1 with `'att'` whose column
-    /// 68 is 3 [V original server]. The
-    /// user's skilldata has 553 of them.
-    pub fn imbue(&self, id: u32) -> Option<Imbue> {
-        let row = self.skill(id).filter(|row| row.activity() == 1)?;
-        if row.column_68() != 3 {
+    /// The buff the skill `id` puts on its caster: a cast skill that asks for
+    /// no target and whose column 68 is 3 [V original server]. Of these it is
+    /// an imbue (Activity 1 with `'att'`; the user's skilldata has 553 rows),
+    /// or one of [`KNOWN`] parameters alone (416 rows, 314 of them skills of
+    /// a character), so that nobody pays for a buff that does less than its
+    /// row says.
+    pub fn buff(&self, id: u32) -> Option<Buff> {
+        let row = self.skill(id).filter(|row| row.column_68() == 3)?;
+        let at_once = row.activity() == 1;
+        let imbue = at_once && row.param("att").is_some();
+        let known = imbue || row.params().all(|(key, _)| KNOWN.contains(&key));
+        if !row.is_castable() || row.target_required() || !known {
             return None;
         }
-        Some(Imbue {
-            cast: attack(i32::try_from(id).ok()?, row, 0.0)?,
+        let [places @ .., _] = row.action_overlap().to_le_bytes();
+        Some(Buff {
+            cast: cast(id, row),
+            at_once,
             dura_ms: u32::try_from(row.param_after("dura")?).ok()?,
+            kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),
             level: row.basic_level(),
-            overlap: row.action_overlap() & 0x00FF_FFFF,
+            places,
         })
+    }
+
+    /// The TypeID3 and TypeID4 of a piece of equipment.
+    pub fn gear(&self, ref_id: u32) -> Option<(u8, u8)> {
+        match self.item(ref_id)?.type_ids()? {
+            (3, 1, kind, of) => Some((u8::try_from(kind).ok()?, u8::try_from(of).ok()?)),
+            _ => None,
+        }
     }
 
     /// The type (TypeID4) of `weapon`, 1 for bare hands; `None` for an item
@@ -553,6 +599,18 @@ impl RefData {
         self.monsters.get(&ref_id).copied()
     }
 
+    /// The mount `ref_id` (characterdata type ids 1/2/3/1): a horse or what is
+    /// ridden like one. `None` for any other model and for a row without HP.
+    pub fn mount(&self, ref_id: u32) -> Option<MonsterRef> {
+        self.mounts.get(&ref_id).copied()
+    }
+
+    /// The mount with the code name `name`: a scroll names what it calls.
+    pub fn mount_named(&self, name: &str) -> Option<u32> {
+        let mut models = self.mounts.keys().copied();
+        models.find(|model| self.code_name(*model) == Some(name))
+    }
+
     /// The `'dru'` of the passive skills among `skills` added up: the percent
     /// a physical hit grows by (re-team reading, 2026-12-16).
     pub fn passive_bonus(&self, skills: &[u32]) -> f32 {
@@ -599,11 +657,8 @@ impl RefData {
     }
 }
 
-/// What the server takes of `row`, if it is a monster's.
-fn monster(row: &CharacterDataRow) -> Option<MonsterRef> {
-    if !row.is_monster() {
-        return None;
-    }
+/// What the server takes of `row`, a monster's or a mount's.
+fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
     Some(MonsterRef {
         max_hp: row.max_hp()?.saturating_mul(hp_factor(row.rarity())),
         rarity: row.rarity(),
@@ -652,23 +707,43 @@ fn basic_skills(skills: &SkillData) -> HashMap<u8, i32> {
     index
 }
 
-/// The attack `skill` of `row`, reaching `reach`; `None` for a row without
-/// `'att'`.
-fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
-    Some(AttackSkill {
-        skill: u32::try_from(skill).ok()?,
+/// The parameters a buff may have to be cast at all ([`RefData::buff`]): its
+/// time and gear, and what it adds to its caster, which joins the caster's
+/// values in a later change.
+const KNOWN: [&str; 12] = [
+    "dura", "cbuf", "reqi", "defp", "br", "hr", "ru", "dru", "hste", "er", "apau", "hst2",
+];
+
+/// What casting `skill`, the skill of `row`, takes.
+fn cast(skill: u32, row: &SkillDataRow) -> Cast {
+    let named = row.params().filter(|(key, _)| *key == "reqi");
+    let mut named = named.filter_map(|(_, args)| match *args {
+        [kind, of] => Some((u8::try_from(kind).ok()?, u8::try_from(of).ok()?)),
+        _ => None,
+    });
+    Cast {
+        skill,
         casting_ms: row.casting_time_ms(),
         duration_ms: row.action_duration_ms(),
         reuse_ms: row.reuse_delay_ms(),
         group: cooldown_group(row),
+        mp: row.mp_cost(),
+        weapons: row.required_weapons(),
+        gear: std::array::from_fn(|_| named.next()),
+    }
+}
+
+/// The attack `skill` of `row`, reaching `reach`; `None` for a row without
+/// `'att'`.
+fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
+    Some(AttackSkill {
+        cast: cast(u32::try_from(skill).ok()?, row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
         percent: u16::try_from(row.attack_percent()?).ok()?,
         adds: attack_adds(row),
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
         magical: row.param_after("att").is_some_and(|kind| kind & 8 != 0),
-        mp: row.mp_cost(),
-        weapons: row.required_weapons(),
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
         weight: row.ai_attack_chance(),
@@ -810,22 +885,28 @@ mod tests {
     fn a_weapons_basic_attack_comes_from_its_rows() {
         let data = armoury();
         let sword = AttackSkill {
-            skill: 2,
-            duration_ms: 1200,
+            cast: Cast {
+                skill: 2,
+                duration_ms: 1200,
+                weapons: Some((2, 3)),
+                ..Cast::default()
+            },
             hits: 2,
             percent: 60,
             critical: true,
-            weapons: Some((2, 3)),
             reach: 6.0,
             ..AttackSkill::default()
         };
         let fist = AttackSkill {
-            skill: 1,
-            duration_ms: 1500,
+            cast: Cast {
+                skill: 1,
+                duration_ms: 1500,
+                weapons: Some((1, 255)),
+                ..Cast::default()
+            },
             hits: 1,
             percent: 150,
             critical: true,
-            weapons: Some((1, 255)),
             ..AttackSkill::default()
         };
         assert_eq!(data.basic_attack(Some(3632)), Some(sword));
@@ -863,18 +944,21 @@ mod tests {
         let values = [&columns[..], &times[..], &cast[..], &params[..]].concat();
         data.add_skills(&row(119, &values)).unwrap();
         let smash = AttackSkill {
-            skill: 3,
-            casting_ms: 411,
-            duration_ms: 1022,
-            reuse_ms: 3000,
-            group: 2,
+            cast: Cast {
+                skill: 3,
+                casting_ms: 411,
+                duration_ms: 1022,
+                reuse_ms: 3000,
+                group: 2,
+                mp: 19,
+                weapons: Some((2, 3)),
+                ..Cast::default()
+            },
             chain: None,
             hits: 1,
             percent: 143,
             adds: (15.0, 18.0),
             critical: true,
-            mp: 19,
-            weapons: Some((2, 3)),
             masteries: Some((257, 0)),
             reach: 6.0,
             ..AttackSkill::default()
@@ -895,13 +979,16 @@ mod tests {
         let data = RefData::load(Path::new(&dir)).unwrap();
         let sword = data.basic_attack(data.item_named("ITEM_CH_SWORD_01_A_DEF"));
         let expected = AttackSkill {
-            skill: 2,
-            duration_ms: 1200,
-            reuse_ms: 1200,
+            cast: Cast {
+                skill: 2,
+                duration_ms: 1200,
+                reuse_ms: 1200,
+                weapons: Some((2, 3)),
+                ..Cast::default()
+            },
             hits: 2,
             percent: 60,
             critical: true,
-            weapons: Some((2, 3)),
             masteries: Some((257, 0)),
             reach: 6.0,
             ..AttackSkill::default()
@@ -909,13 +996,16 @@ mod tests {
         assert_eq!(sword, Some(expected));
         let glaive = data.basic_attack(data.item_named("ITEM_CH_TBLADE_01_A_DEF"));
         let expected = AttackSkill {
-            skill: 40,
-            duration_ms: 1166,
-            reuse_ms: 1166,
+            cast: Cast {
+                skill: 40,
+                duration_ms: 1166,
+                reuse_ms: 1166,
+                weapons: Some((4, 5)),
+                ..Cast::default()
+            },
             hits: 1,
             percent: 117,
             critical: true,
-            weapons: Some((4, 5)),
             masteries: Some((258, 0)),
             reach: 18.0,
             ..AttackSkill::default()
@@ -923,7 +1013,7 @@ mod tests {
         assert_eq!(glaive, Some(expected));
         let fist = data
             .basic_attack(None)
-            .map(|a| (a.skill, a.duration_ms, a.hits));
+            .map(|a| (a.cast.skill, a.cast.duration_ms, a.hits));
         assert_eq!(fist, Some((1, 1500, 1)));
         let basic: std::collections::HashSet<i32> = data.basic_skills.values().copied().collect();
         assert_eq!((data.basic_skills.len(), basic.len()), (15, 13));
@@ -976,6 +1066,27 @@ mod tests {
         }
         let hp = (1..=8).map(|id| data.monster(id).map_or(0, |m| m.max_hp) / 100);
         assert_eq!(hp.collect::<Vec<_>>(), [1, 2, 1, 20, 100, 4, 30, 1]);
+    }
+
+    /// What is ridden is found by its number and its name; the transporter in
+    /// the row below is no mount, and neither is a monster.
+    #[test]
+    fn a_mount_is_found_by_its_name() {
+        let mut data = RefData::default();
+        for (id, name, tid) in [
+            ("2191", "COS_C_HORSE1", ["1", "2", "3", "1"]),
+            ("2197", "COS_T_DHORSE1", ["1", "2", "3", "2"]),
+        ] {
+            let mut values = vec![(1, id), (2, name), (59, "983")];
+            values.extend((9..).zip(tid));
+            data.add_characters(&row(100, &values)).unwrap();
+        }
+        let horse = data.mount_named("COS_C_HORSE1");
+        assert_eq!(horse, Some(2191));
+        assert_eq!(data.mount(2191).map(|m| m.max_hp), Some(983));
+        assert_eq!(data.monster(2191), None);
+        assert_eq!(data.mount_named("COS_T_DHORSE1"), None);
+        assert_eq!(data.mount(2197), None);
     }
 
     /// The speeds of the bench characters' model come from the user's table.

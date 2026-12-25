@@ -1,7 +1,7 @@
 //! The one reader of the game's tables (C-BESCHLUSS E-06). A row type names
 //! the files that hold it (`Row::FILES`) and reads its columns in the order of
 //! its fields (`#[derive(Row)]`); a [`Table`] holds the rows of all its files.
-//! Blank lines and `//` comment lines are no rows. A line that does not read
+//! Blank lines, `//` comment lines and `#section` headers are no rows. A line that does not read
 //! as a row is an error naming file, line and column — never skipped, so a
 //! run over the data shows every row a type gets wrong.
 
@@ -16,6 +16,7 @@ use crate::decode::decode_textdata;
 /// One row of a table. Derive it: `#[derive(Row)]` with
 /// `#[row(files = ["npcpos.txt"], columns = 5)]` on the struct, and
 /// `#[row(skip = n)]`, `#[row(with = function)]`, `#[row(key)]` on fields.
+/// `#[row(section = "NAME")]` reads only the lines after `#section NAME`.
 pub trait Row: Sized {
     /// The files that hold the rows, in load order.
     const FILES: &'static [&'static str];
@@ -23,6 +24,12 @@ pub trait Row: Sized {
     const COLUMNS: usize;
     /// Column 0 is the service flag: a row with 0 is not loaded.
     const SERVICE: bool = false;
+    /// The `#section` of the file that holds the rows, where it has several.
+    const SECTION: Option<&'static str> = None;
+    /// From a `/*` line to the line that holds `*/` is a comment. Not every
+    /// file's rule: `skilleffect.txt:792-899` brackets the Jupiter temple's
+    /// live rows that way, `worldmap_mapinfo.txt:29-37` a note.
+    const BLOCK_COMMENTS: bool = false;
 
     fn parse(fields: &mut Fields<'_>) -> Result<Self, RowError>;
 
@@ -53,6 +60,17 @@ macro_rules! number {
     )*};
 }
 number!(u8, u16, u32, u64, i8, i16, i32, i64, f32, f64);
+
+/// A flag column: `1` or `0`.
+impl FromField for bool {
+    fn from_field(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "1" => Some(true),
+            "0" => Some(false),
+            _ => None,
+        }
+    }
+}
 
 impl FromField for String {
     fn from_field(raw: &str) -> Option<Self> {
@@ -234,17 +252,50 @@ impl<R: Row> Table<R> {
         Ok(table)
     }
 
-    fn add(&mut self, file: &str, text: &str) -> Result<(), LoadError> {
-        for (at, line) in text.lines().enumerate() {
-            if line.trim().is_empty() || line.starts_with("//") {
-                continue;
+    /// The lines of `text` that are rows of `R`, numbered from 1: not blank,
+    /// no `//` comment, also after empty cells (`worldmap_localinfo.txt:3`),
+    /// nor the lines its open quote runs on to
+    /// (`skillmasterydata.txt:1-5`), no block comment where `R` has them, no
+    /// `#section` header, and inside
+    /// `R::SECTION` where the row names one.
+    pub fn row_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+        let (mut open_quote, mut block) = (false, false);
+        let mut section = None;
+        text.lines().enumerate().filter_map(move |(at, line)| {
+            let odd_quotes = line.matches('"').count() % 2 == 1;
+            if open_quote {
+                open_quote = !odd_quotes;
+                return None;
             }
+            if block {
+                block = !line.contains("*/");
+                return None;
+            }
+            if R::BLOCK_COMMENTS && line.starts_with("/*") {
+                block = !line.contains("*/");
+                return None;
+            }
+            if line.trim_start().starts_with("//") {
+                open_quote = odd_quotes;
+                return None;
+            }
+            if let Some(header) = line.strip_prefix("#section") {
+                section = header.split_whitespace().next();
+                return None;
+            }
+            let outside = R::SECTION.is_some() && section != R::SECTION;
+            (!line.trim().is_empty() && !outside).then_some((at + 1, line))
+        })
+    }
+
+    fn add(&mut self, file: &str, text: &str) -> Result<(), LoadError> {
+        for (line, text) in Self::row_lines(text) {
             let failed = |error| LoadError::Row {
                 file: file.to_owned(),
-                line: at + 1,
+                line,
                 error,
             };
-            let mut fields = Fields::new(line);
+            let mut fields = Fields::new(text);
             if R::SERVICE && fields.read::<u8>().map_err(failed)? == 0 {
                 continue;
             }
@@ -252,11 +303,7 @@ impl<R: Row> Table<R> {
             if let Some(key) = row.key() {
                 if self.by_key.insert(key, self.rows.len()).is_some() {
                     let file = file.to_owned();
-                    return Err(LoadError::DuplicateKey {
-                        file,
-                        line: at + 1,
-                        key,
-                    });
+                    return Err(LoadError::DuplicateKey { file, line, key });
                 }
             }
             self.rows.push(row);
@@ -314,6 +361,39 @@ mod test {
         );
         assert_eq!(table.get(3), Some(&Pair { id: 3, name: None }));
         assert_eq!(table.len(), 2);
+    }
+
+    #[derive(Debug, PartialEq, crate::Row)]
+    #[row(files = ["c.txt"], columns = 2, block_comments)]
+    struct Commented {
+        id: u8,
+    }
+
+    #[test]
+    fn a_block_comment_is_no_rows_where_the_row_has_them() {
+        let text = "/*a\t1\r\nb\r\nc */\r\n1\t2\r\n";
+        assert_eq!(Table::<Commented>::parse(text).unwrap().len(), 1);
+        assert!(Table::<Pair>::parse(text).is_err());
+    }
+
+    #[test]
+    fn a_comment_runs_on_while_its_quote_is_open() {
+        let text = "//id\t\"a\r\nb\r\n\"\tc\r\n1\t2\r\n";
+        assert_eq!(Table::<Pair>::parse(text).unwrap().len(), 1);
+    }
+
+    #[derive(Debug, PartialEq, crate::Row)]
+    #[row(files = ["s.txt"], columns = 2, section = "B")]
+    struct InB {
+        #[row(skip = 1)]
+        name: String,
+    }
+
+    #[test]
+    fn a_section_row_reads_only_its_section() {
+        let text = "#section\tA\r\n1\tx\textra\r\n#section\tB\r\n1\ty\r\n";
+        let rows = Table::<InB>::parse(text).unwrap().into_rows();
+        assert_eq!(rows, [InB { name: "y".into() }]);
     }
 
     #[test]

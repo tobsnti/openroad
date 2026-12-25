@@ -5,7 +5,7 @@ use crate::features::combat::blow::strike;
 use crate::features::combat::wear::{self, Hits};
 use crate::features::testing::fight::{arena, attack, sword};
 use crate::features::testing::{frames, opcodes, send, steps};
-use crate::refdata::AttackSkill;
+use crate::refdata::{AttackSkill, Cast};
 use crate::store::Item;
 use crate::world::{SessionId, World};
 
@@ -134,7 +134,10 @@ fn what_the_armour_loses_is_told_before_the_hp() {
         let (mut world, s, uid, tiger) = in_armour();
         let skill = AttackSkill {
             hits: 50,
-            casting_ms,
+            cast: Cast {
+                casting_ms,
+                ..Cast::default()
+            },
             ..AttackSkill::default()
         };
         strike(&mut world, tiger, uid, skill);

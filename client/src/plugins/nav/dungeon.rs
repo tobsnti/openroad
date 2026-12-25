@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::assets::dof::format::{DofBlockObject, VoxelId, JMXVDOF, VOXEL_SIZE};
+use crate::assets::dof::DofAsset;
 use crate::plugins::dungeon::{mirror_matrix, raw_block_matrix, raw_prop_matrix, ActiveDungeon};
 use crate::plugins::dungeon::{DungeonBlock, EnterDungeon};
 use crate::plugins::world_origin::WorldOrigin;
@@ -209,7 +210,7 @@ fn segment_distance(a: Vec2, b: Vec2, p: Vec2) -> f32 {
 pub fn maintain_dungeon_nav(
     active: Option<Res<ActiveDungeon>>,
     nav: Option<Res<ActiveDungeonNav>>,
-    dofs: Res<Assets<JMXVDOF>>,
+    dofs: Res<Assets<DofAsset>>,
     origin: Res<WorldOrigin>,
     blocks: Query<(Entity, &DungeonBlock)>,
     mut enters: MessageReader<EnterDungeon>,

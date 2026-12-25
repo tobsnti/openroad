@@ -8,8 +8,8 @@ use bevy_asset_loader::prelude::{
 
 use crate::plugins::camera::DebugCamera;
 
-use crate::assets::ban::JMXVBAN;
-use crate::assets::bsk::JMXVBSK;
+use crate::assets::ban::BanAsset;
+use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
 use crate::plugins::camera::spawn_player_camera;
 use crate::plugins::dynamic_resource_loader::MirroredResource;
@@ -55,13 +55,13 @@ struct AnimationAssets {
     // #[asset(path = "data://prim/ani/npc/china/chinaetc_kisaeng6_basic.ban")]
     // #[asset(path = "data://prim/ani/char/china/woman/chinawoman_standbattle.ban")]
     // #[asset(path = "data://prim/ani/mob/roc/roc_stand01.ban")]
-    pub anim: Handle<JMXVBAN>,
+    pub anim: Handle<BanAsset>,
     // #[asset(path = "data://prim/mesh/npc/china/blackrobber_body_part1.bms")]
     // pub black_robber_1: Handle<BmsAsset>,
     // #[asset(path = "data://prim/mesh/npc/china/blackrobber_body_part2.bms")]
     // pub black_robber_2: Handle<BmsAsset>,
     // #[asset(path = "data://prim/skel/npc/china/blackrobber.bsk")]
-    // pub black_robber_skeleton: Handle<JMXVBAN>,
+    // pub black_robber_skeleton: Handle<BanAsset>,
     #[asset(path = "data://res/mob/oasis/blackrobber.bsr")]
     // #[asset(path = "data://res/mob/china/mangnyang.bsr")]
     // #[asset(path = "data://res/npc/npc/chinaetc_kisaeng6.bsr")]
@@ -73,7 +73,7 @@ struct AnimationAssets {
     // #[asset(path = "data://prim/skel/npc/china/chinaetc_kisaeng6.bsk")]
     // #[asset(path = "data://prim/skel/char/china/chinawoman_skel.bsk")]
     // #[asset(path = "data://prim/skel/mob/roc/roc.bsk")]
-    pub black_robber_skeleton: Handle<JMXVBSK>,
+    pub black_robber_skeleton: Handle<BskAsset>,
 }
 
 fn spawn_mesh(
@@ -128,8 +128,8 @@ fn add_animation(
         Without<TestAnimationApplied>,
     >,
     assets: Res<AnimationAssets>,
-    skeleton_assets: Res<Assets<JMXVBSK>>,
-    animation_assets: Res<Assets<JMXVBAN>>,
+    skeleton_assets: Res<Assets<BskAsset>>,
+    animation_assets: Res<Assets<BanAsset>>,
     mut animation_clips: ResMut<Assets<AnimationClip>>,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
 ) {
