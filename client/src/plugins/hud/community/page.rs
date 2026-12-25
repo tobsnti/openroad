@@ -241,13 +241,14 @@ pub(super) fn spawn_count(
     font: &TextFont,
     s: f32,
 ) {
-    page.spawn((
-        Text::new(label.to_string()),
-        font.clone(),
-        TextColor(LABEL_COLOR),
-        TextLayout::justify(Justify::Left),
-        abs_node(COUNT_LABEL_RECT, s),
-        Pickable::IGNORE,
+    let label = label.to_string();
+    page.spawn(label_static(
+        COUNT_LABEL_RECT,
+        label,
+        LABEL_COLOR,
+        Justify::Left,
+        font,
+        s,
     ));
     page.spawn((
         marker,

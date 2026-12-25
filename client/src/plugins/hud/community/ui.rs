@@ -13,16 +13,17 @@
 //!
 //! This is the owning shell mail needs (`docs/re/ui/mail-letter-window.md` §8
 //! step 1) and the one `docs/re/ui/hud-guild-window.md:382` prescribes; it
-//! replaces the underbar's "community window not implemented yet" stub. Only
-//! the Letter page has a body — the other five stay empty containers for the
-//! guild / friend / war-state / blocking rows.
+//! replaces the underbar's "community window not implemented yet" stub. The
+//! guild, the friend and the letter page have a body; the guild relations, the
+//! war state and the blocking page stay empty containers.
 //!
-//! The data declares **no tab strip** for the pages (the page controls carry
-//! no tab art and `ifcommunity.txt` has no button block), so page selection is
-//! code-side state rather than chrome we invented.
+//! `ifcommunity.txt` declares **no tab strip** for the pages. The trees the
+//! original goes by do, in `res_ui`: one for the guild and one for the community
+//! page, two windows there. Ours is one window, so it gets one strip, with the
+//! tabs of the pages that have a body.
 
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
+use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
@@ -48,6 +49,27 @@ const CONTENT_H: f32 = WINDOW_SIZE.1
 /// The rect all six page controls share (`ifcommunity.txt`), window space.
 const PAGE_RECT_WINDOW: (f32, f32, f32, f32) = (13.0, 61.0, 451.0, 320.0);
 
+/// The tabs: page, art and window rect. The art is that of `guild.2dt` 72 and
+/// of `cumunity_friend.2dt` 72 and 74. In both files the three records 72 to 74
+/// stand 12, 89 and 165 right of the page frame's corner and 22 above it.
+const TABS: [(CommunityPage, &str, (f32, f32, f32, f32)); 3] = [
+    (
+        CommunityPage::Guild,
+        "gil_info_tab",
+        (31.0, 45.0, 72.0, 24.0),
+    ),
+    (
+        CommunityPage::Friend,
+        "gil_friend_tab",
+        (108.0, 45.0, 72.0, 24.0),
+    ),
+    (
+        CommunityPage::Letter,
+        "gil_note_tab",
+        (184.0, 45.0, 72.0, 24.0),
+    ),
+];
+
 /// Spawn anchor (right/top, physical px). **Ours**: `GDR_COMMUNITY` is one of
 /// the framed windows `wndpos.dat` does not persist
 /// (`docs/re/ui/wndpos-persistence.md:79`), so vanilla's own default position
@@ -55,15 +77,19 @@ const PAGE_RECT_WINDOW: (f32, f32, f32, f32) = (13.0, 61.0, 451.0, 320.0);
 const WINDOW_RIGHT: f32 = 320.0;
 const WINDOW_TOP: f32 = 70.0;
 
-/// `PAGE_RECT_WINDOW` rebased into the shell's content space.
-fn page_rect() -> (f32, f32, f32, f32) {
-    let (x, y, w, h) = PAGE_RECT_WINDOW;
+/// A window rect rebased into the shell's content space.
+fn in_content((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
     (
         x - (game_window::FRAME_VIS_SIDE + game_window::CHROME_PAD),
         y - game_window::CONTENT_TOP,
         w,
         h,
     )
+}
+
+fn tab_art(asset_server: &AssetServer, art: &str, lit: bool) -> Handle<Image> {
+    let state = if lit { "on" } else { "off" };
+    asset_server.load(format!("media://interface/guild/{art}_{state}.ddj"))
 }
 
 fn page_display(selected: CommunityPage, page: CommunityPage) -> Display {
@@ -81,6 +107,12 @@ pub struct CommunityWindowRoot;
 
 #[derive(Component)]
 pub struct CommunityPageRoot(pub CommunityPage);
+
+#[derive(Component)]
+pub struct CommunityTab {
+    page: CommunityPage,
+    art: &'static str,
+}
 
 // --- Spawning ---------------------------------------------------------------
 
@@ -120,10 +152,26 @@ pub fn spawn_community_window(
         .entity(window.expect_close_button())
         .observe(on_close_button);
 
-    let (px, py, pw, ph) = page_rect();
     commands.entity(window.content).with_children(|content| {
+        // Before the pages, whose frame covers the foot of the strip.
+        for (page, art, rect) in TABS {
+            content
+                .spawn((
+                    CommunityTab { page, art },
+                    Button,
+                    abs_node(in_content(rect), s),
+                    ImageNode {
+                        image: tab_art(&asset_server, art, state.page == page),
+                        image_mode: NodeImageMode::Stretch,
+                        ..default()
+                    },
+                ))
+                .observe(move |_: On<Activate>, mut state: ResMut<CommunityState>| {
+                    state.page = page;
+                });
+        }
         for page in CommunityPage::ALL {
-            let mut node = abs_node((px, py, pw, ph), s);
+            let mut node = abs_node(in_content(PAGE_RECT_WINDOW), s);
             node.display = page_display(state.page, page);
             let mut entity = content.spawn((CommunityPageRoot(page), node, Pickable::IGNORE));
             if page == CommunityPage::Letter {
@@ -167,9 +215,11 @@ fn on_close_button(_: On<Activate>, mut state: ResMut<CommunityState>) {
     state.open = false;
 }
 
-/// Mirror `CommunityState` onto the shell and its pages.
+/// Mirror `CommunityState` onto the shell, its tabs and its pages.
 pub fn apply_community_visibility(
     state: Res<CommunityState>,
+    asset_server: Res<AssetServer>,
+    mut tabs: Query<(&CommunityTab, &mut ImageNode)>,
     mut roots: Query<&mut Node, (With<CommunityWindowRoot>, Without<CommunityPageRoot>)>,
     mut pages: Query<(&CommunityPageRoot, &mut Node), Without<CommunityWindowRoot>>,
 ) {
@@ -183,6 +233,9 @@ pub fn apply_community_visibility(
             Display::None
         };
     }
+    for (tab, mut image) in &mut tabs {
+        image.image = tab_art(&asset_server, tab.art, state.page == tab.page);
+    }
     for (page, mut node) in pages.iter_mut() {
         node.display = page_display(state.page, page.0);
     }
@@ -191,6 +244,7 @@ pub fn apply_community_visibility(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::window_smoke::hud_app;
 
     /// The chrome's outer box must come out as vanilla's shell rect
     /// (`ginterface.txt:541` `0,0,477,393`).
@@ -203,8 +257,8 @@ mod test {
     /// content origin (12, 36), and the page still fits the content width.
     #[test]
     fn page_rect_rebases_onto_the_shared_vanilla_rect() {
-        assert_eq!(page_rect(), (1.0, 25.0, 451.0, 320.0));
-        let (x, y, w, h) = page_rect();
+        let (x, y, w, h) = in_content(PAGE_RECT_WINDOW);
+        assert_eq!((x, y, w, h), (1.0, 25.0, 451.0, 320.0));
         assert_eq!(
             (
                 x + game_window::FRAME_VIS_SIDE + game_window::CHROME_PAD,
@@ -227,6 +281,30 @@ mod test {
                 .filter(|p| page_display(selected, *p) == Display::Flex)
                 .count();
             assert_eq!(shown, 1, "page {selected:?}");
+        }
+    }
+
+    /// A press on a tab turns to its page, and of the tabs only that one is lit.
+    #[test]
+    fn a_tab_turns_to_its_page() {
+        let mut app = hud_app();
+        app.world_mut().resource_mut::<CommunityState>().open = true;
+        let mut query = app
+            .world_mut()
+            .query::<(Entity, &CommunityTab, &ImageNode)>();
+        let tabs: Vec<_> = query.iter(app.world()).map(|(tab, ..)| tab).collect();
+        assert_eq!(tabs.len(), TABS.len());
+        for entity in tabs {
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+            let asset_server = app.world().resource::<AssetServer>();
+            let lit: Vec<_> = query
+                .iter(app.world())
+                .filter(|(_, tab, image)| image.image == tab_art(asset_server, tab.art, true))
+                .map(|(lit, tab, _)| (lit, tab.page))
+                .collect();
+            let page = app.world().resource::<CommunityState>().page;
+            assert_eq!(lit, [(entity, page)]);
         }
     }
 }
