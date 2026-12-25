@@ -571,9 +571,10 @@ pub(crate) mod tests {
         refdata(tables()).unwrap()
     }
 
-    /// The same where the hunt for weasels gives 330 potions, too.
+    /// The same where the hunt for weasels gives 330 potions and no gold.
     pub(crate) fn given_with_potions() -> RefData {
-        refdata(tables_with_potions()).unwrap()
+        let tables = tables_with_potions();
+        refdata(tables.map(|table| table.replace("1000\t2752", "0\t2752"))).unwrap()
     }
 
     /// The same where the hunt for weasels can be done without an end, and its NPC

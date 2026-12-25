@@ -89,7 +89,9 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     let player = world.player_mut(uid).ok_or(NO_SUCH_QUEST)?;
     player.character.gold += gold;
     let session = player.session;
-    tell_gold(world, uid, 1);
+    if gold > 0 {
+        tell_gold(world, uid, 1);
+    }
     if skill_points > 0 {
         gain_skill_points(world, uid, skill_points, 1);
     }

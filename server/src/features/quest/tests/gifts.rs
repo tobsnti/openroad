@@ -30,7 +30,8 @@ fn hunter(free: usize) -> (World, SessionId, u32) {
 }
 
 /// They go into free slots, not onto the potions that are there. The client is
-/// told of them before the rest of the reward, and the item log has them.
+/// told of them before the rest of the reward, and the item log has them. It hears
+/// nothing of gold when the quest gives none.
 #[test]
 fn a_quest_can_pay_in_items() {
     let (mut world, s, uid) = hunter(2);
@@ -42,7 +43,7 @@ fn a_quest_can_pay_in_items() {
         [1, 14, 14, 0, 0, 0, 0, 0, 4, 0, 0, 0, 80, 0],
     ];
     assert_eq!(paid[..2], given.map(|told| (0xB034, told.to_vec())));
-    let rest = [0x3056, 0x304E, 0x30D5, 0x30EC, 0xB04B, 0xB515];
+    let rest = [0x3056, 0x30D5, 0x30EC, 0xB04B, 0xB515];
     assert_eq!(opcodes(&paid[2..]), rest);
 
     let bag = world.player(uid).unwrap().character.bag.clone();
