@@ -4,6 +4,8 @@
 //! of the journal says how many, the description which monsters, and a text of
 //! its own who gives it. NPCs and items may also go by the quest's code name.
 
+use std::collections::BTreeSet;
+
 use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::names::TextdataNames;
@@ -25,14 +27,15 @@ pub const QUEST_FILES: [&str; 7] = [
 ];
 
 /// The quests that are given. Each asks for kills or for what monsters drop,
-/// pays in gold, experience and skill points and follows no other: the user's
-/// files say so of every one.
-const GIVEN: [&str; 43] = [
+/// pays in gold, experience and skill points, and follows only quests that are
+/// given, too: the user's files say so of every one.
+const GIVEN: [&str; 76] = [
     "QNO_CH_CHEF_1",
     "QNO_CH_FERRY2_1",
     "QNO_CH_GENARAL_SW_1",
     "QNO_CH_SOLDIER_EA1_1",
     "QNO_CH_SPECIAL_1",
+    "QNO_CH_SPECIAL_2",
     "QNO_CA_HORSE_2",
     "QNO_EU_CONS_5",
     "QNO_EU_CONS_9",
@@ -42,11 +45,14 @@ const GIVEN: [&str; 43] = [
     "QNO_EU_SOLDIER_EA2_1",
     "QNO_EU_WAREHOUSE_1",
     "QNO_WC_ACCESSORY_1",
+    "QNO_WC_ACCESSORY_2",
     "QNO_WC_HORSE_2",
     "QNO_WC_HORSE_3",
     "QNO_WC_POTION_1",
     "QNO_WC_SOLDIER_EA1_1",
     "QNO_WC_SOLDIER_EA2_1",
+    "QNO_WC_SOLDIER_EA2_2",
+    "QNO_WC_SPECIAL_2",
     "QNO_WC_WAREHOUSE_W_1",
     "QNO_KT_PLUS_002",
     "QNO_KT_PLUS_005",
@@ -61,6 +67,7 @@ const GIVEN: [&str; 43] = [
     "QNO_KT_PLUS_021",
     "QNO_KT_PLUS_022",
     "QNO_KT_PLUS_027",
+    "QNO_KT_PLUS_028",
     "QNO_KT_PLUS_031",
     "QNO_KT_PLUS_032",
     "QNO_KT_PLUS_033",
@@ -71,6 +78,34 @@ const GIVEN: [&str; 43] = [
     "QNO_SD_NO_049",
     "QNO_SD_NO_054",
     "QNO_SD_SU_001",
+    "QNO_SD_SU_002",
+    "QNO_SD_SU_003",
+    "QNO_SD_SU_004",
+    "QNO_SD_SU_005",
+    "QNO_SD_SU_006",
+    "QNO_SD_SU_007",
+    "QNO_SD_SU_008",
+    "QNO_SD_SU_009",
+    "QNO_SD_SU_010",
+    "QNO_SD_SU_011",
+    "QNO_SD_SU_012",
+    "QNO_SD_SU_013",
+    "QNO_SD_SU_014",
+    "QNO_SD_SU_015",
+    "QNO_SD_SU_021",
+    "QNO_SD_SU_022",
+    "QNO_SD_SU_023",
+    "QNO_SD_SU_024",
+    "QNO_SD_SU_025",
+    "QNO_SD_SU_026",
+    "QNO_SD_SU_032",
+    "QNO_SD_SU_033",
+    "QNO_SD_SU_034",
+    "QNO_SD_SU_035",
+    "QNO_SD_SU_036",
+    "QNO_SD_SU_037",
+    "QNO_SD_SU_038",
+    "QNO_SD_SU_039",
 ];
 
 /// The quests whose NPC goes neither by their code name nor by the name in their
@@ -95,6 +130,8 @@ pub struct Quest {
     pub level: u8,
     /// How often a character can do it, 0 for as often as it likes.
     pub times: u8,
+    /// The quests that a character has to do before it.
+    pub after: BTreeSet<u32>,
     /// The NPC that gives it and takes it back.
     pub npc: u32,
     /// The numbers of what its NPC says: that there is this quest, that it is
@@ -163,6 +200,7 @@ impl Tables<'_> {
         let reward = self.rewards.get(id).ok_or("it has no reward")?;
         let often = self.text(row.times_key.as_deref())?;
         let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
+        let after = self.before(&row.codename);
         Ok(Quest {
             id,
             code: row.codename.clone(),
@@ -170,7 +208,8 @@ impl Tables<'_> {
             times: times(often).ok_or_else(|| format!("how often is {often:?}"))?,
             npc: self.giver(row)?,
             texts: self.talk(&row.codename)?,
-            goals: self.goals(row)?,
+            goals: self.goals(row, &after)?,
+            after,
             gold: reward.gold,
             exp: exp(reward.exp)?,
             skill_exp: exp(reward.skill_exp)?,
@@ -178,16 +217,38 @@ impl Tables<'_> {
         })
     }
 
-    fn goals(&self, row: &QuestRow) -> Result<Vec<Goal>, String> {
+    /// The quests that lead to the quest `code`.
+    fn before(&self, code: &str) -> BTreeSet<u32> {
+        let leads = |row: &QuestRow| {
+            let contents = self.quests.contents(&row.codename);
+            contents.is_some_and(|contents| contents.follow_ups.iter().any(|next| next == code))
+        };
+        let rows = self.quests.by_id.iter().filter(|(_, row)| leads(row));
+        rows.map(|(id, _)| *id).collect()
+    }
+
+    fn goals(&self, row: &QuestRow, after: &BTreeSet<u32>) -> Result<Vec<Goal>, String> {
         let contents = self.quests.contents(&row.codename);
         let lines = &contents.ok_or("it has no lines")?.objective_keys;
-        let items = self.items(&row.codename);
+        // Only the line of a hunt says so. Any other asks for items, for those of
+        // the quest before it where the quest has none of its own.
+        let first = self.text(lines.first().map(String::as_str))?;
+        let hunt = first.starts_with("Hunt");
+        let mut items = self.items(&row.codename);
+        if hunt {
+            items.clear();
+        } else if items.is_empty() {
+            let before = after.iter().filter_map(|id| self.quests.quest(*id));
+            items = before
+                .flat_map(|quest| self.items(&quest.codename))
+                .collect();
+        }
         let prey = match PREY.iter().find(|(quest, _)| *quest == row.codename) {
             Some((_, names)) => names,
             None => self
                 .text(row.description_key.as_deref())?
                 .split_once("• Monster</font></strong><br>")
-                .and_then(|(_, after)| after.split("<br>").next())
+                .and_then(|(_, rest)| rest.split("<br>").next())
                 .ok_or("its description names no monster")?,
         };
         let monsters = prey.split(['/', ',']).map(|name| self.monsters(name));
@@ -196,14 +257,14 @@ impl Tables<'_> {
         // monster drops what they ask for.
         if lines.len() == 1 {
             monsters = vec![monsters.concat()];
-        } else if monsters.len() == 1 && !items.is_empty() {
+        } else if monsters.len() == 1 && !hunt {
             monsters = vec![monsters.concat(); lines.len()];
         }
         if lines.len() != monsters.len() {
             let (lines, monsters) = (lines.len(), monsters.len());
             return Err(format!("it has {lines} lines for {monsters} monsters"));
         }
-        if (1..lines.len()).contains(&items.len()) {
+        if !hunt && items.len() < lines.len() {
             let (lines, items) = (lines.len(), items.len());
             return Err(format!("it has {lines} lines for {items} items"));
         }
@@ -240,8 +301,9 @@ impl Tables<'_> {
         ids.filter_map(Result::ok).collect()
     }
 
-    /// [`Quest::texts`] of the quest `code`. The first may have the number 2. A
-    /// seventh, the fifth of them, says that the bag has no room for the reward.
+    /// [`Quest::texts`] of the quest `code`. The first may have the number 2. Of
+    /// seven or nine the fifth says that the bag has no room for the reward. Of
+    /// eight or nine two more offer the quest again, for which we have the first.
     fn talk(&self, code: &str) -> Result<[u8; 6], String> {
         let text = |number: &u8| {
             let key = format!("SN_TALK_{code}_{number:02}");
@@ -250,7 +312,9 @@ impl Tables<'_> {
         let numbers: Vec<u8> = (1..=9).filter(text).collect();
         match numbers[..] {
             [offer, taken, denied, running, paid, done]
-            | [offer, taken, denied, running, _, paid, done] => {
+            | [offer, taken, denied, running, _, paid, done]
+            | [offer, taken, denied, running, paid, _, _, done]
+            | [offer, taken, denied, running, _, paid, _, _, done] => {
                 Ok([offer, taken, denied, running, paid, done])
             }
             _ => Err(format!("its NPC has the texts {numbers:?}")),
@@ -523,6 +587,7 @@ pub(crate) mod tests {
                 code: "QNO_CH_SOLDIER_EA1_1".to_owned(),
                 level: 3,
                 times: 1,
+                after: BTreeSet::new(),
                 npc: 2033,
                 texts: [1, 2, 3, 4, 5, 6],
                 goals: vec![goal("SN_CON_QNO_CH_SOLDIER_EA1_1", &[1936, 1937], 14)],
@@ -536,6 +601,7 @@ pub(crate) mod tests {
                 code: "QNO_CH_SPECIAL_1".to_owned(),
                 level: 13,
                 times: 1,
+                after: BTreeSet::new(),
                 npc: 2010,
                 texts: [2, 3, 4, 5, 6, 7],
                 goals: vec![Goal {
@@ -552,6 +618,7 @@ pub(crate) mod tests {
                 code: "QNO_EU_CONS_5".to_owned(),
                 level: 5,
                 times: 1,
+                after: BTreeSet::new(),
                 npc: 7500,
                 texts: [1, 2, 3, 4, 5, 6],
                 goals: vec![goal("SN_CON_QNO_EU_CONS_5", &[5854], 20)],
@@ -569,20 +636,15 @@ pub(crate) mod tests {
     }
 
     /// The whole list against the user's own files: none of its quests gives an item
-    /// or follows another, and each has its NPC and its monsters in the world.
+    /// or follows one that is not in it, and each has its NPC and its monsters in the
+    /// world.
     #[test]
     #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
     fn the_users_quests_can_be_given() {
         let dir = PathBuf::from(std::env::var("OPENROAD_TEXTDATA_DIR").unwrap());
         let file = |name: &str| decode_textdata(&std::fs::read(dir.join(name)).unwrap());
         let data = RefData::load(&dir).unwrap();
-        let table = QuestTable::parse(&file(QUEST_FILES[0]), &file(QUEST_FILES[1])).unwrap();
         let items = QuestRewardItems::parse(&file("refquestrewarditems.txt")).unwrap();
-
-        let rows = table.by_id.values();
-        let contents = rows.filter_map(|row| table.contents(&row.codename));
-        let next = contents.flat_map(|contents| &contents.follow_ups);
-        let next: Vec<&String> = next.collect();
         let placed = |model: &u32| data.nests.iter().any(|nest| nest.ref_id == *model);
 
         let quests = data.quests();
@@ -590,7 +652,8 @@ pub(crate) mod tests {
         for quest in quests {
             let code = quest.code.as_str();
             assert!(items.items(quest.id).is_empty(), "{code} gives an item");
-            assert!(!next.contains(&&quest.code), "{code} follows another quest");
+            let given = |id: &u32| quests.iter().any(|quest| quest.id == *id);
+            assert!(quest.after.iter().all(given), "{code} follows another");
             assert!(placed(&quest.npc), "{code} has no NPC");
             for goal in &quest.goals {
                 assert!(goal.monsters.iter().any(placed), "{code} has no monsters");
@@ -646,14 +709,15 @@ pub(crate) mod tests {
         assert_eq!(data.quests()[1].goals, goals);
     }
 
-    /// Without a number, with a monster nobody is called, with one monster for
-    /// two lines, with an NPC that is not there or does not say all, or for more
-    /// times than the client can be told.
+    /// Without a number, with a monster nobody is called or an item there is not,
+    /// with one monster for two lines, with an NPC that is not there or does not say
+    /// all, or for more times than the client can be told.
     #[test]
     fn a_quest_whose_texts_leave_something_open_is_an_error() {
         for (said, instead) in [
             ("Hunt 14 Weasel (%d)", "Hunt Weasels (%d)"),
             ("Old Weasel/ Weasel", "Old Weasel/ Marten"),
+            ("Hunt 20 Baroi Wolves", "Collect 20 Baroi Wolves"),
             (
                 "SN_CON_QNO_EU_CONS_5\txxx",
                 "SN_CON_QNO_EU_CONS_5\tSN_CON_QNO_EU_CONS_5",
@@ -670,13 +734,28 @@ pub(crate) mod tests {
         }
     }
 
-    /// The fifth of seven is for a full bag.
+    /// That the bag is full, or that the quest is there again.
     #[test]
     fn an_npc_can_say_more() {
+        for (last, paid) in [(7, 6), (8, 5), (9, 6)] {
+            let mut tables = tables();
+            tables[4] += &talk(WEASELS, 7..=last);
+            let texts = refdata(tables).unwrap().quests()[0].texts;
+            assert_eq!(texts, [1, 2, 3, 4, paid, last]);
+        }
+    }
+
+    /// It has no item of its own, so it asks for more of the same.
+    #[test]
+    fn a_quest_can_follow_another() {
         let mut tables = tables();
-        tables[4] += &talk(WEASELS, 7..=7);
-        let texts = refdata(tables).unwrap().quests()[0].texts;
-        assert_eq!(texts, [1, 2, 3, 4, 6, 7]);
+        let row = |next: &str| format!("{TIGERS}\t<KOR>\t0\t{next}\t");
+        tables[1] = tables[1].replace(&row("xxx"), &row(WOLVES));
+        tables[3] = tables[3].replace("Hunt 20", "Collect 20");
+        let data = refdata(tables).unwrap();
+        let wolves = &data.quests()[2];
+        assert_eq!(wolves.after, BTreeSet::from([48]));
+        assert_eq!(wolves.goals[0].item, Some(3955));
     }
 
     #[test]

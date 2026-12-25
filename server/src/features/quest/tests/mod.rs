@@ -412,6 +412,26 @@ fn a_quest_can_be_done_as_often_as_its_text_says() {
     }
 }
 
+/// The wolves come after the weasels here, for which the hero has to be paid.
+#[test]
+fn a_quest_waits_for_the_one_before_it() {
+    let (mut world, s, _) = after(14);
+    world.disconnect(s);
+    let row = |next: &str| format!("QNO_CH_SOLDIER_EA1_1\t<KOR>\t0\t{next}\t");
+    let refdata = with_givers(given_with(&row("xxx"), &row("QNO_EU_CONS_5")));
+    let mut world = on_store(world.take_store(), refdata, |_| {});
+    let (s, _) = enter(&mut world, "Hero");
+    frames(&mut world, s);
+    assert_eq!(talk_to(&mut world, s, HUNTRESS), [nothing()]);
+
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    claim(&mut world, s, 5, vec![]);
+    let wolves = menu("SN_NPC_EU_SPECIAL_QS", &["SN_QNO_EU_CONS_5"]);
+    let offered = [(0xB046, vec![1, 2]), wolves];
+    assert_eq!(talk_to(&mut world, s, HUNTRESS), offered);
+}
+
 /// Neither before the quest is done, nor from another NPC, nor for a quest that
 /// the hero did not take. The hunt has no item to choose from.
 #[test]
