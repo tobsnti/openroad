@@ -327,6 +327,27 @@ pub(crate) fn item_name(
         .unwrap_or_else(|| format!("#{ref_id}"))
 }
 
+/// Tables with these items and nothing else: ref id, name and TypeIDs.
+#[cfg(test)]
+pub(crate) fn items_named<const N: usize>(
+    items: [(u32, &str, [u8; 4]); N],
+) -> (ClientItemData, ClientTextNames) {
+    let key = |ref_id: u32| format!("SN_{ref_id}");
+    let names = items.map(|(ref_id, name, _)| (key(ref_id), name.to_string()));
+    let rows = items.map(|(ref_id, _, type_ids)| {
+        let mut fields = vec![String::from("0"); 161];
+        fields[5] = key(ref_id);
+        for (column, id) in (9..).zip(type_ids) {
+            fields[column] = id.to_string();
+        }
+        (ref_id as i32, crate::assets::textdata::test_row(fields))
+    });
+    (
+        ClientItemData::from_data(ItemData(rows.into())),
+        ClientTextNames::from_table(TextdataNames(names.into())),
+    )
+}
+
 /// The game's own teleport destinations (`refoptionalteleport.txt`): zone key
 /// plus a server-style position per row. The label comes from the zone key
 /// through [`ClientTextNames`], so the list reads in the player's own

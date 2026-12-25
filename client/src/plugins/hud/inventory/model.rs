@@ -724,9 +724,9 @@ pub fn on_entity_unequip(
 mod test {
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
-    use crate::assets::textdata::names::TextdataNames;
     use crate::assets::textdata::test_row;
     use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::textdata::items_named;
     use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
     use bevy::input::ButtonState;
     use bytes::Bytes;
@@ -1022,21 +1022,10 @@ mod test {
     fn a_pickup_is_told_by_name_and_pieces() {
         const POTION: u32 = 4;
         const BLADE: u32 = 5;
-        let row = |name: &str, class: [u8; 4]| {
-            let mut fields = vec![String::from("0"); 161];
-            fields[5] = name.to_string();
-            for (column, id) in (9..).zip(class) {
-                fields[column] = id.to_string();
-            }
-            test_row(fields)
-        };
-        let rows = [
-            (POTION as i32, row("SN_POTION", [3, 3, 1, 1])),
-            (BLADE as i32, row("SN_BLADE", [3, 1, 6, 2])),
-        ];
-        let items = ClientItemData::from_data(ItemData(rows.into()));
-        let names = [("SN_POTION", "HP Potion"), ("SN_BLADE", "Blade")]
-            .map(|(key, name)| (key.to_string(), name.to_string()));
+        let (items, names) = items_named([
+            (POTION, "HP Potion", [3, 3, 1, 1]),
+            (BLADE, "Blade", [3, 1, 6, 2]),
+        ]);
 
         let potions = |stack_count| InventoryItem {
             slot: 13,
@@ -1068,8 +1057,7 @@ mod test {
             let operation = InventoryOperationResult::pickup(&item, &items);
             pick_up(&mut app, operation.expect("the data fits the class"));
         }
-        app.insert_resource(items)
-            .insert_resource(ClientTextNames::from_table(TextdataNames(names.into())));
+        app.insert_resource(items).insert_resource(names);
         app.update();
 
         assert_eq!(
