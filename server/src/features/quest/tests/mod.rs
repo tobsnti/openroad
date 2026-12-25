@@ -2,6 +2,7 @@
 
 mod gather;
 mod gifts;
+mod party;
 
 use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, OBJECTIVE_OPEN,

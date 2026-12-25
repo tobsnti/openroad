@@ -1,11 +1,12 @@
-//! What a quest asks for that monsters drop. A piece falls for who killed the
-//! monster, nobody else gets it while it is kept for that one, and it counts as
-//! long as it is in the bag.
+//! What a quest asks for that monsters drop. A piece falls for one character,
+//! nobody else gets it while it is kept for that one, and it counts as long as it
+//! is in the bag.
 
 use packets::agent::inventory::InventoryOperationResult;
 
-use super::journal::Journals;
+use super::journal::{open, Journals};
 use super::news::news;
+use super::turns;
 use crate::features::inventory::api::answer;
 use crate::quests::Goal;
 use crate::registrar::Registrar;
@@ -14,7 +15,7 @@ use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     r.drops(drops);
-    r.wants(|world, uid, ref_id| missing(world, uid).any(|(item, _)| item == ref_id));
+    r.wants(|world, uid, ref_id| open(world, uid).any(|(_, goal)| goal.item == Some(ref_id)));
     r.on_items(count);
 }
 
@@ -22,32 +23,27 @@ pub(super) fn register(r: &mut Registrar) {
 /// number is not known [U].
 const CHANCE: u8 = 50;
 
-/// The items that the quests of the character `uid` ask for and that it has not
-/// enough of, each with its goal.
-fn missing(world: &World, uid: u32) -> impl Iterator<Item = (u32, &Goal)> {
-    let player = world.player(uid);
-    let quests = player.into_iter().flat_map(move |player| {
-        let character = &player.character;
-        let journal = world.state::<Journals>().0.get(character.id);
-        let quests = world.refdata().quests().iter();
-        quests.filter_map(move |quest| Some((quest, journal?.counts(quest, &character.bag)?)))
-    });
-    let goals = quests.flat_map(|(quest, counts)| quest.goals.iter().zip(counts));
-    let open = goals.filter(|(goal, count)| *count < goal.count);
-    open.filter_map(|(goal, _)| Some((goal.item?, goal)))
-}
-
-/// What `monster` drops for the quests of the character `killer`, one piece for a
-/// goal at most.
+/// What `monster`, which the character `killer` killed, drops for quests: for each
+/// quest one piece for a goal at most, and for who is next in turn. Its turn is
+/// over once something fell.
 fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
     let Some(monster) = world.monster(monster) else {
         return Vec::new();
     };
-    let hunted = missing(world, killer).filter(|(_, goal)| goal.monsters.contains(&monster.ref_id));
-    let mut items: Vec<u32> = hunted.map(|(item, _)| item).collect();
-    items.retain(|_| world.chance().u8(..100) < CHANCE);
-    let items = items.into_iter();
-    items.map(|item| (killer, Item::one(0, item))).collect()
+    let monster = monster.ref_id;
+    let asks = |goal: &Goal| goal.item.is_some() && goal.monsters.contains(&monster);
+    let mut drops = Vec::new();
+    for (quest, hunters) in turns::in_turn(world, killer, asks) {
+        let uid = hunters[0];
+        let goals = open(world, uid).filter(|(open, goal)| open.id == quest && asks(goal));
+        let mut items: Vec<u32> = goals.filter_map(|(_, goal)| goal.item).collect();
+        items.retain(|_| world.chance().u8(..100) < CHANCE);
+        if !items.is_empty() {
+            turns::had_turn(world, quest, uid);
+        }
+        drops.extend(items.into_iter().map(|item| (uid, Item::one(0, item))));
+    }
+    drops
 }
 
 /// The character `uid` has `more` of the item `ref_id` in its bag, or fewer. Its

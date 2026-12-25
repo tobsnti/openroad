@@ -610,7 +610,7 @@ impl World {
 
     /// The unique ids of the characters that share what they pick up with the
     /// character `uid`, itself among them ([`Registrar::sharers`]). For the
-    /// loot; quests are to share what happens to one of them the same way.
+    /// loot, and for the quests, whose monsters they hunt in turn.
     pub(crate) fn sharers(&self, uid: u32) -> Vec<u32> {
         let together = self.registrar().sharers.and_then(|of| of(self, uid));
         together.unwrap_or_else(|| vec![uid])

@@ -93,6 +93,22 @@ pub(super) fn state(world: &World, uid: u32, id: u32) -> Option<u8> {
     journal.record(quest(world, id)?, &character.bag)?.state
 }
 
+/// The goals that the character `uid` has not reached, each with its quest.
+pub(super) fn open(world: &World, uid: u32) -> impl Iterator<Item = (&Quest, &Goal)> {
+    let player = world.player(uid);
+    let quests = player.into_iter().flat_map(move |player| {
+        let character = &player.character;
+        let journal = world.state::<Journals>().0.get(character.id);
+        let quests = world.refdata().quests().iter();
+        quests.filter_map(move |quest| Some((quest, journal?.counts(quest, &character.bag)?)))
+    });
+    quests.flat_map(|(quest, counts)| {
+        let goals = quest.goals.iter().zip(counts);
+        let open = goals.filter(|(goal, count)| *count < goal.count);
+        open.map(move |(goal, _)| (quest, goal))
+    })
+}
+
 /// The goals of `quest` with their numbers, which the client counts from 1.
 pub(super) fn goals(quest: &Quest) -> impl Iterator<Item = (u8, &Goal)> {
     (1..).zip(&quest.goals)

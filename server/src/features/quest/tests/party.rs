@@ -1,0 +1,107 @@
+//! A party plays a quest together.
+
+use packets::agent::character_data::OBJECTIVE_OPEN;
+use packets::agent::party::PartySetup;
+
+use super::{hunted, kill, line, refdata, state, take_from, MERCHANT, SOLDIER};
+use crate::features::combat;
+use crate::features::quest::journal::Journals;
+use crate::features::testing::{character, found_party, frames, shard, teleport};
+use crate::store::Character;
+use crate::world::{SessionId, World};
+
+const WEASEL: u32 = 1936;
+
+/// The party shares its EXP and its items.
+const SHARED: u8 = PartySetup::EXP_SHARED | PartySetup::ITEM_SHARED;
+
+/// Hero and Kiro, who stand side by side and took the quest of `giver`. They are
+/// in a party with `setup`, which Hero leads.
+fn two(giver: u32, setup: u8) -> (World, [(SessionId, u32); 2]) {
+    let cast = ["Hero", "Kiro"].map(|name| Character {
+        level: 13,
+        max_level: 13,
+        ..character(name, 350.0, 1419.0)
+    });
+    let (mut world, cast) = shard(refdata(), |_| {}, cast.to_vec());
+    for &(session, _) in &cast {
+        take_from(&mut world, session, giver);
+    }
+    found_party(&mut world, &cast, setup);
+    for &(session, _) in &cast {
+        frames(&mut world, session);
+    }
+    (world, cast.try_into().expect("two came in"))
+}
+
+/// Hero kills a weasel. How many each of the two has then.
+fn weasels(world: &mut World, cast: [(SessionId, u32); 2]) -> [u32; 2] {
+    let (session, hero) = cast[0];
+    kill(world, session, hero, WEASEL);
+    cast.map(|(_, uid)| {
+        let character = world.player(uid).unwrap().character.id;
+        let journal = world.state::<Journals>().0.get(character).unwrap();
+        journal.taken[&5][&1]
+    })
+}
+
+/// Of the weasels that Hero kills the second is Kiro's. The client of whose it is
+/// is told, and no other.
+#[test]
+fn a_party_hunts_in_turn() {
+    let (mut world, [(hers, hero), (his, _)]) = two(SOLDIER, SHARED);
+    let first = [state(5, 7), line(hunted(1, OBJECTIVE_OPEN))];
+    let second = [line(hunted(2, OBJECTIVE_OPEN))];
+    assert_eq!(kill(&mut world, hers, hero, WEASEL), first);
+    assert_eq!(kill(&mut world, his, hero, WEASEL), first);
+    assert_eq!(kill(&mut world, hers, hero, WEASEL), second);
+    assert_eq!(kill(&mut world, his, hero, WEASEL), second);
+}
+
+/// Hero lacks one weasel of the fourteen. The next counts for her and for Kiro,
+/// and all after that are his.
+#[test]
+fn who_is_done_is_passed_over() {
+    let (mut world, cast) = two(SOLDIER, SHARED);
+    let hero = world.player(cast[0].1).unwrap().character.id;
+    let journal = world.state_mut::<Journals>().0.get_mut(hero).unwrap();
+    journal.taken.insert(5, [(1, 13)].into());
+    for kiro in 1..4 {
+        assert_eq!(weasels(&mut world, cast), [14, kiro]);
+    }
+}
+
+/// Every weasel is Hero's where the party does not share both, or Kiro is dead or
+/// more than 1000 units away.
+#[test]
+fn a_hunter_can_be_alone_in_a_party() {
+    for setup in [0, PartySetup::EXP_SHARED, PartySetup::ITEM_SHARED] {
+        let (mut world, cast) = two(SOLDIER, setup);
+        weasels(&mut world, cast);
+        assert_eq!(weasels(&mut world, cast), [2, 0], "{setup}");
+    }
+    let (mut world, mut cast) = two(SOLDIER, SHARED);
+    cast[1].1 = teleport(&mut world, cast[1].0, 1900.0, 1900.0);
+    weasels(&mut world, cast);
+    assert_eq!(weasels(&mut world, cast), [2, 0]);
+
+    let (mut world, cast) = two(SOLDIER, SHARED);
+    assert!(combat::api::kill(&mut world, cast[1].1));
+    weasels(&mut world, cast);
+    assert_eq!(weasels(&mut world, cast), [2, 0]);
+}
+
+/// A tiger drops one molar for the two of them about every second time, and the
+/// next is always for the other.
+#[test]
+fn a_party_gathers_in_turn() {
+    const TIGER: u32 = 1946;
+    let (mut world, [(_, hero), (_, kiro)]) = two(MERCHANT, SHARED);
+    let beside = world.player(hero).unwrap().character.position;
+    let tiger = world.place_monster(TIGER, beside).unwrap();
+    let drops = (0..1000).flat_map(|_| world.more_drops(hero, tiger));
+    let owners: Vec<u32> = drops.map(|(uid, _)| uid).collect();
+    assert!((400..600).contains(&owners.len()), "{}", owners.len());
+    let turns = [hero, kiro].into_iter().cycle();
+    assert!(turns.zip(&owners).all(|(turn, owner)| turn == *owner));
+}

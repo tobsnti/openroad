@@ -16,6 +16,7 @@ mod tables;
 mod talk;
 #[cfg(test)]
 mod tests;
+mod turns;
 
 use crate::quests::Quest;
 use crate::registrar::Registrar;
@@ -27,6 +28,7 @@ pub(crate) fn register(r: &mut Registrar) {
     journal::register(r);
     reward::register(r);
     talk::register(r);
+    turns::register(r);
 }
 
 /// What the NPC of a quest says, in the order of [`Quest::texts`].

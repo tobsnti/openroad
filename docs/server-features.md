@@ -390,12 +390,15 @@ To give another quest that asks for kills or for what monsters drop:
 
 Only the kills of a quest are stored. How far it is follows from them and from the items in the
 bag (`Journal::counts` in `journal.rs`), so there is no second place that could disagree. `news.rs`
-has what the client is told when that changes. A kill counts for the character whose hit it was,
-and for nobody it hunts with.
+has what the client is told when that changes.
 
-What a quest asks for falls from its monsters (`gather.rs`), for the character whose hit it was and
-only as long as it needs more. How often is our own choice (`CHANCE`). The NPC takes every piece of
-it before it pays.
+A kill counts for the character whose last hit it was (`hunt.rs`). What a quest asks for falls from
+its monsters (`gather.rs`), for the same character and only as long as it needs more. How often is
+our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
+
+In a party that shares its EXP and its items, the members near the killer take turns, for each quest
+on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
+is passed over.
 
 The NPC that gave a quest pays for it, once each time it is done (`reward.rs`). Items take slots of
 their own in the bag. If it has too few free slots for all of them, the NPC says so and pays
