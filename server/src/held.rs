@@ -5,8 +5,7 @@ use std::slice;
 
 use bytes::BytesMut;
 use packets::agent::character_data::{
-    write_item_section, EquipmentData, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData,
-    RentInfo, COS_STATE_NEVER_SUMMONED,
+    write_item_section, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, RentInfo,
 };
 
 use crate::durability;
@@ -15,52 +14,18 @@ use crate::store::Item;
 use crate::world::{Event, SessionId, World};
 
 /// An item worn, in the bag or in the storage: no rent, then what a client
-/// reads for its class. The store keeps its ref and its count, so the rest is
-/// that of a new item of its kind:
-/// - Equipment as the vSRO server sends it (2751 worn items in 240 records)
-///   [V capture, peer vSRO]: plus 0, variance 0 and no magic options (most),
-///   what is left of its durability, and the two binding lists empty (all).
-/// - A stack has its count [V original handler], a stone assimilation 0 and a
-///   card no options [U].
-/// - A pet's scroll was never summoned ([`COS_STATE_NEVER_SUMMONED`]).
-/// - A transformation scroll has no monster and a magic cube no elixirs [U].
+/// reads for its class. The store keeps its ref, its count and its wear, so the
+/// rest is that of a new item of its kind ([`ItemTypeData::new_item`]).
 ///
 /// `None` for an item the user's itemdata lacks ([`report_unknown`]): the
 /// client could not tell where its record ends.
 pub(crate) fn held_item(item: &Item, refdata: &RefData) -> Option<InventoryItem> {
-    let data = match refdata.items().item_class(item.ref_id) {
-        ItemClass::Equipment => ItemTypeData::Equipment(EquipmentData {
-            opt_level: 0,
-            variance: 0,
-            durability: durability::left(item, refdata),
-            mag_params: Vec::new(),
-            socket_tag: 1,
-            sockets: Vec::new(),
-            elixir_tag: 2,
-            adv_elixirs: Vec::new(),
-        }),
-        ItemClass::Container { tid3: 1, .. } => ItemTypeData::CosPet {
-            state: COS_STATE_NEVER_SUMMONED,
-            cos_ref_id: None,
-            name: None,
-            rent_seconds: None,
-            unk: None,
-        },
-        ItemClass::Container { tid3: 2, .. } => ItemTypeData::TransformScroll { mask_ref_id: 0 },
-        ItemClass::Container { tid3: 3, .. } => ItemTypeData::MagicCube { elixir_count: 0 },
-        ItemClass::Container { .. } => ItemTypeData::Unknown,
-        ItemClass::Expendable { tid3, tid4 } => ItemTypeData::Expendable {
-            stack_count: item.count,
-            assimilation_prob: (tid3 == 11 && matches!(tid4, 1 | 2)).then_some(0),
-            mag_params: Vec::new(),
-        },
-        ItemClass::Unknown => return None,
-    };
+    let class = refdata.items().item_class(item.ref_id);
     Some(InventoryItem {
         slot: item.slot,
         rent: RentInfo::default(),
         ref_id: item.ref_id,
-        data,
+        data: ItemTypeData::new_item(class, item.count, durability::left(item, refdata))?,
     })
 }
 

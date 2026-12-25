@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 use std::path::Path;
 
-use packets::agent::character_data::{ItemClass, ItemClassResolver};
+use packets::agent::character_data::ItemClassResolver;
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
@@ -49,8 +49,7 @@ pub const TELEPORT_FILES: [&str; 3] = [
 
 /// A good a store sells for gold: its item, its price in gold and what it costs
 /// besides (`sro_textdata::shops::ShopGood::besides`), and whether a buy of it
-/// lands piece by piece, one slot each, which is anything but a stack whose
-/// package row has Data 0 (`sro_textdata::shops::ShopGood::data`).
+/// lands piece by piece (`sro_textdata::shops::ShopGood::per_piece`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Good {
     pub item: u32,
@@ -306,12 +305,11 @@ impl RefData {
             return None;
         }
         let item = self.item_named(&good.item_codename)?;
-        let stack = matches!(self.items.item_class(item), ItemClass::Expendable { .. });
         Some(Good {
             item,
             price: good.price,
             besides: good.besides.clone(),
-            per_piece: !stack || good.data != 0,
+            per_piece: good.per_piece(self.items.item_class(item)),
         })
     }
 
