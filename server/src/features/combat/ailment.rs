@@ -1,8 +1,8 @@
-//! The states a hit brings onto a monster ([`Ailment`]). Each landed hit under an
-//! imbue draws for each state of the imbue's row; [`KINDS`] says what a state
-//! does. The monster keeps off its share of the strength. A state runs until its
-//! strength is used up, and only a stronger one of its kind takes its place
-//! [F OpenVSRO, e404152d5].
+//! The states a hit brings onto a monster ([`Ailment`]). Each landed hit draws
+//! for each state in the imbue's row, then for each in the attack's own;
+//! [`KINDS`] says what a state does. The monster keeps off its share of the
+//! strength. A state runs until its strength is used up, and only a stronger one
+//! of its kind takes its place [F OpenVSRO, e404152d5].
 
 use std::collections::BTreeMap;
 
