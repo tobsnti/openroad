@@ -20,6 +20,7 @@ use crate::net::out::NetOut;
 use crate::plugins::gm::SlashCommand;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::stall::owner::OpenStallCommand;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::textdata::ClientUiStrings;
@@ -329,7 +330,7 @@ pub fn handle_chat_enter(
     vitals: Res<PlayerVitals>,
     out: NetOut,
     ui_strings: Res<ClientUiStrings>,
-    mut history: ResMut<ChatHistory>,
+    mut log: ResMut<SystemMessageLog>,
     mut slash_commands: MessageWriter<SlashCommand>,
     nearby: Query<(&DisplayName, &NetworkId, &RemoteEntity)>,
     roster: Res<PartyRoster>,
@@ -395,9 +396,7 @@ pub fn handle_chat_enter(
                 // it. Say so instead of dropping it silently — and keep the
                 // command in the log so the gap stays findable.
                 warn!("chat: {} is not implemented yet", text.trim());
-                history.push(ChatLine::system(
-                    &ui_strings.get_plain_or(INVALID_COMMAND_KEY, INVALID_COMMAND_FALLBACK),
-                ));
+                log.tell(ui_strings.get_plain_or(INVALID_COMMAND_KEY, INVALID_COMMAND_FALLBACK));
                 editable.clear();
                 close(&mut state, &mut focus);
                 return;
@@ -445,7 +444,7 @@ pub fn handle_chat_enter(
                             _ => NO_SUCH_PLAYER_FALLBACK,
                         };
                         warn!("chat: {} resolved to nobody", text.trim());
-                        history.push(ChatLine::system(fallback));
+                        log.tell(fallback);
                     }
                 }
                 editable.clear();

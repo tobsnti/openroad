@@ -12,10 +12,10 @@
 //! rather than growing a second one.
 //!
 //! Unlike mail's Send, this one **is** wired: `0x70F9 GuildNoticeEditRequest`
-//! carries `{title, message}` with both fields named — no unknown slot — and its
-//! ack `0xB0F9` is already read by `net::guild` (it is the one guild ack whose
-//! *success* the original reports). So the chain is complete here: strip →
-//! modal → `GuildAction::EditNotice` → 0x70F9 → 0xB0F9 → chat line.
+//! carries `{title, message}` with both fields named — no unknown slot. So the
+//! way out is complete: strip → modal → `GuildAction::EditNotice` → 0x70F9. Its
+//! ack `0xB0F9`, whose success the original reports, is decoded and not read
+//! yet (`net::unread`).
 //!
 //! Two deliberate gaps, stated rather than invented:
 //!
@@ -413,8 +413,8 @@ fn spawn_field(
 }
 
 /// Completed sends 0x70F9 with what is in the two fields; Cancel drops it.
-/// Both close the modal — the strip itself updates when `0xB0F9` comes back,
-/// not here.
+/// Both close the modal — the strip shows the guild's record, which this does
+/// not touch.
 fn on_notice_write_button(
     activate: On<Activate>,
     buttons: Query<&GuildNoticeWriteButton>,

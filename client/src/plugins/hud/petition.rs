@@ -29,7 +29,7 @@
 //! named for the box this file builds (`MSGBOX_ASK`). That is this petition.
 //!
 //! Guild/union/academy stay decoded, logged and named to the player as a
-//! system line without a box: their response encodings are [U] and xBot never
+//! system message without a box: their response encodings are [U] and xBot never
 //! builds one, so sending an unverified decline would be the guess this file
 //! is built to avoid (§9.1/9.2).
 //!
@@ -74,13 +74,12 @@ use packets::agent::ingame::{
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
 };
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::system_message::model::format_template;
+use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::hud::unavailable::Unavailable;
 use crate::plugins::net::entities::{DisplayName, NetworkEntities};
 use crate::plugins::options_game::toggle_on;
@@ -266,7 +265,7 @@ fn auto_refused_notice(petition: u8) -> &'static str {
 pub fn on_petition(
     mut reader: MessageReader<InvitePetition>,
     mut pending: ResMut<PendingPetition>,
-    mut history: ResMut<ChatHistory>,
+    mut log: ResMut<SystemMessageLog>,
     options: Res<GameOptions>,
     out: NetOut,
     mut unavailable: MessageWriter<Unavailable>,
@@ -284,7 +283,7 @@ pub fn on_petition(
                 petition.petition, response
             );
             out.send(response);
-            history.push(ChatLine::system(auto_refused_notice(petition.petition)));
+            log.tell(auto_refused_notice(petition.petition));
             continue;
         }
         if !opens_a_box(petition.petition) {
@@ -790,7 +789,7 @@ mod test {
             }
             app.insert_resource(options)
                 .init_resource::<PendingPetition>()
-                .init_resource::<ChatHistory>()
+                .init_resource::<SystemMessageLog>()
                 .add_message::<InvitePetition>()
                 .add_message::<Unavailable>()
                 .add_systems(Update, on_petition);
@@ -799,7 +798,7 @@ mod test {
             let world = app.world();
             (
                 world.resource::<PendingPetition>().0.clone(),
-                world.resource::<ChatHistory>().iter().count(),
+                world.resource::<SystemMessageLog>().iter().count(),
             )
         }
 
@@ -963,7 +962,7 @@ mod test {
         ))
         .init_asset::<Image>()
         .init_resource::<PendingPetition>()
-        .init_resource::<ChatHistory>()
+        .init_resource::<SystemMessageLog>()
         .init_resource::<ClientUiStrings>()
         .init_resource::<NetworkEntities>()
         .insert_resource(PlayerVitals {
@@ -1020,9 +1019,9 @@ mod test {
 
         assert_eq!(open_dialogs(&mut app), 1, "no box opened");
         assert_eq!(
-            app.world().resource::<ChatHistory>().iter().count(),
+            app.world().resource::<SystemMessageLog>().iter().count(),
             0,
-            "a hosted arm must not also be narrated as a system line"
+            "a hosted arm must not also be narrated as a system message"
         );
         let world = app.world_mut();
         let mut texts = world.query::<&Text>();

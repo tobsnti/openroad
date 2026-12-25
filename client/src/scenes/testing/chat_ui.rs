@@ -49,7 +49,6 @@ fn seed_mock_history(mut history: ResMut<ChatHistory>) {
         named(ChatLineKind::WhisperFrom, "Elyra", "got a sec?"),
         named(ChatLineKind::WhisperTo, "Elyra", "sure, what's up"),
         named(ChatLineKind::WhisperFrom, "Fenn", "trade later?"),
-        ChatLine::system("You are restricted from chatting for 10 seconds."),
     ];
     for line in seed {
         history.push(line);

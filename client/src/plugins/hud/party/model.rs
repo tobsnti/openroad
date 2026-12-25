@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use packets::agent::party::{PartyDistribution, PartyMemberCore, PartySetup};
 
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine, ChatState};
+use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
@@ -66,7 +66,7 @@ pub fn send_party_invite_request(
     selected: Res<SelectedEntity>,
     players: Query<(&NetworkId, &RemoteEntity)>,
     mut actions: MessageWriter<PartyAction>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for request in requests.read() {
         if !matches!(
@@ -84,13 +84,7 @@ pub fn send_party_invite_request(
             Some(id) => {
                 actions.write(PartyAction::Invite(id));
             }
-            None => {
-                let text = "Select a player to invite.".to_string();
-                match history.as_mut() {
-                    Some(history) => history.push(ChatLine::system(text)),
-                    None => info!("party: {text}"),
-                }
-            }
+            None => log.tell("Select a player to invite."),
         }
     }
 }

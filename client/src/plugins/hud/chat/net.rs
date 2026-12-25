@@ -1,5 +1,9 @@
 //! Chat packet consumers: 0x3026 lines into the history, 0xB025 acks moving
-//! pending own-messages in, 0x302D restriction notices, 0xB30D blocked whispers.
+//! pending own-messages in, 0x302D restrictions, 0xB30D blocked whispers.
+//!
+//! The history holds what people say. What the game says about it, a refused
+//! line or a blocked name, is a system message, as in the original
+//! [F OpenVSRO, e404152d5].
 //!
 //! Sender resolution: proximity channels (All/AllGM/NPC) only carry a unique
 //! id — resolved through [`NetworkEntities`] to the spawned entity's `Name`.
@@ -18,15 +22,13 @@ use packets::agent::chat::{
 };
 use packets::agent::ingame::NoticeUpdate;
 
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::{DisplayName, NetworkEntities, NetworkId};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientCharacterData, ClientTextNames, ClientUiStrings};
 
-use super::model::{
-    format_restriction, ChatHistory, ChatLine, ChatLineKind, ChatState, CANT_CHATTING_FALLBACK,
-    CANT_CHATTING_KEY,
-};
+use super::model::{ChatHistory, ChatLine, ChatLineKind, ChatState};
 
 /// Apply 0x3026: append incoming chat lines to the shared history.
 #[allow(clippy::too_many_arguments)]
@@ -163,12 +165,13 @@ fn named(kind: ChatLineKind, sender: &str, message: &str) -> ChatLine {
 }
 
 /// Apply 0xB025: success moves the pending own-line into the history, a refusal
-/// puts a system line there that says why.
+/// is a system message that says why.
 pub fn on_chat_response(
     mut reader: MessageReader<ChatResponse>,
     ui_strings: Res<ClientUiStrings>,
     mut state: ResMut<ChatState>,
     mut history: ResMut<ChatHistory>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for msg in reader.read() {
         let pending = state.pending.remove(&msg.chat_index);
@@ -187,8 +190,7 @@ pub fn on_chat_response(
             continue;
         };
         let receiver = pending.and_then(|line| line.sender).unwrap_or_default();
-        let text = ui_strings.get_or(key, fallback).replace("%s", &receiver);
-        history.push(ChatLine::system(text));
+        log.tell(ui_strings.get_or(key, fallback).replace("%s", &receiver));
     }
 }
 
@@ -222,32 +224,25 @@ fn refusal(code: u16) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// Apply 0x302D: surface the mute and block sending until it lapses.
+/// Apply 0x302D: block sending until it lapses. The readout beside the window
+/// counts the seconds down, and nothing else tells of it, as in the original
+/// [F OpenVSRO, e404152d5].
 pub fn on_chat_restriction(
     mut reader: MessageReader<ChatRestriction>,
     time: Res<Time>,
-    ui_strings: Res<ClientUiStrings>,
     mut state: ResMut<ChatState>,
-    mut history: ResMut<ChatHistory>,
 ) {
     for msg in reader.read() {
         state.restricted_until = Some(time.elapsed_secs_f64() + msg.seconds as f64);
-        // vanilla's own wording, `UIIT_STT_CANT_CHATTING` (textuisystem
-        // L3065, "Chat Restricted: %d seconds") — the readout control it
-        // belongs to is `GDR_CHAT_STA_PENALTY`, spawned by the chat window.
-        history.push(ChatLine::system(format_restriction(
-            ui_strings.get_or(CANT_CHATTING_KEY, CANT_CHATTING_FALLBACK),
-            msg.seconds as u32,
-        )));
     }
 }
 
-/// Apply 0xB30D: a system line says whose whispers are blocked now, or why
+/// Apply 0xB30D: a system message says whose whispers are blocked now, or why
 /// nothing came of it.
 pub fn on_whisper_block_response(
     mut reader: MessageReader<WhisperBlockResponse>,
     ui_strings: Res<ClientUiStrings>,
-    mut history: ResMut<ChatHistory>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for msg in reader.read() {
         let Some((key, fallback)) = block_result(msg) else {
@@ -255,8 +250,7 @@ pub fn on_whisper_block_response(
             continue;
         };
         let name = msg.name.as_deref().unwrap_or_default();
-        let text = ui_strings.get_or(key, fallback).replace("%s", name);
-        history.push(ChatLine::system(text));
+        log.tell(ui_strings.get_or(key, fallback).replace("%s", name));
     }
 }
 
@@ -285,7 +279,7 @@ fn block_result(msg: &WhisperBlockResponse) -> Option<(&'static str, &'static st
     })
 }
 
-/// Apply 0x300C: the unique-monster notices become a system line and a notice
+/// Apply 0x300C: the unique-monster notices become a system message and a notice
 /// toast.
 ///
 /// Idea: the original renders these through `FUN_008c9c30(L"<textdata key>")`
@@ -306,7 +300,7 @@ pub fn on_notice_update(
     mut reader: MessageReader<NoticeUpdate>,
     char_data: Res<ClientCharacterData>,
     names: Res<ClientTextNames>,
-    mut history: ResMut<ChatHistory>,
+    mut log: ResMut<SystemMessageLog>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
     for msg in reader.read() {
@@ -324,7 +318,7 @@ pub fn on_notice_update(
         };
 
         toasts.write(ShowToast::new(ToastKind::Notice, text.clone()));
-        history.push(ChatLine::system(text));
+        log.tell(text);
     }
 }
 
@@ -351,6 +345,11 @@ fn notice_line(msg: &NoticeUpdate, monster: impl Fn(u32) -> String) -> Option<St
 mod tests {
     use super::*;
     use bytes::Bytes;
+
+    fn told(app: &App) -> Vec<&str> {
+        let log = app.world().resource::<SystemMessageLog>();
+        log.iter().map(|line| line.text.as_str()).collect()
+    }
 
     /// The named channels are exactly the ones whose sender the server gives
     /// us as a name — the set the own-echo filter has to cover.
@@ -449,11 +448,10 @@ mod tests {
     /// speaker typed does not show as if it had been heard.
     #[test]
     fn a_whisper_that_finds_nobody_says_so() {
-        use crate::plugins::hud::chat::model::ChatLineKind;
-
         let mut app = App::new();
         app.init_resource::<ClientUiStrings>()
             .init_resource::<ChatHistory>()
+            .init_resource::<SystemMessageLog>()
             .init_resource::<ChatState>()
             .add_message::<ChatResponse>()
             .add_systems(Update, on_chat_response);
@@ -472,9 +470,8 @@ mod tests {
         });
         app.update();
 
-        let history = app.world().resource::<ChatHistory>();
-        let lines: Vec<_> = history.iter().map(|l| (l.kind, l.text.as_str())).collect();
-        assert_eq!(lines, [(ChatLineKind::System, "Cannot find [Devi].")]);
+        assert_eq!(told(&app), ["Cannot find [Devi]."]);
+        assert_eq!(app.world().resource::<ChatHistory>().iter().count(), 0);
     }
 
     #[test]
@@ -483,7 +480,7 @@ mod tests {
 
         let mut app = App::new();
         app.init_resource::<ClientUiStrings>()
-            .init_resource::<ChatHistory>()
+            .init_resource::<SystemMessageLog>()
             .add_message::<WhisperBlockResponse>()
             .add_systems(Update, on_whisper_block_response);
         let answers = [
@@ -503,8 +500,6 @@ mod tests {
         }
         app.update();
 
-        let history = app.world().resource::<ChatHistory>();
-        let lines: Vec<_> = history.iter().map(|line| line.text.as_str()).collect();
         let read = [
             "Blocked whisper from [Devi].",
             "Removed whisper block from [Devi].",
@@ -512,7 +507,7 @@ mod tests {
             "User does not exist.",
             "Cannot register any more users to block list.",
         ];
-        assert_eq!(lines, read);
+        assert_eq!(told(&app), read);
     }
 
     /// The two captured spawn lines name the monster, not the raw ref id.
