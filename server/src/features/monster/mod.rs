@@ -64,10 +64,15 @@ fn think(world: &mut World) {
     let deciding: Vec<u32> = monsters.skip(turn).step_by(every).copied().collect();
     let now = world.steps();
     for uid in deciding {
-        if world.monster(uid).is_some_and(|m| now < m.still_until) {
+        let monster = world.monster(uid).filter(|m| now >= m.still_until);
+        let Some(monster) = monster else {
             continue;
-        }
-        if !fight::decide(world, uid) && !fight::seek(world, uid, &characters) {
+        };
+        if fight::fights(world, uid) {
+            fight::decide(world, uid);
+        } else if let Some(foe) = fight::sees(world, uid, monster, &characters) {
+            fight::open(world, uid, foe);
+        } else if !wander::idles(monster, now) {
             wander::decide(world, uid);
         }
     }

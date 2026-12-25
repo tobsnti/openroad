@@ -828,9 +828,7 @@ impl World {
             }
             monster.walk.is_some()
         });
-        for (uid, from) in crossed {
-            sight::monster_crossed(self, uid, from);
-        }
+        sight::monsters_crossed(self, crossed);
         for uid in stopped {
             self.tell_stop(uid);
         }
