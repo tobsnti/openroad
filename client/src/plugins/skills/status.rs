@@ -209,8 +209,8 @@ fn spawn_buff_auras(
 }
 
 /// Self-buff application, piggybacking on the swing-start report so the
-/// aura effects anchor on the caster's loaded body wrapper: skills without
-/// an enemy target hold an [`AppliedBuff`]-style entry for their `'dura'`
+/// aura effects anchor on the caster's loaded body wrapper: skills that run on
+/// their caster hold an [`AppliedBuff`]-style entry for their `'dura'`
 /// and spawn their ACT_S burst + ACT_L loop emissions. Re-casting an
 /// active buff refreshes its timer.
 pub fn apply_self_buffs(
@@ -227,12 +227,13 @@ pub fn apply_self_buffs(
         let Some(entry) = skill_effects.get(&swing.codename) else {
             continue;
         };
-        // enemy-targeted swings were damage casts; buffs are the self casts
-        // anything non-offensive that got this far is a self-buff — imbues
-        // (activity 1) carry all-zero target columns, so a positive
-        // `targets_self` requirement would miss them. The EXACT row (via the
-        // swing's skill id) wins: the codename scan lands on an arbitrary
-        // level of the group, giving the wrong 'dura'/icon for leveled buffs.
+        // A buff has 3 in column 68, and one on its caster asks for no target —
+        // imbues (activity 1) carry all-zero target columns, so a positive
+        // `targets_self` requirement would miss them. Any other skill, like a
+        // heal, is shown on whom its 0xB0BD names, when that comes. The EXACT
+        // row (via the swing's skill id) wins: the codename scan lands on an
+        // arbitrary level of the group, giving the wrong 'dura'/icon for
+        // leveled buffs.
         let row = swing
             .skill_id
             .and_then(|id| skill_data.get(&(id as i32)))
@@ -242,7 +243,7 @@ pub fn apply_self_buffs(
                         .find(|r| r.basic_group() == Some(swing.codename.as_str()))
                 })
             });
-        let is_buff = row.is_some_and(|r| !r.targets_enemy());
+        let is_buff = row.is_some_and(|r| r.column_68() == 3 && !r.target_required());
         if !is_buff {
             continue;
         }
@@ -455,6 +456,11 @@ pub fn apply_network_buffs(
                 })
                 .unwrap_or_default()
         };
+        // What works once, like a heal, has the instance 0: its burst is all
+        // there is to see of it, and it has no icon [F OpenVSRO, e404152d5].
+        if instance_id == 0 {
+            return;
+        }
         push_buff_instance(
             &mut buffs,
             &mut commands,
@@ -797,7 +803,7 @@ pub fn tint_ailing_bodies(
 mod tests {
     use super::*;
     use crate::assets::textdata::test_row;
-    use crate::plugins::net::entities::{NetworkEntities, RemoteBuffs};
+    use crate::plugins::net::entities::{NetworkEntities, NetworkId, RemoteBuffs};
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::character_data::ActiveBuff;
     use packets::agent::prelude::{BuffAdd, BuffRemove};
@@ -978,6 +984,26 @@ mod tests {
         let buffs = app.world().get::<ActiveBuffs>(holder).unwrap().0.iter();
         let known: Vec<_> = buffs.map(|b| (b.instance_id, b.skill_id)).collect();
         assert_eq!(known, [(Some(101), Some(6))]);
+    }
+
+    /// What works once, like a heal, has the instance 0 and is no buff to the
+    /// board.
+    #[test]
+    fn a_skill_that_does_not_run_has_no_icon() {
+        let mut app = app_holding(None);
+        app.world_mut()
+            .resource_mut::<crate::plugins::textdata::Tables>()
+            .skill_data = levels([143]);
+        let healed = (NetworkId(7), ActiveBuffs::default());
+        let healed = app.world_mut().spawn(healed).id();
+        app.world_mut().write_message(BuffAdd {
+            unique_id: 7,
+            ref_skill_id: 143,
+            buff_instance_id: 0,
+            skill_fields: Default::default(),
+        });
+        app.update();
+        assert!(app.world().get::<ActiveBuffs>(healed).unwrap().0.is_empty());
     }
 
     /// Who comes into view with a buff running loses it by the instance its
