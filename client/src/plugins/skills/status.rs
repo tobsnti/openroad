@@ -414,7 +414,7 @@ pub fn apply_network_buffs(
         }
     }
 
-    let mut adopt = |owner: Entity, skill_id: u32, instance_id: Option<u32>| {
+    let mut adopt = |owner: Entity, skill_id: u32, instance_id: u32| {
         let Some(row) = skill_data.get(&(skill_id as i32)) else {
             debug!("skills: buff add for unknown skill {skill_id}");
             return;
@@ -423,8 +423,8 @@ pub fn apply_network_buffs(
         // time when its 0x3206 arrived with the add, then skilldata's 'dura',
         // else permanent-until-0xB072. NOT the 10s BUFF_FALLBACK — that would
         // silently expire real permanent buffs.
-        let duration = instance_id
-            .and_then(|id| wire_remaining.remove(&id))
+        let duration = wire_remaining
+            .remove(&instance_id)
             .map(buff_timer_secs)
             .or_else(|| row.param_after("dura").map(|ms| ms as f32 / 1000.0))
             .unwrap_or(PERMANENT_BUFF_SECS);
@@ -432,7 +432,7 @@ pub fn apply_network_buffs(
         let already_shown = buffs
             .get(owner)
             .is_ok_and(|active| active.0.iter().any(|buff| buff.codename == codename));
-        info!("skills: buff {codename} on {owner} ({duration:.0}s, instance {instance_id:?})");
+        info!("skills: buff {codename} on {owner} ({duration:.0}s, instance {instance_id})");
         let loop_effects = if already_shown {
             Vec::new()
         } else {
@@ -458,7 +458,7 @@ pub fn apply_network_buffs(
                 timer: Timer::from_seconds(duration, TimerMode::Once),
                 loop_effects,
                 icon: row.icon_path(),
-                instance_id,
+                instance_id: Some(instance_id),
             },
         );
     };
@@ -469,20 +469,15 @@ pub fn apply_network_buffs(
             debug!("skills: buff add for unknown uid {}", add.unique_id);
             continue;
         };
-        adopt(owner, add.ref_skill_id, Some(add.buff_instance_id));
+        adopt(owner, add.ref_skill_id, add.buff_instance_id);
     }
     // Buffs an entity already carries when it comes into view arrive in its
-    // spawn record, not as 0xB0BD. They used to stay a bare id list for the
-    // target window: no aura, and never updated, so a buffed player walking
-    // into view looked unbuffed. They join the same live list now.
-    //
-    // The entry's second u32 is read as `duration` but its meaning is not
-    // verified, so it is neither trusted as remaining time nor as the
-    // instance id: the full authored 'dura' bounds the entry, and a later
-    // 0xB0BD for the same skill merges by codename (`push_buff_instance`).
+    // spawn record, not as 0xB0BD, and join the same live list. The record does
+    // not say how long they still run, so the full authored 'dura' bounds each
+    // until its 0xB072.
     for (owner, remote) in spawned.iter() {
-        for &skill_id in &remote.0 {
-            adopt(owner, skill_id, None);
+        for buff in &remote.0 {
+            adopt(owner, buff.ref_skill_id, buff.buff_instance_id);
         }
     }
     // Whatever is left names a buff that was added in an earlier frame. No
@@ -704,7 +699,8 @@ pub fn sync_ailment_effects(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::net::entities::NetworkEntities;
+    use crate::plugins::net::entities::{NetworkEntities, RemoteBuffs};
+    use packets::agent::character_data::ActiveBuff;
     use packets::agent::prelude::{BuffAdd, BuffRemove};
 
     /// One buff already held, started on [`PERMANENT_BUFF_SECS`] — the value
@@ -805,6 +801,33 @@ mod tests {
             held_timer(&mut app).duration().as_secs(),
             PERMANENT_BUFF_SECS as u64
         );
+    }
+
+    /// Who comes into view with a buff running loses it by the instance its
+    /// spawn record named.
+    #[test]
+    fn a_buff_of_the_spawn_record_ends_by_its_instance() {
+        let mut columns = vec!["0"; 119];
+        columns[1] = "5";
+        let table = sro_textdata::Table::<SkillDataRow>::parse(&columns.join("\t")).unwrap();
+        let mut app = app_holding(None);
+        app.insert_resource(ClientSkillData::from_rows([(
+            5,
+            table.into_rows().remove(0),
+        )]));
+        let buff = ActiveBuff {
+            ref_skill_id: 5,
+            buff_instance_id: CAPTURED_INSTANCE,
+        };
+        let holder = app.world_mut().spawn(RemoteBuffs(vec![buff])).id();
+        app.update();
+        assert_eq!(app.world().get::<ActiveBuffs>(holder).unwrap().0.len(), 1);
+
+        app.world_mut().write_message(BuffRemove {
+            buff_instance_ids: vec![CAPTURED_INSTANCE],
+        });
+        app.update();
+        assert!(app.world().get::<ActiveBuffs>(holder).unwrap().0.is_empty());
     }
 
     /// Why [`buff_timer_secs`] clamps: a zero-length Timer divides by zero in

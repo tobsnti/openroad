@@ -18,6 +18,7 @@ use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 
+use packets::agent::character_data::ActiveBuff;
 use packets::agent::prelude::{BadStatus, EntityBarsUpdate, SelectEntityResponse};
 
 use crate::assets::nvm::NvmAsset;
@@ -66,16 +67,16 @@ pub struct NpcTalkOptions(pub Vec<u8>);
 #[derive(Component)]
 pub struct GateVolumeNeeded;
 
-/// The buffs a remote entity carried in its spawn record, as `ref_skill_id`s in
-/// wire order (`net/reader.rs`'s character-state block: a `u8` count followed by
-/// that many `ActiveBuff` entries). Only the skill ids are kept.
+/// The buffs a remote entity carried in its spawn record, in wire order
+/// (`net/reader.rs`'s character-state block: a `u8` count followed by that many
+/// entries).
 ///
 /// A spawn-time seed, not a live view: `skills::status::apply_network_buffs`
 /// adopts these into [`crate::plugins::skills::status::ActiveBuffs`] (aura
 /// effects, expiry, 0xB0BD/0xB072 updates) on the frame it is added, and
 /// everything that displays buffs reads that list.
 #[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
-pub struct RemoteBuffs(pub Vec<u32>);
+pub struct RemoteBuffs(pub Vec<ActiveBuff>);
 
 /// The abnormal-state mask 0x3057 last reported for this entity.
 ///

@@ -1597,9 +1597,7 @@ fn spawn_remote_entity(
                 .map(|state| &state.buffs)
                 .filter(|buffs| !buffs.is_empty())
             {
-                cmd.insert(crate::plugins::net::entities::RemoteBuffs(
-                    buffs.iter().map(|buff| buff.ref_skill_id).collect(),
-                ));
+                cmd.insert(crate::plugins::net::entities::RemoteBuffs(buffs.clone()));
             }
             if matches!(marker, RemoteEntity::Npc) && !entity.talk_options.is_empty() {
                 cmd.insert(crate::plugins::net::entities::NpcTalkOptions(
