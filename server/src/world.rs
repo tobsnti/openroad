@@ -331,9 +331,9 @@ impl World {
         monster.walk = Some(Walk {
             from,
             to,
+            goal: to,
             speed,
             steps: 0,
-            wall: false,
         });
         self.walking.insert(uid);
         let (region, local) = walk::in_region(to);
@@ -357,20 +357,22 @@ impl World {
     pub fn halt_monster(&mut self, uid: u32) {
         let monster = self.monsters.get_mut(&uid);
         if let Some(monster) = monster.filter(|m| m.walk.is_some()) {
-            monster.position = monster.place(&self.refdata.ground);
+            monster.position = self.refdata.ground.place(monster.walk, monster.position);
             monster.walk = None;
             self.tell_stop(uid);
         }
     }
 
-    /// Who sees monster `uid` is told where it stopped (0xB023).
-    fn tell_stop(&mut self, uid: u32) {
-        let Some(monster) = self.monsters.get(&uid) else {
+    /// Who sees the character or monster `uid` is told where it stopped (0xB023),
+    /// or the mount under it.
+    pub(crate) fn tell_stop(&mut self, uid: u32) {
+        let player = self.players.get(&uid).map(|p| p.character.position);
+        let monster = self.monsters.get(&uid).map(|m| m.position);
+        let Some(at) = player.or(monster) else {
             return;
         };
-        let at = monster.position;
         let stopped = MovementPositionUpdate {
-            unique_id: uid,
+            unique_id: self.mover(uid),
             region: at.region,
             x: at.x,
             y: at.y,
@@ -799,10 +801,12 @@ impl World {
     /// [`Stage`] first what is called here, then the modules' timers.
     pub fn step(&mut self) {
         self.step += 1;
-        let mut crossed = Vec::new();
+        let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
         for (uid, player) in &mut self.players {
             let region = player.character.position.region;
-            walk::advance(&mut player.walk, &mut player.character.position);
+            if walk::advance(&mut player.walk, &mut player.character.position) {
+                stopped.push(*uid);
+            }
             if player.character.position.region != region {
                 crossed.push(*uid);
             }
@@ -810,19 +814,17 @@ impl World {
         for uid in crossed {
             sight::update(self, uid);
         }
-        let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
+        let mut crossed = Vec::new();
         self.walking.retain(|uid| {
             let Some(monster) = self.monsters.get_mut(uid) else {
                 return false;
             };
             let from = monster.position.region;
-            let wall = monster.walk.is_some_and(|walk| walk.wall);
-            walk::advance(&mut monster.walk, &mut monster.position);
+            if walk::advance(&mut monster.walk, &mut monster.position) {
+                stopped.push(*uid);
+            }
             if monster.position.region != from {
                 crossed.push((*uid, from));
-            }
-            if wall && monster.walk.is_none() {
-                stopped.push(*uid);
             }
             monster.walk.is_some()
         });

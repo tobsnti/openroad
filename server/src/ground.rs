@@ -1,12 +1,12 @@
-//! The ground that monsters walk on: the height of the land, the walls in it
-//! and what stands on it, from the user's `Data.pk2`. Which way is free is for
+//! The ground to walk on: the height of the land, the walls in it and what
+//! stands on it, from the user's `Data.pk2`. Which way is free is for
 //! `sro_nav` to say, by the rules the client walks by; this module reads the
 //! data and answers its questions.
 //!
 //! Of a region it keeps only what they are about, a third of the file. Where it
 //! has no region, as in a dungeon, the world is flat and has no walls.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 #[cfg(test)]
 use std::io::Cursor;
 use std::path::Path;
@@ -26,9 +26,8 @@ use sro_formats::xz_buckets::XzBuckets;
 use sro_nav::{Location, NavMeshes, Step, Walk};
 use sro_textdata::decode::decode_textdata;
 
-use crate::sight;
 use crate::store::Position;
-use crate::walk::{in_world, Point};
+use crate::walk::{self, in_region, in_world, Point};
 
 /// The tiles of a region, on both axes, and the side of one.
 const TILES: usize = 96;
@@ -82,9 +81,9 @@ struct Object {
 }
 
 impl Ground {
-    /// The ground of `regions` and of those next to them, from the `Data.pk2` in
-    /// `folder` with the user's key.
-    pub fn read(folder: &Path, regions: impl Iterator<Item = u16>) -> Result<Ground, String> {
+    /// The ground of `regions`, from the `Data.pk2` in `folder` with the user's
+    /// key.
+    pub fn read(folder: &Path, regions: &[u16]) -> Result<Ground, String> {
         let key = Pk2Key::resolve().map_err(|e| e.to_string())?;
         let archive = Archive::open(folder.join("Data.pk2"), &key);
         let archive = archive.map_err(|e| format!("Data.pk2: {e:?}"))?;
@@ -99,9 +98,7 @@ impl Ground {
         // `ground.objects`: it is in the list of every region it reaches into.
         let mut meshes = HashMap::<u32, Option<u32>>::new();
         let mut placed = HashMap::<(u16, i16), Option<u32>>::new();
-        let land = regions.filter(|region| !is_dungeon(*region));
-        let wanted: BTreeSet<u16> = land.flat_map(|region| sight::within(region, 1)).collect();
-        for id in wanted {
+        for &id in regions.iter().filter(|region| !is_dungeon(**region)) {
             let name = format!("navmesh/nv_{id:04x}.nvm");
             let Some(bytes) = archive.read_file_bytes(Path::new(&name)) else {
                 continue;
@@ -166,6 +163,32 @@ impl Ground {
         }
         let ground = walk.ground(end, at.y, on);
         Ok(ground.map_or(at.y, |(height, _)| height))
+    }
+
+    /// Where who is `at` a place on its `walk` stands on the ground, for a frame:
+    /// all 3,596 monsters that the vSRO server showed on a way stood on it
+    /// [V capture, peer vSRO].
+    ///
+    /// On a walk, a position has the height of the straight line between its
+    /// ends, though a hill may be in between. The ground there is looked up only
+    /// here, as few of those that walk are told of at any one step.
+    pub(crate) fn place(&self, walk: Option<walk::Walk>, at: Position) -> Position {
+        let Some(walk) = walk else {
+            return at;
+        };
+        let (region, from) = in_region(walk.from);
+        let from = Position {
+            region,
+            x: from.x,
+            y: from.y,
+            z: from.z,
+            heading: 0,
+        };
+        let height = self.way(from, in_world(at));
+        Position {
+            y: height.unwrap_or_else(|stop| stop.y),
+            ..at
+        }
     }
 }
 
@@ -402,7 +425,6 @@ impl Ground {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::walk::in_region;
 
     const REGION: u16 = 25000;
 
@@ -465,7 +487,7 @@ mod tests {
     #[ignore = "needs SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
     fn jangan_has_its_stairs_and_squares() {
         let folder = std::env::var("SRO_PK2_PATH").unwrap();
-        let ground = Ground::read(Path::new(&folder), [REGION].into_iter()).unwrap();
+        let ground = Ground::read(Path::new(&folder), &[REGION - 1, REGION]).unwrap();
         for (region, x, y, z) in [
             (25000, 1235.05, -23.490, 1363.43),
             (25000, 1228.66, -25.763, 1361.58),

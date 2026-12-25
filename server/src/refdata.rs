@@ -238,6 +238,9 @@ pub struct RefData {
     levels: LevelData,
     /// Where the data puts NPCs and monsters, in the order of `npcpos.txt`.
     pub nests: Vec<Nest>,
+    /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
+    /// e404152d5].
+    pub regions: Vec<u16>,
     fortresses: Table<Fortress>,
     skills: SkillData,
     /// Weapon type (TypeID4) → its basic attack's skill id.
@@ -262,6 +265,7 @@ impl Default for RefData {
             drops: Drops::default(),
             levels: LevelData::default(),
             nests: Vec::new(),
+            regions: Vec::new(),
             fortresses: Table::default(),
             skills: SkillData(HashMap::new()),
             basic_skills: HashMap::new(),
@@ -277,10 +281,11 @@ impl Default for RefData {
 impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain
     /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`,
-    /// `levelgold.txt`, `leveldata.txt`, the seven files of the stores
-    /// ([`SHOP_FILES`]), the three of the teleporters ([`TELEPORT_FILES`]), the
-    /// six of the quests ([`QUEST_FILES`]) and, if the user exported them, those
-    /// of the nests ([`NEST_FILES`]) and of what monsters drop ([`Drops`]).
+    /// `levelgold.txt`, `leveldata.txt`, `refregion.txt`, the seven files of the
+    /// stores ([`SHOP_FILES`]), the three of the teleporters
+    /// ([`TELEPORT_FILES`]), the six of the quests ([`QUEST_FILES`]) and, if the
+    /// user exported them, those of the nests ([`NEST_FILES`]) and of what
+    /// monsters drop ([`Drops`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
@@ -308,6 +313,8 @@ impl RefData {
                     .map_err(std::io::Error::other)?;
             } else if name == "levelgold.txt" {
                 data.add_level_gold(&decode_textdata(&std::fs::read(&path)?));
+            } else if name == "refregion.txt" {
+                data.add_regions(&decode_textdata(&std::fs::read(&path)?));
             } else if name == "leveldata.txt" {
                 data.add_levels(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
@@ -469,6 +476,15 @@ impl RefData {
                 self.level_gold.insert(level, least..=most);
             }
         }
+    }
+
+    /// The rows of `refregion.txt`: in front the id of a region, signed as in
+    /// `npcpos.txt`. The client does not read the file, so its column is named
+    /// here (decision 0017).
+    fn add_regions(&mut self, table: &str) {
+        let ids = table.lines().map(|row| row.split('\t').next());
+        let ids = ids.flatten().filter_map(|id| id.trim().parse::<i16>().ok());
+        self.regions.extend(ids.map(i16::cast_unsigned));
     }
 
     /// The gold a monster of `level` drops, at least and at most. The vSRO
@@ -1178,6 +1194,15 @@ mod tests {
         let piles = (data.gold_pile(53), data.gold_pile(2850));
         assert_eq!(piles, (Some(1), Some(2)));
         assert_eq!((data.decay_ms(1), data.decay_ms(2)), (180000, 180000));
+    }
+
+    /// The first columns of two rows of the user's `refregion.txt`: a dungeon,
+    /// whose id the file has signed, and Jangan.
+    #[test]
+    fn a_region_is_read_by_its_id() {
+        let mut data = RefData::default();
+        data.add_regions("-32767\t0\t0\tWest_China\r\n25000\t168\t97\tCHINA\r\n");
+        assert_eq!(data.regions, [0x8001, 25000]);
     }
 
     /// A monster has its row's HP, speed and radius times what its rarity gives:
