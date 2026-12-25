@@ -39,7 +39,7 @@ use crate::assets::textdata::collectionbook::CollectionTheme;
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{ClientCollectionBook, ClientTextNames, ClientUiStrings};
+use crate::plugins::textdata::{ClientTextNames, ClientUiStrings, Tables};
 
 /// The `int_window_` board (`255,179,663,344`) is our content area; every rect
 /// below is board-local.
@@ -169,11 +169,12 @@ pub fn refresh_collection_window(
     fonts: Res<FontAssets>,
     ui_strings: Res<ClientUiStrings>,
     names: Res<ClientTextNames>,
-    book: Res<ClientCollectionBook>,
+    tables: Res<Tables>,
     state: Res<CollectionWindowState>,
     boards: Query<Entity, With<CollectionBoard>>,
 ) {
-    if !state.is_changed() && !book.is_changed() {
+    let book = &tables.collection_book;
+    if !state.is_changed() && !tables.is_changed() {
         return;
     }
     let Some(table) = book.table() else { return };

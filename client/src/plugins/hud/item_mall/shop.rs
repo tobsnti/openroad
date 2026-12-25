@@ -3,7 +3,7 @@
 //! selected store.
 //!
 //! Idea: both halves are already in the tree and meet on one key. The tab rows
-//! come from `mallitemmenulistdata.txt` through [`ClientMallMenu`], and the
+//! come from `mallitemmenulistdata.txt` through [`Tables::mall_menu`], and the
 //! goods from the ref-shop chain through `ClientShops::shop_for_store` — and
 //! the table's `code` column (`MALL_CONSUME`, `MALL_AVATAR`, …) *is* the store
 //! codename that chain is keyed by. Nothing here transcribes a list.
@@ -64,7 +64,7 @@ use crate::plugins::hud::art::art_path;
 use crate::plugins::hud::game_window::{self, abs_node, GameWindowStyle};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::{
-    ClientItemData, ClientItemIndex, ClientMallMenu, ClientShops, ClientTextNames, ClientUiStrings,
+    ClientItemData, ClientItemIndex, ClientShops, ClientTextNames, ClientUiStrings, Tables,
 };
 
 /// Authored screen origin of this window's content: the menu column's corner
@@ -152,7 +152,7 @@ pub struct MallShopState {
 #[derive(Component)]
 pub struct MallShopRoot;
 
-/// A tab row, by its index in [`ClientMallMenu::tabs`].
+/// A tab row, by its index in [`crate::plugins::textdata::ClientMallMenu::tabs`].
 #[derive(Component, Clone, Copy)]
 pub struct MallShopTab(pub usize);
 
@@ -202,7 +202,7 @@ fn priced(good: &ShopGood) -> String {
 pub fn sync_mall_shop_window(
     state: Res<MallShopState>,
     existing: Query<Entity, With<MallShopRoot>>,
-    menu: Res<ClientMallMenu>,
+    tables: Res<Tables>,
     shops: Res<ClientShops>,
     item_index: Res<ClientItemIndex>,
     item_data: Res<ClientItemData>,
@@ -213,6 +213,7 @@ pub fn sync_mall_shop_window(
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let menu = &tables.mall_menu;
     if !state.is_changed() {
         return;
     }

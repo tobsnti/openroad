@@ -5,22 +5,14 @@ use bevy::prelude::TypePath;
 use std::collections::HashMap;
 use thiserror::Error;
 
-use crate::assets::textdata::actionwnddata::ActionWndData;
 use crate::assets::textdata::characterdata::CharacterData;
-use crate::assets::textdata::collectionbook::CollectionBookTable;
 use crate::assets::textdata::dungeoninfo::DungeonInfo;
 use crate::assets::textdata::effectsound::EffectSoundTable;
-use crate::assets::textdata::gameguide::GuideIndex;
 use crate::assets::textdata::itemdata::ItemData;
 use crate::assets::textdata::leveldata::LevelData;
 use crate::assets::textdata::magicoption::MagicOptionData;
-use crate::assets::textdata::magicoptionassign::MagicOptionAssign;
-use crate::assets::textdata::mallmenu::MallMenuTable;
 use crate::assets::textdata::masterydata::MasteryData;
 use crate::assets::textdata::names::TextdataNames;
-use crate::assets::textdata::npcchat::NpcChat;
-use crate::assets::textdata::npcpos::NpcPositions;
-use crate::assets::textdata::optionalteleport::OptionalTeleportTable;
 use crate::assets::textdata::quest::QuestTable;
 use crate::assets::textdata::questreward::{QuestRewardItems, QuestRewardModes, QuestRewardValues};
 use crate::assets::textdata::shops::ShopTable;
@@ -97,15 +89,7 @@ async fn read_sibling(
 
 #[derive(Asset, TypePath, Debug, Clone)]
 pub enum Textdata {
-    /// `actionwnddata.txt` — what the action window's 52 empty slots contain.
-    ActionWnd(ActionWndData),
-    /// `mallitemmenulistdata.txt` — the Item Mall's tabs and division captions.
-    MallMenu(MallMenuTable),
-    /// `refoptionalteleport.txt` — the game's own teleport destinations.
-    OptionalTeleport(OptionalTeleportTable),
     CharacterData(CharacterData),
-    /// `collectionbook_theme.txt` + its `collectionbook_item.txt` sibling.
-    CollectionBook(CollectionBookTable),
     ItemData(ItemData),
     LevelData(LevelData),
     ZoneNames(ZoneNames),
@@ -122,23 +106,10 @@ pub enum Textdata {
     MasteryData(MasteryData),
     SkillGroups(SkillGroupTable),
     MagicOption(MagicOptionData),
-    /// `magicoptionassign.txt` — which `MATTR_*` each item class may carry.
-    MagicOptionAssign(MagicOptionAssign),
     UiSystem(UiSystemText),
-    /// `gameguidedata.txt` — the in-game help book's category/page tree (#575).
-    GameGuide(GuideIndex),
-    /// `texthelp.txt` — the help bodies, keyed `SRO_GGW_*`. Same
-    /// enabled/key/languages shape as textuisystem, so it shares that parser;
-    /// the values are CIFPML markup, reduced for display by
-    /// `plugins::textdata::plain_text`.
-    GuideText(UiSystemText),
     /// NPC/quest speech strings (`textquest_speech&name.txt`) — same string
     /// table shape as textuisystem.
     SpeechText(UiSystemText),
-    NpcChat(NpcChat),
-    /// `npcpos.txt` — the authored NPC spawn positions, so a position can be
-    /// turned back into a `ref_obj_id` without the NPC being spawned.
-    NpcPos(NpcPositions),
     Shops(ShopTable),
     Teleport(TeleportTable),
     WorldMap(WorldMapTable),
@@ -182,11 +153,7 @@ impl AssetLoader for TextdataLoader {
             .to_str()
             .unwrap()
             .to_string();
-        if !file_stem.starts_with("actionwnddata")
-            && !file_stem.starts_with("refoptionalteleport")
-            && !file_stem.starts_with("mallitemmenulistdata")
-            && !file_stem.starts_with("characterdata")
-            && !file_stem.starts_with("collectionbook_theme")
+        if !file_stem.starts_with("characterdata")
             && !file_stem.starts_with("itemdata")
             && !file_stem.starts_with("leveldata")
             && !file_stem.starts_with("textzonename")
@@ -196,12 +163,8 @@ impl AssetLoader for TextdataLoader {
             && !file_stem.starts_with("skillmasterydata")
             && !file_stem.starts_with("skillgroup")
             && !file_stem.starts_with("magicoption")
-            && !file_stem.starts_with("gameguidedata")
-            && !file_stem.starts_with("texthelp")
             && !file_stem.starts_with("textuisystem")
             && !file_stem.starts_with("textquest_speech")
-            && !file_stem.starts_with("npcchat")
-            && !file_stem.starts_with("npcpos")
             && !file_stem.starts_with("refshopgroup")
             && !file_stem.starts_with("teleportdata")
             && !file_stem.starts_with("worldmap_mapinfo")
@@ -261,24 +224,6 @@ impl AssetLoader for TextdataLoader {
                     &content,
                 )?))
             }
-        } else if file_stem.starts_with("collectionbook_theme") {
-            // the theme file is the entry point: its item sibling never loads
-            // standalone, and the original's own loader reads both together.
-            let items = read_sibling(load_context, "collectionbook_item.txt").await?;
-            Ok(Textdata::CollectionBook(CollectionBookTable::parse(
-                &content, &items,
-            )?))
-        } else if file_stem.starts_with("refoptionalteleport") {
-            // single file: the destinations the teleport window offers
-            Ok(Textdata::OptionalTeleport(OptionalTeleportTable::parse(
-                &content,
-            )?))
-        } else if file_stem.starts_with("actionwnddata") {
-            // single file: the action window's command → icon/string bindings
-            Ok(Textdata::ActionWnd(ActionWndData::parse(&content)?))
-        } else if file_stem.starts_with("mallitemmenulistdata") {
-            // single file, two sections: the mall's tabs and its division bits
-            Ok(Textdata::MallMenu(MallMenuTable::parse(&content)?))
         } else if file_stem.starts_with("refqusetreward") {
             // The mode table names no items and the item table names no mode,
             // so the pair is read together (like the ref-shop chain) — the
@@ -312,20 +257,12 @@ impl AssetLoader for TextdataLoader {
         } else if file_stem.starts_with("textzonename") {
             // single file, no master-list indirection
             Ok(Textdata::ZoneNames(ZoneNames::parse(&content)?))
-        } else if file_stem.starts_with("gameguidedata") {
-            Ok(Textdata::GameGuide(GuideIndex::parse(&content)?))
-        } else if file_stem.starts_with("texthelp") {
-            Ok(Textdata::GuideText(UiSystemText::parse(&content)?))
         } else if file_stem.starts_with("textuisystem") {
             // single file: UIIT_* UI strings
             Ok(Textdata::UiSystem(UiSystemText::parse(&content)?))
         } else if file_stem.starts_with("textquest_speech") {
             // NPC/quest speech strings (SN_*_BS greeting texts etc.)
             Ok(Textdata::SpeechText(UiSystemText::parse(&content)?))
-        } else if file_stem.starts_with("npcchat") {
-            Ok(Textdata::NpcChat(NpcChat::parse(&content)?))
-        } else if file_stem.starts_with("npcpos") {
-            Ok(Textdata::NpcPos(NpcPositions::parse(&content)?))
         } else if file_stem.starts_with("refshopgroup") {
             // refshopgroup.txt is the entry point of the ref-shop chain: the
             // six sibling files are read raw here (they never load standalone)
@@ -435,13 +372,6 @@ impl AssetLoader for TextdataLoader {
             Ok(Textdata::SkillGroups(SkillGroupTable::parse(&content)?))
         } else if file_stem.starts_with("leveldata") {
             Ok(Textdata::LevelData(LevelData::parse(&content)?))
-        } else if file_stem.starts_with("magicoptionassign") {
-            // Before the `magicoption` arm on purpose: that one is a prefix of
-            // this name, so the shorter test would eat this file and parse its
-            // origin column as an option id.
-            Ok(Textdata::MagicOptionAssign(MagicOptionAssign::parse(
-                &content,
-            )?))
         } else if file_stem.starts_with("magicoption") {
             Ok(Textdata::MagicOption(MagicOptionData::parse(&content)?))
         } else {

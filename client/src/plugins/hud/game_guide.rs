@@ -44,7 +44,7 @@ use crate::assets::textdata::gameguide::{GuideKind, GuideNode};
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{ClientGameGuide, ClientUiStrings};
+use crate::plugins::textdata::{ClientGameGuide, ClientUiStrings, Tables};
 use crate::scenes::SceneState;
 
 /// `GDR_GUIDE_MENU` is `213` wide; docked instead of hung (module note).
@@ -221,11 +221,12 @@ pub fn refresh_game_guide_window(
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     ui_strings: Res<ClientUiStrings>,
-    guide: Res<ClientGameGuide>,
+    tables: Res<Tables>,
     state: Res<GameGuideWindowState>,
     boards: Query<Entity, With<GameGuideBoard>>,
 ) {
-    if !state.is_changed() && !guide.is_changed() {
+    let guide = &tables.game_guide;
+    if !state.is_changed() && !tables.is_changed() {
         return;
     }
     let s = hud_scale();

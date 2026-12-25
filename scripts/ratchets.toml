@@ -189,6 +189,20 @@ grenze = 0
 ziel = 0
 herkunft = "Leitung 2026-12-24 (M1.10, offener Punkt 2); KONZEPT/05 5.1"
 pflanze = { datei = "server/src/x.rs", zeile = "let text = String::from_utf16_lossy(&units);" }
+
+# One resource per table beside `Tables` (C-BESCHLUSS L-3), counted where the
+# plugin registers it. The tables move
+# into `Tables` a few at a time (M1.13); each move lowers the ceiling.
+[[ratsche]]
+name = "tabellen_huellen"
+gruppe = "daten"
+glob = "client/src/plugins/textdata.rs"
+regex = 'init_resource::<Client\w+>'
+bis_testmodul = true
+grenze = 23
+ziel = 0
+herkunft = "A3 §4 (31 Huellen); C-BESCHLUSS L-3; PLAN M1.13"
+pflanze = { datei = "client/src/plugins/textdata.rs", zeile = "app.init_resource::<ClientX>();" }
 # Windows that build from the old `.2dt` record API instead of the layout
 # tree. They move with their group's window wave; no new window takes it up.
 [[ratsche]]
