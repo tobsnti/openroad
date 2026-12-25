@@ -628,6 +628,7 @@ fn resolve_pending_mounts(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::net::character_info::MovementSpeed;
     use crate::plugins::net::entities::{NetworkId, RemoteMovement};
     use crate::plugins::player::{PlayerCommands, PlayerMoveOrder};
@@ -1126,6 +1127,33 @@ mod test {
         assert_eq!(app.world().resource::<RiderState>().0, None);
         assert!(app.world().get_entity(cos).is_err(), "mount despawned");
         assert!(app.world().resource::<ActiveCosList>().0.is_empty());
+    }
+
+    /// The player only asks to dismiss a summon. It stays, and its rider in the
+    /// saddle, until the server takes it away.
+    #[test]
+    fn a_horse_and_a_pet_are_dismissed_by_packets_of_their_own() {
+        let (mut app, _horse, player) = riding_app();
+        app.world_mut().write_message(CosCommand::Board(LOCAL_UID));
+        app.update();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+
+        for (kind, opcode) in [(CosKind::Vehicle, 0x70C6), (CosKind::GrabPet, 0x7116)] {
+            let mut list = app.world_mut().resource_mut::<ActiveCosList>();
+            list.0[0].kind = kind;
+            list.0[0].local_only = false;
+            app.world_mut()
+                .write_message(CosCommand::Unsummon(LOCAL_UID));
+            app.update();
+            let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+            assert_eq!(
+                connection.queued(),
+                [(opcode, LOCAL_UID.to_le_bytes().to_vec())]
+            );
+        }
+        assert!(app.world().get::<RiderOf>(player).is_some());
+        assert_eq!(app.world().resource::<ActiveCosList>().0.len(), 1);
     }
 
     /// A harness for the 0x30C9 arm-1 path — the packet, not the local

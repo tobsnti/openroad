@@ -25,7 +25,9 @@
 use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 
-use packets::agent::prelude::{PetActionRequest, PetMountRequest, PetUnsummonRequest};
+use packets::agent::prelude::{
+    PetActionRequest, PetMountRequest, PetTerminateRequest, PetUnsummonRequest,
+};
 use packets::identity::Service;
 
 use crate::net::out::NetOut;
@@ -470,21 +472,25 @@ pub fn handle_cos_commands(
                 let Some(status) = status_of(uid) else {
                     continue;
                 };
-                if rider.0 == Some(uid) {
-                    dismount_locally(
-                        &mut ecs,
-                        player_entity,
-                        player_transform,
-                        &mut rider,
-                        &mut player_commands,
-                    );
-                }
                 if status.local_only || offline {
                     info!("cos: unsummoning {} locally", uid);
+                    if rider.0 == Some(uid) {
+                        dismount_locally(
+                            &mut ecs,
+                            player_entity,
+                            player_transform,
+                            &mut rider,
+                            &mut player_commands,
+                        );
+                    }
                     if let Some(cos_entity) = index.get(uid) {
                         ecs.entity(cos_entity).despawn();
                     }
                     list_mut.push(uid);
+                } else if status.kind.is_rideable() {
+                    // Horses and transports have a packet of their own
+                    // [F OpenVSRO, e404152d5].
+                    out.send(PetTerminateRequest { unique_id: uid });
                 } else {
                     out.send(PetUnsummonRequest { unique_id: uid });
                 }
