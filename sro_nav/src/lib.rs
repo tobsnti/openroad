@@ -15,7 +15,9 @@ const HEIGHT_PROBE_RANGE: f32 = 500.0;
 /// Max world-Y difference between an object edge and the mover for that edge to
 /// apply (see [`Walk::object_crossing`]). Keeps a wall on one floor
 /// from blocking movement on a different stacked level of the same object
-/// (character bodies are ~18 units tall, so 100 clears a storey).
+/// (character bodies are ~18 units tall, so 100 clears a storey). It does not
+/// count for a mover on the terrain that meets an object's outline (see
+/// [`Walk::objects_block`]).
 pub const OBJECT_BLOCK_Y_BAND: f32 = 100.0;
 /// How far above the mover's feet a walkable surface may sit and still be
 /// stepped onto (see [`pick_step_height`]). Lets a mover climb
@@ -258,6 +260,15 @@ impl<M: NavMeshes> Walk<'_, M> {
     /// than `standing_on` — that one is the mover's own surface and is handled
     /// by [`object_crossing`](Self::object_crossing), which also has to
     /// recognise the passable outline edges it leaves through.
+    ///
+    /// A mover on the terrain is held by a blocked outline at any height, as in
+    /// the original [F OpenVSRO, e404152d5]. The mesh of a town wall is the
+    /// walkway on top of it, at Jangan up to 219 units above the land: with the
+    /// storey asked for, one walked in underneath. Of 684 halts of the vSRO
+    /// server that no edge of the terrain explains, 405 come out in their place
+    /// instead of 342; the 63 are all at Jangan's south gate [V capture, peer
+    /// vSRO]. What can be walked under has an `Underpass` outline, which does not
+    /// block.
     fn objects_block(&self, from: Vec3, to_xz: Vec2, standing_on: Option<M::Object>) -> bool {
         // The whole swept step, not just its endpoints: a long step (high move
         // speed, or a long frame) crosses cells that contain neither end, and a
@@ -266,13 +277,19 @@ impl<M: NavMeshes> Walk<'_, M> {
         self.0
             .objects(from_xz.min(to_xz), from_xz.max(to_xz))
             .filter(|object| standing_on != Some(*object))
-            .any(|object| self.blocked_edge_crossed(object, from, to_xz))
+            .any(|object| self.blocked_edge_crossed(object, from, to_xz, standing_on.is_none()))
     }
 
     /// Does the step cross one of this object's *blocked* edges? Object-local
     /// throughout: the instance transform's X mirror would invert side tests
     /// done in world space.
-    fn blocked_edge_crossed(&self, object: M::Object, from: Vec3, to_xz: Vec2) -> bool {
+    fn blocked_edge_crossed(
+        &self,
+        object: M::Object,
+        from: Vec3,
+        to_xz: Vec2,
+        on_terrain: bool,
+    ) -> bool {
         let Some((transform, meshes)) = self.0.object(object) else {
             return false;
         };
@@ -292,7 +309,7 @@ impl<M: NavMeshes> Walk<'_, M> {
                 continue;
             }
 
-            for (edge, _) in nav.edges_near(a, b) {
+            for (edge, is_outline) in nav.edges_near(a, b) {
                 if !edge.flag.is_blocked() {
                     continue;
                 }
@@ -304,10 +321,12 @@ impl<M: NavMeshes> Walk<'_, M> {
                     dst: Vec2::new(v1.x, v1.z),
                     flag: &edge.flag,
                 };
-                // Only walls on the mover's own storey apply, so an overhead
-                // bridge deck doesn't block the ground running beneath it.
+                // A wall inside an object holds only on the mover's own storey,
+                // and so does the outline for a mover on another object: a
+                // bridge deck doesn't block the one beneath it.
                 if classify_crossing(a, b, &probe) == Some(EdgeCross::Blocked)
-                    && on_movers_storey(&transform, v0, v1, a, b, from.y)
+                    && (on_terrain && is_outline
+                        || on_movers_storey(&transform, v0, v1, a, b, from.y))
                 {
                     return true;
                 }

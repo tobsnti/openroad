@@ -50,6 +50,10 @@ building's own nav mesh, and found that outline — correctly a wall from within
 blocking every direction back out. An object that does not keep you out becomes
 a trap once you are inside it.
 
+From the terrain, an object's blocked *outline* holds at any height. The mesh of
+a town wall is the walkway on top of it, so with the storey filter movers walked
+in underneath. What can be walked under has an `Underpass` outline.
+
 **Entering an object is decided by its outline, not by height.** A step that
 crosses a passable outline edge and lands on a walkable triangle beyond it has
 gone *in*, and that settles the surface outright — the terrain does not get to
