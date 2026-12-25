@@ -1,7 +1,8 @@
 //! The states a hit brings onto a monster ([`Ailment`]). Each landed hit under an
 //! imbue draws for each state of the imbue's row; [`KINDS`] says what a state
-//! does. One runs until its strength is used up, and only a stronger one of its
-//! kind takes its place [F OpenVSRO, e404152d5].
+//! does. The monster keeps off its share of the strength. A state runs until its
+//! strength is used up, and only a stronger one of its kind takes its place
+//! [F OpenVSRO, e404152d5].
 
 use std::collections::BTreeMap;
 
@@ -9,6 +10,7 @@ use packets::agent::ingame::{
     Ailment, AilmentDamage, EntityHwanSpeedUpdate, EntitySpeedUpdate, BARS_SOURCE_AILMENT,
 };
 use packets::Packet;
+use sro_textdata::nest::RefObjChar;
 
 use super::attack::{lost, tell_hp};
 use super::damage::comes_up;
@@ -33,6 +35,8 @@ pub(super) fn register(r: &mut Registrar) {
 struct Kind {
     key: &'static str,
     ailment: Ailment,
+    /// What a monster keeps off of its strength, in percent.
+    resist: fn(&RefObjChar) -> u32,
     /// How long it lasts for each point of its strength, in ms.
     point_ms: u32,
     effect: Effect,
@@ -50,37 +54,43 @@ enum Effect {
     Shocks,
 }
 
-/// The two strengths of the captured fires, 30 and 54, make 22.5 and 40.5 s
-/// here, but they burned 14.3 and 25.5 s: what weakened them is not known [U].
-/// A poison takes its argument, but never the last HP. Only fires were captured.
+/// The captured fires, of strength 30 and 54 on a monster whose row keeps 40
+/// percent off, burned 14.3 and 25.5 s, but burn 13.5 and 24.0 s here: only 36
+/// percent were kept off there, and why is not known [U]. A poison takes its
+/// argument, but never the last HP. Only fires were captured.
 static KINDS: [Kind; 5] = [
     Kind {
         key: "fz",
         ailment: Ailment::Freezing,
+        resist: |monster| monster.freezing,
         point_ms: 97,
         effect: Effect::Freezes,
     },
     Kind {
         key: "fb",
         ailment: Ailment::Frostbite,
+        resist: |monster| monster.frostbite,
         point_ms: 250,
         effect: Effect::Slows,
     },
     Kind {
         key: "es",
         ailment: Ailment::ElectricShock,
+        resist: |monster| monster.shock,
         point_ms: 500,
         effect: Effect::Shocks,
     },
     Kind {
         key: "bu",
         ailment: Ailment::Burn,
+        resist: |monster| monster.burn,
         point_ms: 750,
         effect: Effect::Takes(|level, monster| burn(level, monster.data.mag_absorption)),
     },
     Kind {
         key: "ps",
         ailment: Ailment::Poison,
+        resist: |monster| monster.poison,
         point_ms: 1000,
         effect: Effect::Takes(|damage, monster| damage.min(monster.hp - 1)),
     },
@@ -135,14 +145,17 @@ struct Running {
 /// `struck` hits of the character `by` landed on monster `uid`, with the states
 /// of `skill`.
 pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) {
-    if world.monster(uid).is_none_or(|m| m.hp == 0) {
+    let Some(monster) = world.monster(uid).filter(|m| m.hp > 0) else {
         return;
-    }
+    };
+    let resists = monster.data.resists;
     let row = world.refdata().skill(skill);
     let arguments = |kind: &'static Kind| {
         let arguments = row?.param(kind.key)?;
         let at = |n: usize| arguments.get(n).copied().unwrap_or(0);
-        Some((kind, at(0) as u32, at(1) as i32, at(2) as u32))
+        let comes_through = 100 - (kind.resist)(&resists).min(100);
+        let strength = at(0) as u32 * comes_through / 100;
+        Some((kind, strength, at(1) as i32, at(2) as u32))
     };
     let states: Vec<_> = KINDS.iter().filter_map(arguments).collect();
     let now = world.steps();
@@ -156,7 +169,7 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         }
         let ailments = world.state_mut::<Ailments>();
         ailments.counters.insert(draws, counter);
-        if !up {
+        if !up || strength == 0 {
             continue;
         }
         let running = &mut ailments.of.entry(uid).or_default().running;

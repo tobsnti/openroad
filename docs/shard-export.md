@@ -61,6 +61,11 @@ scrolls of unique monsters. The server does not read `refdropgold.tsv`: its
 amounts are those of `levelgold.txt`, and its chances are in the code. It does
 not read `refdropoptlvlsel.tsv` and `refaiskill.tsv` yet.
 
+With the last two of the first table, a monster keeps its share off of each
+state that a hit brings (`server/src/features/combat/ailment.rs`). Without them
+it keeps nothing off, and on nearly every monster from level 40 up a state lasts
+more than four times as long.
+
 ## What the tool reads
 
 It opens the backup as a plain file. It needs no database server, starts no
@@ -103,6 +108,11 @@ source:
 - `refdropitemgroup.tsv`: 126 rows. The chances of each of the 11 groups add up
   to 1.
 - `refdropoptlvlsel.tsv`: 13 rows, the ten `refdropclasssel_*.tsv`: 180 each.
+
+What monsters resist, against the only three states in the captures, fires on a
+level-20 champion whose row keeps off 40 percent: they burned 14.3, 25.5 and
+25.6 s, which is as long as with 36 percent. With 40, the server makes them 13.5
+and 24.0 s. Where the difference comes from is not known.
 
 The drop tables together, against what monsters of a known kind drop in the
 captures:

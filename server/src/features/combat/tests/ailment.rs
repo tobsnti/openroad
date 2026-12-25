@@ -14,7 +14,7 @@ use super::TIGER;
 use crate::features::testing::fight::{
     against, arena, armed, attack, cast, lair, learn, over, MANGNYANG,
 };
-use crate::features::testing::{character, empty_shard, enter, frames, of, send, steps, wire};
+use crate::features::testing::{character, empty_shard, enter, frames, of, row, send, steps, wire};
 use crate::monster::entity;
 use crate::refdata::RefData;
 use crate::store::Character;
@@ -135,6 +135,28 @@ fn a_fire_burns_until_its_strength_is_used_up() {
     let told = frames(&mut world, b).into_iter().filter(of_it);
     let told: Vec<_> = told.collect();
     assert_eq!(told, [LIT, OUT].map(|states| (0x3057, of(tiger, &states))));
+}
+
+/// A monster keeps off its share of the strength. Of 30, the 40 percent of the
+/// row that its model links to leave 18, which burn 13.5 s; one that keeps off
+/// everything never burns.
+#[test]
+fn a_monster_keeps_off_its_share_of_a_fire() {
+    let burns_for = |percent: &str| {
+        let mut refdata = arena(TIGER);
+        let resists = row(81, &[(0, "7"), (7, percent)]);
+        let text = |file: &str| match file {
+            "refobjchar.tsv" => resists.as_str(),
+            _ => "1954\t7",
+        };
+        refdata.add_resists(text).unwrap();
+        let (mut world, [a, _], _) = at_the_monster(refdata, FIRE);
+        let seen = bars(&over(&mut world, a, 800));
+        let first = |source| Some(seen.iter().find(|(_, b)| b.source == source)?.0);
+        Some(first(0x100)? - first(0x101)?)
+    };
+    assert_eq!(burns_for("40"), Some(405));
+    assert_eq!(burns_for("100"), None);
 }
 
 /// Who comes to see a burning monster is not told that it burns, neither with
