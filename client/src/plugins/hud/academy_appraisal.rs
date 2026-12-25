@@ -33,7 +33,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::modal_dialog::{
-    modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
+    modal_plate_node, modal_scrim_node, spawn_modal_frame, MODAL_SIDE,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
@@ -44,7 +44,6 @@ use crate::scenes::SceneState;
 /// rect is authored against the original's canvas, not ours.
 const PLATE: (f32, f32) = (420.0, 174.0);
 
-const PLATE_ART: &str = "media://interface/messagebox/msgbox2_window_";
 const ART: &str = "media://interface/";
 /// The shared 16x16 radio glyph (`options-controls.md` §5), already used by
 /// the Options input pane.
@@ -165,27 +164,7 @@ pub fn sync_academy_appraisal(
             scrim
                 .spawn((modal_plate_node(PLATE.0, PLATE.1, s),))
                 .with_children(|plate| {
-                    // the msgbox2_window_ 8-piece ring: 16 at the sides, 40
-                    // top, 16 bottom (`hud/modal_dialog.rs`)
-                    let (w, h) = PLATE;
-                    let side = MODAL_SIDE;
-                    let mid_w = w - 2.0 * side;
-                    let side_h = h - MODAL_TOP - MODAL_BOTTOM;
-                    for ((x, y, pw, ph), piece) in [
-                        ((0.0, 0.0, side, MODAL_TOP), "left_up"),
-                        ((side, 0.0, mid_w, MODAL_TOP), "mid_up"),
-                        ((w - side, 0.0, side, MODAL_TOP), "right_up"),
-                        ((0.0, MODAL_TOP, side, side_h), "left_side"),
-                        ((w - side, MODAL_TOP, side, side_h), "right_side"),
-                        ((0.0, h - MODAL_BOTTOM, side, MODAL_BOTTOM), "left_down"),
-                        ((side, h - MODAL_BOTTOM, mid_w, MODAL_BOTTOM), "mid_down"),
-                        (
-                            (w - side, h - MODAL_BOTTOM, side, MODAL_BOTTOM),
-                            "right_down",
-                        ),
-                    ] {
-                        plate.spawn(img((x, y, pw, ph), format!("{PLATE_ART}{piece}.ddj")));
-                    }
+                    spawn_modal_frame(plate, &asset_server, PLATE.0, PLATE.1, s);
 
                     plate.spawn(img(
                         BG_B_RECT,
@@ -358,6 +337,7 @@ impl Plugin for AcademyAppraisalPlugin {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::modal_dialog::MODAL_BOTTOM;
 
     /// #548-1. Every rect is `ifapprenticeshipjudge.txt` / `ginterface.txt`
     /// as authored — the whole point of the unit doc is that none of these is

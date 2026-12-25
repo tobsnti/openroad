@@ -38,10 +38,9 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::FontAssets;
 use crate::plugins::error_text::{Refusal, GUILD_NOT_PERMITTED};
 use crate::plugins::hud::community::guild::NOTICE_OK_COLOR;
-use crate::plugins::hud::community::letter_sub::plate_ring;
 use crate::plugins::hud::community::model::CommunityState;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare};
-use crate::plugins::hud::modal_dialog::MODAL_SCRIM;
+use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
@@ -54,7 +53,6 @@ use crate::plugins::textdata::Tables;
 /// `Rect="0,0,439,307"`, `DDJ="interface\messagebox\msgbox2_window_"`) — the
 /// same modal plate the mail sub-windows use, 36 units taller.
 const PLATE_SIZE: (f32, f32) = (439.0, 307.0);
-const PLATE_DIR: &str = "media://interface/messagebox/msgbox2_window_";
 
 /// `GDR_GUILD_NOTIFY_WRITE_TITLE:CIFStatic` (`:198`, `125,11,188,13`) — the
 /// caption inside the plate's own 40px top strip.
@@ -190,17 +188,6 @@ pub fn apply_guild_notice_write(
         font_size: FontSize::Px(text_px(size, s)),
         ..default()
     };
-    let image = |rect: (f32, f32, f32, f32), path: String| {
-        (
-            abs_node(rect, s),
-            ImageNode {
-                image: asset_server.load(path),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        )
-    };
     let tile = |rect: (f32, f32, f32, f32), path: &'static str| {
         (
             abs_node(rect, s),
@@ -250,9 +237,7 @@ pub fn apply_guild_notice_write(
                     Pickable::default(),
                 ))
                 .with_children(|plate| {
-                    for ((x, y, w, h), piece) in plate_ring(PLATE_SIZE.0, PLATE_SIZE.1) {
-                        plate.spawn(image((x, y, w, h), format!("{PLATE_DIR}{piece}.ddj")));
-                    }
+                    spawn_modal_frame(plate, &asset_server, PLATE_SIZE.0, PLATE_SIZE.1, s);
                     for rect in [BG1_RECT, BG2_RECT, BG3_RECT] {
                         plate.spawn(tile(rect, BG_TILE_B));
                     }

@@ -33,9 +33,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::spawn_blacksquare;
-use crate::plugins::hud::modal_dialog::{
-    modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
-};
+use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
@@ -44,7 +42,6 @@ use crate::scenes::SceneState;
 /// because the authored origin is against the original's canvas, not ours.
 const PLATE: (f32, f32) = (372.0, 400.0);
 
-const PLATE_ART: &str = "media://interface/messagebox/msgbox2_window_";
 const ART: &str = "media://interface/";
 /// `msgbox_chshape_variety_bar.ddj`, 148x28, drawn 1:1.
 const SLIDER_BAR: &str = "media://interface/messagebox/msgbox_chshape_variety_bar.ddj";
@@ -381,26 +378,7 @@ pub fn sync_appearance_change(
             scrim
                 .spawn((modal_plate_node(PLATE.0, PLATE.1, s),))
                 .with_children(|plate| {
-                    // the msgbox2_window_ 8-piece ring (16 / 40 / 16)
-                    let (w, h) = PLATE;
-                    let side = MODAL_SIDE;
-                    let mid_w = w - 2.0 * side;
-                    let side_h = h - MODAL_TOP - MODAL_BOTTOM;
-                    for ((x, y, pw, ph), piece) in [
-                        ((0.0, 0.0, side, MODAL_TOP), "left_up"),
-                        ((side, 0.0, mid_w, MODAL_TOP), "mid_up"),
-                        ((w - side, 0.0, side, MODAL_TOP), "right_up"),
-                        ((0.0, MODAL_TOP, side, side_h), "left_side"),
-                        ((w - side, MODAL_TOP, side, side_h), "right_side"),
-                        ((0.0, h - MODAL_BOTTOM, side, MODAL_BOTTOM), "left_down"),
-                        ((side, h - MODAL_BOTTOM, mid_w, MODAL_BOTTOM), "mid_down"),
-                        (
-                            (w - side, h - MODAL_BOTTOM, side, MODAL_BOTTOM),
-                            "right_down",
-                        ),
-                    ] {
-                        plate.spawn(img((x, y, pw, ph), format!("{PLATE_ART}{piece}.ddj")));
-                    }
+                    spawn_modal_frame(plate, &asset_server, PLATE.0, PLATE.1, s);
 
                     // the inner frame, the control pane and its backgrounds
                     spawn_ring(plate, &asset_server, INT_WINDOW_DIR, INFO_FRAME, s);
@@ -651,6 +629,7 @@ impl Plugin for AppearanceChangePlugin {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::modal_dialog::MODAL_BOTTOM;
 
     /// #551-1. The label/slider stack is machine-regular in the data — labels
     /// 164/218/272, sliders 182/236/290, pitch 54 with a constant 18 px
