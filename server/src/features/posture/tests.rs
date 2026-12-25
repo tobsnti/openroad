@@ -1,7 +1,9 @@
 //! Sitting and the gait in-process: what the client asks for, and who sees it.
 
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnedEntity};
-use packets::agent::ingame::{CharacterActionRequest, EntitySpeedUpdate, MovementAngleRequest};
+use packets::agent::ingame::{
+    CharacterActionRequest, EmoteRequest, EntitySpeedUpdate, MovementAngleRequest,
+};
 use packets::agent::prelude::MovementRequest;
 
 use crate::features::combat::api::strike;
@@ -117,6 +119,21 @@ fn who_goes_stops_to_sit() {
     assert!(at > 1018.0 && at < 1020.0, "{at}");
     steps(&mut world, 30);
     assert_eq!(x_of(&world, uid), at);
+}
+
+/// While it sits, the filter refuses it.
+#[test]
+fn whoever_sees_it_sees_its_emotes() {
+    let (mut world, [(hero, uid), (bystander, _)]) = two();
+    send(&mut world, hero, EmoteRequest { emote: 6 });
+    let shown = (0x3091, [&uid.to_le_bytes()[..], &[6]].concat());
+    assert_eq!(frames(&mut world, hero), [shown.clone()]);
+    assert_eq!(frames(&mut world, bystander), [shown]);
+
+    ask(&mut world, hero, SIT_STAND);
+    frames(&mut world, hero);
+    send(&mut world, hero, EmoteRequest { emote: 6 });
+    assert_eq!(frames(&mut world, hero), []);
 }
 
 /// On the way to a monster out of its reach, and during a swing.
