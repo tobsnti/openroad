@@ -1026,6 +1026,18 @@ impl SelectEntityResponse {
         let hp = u32::from_le_bytes(self.tail[1..5].try_into().unwrap());
         (hp > 0).then_some(hp)
     }
+
+    /// What an NPC or a gate building offers the character. The tail of one
+    /// starts with an empty vital mask and the count of its options
+    /// [V original handler].
+    pub fn talk_options(&self) -> &[u8] {
+        match &self.tail[..] {
+            [0, count, rest @ ..] if self.result == 1 => {
+                rest.get(..usize::from(*count)).unwrap_or_default()
+            }
+            _ => &[],
+        }
+    }
 }
 
 impl TryFrom<Bytes> for SelectEntityResponse {
@@ -3955,6 +3967,19 @@ mod test {
         assert_eq!(decoded.result, 0);
         assert_eq!(decoded.unique_id, 0);
         assert_eq!(decoded.monster_hp(), None);
+    }
+
+    /// Witness: the answer of a vSRO server to a click on a merchant
+    /// (`0xb045.log`, 2026-08-11), which offers trade and talk.
+    #[test]
+    fn a_selected_npc_says_what_it_offers() {
+        let wire = Bytes::from_static(&[1, 0xF3, 0, 0, 0, 0, 2, 1, 2, 0, 0, 0]);
+        let npc: SelectEntityResponse = wire.try_into().unwrap();
+        assert_eq!(npc.talk_options(), [1, 2]);
+
+        let monster = Bytes::from_static(&[1, 0x39, 0x30, 0, 0, 1, 0xA0, 0x0F, 0, 0, 1, 5]);
+        let monster: SelectEntityResponse = monster.try_into().unwrap();
+        assert!(monster.talk_options().is_empty());
     }
 
     /// Real captured C->S frames, so the two discriminants this window now
