@@ -7,6 +7,7 @@
 //! No capture has a quest that is taken. All here is [F OpenVSRO, e404152d5],
 //! and what is not has its mark.
 
+mod hunt;
 mod journal;
 mod tables;
 mod talk;
@@ -18,6 +19,7 @@ use crate::registrar::Registrar;
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
+    hunt::register(r);
     journal::register(r);
     talk::register(r);
 }

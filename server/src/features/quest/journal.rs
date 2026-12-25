@@ -1,17 +1,20 @@
 //! What a character did for its quests: which it took, how many of their
 //! monsters it killed, and which it finished.
+//!
+//! Idea: how far a quest is follows from its kills, so it is not kept.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::character_data::{
-    ActiveQuest, QuestObjective, OBJECTIVE_OPEN, QUEST_HAS_OBJECTIVES, QUEST_HAS_STATE,
+    ActiveQuest, QuestObjective, OBJECTIVE_DONE, OBJECTIVE_OPEN, QUEST_HAS_NPCS,
+    QUEST_HAS_OBJECTIVES, QUEST_HAS_STATE,
 };
 use packets::agent::quest::{QuestJournalUpdate, QUEST_UPDATE_ADD};
 use packets::Packet;
 
 use super::quest;
 use crate::persist::Kept;
-use crate::quests::Quest;
+use crate::quests::{Goal, Quest};
 use crate::registrar::Registrar;
 use crate::world::World;
 
@@ -32,9 +35,12 @@ pub(super) struct Journals(pub Kept<Journal>);
 pub(super) struct Journal {
     /// The quests it took and has not finished: how many monsters it killed for
     /// each goal, by the goal's number.
-    pub taken: BTreeMap<u32, BTreeMap<u8, u32>>,
+    pub taken: BTreeMap<u32, Kills>,
     pub finished: BTreeSet<u32>,
 }
+
+/// How many monsters a character killed for a quest, by the number of the goal.
+pub(super) type Kills = BTreeMap<u8, u32>;
 
 /// Whether the character `uid` took the quest `quest` and has not finished it.
 pub(super) fn has_taken(world: &World, uid: u32, quest: u32) -> bool {
@@ -44,12 +50,15 @@ pub(super) fn has_taken(world: &World, uid: u32, quest: u32) -> bool {
 }
 
 /// The goals of `quest` with their numbers, which the client counts from 1.
-fn goals(quest: &Quest) -> impl Iterator<Item = (u8, &crate::quests::Goal)> {
+pub(super) fn goals(quest: &Quest) -> impl Iterator<Item = (u8, &Goal)> {
     (1..).zip(&quest.goals)
 }
 
-/// The state of a quest that was taken and has no kill yet.
-const TAKEN: u8 = 1;
+// The states of a quest that a character took: without a kill, with one, and with
+// all that it asks for.
+pub(super) const TAKEN: u8 = 1;
+pub(super) const HUNTING: u8 = 7;
+pub(super) const DONE: u8 = 8;
 
 /// The quests the character finished, as its record has them.
 fn finished(world: &World, character: u32) -> Vec<u32> {
@@ -69,25 +78,36 @@ fn taken(world: &World, character: u32) -> Vec<ActiveQuest> {
     taken.collect()
 }
 
-/// A quest the character took, with its `kills` for it.
-fn record(quest: &Quest, kills: &BTreeMap<u8, u32>) -> ActiveQuest {
+/// A quest the character took, with its `kills` for it. Once these are all, it
+/// names the NPC to go to.
+pub(super) fn record(quest: &Quest, kills: &Kills) -> ActiveQuest {
+    let killed = |number| kills.get(&number).copied().unwrap_or(0);
+    let done = |(number, goal): (u8, &Goal)| killed(number) >= goal.count;
     let objectives = goals(quest).map(|(number, goal)| QuestObjective {
         id: number,
-        state: OBJECTIVE_OPEN,
+        state: match done((number, goal)) {
+            true => OBJECTIVE_DONE,
+            false => OBJECTIVE_OPEN,
+        },
         name: goal.line.clone(),
         counted: true,
-        tasks: vec![kills.get(&number).copied().unwrap_or(0)],
+        tasks: vec![killed(number)],
     });
-    ActiveQuest {
+    let mut record = ActiveQuest {
         ref_id: quest.id,
-        achievements: 0,
-        auto_share_required: 0,
         quest_type: QUEST_HAS_STATE | QUEST_HAS_OBJECTIVES,
-        time_remain: None,
         state: Some(TAKEN),
         objectives: objectives.collect(),
-        target_npcs: Vec::new(),
+        ..Default::default()
+    };
+    if goals(quest).all(done) {
+        record.state = Some(DONE);
+        record.quest_type |= QUEST_HAS_NPCS;
+        record.target_npcs = vec![quest.npc];
+    } else if goals(quest).any(|(number, _)| killed(number) > 0) {
+        record.state = Some(HUNTING);
     }
+    record
 }
 
 /// The character `uid` takes the quest `id`.
@@ -96,7 +116,7 @@ pub(super) fn take(world: &mut World, uid: u32, id: u32) {
         return;
     };
     let (character, session) = (player.character.id, player.session);
-    let kills: BTreeMap<u8, u32> = goals(quest).map(|(number, _)| (number, 0)).collect();
+    let kills = goals(quest).map(|(number, _)| (number, 0)).collect();
     let update = QuestJournalUpdate {
         kind: QUEST_UPDATE_ADD,
         quest_id: id,

@@ -361,6 +361,10 @@ To give another quest that asks for kills:
    leave something open, such as which monsters count.
 3. Play the quest from its offer to its reward.
 
+Only the kills of a quest are stored. How far it is follows from them (`record` in `journal.rs`),
+so there is no second place that could disagree. A kill counts for the character whose hit it
+was, and for nobody it hunts with.
+
 ## What a character rides
 
 `world.mount(uid)` is what a character sits on (`server/src/mount.rs`): an entity of its own

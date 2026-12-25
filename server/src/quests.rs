@@ -298,6 +298,7 @@ pub(crate) mod tests {
                 (9, "1"),
                 (10, "2"),
                 (11, kind),
+                (59, "1"),
             ];
             data.add_characters(&row(105, &values)).unwrap();
         }

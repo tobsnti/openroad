@@ -1,9 +1,12 @@
-//! A character takes a quest from its NPC in-process.
+//! A character plays a quest in-process.
 
-use packets::agent::character_data::{ActiveQuest, QuestObjective, OBJECTIVE_OPEN};
+use packets::agent::character_data::{
+    ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, OBJECTIVE_OPEN,
+};
 use packets::agent::prelude::TalkRequest;
 use packets::agent::quest::{
-    QuestJournalUpdate, TalkMenu, TalkMenuAnswer, QUEST_UPDATE_ADD, TALK_FIRST_ENTRY,
+    QuestJournalUpdate, QuestNotice, TalkMenu, TalkMenuAnswer, QUEST_UPDATE_ADD,
+    QUEST_UPDATE_CHANGE, TALK_FIRST_ENTRY,
 };
 use packets::Packet;
 
@@ -144,35 +147,125 @@ fn a_denied_quest_is_offered_again() {
     assert_eq!(choose(&mut world, s, 0), [offer()]);
 }
 
-/// The hero of the hunt, whose client has left.
-fn hunter() -> (World, Character) {
+/// A hero that took the hunt.
+fn hunter() -> (World, SessionId, u32) {
     let (mut world, s, uid) = hero(3);
     talk(&mut world, s);
     choose(&mut world, s, 0);
     choose(&mut world, s, 0);
-    let character = world.player(uid).unwrap().character.clone();
-    world.disconnect(s);
-    (world, character)
+    (world, s, uid)
+}
+
+/// What the client of `session` is told of its quests when the character `uid`
+/// kills a monster of `kind`.
+fn kill(world: &mut World, session: SessionId, uid: u32, kind: u32) -> Vec<(u16, Vec<u8>)> {
+    let beside = world.player(uid).unwrap().character.position;
+    let prey = world.place_monster(kind, beside).unwrap();
+    world.monster_mut(prey).unwrap().hurt(uid, 1);
+    world.act(|world| world.killed(uid, prey));
+    let mut told = frames(world, session);
+    told.retain(|(opcode, _)| [0x30D5, 0x30EC].contains(opcode));
+    told
+}
+
+/// The hunt with `kills`, whose line has the state `line`.
+fn hunted(kills: u32, line: u8) -> ActiveQuest {
+    let mut quest = hunt();
+    quest.objectives[0].tasks = vec![kills];
+    quest.objectives[0].state = line;
+    quest
+}
+
+/// The blocks of the type `quest_type` of the hunt changed.
+fn change(quest_type: u8, blocks: ActiveQuest) -> (u16, Vec<u8>) {
+    wire(QuestJournalUpdate {
+        kind: QUEST_UPDATE_CHANGE,
+        quest_id: 5,
+        quest: Some(ActiveQuest {
+            ref_id: 5,
+            quest_type,
+            ..blocks
+        }),
+    })
+}
+
+/// Fourteen weasels of either kind. The client learns that the hunt runs with the
+/// first, and with the last that it is done and whom to see; none counts after
+/// that.
+#[test]
+fn the_kills_that_a_quest_asks_for_count() {
+    const WEASELS: [u32; 2] = [1936, 1937];
+    const WOLF: u32 = 5854;
+    let state = |state| ActiveQuest {
+        state: Some(state),
+        ..Default::default()
+    };
+    let line = |kills, line| ActiveQuest {
+        objectives: hunted(kills, line).objectives,
+        ..Default::default()
+    };
+    let (mut world, s, uid) = hunter();
+    assert_eq!(kill(&mut world, s, uid, WOLF), []);
+    let first = [
+        change(0x08, state(7)),
+        change(0x10, line(1, OBJECTIVE_OPEN)),
+    ];
+    assert_eq!(kill(&mut world, s, uid, WEASELS[0]), first);
+    for kills in 2..14 {
+        let more = [change(0x10, line(kills, OBJECTIVE_OPEN))];
+        assert_eq!(kill(&mut world, s, uid, WEASELS[kills as usize % 2]), more);
+    }
+    let soldier = ActiveQuest {
+        target_npcs: vec![SOLDIER],
+        ..state(8)
+    };
+    let last = [
+        change(0x10, line(14, OBJECTIVE_COMPLETED)),
+        wire(QuestNotice {
+            text: "SN_TALK_QNO_CH_SOLDIER_EA1_1_06".to_owned(),
+        }),
+        change(0x48, soldier),
+    ];
+    assert_eq!(kill(&mut world, s, uid, WEASELS[0]), last);
+    assert_eq!(kill(&mut world, s, uid, WEASELS[1]), []);
 }
 
 /// A server that starts without the quests shows none, and keeps what is stored.
 #[test]
-fn a_taken_quest_outlives_a_restart() {
-    let (mut world, _) = hunter();
-    for (refdata, quests) in [(RefData::default(), vec![]), (refdata(), vec![hunt()])] {
-        world = on_store(world.take_store(), refdata, |_| {});
-        let session = loading(&mut world, "Hero");
-        let sent = frames(&mut world, session);
-        let record = own_record(&world, &sent);
-        assert_eq!(record.active_quests, Some(quests));
-        world.disconnect(session);
+fn a_quest_outlives_a_restart() {
+    let running = |kills| ActiveQuest {
+        state: Some(7),
+        ..hunted(kills, OBJECTIVE_OPEN)
+    };
+    let done = ActiveQuest {
+        quest_type: 0x58,
+        state: Some(8),
+        target_npcs: vec![SOLDIER],
+        ..hunted(14, OBJECTIVE_DONE)
+    };
+    for (kills, quest) in [(0, hunt()), (13, running(13)), (14, done)] {
+        let (mut world, s, uid) = hunter();
+        for _ in 0..kills {
+            kill(&mut world, s, uid, 1936);
+        }
+        world.disconnect(s);
+        for (refdata, quests) in [(RefData::default(), vec![]), (refdata(), vec![quest])] {
+            world = on_store(world.take_store(), refdata, |_| {});
+            let session = loading(&mut world, "Hero");
+            let sent = frames(&mut world, session);
+            let record = own_record(&world, &sent);
+            assert_eq!(record.active_quests, Some(quests));
+            world.disconnect(session);
+        }
     }
 }
 
 /// The store would refuse to erase Hero with a row left.
 #[test]
 fn an_erased_character_leaves_no_quest() {
-    let (mut world, character) = hunter();
+    let (mut world, s, uid) = hunter();
+    let character = world.player(uid).unwrap().character.clone();
+    world.disconnect(s);
     world.act(|world| world.erase_character(AccountId(1), &character));
     let world = on_store(world.take_store(), refdata(), |_| {});
     assert_eq!(world.state::<Journals>().0.iter().count(), 0);

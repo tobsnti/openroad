@@ -486,7 +486,7 @@ pub const QUEST_NO_TIME_LIMIT: ServerTime = ServerTime { packed: u32::MAX };
 
 /// An active quest, as written between the completed-quest ids and the
 /// collection book.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ActiveQuest {
     pub ref_id: u32,
     pub achievements: u8,
