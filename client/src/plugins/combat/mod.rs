@@ -1344,6 +1344,13 @@ fn on_skill_end(
                     popups.write(popup);
                 }
             }
+            SkillEnd::Failure { error, instance } => {
+                let info = instances.0.remove(instance);
+                debug!("combat: cast {instance} failed at its end ({error:#06x})");
+                if local_uid.is_some() && info.map(|i| i.source) == local_uid {
+                    local_ends.write(LocalCastEnded);
+                }
+            }
             SkillEnd::Unknown { result, tail } => debug!(
                 "combat: unknown 0xB071 shape (result {result} tail {})",
                 hex(tail)

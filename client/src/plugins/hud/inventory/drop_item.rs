@@ -23,17 +23,12 @@
 //! `UIIT_MSG_DROP_WARNING_1` is the original's own wording for why ("If you
 //! drop this item anyone will be able to grab it.") — so the release raises a
 //! modal and only its Confirm reaches the wire.
-//!
-//! ⚠️ **The opcode is unverified.** See [`InventoryOperationRequest::Drop`]:
-//! op 7 is named by exactly one secondary source and appears in none of our
-//! 191 captured 0x7034 bodies. The send is logged at `info!` on purpose, so the
-//! first live drop doubles as the capture that settles it.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::prelude::InventoryOperationRequest;
+use packets::agent::prelude::{InventoryOperationRequest, ItemDropRequest};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
@@ -377,12 +372,8 @@ fn on_drop_confirm_button(
         return;
     }
     let (slot, name) = (prompt.slot, &prompt.name);
-    // `info!` rather than `debug!` because this is the only unverified opcode
-    // the client sends by default: the line, plus `packet_dump/c2s/0x7034.log`,
-    // is the evidence that settles whether op 7 is right (see
-    // `InventoryOperationRequest::Drop`).
-    info!("drop: sending {name} from slot {slot} (0x7034 op 7, UNVERIFIED opcode)");
-    out.send(InventoryOperationRequest::Drop { slot });
+    debug!("drop: sending {name} from slot {slot}");
+    out.send(InventoryOperationRequest::Drop(ItemDropRequest { slot }));
 }
 
 /// Cancel an open prompt on Escape, like every other transient the inventory

@@ -13,7 +13,7 @@ use crate::assets::textdata::effectsound::EffectSoundTable;
 use crate::assets::textdata::gameguide::GuideIndex;
 use crate::assets::textdata::itemdata::ItemData;
 use crate::assets::textdata::leveldata::LevelData;
-use crate::assets::textdata::magicoption::{MagicOptionData, MagicOptionInfo};
+use crate::assets::textdata::magicoption::MagicOptionData;
 use crate::assets::textdata::magicoptionassign::MagicOptionAssign;
 use crate::assets::textdata::mallmenu::MallMenuTable;
 use crate::assets::textdata::masterydata::MasteryData;
@@ -33,37 +33,36 @@ use crate::assets::textdata::worldmap::WorldMapTable;
 use crate::assets::textdata::zonenames::ZoneNames;
 use crate::assets::textdata::zonesound::ZoneSoundTable;
 
-pub mod actionwnddata;
+pub use sro_textdata::actionwnddata;
 pub use sro_textdata::characterdata;
-pub mod collectionbook;
+pub use sro_textdata::collectionbook;
 pub mod decode;
-pub mod dungeoninfo;
-pub mod effectsound;
-pub mod gameguide;
+pub use sro_textdata::dungeoninfo;
+pub use sro_textdata::effectsound;
+pub use sro_textdata::gameguide;
 pub use sro_textdata::itemdata;
 pub mod job;
 pub use sro_textdata::leveldata;
-pub mod magicoption;
-pub mod magicoptionassign;
-pub mod mallmenu;
-pub mod masterydata;
-pub mod names;
-pub mod npcchat;
+pub use sro_textdata::magicoption;
+pub use sro_textdata::magicoptionassign;
+pub use sro_textdata::mallmenu;
+pub use sro_textdata::masterydata;
+pub use sro_textdata::names;
+pub use sro_textdata::npcchat;
 pub mod npcpos;
-pub mod optionalteleport;
-pub mod quest;
-pub mod questreward;
+pub use sro_textdata::optionalteleport;
+pub use sro_textdata::quest;
+pub use sro_textdata::questreward;
 pub use sro_textdata::shops;
-pub mod siegefortress;
 pub mod siegefortressreward;
 pub use sro_textdata::skilldata;
 pub mod skilleffect;
-pub mod skillgroup;
+pub use sro_textdata::skillgroup;
 pub mod specialty;
 pub use sro_textdata::teleport;
-pub mod uisystem;
+pub use sro_textdata::uisystem;
 pub mod worldmap;
-pub mod zonenames;
+pub use sro_textdata::zonenames;
 pub mod zonesound;
 
 /// A table row from its columns, read the way its table reads it (tests).
@@ -268,18 +267,18 @@ impl AssetLoader for TextdataLoader {
             let items = read_sibling(load_context, "collectionbook_item.txt").await?;
             Ok(Textdata::CollectionBook(CollectionBookTable::parse(
                 &content, &items,
-            )))
+            )?))
         } else if file_stem.starts_with("refoptionalteleport") {
             // single file: the destinations the teleport window offers
             Ok(Textdata::OptionalTeleport(OptionalTeleportTable::parse(
                 &content,
-            )))
+            )?))
         } else if file_stem.starts_with("actionwnddata") {
             // single file: the action window's command → icon/string bindings
-            Ok(Textdata::ActionWnd(ActionWndData::parse(&content)))
+            Ok(Textdata::ActionWnd(ActionWndData::parse(&content)?))
         } else if file_stem.starts_with("mallitemmenulistdata") {
             // single file, two sections: the mall's tabs and its division bits
-            Ok(Textdata::MallMenu(MallMenuTable::parse(&content)))
+            Ok(Textdata::MallMenu(MallMenuTable::parse(&content)?))
         } else if file_stem.starts_with("refqusetreward") {
             // The mode table names no items and the item table names no mode,
             // so the pair is read together (like the ref-shop chain) — the
@@ -287,9 +286,9 @@ impl AssetLoader for TextdataLoader {
             // ("quset") is reproduced because that is what the archive holds.
             let items = read_sibling(load_context, "refquestrewarditems.txt").await?;
             Ok(Textdata::QuestRewards(
-                QuestRewardModes::parse(&content),
-                QuestRewardValues::parse(&content),
-                QuestRewardItems::parse(&items),
+                QuestRewardModes::parse(&content)?,
+                QuestRewardValues::parse(&content)?,
+                QuestRewardItems::parse(&items)?,
             ))
         } else if file_stem.starts_with("questdata") {
             // questdata.txt is the entry point of the quest-structure pair:
@@ -298,7 +297,7 @@ impl AssetLoader for TextdataLoader {
             // ids our questdata.txt does not have. The sibling never loads
             // standalone, like the ref-shop chain.
             let contents = read_sibling(load_context, "questcontentsdata.txt").await?;
-            Ok(Textdata::Quests(QuestTable::parse(&content, &contents)))
+            Ok(Textdata::Quests(QuestTable::parse(&content, &contents)?))
         } else if file_stem.starts_with("regioninfo") {
             // regioninfo is the entry point of the zone-sound join: it names
             // the zones and their sectors, effectenvsnd keys off the same
@@ -306,25 +305,25 @@ impl AssetLoader for TextdataLoader {
             let sounds = read_sibling(load_context, "effectenvsnd.txt").await?;
             Ok(Textdata::ZoneSounds(ZoneSoundTable::parse(
                 &content, &sounds,
-            )))
+            )?))
         } else if file_stem.starts_with("effectsound") {
             // single file: the SFX registry (EP-22.2)
-            Ok(Textdata::EffectSounds(EffectSoundTable::parse(&content)))
+            Ok(Textdata::EffectSounds(EffectSoundTable::parse(&content)?))
         } else if file_stem.starts_with("textzonename") {
             // single file, no master-list indirection
-            Ok(Textdata::ZoneNames(ZoneNames::parse(&content)))
+            Ok(Textdata::ZoneNames(ZoneNames::parse(&content)?))
         } else if file_stem.starts_with("gameguidedata") {
-            Ok(Textdata::GameGuide(GuideIndex::parse(&content)))
+            Ok(Textdata::GameGuide(GuideIndex::parse(&content)?))
         } else if file_stem.starts_with("texthelp") {
-            Ok(Textdata::GuideText(UiSystemText::parse(&content)))
+            Ok(Textdata::GuideText(UiSystemText::parse(&content)?))
         } else if file_stem.starts_with("textuisystem") {
             // single file: UIIT_* UI strings
-            Ok(Textdata::UiSystem(UiSystemText::parse(&content)))
+            Ok(Textdata::UiSystem(UiSystemText::parse(&content)?))
         } else if file_stem.starts_with("textquest_speech") {
             // NPC/quest speech strings (SN_*_BS greeting texts etc.)
-            Ok(Textdata::SpeechText(UiSystemText::parse(&content)))
+            Ok(Textdata::SpeechText(UiSystemText::parse(&content)?))
         } else if file_stem.starts_with("npcchat") {
-            Ok(Textdata::NpcChat(NpcChat::parse(&content)))
+            Ok(Textdata::NpcChat(NpcChat::parse(&content)?))
         } else if file_stem.starts_with("npcpos") {
             Ok(Textdata::NpcPos(NpcPositions::parse(&content)?))
         } else if file_stem.starts_with("refshopgroup") {
@@ -355,13 +354,13 @@ impl AssetLoader for TextdataLoader {
                 &content, &links, &buildings,
             )?))
         } else if file_stem.starts_with("dungeoninfo") {
-            Ok(Textdata::DungeonInfo(DungeonInfo::parse(&content)))
+            Ok(Textdata::DungeonInfo(DungeonInfo::parse(&content)?))
         } else if file_stem.starts_with("worldmap_mapinfo") {
             // worldmap_mapinfo.txt is the entry point; the POI table rides along.
             let localinfo = read_sibling(load_context, "worldmap_localinfo.txt").await?;
             Ok(Textdata::WorldMap(WorldMapTable::parse(
                 &content, &localinfo,
-            )))
+            )?))
         } else if file_stem.starts_with("textdataname") {
             // master file listing the name-table shards (textdata_object etc.)
             let files = content
@@ -391,7 +390,7 @@ impl AssetLoader for TextdataLoader {
             }
             Ok(Textdata::Names(TextdataNames(data)))
         } else if file_stem.starts_with("textdata_") {
-            Ok(Textdata::Names(TextdataNames::parse(&content)))
+            Ok(Textdata::Names(TextdataNames::parse(&content)?))
         } else if file_stem.starts_with("skilldata") {
             if file_stem.ends_with("skilldata") {
                 // master file listing the actual data files
@@ -429,11 +428,11 @@ impl AssetLoader for TextdataLoader {
             }
         } else if file_stem.starts_with("skilleffect") {
             // #section-structured, not a row table — dedicated parser
-            Ok(Textdata::SkillEffects(parse_skilleffect(&content)))
+            Ok(Textdata::SkillEffects(parse_skilleffect(&content)?))
         } else if file_stem.starts_with("skillmasterydata") {
-            Ok(Textdata::MasteryData(MasteryData::parse(&content)))
+            Ok(Textdata::MasteryData(MasteryData::parse(&content)?))
         } else if file_stem.starts_with("skillgroup") {
-            Ok(Textdata::SkillGroups(SkillGroupTable::parse(&content)))
+            Ok(Textdata::SkillGroups(SkillGroupTable::parse(&content)?))
         } else if file_stem.starts_with("leveldata") {
             Ok(Textdata::LevelData(LevelData::parse(&content)?))
         } else if file_stem.starts_with("magicoptionassign") {
@@ -442,27 +441,9 @@ impl AssetLoader for TextdataLoader {
             // origin column as an option id.
             Ok(Textdata::MagicOptionAssign(MagicOptionAssign::parse(
                 &content,
-            )))
+            )?))
         } else if file_stem.starts_with("magicoption") {
-            // single file: id \t <codename cols>; col 1 = id, 2 = MATTR_* code,
-            // 3 = display operator.
-            let data = content
-                .lines()
-                .map(|l| l.split("\t").map(String::from).collect::<Vec<String>>())
-                .filter(|l| l.len() > 4)
-                .filter_map(|l| {
-                    l[1].parse::<u32>().ok().map(|id| {
-                        (
-                            id,
-                            MagicOptionInfo {
-                                codename: l[2].clone(),
-                                op: l[3].clone(),
-                            },
-                        )
-                    })
-                })
-                .collect::<HashMap<_, _>>();
-            Ok(Textdata::MagicOption(MagicOptionData(data)))
+            Ok(Textdata::MagicOption(MagicOptionData::parse(&content)?))
         } else {
             if file_stem.ends_with("itemdata") {
                 // master file listing the actual data files

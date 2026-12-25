@@ -39,11 +39,11 @@ ROOT = Path(__file__).resolve().parent.parent
 # directory that is not listed has a ceiling of (0, 0, 0).
 CEILING = {
     "assets": (0, 1, 0),
-    "client": (15, 83, 4),
+    "client": (15, 79, 4),
     "docs": (161, 192, 15),
     "packets": (0, 68, 0),
     "scripts": (8, 24, 11),
-    "sro_formats": (0, 5, 0),
+    "sro_formats": (0, 9, 0),
     "sro_macro": (0, 1, 0),
     "sro_net": (0, 21, 0),
 }
@@ -65,6 +65,7 @@ FOREIGN_SOURCES = {
     "TracyClient.cpp": "Tracy profiler, BSD-3-Clause, built by `make profile tracy`",
     "Bmt.cpp": "SroPk2Studio, MIT",
     "Bmt.h": "SroPk2Studio, MIT",
+    "UiLayout2dt.h": "Silkroad-Reimagined, AGPL-3.0, facts of the 2DT control types",
 }
 KINDS = ("decompiler names", "addresses", "source-file names")
 

@@ -3,9 +3,13 @@
 //! one, e.g. `BmsAsset` in `client/src/assets/bms/loader.rs`.
 
 pub mod ainav;
+pub mod ban;
 pub mod binread;
 pub mod bms;
+pub mod bsk;
+pub mod bsr;
 pub mod buf_ext;
+pub mod dof;
 pub mod mfo;
 pub mod nav_mesh_edge_flag;
 pub mod nvm;

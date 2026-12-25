@@ -1,7 +1,7 @@
 //! Parser for `server_dep/silkroad/textdata/skilleffect.txt` (Media.pk2).
 //!
-//! Unlike the row tables handled by [`super::TextdataLoader`], the file is
-//! split into `#section` blocks. Two of them carry the skill visuals:
+//! The file is split into `#section` blocks; the rows of the two that carry
+//! the skill visuals come from `sro_textdata::skilleffect`:
 //!
 //! * `skillaniset2` — one row per skill: which animation group and which
 //!   symbolic animation slots (`ANI_SKILL_1`, `ANI_READY01`, ...) the skill
@@ -16,6 +16,9 @@
 use bevy::math::Vec3;
 use bevy::prelude::Resource;
 use std::collections::HashMap;
+
+use sro_textdata::skilleffect::{SkillAniSetRow, SkillEffectSetRow};
+use sro_textdata::{LoadError, Table};
 
 /// One `skillaniset2` row: the animation binding of a skill.
 #[derive(Debug, Clone)]
@@ -114,16 +117,6 @@ pub struct SkillEffectTable {
     pub by_codename: HashMap<String, usize>,
 }
 
-/// Decodes a UTF-16LE buffer with byte order mark, like the textdata loader.
-pub fn decode_utf16le(buf: &[u8]) -> String {
-    let units = buf
-        .chunks_exact(2)
-        .skip(1)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .collect::<Vec<_>>();
-    String::from_utf16_lossy(&units)
-}
-
 /// Maps a symbolic animation slot to the .bsr animation type id.
 ///
 /// Verified against chinaman_adventurer.bsr / tahomet.bsr group tables
@@ -216,126 +209,102 @@ fn parse_phase(value: &str) -> EffectPhase {
     }
 }
 
-#[derive(PartialEq)]
-enum Section {
-    Other,
-    AniSet,
-    EffectSet,
-}
-
 /// Parses the decoded file content into a [`SkillEffectTable`].
-pub fn parse_skilleffect(content: &str) -> SkillEffectTable {
+pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
     let mut table = SkillEffectTable::default();
-    let mut section = Section::Other;
     let mut orphaned = 0usize;
-    for line in content.lines() {
-        let line = line.trim_end_matches(['\r', '\t']);
-        if line.is_empty() || line.starts_with("//") {
+    for aniset in Table::<SkillAniSetRow>::parse(content)?.rows() {
+        let row = aniset.cells();
+        if field(&row, 0) != "1" {
             continue;
         }
-        if let Some(name) = line.strip_prefix("#section") {
-            section = match name.trim() {
-                "skillaniset2" => Section::AniSet,
-                "skilleffectset" => Section::EffectSet,
-                _ => Section::Other,
-            };
+        let codename = field(&row, 2);
+        if codename.is_empty() {
             continue;
         }
-        let row = line.split('\t').collect::<Vec<_>>();
-        match section {
-            Section::AniSet => {
-                if field(&row, 0) != "1" {
-                    continue;
-                }
-                let codename = field(&row, 2);
-                if codename.is_empty() {
-                    continue;
-                }
-                if table.by_codename.contains_key(codename) {
-                    bevy::log::debug!("skilleffect: duplicate aniset row for {codename}");
-                    continue;
-                }
-                table
-                    .by_codename
-                    .insert(codename.to_string(), table.skills.len());
-                let efp_field = |idx: usize| -> Option<String> {
-                    let value = field(&row, idx);
-                    (!is_none(value)).then(|| value.replace('\\', "/"))
-                };
-                table.skills.push(SkillEntry {
-                    aniset: SkillAniSet {
-                        codename: codename.to_string(),
-                        ani_group: field(&row, 6).to_string(),
-                        ani_ready: field(&row, 7).to_string(),
-                        ani_wait: field(&row, 8).to_string(),
-                        ani_shot: field(&row, 9).to_string(),
-                        damage_efp: efp_field(14),
-                        arrow_tail: efp_field(20),
-                        arrow_force: efp_field(21),
-                    },
-                    emissions: Vec::new(),
-                });
-            }
-            Section::EffectSet => {
-                let codename = field(&row, 1);
-                let Some(&idx) = table.by_codename.get(codename) else {
-                    orphaned += 1;
-                    continue;
-                };
-                let obj_name = field(&row, 18);
-                if is_none(obj_name) {
-                    continue;
-                }
-                let obj_path = field(&row, 17);
-                let separator = if obj_path.is_empty() || obj_path.ends_with('\\') {
-                    ""
-                } else {
-                    "\\"
-                };
-                let start_bone = field(&row, 19);
-                let obj_name2 = field(&row, 23);
-                // corpus: 479 MOV_STRAIGHT / 116 MOV_UPR / 1 "MOV_MOV_UPR"
-                // typo among AT_MOV rows, hence contains() not equality
-                let mov_parts: Vec<&str> = field(&row, 14).split(',').collect();
-                let mov_type = mov_parts.first().map(|ty| ty.trim()).unwrap_or("");
-                let mov = mov_type.starts_with("MOV_") && mov_type != "MOV_NONE";
-                let mov_num = |idx: usize| {
-                    mov_parts
-                        .get(idx)
-                        .and_then(|v| v.trim().parse::<f32>().ok())
-                        .unwrap_or(0.0)
-                };
-                let arced = mov_type.contains("UPR");
-                let arc = arced.then(|| {
-                    field(&row, 15)
-                        .split(',')
-                        .next()
-                        .and_then(|h| h.trim().parse::<f32>().ok())
-                        .unwrap_or(0.0)
-                });
-                table.skills[idx].emissions.push(SkillEmission {
-                    phase: parse_phase(field(&row, 2)),
-                    start_event: field(&row, 3).parse().unwrap_or(0),
-                    act_type: field(&row, 13).to_string(),
-                    efp_path: format!("{obj_path}{separator}{obj_name}").replace('\\', "/"),
-                    start_bone: (!is_none(start_bone)).then(|| start_bone.to_string()),
-                    start_offset: parse_vec3(field(&row, 20)),
-                    impact_efp: (!is_none(obj_name2) && obj_name2.ends_with(".efp"))
-                        .then(|| obj_name2.replace('\\', "/")),
-                    target_offset: parse_vec3(field(&row, 22)),
-                    arc,
-                    mov,
-                    mov_delay_ms: mov_num(1) as u32,
-                    mov_speed: mov_num(2),
-                });
-            }
-            Section::Other => {}
+        if table.by_codename.contains_key(codename) {
+            bevy::log::debug!("skilleffect: duplicate aniset row for {codename}");
+            continue;
         }
+        table
+            .by_codename
+            .insert(codename.to_string(), table.skills.len());
+        let efp_field = |idx: usize| -> Option<String> {
+            let value = field(&row, idx);
+            (!is_none(value)).then(|| value.replace('\\', "/"))
+        };
+        table.skills.push(SkillEntry {
+            aniset: SkillAniSet {
+                codename: codename.to_string(),
+                ani_group: field(&row, 6).to_string(),
+                ani_ready: field(&row, 7).to_string(),
+                ani_wait: field(&row, 8).to_string(),
+                ani_shot: field(&row, 9).to_string(),
+                damage_efp: efp_field(14),
+                arrow_tail: efp_field(20),
+                arrow_force: efp_field(21),
+            },
+            emissions: Vec::new(),
+        });
+    }
+    for effectset in Table::<SkillEffectSetRow>::parse(content)?.rows() {
+        let row = effectset.cells();
+        let codename = field(&row, 1);
+        let Some(&idx) = table.by_codename.get(codename) else {
+            orphaned += 1;
+            continue;
+        };
+        let obj_name = field(&row, 18);
+        if is_none(obj_name) {
+            continue;
+        }
+        let obj_path = field(&row, 17);
+        let separator = if obj_path.is_empty() || obj_path.ends_with('\\') {
+            ""
+        } else {
+            "\\"
+        };
+        let start_bone = field(&row, 19);
+        let obj_name2 = field(&row, 23);
+        // corpus: 479 MOV_STRAIGHT / 116 MOV_UPR / 1 "MOV_MOV_UPR"
+        // typo among AT_MOV rows, hence contains() not equality
+        let mov_parts: Vec<&str> = field(&row, 14).split(',').collect();
+        let mov_type = mov_parts.first().map(|ty| ty.trim()).unwrap_or("");
+        let mov = mov_type.starts_with("MOV_") && mov_type != "MOV_NONE";
+        let mov_num = |idx: usize| {
+            mov_parts
+                .get(idx)
+                .and_then(|v| v.trim().parse::<f32>().ok())
+                .unwrap_or(0.0)
+        };
+        let arced = mov_type.contains("UPR");
+        let arc = arced.then(|| {
+            field(&row, 15)
+                .split(',')
+                .next()
+                .and_then(|h| h.trim().parse::<f32>().ok())
+                .unwrap_or(0.0)
+        });
+        table.skills[idx].emissions.push(SkillEmission {
+            phase: parse_phase(field(&row, 2)),
+            start_event: field(&row, 3).parse().unwrap_or(0),
+            act_type: field(&row, 13).to_string(),
+            efp_path: format!("{obj_path}{separator}{obj_name}").replace('\\', "/"),
+            start_bone: (!is_none(start_bone)).then(|| start_bone.to_string()),
+            start_offset: parse_vec3(field(&row, 20)),
+            impact_efp: (!is_none(obj_name2) && obj_name2.ends_with(".efp"))
+                .then(|| obj_name2.replace('\\', "/")),
+            target_offset: parse_vec3(field(&row, 22)),
+            arc,
+            mov,
+            mov_delay_ms: mov_num(1) as u32,
+            mov_speed: mov_num(2),
+        });
     }
     if orphaned > 0 {
         bevy::log::debug!("skilleffect: {orphaned} effectset rows without aniset row skipped");
     }
-    table
+    Ok(table)
 }
 
 #[cfg(test)]
@@ -445,7 +414,7 @@ mod tests {
              #section\tskilleffectset\n{shot}\n{loop_row}\n{orphan}\n"
         );
 
-        let table = parse_skilleffect(&content);
+        let table = parse_skilleffect(&content).unwrap();
         assert_eq!(table.skills.len(), 1);
         let entry = &table.skills[table.by_codename["SKILL_TEST_A"]];
         assert_eq!(entry.aniset.ani_group, "SWORD");
@@ -482,16 +451,6 @@ mod tests {
         assert_eq!(keep.impact_efp, None);
     }
 
-    #[test]
-    fn decode_utf16le_bom() {
-        let text = "#section\tskillaniset2\nrow";
-        let mut buf = vec![0xFF, 0xFE];
-        for unit in text.encode_utf16() {
-            buf.extend_from_slice(&unit.to_le_bytes());
-        }
-        assert_eq!(decode_utf16le(&buf), text);
-    }
-
     /// End-to-end check of the skill table load path against the real
     /// archive: read from Media.pk2, decode, parse, and verify anchor facts.
     #[test]
@@ -508,7 +467,7 @@ mod tests {
         let bytes = archive
             .read_file_bytes(Path::new("server_dep/silkroad/textdata/skilleffect.txt"))
             .expect("skilleffect.txt in Media.pk2");
-        let table = parse_skilleffect(&decode_utf16le(&bytes));
+        let table = parse_skilleffect(&sro_textdata::decode_textdata(&bytes)).unwrap();
         assert!(
             table.skills.len() > 1000,
             "only {} skills",

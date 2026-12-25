@@ -207,6 +207,7 @@ fn place(nest: &Nest, unique: bool, chance: &mut Rng) -> Position {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nest::Tactics;
     use crate::walk::distance;
 
     /// 1000 monsters of a nest at the western edge of its region come up within
@@ -227,6 +228,7 @@ mod tests {
             spread: 600.0,
             delay: (8, 12),
             hive: None,
+            tactics: Tactics::default(),
         };
         let mut chance = Rng::with_seed(19);
         let (mut thirds, mut west) = ([0; 3], 0);

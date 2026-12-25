@@ -2,12 +2,12 @@
 //! yet.
 
 pub(crate) mod api;
-mod imbue;
+mod cast;
 #[cfg(test)]
 mod tests;
 
 use crate::registrar::Registrar;
 
 pub(crate) fn register(r: &mut Registrar) {
-    imbue::register(r);
+    cast::register(r);
 }

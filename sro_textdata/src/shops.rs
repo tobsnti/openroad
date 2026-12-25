@@ -28,6 +28,8 @@
 
 use std::collections::HashMap;
 
+use packets::agent::character_data::ItemClass;
+
 use crate::{LoadError, Row, Table};
 
 #[derive(Debug, Clone, Default)]
@@ -98,8 +100,12 @@ pub enum ShopCurrency {
     /// Flag 1024 — only on `STORE_BATTLE_ARENA_CH_TAB2` at
     /// `NPC_BATTLE_ARENA_EXCHANGER`.
     ArenaCoins,
-    /// The other flags. 64, 128, 256 and 512 count `ITEM_ETC_SD_TOKEN_01` to
-    /// `_04` in the buyer's bag [F OpenVSRO, e404152d5].
+    /// Flags 64, 128, 256 and 512 count `ITEM_ETC_SD_TOKEN_01` to `_04` in the
+    /// buyer's bag [F OpenVSRO, e404152d5].
+    CopperCoins,
+    IronCoins,
+    SilverCoins,
+    GoldCoins,
     Other(u32),
 }
 
@@ -110,6 +116,10 @@ impl ShopCurrency {
             2 => Self::Silk,
             8 => Self::GuildPoints,
             32 => Self::HonorPoints,
+            64 => Self::CopperCoins,
+            128 => Self::IronCoins,
+            256 => Self::SilverCoins,
+            512 => Self::GoldCoins,
             1024 => Self::ArenaCoins,
             other => Self::Other(other),
         }
@@ -124,6 +134,10 @@ impl ShopCurrency {
             Self::GuildPoints => Some("Guild Points"),
             Self::HonorPoints => Some("Honor Points"),
             Self::ArenaCoins => Some("Arena Coins"),
+            Self::CopperCoins => Some("Copper Coins"),
+            Self::IronCoins => Some("Iron Coins"),
+            Self::SilverCoins => Some("Silver Coins"),
+            Self::GoldCoins => Some("Gold Coins"),
             Self::Other(_) => None,
         }
     }
@@ -151,6 +165,25 @@ pub struct ShopGood {
     /// one rent block, of anything else as one of each per piece
     /// [V original handler].
     pub data: u32,
+}
+
+impl ShopGood {
+    /// The most that one buy gives of a good that lands piece by piece
+    /// ([`Self::per_piece`]) [F OpenVSRO, e404152d5].
+    pub const MOST_PIECES: u16 = 5;
+
+    /// Whether a buy lands piece by piece, one slot each. That is anything but a
+    /// stack whose [`Self::data`] is 0. `class` is that of the good's item.
+    pub fn per_piece(&self, class: ItemClass) -> bool {
+        !matches!(class, ItemClass::Expendable { .. }) || self.data != 0
+    }
+
+    /// All that a buyer pays for one, [`Self::price`] first.
+    pub fn prices(&self) -> Vec<(ShopCurrency, u64)> {
+        let mut prices = vec![(self.currency, self.price)];
+        prices.extend(&self.besides);
+        prices
+    }
 }
 
 /// `refshopgroup.txt`: a shop group and the NPC it stands behind (`xxx`
@@ -632,26 +665,29 @@ mod test {
         for prices in [[gold, honor], [honor, gold]] {
             let good = assemble_one_good(&prices.concat());
             assert_eq!((good.price, good.currency), (2700000, ShopCurrency::Gold));
-            assert_eq!(good.besides, [(ShopCurrency::HonorPoints, 1000)]);
+            let besides = (ShopCurrency::HonorPoints, 1000);
+            assert_eq!(good.besides, [besides]);
+            assert_eq!(good.prices(), [(ShopCurrency::Gold, 2700000), besides]);
         }
     }
 
-    /// Flags without a unit must not be labelled: 64/128/256/512 count items,
-    /// and render as a bare amount.
+    /// A flag nobody knows must not be labelled: it renders as a bare amount.
     #[test]
     fn unmapped_currency_flags_stay_unlabelled() {
-        let good = assemble_one_good("1\t15\tPACKAGE_X\t256\t0\t26\n");
-        assert_eq!(good.currency, ShopCurrency::Other(256));
+        let good = assemble_one_good("1\t15\tPACKAGE_X\t16\t0\t26\n");
+        assert_eq!(good.currency, ShopCurrency::Other(16));
         assert_eq!(good.currency.label(), None);
         for (flag, expected) in [
             (1, Some("Gold")),
             (2, Some("Silk")),
             (8, Some("Guild Points")),
             (32, Some("Honor Points")),
+            (64, Some("Copper Coins")),
+            (128, Some("Iron Coins")),
+            (256, Some("Silver Coins")),
+            (512, Some("Gold Coins")),
             (1024, Some("Arena Coins")),
-            (64, None),
-            (128, None),
-            (512, None),
+            (4, None),
         ] {
             assert_eq!(
                 ShopCurrency::from_flag(flag).label(),

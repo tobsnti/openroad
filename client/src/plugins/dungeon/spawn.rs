@@ -17,7 +17,7 @@ use super::{
     DungeonBlock, EnterDungeon, LeaveDungeon,
 };
 use crate::assets::dof::format::DofBlockLight;
-use crate::assets::dof::JMXVDOF;
+use crate::assets::dof::DofAsset;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::nav::NavLocation;
@@ -30,7 +30,7 @@ use crate::util::mesh::needs_winding_reversal;
 #[derive(Resource)]
 pub struct PendingDungeon {
     pub region_id: u16,
-    pub handle: Handle<JMXVDOF>,
+    pub handle: Handle<DofAsset>,
     /// Raw dungeon-local arrival point; `None` = entrance block.
     pub arrival: Option<Vec3>,
 }
@@ -97,7 +97,7 @@ pub fn begin_enter_dungeon(
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_dungeon_when_loaded(
     pending: Option<Res<PendingDungeon>>,
-    dofs: Res<Assets<JMXVDOF>>,
+    dofs: Res<Assets<DofAsset>>,
     asset_server: Res<AssetServer>,
     mut origin: ResMut<WorldOrigin>,
     mut terrain: Query<&mut Transform, (With<Terrain>, Without<Player>)>,

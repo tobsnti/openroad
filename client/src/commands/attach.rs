@@ -8,7 +8,7 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::{Entity, Handle, Mesh, Mut, Name, Quat, Transform, Visibility, World};
 
 use crate::assets::bms::BmsAsset;
-use crate::assets::bsk::JMXVBSK;
+use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::bsr::ResAttachInfo;
 use crate::assets::bsr::resource::SroResource;
 use crate::commands::{
@@ -128,7 +128,7 @@ impl AttachResource {
             let mut root_transform = resource
                 .skeleton
                 .as_ref()
-                .and_then(|s| world.resource::<Assets<JMXVBSK>>().get(s))
+                .and_then(|s| world.resource::<Assets<BskAsset>>().get(s))
                 // The true root, composed from parent fields AND child lists:
                 // multi-root skeletons leave several bones with an empty
                 // parent field, so `find(is_empty)` picked an arbitrary one

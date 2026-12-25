@@ -190,7 +190,7 @@ dispatcher.
 | `0x300C` | NoticeUpdate | S→C | wired | unique spawned/killed; subtype 5 capture-verified, others kept raw |
 | `0x3011` | CharacterDied | S→C | wired | 1-byte `death_cause` |
 | `0x30D2` | StateBoard | S→C | wired | the local character's 32-slot state board: a `u32` mask, then per set bit `u32`, `u16`, `u16` (original reader); all 11 captured frames are the empty board, before a teleport and after a death |
-| `0x304D` | DropUnlocked | S→C | wired | drop `unique_id`; layout from a single capture |
+| `0x304D` | DropUnlocked | S→C | wired | drop `unique_id`: its owner's right to it is over, 30 s after it fell `[V capture, peer vSRO]` (2130 frames) |
 
 ## Progression & vitals
 
@@ -217,14 +217,13 @@ Small S→C pushes decoded from a live vSRO 1.188 world-join capture
 (`docs/net-captured-opcodes.md`, PR #179). Typed so the fan-out exists;
 client-side handling lands per-epic — `0x3153` has it since the silk balance
 landed (`client/src/plugins/net/silk.rs`). `0x3153`/`0x3809` bodies are
-capture-verified; `0x3305`/`0x3077` were captured empty, so their list-entry
-shapes are unverified (see the struct docs in `agent/ingame.rs`).
+capture-verified; `0x3077` was captured empty, so its list-entry shapes are
+unverified (see the struct docs in `agent/ingame.rs`).
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x3153` | SilkUpdate | S→C | wired | account silks `{own, gift, point}` (u32×3); capture-verified; kept in `net::silk::SilkBalance` and reported as a chat line when it changes. The original's surface is the mall's My-Info pane (`resinfo/ifitemmallmyinfo.txt:120,139,158`); that window waits on a purchase opcode, which is [U] |
 | `0x3809` | WeatherUpdate | S→C | experimental | `{weather_type, intensity}` (u8×2); EP-27 (environment/weather) |
-| `0x3305` | FriendListInfo | S→C | wired | friend roster; captured empty; EP-32 / #154 (social) |
 | `0x3077` | CharacterFinished | S→C | wired | join-time cooldown replay (item + skill lists); captured empty; EP-07 |
 
 ## Invites & petitions
@@ -301,10 +300,12 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7025` | ChatRequest | C→S | wired |  |
-| `0xB025` | ChatResponse | S→C | wired |  |
+| `0x7025` | ChatRequest | C→S | wired | channel and a running index; a whisper (type 2) names its receiver before the text |
+| `0xB025` | ChatResponse | S→C | wired | the refusals [F OpenVSRO, e404152d5]: 3 no character of that very name is in the game, `0x2007` an empty whisper, 5 no stall, `0x200A` no party, `0x200B` no guild, `0x200D` silenced (`0x302D`) |
 | `0x3026` | ChatUpdate | S→C | wired |  |
-| `0x302D` | ChatRestriction | S→C | wired |  |
+| `0x302D` | ChatRestriction | S→C | wired | `{10}` in place of the `0xB025` for the fourth line within 4 s or the sixth within 10 s in the local channel; nothing more is heard there for these 10 s [F OpenVSRO, e404152d5]. In no capture |
+| `0x730D` | WhisperBlockRequest | C→S | wired | `1` and a name to hear no more whispers from that character, `2` to hear them again. The original client's `{1, "Testmate"}` is captured (2026-09-29) |
+| `0xB30D` | WhisperBlockResponse | S→C | wired | the action, then `0` and the name, or why not [F OpenVSRO, e404152d5]: 1 the name is on the list, 2 it is the character's own or, to unblock, not on the list, 3 the list is full (20 names), 4 anything else. The whole list comes in `0x3013` alone |
 
 ## Inventory & equipment
 
@@ -362,7 +363,7 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0x7151` | AlchemyStoneRequest | C→S | wired | alchemy box stone fuse, the same four fields with the stone kind (4 magic / 5 attribute) in the selector's place; the kind comes from the material's itemdata row |
 | `0xB151` | AlchemyStoneResponse | S→C | wired | the same body as `0xB150` minus the breakdown flag: a stone attach always returns a record, so it cannot destroy the item |
 | `0x7155` | Alchemy7155Request | C→S | wired | **four-tab window**, *Disjoint* and *Manufacture* — the opcode carries two verbs, which is why the type is named after it and not after one of them. The family's grammar: `{u8 action = 2, u8 AlchemyType, u8 count, u8[count] slots}`, `action = 1` is the window closing on an open operation; any other action, and a body that does not end on the last slot, is kept whole. The type byte is **[V]** — 1 disjoin (`@00821250`), 2 manufacture (`@008213b0`), two shape-identical builders differing in that byte alone. No frame of this opcode has been captured, so the body lengths (4 B for a one-slot *Disjoint*, 8 B for a five-slot *Manufacture*) follow from the grammar, not from the wire: neither button could be triggered on the original client and `packet_dump/` holds no `0x7155.log`. *Fuse* is the alchemy box's button and sends `0x7150`/`0x7151` instead |
-| `0x704F` | CharacterActionRequest | C→S | wired | posture/gait, one byte, from the action window's two toggle slots; sit/stand also from `KeySitStand` (`N`). `4` = sit/stand toggle is capture-verified (7 frames off the **original** client, `capture-orig/` proxy chain); `2` walk has two frames from an undocumented session; `3` run appears in **no** capture and rides on the movement-state encoding — see the type |
+| `0x704F` | CharacterActionRequest | C→S | wired | posture/gait, one byte, from the action window's two toggle slots; sit/stand also from `KeySitStand` (`N`). `4` = sit/stand toggle is capture-verified (7 frames off the **original** client, `capture-orig/` proxy chain); `2` walk has two frames from an undocumented session, `3` run is in **no** capture; OpenVSRO takes both as that (see the type). No answer of its own: the change comes as `0x30BF` kind 1 |
 | `0x7157` | AlchemyDismantleRequest | C→S | wired | alchemy dismantle, `{u8 SlotCount, u8[] Slots}` — the family's **only** published body |
 | `0xB157` | AlchemyDismantleResponse | S→C | wired | `{u8 result, if result == 2 u16 errorCode}`; the error-code table is a dead page, so the code stays unnamed |
 
@@ -517,7 +518,7 @@ column below says per opcode which of the two it is.
 | `0xB06A` | PartyMatchEditedResponse | S→C | wired | same shape as `0xB069` |
 | `0xB06B` | PartyMatchDeleteResponse | S→C | wired | number present only on success |
 | `0xB06C` | PartyMatchListResponse | S→C | wired | `race_type` is the leader's country; the asker's own entry comes twice |
-| `0x3068` | PartyDistribution | S→C | experimental | item handed to a member; the tail's width is the ITEM's class, read behind a resolver |
+| `0x3068` | PartyDistribution | S→C | experimental | a member got what one of a sharing party picked up: JID, item and how many; the count's width is the ITEM's class, read behind a resolver |
 | `0xB060` | PartyCreateResponse | S→C | wired | the **create** ack (not the invite ack — attribution corrected); JID on success, `u16` code on failure |
 | `0xB062` | PartyInviteResponse | S→C | wired | the invite ack; empty on success, the invitation itself is `0x3080` |
 | `0xB06D` | PartyMatchJoinAck | S→C | wired | branches on `result == 1`, not `== 2` — both tails are `u16` |
@@ -609,6 +610,24 @@ original's opcode enum but it has no parser and no dispatch case at all),
 CLIENT_CONSIGNMENT_UNREGISTER_REQUEST` (enum-only, no builder). They need
 `packet_dump/0xb309.log`, `0x7508.log` and `0x7509.log` respectively.
 
+## Friends (`packets/src/agent/friend.rs`)
+
+`0x3305` is captured, 239 times and every time empty. Its entry is as the
+original client reads it. Two sends of `0x7302` by the original client are
+captured (2026-09-29, 10 and 15 B). The meanings and all other bodies are
+`[F OpenVSRO, e404152d5]`. A character goes by its id in the server's database.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x3305` | FriendListInfo | S→C | wired | all friends, at every entry into the world: id, name, reference row, and `0` for in the game or `1` for not |
+| `0x7302` | FriendAddRequest | C→S | wired | ask the character of this name |
+| `0x7302` | FriendQuestion | S→C | wired | the question as the asked one gets it: its number, the asker's JID and the asker's name. S→C in the 0x7xxx range, from the original client's handler |
+| `0x3303` | FriendAnswerRequest | C→S | wired | the question's two numbers and the answer: `1` yes, `0` no. C→S in the 0x3xxx range, from the original client's builder |
+| `0xB302` | FriendAddResponse | S→C | wired | `2` and a `u16` code. With `0x640B` the question ended without a yes, which both hear: how (`0` refused, `2` no answer in time) and the name of who was asked. After a yes both hear `0x3B07` instead |
+| `0x3B07` | FriendUpdate | S→C | wired | by its kind: `2` a new friend, `3` one less, `4` one came or left. The kinds `8` and `9` are about letters |
+| `0x7304` | FriendRemoveRequest | C→S | wired | part with a friend, by its id |
+| `0xB304` | FriendRemoveResponse | S→C | wired | `1` and the id, after the `0x3B07` that both hear, or `2` and a `u16` code |
+
 ## Pet / COS (consumed by `client/src/plugins/cos/`, EP-19 #101)
 
 Layouts come from the original client's own handlers and builders, cross-checked
@@ -621,9 +640,13 @@ Captures exist for the vehicle half only (`packet_dump/{0x30c8,0x30c9,0xb0cb}.lo
 been captured**, so the growth block, the pick-pet settings word and `0xB0C5` are
 implemented from the binaries alone — CAPTURE_LIST F5/F8/F9.
 
+The server's side is `server/src/features/cos/`. So far that is the horse: it is called with
+a scroll (`0x704C`), ridden (`0x70C5` actions 1 and 4), left (`0x70CB`) and sent away
+(`0x70C6`).
+
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
-| `0x30C8` | PetData | S→C | experimental | header only; the tail layout is chosen by the model's `tid4`, which is not in the body — read through `PetData::body` |
+| `0x30C8` | PetData | S→C | experimental | header only; the tail layout is chosen by the model's `tid4`, which is not in the body — read through `PetData::body`. The `u32` behind the HP is the MP by the original server's code [F OpenVSRO, 3fd41c714]; the captured horse has 983 in both, the HP of its model |
 | `0x30C9` | PetUpdate | S→C | experimental | all seven arms modelled (`PetUpdatePayload`). Arm 3 is `{i64 exp_delta, u32 source_uid}` — **signed**, a death subtracts. Arm 2's item records need the itemdata resolver, so they are read through `PetUpdate::bag_items` |
 | `0x30CA` | PetStateUpdate | S→C | experimental | `{u32 uid, u8 mask}`, then one byte for each set mask bit (bit 0, bit 1); what the bytes mean is [U] |
 | `0x30E7` | StuckDistanceWarning | S→C | wired | one reason byte; not COS-only (1 = job trade cart, 2 = quest monster). The distances the original prints are its own literals |
@@ -637,7 +660,7 @@ implemented from the binaries alone — CAPTURE_LIST F5/F8/F9.
 | `0x70C5` | PetActionRequest | C→S | experimental | three builder shapes: `Movement`, `Turn` (`u16` heading), and the 9-byte `Attack`/`ItemPickUp`. Actions 2 and 8 are [V] from the server's own writer; `Follow` (9) is **[S]** from Hyperbot — 0xB0C5 echoes the action byte, which is what will settle it. Unknown codes keep a raw tail |
 | `0x70C6` | PetTerminateRequest | C→S | wired | `{u32}`. Distinct from unsummon |
 | `0x70C7` | PetUnknownRequest | C→S | experimental | `{u32, u8}` from the original builder; purpose [U] |
-| `0x70CB` | PetMountRequest | C→S | wired | `{u8 mount_state, u32 cos_unique_id}` — **byte first**. Previously wired as a `[U]` 4-byte guess, which was wrong in both width and order; `packet_dump/c2s/0x70cb.log` recorded those probes |
+| `0x70CB` | PetMountRequest | C→S | wired | `{u8 mount_state, u32 cos_unique_id}` — **byte first**. Previously wired as a `[U]` 4-byte guess, which was wrong in both width and order; `packet_dump/c2s/0x70cb.log` recorded those probes. The vSRO server took their first byte, `6B`, for the state and let the rider off: any state but 1 dismounts |
 | `0x7116` | PetUnsummonRequest | C→S | wired | `{u32}` |
 | `0x7117` | PetRenameRequest | C→S | wired | `{u32, string}` (`IFCOSInfo.cpp`) |
 | `0x7420` | PetSettingsChangeRequest | C→S | wired | shape from the vSRO server's own reader (`u32, u8, u32`), not from a client builder |
@@ -676,8 +699,6 @@ Major subsystems with **no** opcodes wired yet. These are the coverage frontier:
 - **Storage** — EP-17 (player exchange is wired above; own-side staging still missing)
 - **Quest** — EP-21
 - **Alchemy** (elixir/stone fusion) — P4/P5
-- **Friends / block list** — the join-time roster push `0x3305` is wired
-  (experimental, empty-capture only); the request/manage path is still later
 - **Item cooldown replay** — `0x3077` CharacterFinished is wired (experimental,
   empty-capture only); its entry shape needs a capture with active cooldowns.
   (Item use `0x704C`/`0xB04C` itself is now wired — see Inventory & equipment.)

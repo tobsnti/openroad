@@ -3,7 +3,7 @@
 A dungeon: a list of blocks (rooms/corridors) with their placed objects and
 lights, a voxel lookup grid, inter-block links, room/floor labels and groups.
 
-Layout derived from openroad's parser (`client/src/assets/dof/format.rs`), which
+Layout derived from openroad's parser (`sro_formats/src/dof.rs`), which
 round-trips the whole corpus — see the verification sections below. That file is
 the authoritative field-by-field reference; the tables here give the section
 structure. Upstream reference: `SilkroadDoc.wiki/JMXVDOF` —
@@ -125,7 +125,7 @@ above (all [V]):
 
 ## Second corpus + parser implementation (openroad, 2026-08-12)
 
-Parser implemented (`client/src/assets/dof/format.rs`, seek-by-offset with the
+Parser implemented (`sro_formats/src/dof.rs`, seek-by-offset with the
 blocks-end-equals-next-offset oracle for the legacy variant) and validated by
 the committed probe `tools/src/bin/dungeon_scan` against the project's own
 `assets/Data.pk2` — a *different* corpus from the 2026-08-11 one: **33 files,
