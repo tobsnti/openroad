@@ -3045,11 +3045,10 @@ pub struct EmoteRequest {
 /// the same code [`EmoteRequest`] carries.
 ///
 /// **No frame of this exists in any dump tree here** — `0x3091` has no capture
-/// in either direction. What *is* measured is that the direction exists at
-/// all: the original registers a handler for 0x3091 in its first dispatch
-/// table [V original handler]. A client that parses an opcode receives
-/// it. The field order below is read off that handler but stays `[U]` until
-/// a frame exists; one captured emote from another character settles it.
+/// in either direction. The original client registers a handler for it in its
+/// first dispatch table [V original handler], and the server writes these two
+/// fields to everybody around, the character's own client too
+/// [F OpenVSRO, e404152d5].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct EmoteUpdate {
     pub unique_id: u32,

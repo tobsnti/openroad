@@ -2,13 +2,15 @@
 
 use std::sync::Arc;
 
+use glam::Vec2;
 use packets::agent::entity_spawn::{parse_single_spawn, SingleTail, SpawnKind};
 
 use super::super::ground::lay;
 use super::{add_goods, golden, hero, POTION};
 use crate::features::testing::fight::{against, arena, armed, until_dead};
 use crate::features::testing::gold::{add_piles, LIES};
-use crate::features::testing::{character, enter, on_store, row, shard};
+use crate::features::testing::{character, enter, on_store, row, shard, REGION};
+use crate::ground::Ground;
 use crate::placed::Dropped;
 use crate::store::{Character, Item, MemoryStore};
 use crate::world::World;
@@ -148,4 +150,31 @@ fn a_uniques_loot_lies_further_away() {
     let apart: Vec<_> = lies.map(|p| (p.x - at.x).hypot(p.z - at.z)).collect();
     assert!(apart.iter().all(|apart| (10.0..=30.0).contains(apart)));
     assert!(apart.iter().any(|apart| *apart > 20.0));
+}
+
+/// Loot lies on the ground, here a slope, and what would land beyond a wall
+/// 6 units from the Mangnyang lies before it.
+#[test]
+fn loot_lies_on_the_ground_before_a_wall() {
+    const WALL: f32 = 1425.0;
+    let height = |z: f32| z / 10.0;
+    let mut data = golden();
+    let wall = (Vec2::new(0.0, WALL), Vec2::new(1920.0, WALL));
+    data.ground = Ground::ridges(REGION, height, vec![wall]);
+    let (mut world, _) = shard(data, |_| {}, vec![]);
+    let (mob, monster) = world.monsters().next().expect("it is placed");
+    let at = monster.position;
+    let gold = Dropped::Gold {
+        ref_id: 1,
+        amount: 1,
+    };
+    for _ in 0..200 {
+        lay(&mut world, gold, mob, at, None);
+    }
+    let lies = world.ground_items().map(|(_, item)| item.position);
+    let lies: Vec<_> = lies.collect();
+    assert!(lies.iter().all(|p| (p.y - height(p.z)).abs() < 0.01));
+    assert!(lies.iter().all(|p| p.z < WALL));
+    let at_the_wall = lies.iter().filter(|p| p.z > WALL - 0.3);
+    assert!(at_the_wall.count() > 40);
 }

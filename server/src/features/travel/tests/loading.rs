@@ -1,6 +1,7 @@
 //! The way into the world in-process: the character's record and what follows it.
 
 use bytes::Bytes;
+use glam::Vec2;
 use packets::agent::character_data::{
     EquipmentData, InventoryItem, ItemTypeData, KnownSkill, RentInfo, COS_STATE_NEVER_SUMMONED,
 };
@@ -9,11 +10,13 @@ use packets::agent::ingame::CharacterStatsUpdate;
 use packets::agent::prelude::LobbyItem;
 
 use crate::features::testing::{
-    character, choosing, empty_shard, frames, listed, loading, opcodes, own_record, unnumbered,
-    wire,
+    character, choosing, empty_shard, frames, listed, loading, opcodes, own_record, teleport,
+    unnumbered, wire, REGION,
 };
+use crate::ground::Ground;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, BAG_START};
+use crate::walk::distance;
 use crate::world::{Event, Phase, Reason, SessionId, World};
 
 /// Hero is stored with more HP and MP than the 346 its STR and INT of 29 make
@@ -258,6 +261,54 @@ fn every_class_of_item_goes_into_the_record() {
     let kept = &player.character;
     let kept = [&kept.equipment, &kept.avatar, &kept.bag].map(|items| unnumbered(items));
     assert_eq!(kept, [carrying.equipment, carrying.avatar, carrying.bag]);
+}
+
+/// The place Hero is stored at and the one it teleports to are said to be at
+/// height 0, far above the ground. It is put on the ground each time, and its
+/// client is told so.
+#[test]
+fn a_character_comes_into_the_world_on_the_ground() {
+    let mut refdata = RefData::default();
+    refdata.ground = Ground::ridges(REGION, |z| -z / 10.0, Vec::new());
+    let (mut world, s, mut sent) = sent(refdata, character("Hero", 969.0, 1000.0));
+    for height in [-100.0, -120.0] {
+        let told = own_record(&world, &sent).spawn.expect("it has a place");
+        assert_eq!(told.y, height);
+        world.receive(s, 0x3012, Bytes::new());
+        let hero = world.player(told.unique_id).unwrap();
+        assert_eq!(hero.character.position.y, height);
+        frames(&mut world, s);
+        teleport(&mut world, s, 969.0, 1200.0);
+        sent = frames(&mut world, s);
+    }
+}
+
+/// Hero comes to Jangan's gate again and again, with a wall 5 units east of it.
+/// He stands around it, on the ground, and at the gate itself if the wall was in
+/// the way: nobody comes to stand behind it.
+#[test]
+fn who_comes_to_a_gate_stands_around_it() {
+    let mut refdata = RefData::default();
+    let gate = "1\t1\tGATE_CH\t2094\tSN_ZONE_22001\t25000\t969\t0\t1369\t150\t1\t0\t1\n";
+    refdata.add_teleports([gate, "", ""]).unwrap();
+    let wall = [0.0, 1920.0].map(|z| Vec2::new(974.0, z));
+    refdata.ground = Ground::ridges(REGION, |z| -z / 10.0, vec![wall.into()]);
+    let gate = character("", 969.0, 1369.0).position;
+    let mut world = empty_shard(refdata, |_| {}, vec![character("Hero", 969.0, 1369.0)]);
+    let s = loading(&mut world, "Hero");
+    world.receive(s, 0x3012, Bytes::new());
+    let mut away = Vec::new();
+    for _ in 0..100 {
+        let (_, hero) = world.players().next().expect("he is in the game");
+        let at = hero.character.position;
+        assert!((at.y + at.z / 10.0).abs() < 0.01 && at.x < 974.0, "{at:?}");
+        away.push(distance(at, gate));
+        teleport(&mut world, s, gate.x, gate.z);
+    }
+    let stayed = away.iter().filter(|away| **away == 0.0).count();
+    let far = away.iter().filter(|away| **away > 20.0).count();
+    assert!(away.iter().all(|away| *away < 30.1), "{away:?}");
+    assert!(stayed > 20 && far > 20, "{away:?}");
 }
 
 #[test]

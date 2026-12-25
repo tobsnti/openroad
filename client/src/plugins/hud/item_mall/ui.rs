@@ -201,7 +201,7 @@ pub fn spawn_my_info_window(
     );
     commands
         .entity(window.root)
-        .insert((MyInfoWindowRoot, GlobalZIndex(55)))
+        .insert(MyInfoWindowRoot)
         .entry::<Node>()
         .and_modify(|mut node| node.display = Display::None);
     commands

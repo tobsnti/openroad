@@ -14,13 +14,14 @@ use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
 use sro_textdata::leveldata::LevelData;
+use sro_textdata::nest::{RefObjChar, RefObjCommon};
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::shops::{ShopCurrency, ShopTab, ShopTable};
 use sro_textdata::siegefortress::Fortress;
 use sro_textdata::skilldata::{SkillData, SkillDataRow};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
-use sro_textdata::{decode_textdata, LoadError, Table};
+use sro_textdata::{decode_textdata, LoadError, Row, Table};
 
 use crate::boosts::{Boosts, Value};
 use crate::drops::Drops;
@@ -104,6 +105,9 @@ pub struct MonsterRef {
     /// Its HR and CHR, columns 77 and 78: what its own hits reckon with.
     pub hit: f32,
     pub critical: i32,
+    /// What it keeps off of the states that hits bring: nothing without the
+    /// exported tables.
+    pub resists: RefObjChar,
 }
 
 /// What a party monster's rarity has besides its class.
@@ -203,6 +207,39 @@ pub struct AttackSkill {
     pub reach: f32,
     /// The weight a monster chooses it with among its attacks.
     pub weight: u32,
+    /// Whether it is cast at a target. One that is not hits around its caster.
+    pub targeted: bool,
+    /// Where it hits others than its target.
+    pub area: Option<Area>,
+}
+
+/// The monsters an attack hits besides its target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    pub shape: Shape,
+    /// How far the circle reaches past the bodies, or the line to each side, in
+    /// world units.
+    pub radius: f32,
+    /// How many the attack hits at most, its target among them.
+    pub most: usize,
+    /// What each of them takes of the damage of the one before, in percent.
+    pub share: u32,
+}
+
+/// Where the others stand that an attack hits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    /// In a circle around the target.
+    Circle,
+    /// In a circle around the caster.
+    CircleAroundCaster,
+    /// On the line through the caster and the target, as far as the skill
+    /// reaches.
+    Line,
+    /// On that line, as far as the target.
+    LineToTarget,
+    /// Near the target, the nearest first.
+    Chain,
 }
 
 /// A buff that sits on its caster for its `'dura'` ([`RefData::buff`]).
@@ -238,6 +275,9 @@ pub struct RefData {
     levels: LevelData,
     /// Where the data puts NPCs and monsters, in the order of `npcpos.txt`.
     pub nests: Vec<Nest>,
+    /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
+    /// e404152d5].
+    pub regions: Vec<u16>,
     fortresses: Table<Fortress>,
     skills: SkillData,
     /// Their ids by their code names.
@@ -264,6 +304,7 @@ impl Default for RefData {
             drops: Drops::default(),
             levels: LevelData::default(),
             nests: Vec::new(),
+            regions: Vec::new(),
             fortresses: Table::default(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
@@ -280,10 +321,11 @@ impl Default for RefData {
 impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain
     /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`,
-    /// `levelgold.txt`, `leveldata.txt`, the seven files of the stores
-    /// ([`SHOP_FILES`]), the three of the teleporters ([`TELEPORT_FILES`]), the
-    /// eight of the quests ([`QUEST_FILES`]) and, if the user exported them, those
-    /// of the nests ([`NEST_FILES`]) and of what monsters drop ([`Drops`]).
+    /// `levelgold.txt`, `leveldata.txt`, `refregion.txt`, the seven files of the
+    /// stores ([`SHOP_FILES`]), the three of the teleporters
+    /// ([`TELEPORT_FILES`]), the eight of the quests ([`QUEST_FILES`]) and, if
+    /// the user exported them, those of the nests ([`NEST_FILES`]), of what
+    /// monsters drop ([`Drops`]) and of what they resist ([`RefObjChar`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
@@ -311,6 +353,8 @@ impl RefData {
                     .map_err(std::io::Error::other)?;
             } else if name == "levelgold.txt" {
                 data.add_level_gold(&decode_textdata(&std::fs::read(&path)?));
+            } else if name == "refregion.txt" {
+                data.add_regions(&decode_textdata(&std::fs::read(&path)?));
             } else if name == "leveldata.txt" {
                 data.add_levels(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
@@ -337,6 +381,7 @@ impl RefData {
         data.add_nests(NEST_FILES.map(exported))
             .map_err(std::io::Error::other)?;
         data.add_drops(exported).map_err(std::io::Error::other)?;
+        data.add_resists(exported).map_err(std::io::Error::other)?;
         Ok(data)
     }
 
@@ -372,6 +417,12 @@ impl RefData {
         self.shops =
             ShopTable::assemble(group, mapping_group, mapping_tab, tab, goods, scrap, prices)?;
         Ok(())
+    }
+
+    /// Whether NPC `npc` has a store.
+    pub fn has_store(&self, npc: u32) -> bool {
+        let row = self.row(npc);
+        row.is_some_and(|row| self.shops.get(row.code_name()).is_some())
     }
 
     /// Tab `tab` of NPC `npc`'s store, counted across its pages, as the buy
@@ -474,6 +525,15 @@ impl RefData {
         }
     }
 
+    /// The rows of `refregion.txt`: in front the id of a region, signed as in
+    /// `npcpos.txt`. The client does not read the file, so its column is named
+    /// here (decision 0017).
+    fn add_regions(&mut self, table: &str) {
+        let ids = table.lines().map(|row| row.split('\t').next());
+        let ids = ids.flatten().filter_map(|id| id.trim().parse::<i16>().ok());
+        self.regions.extend(ids.map(i16::cast_unsigned));
+    }
+
     /// The gold a monster of `level` drops, at least and at most. The vSRO
     /// server's 154 piles of the Mangnyang (level 1), the Yeoha (10) and the
     /// Chakji (20) all held an amount in the range of their level (29 to 53, 60
@@ -572,14 +632,16 @@ impl RefData {
     /// does [V original server]. The original adds the attack's own 'ru', and
     /// through 'CBRA' a passive's bonus, to either [V original server]; only
     /// bow skills name them in the user's skilldata [S], so neither is added
-    /// yet.
+    /// yet. A trap (`'trap'`, 25 rows) lies in wait instead of hitting, which
+    /// is not read yet.
     pub fn attack_skill(
         &self,
         id: u32,
         weapon: Option<u32>,
         boosts: &Boosts,
     ) -> Option<AttackSkill> {
-        let row = self.skill(id).filter(|row| row.activity() == 2)?;
+        let hits = |row: &&SkillDataRow| row.activity() == 2 && row.param("trap").is_none();
+        let row = self.skill(id).filter(hits)?;
         let reach = row.action_range().unwrap_or(self.reach(weapon, boosts));
         attack(i32::try_from(id).ok()?, row, reach)
     }
@@ -720,6 +782,19 @@ impl RefData {
         Ok(())
     }
 
+    /// What monsters resist, from the exported tables; `text` as for
+    /// [`RefData::add_drops`]. The rows of the monsters come before
+    /// ([`RefData::add_characters`]).
+    pub fn add_resists<'a>(&mut self, text: impl Fn(&str) -> &'a str) -> Result<(), LoadError> {
+        let characters = Table::<RefObjChar>::parse(text(RefObjChar::FILES[0]))?;
+        let models = Table::<RefObjCommon>::parse(text(RefObjCommon::FILES[0]))?;
+        for (&id, monster) in &mut self.monsters {
+            let row = models.get(id).and_then(|model| characters.get(model.link));
+            monster.resists = row.copied().unwrap_or_default();
+        }
+        Ok(())
+    }
+
     pub fn drops(&self) -> &Drops {
         &self.drops
     }
@@ -817,6 +892,7 @@ fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
             .unwrap_or(0),
         hit: row.hit_ratio() as f32,
         critical: i32::try_from(row.critical_ratio()).unwrap_or(0),
+        resists: RefObjChar::default(),
     };
     Some(ordinary.of_rarity(row.rarity()))
 }
@@ -885,6 +961,33 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
         weight: row.ai_attack_chance(),
+        targeted: row.target_required(),
+        area: area(row),
+    })
+}
+
+/// The area of an attack or an imbue: `'efr'` 1 (whom a hit takes in) with its
+/// shape, its radius, how many it hits with the target, 0 for any number, and how
+/// much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
+pub(crate) fn area(row: &SkillDataRow) -> Option<Area> {
+    let &[1, shape, radius, most, less, _] = row.param("efr")? else {
+        return None;
+    };
+    let shape = match shape {
+        1 => Shape::CircleAroundCaster,
+        2 => Shape::Circle,
+        3 => Shape::Line,
+        4 => Shape::LineToTarget,
+        6 => Shape::Chain,
+        _ => return None,
+    };
+    let most = usize::try_from(most).ok()?;
+    let most = if most == 0 { usize::MAX } else { most };
+    Some(Area {
+        shape,
+        radius: radius as f32,
+        most,
+        share: u32::try_from(100 - less).ok()?,
     })
 }
 
@@ -1074,7 +1177,7 @@ mod tests {
             (18, "33554432"),
             (34, "257"),
         ];
-        let cast = [(50, "2"), (51, "3"), (53, "19")];
+        let cast = [(22, "1"), (50, "2"), (51, "3"), (53, "19")];
         let params = [
             "6386804",
             "5",
@@ -1108,6 +1211,7 @@ mod tests {
             imbued: 143,
             masteries: Some((257, 0)),
             reach: 6.0,
+            targeted: true,
             ..AttackSkill::default()
         };
         assert_eq!(
@@ -1142,6 +1246,8 @@ mod tests {
             hits: 2,
             percent: 60,
             critical: true,
+            dru: true,
+            imbued: 60,
             masteries: Some((257, 0)),
             reach: 6.0,
             ..AttackSkill::default()
@@ -1162,6 +1268,8 @@ mod tests {
             hits: 1,
             percent: 117,
             critical: true,
+            dru: true,
+            imbued: 117,
             masteries: Some((258, 0)),
             reach: 18.0,
             ..AttackSkill::default()
@@ -1198,6 +1306,15 @@ mod tests {
         let piles = (data.gold_pile(53), data.gold_pile(2850));
         assert_eq!(piles, (Some(1), Some(2)));
         assert_eq!((data.decay_ms(1), data.decay_ms(2)), (180000, 180000));
+    }
+
+    /// The first columns of two rows of the user's `refregion.txt`: a dungeon,
+    /// whose id the file has signed, and Jangan.
+    #[test]
+    fn a_region_is_read_by_its_id() {
+        let mut data = RefData::default();
+        data.add_regions("-32767\t0\t0\tWest_China\r\n25000\t168\t97\tCHINA\r\n");
+        assert_eq!(data.regions, [0x8001, 25000]);
     }
 
     /// A monster has its row's HP, speed and radius times what its rarity gives:
@@ -1275,5 +1392,22 @@ mod tests {
         let exp = |model| data.monster(model).map(|m| m.exp);
         let read = (exp(1933), exp(1943), exp(1954));
         assert_eq!(read, (Some(24), Some(235), Some(451200)));
+    }
+
+    /// What monsters of level 1, 10, 14 and 20 keep off of a fire: nothing
+    /// without the tables of `docs/shard-export.md`.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
+    fn the_monsters_resist_as_the_users_do() {
+        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
+        let dir = Path::new(&dir);
+        let data = RefData::load(dir).unwrap();
+        let burn = |model| data.monster(model).map(|m| m.resists.burn);
+        let expected = if dir.join(RefObjChar::FILES[0]).exists() {
+            [0, 20, 28, 40]
+        } else {
+            [0; 4]
+        };
+        assert_eq!([1933, 1943, 1947, 1956].map(burn), expected.map(Some));
     }
 }

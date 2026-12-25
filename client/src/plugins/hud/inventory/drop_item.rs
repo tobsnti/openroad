@@ -9,13 +9,14 @@
 //! So the missing catcher is "nobody at all", and that is what
 //! [`detect_drop_on_nothing`] adds: the same mouse edge every other catcher
 //! polls, plus the observation that a carry is still live and the pointer is
-//! outside every window that would take one.
+//! over the world. Over a window the original asks nothing, and the item goes
+//! back ([`put_back_over_windows`]).
 //!
 //! An earlier cut asked the *terrain* instead — `nav::decal`'s cursor ray had
 //! already resolved a walkable hit, so it emitted the drop from there. That was
-//! too narrow: releasing over a wall, over the sky, or over a HUD panel that
-//! accepts nothing produced no drop and no feedback, because none of those is
-//! walkable ground. `nav::decal` still suppresses the *move order* while a
+//! too narrow: releasing over a wall or over the sky produced no drop and no
+//! feedback, because neither is walkable ground. `nav::decal` still suppresses
+//! the *move order* while a
 //! carry is live — a click that drops an item must not also walk the character
 //! — but it no longer decides what a drop is.
 //!
@@ -33,6 +34,7 @@ use packets::agent::prelude::{InventoryOperationRequest, ItemDropRequest};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
 };
@@ -52,59 +54,49 @@ use super::model::InventoryState;
 #[derive(Message, Debug, Clone, Copy)]
 pub struct DroppedOnNothing;
 
-/// Every window that will accept a carried inventory item.
-///
-/// A release inside any of these belongs to that window; a release anywhere
-/// else is a drop. Kept as one alias so the list is stated once — a window that
-/// grows a drop handler and is not added here would silently start asking to
-/// destroy the item it just accepted.
-///
-/// Alchemy, the grant dialog and the quickslot bar hover their *cells* rather
-/// than a root, so their roots carry `Hovered` purely for this query.
-type DropTargetRoots = Or<(
-    With<super::ui::InventoryRoot>,
-    With<crate::plugins::hud::storage::ui::StorageWindowRoot>,
-    With<crate::plugins::hud::store::ui::StoreWindowRoot>,
-    With<crate::plugins::hud::alchemy::ui::AlchemyWindowRoot>,
-    With<crate::plugins::hud::alchemy::grant::GrantWindowRoot>,
-    With<crate::plugins::hud::underbar::ui::UnderbarRoot>,
-)>;
+/// Both edges, like every catcher: a hold-drag ends on release, and the vanilla click-carry
+/// ends on the next press.
+fn let_go(buttons: &ButtonInput<MouseButton>) -> bool {
+    buttons.just_released(MouseButton::Left) || buttons.just_pressed(MouseButton::Left)
+}
 
-/// Raise a drop when a carried item is released on nothing.
+/// Raise a drop when a carried item is released over the world.
 ///
-/// Idea: the six windows above each take a carried item by polling the same
-/// mouse edge and clearing `InventoryState.drag` themselves. So "nobody took
-/// it" is simply: the edge happened, a carry is still live, and the pointer is
-/// not inside any of them.
-///
-/// **Ordering is load-bearing.** This must run after every catcher, because
-/// clearing `drag` is the only signal any of them gives that the drop was
-/// consumed. Registered with explicit `.after(...)` in
-/// `hud::inventory::mod`; without it, depositing into storage would also ask
-/// to destroy the item.
+/// Runs only while the pointer is over no part of the interface, whether that part takes
+/// items or not [F OpenVSRO, e404152d5: `CGInterface::DefaultReject` asks only when nothing
+/// lies between the pointer and the world]. A window that takes the item is hovered, so
+/// this needs no order against it.
 ///
 /// This replaces a terrain raycast in `nav::decal`, which only fired over
-/// *walkable ground* — so releasing over a wall, over the sky, or over the chat
-/// log did nothing at all.
+/// *walkable ground* — so releasing over a wall or over the sky did nothing at all.
 pub fn detect_drop_on_nothing(
     buttons: Res<ButtonInput<MouseButton>>,
     state: Res<InventoryState>,
-    targets: Query<&Hovered, DropTargetRoots>,
     confirm: Res<DropConfirm>,
     mut drops: MessageWriter<DroppedOnNothing>,
 ) {
-    // Both edges, like every catcher: a hold-drag ends on release, and the
-    // vanilla click-carry ends on the next press.
-    if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
+    if let_go(&buttons) && state.drag.is_some() && confirm.prompt.is_none() {
+        drops.write(DroppedOnNothing);
+    }
+}
+
+/// An item released over a window that does not take it goes back to its slot
+/// [F OpenVSRO, e404152d5: `CIFWnd::RejectMessageArgument`].
+///
+/// In `PostUpdate`, so every window had its turn: what is still carried, nobody took. A
+/// button is pressed instead, and the bag has rules of its own for its slots and the gaps
+/// between them.
+pub fn put_back_over_windows(
+    buttons: Res<ButtonInput<MouseButton>>,
+    keepers: Query<&Hovered, Or<(With<super::ui::InventoryRoot>, With<Button>)>>,
+    ghosts: Query<Entity, With<super::ui::DragGhost>>,
+    mut state: ResMut<InventoryState>,
+    mut commands: Commands,
+) {
+    if !let_go(&buttons) || state.drag.is_none() || keepers.iter().any(|hovered| hovered.get()) {
         return;
     }
-    if state.drag.is_none() || confirm.prompt.is_some() {
-        return;
-    }
-    if targets.iter().any(|hovered| hovered.get()) {
-        return;
-    }
-    drops.write(DroppedOnNothing);
+    super::ui::end_carry(&mut state, &ghosts, &mut commands);
 }
 
 /// The open drop confirmation, if any.
@@ -249,7 +241,7 @@ pub fn sync_drop_confirm(
             DropConfirmRoot,
             Name::from("Drop Confirm"),
             modal_scrim_node(),
-            GlobalZIndex(80),
+            layer::QUESTION,
             bevy::ui::UiTargetCamera(camera),
         ))
         .with_children(|scrim| {

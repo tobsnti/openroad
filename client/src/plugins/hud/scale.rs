@@ -180,8 +180,7 @@ mod test {
     /// way the test above scans for a re-declared scale constant.
     ///
     /// Rects are deliberately not covered: `ICON_SIZE * hud_scale()` is a
-    /// *rect*, and half a pixel of stretched texture is what the module doc
-    /// says is fine.
+    /// *rect*, and those have a rule of their own (`abs_node`).
     #[test]
     fn no_surface_scales_a_font_size_without_the_rounding_rule() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");

@@ -22,6 +22,7 @@ use packets::agent::chat::ChatUpdate;
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::camera::PlayerCamera;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{
     move_ui_node, project_world_anchor, spawn_world_anchor_root, WorldAnchorRoot,
 };
@@ -161,8 +162,7 @@ pub fn spawn_chat_bubble_pool(
                 },
                 // anchor the bubble's bottom-centre on the projected point
                 UiTransform::from_translation(Val2::new(Val::Percent(-50.0), Val::Percent(-100.0))),
-                // above the nameplates (10), below the HUD windows (50)
-                GlobalZIndex(15),
+                layer::MESSAGE,
                 Visibility::Hidden,
                 Pickable::IGNORE,
             ))

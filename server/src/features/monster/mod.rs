@@ -25,7 +25,7 @@ use packets::Packet;
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::tick::{Stage, AI_STEPS, STEPS_PER_SECOND};
-use crate::walk::{in_world, span, Point};
+use crate::walk::{in_world, span, Point, AT_A_WALL};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -35,9 +35,6 @@ pub(crate) fn register(r: &mut Registrar) {
     life::register(r);
     recovery::register(r);
 }
-
-/// A monster with less than this between it and a wall stands at it.
-const AT_A_WALL: f32 = 1.0;
 
 /// How far a monster goes aside when there is a wall in its way.
 const ASIDE: f32 = 20.0;
@@ -67,10 +64,15 @@ fn think(world: &mut World) {
     let deciding: Vec<u32> = monsters.skip(turn).step_by(every).copied().collect();
     let now = world.steps();
     for uid in deciding {
-        if world.monster(uid).is_some_and(|m| now < m.still_until) {
+        let monster = world.monster(uid).filter(|m| now >= m.still_until);
+        let Some(monster) = monster else {
             continue;
-        }
-        if !fight::decide(world, uid) && !fight::seek(world, uid, &characters) {
+        };
+        if fight::fights(world, uid) {
+            fight::decide(world, uid);
+        } else if let Some(foe) = fight::sees(world, uid, monster, &characters) {
+            fight::open(world, uid, foe);
+        } else if !wander::idles(monster, now) {
             wander::decide(world, uid);
         }
     }
@@ -191,7 +193,7 @@ fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
     world.walk_monster(uid, Point { y: ends.y, ..to }, speed);
     let monster = world.monster_mut(uid);
     if let Some(walk) = monster.and_then(|m| m.walk.as_mut()) {
-        (walk.to, walk.wall) = (ends, wall);
+        walk.to = ends;
     }
     (way / speed * STEPS_PER_SECOND as f32).ceil() as u64
 }

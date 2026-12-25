@@ -8,6 +8,7 @@ use crate::plugins::effects::spawn::{EffectMaterials, EffectMeshes};
 use crate::plugins::effects::{
     EffectInstance, EffectNode, EffectSimPaused, EmittedBy, PooledParticle,
 };
+use crate::plugins::hud::layer;
 use crate::plugins::map::foliage::FoliageBlock;
 use crate::plugins::map::objects::{
     CompoundPart, LoadingCompound, LoadingResources, SpawnedMapObjects, SroAnimationClips,
@@ -503,7 +504,7 @@ fn setup(
             // within a camera pass — GlobalZIndex does — and without one this
             // panel ties at 0 with the underbar buttons, flipping in front of
             // them depending on spawn order.
-            GlobalZIndex(i32::MIN),
+            layer::DEBUG,
             // The three text sizes in this panel are **ours** — it is a
             // diagnostics readout on the `CameraLayers::Debug` layer, which the
             // original has no counterpart for, so no resinfo block names a

@@ -437,13 +437,24 @@ where its rider is.
 `world.refdata().ground` is the land with its walls and the objects on it
 (`server/src/ground.rs`). The rules are those the client walks by, the crate `sro_nav`.
 `ground.way(from, to)` says how high the end of a straight way is, or where the way stops
-before a wall. A monster asks once, when it sets out: who sees it is told where it wants to go
-(0xB021) and, if a wall stops it, where it stands then (0xB023).
+before a wall. A monster or a character asks once, when it sets out: who sees it is told where
+it wants to go (0xB021) and, if a wall stops it, where it stands then (0xB023). On its way, its
+position has the height of a straight line. `ground.place(walk, at)` puts it on the ground, for
+a frame or before it takes another way.
 
-The server reads the ground at its start from the user's `Data.pk2`, for the regions with
-nests and those next to them. It finds the archive and its key as the client does, in
-`SRO_PK2_PATH`, `SRO_PK2_KEY` and `SRO_PK2_SALT`. Without `SRO_PK2_PATH`, and in a dungeon,
-no ground is known: every way is free then and keeps its height.
+Whoever comes into the world is put on the ground nearest to its height (`ground.nearest(at)` in
+`server/src/features/travel/loading.rs`): the places of the user's data are not all on it. Where
+a teleporter brings everyone, and where a new character starts, it stands up to 30 units away
+from the place, or on it if there is a wall between (`around` in the same file).
+
+A character sees what it could walk straight up to. An attack on anything else is refused
+(0xB070 `02 10 30`, `sees` in `server/src/features/combat/attack.rs`). A monster strikes through
+a wall, as in the original.
+
+The server reads the ground at its start from the user's `Data.pk2`, for the regions in
+`refregion.txt`: nobody gets into another one. It finds the archive and its key as the client
+does, in `SRO_PK2_PATH`, `SRO_PK2_KEY` and `SRO_PK2_SALT`. Without `SRO_PK2_PATH`, and in a
+dungeon, no ground is known: every way is free then and keeps its height.
 
 A test lays its own ground with `Ground::flat`.
 

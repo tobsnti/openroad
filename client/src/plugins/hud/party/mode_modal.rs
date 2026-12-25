@@ -37,6 +37,7 @@ use packets::agent::party::PartySetup;
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::party::ui::PartyWindowRequest;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -189,7 +190,7 @@ pub fn sync_party_mode_modal(
         .spawn((
             PartyModeRoot,
             Name::from("Party Mode Modal"),
-            GlobalZIndex(90),
+            layer::QUESTION,
             modal_scrim_node(),
             UiTargetCamera(camera),
         ))

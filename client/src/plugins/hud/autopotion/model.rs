@@ -185,23 +185,11 @@ mod test {
     /// field is irrelevant here (see `packets/src/agent/character_data.rs:468`).
     fn extras(hp: u16, mp: u16, universal: u16, delay: u8) -> PlayerExtras {
         PlayerExtras {
-            pvp_state: 0,
-            transport_flag: 0,
-            in_combat: 0,
-            transport_id: None,
-            pvp_flag: 0,
-            guide_flag: 0,
-            jid: 0,
-            gm: false,
-            activation_flag: 0,
-            hotkeys: Vec::new(),
             auto_hp: hp,
             auto_mp: mp,
             auto_universal: universal,
             auto_potion_delay: delay,
-            blocked_whispers: Vec::new(),
-            unk_u32: 0,
-            unk_list: Vec::new(),
+            ..default()
         }
     }
 

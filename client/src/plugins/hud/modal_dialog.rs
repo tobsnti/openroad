@@ -25,6 +25,9 @@
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
 
+use crate::plugins::hud::game_window::{abs_node, art_piece, edge_image_mode};
+use crate::plugins::hud::scale::hud_scale;
+
 /// The 8 pieces of the `msgbox2_window_` ring, measured from their DDS headers:
 /// the corners are 16 wide with a 40-tall top row and a 16-tall bottom row, the
 /// mid pieces are 64 wide, and the two side pieces are 16x64.
@@ -143,16 +146,18 @@ pub fn modal_plate_node(width: f32, height: f32, s: f32) -> impl Bundle {
     )
 }
 
+/// A child of a plate, from its rect inside the plate.
+pub fn plate_node(rect: (f32, f32, f32, f32)) -> Node {
+    abs_node(rect, hud_scale())
+}
+
 /// Spawn the 8-piece `msgbox2_window_` ring as children of a plate of
 /// `width` x `height`, leaving the interior to the caller.
 ///
-/// The two side pieces **tile** vertically rather than stretch. That is
-/// measured, not assumed: `msgbox2_window_left_side.ddj` is 16x64 with exactly
-/// 16 distinct rows repeating at a period of 16, so stretching it over an
-/// arbitrary dialog height would smear a motif the artist authored. It is the
-/// same finding, and the same treatment, as `game_window`'s own side pieces.
-/// The mid pieces stretch: they span a width the dialog chooses and carry no
-/// horizontal period to preserve.
+/// The two side pieces **tile** vertically rather than stretch, like those of
+/// the windows (`edge_image_mode`). That is measured, not assumed:
+/// `msgbox2_window_left_side.ddj` is 16x64 with exactly 16 distinct rows
+/// repeating at a period of 16.
 pub fn spawn_modal_frame(
     parent: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
@@ -162,29 +167,22 @@ pub fn spawn_modal_frame(
 ) {
     let inner_w = (width - 2.0 * MODAL_SIDE).max(0.0);
     let inner_h = (height - MODAL_TOP - MODAL_BOTTOM).max(0.0);
-    let pieces: [(&str, (f32, f32, f32, f32), bool); 8] = [
-        ("left_up", (0.0, 0.0, MODAL_SIDE, MODAL_TOP), false),
-        ("mid_up", (MODAL_SIDE, 0.0, inner_w, MODAL_TOP), false),
-        (
-            "right_up",
-            (width - MODAL_SIDE, 0.0, MODAL_SIDE, MODAL_TOP),
-            false,
-        ),
-        ("left_side", (0.0, MODAL_TOP, MODAL_SIDE, inner_h), true),
+    let pieces: [(&str, (f32, f32, f32, f32)); 8] = [
+        ("left_up", (0.0, 0.0, MODAL_SIDE, MODAL_TOP)),
+        ("mid_up", (MODAL_SIDE, 0.0, inner_w, MODAL_TOP)),
+        ("right_up", (width - MODAL_SIDE, 0.0, MODAL_SIDE, MODAL_TOP)),
+        ("left_side", (0.0, MODAL_TOP, MODAL_SIDE, inner_h)),
         (
             "right_side",
             (width - MODAL_SIDE, MODAL_TOP, MODAL_SIDE, inner_h),
-            true,
         ),
         (
             "left_down",
             (0.0, height - MODAL_BOTTOM, MODAL_SIDE, MODAL_BOTTOM),
-            false,
         ),
         (
             "mid_down",
             (MODAL_SIDE, height - MODAL_BOTTOM, inner_w, MODAL_BOTTOM),
-            false,
         ),
         (
             "right_down",
@@ -194,40 +192,22 @@ pub fn spawn_modal_frame(
                 MODAL_SIDE,
                 MODAL_BOTTOM,
             ),
-            false,
         ),
     ];
-    for (piece, rect, tile_y) in pieces {
-        parent.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(rect.0 * s),
-                top: Val::Px(rect.1 * s),
-                width: Val::Px(rect.2 * s),
-                height: Val::Px(rect.3 * s),
-                ..default()
-            },
-            ImageNode {
-                image: asset_server.load(format!("{MODAL_FRAME_DIR}{piece}.ddj")),
-                image_mode: if tile_y {
-                    NodeImageMode::Tiled {
-                        tile_x: false,
-                        tile_y: true,
-                        stretch_value: s,
-                    }
-                } else {
-                    NodeImageMode::Stretch
-                },
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
+    for (piece, rect) in pieces {
+        let image = asset_server.load(format!("{MODAL_FRAME_DIR}{piece}.ddj"));
+        parent.spawn(art_piece(image, edge_image_mode(piece, s), rect, s));
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use bevy::ui::{ComputedNode, UiGlobalTransform};
+
     use super::*;
+    use crate::plugins::hud::window_smoke::layout_app;
 
     /// The insets are the art's, and one authored rect closes on them from the
     /// other side: `GDR_PARTYMATCH_REGISTER` `0,0,314,373` with `_MAIN_BG`
@@ -270,5 +250,43 @@ mod tests {
         assert_eq!(node.position_type, PositionType::Relative);
         assert_eq!(node.margin, UiRect::default());
         assert_eq!((node.width, node.height), (Val::Px(200.0), Val::Px(100.0)));
+    }
+
+    /// The size of the screen puts a plate anywhere, also between two pixels. A gap
+    /// or an overlap in its three rows of three would be a fifth edge.
+    #[test]
+    fn the_frame_and_the_interior_touch_wherever_the_plate_lies() {
+        let (mut app, _) = layout_app(UVec2::new(1440, 900));
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut commands = app.world_mut().commands();
+        let plates = [0.0, 0.25, 0.5, 0.75].map(|at| {
+            let mut plate = commands.spawn(Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(at),
+                top: Val::Px(at),
+                ..default()
+            });
+            plate.with_children(|plate| {
+                spawn_modal_frame(plate, &server, 439.0, 271.0, 1.5);
+                plate.spawn(abs_node(modal_interior(439.0, 271.0), 1.5));
+            });
+            plate.id()
+        });
+        app.world_mut().flush();
+        app.update();
+
+        for plate in plates {
+            let world = app.world();
+            let (mut across, mut down) = (BTreeSet::new(), BTreeSet::new());
+            for piece in world.get::<Children>(plate).unwrap().iter() {
+                let middle = world.get::<UiGlobalTransform>(piece).unwrap().translation;
+                let half = world.get::<ComputedNode>(piece).unwrap().size() / 2.0;
+                for corner in [middle - half, middle + half] {
+                    across.insert(corner.x.round() as i32);
+                    down.insert(corner.y.round() as i32);
+                }
+            }
+            assert_eq!((across.len(), down.len()), (4, 4), "{across:?} {down:?}");
+        }
     }
 }

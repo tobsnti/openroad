@@ -150,7 +150,7 @@ pub fn spawn_community_window(
     );
     commands
         .entity(window.root)
-        .insert((CommunityWindowRoot, GlobalZIndex(55)))
+        .insert(CommunityWindowRoot)
         .entry::<Node>()
         .and_modify(|mut node| node.display = Display::None);
     commands

@@ -10,11 +10,12 @@ use packets::Packet;
 
 use super::super::ailment::{bring, parry_left};
 use super::kill::{levels, novice};
+use super::skill;
 use super::TIGER;
 use crate::features::testing::fight::{
     against, arena, armed, attack, cast, lair, learn, over, MANGNYANG,
 };
-use crate::features::testing::{character, empty_shard, enter, frames, of, send, steps, wire};
+use crate::features::testing::{character, empty_shard, enter, frames, of, row, send, steps, wire};
 use crate::monster::entity;
 use crate::refdata::RefData;
 use crate::store::Character;
@@ -39,6 +40,9 @@ const FROSTBITE: &str = "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 
 /// of 20 in 100, but for the last argument: how much of the parry it takes, in
 /// percent.
 const SHOCK: &str = "107 254 1 1 0 0 5000 1 52 dura 5000 att 8 100 12 23 100 es 30 100";
+
+/// The wave SKILL_CH_FIRE_GIGONGSUL_E_01, as weak as [`FIRE`] and with its fire.
+const WAVE: &str = "8278 411 1 2 0 1000 0 0 1 att 10 100 16 26 100 bu 30 100 1";
 
 /// What tells the states only (0x3057 with flag 4), after its unique id: a fire
 /// was lit by a hit, and it went out.
@@ -135,6 +139,28 @@ fn a_fire_burns_until_its_strength_is_used_up() {
     let told = frames(&mut world, b).into_iter().filter(of_it);
     let told: Vec<_> = told.collect();
     assert_eq!(told, [LIT, OUT].map(|states| (0x3057, of(tiger, &states))));
+}
+
+/// A monster keeps off its share of the strength. Of 30, the 40 percent of the
+/// row that its model links to leave 18, which burn 13.5 s; one that keeps off
+/// everything never burns.
+#[test]
+fn a_monster_keeps_off_its_share_of_a_fire() {
+    let burns_for = |percent: &str| {
+        let mut refdata = arena(TIGER);
+        let resists = row(81, &[(0, "7"), (7, percent)]);
+        let text = |file: &str| match file {
+            "refobjchar.tsv" => resists.as_str(),
+            _ => "1954\t7",
+        };
+        refdata.add_resists(text).unwrap();
+        let (mut world, [a, _], _) = at_the_monster(refdata, FIRE);
+        let seen = bars(&over(&mut world, a, 800));
+        let first = |source| Some(seen.iter().find(|(_, b)| b.source == source)?.0);
+        Some(first(0x100)? - first(0x101)?)
+    };
+    assert_eq!(burns_for("40"), Some(405));
+    assert_eq!(burns_for("100"), None);
 }
 
 /// Who comes to see a burning monster is not told that it burns, neither with
@@ -325,4 +351,16 @@ fn a_shocked_monster_parries_half_as_well() {
     assert_eq!(parry_left(&world, mob), 0.5);
     steps(&mut world, 1);
     assert_eq!(parry_left(&world, mob), 1.0);
+}
+
+/// An attack brings the states of its own row besides those of the imbue
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_wave_of_fire_burns_what_the_imbue_poisons() {
+    let skills = format!("{POISON}\n{WAVE}");
+    let (mut world, [a, b], mob) = at_the_monster(arena(MANGNYANG), &skills);
+    send(&mut world, a, skill::cast(8278, mob));
+    steps(&mut world, 90);
+    let poisoned_and_burning = of(mob, &[1, 1, 4, 0x18, 0, 0, 0]);
+    assert!(frames(&mut world, b).contains(&(0x3057, poisoned_and_burning)));
 }

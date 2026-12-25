@@ -22,6 +22,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::plugins::hud::layer;
 use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ButtonSound;
 use crate::plugins::ui_v2::widgets::{image_button, label};
@@ -399,7 +400,7 @@ fn spawn_loading_cut(
                 ..default()
             },
             ImageNode::new(asset_server.load(art)),
-            GlobalZIndex(500),
+            layer::LOADING,
         ))
         .with_children(|cut| {
             // the authored chrome, from the module that owns the rects: the

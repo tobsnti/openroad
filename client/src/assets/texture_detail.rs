@@ -43,13 +43,19 @@ impl TextureDetailLevel {
 /// Whether `path` names a texture texture detail applies to: a model texture
 /// under `data://prim/`.
 pub fn applies_to(path: &AssetPath) -> bool {
-    path.source().as_str() == Some("data")
+    in_folder(path, "data", "prim/")
+}
+
+/// Whether `path` lies in `folder` of the archive `source`. The data spells its
+/// paths with either slash and in any case.
+pub fn in_folder(path: &AssetPath, source: &str, folder: &str) -> bool {
+    path.source().as_str() == Some(source)
         && path
             .path()
             .to_string_lossy()
             .to_ascii_lowercase()
             .replace('\\', "/")
-            .starts_with("prim/")
+            .starts_with(folder)
 }
 
 /// Drop up to `skip` top mip levels of a single-layer 2D `image`, keeping at
@@ -187,6 +193,15 @@ mod tests {
             "media://interface/ifcommon/com_frame.ddj"
         )));
         assert!(!applies_to(&AssetPath::parse("map://tile2d/grass.ddj")));
+    }
+
+    #[test]
+    fn a_folder_is_found_however_the_data_spells_it() {
+        let interface = |path: &str| in_folder(&AssetPath::parse(path), "media", "interface/");
+        assert!(interface("media://interface/frame/a.ddj"));
+        assert!(interface(r"media://Interface\frame\a.ddj"));
+        assert!(!interface("media://minimap/1x1.ddj"));
+        assert!(!interface("data://interface/a.ddj"));
     }
 
     #[test]

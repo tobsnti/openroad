@@ -122,6 +122,22 @@ fn hive(status: u8, id: i32, world: i16, text: &[u8]) -> Vec<u8> {
     record(status, &fixed, 10, text)
 }
 
+/// Of a table that the client has most of, only the named columns are taken.
+#[test]
+fn a_table_is_cut_to_the_named_columns() {
+    let text = |fields: &[&str]| -> Vec<String> { fields.iter().map(|&f| f.to_owned()).collect() };
+    let table = Rows {
+        columns: text(&["Service", "ID", "Link"]),
+        rows: vec![text(&["1", "7", "3"])],
+    };
+    let cut = Rows {
+        columns: text(&["ID", "Link"]),
+        rows: vec![text(&["7", "3"])],
+    };
+    assert_eq!(table.only(&["ID", "Link"]).unwrap(), cut);
+    assert_eq!(table.only(&["Price"]), Err("no column Price".to_owned()));
+}
+
 /// Two full pages of rows come out as the table the server reads, by id,
 /// without a deleted one and those on a page given back: every value, also
 /// where a sector ends, and the text, CP949 with a line break in the

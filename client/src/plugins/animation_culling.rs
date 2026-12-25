@@ -159,14 +159,14 @@ pub fn cull_distant_animations(
             (Some(graph), None) if pause => {
                 commands
                     .entity(root)
-                    .insert(PausedAnimationGraph(graph.clone()))
-                    .remove::<AnimationGraphHandle>();
+                    .try_insert(PausedAnimationGraph(graph.clone()))
+                    .try_remove::<AnimationGraphHandle>();
             }
             (None, Some(stashed)) if resume => {
                 commands
                     .entity(root)
-                    .insert(stashed.0.clone())
-                    .remove::<PausedAnimationGraph>();
+                    .try_insert(stashed.0.clone())
+                    .try_remove::<PausedAnimationGraph>();
             }
             _ => {}
         }

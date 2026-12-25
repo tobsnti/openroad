@@ -12,7 +12,6 @@ use crate::registrar::Registrar;
 use crate::sight;
 use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
-use crate::walk::{in_region, in_world, Point};
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -25,9 +24,8 @@ pub(super) fn register(r: &mut Registrar) {
 const KEPT: u64 = 30 * STEPS_PER_SECOND;
 
 /// How far from `dropper`, a monster or a character, lands what it drops
-/// [F OpenVSRO, e404152d5]. On the vSRO server the drops of uniques did (2055 of
-/// 2055), and of normal monsters 124 of 148, the other 24 nearer: what cannot
-/// lie there falls at its feet, but this server does not know the ground
+/// [F OpenVSRO, e404152d5], unless a wall is nearer ([`near`]). Of 1,524 drops
+/// of the vSRO server 1,501 lay so far away, and 23 before a wall
 /// [V capture, peer vSRO].
 fn scatter(world: &World, dropper: u32) -> RangeInclusive<f32> {
     let monster = world.monster(dropper);
@@ -54,7 +52,7 @@ pub(super) fn lay(
     let scatter = scatter(world, dropper);
     let item = GroundItem {
         what,
-        position: near(world.chance(), from, scatter),
+        position: near(world, from, scatter),
         owner: jid.map(|jid| Owner { jid, until }),
         dropper,
         decays: now + u64::from(decay_ms) * STEPS_PER_SECOND / 1000,
@@ -71,23 +69,17 @@ pub(super) fn log_gold(world: &mut World, operation: u8, uid: u32, amount: u32) 
     }
 }
 
-/// A place as far as `scatter` says from `at`, in any direction and with any
-/// heading.
-fn near(chance: &mut fastrand::Rng, at: Position, scatter: RangeInclusive<f32>) -> Position {
+/// A place on the ground as far as `scatter` says from `at`, in any direction
+/// and with any heading, or before the first wall on the way there.
+fn near(world: &mut World, at: Position, scatter: RangeInclusive<f32>) -> Position {
+    let chance = world.chance();
     let (angle, roll) = (chance.f32() * TAU, chance.f32());
+    let heading = chance.u16(..);
     let distance = scatter.start() + roll * (scatter.end() - scatter.start());
-    let here = in_world(at);
-    let (region, local) = in_region(Point {
-        x: here.x + distance * angle.cos(),
-        y: here.y,
-        z: here.z + distance * angle.sin(),
-    });
+    let place = world.refdata().ground.beside(at, angle, distance);
     Position {
-        region,
-        x: local.x,
-        y: local.y,
-        z: local.z,
-        heading: chance.u16(..),
+        heading,
+        ..place.unwrap_or_else(|stop| stop)
     }
 }
 

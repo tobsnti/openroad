@@ -43,6 +43,7 @@ use packets::agent::prelude::TeleportRequest;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenTeleport};
 use crate::plugins::hud::npc_dialog::ui::DialogClosing;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -209,7 +210,7 @@ pub fn sync_teleport_window(
     );
     commands
         .entity(window.root)
-        .insert((TeleportWindowRoot, GlobalZIndex(57)));
+        .insert((TeleportWindowRoot, layer::FRONT_WINDOW));
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);

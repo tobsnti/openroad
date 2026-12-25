@@ -29,6 +29,10 @@ pub struct JMXVDDJ {
     texture_type: D3dResourceType,
     texture_buffer: Vec<u8>,
     is_terrain_texture: bool,
+    /// The original draws its interface with the mip filter off: always from the
+    /// full image, also where a piece is smaller than its art
+    /// [F OpenVSRO, e404152d5].
+    is_interface_art: bool,
     dds: Dds,
 }
 
@@ -77,6 +81,7 @@ impl TryFrom<&mut Bytes> for JMXVDDJ {
             texture_type,
             texture_buffer: texture_buffer_vec,
             is_terrain_texture: false,
+            is_interface_art: false,
             dds,
         })
     }
@@ -163,6 +168,9 @@ impl JMXVDDJ {
 
     /// Decode each authored mip independently. Only single-level sources generate
     /// missing levels; partial authored chains keep their original level count.
+    /// Interface art generates none: Bevy repeats a tiled node with `fract`, and
+    /// at each seam that jump samples the smallest level, which draws a line in
+    /// the mean colour of the art.
     /// Validate the complete layout first so malformed data cannot silently become
     /// a different image or panic in the legacy pixel converters.
     fn decoded_image(&self, usages: RenderAssetUsages, srgb: bool) -> Option<Image> {
@@ -230,7 +238,7 @@ impl JMXVDDJ {
             decoded.extend(rgba);
             offset = end;
         }
-        if levels == 1 {
+        if levels == 1 && !self.is_interface_art {
             Some(rgba8_to_image(width, height, &decoded, usages, srgb))
         } else {
             Some(rgba8_levels_to_image(
@@ -280,6 +288,7 @@ pub fn dds_buffer_to_image(dds_bytes: &[u8], supported: CompressedImageFormats) 
         texture_type: D3dResourceType::Texture,
         texture_buffer: dds_bytes.to_vec(),
         is_terrain_texture: false,
+        is_interface_art: false,
         dds,
     }
     .to_image(true, supported)
@@ -714,6 +723,8 @@ impl AssetLoader for DDJLoader {
             .path()
             .to_str()
             .map_or(false, |s| s.contains("tile2d"));
+        ddj_file.is_interface_art =
+            crate::assets::texture_detail::in_folder(load_context.path(), "media", "interface/");
         // One line per *distinct* source mip count over the whole run: the
         // DXT path passes the source mip chain straight through to the GPU,
         // so tiles authored without mips would render full-res at every
@@ -807,6 +818,7 @@ mod tests {
             texture_type: D3dResourceType::Texture,
             texture_buffer: Vec::new(),
             is_terrain_texture: false,
+            is_interface_art: false,
             dds,
         }
     }
@@ -881,6 +893,21 @@ mod tests {
                 "supported texture layouts regressed in {archive_name}"
             );
         }
+    }
+
+    #[test]
+    fn interface_art_gets_no_level_its_file_lacks() {
+        let mut source = synthetic_ddj(D3DFormat::R5G6B5, 1);
+        let levels = |source: &JMXVDDJ| {
+            let image = source
+                .to_image(true, CompressedImageFormats::all())
+                .unwrap();
+            let bytes = image.data.unwrap().len();
+            (image.texture_descriptor.mip_level_count, bytes)
+        };
+        assert_eq!(levels(&source), (3, (16 + 4 + 1) * 4));
+        source.is_interface_art = true;
+        assert_eq!(levels(&source), (1, 16 * 4));
     }
 
     #[test]

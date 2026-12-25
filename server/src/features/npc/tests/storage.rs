@@ -32,8 +32,8 @@ impl Scene {
     /// too.
     fn new(bag: Vec<Item>) -> Scene {
         let mut refdata = RefData::default();
-        for id in [2005, 2013] {
-            refdata.add_characters(&npc_row(id, "0", "xxx")).unwrap();
+        for (id, name) in [(2005, "NPC_CH_POTION"), (2013, "NPC_CH_WAREHOUSE_M")] {
+            refdata.add_characters(&npc_row(id, name, "xxx")).unwrap();
             let place = format!("{id}\t25000\t990.0\t0.0\t1419.0\r\n");
             refdata.add_npcs(&place).unwrap();
         }

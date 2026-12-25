@@ -112,7 +112,7 @@ fn walks_to(world: &mut World, uid: u32, there: Position) -> bool {
     }
     let goal = in_world(there);
     let in_reach = |to: Point| (to.x - goal.x).hypot(to.z - goal.z) <= PICK_REACH;
-    if !player.walk.is_some_and(|walk| in_reach(walk.to)) {
+    if !player.walk.is_some_and(|walk| in_reach(walk.goal)) {
         approach(world, uid, there, PICK_STOP);
     }
     true

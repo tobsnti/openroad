@@ -12,7 +12,7 @@
 //! What a character rides comes and goes with it: a client that knows the
 //! rider knows the mount, and the rider's own client knows it too.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bytes::Bytes;
 use packets::agent::character_data::{EntityMovement, EntityState};
@@ -27,7 +27,7 @@ use packets::region::{is_dungeon, region_id, sector};
 use packets::Packet;
 
 use crate::mount::Mount;
-use crate::walk::in_region;
+use crate::walk::{in_region, Walk};
 use crate::world::{Phase, Player, SessionId, World};
 use crate::{monster, placed};
 
@@ -112,31 +112,28 @@ pub(crate) fn mount_came(world: &mut World, uid: u32) {
     }
 }
 
-/// Monster `uid` walked from region `from` into another: the clients in the
-/// game that now see it are shown it alone ([`alone`]), and those that no
-/// longer see it are told it is gone (0x3016), as the vSRO server does for a
-/// monster that walks into or out of sight.
-pub(crate) fn monster_crossed(world: &mut World, uid: u32, from: u16) {
-    let Some(region) = world.monster(uid).map(|m| m.position.region) else {
+/// Each monster of `crossed` walked from the region beside its id into another:
+/// the clients in the game that now see it are shown it alone ([`alone`]), and
+/// those that no longer see it are told it is gone (0x3016), as the vSRO server
+/// does for a monster that walks into or out of sight.
+pub(crate) fn monsters_crossed(world: &mut World, crossed: Vec<(u32, u16)>) {
+    if crossed.is_empty() {
         return;
-    };
-    world.move_placed(uid, from, region);
-    let in_game = |s: SessionId| matches!(world.phase(s), Some(Phase::Game { .. }));
-    let players: Vec<(SessionId, u16)> = world
-        .players()
-        .filter(|(_, p)| in_game(p.session))
-        .map(|(_, p)| (p.session, p.character.position.region))
-        .collect();
-    for (session, at) in players {
-        let near = in_sight(at, region);
-        if near && !world.knows(session, uid) {
-            let spawn = SingleEntitySpawn {
-                raw: alone(world, uid),
-            };
-            world.show(session, uid, Packet::SingleEntitySpawn(spawn));
-        } else if !near {
-            world.hide(session, uid);
+    }
+    let players = in_game(world);
+    for (uid, from) in crossed {
+        let Some(region) = world.monster(uid).map(|m| m.position.region) else {
+            continue;
+        };
+        world.move_placed(uid, from, region);
+        for session in world.observers(uid) {
+            let at = players.get(&session);
+            if at.is_some_and(|at| !in_sight(*at, region)) {
+                world.hide(session, uid);
+            }
         }
+        let raw = alone(world, uid);
+        show_alone(world, &players, uid, region, raw);
     }
 }
 
@@ -146,8 +143,8 @@ pub(crate) fn monster_returned(world: &mut World, uid: u32) {
     let Some(region) = world.monster(uid).map(|m| m.position.region) else {
         return;
     };
-    let raw = alone(world, uid);
-    show_alone(world, uid, region, raw);
+    let (players, raw) = (in_game(world), alone(world, uid));
+    show_alone(world, &players, uid, region, raw);
 }
 
 /// Item `uid` fell to the ground: the clients in the game that see where it
@@ -168,21 +165,30 @@ pub(crate) fn item_dropped(world: &mut World, uid: u32) {
     let raw = write_single_spawn(&entity, &tail, &world.refdata().spawn_tables())
         .expect("a dropped item has its itemdata row")
         .into();
-    show_alone(world, uid, item.position.region, raw);
+    let players = in_game(world);
+    show_alone(world, &players, uid, item.position.region, raw);
+}
+
+/// The sessions in the game and the region each one's character is in.
+fn in_game(world: &World) -> BTreeMap<SessionId, u16> {
+    let players = world.players().map(|(_, p)| p);
+    let players = players.map(|p| (p.session, p.character.position.region));
+    let in_game = |session| matches!(world.phase(session), Some(Phase::Game { .. }));
+    players.filter(|(session, _)| in_game(*session)).collect()
 }
 
 /// Shows entity `uid`, which is in `region`, alone (`raw`, a single spawn) to
-/// the clients in the game that see that region.
-fn show_alone(world: &mut World, uid: u32, region: u16, raw: Bytes) {
-    let in_game = |s: SessionId| matches!(world.phase(s), Some(Phase::Game { .. }));
-    let seeing: Vec<SessionId> = world
-        .players()
-        .filter(|(_, p)| in_game(p.session) && in_sight(p.character.position.region, region))
-        .map(|(_, p)| p.session)
-        .collect();
-    for session in seeing {
+/// those of `players` ([`in_game`]) that see that region.
+fn show_alone(
+    world: &mut World,
+    players: &BTreeMap<SessionId, u16>,
+    uid: u32,
+    region: u16,
+    raw: Bytes,
+) {
+    for (session, _) in players.iter().filter(|(_, at)| in_sight(**at, region)) {
         let spawn = SingleEntitySpawn { raw: raw.clone() };
-        world.show(session, uid, Packet::SingleEntitySpawn(spawn));
+        world.show(*session, uid, Packet::SingleEntitySpawn(spawn));
     }
 }
 
@@ -241,9 +247,14 @@ pub(crate) fn within(region: u16, reach: u8) -> impl Iterator<Item = u16> {
     near.map(move |near| if dungeon { region } else { near })
 }
 
-/// Whether a character in region `a` sees one in region `b`.
+/// Whether a character in region `a` sees one in region `b`: whether that is one
+/// of those [`around`] it.
 fn in_sight(a: u16, b: u16) -> bool {
-    around(a).any(|region| region == b)
+    if is_dungeon(a) || is_dungeon(b) {
+        return a == b;
+    }
+    let ((x, z), (to_x, to_z)) = (sector(a), sector(b));
+    x.abs_diff(to_x) <= 1 && z.abs_diff(to_z) <= 1
 }
 
 /// The movement block of a character standing, facing `heading`, as the vSRO
@@ -258,6 +269,22 @@ pub(crate) fn standing(heading: u16) -> EntityMovement {
     }
 }
 
+/// The movement block of a character or a monster on its `walk`. It names the
+/// goal, though a wall may be in the way, as for 32 of 3,508 monsters
+/// [V capture, peer vSRO].
+pub(crate) fn walking(walk: Walk, move_type: u8) -> EntityMovement {
+    let (region, to) = in_region(walk.goal);
+    EntityMovement {
+        has_destination: true,
+        move_type,
+        dest_region: Some(region),
+        dest_x: Some(to.x as i32),
+        dest_y: Some(to.y as i32),
+        dest_z: Some(to.z as i32),
+        ..Default::default()
+    }
+}
+
 /// The record of a character, with the items it wears as
 /// [`crate::store::Character::shown_equipment`] lists them, and with what the
 /// modules know of it ([`crate::registrar::Registrar::look`]). The interact
@@ -268,22 +295,14 @@ pub(crate) fn standing(heading: u16) -> EntityMovement {
 /// and the inventory size; behind the name 0, 1 and 0; PK flag 0xFF.
 fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
     let c = &p.character;
-    let movement = match p.walk.map(|walk| in_region(walk.to)) {
-        Some((region, to)) => EntityMovement {
-            has_destination: true,
-            move_type: 1,
-            dest_region: Some(region),
-            dest_x: Some(to.x as i32),
-            dest_y: Some(to.y as i32),
-            dest_z: Some(to.z as i32),
-            ..Default::default()
-        },
+    let movement = match p.walk {
+        Some(walk) => walking(walk, 1),
         None => standing(c.position.heading),
     };
     let mut entity = SpawnedEntity {
         ref_id: c.ref_id,
         unique_id: uid,
-        position: c.position.into(),
+        position: world.refdata().ground.place(p.walk, c.position).into(),
         name: Some(c.name.clone()),
         guild: None,
         movement: Some(movement),
@@ -377,4 +396,20 @@ fn single(world: &World, entity: &SpawnedEntity) -> Packet {
     let raw = write_single_spawn(entity, &SingleTail::Figure(1), &tables);
     let raw = raw.expect("a player's model (join) or a mount's, and a stall where it has one");
     Packet::SingleEntitySpawn(SingleEntitySpawn { raw: raw.into() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_is_in_sight_is_in_a_region_around() {
+        // The corners of the overworld, a region in it, and two dungeons.
+        for a in [0x0000, 0x00FF, 0x7F00, 0x7FFF, 0x61A8, 0x8000, 0x8001] {
+            for b in 0..=u16::MAX {
+                let near = around(a).any(|region| region == b);
+                assert_eq!(in_sight(a, b), near, "{a:#06x} sees {b:#06x}");
+            }
+        }
+    }
 }

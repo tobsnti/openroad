@@ -88,6 +88,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_crop_node, gauge_fill_width, GaugeArt};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::underbar::cast::UseItemRequest;
 use crate::plugins::net::entities::NetworkId;
@@ -447,7 +448,7 @@ fn sync_cast_gauge(
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            GlobalZIndex(52),
+            layer::STANDING_POPUP,
             UiTargetCamera(camera),
             Pickable::IGNORE,
         ))

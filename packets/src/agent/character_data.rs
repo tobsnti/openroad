@@ -616,7 +616,10 @@ pub struct JobInfo {
     pub job_reward: u32,
 }
 
-/// A hotkey-bar entry (vSRO shape; go-sro sends none).
+/// A quickslot (vSRO shape; go-sro sends none). Slot 0 is the one of the right
+/// mouse button, 1 to 40 are the four pages, 41 to 50 the additional bar. `kind`
+/// says what `data` is: 73 a skill, 70 a slot of the bag, 71 one of what is worn,
+/// 74 an action, 37 a command for a pet [F OpenVSRO, e404152d5].
 #[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
 pub struct Hotkey {
     pub slot: u8,
@@ -625,39 +628,36 @@ pub struct Hotkey {
 }
 
 /// 0x7158 — client → server, the per-character client settings the server
-/// keeps for it: the quickslot bar and the auto-potion thresholds. One opcode,
-/// three payloads, discriminated on the leading byte.
+/// keeps for it: the quickslots and the automatic potions. One opcode, three
+/// payloads, discriminated on the leading byte. The server sends all of it back
+/// with the next 0x3013 ([`PlayerExtras::settings_mark`] and what follows).
 ///
 /// Measured over every `0x7158.log` in this workspace (39 files): 118 frames,
 /// 112 independent, **118 of 118 c2s**. From original-client sessions: 81
 /// two-byte frames of kind 0, 29 seven-byte frames of kind 1, one eight-byte
-/// frame of kind 2. Watched live 2026-10-28: the original client sends a burst
-/// of these 80–90 ms after its own `0x3012 GameReady`, and what it sends is
-/// what it was just given — the kind-1 frames echo the `hotkeys` list our
-/// `0x3013` handed it (same `slot`/`kind`/`data` triple as [`Hotkey`], which
-/// is the same record on the wire the other way). Nothing answers it in any
-/// session; the stub logs it as unknown and the client does not mind.
-///
-/// Kind 2 is carried **raw**. The one original frame is
-/// `02 11b2 4a01 4a00 05`, and a documented packing (enable bit, 7-bit field,
-/// two 1-based decimal digits) reads its HP word as both 50 % and 1 % at once
-/// — the two "percent" fields contradict each other on real bytes. So the
-/// three words stay opaque `u16`s and the delay a `u8`; what the bits mean is
-/// `[U]` until a session with a *configured* auto-potion is captured.
+/// frame of kind 2. Nothing answers it in any session.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub enum ClientSettingsSave {
-    /// Kind 0: a cleared quickslot. 81 original frames, every one `00 07`.
+    /// Kind 0: everything kept so far is void, and `mark` stands from now on. The
+    /// original client sends it after its 0x3012 when the mark of its record was
+    /// not 7 [F OpenVSRO, e404152d5]; all 81 original frames are `00 07`.
     #[sro_packet(value = 0)]
-    ClearSlot { slot: u8 },
-    /// Kind 1: a quickslot binding, the [`Hotkey`] record of 0x3013 sent back.
+    Reset { mark: u8 },
+    /// Kind 1: a quickslot, the [`Hotkey`] record of 0x3013 sent back; one with
+    /// kind and data 0 is empty [F OpenVSRO, e404152d5].
     #[sro_packet(value = 1)]
     Hotkey {
         slot: u8,
         content_kind: u8,
         data: u32,
     },
-    /// Kind 2: the three auto-potion words (HP, MP, universal) and the delay,
-    /// opaque — see the type doc.
+    /// Kind 2: the automatic potions, for HP, for MP and against ailments. In
+    /// each word bit 15 says whether it is on, bits 8 to 14 hold the percentage
+    /// below which it drinks, and the low byte the quickslot it drinks from: its
+    /// tens plus 1 in the upper half, its ones in the lower, where a multiple of
+    /// ten has the tens and 10. `delay` is in 100 ms, and with bit 7 it is the
+    /// player's own [F OpenVSRO, e404152d5]. So the one original frame,
+    /// `02 11b2 4a01 4a00 05`, has only the HP on, at 50 % from slot 1.
     #[sro_packet(value = 2)]
     AutoPotion {
         hp: u16,
@@ -668,7 +668,7 @@ pub enum ClientSettingsSave {
 }
 
 /// Account/session flags at the end of the record.
-#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, Default, PartialEq)]
 pub struct PlayerExtras {
     pub pvp_state: u8,
     pub transport_flag: u8,
@@ -681,7 +681,10 @@ pub struct PlayerExtras {
     pub guide_flag: u64,
     pub jid: u32,
     pub gm: bool,
-    pub activation_flag: u8,
+    /// Not 7 while the client has left no settings: 0 with 13 of 308 captured
+    /// records, none of which has a quickslot, and 7 with the rest
+    /// [V capture, peer vSRO]. See [`ClientSettingsSave::Reset`].
+    pub settings_mark: u8,
     #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub hotkeys: Vec<Hotkey>,
     pub auto_hp: u16,
@@ -1803,7 +1806,7 @@ mod test {
     fn captured_client_settings_round_trip() {
         use bytes::Bytes;
         let cases: [(&[u8], ClientSettingsSave); 3] = [
-            (b"\x00\x07", ClientSettingsSave::ClearSlot { slot: 7 }),
+            (b"\x00\x07", ClientSettingsSave::Reset { mark: 7 }),
             (
                 b"\x01\x02\x4a\xf0\x03\x00\x64",
                 ClientSettingsSave::Hotkey {
@@ -2920,7 +2923,7 @@ mod test {
             guide_flag: 0,
             jid: 77,
             gm: true,
-            activation_flag: 0,
+            settings_mark: 0,
             hotkeys: vec![Hotkey {
                 slot: 1,
                 kind: 2,
