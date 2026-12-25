@@ -28,8 +28,8 @@ use packets::agent::prelude::BuffRemainTime;
 
 use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::assets::textdata::skilleffect::{EffectPhase, SkillEntry};
-use crate::commands::SkeletonBinding;
-use crate::plugins::combat::{FaceTarget, TimedEffect};
+use crate::commands::{SkeletonBinding, SpawnedFromResource};
+use crate::plugins::combat::{Dying, FaceTarget, TimedEffect};
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::effects::OneShotEffect;
 use crate::plugins::net::entities::RemoteMovement;
@@ -623,7 +623,7 @@ pub struct AilmentEffects {
 /// re-spawning the aura each tick would stack dozens of copies.
 pub fn sync_ailment_effects(
     changed: Query<(Entity, &EntityAilments, Option<&Children>)>,
-    wrappers: Query<(), With<crate::commands::SpawnedFromResource>>,
+    wrappers: Query<(), With<SpawnedFromResource>>,
     skeletons: Query<&SkeletonBinding>,
     mut shown: Query<&mut AilmentEffects>,
     asset_server: Res<AssetServer>,
@@ -699,13 +699,71 @@ pub fn sync_ailment_effects(
     }
 }
 
+/// A frozen body keeps its pose, and one with a frostbite moves at half its
+/// tempo, while the server's mask names them [F OpenVSRO, e404152d5]; a corpse
+/// falls at full tempo. This runs each frame, as every clip starts at full
+/// tempo. That a frozen entity stands is told by the server (0xB023).
+pub fn pace_ailing_bodies(
+    ailing: Query<(&EntityAilments, &Children, Has<Dying>)>,
+    mut bodies: Query<&mut AnimationPlayer, With<SpawnedFromResource>>,
+) {
+    for (ailments, children, dying) in &ailing {
+        let suffers = |ailment: Ailment| !dying && ailments.0 .0 & ailment.bit() != 0;
+        let tempo = if suffers(Ailment::Freezing) {
+            0.0
+        } else if suffers(Ailment::Frostbite) {
+            0.5
+        } else {
+            1.0
+        };
+        for child in children.iter() {
+            let Ok(mut body) = bodies.get_mut(child) else {
+                continue;
+            };
+            if body
+                .playing_animations()
+                .any(|(_, clip)| clip.speed() != tempo)
+            {
+                for (_, clip) in body.playing_animations_mut() {
+                    clip.set_speed(tempo);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::assets::textdata::test_row;
     use crate::plugins::net::entities::{NetworkEntities, RemoteBuffs};
+    use bevy::ecs::system::RunSystemOnce;
     use packets::agent::character_data::ActiveBuff;
-    use packets::agent::prelude::{BuffAdd, BuffRemove};
+    use packets::agent::prelude::{BadStatus, BuffAdd, BuffRemove};
+
+    #[test]
+    fn a_body_moves_at_the_tempo_of_its_ailments() {
+        let mut world = World::new();
+        let clip = AnimationNodeIndex::new(0);
+        let mut clips = AnimationPlayer::default();
+        clips.play(clip);
+        let body = world.spawn((clips, SpawnedFromResource(Handle::default())));
+        let body = body.id();
+        let root = world.spawn_empty().add_child(body).id();
+        let tempo = |world: &mut World, bits| {
+            let ailments = EntityAilments(BadStatus(bits));
+            world.entity_mut(root).insert(ailments);
+            world.run_system_once(pace_ailing_bodies).unwrap();
+            let clips = world.get::<AnimationPlayer>(body).unwrap();
+            clips.animation(clip).unwrap().speed()
+        };
+        let (frozen, frostbitten) = (0x1, 0x2);
+        let masks = [frozen, frostbitten, frozen | frostbitten, 0];
+        let tempos = masks.map(|bits| tempo(&mut world, bits));
+        assert_eq!(tempos, [0.0, 0.5, 0.0, 1.0]);
+        world.entity_mut(root).insert(Dying::lingering());
+        assert_eq!(tempo(&mut world, frozen), 1.0);
+    }
 
     /// One buff already held, started on [`PERMANENT_BUFF_SECS`] — the value
     /// the board gauge used to read for every server-timed buff. The skill

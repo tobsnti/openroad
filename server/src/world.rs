@@ -303,6 +303,8 @@ impl World {
             nest: None,
             tactics: Tactics::default(),
             running: false,
+            pace: 1.0,
+            still_until: 0,
             new_until,
             rest_until: new_until + monster::rest(&mut self.chance),
             hurt_by: Vec::new(),
@@ -349,8 +351,19 @@ impl World {
         true
     }
 
+    /// Monster `uid` stops where it is. If it was on its way, whoever sees it is
+    /// told where that is (0xB023), right before its blow (14 of 14)
+    /// [V capture, peer vSRO].
+    pub fn halt_monster(&mut self, uid: u32) {
+        let walking = self.monster_mut(uid).filter(|m| m.walk.is_some());
+        if let Some(monster) = walking {
+            monster.walk = None;
+            self.tell_stop(uid);
+        }
+    }
+
     /// Who sees monster `uid` is told where it stopped (0xB023).
-    pub(crate) fn tell_stop(&mut self, uid: u32) {
+    fn tell_stop(&mut self, uid: u32) {
         let Some(monster) = self.monsters.get(&uid) else {
             return;
         };
