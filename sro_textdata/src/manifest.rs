@@ -2,8 +2,10 @@
 //! a data folder, written by `tools/data_manifest` to `manifest.json` **next
 //! to** the folder (never inside it, so that the manifest does not list
 //! itself). The server checks its textdata against it before it starts and
-//! refuses to start when they differ; one scan here keeps the tool and the
-//! server on the same hash.
+//! refuses to start when a listed file is missing or changed; one scan here
+//! keeps the tool and the server on the same hash. Names beginning with `.`
+//! are no data (`.DS_Store`, which Finder leaves in every folder it opens):
+//! the scan skips them, so opening the folder does not stop the server.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -45,11 +47,18 @@ fn hash_file(path: &Path) -> io::Result<String> {
     Ok(hex(&hasher.finalize()))
 }
 
-/// Every file under `dir`, keyed by its path relative to `dir` with `/`.
+/// Every file under `dir`, keyed by its path relative to `dir` with `/`;
+/// names beginning with `.` (files and folders) are left out.
 pub fn scan(dir: &Path) -> io::Result<BTreeMap<String, FileEntry>> {
     fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, FileEntry>) -> io::Result<()> {
         for entry in std::fs::read_dir(dir)? {
             let path = entry?.path();
+            if path
+                .file_name()
+                .is_some_and(|n| n.as_encoded_bytes().starts_with(b"."))
+            {
+                continue;
+            }
             let kind = std::fs::symlink_metadata(&path)?.file_type();
             if kind.is_dir() {
                 walk(root, &path, out)?;
@@ -86,7 +95,7 @@ pub fn path(dir: &Path) -> io::Result<PathBuf> {
     Ok(parent.join("manifest.json"))
 }
 
-/// What differs between the manifest and the folder, one line per file.
+/// The files of the manifest that are missing or changed, one line per file.
 pub fn differences(
     expected: &BTreeMap<String, FileEntry>,
     found: &BTreeMap<String, FileEntry>,
@@ -103,9 +112,6 @@ pub fn differences(
             )),
             Some(_) => {}
         }
-    }
-    for path in found.keys().filter(|p| !expected.contains_key(*p)) {
-        out.push(format!("{path}: not in the manifest"));
     }
     out
 }
@@ -131,8 +137,12 @@ pub struct Check {
     /// `manifest=` field of the data stamp (`scripts/stamp.py`).
     pub stamp: String,
     pub files: usize,
-    /// One line per file that differs; empty when the folder matches.
+    /// One line per listed file that is missing or changed; empty when the
+    /// folder matches.
     pub differences: Vec<String>,
+    /// The files the manifest does not list. The server does not load them,
+    /// so they are worth a warning, not a refusal.
+    pub extra: Vec<String>,
 }
 
 /// `dir` against the manifest next to it; `None` when there is none.
@@ -150,6 +160,11 @@ pub fn check(dir: &Path) -> Result<Option<Check>, String> {
         stamp: hex(&Sha256::digest(&text))[..8].to_string(),
         files: found.len(),
         differences: differences(&manifest.files, &found),
+        extra: found
+            .keys()
+            .filter(|p| !manifest.files.contains_key(*p))
+            .cloned()
+            .collect(),
     }))
 }
 
@@ -192,17 +207,35 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_and_an_extra_file_are_named() {
+    fn a_missing_file_differs_and_an_extra_one_is_only_listed() {
         let (root, data) = folder("extra");
         write(&data, "").unwrap();
         std::fs::remove_file(data.join("a.txt")).unwrap();
         std::fs::write(data.join("c.txt"), "x").unwrap();
-        let named = check(&data).unwrap().unwrap().differences;
-        assert_eq!(named.len(), 2);
-        assert!(named
-            .iter()
-            .any(|l| l.starts_with("a.txt") && l.ends_with("missing")));
-        assert!(named.iter().any(|l| l == "c.txt: not in the manifest"));
+        let check = check(&data).unwrap().unwrap();
+        assert_eq!(check.differences.len(), 1, "{:?}", check.differences);
+        assert!(
+            check.differences[0].starts_with("a.txt") && check.differences[0].ends_with("missing")
+        );
+        assert_eq!(check.extra, ["c.txt"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn names_beginning_with_a_dot_are_neither_written_nor_checked() {
+        let (root, data) = folder("dot");
+        std::fs::write(data.join(".DS_Store"), "finder").unwrap();
+        let (_, written) = write(&data, "").unwrap();
+        assert!(!written.files.contains_key(".DS_Store"));
+        std::fs::write(data.join(".DS_Store"), "finder again").unwrap();
+        std::fs::create_dir(data.join(".Trashes")).unwrap();
+        std::fs::write(data.join(".Trashes/x"), "x").unwrap();
+        std::fs::write(data.join("sub/.DS_Store"), "finder").unwrap();
+        let check = check(&data).unwrap().unwrap();
+        assert_eq!(
+            (check.files, check.differences.len(), check.extra.len()),
+            (2, 0, 0)
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

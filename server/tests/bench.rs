@@ -362,8 +362,8 @@ fn the_log_names_the_world_seed() {
 }
 
 /// Without a manifest next to its textdata the server starts and says the data
-/// are unchecked; with one that a file no longer matches it refuses to start,
-/// naming the file (C-BESCHLUSS E-06).
+/// are unchecked; with one that a listed file no longer matches it refuses to
+/// start, naming the file (C-BESCHLUSS E-06), while an unlisted file only warns.
 #[test]
 fn a_textdata_file_the_manifest_does_not_match_ends_the_server() {
     let fixture = fixture_file("no-manifest", &bench_fixture());
@@ -379,10 +379,16 @@ fn a_textdata_file_the_manifest_does_not_match_ends_the_server() {
     let textdata = root.join("textdata");
     std::fs::create_dir_all(&textdata).unwrap();
     std::fs::write(textdata.join("leveldata.txt"), "10\t23500\t9\r\n").unwrap();
+    std::fs::write(textdata.join(".DS_Store"), "finder").unwrap();
     sro_textdata::manifest::write(&textdata, "").unwrap();
+    std::fs::write(textdata.join(".DS_Store"), "finder again").unwrap();
+    std::fs::write(textdata.join("extra.txt"), "x").unwrap();
     std::fs::write(textdata.join("leveldata.txt"), "10\t23501\t9\r\n").unwrap();
     let stderr = ended_in("changed", &bench_fixture(), Some(&textdata), &[]);
     assert!(stderr.contains("leveldata.txt: expected "), "{stderr}");
+    // An unlisted file only warns, and Finder's `.DS_Store` is no data at all.
+    assert!(stderr.contains("/extra.txt: not loaded"), "{stderr}");
+    assert!(!stderr.contains(".DS_Store"), "{stderr}");
     let _ = std::fs::remove_dir_all(root);
 }
 
