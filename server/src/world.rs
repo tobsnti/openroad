@@ -909,6 +909,12 @@ impl World {
         self.saving.erase_character(account, character);
     }
 
+    /// The id of the character of that name, in the game or not. Capitals make
+    /// no other name, and one that is deleted has its name until it is erased.
+    pub(crate) fn character_named(&self, name: &str) -> Option<u32> {
+        self.saving.character_named(name)
+    }
+
     /// Whether the client of `session` was sent the storage of its account. For
     /// the operations on it.
     pub(crate) fn storage_sent(&self, session: SessionId) -> bool {

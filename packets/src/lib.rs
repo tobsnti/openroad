@@ -768,21 +768,29 @@ packets! {
     0x70EA => GameGuideFlagRequest { c2s, rate: Action },
     0xB0E6 => JobNpcResponse { s2c },
 
-    // Mail/memo + consignment "avatar market" (see agent/mail.rs,
+    // Consignment "avatar market" (see agent/consignment.rs,
     // docs/net-mail-consignment-0x7309.md). Spec-derived: no packet_dump exists
     // for any of these yet. 0xB509's records are variable-length and their width
     // depends on the client's itemdata, so its list stays raw behind a
     // resolver-taking accessor.
     //
-    // Three siblings stay unwired because their bodies are entirely unverified —
-    // the mail/memo send RESPONSE, and the consignment register/unregister
-    // REQUESTS. Wiring them needs packet_dump/0xb309.log, 0x7508.log and
-    // 0x7509.log respectively.
+    // Two siblings stay unwired because their bodies are entirely unverified —
+    // the consignment register/unregister REQUESTS. Wiring them needs
+    // packet_dump/0x7508.log and 0x7509.log respectively.
     0x750E => ConsignmentListRequest { c2s, rate: Action },
     0xB50E => ConsignmentListResponse { s2c },
     0xB508 => ConsignmentRegisterResponse { s2c },
     0xB509 => ConsignmentUnregisterResponse { s2c },
-    0x7309 => MailSendRequest { c2s, rate: Rare },
+
+    // Letters (agent/letter.rs). Of a new one tells 0x3B07, by the friends.
+    0x730B => LetterListRequest { c2s, rate: Rare },
+    0xB30B => LetterListResponse { s2c },
+    0x7308 => LetterReadRequest { c2s, rate: Rare },
+    0xB308 => LetterReadResponse { s2c },
+    0x730A => LetterDeleteRequest { c2s, rate: Rare },
+    0xB30A => LetterDeleteResponse { s2c },
+    0x7309 => LetterSendRequest { c2s, rate: Rare },
+    0xB309 => LetterSendResponse { s2c },
 
     // Friends (agent/friend.rs). The question itself, 0x7302, travels both ways
     // and is in the sections below.

@@ -79,7 +79,9 @@ impl FriendRoster {
                     }
                 }
             }
-            FriendUpdate::Other { .. } => {}
+            FriendUpdate::Letter { .. }
+            | FriendUpdate::UnreadLetters { .. }
+            | FriendUpdate::Other { .. } => {}
         }
     }
 
@@ -127,7 +129,9 @@ pub fn on_friend_update(
                 };
                 (if *is_offline { LEFT } else { CAME }, friend.name.clone())
             }
-            FriendUpdate::Removed { .. } => continue,
+            FriendUpdate::Removed { .. }
+            | FriendUpdate::Letter { .. }
+            | FriendUpdate::UnreadLetters { .. } => continue,
             FriendUpdate::Other { kind } => {
                 warn!("friend: 0x3B07 of kind {kind}, which nothing here reads");
                 continue;

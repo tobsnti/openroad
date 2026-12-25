@@ -211,7 +211,7 @@ fn what_changes_hands_is_in_the_item_log() {
 }
 
 /// A character that is added is in the lobby and in the store, with an id and
-/// serial numbers of its own.
+/// serial numbers of its own, and is found by its name like the others.
 #[test]
 fn a_character_is_added_to_an_account() {
     let ada = character("Ada", 969.0, 1419.0);
@@ -224,6 +224,8 @@ fn a_character_is_added_to_an_account() {
     world.act(|world| world.add_character(session, cleo));
     let listed: Vec<Character> = world.characters(session).cloned().collect();
     assert_eq!((listed[1].id, listed[1].bag[0].serial), (2, 1));
+    let named = ["ada", "CLEO", "Bela"].map(|name| world.character_named(name));
+    assert_eq!(named, [Some(1), Some(2), None]);
     assert_eq!(world.take_store().characters(ADA).unwrap(), listed);
 }
 
@@ -248,6 +250,7 @@ fn a_character_is_erased() {
     let ada = disk.ada();
     world.act(|world| world.erase_character(ADA, &ada));
     assert_eq!(world.state::<Erased>().0, [1]);
+    assert_eq!(world.character_named("Ada"), None);
     assert_eq!(disk.work_off(&mut world), 1);
     for table in [&tables::CHARACTERS, &tables::ITEMS, &tables::MASTERIES] {
         let left = disk.0.read(table, &[]).unwrap();

@@ -267,6 +267,10 @@ that is left the store refuses the change set, and the server ends
 function is true for its `id`, as it is for the master of a guild
 (`server/src/features/guild/leave.rs`).
 
+A character need not be in the game to be found by its name: `World::character_named` gives its
+`id` until it is erased. The lobby goes by it, so that no name is given twice
+(`server/src/features/lobby/creation.rs`).
+
 ## When a monster is hurt or killed
 
 A module that has something to do then registers a function.
