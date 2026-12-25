@@ -113,6 +113,11 @@ impl MonsterRef {
         self.rarity & 0xf0 == PARTY
     }
 
+    /// Whether it is a unique monster, which the bosses of rarity 8 are not.
+    pub(crate) fn is_unique(&self) -> bool {
+        self.rarity & 0xf == 3
+    }
+
     /// This ordinary monster with `rarity`. That gives it more HP
     /// ([`hp_factor`]) and makes a champion (1) 1.5 times, a giant (4) 3 times
     /// and an elite (6) 1.7 times as large and as fast [F OpenVSRO, e404152d5].
@@ -654,9 +659,12 @@ impl RefData {
         Ok(())
     }
 
-    /// What the tables of [`NEST_FILES`], in that order, say of those rows.
+    /// What the tables of [`NEST_FILES`], in that order, say of those rows. The
+    /// rows of the monsters come before ([`RefData::add_characters`]).
     pub fn add_nests(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
-        nest::describe(&mut self.nests, tables)
+        let monsters = &self.monsters;
+        let unique = |id| monsters.get(&id).is_some_and(MonsterRef::is_unique);
+        nest::describe(&mut self.nests, tables, unique)
     }
 
     /// What monsters drop, from the exported tables: `text` gives the text of a

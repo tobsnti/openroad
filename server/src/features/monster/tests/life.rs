@@ -23,7 +23,7 @@ fn nests(n: u32, tell: fn(&mut Nest)) -> World {
     empty_shard(refdata, |_| {}, vec![])
 }
 
-fn die(world: &mut World, uid: u32) {
+pub(super) fn die(world: &mut World, uid: u32) {
     world.monster_mut(uid).unwrap().hp = 0;
     world.killed(0, uid);
 }
