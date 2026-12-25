@@ -6,7 +6,9 @@ use std::path::Path;
 use fastrand::Rng;
 
 use super::super::roll::loot;
+use crate::features::testing::gold::add_piles;
 use crate::features::testing::row;
+use crate::placed::Dropped;
 use crate::refdata::RefData;
 
 /// MOB_CH_TIGERWOMAN_L3, whose ref id the monster of [`data`] has too.
@@ -85,6 +87,33 @@ fn a_monster_drops_rounds_by_its_rarity() {
         let fallen = fallen(&data("MOB", rarity, &tables), 1, 20);
         assert_eq!(fallen, BTreeMap::from([(4, each), (5, each)]), "{rarity}");
     }
+}
+
+/// A pill for one try in 20: a party monster tries nine times where another
+/// does once, and a giant one 36 times in each of its five rounds. Its gold is
+/// nine times that of an ordinary monster.
+#[test]
+fn a_party_monster_drops_more() {
+    let pill = only(1, "0.05", 14);
+    let tables = [CLASSES, ("refdropclasssel_cure.tsv", pill.as_str())];
+    let pills = |rarity| fallen(&data("MOB", rarity, &tables), 2000, 20)[&5];
+    for (rarity, about) in [("0", 100), ("16", 740), ("20", 8422)] {
+        let pills = pills(rarity);
+        assert!(pills.abs_diff(about) < 50 + about / 50, "{rarity}: {pills}");
+    }
+    let gold = |rarity| {
+        let mut data = data("MOB", rarity, &[]);
+        add_piles(&mut data);
+        data.add_level_gold("20\t28\t59\r\n");
+        let monster = data.monster(MOB).unwrap();
+        let found = |seed| loot(&data, Rng::with_seed(seed), MOB, &monster, 20);
+        let piles = (0..100).flat_map(found).map(|what| match what {
+            Dropped::Gold { amount, .. } => amount,
+            Dropped::Item(item) => panic!("{item:?}"),
+        });
+        piles.sum::<u32>()
+    };
+    assert_eq!(gold("16"), 9 * gold("0"));
 }
 
 /// Class 9 is certain, but its items are above the monster's level: for the

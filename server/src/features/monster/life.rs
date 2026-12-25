@@ -7,19 +7,20 @@
 //! each time, so a unique monster comes back somewhere else. All of this is
 //! [F OpenVSRO, e404152d5]; 14 of 17 returns in the captures fit it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f32::consts::TAU;
 
 use fastrand::Rng;
 use packets::region::is_dungeon;
 
+use crate::features::combat::api as combat;
 use crate::nest::{Nest, Tactics};
-use crate::refdata::MonsterRef;
+use crate::refdata::{MonsterRef, PARTY};
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
-use crate::walk::{in_region, in_world, Point};
+use crate::walk::{distance, in_region, in_world, Point};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -41,6 +42,8 @@ struct Nests {
     hives: HashMap<u32, Vec<usize>>,
     /// The bodies to take away, by the step.
     bodies: BTreeMap<u64, Vec<u32>>,
+    /// Those where a party killed since their last party monster.
+    hunted: HashSet<usize>,
 }
 
 /// A dead monster's body lies 5 s, then it is taken away (0x3016), as on the
@@ -52,6 +55,9 @@ const BODY_STEPS: u64 = 150;
 const CHAMPION: u8 = 1;
 const UNIQUE: u8 = 3;
 const GIANT: u8 = 4;
+
+/// How far the members of a party may be from their best to kill together.
+const TOGETHER: f32 = 1000.0;
 
 /// The world starts: each nest of monsters gets its first one, but of a limited
 /// hive's only as many as it may have, drawn by lot. The original fills those
@@ -83,11 +89,35 @@ fn settle(world: &mut World) {
     }
 }
 
-/// Monster `uid` died this step: its body lies for a while.
+/// Monster `uid` died this step: its body lies for a while, and its nest
+/// remembers it if a party killed it.
 fn fell(world: &mut World, uid: u32) {
     let gone = world.steps() + BODY_STEPS;
-    let bodies = &mut world.state_mut::<Nests>().bodies;
-    bodies.entry(gone).or_default().push(uid);
+    let nest = world.monster(uid).and_then(|m| m.nest);
+    let hunted = nest.filter(|_| killed_together(world, uid));
+    let nests = world.state_mut::<Nests>();
+    nests.bodies.entry(gone).or_default().push(uid);
+    nests.hunted.extend(hunted);
+}
+
+/// Whether a party that shares its EXP helped to kill monster `uid`, with two
+/// or more of its members alive and at most [`TOGETHER`] from the character
+/// that did the most [F OpenVSRO, e404152d5].
+fn killed_together(world: &World, uid: u32) -> bool {
+    let Some(monster) = world.monster(uid) else {
+        return false;
+    };
+    let groups = combat::groups(world, &monster.hurt_by);
+    let Some(killer) = groups.first().and_then(|group| world.player(group.best)) else {
+        return false;
+    };
+    let at = killer.character.position;
+    let near = |uid: &u32| {
+        let hunter = world.player(*uid).filter(|p| !p.dead);
+        hunter.is_some_and(|p| distance(p.character.position, at) <= TOGETHER)
+    };
+    let mut parties = groups.iter().map(|group| world.hunters(group.best));
+    parties.any(|hunters| hunters.iter().filter(|uid| near(uid)).count() > 1)
 }
 
 /// Each step: the bodies whose time is up are taken away from the clients that
@@ -136,7 +166,8 @@ fn hatch(world: &mut World, at: usize) {
         let row = world.refdata().monster(nest.ref_id);
         let row = row.expect("only a nest of monsters waits");
         let up = place(&nest, row.rarity == UNIQUE, world.chance());
-        let (data, tactics) = next(&nest, row, world.chance());
+        let party = party_comes(world, at);
+        let (data, tactics) = next(&nest, row, party, world.chance());
         let uid = world.place_monster(nest.ref_id, up).expect("it has a row");
         let monster = world.monster_mut(uid).expect("it was just placed");
         (monster.home, monster.nest) = (nest.position, Some(at));
@@ -174,19 +205,40 @@ fn wait(world: &mut World, at: usize) {
     nests.due.entry(due).or_default().push(at);
 }
 
+/// Whether the next monster of nest `at` is to be a party monster. After a party
+/// killed there each has a chance of 50 in 101, until one was. A quest's own
+/// monsters never are [F OpenVSRO, e404152d5].
+fn party_comes(world: &mut World, at: usize) -> bool {
+    let refdata = world.refdata();
+    let quest = refdata.is_quest_monster(refdata.nests[at].ref_id);
+    let hunted = !quest && world.state::<Nests>().hunted.contains(&at);
+    let comes = hunted && world.chance().u32(..101) < 50;
+    if comes {
+        world.state_mut::<Nests>().hunted.remove(&at);
+    }
+    comes
+}
+
 /// What comes up in `nest`, whose monsters are by their row what `row` says, and
 /// how it behaves. In place of an ordinary one it is a champion or a giant as
 /// often as the nest says; 15 of 101 of these are giants, but none up to level
-/// 10 [F OpenVSRO, e404152d5].
-fn next(nest: &Nest, row: MonsterRef, chance: &mut Rng) -> (MonsterRef, Tactics) {
-    match nest.champions {
-        Some((share, theirs)) if row.rarity == 0 && chance.u32(..101) < share => {
-            let giant = chance.u32(..101) < 15 && row.level > 10;
-            let rarity = if giant { GIANT } else { CHAMPION };
-            (row.of_rarity(rarity), theirs)
-        }
-        _ => (row, nest.tactics),
+/// 10. For a `party` it is a party monster besides, but only from level 10, a
+/// champion from 20 and a giant from 30 [F OpenVSRO, e404152d5].
+fn next(nest: &Nest, row: MonsterRef, party: bool, chance: &mut Rng) -> (MonsterRef, Tactics) {
+    if row.rarity != 0 {
+        return (row, nest.tactics);
     }
+    let (class, from, tactics) = match nest.champions {
+        Some((share, theirs)) if chance.u32(..101) < share => {
+            match chance.u32(..101) < 15 && row.level > 10 {
+                true => (GIANT, 30, theirs),
+                false => (CHAMPION, 20, theirs),
+            }
+        }
+        _ => (0, 10, nest.tactics),
+    };
+    let party = if party && row.level >= from { PARTY } else { 0 };
+    (row.of_rarity(class | party), tactics)
 }
 
 /// Where a monster of `nest` comes up: in any direction, at 70 % in the outer
@@ -225,8 +277,9 @@ fn place(nest: &Nest, unique: bool, chance: &mut Rng) -> Position {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
-    use crate::walk::distance;
 
     /// A nest at the western edge of its region.
     fn nest() -> Nest {
@@ -287,7 +340,7 @@ mod tests {
             };
             let mut of = [0_u32; 7];
             for _ in 0..101_000 {
-                let (data, tactics) = next(&nest, row, &mut chance);
+                let (data, tactics) = next(&nest, row, false, &mut chance);
                 assert_eq!(tactics.aggressive, data.rarity != rarity);
                 of[usize::from(data.rarity)] += 1;
             }
@@ -299,5 +352,30 @@ mod tests {
         let [_, champions, _, _, giants, ..] = come(0, 10);
         assert!(champions.abs_diff(10_000) < 400, "{champions}");
         assert_eq!((giants, come(6, 60)[6]), (0, 101_000));
+    }
+
+    /// Where a party monster is to come up, an ordinary one is it from level 10,
+    /// a champion from 20 and a giant from 30. An elite stays what it is.
+    #[test]
+    fn a_party_monster_has_the_level_for_its_class() {
+        let mut chance = Rng::with_seed(19);
+        let mut come = |share, rarity, level| {
+            let nest = Nest {
+                champions: Some((share, Tactics::default())),
+                ..nest()
+            };
+            let row = MonsterRef {
+                rarity,
+                level,
+                ..MonsterRef::default()
+            };
+            let up = (0..500).map(|_| next(&nest, row, true, &mut chance).0.rarity);
+            Vec::from_iter(BTreeSet::from_iter(up))
+        };
+        assert_eq!([come(0, 0, 9), come(0, 0, 10)], [[0], [0x10]]);
+        assert_eq!([come(101, 0, 19), come(101, 0, 20)], [[1, 4], [4, 0x11]]);
+        assert_eq!(come(101, 0, 29), [4, 0x11]);
+        assert_eq!(come(101, 0, 30), [0x11, 0x14]);
+        assert_eq!(come(101, 6, 60), [6]);
     }
 }

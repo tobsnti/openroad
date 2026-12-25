@@ -3,10 +3,13 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
-use crate::features::testing::empty_shard;
-use crate::features::testing::fight::arena;
+use packets::agent::party::PartySetup;
+
+use crate::features::combat::api::kill;
+use crate::features::testing::fight::{arena, MANGNYANG};
+use crate::features::testing::{character, empty_shard, found_party, row, shard, teleport};
 use crate::nest::{Nest, Tactics};
-use crate::world::World;
+use crate::world::{SessionId, World};
 
 /// The steps from one monster of a nest to its next: its 8 to 12 s and up to a
 /// second more.
@@ -102,5 +105,56 @@ fn a_champion_comes_up_with_numbers_of_its_own() {
         assert!(champion.tactics.aggressive);
         die(&mut world, uid);
         counts(&mut world, 150 + DELAY.end());
+    }
+}
+
+/// Hero and Rin are in a party with `setup`. Rin does `then`, and Hero kills a
+/// monster of level 10 called `name` in its nest. The rarity and the HP of the
+/// next twelve that come up there and die of nothing.
+fn after_a_party(name: &str, setup: u8, then: fn(&mut World, SessionId, u32)) -> Vec<(u8, u32)> {
+    let mut refdata = arena(MANGNYANG);
+    let kind = [(1, "1933"), (2, name), (9, "1"), (10, "2"), (11, "1")];
+    let values = [(12, "1"), (46, "8"), (47, "22"), (57, "10"), (59, "54")];
+    let monster = row(105, &[kind, values].concat());
+    refdata.add_characters(&monster).unwrap();
+    let cast = ["Hero", "Rin"].map(|name| character(name, 969.0, 1419.0));
+    let (mut world, cast) = shard(refdata, |_| {}, cast.into());
+    found_party(&mut world, &cast, setup);
+    then(&mut world, cast[1].0, cast[1].1);
+    let (first, _) = world.monsters().next().unwrap();
+    world.monster_mut(first).unwrap().hurt(cast[0].1, 54);
+    die(&mut world, first);
+    let next = |_| {
+        counts(&mut world, 150 + DELAY.end());
+        let (uid, monster) = world.monsters().next().unwrap();
+        let shown = (monster.data.rarity, monster.hp);
+        die(&mut world, uid);
+        shown
+    };
+    (0..12).map(next).collect()
+}
+
+/// Where one of a party that shares its EXP killed with another near, one party
+/// monster comes up, sooner or later, with ten times the HP. None does for a
+/// party that does not share, for one whose other member is dead or 1048 units
+/// away, or in place of a quest's own monster.
+#[test]
+fn a_party_monster_comes_up_where_a_party_killed() {
+    let near = |_: &mut World, _, _| {};
+    let far = |world: &mut World, session, _| {
+        teleport(world, session, 1900.0, 1900.0);
+    };
+    let dead = |world: &mut World, _, uid| assert!(kill(world, uid));
+    let shares = PartySetup::EXP_SHARED;
+    let mut come = after_a_party("MOB", shares, near);
+    come.retain(|shown| *shown != (0, 54));
+    assert_eq!(come, [(0x10, 540)]);
+    for ordinary in [
+        after_a_party("MOB", 0, near),
+        after_a_party("MOB", shares, far),
+        after_a_party("MOB", shares, dead),
+        after_a_party("MOB_QT_01", shares, near),
+    ] {
+        assert_eq!(ordinary, [(0, 54); 12]);
     }
 }

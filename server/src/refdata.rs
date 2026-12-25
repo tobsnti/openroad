@@ -73,7 +73,8 @@ pub struct CharacterRef {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MonsterRef {
     pub max_hp: u32,
-    /// Its class in the low four bits, 0 for an ordinary monster.
+    /// Its class in the low four bits, 0 for an ordinary monster, and
+    /// [`PARTY`] with a party monster.
     pub rarity: u8,
     /// Its level, 0 for a row without.
     pub level: u8,
@@ -99,7 +100,15 @@ pub struct MonsterRef {
     pub critical: i32,
 }
 
+/// What a party monster's rarity has besides its class.
+pub const PARTY: u8 = 0x10;
+
 impl MonsterRef {
+    /// Whether it is one of those that come up where parties hunt.
+    pub(crate) fn is_party_monster(&self) -> bool {
+        self.rarity & 0xf0 == PARTY
+    }
+
     /// This ordinary monster with `rarity`. That gives it more HP
     /// ([`hp_factor`]) and makes a champion (1) 1.5 times, a giant (4) 3 times
     /// and an elite (6) 1.7 times as large and as fast [F OpenVSRO, e404152d5].
@@ -387,6 +396,13 @@ impl RefData {
         Some(self.row(ref_id)?.code_name().as_str())
     }
 
+    /// Whether the monster `ref_id` belongs to a quest, by its name. Of the
+    /// user's monsters with a nest these are the ones of TypeID4 4.
+    pub fn is_quest_monster(&self, ref_id: u32) -> bool {
+        let name = self.code_name(ref_id);
+        name.is_some_and(|name| name.contains("_QT_"))
+    }
+
     /// The country of characterdata row `ref_id`: 0 China, 1 Europe.
     pub fn country(&self, ref_id: u32) -> Option<u8> {
         self.row(ref_id)?.country()?.try_into().ok()
@@ -515,15 +531,21 @@ impl RefData {
         attack(i32::try_from(id).ok()?, row, reach)
     }
 
-    /// What the monster model `ref_id` attacks with: its own skills that are
-    /// attacks, but for those it casts when it appears or dies, in the order
-    /// of its row.
-    pub fn monster_attacks(&self, ref_id: u32) -> Vec<AttackSkill> {
+    /// What a monster of model `ref_id` and of `class`, the low four bits of its
+    /// rarity, attacks with: its own skills that are attacks, in the order of its
+    /// row, but for those it casts when it appears or dies and those for other
+    /// classes. `'mscc'` has a bit for each class that may use the skill
+    /// [F OpenVSRO, e404152d5].
+    pub fn monster_attacks(&self, ref_id: u32, class: u8) -> Vec<AttackSkill> {
         let own = self.row(ref_id).into_iter();
         let own = own.flat_map(|row| row.default_skills());
         let chosen = |id: &u32| {
             let row = self.skill(*id);
-            row.is_some_and(|row| !matches!(row.ai_type(), b'S' | b'D'))
+            row.is_some_and(|row| {
+                let classes = row.param_after("mscc");
+                !matches!(row.ai_type(), b'S' | b'D')
+                    && classes.is_none_or(|classes| (classes >> class) & 1 == 1)
+            })
         };
         let own = own.filter(chosen);
         own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()))

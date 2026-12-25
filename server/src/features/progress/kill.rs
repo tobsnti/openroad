@@ -37,12 +37,15 @@ fn killed(world: &mut World, uid: u32) {
     let mut gains = Vec::new();
     for group in groups {
         let share = (group.damage.min(data.max_hp) as f32 / data.max_hp as f32).clamp(1e-6, 1.0);
-        for (gainer, factor) in party::who_gains(world, group.best, at) {
+        let gainers = party::who_gains(world, group.best, at);
+        let reached = reached(world, &data, &gainers);
+        for (gainer, factor) in gainers {
             let Some(c) = world.player(gainer).map(|p| &p.character) else {
                 continue;
             };
             let mob_exp = world.refdata().levels().mob_exp(c.level).unwrap_or(0);
             let (exp, sp_exp) = exp_and_sp(&data, share, c.level, &c.masteries, mob_exp);
+            let factor = factor * reached;
             gains.push((gainer, times(exp, factor), times(sp_exp, factor)));
         }
     }
@@ -52,6 +55,18 @@ fn killed(world: &mut World, uid: u32) {
             combat::engage(world, gainer);
         }
         gain(world, gainer, uid, exp, sp_exp);
+    }
+}
+
+/// What is left of the gain of `gainers`, who gain as one: half for a party
+/// monster below their mean level, a whole number [F OpenVSRO, e404152d5].
+fn reached(world: &World, monster: &MonsterRef, gainers: &[(u32, f32)]) -> f32 {
+    let players = gainers.iter().filter_map(|(uid, _)| world.player(*uid));
+    let levels: Vec<u32> = players.map(|p| p.character.level.into()).collect();
+    let mean = levels.iter().sum::<u32>() / levels.len().max(1) as u32;
+    match monster.is_party_monster() && u32::from(monster.level) < mean {
+        true => 0.5,
+        false => 1.0,
     }
 }
 
@@ -83,7 +98,7 @@ fn exp_and_sp(
     masteries: &[(u32, u8)],
     mob_exp: u32,
 ) -> (u32, u32) {
-    let rarity = rarity_factor(monster.rarity);
+    let rarity = rarity_factor(monster);
     let (below, above) = level_factors(level, monster.level);
     let (for_exp, for_sp) = mastery_factors(level, masteries);
     let share = f64::from(share);
@@ -103,18 +118,22 @@ fn exp_and_sp(
     ((exp as u32).max(1), sp_exp)
 }
 
-/// The factor of a monster's rarity, its low four bits: a champion gives
-/// twice, a giant 15 times, a unique as a normal monster. A party monster
-/// (high bits 1) gives 7.5 times and half below the character's level; this
-/// server places none.
-fn rarity_factor(rarity: u8) -> f32 {
-    match rarity & 0xf {
+/// The factor of a monster's rarity: a champion gives twice, a giant 15 times,
+/// a unique as a normal monster, and a party monster 7.5 times what its class
+/// does.
+fn rarity_factor(monster: &MonsterRef) -> f32 {
+    let class = match monster.rarity & 0xf {
         1 => 2.0,
         4 => 15.0,
         5 => 60.0,
         6 => 4.0,
         7 => 30.0,
         _ => 1.0,
+    };
+    if monster.is_party_monster() {
+        7.5 * class
+    } else {
+        class
     }
 }
 

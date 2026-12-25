@@ -97,7 +97,7 @@ fn a_monsters_blow_costs_exp_and_a_level() {
     let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
     let (s, hero) = cast[0];
     let mob = world.monsters().next().unwrap().0;
-    let bite = world.refdata().monster_attacks(1933)[0];
+    let bite = world.refdata().monster_attacks(1933, 0)[0];
     strike(&mut world, mob, hero, bite);
     let seen = frames(&mut world, s);
     let codes = [
