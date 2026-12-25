@@ -316,6 +316,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "This purchase cannot complete due to insufficient silks.",
     },
     ErrorRow {
+        code: 0x1888,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_THERE_IS_NO_ITEM_TO_REPAIR",
+        fallback: "No item needs repairing.",
+    },
+    ErrorRow {
         code: 0x1889,
         shown: Shown::Line,
         key: "UIIT_SKILL_USE_FAIL_CHAR_DEAD",
