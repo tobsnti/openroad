@@ -36,7 +36,7 @@ use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::{AudioOptions, GameOptions};
-use crate::plugins::textdata::{ClientEffectSounds, ClientItemData};
+use crate::plugins::textdata::{ClientEffectSounds, ClientItemData, Tables};
 
 use packets::agent::prelude::{EntityEquip, EntityLevelUp, ItemRepairResponse};
 
@@ -260,10 +260,11 @@ fn play_window_sounds(
     opened: Query<(), Added<crate::plugins::hud::game_window::WindowAnchor>>,
     mut closed: RemovedComponents<crate::plugins::hud::game_window::WindowAnchor>,
     options: Res<GameOptions>,
-    sounds: Option<Res<ClientEffectSounds>>,
+    tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let sounds = tables.as_deref().map(|t| &t.effect_sounds);
     let Some(sounds) = sounds else {
         closed.clear();
         return;
@@ -272,7 +273,7 @@ fn play_window_sounds(
         play(
             &mut commands,
             &asset_server,
-            sounds.as_ref(),
+            sounds,
             &options.audio,
             &address(WINDOW_OPEN),
         );
@@ -281,7 +282,7 @@ fn play_window_sounds(
         play(
             &mut commands,
             &asset_server,
-            sounds.as_ref(),
+            sounds,
             &options.audio,
             &address(WINDOW_CLOSE),
         );
@@ -296,10 +297,11 @@ fn play_window_sounds(
 fn play_error_sound(
     mut reader: MessageReader<ShowToast>,
     options: Res<GameOptions>,
-    sounds: Option<Res<ClientEffectSounds>>,
+    tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let sounds = tables.as_deref().map(|t| &t.effect_sounds);
     let Some(sounds) = sounds else {
         reader.clear();
         return;
@@ -309,7 +311,7 @@ fn play_error_sound(
             play(
                 &mut commands,
                 &asset_server,
-                sounds.as_ref(),
+                sounds,
                 &options.audio,
                 &address(ERROR),
             );
@@ -333,10 +335,11 @@ fn play_level_up_sound(
     net: Res<NetworkEntities>,
     players: Query<(), With<Player>>,
     options: Res<GameOptions>,
-    sounds: Option<Res<ClientEffectSounds>>,
+    tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let sounds = tables.as_deref().map(|t| &t.effect_sounds);
     let Some(sounds) = sounds else {
         reader.clear();
         return;
@@ -346,16 +349,10 @@ fn play_level_up_sound(
         if !is_local {
             continue;
         }
-        let Some(addr) = levup_address(sounds.as_ref()) else {
+        let Some(addr) = levup_address(sounds) else {
             continue;
         };
-        play(
-            &mut commands,
-            &asset_server,
-            sounds.as_ref(),
-            &options.audio,
-            &addr,
-        );
+        play(&mut commands, &asset_server, sounds, &options.audio, &addr);
     }
 }
 
@@ -365,10 +362,11 @@ fn play_level_up_sound(
 fn play_repair_sound(
     mut reader: MessageReader<ItemRepairResponse>,
     options: Res<GameOptions>,
-    sounds: Option<Res<ClientEffectSounds>>,
+    tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let sounds = tables.as_deref().map(|t| &t.effect_sounds);
     let Some(sounds) = sounds else {
         reader.clear();
         return;
@@ -378,7 +376,7 @@ fn play_repair_sound(
             play(
                 &mut commands,
                 &asset_server,
-                sounds.as_ref(),
+                sounds,
                 &options.audio,
                 &address(REPAIR),
             );
@@ -432,10 +430,11 @@ fn play_equip_sound(
     players: Query<(), With<Player>>,
     items: Option<Res<ClientItemData>>,
     options: Res<GameOptions>,
-    sounds: Option<Res<ClientEffectSounds>>,
+    tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let sounds = tables.as_deref().map(|t| &t.effect_sounds);
     let (Some(sounds), Some(items)) = (sounds, items) else {
         reader.clear();
         return;
@@ -455,7 +454,7 @@ fn play_equip_sound(
         play(
             &mut commands,
             &asset_server,
-            sounds.as_ref(),
+            sounds,
             &options.audio,
             &address(EQUIP).with_events([Some(event1), None, None]),
         );

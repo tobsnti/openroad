@@ -35,7 +35,7 @@ use crate::plugins::hud::npc_dialog::model::{
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
 use crate::plugins::textdata::{
-    ClientCharacterData, ClientShops, ClientSpeechText, ClientTeleport, ClientUiStrings, Tables,
+    ClientCharacterData, ClientShops, ClientTeleport, ClientUiStrings, Tables,
 };
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -118,7 +118,6 @@ pub fn sync_dialog_window(
     )>,
     char_data: Res<ClientCharacterData>,
     tables: Res<Tables>,
-    speech: Res<ClientSpeechText>,
     ui_strings: Res<ClientUiStrings>,
     shops: Res<ClientShops>,
     teleport: Res<ClientTeleport>,
@@ -128,6 +127,7 @@ pub fn sync_dialog_window(
     primary_window: Query<&Window, With<PrimaryWindow>>,
     mut commands: Commands,
 ) {
+    let speech = &tables.speech_text;
     let npc_chat = &tables.npc_chat;
     if !state.is_changed() {
         return;

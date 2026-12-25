@@ -27,9 +27,7 @@ use crate::plugins::hud::quest::model::{
     quest_detail, quest_title, QuestJournal, QuestTab, QuestWindowState,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{
-    ClientQuestRewards, ClientQuestTable, ClientSpeechText, ClientUiStrings,
-};
+use crate::plugins::textdata::{ClientQuestTable, ClientUiStrings, Tables};
 
 /// Content size whose shell is exactly the MainPopup rect: `outer_size` adds
 /// 24 across and 52 down, so `364 x 356` frames to `388 x 408`.
@@ -140,13 +138,13 @@ pub fn quest_board_needs_refresh(
     state: Res<QuestWindowState>,
     journal: Res<QuestJournal>,
     table: Res<ClientQuestTable>,
-    speech: Res<ClientSpeechText>,
+    tables: Res<Tables>,
     added: Query<(), Added<QuestBoard>>,
 ) -> bool {
     state.is_changed()
         || journal.is_changed()
         || table.is_changed()
-        || speech.is_changed()
+        || tables.is_changed()
         || !added.is_empty()
 }
 
@@ -158,10 +156,11 @@ pub fn refresh_quest_board(
     state: Res<QuestWindowState>,
     journal: Res<QuestJournal>,
     table: Res<ClientQuestTable>,
-    speech: Res<ClientSpeechText>,
-    rewards: Res<ClientQuestRewards>,
+    tables: Res<Tables>,
     boards: Query<Entity, With<QuestBoard>>,
 ) {
+    let rewards = &tables.quest_rewards;
+    let speech = &tables.speech_text;
     let s = hud_scale();
     let table = table.table();
     let lookup = |key: &str| speech.get(key);

@@ -54,7 +54,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::art::art_path;
 use crate::plugins::hud::quest::model::{objective_line, quest_title, QuestJournal};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{ClientQuestTable, ClientSpeechText};
+use crate::plugins::textdata::{ClientQuestTable, Tables};
 use crate::scenes::SceneState;
 
 /// `media://` + the descriptor's own path, like every other `.2dt` consumer.
@@ -142,10 +142,11 @@ fn rebuild_quest_strip(
     dismissed: Res<DismissedQuests>,
     journal: Res<QuestJournal>,
     quests: Res<ClientQuestTable>,
-    speech: Res<ClientSpeechText>,
+    tables: Res<Tables>,
     strips: Query<Entity, With<QuestStrip>>,
     cameras: Query<Entity, With<Camera2d>>,
 ) {
+    let speech = &tables.speech_text;
     let changed = journal.is_changed() || dismissed.is_changed() || descriptors.is_changed();
     if !changed {
         return;

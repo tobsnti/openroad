@@ -57,7 +57,7 @@ use crate::plugins::skills::book::{self, LearnBlock, LearnReq, SkillBook, SkillG
 use crate::plugins::skills::status::{ActiveBuffs, Frozen, Stunned};
 use crate::plugins::textdata::{
     ClientLevelData, ClientMasteryData, ClientSkillData, ClientSkillGroups, ClientTextNames,
-    ClientUiStrings,
+    ClientUiStrings, Tables,
 };
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -1080,7 +1080,7 @@ pub fn refresh_skill_window(
     mut state: ResMut<SkillWindowState>,
     race: Res<SkillTreeRace>,
     masteries: Res<ClientMasteryData>,
-    skill_groups: Res<ClientSkillGroups>,
+    tables: Res<Tables>,
     skill_data: Res<ClientSkillData>,
     (names, ui_strings): (Res<ClientTextNames>, Res<ClientUiStrings>),
     index: Res<SkillGroupIndex>,
@@ -1093,6 +1093,7 @@ pub fn refresh_skill_window(
     mut header: SkillHeader,
     mut commands: Commands,
 ) {
+    let skill_groups = &tables.skill_groups;
     let Ok((board, area)) = boards.single() else {
         return;
     };

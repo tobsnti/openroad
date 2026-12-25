@@ -20,7 +20,7 @@
 //! What is deliberately *not* invented here: the day/night switch reuses the
 //! existing world clock (`environment::TimeOfDay`) through the same
 //! `sun_direction` the sky uses, so there is exactly one time source in the
-//! client; and the zone lookup reuses `ClientZoneSounds` with the same region
+//! client; and the zone lookup reuses `Tables::zone_sounds` with the same region
 //! gate as `zone_bgm`, so a sector crossing inside one zone does not restart
 //! the ambience.
 //!
@@ -38,7 +38,7 @@ use crate::plugins::hud::minimap::MinimapDungeonContext;
 use crate::plugins::map::terrain::REGION_SIZE;
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::ClientZoneSounds;
+use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::SceneState;
 
@@ -132,7 +132,7 @@ fn sector_local(sro: Vec3) -> (f32, f32) {
 /// Restarts the ambience when the player changes zone or the world clock
 /// crosses dawn/dusk.
 pub fn update_zone_ambience(
-    zone_sounds: Res<ClientZoneSounds>,
+    tables: Res<Tables>,
     origin: Res<WorldOrigin>,
     options: Res<GameOptions>,
     time_of_day: Res<TimeOfDay>,
@@ -144,6 +144,7 @@ pub fn update_zone_ambience(
     mut state: ResMut<ZoneAmbienceState>,
     mut commands: Commands,
 ) {
+    let zone_sounds = &tables.zone_sounds;
     let phase = phase_at(time_of_day.t);
     let located = match &dungeon {
         Some(ctx) => Some((ctx.region_id, None)),

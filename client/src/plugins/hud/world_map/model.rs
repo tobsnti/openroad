@@ -363,11 +363,12 @@ pub fn toggle_world_map(
     chat: Res<ChatState>,
     options: Res<GameOptions>,
     origin: Res<WorldOrigin>,
-    worldmap: Res<ClientWorldMap>,
+    tables: Res<Tables>,
     dungeon: Option<Res<MinimapDungeonContext>>,
     player: Query<&Transform, With<Player>>,
     mut state: ResMut<WorldMapState>,
 ) {
+    let worldmap = &tables.world_map;
     // Rebindable via the Key Map tab; M by default.
     let Some(key) = options.key_for(KEY_WORLD_MAP) else {
         return;

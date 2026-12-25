@@ -38,9 +38,7 @@ use crate::plugins::hud::modal_dialog::{
 };
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{
-    ClientItemData, ClientItemIndex, ClientQuestRewards, ClientUiStrings,
-};
+use crate::plugins::textdata::{ClientItemData, ClientItemIndex, ClientUiStrings, Tables};
 
 /// Root rect `568,293,379,250` — only the size is ours to use, since the
 /// dialog is centred on the scrim rather than placed at the authored origin
@@ -124,7 +122,7 @@ pub struct ConfirmRewardSlot(pub usize);
 pub fn sync_quest_reward_confirm(
     confirm: Res<QuestRewardConfirmState>,
     picker: Res<QuestRewardState>,
-    rewards: Res<ClientQuestRewards>,
+    tables: Res<Tables>,
     item_index: Res<ClientItemIndex>,
     item_data: Res<ClientItemData>,
     ui_strings: Res<ClientUiStrings>,
@@ -134,6 +132,7 @@ pub fn sync_quest_reward_confirm(
     open: Query<Entity, With<QuestRewardConfirmDialog>>,
     mut commands: Commands,
 ) {
+    let rewards = &tables.quest_rewards;
     if !confirm.is_changed() && !picker.is_changed() {
         return;
     }
@@ -326,10 +325,11 @@ pub fn sync_quest_reward_confirm(
 /// would be worse than not sending it.
 fn on_confirm(
     _: On<Activate>,
-    rewards: Res<ClientQuestRewards>,
+    tables: Res<Tables>,
     mut confirm: ResMut<QuestRewardConfirmState>,
     mut picker: ResMut<QuestRewardState>,
 ) {
+    let rewards = &tables.quest_rewards;
     let Some(quest) = picker.quest else {
         confirm.open = false;
         return;
