@@ -11,14 +11,16 @@
 //! `13,61,451,320`, which `community/ui.rs` spawns.
 
 use bevy::picking::events::PointerScroll;
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{ComputedNode, ScrollPosition};
+use bevy::ui::{ComputedNode, ScrollPosition, UiTransform};
+use bevy::ui_widgets::Button;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
-use crate::plugins::hud::community::guild::{blacksquare_ring, BLACKSQUARE_DIR};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// `GDR_FRIEND_FRAME:CIFFrame` (`:83`, Rect `6,6,440,308`) — the `frameg01_wnd_`
 /// skeleton, 16 px pieces.
@@ -27,8 +29,10 @@ const FRAME_PIECE: f32 = 16.0;
 const FRAME_DIR: &str = "media://interface/frame/frameg01_wnd_";
 
 /// `GDR_FRIEND_BLACKSQUARE:CIFStretchWnd` (`:44`, Rect `14,18,333,282`) — the
-/// list plate: flat black with six 4 px `com_blacksquare_` trim pieces.
+/// list plate: flat black with a 4 px `com_blacksquare_` trim.
 const LIST_PLATE_RECT: (f32, f32, f32, f32) = (14.0, 18.0, 333.0, 282.0);
+pub(super) const BLACKSQUARE_PIECE: f32 = 4.0;
+const BLACKSQUARE_DIR: &str = "media://interface/ifcommon/com_blacksquare_";
 
 /// `GDR_FRIEND_BG_01:CIFNormalTile` (`:64`, Rect `328,22,102,276`) — the
 /// command column's tiled fill, `com_bg_tile_b.ddj`.
@@ -80,10 +84,11 @@ const ROW_BAR_SELECTED_DIR: &str = "media://interface/ifcommon/com_bar01select_"
 const ROW_BAR_CAP: f32 = 4.0;
 
 /// `GDR_FRIEND_COMMAND_BUTTON_1..3:CIFButton` (`:224`, `:205`, `:186`) and the
-/// letter page's five, on `com_mid_button.ddj`, **88x24**.
+/// letter page's five, on `com_mid_button.ddj`, **88x24**, which has art for all
+/// four states.
 const COMMAND_X: f32 = 352.0;
 const COMMAND_BTN_SIZE: (f32, f32) = (88.0, 24.0);
-const COMMAND_BTN_DDJ: &str = "media://interface/ifcommon/com_mid_button.ddj";
+const COMMAND_BTN_ART: &str = "media://interface/ifcommon/com_mid_button";
 /// `FontColor=255,255,245,218` on all of them.
 const COMMAND_TEXT_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 
@@ -141,6 +146,42 @@ pub(super) fn caption(text: &str, font: &TextFont, color: Color, s: f32) -> impl
     )
 }
 
+/// A plain `CIFStatic` label.
+pub(super) fn label_static(
+    rect: (f32, f32, f32, f32),
+    text: String,
+    color: Color,
+    justify: Justify,
+    font: &TextFont,
+    s: f32,
+) -> impl Bundle {
+    (
+        Text::new(text),
+        font.clone(),
+        TextColor(color),
+        TextLayout::justify(justify),
+        abs_node(rect, s),
+        Pickable::IGNORE,
+    )
+}
+
+/// A name or a number that keeps to its one line.
+pub(super) fn value(
+    rect: (f32, f32, f32, f32),
+    text: String,
+    font: &TextFont,
+    s: f32,
+) -> impl Bundle {
+    (
+        Text::new(text),
+        font.clone(),
+        TextColor(VALUE_COLOR),
+        TextLayout::new(Justify::Left, LineBreak::NoWrap),
+        abs_node(rect, s),
+        Pickable::IGNORE,
+    )
+}
+
 /// Art laid out in tiles over `rect`, deaf to the pointer.
 pub(super) fn tiles(
     asset_server: &AssetServer,
@@ -171,16 +212,57 @@ pub(super) fn spawn_base(page: &mut ChildSpawnerCommands, asset_server: &AssetSe
         page.spawn(image(asset_server, (fx + x, fy + y, w, h), s, path));
     }
     page.spawn(tiles(asset_server, COMMAND_BG_RECT, s, BG_TILE_DDJ));
-    let (bx, by, bw, bh) = LIST_PLATE_RECT;
-    page.spawn((
+    spawn_list_plate(page, asset_server, s);
+}
+
+/// The trim of a `com_blacksquare_` plate over `rect`. The art has no pieces for
+/// the top and the bottom: they are the left and the right side, a quarter turned
+/// [F OpenVSRO, e404152d5].
+pub(super) fn spawn_blacksquare(
+    parent: &mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    (x, y, w, h): (f32, f32, f32, f32),
+    s: f32,
+) {
+    let p = BLACKSQUARE_PIECE;
+    let piece = |rect, name: &str| {
+        let path = format!("{BLACKSQUARE_DIR}{name}.ddj");
+        image(asset_server, rect, s, path)
+    };
+    for (edge, name) in [(y, "left_side"), (y + h - p, "right_side")] {
+        // The node turns about its middle.
+        let upright = (x + (w - p) / 2.0, edge + (p - w) / 2.0, p, w);
+        let turned = UiTransform::from_rotation(Rot2::FRAC_PI_2);
+        parent.spawn((piece(upright, name), turned));
+    }
+    for (rect, name) in [
+        ((x, y + p, p, h - 2.0 * p), "left_side"),
+        ((x + w - p, y + p, p, h - 2.0 * p), "right_side"),
+        ((x, y, p, p), "left_up"),
+        ((x + w - p, y, p, p), "right_up"),
+        ((x, y + h - p, p, p), "left_down"),
+        ((x + w - p, y + h - p, p, p), "right_down"),
+    ] {
+        parent.spawn(piece(rect, name));
+    }
+}
+
+/// The black plate of a list with its trim.
+pub(super) fn spawn_list_plate<'a>(
+    page: &'a mut ChildSpawnerCommands<'_>,
+    asset_server: &AssetServer,
+    s: f32,
+) -> EntityCommands<'a> {
+    let mut plate = page.spawn((
         abs_node(LIST_PLATE_RECT, s),
         BackgroundColor(Color::BLACK),
         Pickable::IGNORE,
     ));
-    for ((x, y, w, h), piece) in blacksquare_ring(bw, bh) {
-        let path = format!("{BLACKSQUARE_DIR}{piece}.ddj");
-        page.spawn(image(asset_server, (bx + x, by + y, w, h), s, path));
-    }
+    plate.with_children(|plate| {
+        let rect = (0.0, 0.0, LIST_PLATE_RECT.2, LIST_PLATE_RECT.3);
+        spawn_blacksquare(plate, asset_server, rect, s);
+    });
+    plate
 }
 
 /// The count over the command column, after its label. `marker` is what the page
@@ -193,27 +275,20 @@ pub(super) fn spawn_count(
     font: &TextFont,
     s: f32,
 ) {
-    page.spawn((
-        Text::new(label.to_string()),
-        font.clone(),
-        TextColor(LABEL_COLOR),
-        TextLayout::justify(Justify::Left),
-        abs_node(COUNT_LABEL_RECT, s),
-        Pickable::IGNORE,
+    let label = label.to_string();
+    page.spawn(label_static(
+        COUNT_LABEL_RECT,
+        label,
+        LABEL_COLOR,
+        Justify::Left,
+        font,
+        s,
     ));
-    page.spawn((
-        marker,
-        Text::new(count),
-        font.clone(),
-        TextColor(VALUE_COLOR),
-        TextLayout::new(Justify::Left, LineBreak::NoWrap),
-        abs_node(COUNT_VALUE_RECT, s),
-        Pickable::IGNORE,
-    ));
+    page.spawn((marker, value(COUNT_VALUE_RECT, count, font, s)));
 }
 
-/// One plate of the command column with its caption. It is only drawn: the page
-/// inserts the button and what a press does.
+/// One button of the command column with its caption. The page says what a press
+/// does.
 pub(super) fn spawn_command<'a>(
     page: &'a mut ChildSpawnerCommands<'_>,
     asset_server: &AssetServer,
@@ -223,12 +298,18 @@ pub(super) fn spawn_command<'a>(
     s: f32,
 ) -> EntityCommands<'a> {
     let (w, h) = COMMAND_BTN_SIZE;
-    let path = COMMAND_BTN_DDJ.to_string();
-    let mut plate = page.spawn(image(asset_server, (COMMAND_X, y, w, h), s, path));
-    plate.with_children(|plate| {
-        plate.spawn(caption(text, font, COMMAND_TEXT_COLOR, s));
-    });
-    plate
+    let art = |state: &str| format!("{COMMAND_BTN_ART}{state}.ddj");
+    let style = ImageButtonStyle {
+        normal: asset_server.load(art("")),
+        hover: asset_server.load(art("_focus")),
+        press: asset_server.load(art("_press")),
+        disable: asset_server.load(art("_disable")),
+    };
+    let mut button = page.spawn(image(asset_server, (COMMAND_X, y, w, h), s, art("")));
+    button
+        .insert((Button, Hovered::default(), Pickable::default(), style))
+        .with_child(caption(text, font, COMMAND_TEXT_COLOR, s));
+    button
 }
 
 /// The 3 pieces of a row's plate over a rect: two caps and the middle.

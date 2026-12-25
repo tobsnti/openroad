@@ -37,9 +37,10 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
 use crate::plugins::error_text::{Refusal, GUILD_NOT_PERMITTED};
-use crate::plugins::hud::community::guild::{blacksquare_ring, BLACKSQUARE_DIR, NOTICE_OK_COLOR};
+use crate::plugins::hud::community::guild::NOTICE_OK_COLOR;
 use crate::plugins::hud::community::letter_sub::plate_ring;
 use crate::plugins::hud::community::model::CommunityState;
+use crate::plugins::hud::community::page::spawn_blacksquare;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::modal_dialog::MODAL_SCRIM;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -260,13 +261,7 @@ pub fn apply_guild_notice_write(
                         plate.spawn(tile(rect, BG_TILE_E));
                     }
                     // `_CONTENTS_BLACKSQUARE` — the body field's trim.
-                    let (px, py, pw, ph) = CONTENTS_PLATE_RECT;
-                    for ((x, y, w, h), piece) in blacksquare_ring(pw, ph) {
-                        plate.spawn(image(
-                            (px + x, py + y, w, h),
-                            format!("{BLACKSQUARE_DIR}{piece}.ddj"),
-                        ));
-                    }
+                    spawn_blacksquare(plate, &asset_server, CONTENTS_PLATE_RECT, s);
 
                     for (rect, key, fallback) in [
                         (

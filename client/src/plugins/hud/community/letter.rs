@@ -2,9 +2,9 @@
 //!
 //! Idea: transcribed from the user's own `resinfo/ifletter.txt`, whose
 //! `Create` + `LetterList` + `CommandButton` sections *are* the list page
-//! (its other three sections — `LetterWrite`, `LetterRead`, `MultiLetter` —
-//! are hosts for separate sub-windows; the first two are in
-//! [`super::letter_sub`]). What the page shares with the Friend page is in
+//! (its other three sections are hosts: `LetterWrite` and `LetterRead` for the
+//! windows in [`super::letter_sub`], `MultiLetter` for the list in
+//! [`super::letter_guild`]). What the page shares with the Friend page is in
 //! [`super::page`], and the letters it shows are in [`super::mailbox`].
 //!
 //! Two absences are load-bearing and deliberate
@@ -13,12 +13,11 @@
 //! generation. Mail is sender + body. Nothing here adds either.
 //!
 //! **Two stated deviations (ADR 0009).** The list scrolls by the mouse wheel and
-//! draws no scroll bar. And Guild and Union, which write to many at once, are
-//! only drawn: their request (0x730C) is not modelled yet.
+//! draws no scroll bar. And "Union msg" cannot be pressed: there is no union yet.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{Overflow, ScrollPosition};
+use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::ServerTime;
@@ -26,16 +25,20 @@ use packets::agent::letter::{LetterReadRequest, MOST_LETTERS};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::community::letter_guild::{
+    open_guild_letter, spawn_guild_letter, GuildLetter, GuildLetterButton,
+};
 use crate::plugins::hud::community::mailbox::{Letters, PickedLetter};
 use crate::plugins::hud::community::model::{CommunityState, LetterSubWindow};
 use crate::plugins::hud::community::page::{
     bar, bar_art, caption, image, scroll_by_wheel, spawn_base, spawn_command, spawn_count,
-    text_font, HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT, RACE_MARK_DDJ, ROW_HEIGHT,
+    text_font, value, HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT, RACE_MARK_DDJ, ROW_HEIGHT,
     ROW_PITCH, VALUE_COLOR,
 };
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 // --- The page, `ifletter.txt`; what the Friend page shares is in `page.rs` ---
@@ -128,18 +131,19 @@ pub fn spawn_letter_page(
     ))
     .observe(scroll_by_wheel);
 
-    // The command column. Guild and Union get no button (module note).
+    // The command column.
     for (index, (y, (key, fallback))) in COMMAND_YS.iter().zip(COMMAND_KEYS).enumerate() {
         let text = ui_strings.get_or(key, fallback);
-        let mut plate = spawn_command(page, asset_server, *y, text, &font, s);
-        let button = (Button, Hovered::default(), Pickable::default());
+        let mut button = spawn_command(page, asset_server, *y, text, &font, s);
         match index {
-            0 => plate.insert(button).observe(write_letter),
-            1 => plate.insert(button).observe(read_letter),
-            2 => plate.insert(button).observe(delete_letter),
-            _ => &mut plate,
+            0 => button.observe(write_letter),
+            1 => button.observe(read_letter),
+            2 => button.observe(delete_letter),
+            3 => button.insert(GuildLetterButton).observe(open_guild_letter),
+            _ => button.insert(InteractionDisabled),
         };
     }
+    spawn_guild_letter(page, asset_server, s);
 }
 
 /// `: 12 / 20` [F OpenVSRO, e404152d5].
@@ -188,21 +192,40 @@ fn on_letter_row_press(
 }
 
 /// "Send" — opens the window for a new letter.
-fn write_letter(_: On<Activate>, mut state: ResMut<CommunityState>) {
-    let receiver = String::new();
-    state.letter_sub = LetterSubWindow::Write { receiver };
+fn write_letter(
+    _: On<Activate>,
+    guild_letter: Res<GuildLetter>,
+    roster: Res<GuildRoster>,
+    mut state: ResMut<CommunityState>,
+) {
+    state.letter_sub = LetterSubWindow::Write {
+        to: guild_letter.receivers(&roster),
+        text: String::new(),
+    };
 }
 
 /// "Read" — asks the server each time, as the original does. The window opens
 /// with its answer.
-fn read_letter(_: On<Activate>, picked: Res<PickedLetter>, out: NetOut) {
+fn read_letter(
+    _: On<Activate>,
+    picked: Res<PickedLetter>,
+    mut guild_letter: ResMut<GuildLetter>,
+    out: NetOut,
+) {
+    guild_letter.0 = None;
     if let Some(index) = picked.0 {
         out.send(LetterReadRequest { index });
     }
 }
 
 /// "Delete" — asks first, as the original does. The box sends 0x730A.
-fn delete_letter(_: On<Activate>, picked: Res<PickedLetter>, mut pending: ResMut<PendingPetition>) {
+fn delete_letter(
+    _: On<Activate>,
+    picked: Res<PickedLetter>,
+    mut guild_letter: ResMut<GuildLetter>,
+    mut pending: ResMut<PendingPetition>,
+) {
+    guild_letter.0 = None;
     if picked.0.is_some() {
         pending.0 = Some(Question::DeleteLetter);
     }
@@ -259,21 +282,15 @@ pub fn update_letter_list(
                     }
                     let mark = RACE_MARK_DDJ.to_string();
                     row.spawn(image(&asset_server, SLOT_RACE_MARK, s, mark));
+                    let font = TextFont {
+                        weight,
+                        ..font.clone()
+                    };
                     for (rect, text) in [
                         (SLOT_SENDER, letter.sender.clone()),
                         (SLOT_TIME, time_text(letter.sent, &ui_strings)),
                     ] {
-                        row.spawn((
-                            Text::new(text),
-                            TextFont {
-                                weight,
-                                ..font.clone()
-                            },
-                            TextColor(VALUE_COLOR),
-                            TextLayout::new(Justify::Left, LineBreak::NoWrap),
-                            abs_node(rect, s),
-                            Pickable::IGNORE,
-                        ));
+                        row.spawn(value(rect, text, &font, s));
                     }
                 });
         }
