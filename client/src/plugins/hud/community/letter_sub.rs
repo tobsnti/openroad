@@ -45,6 +45,7 @@ use crate::plugins::hud::community::model::{
 use crate::plugins::hud::community::page::{caption, label_static, scroll_by_wheel, tiles};
 use crate::plugins::hud::focus::{enter_pressed, EnterConsumed, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, BLACKSQUARE_PIECE};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -203,8 +204,7 @@ pub fn apply_letter_sub_window(
                 ..default()
             },
             BackgroundColor(MODAL_SCRIM),
-            // Above the community shell's own GlobalZIndex(55).
-            GlobalZIndex(60),
+            layer::QUESTION,
             UiTargetCamera(camera),
         ))
         .with_children(|scrim| {

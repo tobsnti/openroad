@@ -68,6 +68,7 @@ use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::InventoryRoot;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
 };
@@ -345,7 +346,7 @@ pub fn sync_stock_modal(
             StockModalRoot,
             Name::from("Stall Stock Box"),
             modal_scrim_node(),
-            GlobalZIndex(80),
+            layer::QUESTION,
             bevy::ui::UiTargetCamera(camera),
         ))
         .with_children(|scrim| {
@@ -628,7 +629,7 @@ pub fn begin_take_down(
             image_mode: NodeImageMode::Stretch,
             ..default()
         },
-        GlobalZIndex(80),
+        layer::DRAGGED,
         Pickable::IGNORE,
     ));
     if let Some(camera) = camera {

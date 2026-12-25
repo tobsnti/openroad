@@ -31,6 +31,7 @@ use bevy::ui_widgets::Button;
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -147,7 +148,7 @@ pub fn spawn_context_menu(
                 height: Val::Px(fh * s),
                 ..default()
             },
-            GlobalZIndex(80),
+            layer::MENU,
             UiTargetCamera(camera),
         ))
         .id();

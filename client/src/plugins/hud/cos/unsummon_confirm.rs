@@ -46,6 +46,7 @@ use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText};
 use crate::assets::FontAssets;
 use crate::plugins::cos::{ActiveCosList, CosCommand};
 use crate::plugins::hud::cos::state::Cos;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, spawn_modal_frame, MODAL_BOTTOM, MODAL_SIDE,
 };
@@ -189,7 +190,7 @@ pub fn sync_cos_unsummon_confirm(
             CosUnsummonDialog,
             Name::from("COS Unsummon Confirm"),
             UiTargetCamera(camera),
-            GlobalZIndex(90),
+            layer::QUESTION,
             modal_scrim_node(),
         ))
         .with_children(|scrim| {

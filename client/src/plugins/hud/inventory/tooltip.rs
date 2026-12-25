@@ -33,6 +33,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{
     equip_criteria, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer,
 };
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::store::model::StoreHover;
@@ -97,7 +98,7 @@ pub fn spawn_tooltip(commands: &mut Commands, _asset_server: &AssetServer, camer
         BackgroundColor(Color::srgba(0.0, 0.0, 0.05, 0.88)),
         BorderColor::all(Color::srgb(0.45, 0.4, 0.25)),
         Visibility::Hidden,
-        GlobalZIndex(70),
+        layer::TOOLTIP,
         UiTargetCamera(camera),
         Pickable::IGNORE,
     ));

@@ -42,6 +42,7 @@ use crate::plugins::hud::character_info::model::PlayerStats;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::game_window::spawn_game_window;
 use crate::plugins::hud::inventory::ui::{drag_ghost_bundle, DragGhost};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{
     control, control_by_id, control_rect, section_with, spawn_controls, HudLayouts,
 };
@@ -297,7 +298,6 @@ pub fn spawn_skill_window(
         // window's scroll areas
         .insert((
             SkillWindowRoot,
-            GlobalZIndex(20),
             Hovered::default(),
             // Shares the MainPopup wndpos slot with the other pages of the
             // original's single frame — see `hud::main_popup`.
@@ -336,7 +336,7 @@ pub fn spawn_skill_window(
                 ..default()
             },
             BackgroundColor(Color::srgba(0.02, 0.02, 0.05, 0.92)),
-            GlobalZIndex(90),
+            layer::TOOLTIP,
             UiTargetCamera(camera),
             Pickable::IGNORE,
         ))
@@ -2569,9 +2569,7 @@ pub fn apply_practice_prompt(
         (700.0, 240.0),
         s,
     );
-    commands
-        .entity(window.root)
-        .insert((PracticeBoxRoot, GlobalZIndex(40)));
+    commands.entity(window.root).insert(PracticeBoxRoot);
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>, mut state: ResMut<SkillWindowState>| {
             state.prompt = None;

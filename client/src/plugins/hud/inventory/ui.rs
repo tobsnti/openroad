@@ -41,6 +41,7 @@ use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::paperdoll::{PaperDollTarget, PaperDollView, PaperDollYaw};
 use crate::plugins::hud::inventory::tooltip;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::PersistedWindow;
@@ -386,7 +387,7 @@ pub fn drag_ghost_bundle(
             image_mode: NodeImageMode::Stretch,
             ..default()
         },
-        GlobalZIndex(80),
+        layer::DRAGGED,
         UiTargetCamera(camera),
         Pickable::IGNORE,
     )
@@ -448,7 +449,7 @@ pub fn spawn_inventory_window(
         // inventory window" for the drop-on-panel path
         .insert((
             InventoryRoot,
-            GlobalZIndex(60),
+            layer::BAG,
             Hovered::default(),
             // wndpos slot 0: the original persists the whole tabbed MainPopup
             // as one window at one position. We still draw the pages in their

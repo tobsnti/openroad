@@ -231,10 +231,7 @@ pub fn sync_quest_reward_window(
         anchor,
         s,
     );
-    // As high as the NPC's window.
-    commands
-        .entity(window.root)
-        .insert((QuestRewardWindow, GlobalZIndex(45)));
+    commands.entity(window.root).insert(QuestRewardWindow);
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>,
          out: NetOut,

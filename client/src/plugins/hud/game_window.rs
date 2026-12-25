@@ -34,6 +34,7 @@ use bevy::ui_widgets::Button;
 pub use sro_ui::node::{abs_node, scaled};
 
 use crate::assets::FontAssets;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -215,8 +216,8 @@ pub struct InnerFrame {
 
 /// The entities a spawned window shell hands back to its owner.
 pub struct GameWindow {
-    /// Whole-window node (right/top-anchored). Insert your marker, z-index
-    /// and visibility management here.
+    /// Whole-window node (right/top-anchored), in [`layer::WINDOW`]. Insert your
+    /// marker and visibility management here.
     pub root: Entity,
     /// Empty container at the content origin — put the window's UI in here.
     pub content: Entity,
@@ -342,6 +343,7 @@ pub fn spawn_game_window_with(
         .spawn((
             Name::from(format!("{title} Window")),
             WindowAnchor,
+            layer::WINDOW,
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(anchor_right_top.0),

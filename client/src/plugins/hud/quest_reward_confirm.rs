@@ -30,6 +30,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::quest_reward::{accept, QuestRewardState};
@@ -173,7 +174,7 @@ pub fn sync_quest_reward_confirm(
             QuestRewardConfirmDialog,
             Name::from("Quest Reward Confirm"),
             UiTargetCamera(camera),
-            GlobalZIndex(90),
+            layer::QUESTION,
             modal_scrim_node(),
         ))
         .with_children(|scrim| {

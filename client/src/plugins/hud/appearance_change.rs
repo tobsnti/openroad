@@ -33,6 +33,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::spawn_blacksquare;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
@@ -371,7 +372,7 @@ pub fn sync_appearance_change(
             AppearanceChangeWindow,
             Name::from("Appearance Change"),
             UiTargetCamera(camera),
-            GlobalZIndex(90),
+            layer::QUESTION,
             modal_scrim_node(),
         ))
         .with_children(|scrim| {

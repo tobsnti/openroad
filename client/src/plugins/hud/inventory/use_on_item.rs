@@ -19,6 +19,7 @@
 
 use bevy::prelude::*;
 
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::cast::UseItemRequest;
@@ -203,7 +204,7 @@ pub fn sync_use_on_item_confirm(
                 ..default()
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-            GlobalZIndex(66),
+            layer::QUESTION,
             bevy::ui::UiTargetCamera(camera),
         ))
         .with_children(|scrim| {

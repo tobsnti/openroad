@@ -55,6 +55,7 @@ use crate::plugins::hud::context_menu::{
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::party::model::{
     member_vitals, quick_party_rows, we_lead, QUICK_PARTY_ROWS,
 };
@@ -194,7 +195,7 @@ pub fn spawn_quick_party_board(
             // Only its rows take the pointer: without a party the board is an
             // empty area over the left edge of whatever window lies there.
             Pickable::IGNORE,
-            GlobalZIndex(50),
+            layer::STANDING,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(BOARD_LEFT * s),

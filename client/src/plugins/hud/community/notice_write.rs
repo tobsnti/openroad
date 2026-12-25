@@ -40,6 +40,7 @@ use crate::plugins::error_text::{Refusal, GUILD_NOT_PERMITTED};
 use crate::plugins::hud::community::guild::NOTICE_OK_COLOR;
 use crate::plugins::hud::community::model::CommunityState;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::character_info::CharacterInfo;
@@ -221,9 +222,7 @@ pub fn apply_guild_notice_write(
                 ..default()
             },
             BackgroundColor(MODAL_SCRIM),
-            // Above the community shell's own GlobalZIndex(55), like the mail
-            // sub-windows this modal is a sibling of.
-            GlobalZIndex(60),
+            layer::QUESTION,
             UiTargetCamera(camera),
         ))
         .with_children(|scrim| {

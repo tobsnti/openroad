@@ -77,6 +77,7 @@ use packets::agent::letter::LetterDeleteRequest;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::community::mailbox::PickedLetter;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -453,7 +454,7 @@ pub fn sync_petition_dialog(
             PetitionDialog,
             Name::from("Invite Petition"),
             UiTargetCamera(camera),
-            GlobalZIndex(95),
+            layer::QUESTION,
             modal_scrim_node(),
         ))
         .with_children(|scrim| {

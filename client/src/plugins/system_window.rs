@@ -37,6 +37,7 @@ use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
 };
@@ -113,9 +114,6 @@ const NET_OFF_BUTTON: (f32, f32, f32, f32) = (112.0, 99.0, 76.0, 24.0);
 /// top of their 12 px line, as the message's do below its authored y 52, so
 /// the title's line starts at 11.
 const NET_OFF_TITLE: (f32, f32, f32, f32) = (0.0, 11.0, NET_OFF_PLATE.0, 12.0);
-/// Ours, like every z here: above this window (150) and the countdown (160),
-/// since nothing else can be used once the connection is gone.
-const NET_OFF_Z: i32 = 170;
 /// The family's background tile (`Section = Create`, :10), over the shell's
 /// interior.
 const NET_OFF_BG_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
@@ -522,7 +520,7 @@ fn spawn_countdown_overlay(
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            GlobalZIndex(160),
+            layer::SYSTEM,
             Pickable::IGNORE,
             UiTargetCamera(camera),
         ))
@@ -748,7 +746,7 @@ fn spawn_net_off_box(
         .spawn((
             Name::from("Disconnected Box"),
             UiTargetCamera(camera),
-            GlobalZIndex(NET_OFF_Z),
+            layer::DISCONNECTED,
             modal_scrim_node(),
         ))
         .with_children(|scrim| {

@@ -256,7 +256,6 @@ pub fn spawn_action_window(
     );
     commands.entity(window.root).insert((
         ActionWindowRoot,
-        GlobalZIndex(20),
         // Shares the MainPopup wndpos slot with the other pages of the
         // original's single frame — see `hud::main_popup`.
         crate::plugins::hud::window_positions::PersistedWindow(

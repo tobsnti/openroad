@@ -32,6 +32,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, spawn_modal_frame, MODAL_SIDE,
 };
@@ -157,7 +158,7 @@ pub fn sync_academy_appraisal(
             AcademyAppraisalDialog,
             Name::from("Academy Appraisal"),
             UiTargetCamera(camera),
-            GlobalZIndex(90),
+            layer::QUESTION,
             modal_scrim_node(),
         ))
         .with_children(|scrim| {

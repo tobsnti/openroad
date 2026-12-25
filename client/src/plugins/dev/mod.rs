@@ -6,6 +6,7 @@ use bevy::ui::{Pressed, UiTargetCamera};
 use bevy::ui_widgets::Button;
 // use bevy_prototype_debug_lines::DebugLinesPlugin;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::layer;
 use crate::AppMode;
 
 use crate::plugins::dev::fps_graph::FpsGraphPlugin;
@@ -275,8 +276,7 @@ fn spawn_dev_windows_button(
             // The 12 px label below is **ours**: this button only exists in the
             // dev build, so no resinfo block names its size. It matches the
             // ladder's slot 0 by coincidence, not by citation.
-            // above the HUD (50), below the loading overlay (200)
-            GlobalZIndex(150),
+            layer::SYSTEM,
             UiTargetCamera(camera),
         ))
         .with_children(|parent| {

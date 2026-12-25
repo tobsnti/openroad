@@ -41,6 +41,7 @@
 //!   consumes it yet. Inventing a packet would be inventing the wire.
 
 use crate::plugins::hud::art::art_path;
+use crate::plugins::hud::layer;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
@@ -303,7 +304,7 @@ fn rebuild_free_pvp_panel(
                 height: Val::Px(root_size.y * s),
                 ..default()
             },
-            GlobalZIndex(30),
+            layer::STANDING,
             UiTargetCamera(camera),
         ))
         .id();

@@ -23,6 +23,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::plugins::hud::layer;
 use crate::plugins::options_audio::{refresh_audio_rows, spawn_audio_pane};
 use crate::plugins::options_camera::{refresh_sight_radios, spawn_camera_pane};
 use crate::plugins::options_game::{refresh_game_toggles, spawn_game_pane};
@@ -302,7 +303,7 @@ pub(crate) fn spawn_options_window(
                 margin: UiRect::all(Val::Auto),
                 ..default()
             },
-            GlobalZIndex(150),
+            layer::SYSTEM,
             UiTargetCamera(camera),
         ))
         .with_children(|w| {

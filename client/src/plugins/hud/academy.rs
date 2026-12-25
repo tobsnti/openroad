@@ -174,9 +174,7 @@ pub fn spawn_academy_window(
         (150.0, 110.0),
         hud_scale(),
     );
-    commands
-        .entity(window.root)
-        .insert((AcademyWindowRoot, GlobalZIndex(20)));
+    commands.entity(window.root).insert(AcademyWindowRoot);
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>, mut state: ResMut<AcademyWindowState>| {
             state.open = false;

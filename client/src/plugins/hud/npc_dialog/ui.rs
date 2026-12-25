@@ -232,9 +232,7 @@ pub fn sync_dialog_window(
         s,
         game_window::GameWindowStyle::default(),
     );
-    commands
-        .entity(window.root)
-        .insert((NpcDialogRoot, GlobalZIndex(45)));
+    commands.entity(window.root).insert(NpcDialogRoot);
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);

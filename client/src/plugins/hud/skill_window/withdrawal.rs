@@ -219,9 +219,7 @@ pub fn apply_skill_withdrawal(
         s,
         game_window::GameWindowStyle::default(),
     );
-    commands
-        .entity(window.root)
-        .insert((SkillWithdrawalRoot, GlobalZIndex(46)));
+    commands.entity(window.root).insert(SkillWithdrawalRoot);
     commands
         .entity(window.expect_close_button())
         .observe(on_cancel);

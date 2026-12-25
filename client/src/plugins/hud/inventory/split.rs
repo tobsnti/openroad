@@ -51,6 +51,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::inventory::model::InventoryState;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
@@ -336,7 +337,7 @@ pub fn sync_split_modal(
             },
             // the scrim swallows clicks, like the storage window's gold box
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-            GlobalZIndex(65),
+            layer::QUESTION,
             UiTargetCamera(camera),
         ))
         .with_children(|scrim| {

@@ -27,6 +27,7 @@ use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{drag_ghost_bundle, DragGhost, DRAG_GHOST_SIZE};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::skill_window::model::SkillDrag;
 use crate::plugins::hud::underbar::model::{
@@ -193,8 +194,7 @@ pub fn spawn_underbar(
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            // above the world, below the loading overlay (200)
-            GlobalZIndex(50),
+            layer::STANDING,
             Pickable::IGNORE,
             UiTargetCamera(camera),
         ))

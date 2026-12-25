@@ -37,6 +37,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::spawn_blacksquare;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
@@ -225,7 +226,7 @@ pub fn sync_choice_confirm(
             ChoiceConfirmDialog,
             Name::from("Choice Confirm"),
             UiTargetCamera(camera),
-            GlobalZIndex(90),
+            layer::QUESTION,
             // The shared scrim/plate pair, which is what centres the dialog.
             // Hand-rolling it here is how this one ended up in the top-left
             // corner: its plate was `Absolute` with `margin: Auto`, and auto

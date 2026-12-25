@@ -201,34 +201,65 @@ pub(super) fn hud_app() -> App {
         .set(SceneState::GameWorld);
     app.update();
     assert!(
-        shown_roots(&mut app) > 0,
+        !shown_roots(&mut app).is_empty(),
         "entering GameWorld spawned no HUD at all"
     );
     app
 }
 
-/// UI roots that are laid out: what a player sees as open surfaces.
-fn shown_roots(app: &mut App) -> usize {
-    let mut roots = app.world_mut().query_filtered::<&Node, Without<ChildOf>>();
+/// UI roots that are laid out, what a player sees as open surfaces: the name and
+/// the layer of each.
+fn shown_roots(app: &mut App) -> Vec<(String, i32)> {
+    let mut roots = app
+        .world_mut()
+        .query_filtered::<(&Node, Option<&Name>, Option<&GlobalZIndex>), Without<ChildOf>>();
     roots
         .iter(app.world())
-        .filter(|node| node.display != Display::None)
-        .count()
+        .filter(|(node, ..)| node.display != Display::None)
+        .map(|(_, name, layer)| {
+            (
+                name.map_or(String::new(), |name| name.to_string()),
+                layer.map_or(0, |layer| layer.0),
+            )
+        })
+        .collect()
 }
 
+/// What stands on the screen all the time.
+const STANDING: [&str; 5] = [
+    "ChatWindow",
+    "Minimap",
+    "Player Mini Info",
+    "Target Window",
+    "Underbar",
+];
+
 /// Open a window, give it three frames, close it, give it one more. It must
-/// show something while open, or the test opened nothing.
+/// show something while open, or the test opened nothing. All it shows must lie
+/// over what stands on the screen all the time, or that takes its clicks.
 fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let mut app = hud_app();
-    let closed = shown_roots(&mut app);
+    app.update();
+    let before = shown_roots(&mut app);
     set_open(app.world_mut(), true);
     for _ in 0..3 {
         app.update();
     }
-    assert!(
-        shown_roots(&mut app) > closed,
-        "opening `{window}` showed nothing"
-    );
+    let mut opened = shown_roots(&mut app);
+    opened.retain(|(name, _)| !before.iter().any(|(there, _)| there == name));
+    assert!(!opened.is_empty(), "opening `{window}` showed nothing");
+    for standing in STANDING {
+        let (_, under) = before
+            .iter()
+            .find(|(name, _)| name == standing)
+            .unwrap_or_else(|| panic!("`{standing}` does not stand on the screen"));
+        for (name, layer) in &opened {
+            assert!(
+                layer > under,
+                "`{name}` of `{window}` opens under `{standing}`"
+            );
+        }
+    }
     set_open(app.world_mut(), false);
     app.update();
 }

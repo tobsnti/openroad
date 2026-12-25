@@ -46,6 +46,7 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge, gauge_fill_width};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::character_info::CharacterInfo;
@@ -525,8 +526,7 @@ fn mini_info(
             width: px(FRAME_W * s),
             height: px(FRAME_H * s),
         }
-        // above the world, below the loading overlay (200)
-        GlobalZIndex(50)
+        layer::STANDING
         Pickable::IGNORE
         Children [
             // hwan aura (id 46). Declared first so it sits under the portrait,

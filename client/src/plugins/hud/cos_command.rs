@@ -38,6 +38,7 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::cos::model::{CosPage, CosWindowState};
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::cos::unsummon_confirm::{carries_cargo, CosUnsummonConfirm};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
@@ -431,9 +432,7 @@ pub fn sync_cos_command_bar(
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            // Above the underbar (50) so the plate is not drawn beneath its
-            // decorations; still below the loading overlay (200).
-            GlobalZIndex(60),
+            layer::STANDING_POPUP,
             Pickable::IGNORE,
             UiTargetCamera(camera),
         ))

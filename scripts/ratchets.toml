@@ -215,6 +215,19 @@ ziel = 0
 herkunft = "A3 §3 (D2: free_pvp, quest_mini, arena/scoreboard, alchemy/enchant); KONZEPT/06 6.2.10"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn rows(descriptor: &JMXV2DT) {}" }
 
+# What lies over what is said in one place, by name. A number at a window of its
+# own put the practice window under the chat, which then took its clicks.
+[[ratsche]]
+name = "ebene"
+gruppe = "ui"
+glob = "client/src/**/*.rs"
+regex = 'GlobalZIndex\('
+ohne = ["client/src/plugins/hud/layer.rs"]
+grenze = 0
+ziel = 0
+herkunft = "89 places in 76 files, 25.12.2026; client/src/plugins/hud/layer.rs"
+pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "GlobalZIndex(50)," }
+
 # Packet tests with fixed bytes that do not name where the bytes come from
 # (ADR-0017 no. 5): a `Witness:` line in the test's doc comment, form as in
 # packets/src/agent/guild.rs. Counted per test; existing tests are not marked in bulk.
