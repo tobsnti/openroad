@@ -10,10 +10,8 @@
 //! The skilldata path below is the OFFLINE simulation's, and it rests on
 //! weaker evidence: only `'st' <duration_ms> <prob%> <level>` (stun) is
 //! corpus-verified. `'fz'/'fb'/'es'/'bu'` — freeze / frostbite / electric
-//! shock / burn — have **inferred names and UNKNOWN argument counts**
-//! (`docs/re/gamedata/textdata-effect-option-tables.md`), `'fb'` does not even
-//! appear in the tag census, and they are read with `param_after`, a linear
-//! scan that can match an argument value rather than a tag. Treat what it
+//! shock / burn — have **inferred names**
+//! (`docs/re/gamedata/textdata-effect-option-tables.md`). Treat what it
 //! produces as a demo, not as fact. The local simulation applies them
 //! deterministically (no
 //! probability roll — documented simplification, so a stun skill always
