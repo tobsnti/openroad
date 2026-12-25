@@ -136,7 +136,7 @@ const CLOSE_PRESS_DDJ: &str = "media://interface/ifcommon/com_windowclose_press.
 /// tile on Y instead — the same primitive the interior bg already uses. The
 /// mid pieces stay stretched: their variation is low-amplitude dither with no
 /// period to preserve, and the corners are fixed-size by construction.
-fn edge_image_mode(piece: &str, s: f32) -> NodeImageMode {
+pub(super) fn edge_image_mode(piece: &str, s: f32) -> NodeImageMode {
     match piece {
         "left_side" | "right_side" => NodeImageMode::Tiled {
             tile_x: false,
@@ -148,7 +148,7 @@ fn edge_image_mode(piece: &str, s: f32) -> NodeImageMode {
 }
 
 /// One piece of a frame over `rect`.
-fn art_piece(
+pub(super) fn art_piece(
     image: Handle<Image>,
     image_mode: NodeImageMode,
     rect: (f32, f32, f32, f32),

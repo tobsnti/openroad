@@ -48,7 +48,7 @@ use crate::plugins::cos::{ActiveCosList, CosCommand};
 use crate::plugins::hud::cos::state::Cos;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
-    modal_plate_node, modal_scrim_node, spawn_modal_frame, MODAL_BOTTOM, MODAL_SIDE,
+    modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame, MODAL_BOTTOM, MODAL_SIDE,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
@@ -129,18 +129,6 @@ pub fn carries_cargo(cos: &Cos) -> bool {
     !cos.body.items.is_empty()
 }
 
-/// An absolutely positioned node from a plate-local rect.
-fn plate_node((x, y, w, h): (f32, f32, f32, f32), s: f32) -> Node {
-    Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(x * s),
-        top: Val::Px(y * s),
-        width: Val::Px(w * s),
-        height: Val::Px(h * s),
-        ..default()
-    }
-}
-
 /// Spawn/despawn the dialog to match [`CosUnsummonConfirm`]. A box that should
 /// be up but is not is retried each frame: on its first opening the player's
 /// resinfo file may still be loading.
@@ -200,7 +188,7 @@ pub fn sync_cos_unsummon_confirm(
                 .with_children(|plate| {
                     spawn_modal_frame(plate, &asset_server, plate_w, plate_h, s);
                     plate.spawn((
-                        plate_node(layout.bg, s),
+                        plate_node(layout.bg),
                         ImageNode {
                             image: asset_server
                                 .load(format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj")),
@@ -223,7 +211,7 @@ pub fn sync_cos_unsummon_confirm(
                         line_height,
                         TextColor(Color::WHITE),
                         TextLayout::justify(Justify::Center),
-                        plate_node((mx, my, mw, mh * MESSAGE_LINES), s),
+                        plate_node((mx, my, mw, mh * MESSAGE_LINES)),
                         Pickable::IGNORE,
                     ));
 
@@ -233,7 +221,7 @@ pub fn sync_cos_unsummon_confirm(
                         let mut button = plate.spawn((
                             Button,
                             Hovered::default(),
-                            plate_node(rect, s),
+                            plate_node(rect),
                             ImageNode {
                                 image: asset_server.load(format!("{ART}ifcommon/com_button.ddj")),
                                 image_mode: NodeImageMode::Stretch,
@@ -455,11 +443,11 @@ mod test {
                 .filter(|node| node.position_type == PositionType::Absolute)
                 .map(|node| [node.left, node.top, node.width, node.height])
                 .collect();
-            let s = hud_scale();
             let (mx, my, mw, mh) = layout.message;
             let message = (mx, my, mw, mh * MESSAGE_LINES);
-            for (x, y, w, h) in [layout.bg, message, layout.yes, layout.no] {
-                let want = [x, y, w, h].map(|v| Val::Px(v * s));
+            for rect in [layout.bg, message, layout.yes, layout.no] {
+                let want = plate_node(rect);
+                let want = [want.left, want.top, want.width, want.height];
                 assert!(drawn.contains(&want), "{want:?} not drawn: {drawn:?}");
             }
         }

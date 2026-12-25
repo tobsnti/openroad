@@ -34,7 +34,7 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
-    modal_plate_node, modal_scrim_node, spawn_modal_frame, MODAL_SIDE,
+    modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame, MODAL_SIDE,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
@@ -71,19 +71,6 @@ const RADIO_GLYPH: f32 = 16.0;
 fn radio_group_width() -> f32 {
     let (x, _, w, _) = RADIO_GROUP_RECT;
     w.min(PLATE.0 - MODAL_SIDE - x)
-}
-
-/// An absolutely-positioned node from a plate-local rect.
-fn plate_node((x, y, w, h): (f32, f32, f32, f32)) -> Node {
-    let s = hud_scale();
-    Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(x * s),
-        top: Val::Px(y * s),
-        width: Val::Px(w * s),
-        height: Val::Px(h * s),
-        ..default()
-    }
 }
 
 /// Whether the appraisal dialog is up, and what it is appraising.

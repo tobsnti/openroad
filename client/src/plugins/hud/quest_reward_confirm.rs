@@ -31,7 +31,9 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::layer;
-use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
+use crate::plugins::hud::modal_dialog::{
+    modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
+};
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::quest_reward::{accept, QuestRewardState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -82,18 +84,6 @@ fn slot_rect(index: usize) -> (f32, f32, f32, f32) {
     let (x, y, w, h) = frame_rect(index);
     let inset = (w - SLOT) / 2.0;
     (x + inset, y + (h - SLOT) / 2.0, SLOT, SLOT)
-}
-
-/// An absolutely-positioned node from a plate-local rect.
-fn plate_node((x, y, w, h): (f32, f32, f32, f32)) -> Node {
-    Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(x * hud_scale()),
-        top: Val::Px(y * hud_scale()),
-        width: Val::Px(w * hud_scale()),
-        height: Val::Px(h * hud_scale()),
-        ..default()
-    }
 }
 
 /// Whether the confirm dialog is up. The payload stays in
