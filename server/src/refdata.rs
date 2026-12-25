@@ -109,6 +109,11 @@ impl MonsterRef {
         self.rarity & 0xf0 == PARTY
     }
 
+    /// Whether it is a unique monster, which the bosses of rarity 8 are not.
+    pub(crate) fn is_unique(&self) -> bool {
+        self.rarity & 0xf == 3
+    }
+
     /// This ordinary monster with `rarity`. That gives it more HP
     /// ([`hp_factor`]) and makes a champion (1) 1.5 times, a giant (4) 3 times
     /// and an elite (6) 1.7 times as large and as fast [F OpenVSRO, e404152d5].

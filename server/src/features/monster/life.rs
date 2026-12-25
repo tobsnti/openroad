@@ -13,6 +13,7 @@ use std::f32::consts::TAU;
 use fastrand::Rng;
 use packets::region::is_dungeon;
 
+use super::unique;
 use crate::features::combat::api as combat;
 use crate::nest::{Nest, Tactics};
 use crate::refdata::{MonsterRef, PARTY};
@@ -51,9 +52,8 @@ struct Nests {
 /// of 173 kills) [V capture, peer vSRO].
 const BODY_STEPS: u64 = 150;
 
-/// The rarities of a champion, a unique monster and a giant.
+/// The rarities of a champion and a giant.
 const CHAMPION: u8 = 1;
-const UNIQUE: u8 = 3;
 const GIANT: u8 = 4;
 
 /// How far the members of a party may be from their best to kill together.
@@ -98,6 +98,7 @@ fn fell(world: &mut World, uid: u32) {
     let nests = world.state_mut::<Nests>();
     nests.bodies.entry(gone).or_default().push(uid);
     nests.hunted.extend(hunted);
+    unique::killed(world, uid);
 }
 
 /// Whether a party that shares its EXP helped to kill monster `uid`, with two
@@ -165,7 +166,7 @@ fn hatch(world: &mut World, at: usize) {
         let more = *having < nest.count;
         let row = world.refdata().monster(nest.ref_id);
         let row = row.expect("only a nest of monsters waits");
-        let up = place(&nest, row.rarity == UNIQUE, world.chance());
+        let up = place(&nest, row.is_unique(), world.chance());
         let party = party_comes(world, at);
         let (data, tactics) = next(&nest, row, party, world.chance());
         let uid = world.place_monster(nest.ref_id, up).expect("it has a row");
@@ -173,6 +174,7 @@ fn hatch(world: &mut World, at: usize) {
         (monster.home, monster.nest) = (nest.position, Some(at));
         (monster.data, monster.hp, monster.tactics) = (data, data.max_hp, tactics);
         sight::monster_returned(world, uid);
+        unique::appeared(world, uid);
         if more && nest.hive.is_none() {
             wait(world, at);
         }
