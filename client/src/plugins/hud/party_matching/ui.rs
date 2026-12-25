@@ -44,7 +44,7 @@ use packets::agent::party::{
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::game_window::{self, abs_node, spawn_blacksquare};
 use bevy::log::warn_once;
 
 use crate::plugins::config::chat::parse_argb;
@@ -352,16 +352,7 @@ pub fn spawn_match_window(
             BG_TILE_3,
             format!("{ART_COMMON}bg_tile/com_bg_tile_b.ddj"),
         ));
-        // Six pieces, not nine: `com_blacksquare_` has no mids (see
-        // `spawn_corner_trim`).
-        spawn_corner_trim(
-            content,
-            &asset_server,
-            &format!("{ART_COMMON}com_blacksquare_"),
-            BLACKSQUARE_RECT,
-            8.0,
-            s,
-        );
+        spawn_blacksquare(content, &asset_server, BLACKSQUARE_RECT, s);
         // The scrollbar track: vanilla's own `_SCROLL` is 232 tall against a
         // 276-tall row band, and with twelve fixed rows plus server paging it
         // has nothing to scroll. It is drawn as the plate the data declares and
@@ -652,7 +643,8 @@ pub fn spawn_match_window(
     });
 }
 
-/// An 8-piece ring with square corners of `corner` px.
+/// An 8-piece ring with square corners of `corner` px. The mids butt against the
+/// corners rather than overlapping them, so drawing them last changes nothing.
 fn spawn_nine_slice(
     parent: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
@@ -661,43 +653,9 @@ fn spawn_nine_slice(
     corner: f32,
     s: f32,
 ) {
-    spawn_ring(parent, asset_server, dir, rect, corner, s, true);
-}
-
-/// The same ring without `mid_up`/`mid_down`, for an art family that ships
-/// only six pieces.
-///
-/// `com_blacksquare_` is one: the archive holds its four corners and two
-/// sides and nothing else, so asking for its mids 404s twice on every build
-/// and drew nothing either way. The other three modules that use this family
-/// (`community/letter`, `community/letter_sub`, `alchemy/grant`) each
-/// hand-roll the same six-piece trim.
-fn spawn_corner_trim(
-    parent: &mut RelatedSpawnerCommands<ChildOf>,
-    asset_server: &AssetServer,
-    dir: &str,
-    rect: (f32, f32, f32, f32),
-    corner: f32,
-    s: f32,
-) {
-    spawn_ring(parent, asset_server, dir, rect, corner, s, false);
-}
-
-/// Shared body: four corners and two sides, plus the top/bottom mids when the
-/// family has them. The mids butt against the corners rather than overlapping
-/// them, so drawing them last changes nothing.
-fn spawn_ring(
-    parent: &mut RelatedSpawnerCommands<ChildOf>,
-    asset_server: &AssetServer,
-    dir: &str,
-    rect: (f32, f32, f32, f32),
-    corner: f32,
-    s: f32,
-    with_mid: bool,
-) {
     let (x, y, w, h) = rect;
     let (iw, ih) = ((w - 2.0 * corner).max(0.0), (h - 2.0 * corner).max(0.0));
-    let mut pieces: Vec<(&str, (f32, f32, f32, f32))> = vec![
+    let pieces = [
         ("left_up", (x, y, corner, corner)),
         ("right_up", (x + w - corner, y, corner, corner)),
         ("left_side", (x, y + corner, corner, ih)),
@@ -707,13 +665,9 @@ fn spawn_ring(
             "right_down",
             (x + w - corner, y + h - corner, corner, corner),
         ),
+        ("mid_up", (x + corner, y, iw, corner)),
+        ("mid_down", (x + corner, y + h - corner, iw, corner)),
     ];
-    if with_mid {
-        pieces.extend([
-            ("mid_up", (x + corner, y, iw, corner)),
-            ("mid_down", (x + corner, y + h - corner, iw, corner)),
-        ]);
-    }
     for (piece, piece_rect) in pieces {
         parent.spawn((
             abs_node(piece_rect, s),

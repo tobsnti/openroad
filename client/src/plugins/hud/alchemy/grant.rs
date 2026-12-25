@@ -34,7 +34,7 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::game_window::{self, abs_node, spawn_blacksquare};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP};
@@ -67,8 +67,6 @@ const LIST_PLATE_RECT: (f32, f32, f32, f32) = rebase((18.0, 202.0, 236.0, 143.0)
 const LIST_BG_RECT: (f32, f32, f32, f32) = rebase((22.0, 206.0, 228.0, 135.0));
 const BG_TILE_B: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
 const BG_TILE_E: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";
-const BLACKSQUARE_PIECE: f32 = 4.0;
-const BLACKSQUARE_DIR: &str = "media://interface/ifcommon/com_blacksquare_";
 /// `_ITEM_WND:CIFStatic` `30,56,0,0` — `Rect` w,h are `0,0`, so the size is
 /// the art's: `msgbox_itemwindow.ddj` is 48x48 (DDS header).
 const ITEM_WND_RECT: (f32, f32, f32, f32) = rebase((30.0, 56.0, 48.0, 48.0));
@@ -300,9 +298,7 @@ pub fn sync_grant_window(
             (LIST_PLATE_RECT, LIST_BG_RECT),
         ] {
             content.spawn(tile(bg, BG_TILE_E));
-            for ((x, y, w, h), piece) in blacksquare(plate) {
-                content.spawn(image((x, y, w, h), format!("{BLACKSQUARE_DIR}{piece}.ddj")));
-            }
+            spawn_blacksquare(content, &asset_server, plate, s);
         }
 
         // the item box: the 48x48 art, the 32x32 slot inside it, the name
@@ -512,20 +508,6 @@ fn bar(rect: (f32, f32, f32, f32), cap: f32) -> [((f32, f32, f32, f32), &'static
         ((x, y, cap, h), "left"),
         ((x + cap, y, w - 2.0 * cap, h), "mid"),
         ((x + w - cap, y, cap, h), "right"),
-    ]
-}
-
-/// The 6 `com_blacksquare_` trim pieces around a plate.
-fn blacksquare(rect: (f32, f32, f32, f32)) -> [((f32, f32, f32, f32), &'static str); 6] {
-    let (x, y, w, h) = rect;
-    let p = BLACKSQUARE_PIECE;
-    [
-        ((x, y, p, p), "left_up"),
-        ((x + w - p, y, p, p), "right_up"),
-        ((x, y + p, p, h - 2.0 * p), "left_side"),
-        ((x + w - p, y + p, p, h - 2.0 * p), "right_side"),
-        ((x, y + h - p, p, p), "left_down"),
-        ((x + w - p, y + h - p, p, p), "right_down"),
     ]
 }
 
