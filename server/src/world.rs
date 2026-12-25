@@ -303,6 +303,8 @@ impl World {
             nest: None,
             tactics: Tactics::default(),
             running: false,
+            pace: 1.0,
+            still_until: 0,
             new_until,
             rest_until: new_until + monster::rest(&mut self.chance),
             hurt_by: Vec::new(),

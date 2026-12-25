@@ -314,6 +314,7 @@ packets! {
     // quickslot bar and auto-potion. Kind-discriminated; kind 2 stays raw.
     0x7158 => ClientSettingsSave { c2s, rate: Action },
     0x30D0 => EntitySpeedUpdate { s2c },
+    0x3200 => EntityHwanSpeedUpdate { s2c },
     0x30BF => EntityStateUpdate { s2c },
     0x3054 => EntityLevelUp { s2c },
 

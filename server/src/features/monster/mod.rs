@@ -57,7 +57,11 @@ fn think(world: &mut World) {
     let characters = std::mem::take(&mut awake.characters);
     let monsters = awake.monsters.iter();
     let deciding: Vec<u32> = monsters.skip(turn).step_by(every).copied().collect();
+    let now = world.steps();
     for uid in deciding {
+        if world.monster(uid).is_some_and(|m| now < m.still_until) {
+            continue;
+        }
         if !fight::decide(world, uid) && !fight::seek(world, uid, &characters) {
             wander::decide(world, uid);
         }
@@ -107,11 +111,11 @@ fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
     let Some(monster) = monster.filter(|m| !is_dungeon(m.position.region)) else {
         return 0;
     };
-    let data = monster.data;
+    let (walk_speed, run_speed) = monster.speeds();
     let (speed, gait) = if running {
-        (data.run_speed, MOTION_STATE_RUN)
+        (run_speed, MOTION_STATE_RUN)
     } else {
-        (data.walk_speed, MOTION_STATE_WALK)
+        (walk_speed, MOTION_STATE_WALK)
     };
     if speed <= 0.0 {
         return 0;
@@ -121,8 +125,8 @@ fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
         monster.running = running;
         let speeds = EntitySpeedUpdate {
             unique_id: uid,
-            walk_speed: data.walk_speed,
-            run_speed: data.run_speed,
+            walk_speed,
+            run_speed,
         };
         let gait = EntityStateUpdate {
             unique_id: uid,

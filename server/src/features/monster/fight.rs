@@ -271,7 +271,7 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     let Some(monster) = world.monster(uid) else {
         return true;
     };
-    let moving = monster.walk.is_some();
+    let (moving, pace) = (monster.walk.is_some(), monster.pace);
     let radii = monster.data.radius + combat::CHARACTER_RADIUS;
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let leash = leash(here, home, monster.tactics);
@@ -304,7 +304,7 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     if gap.trunc() <= reach && (walks || !moving) {
         world.halt_monster(uid);
         combat::strike(world, uid, fight.target.uid, skill);
-        let lasts = steps(skill.cast.lasts_ms());
+        let lasts = (steps(skill.cast.lasts_ms()) as f32 / pace) as u64;
         fight.busy_until = now + lasts + world.chance().u64(0..=lasts);
         fight.next = None;
     } else {

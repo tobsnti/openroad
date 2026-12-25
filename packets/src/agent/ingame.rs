@@ -487,6 +487,15 @@ pub struct EntitySpeedUpdate {
     pub run_speed: f32,
 }
 
+/// 0x3200 — server → client: how long the actions of `unique_id` last from now
+/// on, in percent of what their rows say, as the third speed of its spawn record
+/// has it: 200 under a frostbite [F OpenVSRO, e404152d5]. No capture has one.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct EntityHwanSpeedUpdate {
+    pub unique_id: u32,
+    pub hwan_speed: f32,
+}
+
 // --- Vitals / points / stats updates (0x3057 / 0x304E / 0x303D) -------------
 //
 // These three feed the player mini-info HUD: 0x3057 moves the HP/MP bars,
@@ -5760,6 +5769,17 @@ mod test {
         assert_eq!(bytes.len(), 4 + 8);
         let decoded: EntitySpeedUpdate = bytes.try_into().unwrap();
         assert_eq!(decoded, p);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_frostbite_makes_actions_last_twice_as_long() {
+        let update = EntityHwanSpeedUpdate {
+            unique_id: 352808,
+            hwan_speed: 200.0,
+        };
+        let bytes: Bytes = update.into();
+        assert_eq!(bytes[..], [0x28, 0x62, 0x05, 0, 0, 0, 0x48, 0x43]);
     }
 
     #[test]

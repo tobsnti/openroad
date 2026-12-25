@@ -1,17 +1,24 @@
 //! The states a hit brings, in-process: the fire that an imbue lights, what it
 //! takes and until when, who is told, and who gains by it.
 
+use packets::agent::ingame::{EntityHwanSpeedUpdate, EntitySpeedUpdate, ObjectActionUpdate};
 use packets::agent::prelude::{
-    AilmentDamage, EntityBarsUpdate, SelectEntityRequest, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP,
+    AilmentDamage, EntityBarsUpdate, SelectEntityRequest, SkillEnd, BARS_FLAG_BAD_STATUS,
+    BARS_FLAG_HP,
 };
 use packets::Packet;
 
+use super::super::ailment::bring;
 use super::kill::{levels, novice};
 use super::TIGER;
-use crate::features::testing::fight::{arena, armed, attack, cast, learn, over};
-use crate::features::testing::{character, empty_shard, enter, frames, of, send, steps};
+use crate::features::testing::fight::{
+    against, arena, armed, attack, cast, lair, learn, over, MANGNYANG,
+};
+use crate::features::testing::{character, empty_shard, enter, frames, of, send, steps, wire};
+use crate::monster::entity;
 use crate::refdata::RefData;
 use crate::store::Character;
+use crate::walk::{in_world, Point};
 use crate::world::{SessionId, World};
 
 /// The imbue SKILL_CH_FIRE_GIGONGTA_A_01, with a fire that every hit lights
@@ -22,6 +29,11 @@ const FIRE: &str = "124 271 1 1 0 0 5000 1 52 dura 5000 att 8 100 16 26 100 bu 3
 /// The imbue SKILL_EU_ROG_POISONA_BLADE_A_01, with a poison in every hit instead
 /// of 20 in 100.
 const POISON: &str = "9402 594 1 1 0 0 6000 1 26 dura 6000 att 8 0 0 0 0 ps 48 100 27";
+
+/// The imbue SKILL_CH_COLD_GIGONGTA_A_01 with one of its two states each, in
+/// every hit instead of 5 and 25 in 100.
+const FROST: &str = "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fz 30 100 5";
+const FROSTBITE: &str = "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fb 30 100";
 
 /// What tells the states only (0x3057 with flag 4), after its unique id: a fire
 /// was lit by a hit, and it went out.
@@ -196,4 +208,90 @@ fn a_poison_leaves_one_hp() {
     let told = bars(&over(&mut world, b, left + 1)).into_iter();
     let told: Vec<_> = told.map(|(step, bars)| (step, bars.bad_status)).collect();
     assert_eq!(told, [(left, Some(0))]);
+}
+
+/// A monster that freezes stops where it is, and the blow it is at does not
+/// land. It neither goes nor strikes until it has thawed, 1.5 s after the 2.91 s
+/// of the frost [F OpenVSRO, e404152d5].
+#[test]
+fn a_frozen_monster_stands_until_it_has_thawed() {
+    let mut refdata = lair(MANGNYANG, "500");
+    let frost = learn(&mut refdata, FROST)[0];
+    let (mut world, session, hero, mob) = against(refdata, novice());
+    world.monster_mut(mob).unwrap().hp = 9999;
+    send(&mut world, session, attack(mob));
+    let blow = |(step, packet): &(u64, Packet)| match packet {
+        Packet::ObjectActionUpdate(ObjectActionUpdate::Success { source, .. })
+            if *source == mob =>
+        {
+            Some(*step)
+        }
+        _ => None,
+    };
+    while !over(&mut world, session, 1)
+        .iter()
+        .any(|p| blow(p).is_some())
+    {}
+    let here = in_world(world.monster(mob).unwrap().position);
+    let away = Point {
+        x: here.x + 100.0,
+        ..here
+    };
+    world.walk_monster(mob, away, 5.0);
+    bring(&mut world, hero, mob, frost, 1);
+    let seen = over(&mut world, session, 200);
+    let stopped = |(_, packet): &(u64, Packet)| matches!(packet, Packet::MovementPositionUpdate(at) if at.unique_id == mob);
+    assert!(seen.iter().any(stopped));
+    let next = seen.iter().find_map(blow).expect("it strikes again");
+    let thawed = 88 + 45;
+    assert!((thawed..thawed + 9).contains(&next), "{next}");
+    let landed = |(step, packet): &(u64, Packet)| match packet {
+        Packet::SkillEnd(SkillEnd::Success { target, .. }) if *target == hero => Some(*step),
+        _ => None,
+    };
+    assert_eq!(seen.iter().find_map(landed), Some(next + 15));
+}
+
+/// Under a frostbite a monster goes at half its speed, also on the way it is on,
+/// and acts half as fast. Who sees it is told both, and who comes later finds
+/// both in its record. After 7.5 s it is as before [F OpenVSRO, e404152d5].
+#[test]
+fn a_frostbitten_monster_goes_half_as_fast() {
+    let mut refdata = arena(TIGER);
+    let bite = learn(&mut refdata, FROSTBITE)[0];
+    let (mut world, session, hero, tiger) = against(refdata, novice());
+    let data = world.monster(tiger).unwrap().data;
+    let place = |world: &World| in_world(world.monster(tiger).unwrap().position);
+    let from = place(&world);
+    let to = Point {
+        x: from.x + 600.0,
+        ..from
+    };
+    world.walk_monster(tiger, to, data.run_speed);
+    steps(&mut world, 30);
+    frames(&mut world, session);
+    bring(&mut world, hero, tiger, bite, 1);
+    steps(&mut world, 30);
+    let gone = place(&world).x - from.x;
+    assert!((gone - 1.5 * data.run_speed).abs() < 0.01, "{gone}");
+    let speeds = |pace: f32| (data.walk_speed * pace, data.run_speed * pace, 100.0 / pace);
+    let told = |pace: f32| {
+        let (walk_speed, run_speed, hwan_speed) = speeds(pace);
+        let speeds = EntitySpeedUpdate {
+            unique_id: tiger,
+            walk_speed,
+            run_speed,
+        };
+        let acts = EntityHwanSpeedUpdate {
+            unique_id: tiger,
+            hwan_speed,
+        };
+        [wire(speeds), wire(acts)]
+    };
+    assert_eq!(frames(&mut world, session), told(0.5));
+    let shown = entity(tiger, world.monster(tiger).unwrap()).state.unwrap();
+    let shown = (shown.walk_speed, shown.run_speed, shown.hwan_speed);
+    assert_eq!(shown, speeds(0.5));
+    steps(&mut world, 225 - 30);
+    assert!(frames(&mut world, session).ends_with(&told(1.0)));
 }
