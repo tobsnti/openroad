@@ -409,9 +409,9 @@ their own in the bag. If it has too few free slots for all of them, the NPC says
 nothing, and the character can come back later. A quest that lets the character choose between
 items cannot be given yet.
 
-How often a character can do a quest stands in its texts (`Quest::times`). The server keeps how often
-it was done and sends both with every record of the quest. Some NPCs offer a quest with other words
-to a character who has done it before.
+How often a character can do a quest stands in its description, or else in a line of its own
+(`Quest::times`). The server keeps how often it was done and sends both with every record of the
+quest. Some NPCs offer a quest with other words to a character who has done it before.
 
 Some quests come after others (`Quest::after`). An NPC offers one of them as soon as the character
 has done every quest before it. Such a quest can ask for more of what the one before it asked for:

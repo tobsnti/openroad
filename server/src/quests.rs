@@ -139,6 +139,9 @@ impl Tables<'_> {
         let [npc, monsters, texts] = entry;
         let reward = self.rewards.get(id).ok_or("it has no reward")?;
         let often = self.text(row.times_key.as_deref())?;
+        // Where the two texts differ, the description agrees with the original server.
+        let mut described = self.text(row.description_key.as_deref())?.split("<br>");
+        let times = described.find_map(times).or_else(|| times(often));
         let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
         let after = self.before(&row.codename);
         let texts @ [_, _, _, _, _, no_room, _, _] = self.talk(&row.codename, texts)?;
@@ -153,7 +156,7 @@ impl Tables<'_> {
             id,
             code: row.codename.clone(),
             level: row.required_level,
-            times: times(often).ok_or_else(|| format!("how often is {often:?}"))?,
+            times: times.ok_or_else(|| format!("how often is {often:?}"))?,
             npc: self.giver(row, npc)?,
             texts,
             goals: self.goals(row, &after, monsters)?,
@@ -398,14 +401,18 @@ fn means(text: &str, name: &str) -> bool {
     text == name || text == format!("{name}s") || Some(text) == wolves
 }
 
-/// How often a quest can be done: "Available Once", "Available 3 Times", or "Can
-/// be repeat" for 0, whatever comes behind a full stop. The client is told in
-/// four bits.
+/// How often a quest can be done, if the text says it: "Available Once",
+/// "Available 3 Times", or "Can be repeat" for 0, whatever comes behind a full
+/// stop. The client is told in four bits.
 fn times(text: &str) -> Option<u8> {
     match text.split('.').next()? {
         "Can be repeat" => Some(0),
         "Available Once" => Some(1),
-        often => count(often)?.try_into().ok().filter(|times| *times < 16),
+        "Available twice" => Some(2),
+        often => {
+            let often = count(often.strip_prefix("Available ")?)?;
+            often.try_into().ok().filter(|times| *times < 16)
+        }
     }
 }
 
@@ -930,11 +937,15 @@ pub(crate) mod tests {
             ("Available Once. Link (2 Quests)", Some(1)),
             ("Available 1 Time Only", Some(1)),
             ("Available 3 Times", Some(3)),
+            ("Available twice", Some(2)),
             ("Can be repeat", Some(0)),
-            ("Not available", None),
+            ("Hunt 14 Weasels", None),
         ] {
             assert_eq!(times(text), often, "{text}");
         }
+        let weasels = "Old Weasel/ Weasel<br>";
+        let data = given_with(weasels, &format!("{weasels}Available 3 times<br>"));
+        assert_eq!(data.quests()[0].times, 3);
     }
 
     #[test]
