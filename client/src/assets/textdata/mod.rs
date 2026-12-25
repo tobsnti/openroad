@@ -26,7 +26,7 @@ pub use sro_textdata::skillgroup;
 pub mod specialty;
 pub use sro_textdata::teleport;
 pub use sro_textdata::uisystem;
-pub mod worldmap;
+pub use sro_textdata::worldmap;
 pub use sro_textdata::zonenames;
 pub mod zonesound;
 

@@ -31,7 +31,6 @@ use std::path::{Path, PathBuf};
 use bevy::asset::io::AssetReader;
 use bevy_pk2::prelude::Archive;
 use clap::{App, Arg};
-use client::assets::textdata::worldmap::{WorldMapTable, DU_PER_REGION};
 use futures_lite::future::block_on;
 use futures_lite::io::AsyncReadExt;
 use image::imageops::FilterType;
@@ -39,6 +38,7 @@ use image::RgbImage;
 use serde_json::{json, Value};
 use sro_formats::ddj::{ddj_dds_payload, dds_to_rgba8};
 use sro_textdata::decode_textdata;
+use sro_textdata::worldmap::{WorldMapTable, DU_PER_REGION};
 
 /// Entry points inside Media.pk2 (the client loads the same two through
 /// `media://`, see `client/src/plugins/textdata.rs`).

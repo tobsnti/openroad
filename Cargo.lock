@@ -8836,6 +8836,7 @@ version = "0.2.0"
 dependencies = [
  "bevy",
  "encoding_rs",
+ "glam 0.33.12",
  "packets",
  "serde",
  "serde_json",
