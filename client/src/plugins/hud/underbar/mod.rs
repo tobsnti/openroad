@@ -3,10 +3,12 @@
 //! up/down arrows and the menu/community/option/item-mall button cluster.
 //!
 //! Split like the inventory window: `model.rs` holds the state resources and
-//! packet/seeding systems, `ui.rs` the layout + interactions + refresh, and
-//! `cast.rs` the experimental skill-cast send path.
+//! packet/seeding systems, `kept.rs` what the server keeps of the slots, `ui.rs`
+//! the layout + interactions + refresh, and `cast.rs` the experimental skill-cast
+//! send path.
 
 pub mod cast;
+pub mod kept;
 pub mod menu_popup;
 pub mod model;
 pub mod ui;
@@ -22,6 +24,7 @@ impl Plugin for UnderbarPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<model::QuickSlots>()
+            .init_resource::<kept::Kept>()
             .init_resource::<model::PlayerProgress>()
             // Both item-use systems take it as `ResMut`, and in Bevy 0.19 a
             // missing resource is a system-param validation failure whose
@@ -35,7 +38,11 @@ impl Plugin for UnderbarPlugin {
                 Update,
                 (
                     model::seed_progress_from_character_info,
-                    model::seed_quickslots_from_character_info,
+                    (
+                        model::seed_quickslots_from_character_info,
+                        kept::save_quickslots,
+                    )
+                        .chain(),
                     model::on_experience_gain,
                     model::on_sp_update,
                     ui::handle_slot_keys,
@@ -68,6 +75,7 @@ mod test {
         app.add_plugins(UnderbarPlugin);
 
         assert!(app.world().contains_resource::<model::QuickSlots>());
+        assert!(app.world().contains_resource::<kept::Kept>());
         assert!(app.world().contains_resource::<model::PlayerProgress>());
         assert!(app.world().contains_resource::<cast::ItemUseGate>());
     }
