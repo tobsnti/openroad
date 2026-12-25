@@ -46,12 +46,14 @@ enum Effect {
     Freezes,
     /// The monster goes half as fast, and what it does lasts twice as long.
     Slows,
+    /// The monster has less of its parry ([`parry_left`]).
+    Shocks,
 }
 
 /// The two strengths of the captured fires, 30 and 54, make 22.5 and 40.5 s
 /// here, but they burned 14.3 and 25.5 s: what weakened them is not known [U].
 /// A poison takes its argument, but never the last HP. Only fires were captured.
-static KINDS: [Kind; 4] = [
+static KINDS: [Kind; 5] = [
     Kind {
         key: "fz",
         ailment: Ailment::Freezing,
@@ -63,6 +65,12 @@ static KINDS: [Kind; 4] = [
         ailment: Ailment::Frostbite,
         point_ms: 250,
         effect: Effect::Slows,
+    },
+    Kind {
+        key: "es",
+        ailment: Ailment::ElectricShock,
+        point_ms: 500,
+        effect: Effect::Shocks,
     },
     Kind {
         key: "bu",
@@ -167,7 +175,7 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
             takes_at: now + 1,
         });
         match kind.effect {
-            Effect::Takes(_) => {}
+            Effect::Takes(_) | Effect::Shocks => {}
             Effect::Freezes => {
                 world.halt_monster(uid);
                 let monster = world.monster_mut(uid).expect("it was hit");
@@ -201,6 +209,15 @@ fn set_pace(world: &mut World, uid: u32, pace: f32) {
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
     world.broadcast(&observers, Packet::EntityHwanSpeedUpdate(acts));
+}
+
+/// The part of its parry that monster `uid` has: under a shock, less the
+/// shock's third argument, in percent [F OpenVSRO, e404152d5].
+pub(super) fn parry_left(world: &World, uid: u32) -> f32 {
+    let suffers = world.state::<Ailments>().of.get(&uid);
+    let mut running = suffers.into_iter().flat_map(|s| &s.running);
+    let shock = running.find(|r| matches!(r.kind.effect, Effect::Shocks));
+    shock.map_or(1.0, |r| 1.0 - r.argument.min(100) as f32 / 100.0)
 }
 
 /// The mask of the states of monster `uid`, for who is told it now, and whether
