@@ -7,9 +7,11 @@
 //! **Two stated deviations (ADR 0009).** The original asks for the list once and
 //! puts a letter that 0x3B07 brings behind it. Here such a letter only makes the
 //! list out of date, and the page asks again: whether an answer on its way has
-//! the letter already cannot be told. And for a letter that comes while the page
-//! does not show, the original lights a mark of its own; here the chat says what
-//! it says of the letters that wait at the login.
+//! the letter already cannot be told. And the chat tells of the letters that wait
+//! at the login. The original does so in a notice over the world, which here
+//! could run out behind the loading screen. For a letter that comes while the
+//! page does not show, the original lights a mark of its own; here the chat says
+//! the same as at the login.
 
 use bevy::prelude::*;
 
@@ -20,9 +22,11 @@ use packets::agent::letter::{
 };
 
 use crate::net::out::NetOut;
+use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::community::letter_sub::LetterSubRoot;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState, LetterSubWindow};
+use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::textdata::ClientUiStrings;
 
 /// The player's letters and how the page shows them.
@@ -166,45 +170,25 @@ pub fn on_letter_deleted(
     }
 }
 
-/// Apply 0xB309: a system line says that the letter is sent, or why not.
+/// Apply 0xB309: a notice says that the letter is sent, or why not.
 pub fn on_letter_sent(
     mut reader: MessageReader<LetterSendResponse>,
     ui_strings: Res<ClientUiStrings>,
-    mut history: ResMut<ChatHistory>,
+    mut toasts: MessageWriter<ShowToast>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for msg in reader.read() {
-        match send_result(msg) {
-            Some((key, fallback)) => {
-                history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
+        match msg {
+            LetterSendResponse::Sent => {
+                let sent = "The note has been sent successfully.";
+                let text = ui_strings.get_message_or("UIIT_MSG_LETTER_SENDOK", sent);
+                toasts.write(ShowToast::new(ToastKind::Warning, text));
             }
-            None => warn!("letters: 0xB309 has no text for {msg:?}"),
+            LetterSendResponse::Refused { code } => {
+                refusals.write(Refusal::Letter(*code));
+            }
         }
     }
-}
-
-/// The textuisystem key and the English text (L2751-2768) for 0xB309
-/// [F OpenVSRO, e404152d5]. The original tells the sender of a full mailbox in
-/// words meant for its owner. The page itself refuses a letter without a receiver,
-/// which is what the original has no text for.
-fn send_result(msg: &LetterSendResponse) -> Option<(&'static str, &'static str)> {
-    Some(match msg {
-        LetterSendResponse::Sent => (
-            "UIIT_MSG_LETTER_SENDOK",
-            "The note has been sent successfully.",
-        ),
-        LetterSendResponse::Refused { code: 0x640D } => (
-            "UIIT_MSG_MLEAVEERR_USERNOTEXIST",
-            "The name of that character is not listed in the game.",
-        ),
-        LetterSendResponse::Refused { code: 0x6410 } => {
-            ("UIIT_MSG_LETTERERR_SENDERR", "Failed to send the note")
-        }
-        LetterSendResponse::Refused { code: 0x6414 } => (
-            "UIIT_MSG_LETTERERR_FULLLETTERBOX",
-            "You cannot receive a note anymore because your box is full.",
-        ),
-        LetterSendResponse::Refused { .. } => return None,
-    })
 }
 
 /// The next character has letters of its own, and a window that starts closed.
@@ -365,5 +349,29 @@ mod tests {
         let senders: Vec<_> = letters.list.iter().map(|letter| &letter.sender).collect();
         assert_eq!(senders, ["Arun"]);
         assert_eq!(app.world().resource::<PickedLetter>().0, None);
+    }
+
+    /// The answer to a sent letter stands over the world, and a refusal has the
+    /// original's words for it.
+    #[test]
+    fn the_answer_to_a_letter_is_a_notice() {
+        let mut app = hud_app();
+        for answer in [
+            LetterSendResponse::Sent,
+            LetterSendResponse::Refused { code: 0x6414 },
+        ] {
+            app.world_mut().write_message(answer);
+        }
+        app.update();
+        app.update();
+        let mut notices = app.world_mut().resource_mut::<Messages<ShowToast>>();
+        let notices: Vec<String> = notices.drain().map(|notice| notice.text).collect();
+        assert_eq!(
+            notices,
+            [
+                "The note has been sent successfully.",
+                "You cannot receive a note anymore because your box is full.",
+            ]
+        );
     }
 }

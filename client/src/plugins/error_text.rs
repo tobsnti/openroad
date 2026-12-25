@@ -24,6 +24,7 @@ pub enum Refusal {
     Stall(u16),
     Interaction(u16),
     Action(u16),
+    Letter(u16),
 }
 
 impl Refusal {
@@ -35,6 +36,7 @@ impl Refusal {
             Refusal::Stall(code) => (STALL, code),
             Refusal::Interaction(code) => (INTERACTION, code),
             Refusal::Action(code) => (ACTION, code),
+            Refusal::Letter(code) => (LETTER, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -552,6 +554,35 @@ const ACTION: &[ErrorRow] = &[
         fallback: "When a transport is summoned, you cannot use the follow function.",
     },
 ];
+
+/// Category 20 — a letter refused, by a failed 0xB309 or by the write window
+/// itself. The original tells the sender of a full mailbox in words meant for
+/// its owner, and has no text for a letter without a receiver
+/// [F OpenVSRO, e404152d5], which the window turns down before.
+const LETTER: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x640D,
+        shown: Shown::Notice,
+        key: "UIIT_MSG_MLEAVEERR_USERNOTEXIST",
+        fallback: "The name of that character is not listed in the game.",
+    },
+    ErrorRow {
+        code: LETTER_NOT_SENT,
+        shown: Shown::Notice,
+        key: "UIIT_MSG_LETTERERR_SENDERR",
+        fallback: "Failed to send the note",
+    },
+    ErrorRow {
+        code: 0x6414,
+        shown: Shown::Notice,
+        key: "UIIT_MSG_LETTERERR_FULLLETTERBOX",
+        fallback: "You cannot receive a note anymore because your box is full.",
+    },
+];
+
+/// The category-20 code the write window raises: what the server says of a text
+/// that is too long.
+pub const LETTER_NOT_SENT: u16 = 0x6410;
 
 /// What the systems of `app` refused.
 #[cfg(test)]
