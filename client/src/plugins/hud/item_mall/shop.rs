@@ -203,7 +203,6 @@ pub fn sync_mall_shop_window(
     state: Res<MallShopState>,
     existing: Query<Entity, With<MallShopRoot>>,
     tables: Res<Tables>,
-    shops: Res<ClientShops>,
     item_index: Res<ClientItemIndex>,
     item_data: Res<ClientItemData>,
     names: Res<ClientTextNames>,
@@ -213,6 +212,7 @@ pub fn sync_mall_shop_window(
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let shops = &tables.shops;
     let menu = &tables.mall_menu;
     if !state.is_changed() {
         return;

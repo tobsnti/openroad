@@ -26,7 +26,7 @@ use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_WORLD_MAP;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{
-    authored_npc_name, ClientCharacterData, ClientTeleport, ClientTextNames, ClientWorldMap, Tables,
+    authored_npc_name, ClientCharacterData, ClientTextNames, ClientWorldMap, Tables,
 };
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::game_scene::server_position_to_sro;
@@ -340,11 +340,12 @@ pub fn static_location_markers(
 /// change rather than once, because textdata arrives asynchronously and the
 /// resource is empty until it does.
 pub fn publish_static_location_markers(
-    teleport: Res<ClientTeleport>,
+    tables: Res<Tables>,
     names: Res<ClientTextNames>,
     mut markers: ResMut<MapMarkers>,
 ) {
-    if !teleport.is_changed() && !names.is_changed() {
+    let teleport = &tables.teleport;
+    if !tables.is_changed() && !names.is_changed() {
         return;
     }
     let Some(table) = teleport.table() else {

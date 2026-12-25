@@ -56,8 +56,7 @@ use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
 use crate::plugins::skills::book::{self, LearnBlock, LearnReq, SkillBook, SkillGroupIndex};
 use crate::plugins::skills::status::{ActiveBuffs, Frozen, Stunned};
 use crate::plugins::textdata::{
-    ClientLevelData, ClientMasteryData, ClientSkillData, ClientSkillGroups, ClientTextNames,
-    ClientUiStrings, Tables,
+    ClientLevelData, ClientSkillData, ClientSkillGroups, ClientTextNames, ClientUiStrings, Tables,
 };
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -1079,7 +1078,6 @@ pub fn refresh_skill_window(
     boards: Query<(Entity, Option<&SkillBoardArea>), With<SkillBoardNode>>,
     mut state: ResMut<SkillWindowState>,
     race: Res<SkillTreeRace>,
-    masteries: Res<ClientMasteryData>,
     tables: Res<Tables>,
     skill_data: Res<ClientSkillData>,
     (names, ui_strings): (Res<ClientTextNames>, Res<ClientUiStrings>),
@@ -1093,6 +1091,7 @@ pub fn refresh_skill_window(
     mut header: SkillHeader,
     mut commands: Commands,
 ) {
+    let masteries = &tables.mastery_data;
     let skill_groups = &tables.skill_groups;
     let Ok((board, area)) = boards.single() else {
         return;
@@ -2070,7 +2069,7 @@ pub fn update_skill_tooltip(
             Without<SkillTooltipDesc>,
         ),
     >,
-    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status, masteries, ui_strings): (
+    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status, tables, ui_strings): (
         Query<Entity, With<SkillTooltipReqs>>,
         Query<(&UbSlotCell, &Hovered)>,
         Query<&Hovered, With<UbSpecialSlotCell>>,
@@ -2080,11 +2079,12 @@ pub fn update_skill_tooltip(
             (Option<&ActiveBuffs>, Option<&Stunned>, Option<&Frozen>),
             With<crate::plugins::player::Player>,
         >,
-        Res<ClientMasteryData>,
+        Res<Tables>,
         Res<ClientUiStrings>,
     ),
     mut req_cache: Local<Vec<(String, bool)>>,
 ) {
+    let masteries = &tables.mastery_data;
     let Ok((mut root, computed)) = roots.single_mut() else {
         return;
     };
@@ -2447,7 +2447,7 @@ pub fn apply_practice_prompt(
     existing: Query<Entity, With<PracticeBoxRoot>>,
     skill_data: Res<ClientSkillData>,
     names: Res<ClientTextNames>,
-    masteries: Res<ClientMasteryData>,
+    tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     book: Res<SkillBook>,
     level_data: Res<ClientLevelData>,
@@ -2457,6 +2457,7 @@ pub fn apply_practice_prompt(
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let masteries = &tables.mastery_data;
     if !state.is_changed() {
         return;
     }

@@ -34,7 +34,7 @@ use crate::plugins::skills::cast::{
     PendingSwing, RunningSwings, SkillCooldowns, SkillSwing, SkillSwingTimings, SwingTiming,
 };
 use crate::plugins::skills::EquippedWeapon;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::scenes::SceneState;
 
 /// Order to start auto-attacking a world entity (double-click / re-click on
@@ -699,7 +699,7 @@ fn on_object_action_update(
     player: Query<&NetworkId, With<Player>>,
     transforms: Query<&GlobalTransform>,
     skill_data: Res<crate::plugins::textdata::ClientSkillData>,
-    skill_effects: Res<crate::plugins::textdata::ClientSkillEffects>,
+    tables: Res<Tables>,
     mut vitals: Query<&mut EntityVitals>,
     mut player_vitals: ResMut<PlayerVitals>,
     mut active: ResMut<ActiveAttack>,
@@ -731,6 +731,7 @@ fn on_object_action_update(
     ),
     mut commands: Commands,
 ) {
+    let skill_effects = &tables.skill_effects;
     let local_uid = player.single().ok().map(|id| id.0);
     let now = time.elapsed_secs_f64();
     // Updates held from earlier frames go first, so they keep their order.
@@ -1596,7 +1597,7 @@ mod tests {
             .init_resource::<crate::plugins::skills::cast::PredictedCasts>()
             .init_resource::<crate::plugins::skills::cast::PendingSwings>()
             .init_resource::<crate::plugins::textdata::ClientSkillData>()
-            .init_resource::<crate::plugins::textdata::ClientSkillEffects>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .add_message::<Appears>()
             .add_message::<ObjectActionUpdate>()
             .add_message::<SkillEnd>()

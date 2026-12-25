@@ -8,14 +8,8 @@ use thiserror::Error;
 use crate::assets::textdata::characterdata::CharacterData;
 use crate::assets::textdata::itemdata::ItemData;
 use crate::assets::textdata::leveldata::LevelData;
-use crate::assets::textdata::magicoption::MagicOptionData;
-use crate::assets::textdata::masterydata::MasteryData;
 use crate::assets::textdata::names::TextdataNames;
-use crate::assets::textdata::quest::QuestTable;
-use crate::assets::textdata::shops::ShopTable;
 use crate::assets::textdata::skilldata::SkillData;
-use crate::assets::textdata::skilleffect::{parse_skilleffect, SkillEffectTable};
-use crate::assets::textdata::teleport::TeleportTable;
 use crate::assets::textdata::uisystem::UiSystemText;
 
 pub use sro_textdata::actionwnddata;
@@ -85,18 +79,9 @@ pub enum Textdata {
     CharacterData(CharacterData),
     ItemData(ItemData),
     LevelData(LevelData),
-    /// `questdata.txt` joined with `questcontentsdata.txt` — the quest
-    /// *structure* tables (id → codename/title key, codename → objective
-    /// keys). Decoration for a journal whose spine is the wire.
-    Quests(QuestTable),
     Names(TextdataNames),
     SkillData(SkillData),
-    SkillEffects(SkillEffectTable),
-    MasteryData(MasteryData),
-    MagicOption(MagicOptionData),
     UiSystem(UiSystemText),
-    Shops(ShopTable),
-    Teleport(TeleportTable),
 }
 
 #[derive(Error, Debug)]
@@ -133,13 +118,7 @@ impl AssetLoader for TextdataLoader {
             && !file_stem.starts_with("leveldata")
             && !file_stem.starts_with("textdata")
             && !file_stem.starts_with("skilldata")
-            && !file_stem.starts_with("skilleffect")
-            && !file_stem.starts_with("skillmasterydata")
-            && !file_stem.starts_with("magicoption")
             && !file_stem.starts_with("textuisystem")
-            && !file_stem.starts_with("refshopgroup")
-            && !file_stem.starts_with("teleportdata")
-            && !file_stem.starts_with("questdata")
         {
             return Err(TextdataError::UnknownTextdata(format!(
                 "{}",
@@ -191,44 +170,9 @@ impl AssetLoader for TextdataLoader {
                     &content,
                 )?))
             }
-        } else if file_stem.starts_with("questdata") {
-            // questdata.txt is the entry point of the quest-structure pair:
-            // it keys by quest **id**, questcontentsdata.txt keys by
-            // **codename**, and a journal needs both because the wire carries
-            // ids our questdata.txt does not have. The sibling never loads
-            // standalone, like the ref-shop chain.
-            let contents = read_sibling(load_context, "questcontentsdata.txt").await?;
-            Ok(Textdata::Quests(QuestTable::parse(&content, &contents)?))
         } else if file_stem.starts_with("textuisystem") {
             // single file: UIIT_* UI strings
             Ok(Textdata::UiSystem(UiSystemText::parse(&content)?))
-        } else if file_stem.starts_with("refshopgroup") {
-            // refshopgroup.txt is the entry point of the ref-shop chain: the
-            // six sibling files are read raw here (they never load standalone)
-            // and the whole chain is denormalized into one ShopTable.
-            let mapping_group = read_sibling(load_context, "refmappingshopgroup.txt").await?;
-            let mapping_tab = read_sibling(load_context, "refmappingshopwithtab.txt").await?;
-            let shoptab = read_sibling(load_context, "refshoptab.txt").await?;
-            let goods = read_sibling(load_context, "refshopgoods.txt").await?;
-            let scrap = read_sibling(load_context, "refscrapofpackageitem.txt").await?;
-            let prices = read_sibling(load_context, "refpricepolicyofitem.txt").await?;
-            Ok(Textdata::Shops(ShopTable::assemble(
-                &content,
-                &mapping_group,
-                &mapping_tab,
-                &shoptab,
-                &goods,
-                &scrap,
-                &prices,
-            )?))
-        } else if file_stem.starts_with("teleportdata") {
-            // teleportdata.txt is the entry point; the link + building tables
-            // ride along.
-            let links = read_sibling(load_context, "teleportlink.txt").await?;
-            let buildings = read_sibling(load_context, "teleportbuilding.txt").await?;
-            Ok(Textdata::Teleport(TeleportTable::parse(
-                &content, &links, &buildings,
-            )?))
         } else if file_stem.starts_with("textdataname") {
             // master file listing the name-table shards (textdata_object etc.)
             let files = content
@@ -294,15 +238,8 @@ impl AssetLoader for TextdataLoader {
             } else {
                 Ok(Textdata::SkillData(SkillData::parse_shard(&content)?))
             }
-        } else if file_stem.starts_with("skilleffect") {
-            // #section-structured, not a row table — dedicated parser
-            Ok(Textdata::SkillEffects(parse_skilleffect(&content)?))
-        } else if file_stem.starts_with("skillmasterydata") {
-            Ok(Textdata::MasteryData(MasteryData::parse(&content)?))
         } else if file_stem.starts_with("leveldata") {
             Ok(Textdata::LevelData(LevelData::parse(&content)?))
-        } else if file_stem.starts_with("magicoption") {
-            Ok(Textdata::MagicOption(MagicOptionData::parse(&content)?))
         } else {
             if file_stem.ends_with("itemdata") {
                 // master file listing the actual data files

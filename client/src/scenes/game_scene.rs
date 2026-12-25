@@ -62,10 +62,10 @@ use crate::plugins::player::{
     spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
 use crate::plugins::skills::EquippedWeapon;
-use crate::plugins::textdata::TextdataResolver;
 use crate::plugins::textdata::{
     ClientCharacterData, ClientItemData, ClientRareEffects, ClientTextNames, ClientUiStrings,
 };
+use crate::plugins::textdata::{Tables, TextdataResolver};
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
 use crate::scenes::intro_v2::character_select::{JoiningCharacter, PendingWorldJoin};
 use crate::scenes::loading_screen::{spawn_loading_surface, LoadingProgress};
@@ -900,12 +900,13 @@ fn apply_pending_character_data(
     mut local: ResMut<LocalPlayer>,
     char_data: Res<ClientCharacterData>,
     item_data: Res<ClientItemData>,
-    teleport: Res<crate::plugins::textdata::ClientTeleport>,
+    tables: Res<Tables>,
     mut player: Query<(Entity, &mut Transform, &mut NavLocation), With<Player>>,
     mut terrain: Query<&mut Transform, (With<Terrain>, Without<Player>)>,
     mut player_commands: ResMut<PlayerCommands>,
     mut commands: Commands,
 ) {
+    let teleport = &tables.teleport;
     let Some(raw) = local.pending_character_data.clone() else {
         return;
     };
@@ -1187,12 +1188,13 @@ fn on_group_spawn(
     rare_effects: Res<ClientRareEffects>,
     names: Res<ClientTextNames>,
     ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
-    teleport: Res<crate::plugins::textdata::ClientTeleport>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
+    let teleport = &tables.teleport;
     for packet in packets.read() {
         let Some((spawning, count, raw)) = group.read(packet) else {
             continue;
@@ -1258,12 +1260,13 @@ fn on_single_spawn(
     rare_effects: Res<ClientRareEffects>,
     names: Res<ClientTextNames>,
     ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
-    teleport: Res<crate::plugins::textdata::ClientTeleport>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
+    let teleport = &tables.teleport;
     for msg in despawns.read() {
         if Some(msg.unique_id) == local.unique_id {
             continue; // never despawn the local player

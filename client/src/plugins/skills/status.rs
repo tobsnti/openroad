@@ -35,7 +35,7 @@ use crate::plugins::effects::OneShotEffect;
 use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::player::{Player, PlayerCommands};
 use crate::plugins::skills::cast::SkillSwingStarted;
-use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects};
+use crate::plugins::textdata::{ClientSkillData, Tables};
 
 /// Stunned: no movement, no casting, current cast cancelled.
 #[derive(Component)]
@@ -213,12 +213,13 @@ fn spawn_buff_auras(
 pub fn apply_self_buffs(
     mut started: MessageReader<SkillSwingStarted>,
     skill_data: Res<ClientSkillData>,
-    skill_effects: Res<ClientSkillEffects>,
+    tables: Res<Tables>,
     mut buffs: Query<&mut ActiveBuffs>,
     skeletons: Query<&SkeletonBinding>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let skill_effects = &tables.skill_effects;
     for swing in started.read() {
         let Some(entry) = skill_effects.get(&swing.codename) else {
             continue;
@@ -381,13 +382,14 @@ pub fn apply_network_buffs(
     >,
     net: Res<crate::plugins::net::entities::NetworkEntities>,
     skill_data: Res<ClientSkillData>,
-    skill_effects: Res<ClientSkillEffects>,
+    tables: Res<Tables>,
     mut buffs: Query<&mut ActiveBuffs>,
     children: Query<&Children>,
     skeletons: Query<&SkeletonBinding>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let skill_effects = &tables.skill_effects;
     // Both arms are keyed by instance id alone: 0xB072 removes buffs by
     // instance id with no uid beside it, so those ids are unique across
     // entities and the `Entity` arm's `unique_id` adds nothing a lookup needs.
@@ -721,7 +723,7 @@ mod tests {
         ))
         .init_resource::<NetworkEntities>()
         .init_resource::<ClientSkillData>()
-        .init_resource::<ClientSkillEffects>()
+        .init_resource::<crate::plugins::textdata::Tables>()
         .add_message::<BuffAdd>()
         .add_message::<BuffRemove>()
         .add_message::<BuffRemainTime>()
