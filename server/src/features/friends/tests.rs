@@ -1,6 +1,8 @@
 //! Friends in-process: the question and its end, and what friends hear of each
 //! other.
 
+use std::sync::Arc;
+
 use packets::agent::friend::{
     FriendAddRequest, FriendAddResponse, FriendAnswerRequest, FriendEntry, FriendListInfo,
     FriendQuestion, FriendRemoveRequest, FriendRemoveResponse, FriendUpdate, FRIEND_DECLINED,
@@ -8,23 +10,25 @@ use packets::agent::friend::{
 
 use super::list::{befriend, Friend, Friends};
 use crate::features::testing::{
-    arrive, character, depart, empty_shard, enter, frames, loading, on_store, send, steps,
-    teleport, wire, MODEL,
+    arrive, character, depart, enter, frames, loading, on_store, send, steps, teleport, wire, MODEL,
 };
 use crate::refdata::RefData;
-use crate::store::AccountId;
+use crate::store::{AccountId, MemoryStore};
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
 
 type Frame = (u16, Vec<u8>);
 
-/// Hero, Kiro and Rin are in the game. Their ids in the store are 1 to 3, as
-/// their JIDs, and there are 21 more characters behind them.
+/// Hero, Kiro and Rin are in the game. Their ids in the store are 1 to 3 and
+/// their JIDs 2 to 4, and there are 21 more characters behind them.
 fn town() -> (World, [(SessionId, u32); 3]) {
+    let mut store = MemoryStore::default();
+    store.add_account("nobody", "", vec![]);
     let names = ["Hero", "Kiro", "Rin"].map(String::from).into_iter();
-    let names = names.chain((4..=24).map(|id| format!("Nr{id}")));
-    let cast = names.map(|name| character(&name, 969.0, 1419.0)).collect();
-    let mut world = empty_shard(RefData::default(), |_| {}, cast);
+    for name in names.chain((4..=24).map(|id| format!("Nr{id}"))) {
+        store.add_account(&name, "", vec![character(&name, 969.0, 1419.0)]);
+    }
+    let mut world = on_store(Arc::new(store), RefData::default(), |_| {});
     let entered = ["Hero", "Kiro", "Rin"].map(|name| enter(&mut world, name));
     for (session, _) in entered {
         world.take_frames(session);
@@ -57,7 +61,7 @@ fn ask(world: &mut World, session: SessionId, name: &str) {
 fn answer(world: &mut World, session: SessionId, question: u32, answer: u8) {
     let answer = FriendAnswerRequest {
         question,
-        asker: 1,
+        asker: 2,
         answer,
     };
     send(world, session, answer);
@@ -149,7 +153,7 @@ fn a_yes_makes_two_friends() {
     ask(&mut world, hero, "Kiro");
     let question = FriendQuestion {
         question: 1,
-        asker: 1,
+        asker: 2,
         name: "Hero".into(),
     };
     assert_eq!(told(&mut world, kiro), [wire(question)]);
@@ -187,9 +191,9 @@ fn a_question_ends_without_a_yes() {
 fn who_cannot_be_asked() {
     let (mut world, [(hero, _), (kiro, _), (rin, _)]) = friends();
     loading(&mut world, "Nr4");
-    let long = "x".repeat(33);
-    let nobody = ["", &long].map(|name| (name, 2));
-    let not_there = ["Nr4", "Nr5", "rin"].map(|name| (name, 0x640D));
+    let (longest, too_long) = ("x".repeat(32), "x".repeat(33));
+    let nobody = ["", &too_long].map(|name| (name, 2));
+    let not_there = ["Nr4", "Nr5", "rin", &longest].map(|name| (name, 0x640D));
     let known = [("Hero", 3), ("Kiro", 0x6409)];
     for (name, code) in [&nobody[..], &not_there, &known].concat() {
         ask(&mut world, hero, name);
@@ -208,8 +212,10 @@ fn who_cannot_be_asked() {
     told(&mut world, rin);
     ask(&mut world, hero, "Rin");
     assert_eq!(told(&mut world, hero), [refused(0x640F)]);
-    ask(&mut world, rin, "Hero");
-    assert_eq!(told(&mut world, rin), [refused(0x6408)]);
+    for (name, code) in [("Hero", 0x6408), ("Nr5", 0x6409)] {
+        ask(&mut world, rin, name);
+        assert_eq!(told(&mut world, rin), [refused(code)], "{name}");
+    }
 }
 
 /// A character may ask several at once, and be asked by several.
@@ -235,13 +241,15 @@ fn questions_do_not_get_into_each_others_way() {
 }
 
 /// Hero asked Kiro, and Kiro asked Hero, so the second yes finds them friends; and
-/// Rin has no place left when it says yes. Nobody hears anything of it.
+/// Rin, who was asked and asks too, has no place left by the time of the yes.
+/// Nobody hears anything of it.
 #[test]
 fn a_yes_that_changes_nothing() {
     let (mut world, [(hero, _), (kiro, _), (rin, _)]) = town();
     ask(&mut world, hero, "Kiro");
     ask(&mut world, kiro, "Hero");
     ask(&mut world, hero, "Rin");
+    ask(&mut world, rin, "Kiro");
     answer(&mut world, kiro, 1, 1);
     fill(&mut world, 3);
     for session in [hero, kiro, rin] {
@@ -249,6 +257,7 @@ fn a_yes_that_changes_nothing() {
     }
     answer(&mut world, hero, 2, 1);
     answer(&mut world, rin, 3, 1);
+    answer(&mut world, kiro, 4, 1);
     for session in [hero, kiro, rin] {
         assert_eq!(told(&mut world, session), []);
     }
@@ -347,7 +356,7 @@ fn an_erased_character_is_nobodys_friend() {
     let character = world.player(uid).unwrap().character.clone();
     world.disconnect(kiro);
     told(&mut world, hero);
-    world.act(|world| world.erase_character(AccountId(2), &character));
+    world.act(|world| world.erase_character(AccountId(3), &character));
     assert_eq!(told(&mut world, hero), [removed(2)]);
     let mut world = restart(world);
     let (hero, _) = enter(&mut world, "Hero");
