@@ -649,9 +649,12 @@ impl RefData {
         Ok(())
     }
 
-    /// What the tables of [`NEST_FILES`], in that order, say of those rows.
+    /// What the tables of [`NEST_FILES`], in that order, say of those rows. The
+    /// rows of the monsters come before ([`RefData::add_characters`]).
     pub fn add_nests(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
-        nest::describe(&mut self.nests, tables)
+        let monsters = &self.monsters;
+        let unique = |id| monsters.get(&id).is_some_and(MonsterRef::is_unique);
+        nest::describe(&mut self.nests, tables, unique)
     }
 
     /// What monsters drop, from the exported tables: `text` gives the text of a
