@@ -492,6 +492,63 @@ impl Ground {
         }));
         ground
     }
+
+    /// With a floor of 40 by 40 units around `at`, `height` high, whose outline
+    /// has the flags `outline`.
+    fn with_floor(mut self, at: Position, height: f32, outline: u8) -> Ground {
+        use sro_formats::bms::navmesh::{NavCell, NavEdge, NavVertex, OutlineLookupGrid};
+        use sro_formats::nav_mesh_edge_flag::NavMeshEdgeFlag;
+
+        let half = 20.0;
+        let vertex = |x: f32, z: f32| NavVertex {
+            position: Vec3::new(x * half, 0.0, z * half),
+            bisector_index: 0,
+        };
+        let edge = |src_vertex, dst_vertex| NavEdge {
+            src_vertex,
+            dst_vertex,
+            src_cell: 0,
+            dst_cell: u16::MAX,
+            flag: NavMeshEdgeFlag(outline),
+            event_zone: None,
+        };
+        let cell = |vertices| NavCell {
+            vertices,
+            flag: 0,
+            event_zone: None,
+        };
+        let mesh = BmsNavMesh {
+            vertices: vec![
+                vertex(-1.0, -1.0),
+                vertex(1.0, -1.0),
+                vertex(1.0, 1.0),
+                vertex(-1.0, 1.0),
+            ],
+            cells: vec![cell([0, 1, 2]), cell([0, 2, 3])],
+            outline_edges: vec![edge(0, 1), edge(1, 2), edge(2, 3), edge(3, 0)],
+            inline_edges: Vec::new(),
+            events: Vec::new(),
+            outline_lookup: OutlineLookupGrid {
+                origin: Vec2::ZERO,
+                width: 0,
+                height: 0,
+                cells: Vec::new(),
+            },
+            bounds: (Vec3::new(-half, 0.0, -half), Vec3::new(half, 0.0, half)),
+            index: None,
+        };
+        let middle = Vec3::new(-at.x, height, at.z);
+        self.objects.push(Object {
+            region: at.region,
+            transform: Affine3A::from_translation(middle),
+            footprint: (middle.xz() - half, middle.xz() + half),
+            mesh: self.meshes.len() as u32,
+        });
+        self.meshes.push(mesh);
+        let region = self.regions[usize::from(at.region)].as_mut().unwrap();
+        region.objects.push(self.objects.len() as u32 - 1);
+        self
+    }
 }
 
 #[cfg(test)]
@@ -531,6 +588,33 @@ mod tests {
             let short = (stop.x - in_world(at(500.0, 900.0)).x).abs();
             assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{stop:?}");
             assert_eq!(stop.y, 40.0);
+        }
+    }
+
+    /// A building stops who walks on the land at its outline, however far its
+    /// floor is above or below: that of a town wall is the walkway on top.
+    #[test]
+    fn a_way_stops_before_a_building() {
+        for height in [-160.0, 40.0, 240.0] {
+            let land = Ground::flat(REGION, 40.0, Vec::new());
+            let ground = land.with_floor(at(500.0, 900.0), height, 3);
+            let through = ground.way(at(400.0, 900.0), in_world(at(600.0, 900.0)));
+            let stop = through.unwrap_err();
+            let short = in_world(at(480.0, 900.0)).x - stop.x;
+            assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{stop:?}");
+            assert_eq!(stop.y, 40.0);
+        }
+    }
+
+    /// Who walks on the land goes through under a bridge and does not come out on
+    /// it.
+    #[test]
+    fn a_way_leads_under_a_bridge() {
+        let land = Ground::flat(REGION, 40.0, Vec::new());
+        let ground = land.with_floor(at(500.0, 900.0), 100.0, 16);
+        for x in [500.0, 600.0] {
+            let end = ground.way(at(400.0, 900.0), in_world(at(x, 900.0)));
+            assert_eq!(end, Ok(40.0));
         }
     }
 
@@ -580,5 +664,26 @@ mod tests {
         // The gate, 0.6 above the land, where `teleportdata.txt` says 0.
         let gate = ground.nearest(at(969.0, 1369.0)).y;
         assert!((gate + 32.609).abs() < 0.05, "{gate}");
+    }
+
+    /// Where characters of the vSRO server stopped that were sent through the
+    /// walls of Jangan's south gate [V capture, peer vSRO].
+    #[test]
+    #[ignore = "needs SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
+    fn the_south_gate_of_jangan_stops_who_walks_against_it() {
+        let folder = std::env::var("SRO_PK2_PATH").unwrap();
+        let region = REGION - 256;
+        let ground = Ground::read(Path::new(&folder), &[region]).unwrap();
+        let there = |(x, z)| Position { region, ..at(x, z) };
+        for (from, to, halt) in [
+            ((1273.5, 1686.9), (1280.0, 1622.0), (1274.21, 1679.86)),
+            ((1271.0, 1686.9), (1389.0, 1680.0), (1301.48, 1685.18)),
+            ((1301.4, 1684.6), (1260.0, 1737.0), (1299.64, 1686.99)),
+            ((1273.0, 1620.1), (1236.0, 1708.0), (1271.85, 1623.0)),
+        ] {
+            let stop = ground.way(there(from), in_world(there(to))).unwrap_err();
+            let off = walk::span(stop, in_world(there(halt)));
+            assert!(off < 0.5, "{from:?} {stop:?}");
+        }
     }
 }
