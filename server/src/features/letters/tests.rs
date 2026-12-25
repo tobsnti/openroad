@@ -307,6 +307,7 @@ fn an_erased_character() {
     told(&mut world, hero);
     assert_eq!(write(&mut world, hero, "Kiro", "Hi"), not_sent(0x640D));
     let mut world = restart(world);
+    assert_eq!(world.state::<Letters>().of(2).count(), 0);
     let (hero, _) = enter(&mut world, "Hero");
     assert_eq!(told(&mut world, hero), [unread(1)]);
 }
