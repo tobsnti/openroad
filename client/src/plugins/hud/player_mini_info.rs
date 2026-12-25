@@ -972,13 +972,15 @@ fn pip(image: Handle<Image>, index: u8) -> impl Scene {
 
 // --- Vitals updates ---------------------------------------------------------
 
-/// Seed name/level/hp/mp/berserk from the `CharacterInfo` the game scene
-/// inserts on the player entity once CHARACTER_DATA (0x3013) resolves.
+/// Take name/level/hp/mp/berserk from the `CharacterInfo` the game scene
+/// puts on the player entity with every CHARACTER_DATA (0x3013): one comes on
+/// joining and on each arrival after that, and the one after a death holds
+/// full HP and MP.
 pub fn seed_vitals_from_character_info(
-    added: Query<&CharacterInfo, (With<Player>, Added<CharacterInfo>)>,
+    records: Query<&CharacterInfo, (With<Player>, Changed<CharacterInfo>)>,
     mut vitals: ResMut<PlayerVitals>,
 ) {
-    for info in added.iter() {
+    for info in records.iter() {
         if let Some(name) = &info.name {
             vitals.name = name.clone();
         }
@@ -1911,6 +1913,24 @@ mod tests {
         assert_eq!(cell(CinfoStat::MagBal), balance_text(1, 22));
         // Before the first 0x303D there is no sheet at all.
         assert_eq!(stat_value_text(None, 1, CinfoStat::Hit), "-");
+    }
+
+    /// The player entity outlives a teleport, so only the first record is an
+    /// added one. After a death the bars kept showing 0 HP.
+    #[test]
+    fn the_panel_follows_every_record_of_the_character() {
+        let mut app = App::new();
+        app.init_resource::<PlayerVitals>()
+            .add_systems(Update, seed_vitals_from_character_info);
+        let player = app.world_mut().spawn(Player).id();
+        for name in ["Enkidu", "Gilgamesh"] {
+            app.world_mut().entity_mut(player).insert(CharacterInfo {
+                name: Some(name.into()),
+                ..default()
+            });
+            app.update();
+            assert_eq!(app.world().resource::<PlayerVitals>().name, name);
+        }
     }
 
     /// `refresh_stat_drawer` and `wire_cinfo_button` only ever run in-game, so
