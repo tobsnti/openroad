@@ -5,6 +5,7 @@ pub(crate) mod api;
 mod deal;
 mod giving;
 mod gold;
+mod hammer;
 mod moving;
 mod operation;
 #[cfg(test)]
@@ -15,6 +16,7 @@ mod wearing;
 use crate::registrar::Registrar;
 
 pub(crate) fn register(r: &mut Registrar) {
+    hammer::register(r);
     moving::register(r);
     use_item::register(r);
 }

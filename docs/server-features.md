@@ -459,8 +459,8 @@ r.item_use((3, 3, 1, 1), may, used);
 - `may` says whether the character can use it now. Otherwise its client is told the code, and
   the item stays.
 - `used` is called after the answers, when the character has one less.
-- Every kind has one module. An item of a kind that no module has cannot be used. Only return
-  scrolls are used by the inventory itself, because they start working before the answer.
+- Every kind has one module. An item of a kind that no module has cannot be used. Return
+  scrolls do not go this way: they start working before the answer.
 
 ## Asking another player
 
