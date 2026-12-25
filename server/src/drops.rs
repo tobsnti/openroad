@@ -216,9 +216,9 @@ mod tests {
         assert_eq!(of(Kind::Recover, 0, 2), [4]);
         assert_eq!(of(Kind::Recover, 1, 2), [4]);
         assert_eq!(of(Kind::Equip, 0, 7), [107]);
-        assert_eq!(of(Kind::Equip, 1, 7), []);
+        assert!(of(Kind::Equip, 1, 7).is_empty());
         assert_eq!(of(Kind::RareEquip, 0, 9), [4052]);
         assert_eq!(drops.chances(Kind::Scroll, 20), [0.1, 0.2, 0.3]);
-        assert_eq!(drops.chances(Kind::Scroll, 21), []);
+        assert!(drops.chances(Kind::Scroll, 21).is_empty());
     }
 }
