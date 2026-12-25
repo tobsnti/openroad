@@ -4,7 +4,7 @@ use packets::agent::prelude::{
     InventoryOperationRequest, SelectEntityRequest, StoreBuyBackRequest, StoreSellRequest,
 };
 
-use super::{npc, npc_row};
+use super::{npc, npc_row, open_store};
 use crate::features::testing::{character, frames, send, shard, teleport, unnumbered};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
@@ -27,7 +27,9 @@ impl Scene {
     /// merchant, whom his client selected.
     fn new(bag: Vec<Item>) -> Scene {
         let mut refdata = RefData::default();
-        refdata.add_characters(&npc_row(2005, "0", "xxx")).unwrap();
+        let merchant = npc_row(2005, "NPC_CH_POTION", "xxx");
+        refdata.add_characters(&merchant).unwrap();
+        open_store(&mut refdata, "NPC_CH_POTION");
         refdata
             .add_npcs("2005\t25000\t990.0\t0.0\t1419.0\r\n")
             .unwrap();

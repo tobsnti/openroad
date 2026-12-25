@@ -49,6 +49,14 @@ pub(crate) fn model_row(id: u32, tid: [u32; 3], speeds: [u32; 2]) -> String {
     row.join("\t")
 }
 
+/// The characterdata row of the NPC model `id` with its code name.
+pub(crate) fn npc_row(id: u32, name: &str) -> String {
+    let row = model_row(id, [1, 2, 2], [0, 0]);
+    let mut row: Vec<&str> = row.split('\t').collect();
+    row[2] = name;
+    row.join("\t")
+}
+
 /// COS_C_HORSE1 of the user's characterdata.
 pub(crate) const HORSE: u32 = 2191;
 

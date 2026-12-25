@@ -416,6 +416,12 @@ impl RefData {
         Ok(())
     }
 
+    /// Whether NPC `npc` has a store.
+    pub fn has_store(&self, npc: u32) -> bool {
+        let row = self.row(npc);
+        row.is_some_and(|row| self.shops.get(row.code_name()).is_some())
+    }
+
     /// Tab `tab` of NPC `npc`'s store, counted across its pages, as the buy
     /// request counts.
     pub fn shop_tab(&self, npc: u32, tab: u8) -> Option<&ShopTab> {
