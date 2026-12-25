@@ -650,9 +650,12 @@ fn hits(
     let berserk = world.body_state(uid) == BODY_STATE_BERSERK;
     let boosts = world.boosts(uid);
     let monster = world.monster(target).expect("it is there to be hit");
+    let parry_left = ailment::parry_left(world, target);
     let part = |skill: &AttackSkill| {
         let hitter = damage::hitter(&player.character, &boosts, berserk, skill, world.refdata());
-        (hitter, damage::monster_guard(&monster.data, skill))
+        let mut guard = damage::monster_guard(&monster.data, skill);
+        guard.parry *= parry_left;
+        (hitter, guard)
     };
     let blow = part(skill);
     let imbue = boosts.imbue.or(imbue).filter(|_| skill.imbued > 0);

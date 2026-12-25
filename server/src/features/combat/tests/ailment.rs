@@ -8,7 +8,7 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use super::super::ailment::bring;
+use super::super::ailment::{bring, parry_left};
 use super::kill::{levels, novice};
 use super::TIGER;
 use crate::features::testing::fight::{
@@ -34,6 +34,11 @@ const POISON: &str = "9402 594 1 1 0 0 6000 1 26 dura 6000 att 8 0 0 0 0 ps 48 1
 /// every hit instead of 5 and 25 in 100.
 const FROST: &str = "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fz 30 100 5";
 const FROSTBITE: &str = "90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fb 30 100";
+
+/// The imbue SKILL_CH_LIGHTNING_GIGONGTA_A_01, with a shock in every hit instead
+/// of 20 in 100, but for the last argument: how much of the parry it takes, in
+/// percent.
+const SHOCK: &str = "107 254 1 1 0 0 5000 1 52 dura 5000 att 8 100 12 23 100 es 30 100";
 
 /// What tells the states only (0x3057 with flag 4), after its unique id: a fire
 /// was lit by a hit, and it went out.
@@ -294,4 +299,28 @@ fn a_frostbitten_monster_goes_half_as_fast() {
     assert_eq!(shown, speeds(0.5));
     steps(&mut world, 225 - 30);
     assert!(frames(&mut world, session).ends_with(&told(1.0)));
+}
+
+/// Under a shock of 50 in 100 a monster loses to the same blows what it would
+/// with half its parry, and after 15 s it has all of it back [F OpenVSRO,
+/// e404152d5].
+#[test]
+fn a_shocked_monster_parries_half_as_well() {
+    let shocked = |percent: u32, parry: f32| {
+        let imbue = format!("{SHOCK} {percent}");
+        let (mut world, sessions, mob) = at_the_monster(arena(MANGNYANG), &imbue);
+        until_brought(&mut world, sessions, mob);
+        world.monster_mut(mob).unwrap().data.parry *= parry;
+        steps(&mut world, 449);
+        (world, mob)
+    };
+    let hp = |(world, mob): (World, u32)| world.monster(mob).unwrap().hp;
+    let beaten = hp(shocked(50, 1.0));
+    assert_eq!(beaten, hp(shocked(0, 0.5)));
+    assert!(beaten < hp(shocked(0, 1.0)));
+
+    let (mut world, mob) = shocked(50, 1.0);
+    assert_eq!(parry_left(&world, mob), 0.5);
+    steps(&mut world, 1);
+    assert_eq!(parry_left(&world, mob), 1.0);
 }
