@@ -1,0 +1,64 @@
+//! The tables of the journals, and how they are read when the server starts.
+
+use std::collections::BTreeMap;
+
+use super::journal::{Journal, Journals};
+use crate::persist::rows::{Reader, Rows, Table};
+use crate::persist::{Persist, Record};
+use crate::store::Store;
+
+static GOALS: Table = Table {
+    name: "quest_goals",
+    key: 3,
+    columns: &["character_id", "quest_id", "goal", "kills"],
+    unique: &[],
+};
+
+static FINISHED: Table = Table {
+    name: "finished_quests",
+    key: 2,
+    columns: &["character_id", "quest_id"],
+    unique: &[],
+};
+
+impl Record for Journal {
+    fn add_rows(&self, character: u32, rows: &mut Rows) {
+        for (quest, goals) in &self.taken {
+            for (goal, kills) in goals {
+                let row = vec![
+                    character.into(),
+                    (*quest).into(),
+                    (*goal).into(),
+                    (*kills).into(),
+                ];
+                rows.add(&GOALS, row);
+            }
+        }
+        for quest in &self.finished {
+            rows.add(&FINISHED, vec![character.into(), (*quest).into()]);
+        }
+    }
+}
+
+impl Persist for Journals {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let mut journals: BTreeMap<u32, Journal> = BTreeMap::new();
+        for row in store.read(&GOALS, &[])? {
+            let mut row = Reader::new(&GOALS, &row);
+            let (character, quest, goal) = (row.take()?, row.take()?, row.take()?);
+            let journal = journals.entry(character).or_default();
+            let goals = journal.taken.entry(quest).or_default();
+            goals.insert(goal, row.take()?);
+        }
+        for row in store.read(&FINISHED, &[])? {
+            let mut row = Reader::new(&FINISHED, &row);
+            let journal = journals.entry(row.take()?).or_default();
+            journal.finished.insert(row.take()?);
+        }
+        Ok(Self(journals.into_iter().collect()))
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}

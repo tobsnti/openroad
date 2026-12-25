@@ -212,7 +212,11 @@ impl Plugin for SkillsPlugin {
                     status::enforce_incapacitation,
                     status::expire_status_effects,
                     status::expire_buffs,
-                    (status::sync_ailment_effects, status::pace_ailing_bodies),
+                    (
+                        status::sync_ailment_effects,
+                        status::pace_ailing_bodies,
+                        status::tint_ailing_bodies,
+                    ),
                 )
                     .run_if(in_skill_scenes),
             )

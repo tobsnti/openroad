@@ -192,7 +192,7 @@ fn show_alone(world: &mut World, uid: u32, region: u16, raw: Bytes) {
 /// [V capture, peer vSRO]; what the byte means is [U].
 fn alone(world: &World, uid: u32) -> Bytes {
     let m = world.monster(uid).expect("a placed monster");
-    let entity = monster::entity(uid, m);
+    let entity = monster::entity(uid, m, &world.refdata().ground);
     let last = if m.walk.is_some() { 4 } else { 1 };
     write_single_spawn(
         &entity,
@@ -209,7 +209,7 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
     let entity = if let Some(npc) = world.npc(uid) {
         placed::npc_entity(uid, npc, world.refdata())
     } else if let Some(m) = world.monster(uid) {
-        monster::entity(uid, m)
+        monster::entity(uid, m, &world.refdata().ground)
     } else if let Some(gate) = world.gate(uid) {
         placed::gate_entity(uid, gate)
     } else {

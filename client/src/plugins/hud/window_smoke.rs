@@ -264,8 +264,8 @@ fn cos_unsummon_confirm_without_its_resinfo() {
     assert_eq!(world.resource::<CosUnsummonConfirm>().pending, Some(7));
 }
 
-/// The reward picker opens on a quest id, as the offline preview opens it —
-/// there is no reward opcode yet. Any id: the tables are empty.
+/// The reward picker opens on a quest id, as 0x3514 opens it. Any id: the tables
+/// are empty. Without PK2 it is the shell alone.
 #[test]
 fn quest_reward() {
     open_and_close("quest_reward", |world, open| {

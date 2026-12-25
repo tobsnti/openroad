@@ -10,7 +10,7 @@ file for each subject, and `tests.rs`. `features/login/` is the example. The mod
 still lie in `server/src/` move there one by one.
 
 The folder's files are private. What another module may use is named in `api.rs`
-(`features/npc/api.rs`), and the world, the sight and the other parts of the server that
+(`features/combat/api.rs`), and the world, the sight and the other parts of the server that
 are no feature use nothing of a feature.
 
 One feature uses another only through that one's `api`, and the uses do not go round in a
@@ -319,12 +319,54 @@ character. A module that keeps more of it, such as whose whispers it does not he
 `server/src/features/chat/blocked.rs`:
 
 ```rust
-r.record(|extras| &mut extras.blocked_whispers, names); // fn(&World, character: u32) -> Vec<String>
+r.record(
+    |record| Some(&mut record.extras.as_mut()?.blocked_whispers),
+    names, // fn(&World, character: u32) -> Vec<String>
+);
 ```
 
 - The first function names the field, the second gives what goes there. So each module fills in
-  its own field and no other.
+  its own field and no other. The field may be anywhere in the record.
 - `character` is the character's `id`. Its uid is not in the world yet.
+
+## What a character can talk about with an NPC
+
+An NPC that has something to say to a character offers it a talk, option 02 of its selection
+(0xB045), and lists its topics in one menu (0x30D4). A module gives the topics it has:
+
+```rust
+r.topics(topics); // fn(&World, uid: u32, npc: u32) -> Vec<Entry>, with crate::talk::Entry
+```
+
+- `Entry::new(text, then, about)` is a line of the menu: the key of its text, and the function
+  that is called when the character chooses it, `then(world, uid, about)`. `about` is a number
+  for the module, such as that of a quest.
+- `then` goes on with `talk::say(world, uid, text, entries)`, the next text with its own
+  entries, or ends the talk with `talk::dismiss(world, uid)`.
+- `server/src/talk.rs` sends the menus, keeps what can be chosen and forgets it when the talk
+  ends. A module keeps nothing for that.
+- The topics of all modules stand in the same menu. A shop, a warehouse or a guild is no topic:
+  it has an option of its own.
+
+## Which quests there are
+
+What a quest asks and gives stands in the user's own files. `server/src/quests.rs` reads it, and
+`server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
+
+To give another quest that asks for kills:
+
+1. Add its code name to `GIVEN` in `server/src/quests.rs`. If its text does not call the NPC by
+   its name, add the NPC to `GIVERS`.
+2. Start the server with the user's files. It does not start if the texts of a quest in `GIVEN`
+   leave something open, such as which monsters count.
+3. Play the quest from its offer to its reward.
+
+Only the kills of a quest are stored. How far it is follows from them (`record` in `journal.rs`),
+so there is no second place that could disagree. A kill counts for the character whose hit it
+was, and for nobody it hunts with.
+
+The NPC that gave a quest pays for it, once (`reward.rs`). A quest that also gives items or skill
+points cannot be given yet.
 
 ## What a character rides
 

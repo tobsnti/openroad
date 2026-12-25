@@ -20,13 +20,14 @@
 //! of the 29):
 //!
 //! `questdata.txt` (12 columns): `[1] id`, `[2] codename`, `[3] required
-//! level`, `[5] SN_<codename>` = title key. **Not read:** `[0] service` (only
+//! level`, `[5] SN_<codename>` = title key, `[8] SN_PAYCON_*` = description key
+//! and `[9] SN_NN_*` = the key of who gives it; the texts of the last two are in
+//! `textquest_otherstring.txt`. **Not read:** `[0] service` (only
 //! used as the row filter — `1` in all 706 data rows, the one other line is
 //! the literal `//DBtoMedia` comment), `[4]` the Korean name (we display the
-//! string table, not the raw table text), `[6] SN_PAY_*` / `[8] SN_PAYCON_*` /
-//! `[9] SN_NN_*` / `[10] SN_NC_*` — those four are the *detail pane* keys and
-//! their file (`textquest_otherstring.txt`) is not loaded yet, so reading the
-//! keys would buy nothing; `[7]` is `xxx` in all 706 rows and `[11]` is empty.
+//! string table, not the raw table text), `[6] SN_PAY_*` and `[10] SN_NC_*`, two
+//! more keys of the *detail pane*; `[7]` is `xxx` in all 706 rows and `[11]` is
+//! empty.
 //!
 //! `questcontentsdata.txt` (17 columns): `[0] codename`, `[3]` follow-up quest
 //! codename (`xxx` = none; 373 of 985 rows carry one), `[5..=12]` up to eight
@@ -52,6 +53,9 @@ pub struct QuestDataRow {
     pub required_level: u8,
     #[row(skip = 1)]
     pub title_key: String,
+    #[row(skip = 2)]
+    pub description_key: String,
+    pub giver_key: String,
 }
 
 /// A row of `questcontentsdata.txt`; the objective keys are columns 5..=12.
@@ -76,6 +80,11 @@ pub struct QuestRow {
     /// Column 5 (`SN_<codename>`), `None` where the row says `xxx`
     /// (`QEVENT_GUIDE`, id 1 — the one titleless row in the corpus).
     pub title_key: Option<String>,
+    /// Column 8: the key of the quest's description, `SN_PAYCON_<codename>` in
+    /// 703 of the 706 rows.
+    pub description_key: Option<String>,
+    /// Column 9: the key of the text that says who gives the quest.
+    pub giver_key: Option<String>,
 }
 
 /// One `questcontentsdata.txt` row, reduced likewise.
@@ -108,6 +117,8 @@ impl QuestTable {
                     codename: row.codename.trim().to_owned(),
                     required_level: row.required_level,
                     title_key: present(&row.title_key),
+                    description_key: present(&row.description_key),
+                    giver_key: present(&row.giver_key),
                 };
                 (row.id, quest)
             })
@@ -210,16 +221,23 @@ mod test {
     }
 
     #[test]
-    fn questdata_rows_carry_codename_level_and_title_key() {
+    fn questdata_rows_carry_codename_level_and_text_keys() {
         let table = table();
         assert_eq!(table.by_id.len(), 4, "the comment line is not a row");
         let smith = table.quest(3).expect("id 3 is in the table");
         assert_eq!(smith.codename, "QNO_CH_SMITH_1");
         assert_eq!(smith.required_level, 0);
         assert_eq!(smith.title_key.as_deref(), Some("SN_QNO_CH_SMITH_1"));
+        assert_eq!(
+            smith.description_key.as_deref(),
+            Some("SN_PAYCON_QNO_CH_SMITH_1")
+        );
+        assert_eq!(smith.giver_key.as_deref(), Some("SN_NN_QNO_CH_SMITH_1"));
         assert_eq!(table.quest(57).map(|r| r.required_level), Some(13));
-        // the one row whose title column is the `xxx` placeholder
-        assert_eq!(table.quest(1).expect("id 1").title_key, None);
+        // the one row whose text columns are the `xxx` placeholder
+        let guide = table.quest(1).expect("id 1");
+        let keys = [&guide.title_key, &guide.description_key, &guide.giver_key];
+        assert_eq!(keys, [&None, &None, &None]);
         // and the ids the server really sends that this table does not have
         assert!(table.quest(220).is_none());
         assert!(table.quest(399).is_none());

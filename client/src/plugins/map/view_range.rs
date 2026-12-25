@@ -248,7 +248,8 @@ pub fn cull_distant_characters(
         let inside = range <= 0.0 || dist_sq < (range * 0.9) * (range * 0.9);
         if beyond && !culled && *visibility != Visibility::Hidden {
             *visibility = Visibility::Hidden;
-            commands.entity(entity).insert(SightCulled);
+            // It may have left with its region this very frame.
+            commands.entity(entity).try_insert(SightCulled);
         } else if inside && culled {
             visibility.set_if_neq(Visibility::Inherited);
             commands.entity(entity).remove::<SightCulled>();

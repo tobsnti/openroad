@@ -13,8 +13,8 @@ use super::codes::*;
 use super::roster::{self, guild, guild_of, player};
 use super::{penalty, presence};
 use crate::features::inventory::api::tell_gold;
-use crate::features::npc::api as npc;
 use crate::registrar::{Phases, Registrar};
+use crate::talk;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -75,7 +75,7 @@ fn may_found(world: &World, uid: u32, request: &GuildCreateRequest) -> Result<()
     if guild_of(world, uid).is_some() {
         return Err(MEMBER_OF_ANOTHER_GUILD);
     }
-    if !npc::talks_to(world, uid, request.npc_unique_id, GUILD_OPTION) {
+    if !talk::talks_to(world, uid, request.npc_unique_id, GUILD_OPTION) {
         return Err(WRONG_NPC);
     }
     if !(2..=12).contains(&request.name.len()) {
@@ -110,7 +110,7 @@ fn disband(
     let (number, place) = guild_of(world, uid).ok_or(Reason::NotHandled)?;
     let outcome = if !guild(world, number).is_master(place) {
         Err(PERMISSION_DENIED)
-    } else if !npc::talks_to(world, uid, request.npc_unique_id, GUILD_OPTION) {
+    } else if !talk::talks_to(world, uid, request.npc_unique_id, GUILD_OPTION) {
         Err(WRONG_NPC)
     } else {
         let master = player(world, uid).character.id;

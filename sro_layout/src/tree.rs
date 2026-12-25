@@ -408,13 +408,15 @@ fn screen_xywh(record: &Jmxv2dtEntry) -> [i32; 4] {
 impl LayoutNode {
     /// A 2DT record. The fields resinfo has and 2DT lacks stay at their
     /// defaults (KONZEPT/06 §6.1.5): `FontIndex`, `ClientRect`, `Style`,
-    /// `CommandID`. `extra` keeps `TextStyle` (2DT's own alignment bits),
-    /// `ContentId` (when set), `Description` (the editor's comment) and
-    /// `Background` when a record has both a foreground and a background.
+    /// `CommandID`. The alignment comes from the bits of `TextStyle`, which
+    /// `extra` keeps as they are, with `ContentId` (when set), `Description`
+    /// (the editor's comment) and `Background` when a record has both a
+    /// foreground and a background.
     fn from_record(record: &Jmxv2dtEntry, key: CtlKey, rect: IRect) -> Self {
         let [lt, _, rb, _] = record.uv_quad();
         let (image, background) = (record.image(), record.background());
-        let mut extra = vec![("TextStyle".to_owned(), Value::Integer(record.style().0))];
+        let text_style = record.style();
+        let mut extra = vec![("TextStyle".to_owned(), Value::Integer(text_style.0))];
         if record.content_id() != 0 {
             extra.push(("ContentId".to_owned(), Value::Integer(record.content_id())));
         }
@@ -443,8 +445,12 @@ impl LayoutNode {
             text_key: (!record.text().is_empty()).then(|| record.text().to_owned()),
             font_index: 0,
             font_color: record.argb(),
-            halign: 0,
-            valign: 0,
+            halign: match (text_style.is_center(), text_style.is_right()) {
+                (true, _) => 1,
+                (_, true) => 2,
+                _ => 0,
+            },
+            valign: i32::from(text_style.is_line_center()),
             style: 0,
             command_id: None,
             extra,
@@ -675,6 +681,7 @@ Section = Create,"0,0,0,0","0"
             assert_eq!(a.text_key.as_deref(), Some("UIIT_STT_X"));
             assert_eq!(a.font_color, 0x80_11_22_33);
             assert_eq!(a.extra, [("TextStyle".to_owned(), Value::Integer(0x10100))]);
+            assert_eq!((a.halign, a.valign), (1, 1), "the bits of 0x10100");
         }
 
         #[test]

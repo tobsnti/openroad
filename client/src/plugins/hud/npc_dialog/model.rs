@@ -11,10 +11,17 @@
 //! dialog options only emit [`OpenStore`] / [`OpenTeleport`] messages — the
 //! store and teleport windows consume them, keeping the dialog decoupled
 //! from what the options open.
+//!
+//! What an NPC has to talk about only the server knows: whether there is
+//! something, it says when the NPC is selected (0xB045), and each thing the NPC
+//! says comes with the answers to it (0x30D4). The server ends such a talk too.
 
 use bevy::prelude::*;
 
-use packets::agent::prelude::{CloseTalkRequest, CloseTalkResponse, TalkResponse};
+use packets::agent::prelude::{
+    CloseTalkRequest, CloseTalkResponse, SelectEntityResponse, TalkResponse,
+};
+use packets::agent::quest::TalkMenu;
 
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
@@ -26,13 +33,17 @@ use crate::plugins::player::Player;
 /// vanilla's auto-close.
 const WALK_AWAY_DISTANCE: f32 = 80.0;
 
+/// The option of an NPC that has something to talk about
+/// [F OpenVSRO, e404152d5].
+pub const TALK: u8 = 2;
+
 /// Which page of the dialog is showing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DialogPage {
     /// Greeting + option list.
     Options,
-    /// The "Talk to this person." chat page.
-    Talk,
+    /// What the NPC says, which waits for an answer.
+    Menu(TalkMenu),
 }
 
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
@@ -42,6 +53,8 @@ pub enum NpcDialogState {
     Open {
         npc: Entity,
         page: DialogPage,
+        /// Whether the NPC offers this character to [`TALK`].
+        talks: bool,
     },
 }
 
@@ -88,7 +101,34 @@ pub fn on_talk_started(mut started: MessageReader<TalkStarted>, mut state: ResMu
         *state = NpcDialogState::Open {
             npc: msg.npc,
             page: DialogPage::Options,
+            talks: false,
         };
+    }
+}
+
+/// 0xB045: the NPC of the dialog says what it offers this character.
+pub fn on_select_answer(
+    mut answers: MessageReader<SelectEntityResponse>,
+    ids: Query<&NetworkId>,
+    mut state: ResMut<NpcDialogState>,
+) {
+    for answer in answers.read() {
+        let mut open = state.clone();
+        if let NpcDialogState::Open { npc, talks, .. } = &mut open {
+            if ids.get(*npc).is_ok_and(|id| id.0 == answer.unique_id) {
+                *talks = answer.talk_options().contains(&TALK);
+            }
+        }
+        state.set_if_neq(open);
+    }
+}
+
+/// 0x30D4: the NPC says something and waits for an answer.
+pub fn on_talk_menu(mut menus: MessageReader<TalkMenu>, mut state: ResMut<NpcDialogState>) {
+    for menu in menus.read() {
+        if let NpcDialogState::Open { page, .. } = &mut *state {
+            *page = DialogPage::Menu(menu.clone());
+        }
     }
 }
 
@@ -111,10 +151,25 @@ pub fn on_talk_response(mut acks: MessageReader<TalkResponse>) {
     }
 }
 
-/// Log the 0xB04B answer to a close: `01`, or `02` and a u16 code, as the
-/// original reads it [V original handler].
-pub fn on_close_talk_response(mut acks: MessageReader<CloseTalkResponse>) {
+/// 0xB04B: `01`, or `02` and a u16 code, as the original reads it
+/// [V original handler]. While the NPC waits for an answer it is the server that
+/// ends the talk. Any other one is the answer to a close of ours, and may come
+/// after the next talk has begun.
+pub fn on_close_talk_response(
+    mut acks: MessageReader<CloseTalkResponse>,
+    mut state: ResMut<NpcDialogState>,
+) {
     for ack in acks.read() {
+        let waits = matches!(
+            *state,
+            NpcDialogState::Open {
+                page: DialogPage::Menu(_),
+                ..
+            }
+        );
+        if waits {
+            *state = NpcDialogState::Closed;
+        }
         match ack {
             CloseTalkResponse::Success => debug!("npc talk: 0xB04B close acknowledged"),
             CloseTalkResponse::Failure(code) => {
@@ -125,6 +180,14 @@ pub fn on_close_talk_response(mut acks: MessageReader<CloseTalkResponse>) {
             }
         }
     }
+}
+
+/// The player ends the talk, and with it what the dialog opened.
+pub fn end_talk(out: &NetOut, ids: &Query<&NetworkId>, state: &mut NpcDialogState) {
+    if let Some(id) = state.npc().and_then(|npc| ids.get(npc).ok()) {
+        out.send(CloseTalkRequest { unique_id: id.0 });
+    }
+    *state = NpcDialogState::Closed;
 }
 
 /// End the session when the NPC is deselected (Esc, another target) or
@@ -139,10 +202,7 @@ pub fn close_on_deselect(
         return;
     };
     if selected.0 != Some(npc) || !ids.contains(npc) {
-        if let Ok(id) = ids.get(npc) {
-            out.send(CloseTalkRequest { unique_id: id.0 });
-        }
-        *state = NpcDialogState::Closed;
+        end_talk(&out, &ids, &mut state);
     }
 }
 
@@ -163,5 +223,73 @@ pub fn close_on_walk_away(
         debug!("npc talk: walked away, closing dialog");
         out.send(CloseTalkRequest { unique_id: id.0 });
         *state = NpcDialogState::Closed;
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use bytes::Bytes;
+
+    /// An app in which the dialog of an NPC with the unique id 7 has opened.
+    fn app() -> App {
+        let mut app = App::new();
+        let read = (
+            on_talk_started,
+            on_select_answer,
+            on_close_talk_response,
+            on_talk_menu,
+        );
+        app.init_resource::<NpcDialogState>()
+            .add_message::<TalkStarted>()
+            .add_message::<SelectEntityResponse>()
+            .add_message::<CloseTalkResponse>()
+            .add_message::<TalkMenu>()
+            .add_systems(Update, read.chain());
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
+        app.world_mut().write_message(TalkStarted { npc });
+        app.update();
+        app
+    }
+
+    #[test]
+    fn an_npc_talks_only_if_it_offers_to() {
+        let mut app = app();
+        for (unique_id, options, offers) in [
+            (8, &[0, 1, 2][..], false),
+            (7, &[0, 2, 1, 2], true),
+            (7, &[0, 1, 1], false),
+        ] {
+            app.world_mut().write_message(SelectEntityResponse {
+                result: 1,
+                unique_id,
+                tail: Bytes::from_static(options),
+            });
+            app.update();
+            let state = app.world().resource::<NpcDialogState>();
+            let NpcDialogState::Open { talks, .. } = state else {
+                panic!("the dialog closed");
+            };
+            assert_eq!(*talks, offers, "{unique_id} offers {options:?}");
+        }
+    }
+
+    /// Asking for the talk closes the one before, so the answer to that close
+    /// comes just before the menu.
+    #[test]
+    fn the_server_ends_a_talk_that_waits_for_an_answer() {
+        let mut app = app();
+        app.world_mut().write_message(CloseTalkResponse::Success);
+        app.world_mut().write_message(TalkMenu::Confirm {
+            text: "SN_TALK".to_owned(),
+        });
+        app.update();
+        let open = app.world().resource::<NpcDialogState>().npc();
+        assert!(open.is_some());
+
+        app.world_mut().write_message(CloseTalkResponse::Success);
+        app.update();
+        let state = app.world().resource::<NpcDialogState>();
+        assert_eq!(*state, NpcDialogState::Closed);
     }
 }

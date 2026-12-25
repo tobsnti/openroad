@@ -26,9 +26,16 @@ impl Plugin for NpcDialogPlugin {
             .add_systems(
                 Update,
                 (
-                    model::on_talk_started,
+                    // In the order of the wire: the end of a talk before
+                    // what the NPC says in the next.
+                    (
+                        model::on_talk_started,
+                        model::on_select_answer,
+                        model::on_close_talk_response,
+                        model::on_talk_menu,
+                    )
+                        .chain(),
                     model::on_talk_response,
-                    model::on_close_talk_response,
                     model::close_on_deselect,
                     model::close_on_walk_away,
                     ui::sync_dialog_window,

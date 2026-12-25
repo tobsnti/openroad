@@ -21,7 +21,7 @@ mod tests;
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
-use packets::agent::character_data::PlayerExtras;
+use packets::agent::character_data::ParsedCharacterInfo;
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
@@ -35,6 +35,7 @@ use crate::filter::{Answer, Filter};
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
 use crate::store::{Character, Position, Store};
+use crate::talk::Entry;
 use crate::tick::Stage;
 use crate::world::{reason_of, Reason, SessionId, World};
 
@@ -57,6 +58,7 @@ pub struct Registrar {
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<Hook>,
+    topics: Vec<fn(&World, u32, u32) -> Vec<Entry>>,
     keeps: Vec<fn(&World, u32) -> bool>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
@@ -91,7 +93,7 @@ type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
 type LetterGroup = fn(&World, u32, Vec<String>) -> Result<Vec<String>, u16>;
 type Look = fn(&World, u32, &mut SpawnedEntity);
 type Boost = fn(&World, u32) -> Boosts;
-type Record = dyn Fn(&World, u32, &mut PlayerExtras) + Send + Sync;
+type Record = dyn Fn(&World, u32, &mut ParsedCharacterInfo) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
 
@@ -272,11 +274,13 @@ impl Registrar {
     /// store, and `place` names the one field where it goes.
     pub fn record<T: 'static>(
         &mut self,
-        place: fn(&mut PlayerExtras) -> &mut T,
+        place: fn(&mut ParsedCharacterInfo) -> Option<&mut T>,
         part: fn(&World, character: u32) -> T,
     ) {
-        let put = move |world: &World, character: u32, extras: &mut PlayerExtras| {
-            *place(extras) = part(world, character);
+        let put = move |world: &World, character: u32, record: &mut ParsedCharacterInfo| {
+            if let Some(place) = place(record) {
+                *place = part(world, character);
+            }
         };
         self.records.push(Box::new(put));
     }
@@ -339,6 +343,15 @@ impl Registrar {
     /// told that it died. No order is promised between the hooks.
     pub fn on_death(&mut self, hook: fn(&mut World, uid: u32)) {
         self.deaths.push(hook);
+    }
+
+    /// What there is to talk about with an NPC: `topics` gives what the module has
+    /// for the character `uid` at the NPC `npc`, by their unique ids. The NPC lists
+    /// the topics of all modules in one menu, and offers to talk only if there is
+    /// one. In the original its quests and its events share that menu
+    /// [F OpenVSRO, e404152d5].
+    pub fn topics(&mut self, topics: fn(&World, uid: u32, npc: u32) -> Vec<Entry>) {
+        self.topics.push(topics);
     }
 
     /// Who hunts as one: `hunters` gives the unique ids of the characters in the
@@ -549,6 +562,14 @@ impl World {
         }
     }
 
+    /// What the character `uid` can talk about with the NPC `npc`
+    /// ([`Registrar::topics`]).
+    pub(crate) fn topics(&self, uid: u32, npc: u32) -> Vec<Entry> {
+        let registrar = self.registrar();
+        let modules = registrar.topics.iter();
+        modules.flat_map(|topics| topics(self, uid, npc)).collect()
+    }
+
     /// The unique ids of the characters that hunt together with the character
     /// `uid`, itself among them ([`Registrar::hunters`]).
     pub(crate) fn hunters(&self, uid: u32) -> Vec<u32> {
@@ -666,9 +687,9 @@ impl World {
     /// Lets the modules put what they keep of the character with the id
     /// `character` in the store into the record its own client is sent
     /// ([`Registrar::record`]). For the way into the world.
-    pub(crate) fn complete_record(&self, character: u32, extras: &mut PlayerExtras) {
+    pub(crate) fn complete_record(&self, character: u32, record: &mut ParsedCharacterInfo) {
         for put in &self.registrar().records {
-            put(self, character, extras);
+            put(self, character, record);
         }
     }
 }

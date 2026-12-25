@@ -13,12 +13,12 @@
 use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{ComputedNode, ScrollPosition, UiTransform};
+use bevy::ui::{ComputedNode, ScrollPosition};
 use bevy::ui_widgets::Button;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -31,8 +31,6 @@ const FRAME_DIR: &str = "media://interface/frame/frameg01_wnd_";
 /// `GDR_FRIEND_BLACKSQUARE:CIFStretchWnd` (`:44`, Rect `14,18,333,282`) — the
 /// list plate: flat black with a 4 px `com_blacksquare_` trim.
 const LIST_PLATE_RECT: (f32, f32, f32, f32) = (14.0, 18.0, 333.0, 282.0);
-pub(super) const BLACKSQUARE_PIECE: f32 = 4.0;
-const BLACKSQUARE_DIR: &str = "media://interface/ifcommon/com_blacksquare_";
 
 /// `GDR_FRIEND_BG_01:CIFNormalTile` (`:64`, Rect `328,22,102,276`) — the
 /// command column's tiled fill, `com_bg_tile_b.ddj`.
@@ -213,38 +211,6 @@ pub(super) fn spawn_base(page: &mut ChildSpawnerCommands, asset_server: &AssetSe
     }
     page.spawn(tiles(asset_server, COMMAND_BG_RECT, s, BG_TILE_DDJ));
     spawn_list_plate(page, asset_server, s);
-}
-
-/// The trim of a `com_blacksquare_` plate over `rect`. The art has no pieces for
-/// the top and the bottom: they are the left and the right side, a quarter turned
-/// [F OpenVSRO, e404152d5].
-pub(super) fn spawn_blacksquare(
-    parent: &mut ChildSpawnerCommands,
-    asset_server: &AssetServer,
-    (x, y, w, h): (f32, f32, f32, f32),
-    s: f32,
-) {
-    let p = BLACKSQUARE_PIECE;
-    let piece = |rect, name: &str| {
-        let path = format!("{BLACKSQUARE_DIR}{name}.ddj");
-        image(asset_server, rect, s, path)
-    };
-    for (edge, name) in [(y, "left_side"), (y + h - p, "right_side")] {
-        // The node turns about its middle.
-        let upright = (x + (w - p) / 2.0, edge + (p - w) / 2.0, p, w);
-        let turned = UiTransform::from_rotation(Rot2::FRAC_PI_2);
-        parent.spawn((piece(upright, name), turned));
-    }
-    for (rect, name) in [
-        ((x, y + p, p, h - 2.0 * p), "left_side"),
-        ((x + w - p, y + p, p, h - 2.0 * p), "right_side"),
-        ((x, y, p, p), "left_up"),
-        ((x + w - p, y, p, p), "right_up"),
-        ((x, y + h - p, p, p), "left_down"),
-        ((x + w - p, y + h - p, p, p), "right_down"),
-    ] {
-        parent.spawn(piece(rect, name));
-    }
 }
 
 /// The black plate of a list with its trim.

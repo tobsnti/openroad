@@ -5,12 +5,8 @@
 //! Idea: the picker (`quest_reward.rs`, `quest_re.2dt` root 188) is only the
 //! first half of the flow. `corfim.2dt` is its own root — no entry in either
 //! file references the other — and it is the step that asks
-//! *"Will you take this reward?"* before anything is granted. It needs **no
-//! packet**, which is why it can be built while the reward opcodes are still
-//! UNKNOWN (`docs/re/ui/quest-reward-window.md` §9): this dialog completes the
-//! flow *up to* the wire and stops there. Confirm does exactly what
-//! `on_reward_activate` used to do on its own — log the decision and close —
-//! and Cancel returns to the picker with the selection intact.
+//! *"Will you take this reward?"* once the player has chosen one. Confirm asks
+//! the server for it, and Cancel returns to the picker with the selection intact.
 //!
 //! Geometry is transcribed from `docs/re/ui/corfim-quest-reward-confirm.md`
 //! §4.1, which reads the file's 19 entries (`4 + 19*976 = 18548` B). 2DT rects
@@ -33,11 +29,14 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
+use crate::net::out::NetOut;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
 };
-use crate::plugins::hud::quest_reward::QuestRewardState;
+use crate::plugins::hud::npc_dialog::model::NpcDialogState;
+use crate::plugins::hud::quest_reward::{accept, QuestRewardState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::net::entities::NetworkId;
 use crate::plugins::textdata::Tables;
 
 /// Root rect `568,293,379,250` — only the size is ours to use, since the
@@ -51,12 +50,12 @@ const PLATE: (f32, f32) = (379.0, 250.0);
 const PLATE_ART: &str = "media://interface/messagebox/msgbox2_window_";
 const ART: &str = "media://interface/";
 
-/// idx 1, id 2 — `com_bg_tile_a.ddj` over the plate's interior.
-const BG_A_RECT: (f32, f32, f32, f32) = (16.0, 40.0, 348.0, 196.0);
+/// idx 1, id 2 — `com_bg_tile_b.ddj` over the plate's interior.
+const BG_B_RECT: (f32, f32, f32, f32) = (16.0, 40.0, 348.0, 196.0);
 /// idx 5, id 23 — the `com_blacksquare_` well behind the slot strip.
 const BLACK_RECT: (f32, f32, f32, f32) = (58.0, 72.0, 271.0, 60.0);
-/// idx 6, id 25 — `com_bg_tile_b.ddj` inside that well.
-const BG_B_RECT: (f32, f32, f32, f32) = (60.0, 75.0, 262.0, 53.0);
+/// idx 6, id 25 — `com_bg_tile_a.ddj` inside that well.
+const BG_A_RECT: (f32, f32, f32, f32) = (60.0, 75.0, 262.0, 53.0);
 /// idx 2, id 52 — the body line, `UIIT_STT_QUESTREWARD_MSG02`.
 const BODY_RECT: (f32, f32, f32, f32) = (17.0, 152.0, 344.0, 16.0);
 /// idx 3/4, ids 7/8 — `com_button.ddj`, authored at its own art size 76x24.
@@ -229,17 +228,18 @@ pub fn sync_quest_reward_confirm(
                     }
 
                     plate.spawn(img(
-                        BG_A_RECT,
-                        format!("{ART}ifcommon/bg_tile/com_bg_tile_a.ddj"),
-                    ));
-                    plate.spawn((
-                        plate_node(BLACK_RECT),
-                        BackgroundColor(Color::BLACK),
-                        Pickable::IGNORE,
-                    ));
-                    plate.spawn(img(
                         BG_B_RECT,
                         format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj"),
+                    ));
+                    crate::plugins::hud::game_window::spawn_blacksquare(
+                        plate,
+                        &asset_server,
+                        BLACK_RECT,
+                        hud_scale(),
+                    );
+                    plate.spawn(img(
+                        BG_A_RECT,
+                        format!("{ART}ifcommon/bg_tile/com_bg_tile_a.ddj"),
                     ));
 
                     // the five mirror frames and their slots
@@ -320,31 +320,17 @@ pub fn sync_quest_reward_confirm(
     }
 }
 
-/// Confirm: the decision the picker used to take on its own. Still no packet —
-/// which opcode carries the choice back is UNKNOWN (doc §9), and inventing one
-/// would be worse than not sending it.
 fn on_confirm(
     _: On<Activate>,
+    out: NetOut,
+    ids: Query<&NetworkId>,
     tables: Res<Tables>,
     mut confirm: ResMut<QuestRewardConfirmState>,
     mut picker: ResMut<QuestRewardState>,
+    mut dialog: ResMut<NpcDialogState>,
 ) {
-    let rewards = &tables.quest_rewards;
-    let Some(quest) = picker.quest else {
-        confirm.open = false;
-        return;
-    };
-    if rewards.choose_one(quest) {
-        info!(
-            "quest reward: quest {quest} confirmed candidate {:?} (no send opcode known)",
-            picker.selected
-        );
-    } else {
-        info!("quest reward: quest {quest} confirmed, grants every listed item");
-    }
     confirm.open = false;
-    picker.quest = None;
-    picker.selected = None;
+    accept(&out, &ids, &tables, &mut picker, &mut dialog);
 }
 
 /// Cancel: back to the picker, selection intact (acceptance 2).
@@ -421,9 +407,9 @@ mod test {
     #[test]
     fn every_transcribed_rect_fits_the_plate() {
         let mut rects = vec![
-            BG_A_RECT,
-            BLACK_RECT,
             BG_B_RECT,
+            BLACK_RECT,
+            BG_A_RECT,
             BODY_RECT,
             CONFIRM_RECT,
             CANCEL_RECT,
@@ -446,11 +432,11 @@ mod test {
     /// recorded there as an authored overshoot, not corrected here).
     #[test]
     fn the_background_tile_is_the_authored_rect() {
-        assert_eq!(BG_A_RECT, (16.0, 40.0, 348.0, 196.0));
-        assert_eq!((BG_A_RECT.0, BG_A_RECT.1), (MODAL_SIDE, MODAL_TOP));
+        assert_eq!(BG_B_RECT, (16.0, 40.0, 348.0, 196.0));
+        assert_eq!((BG_B_RECT.0, BG_B_RECT.1), (MODAL_SIDE, MODAL_TOP));
         let predicted = crate::plugins::hud::modal_dialog::modal_interior(PLATE.0, PLATE.1);
         assert_eq!(
-            (BG_A_RECT.2 - predicted.2, BG_A_RECT.3 - predicted.3),
+            (BG_B_RECT.2 - predicted.2, BG_B_RECT.3 - predicted.3),
             (1.0, 2.0)
         );
     }

@@ -42,7 +42,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
+use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, spawn_game_window};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
@@ -173,7 +173,6 @@ const ART: &str = "media://interface/";
 const BG_TILE_B: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
 const BG_TILE_C: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_c.ddj";
 const BG_TILE_E: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";
-const BLACKSQUARE: &str = "media://interface/ifcommon/com_blacksquare_left_up.ddj";
 const BAR01: &str = "media://interface/ifcommon/com_bar01_left.ddj";
 const BUTTON: &str = "media://interface/ifcommon/com_button.ddj";
 const INNER_BOX_ART: &str = "media://interface/option/opt_inner_box_mid_up.ddj";
@@ -477,11 +476,7 @@ pub fn spawn_stall_network(
             ));
 
             // --- result list shell --------------------------------------------
-            board.spawn((
-                local(BLACKSQUARE_01, s),
-                stretch(&asset_server, BLACKSQUARE),
-                Pickable::IGNORE,
-            ));
+            spawn_blacksquare(board, &asset_server, BLACKSQUARE_01, s);
             board.spawn((
                 local(RESULT_BED, s),
                 tile(&asset_server, BG_TILE_C, s),
@@ -515,11 +510,7 @@ pub fn spawn_stall_network(
             }
 
             // --- footer -------------------------------------------------------
-            board.spawn((
-                local(BLACKSQUARE_02, s),
-                stretch(&asset_server, BLACKSQUARE),
-                Pickable::IGNORE,
-            ));
+            spawn_blacksquare(board, &asset_server, BLACKSQUARE_02, s);
             board.spawn((
                 local(GOLD_FIELD, s),
                 tile(&asset_server, BG_TILE_E, s),
