@@ -940,10 +940,10 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
     })
 }
 
-/// The area of an attack: `'efr'` 1 (whom a hit takes in) with its shape, its
-/// radius, how many it hits with the target, 0 for any number, and how much less
-/// each takes than the one before, in percent [F OpenVSRO, e404152d5].
-fn area(row: &SkillDataRow) -> Option<Area> {
+/// The area of an attack or an imbue: `'efr'` 1 (whom a hit takes in) with its
+/// shape, its radius, how many it hits with the target, 0 for any number, and how
+/// much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
+pub(crate) fn area(row: &SkillDataRow) -> Option<Area> {
     let &[1, shape, radius, most, less, _] = row.param("efr")? else {
         return None;
     };

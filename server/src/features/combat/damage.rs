@@ -64,8 +64,8 @@ pub(crate) struct Hitter {
     pub critical: i32,
     /// It hits twice as hard and the hit is marked [F OpenVSRO, e404152d5].
     pub berserk: bool,
-    /// What a monster's class makes of the amount in the end, 1 for a character
-    /// ([`monster_hitter`]).
+    /// What a monster's class makes of the amount in the end ([`monster_hitter`]),
+    /// 1 for a character, 0 for a part that is not dealt.
     pub class: f32,
     pub magical: bool,
 }
