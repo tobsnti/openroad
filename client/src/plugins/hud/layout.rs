@@ -228,6 +228,32 @@ pub fn control_rect(element: &Element) -> (f32, f32, f32, f32) {
     rect_of(&Properties::from(&element.entries))
 }
 
+/// A control of a window that grows upward from its lower edge, as the original's chat and its
+/// system messages do with their size button. The file draws the window `window_h` high, and the
+/// control keeps its distance to the upper and the lower edge.
+pub fn stretched_node((x, y, w, h): (f32, f32, f32, f32), window_h: f32, s: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(x * s),
+        top: Val::Px(y * s),
+        bottom: Val::Px((window_h - y - h) * s),
+        width: Val::Px(w * s),
+        ..default()
+    }
+}
+
+/// A node that keeps its size and stays `bottom` units above the lower edge of its parent.
+pub fn lower_edge_node(x: f32, bottom: f32, (w, h): (f32, f32), s: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(x * s),
+        bottom: Val::Px(bottom * s),
+        width: Val::Px(w * s),
+        height: Val::Px(h * s),
+        ..default()
+    }
+}
+
 fn rect_of(props: &Properties) -> (f32, f32, f32, f32) {
     let r = props.rect;
     (r.min.x, r.min.y, r.width(), r.height())
