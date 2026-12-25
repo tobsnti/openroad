@@ -19,6 +19,7 @@ use crate::scenes::testing::char_select_ui::CharSelectUiPreviewPlugin;
 use crate::scenes::testing::character_info_ui::CharacterInfoUiPreviewPlugin;
 use crate::scenes::testing::chat_ui::ChatUiPreviewPlugin;
 use crate::scenes::testing::choice_confirm_ui::ChoiceConfirmUiPreviewPlugin;
+use crate::scenes::testing::community_ui::CommunityUiPreviewPlugin;
 use crate::scenes::testing::dungeons::DungeonsScenePlugin;
 use crate::scenes::testing::equipments::EquipmentsScenePlugin;
 use crate::scenes::testing::guild_storage_ui::GuildStorageUiPreviewPlugin;
@@ -238,6 +239,9 @@ fn add_ui_previews(app: &mut App) {
     if wanted("party_matching") {
         app.add_plugins(PartyMatchingUiPreviewPlugin);
     }
+    if wanted("community") {
+        app.add_plugins(CommunityUiPreviewPlugin);
+    }
 
     // The preview character is registered here, once, for whichever of these
     // previews is active: it is a shared entity, and a preview that spawned
@@ -262,7 +266,7 @@ const PLAYER_PREVIEWS: [&str; 5] = [
 
 /// Every name [`add_ui_previews`] knows, for the gallery runner and for the
 /// test that keeps the two in step.
-pub const UI_PREVIEW_NAMES: [&str; 19] = [
+pub const UI_PREVIEW_NAMES: [&str; 20] = [
     "char_select",
     "mini_info",
     "minimap",
@@ -282,6 +286,7 @@ pub const UI_PREVIEW_NAMES: [&str; 19] = [
     "item_mall",
     "skill_window",
     "party_matching",
+    "community",
 ];
 
 #[allow(dead_code)]

@@ -208,13 +208,14 @@ fn spawn_selected_player(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     joining: Option<Res<JoiningCharacter>>,
-    char_data: Res<ClientCharacterData>,
-    item_data: Res<ClientItemData>,
-    rare_effects: Res<ClientRareEffects>,
+    tables: Res<Tables>,
     config: Res<PlayerConfig>,
     origin: Res<WorldOrigin>,
     mut tree_race: ResMut<crate::plugins::hud::skill_window::model::SkillTreeRace>,
 ) {
+    let item_data = &tables.item_data;
+    let char_data = &tables.character_data;
+    let rare_effects = &tables.rare_effects;
     // Spawn on the world's start point (jangan), where the terrain and the
     // follow camera live. This is the fallback position;
     // `apply_pending_character_data` repositions the player to the server-given
@@ -897,14 +898,14 @@ fn on_character_data(mut reader: MessageReader<CharacterDataBody>, mut local: Re
 fn apply_pending_character_data(
     mut origin: ResMut<WorldOrigin>,
     mut local: ResMut<LocalPlayer>,
-    char_data: Res<ClientCharacterData>,
-    item_data: Res<ClientItemData>,
     tables: Res<Tables>,
     mut player: Query<(Entity, &mut Transform, &mut NavLocation), With<Player>>,
     mut terrain: Query<&mut Transform, (With<Terrain>, Without<Player>)>,
     mut player_commands: ResMut<PlayerCommands>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
+    let char_data = &tables.character_data;
     let teleport = &tables.teleport;
     let Some(raw) = local.pending_character_data.clone() else {
         return;
@@ -1173,17 +1174,17 @@ fn on_group_spawn(
     origin: Res<WorldOrigin>,
     local: Res<LocalPlayer>,
     entities: Res<NetworkEntities>,
-    char_data: Res<ClientCharacterData>,
-    item_data: Res<ClientItemData>,
-    rare_effects: Res<ClientRareEffects>,
-    names: Res<ClientTextNames>,
-    ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let item_data = &tables.item_data;
+    let char_data = &tables.character_data;
+    let names = &tables.text_names;
+    let rare_effects = &tables.rare_effects;
     let teleport = &tables.teleport;
     for packet in packets.read() {
         let Some((spawning, count, raw)) = group.read(packet) else {
@@ -1245,17 +1246,17 @@ fn on_single_spawn(
     origin: Res<WorldOrigin>,
     local: Res<LocalPlayer>,
     entities: Res<NetworkEntities>,
-    char_data: Res<ClientCharacterData>,
-    item_data: Res<ClientItemData>,
-    rare_effects: Res<ClientRareEffects>,
-    names: Res<ClientTextNames>,
-    ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let item_data = &tables.item_data;
+    let char_data = &tables.character_data;
+    let names = &tables.text_names;
+    let rare_effects = &tables.rare_effects;
     let teleport = &tables.teleport;
     for msg in despawns.read() {
         if Some(msg.unique_id) == local.unique_id {

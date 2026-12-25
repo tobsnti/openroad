@@ -33,7 +33,7 @@ use crate::plugins::hud::skill_window::ui::SkillCell;
 use crate::plugins::hud::underbar::model::{QuickSlots, SlotAction};
 use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
 use crate::plugins::skills::cast::SkillCooldowns;
-use crate::plugins::textdata::ClientSkillData;
+use crate::plugins::textdata::Tables;
 
 /// The original's cooldown sweep sheet (256x256, 16x16 frames of 16x16 px).
 pub const WEDGE_ART: &str = "media://interface/skill/skill_delay.ddj";
@@ -151,13 +151,14 @@ pub fn update_cooldown_overlays(
     time: Res<Time>,
     cooldowns: Res<SkillCooldowns>,
     quickslots: Res<QuickSlots>,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     ub_cells: Query<(&UbSlotCell, &Children)>,
     special_cells: Query<&Children, (With<UbSpecialSlotCell>, Without<UbSlotCell>)>,
     window_cells: Query<(&SkillCell, &Children), Without<CooldownOverlay>>,
     mut overlays: Query<(&mut Visibility, &mut ImageNode, &Children), With<CooldownOverlay>>,
     mut texts: Query<&mut Text, With<CooldownText>>,
 ) {
+    let skill_data = &tables.skill_data;
     let now = time.elapsed_secs_f64();
     // the sweep's denominator: skilldata col 14 Action_ReuseDelay, the same
     // value the cooldown was started from

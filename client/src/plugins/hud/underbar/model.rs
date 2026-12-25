@@ -19,7 +19,7 @@ use crate::plugins::hud::system_message::model::{format_template, SystemMessageL
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientSkillData, ClientUiStrings};
+use crate::plugins::textdata::{ClientLevelData, Tables};
 
 /// Number of quickslot pages and visible slots per page. Vanilla has 4 pages:
 /// `ifunderbar.txt`'s `TMPQS_1..40` occupy exactly 10 distinct rects
@@ -181,11 +181,12 @@ pub fn seed_progress_from_character_info(
 pub fn seed_quickslots_from_character_info(
     players: Query<&CharacterInfo, With<Player>>,
     added: Query<(), (With<Player>, Added<CharacterInfo>)>,
-    skill_data: Res<ClientSkillData>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     mut quickslots: ResMut<QuickSlots>,
     mut seeded: Local<bool>,
 ) {
+    let item_data = &tables.item_data;
+    let skill_data = &tables.skill_data;
     if !added.is_empty() {
         // a (re)join invalidates everything, including manual assignments
         *seeded = false;
@@ -327,11 +328,12 @@ pub fn on_experience_gain(
     mut reader: MessageReader<ReceiveExperience>,
     mut progress: ResMut<PlayerProgress>,
     mut vitals: ResMut<PlayerVitals>,
-    level_data: Res<ClientLevelData>,
-    ui: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut log: ResMut<SystemMessageLog>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
+    let ui = &tables.ui_strings;
+    let level_data = &tables.level_data;
     for msg in reader.read() {
         if msg.experience != 0 {
             log.push(lines::exp_changed(msg.experience, &ui));
@@ -521,17 +523,19 @@ mod test {
         app.add_message::<ReceiveExperience>()
             .add_message::<ShowToast>()
             .init_resource::<PlayerVitals>()
-            .init_resource::<ClientUiStrings>()
             .init_resource::<SystemMessageLog>()
             .insert_resource(PlayerProgress {
                 level: 17,
                 exp_offset,
                 ..Default::default()
             })
-            .insert_resource(ClientLevelData::from_data(LevelData {
-                exp: HashMap::from([(16, 127_840), (17, 161_798), (18, 198_810)]),
+            .insert_resource(crate::plugins::textdata::Tables {
+                level_data: ClientLevelData::from_data(LevelData {
+                    exp: HashMap::from([(16, 127_840), (17, 161_798), (18, 198_810)]),
+                    ..Default::default()
+                }),
                 ..Default::default()
-            }))
+            })
             .add_systems(Update, on_experience_gain);
         app
     }

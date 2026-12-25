@@ -25,9 +25,7 @@ use crate::plugins::net::quest::{QuestMarkTarget, QuestMarks};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_WORLD_MAP;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{
-    authored_npc_name, ClientCharacterData, ClientTextNames, ClientWorldMap, Tables,
-};
+use crate::plugins::textdata::{authored_npc_name, ClientTextNames, ClientWorldMap, Tables};
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::game_scene::server_position_to_sro;
 use crate::util::region::RegionIdExt;
@@ -235,10 +233,10 @@ pub fn sync_quest_markers(
     index: Option<Res<NetworkEntities>>,
     named: Query<&DisplayName>,
     tables: Res<Tables>,
-    characters: Res<ClientCharacterData>,
-    text_names: Res<ClientTextNames>,
     mut markers: ResMut<MapMarkers>,
 ) {
+    let characters = &tables.character_data;
+    let text_names = &tables.text_names;
     let positions = &tables.npc_pos;
     let Some(marks) = marks else {
         return;
@@ -339,13 +337,10 @@ pub fn static_location_markers(
 /// Publish the static markers once the teleporter table has loaded. Runs on
 /// change rather than once, because textdata arrives asynchronously and the
 /// resource is empty until it does.
-pub fn publish_static_location_markers(
-    tables: Res<Tables>,
-    names: Res<ClientTextNames>,
-    mut markers: ResMut<MapMarkers>,
-) {
+pub fn publish_static_location_markers(tables: Res<Tables>, mut markers: ResMut<MapMarkers>) {
+    let names = &tables.text_names;
     let teleport = &tables.teleport;
-    if !tables.is_changed() && !names.is_changed() {
+    if !tables.is_changed() {
         return;
     }
     let Some(table) = teleport.table() else {
@@ -437,6 +432,7 @@ mod test {
     use crate::plugins::net::entities::NetworkId;
     use crate::plugins::net::party::tests::{core, party_data};
     use crate::plugins::net::quest::{on_quest_mark_add, on_quest_mark_remove};
+    use crate::plugins::textdata::ClientCharacterData;
     use crate::plugins::textdata::ClientNpcPos;
     use packets::agent::quest::{QuestMarkAdd, QuestMarkRemove, QUEST_MARK_NEW};
     use std::collections::HashMap;
@@ -592,8 +588,6 @@ mod test {
             .init_resource::<MapMarkers>()
             .init_resource::<NetworkEntities>()
             .init_resource::<Tables>()
-            .init_resource::<ClientCharacterData>()
-            .init_resource::<ClientTextNames>()
             .add_systems(
                 Update,
                 (on_quest_mark_add, on_quest_mark_remove, sync_quest_markers).chain(),
@@ -666,23 +660,23 @@ mod test {
                     ))
                     .unwrap(),
                 ),
+                text_names: ClientTextNames::from_table(TextdataNames(
+                    [
+                        (
+                            "SN_NPC_CH_SMITH".to_string(),
+                            "Blacksmith Chulsan".to_string(),
+                        ),
+                        (
+                            "SN_NPC_CH_POTION".to_string(),
+                            "Herbalist Yangyun".to_string(),
+                        ),
+                    ]
+                    .into_iter()
+                    .collect(),
+                )),
+                character_data: char_data_for_chain(),
                 ..Default::default()
             })
-            .insert_resource(char_data_for_chain())
-            .insert_resource(ClientTextNames::from_table(TextdataNames(
-                [
-                    (
-                        "SN_NPC_CH_SMITH".to_string(),
-                        "Blacksmith Chulsan".to_string(),
-                    ),
-                    (
-                        "SN_NPC_CH_POTION".to_string(),
-                        "Herbalist Yangyun".to_string(),
-                    ),
-                ]
-                .into_iter()
-                .collect(),
-            )))
             .add_systems(Update, sync_quest_markers);
 
         // mark 1's target is spawned and the server called it something else

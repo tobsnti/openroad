@@ -35,16 +35,18 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::modal_dialog::{
     modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::plugin::AgentConnectionDisconnected;
 use crate::plugins::player::PlayerMoveOrder;
 use crate::plugins::small_popup::spawn_small_popup;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::scenes::SceneState;
 
@@ -87,24 +89,6 @@ const LOGOUT_REMAIN_KEY: &str = "UIIT_MSG_LOGOUT_REMAIN_TIME";
 const LOGOUT_REMAIN_FALLBACK: &str = "It will take %d seconds to close the game.";
 const LOGOUT_CANCEL_KEY: &str = "UIIT_MSG_LOGOUT_REMAIN_TIME_CANCLE";
 const LOGOUT_CANCEL_FALLBACK: &str = "Logout countdown has been canceled.";
-/// Shown when the server *rejects* a logout or a logout-cancel.
-///
-/// The original has three specific strings for this — `textuisystem.txt` 1747
-/// (in battle), 1750 (during the countdown) and 1752 (while teleporting) — but
-/// **the wire error code -> string mapping is not established anywhere**
-/// (#608). Picking one of the three per code would be an invented table, so we
-/// show one generic notice for every rejection and keep the raw code in the
-/// `warn!` for diagnosis.
-///
-/// The wording is the data's own generic sentence (`textuisystem.txt` 1701,
-/// "The requested order cannot be carried out."), so the notice reads in the
-/// client's voice and stays localized for every locale that ships the table.
-/// Using *this* key here is **our choice**, not a recovered mapping: its name
-/// records a quest cause, and we borrow only its generic phrasing. Exhaustive
-/// key/value scan of the table found no generic logout-failure string.
-const LOGOUT_REJECTED_KEY: &str = "UIIT_MSG_STRGERR_REQUESTED_JOB_BLOCKED_BY_QUEST";
-const LOGOUT_REJECTED_FALLBACK: &str = "The requested order cannot be carried out.";
-
 // A dropped game-server connection, as the original ends it: five seconds
 // later, if the connection is still gone, a message box titled
 // `textuisystem.txt` :1055 with the line :1592 and one button, :430, which
@@ -203,9 +187,10 @@ pub(crate) fn toggle_system_window(
     options: Query<(), With<crate::plugins::options_window::OptionsWindow>>,
     cameras: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !keys.just_pressed(KeyCode::Escape) {
         return;
     }
@@ -414,10 +399,11 @@ fn on_settings(
     window: Query<Entity, With<SystemWindow>>,
     cameras: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     options: Res<crate::plugins::settings::options::GameOptions>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Some(camera) = cameras.iter().next() else {
         warn!("options window: no 2d camera to target");
         return;
@@ -471,27 +457,21 @@ fn update_button_visuals(
 fn on_logout_response(
     mut reader: MessageReader<LogoutResponse>,
     asset_server: Res<AssetServer>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cameras: Query<Entity, With<Camera2d>>,
     window: Query<Entity, With<SystemWindow>>,
     overlay: Query<Entity, With<LogoutCountdown>>,
-    mut history: ResMut<ChatHistory>,
+    mut refusals: MessageWriter<Refusal>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     for res in reader.read() {
         if res.result != 1 {
-            // The player used to see nothing at all here (#608): tell them the
-            // request failed on the system chat line — the surface `chat::net`
-            // already uses for locally generated notices, since our
-            // message-box family is still dead code (#308) — and keep the raw
-            // code in the log for diagnosis.
             warn!(
                 "system window: logout rejected (error {:#06X})",
                 res.error.unwrap_or_default()
             );
-            history.push(ChatLine::system(
-                &ui_strings.get_plain_or(LOGOUT_REJECTED_KEY, LOGOUT_REJECTED_FALLBACK),
-            ));
+            refusals.write_batch(res.error.map(Refusal::Logout));
             continue;
         }
         let mode = res.mode.unwrap_or(LOGOUT_MODE_EXIT);
@@ -571,10 +551,11 @@ fn spawn_countdown_overlay(
 
 fn tick_logout_countdown(
     time: Res<Time>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     pending: Option<ResMut<LogoutPending>>,
     mut text: Query<&mut Text, With<CountdownText>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Some(mut pending) = pending else {
         return;
     };
@@ -642,32 +623,30 @@ fn cancel_logout_on_move(
 
 fn on_logout_cancel_response(
     mut reader: MessageReader<LogoutCancelResponse>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     overlay: Query<Entity, With<LogoutCountdown>>,
-    mut history: ResMut<ChatHistory>,
+    mut toasts: MessageWriter<ShowToast>,
+    mut log: ResMut<SystemMessageLog>,
+    mut refusals: MessageWriter<Refusal>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     for res in reader.read() {
         if res.result == 1 {
             for o in overlay.iter() {
                 commands.entity(o).despawn();
             }
             commands.remove_resource::<LogoutPending>();
-            // The original confirms the cancel with its own message. Our
-            // message-box family is still dead code (#308), so it goes to the
-            // system chat line — the surface `chat::net` already uses for
-            // locally generated notices.
-            history.push(ChatLine::system(
-                &ui_strings.get_plain_or(LOGOUT_CANCEL_KEY, LOGOUT_CANCEL_FALLBACK),
-            ));
+            // Told twice, as the original does [F OpenVSRO, e404152d5].
+            let text = ui_strings.get_plain_or(LOGOUT_CANCEL_KEY, LOGOUT_CANCEL_FALLBACK);
+            toasts.write(ShowToast::new(ToastKind::Warning, &text));
+            log.tell(text);
         } else {
             warn!(
                 "system window: logout cancel rejected (error {:#06X})",
                 res.error.unwrap_or_default()
             );
-            history.push(ChatLine::system(
-                &ui_strings.get_plain_or(LOGOUT_REJECTED_KEY, LOGOUT_REJECTED_FALLBACK),
-            ));
+            refusals.write_batch(res.error.map(Refusal::Logout));
         }
     }
 }
@@ -692,9 +671,10 @@ fn notify_lost_connection(
     cameras: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if dropped.read().count() > 0 && due.is_none() {
         *due = Some(time.elapsed() + NET_OFF_DELAY);
     }
@@ -822,6 +802,7 @@ fn quit_on_confirm(_activate: On<Activate>, mut exit: MessageWriter<AppExit>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::error_text::refusals_told;
     use bevy::state::app::StatesPlugin;
     use bevy::time::TimeUpdateStrategy;
     // The shell's own extent constants are only read here now: the window
@@ -885,21 +866,24 @@ mod tests {
         );
     }
 
-    /// The cancel confirmation was pure dead wire — the string shipped and the
-    /// resource was already in this file, but nothing surfaced it. Driving the
-    /// real system also validates its parameters, which nothing else does:
-    /// these systems only ever run in `SceneState::GameWorld`.
-    #[test]
-    fn cancelling_a_logout_surfaces_the_vanilla_message() {
+    fn cancel_app() -> App {
         let mut app = App::new();
         app.add_message::<LogoutCancelResponse>()
-            .init_resource::<ClientUiStrings>()
-            .init_resource::<ChatHistory>()
+            .add_message::<ShowToast>()
+            .add_message::<Refusal>()
+            .init_resource::<crate::plugins::textdata::Tables>()
+            .init_resource::<SystemMessageLog>()
             .insert_resource(LogoutPending {
                 mode: LOGOUT_MODE_EXIT,
                 seconds_left: 5.0,
             })
             .add_systems(Update, on_logout_cancel_response);
+        app
+    }
+
+    #[test]
+    fn a_cancelled_logout_is_told_as_a_notice_and_as_a_line() {
+        let mut app = cancel_app();
         app.world_mut().write_message(LogoutCancelResponse {
             result: 1,
             error: None,
@@ -910,82 +894,34 @@ mod tests {
             app.world().get_resource::<LogoutPending>().is_none(),
             "an accepted cancel clears the pending logout"
         );
-        let lines: Vec<String> = app
+        let lines: Vec<&str> = app
             .world()
-            .resource::<ChatHistory>()
+            .resource::<SystemMessageLog>()
             .iter()
-            .map(|line| line.display())
+            .map(|line| line.text.as_str())
             .collect();
-        assert_eq!(lines, vec![LOGOUT_CANCEL_FALLBACK.to_string()]);
+        assert_eq!(lines, [LOGOUT_CANCEL_FALLBACK]);
+        let toasts: Vec<String> = app
+            .world_mut()
+            .resource_mut::<Messages<ShowToast>>()
+            .drain()
+            .map(|toast| toast.text)
+            .collect();
+        assert_eq!(toasts, [LOGOUT_CANCEL_FALLBACK]);
     }
 
-    /// #608: a rejected cancel only ever produced a `warn!` with a raw hex
-    /// code, so the player saw nothing. It now surfaces one generic notice —
-    /// generic on purpose: the wire code -> string mapping (1747/1750/1752) is
-    /// not established anywhere, and a three-way table picked by guess would be
-    /// exactly the unsourced constant ADR-0009 forbids.
     #[test]
-    fn a_rejected_cancel_tells_the_player() {
-        let mut app = App::new();
-        app.add_message::<LogoutCancelResponse>()
-            .init_resource::<ClientUiStrings>()
-            .init_resource::<ChatHistory>()
-            .insert_resource(LogoutPending {
-                mode: LOGOUT_MODE_EXIT,
-                seconds_left: 5.0,
-            })
-            .add_systems(Update, on_logout_cancel_response);
+    fn a_rejected_cancel_is_told_with_its_code_and_the_countdown_goes_on() {
+        let mut app = cancel_app();
         app.world_mut().write_message(LogoutCancelResponse {
             result: 2,
-            error: Some(0x1750),
+            error: Some(0x0802),
         });
         app.update();
 
-        assert!(
-            app.world().get_resource::<LogoutPending>().is_some(),
-            "a rejected cancel leaves the pending logout alone"
-        );
-        let lines: Vec<String> = app
-            .world()
-            .resource::<ChatHistory>()
-            .iter()
-            .map(|line| line.display())
-            .collect();
-        assert_eq!(lines, vec![LOGOUT_REJECTED_FALLBACK.to_string()]);
-    }
-
-    /// The notice must stay code-agnostic: every rejection code produces the
-    /// same line, because we assert no mapping. Option (B) of #608 — one string
-    /// per code — needs the mapping recovered from `packet_dump/` or the exe
-    /// string table first.
-    #[test]
-    fn every_rejection_code_shows_the_same_generic_notice() {
-        let mut lines = Vec::new();
-        for error in [0x1747u16, 0x1750, 0x1752, 0x0000] {
-            let mut app = App::new();
-            app.add_message::<LogoutCancelResponse>()
-                .init_resource::<ClientUiStrings>()
-                .init_resource::<ChatHistory>()
-                .add_systems(Update, on_logout_cancel_response);
-            app.world_mut().write_message(LogoutCancelResponse {
-                result: 2,
-                error: Some(error),
-            });
-            app.update();
-            lines.push(
-                app.world()
-                    .resource::<ChatHistory>()
-                    .iter()
-                    .map(|line| line.display())
-                    .collect::<Vec<_>>(),
-            );
-        }
-        assert!(
-            lines
-                .iter()
-                .all(|l| *l == vec![LOGOUT_REJECTED_FALLBACK.to_string()]),
-            "all rejection codes share one notice: {lines:?}"
-        );
+        assert!(app.world().get_resource::<LogoutPending>().is_some());
+        assert_eq!(refusals_told(&mut app), [Refusal::Logout(0x0802)]);
+        assert!(app.world().resource::<SystemMessageLog>().is_empty());
     }
 
     /// The disconnect box with what it needs and nothing else of this window,
@@ -995,7 +931,10 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default(), StatesPlugin))
             .init_asset::<Image>()
             .init_state::<SceneState>()
-            .insert_resource(ui_strings)
+            .insert_resource(crate::plugins::textdata::Tables {
+                ui_strings: ui_strings,
+                ..Default::default()
+            })
             .insert_resource(FontAssets {
                 one: default(),
                 two: default(),

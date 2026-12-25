@@ -2,10 +2,10 @@
 //! kept for the community window's friend page, as [`super::party`] keeps
 //! 0x3065, and what changes about them in between (0x3B07).
 //!
-//! What the player reads of it goes into the chat log, as in the original: a
-//! friend came or went, and why nothing came of a request (0xB302). A yes opens
-//! a box there and is a line here, and a friend that is gone from the list is
-//! no news in either `[F OpenVSRO, e404152d5]`.
+//! What the player reads of it, as in the original: a system message when a
+//! friend came or went, a notice over the world when nothing came of a request
+//! (0xB302). A yes opens a box there and is a line here, and a friend that is
+//! gone from the list is no news in either `[F OpenVSRO, e404152d5]`.
 
 use bevy::prelude::*;
 
@@ -14,10 +14,10 @@ use packets::agent::friend::{
     FRIEND_DECLINED, FRIEND_EXPIRED,
 };
 
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
-use crate::plugins::hud::system_message::model::format_template;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
+use crate::plugins::hud::toast::{ShowToast, ToastKind};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// A row of the player's `textuisystem.txt`: its key, and the English text for
 /// where no textdata is loaded.
@@ -107,14 +107,15 @@ pub fn on_friend_list_info(
 
 /// 0x3B07 — keep the change, and say it if the original does.
 ///
-/// The chat log and the textdata are **HUD** resources and this is the **net**
+/// The message log and the textdata are **HUD** resources and this is the **net**
 /// layer: optional, for the reason `party::report_ack` gives.
 pub fn on_friend_update(
     mut reader: MessageReader<FriendUpdate>,
     mut roster: ResMut<FriendRoster>,
-    mut history: Option<ResMut<ChatHistory>>,
-    strings: Option<Res<ClientUiStrings>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     for update in reader.read() {
         roster.apply_update(update);
         let (row, name) = match update {
@@ -138,7 +139,7 @@ pub fn on_friend_update(
             }
         };
         let text = format_template(&wording(row, strings.as_deref()), &[name.as_str()]);
-        report(&mut history, text);
+        report(&mut log, text);
     }
 }
 
@@ -149,16 +150,23 @@ pub fn on_friend_update(
 pub fn on_friend_add_response(
     mut reader: MessageReader<FriendAddResponse>,
     vitals: Option<Res<PlayerVitals>>,
-    mut history: Option<ResMut<ChatHistory>>,
-    strings: Option<Res<ClientUiStrings>>,
+    mut toasts: Option<MessageWriter<ShowToast>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     for response in reader.read() {
         let own_name = vitals.as_ref().map(|vitals| &vitals.name);
         if response.asked.is_some() && response.asked.as_ref() == own_name {
             continue;
         }
         match refusal(response) {
-            Some(row) => report(&mut history, wording(row, strings.as_deref())),
+            Some(row) => {
+                let text = wording(row, strings.as_deref());
+                match &mut toasts {
+                    Some(toasts) => _ = toasts.write(ShowToast::new(ToastKind::Warning, text)),
+                    None => info!("friend (headless): {text}"),
+                }
+            }
             None => warn!("friend: 0xB302 code {:#06X} has no text", response.code),
         }
     }
@@ -218,9 +226,9 @@ fn wording((key, fallback): Row, strings: Option<&ClientUiStrings>) -> String {
     }
 }
 
-fn report(history: &mut Option<ResMut<ChatHistory>>, text: String) {
-    match history {
-        Some(history) => history.push(ChatLine::system(text)),
+fn report(log: &mut Option<ResMut<SystemMessageLog>>, text: String) {
+    match log {
+        Some(log) => log.tell(text),
         None => info!("friend (headless): {text}"),
     }
 }
@@ -321,7 +329,7 @@ mod tests {
         assert_eq!(names(&roster), ["Bex", "Cho"]);
     }
 
-    /// What the chat log says of each packet, and that an update for nobody on
+    /// What the player reads of each packet, and that an update for nobody on
     /// the list, or a question this very player refused, says nothing.
     #[test]
     fn the_player_reads_what_became_of_it() {
@@ -332,7 +340,8 @@ mod tests {
             asked: Some(asked.into()),
         };
         let mut app = app();
-        app.init_resource::<ChatHistory>()
+        app.init_resource::<SystemMessageLog>()
+            .add_message::<ShowToast>()
             .insert_resource(PlayerVitals {
                 name: "Me".into(),
                 ..default()
@@ -360,9 +369,9 @@ mod tests {
 
         let lines: Vec<String> = app
             .world()
-            .resource::<ChatHistory>()
+            .resource::<SystemMessageLog>()
             .iter()
-            .map(|line| line.display())
+            .map(|line| line.text.clone())
             .collect();
         assert_eq!(
             lines,
@@ -370,6 +379,17 @@ mod tests {
                 "Friend [Ann]has logged off.",
                 "Friend [Ann]has logged on.",
                 "Added [Bex] to your friend list.",
+            ]
+        );
+        let notices: Vec<String> = app
+            .world_mut()
+            .resource_mut::<Messages<ShowToast>>()
+            .drain()
+            .map(|toast| toast.text)
+            .collect();
+        assert_eq!(
+            notices,
+            [
                 "The other player has refused your proposal to make friends.",
                 "The friend registration canceled because the other player didn't respond.",
             ]
@@ -379,7 +399,7 @@ mod tests {
     #[test]
     fn the_friend_systems_run_without_a_hud() {
         let mut app = app();
-        assert!(!app.world().contains_resource::<ChatHistory>());
+        assert!(!app.world().contains_resource::<SystemMessageLog>());
         app.world_mut().write_message(FriendUpdate::Added {
             char_id: 2,
             name: "Bex".into(),

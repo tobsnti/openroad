@@ -23,7 +23,7 @@
 //!
 //! The visual half of the presenter (the window animation and its sounds) is not
 //! built here: that is an animation on the box's own art, and a sound path this
-//! module has no business opening. The chat line first.
+//! module has no business opening. The system message first.
 
 use bevy::prelude::*;
 
@@ -34,10 +34,10 @@ use packets::agent::alchemy::{
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
 use crate::plugins::hud::alchemy::model::AlchemyState;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
+use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 
 /// `textuisystem.txt:2151`. The single `%d` is filled with the value the string
 /// itself names — the endurability of the item that came back. The alternative
@@ -156,7 +156,7 @@ fn apply_ack(
     inventory: &mut Inventory,
     item_data: &ClientItemData,
     ui_strings: &ClientUiStrings,
-    history: &mut ChatHistory,
+    log: &mut SystemMessageLog,
 ) {
     state.pending = false;
     if !response.is_success() {
@@ -165,25 +165,19 @@ fn apply_ack(
         // in our data. One value has a known meaning; the rest stay numbers on
         // purpose, because a plausible sentence here would be a lie.
         if code == ALCHEMY_ERROR_STONE_FAILED {
-            history.push(ChatLine::system(
-                ui_strings.get_or(MSG_FAIL.0, MSG_FAIL.1).to_string(),
-            ));
+            log.tell(ui_strings.get_or(MSG_FAIL.0, MSG_FAIL.1));
         } else {
             warn!("alchemy: fuse refused ({opcode} error {code:#06x})");
-            history.push(ChatLine::system(format!(
+            log.tell(format!(
                 "{} (code {code:#06x})",
                 ui_strings.get_or(MSG_FAIL.0, MSG_FAIL.1)
-            )));
+            ));
         }
         return;
     }
     let Some((outcome, slot)) = response.outcome else {
         if response.action == Some(ALCHEMY_ACTION_CANCEL_ACK) {
-            history.push(ChatLine::system(
-                ui_strings
-                    .get_or(MSG_CANCELLED.0, MSG_CANCELLED.1)
-                    .to_string(),
-            ));
+            log.tell(ui_strings.get_or(MSG_CANCELLED.0, MSG_CANCELLED.1));
             state.clear();
         }
         return;
@@ -192,9 +186,7 @@ fn apply_ack(
     let before = inventory.get(slot).and_then(equipment_state);
     let item = response.item(item_data);
     let after = item.as_ref().and_then(equipment_state);
-    history.push(ChatLine::system(outcome_line(
-        ui_strings, outcome, before, after,
-    )));
+    log.tell(outcome_line(ui_strings, outcome, before, after));
     match outcome {
         AlchemyOutcome::Breakdown => {
             inventory.take_slot(slot);
@@ -225,10 +217,11 @@ pub fn apply_fuse_response(
     mut stone: MessageReader<AlchemyStoneResponse>,
     mut state: ResMut<AlchemyState>,
     mut inventories: Query<&mut Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
-    ui_strings: Res<ClientUiStrings>,
-    mut history: ResMut<ChatHistory>,
+    tables: Res<Tables>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let item_data = &tables.item_data;
     // The bag is a component on the player entity, not a resource; before the
     // world scene has one there is nothing to fuse into either.
     let Ok(mut inventory) = inventories.single_mut() else {
@@ -242,7 +235,7 @@ pub fn apply_fuse_response(
             &mut inventory,
             &item_data,
             &ui_strings,
-            &mut history,
+            &mut log,
         );
     }
     for response in stone.read() {
@@ -253,7 +246,7 @@ pub fn apply_fuse_response(
             &mut inventory,
             &item_data,
             &ui_strings,
-            &mut history,
+            &mut log,
         );
     }
 }
@@ -397,7 +390,7 @@ mod test {
         }
     }
 
-    /// The presenter is a HUD system: it writes chat lines and reads the box's
+    /// The presenter is a HUD system: it writes system messages and reads the box's
     /// page state, so it belongs behind the world-scene gate like the rest of the
     /// module.
     ///

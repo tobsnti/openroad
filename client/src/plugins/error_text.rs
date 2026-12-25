@@ -23,7 +23,10 @@ pub enum Refusal {
     SkillUse(u16),
     Stall(u16),
     Interaction(u16),
+    Logout(u16),
+    Guild(u16),
     Action(u16),
+    Letter(u16),
 }
 
 impl Refusal {
@@ -34,7 +37,10 @@ impl Refusal {
             Refusal::SkillUse(code) => (SKILL_USE, code),
             Refusal::Stall(code) => (STALL, code),
             Refusal::Interaction(code) => (INTERACTION, code),
+            Refusal::Logout(code) => (LOGOUT, code),
+            Refusal::Guild(code) => (GUILD, code),
             Refusal::Action(code) => (ACTION, code),
+            Refusal::Letter(code) => (LETTER, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -64,11 +70,13 @@ pub struct ErrorRow {
 }
 
 /// Category 1 — an item operation refused, by 0xB034 or, for a buy-back, by
-/// 0xB168, and an item that is not used, by 0xB04C. The rows are the codes with
+/// 0xB168, an item that is not used, by 0xB04C, and a trade between two players
+/// refused or called off, by 0xB081 to 0xB084 and 0x3088. The rows are the codes with
 /// a text that our server refuses with what this client can ask for, and the
 /// two that a vSRO server refused a pet's scroll with on 2026-08-18 (`0x18A4`,
 /// `0x18A5`) [V capture, peer vSRO]. The other codes of ours (`0x0002`,
-/// `0x0005`, `0x1806`, `0x1809`, `0x1842`, `0x1869`, `0x1C0D`) have none in the
+/// `0x0004`, `0x0005`, `0x1806`, `0x1809`, `0x181B`, `0x181D`, `0x1824`,
+/// `0x182D`, `0x1842`, `0x1869`, `0x1C0D`) have none in the
 /// original either [F OpenVSRO, e404152d5].
 const ITEM_OPERATION: &[ErrorRow] = &[
     ErrorRow {
@@ -120,10 +128,52 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot equip because of gender difference.",
     },
     ErrorRow {
+        code: 0x181E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_BUSY",
+        fallback: "User is busy.",
+    },
+    ErrorRow {
+        code: 0x181F,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_CANNOT_DEAL_NORMALCY",
+        fallback: "The trade cannot be made normally.",
+    },
+    ErrorRow {
+        code: 0x1821,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_TRADE_BAY_FULL",
+        fallback: "Cannot add the selected item because the exchange window is full.",
+    },
+    ErrorRow {
+        code: 0x1826,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_TIMEOUT",
+        fallback: "Trade request is automatically canceled due to no response from the other player.",
+    },
+    ErrorRow {
+        code: 0x1828,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_TRADING_DENIED",
+        fallback: "The request for a private trade has been cancelled.",
+    },
+    ErrorRow {
         code: 0x1829,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_SPECIFY_POSITIVE_NUMBER_ONLY",
         fallback: "Invalid numbers",
+    },
+    ErrorRow {
+        code: 0x182B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_EXCHANGE_CANCEL",
+        fallback: "The exchange has been canceled.",
+    },
+    ErrorRow {
+        code: 0x182C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_TRADING_CANCELED_BY_USER",
+        fallback: "The trade has been cancelled.",
     },
     ErrorRow {
         code: 0x182F,
@@ -144,6 +194,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "You are now in the state of being unable to move or trade items.",
     },
     ErrorRow {
+        code: 0x1836,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_NOT_ENOUGH_OPPONENT_INV_SPACE",
+        fallback: "Cannot add the selected item to the exchange window because the other player's inventory is full.",
+    },
+    ErrorRow {
         code: 0x1837,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_CANT_EQUIP_RAZED_ITEM",
@@ -160,6 +216,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_CANNOT_BE_PICKED",
         fallback: "The selected item cannot be obtained.",
+    },
+    ErrorRow {
+        code: 0x183A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_CANNOT_BE_TRADED",
+        fallback: "The selected item cannot be traded.",
     },
     ErrorRow {
         code: 0x183B,
@@ -527,6 +589,43 @@ const STALL: &[ErrorRow] = &[
     },
 ];
 
+/// Category 15 — a logout, or the end of its countdown, refused by 0xB005 or
+/// 0xB006. The original has these two and no other [F OpenVSRO, e404152d5].
+const LOGOUT: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0801,
+        shown: Shown::Notice,
+        key: "UIIT_MSG_LOGOUT_ERR_CANT_LOGOUT_IN_BATTLE_STATE",
+        fallback: "Cannot close the game during combat.",
+    },
+    ErrorRow {
+        code: 0x0802,
+        shown: Shown::Both,
+        key: "UIIT_MSG_LOGOUT_ERR_CANT_LOGOUT_WHILE_TELEPORT_WORKING",
+        fallback: "Cannot exit the game while teleporting.",
+    },
+];
+
+/// Category 16 — a guild action refused, with [`GUILD_NOT_PERMITTED`] and
+/// [`GUILD_LEVEL_TOO_LOW`]: checks of ours turn these down before a request goes out.
+const GUILD: &[ErrorRow] = &[
+    ErrorRow {
+        code: GUILD_NOT_PERMITTED,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
+        code: GUILD_LEVEL_TOO_LOW,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_WAREHOUSE_LIMIT",
+        fallback: "Guild level must be 2 or higher to use guild storage.",
+    },
+];
+
+pub const GUILD_NOT_PERMITTED: u16 = 0x4C1E;
+pub const GUILD_LEVEL_TOO_LOW: u16 = 0x4C4A;
+
 /// Category 25 — an object action refused by a failed 0xB074. The original's
 /// client lets the player follow while a transport is out; the server refuses
 /// it with `0x4005`. `0x4003` and `0x4004` have no text there
@@ -552,6 +651,35 @@ const ACTION: &[ErrorRow] = &[
         fallback: "When a transport is summoned, you cannot use the follow function.",
     },
 ];
+
+/// Category 20 — a letter refused, by a failed 0xB309 or by the write window
+/// itself. The original tells the sender of a full mailbox in words meant for
+/// its owner, and has no text for a letter without a receiver
+/// [F OpenVSRO, e404152d5], which the window turns down before.
+const LETTER: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x640D,
+        shown: Shown::Notice,
+        key: "UIIT_MSG_MLEAVEERR_USERNOTEXIST",
+        fallback: "The name of that character is not listed in the game.",
+    },
+    ErrorRow {
+        code: LETTER_NOT_SENT,
+        shown: Shown::Notice,
+        key: "UIIT_MSG_LETTERERR_SENDERR",
+        fallback: "Failed to send the note",
+    },
+    ErrorRow {
+        code: 0x6414,
+        shown: Shown::Notice,
+        key: "UIIT_MSG_LETTERERR_FULLLETTERBOX",
+        fallback: "You cannot receive a note anymore because your box is full.",
+    },
+];
+
+/// The category-20 code the write window raises: what the server says of a text
+/// that is too long.
+pub const LETTER_NOT_SENT: u16 = 0x6410;
 
 /// What the systems of `app` refused.
 #[cfg(test)]

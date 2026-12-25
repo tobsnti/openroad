@@ -5,6 +5,7 @@ pub(crate) mod char_select_ui;
 pub(crate) mod character_info_ui;
 pub(crate) mod chat_ui;
 pub(crate) mod choice_confirm_ui;
+pub(crate) mod community_ui;
 pub(crate) mod dungeons;
 pub(crate) mod equipments;
 pub(crate) mod guild_storage_ui;

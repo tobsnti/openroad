@@ -76,7 +76,7 @@ use crate::plugins::hud::stall::model::StallState;
 use crate::plugins::hud::stall::ui::{StallSlot, StallWindowRoot};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientTextNames, ClientUiStrings};
+use crate::plugins::textdata::{ClientItemData, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// What the box is about: a bag slot going up for sale (`0x70BA` type 2) or a
@@ -192,13 +192,14 @@ pub fn stock_drop_on_stall(
     stall: Res<StallState>,
     stall_roots: Query<&Hovered, With<StallWindowRoot>>,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
-    names: Res<ClientTextNames>,
+    tables: Res<Tables>,
     ghosts: Query<Entity, With<crate::plugins::hud::inventory::ui::DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
     mut modal: ResMut<StockModal>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
+    let names = &tables.text_names;
     if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
         return;
     }
@@ -281,14 +282,15 @@ pub fn clear_stock_with_stall(stall: Res<StallState>, mut modal: ResMut<StockMod
 pub fn sync_stock_modal(
     modal: Res<StockModal>,
     existing: Query<Entity, With<StockModalRoot>>,
-    ui_strings: Res<ClientUiStrings>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut focus: ResMut<InputFocus>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let item_data = &tables.item_data;
     if !modal.is_changed() {
         return;
     }

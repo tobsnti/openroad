@@ -24,7 +24,7 @@ use packets::identity::Service;
 
 use crate::net::out::NetOut;
 use crate::plugins::gm::{load_monster_command, make_item_command, zoe2_commands, GmState};
-use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientTextNames};
+use crate::plugins::textdata::Tables;
 use crate::scenes::in_playable_world;
 
 use super::dev_windows_visible;
@@ -68,12 +68,13 @@ impl Plugin for GmCommandsPlugin {
 fn gm_commands_window(
     mut contexts: EguiContexts,
     mut state: ResMut<GmCommandsState>,
-    item_data: Option<Res<ClientItemData>>,
-    char_data: Option<Res<ClientCharacterData>>,
-    names: Option<Res<ClientTextNames>>,
+    tables: Option<Res<Tables>>,
     gm: Res<GmState>,
     out: NetOut,
 ) {
+    let char_data = tables.as_deref().map(|t| &t.character_data);
+    let item_data = tables.as_deref().map(|t| &t.item_data);
+    let names = tables.as_deref().map(|t| &t.text_names);
     let Ok(ctx) = contexts.ctx_mut() else { return };
     // A spawn of zero monsters is never what the button means. The item
     // spinner is *not* floored the same way: on equipment its value is an

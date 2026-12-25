@@ -35,7 +35,7 @@ use crate::plugins::effects::OneShotEffect;
 use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::player::{Player, PlayerCommands};
 use crate::plugins::skills::cast::SkillSwingStarted;
-use crate::plugins::textdata::{ClientSkillData, Tables};
+use crate::plugins::textdata::Tables;
 
 /// Stunned: no movement, no casting, current cast cancelled.
 #[derive(Component)]
@@ -212,13 +212,13 @@ fn spawn_buff_auras(
 /// active buff refreshes its timer.
 pub fn apply_self_buffs(
     mut started: MessageReader<SkillSwingStarted>,
-    skill_data: Res<ClientSkillData>,
     tables: Res<Tables>,
     mut buffs: Query<&mut ActiveBuffs>,
     skeletons: Query<&SkeletonBinding>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let skill_data = &tables.skill_data;
     let skill_effects = &tables.skill_effects;
     for swing in started.read() {
         let Some(entry) = skill_effects.get(&swing.codename) else {
@@ -381,7 +381,6 @@ pub fn apply_network_buffs(
         Added<crate::plugins::net::entities::RemoteBuffs>,
     >,
     net: Res<crate::plugins::net::entities::NetworkEntities>,
-    skill_data: Res<ClientSkillData>,
     tables: Res<Tables>,
     mut buffs: Query<&mut ActiveBuffs>,
     children: Query<&Children>,
@@ -389,6 +388,7 @@ pub fn apply_network_buffs(
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let skill_data = &tables.skill_data;
     let skill_effects = &tables.skill_effects;
     // Both arms are keyed by instance id alone: 0xB072 removes buffs by
     // instance id with no uid beside it, so those ids are unique across
@@ -722,7 +722,6 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_resource::<NetworkEntities>()
-        .init_resource::<ClientSkillData>()
         .init_resource::<crate::plugins::textdata::Tables>()
         .add_message::<BuffAdd>()
         .add_message::<BuffRemove>()
@@ -809,8 +808,8 @@ mod tests {
     }
 
     /// The levels of one skill, by their ids.
-    fn levels<const N: usize>(ids: [i32; N]) -> ClientSkillData {
-        ClientSkillData::from_rows(ids.map(|id| {
+    fn levels<const N: usize>(ids: [i32; N]) -> crate::plugins::textdata::ClientSkillData {
+        crate::plugins::textdata::ClientSkillData::from_rows(ids.map(|id| {
             let mut columns = vec!["0".to_string(); 119];
             columns[1] = id.to_string();
             (id, test_row(columns))
@@ -822,7 +821,9 @@ mod tests {
     #[test]
     fn a_buff_is_the_level_cast_last() {
         let mut app = app_holding(None);
-        app.insert_resource(levels([5, 6]));
+        app.world_mut()
+            .resource_mut::<crate::plugins::textdata::Tables>()
+            .skill_data = levels([5, 6]);
         let casts = [(5, 100), (6, 101)].map(|(ref_skill_id, buff_instance_id)| ActiveBuff {
             ref_skill_id,
             buff_instance_id,
@@ -840,7 +841,9 @@ mod tests {
     #[test]
     fn a_buff_of_the_spawn_record_ends_by_its_instance() {
         let mut app = app_holding(None);
-        app.insert_resource(levels([5]));
+        app.world_mut()
+            .resource_mut::<crate::plugins::textdata::Tables>()
+            .skill_data = levels([5]);
         let buff = ActiveBuff {
             ref_skill_id: 5,
             buff_instance_id: CAPTURED_INSTANCE,

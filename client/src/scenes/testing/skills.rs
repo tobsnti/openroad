@@ -187,8 +187,6 @@ fn skills_scene_window(
     mut contexts: EguiContexts,
     asset_server: Res<AssetServer>,
     mut state: ResMut<SkillsSceneState>,
-    char_data: Res<ClientCharacterData>,
-    names: Res<ClientTextNames>,
     tables: Res<Tables>,
     mut progress: ResMut<PlayerProgress>,
     mut book: ResMut<SkillBook>,
@@ -199,6 +197,8 @@ fn skills_scene_window(
     mut vitals: ResMut<crate::plugins::hud::player_mini_info::PlayerVitals>,
     mut swings: MessageWriter<SkillSwing>,
 ) {
+    let char_data = &tables.character_data;
+    let names = &tables.text_names;
     let masteries = &tables.mastery_data;
     let Ok(ctx) = contexts.ctx_mut() else { return };
 

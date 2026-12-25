@@ -10,7 +10,7 @@ use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotActio
 use crate::plugins::settings::keymap::KEY_SKILL;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::skills::book::{SkillBook, SkillGroupIndex};
-use crate::plugins::textdata::ClientSkillData;
+use crate::plugins::textdata::Tables;
 
 /// Which skill tree the window shows — CH characters never see EU skills
 /// and vice versa. Set by whoever spawns the local character (the Skills
@@ -170,9 +170,10 @@ pub fn skill_window_needs_refresh(
 /// entirely clears them.
 pub fn sync_quickslots_with_book(
     book: Res<SkillBook>,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     mut quickslots: ResMut<QuickSlots>,
 ) {
+    let skill_data = &tables.skill_data;
     if !book.is_changed() {
         return;
     }

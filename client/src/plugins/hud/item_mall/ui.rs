@@ -47,7 +47,7 @@ use crate::plugins::hud::item_mall::ItemMallState;
 use crate::plugins::hud::player_mini_info::{PlayerVitals, PortraitTarget};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::silk::SilkBalance;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 
 // --- Layout (resinfo, pane units) -------------------------------------------
 
@@ -175,9 +175,10 @@ pub fn spawn_my_info_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
         warn!("item mall: no 2d camera to attach to");
         return;
@@ -391,10 +392,11 @@ pub fn update_my_info_values(
 /// parameter validation rather than skip the system.
 pub fn update_my_info_identity(
     vitals: Option<Res<PlayerVitals>>,
-    strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
     mut names: Query<&mut Text, (With<MyInfoName>, Without<MyInfoLevel>)>,
     mut levels: Query<&mut Text, (With<MyInfoLevel>, Without<MyInfoName>)>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     let Some(vitals) = vitals else {
         return;
     };

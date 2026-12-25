@@ -53,7 +53,7 @@ use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
 use crate::plugins::hud::storage::ui::{stack_at, GoldModal, GoldTarget};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// `GDR_GUILDSTORAGEROOM` (`ginterface.txt:1362`, id 145) — byte-identical to
@@ -153,13 +153,14 @@ fn wire_slot(state: &GuildStorageState, cell: usize) -> u8 {
 pub fn sync_guild_storage_window(
     state: Res<GuildStorageState>,
     existing: Query<(Entity, &Node), With<GuildStorageWindowRoot>>,
-    item_data: Res<ClientItemData>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let item_data = &tables.item_data;
     if !state.is_changed() {
         return;
     }
@@ -562,12 +563,13 @@ fn on_guild_slot_press(
     cells: Query<&GuildStorageSlotCell>,
     state: Res<GuildStorageState>,
     inv_state: Res<InventoryState>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut carry: ResMut<GuildStorageCarry>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     if press.button != PointerButton::Primary {
         return;
     }

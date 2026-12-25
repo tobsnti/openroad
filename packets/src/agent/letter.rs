@@ -11,6 +11,7 @@
 //! A letter goes by its place in the server's list, from 0. The newest is the
 //! last, and the ones behind a deleted one move up.
 
+use crate::agent::guild::GUILD_MAX_MEMBERS;
 use crate::agent::ingame::ServerTime;
 use crate::Message;
 
@@ -25,6 +26,14 @@ pub const MOST_LETTERS: usize = 20;
 
 /// How many bytes the text of a letter can have.
 pub const LONGEST_LETTER: usize = 1000;
+
+/// Whom a letter to many can go to (`kind` of a [`LetterGroupRequest`]).
+pub mod letter_group {
+    /// The members of the sender's guild, from level 3 on.
+    pub const GUILD: u8 = 1;
+    /// The masters of the guilds in its union, from level 4 on.
+    pub const UNION: u8 = 2;
+}
 
 /// 0x730B — client → server: all letters. The original client asks when it first
 /// shows its page of letters, and not again.
@@ -104,6 +113,39 @@ pub enum LetterSendResponse {
     Refused { code: u16 },
 }
 
+/// 0x730C — client → server: send one letter to each of the `receivers`.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct LetterGroupRequest {
+    /// One of [`letter_group`].
+    pub kind: u8,
+    #[sro_packet(max = GUILD_MAX_MEMBERS)]
+    pub receivers: Vec<String>,
+    pub text: String,
+}
+
+/// 0xB30C — server → client: the answer to a [`LetterGroupRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum LetterGroupResponse {
+    /// All got it but the ones named here.
+    #[sro_packet(value = 1)]
+    Sent {
+        #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+        failed: Vec<LetterFailure>,
+    },
+    /// 0x6416 without a guild, 0x6415 for one below the level, 5 for another
+    /// kind. 3 and 0x6410 as in [`LetterSendResponse::Refused`].
+    #[sro_packet(value = 2)]
+    Refused { code: u16 },
+}
+
+/// Why a receiver does not get the letter: 0x640D or 0x6414, as in
+/// [`LetterSendResponse::Refused`].
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct LetterFailure {
+    pub receiver: String,
+    pub code: u16,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +206,30 @@ mod tests {
         both_ways(
             LetterSendResponse::Refused { code: 0x640D },
             &[2, 0x0D, 0x64],
+        );
+    }
+
+    #[test]
+    fn a_letter_goes_to_many() {
+        let letter = LetterGroupRequest {
+            kind: letter_group::GUILD,
+            receivers: vec!["ab".into(), "xyz".into()],
+            text: "hi".into(),
+        };
+        both_ways(letter, b"\x01\x02\x02\0ab\x03\0xyz\x02\0hi");
+        both_ways(LetterGroupResponse::Sent { failed: vec![] }, &[1, 0]);
+        let failure = LetterFailure {
+            receiver: "ab".into(),
+            code: 0x6414,
+        };
+        let failed = vec![failure];
+        both_ways(
+            LetterGroupResponse::Sent { failed },
+            &[1, 1, 2, 0, b'a', b'b', 0x14, 0x64],
+        );
+        both_ways(
+            LetterGroupResponse::Refused { code: 0x6416 },
+            &[2, 0x16, 0x64],
         );
     }
 }

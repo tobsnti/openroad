@@ -34,7 +34,7 @@ pub struct ChatColorSettings {
     pub whisper: String,
     pub party: String,
     pub guild: String,
-    /// GM chat, notices and client info lines.
+    /// GM chat and notices.
     pub gm_notice: String,
     pub union: String,
     pub academy: String,

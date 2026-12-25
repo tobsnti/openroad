@@ -50,7 +50,7 @@ use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, spawn_modal_frame, MODAL_BOTTOM, MODAL_SIDE,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 
 /// The player's own copy of the original's message-box layouts.
 const RESINFO: &str = "media://resinfo/ifmessagebox.txt";
@@ -147,13 +147,14 @@ fn plate_node((x, y, w, h): (f32, f32, f32, f32), s: f32) -> Node {
 pub fn sync_cos_unsummon_confirm(
     confirm: Res<CosUnsummonConfirm>,
     mut resinfo: WindowResinfo,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cameras: Query<Entity, With<Camera2d>>,
     open: Query<Entity, With<CosUnsummonDialog>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if confirm.is_changed() {
         for entity in open.iter() {
             commands.entity(entity).despawn();
@@ -377,7 +378,7 @@ mod test {
         .init_asset::<Image>()
         .init_asset::<InterfaceTextAsset>()
         .init_asset_loader::<InterfaceTextLoader>()
-        .init_resource::<ClientUiStrings>()
+        .init_resource::<crate::plugins::textdata::Tables>()
         .insert_resource(FontAssets {
             one: default(),
             two: default(),

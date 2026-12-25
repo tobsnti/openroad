@@ -35,7 +35,7 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{ClientItemData, ClientItemIndex, ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 
 /// Authored root rect `554,195,425,456`. The chrome shell derives its outer
 /// size from the content, and the authored `int_window_` interior
@@ -105,15 +105,15 @@ fn content_y(abs: f32) -> f32 {
 pub fn sync_quest_reward_window(
     state: Res<QuestRewardState>,
     tables: Res<Tables>,
-    item_index: Res<ClientItemIndex>,
-    item_data: Res<ClientItemData>,
-    ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cameras: Query<Entity, With<Camera2d>>,
     windows: Query<Entity, With<QuestRewardWindow>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let item_data = &tables.item_data;
+    let item_index = &tables.item_index;
     let rewards = &tables.quest_rewards;
     if !state.is_changed() {
         return;

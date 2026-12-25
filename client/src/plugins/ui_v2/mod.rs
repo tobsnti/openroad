@@ -10,7 +10,7 @@ use crate::assets::textdata::effectsound::SoundAddress;
 use crate::assets::FontAssets;
 use crate::plugins::audio_events;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 use style::{ButtonSound, ImageButtonStyle, PasswordEcho};
 
 pub mod choice_confirm;
@@ -39,9 +39,8 @@ impl Plugin for UiV2Plugin {
                     // `FontAssets`/`ClientUiStrings` in the world. Without this
                     // gate, parameter validation fails on frame 1 and takes the
                     // whole app down in every scene (§4b class of defect).
-                    choice_confirm::sync_choice_confirm.run_if(
-                        resource_exists::<FontAssets>.and_then(resource_exists::<ClientUiStrings>),
-                    ),
+                    choice_confirm::sync_choice_confirm
+                        .run_if(resource_exists::<FontAssets>.and_then(resource_exists::<Tables>)),
                 ),
             )
             // Global observer, not a system: `Activate` is the measured

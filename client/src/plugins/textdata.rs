@@ -1,14 +1,13 @@
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::path::Path;
 use std::time::Instant;
 
 use bevy::app::App;
-use bevy::asset::{AssetServer, Assets};
-use bevy::log::{debug, error, info};
-use bevy::prelude::{
-    AssetEvent, Commands, Handle, MessageReader, OnEnter, Plugin, Res, ResMut, Resource, Update,
-};
+use bevy::log::{debug, error, info, warn};
+use bevy::prelude::{OnEnter, Plugin, Res, ResMut, Resource};
 
-use crate::assets::resinfo::item_rare::{ItemRareTable, RareEffect};
+use crate::assets::resinfo::item_rare::{parse_table as parse_rare_effects, RareEffect};
 use crate::assets::textdata::actionwnddata::{ActionCommand, ActionWndData};
 use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
 use crate::assets::textdata::collectionbook::CollectionBookTable;
@@ -38,7 +37,6 @@ use crate::assets::textdata::uisystem::UiSystemText;
 use crate::assets::textdata::worldmap::WorldMapTable;
 use crate::assets::textdata::zonenames::ZoneNames;
 use crate::assets::textdata::zonesound::{ZoneSound, ZoneSoundTable};
-use crate::assets::textdata::Textdata;
 use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
@@ -49,11 +47,7 @@ use sro_textdata::spawn::SpawnTables;
 #[derive(Default)]
 pub struct TextdataPlugin;
 
-#[derive(Resource, Default)]
-#[allow(dead_code)]
-struct TextdataHandles(Vec<Handle<Textdata>>);
-
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientCharacterData(Option<CharacterData>);
 
 impl ClientCharacterData {
@@ -99,7 +93,7 @@ impl ClientCharacterData {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientItemData(Option<ItemData>);
 
 impl ClientItemData {
@@ -169,7 +163,7 @@ impl packets::agent::character_data::ItemClassResolver for TextdataResolver<'_> 
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientSkillData(Option<SkillData>);
 
 impl ClientSkillData {
@@ -278,7 +272,7 @@ impl ClientMasteryData {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientLevelData(Option<LevelData>);
 
 impl ClientLevelData {
@@ -301,7 +295,7 @@ impl ClientLevelData {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientTextNames(Option<TextdataNames>);
 
 impl ClientTextNames {
@@ -426,7 +420,7 @@ pub fn alchemy_fusion_allowed(
     assign.permits(tid3, tid4, attr)
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientRareEffects(std::collections::HashMap<String, Vec<RareEffect>>);
 
 impl ClientRareEffects {
@@ -437,10 +431,6 @@ impl ClientRareEffects {
         self.0.get(code).map_or(&[], Vec::as_slice)
     }
 }
-
-/// Keeps the rare-aura table handles alive (ItemRare.txt, ItemOptionEfp.txt).
-#[derive(Resource, Default)]
-struct RareEffectHandles(Vec<Handle<ItemRareTable>>);
 
 /// The action window's command table (`actionwnddata.txt`). Its slots are keyed
 /// on `(group, index)` — the layout's `CommandID` is not unique (see
@@ -505,7 +495,7 @@ impl ClientCollectionBook {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientUiStrings(Option<UiSystemText>);
 
 impl sro_ui::strings::UiStrings for ClientUiStrings {
@@ -667,7 +657,7 @@ impl ClientShops {
 /// Itemdata codename → ref id, built once when the item table arrives (the
 /// shop chain references items by codename; scanning 40k rows per lookup
 /// would be silly).
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientItemIndex(std::collections::HashMap<String, i32>);
 
 impl ClientItemIndex {
@@ -689,7 +679,7 @@ impl ClientItemIndex {
 /// (`/loadmonster`, `/zoe2`), and without an index that is a linear scan of
 /// ~14k rows per lookup — which is what `ClientCharacterData::model_path`
 /// still does for its one-off resolve.
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientCharacterIndex(std::collections::HashMap<String, i32>);
 
 impl ClientCharacterIndex {
@@ -995,15 +985,18 @@ impl ClientZoneNames {
 /// player's PK2 archives when the app enters its loading scene. A field is the
 /// table's access type with the lookups its callers use. A table whose files
 /// do not read stays empty and says why in the log, as a failed asset did.
-/// The tables not yet moved here (M1.13) still arrive as `Textdata` assets,
-/// each into its own resource.
 #[derive(Resource, Default)]
 pub struct Tables {
     pub action_commands: ClientActionCommands,
+    pub character_data: ClientCharacterData,
+    pub character_index: ClientCharacterIndex,
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
     pub game_guide: ClientGameGuide,
+    pub item_data: ClientItemData,
+    pub item_index: ClientItemIndex,
+    pub level_data: ClientLevelData,
     // Read by `alchemy_fusion_allowed` once the alchemy window asks it.
     #[allow(dead_code)]
     pub magic_option_assign: ClientMagicOptionAssign,
@@ -1015,11 +1008,15 @@ pub struct Tables {
     pub optional_teleports: ClientOptionalTeleports,
     pub quest_rewards: ClientQuestRewards,
     pub quest_table: ClientQuestTable,
+    pub rare_effects: ClientRareEffects,
     pub shops: ClientShops,
+    pub skill_data: ClientSkillData,
     pub skill_effects: ClientSkillEffects,
     pub skill_groups: ClientSkillGroups,
     pub speech_text: ClientSpeechText,
     pub teleport: ClientTeleport,
+    pub text_names: ClientTextNames,
+    pub ui_strings: ClientUiStrings,
     pub world_map: ClientWorldMap,
     pub zone_names: ClientZoneNames,
     pub zone_sounds: ClientZoneSounds,
@@ -1034,12 +1031,38 @@ fn table<T>(name: &str, read: impl FnOnce() -> Read<T>) -> Option<T> {
         .ok()
 }
 
+/// One file of an archive.
+fn bytes(archive: &Archive, path: &str) -> Read<Vec<u8>> {
+    Ok(archive
+        .read_file_bytes(Path::new(path))
+        .ok_or_else(|| format!("{path} is not in the archive"))?)
+}
+
 /// One text file of an archive, decoded.
 fn text(archive: &Archive, path: &str) -> Read<String> {
-    let bytes = archive
-        .read_file_bytes(Path::new(path))
-        .ok_or_else(|| format!("{path} is not in the archive"))?;
-    Ok(decode_textdata(&bytes))
+    Ok(decode_textdata(&bytes(archive, path)?))
+}
+
+/// A table split over the files its master file lists, one name a line. A
+/// shard that does not read is left out with a warning, as the asset chain did.
+fn sharded<K: Eq + Hash, V>(
+    textdata: &impl Fn(&str) -> Read<String>,
+    master: &str,
+    parse: impl Fn(&str) -> Read<HashMap<K, V>>,
+) -> Read<HashMap<K, V>> {
+    let mut rows = HashMap::new();
+    for shard in textdata(master)?
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+    {
+        let shard = shard.to_lowercase();
+        match textdata(shard.as_str()).and_then(|content| parse(&content)) {
+            Ok(part) => rows.extend(part),
+            Err(why) => warn!("{master}: shard {shard} not read ({why}); its rows are absent"),
+        }
+    }
+    Ok(rows)
 }
 
 impl Tables {
@@ -1049,6 +1072,13 @@ impl Tables {
         let textdata = |name: &str| text(media, &format!("server_dep/silkroad/textdata/{name}"));
         let action_commands = table("actionwnddata", || {
             Ok(ActionWndData::parse(&textdata("actionwnddata.txt")?)?)
+        });
+        let character_data = table("characterdata", || {
+            Ok(CharacterData(sharded(
+                &textdata,
+                "characterdata.txt",
+                |content| Ok(CharacterData::parse_shard(content)?.0),
+            )?))
         });
         // The theme file and its item sibling are one table, as the original reads them.
         let collection_book = table("collectionbook", || {
@@ -1068,6 +1098,14 @@ impl Tables {
         });
         let guide_bodies = table("texthelp", || {
             Ok(UiSystemText::parse(&textdata("texthelp.txt")?)?)
+        });
+        let item_data = table("itemdata", || {
+            Ok(ItemData(sharded(&textdata, "itemdata.txt", |content| {
+                Ok(ItemData::parse_shard(content)?.0)
+            })?))
+        });
+        let level_data = table("leveldata", || {
+            Ok(LevelData::parse(&textdata("leveldata.txt")?)?)
         });
         let magic_option_assign = table("magicoptionassign", || {
             Ok(MagicOptionAssign::parse(&textdata(
@@ -1112,6 +1150,16 @@ impl Tables {
                 &textdata("questcontentsdata.txt")?,
             )?)
         });
+        // Two aura layers per rare item: the raretype glow, then the enchant.
+        let rare_effects = table("itemrare", || {
+            let mut merged: HashMap<String, Vec<RareEffect>> = HashMap::new();
+            for path in ["resinfo/ItemRare.txt", "resinfo/ItemOptionEfp.txt"] {
+                for (code, effects) in parse_rare_effects(&bytes(media, path)?)? {
+                    merged.entry(code).or_default().extend(effects);
+                }
+            }
+            Ok(merged)
+        });
         // The ref-shop chain, denormalized into one table.
         let shops = table("refshopgroup", || {
             Ok(ShopTable::assemble(
@@ -1123,6 +1171,11 @@ impl Tables {
                 &textdata("refscrapofpackageitem.txt")?,
                 &textdata("refpricepolicyofitem.txt")?,
             )?)
+        });
+        let skill_data = table("skilldata", || {
+            Ok(SkillData(sharded(&textdata, "skilldata.txt", |content| {
+                Ok(SkillData::parse_shard(content)?.0)
+            })?))
         });
         let skill_effects = table("skilleffect", || {
             Ok(parse_skilleffect(&textdata("skilleffect.txt")?)?)
@@ -1142,6 +1195,16 @@ impl Tables {
                 &textdata("teleportbuilding.txt")?,
             )?)
         });
+        let text_names = table("textdataname", || {
+            Ok(TextdataNames(sharded(
+                &textdata,
+                "textdataname.txt",
+                |content| Ok(TextdataNames::parse(content)?.0),
+            )?))
+        });
+        let ui_strings = table("textuisystem", || {
+            Ok(UiSystemText::parse(&textdata("textuisystem.txt")?)?)
+        });
         let world_map = table("worldmap_mapinfo", || {
             Ok(WorldMapTable::parse(
                 &textdata("worldmap_mapinfo.txt")?,
@@ -1159,9 +1222,26 @@ impl Tables {
                 &textdata("effectenvsnd.txt")?,
             )?)
         });
+        // Codename -> ref id, so a lookup by codename is no scan of the table.
+        let character_index = ClientCharacterIndex(
+            character_data
+                .iter()
+                .flat_map(|data| &data.0)
+                .map(|(id, row)| (row.code_name().clone(), *id))
+                .collect(),
+        );
+        let item_index = ClientItemIndex(
+            item_data
+                .iter()
+                .flat_map(|data| &data.0)
+                .map(|(id, row)| (row.code_name().clone(), *id))
+                .collect(),
+        );
 
         let tables = Tables {
             action_commands: ClientActionCommands(action_commands),
+            character_data: ClientCharacterData(character_data),
+            character_index,
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
@@ -1169,6 +1249,9 @@ impl Tables {
                 index: guide_index,
                 bodies: guide_bodies,
             },
+            item_data: ClientItemData(item_data),
+            item_index,
+            level_data: ClientLevelData(level_data),
             magic_option_assign: ClientMagicOptionAssign(magic_option_assign),
             magic_options: ClientMagicOptions(magic_options),
             mall_menu: ClientMallMenu(mall_menu),
@@ -1178,11 +1261,15 @@ impl Tables {
             optional_teleports: ClientOptionalTeleports(optional_teleports),
             quest_rewards: ClientQuestRewards(quest_rewards),
             quest_table: ClientQuestTable(quest_table),
+            rare_effects: ClientRareEffects(rare_effects.unwrap_or_default()),
             shops: ClientShops(shops),
+            skill_data: ClientSkillData(skill_data),
             skill_effects: ClientSkillEffects(skill_effects),
             skill_groups: ClientSkillGroups(skill_groups),
             speech_text: ClientSpeechText(speech_text),
             teleport: ClientTeleport(teleport),
+            text_names: ClientTextNames(text_names),
+            ui_strings: ClientUiStrings(ui_strings),
             world_map: ClientWorldMap(world_map),
             zone_names: ClientZoneNames(zone_names),
             zone_sounds: ClientZoneSounds(zone_sounds),
@@ -1232,6 +1319,9 @@ impl Tables {
         if let Some(magic_options) = &self.magic_options.0 {
             info!("loaded {} magic-option rows", magic_options.len());
         }
+        if let Some(item_data) = &self.item_data.0 {
+            info!("loaded {} itemdata rows", item_data.len());
+        }
         if let Some(table) = &self.mall_menu.0 {
             info!(
                 "loaded {} mall tabs ({} in service), {} division bits",
@@ -1270,8 +1360,12 @@ impl Tables {
                 table.contents.len()
             );
         }
+        info!("loaded {} rare-item aura sets", self.rare_effects.0.len());
         if let Some(shops) = &self.shops.0 {
             info!("loaded {} npc shops", shops.by_npc.len());
+        }
+        if let Some(skill_data) = &self.skill_data.0 {
+            info!("loaded {} skilldata rows", skill_data.len());
         }
         if let Some(table) = &self.skill_effects.0 {
             info!("loaded {} skilleffect entries", table.skills.len());
@@ -1288,6 +1382,12 @@ impl Tables {
                 teleport.info.len(),
                 teleport.links.len()
             );
+        }
+        if let Some(names) = &self.text_names.0 {
+            info!("loaded {} display names", names.0.len());
+        }
+        if let Some(strings) = &self.ui_strings.0 {
+            info!("loaded {} UI strings", strings.0.len());
         }
         if let Some(worldmap) = &self.world_map.0 {
             info!(
@@ -1333,129 +1433,8 @@ fn load_tables(
 
 impl Plugin for TextdataPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TextdataHandles>()
-            .init_resource::<Tables>()
-            .init_resource::<ClientCharacterData>()
-            .init_resource::<ClientItemData>()
-            .init_resource::<ClientSkillData>()
-            .init_resource::<ClientLevelData>()
-            .init_resource::<ClientTextNames>()
-            .init_resource::<ClientRareEffects>()
-            .init_resource::<ClientUiStrings>()
-            .init_resource::<ClientItemIndex>()
-            .init_resource::<ClientCharacterIndex>()
-            .add_systems(OnEnter(SceneState::Loading), (load_tables, load_textdata))
-            .add_systems(
-                Update,
-                (
-                    add_resource_when_textdata_loaded,
-                    add_rare_effects_when_loaded,
-                ),
-            );
-    }
-}
-
-fn load_textdata(asset_server: Res<AssetServer>, mut commands: Commands) {
-    let handles = vec![
-        asset_server.load("media://server_dep/silkroad/textdata/characterdata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/itemdata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/skilldata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/leveldata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/textdataname.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/textuisystem.txt"),
-    ];
-    commands.insert_resource(TextdataHandles(handles));
-    // Two aura layers per rare item: the raretype glow, then the enchant.
-    commands.insert_resource(RareEffectHandles(vec![
-        asset_server.load("media://resinfo/ItemRare.txt"),
-        asset_server.load("media://resinfo/ItemOptionEfp.txt"),
-    ]));
-}
-
-fn add_rare_effects_when_loaded(
-    mut reader: MessageReader<AssetEvent<ItemRareTable>>,
-    mut commands: Commands,
-    handles: Option<Res<RareEffectHandles>>,
-    tables: Res<Assets<ItemRareTable>>,
-) {
-    let Some(handles) = handles else { return };
-    // Rebuild the merged map once any table arrives and all are ready, so each
-    // item's auras stay in layer order (raretype, then enchant).
-    if !reader.read().any(|e| matches!(e, AssetEvent::Added { .. })) {
-        return;
-    }
-    let loaded: Vec<&ItemRareTable> = handles.0.iter().filter_map(|h| tables.get(h)).collect();
-    if loaded.len() != handles.0.len() {
-        return;
-    }
-    let mut merged: std::collections::HashMap<String, Vec<RareEffect>> = Default::default();
-    for table in loaded {
-        for (code, effects) in &table.0 {
-            merged
-                .entry(code.clone())
-                .or_default()
-                .extend(effects.iter().cloned());
-        }
-    }
-    info!("loaded {} rare-item aura sets", merged.len());
-    commands.insert_resource(ClientRareEffects(merged));
-}
-
-/// Moves each loaded table out of `Assets<Textdata>` into its `Client*`
-/// resource. Taking ownership (rather than cloning) matters: itemdata,
-/// skilldata and characterdata are tens of thousands of rows, and deep-cloning
-/// them on the main thread was a ~0.3 s frame at login. Nothing reads
-/// `Assets<Textdata>` afterwards — the resources are the only consumers.
-fn add_resource_when_textdata_loaded(
-    mut reader: MessageReader<AssetEvent<Textdata>>,
-    mut commands: Commands,
-    mut textdata_assets: ResMut<Assets<Textdata>>,
-) {
-    for event in reader.read() {
-        let textdata = match event {
-            AssetEvent::Added { id } => textdata_assets.remove(*id),
-            _ => None,
-        };
-
-        if let Some(textdata) = textdata {
-            info!("updated textdata");
-            match textdata {
-                Textdata::CharacterData(char_data) => {
-                    let index = char_data
-                        .0
-                        .iter()
-                        .map(|(id, row)| (row.code_name().clone(), *id))
-                        .collect();
-                    commands.insert_resource(ClientCharacterIndex(index));
-                    commands.insert_resource(ClientCharacterData(Some(char_data)))
-                }
-                Textdata::ItemData(item_data) => {
-                    info!("loaded {} itemdata rows", item_data.len());
-                    let index = item_data
-                        .0
-                        .iter()
-                        .map(|(id, row)| (row.code_name().clone(), *id))
-                        .collect();
-                    commands.insert_resource(ClientItemIndex(index));
-                    commands.insert_resource(ClientItemData(Some(item_data)))
-                }
-                Textdata::LevelData(level_data) => {
-                    commands.insert_resource(ClientLevelData(Some(level_data)))
-                }
-                Textdata::Names(names) => {
-                    info!("loaded {} display names", names.0.len());
-                    commands.insert_resource(ClientTextNames(Some(names)))
-                }
-                Textdata::SkillData(skill_data) => {
-                    info!("loaded {} skilldata rows", skill_data.len());
-                    commands.insert_resource(ClientSkillData(Some(skill_data)))
-                }
-                Textdata::UiSystem(strings) => {
-                    info!("loaded {} UI strings", strings.0.len());
-                    commands.insert_resource(ClientUiStrings(Some(strings)))
-                }
-            }
-        }
+        app.init_resource::<Tables>()
+            .add_systems(OnEnter(SceneState::Loading), load_tables);
     }
 }
 

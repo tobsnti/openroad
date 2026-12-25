@@ -1,7 +1,8 @@
 //! Guilds: found one at the NPC for guilds (0x70F0) and disband it there
 //! (0x70F1), ask others in (0x70F3), leave (0x70F2) or throw one out (0x70F4),
 //! set what a member may do (0x7104), hand the guild over (0x7103), write a
-//! notice (0x70F9) and talk to the members.
+//! notice (0x70F9), talk to the members, and write them all one letter
+//! ([`letters`]).
 //!
 //! Idea: a guild is the list of its members, and each is kept as the record the
 //! wire has of it (0x3101) ([`roster`]). It names a member by the character's
@@ -14,6 +15,7 @@ mod codes;
 mod found;
 mod invite;
 mod leave;
+mod letters;
 mod master;
 mod notice;
 mod penalty;
@@ -34,4 +36,5 @@ pub(crate) fn register(r: &mut Registrar) {
     leave::register(r);
     master::register(r);
     notice::register(r);
+    letters::register(r);
 }

@@ -239,7 +239,6 @@ fn dialog_key(dialog: &MatchDialog, setup: u8) -> DialogKey {
 #[allow(clippy::too_many_arguments)]
 pub fn sync_match_dialogs(
     state: Res<PartyMatchState>,
-    ui_strings: Res<ClientUiStrings>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
@@ -252,6 +251,7 @@ pub fn sync_match_dialogs(
     mut built: Local<Option<DialogKey>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let mastery_data = &tables.mastery_data;
     let setup = effective_setup(
         roster.as_deref(),
@@ -1232,9 +1232,10 @@ fn on_dialog_button(
     roster: Option<Res<PartyRoster>>,
     pending: Option<Res<PartyCreateSetup>>,
     title: Query<&EditableText, With<PartyTitleInput>>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut unavailable: MessageWriter<Unavailable>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(button) = buttons.get(activate.entity) else {
         return;
     };

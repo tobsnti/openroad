@@ -72,14 +72,14 @@ use crate::plugins::hud::alchemy::model::{
 use crate::plugins::hud::alchemy::probability::{
     is_elixir, is_lucky_powder, is_magic_stone, reinforce_chance, ReinforceChance,
 };
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
+use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 
 /// `GDR_ALCHEMYBOX_DRAG` is `10,0,355,42`: the top 42 units of the window are
 /// its title strip.
@@ -453,13 +453,14 @@ pub fn sync_alchemy_window(
     state: Res<AlchemyState>,
     existing: Query<(Entity, &Node), With<AlchemyWindowRoot>>,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let item_data = &tables.item_data;
     if !state.is_changed() {
         return;
     }
@@ -861,17 +862,18 @@ fn on_fuse_button(
     press: On<PointerPress>,
     out: NetOut,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut state: ResMut<AlchemyState>,
-    mut history: ResMut<ChatHistory>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let item_data = &tables.item_data;
     if press.button != PointerButton::Primary || state.pending {
         return;
     }
     let Some(slots) = state.fuse_slots() else {
         let (key, fallback) = FUSE_INCOMPLETE;
-        history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
+        log.tell(ui_strings.get_or(key, fallback));
         return;
     };
     let sent = match state.page {
@@ -898,7 +900,7 @@ fn on_fuse_button(
         // checked because the two limits must not drift apart
         None => FUSE_INCOMPLETE,
     };
-    history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
+    log.tell(ui_strings.get_or(key, fallback));
 }
 
 /// Which stone kind the Att.Grant page is holding, read off the material's own
