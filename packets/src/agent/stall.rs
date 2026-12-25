@@ -1,25 +1,10 @@
-//! Player stall / private shop ("grocery stall"): the owner's create/destroy and
-//! edit requests, the viewer's enter/buy/leave path, and the entity pushes that
-//! show a stall in the world.
+//! A player's stall: its owner opens it, puts items in at a price and closes it,
+//! others enter, buy and leave, and whoever is near is shown it.
 //!
-//! **Spec-derived, not capture-verified.** No `packet_dump/` sample exists for any
-//! opcode in this family. Byte-level notes, per-field [V]/[S]/[U] tags and the
-//! resolving capture for each unknown live in `docs/net-stall-0x30B7.md`.
-//!
-//! Sourcing note: the doc reads the original through xBot, which is **not** on this
-//! machine, so those citations cannot be re-checked here. Two sources that are on
-//! disk carried this instead — the go-sro agent server
-//! (`sro-refs/go-sro-agent-server/handler/stall/`), which the doc does cite, and
-//! `sro-refs/SilkroadDoc-wiki` (`AGENT_STALL_*.md`, `StallAction.md`,
-//! `StallUpdateType.md`, `StallErrorCode.md`), which it does not. Several fields
-//! here are `[S]` in the doc — go-sro emits them while xBot has them commented out;
-//! those are wired, because dropping a field the server sends desyncs everything
-//! after it. The wiki additionally supplies four bodies the doc marks `[U]`; each
-//! is noted at its type.
-//!
-//! All 14 opcodes in scope are wired. The `0x70B3`/`0xB0B3` stall-talk pair is out
-//! of scope (it belongs to a separate doc — note that the cross-reference in
-//! `docs/net-stall-0x30B7.md` currently points at a section carrying no body).
+//! No capture has a frame of this family. The bodies are the ones the original
+//! client reads and builds `[V original handler]`; what a field means and who is
+//! sent what is the original server's `[F OpenVSRO, 3fd41c714]`. Notes that name
+//! xBot, go-sro or the SilkroadDoc wiki are older than both.
 //!
 //! ## Why the item-bearing pushes keep a raw tail
 //!
@@ -27,9 +12,10 @@
 //! leading stall-slot byte doubles as the terminator — and each row embeds the
 //! shared item body, whose width depends on the client's itemdata tables. The
 //! derive has no sentinel list mode, and `Deserialize` cannot take an
-//! `ItemClassResolver`, so `0xB0BA` and `0x30B7` keep their rows raw behind
-//! resolver-taking accessors, as `parse_storage_items` and
-//! `InventoryOperationResult::pickup_item` already do.
+//! `ItemClassResolver`, so `0xB0B3`, `0xB0BA` and `0x30B7` keep their rows raw
+//! behind resolver-taking accessors, as `parse_storage_items` and
+//! `InventoryOperationResult::pickup_item` already do. [`write_rows`] and
+//! [`StallSnapshot::write`] are the way back.
 
 use std::io::Cursor;
 
@@ -78,6 +64,13 @@ pub struct StallCreateRequest {
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct StallDestroyRequest;
 
+/// 0x70B3 — enter the stall of the player `unique_id`. The original client sends
+/// it on a click on that player, from at most 100 away [F OpenVSRO, 3fd41c714].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct StallTalkRequest {
+    pub unique_id: u32,
+}
+
 /// 0x70B4 — buy the item in `stall_slot` from the stall being viewed.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct StallBuyRequest {
@@ -118,8 +111,8 @@ pub enum StallUpdateRequest {
     },
     #[sro_packet(value = 3)]
     ItemRemoved { stall_slot: u8, unknown0: u16 },
-    /// Values 1 and 2 are accepted with no observable effect; anything above 3 is
-    /// refused with error `0x3C2B`.
+    /// 0 to 2; the server keeps it and repeats it in 0xB0B3, and its effect is
+    /// [U].
     #[sro_packet(value = 4)]
     FleaMarketMode { mode: u8 },
     #[sro_packet(value = 5)]
@@ -192,14 +185,13 @@ pub struct StallBuyResponse {
 pub struct EntityStallCreate {
     pub unique_id: u32,
     pub title: String,
-    /// The stall's avatar/model. go-sro's default is `0`.
+    /// The item whose model stands for the stall; 0 is the model of the owner's
+    /// race [F OpenVSRO, 3fd41c714].
     pub decoration_id: u32,
 }
 
-/// 0x30B9 — the stall on `unique_id` is gone.
-///
-/// `error_code` is [S]: the original comments the trailing `u16` out, go-sro emits
-/// it (as `0`). `packet_dump/0x30B9.log` settles the width and values.
+/// 0x30B9 — the stall on `unique_id` is gone. The `error_code` says why, and the
+/// original client does not look at it [F OpenVSRO, 3fd41c714].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct EntityStallDestroy {
     pub unique_id: u32,
@@ -279,6 +271,21 @@ fn read_rows(
 /// Decode a 0xFF-terminated row list held as raw bytes.
 fn decode_rows(raw: &Bytes, resolver: &impl ItemClassResolver) -> Option<Vec<StallItemRow>> {
     read_rows(&mut Cursor::new(&raw[..]), resolver)
+}
+
+/// `rows` as [`StallUpdateAck`] and [`StallEntityAction`] carry them, in the
+/// order of their stall slots [F OpenVSRO, 3fd41c714]. `None` when an item's data
+/// does not fit its class.
+pub fn write_rows(rows: &[StallItemRow], resolver: &impl ItemClassResolver) -> Option<Bytes> {
+    let mut buf = BytesMut::new();
+    for row in rows {
+        row.item.write_with(&mut buf, resolver)?;
+        buf.put_u8(row.inventory_slot);
+        buf.put_u16_le(row.quantity);
+        buf.put_u64_le(row.price);
+    }
+    buf.put_u8(STALL_ROW_SENTINEL);
+    Some(buf.freeze())
 }
 
 // --- 0x30B7 SERVER_STALL_ENTITY_ACTION ------------------------------------
@@ -383,9 +390,21 @@ impl From<StallEntityAction> for Bytes {
 
 // --- 0xB0B3 SERVER_STALL_TALK_RESPONSE ------------------------------------
 
-/// `result == 1` is 0xB0B3's success; a `StallErrorCode` u16 follows result 2
-/// only, and any other result carries nothing `[V original handler]`.
+/// `result == 1` is the success of 0xB0B3 and 0xB0BA; a `StallErrorCode` u16
+/// follows result 2 only, and any other result carries nothing
+/// `[V original handler]`.
 const STALL_RESULT_OK: u8 = 1;
+
+/// What follows a `result` that is not [`STALL_RESULT_OK`].
+fn read_error_code(
+    result: u8,
+    cursor: &mut Cursor<&[u8]>,
+) -> Result<Option<u16>, SerializationError> {
+    match result {
+        2 => Ok(Some(u16::read_from(cursor)?)),
+        _ => Ok(None),
+    }
+}
 
 /// 0xB0B3 — the snapshot a viewer receives on entering a remote stall (#759).
 ///
@@ -431,6 +450,19 @@ pub struct StallSnapshot {
     pub viewers: Vec<u32>,
 }
 
+impl StallSnapshot {
+    /// The `raw_tail` of [`StallTalkResponse::Success`]; `None` as in
+    /// [`write_rows`].
+    pub fn write(&self, resolver: &impl ItemClassResolver) -> Option<Bytes> {
+        let mut buf = BytesMut::from(write_rows(&self.rows, resolver)?);
+        buf.put_u8(u8::try_from(self.viewers.len()).ok()?);
+        for unique_id in &self.viewers {
+            buf.put_u32_le(*unique_id);
+        }
+        Some(buf.freeze())
+    }
+}
+
 impl StallTalkResponse {
     /// Decode the tail: the item rows, then the viewer list. `None` on any
     /// malformed row — a short row shifts the viewer count too, so a partial
@@ -456,10 +488,7 @@ impl TryFrom<Bytes> for StallTalkResponse {
         let mut cursor = Cursor::new(&value[..]);
         let result = u8::read_from(&mut cursor)?;
         if result != STALL_RESULT_OK {
-            let error_code = match result {
-                2 => Some(u16::read_from(&mut cursor)?),
-                _ => None,
-            };
+            let error_code = read_error_code(result, &mut cursor)?;
             return Ok(StallTalkResponse::Failure { result, error_code });
         }
         let unique_id = u32::read_from(&mut cursor)?;
@@ -508,25 +537,26 @@ impl From<StallTalkResponse> for Bytes {
 
 // --- 0xB0BA SERVER_STALL_UPDATE_RESPONSE ----------------------------------
 
-/// The per-type body of a 0xB0BA.
+/// What an edit of the stall made, by its `STALL_UPDATE_*` type. The original's
+/// server always writes 0 for an `error_code` here [F OpenVSRO, 3fd41c714].
 #[derive(Clone, Debug, PartialEq)]
 pub enum StallUpdateAck {
-    /// Type 1. The trailing `error_code` is [S] — commented out in the original,
-    /// emitted by go-sro.
+    /// Type 1.
     ItemUpdate {
         stall_slot: u8,
         quantity: u16,
         price: u64,
         error_code: u16,
     },
-    /// Types 2 (added) and 3 (removed) — which of the two is in `update_type`.
-    /// The rows are the stall's whole listing after the edit.
-    ItemList {
+    /// Type 2: the stall's whole listing with the new item.
+    ItemAdded {
         error_code: u16,
         /// The 0xFF-terminated rows, undecoded — read with
         /// [`StallUpdateResponse::rows`].
         raw_rows: Bytes,
     },
+    /// Type 3: the whole listing without the item.
+    ItemRemoved { error_code: u16, raw_rows: Bytes },
     /// Type 4.
     FleaMarketMode { mode: u8 },
     /// Type 5. `stall_network_result` is the value the client sent, echoed back.
@@ -539,27 +569,34 @@ pub enum StallUpdateAck {
     /// Type 7 — no payload: title edits arrive on 0x30BB instead.
     Title,
     /// An update type neither source describes; the bytes are kept intact.
-    Unknown { tail: Bytes },
+    Unknown { update_type: u8, tail: Bytes },
 }
 
-/// 0xB0BA — the owner's stall edit was applied (or refused).
+/// 0xB0BA — the owner's stall edit was applied, which everyone at the stall
+/// hears, or refused, which only the owner does [F OpenVSRO, 3fd41c714].
 ///
 /// Hand-written for the same reason as [`StallEntityAction`]: the add/remove arms
 /// end in a sentinel-terminated item list.
 #[derive(Message, Clone, Debug, PartialEq)]
-pub struct StallUpdateResponse {
-    pub result: u8,
-    /// See the `STALL_UPDATE_*` constants.
-    pub update_type: u8,
-    pub body: StallUpdateAck,
+pub enum StallUpdateResponse {
+    Success(StallUpdateAck),
+    /// The code follows result 2 only `[V original handler]`. It does not say
+    /// which edit was refused.
+    Failure {
+        result: u8,
+        error_code: Option<u16>,
+    },
 }
 
 impl StallUpdateResponse {
     /// Decode the add/remove arms' item rows. `None` for the other types, and on
     /// any malformed row.
     pub fn rows(&self, resolver: &impl ItemClassResolver) -> Option<Vec<StallItemRow>> {
-        match &self.body {
-            StallUpdateAck::ItemList { raw_rows, .. } => decode_rows(raw_rows, resolver),
+        match self {
+            StallUpdateResponse::Success(
+                StallUpdateAck::ItemAdded { raw_rows, .. }
+                | StallUpdateAck::ItemRemoved { raw_rows, .. },
+            ) => decode_rows(raw_rows, resolver),
             _ => None,
         }
     }
@@ -570,22 +607,26 @@ impl TryFrom<Bytes> for StallUpdateResponse {
     fn try_from(value: Bytes) -> Result<Self, SerializationError> {
         let mut cursor = Cursor::new(&value[..]);
         let result = u8::read_from(&mut cursor)?;
+        if result != STALL_RESULT_OK {
+            let error_code = read_error_code(result, &mut cursor)?;
+            return Ok(StallUpdateResponse::Failure { result, error_code });
+        }
         let update_type = u8::read_from(&mut cursor)?;
-        let body = match update_type {
+        let ack = match update_type {
             STALL_UPDATE_ITEM_UPDATE => StallUpdateAck::ItemUpdate {
                 stall_slot: u8::read_from(&mut cursor)?,
                 quantity: u16::read_from(&mut cursor)?,
                 price: u64::read_from(&mut cursor)?,
                 error_code: u16::read_from(&mut cursor)?,
             },
-            STALL_UPDATE_ITEM_ADDED | STALL_UPDATE_ITEM_REMOVED => {
-                let error_code = u16::read_from(&mut cursor)?;
-                let read = cursor.position() as usize;
-                StallUpdateAck::ItemList {
-                    error_code,
-                    raw_rows: value.slice(read..),
-                }
-            }
+            STALL_UPDATE_ITEM_ADDED => StallUpdateAck::ItemAdded {
+                error_code: u16::read_from(&mut cursor)?,
+                raw_rows: value.slice(cursor.position() as usize..),
+            },
+            STALL_UPDATE_ITEM_REMOVED => StallUpdateAck::ItemRemoved {
+                error_code: u16::read_from(&mut cursor)?,
+                raw_rows: value.slice(cursor.position() as usize..),
+            },
             STALL_UPDATE_FLEA_MARKET_MODE => StallUpdateAck::FleaMarketMode {
                 mode: u8::read_from(&mut cursor)?,
             },
@@ -598,52 +639,78 @@ impl TryFrom<Bytes> for StallUpdateResponse {
             },
             STALL_UPDATE_TITLE => StallUpdateAck::Title,
             _ => StallUpdateAck::Unknown {
+                update_type,
                 tail: value.slice(2..),
             },
         };
-        Ok(StallUpdateResponse {
-            result,
-            update_type,
-            body,
-        })
+        Ok(StallUpdateResponse::Success(ack))
     }
 }
 
 impl From<StallUpdateResponse> for Bytes {
     fn from(p: StallUpdateResponse) -> Self {
         let mut buf = BytesMut::new();
-        buf.put_u8(p.result);
-        buf.put_u8(p.update_type);
-        match p.body {
+        let ack = match p {
+            StallUpdateResponse::Success(ack) => ack,
+            StallUpdateResponse::Failure { result, error_code } => {
+                buf.put_u8(result);
+                if let Some(code) = error_code {
+                    buf.put_u16_le(code);
+                }
+                return buf.freeze();
+            }
+        };
+        buf.put_u8(STALL_RESULT_OK);
+        match ack {
             StallUpdateAck::ItemUpdate {
                 stall_slot,
                 quantity,
                 price,
                 error_code,
             } => {
+                buf.put_u8(STALL_UPDATE_ITEM_UPDATE);
                 buf.put_u8(stall_slot);
                 buf.put_u16_le(quantity);
                 buf.put_u64_le(price);
                 buf.put_u16_le(error_code);
             }
-            StallUpdateAck::ItemList {
+            StallUpdateAck::ItemAdded {
                 error_code,
                 raw_rows,
             } => {
+                buf.put_u8(STALL_UPDATE_ITEM_ADDED);
                 buf.put_u16_le(error_code);
                 buf.extend_from_slice(&raw_rows);
             }
-            StallUpdateAck::FleaMarketMode { mode } => buf.put_u8(mode),
+            StallUpdateAck::ItemRemoved {
+                error_code,
+                raw_rows,
+            } => {
+                buf.put_u8(STALL_UPDATE_ITEM_REMOVED);
+                buf.put_u16_le(error_code);
+                buf.extend_from_slice(&raw_rows);
+            }
+            StallUpdateAck::FleaMarketMode { mode } => {
+                buf.put_u8(STALL_UPDATE_FLEA_MARKET_MODE);
+                buf.put_u8(mode);
+            }
             StallUpdateAck::State {
                 is_open,
                 stall_network_result,
             } => {
+                buf.put_u8(STALL_UPDATE_STATE);
                 buf.put_u8(is_open);
                 buf.put_u16_le(stall_network_result);
             }
-            StallUpdateAck::Note { note } => put_ascii(&mut buf, &note),
-            StallUpdateAck::Title => {}
-            StallUpdateAck::Unknown { tail } => buf.extend_from_slice(&tail),
+            StallUpdateAck::Note { note } => {
+                buf.put_u8(STALL_UPDATE_NOTE);
+                put_ascii(&mut buf, &note);
+            }
+            StallUpdateAck::Title => buf.put_u8(STALL_UPDATE_TITLE),
+            StallUpdateAck::Unknown { update_type, tail } => {
+                buf.put_u8(update_type);
+                buf.extend_from_slice(&tail);
+            }
         }
         buf.freeze()
     }
@@ -705,6 +772,13 @@ mod tests {
 
         assert!(destroy.is_empty());
         assert!(leave.is_empty());
+    }
+
+    #[test]
+    fn talk_request_is_the_owners_id() {
+        let wire: Bytes = StallTalkRequest { unique_id: 7777 }.into();
+
+        assert_eq!(&wire[..], &7777u32.to_le_bytes());
     }
 
     #[test]
@@ -945,13 +1019,13 @@ mod tests {
         let decoded = StallUpdateResponse::try_from(Bytes::from(wire.clone())).unwrap();
 
         assert_eq!(
-            decoded.body,
-            StallUpdateAck::ItemUpdate {
+            decoded,
+            StallUpdateResponse::Success(StallUpdateAck::ItemUpdate {
                 stall_slot: 2,
                 quantity: 7,
                 price: 1234,
                 error_code: 0,
-            }
+            })
         );
         assert!(decoded.rows(&expendable()).is_none());
         let back: Bytes = decoded.into();
@@ -975,6 +1049,10 @@ mod tests {
         assert_eq!(rows[1].item.slot, 1);
         assert_eq!(rows[1].inventory_slot, 12);
         assert_eq!(rows[1].price, 50);
+        assert_eq!(
+            write_rows(&rows, &expendable()).as_deref(),
+            Some(&wire[4..])
+        );
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &wire[..]);
     }
@@ -1028,11 +1106,11 @@ mod tests {
         state.extend_from_slice(&1u16.to_le_bytes());
         let decoded = StallUpdateResponse::try_from(Bytes::from(state.clone())).unwrap();
         assert_eq!(
-            decoded.body,
-            StallUpdateAck::State {
+            decoded,
+            StallUpdateResponse::Success(StallUpdateAck::State {
                 is_open: 1,
                 stall_network_result: 1,
-            }
+            })
         );
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &state[..]);
@@ -1041,10 +1119,10 @@ mod tests {
         note.extend_from_slice(&ascii("open now"));
         let decoded = StallUpdateResponse::try_from(Bytes::from(note.clone())).unwrap();
         assert_eq!(
-            decoded.body,
-            StallUpdateAck::Note {
+            decoded,
+            StallUpdateResponse::Success(StallUpdateAck::Note {
                 note: "open now".to_string(),
-            }
+            })
         );
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &note[..]);
@@ -1052,7 +1130,7 @@ mod tests {
         // Title carries no payload here — it arrives on 0x30BB instead.
         let title = vec![1u8, STALL_UPDATE_TITLE];
         let decoded = StallUpdateResponse::try_from(Bytes::from(title.clone())).unwrap();
-        assert_eq!(decoded.body, StallUpdateAck::Title);
+        assert_eq!(decoded, StallUpdateResponse::Success(StallUpdateAck::Title));
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &title[..]);
     }
@@ -1063,7 +1141,10 @@ mod tests {
 
         let decoded = StallUpdateResponse::try_from(Bytes::from(wire.clone())).unwrap();
 
-        assert_eq!(decoded.body, StallUpdateAck::FleaMarketMode { mode: 2 });
+        assert_eq!(
+            decoded,
+            StallUpdateResponse::Success(StallUpdateAck::FleaMarketMode { mode: 2 })
+        );
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &wire[..]);
     }
@@ -1075,15 +1156,35 @@ mod tests {
 
         let decoded = StallUpdateResponse::try_from(Bytes::from(wire.clone())).unwrap();
 
-        assert_eq!(decoded.update_type, 99);
         assert_eq!(
-            decoded.body,
-            StallUpdateAck::Unknown {
+            decoded,
+            StallUpdateResponse::Success(StallUpdateAck::Unknown {
+                update_type: 99,
                 tail: Bytes::from_static(&[0xAA]),
-            }
+            })
         );
         let back: Bytes = decoded.into();
         assert_eq!(&back[..], &wire[..]);
+    }
+
+    /// A refusal is the code alone: its first byte is no update type, although
+    /// the low byte of a code could be one.
+    #[test]
+    fn a_refused_update_is_an_error_code() {
+        let wire: &[u8] = &[2, 0x07, 0x3C];
+
+        let decoded = StallUpdateResponse::try_from(Bytes::from_static(wire)).unwrap();
+
+        assert_eq!(
+            decoded,
+            StallUpdateResponse::Failure {
+                result: 2,
+                error_code: Some(0x3C07),
+            }
+        );
+        assert!(decoded.rows(&expendable()).is_none());
+        let back: Bytes = decoded.into();
+        assert_eq!(&back[..], wire);
     }
 
     // --- 0xB0B3 stall talk (#759) ------------------------------------------
@@ -1126,6 +1227,10 @@ mod tests {
         assert_eq!(snapshot.rows[0].inventory_slot, 13);
         assert_eq!(snapshot.rows[1].price, 12_500);
         assert_eq!(snapshot.viewers, vec![4242, 4243]);
+        let StallTalkResponse::Success { ref raw_tail, .. } = decoded else {
+            unreachable!("matched above");
+        };
+        assert_eq!(snapshot.write(&expendable()).as_ref(), Some(raw_tail));
 
         // and it round-trips byte-for-byte
         let re: Bytes = decoded.into();

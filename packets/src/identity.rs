@@ -38,6 +38,14 @@ pub trait S2c {
     const MASSIVE: bool = false;
 }
 
+/// One sub-kind of a request that several features share, such as the buy (8)
+/// of 0x7034. The first byte of the request says which it is, and this type is
+/// the rest of the body.
+pub trait SubKind {
+    type Whole: C2s;
+    const KIND: u8;
+}
+
 /// The server role a packet belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Service {
@@ -50,12 +58,17 @@ pub enum Service {
 /// What a client's packet counts as in the rate budget of its session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rate {
-    /// Sets a position.
+    /// Moves or turns the character or its pet. In our captures the original
+    /// client reports a turn (0x7024) up to 28 times a second.
     Movement,
-    /// Everything the other three do not name.
+    /// Everything the other three do not name, also what the client sends
+    /// unasked: its settings in a burst after loading (0x7158), a guide flag
+    /// again and again until it is answered (0x70EA).
     Action,
     Chat,
-    /// Login, and the management of guild, friends and storage.
+    /// What no player does in quick succession: the traffic of the connection
+    /// itself, login, loading and logout, and the management of friends, guild,
+    /// academy, mail and storage.
     Rare,
 }
 
@@ -63,13 +76,13 @@ pub enum Rate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Filter {
     Checked,
-    /// No state forbids it: the traffic of the connection itself.
+    /// Never filtered: the name exchange and the heartbeat (0x2001, 0x2002).
     Free,
 }
 
 /// Whether the opcode's first digit alone says that a client sends it. The
-/// digit is a convention: a capture or a builder of the original that says
-/// otherwise wins (docs/protocol/opcodes.md).
+/// digit is a convention: a capture, or what the original client builds or
+/// reads, wins over it (docs/protocol/opcodes.md).
 pub(crate) const fn c2s_range(opcode: u16) -> bool {
     matches!(opcode >> 12, 0x2 | 0x6 | 0x7)
 }
@@ -93,8 +106,8 @@ pub(crate) const fn s2c_range(opcode: u16) -> bool {
 /// travels both ways. The others follow in the order `evidence`, `service`,
 /// `massive`, `rate`, `filter`, each only where it differs from the trait's
 /// default. Two have no default, and a row that lacks one does not compile:
-/// `rate` on every packet a client sends, and `evidence`, a capture or a
-/// builder of the original, where the opcode's range does not say the
+/// `rate` on every packet a client sends, and `evidence`, a capture or what the
+/// original client builds or reads, where the opcode's range does not say the
 /// direction.
 macro_rules! identity {
     ($opcode:literal => $name:ident {

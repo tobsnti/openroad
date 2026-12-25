@@ -34,15 +34,18 @@ SELECT_CLAUSE = re.compile(r"^\s*SELECT\s+(.*?)\s+FROM\s", re.S | re.I)
 SHARD_SUFFIX = re.compile(r"_\d+$")
 
 RUST_COMMENT = re.compile(r"//[^\n]*")
-RUST_VARIANT = re.compile(r"^\s*(\w+)\s*(?:=\s*(\d+))?\s*,\s*$")
+# A field of a `#[derive(Row)]` struct, `pub name: Type,`, and its skip.
+ROW_FIELD = re.compile(r"^\s*(?:pub\s+)?(\w+)\s*:\s*(.+?),\s*$")
+ROW_SKIP = re.compile(r"skip\s*=\s*(\d+)")
+ROW_ARRAY = re.compile(r"^\[.*;\s*(\d+)\]$")
 # `StatRange::Durability => (63, 64),`
 STAT_RANGE_ARM = re.compile(r"StatRange::(\w+)\s*=>\s*\((\d+)\s*,\s*(\d+)\)")
 
-# Our enum name -> (source file, table it describes).
-OUR_ENUMS = [
-    ("ItemdataFields", ROOT / "sro_textdata" / "src" / "itemdata.rs", "itemdata"),
-    ("ChardataFields", ROOT / "sro_textdata" / "src" / "characterdata.rs", "characterdata"),
-    ("SkilldataFields", ROOT / "sro_textdata" / "src" / "skilldata.rs", "skilldata"),
+# Our row type -> (source file, table it describes).
+OUR_ROWS = [
+    ("ItemDataRow", ROOT / "sro_textdata" / "src" / "itemdata.rs", "itemdata"),
+    ("CharacterDataRow", ROOT / "sro_textdata" / "src" / "characterdata.rs", "characterdata"),
+    ("SkillDataRow", ROOT / "sro_textdata" / "src" / "skilldata.rs", "skilldata"),
 ]
 
 # Renames that no mechanical rule derives. Keys and values are already
@@ -56,7 +59,12 @@ ALIASES = {
     "chargender": "gender",
     "reqgender": "gender",
     "orgobjcodename": "orgobjcode",
+    "ko_recovertime": "korecovertime",
 }
+
+# Array fields of a row whose columns Settings.cs names one by one:
+# `type_ids: [u32; 4]` is `TypeID1`..`TypeID4`.
+ARRAY_ELEMENTS = {"typeids": "typeid"}
 
 
 def split_columns(clause: str) -> list[str]:
@@ -174,26 +182,36 @@ def settings_columns(source: str) -> dict[str, dict[str, int]]:
     return tables
 
 
-def rust_enum(source: str, enum_name: str) -> dict[str, int]:
-    """normalized field name -> index, honouring C-style implicit successors.
+def rust_row(source: str, struct_name: str) -> dict[str, int]:
+    """normalized field name -> column, as `#[derive(Row)]` reads them.
 
-    `TypeId1 = 9, TypeId2, TypeId3, TypeId4` assigns 10/11/12 without writing
-    them, and those are exactly the fields worth asserting, so a regex for
-    `name = digits` alone would silently check less than it appears to.
+    The derive reads the fields in declaration order: a `service` table starts
+    at column 1, `#[row(skip = n)]` passes n columns, an array `[T; n]` takes
+    n. An array field is named by its first column.
     """
-    body = re.search(rf"enum\s+{enum_name}\s*\{{(.*?)\n\}}", source, re.S)
-    if not body:
-        sys.exit(f"check_reference_data: enum {enum_name} not found")
+    m = re.search(rf"pub struct {struct_name}\s*\{{(.*?)\n\}}", source, re.S)
+    if not m:
+        sys.exit(f"check_reference_data: row {struct_name} not found")
+    attribute = source[source.rfind("#[row(", 0, m.start()) : m.start()]
     fields: dict[str, int] = {}
-    nxt = 0
-    for line in RUST_COMMENT.sub("", body.group(1)).splitlines():
-        m = RUST_VARIANT.match(line)
-        if not m:
+    column = 1 if re.search(r"\bservice\b", attribute) else 0
+    for line in RUST_COMMENT.sub("", m.group(1)).splitlines():
+        if line.strip().startswith("#[row("):
+            skip = ROW_SKIP.search(line)
+            column += int(skip.group(1)) if skip else 0
             continue
-        name, explicit = m.group(1), m.group(2)
-        index = int(explicit) if explicit is not None else nxt
-        fields[normalize(name)] = index
-        nxt = index + 1
+        field = ROW_FIELD.match(line)
+        if not field:
+            continue
+        name = normalize(field.group(1).replace("_", ""))
+        array = ROW_ARRAY.match(field.group(2).strip())
+        width = int(array.group(1)) if array else 1
+        if name in ARRAY_ELEMENTS:
+            for i in range(width):
+                fields[f"{ARRAY_ELEMENTS[name]}{i + 1}"] = column + i
+        else:
+            fields[name] = column
+        column += width
     return fields
 
 
@@ -274,9 +292,9 @@ def main() -> int:
     unchecked: list[str] = []
     checked = 0
 
-    for enum_name, path, table in OUR_ENUMS:
+    for struct_name, path, table in OUR_ROWS:
         source = path.read_text(encoding="utf-8")
-        ours = rust_enum(source, enum_name)
+        ours = rust_row(source, struct_name)
         if table not in tables:
             # Not merely unasserted: the export we derive authority from no
             # longer mentions this table, so the reference tree itself moved.

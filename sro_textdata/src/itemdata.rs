@@ -10,29 +10,23 @@ use bevy::asset::Asset;
 #[cfg(feature = "bevy")]
 use bevy::prelude::TypePath;
 use std::collections::HashMap;
-use std::ops::{Deref, Index};
+use std::ops::Deref;
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 
-#[derive(Debug, Clone)]
-pub struct ItemDataRow(pub Vec<String>);
+use crate::{LoadError, Row, Table};
 
 #[cfg_attr(feature = "bevy", derive(Asset, TypePath))]
 #[derive(Debug, Clone)]
 pub struct ItemData(pub HashMap<i32, ItemDataRow>);
 
 impl ItemData {
-    /// One `itemdata_*.txt` shard, read like a characterdata shard (see
-    /// `CharacterData::parse_shard`).
-    pub fn parse_shard(content: &str) -> Self {
-        Self(
-            content
-                .lines()
-                .map(|l| l.split('\t').map(String::from).collect::<Vec<String>>())
-                .filter(|l| l.len() > 10)
-                .filter_map(|l| l[1].parse::<i32>().ok().map(|id| (id, ItemDataRow(l))))
-                .collect(),
-        )
+    /// One `itemdata_*.txt` shard, keyed by the id column.
+    pub fn parse_shard(content: &str) -> Result<Self, LoadError> {
+        let rows = Table::<ItemDataRow>::parse(content)?.into_rows();
+        Ok(Self(
+            rows.into_iter().map(|row| (row.id as i32, row)).collect(),
+        ))
     }
 }
 
@@ -51,44 +45,98 @@ impl ItemClassResolver for ItemData {
     }
 }
 
-#[repr(usize)]
-enum ItemdataFields {
-    CodeName = 2,
-    NameStrId = 5,
-    TypeId1 = 9,
-    TypeId2 = 10,
-    TypeId3 = 11,
-    TypeId4 = 12,
+/// One row of an `itemdata_*.txt` shard: the columns the game reads,
+/// named once here.
+#[derive(Debug, Clone, Row)]
+#[row(
+    files = [
+        "itemdata_5000.txt",
+        "itemdata_10000.txt",
+        "itemdata_15000.txt",
+        "itemdata_20000.txt",
+        "itemdata_25000.txt",
+        "itemdata_30000.txt",
+        "itemdata_35000.txt",
+        "itemdata_40000.txt",
+        "itemdata_45000.txt"
+    ],
+    columns = 161
+)]
+pub struct ItemDataRow {
+    #[row(skip = 1, key)]
+    id: u32,
+    code_name: String,
+    #[row(skip = 2)]
+    name_str_id: String,
+    #[row(skip = 3)]
+    type_ids: [u32; 4],
     /// RefObjCommon DecayTime: how long the item lies on the ground, in ms.
-    DecayTime = 13,
-    Country = 14,
+    decay_time: u32,
+    country: u32,
+    /// 1 = players may trade the item with each other.
+    #[row(skip = 1)]
+    can_trade: u8,
     /// 1 = the item may be sold to NPCs (0 on quest/mall items).
-    CanSell = 17,
+    can_sell: u8,
+    /// Bits for where the item may be put.
+    #[row(skip = 1)]
+    can_borrow: u8,
+    /// 1 = an NPC repairs the item.
+    #[row(skip = 2)]
+    can_repair: u8,
+    /// 1 = even when it is broken.
+    can_revive: u8,
+    /// RefObjCommon `Price`: the authored buy price the price-policy table mirrors.
+    #[row(skip = 2)]
+    price: u64,
     /// Full repair cost (authored; the confirm dialog prorates it by lost
     /// durability — an estimate, the server's deduction is authoritative).
-    CostRepair = 27,
+    cost_repair: u64,
+    /// What a broken item costs on top.
+    cost_revive: u64,
+    /// What storing one piece costs.
+    #[row(skip = 1)]
+    keeping_fee: u64,
     /// NPC sell value per unit (authored, e.g. sword 890 buy → 427 sell;
     /// col 26 `Price` is the BUY price the price-policy table mirrors).
-    SellPrice = 31,
-    ReqLevel1 = 33,
-    ResourcePath = 52,
-    DropResourcePath = 53,
-    IconPath = 54,
-    MaxStack = 57,
+    sell_price: u64,
+    /// Four pairs of a kind and the least level of it, see
+    /// [`ItemDataRow::requirements`]. An unused pair has the kind -1.
+    requirements: [i32; 8],
+    #[row(skip = 12)]
+    resource_path: String,
+    drop_resource_path: String,
+    icon_path: String,
+    #[row(skip = 2)]
+    max_stack: u32,
     /// Required sex: 0 = woman, 1 = man, 2 = universal (weapons/shields).
-    Gender = 58,
-    ItemClass = 61,
-    Range = 94,
-    /// RefItemData Param1/Desc1_128 (first of the 20 param/desc pairs at
-    /// 118..157). On COS summon items: Param1 = rent duration in minutes
+    gender: u8,
+    #[row(skip = 2)]
+    item_class: u32,
+    /// The white-stat bounds and `Range` (col 94), columns 63..=117: see
+    /// [`StatRange`] and [`ItemDataRow::attack_reach`].
+    #[row(skip = 1)]
+    stats: [f32; 55],
+    /// RefItemData `Param<n>` / `Desc<n>_128`, the 20 pairs at 118..=157, in
+    /// column order: `Param<n>` at `2 * (n - 1)`, its description after it.
+    ///
+    /// On COS summon items: Param1 = rent duration in minutes
     /// (0/-1 = permanent), Desc1_128 = the summoned character's code name
     /// (`ITEM_COS_T_HORSE1` → `COS_T_HORSE1`). Corpus-verified 2026-08-14,
     /// docs/re/systems/mount.md / pet-pick-cos.md.
-    Param1 = 118,
-    Desc1 = 119,
+    ///
     /// Desc2_128: on laddered mount scrolls the comma-separated level-tier
     /// list (`COS_C_OSTRICH` scroll → `5,10,20,...,120`).
-    Desc2 = 121,
+    param_pairs: [String; 40],
+}
+
+/// The column of `ItemDataRow::stats[0]`.
+const FIRST_STAT_COLUMN: usize = 63;
+
+/// A text column trimmed, `None` when empty or the `xxx` / `0` placeholder.
+fn authored(value: &str) -> Option<&str> {
+    let value = value.trim();
+    (!value.is_empty() && value != "xxx" && value != "0").then_some(value)
 }
 
 /// The three Seal grades of v1.188's `ItemRare.txt`, ascending.
@@ -166,14 +214,6 @@ impl StatRange {
     }
 }
 
-impl Index<ItemdataFields> for Vec<String> {
-    type Output = String;
-
-    fn index(&self, index: ItemdataFields) -> &Self::Output {
-        &self[index as usize]
-    }
-}
-
 impl Deref for ItemData {
     type Target = HashMap<i32, ItemDataRow>;
 
@@ -186,14 +226,14 @@ impl ItemDataRow {
     /// Some items have no 3d resource (path is empty or a placeholder like
     /// "xxx"), in which case there is nothing to render.
     pub fn resource_path(&self) -> Option<String> {
-        Self::bsr_path(&self.0[ItemdataFields::ResourcePath])
+        Self::bsr_path(&self.resource_path)
     }
 
     /// The ground-drop model (column 53): gold piles use the money models,
     /// everything else a per-category drop bag — distinct from the inventory
     /// model in [`Self::resource_path`], which is "xxx" for etc items.
     pub fn drop_resource_path(&self) -> Option<String> {
-        Self::bsr_path(&self.0[ItemdataFields::DropResourcePath])
+        Self::bsr_path(&self.drop_resource_path)
     }
 
     /// Some items have no 3d resource (path is empty or a placeholder like
@@ -206,7 +246,7 @@ impl ItemDataRow {
     }
 
     pub fn code_name(&self) -> &String {
-        &self.0[ItemdataFields::CodeName]
+        &self.code_name
     }
 
     /// The `MATTR_*` option an alchemy magic stone grants, from the generic
@@ -216,27 +256,24 @@ impl ItemDataRow {
     /// elemental `NATTR_*` in the same column and are a different mechanic —
     /// hence the `MATTR_` test rather than a TID test.
     pub fn magic_stone_attribute(&self) -> Option<&str> {
-        self.field(ItemdataFields::Desc1 as usize)
+        self.param_desc(1)
             .filter(|value| value.starts_with("MATTR_"))
     }
 
-    /// A column as a trimmed string, `None` when the row is too short or the
-    /// value is empty / the `xxx` placeholder.
-    fn field(&self, index: usize) -> Option<&str> {
-        let value = self.0.get(index)?.trim();
-        (!value.is_empty() && value != "xxx" && value != "0").then_some(value)
+    /// A white-stat column (63..=117) by its column number.
+    fn stat(&self, column: usize) -> f32 {
+        self.stats[column - FIRST_STAT_COLUMN]
     }
 
-    /// Like [`Self::field`] but keeps `"0"` (a valid numeric value).
-    fn numeric_field(&self, index: usize) -> Option<f32> {
-        let value = self.0.get(index)?.trim();
-        value.parse::<f32>().ok()
+    /// RefObjCommon `Price` (col 26), the authored buy price.
+    pub fn price(&self) -> u64 {
+        self.price
     }
 
     /// UI icon of the item as an asset path (`media://icon/...`), or `None`
     /// when the column is empty or a placeholder.
     pub fn icon_path(&self) -> Option<String> {
-        let path = self.field(ItemdataFields::IconPath as usize)?;
+        let path = authored(&self.icon_path)?;
         Some(format!(
             "media://icon/{}",
             path.replace('\\', "/").to_lowercase()
@@ -245,67 +282,103 @@ impl ItemDataRow {
 
     /// Key of the item's display name in the textdata name tables (`SN_*`).
     pub fn name_key(&self) -> Option<&str> {
-        self.field(ItemdataFields::NameStrId as usize)
+        authored(&self.name_str_id)
     }
 
     /// Level required to use/equip the item (`None` when unrestricted).
     pub fn required_level(&self) -> Option<u32> {
-        let level = self.numeric_field(ItemdataFields::ReqLevel1 as usize)? as u32;
-        (level > 0).then_some(level)
+        u32::try_from(self.requirements[1])
+            .ok()
+            .filter(|level| *level > 0)
+    }
+
+    /// What wearing the item takes: pairs of a kind and the least level of it.
+    /// Kind 1 is the character's level, 0x201 to 0x206 are the ids of the
+    /// European masteries, and 2 to 4 stand on job suits only.
+    pub fn requirements(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.requirements.chunks_exact(2).filter_map(|pair| {
+            let kind = u32::try_from(pair[0]).ok().filter(|kind| *kind > 0)?;
+            Some((kind, u32::try_from(pair[1]).ok()?))
+        })
+    }
+
+    /// Whether the item is a weapon that takes both hands. Bows and crossbows
+    /// do.
+    pub fn is_two_handed(&self) -> bool {
+        self.stat(93) == 1.0
     }
 
     /// The item's degree (1-based tier shown in tooltips), from the ItemClass
     /// column. Only meaningful for equipment.
     pub fn degree(&self) -> Option<u32> {
-        let class = self.numeric_field(ItemdataFields::ItemClass as usize)? as u32;
+        let class = self.item_class;
         (class > 0).then(|| class.div_ceil(3))
     }
 
     /// How long the item lies on the ground once dropped, in milliseconds
-    /// (RefObjCommon `DecayTime`), or `None` when the column is missing or
-    /// zero. 180000 on 12,002 of the user's 12,061 items, gold included; the
+    /// (RefObjCommon `DecayTime`), or `None` when the column is zero. 180000 on 12,002 of the user's 12,061 items, gold included; the
     /// vSRO server took a drop nobody picked up away after 179.9 s (median of
     /// 2137) [V capture, peer vSRO].
     pub fn decay_time_ms(&self) -> Option<u32> {
-        let ms: u32 = self
-            .0
-            .get(ItemdataFields::DecayTime as usize)?
-            .trim()
-            .parse()
-            .ok()?;
-        (ms > 0).then_some(ms)
+        (self.decay_time > 0).then_some(self.decay_time)
     }
 
     /// Maximum stack count of the item (1 for unstackables).
     pub fn max_stack(&self) -> Option<u32> {
-        Some(self.numeric_field(ItemdataFields::MaxStack as usize)? as u32)
+        Some(self.max_stack)
     }
 
     /// Authored full repair cost (col 27; sword: 198 = 890 × ~0.22).
     pub fn cost_repair(&self) -> Option<u64> {
-        Some(self.numeric_field(ItemdataFields::CostRepair as usize)? as u64)
+        Some(self.cost_repair)
+    }
+
+    /// Whether an NPC repairs the item (col 22 `CanRepair`): the user's 7,342
+    /// weapons, shields and pieces of armour.
+    pub fn can_repair(&self) -> bool {
+        self.can_repair != 0
+    }
+
+    /// What repairing the item costs on top once it is broken (col 28
+    /// `CostRevive`), or `None` if nobody repairs it then (col 23 `CanRevive`).
+    pub fn revive_cost(&self) -> Option<u64> {
+        (self.can_revive != 0).then_some(self.cost_revive)
+    }
+
+    /// Whether players may trade the item with each other (col 16 `CanTrade`):
+    /// 10,170 of the user's 12,061 items, and none of the 55 trade goods.
+    pub fn can_trade(&self) -> bool {
+        self.can_trade == 1
+    }
+
+    /// Whether the item may be put into the storage: bit 0x80 of col 19
+    /// `CanBorrow`. 1,052 of the user's 12,061 items may not.
+    pub fn can_be_stored(&self) -> bool {
+        self.can_borrow & 0x80 != 0
+    }
+
+    /// What storing one piece costs (col 30 `KeepingFee`).
+    pub fn keeping_fee(&self) -> u64 {
+        self.keeping_fee
     }
 
     /// Per-unit NPC sell value (col 31), when the item is sellable at all
     /// (col 17 `CanSell`). Verified against the live archive: 890→427 for
     /// the degree-1 sword, exactly the gold vanilla pays.
     pub fn sell_price(&self) -> Option<u64> {
-        if self.numeric_field(ItemdataFields::CanSell as usize)? == 0.0 {
-            return None;
-        }
-        Some(self.numeric_field(ItemdataFields::SellPrice as usize)? as u64)
+        (self.can_sell != 0).then_some(self.sell_price)
     }
 
     /// Origin column: 0 = Chinese, 1 = European (equipment tooltip race line).
     pub fn country(&self) -> Option<u32> {
-        Some(self.numeric_field(ItemdataFields::Country as usize)? as u32)
+        Some(self.country)
     }
 
     /// Required sex for equipment (col 58): `"Woman"` (0) or `"Man"` (1);
     /// `None` for universal items (2 — weapons, shields, accessories) which
     /// carry no sex line in the tooltip.
     pub fn gender(&self) -> Option<&'static str> {
-        match self.numeric_field(ItemdataFields::Gender as usize)? as u32 {
+        match self.gender {
             0 => Some("Woman"),
             1 => Some("Man"),
             _ => None,
@@ -353,7 +426,7 @@ impl ItemDataRow {
     /// bodies, not centre to centre — see `EquippedWeapon::engagement_reach`,
     /// which floors them for that reason.
     pub fn attack_reach(&self) -> Option<f32> {
-        let range = self.numeric_field(ItemdataFields::Range as usize)?;
+        let range = self.stat(94);
         (range > 0.0).then_some(range)
     }
 
@@ -368,25 +441,20 @@ impl ItemDataRow {
         Some(self.attack_reach()? / WORLD_UNITS_PER_DISPLAY_UNIT)
     }
 
-    /// A white-stat `(lower, upper)` bound pair, `None` when the columns are
-    /// missing, unparseable, or both zero (stat not present on this item).
+    /// A white-stat `(lower, upper)` bound pair, `None` when both are zero
+    /// (stat not present on this item).
     pub fn stat_range(&self, stat: StatRange) -> Option<(f32, f32)> {
         let (lo, hi) = stat.columns();
-        let bounds = (self.numeric_field(lo)?, self.numeric_field(hi)?);
+        let bounds = (self.stat(lo), self.stat(hi));
         (bounds != (0.0, 0.0)).then_some(bounds)
     }
 
-    /// The item's SRO type tuple `(TypeID1..4)`, or `None` if the columns are
-    /// unparseable. `TID1 == 3` is the item family; `TID2` splits it into
+    /// The item's SRO type tuple `(TypeID1..4)`; always `Some` since the table
+    /// reads whole rows. `TID1 == 3` is the item family; `TID2` splits it into
     /// equipment (1) / summon (2) / expendable (3).
     pub fn type_ids(&self) -> Option<(u32, u32, u32, u32)> {
-        let field = |f: ItemdataFields| self.0[f].parse::<u32>().ok();
-        Some((
-            field(ItemdataFields::TypeId1)?,
-            field(ItemdataFields::TypeId2)?,
-            field(ItemdataFields::TypeId3)?,
-            field(ItemdataFields::TypeId4)?,
-        ))
+        let [tid1, tid2, tid3, tid4] = self.type_ids;
+        Some((tid1, tid2, tid3, tid4))
     }
 
     /// Whether this item is equipment (`TID1/2 == 3/1`: weapons, armor,
@@ -437,7 +505,7 @@ impl ItemDataRow {
     /// The summoned COS's characterdata code name (`Desc1_128`), or `None`
     /// when the column is blank/`xxx` (non-COS items).
     pub fn cos_code_name(&self) -> Option<&str> {
-        self.field(ItemdataFields::Desc1 as usize)
+        self.param_desc(1)
     }
 
     /// `Param<n>` (1-based) as the raw authored integer. The 20
@@ -446,8 +514,8 @@ impl ItemDataRow {
     /// field 94 and does not describe them. On alchemy items they carry the
     /// mechanic.
     pub fn param(&self, n: usize) -> Option<i64> {
-        let index = ItemdataFields::Param1 as usize + 2 * n.checked_sub(1)?;
-        self.0.get(index)?.trim().parse().ok()
+        let param = self.param_pairs.get(2 * n.checked_sub(1)?)?;
+        param.trim().parse().ok()
     }
 
     /// The description beside `Param<n>` (1-based), field `119 + 2*(n - 1)`;
@@ -455,7 +523,7 @@ impl ItemDataRow {
     /// their kind in `Param3`'s: `RESURRECT` on 9 of the 10 rows of the user's
     /// data, `THIEFDEN` on the thieves' den scroll.
     pub fn param_desc(&self, n: usize) -> Option<&str> {
-        self.field(ItemdataFields::Desc1 as usize + 2 * n.checked_sub(1)?)
+        authored(self.param_pairs.get(2 * n.checked_sub(1)? + 1)?)
     }
 
     /// A return scroll: TypeID 3/3/3/1 with `RESURRECT` beside `Param3`, the
@@ -483,17 +551,12 @@ impl ItemDataRow {
     /// non-weapon items). The names match the .bsr animation group names
     /// of the character resources.
     pub fn animation_group(&self) -> Option<&'static str> {
-        let type_id = |field: ItemdataFields| self.0[field].parse::<u32>().ok();
+        let [tid1, tid2, tid3, tid4] = self.type_ids;
         // weapons are TypeID1/2/3 = 3/1/6 (item / equippable / weapon)
-        if (
-            type_id(ItemdataFields::TypeId1)?,
-            type_id(ItemdataFields::TypeId2)?,
-            type_id(ItemdataFields::TypeId3)?,
-        ) != (3, 1, 6)
-        {
+        if (tid1, tid2, tid3) != (3, 1, 6) {
             return None;
         }
-        match type_id(ItemdataFields::TypeId4)? {
+        match tid4 {
             2 | 3 => Some("sword"),           // CH sword / blade
             4 | 5 => Some("spear"),           // CH spear / glaive
             6 | 12 => Some("bow"),            // CH bow / EU crossbow
@@ -513,23 +576,31 @@ impl ItemDataRow {
 mod test {
     use super::*;
 
+    /// A full row of zeros, the columns as wide as the data's.
+    fn zeros() -> Vec<String> {
+        vec![String::from("0"); 161]
+    }
+
+    /// A row from its columns, read the way the table reads it.
+    fn parse_row(columns: Vec<String>) -> ItemDataRow {
+        let table = Table::<ItemDataRow>::parse(&columns.join("\t")).unwrap();
+        table.into_rows().remove(0)
+    }
+
     fn row(path: &str) -> ItemDataRow {
-        let mut fields = vec![String::new(); 53];
+        let mut fields = zeros();
         fields[52] = String::from(path);
-        ItemDataRow(fields)
+        parse_row(fields)
     }
 
     #[test]
     fn decay_time_is_column_13_when_above_zero() {
         let decay = |value: &str| {
-            let mut fields = vec![String::new(); 53];
+            let mut fields = zeros();
             fields[13] = String::from(value);
-            ItemDataRow(fields).decay_time_ms()
+            parse_row(fields).decay_time_ms()
         };
-        assert_eq!(
-            (decay("180000"), decay("0"), decay("")),
-            (Some(180000), None, None)
-        );
+        assert_eq!((decay("180000"), decay("0")), (Some(180000), None));
     }
 
     #[test]
@@ -547,12 +618,12 @@ mod test {
     }
 
     fn typed_row(tid: (u32, u32, u32, u32)) -> ItemDataRow {
-        let mut fields = vec![String::new(); 53];
+        let mut fields = zeros();
         fields[9] = tid.0.to_string();
         fields[10] = tid.1.to_string();
         fields[11] = tid.2.to_string();
         fields[12] = tid.3.to_string();
-        ItemDataRow(fields)
+        parse_row(fields)
     }
 
     #[test]
@@ -585,7 +656,6 @@ mod test {
     #[test]
     fn a_return_scroll_says_resurrect_beside_param_3() {
         let mut scroll = typed_row((3, 3, 3, 1));
-        scroll.0.resize(126, String::new());
         let params = [
             "30000",
             "????",
@@ -596,12 +666,12 @@ mod test {
             "-1",
             "xxx",
         ];
-        scroll.0[118..126].clone_from_slice(&params.map(String::from));
+        scroll.param_pairs[..8].clone_from_slice(&params.map(String::from));
         assert_eq!(scroll.param(1), Some(30000));
         assert_eq!(scroll.param_desc(3), Some("RESURRECT"));
         assert_eq!((scroll.param_desc(4), scroll.param_desc(0)), (None, None));
         assert!(scroll.is_return_scroll());
-        scroll.0[123] = String::from("THIEFDEN");
+        scroll.param_pairs[5] = String::from("THIEFDEN");
         assert!(!scroll.is_return_scroll());
     }
 
@@ -620,7 +690,7 @@ mod test {
             let bytes = std::fs::read(std::path::Path::new(&dir).join(name)).unwrap();
             let (pairs, _) = bytes[2..].as_chunks::<2>();
             let units: Vec<u16> = pairs.iter().map(|p| u16::from_le_bytes(*p)).collect();
-            let shard = ItemData::parse_shard(&String::from_utf16_lossy(&units));
+            let shard = ItemData::parse_shard(&String::from_utf16_lossy(&units)).unwrap();
             let typed = shard.0.into_values();
             let typed = typed.filter(|row| row.type_ids() == Some((3, 3, 3, 1)));
             scrolls.extend(typed.map(|row| (row.code_name().clone(), row.is_return_scroll())));
@@ -655,14 +725,14 @@ mod test {
     #[test]
     fn cos_scroll_columns_resolve_summon_target() {
         let row = |tid: (&str, &str, &str, &str), param1: &str, desc1: &str, desc2: &str| {
-            let mut fields = vec![String::new(); 122];
+            let mut fields = zeros();
             for (i, v) in [(9, tid.0), (10, tid.1), (11, tid.2), (12, tid.3)] {
                 fields[i] = v.to_string();
             }
             fields[118] = param1.to_string();
             fields[119] = desc1.to_string();
             fields[121] = desc2.to_string();
-            ItemDataRow(fields)
+            parse_row(fields)
         };
 
         // ITEM_COS_C_OSTRICH_SCROLL, verbatim: a laddered *mount* scroll —
@@ -691,12 +761,11 @@ mod test {
         assert_eq!(myowon.param(1), Some(40_320));
         assert_eq!(myowon.param(1).map(|m| m / 1440), Some(28));
 
-        // Pet flutes (3/2/1/1) and potions are not summon scrolls; short rows
-        // read as absent.
+        // Pet flutes (3/2/1/1) and potions are not summon scrolls; a zero
+        // `Desc1` names no COS.
         assert!(!typed_row((3, 2, 1, 1)).is_cos_summon_scroll());
         assert!(!typed_row((3, 3, 1, 1)).is_cos_summon_scroll());
         assert_eq!(typed_row((3, 3, 3, 2)).cos_code_name(), None);
-        assert_eq!(typed_row((3, 3, 3, 2)).param(1), None);
     }
 
     /// The six classes whose 0x704C body carries a target slot. Getting this
@@ -728,15 +797,15 @@ mod test {
         assert!(typed_row((3, 1, 1, 1)).is_equipment()); // armor
         assert!(typed_row((3, 1, 4, 1)).is_equipment()); // shield
         assert!(!typed_row((3, 3, 1, 1)).is_equipment()); // potion (expendable)
-        assert!(!row("some.bsr").is_equipment()); // unparseable types
+        assert!(!row("some.bsr").is_equipment()); // zero type ids
     }
 
     #[test]
     fn is_gold_matches_gold_codename() {
         fn named(code: &str) -> ItemDataRow {
-            let mut fields = vec![String::new(); 53];
+            let mut fields = zeros();
             fields[2] = String::from(code);
-            ItemDataRow(fields)
+            parse_row(fields)
         }
         assert!(named("ITEM_ETC_GOLD_01").is_gold());
         assert!(named("ITEM_ETC_GOLD_03").is_gold());
@@ -744,7 +813,7 @@ mod test {
     }
 
     fn stat_row() -> ItemDataRow {
-        let mut fields = vec![String::new(); 161];
+        let mut fields = zeros();
         fields[5] = String::from("SN_ITEM_CH_SPEAR_01_A");
         fields[14] = String::from("0");
         fields[33] = String::from("1");
@@ -758,7 +827,7 @@ mod test {
         fields[96] = String::from("16");
         fields[113] = String::from("24");
         fields[114] = String::from("30");
-        ItemDataRow(fields)
+        parse_row(fields)
     }
 
     #[test]
@@ -769,7 +838,7 @@ mod test {
                 "media://icon/item/china/weapon/icon_spear.ddj"
             ))
         );
-        assert_eq!(row("nope").icon_path(), None); // short row
+        assert_eq!(row("nope").icon_path(), None); // `0` icon column
     }
 
     #[test]
@@ -793,18 +862,15 @@ mod test {
     fn attack_reach_is_world_units_and_distance_is_display_units() {
         // every CH bow / EU crossbow row in the corpus authors 180
         let mut bow = stat_row();
-        bow.0[94] = String::from("180");
+        bow.stats[94 - FIRST_STAT_COLUMN] = 180.0;
         assert_eq!(bow.attack_reach(), Some(180.0));
         assert_eq!(bow.attack_distance(), Some(18.0));
 
         // 0 = no reach authored (armor, accessories), not a reach of zero
         let mut unarmed = stat_row();
-        unarmed.0[94] = String::from("0");
+        unarmed.stats[94 - FIRST_STAT_COLUMN] = 0.0;
         assert_eq!(unarmed.attack_reach(), None);
         assert_eq!(unarmed.attack_distance(), None);
-
-        // ...and a row too short to carry the column at all
-        assert_eq!(row("nope").attack_reach(), None);
     }
 
     #[test]
@@ -815,22 +881,20 @@ mod test {
         assert_eq!(r.stat_range(StatRange::PhyAtkMin), Some((15.0, 16.0)));
         // both-zero columns mean "stat not present"
         assert_eq!(r.stat_range(StatRange::Defense), None);
-        // short rows must not panic
-        assert_eq!(row("x").stat_range(StatRange::Critical), None);
     }
 
     #[test]
     fn armor_stat_columns() {
         // armor reinforcement lives at 82-85, shield block rate at 74/75 —
         // distinct from the weapon columns (105-112).
-        let mut fields = vec![String::from("0"); 161];
+        let mut fields = zeros();
         fields[74] = String::from("10");
         fields[75] = String::from("20");
         fields[82] = String::from("32");
         fields[83] = String::from("39");
         fields[84] = String::from("69");
         fields[85] = String::from("84");
-        let r = ItemDataRow(fields);
+        let r = parse_row(fields);
         assert_eq!(r.stat_range(StatRange::BlockRate), Some((10.0, 20.0)));
         assert_eq!(
             r.stat_range(StatRange::ArmorPhyReinforce),
@@ -846,12 +910,12 @@ mod test {
     /// (`itemdata_5000.txt:1688`).
     #[test]
     fn evasion_and_magic_defense_columns() {
-        let mut fields = vec![String::from("0"); 161];
+        let mut fields = zeros();
         fields[68] = String::from("5");
         fields[69] = String::from("7");
         fields[76] = String::from("3.2");
         fields[77] = String::from("3.9");
-        let r = ItemDataRow(fields);
+        let r = parse_row(fields);
         assert_eq!(r.stat_range(StatRange::Evasion), Some((5.0, 7.0)));
         assert_eq!(r.stat_range(StatRange::MagDefense), Some((3.2, 3.9)));
     }
@@ -859,10 +923,10 @@ mod test {
     #[test]
     fn gender_and_rarity() {
         fn sexed(code: &str, sex: &str) -> ItemDataRow {
-            let mut fields = vec![String::from("0"); 60];
+            let mut fields = zeros();
             fields[2] = String::from(code);
             fields[58] = String::from(sex);
-            ItemDataRow(fields)
+            parse_row(fields)
         }
         assert_eq!(sexed("ITEM_CH_M_HEAVY_01_BA_A", "1").gender(), Some("Man"));
         assert_eq!(
@@ -881,9 +945,9 @@ mod test {
     #[test]
     fn the_seal_grade_comes_from_the_code_name_tier_letter() {
         fn coded(code: &str) -> ItemDataRow {
-            let mut fields = vec![String::from("0"); 60];
+            let mut fields = zeros();
             fields[2] = String::from(code);
-            ItemDataRow(fields)
+            parse_row(fields)
         }
         assert_eq!(
             coded("ITEM_CH_SWORD_01_B_RARE").seal_tier(),
@@ -927,10 +991,10 @@ mod test {
         // degree-1 sword row values from the live archive: CanSell 1 (col
         // 17), SellPrice 427 (col 31)
         fn priced(can_sell: &str, sell: &str) -> ItemDataRow {
-            let mut fields = vec![String::from("0"); 60];
+            let mut fields = zeros();
             fields[17] = String::from(can_sell);
             fields[31] = String::from(sell);
-            ItemDataRow(fields)
+            parse_row(fields)
         }
         assert_eq!(priced("1", "427").sell_price(), Some(427));
         // mall/quest items (CanSell 0) have no NPC sell value
@@ -942,7 +1006,7 @@ mod test {
         // shield (tid3 = 4) and armor (tid3 = 1)
         assert_eq!(typed_row((3, 1, 4, 1)).animation_group(), None);
         assert_eq!(typed_row((3, 1, 1, 1)).animation_group(), None);
-        // unparseable type columns
+        // zero type ids
         assert_eq!(row("some.bsr").animation_group(), None);
     }
 }

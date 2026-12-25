@@ -2,61 +2,36 @@
 //! loopback, and a connection's limits hold.
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::net::{SocketAddr, TcpStream};
+use std::ops::Range;
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, MovementRequest};
+use packets::agent::prelude::{
+    AgentLoginRequest, CharacterJoinRequest, ChatUpdate, MovementRequest,
+};
 use packets::gateway::PatchRequest;
 use packets::login::{LoginInfo, LoginRequest, LoginResponse};
 use packets::Packet;
 use server::gateway::Gateway;
-use server::refdata::RefData;
-use server::runtime::{start, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE};
-use server::store::{Character, MemoryStore, Position, Store};
+use server::grant_exp;
+use server::persist::rows::{Change, Row, Table, Value};
+use server::persist::{PATIENCE, STORE_FAILED};
+use server::runtime::{
+    end_on_panic, start, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE, INBOUND,
+};
+use server::store::{MemoryStore, Store};
+use server::tick::STEPS_PER_SECOND;
 use server::transport::Broken;
-use server::world::World;
+use server::world::{Phase, SessionId, World};
 use sro_net::sequence::Sequence;
 
 mod common;
-use common::Wire;
-
-fn hero() -> Character {
-    Character {
-        id: 0,
-        name: "Hero".to_owned(),
-        ref_id: 1907,
-        scale: 34,
-        level: 10,
-        max_level: 10,
-        exp: 0,
-        skill_exp: 0,
-        gold: 100,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
-        hp: 1000,
-        mp: 1000,
-        inventory_size: 45,
-        masteries: Vec::new(),
-        skills: Vec::new(),
-        position: Position {
-            region: 25000,
-            x: 969.0,
-            y: 0.0,
-            z: 1419.0,
-            heading: 0,
-        },
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
-    }
-}
+use common::{level_10, Wire};
 
 /// A running server with `admin` (password `secret`) and Hero, and its store.
 fn server(
@@ -77,25 +52,16 @@ fn noticed(
     started(config(capacity, handshake, gateway_idle), notice)
 }
 
-/// Loopback listeners on ports of their own; the gateway announces the
-/// agent's.
 fn config(capacity: u16, handshake: Duration, gateway_idle: Duration) -> Config {
-    let loopback = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let loopback = common::loopback();
     Config {
         gateway: Gateway {
-            farm_id: 20,
-            farm_name: "OpenRoad".to_owned(),
-            farm_ip: Ipv4Addr::LOCALHOST,
-            shard_id: 64,
-            shard_name: "Testserver".to_owned(),
             capacity,
-            agent_ip: "127.0.0.1".to_owned(),
-            agent_port: 0,
+            ..loopback.gateway
         },
-        gateway_listen: loopback,
-        agent_listen: loopback,
         handshake,
         gateway_idle,
+        ..loopback
     }
 }
 
@@ -105,22 +71,10 @@ fn started(
     notice: impl Fn(Notice) + Send + Sync + 'static,
 ) -> (Running, Arc<MemoryStore>) {
     let mut store = MemoryStore::default();
-    store.add_account("admin", "secret", vec![hero()]);
+    store.add_account("admin", "secret", vec![level_10("Hero")]);
     let store = Arc::new(store);
-    let mut refdata = RefData::default();
-    let mut row = vec![String::from("0"); 48];
-    // A player's model (type ids 1/1) with its walk and run speeds.
-    (row[1], row[9], row[10], row[46], row[47]) = (
-        "1907".into(),
-        "1".into(),
-        "1".into(),
-        "16".into(),
-        "50".into(),
-    );
-    refdata.add_characters(&row.join("\t"));
-    let world = World::new(store.clone(), refdata);
-    let running =
-        start(config, world, store.clone(), |_, _| {}, notice).expect("the server starts");
+    let (world, _) = common::world_with(store.clone(), &[]);
+    let running = start(config, world, |_, _| {}, notice).expect("the server starts");
     (running, store)
 }
 
@@ -128,12 +82,17 @@ fn bytes(packet: Packet) -> Bytes {
     packet.into_serialize().1
 }
 
+/// The client names itself, and reads the server's answer. The original client
+/// encrypts this and its logins on the way out [V capture, original client].
+fn identify(client: &mut Wire) {
+    client.send(0x2001, b"\x09\x00SR_Client\x00", true);
+    assert_eq!(client.recv().0, 0x2001);
+}
+
 /// `admin` logs in at the gateway: where it says the agent is.
 fn gateway_login(server: &Running) -> LoginInfo {
     let mut gateway = Wire::connect(server.gateway);
-    // The original client encrypts these on the way out [V capture, original client].
-    gateway.send(0x2001, b"\x09\x00SR_Client\x00", true);
-    assert_eq!(gateway.recv().0, 0x2001);
+    identify(&mut gateway);
     let patch = PatchRequest {
         locale: 22,
         module_name: "SR_Client".to_owned(),
@@ -159,24 +118,29 @@ fn gateway_login(server: &Running) -> LoginInfo {
     agent
 }
 
+/// `admin` logs in at the agent with the gateway's `token`.
+fn agent_login(server: &Running, token: u32) -> Wire {
+    let mut agent = Wire::connect(server.agent);
+    identify(&mut agent);
+    let login = AgentLoginRequest {
+        token,
+        username: "admin".to_owned(),
+        password: "secret".to_owned(),
+        content_id: 22,
+        mac_address: [0; 6],
+    };
+    agent.send(0x6103, &bytes(Packet::AgentLoginRequest(login)), true);
+    assert_eq!(agent.recv(), (0xA103, Bytes::from_static(&[0x01])));
+    agent
+}
+
 #[test]
 fn a_client_walks_the_gateway_and_enters_the_world_over_sockets() {
     let (server, store) = server(10, HANDSHAKE, GATEWAY_IDLE);
     let agent = gateway_login(&server);
     assert_eq!(agent.agent_port, server.agent.port());
 
-    let mut agent_wire = Wire::connect(server.agent);
-    agent_wire.send(0x2001, b"\x09\x00SR_Client\x00", true);
-    assert_eq!(agent_wire.recv().0, 0x2001);
-    let login = AgentLoginRequest {
-        token: agent.agent_token,
-        username: "admin".to_owned(),
-        password: "secret".to_owned(),
-        content_id: 22,
-        mac_address: [0; 6],
-    };
-    agent_wire.send(0x6103, &bytes(Packet::AgentLoginRequest(login)), true);
-    assert_eq!(agent_wire.recv(), (0xA103, Bytes::from_static(&[0x01])));
+    let mut agent_wire = agent_login(&server, agent.agent_token);
     agent_wire.send(0x7007, &[0x02], false);
     assert_eq!(agent_wire.recv().0, 0xB007);
     let join = CharacterJoinRequest {
@@ -206,8 +170,8 @@ fn a_client_walks_the_gateway_and_enters_the_world_over_sockets() {
     let turn = MovementRequest::ToAngle { angle: 0x4000 };
     agent_wire.send(0x7021, &bytes(Packet::MovementRequest(turn)), false);
     drop(agent_wire);
-    let account = store.account("admin").expect("seeded").0;
-    let heading = || store.characters(account)[0].position.heading;
+    let (account, _) = store.account("admin").unwrap().expect("seeded");
+    let heading = || store.characters(account).unwrap()[0].position.heading;
     let started = Instant::now();
     while heading() != 0x4000 {
         assert!(
@@ -259,6 +223,38 @@ fn a_silent_gateway_connection_is_closed() {
     assert!(until_closed(gateway.into_stream()) < Duration::from_secs(2));
 }
 
+/// A client that is gone without a word, its network for one, does not keep
+/// its account: the agent closes the silent connection, and the account logs in
+/// again.
+#[test]
+fn a_silent_agent_connection_is_closed_and_its_account_logs_in_again() {
+    let mut config = config(10, HANDSHAKE, GATEWAY_IDLE);
+    config.agent_idle = Duration::from_millis(300);
+    let (server, _) = started(config, |_| {});
+    let silent = agent_login(&server, gateway_login(&server).agent_token);
+    assert!(until_closed(silent.into_stream()) < Duration::from_secs(2));
+    agent_login(&server, gateway_login(&server).agent_token);
+}
+
+/// A client is not gone while anything of it arrives, however slowly: here its
+/// heartbeats come byte by byte, for twice the idle time.
+#[test]
+fn a_client_whose_bytes_trickle_in_stays() {
+    let mut config = config(10, HANDSHAKE, GATEWAY_IDLE);
+    config.agent_idle = Duration::from_secs(1);
+    let (server, _) = started(config, |_| {});
+    let mut slow = agent_login(&server, gateway_login(&server).agent_token);
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(2) {
+        for byte in slow.client.send(0x2002, &[], false) {
+            slow.stream().write_all(&[byte]).unwrap();
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    slow.send(0x7007, &[0x02], false);
+    assert_eq!(slow.recv().0, 0xB007);
+}
+
 /// Each connection binds threads, so a listener holds no more than the
 /// shard's capacity; the next is closed at once.
 #[test]
@@ -267,6 +263,242 @@ fn a_listener_holds_at_most_the_shards_capacity() {
     let _held = [Wire::connect(server.agent), Wire::connect(server.agent)];
     let third = TcpStream::connect(server.agent).unwrap();
     assert!(until_closed(third) < Duration::from_secs(1));
+}
+
+/// Whether `listener` serves one more connection: it opens the handshake with
+/// it, and closes one it has no place for at once.
+fn has_a_place(listener: SocketAddr) -> bool {
+    let mut next = TcpStream::connect(listener).unwrap();
+    next.read(&mut [0u8; 1]).is_ok_and(|n| n > 0)
+}
+
+/// Waits until `listener` has a free place again, doing `meanwhile` every 10 ms.
+fn until_a_place_is_free(listener: SocketAddr, mut meanwhile: impl FnMut()) {
+    let started = Instant::now();
+    while !has_a_place(listener) {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the client keeps its place"
+        );
+        meanwhile();
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// An address that has its connections is closed any further one at once, on
+/// either listener, and gets the next when some of them have left.
+#[test]
+fn an_address_holds_no_more_connections_than_it_may() {
+    let mut config = config(10, HANDSHAKE, GATEWAY_IDLE);
+    config.per_address = 2;
+    let (server, _) = started(config, |_| {});
+    for listener in [server.agent, server.gateway] {
+        let held = [Wire::connect(listener), Wire::connect(listener)];
+        assert!(!has_a_place(listener));
+        drop(held);
+        until_a_place_is_free(listener, || {});
+    }
+}
+
+/// Lines of chat of `len` bytes each, numbered by their speaker.
+fn chat(lines: Range<u32>, len: usize) -> impl Iterator<Item = Packet> {
+    lines.map(move |sender_id| {
+        Packet::ChatUpdate(ChatUpdate::All {
+            sender_id,
+            message: "x".repeat(len),
+        })
+    })
+}
+
+/// The world sends its first session [`chat`], in one turn.
+fn send_chat(server: &Running, lines: Range<u32>, len: usize) {
+    server.act(move |world| chat(lines, len).for_each(|line| world.send(SessionId(1), line)));
+}
+
+/// A client that takes nothing of what the world sends it is cut off once it is
+/// as far behind as the outbox lets it be, although the thread that writes to
+/// it is stuck in the full socket.
+#[test]
+fn a_client_that_does_not_read_is_cut_off() {
+    let (server, _) = server(1, HANDSHAKE, GATEWAY_IDLE);
+    let mut deaf = Wire::connect(server.agent);
+    identify(&mut deaf);
+    until_a_place_is_free(server.agent, || send_chat(&server, 0..1000, 100));
+}
+
+/// Behind by less than that, it is cut off when its socket took nothing for the
+/// idle time, whatever it still sends.
+#[test]
+fn a_client_whose_socket_is_full_is_cut_off_after_the_idle_time() {
+    let mut config = config(1, HANDSHAKE, GATEWAY_IDLE);
+    config.agent_idle = Duration::from_millis(500);
+    let (server, _) = started(config, |_| {});
+    let mut deaf = Wire::connect(server.agent);
+    identify(&mut deaf);
+    send_chat(&server, 0..1000, 5000);
+    until_a_place_is_free(server.agent, || {
+        let heartbeat = deaf.client.send(0x2002, &[], false);
+        let _ = deaf.stream().write_all(&heartbeat);
+    });
+}
+
+/// The gateway answers on the thread that reads: a client that asks and asks
+/// and never reads leaves it stuck in writing, for the idle time.
+#[test]
+fn a_gateway_client_that_does_not_read_is_cut_off() {
+    let (server, _) = server(1, HANDSHAKE, Duration::from_millis(500));
+    let deaf = Wire::connect(server.gateway);
+    let mut socket = deaf.stream();
+    socket
+        .set_write_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let identify = || deaf.client.send(0x2001, b"\x09\x00SR_Client\x00", false);
+    while socket.write_all(&identify()).is_ok() {}
+    until_a_place_is_free(server.gateway, || {});
+}
+
+/// A client that reads slowly is not one that does not read: over twice the
+/// idle time it takes 5 MB, more than the sockets hold, and misses nothing.
+#[test]
+fn a_client_that_reads_slowly_gets_every_frame() {
+    let mut config = config(10, HANDSHAKE, GATEWAY_IDLE);
+    config.agent_idle = Duration::from_secs(1);
+    let (server, _) = started(config, |_| {});
+    let mut slow = Wire::connect(server.agent);
+    identify(&mut slow);
+    send_chat(&server, 0..1000, 5000);
+    for (n, line) in chat(0..1000, 5000).enumerate() {
+        if n % 50 == 0 {
+            thread::sleep(Duration::from_millis(100));
+            slow.send(0x2002, &[], false);
+        }
+        assert_eq!(slow.recv(), line.into_serialize());
+    }
+}
+
+/// The world closes a session whose client is behind, here over a login
+/// without a ticket: the client still gets all it was sent, the refusal last.
+#[test]
+fn a_closed_session_gets_its_last_frames() {
+    let (server, _) = server(10, HANDSHAKE, GATEWAY_IDLE);
+    let mut behind = Wire::connect(server.agent);
+    identify(&mut behind);
+    // Four turns: the thread that writes takes two and is stuck in the first.
+    for turn in 0..4 {
+        send_chat(&server, turn * 250..(turn + 1) * 250, 5000);
+    }
+    let login = AgentLoginRequest {
+        token: 0,
+        username: "admin".to_owned(),
+        password: "secret".to_owned(),
+        content_id: 22,
+        mac_address: [0; 6],
+    };
+    behind.send(0x6103, &bytes(Packet::AgentLoginRequest(login)), true);
+    while server.query(|world| world.phase(SessionId(1))) != Some(Some(Phase::Closed)) {}
+    for line in chat(0..1000, 5000) {
+        assert_eq!(behind.recv(), line.into_serialize());
+    }
+    assert_eq!(behind.recv(), (0xA103, Bytes::from_static(&[0x02, 0x01])));
+    until_closed(behind.into_stream());
+}
+
+/// A frame the wire has no size for ends the connection it was for, and not the
+/// world of the others.
+#[test]
+fn a_frame_too_long_for_the_wire_ends_its_connection_alone() {
+    let (server, _) = server(10, HANDSHAKE, GATEWAY_IDLE);
+    let (mut first, mut other) = (Wire::connect(server.agent), Wire::connect(server.agent));
+    identify(&mut first);
+    identify(&mut other);
+    send_chat(&server, 0..1, 40_000);
+    until_closed(first.into_stream());
+    identify(&mut other);
+}
+
+/// A panic on a connection's thread, here out of its notice, ends that
+/// connection like any other end: its place is free again, and its session is
+/// gone from the world with its account.
+#[test]
+fn a_panic_on_a_connections_thread_frees_its_place_and_its_session() {
+    let (server, _) = noticed(1, HANDSHAKE, GATEWAY_IDLE, |notice| {
+        let is_end = matches!(notice, Notice::Ended { .. });
+        assert!(!is_end, "the panic of this test");
+    });
+    let client = agent_login(&server, gateway_login(&server).agent_token);
+    let mut broken = client.client.send(0x2002, &[], false);
+    broken[5] ^= 0xFF;
+    client.stream().write_all(&broken).unwrap();
+    until_a_place_is_free(server.agent, || {});
+    assert_eq!(
+        server.query(|world| world.phase(SessionId(1))),
+        Some(None::<Phase>)
+    );
+}
+
+/// A step that is due does not wait until nobody asks anything of the world any
+/// more: here four callers see to it that there is always a command waiting.
+#[test]
+fn the_world_steps_on_while_commands_keep_coming() {
+    let (server, _) = server(10, HANDSHAKE, GATEWAY_IDLE);
+    let done = AtomicBool::new(false);
+    let stepped = thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    server.query(|_| thread::sleep(Duration::from_millis(1)));
+                }
+            });
+        }
+        let steps = || server.query(World::steps).expect("the world runs");
+        let started = Instant::now();
+        while steps() < STEPS_PER_SECOND && started.elapsed() < Duration::from_secs(5) {}
+        let stepped = steps();
+        done.store(true, Ordering::Relaxed);
+        stepped
+    });
+    assert!(stepped >= STEPS_PER_SECOND, "{stepped} steps in 5 s");
+}
+
+/// While the world stands still, one connection has as many frames waiting as
+/// it may, and another one more: that one is cut off at once, and the first
+/// goes on when the world does.
+#[test]
+fn a_connection_with_too_many_frames_waiting_is_cut_off_and_no_other() {
+    let ended = Arc::new(Mutex::new(Vec::new()));
+    let heard = ended.clone();
+    let (server, _) = noticed(10, HANDSHAKE, GATEWAY_IDLE, move |notice| {
+        if let Notice::Ended { peer, why, .. } = notice {
+            heard.lock().unwrap().push((peer.address, why));
+        }
+    });
+    let (mut full, mut flooding) = (Wire::connect(server.agent), Wire::connect(server.agent));
+    identify(&mut full);
+    identify(&mut flooding);
+    let flooder = flooding.stream().local_addr().ok();
+    let (stands, standing) = mpsc::channel();
+    let (go_on, wait) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        let go_on = go_on;
+        scope.spawn(|| {
+            server.query(move |_| {
+                stands.send(()).unwrap();
+                let _ = wait.recv();
+            })
+        });
+        standing.recv().unwrap();
+        for _ in 0..INBOUND {
+            full.send(0x2002, &[], false);
+            flooding.send(0x2002, &[], false);
+        }
+        flooding.send(0x2002, &[], false);
+        assert!(until_closed(flooding.into_stream()) < Duration::from_secs(2));
+        drop(go_on);
+    });
+    // An answer from behind the waiting frames: the world has taken them.
+    server.query(|_| ());
+    identify(&mut full);
+    assert_eq!(*ended.lock().unwrap(), [(flooder, Why::Flooded)]);
 }
 
 /// The server says why it let a connection go, with the seeds the client was
@@ -301,4 +533,120 @@ fn a_connection_ended_over_its_security_bytes_is_noticed_with_its_seeds() {
         why: Why::Broken(Broken::SecurityBytes),
     };
     assert_eq!(*notices.lock().unwrap(), [Notice::Opened(peer), ended]);
+}
+
+/// Set for a child process, a test of this program run by another one.
+const CHILD: &str = "OPENROAD_TEST_CHILD";
+
+/// How the child process `test` ended, for which it has twenty seconds.
+fn end_of(test: &str) -> ExitStatus {
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--ignored"])
+        .env(CHILD, "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(20) {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    panic!("{test} goes on");
+}
+
+/// A store that is read like any other and writes like this.
+struct Faulty(MemoryStore, fn() -> Result<(), String>);
+
+impl Store for Faulty {
+    fn read(
+        &self,
+        table: &'static Table,
+        only: &[(&'static str, Value)],
+    ) -> Result<Vec<Row>, String> {
+        self.0.read(table, only)
+    }
+
+    fn write(&self, _: &[Change]) -> Result<(), String> {
+        self.1()
+    }
+}
+
+/// A server on a [`Faulty`] store with Hero in its world.
+fn faulty(write: fn() -> Result<(), String>) -> (Running, u32) {
+    let mut store = MemoryStore::default();
+    store.add_account("Hero", "", vec![level_10("Hero")]);
+    let store = Arc::new(Faulty(store, write));
+    let (world, entered) = common::world_with(store, &["Hero"]);
+    let server = start(common::loopback(), world, |_, _| {}, |_| {});
+    (server.expect("the server starts"), entered[0].1)
+}
+
+fn no_space() -> Result<(), String> {
+    Err("no space left".to_owned())
+}
+
+fn hang() -> Result<(), String> {
+    loop {
+        thread::park();
+    }
+}
+
+/// What the store did not take, no later action may build on.
+#[test]
+fn a_server_whose_store_fails_ends() {
+    let status = end_of("the_server_whose_store_fails");
+    assert_eq!(status.code(), Some(STORE_FAILED));
+}
+
+#[test]
+#[ignore = "a child process of a_server_whose_store_fails_ends"]
+fn the_server_whose_store_fails() {
+    if std::env::var_os(CHILD).is_some() {
+        let (server, hero) = faulty(no_space);
+        server.act(move |world| grant_exp(world, hero, 1));
+        thread::sleep(Duration::from_secs(5));
+    }
+}
+
+/// A store that hangs holds the world once the queue is full, and ends the
+/// server when it has not gone on in time.
+#[test]
+fn a_server_whose_store_hangs_ends() {
+    let started = Instant::now();
+    let status = end_of("the_server_whose_store_hangs");
+    assert_eq!(status.code(), Some(STORE_FAILED));
+    assert!(started.elapsed() >= PATIENCE);
+}
+
+#[test]
+#[ignore = "a child process of a_server_whose_store_hangs_ends"]
+fn the_server_whose_store_hangs() {
+    if std::env::var_os(CHILD).is_some() {
+        let (server, hero) = faulty(hang);
+        loop {
+            server.act(move |world| grant_exp(world, hero, 1));
+        }
+    }
+}
+
+/// Without its world a server would keep its clients waiting for nothing.
+#[test]
+fn a_panic_in_the_world_ends_the_server() {
+    assert!(!end_of("the_server_that_panics").success());
+}
+
+#[test]
+#[ignore = "a child process of a_panic_in_the_world_ends_the_server"]
+fn the_server_that_panics() {
+    if std::env::var_os(CHILD).is_some() {
+        end_on_panic();
+        let (server, _) = faulty(no_space);
+        server.act(|_| -> () { panic!("a mistake") });
+        thread::sleep(Duration::from_secs(5));
+    }
 }

@@ -10,7 +10,7 @@
 //!
 //! An item gives the lower bound of each of its itemdata columns: the
 //! original adds the item's variance and plus to it, and this server's items
-//! carry neither ([`crate::join`]). Every column is summed over every worn
+//! carry neither (`features/travel/loading.rs`). Every column is summed over every worn
 //! item; in the user's itemdata (8650 equipment rows) only armour has ER, only
 //! armour and shields have PD, MD, PDStr and MDInt, and only weapons have HR
 //! and attack.
@@ -23,10 +23,19 @@
 //! with the user's itemdata; why is [U]. This server reckons with the user's
 //! data (ADR 0009).
 
+use packets::agent::ingame::CharacterStatsUpdate;
+use packets::Packet;
 use sro_textdata::itemdata::StatRange;
+use sro_textdata::leveldata::max_hp_or_mp;
 
-use crate::combat::WEAPON_SLOT;
+use crate::durability::is_broken;
 use crate::refdata::RefData;
+use crate::store::{Character, Item};
+use crate::world::World;
+
+/// The inventory slot of the weapon, where the vSRO server's 0x3013 lists it
+/// (24 characters with a weapon, all in slot 6) [V capture, peer vSRO].
+pub(crate) const WEAPON_SLOT: u8 = 6;
 
 /// Hit and parry before the items: 10 plus the level [V original server].
 const HIT_AND_PARRY_BASE: f32 = 10.0;
@@ -46,15 +55,21 @@ pub(crate) struct Values {
     /// Not truncated: the frame truncates it.
     pub phy_attack: (f32, f32),
     /// The physical attack before the weapon's mastery grows it, which a hit
-    /// takes whole and grows by its own skill's ([`crate::damage::hitter`]).
+    /// takes whole and grows by its own skill's (`features/combat/damage.rs`).
     pub phy_base: (f32, f32),
     pub mag_attack: (u32, u32),
-    pub phy_defense: u16,
-    pub mag_defense: u16,
+    /// Not truncated either: a hit on the character takes them whole.
+    pub phy_defense: f32,
+    pub mag_defense: f32,
     pub hit: u16,
     pub parry: u16,
     /// The items' CHR, truncated, which only a hit uses.
     pub critical: u16,
+    /// What only a hit on the character uses: the items' absorption, in
+    /// percent, and the shield's BR. That they add up as the rest does is [S].
+    pub phy_absorption: f32,
+    pub mag_absorption: f32,
+    pub block: i32,
 }
 
 /// What the worn items add up to.
@@ -68,6 +83,9 @@ struct Worn {
     hit: f32,
     parry: f32,
     critical: f32,
+    phy_absorption: f32,
+    mag_absorption: f32,
+    block: f32,
     phy_attack: (f32, f32),
     mag_attack: (f32, f32),
     weapon: Option<Weapon>,
@@ -83,14 +101,14 @@ struct Weapon {
 }
 
 /// The values of a character of `level` with STR and INT `stats`,
-/// `masteries` (id, level) and the worn `equipment` (slot, itemdata ref).
+/// `masteries` (id, level) and the worn `equipment`.
 /// With a weapon, its physical attack, and not its magical one, grows with
 /// the weapon's mastery ([`mastery_factor`]).
 pub(crate) fn of(
     level: u8,
     stats: (u16, u16),
     masteries: &[(u32, u8)],
-    equipment: &[(u8, u32)],
+    equipment: &[Item],
     refdata: &RefData,
 ) -> Values {
     let worn = worn(equipment, refdata);
@@ -116,26 +134,78 @@ pub(crate) fn of(
         phy_attack: (grown(phy.0, factor), grown(phy.1, factor)),
         phy_base: phy,
         mag_attack: (mag.0 as u32, mag.1 as u32),
-        phy_defense: (worn.phy_defense + strength * worn.phy_defense_str / THOUSANDTHS) as u16,
-        mag_defense: (worn.mag_defense + intellect * worn.mag_defense_int / THOUSANDTHS) as u16,
+        phy_defense: worn.phy_defense + strength * worn.phy_defense_str / THOUSANDTHS,
+        mag_defense: worn.mag_defense + intellect * worn.mag_defense_int / THOUSANDTHS,
         hit: (base + worn.hit) as u16,
         parry: (base + worn.parry) as u16,
         critical: worn.critical as u16,
+        phy_absorption: worn.phy_absorption,
+        mag_absorption: worn.mag_absorption,
+        block: worn.block as i32,
     }
 }
 
+/// The character's maximum HP and MP ([`max_hp_or_mp`]).
+pub(crate) fn maxima(c: &Character) -> (u32, u32) {
+    let max = |stat| max_hp_or_mp(c.level, stat);
+    (max(c.strength), max(c.intellect))
+}
+
+/// The character's values (0x303D), which the vSRO server sends after the
+/// entry (388 frames) [V capture, peer vSRO]; without them the original client
+/// shows its HP and MP as 0/0. Attack, defence, hit and parry come from its
+/// level, stats, masteries and items ([`of`]).
+pub(crate) fn packet(c: &Character, refdata: &RefData) -> CharacterStatsUpdate {
+    let (max_hp, max_mp) = maxima(c);
+    let stats = (c.strength, c.intellect);
+    let v = of(c.level, stats, &c.masteries, &c.equipment, refdata);
+    CharacterStatsUpdate {
+        phys_attack_min: v.phy_attack.0 as u32,
+        phys_attack_max: v.phy_attack.1 as u32,
+        mag_attack_min: v.mag_attack.0,
+        mag_attack_max: v.mag_attack.1,
+        phys_defense: v.phy_defense as u16,
+        mag_defense: v.mag_defense as u16,
+        hit_rate: v.hit,
+        parry_rate: v.parry,
+        max_hp,
+        max_mp,
+        strength: c.strength,
+        intelligence: c.intellect,
+    }
+}
+
+/// The weapon `c` holds, `None` for bare hands.
+pub(crate) fn weapon(c: &Character) -> Option<u32> {
+    let mut worn = c.equipment.iter();
+    worn.find(|item| item.slot == WEAPON_SLOT)
+        .map(|item| item.ref_id)
+}
+
+/// The client of the character `uid`, which is in the game, is told its values.
+pub(crate) fn tell(world: &mut World, uid: u32) {
+    let player = world.player(uid).expect("it is in the game");
+    let (session, values) = (player.session, packet(&player.character, world.refdata()));
+    world.send(session, Packet::CharacterStatsUpdate(values));
+}
+
 /// The sums over the items of `equipment`; the one in the weapon's slot is
-/// the weapon. Every item counts here. That the original lets a worn item
-/// not count (read as durability 0 or too high a level [S]) is not modelled;
-/// the mastery would grow the attack even then [V original server].
-fn worn(equipment: &[(u8, u32)], refdata: &RefData) -> Worn {
+/// the weapon. A broken item adds nothing. With a broken weapon STR and INT count
+/// as with bare hands, but its mastery still grows the attack [V capture, peer
+/// vSRO]. That the original lets an item of too high a level not count either is
+/// not modelled [S].
+fn worn(equipment: &[Item], refdata: &RefData) -> Worn {
     let mut worn = Worn::default();
-    for &(slot, ref_id) in equipment {
-        let row = i32::try_from(ref_id)
+    for item in equipment {
+        let row = i32::try_from(item.ref_id)
             .ok()
             .and_then(|id| refdata.items().get(&id));
         let Some(row) = row else { continue };
-        let low = |stat| row.stat_range(stat).map_or(0.0, |(lower, _)| lower);
+        let broken = is_broken(item, refdata);
+        let low = |stat| match row.stat_range(stat) {
+            Some((lower, _)) if !broken => lower,
+            _ => 0.0,
+        };
         worn.phy_defense += low(StatRange::Defense);
         worn.mag_defense += low(StatRange::MagDefense);
         worn.phy_defense_str += low(StatRange::ArmorPhyReinforce);
@@ -143,22 +213,30 @@ fn worn(equipment: &[(u8, u32)], refdata: &RefData) -> Worn {
         worn.hit += low(StatRange::AttackRate);
         worn.parry += low(StatRange::Evasion);
         worn.critical += low(StatRange::Critical);
+        worn.phy_absorption += low(StatRange::PhyAbsorb);
+        worn.mag_absorption += low(StatRange::MagAbsorb);
+        worn.block += low(StatRange::BlockRate);
         worn.phy_attack.0 += low(StatRange::PhyAtkMin);
         worn.phy_attack.1 += low(StatRange::PhyAtkMax);
         worn.mag_attack.0 += low(StatRange::MagAtkMin);
         worn.mag_attack.1 += low(StatRange::MagAtkMax);
-        if slot == WEAPON_SLOT {
-            let percent = |stat| low(stat) / THOUSANDTHS * 100.0;
+        if item.slot == WEAPON_SLOT {
+            let percent = |least, most| {
+                let percent = |stat| low(stat) / THOUSANDTHS * 100.0;
+                (percent(least), percent(most))
+            };
+            let (phy_percent, mag_percent) = if broken {
+                (BARE_PHY_PERCENT, BARE_MAG_PERCENT)
+            } else {
+                (
+                    percent(StatRange::PhyReinforceMin, StatRange::PhyReinforceMax),
+                    percent(StatRange::MagReinforceMin, StatRange::MagReinforceMax),
+                )
+            };
             worn.weapon = Some(Weapon {
                 kind: row.type_ids().map_or(0, |(_, _, _, tid4)| tid4),
-                phy_percent: (
-                    percent(StatRange::PhyReinforceMin),
-                    percent(StatRange::PhyReinforceMax),
-                ),
-                mag_percent: (
-                    percent(StatRange::MagReinforceMin),
-                    percent(StatRange::MagReinforceMax),
-                ),
+                phy_percent,
+                mag_percent,
             });
         }
     }
@@ -202,14 +280,17 @@ pub(crate) fn grown(attack: f32, factor: f64) -> f32 {
 
 /// The percent of an MP cost that a character wearing `equipment` pays: 80
 /// in a full set of garments or robes, 90 of protectors or light armour, 100
-/// otherwise. A full set is the armour slots 0 to 5 all worn, of one TypeID3
-/// [V original server]; the vSRO server took 46, 17 and 28 MP of a
+/// otherwise. A full set is the armour slots 0 to 5 all worn, none of it broken,
+/// of one TypeID3 [V original server]; the vSRO server took 46, 17 and 28 MP of a
 /// protector set's wearer for skills that cost 52, 19 and 32 [V capture,
 /// peer vSRO].
-pub(crate) fn mp_percent(equipment: &[(u8, u32)], refdata: &RefData) -> u32 {
+pub(crate) fn mp_percent(equipment: &[Item], refdata: &RefData) -> u32 {
     let kind = |slot: u8| {
-        let (_, item) = equipment.iter().find(|(s, _)| *s == slot)?;
-        let row = refdata.items().get(&i32::try_from(*item).ok()?)?;
+        let item = equipment.iter().find(|item| item.slot == slot)?;
+        if is_broken(item, refdata) {
+            return None;
+        }
+        let row = refdata.items().get(&i32::try_from(item.ref_id).ok()?)?;
         row.type_ids().map(|(_, _, tid3, _)| tid3)
     };
     let kinds: Option<Vec<u32>> = (0..6).map(kind).collect();
@@ -227,6 +308,15 @@ pub(crate) fn mp_percent(equipment: &[(u8, u32)], refdata: &RefData) -> u32 {
 mod tests {
     use super::*;
 
+    /// One point, so that a wear of 1 breaks any of the items.
+    const DURABILITY: [(usize, &str); 1] = [(63, "1")];
+
+    /// `items` by slot and itemdata ref, as worn.
+    fn wearing(items: &[(u8, u32)]) -> Vec<Item> {
+        let items = items.iter();
+        items.map(|&(slot, id)| Item::one(slot, id)).collect()
+    }
+
     /// An itemdata row of `id` and type `tid`, its `columns` set, 0 elsewhere.
     fn row(id: u32, tid: [u32; 4], columns: &[(usize, &str)]) -> String {
         let mut cells = vec![String::from("0"); 161];
@@ -243,23 +333,27 @@ mod tests {
     /// An armour or shield row: PD, ER, MD, PDStr and MDInt.
     fn armour(id: u32, tid3: u32, [pd, er, md, pd_str, md_int]: [&str; 5]) -> String {
         let columns = [(65, pd), (68, er), (76, md), (82, pd_str), (84, md_int)];
-        row(id, [3, 1, tid3, 1], &columns)
+        row(id, [3, 1, tid3, 1], &[&columns[..], &DURABILITY].concat())
     }
 
     /// Six garments cost 80 % of the MP, six protectors 90 %, six armours
-    /// all of it, and so does a set of two kinds or one short of a piece.
+    /// all of it, and so does a set of two kinds, one short of a piece or one
+    /// with a broken piece.
     #[test]
     fn a_full_light_set_lowers_the_mp_cost() {
         let mut refdata = RefData::default();
         for tid3 in [1, 2, 3] {
-            refdata.add_items(&armour(tid3, tid3, ["0"; 5]));
+            refdata.add_items(&armour(tid3, tid3, ["0"; 5])).unwrap();
         }
-        let set = |item| (0..6).map(|slot| (slot, item)).collect::<Vec<_>>();
-        let pays = |worn: &[(u8, u32)]| mp_percent(worn, &refdata);
+        let set = |item| (0..6).map(|slot| Item::one(slot, item)).collect::<Vec<_>>();
+        let pays = |worn: &[Item]| mp_percent(worn, &refdata);
         assert_eq!((pays(&set(1)), pays(&set(2)), pays(&set(3))), (80, 90, 100));
         let mut mixed = set(2);
-        mixed[5].1 = 1;
+        mixed[5].ref_id = 1;
         assert_eq!((pays(&mixed), pays(&set(2)[1..])), (100, 100));
+        let mut broken = set(1);
+        broken[3].wear = 1;
+        assert_eq!(pays(&broken), 100);
     }
 
     /// A weapon row: HR, PAtk, MAtk, PAStr and MAInt, each the least and the
@@ -272,7 +366,11 @@ mod tests {
     ) -> String {
         let columns = [(113, hr), (95, pa), (97, pa2), (100, ma), (102, ma2)];
         let more = [(105, ps), (107, ps2), (109, mi), (111, mi2)];
-        row(id, [3, 1, 6, tid4], &[&columns[..], &more[..]].concat())
+        row(
+            id,
+            [3, 1, 6, tid4],
+            &[&columns[..], &more[..], &DURABILITY].concat(),
+        )
     }
 
     /// A basic attack's skilldata row: level 1, cast, out of the skill book,
@@ -338,7 +436,7 @@ mod tests {
             weapon(9007, 7, "0", ["60", "60", "0", "0", "0", "0", "0", "0"]),
             weapon(9011, 11, "0", ["60", "60", "0", "0", "0", "0", "0", "0"]),
         ];
-        refdata.add_items(&rows.join("\n"));
+        refdata.add_items(&rows.join("\n")).unwrap();
         let skills = [
             basic(2, "SKILL_CH_SWORD_BASE_01", [2, 3], [257, 0], true),
             basic(8419, "SKILL_EU_SWORD_BASE_01", [7, 255], [513, 0], false),
@@ -357,7 +455,10 @@ mod tests {
     #[test]
     fn hit_parry_and_defence_are_the_vsro_server_s() {
         let refdata = refdata();
-        let four = |v: Values| (v.hit, v.parry, v.phy_defense, v.mag_defense);
+        let four = |v: Values| {
+            let defense = (v.phy_defense as u16, v.mag_defense as u16);
+            (v.hit, v.parry, defense.0, defense.1)
+        };
         let clothes = [
             (0, 791),
             (1, 899),
@@ -369,7 +470,7 @@ mod tests {
             (7, 251),
         ];
         assert_eq!(
-            four(of(1, (20, 20), &[], &clothes, &refdata)),
+            four(of(1, (20, 20), &[], &wearing(&clothes), &refdata)),
             (35, 34, 15, 32)
         );
         let heavy = [
@@ -383,7 +484,7 @@ mod tests {
         ];
         let masteries = [(257, 5), (275, 5)];
         assert_eq!(
-            four(of(5, (36, 24), &masteries, &heavy, &refdata)),
+            four(of(5, (36, 24), &masteries, &wearing(&heavy), &refdata)),
             (39, 38, 19, 21)
         );
     }
@@ -415,12 +516,40 @@ mod tests {
     fn a_weapon_gives_its_attack_and_its_mastery_one_percent_per_level() {
         let refdata = refdata();
         let armed = |masteries: &[(u32, u8)]| {
-            let v = of(10, (20, 20), masteries, &[(6, 3632), (7, 251)], &refdata);
+            let worn = wearing(&[(6, 3632), (7, 251)]);
+            let v = of(10, (20, 20), masteries, &worn, &refdata);
             (whole(v.phy_attack), v.mag_attack, v.hit)
         };
         assert_eq!(armed(&[]), ((21, 23), (35, 39), 44));
         assert_eq!(armed(&[(257, 5), (259, 9)]), ((22, 23), (35, 39), 44));
         assert_eq!(armed(&[(259, 9)]), ((21, 23), (35, 39), 44));
+    }
+
+    /// A blade broke in the hand of a character of the vSRO server at level 9,
+    /// with STR and INT 49 and 28 and Bicheon on 7 (`admin4/0x303d.log`,
+    /// 2026-08-19T13:54:14): its hit fell from 43 to 19, defence and parry
+    /// stayed, and of bare hands' attack the least physical, 16, still had the 7 %
+    /// of the mastery. The original confuses two of the shares of STR and INT
+    /// there, 34.2 and 49.0 %; this server does not.
+    #[test]
+    fn a_broken_weapon_counts_as_bare_hands_with_its_mastery() {
+        let refdata = refdata();
+        let mut worn = wearing(&[(6, 107), (7, 251)]);
+        let values = |worn: &[Item]| of(9, (49, 28), &[(257, 7)], worn, &refdata);
+        let whole_blade = values(&worn);
+        worn[0].wear = 1;
+        let broken = values(&worn);
+        assert_eq!((whole_blade.hit, broken.hit), (43, 19));
+        let attack = (whole(broken.phy_attack), broken.mag_attack);
+        assert_eq!(attack, ((16, 17), (13, 15)));
+        let others = |v: &Values| (v.parry, whole((v.phy_defense, v.mag_defense)), v.block);
+        assert_eq!(others(&broken), others(&whole_blade));
+        worn[1].wear = 1;
+        assert_eq!(
+            others(&values(&worn)),
+            (19, (0, 0), 0),
+            "nor a broken shield"
+        );
     }
 
     /// The made-up weapons of 60, so that the mastery's growth shows alone:
@@ -431,7 +560,8 @@ mod tests {
     fn the_basic_attack_decides_which_mastery_grows_the_attack() {
         let refdata = refdata();
         let phy = |weapon, masteries: &[(u32, u8)]| {
-            whole(of(10, (20, 20), masteries, &[(6, weapon)], &refdata).phy_attack)
+            let worn = wearing(&[(6, weapon)]);
+            whole(of(10, (20, 20), masteries, &worn, &refdata).phy_attack)
         };
         assert_eq!(phy(9002, &[(257, 5)]), (63, 63));
         assert_eq!(phy(9007, &[(513, 5)]), (60, 60));
@@ -453,20 +583,21 @@ mod tests {
             (4, "ITEM_CH_M_HEAVY_01_LA_A_DEF"),
             (5, "ITEM_CH_M_HEAVY_01_FA_A_DEF"),
         ];
-        let equipment: Vec<(u8, u32)> = worn
+        let equipment: Vec<Item> = worn
             .iter()
-            .map(|&(slot, code)| (slot, refdata.item_named(code).unwrap()))
+            .map(|&(slot, code)| Item::one(slot, refdata.item_named(code).unwrap()))
             .collect();
         let v = of(10, (20, 20), &[(257, 5)], &equipment, &refdata);
-        let rest = (v.mag_attack, v.phy_defense, v.mag_defense, v.hit, v.parry);
+        let defense = whole((v.phy_defense, v.mag_defense));
         assert_eq!(
-            (whole(v.phy_attack), rest, v.critical),
-            ((22, 23), ((35, 39), 11, 16, 44, 33), 3)
+            (whole(v.phy_attack), v.mag_attack, defense),
+            ((22, 23), (35, 39), (11, 16))
         );
+        assert_eq!((v.hit, v.parry, v.critical), (44, 33, 3));
     }
 
-    /// The attack as the frame carries it.
-    fn whole((least, most): (f32, f32)) -> (u32, u32) {
-        (least as u32, most as u32)
+    /// A pair of values as the frame carries them.
+    fn whole((a, b): (f32, f32)) -> (u32, u32) {
+        (a as u32, b as u32)
     }
 }

@@ -4,45 +4,42 @@
 //! judges them strictly (`packets::judge`); the [`world`] turns the requests it
 //! accepts into answers, as the single writer of all game state; and every
 //! session drains its answers from a bounded queue ([`outbox`]), so a peer
-//! that cannot keep up is cut off instead of buffered without end. What the
-//! server does with each client opcode is one table ([`registry`]). Tests
-//! drive the same world in-process, without sockets, one step at a time
-//! ([`tick`]).
+//! that cannot keep up is cut off instead of buffered without end. A module
+//! registers the client's requests it acts on with the [`registrar`], and
+//! [`features`] lists the modules. Tests drive the same world in-process,
+//! without sockets, one step at a time ([`tick`]).
 
-mod bag;
-pub mod buff;
-mod chat;
+mod casting;
 pub mod clock;
-pub mod combat;
-mod consignment;
-mod damage;
-pub mod death;
-pub mod gate;
+mod durability;
+mod features;
+mod filter;
 pub mod gateway;
-pub mod ground;
-mod join;
-mod lobby;
-mod logout;
+mod held;
 pub mod monster;
-mod movement;
-pub mod npc;
+pub mod nest;
+pub mod original;
 pub mod outbox;
+pub mod persist;
 pub mod pg_store;
-pub mod progress;
-mod recovery;
+pub mod placed;
+mod question;
 pub mod refdata;
-pub mod registry;
-mod reward;
+mod registrar;
 pub mod runtime;
-mod scroll;
-mod shop;
+mod shown;
 mod sight;
-mod skills;
-mod storage;
 pub mod store;
-pub mod teleport;
 pub mod tick;
 pub mod transport;
 mod values;
+pub mod walk;
 pub mod wirelog;
 pub mod world;
+
+/// What the program needs of the features for its database, its admin commands
+/// and fixtures.
+pub use features::combat::api::kill;
+pub use features::migrations;
+pub use features::progress::api::grant_exp;
+pub use features::travel::api::start_teleport;

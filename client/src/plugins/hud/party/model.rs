@@ -434,7 +434,7 @@ mod tests {
     /// is close enough to have a real reading.
     #[test]
     fn vitals_prefer_the_wire_unless_smoothing_has_something_better() {
-        let member = core(1, "Alice", 25000); // hp_mp 0x5A -> 100 % / 50 %
+        let member = core(1, "Alice", 25000); // hp_mp 0x5B -> 100 % / 50 %
         assert_eq!(member_vitals(&member, None, false), (1.0, 0.5));
         // smoothing with nothing nearby falls back rather than inventing
         assert_eq!(member_vitals(&member, None, true), (1.0, 0.5));

@@ -17,6 +17,31 @@ pub const STEP: Duration = Duration::from_nanos(1_000_000_000 / STEPS_PER_SECOND
 /// The AI and movement timer, in steps: 300 ms.
 pub const AI_STEPS: u64 = 9;
 
+/// The stages of a step, in the order they run. The order is a contract: what
+/// one stage changes, the later ones of the same step see (ADR 0015).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Characters and monsters walk on.
+    Movement,
+    /// Swings and casts land, buffs run out.
+    Combat,
+    /// What a fight leads to and time brings: items fall, are picked up and
+    /// go, bodies go, monsters come back.
+    World,
+    /// What a character waits for: its scroll, its recovery, its logout, the
+    /// answer to its question, news of its party.
+    Timers,
+    /// Monsters decide, every [`AI_STEPS`].
+    Ai,
+    /// Sessions that took too long, as for their login, are closed.
+    Deadlines,
+}
+
+/// How many steps `ms` lasts, rounded up.
+pub(crate) fn steps(ms: u32) -> u64 {
+    (u64::from(ms) * STEPS_PER_SECOND).div_ceil(1000)
+}
+
 /// True on the steps a timer of `period` steps fires (step 0 included).
 pub fn fires(step: u64, period: u64) -> bool {
     step.is_multiple_of(period)

@@ -11,29 +11,26 @@
 //! window is a protocol act (0x7084) rather than a UI hide.
 //!
 //! Staging our own items and gold is not an exchange opcode at all: it rides
-//! 0x7034/0xB034 sub-ops 4/5/13, which `InventoryOperationRequest` does not
-//! model yet (#36). Until it does, [`ExchangeSession::own_items`] stays empty
-//! and the own pane renders as empty vanilla slots — the partner mirror, the
-//! lock and the exit path are unaffected.
+//! 0x7034/0xB034 sub-ops 4/5/13, which nothing here sends yet (#36). Until
+//! then [`ExchangeSession::own_items`] stays empty and the own pane renders as
+//! empty vanilla slots — the partner mirror, the lock and the exit path are
+//! unaffected.
 //!
-//! Wire layouts: `docs/net-exchange-0x3085.md`. Lifecycle + xBot citations:
+//! Wire layouts: `packets::agent::exchange`. Lifecycle + xBot citations:
 //! `docs/re/systems/exchange.md`. Window layout: `docs/re/ui/exchange-window.md`.
 
 use bevy::prelude::*;
 
 use packets::agent::character_data::InventoryItem;
-use packets::agent::ingame::{ExchangeInviteRequest, ExchangeInviteResponse};
+use packets::agent::ingame::ExchangeInviteResponse;
 
 use packets::agent::exchange::{
-    ExchangeApproveRequest, ExchangeApproveResponse, ExchangeCanceled, ExchangeCompleted,
-    ExchangeConfirmRequest, ExchangeConfirmResponse, ExchangeExitRequest, ExchangeExitResponse,
-    ExchangeGoldUpdate, ExchangeItemsUpdate, ExchangePlayerConfirmed, ExchangeStarted,
+    ExchangeApproveResponse, ExchangeCanceled, ExchangeCompleted, ExchangeConfirmResponse,
+    ExchangeExitResponse, ExchangeGoldUpdate, ExchangeItemsUpdate, ExchangePlayerConfirmed,
+    ExchangeStarted,
 };
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::ClientItemData;
@@ -74,7 +71,7 @@ pub struct ExchangeSession {
     /// pane rather than diffing it.
     pub partner_items: Vec<InventoryItem>,
     pub partner_gold: u64,
-    /// Our staged offer. Stays empty until 0x7034 sub-ops 4/5/13 exist (#36).
+    /// Our staged offer. Stays empty until we send 0x7034 sub-ops 4/5/13 (#36).
     pub own_items: Vec<InventoryItem>,
     pub own_gold: u64,
     /// We sent 0x7082 and the server acked it: our offer is locked.
@@ -154,14 +151,11 @@ pub fn on_partner_items(
             warn!("exchange: 0x308C with no open trade — ignored");
             continue;
         };
-        // The original's parser early-returns for our own uid, so a 0x308C on
-        // the wire always describes the peer. Whether a self-targeted one
-        // exists at all is [U] (docs/net-exchange-0x3085.md, 0x308C): rather
-        // than guess its shape, refuse anything that is not the partner.
+        // The server also sends us the list of our own side, in the form
+        // `ExchangeItemsUpdate::own_items` reads; the original skips it.
         if msg.player_unique_id != session.partner_unique_id {
-            warn!(
-                "exchange: 0x308C for {} but the trade partner is {} — ignored; \
-                 capture packet_dump/0x308C.log if this is a self-targeted update",
+            debug!(
+                "exchange: 0x308C for {}, not for the partner {}",
                 msg.player_unique_id, session.partner_unique_id
             );
             continue;
@@ -268,9 +262,8 @@ pub fn on_approve_response(
     }
 }
 
-/// 0x3087 — the trade went through. The client applies the transfer locally:
-/// the partner's staged records land in our first free bag slots and our own
-/// staged records leave the bag (`InfoManager.cs:967-1001`).
+/// 0x3087 — the trade went through. The client applies the transfer locally
+/// ([`settle`]).
 ///
 /// Gold is deliberately **not** touched here. The server sends the
 /// authoritative new total separately (0x304E), and applying the staged
@@ -292,22 +285,31 @@ pub fn on_exchange_completed(
             session.own_items.len()
         );
         for mut inventory in inventories.iter_mut() {
-            for slot in session.own_items.iter().map(|item| item.slot) {
-                if let Some(entry) = inventory.slots.get_mut(slot as usize) {
-                    *entry = None;
-                }
-            }
-            for item in session.partner_items.iter() {
-                let Some(free) = first_free_bag_slot(&inventory) else {
-                    warn!("exchange: no free bag slot for a traded item — relog to resync");
-                    break;
-                };
-                let mut item = item.clone();
-                item.slot = free;
-                inventory.gain_item(item);
+            if !settle(&mut inventory, &session) {
+                warn!("exchange: no free bag slot for a traded item — relog to resync");
             }
         }
     }
+}
+
+/// Our own staged records leave the bag and the partner's land in its free
+/// slots (`InfoManager.cs:967-1001`), first come, first slot. Free is what was
+/// free before the trade: the slots ours leave stay empty. The vSRO server
+/// placed the items of both traders of 2026-08-20 so (their 0x3013 before and
+/// after) `[V capture, peer vSRO]`. Whether every item had room.
+fn settle(inventory: &mut Inventory, session: &ExchangeSession) -> bool {
+    let free: Vec<u8> = (BAG_FIRST_SLOT..inventory.size())
+        .filter(|slot| inventory.get(*slot).is_none())
+        .collect();
+    for item in &session.own_items {
+        inventory.take_slot(item.slot);
+    }
+    for (item, slot) in session.partner_items.iter().zip(&free) {
+        let mut item = item.clone();
+        item.slot = *slot;
+        inventory.gain_item(item);
+    }
+    session.partner_items.len() <= free.len()
 }
 
 /// 0x3088 — the trade was called off by the peer or the server.
@@ -343,32 +345,6 @@ pub fn on_exit_response(
     }
 }
 
-/// First free bag slot (equipment slots are below [`BAG_FIRST_SLOT`]).
-fn first_free_bag_slot(inventory: &Inventory) -> Option<u8> {
-    (BAG_FIRST_SLOT..inventory.size()).find(|slot| inventory.get(*slot).is_none())
-}
-
-/// Send one of the empty-bodied exchange requests.
-fn send(conn: &Query<&SilkroadConnection, With<AgentConnection>>, packet: Packet, what: &str) {
-    let Ok(conn) = conn.single() else {
-        return;
-    };
-    if let Err(e) = conn.get_sender().send(packet.into()) {
-        error!("network: failed to send exchange {what}: {}", e.0);
-    }
-}
-
-/// 0x7081 — ask `unique_id` to trade. The server raises the 0x3080 petition on
-/// them; we hear back only with 0xB081 — its error at once, or the open trade
-/// once they accept — so nothing is predicted here.
-pub fn send_invite(conn: &Query<&SilkroadConnection, With<AgentConnection>>, unique_id: u32) {
-    send(
-        conn,
-        Packet::from(ExchangeInviteRequest { unique_id }),
-        "invite",
-    );
-}
-
 /// 0xB081 — the inviter's side of our own 0x7081.
 ///
 /// `Accepted` opens the trade: a vSRO server sends the inviter no 0x3085 (see
@@ -397,22 +373,6 @@ pub fn on_invite_response(
             }
         }
     }
-}
-
-/// 0x7082 — lock our offer.
-pub fn send_confirm(conn: &Query<&SilkroadConnection, With<AgentConnection>>) {
-    send(conn, Packet::from(ExchangeConfirmRequest), "confirm");
-}
-
-/// 0x7083 — approve the trade.
-pub fn send_approve(conn: &Query<&SilkroadConnection, With<AgentConnection>>) {
-    send(conn, Packet::from(ExchangeApproveRequest), "approve");
-}
-
-/// 0x7084 — back out. Closing the window is a protocol act: the session is
-/// cleared by the 0xB084 ack, never here.
-pub fn send_exit(conn: &Query<&SilkroadConnection, With<AgentConnection>>) {
-    send(conn, Packet::from(ExchangeExitRequest), "exit");
 }
 
 #[cfg(test)]
@@ -500,9 +460,9 @@ mod test {
         assert!(!session.can_approve(), "approve is sent once");
     }
 
-    /// 0x3087 moves the partner's records into our first free BAG slots —
-    /// never over the equipment slots below `BAG_FIRST_SLOT` — and clears the
-    /// slots our own staged records came from.
+    /// 0x3087 moves the partner's records into the BAG slots that were free
+    /// before the trade — never over the equipment slots below
+    /// `BAG_FIRST_SLOT`, nor into the slot our own staged record leaves.
     #[test]
     fn completion_lands_partner_items_in_free_bag_slots() {
         let mut inventory = Inventory {
@@ -519,25 +479,15 @@ mod test {
             ..default()
         };
 
-        // mirrors on_exchange_completed's body
-        for slot in session.own_items.iter().map(|i| i.slot) {
-            inventory.slots[slot as usize] = None;
-        }
-        for item in session.partner_items.iter() {
-            let free = first_free_bag_slot(&inventory).expect("a free slot");
-            let mut item = item.clone();
-            item.slot = free;
-            inventory.gain_item(item);
-        }
+        assert!(settle(&mut inventory, &session), "both items have room");
 
+        let bag: Vec<_> = (BAG_FIRST_SLOT..inventory.size())
+            .map(|slot| inventory.get(slot).map(|item| item.ref_id))
+            .collect();
         assert_eq!(
-            inventory.get(BAG_FIRST_SLOT).map(|i| i.ref_id),
-            Some(222),
-            "the freed slot is refilled before later ones"
-        );
-        assert_eq!(
-            inventory.get(BAG_FIRST_SLOT + 1).map(|i| i.ref_id),
-            Some(333)
+            bag,
+            [None, Some(222), Some(333)],
+            "the slot our item left stays empty"
         );
         assert!(
             (0..BAG_FIRST_SLOT).all(|slot| inventory.get(slot).is_none()),

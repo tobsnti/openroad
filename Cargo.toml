@@ -7,6 +7,7 @@ members = [
     "sro_macro_derive",
     "packets",
     "tools",
+    "tools/shard_export",
     "bevy_pk2"
 , "launcher", "server", "sro_formats", "sro_net", "sro_textdata", "xtask"]
 

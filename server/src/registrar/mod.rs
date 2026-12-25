@@ -1,0 +1,545 @@
+//! What a module adds to the world: the client requests it acts on, what it
+//! keeps and what it does with time (ADR 0015).
+//!
+//! Idea: a handler takes its request as a type, and the type stands for the
+//! opcode ([`C2s`]). So no handler gets the body of another packet, and a
+//! packet that only servers send cannot have one. The registrar reads the
+//! body strictly, checks the session's phase and calls the handler. What the
+//! client is owed in return is the handler's signature, with a method for
+//! each: [`Registrar::handle`], [`Registrar::handle_silent`] and
+//! [`Registrar::handle_locked`]. Where several modules share an opcode, each
+//! takes its own sub-kinds of it ([`Registrar::handle_sub`]).
+//!
+//! Each module registers its own, and [`crate::features`] lists the modules
+//! (`docs/server-features.md` shows how).
+
+mod phases;
+mod state;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+
+use bytes::Bytes;
+use packets::agent::entity_spawn::SpawnedEntity;
+use packets::identity;
+use packets::judge::{decode_exact, decode_exact_as};
+use packets::{C2s, Packet, S2c, SubKind};
+
+pub use phases::Phases;
+pub(crate) use state::States;
+
+use crate::filter::{Answer, Filter};
+use crate::persist::rows::Rows;
+use crate::persist::{Migrations, Persist};
+use crate::store::{Character, Store};
+use crate::tick::Stage;
+use crate::world::{reason_of, Reason, SessionId, World};
+
+/// A body a handler can take: it can be read strictly ([`decode_exact_as`]).
+pub trait Body: Clone + TryFrom<Bytes> + Into<Bytes> + 'static {}
+
+impl<P: Clone + TryFrom<Bytes> + Into<Bytes> + 'static> Body for P {}
+
+/// What the modules registered. Two handlers for one request are a mistake in
+/// the wiring and panic when the server starts, as two states of one type do.
+#[derive(Default)]
+pub struct Registrar {
+    /// By opcode, and by sub-kind where the modules share the opcode.
+    handlers: BTreeMap<(u16, Option<u8>), Box<Run>>,
+    timers: Vec<(Stage, Timer)>,
+    starts: Vec<fn(&mut World)>,
+    enters: Vec<Hook>,
+    leaves: Vec<Hook>,
+    interrupts: Vec<Hook>,
+    hurts: Vec<fn(&mut World, u32, u32, u32)>,
+    kills: Vec<fn(&mut World, u32, u32)>,
+    keeps: Vec<fn(&World, u32) -> bool>,
+    erases: Vec<fn(&mut World, &Character)>,
+    states: Vec<Load>,
+    /// Of the states that outlive the process.
+    changed: Vec<Changed>,
+    migrations: Vec<Migrations>,
+    filter: Filter,
+    dimensions: Vec<(&'static str, Dimension)>,
+    refusals: BTreeMap<u16, Refusal>,
+    /// By the channel's number on the wire.
+    channels: BTreeMap<u8, Channel>,
+    looks: Vec<Look>,
+}
+
+type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
+type Load = fn(&mut States, &dyn Store) -> Result<(), String>;
+type Changed = fn(&mut States, &mut Rows, &mut Rows);
+type Timer = fn(&mut World);
+type Hook = fn(&mut World, u32);
+type Dimension = fn(&World, u32) -> u8;
+type Refusal = fn(&World, u32) -> Packet;
+type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
+type Look = fn(&World, u32, &mut SpawnedEntity);
+
+/// What is left to do for a frame once its handler ran.
+pub(crate) struct Outcome {
+    /// The one answer a locked request gets.
+    pub answer: Option<Packet>,
+    /// Why the frame was not acted on.
+    pub rejected: Option<Reason>,
+}
+
+impl Registrar {
+    /// A request the handler answers with any number of frames, or does not act
+    /// on for a [`Reason`], which is reported but not told the client.
+    pub fn handle<P: C2s + Body>(
+        &mut self,
+        handler: fn(&mut World, SessionId, P) -> Result<(), Reason>,
+        phases: Phases,
+    ) {
+        self.add(P::OP, None, answering(handler, Gate::of::<P>(phases)));
+    }
+
+    /// [`Registrar::handle`] for one sub-kind of a request that several modules
+    /// share, as buying is one of 0x7034. A sub-kind nobody handles is reported
+    /// like an opcode nobody handles.
+    pub fn handle_sub<P: SubKind + Body>(
+        &mut self,
+        handler: impl Fn(&mut World, SessionId, P) -> Result<(), Reason> + Send + Sync + 'static,
+        phases: Phases,
+    ) {
+        let gate = Gate::of::<P::Whole>(phases);
+        self.add(P::Whole::OP, Some(P::KIND), answering(handler, gate));
+    }
+
+    /// A request the client expects no answer to.
+    pub fn handle_silent<P: C2s + Body>(
+        &mut self,
+        handler: fn(&mut World, SessionId, P),
+        phases: Phases,
+    ) {
+        let gate = Gate::of::<P>(phases);
+        self.add(P::OP, None, move |world, session, body| {
+            let request = gate.read(world, session, body);
+            let handled = request.map(|request| handler(world, session, request));
+            Outcome {
+                answer: None,
+                rejected: handled.err(),
+            }
+        });
+    }
+
+    /// A request that locks its group in the original client until the answer
+    /// arrives: talking to an NPC (0x7046) and leaving a stall (0x70B5)
+    /// [V original handler]. The handler returns the answer, so there is
+    /// exactly one; when it is not called, the answer is `refusal`.
+    pub fn handle_locked<P: C2s + Body, A: S2c + Into<Packet> + 'static>(
+        &mut self,
+        handler: fn(&mut World, SessionId, P) -> A,
+        refusal: fn() -> A,
+        phases: Phases,
+    ) {
+        let gate = Gate::of::<P>(phases);
+        self.add(P::OP, None, move |world, session, body| {
+            let request = gate.read(world, session, body);
+            let (answer, rejected) = match request {
+                Ok(request) => (handler(world, session, request), None),
+                Err(reason) => (refusal(), Some(reason)),
+            };
+            Outcome {
+                answer: Some(answer.into()),
+                rejected,
+            }
+        });
+    }
+
+    /// What the module has to remember, empty at first. Its handlers and timers
+    /// reach it with [`World::state`] and [`World::state_mut`].
+    pub fn state<S: Default + Send + 'static>(&mut self) {
+        self.states.push(|states, _| {
+            states.add(S::default());
+            Ok(())
+        });
+    }
+
+    /// As [`Registrar::state`], for what outlives the process: it is read from
+    /// the store when the server starts, and what an action changes of it is
+    /// written with the rest of the action ([`crate::persist`]). `steps` make
+    /// its tables ([`Migrations`]), which are the module's alone. The database
+    /// knows them by `owner`, so that name has to stay.
+    pub fn persist<S: Persist + Send + 'static>(
+        &mut self,
+        owner: &'static str,
+        steps: &'static [&'static str],
+    ) {
+        self.states.push(|states, store| {
+            states.add(S::load(store)?);
+            Ok(())
+        });
+        self.changed.push(|states, before, after| {
+            states.get_mut::<S>().changed(before, after);
+        });
+        self.migrations.push(Migrations { owner, steps });
+    }
+
+    /// Calls `timer` on every step, at `stage`. No order is promised between
+    /// the timers of one stage.
+    pub fn timer(&mut self, stage: Stage, timer: fn(&mut World)) {
+        self.timers.push((stage, timer));
+    }
+
+    /// A dimension of a character's state that `server/data/msgfilter.tsv` has
+    /// rules for: `value` gives the original's number for what the module
+    /// keeps. Several modules may give the same dimension, as each occupation
+    /// of a character is another module's; one with nothing to say gives a
+    /// value that no rule names.
+    pub fn dimension(&mut self, name: &'static str, value: fn(&World, u32) -> u8) {
+        assert!(self.filter.knows(name), "msgfilter.tsv has no `{name}`");
+        self.dimensions.push((name, value));
+    }
+
+    /// What the client is told when the state of its character forbids the
+    /// request, where `msgfilter_antwort.tsv` leaves it to the `module`.
+    pub fn refusal<P: C2s>(&mut self, refusal: fn(&World, u32) -> Packet) {
+        self.refusals.insert(P::OP, refusal);
+    }
+
+    /// The chat channel `kind` ([`packets::agent::chat::chat_type`]): `hearers`
+    /// gives the sessions that hear a line of the character `uid`, its own among
+    /// them, or the code its client is told when it may not speak there.
+    pub fn channel(
+        &mut self,
+        kind: u8,
+        hearers: fn(&World, uid: u32) -> Result<Vec<SessionId>, u16>,
+    ) {
+        let other = self.channels.insert(kind, hearers);
+        assert!(other.is_none(), "chat channel {kind} has two modules");
+    }
+
+    /// Calls `look` when the character `uid` comes into the sight of a client, to
+    /// fill in what the module knows of it, such as a guild or a stall. The
+    /// record (0x3015) has by then what every character has. No order is
+    /// promised, so each module fills in fields of its own. A client that sees
+    /// the character already hears of a change from the module's packets.
+    pub fn look(&mut self, look: fn(&World, uid: u32, &mut SpawnedEntity)) {
+        self.looks.push(look);
+    }
+
+    /// Calls `hook` once, when the world has its NPCs and gate buildings and
+    /// nobody is in it yet.
+    pub fn on_start(&mut self, hook: fn(&mut World)) {
+        self.starts.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that comes into the game,
+    /// at its login and after every teleport. Its client has loaded the world
+    /// (0x3012), was sent its values and what stands around it, and gets what
+    /// the hook sends. No order is promised between the hooks.
+    pub fn on_enter(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.enters.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that leaves the world,
+    /// while [`World::player`] still has it. There are two ways to leave, and
+    /// [`World::session_of`] tells them apart:
+    /// - For another place, a teleport: it is the character's session. Its
+    ///   client still gets what the hook sends, ahead of the 0x34B5. The
+    ///   character comes back under another unique id and keeps its `id`.
+    /// - For good, when its session ends by a disconnect, a logout or an
+    ///   overflow: it is `None`, and nothing reaches the client any more. What
+    ///   the hook changes of the character is stored with it.
+    ///
+    /// A session can also end while its character is on its way into the game,
+    /// so a hook may get a unique id that never was in the game, or one that
+    /// left for another place before.
+    pub fn on_leave(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.leaves.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that stays in the world
+    /// but has to drop what it is at with others: it dies, or its client asks
+    /// to log out.
+    pub fn on_interrupt(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.interrupts.push(hook);
+    }
+
+    /// Calls `hook` with the unique ids of a character and of the monster its
+    /// attack hurt but did not kill, and the damage. Who sees them was told of
+    /// the hits.
+    pub fn on_hurt(&mut self, hook: fn(&mut World, by: u32, monster: u32, damage: u32)) {
+        self.hurts.push(hook);
+    }
+
+    /// Calls `hook` with the unique ids of a character and of the monster that
+    /// its last hit killed. The monster is still in the world, with whom it was
+    /// hurt by, and who sees it was told that it died. No order is promised
+    /// between the hooks.
+    pub fn on_kill(&mut self, hook: fn(&mut World, killer: u32, monster: u32)) {
+        self.kills.push(hook);
+    }
+
+    /// Keeps the lobby from deleting a character for as long as `needed` is true
+    /// for its id in the store: its guild would have no master. Of several
+    /// modules one is enough.
+    pub fn keep(&mut self, needed: fn(&World, character: u32) -> bool) {
+        self.keeps.push(needed);
+    }
+
+    /// Calls `hook` with a character that is gone for good after this action.
+    /// Its account is not connected. The rows that a module keeps of it have to
+    /// go now: with one that is left, the store refuses the change set.
+    pub fn on_erase(&mut self, hook: fn(&mut World, &Character)) {
+        self.erases.push(hook);
+    }
+
+    fn add(
+        &mut self,
+        opcode: u16,
+        kind: Option<u8>,
+        run: impl Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync + 'static,
+    ) {
+        let clash = |(op, other): &(u16, Option<u8>)| {
+            *op == opcode && (kind.is_none() || other.is_none() || *other == kind)
+        };
+        assert!(
+            !self.handlers.keys().any(clash),
+            "{opcode:#06X} has two handlers (sub-kind {kind:?})"
+        );
+        self.handlers.insert((opcode, kind), Box::new(run));
+    }
+
+    /// The state of every module, as a new world on `store` starts with it.
+    pub(crate) fn states(&self, store: &dyn Store) -> Result<States, String> {
+        let mut states = States::default();
+        for load in &self.states {
+            load(&mut states, store)?;
+        }
+        Ok(states)
+    }
+
+    /// Adds the rows of what the action that ends here touched of the modules'
+    /// states, as they were before it and as they are now.
+    pub(crate) fn changed(&self, states: &mut States, (before, after): (&mut Rows, &mut Rows)) {
+        for changed in &self.changed {
+            changed(states, before, after);
+        }
+    }
+
+    pub(crate) fn migrations(self) -> Vec<Migrations> {
+        self.migrations
+    }
+
+    /// Acts on one frame of `session`.
+    pub(crate) fn run(
+        &self,
+        world: &mut World,
+        session: SessionId,
+        opcode: u16,
+        body: &[u8],
+    ) -> Outcome {
+        let mut outcome = self.handle_frame(world, session, opcode, body);
+        if outcome.rejected == Some(Reason::Forbidden) {
+            let told = match self.filter.answer(opcode) {
+                Some(Answer::Packet(packet)) => Some(Packet::clone(packet)),
+                Some(Answer::Module) => world.uid(session).ok().and_then(|uid| {
+                    let refusal = self.refusals.get(&opcode)?;
+                    Some(refusal(world, uid))
+                }),
+                Some(Answer::Pass) | None => None,
+            };
+            outcome.answer = told.or(outcome.answer);
+        }
+        outcome
+    }
+
+    fn handle_frame(
+        &self,
+        world: &mut World,
+        session: SessionId,
+        opcode: u16,
+        body: &[u8],
+    ) -> Outcome {
+        if let Some(run) = self.handlers.get(&(opcode, None)) {
+            return run(world, session, body);
+        }
+        if let Some((kind, rest)) = body.split_first() {
+            if let Some(run) = self.handlers.get(&(opcode, Some(*kind))) {
+                return run(world, session, rest);
+            }
+        }
+        // Read all the same: the report tells what the server does not handle
+        // from what it does not know.
+        let read = decode_exact(opcode, body);
+        Outcome {
+            answer: None,
+            rejected: Some(read.map_or_else(reason_of, |_| Reason::NotHandled)),
+        }
+    }
+}
+
+/// What the world asks of the modules and tells them. A new hook needs its field,
+/// its method of the registrar and its function here, and no other file.
+impl World {
+    /// Tells the modules that the world has its NPCs and gate buildings
+    /// ([`Registrar::on_start`]).
+    pub(crate) fn started(&mut self) {
+        for hook in &self.registrar().starts {
+            hook(self);
+        }
+    }
+
+    /// Tells the modules that the character `uid` has come into the game
+    /// ([`Registrar::on_enter`]).
+    pub(crate) fn entered(&mut self, uid: u32) {
+        for hook in &self.registrar().enters {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` leaves the world, before it
+    /// does ([`Registrar::on_leave`]).
+    pub(crate) fn leave(&mut self, uid: u32) {
+        for hook in &self.registrar().leaves {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` has to drop what it is at
+    /// ([`Registrar::on_interrupt`]).
+    pub(crate) fn interrupt(&mut self, uid: u32) {
+        for hook in &self.registrar().interrupts {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `by` took `damage` off `monster`,
+    /// which lives on ([`Registrar::on_hurt`]).
+    pub(crate) fn hurt(&mut self, by: u32, monster: u32, damage: u32) {
+        for hook in &self.registrar().hurts {
+            hook(self, by, monster, damage);
+        }
+    }
+
+    /// Tells the modules that the last hit of the character `killer` killed
+    /// `monster` ([`Registrar::on_kill`]).
+    pub(crate) fn killed(&mut self, killer: u32, monster: u32) {
+        for hook in &self.registrar().kills {
+            hook(self, killer, monster);
+        }
+    }
+
+    /// Whether a module needs the character with this id in the store, so that it
+    /// must not be deleted ([`Registrar::keep`]). For the lobby.
+    pub(crate) fn is_needed(&self, character: u32) -> bool {
+        let registrar = self.registrar();
+        let mut keeps = registrar.keeps.iter();
+        keeps.any(|needed| needed(self, character))
+    }
+
+    /// Tells the modules that `character` is gone for good
+    /// ([`Registrar::on_erase`]).
+    pub(crate) fn erased(&mut self, character: &Character) {
+        for hook in &self.registrar().erases {
+            hook(self, character);
+        }
+    }
+
+    pub(crate) fn run_timers(&mut self, stage: Stage) {
+        let registrar = self.registrar();
+        for (_, timer) in registrar.timers.iter().filter(|(at, _)| *at == stage) {
+            timer(self);
+        }
+    }
+
+    /// Whether the state of the character `uid` forbids its client the request
+    /// `opcode` ([`crate::filter`]): one dimension that refuses it is enough.
+    pub(crate) fn forbids(&self, uid: u32, opcode: u16) -> bool {
+        let registrar = self.registrar();
+        let refuses = |(name, value): &(&'static str, Dimension)| {
+            registrar.filter.refuses(name, value(self, uid), opcode)
+        };
+        registrar.dimensions.iter().any(refuses)
+    }
+
+    /// Who hears the character `uid` in the chat channel `kind`, or the code
+    /// for its client; `None` for a channel no module has
+    /// ([`Registrar::channel`]). For the chat.
+    pub(crate) fn hearers(&self, kind: u8, uid: u32) -> Option<Result<Vec<SessionId>, u16>> {
+        Some(self.registrar().channels.get(&kind)?(self, uid))
+    }
+
+    /// What the character `uid` is busy with: the `occupation` of
+    /// `server/data/msgfilter.tsv` that a module gives it, 0 for none.
+    pub fn occupation(&self, uid: u32) -> u8 {
+        self.dimension("occupation", uid)
+    }
+
+    /// The state the body of the character `uid` is in, such as untouchable:
+    /// the `body` that a module gives it, 0 for none. For the sight, which shows
+    /// it, and for what follows from it.
+    pub fn body_state(&self, uid: u32) -> u8 {
+        self.dimension("body", uid)
+    }
+
+    /// What the modules give the character `uid` for a dimension of which it has
+    /// one value at a time, 0 for none.
+    fn dimension(&self, name: &str, uid: u32) -> u8 {
+        let registrar = self.registrar();
+        let dimensions = registrar.dimensions.iter();
+        let given = dimensions.filter(|(of, _)| *of == name);
+        let mut values = given.map(|(_, value)| value(self, uid));
+        values.find(|value| *value != 0).unwrap_or(0)
+    }
+
+    /// Lets the modules fill in what they know of the character `uid` in the
+    /// record others are shown of it ([`Registrar::look`]). For the sight.
+    pub(crate) fn complete_look(&self, uid: u32, shown: &mut SpawnedEntity) {
+        for look in &self.registrar().looks {
+            look(self, uid, shown);
+        }
+    }
+}
+
+fn answering<P: Body>(
+    handler: impl Fn(&mut World, SessionId, P) -> Result<(), Reason>,
+    gate: Gate,
+) -> impl Fn(&mut World, SessionId, &[u8]) -> Outcome {
+    move |world, session, body| {
+        let request = gate.read(world, session, body);
+        let handled = request.and_then(|request| handler(world, session, request));
+        Outcome {
+            answer: None,
+            rejected: handled.err(),
+        }
+    }
+}
+
+/// What has to hold for a request before its handler is called.
+#[derive(Clone, Copy)]
+struct Gate {
+    opcode: u16,
+    phases: Phases,
+    /// Whether the character's state can forbid it.
+    checked: bool,
+}
+
+impl Gate {
+    fn of<P: C2s>(phases: Phases) -> Gate {
+        Gate {
+            opcode: P::OP,
+            phases,
+            checked: P::FILTER == identity::Filter::Checked,
+        }
+    }
+
+    /// `body` as a request that `session` may make now.
+    fn read<P: Body>(self, world: &World, session: SessionId, body: &[u8]) -> Result<P, Reason> {
+        let request = decode_exact_as(body).map_err(reason_of)?;
+        let phase = world.phase(session);
+        if !phase.is_some_and(|phase| self.phases.contain(phase)) {
+            return Err(Reason::NotHandled);
+        }
+        let in_game = world.uid(session);
+        if self.checked && in_game.is_ok_and(|uid| world.forbids(uid, self.opcode)) {
+            return Err(Reason::Forbidden);
+        }
+        Ok(request)
+    }
+}

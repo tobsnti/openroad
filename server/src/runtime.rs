@@ -2,8 +2,11 @@
 //!
 //! One simulation thread owns the world and steps it every 1/30 s; between
 //! steps it applies what the connections hand it, and after them it gives each
-//! connection the frames the world queued. An agent connection has a thread
-//! that reads it and, once its handshake is done, one that writes it; a
+//! connection the frames the world queued. A step comes when it is due,
+//! however much the connections hand over, and one that hands over more than
+//! the world takes is cut off ([`INBOUND`]). The storage thread owns the store
+//! and does the world's orders ([`crate::persist`]). An agent connection has a
+//! thread that reads it and, once its handshake is done, one that writes it; a
 //! gateway connection has one thread, because each gateway request is answered
 //! at once. Std threads rather than an async runtime (studio decision 0009,
 //! addendum): the world and the gateway are synchronous, and the transport is
@@ -11,9 +14,9 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::iter;
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,14 +24,55 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 
 use crate::gateway::{Gateway, GatewayConnection, Shard};
-use crate::store::{self, AccountId, Changes, Character, Storage, Store};
+use crate::outbox::Frame;
+use crate::persist::{self, ask_account, Order};
+use crate::store::{verify, AccountId};
 use crate::tick::STEP;
-use crate::transport::{frame, Broken, Transport};
+use crate::transport::{frame, Broken, TooLong, Transport};
 use crate::world::{Event, SessionId, World};
 
 /// The handshake is two round trips without user input: twice the 5 s our own
 /// client allows a handshake frame in flight (`client/src/net/handshake.rs`).
 pub const HANDSHAKE: Duration = Duration::from_secs(10);
+
+/// An agent connection that sent nothing for this long is gone, as on the
+/// original server [F OpenVSRO, e404152d5]. A shorter time would end slow
+/// clients too: our own was silent for 55 s in the game on a machine that
+/// stalled, and the vSRO server kept it [V capture, peer vSRO]. The original
+/// client was never silent for more than 7 s (3.2 h, 46 joins)
+/// [V capture, original client].
+pub const AGENT_IDLE: Duration = Duration::from_secs(60);
+
+/// Frames of one connection that may wait for the world; the next one cuts the
+/// connection off. The original client sent at most 5 within a second and 24
+/// within a minute (3.2 h on the agent) [V capture, original client]. What a
+/// network that stood still delivers at once stays far below, since the
+/// connection is gone after [`AGENT_IDLE`].
+pub const INBOUND: usize = 256;
+
+/// Batches of frames the thread that writes a connection may have in hand: the
+/// one it is writing and the next. The frames after them wait in the session's
+/// outbox, whose bound cuts off a client that does not read
+/// ([`crate::outbox`]).
+const WRITING: usize = 2;
+
+/// The time the connections still get before each step while the world is
+/// late, a quarter of a step [S]. A world whose steps take longer than their
+/// time would otherwise not hear its clients any more.
+const LATE_SHARE: Duration = Duration::from_millis(8);
+
+/// Connections one address may have on a listener, so that it cannot take all
+/// the places [S]: four full parties of eight behind one line, twice, because a
+/// line that broke leaves its old connections behind until [`AGENT_IDLE`] has
+/// passed. The original server counts the users of an address instead, without
+/// a limit unless one is set, and never for an internet café
+/// [F OpenVSRO, e404152d5].
+pub const PER_ADDRESS: usize = 64;
+
+/// How long a listener waits after the machine had no file descriptor or no
+/// thread for a connection [S]. Tried again at once it would most likely fail
+/// again, so without a pause it would do nothing but fail and log it.
+const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 
 /// On the title screen the original client asks the gateway for the patch
 /// state and the shard list every 5 s [V capture, original client]; a gateway
@@ -44,7 +88,13 @@ pub struct Config {
     pub gateway_listen: SocketAddr,
     pub agent_listen: SocketAddr,
     pub handshake: Duration,
+    /// How long a client may send nothing, or take nothing of what it is sent,
+    /// before its connection is closed.
     pub gateway_idle: Duration,
+    pub agent_idle: Duration,
+    /// How many connections one address may have on each listener. All clients
+    /// of a relay come from its address.
+    pub per_address: usize,
 }
 
 /// The connection a [`Notice`] is about.
@@ -80,12 +130,15 @@ pub enum Notice {
 pub enum Why {
     /// The client closed before the handshake was done.
     Closed,
-    /// No frame in time: the handshake's deadline, or the gateway's idle time.
+    /// The client sent nothing in time, or took nothing: the handshake's
+    /// deadline, or the listener's idle time.
     Deadline,
     /// The socket failed.
     Socket(io::ErrorKind),
     /// The client's bytes did not check.
     Broken(Broken),
+    /// More of its frames waited for the world than may ([`INBOUND`]).
+    Flooded,
 }
 
 type Notify = dyn Fn(Notice) + Send + Sync;
@@ -122,13 +175,34 @@ impl Running {
     }
 }
 
-/// Binds both listeners and starts the simulation thread. `report` hears
-/// every world event, on that thread; `notice` hears the connections, on
-/// theirs.
+/// The threads a server cannot be without, by their names.
+const WORLD: &str = "world";
+const STORE: &str = "store";
+
+/// From now on a panic of the world or of its store ends the process, once it
+/// is reported: without them the server would keep its clients waiting for
+/// nothing. A connection's thread takes only its connection with it.
+pub fn end_on_panic() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        report(panic);
+        if matches!(thread::current().name(), Some(WORLD | STORE)) {
+            std::process::abort();
+        }
+    }));
+}
+
+fn named(thread: &str) -> thread::Builder {
+    thread::Builder::new().name(thread.to_owned())
+}
+
+/// Binds both listeners and starts the simulation thread and the storage
+/// thread, which takes the world's store. `report` hears every world event, on
+/// the simulation thread; `notice` hears the connections, on theirs. A store
+/// that fails ends the process ([`persist::stop`]).
 pub fn start(
     mut config: Config,
-    world: World,
-    store: Arc<dyn Store + Send + Sync>,
+    mut world: World,
     report: impl FnMut(&World, &Event) + Send + 'static,
     notice: impl Fn(Notice) + Send + Sync + 'static,
 ) -> io::Result<Running> {
@@ -144,24 +218,45 @@ pub fn start(
         config.gateway.agent_port = running.agent.port();
     }
     let cap = usize::from(config.gateway.capacity);
-    let commits = store_writer(store.clone());
-    thread::spawn(move || simulate(world, inbox, commits, report));
+    let per_address = config.per_address;
+    let store = world.take_store();
+    let (orders, queue) = mpsc::sync_channel(persist::QUEUE);
+    let answers = commands.clone();
+    named(STORE).spawn(move || {
+        let answer = |answer| {
+            let _ = answers.send(Command::Query(answer));
+        };
+        if let Err(why) = persist::serve(&*store, queue, answer) {
+            persist::stop(&why);
+        }
+    })?;
+    let world_orders = orders.clone();
+    named(WORLD).spawn(move || simulate(world, inbox, world_orders, report))?;
 
     let agent_commands = commands.clone();
+    let agent_idle = config.agent_idle;
     let handshake = config.handshake;
     let notice: Arc<Notify> = Arc::new(notice);
     let agent_notice = notice.clone();
     thread::spawn(move || {
-        listen(agent_listener, cap, move |stream| {
-            serve_agent(stream, &agent_commands, handshake, &*agent_notice)
+        let incoming = iter::repeat_with(|| agent_listener.accept());
+        listen(incoming, cap, per_address, move |stream| {
+            serve_agent(
+                stream,
+                &agent_commands,
+                handshake,
+                agent_idle,
+                &*agent_notice,
+            )
         })
     });
     let gateway = Arc::new(config.gateway);
     let idle = config.gateway_idle;
     thread::spawn(move || {
-        listen(gateway_listener, cap, move |stream| {
+        let incoming = iter::repeat_with(|| gateway_listener.accept());
+        listen(incoming, cap, per_address, move |stream| {
             let shard = Link {
-                store: store.clone(),
+                orders: orders.clone(),
                 commands: commands.clone(),
             };
             serve_gateway(stream, &gateway, shard, handshake, idle, &*notice)
@@ -173,103 +268,142 @@ pub fn start(
 /// What a connection hands the simulation thread.
 enum Command {
     Connect {
-        writer: Sender<Vec<u8>>,
+        connection: Connection,
         reply: Sender<SessionId>,
     },
     Receive {
         session: SessionId,
         opcode: u16,
         body: Bytes,
+        /// Dropped when the world has taken the frame: the connection's thread
+        /// counts its waiting frames by the clones there are.
+        waiting: Arc<()>,
     },
     Disconnect(SessionId),
     Online(Sender<usize>),
     Admit {
         account: AccountId,
         username: String,
-        characters: Vec<Character>,
-        storage: Storage,
         reply: Sender<Option<u32>>,
     },
     Query(Box<dyn FnOnce(&mut World) + Send>),
 }
 
-/// The storage thread: writes what the world commits, in order, so the
-/// simulation never waits for the store. A failed write is logged; the
-/// world goes on.
-fn store_writer(store: Arc<dyn Store + Send + Sync>) -> Sender<Changes> {
-    let (commits, queue) = mpsc::channel::<Changes>();
-    thread::spawn(move || {
-        for changes in queue {
-            if let Err(e) = store.commit(&changes) {
-                eprintln!("store: a commit failed: {e}");
-            }
+/// What the simulation thread has of an agent connection.
+struct Connection {
+    stream: Arc<TcpStream>,
+    /// To the thread that writes: wire bytes, each with a clone of `writing`
+    /// that is dropped once they are written.
+    writer: Sender<(Vec<u8>, Arc<()>)>,
+    writing: Arc<()>,
+}
+
+impl Connection {
+    fn write(&self, frames: Vec<Frame>) -> Result<(), TooLong> {
+        let mut wire = Vec::new();
+        for f in &frames {
+            wire.extend(frame(f.opcode, &f.body)?);
         }
-    });
-    commits
+        if !wire.is_empty() {
+            // A writer that is gone has a reader that reports the disconnect.
+            let _ = self.writer.send((wire, self.writing.clone()));
+        }
+        Ok(())
+    }
+}
+
+/// Gives the thread that writes `connection` what the world queued for it. The
+/// event of a frame that does not go out cuts the connection off.
+fn hand_over(world: &mut World, session: SessionId, connection: &Connection) {
+    let frames = world.take_frames(session);
+    if let Err(TooLong { opcode, len }) = connection.write(frames) {
+        world.report(Event::TooLong {
+            session,
+            opcode,
+            len,
+        });
+    }
 }
 
 fn simulate(
     mut world: World,
     inbox: Receiver<Command>,
-    commits: Sender<Changes>,
+    orders: SyncSender<Order>,
     mut report: impl FnMut(&World, &Event),
 ) {
-    let mut writers: HashMap<SessionId, Sender<Vec<u8>>> = HashMap::new();
+    let mut connections: HashMap<SessionId, Connection> = HashMap::new();
     let mut due = Instant::now() + STEP;
     loop {
-        match inbox.recv_timeout(due.saturating_duration_since(Instant::now())) {
+        let now = Instant::now();
+        let until = if now < due { due } else { now + LATE_SHARE };
+        match inbox.recv_timeout(due.saturating_duration_since(now)) {
             Ok(command) => {
-                apply(&mut world, &mut writers, command);
-                while let Ok(command) = inbox.try_recv() {
-                    apply(&mut world, &mut writers, command);
+                apply(&mut world, &mut connections, command);
+                while Instant::now() < until {
+                    let Ok(command) = inbox.try_recv() else { break };
+                    apply(&mut world, &mut connections, command);
                 }
             }
-            Err(RecvTimeoutError::Timeout) => {
-                world.step();
-                due += STEP;
-            }
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        for (session, writer) in &writers {
-            let frames = world.take_frames(*session);
-            let wire: Vec<u8> = frames
-                .iter()
-                .flat_map(|f| frame(f.opcode, &f.body))
-                .collect();
-            if !wire.is_empty() {
-                // A writer that is gone has a reader that reports the disconnect.
-                let _ = writer.send(wire);
+        if Instant::now() >= due {
+            world.step();
+            due += STEP;
+        }
+        for (session, connection) in &connections {
+            // One of the clones is the connection's own.
+            if Arc::strong_count(&connection.writing) <= WRITING {
+                hand_over(&mut world, *session, connection);
             }
         }
-        for changes in world.take_commits() {
-            let _ = commits.send(changes);
+        for order in world.take_orders() {
+            if let Err(why) = persist::enqueue(&orders, order, persist::PATIENCE) {
+                persist::stop(&why);
+            }
         }
         for event in world.take_events() {
-            // Dropping the writer ends the writing thread, which closes the
-            // socket after the frames already queued.
-            if let Event::Closed(session) | Event::Overflowed(session) = event {
-                writers.remove(&session);
+            match event {
+                // The last frames go out, however much the writing thread has
+                // in hand; it closes the socket after them.
+                Event::Closed(session) => {
+                    if let Some(connection) = connections.remove(&session) {
+                        hand_over(&mut world, session, &connection);
+                    }
+                }
+                // Nothing more goes out. The writing thread of a client that
+                // does not read is stuck, and only closing the socket frees it.
+                Event::Overflowed(session) | Event::TooLong { session, .. } => {
+                    if let Some(connection) = connections.remove(&session) {
+                        let _ = connection.stream.shutdown(Shutdown::Both);
+                    }
+                }
+                _ => {}
             }
             report(&world, &event);
         }
     }
 }
 
-fn apply(world: &mut World, writers: &mut HashMap<SessionId, Sender<Vec<u8>>>, command: Command) {
+fn apply(world: &mut World, connections: &mut HashMap<SessionId, Connection>, command: Command) {
     match command {
-        Command::Connect { writer, reply } => {
+        Command::Connect { connection, reply } => {
             let session = world.connect();
-            writers.insert(session, writer);
+            connections.insert(session, connection);
             let _ = reply.send(session);
         }
         Command::Receive {
             session,
             opcode,
             body,
-        } => world.receive(session, opcode, body),
+            waiting,
+        } => {
+            world.receive(session, opcode, body);
+            drop(waiting);
+        }
         Command::Disconnect(session) => {
             world.disconnect(session);
-            writers.remove(&session);
+            connections.remove(&session);
         }
         Command::Online(reply) => {
             let _ = reply.send(world.online());
@@ -277,41 +411,68 @@ fn apply(world: &mut World, writers: &mut HashMap<SessionId, Sender<Vec<u8>>>, c
         Command::Admit {
             account,
             username,
-            characters,
-            storage,
             reply,
         } => {
-            let _ = reply.send(world.admit(account, &username, characters, storage));
+            let _ = reply.send(world.admit(account, &username));
         }
-        Command::Query(ask) => ask(world),
+        Command::Query(ask) => world.act(ask),
     }
 }
 
-/// Serves connections while fewer than `cap` are open; one beyond that is
-/// closed at once.
-fn listen(listener: TcpListener, cap: usize, serve: impl Fn(TcpStream) + Send + Sync + 'static) {
+/// Serves connections while fewer than `cap` are open, and fewer than
+/// `per_address` of the client's address; one beyond that is closed at once.
+/// The address comes with the connection: the socket of a client that has left
+/// already cannot name it any more.
+fn listen(
+    incoming: impl Iterator<Item = io::Result<(TcpStream, SocketAddr)>>,
+    cap: usize,
+    per_address: usize,
+    serve: impl Fn(TcpStream) + Send + Sync + 'static,
+) {
     let serve = Arc::new(serve);
-    let open = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
-        if open.fetch_add(1, Ordering::SeqCst) >= cap {
-            open.fetch_sub(1, Ordering::SeqCst);
-            continue;
-        }
-        let (serve, open) = (serve.clone(), open.clone());
-        thread::spawn(move || {
-            serve(stream);
-            open.fetch_sub(1, Ordering::SeqCst);
+    // Every open connection holds a clone of `places` and one of its address's,
+    // which its thread drops however it ends, by a panic too.
+    let places = Arc::new(());
+    let mut addresses: HashMap<IpAddr, Arc<()>> = HashMap::new();
+    for connection in incoming {
+        let taken = connection.and_then(|(stream, client)| {
+            addresses.retain(|_, held| Arc::strong_count(held) > 1);
+            let held = addresses.entry(client.ip()).or_default();
+            // One of the clones is the map's own.
+            let open = Arc::strong_count(held) - 1;
+            if Arc::strong_count(&places) > cap || open >= per_address {
+                return Ok(());
+            }
+            if open + 1 == per_address {
+                let address = client.ip();
+                eprintln!("{address} has {per_address} connections, as many as an address may");
+            }
+            let (serve, place) = (serve.clone(), (places.clone(), held.clone()));
+            let serving = move || {
+                serve(stream);
+                drop(place);
+            };
+            thread::Builder::new().spawn(serving).map(drop)
         });
+        match taken {
+            Ok(()) => {}
+            // That client left before its turn; the next one may be there.
+            Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => {}
+            Err(e) => {
+                eprintln!("a listener could not take a connection: {e}");
+                thread::sleep(ACCEPT_PAUSE);
+            }
+        }
     }
 }
 
 /// The handshake on this thread, then the world session: frames go to the
 /// simulation thread, and a second thread writes what it hands back.
 fn serve_agent(
-    mut stream: TcpStream,
+    stream: TcpStream,
     commands: &Sender<Command>,
     handshake: Duration,
+    idle: Duration,
     notice: &Notify,
 ) {
     let started = Instant::now();
@@ -321,67 +482,100 @@ fn serve_agent(
         address: stream.peer_addr().ok(),
         seeds: transport.seeds(),
     };
-    let mut session = None;
+    let stream = Arc::new(stream);
+    let mut socket = &*stream;
+    let mut session: Option<Session> = None;
     let mut buf = [0u8; 4096];
-    if stream.write_all(&opening).is_err() {
+    // The limit holds for every write to the socket, on the writing thread too.
+    if stream.set_write_timeout(Some(idle)).is_err() || socket.write_all(&opening).is_err() {
         return;
     }
     notice(Notice::Opened(peer.clone()));
-    loop {
-        let limit = session.is_none().then(|| left(started, handshake));
+    let waiting = Arc::new(());
+    let why = 'reading: loop {
+        let limit = match session {
+            Some(_) => idle,
+            None => left(started, handshake),
+        };
         let read = stream
-            .set_read_timeout(limit)
-            .and_then(|_| stream.read(&mut buf));
+            .set_read_timeout(Some(limit))
+            .and_then(|_| socket.read(&mut buf));
         let n = match read {
             Ok(n @ 1..) => n,
-            ended => {
-                notice_end(notice, peer, &transport, read_end(&ended, &transport));
-                break;
-            }
+            ended => break socket_end(&ended, &transport),
         };
         let inbound = match transport.receive(&buf[..n]) {
             Ok(inbound) => inbound,
-            Err(broken) => {
-                notice_end(notice, peer, &transport, Some(Why::Broken(broken)));
-                break;
-            }
+            Err(broken) => break Some(Why::Broken(broken)),
         };
-        if stream.write_all(&inbound.reply).is_err() {
-            break;
+        if let Err(e) = socket.write_all(&inbound.reply) {
+            break socket_end(&Err(e), &transport);
         }
         if session.is_none() && transport.established() {
             session = connect(commands, &stream);
+            if session.is_none() {
+                break None;
+            }
         }
-        let Some(session) = session else { continue };
+        let Some(session) = &session else { continue };
         for (opcode, body) in inbound.frames {
+            // This thread's own handle is one of the clones.
+            if Arc::strong_count(&waiting) > INBOUND {
+                break 'reading Some(Why::Flooded);
+            }
             let _ = commands.send(Command::Receive {
-                session,
+                session: session.id,
                 opcode,
                 body,
+                waiting: waiting.clone(),
             });
         }
-    }
-    if let Some(session) = session {
-        let _ = commands.send(Command::Disconnect(session));
+    };
+    notice_end(notice, peer, &transport, why);
+}
+
+/// A connection's session in the world. It ends with the connection's thread,
+/// however that ends, by a panic too: the world hears that the client is gone.
+struct Session<'a> {
+    id: SessionId,
+    stream: &'a TcpStream,
+    commands: &'a Sender<Command>,
+}
+
+impl Drop for Session<'_> {
+    fn drop(&mut self) {
+        let _ = self.commands.send(Command::Disconnect(self.id));
+        // The client is cut off now, not only once the world has taken the
+        // disconnect and the writing thread ends.
+        let _ = self.stream.shutdown(Shutdown::Both);
     }
 }
 
 /// A world session for the connection, and the thread that writes it.
-fn connect(commands: &Sender<Command>, stream: &TcpStream) -> Option<SessionId> {
-    let mut writing = stream.try_clone().ok()?;
-    let (writer, wire) = mpsc::channel::<Vec<u8>>();
-    let (reply, session) = mpsc::channel();
-    commands.send(Command::Connect { writer, reply }).ok()?;
-    let session = session.recv().ok()?;
-    thread::spawn(move || {
-        for bytes in wire {
-            if writing.write_all(&bytes).is_err() {
+fn connect<'a>(commands: &'a Sender<Command>, stream: &'a Arc<TcpStream>) -> Option<Session<'a>> {
+    let (writer, wire) = mpsc::channel::<(Vec<u8>, Arc<()>)>();
+    let connection = Connection {
+        stream: stream.clone(),
+        writer,
+        writing: Arc::new(()),
+    };
+    let writing = stream.clone();
+    let write = move || {
+        for (bytes, _writing) in wire {
+            if (&*writing).write_all(&bytes).is_err() {
                 break;
             }
         }
         let _ = writing.shutdown(Shutdown::Both);
-    });
-    Some(session)
+    };
+    thread::Builder::new().spawn(write).ok()?;
+    let (reply, id) = mpsc::channel();
+    commands.send(Command::Connect { connection, reply }).ok()?;
+    Some(Session {
+        id: id.recv().ok()?,
+        stream,
+        commands,
+    })
 }
 
 fn serve_gateway(
@@ -401,11 +595,11 @@ fn serve_gateway(
     };
     let mut connection = GatewayConnection::open();
     let mut buf = [0u8; 4096];
-    if stream.write_all(&opening).is_err() {
+    if stream.set_write_timeout(Some(idle)).is_err() || stream.write_all(&opening).is_err() {
         return;
     }
     notice(Notice::Opened(peer.clone()));
-    loop {
+    let why = 'serving: loop {
         let limit = match transport.established() {
             true => idle,
             false => left(started, handshake),
@@ -415,22 +609,19 @@ fn serve_gateway(
             .and_then(|_| stream.read(&mut buf));
         let n = match read {
             Ok(n @ 1..) => n,
-            ended => {
-                notice_end(notice, peer, &transport, read_end(&ended, &transport));
-                return;
-            }
+            ended => break socket_end(&ended, &transport),
         };
         let inbound = match transport.receive(&buf[..n]) {
             Ok(inbound) => inbound,
-            Err(broken) => {
-                notice_end(notice, peer, &transport, Some(Why::Broken(broken)));
-                return;
-            }
+            Err(broken) => break Some(Why::Broken(broken)),
         };
         let mut wire = inbound.reply;
         for (opcode, body) in inbound.frames {
             match connection.receive(gateway, &mut shard, opcode, body) {
-                Ok(Some(answer)) => wire.extend(frame(answer.opcode, &answer.body)),
+                Ok(Some(answer)) => match frame(answer.opcode, &answer.body) {
+                    Ok(bytes) => wire.extend(bytes),
+                    Err(TooLong { .. }) => break 'serving None,
+                },
                 Ok(None) => {}
                 Err(_) => break,
             }
@@ -438,16 +629,21 @@ fn serve_gateway(
                 break;
             }
         }
-        if stream.write_all(&wire).is_err() || connection.closed() {
-            return;
+        if let Err(e) = stream.write_all(&wire) {
+            break socket_end(&Err(e), &transport);
         }
-    }
+        if connection.closed() {
+            break None;
+        }
+    };
+    notice_end(notice, peer, &transport, why);
 }
 
-/// Why a read that brought no frame ends the connection, if the end is worth
-/// a notice: a client may always close an established connection.
-fn read_end(read: &io::Result<usize>, transport: &Transport) -> Option<Why> {
-    match read {
+/// Why a read that brought nothing or a write that failed ends the connection,
+/// if the end is worth a notice: a client may always close an established
+/// connection.
+fn socket_end(result: &io::Result<usize>, transport: &Transport) -> Option<Why> {
+    match result {
         Err(e)
             if matches!(
                 e.kind(),
@@ -482,9 +678,10 @@ fn left(started: Instant, limit: Duration) -> Duration {
 }
 
 /// The gateway's shard in the server: the password is checked here, on the
-/// gateway connection's thread; the rest is asked of the simulation thread.
+/// gateway connection's thread; the account is asked of the storage thread and
+/// the rest of the simulation thread.
 struct Link {
-    store: Arc<dyn Store + Send + Sync>,
+    orders: SyncSender<Order>,
     commands: Sender<Command>,
 }
 
@@ -498,26 +695,62 @@ impl Link {
 
 impl Shard for Link {
     fn login(&mut self, username: &str, password: &str) -> Option<AccountId> {
-        store::login(self.store.as_ref(), username, password)
+        let (question, answer) = ask_account(username);
+        self.orders.send(Order::Ask(question)).ok()?;
+        verify(answer.recv().ok()?, password)
     }
 
     fn online(&mut self) -> usize {
         self.ask(Command::Online).unwrap_or(0)
     }
 
-    /// The account's characters and storage are read here, on the gateway's
-    /// thread, so the simulation never waits for the store.
     fn admit(&mut self, account: AccountId, username: &str) -> Option<u32> {
         let username = username.to_owned();
-        let characters = self.store.characters(account);
-        let storage = self.store.storage(account);
         self.ask(|reply| Command::Admit {
             account,
             username,
-            characters,
-            storage,
             reply,
         })
         .flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A listener that fails waits before it tries again. A client that left
+    /// before its turn is no such failure, or anybody could hold a listener up.
+    #[test]
+    fn a_listener_that_fails_waits() {
+        let failing = |kind: io::ErrorKind| {
+            let started = Instant::now();
+            listen([Err(kind.into())].into_iter(), 1, 1, |_| {});
+            started.elapsed()
+        };
+        assert!(failing(io::ErrorKind::ConnectionAborted) < ACCEPT_PAUSE);
+        assert!(failing(io::ErrorKind::Other) >= ACCEPT_PAUSE);
+    }
+
+    /// An address that has its connections leaves the other places to others.
+    #[test]
+    fn one_address_does_not_take_all_the_places() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let from = |address: [u8; 4]| {
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            (client, Ok((stream, SocketAddr::from((address, 0)))))
+        };
+        let (one, other) = ([192, 0, 2, 1], [192, 0, 2, 2]);
+        let (clients, incoming): (Vec<_>, Vec<_>) =
+            [one, one, one, other].map(from).into_iter().unzip();
+        listen(incoming.into_iter(), 10, 2, |mut stream| {
+            stream.write_all(&[1]).unwrap();
+            // Until the client leaves.
+            let _ = stream.read(&mut [0]);
+        });
+        let served = |mut client: &TcpStream| client.read(&mut [0]).unwrap() > 0;
+        let served: Vec<bool> = clients.iter().map(served).collect();
+        assert_eq!(served, [true, true, false, true]);
     }
 }

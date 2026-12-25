@@ -14,12 +14,15 @@ use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::npcpos::NpcPos;
-use sro_textdata::shops::{ShopCurrency, ShopTable};
+use sro_textdata::shops::{ShopCurrency, ShopTab, ShopTable};
 use sro_textdata::siegefortress::Fortress;
 use sro_textdata::skilldata::{SkillData, SkillDataRow};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
 use sro_textdata::{decode_textdata, LoadError, Table};
+
+use crate::nest::{self, Nest, NEST_FILES};
+use crate::original::Switches;
 
 /// The tables of the stores, as the client's store window reads them: NPC to
 /// shop group, group to store, store to tab groups, tabs, goods, packages and
@@ -43,13 +46,15 @@ pub const TELEPORT_FILES: [&str; 3] = [
     "teleportbuilding.txt",
 ];
 
-/// A good a store sells for gold: its item, its price, and whether a buy of it
+/// A good a store sells for gold: its item, its price in gold and what it costs
+/// besides (`sro_textdata::shops::ShopGood::besides`), and whether a buy of it
 /// lands piece by piece, one slot each, which is anything but a stack whose
 /// package row has Data 0 (`sro_textdata::shops::ShopGood::data`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Good {
     pub item: u32,
     pub price: u64,
+    pub besides: Vec<(ShopCurrency, u64)>,
     pub per_piece: bool,
 }
 
@@ -75,6 +80,8 @@ pub struct MonsterRef {
     /// does not move.
     pub walk_speed: f32,
     pub run_speed: f32,
+    /// How far its body reaches from its centre, in world units.
+    pub radius: f32,
     /// Its PD, PAR (percent) and ER, columns 71, 73 and 75, which its rarity
     /// leaves as they are (re-team reading, 2026-12-16).
     pub defense: f32,
@@ -82,6 +89,9 @@ pub struct MonsterRef {
     pub parry: f32,
     /// Its BR, column 76: the chance in percent that it blocks a hit.
     pub block: i32,
+    /// Its HR and CHR, columns 77 and 78: what its own hits reckon with.
+    pub hit: f32,
+    pub critical: i32,
 }
 
 /// An attack as skilldata holds it: a weapon's basic attack, or a skill cast
@@ -93,7 +103,7 @@ pub struct AttackSkill {
     pub casting_ms: u32,
     pub duration_ms: u32,
     pub reuse_ms: u32,
-    /// The group it cools down with, 0 for none ([`crate::combat::Cooling`]).
+    /// The group it cools down with, 0 for none ([`crate::casting`]).
     pub group: u8,
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,
@@ -106,6 +116,9 @@ pub struct AttackSkill {
     /// Whether its hits can be critical: its `'att'` kind has 4 [V original
     /// server].
     pub critical: bool,
+    /// Whether it hits against the magical defence: its `'att'` kind has 8
+    /// [F OpenVSRO, e404152d5].
+    pub magical: bool,
     /// Consume_MP.
     pub mp: u32,
     /// The weapon types it is cast with (ReqCast_Weapon1 and 2), `None` for
@@ -116,11 +129,12 @@ pub struct AttackSkill {
     pub masteries: Option<(u32, u32)>,
     /// How far it reaches past the bodies, in world units.
     pub reach: f32,
+    /// The weight a monster chooses it with among its attacks.
+    pub weight: u32,
 }
 
-/// An imbue: a cast skill that sits on its caster for its `'dura'`
-/// ([`crate::buff`]). Its cost, cooldown and weapons are read as an attack
-/// skill's.
+/// An imbue: a cast skill that sits on its caster for its `'dura'`. Its cost,
+/// cooldown and weapons are read as an attack skill's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Imbue {
     pub cast: AttackSkill,
@@ -134,32 +148,39 @@ pub struct Imbue {
 
 pub struct RefData {
     characters: CharacterData,
+    /// What the server takes of the monster rows, read once: every step asks.
+    monsters: HashMap<u32, MonsterRef>,
     items: ItemData,
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
     levels: LevelData,
-    npcs: Vec<NpcPos>,
+    /// Where the data puts NPCs and monsters, in the order of `npcpos.txt`.
+    pub nests: Vec<Nest>,
     fortresses: Table<Fortress>,
     skills: SkillData,
     /// Weapon type (TypeID4) → its basic attack's skill id.
     basic_skills: HashMap<u8, i32>,
     shops: ShopTable,
     teleports: TeleportTable,
+    /// Where this server takes the original's way ([`crate::original`]).
+    pub switches: Switches,
 }
 
 impl Default for RefData {
     fn default() -> Self {
         RefData {
             characters: CharacterData(HashMap::new()),
+            monsters: HashMap::new(),
             items: ItemData(HashMap::new()),
             level_gold: HashMap::new(),
             levels: LevelData::default(),
-            npcs: Vec::new(),
+            nests: Vec::new(),
             fortresses: Table::default(),
             skills: SkillData(HashMap::new()),
             basic_skills: HashMap::new(),
             shops: ShopTable::default(),
             teleports: TeleportTable::default(),
+            switches: Switches::default(),
         }
     }
 }
@@ -168,11 +189,13 @@ impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain
     /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`,
     /// `levelgold.txt`, `leveldata.txt`, the seven files of the stores
-    /// ([`SHOP_FILES`]) and the three of the teleporters ([`TELEPORT_FILES`]).
+    /// ([`SHOP_FILES`]), the three of the teleporters ([`TELEPORT_FILES`]) and,
+    /// if the user exported them, those of the nests ([`NEST_FILES`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
         let mut teleports: [String; 3] = Default::default();
+        let mut nests: [String; 3] = Default::default();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
             let name = path
@@ -180,10 +203,12 @@ impl RefData {
                 .and_then(|n| n.to_str())
                 .unwrap_or_default();
             let name = name.to_ascii_lowercase();
-            if name.starts_with("characterdata") && name.ends_with(".txt") {
-                data.add_characters(&decode_textdata(&std::fs::read(&path)?));
-            } else if name.starts_with("itemdata") && name.ends_with(".txt") {
-                data.add_items(&decode_textdata(&std::fs::read(&path)?));
+            if name.starts_with("characterdata_") && name.ends_with(".txt") {
+                data.add_characters(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
+            } else if name.starts_with("itemdata_") && name.ends_with(".txt") {
+                data.add_items(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
             } else if name == "npcpos.txt" {
                 data.add_npcs(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
@@ -202,10 +227,15 @@ impl RefData {
                 shops[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = TELEPORT_FILES.iter().position(|file| *file == name) {
                 teleports[at] = decode_textdata(&std::fs::read(&path)?);
+            } else if let Some(at) = NEST_FILES.iter().position(|file| *file == name) {
+                nests[at] = decode_textdata(&std::fs::read(&path)?);
             }
         }
-        data.add_shops(shops.each_ref().map(String::as_str));
+        data.add_shops(shops.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
         data.add_teleports(teleports.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
+        data.add_nests(nests.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         Ok(data)
     }
@@ -224,24 +254,25 @@ impl RefData {
     }
 
     /// The stores, from the seven tables of [`SHOP_FILES`] in that order.
-    pub fn add_shops(&mut self, tables: [&str; 7]) {
+    pub fn add_shops(&mut self, tables: [&str; 7]) -> Result<(), LoadError> {
         let [group, mapping_group, mapping_tab, tab, goods, scrap, prices] = tables;
         self.shops =
-            ShopTable::assemble(group, mapping_group, mapping_tab, tab, goods, scrap, prices);
+            ShopTable::assemble(group, mapping_group, mapping_tab, tab, goods, scrap, prices)?;
+        Ok(())
     }
 
-    /// What NPC `npc`'s store sells for gold at tab `tab` (counted across its
-    /// pages, as the buy request counts) and slot `slot`. Goods sold at a plus
-    /// or for another currency, or whose item the user's itemdata lacks, are
-    /// not sold here.
-    pub fn shop_good(&self, npc: u32, tab: u8, slot: u8) -> Option<Good> {
+    /// Tab `tab` of NPC `npc`'s store, counted across its pages, as the buy
+    /// request counts.
+    pub fn shop_tab(&self, npc: u32, tab: u8) -> Option<&ShopTab> {
         let layout = self.shops.get(self.row(npc)?.code_name())?;
         let mut tabs = layout.pages.iter().flat_map(|page| &page.tabs);
-        let good = tabs
-            .nth(usize::from(tab))?
-            .goods
-            .iter()
-            .find(|good| good.slot == slot)?;
+        tabs.nth(usize::from(tab))
+    }
+
+    /// What slot `slot` of `tab` sells for gold. Goods sold at a plus or for no
+    /// gold, or whose item the user's itemdata lacks, are not sold here.
+    pub fn shop_good(&self, tab: &ShopTab, slot: u8) -> Option<Good> {
+        let good = tab.goods.iter().find(|good| good.slot == slot)?;
         if good.currency != ShopCurrency::Gold || good.opt_level != 0 {
             return None;
         }
@@ -250,6 +281,7 @@ impl RefData {
         Some(Good {
             item,
             price: good.price,
+            besides: good.besides.clone(),
             per_piece: !stack || good.data != 0,
         })
     }
@@ -257,22 +289,32 @@ impl RefData {
     /// How many of item `ref_id` one stack holds (MaxStack), 0 for an item
     /// the user's itemdata lacks.
     pub fn max_stack(&self, ref_id: u32) -> u32 {
-        let row = i32::try_from(ref_id)
-            .ok()
-            .and_then(|id| self.items.0.get(&id));
+        let row = self.item(ref_id);
         row.and_then(|row| row.max_stack()).unwrap_or(0)
     }
 
-    /// The rows of one characterdata table, read by the client's loader: a
-    /// row has more than ten columns and its id in the second; the index file
-    /// `characterdata.txt` only names the others.
-    pub fn add_characters(&mut self, table: &str) {
-        self.characters
-            .0
-            .extend(CharacterData::parse_shard(table).0);
+    /// Whether players may trade item `ref_id` with each other; not one the
+    /// user's itemdata lacks.
+    pub fn can_trade(&self, ref_id: u32) -> bool {
+        self.item(ref_id).is_some_and(ItemDataRow::can_trade)
     }
 
-    fn row(&self, ref_id: u32) -> Option<&CharacterDataRow> {
+    pub(crate) fn item(&self, ref_id: u32) -> Option<&ItemDataRow> {
+        self.items.0.get(&i32::try_from(ref_id).ok()?)
+    }
+
+    /// The rows of one characterdata table.
+    pub fn add_characters(&mut self, table: &str) -> Result<(), LoadError> {
+        let rows = CharacterData::parse_shard(table)?.0;
+        let read =
+            |(id, row): (&i32, &CharacterDataRow)| Some((u32::try_from(*id).ok()?, monster(row)?));
+        self.monsters.extend(rows.iter().filter_map(read));
+        self.characters.0.extend(rows);
+        Ok(())
+    }
+
+    /// Row `ref_id` of characterdata.
+    pub(crate) fn row(&self, ref_id: u32) -> Option<&CharacterDataRow> {
         self.characters.0.get(&i32::try_from(ref_id).ok()?)
     }
 
@@ -281,9 +323,15 @@ impl RefData {
         Some(self.row(ref_id)?.code_name().as_str())
     }
 
-    /// The rows of one itemdata table, read like a characterdata table.
-    pub fn add_items(&mut self, table: &str) {
-        self.items.0.extend(ItemData::parse_shard(table).0);
+    /// The country of characterdata row `ref_id`: 0 China, 1 Europe.
+    pub fn country(&self, ref_id: u32) -> Option<u8> {
+        self.row(ref_id)?.country()?.try_into().ok()
+    }
+
+    /// The rows of one itemdata table.
+    pub fn add_items(&mut self, table: &str) -> Result<(), LoadError> {
+        self.items.0.extend(ItemData::parse_shard(table)?.0);
+        Ok(())
     }
 
     /// The rows of `levelgold.txt`: a level, then the least and the most gold
@@ -349,15 +397,14 @@ impl RefData {
         u32::try_from(*id).ok()
     }
 
-    /// The durability a new item of `ref_id` carries: the lower bound of its
-    /// itemdata range, 0 where it has none, as the vSRO server sends an item
-    /// without variance (2205 of 2358 such worn items in 240 records, the rest
-    /// worn below it) [V capture, peer vSRO].
-    pub fn new_durability(&self, ref_id: u32) -> u32 {
-        let row = i32::try_from(ref_id)
-            .ok()
-            .and_then(|id| self.items.0.get(&id));
-        let range = row.and_then(|row| row.stat_range(StatRange::Durability));
+    /// The durability of an item of `ref_id` that nothing wore down: the lower
+    /// bound of its itemdata range, 0 where it has none, as the vSRO server
+    /// sends an item without variance (2205 of 2358 such worn items in 240
+    /// records, the rest worn below it) [V capture, peer vSRO].
+    pub fn max_durability(&self, ref_id: u32) -> u32 {
+        let range = self
+            .item(ref_id)
+            .and_then(|row| row.stat_range(StatRange::Durability));
         range.map_or(0, |(lower, _)| lower as u32)
     }
 
@@ -391,6 +438,20 @@ impl RefData {
         let row = self.skill(id).filter(|row| row.activity() == 2)?;
         let reach = row.action_range().unwrap_or(self.reach(weapon));
         attack(i32::try_from(id).ok()?, row, reach)
+    }
+
+    /// What the monster model `ref_id` attacks with: its own skills that are
+    /// attacks, but for those it casts when it appears or dies, in the order
+    /// of its row.
+    pub fn monster_attacks(&self, ref_id: u32) -> Vec<AttackSkill> {
+        let own = self.row(ref_id).into_iter();
+        let own = own.flat_map(|row| row.default_skills());
+        let chosen = |id: &u32| {
+            let row = self.skill(*id);
+            row.is_some_and(|row| !matches!(row.ai_type(), b'S' | b'D'))
+        };
+        let own = own.filter(chosen);
+        own.filter_map(|id| self.attack_skill(id, None)).collect()
     }
 
     /// The imbue `id`: a cast skill of Activity 1 with `'att'` whose column
@@ -461,12 +522,14 @@ impl RefData {
 
     /// The rows of `npcpos.txt`: where the data puts its NPCs and monsters.
     pub fn add_npcs(&mut self, table: &str) -> Result<(), LoadError> {
-        self.npcs.extend(Table::<NpcPos>::parse(table)?.into_rows());
+        let rows = Table::<NpcPos>::parse(table)?.into_rows();
+        self.nests.extend(rows.iter().filter_map(Nest::plain));
         Ok(())
     }
 
-    pub fn npcs(&self) -> &[NpcPos] {
-        &self.npcs
+    /// What the tables of [`NEST_FILES`], in that order, say of those rows.
+    pub fn add_nests(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
+        nest::describe(&mut self.nests, tables)
     }
 
     /// Whether `ref_id` is an NPC's model: a characterdata row with the type
@@ -479,22 +542,7 @@ impl RefData {
     /// The monster model `ref_id` (characterdata type ids 1/2/1); `None` for
     /// any other model and for a monster row without HP.
     pub fn monster(&self, ref_id: u32) -> Option<MonsterRef> {
-        let row = self.row(ref_id).filter(|row| row.is_monster())?;
-        Some(MonsterRef {
-            max_hp: row.max_hp()?.saturating_mul(hp_factor(row.rarity())),
-            rarity: row.rarity(),
-            level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
-            exp: row.exp_to_give().unwrap_or(0),
-            walk_speed: row.walk_speed().unwrap_or(0.0),
-            run_speed: row.run_speed().unwrap_or(0.0),
-            defense: row.physical_defence().map_or(0.0, |v| v as f32),
-            absorption: row.physical_absorption().map_or(0.0, |v| v as f32),
-            parry: row.parry_ratio().map_or(0.0, |v| v as f32),
-            block: row
-                .block_ratio()
-                .and_then(|v| i32::try_from(v).ok())
-                .unwrap_or(0),
-        })
+        self.monsters.get(&ref_id).copied()
     }
 
     /// The `'dru'` of the passive skills among `skills` added up: the percent
@@ -543,6 +591,31 @@ impl RefData {
     }
 }
 
+/// What the server takes of `row`, if it is a monster's.
+fn monster(row: &CharacterDataRow) -> Option<MonsterRef> {
+    if !row.is_monster() {
+        return None;
+    }
+    Some(MonsterRef {
+        max_hp: row.max_hp()?.saturating_mul(hp_factor(row.rarity())),
+        rarity: row.rarity(),
+        level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
+        exp: row.exp_to_give().unwrap_or(0),
+        walk_speed: row.walk_speed().unwrap_or(0.0),
+        run_speed: row.run_speed().unwrap_or(0.0),
+        radius: row.radius() as f32,
+        defense: row.physical_defence().map_or(0.0, |v| v as f32),
+        absorption: row.physical_absorption().map_or(0.0, |v| v as f32),
+        parry: row.parry_ratio().map_or(0.0, |v| v as f32),
+        block: row
+            .block_ratio()
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(0),
+        hit: row.hit_ratio() as f32,
+        critical: i32::try_from(row.critical_ratio()).unwrap_or(0),
+    })
+}
+
 /// The basic attack of each weapon type (TypeID4; bare hands are type 1,
 /// which only the punch names): the player skill (`SKILL_`) of level 1 that
 /// is cast, stays out of the skill book (tab 255), needs no mastery level,
@@ -584,10 +657,12 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         percent: u16::try_from(row.attack_percent()?).ok()?,
         adds: attack_adds(row),
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
+        magical: row.param_after("att").is_some_and(|kind| kind & 8 != 0),
         mp: row.mp_cost(),
         weapons: row.required_weapons(),
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
+        weight: row.ai_attack_chance(),
     })
 }
 
@@ -625,7 +700,8 @@ mod tests {
     #[test]
     fn a_good_lands_piece_by_piece_unless_it_is_a_stack_of_package_data_0() {
         let mut data = RefData::default();
-        data.add_characters(&row(60, &[(1, "2005"), (2, "NPC_CH_POTION")]));
+        data.add_characters(&row(105, &[(1, "2005"), (2, "NPC_CH_POTION")]))
+            .unwrap();
         for (id, code, tid) in [
             ("11", "ITEM_ETC_MP_POTION_01", ["3", "3", "1", "2"]),
             (
@@ -637,7 +713,7 @@ mod tests {
         ] {
             let mut values = vec![(1, id), (2, code)];
             values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
-            data.add_items(&row(160, &values));
+            data.add_items(&row(160, &values)).unwrap();
         }
         data.add_shops([
             "1\t15\t981\tGROUP_STORE_CH_POTION\tNPC_CH_POTION",
@@ -653,13 +729,16 @@ mod tests {
             "1\t15\tPACKAGE_MP\t1\t0\t60\n\
              1\t15\tPACKAGE_RECIPE\t1\t0\t10\n\
              1\t15\tPACKAGE_SWORD\t1\t0\t890",
-        ]);
+        ])
+        .unwrap();
         let good = |item, price, per_piece| Good {
             item,
             price,
+            besides: Vec::new(),
             per_piece,
         };
-        let sold = [5, 6, 7].map(|slot| data.shop_good(2005, 0, slot));
+        let tab = data.shop_tab(2005, 0).unwrap();
+        let sold = [5, 6, 7].map(|slot| data.shop_good(tab, slot));
         let expected = [
             Some(good(11, 60, false)),
             Some(good(3800, 10, true)),
@@ -692,7 +771,8 @@ mod tests {
             (94, "6"),
         ];
         let white = [(95, "15"), (96, "16"), (97, "16"), (98, "18")];
-        data.add_items(&row(160, &[&sword[..], &white[..]].concat()));
+        data.add_items(&row(160, &[&sword[..], &white[..]].concat()))
+            .unwrap();
         let att = |share| ["6386804", "5", share, "0", "0", share];
         data.add_skills(&basic(
             "1",
@@ -788,6 +868,7 @@ mod tests {
             weapons: Some((2, 3)),
             masteries: Some((257, 0)),
             reach: 6.0,
+            ..AttackSkill::default()
         };
         assert_eq!(data.attack_skill(3, Some(3632)), Some(smash));
     }
@@ -881,10 +962,20 @@ mod tests {
                 (15, rarity),
                 (59, "100"),
             ];
-            data.add_characters(&row(100, &monster));
+            data.add_characters(&row(100, &monster)).unwrap();
         }
         let hp = (1..=8).map(|id| data.monster(id).map_or(0, |m| m.max_hp) / 100);
         assert_eq!(hp.collect::<Vec<_>>(), [1, 2, 1, 20, 100, 4, 30, 1]);
+    }
+
+    /// The speeds of the bench characters' model come from the user's table.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
+    fn the_users_player_speeds() {
+        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
+        let data = RefData::load(Path::new(&dir)).unwrap();
+        let speeds = data.character(1907).map(|c| (c.walk_speed, c.run_speed));
+        assert_eq!(speeds, Some((16.0, 50.0)));
     }
 
     /// What killing the bench's monsters gives, as the user's data says:

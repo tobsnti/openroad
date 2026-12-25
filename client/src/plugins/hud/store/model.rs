@@ -9,9 +9,8 @@
 //! 0xB034 ack applies it — inserting the bought item at the server-named
 //! slots (best-effort tail decode, see `packets::agent::inventory`) or
 //! shrinking the sold stack. Gold flows through the already-consumed 0x304E.
-//! Each sell ack also names the buyback-tray index the item landed in, which
-//! is mirrored into the session's 5-deep tray (server-owned eviction — we
-//! only follow the index it names).
+//! What was sold also goes to the end of the session's buyback tray. It holds
+//! five, and out of a full one the oldest goes first, as in the server's list.
 
 use bevy::prelude::*;
 
@@ -19,7 +18,6 @@ use packets::agent::character_data::{EquipmentData, InventoryItem, ItemTypeData,
 use packets::agent::inventory::{
     InventoryOperationResponse, InventoryOperationResult, ItemRepairResponse, BUYBACK_SLOT_NONE,
 };
-use packets::hexdump;
 
 use crate::assets::textdata::shops::ShopLayout;
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
@@ -62,12 +60,10 @@ pub struct StoreSession {
     /// Spinner page — an index into `ui::page_entries` (tab group × slot
     /// chunk), NOT a raw group index.
     pub page: usize,
-    /// The buyback tray: what this session sold, indexed by the server's
-    /// `slot_buyback` byte. Session-local and 5 deep, oldest evicted — the
-    /// eviction is the server's, we only mirror the index it names
-    /// (`docs/re/systems/npc-shop.md` §3). No UI yet: where the strip sits
-    /// depends on an unresolved `#ifdef` question (doc §9.5).
-    pub buyback: [Option<BuybackEntry>; BUYBACK_TRAY_DEPTH],
+    /// The buyback tray: what this session sold, oldest first, at most
+    /// [`BUYBACK_TRAY_DEPTH`]. A place in it is the index a
+    /// `StoreBuyBackRequest` names.
+    pub buyback: Vec<BuybackEntry>,
 }
 
 /// The 5 buyback slots the original tray holds (xBot
@@ -177,9 +173,8 @@ pub fn repair_cost_estimate(
     }
 }
 
-/// Apply the EXPERIMENTAL 0xB03E repair ack: restore durability on the
-/// pending slot (or all damaged equipment). The raw tail is hexdumped on
-/// every ack — the first live capture pins the real response layout.
+/// Apply the 0xB03E repair ack: restore durability on the pending slot (or all
+/// damaged equipment).
 pub fn on_repair_response(
     mut reader: MessageReader<ItemRepairResponse>,
     mut pending: ResMut<PendingRepair>,
@@ -188,11 +183,7 @@ pub fn on_repair_response(
     magic_options: Res<crate::plugins::textdata::ClientMagicOptions>,
 ) {
     for msg in reader.read() {
-        info!(
-            "store: repair ack (0xB03E) result {} tail {} — capture for decode",
-            msg.result,
-            hexdump(&msg.tail, 48)
-        );
+        info!("store: repair ack (0xB03E) {msg:?}");
         let Some(op) = pending.0.take() else {
             warn!("store: unsolicited repair ack");
             continue;
@@ -267,7 +258,7 @@ pub fn open_store(
             layout: layout.clone(),
             tab: 0,
             page: 0,
-            buyback: [None; BUYBACK_TRAY_DEPTH],
+            buyback: Vec::new(),
         });
         inventory.open = true;
     }
@@ -375,10 +366,11 @@ pub fn on_store_response(
                 for mut inventory in inventories.iter_mut() {
                     inventory.remove_amount(slot, quantity);
                 }
-                if let (Some(session), Some(ref_id), Some((_, tray_slot))) =
+                if let (Some(session), Some(ref_id), Some((_, number))) =
                     (store.session.as_mut(), sold_ref_id, op.sold_buyback())
                 {
-                    record_buyback(&mut session.buyback, tray_slot, ref_id, quantity);
+                    let sold = BuybackEntry { ref_id, quantity };
+                    record_buyback(&mut session.buyback, number, sold);
                 }
             }
             _ => {}
@@ -386,53 +378,37 @@ pub fn on_store_response(
     }
 }
 
-/// Mirror a sell ack's buyback index into the session tray. The server owns
-/// the tray's eviction (it names the index the item landed in, reusing the
-/// oldest one after 5 sells); [`BUYBACK_SLOT_NONE`] and any index past the
-/// tray mean "not buyback-able" and are dropped.
-fn record_buyback(
-    tray: &mut [Option<BuybackEntry>; BUYBACK_TRAY_DEPTH],
-    tray_slot: u8,
-    ref_id: u32,
-    quantity: u16,
-) {
-    if tray_slot == BUYBACK_SLOT_NONE {
+/// Put a sold stack at the end of the tray; out of a full one the oldest goes
+/// first, as in the server's list. The `number` of the sell ack only tells
+/// whether that list took it ([`BUYBACK_SLOT_NONE`] if not).
+fn record_buyback(tray: &mut Vec<BuybackEntry>, number: u8, sold: BuybackEntry) {
+    if number == BUYBACK_SLOT_NONE {
         return;
     }
-    let Some(entry) = tray.get_mut(tray_slot as usize) else {
-        warn!("store: sell ack named buyback slot {tray_slot}, past the {BUYBACK_TRAY_DEPTH}-deep tray");
-        return;
-    };
-    *entry = Some(BuybackEntry { ref_id, quantity });
+    if tray.len() == BUYBACK_TRAY_DEPTH {
+        tray.remove(0);
+    }
+    tray.push(sold);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Seven sales, the second of which cannot be bought back: the tray keeps the
+    /// last five of the others, the newest at the end.
     #[test]
-    fn buyback_tray_mirrors_the_servers_index_and_evicts() {
-        let mut tray = [None; BUYBACK_TRAY_DEPTH];
-        for slot in 0..BUYBACK_TRAY_DEPTH as u8 {
-            record_buyback(&mut tray, slot, 100 + slot as u32, 1);
+    fn the_buyback_tray_keeps_the_last_five_sales_in_order() {
+        let mut tray = Vec::new();
+        let numbers = [1, BUYBACK_SLOT_NONE, 2, 3, 4, 5, 5];
+        for (ref_id, number) in (1..).zip(numbers) {
+            let sold = BuybackEntry {
+                ref_id,
+                quantity: 1,
+            };
+            record_buyback(&mut tray, number, sold);
         }
-        assert!(tray.iter().all(|e| e.is_some()));
-        // the 6th sell reuses index 0 (the server's oldest-evicted tray)
-        record_buyback(&mut tray, 0, 999, 7);
-        assert_eq!(
-            tray[0],
-            Some(BuybackEntry {
-                ref_id: 999,
-                quantity: 7,
-            })
-        );
-    }
-
-    #[test]
-    fn buyback_tray_ignores_unbuyable_and_out_of_range_slots() {
-        let mut tray = [None; BUYBACK_TRAY_DEPTH];
-        record_buyback(&mut tray, BUYBACK_SLOT_NONE, 42, 1);
-        record_buyback(&mut tray, BUYBACK_TRAY_DEPTH as u8, 42, 1);
-        assert!(tray.iter().all(|e| e.is_none()));
+        let kept: Vec<u32> = tray.iter().map(|sold| sold.ref_id).collect();
+        assert_eq!(kept, [3, 4, 5, 6, 7]);
     }
 }

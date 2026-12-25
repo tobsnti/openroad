@@ -1415,13 +1415,13 @@ mod tests {
              1\t0\t1\t1\tMATTR_STR\tMATTR_HP\tMATTR_MP\txxx\txxx\n",
         ));
         let item = |tid3: &str, tid4: &str, desc: &str| {
-            let mut row = vec![String::new(); 120];
+            let mut row = vec![String::from("0"); 161];
             row[9] = "3".to_string();
             row[10] = "1".to_string();
             row[11] = tid3.to_string();
             row[12] = tid4.to_string();
             row[119] = desc.to_string();
-            ItemDataRow(row)
+            crate::assets::textdata::test_row::<ItemDataRow>(row)
         };
         let stone = item("11", "1", "MATTR_STR");
         let hr_stone = item("11", "1", "MATTR_HR");
@@ -1455,11 +1455,13 @@ mod tests {
         let positions = ClientNpcPos(Some(
             NpcPositions::parse("2003\t25000\t332.73001\t0.0\t1406.7\r\n").unwrap(),
         ));
-        let mut row = vec![String::new(); 60];
+        let mut row = vec![String::from("0"); 105];
         row[2] = "NPC_CH_SMITH".to_string();
         row[5] = "SN_NPC_CH_SMITH".to_string();
         let characters = ClientCharacterData::from_table(CharacterData(
-            [(2003, CharacterDataRow(row))].into_iter().collect(),
+            [(2003, crate::assets::textdata::test_row(row))]
+                .into_iter()
+                .collect(),
         ));
         let names = ClientTextNames(Some(TextdataNames(
             [(

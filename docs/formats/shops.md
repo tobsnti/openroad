@@ -56,8 +56,12 @@ page spinner has no label.
 ## Currencies — `refpricepolicyofitem` column 3
 
 Column 3 is a currency bitflag, and a package carries one row per currency it
-is buyable in; 237 of 933 packages have more than one row, always with
-different prices. Histogram over the 1,245 enabled rows — **this vocabulary is
+costs. **A buyer pays all of them**: `refpackageitem.txt` column 5 reads
+`EXPAND_TERM_ALL` for all 933 packages `[V PK2]`, and the original checks and
+takes every currency `[F OpenVSRO, e404152d5]`. 237 packages have more than one
+row: gold and one other currency, or gold and two kinds of token.
+`ITEM_CH_BLADE_08_A_RARE_HONOR` costs 2,700,000 gold and 1,000 honour points.
+Histogram over the 1,245 enabled rows — **this vocabulary is
 build-specific, not universal** (round 2, gamedata.md G19): the live vSRO server's own export uses
 **`1/2/4/8/16`** (`1` gold, `2` silk, `8` guild points at `STORE_*_GUILD_TAB*`, `4` and `16` always
 price 0 and `[U]`), where this client PK2 uses `1/2/8/32/1024`. Two builds, two flag tables — read
@@ -70,12 +74,16 @@ the vocabulary per build rather than porting this one:
 | 8 | 11 | `STORE_*_GUILD_TAB*` at `NPC_*_GUILD` | guild points |
 | 32 | 32 | `STORE_{CH,KT,WC}_HONOR_TAB1/2` at the warehouses | honour points |
 | 1024 | 43 | `STORE_BATTLE_ARENA_CH_TAB2` at `NPC_BATTLE_ARENA_EXCHANGER` | arena coins |
-| 256 / 512 | 144 / 72 | `STORE_SD_SET_ARMOR_TAB*` at the two `*_CHANGER` NPCs; 512 only on `_RARE` | UNKNOWN (job goods) |
-| 64 / 128 | 7 / 3 | both on `STORE_SE_ACCESSORY_TAB3` (socket stones) | UNKNOWN (two alternate payments for the same goods) |
+| 256 / 512 | 144 / 72 | `STORE_SD_SET_ARMOR_TAB*` at the two `*_CHANGER` NPCs; 512 only on `_RARE` | tokens in the bag, `ITEM_ETC_SD_TOKEN_03` / `_04` `[F OpenVSRO, e404152d5]` |
+| 64 / 128 | 7 / 3 | both on `STORE_SE_ACCESSORY_TAB3` (socket stones) | tokens in the bag, `ITEM_ETC_SD_TOKEN_01` / `_02` `[F OpenVSRO, e404152d5]` |
 
-None of this is spelled out in the data — the readings come from the tabs and
-NPCs each flag reaches, so the four unmapped flags stay UNKNOWN and render as a
-bare amount rather than a guessed unit.
+None of this is spelled out in the data: where the table names no source, the
+reading comes from the tabs and NPCs the flag reaches. The client shows a price
+in tokens as a bare amount.
+
+184 of the 705 packages at NPC stores cost more than gold. No character has any
+of the other currencies on our server yet, so it refuses these packages with the
+original's code for what is missing (`server/src/features/npc/shop.rs`).
 
 Two facts that matter for the assembler:
 
@@ -92,9 +100,10 @@ Two facts that matter for the assembler:
   `MALL_ARCHEMY_ETC` and the avatar hat/dress/attach tabs, and they stay in the
   strip because the tab exists in the data.
 - Where a gold row exists it is always the file-order first row for that
-  package (793 packages, exactly one gold row each, zero exceptions), so the
-  old first-row-wins lookup never actually mispriced an NPC good. The
-  assembler now prefers the gold row explicitly rather than relying on that.
+  package (793 packages, exactly one gold row each, zero exceptions). The
+  assembler does not rely on that: gold is a good's price, and its other rows are
+  `ShopGood::besides`. Our store window shows the price alone so far, not what a
+  good costs besides.
 
 ## The legacy chain (NOT used)
 

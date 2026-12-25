@@ -13,6 +13,7 @@ pub mod characterdata;
 pub mod decode;
 pub mod itemdata;
 pub mod leveldata;
+pub mod nest;
 pub mod npcpos;
 pub mod shops;
 pub mod siegefortress;

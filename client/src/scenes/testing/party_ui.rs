@@ -86,9 +86,9 @@ fn seed_mock_party(
 ) {
     // 257/259 are real China mastery ids, so the badges resolve to real icons.
     let mut members = vec![
-        member(101, "Yuwen", 62, 0xAA, "IronLotus", (257, 259)),
+        member(101, "Yuwen", 62, 0xAB, "IronLotus", (257, 259)),
         member(102, "Baekho", 58, 0x76, "IronLotus", (257, 0)),
-        member(103, "Solveig", 71, 0x5A, "", (259, 257)),
+        member(103, "Solveig", 71, 0x5B, "", (259, 257)),
         member(104, "Tarik", 44, 0x33, "Sandstorm", (257, 259)),
     ];
     // ...and one member the server has only partially described. Its level,

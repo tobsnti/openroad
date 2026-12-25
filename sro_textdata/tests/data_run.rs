@@ -1,8 +1,9 @@
 //! The run over the whole `textdata` folder (C-BESCHLUSS E-06): every file
 //! decodes, every line splits, and each table with a row type loads whole,
-//! its rows as wide as the type says. It prints a data stamp: date, commit,
-//! folder, files, rows, errors and time. Without `OPENROAD_TEXTDATA_DIR` it
-//! says so and checks nothing.
+//! its rows as wide as the type says; the tables a user exports from the
+//! server's database only where they are there. It prints a data stamp: date,
+//! commit, folder, files, rows, errors and time. Without
+//! `OPENROAD_TEXTDATA_DIR` it says so and checks nothing.
 //!
 //! `OPENROAD_TEXTDATA_DIR=<textdata> cargo test -p sro_textdata --test data_run -- --nocapture`
 
@@ -10,8 +11,15 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use sro_textdata::characterdata::CharacterDataRow;
+use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::leveldata::Level;
+use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefTactics};
 use sro_textdata::npcpos::NpcPos;
+use sro_textdata::shops::{
+    PackageItemRow, PackagePriceRow, ShopGoodsRow, ShopGroupRow, ShopGroupStoreRow, ShopTabRow,
+    StoreTabGroupRow,
+};
 use sro_textdata::siegefortress::Fortress;
 use sro_textdata::skilldata::SkillDataRow;
 use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
@@ -57,7 +65,7 @@ fn every_textdata_file_reads() {
             cells += Fields::new(line).len();
         }
     }
-    let tables: [fn(&Path, &mut Vec<String>); 7] = [
+    let mut tables: Vec<fn(&Path, &mut Vec<String>)> = vec![
         check::<NpcPos>,
         check::<Fortress>,
         check::<Level>,
@@ -65,8 +73,21 @@ fn every_textdata_file_reads() {
         check::<TeleportLinkRow>,
         check::<GateBuildingRow>,
         check::<SkillDataRow>,
+        check::<CharacterDataRow>,
+        check::<ItemDataRow>,
+        check::<ShopGroupRow>,
+        check::<ShopGroupStoreRow>,
+        check::<StoreTabGroupRow>,
+        check::<ShopTabRow>,
+        check::<ShopGoodsRow>,
+        check::<PackageItemRow>,
+        check::<PackagePriceRow>,
     ];
-    for check in tables {
+    if dir.join(RefNest::FILES[0]).exists() {
+        tables.extend([check::<RefNest>, check::<RefHive>, check::<RefTactics>]);
+        tables.push(check::<RefAiSkill>);
+    }
+    for check in &tables {
         check(dir, &mut errors);
     }
     let elapsed = start.elapsed();

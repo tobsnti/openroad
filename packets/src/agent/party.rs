@@ -99,13 +99,18 @@ impl PartySetup {
     }
 }
 
-/// One byte packing both bars in 10% steps (`SRPartyMember.cs:14-15`).
+/// One byte packing both bars in 10% steps (`SRPartyMember.cs:14-15`), HP in
+/// the low half. HP counts from one, so that 0 is dead and 11 is full; the
+/// original client takes the one off before it draws the bar
+/// [F OpenVSRO, 3fd41c714]. The vSRO server counts it from zero for a member
+/// that comes in, so that one is drawn at 90 % until its HP change
+/// [V capture, peer vSRO: 35 records with 0xAA, 30 changes up to 0xAB].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PartyHpMp(pub u8);
 
 impl PartyHpMp {
     pub fn hp_percent(&self) -> u8 {
-        (self.0 & 0x0F) * 10
+        (self.0 & 0x0F).saturating_sub(1) * 10
     }
 
     pub fn mp_percent(&self) -> u8 {
@@ -255,7 +260,9 @@ pub struct PartyData {
     pub setup: Option<u8>,
     #[sro_packet(when = "presence & 0x02 != 0")]
     pub member_count: Option<u8>,
+    /// At most 8 in the original `[F OpenVSRO, e404152d5]`.
     #[sro_packet(list_type = "by-size-field", size_field = "member_count.unwrap_or(0)")]
+    #[sro_packet(max = none, reason = "s2c: another server may allow more")]
     pub members: Vec<PartyMemberCore>,
 }
 
@@ -345,8 +352,9 @@ pub struct PartyKickRequest {
     pub join_id: u32,
 }
 
-/// 0x7069 — client → server: advertise a party in the match list. The second
-/// u32 is written 0 by both the original client and go-sro; its purpose is [U].
+/// 0x7069 — client → server: advertise a party in the match list. The original
+/// client writes both u32 as 0. The server sets them itself: the entry's number
+/// and the party's [F OpenVSRO, 3fd41c714].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PartyMatchCreationRequest {
     /// 0 when creating.
@@ -388,16 +396,15 @@ pub struct PartyMatchListRequest {
     pub page_index: u8,
 }
 
-/// 0x706D — server → client: somebody asks to join our advertised party.
-///
-/// Named `…Notify` because the *request* in the same opcode is the C→S half,
-/// which is not registered (see below).
-///
-/// This opcode is **bidirectional** with two different bodies: C→S is a bare
-/// `u32 number`, S→C is this record. `packets!` maps one type per opcode, so
-/// only the inbound direction is registered — an unparsed inbound packet is the
-/// failure that actually costs us something, whereas the outbound request is not
-/// sent by anything yet.
+/// 0x706D — client → server: ask to join the party advertised as `number`. The
+/// party's master receives a [`PartyMatchJoinNotify`] on the same opcode.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PartyMatchJoinRequest {
+    pub number: u32,
+}
+
+/// 0x706D — server → client: somebody asks to join our advertised party. The
+/// asking is the [`PartyMatchJoinRequest`] on the same opcode.
 ///
 /// The trailing block used to be modelled flat as
 /// `unk_byte01, join_id_repeated, name`, which is right only when the applicant's
@@ -414,12 +421,15 @@ pub struct PartyMatchJoinNotify {
     pub match_number: u32,
     pub mastery_primary: u32,
     pub mastery_secondary: u32,
-    pub unk_byte00: u8,
+    /// The applicant's job, 4 for none [F OpenVSRO, 3fd41c714].
+    pub job: u8,
     /// The applicant, as a presence-masked member record.
     pub applicant: PartyMemberCore,
 }
 
 /// The advertised entry echoed back by 0xB069 and 0xB06A on success.
+/// `party_number` is the entry's number and `unknown` the party's, 0 for a
+/// character without one [F OpenVSRO, 3fd41c714].
 ///
 /// One type for both because the original delegates both handlers to the same
 /// reader, whose seven fields match go-sro's record exactly — which is what
@@ -477,8 +487,8 @@ pub struct PartyMatchDeleteResponse {
     pub error_code: Option<u16>,
 }
 
-/// One advertised party in the 0xB06C list. `race_type` is byte-exact against
-/// go-sro's `countryType` but its semantics (China/Europe?) are [U].
+/// One advertised party in the 0xB06C list. `race_type` is the country of its
+/// leader's model, 0 China and 1 Europe [F OpenVSRO, 3fd41c714].
 #[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PartyMatchEntry {
     pub number: u32,
@@ -515,7 +525,10 @@ pub struct PartyMatchListPage {
     pub page_count: u8,
     pub page_index: u8,
     pub party_count: u8,
+    /// At most 24 in the original: 23 a page, and the asker's own party
+    /// before them `[F OpenVSRO, e404152d5]`.
     #[sro_packet(list_type = "by-size-field", size_field = "party_count")]
+    #[sro_packet(max = none, reason = "s2c: another server may allow more")]
     pub parties: Vec<PartyMatchEntry>,
 }
 
@@ -732,7 +745,7 @@ mod tests {
         assert_eq!(decoded.name.as_deref(), Some("Ax"));
         assert_eq!(decoded.model_id, Some(1907));
         assert_eq!(decoded.level, Some(40));
-        assert_eq!(decoded.hp_mp().unwrap().hp_percent(), 100);
+        assert_eq!(decoded.hp_mp().unwrap().hp_percent(), 90);
         assert_eq!(decoded.hp_mp().unwrap().mp_percent(), 30);
         assert_eq!(
             decoded.position_world,
@@ -1162,7 +1175,7 @@ mod tests {
         for value in [7u32, 8, 9, 100, 200] {
             body.extend(value.to_le_bytes());
         }
-        body.push(0); // unk_byte00
+        body.push(0); // job
         body.extend(full_member_bytes());
         let wire = Bytes::from(body);
 
@@ -1176,6 +1189,16 @@ mod tests {
         assert_eq!(decoded.applicant.level, Some(40));
         let back: Bytes = decoded.into();
         assert_eq!(back, wire);
+    }
+
+    /// The asking travels on the notify's opcode with a body of its own, and an
+    /// arriving 0x706D is never read as one.
+    #[test]
+    fn the_join_request_is_the_bare_number() {
+        let request = PartyMatchJoinRequest { number: 7 };
+        let (opcode, body) = crate::Packet::from(request).into_serialize();
+        assert_eq!((opcode, &body[..]), (0x706D, &[7, 0, 0, 0][..]));
+        assert!(crate::Packet::deserialize(opcode, body).is_err());
     }
 
     /// 0x3068's tail width is a property of the ITEM, not of the packet: one

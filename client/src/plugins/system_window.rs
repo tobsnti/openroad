@@ -30,18 +30,17 @@ use packets::agent::prelude::{
     LogoutCancelRequest, LogoutCancelResponse, LogoutRequest, LogoutResponse, LogoutSuccess,
     LOGOUT_MODE_EXIT, LOGOUT_MODE_RESTART,
 };
-use packets::Packet;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::connection::AgentConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::modal_dialog::{
     modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::plugin::AgentConnectionDisconnected;
 use crate::plugins::player::PlayerMoveOrder;
 use crate::plugins::small_popup::spawn_small_popup;
@@ -191,18 +190,6 @@ impl Plugin for SystemWindowPlugin {
     }
 }
 
-/// Send a packet on the agent connection; returns whether it went out.
-fn send_agent(conn: &Query<&SilkroadConnection, With<AgentConnection>>, packet: Packet) -> bool {
-    let Ok(conn) = conn.single() else {
-        return false;
-    };
-    if let Err(e) = conn.get_sender().send(packet.into()) {
-        error!("system window: failed to send packet: {}", e.0);
-        return false;
-    }
-    true
-}
-
 /// Esc toggles the window; Esc while a logout is counting down cancels it.
 /// `pub(crate)` so the chat input's Esc handling can order itself after it.
 pub(crate) fn toggle_system_window(
@@ -211,7 +198,7 @@ pub(crate) fn toggle_system_window(
     consumed: Res<crate::plugins::hud::focus::EscConsumed>,
     chat: Res<crate::plugins::hud::chat::model::ChatState>,
     mut selected: ResMut<crate::plugins::cursor::interactions::entity_select::SelectedEntity>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     window: Query<Entity, With<SystemWindow>>,
     options: Query<(), With<crate::plugins::options_window::OptionsWindow>>,
     cameras: Query<Entity, With<Camera2d>>,
@@ -241,7 +228,7 @@ pub(crate) fn toggle_system_window(
         return;
     }
     if pending.is_some() {
-        send_agent(&conn, Packet::from(LogoutCancelRequest));
+        out.send(LogoutCancelRequest);
         return;
     }
     if let Ok(open) = window.single() {
@@ -382,18 +369,16 @@ fn despawn_closing_windows(closing: Query<Entity, With<Closing>>, mut commands: 
 
 fn on_quit(
     _activate: On<Activate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     window: Query<Entity, With<SystemWindow>>,
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
 ) {
+    let logout = LogoutRequest {
+        mode: LOGOUT_MODE_EXIT,
+    };
     // Fall back to an immediate exit if we're somehow not connected.
-    if !send_agent(
-        &conn,
-        Packet::from(LogoutRequest {
-            mode: LOGOUT_MODE_EXIT,
-        }),
-    ) {
+    if !out.send(logout) {
         exit.write(AppExit::Success);
     }
     despawn_window(&mut commands, &window);
@@ -401,16 +386,13 @@ fn on_quit(
 
 fn on_restart(
     _activate: On<Activate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     window: Query<Entity, With<SystemWindow>>,
     mut commands: Commands,
 ) {
-    send_agent(
-        &conn,
-        Packet::from(LogoutRequest {
-            mode: LOGOUT_MODE_RESTART,
-        }),
-    );
+    out.send(LogoutRequest {
+        mode: LOGOUT_MODE_RESTART,
+    });
     despawn_window(&mut commands, &window);
 }
 
@@ -647,14 +629,14 @@ fn on_logout_success(
 fn cancel_logout_on_move(
     mut orders: MessageReader<PlayerMoveOrder>,
     pending: Option<Res<LogoutPending>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     if pending.is_none() {
         orders.clear();
         return;
     }
     if orders.read().next().is_some() {
-        send_agent(&conn, Packet::from(LogoutCancelRequest));
+        out.send(LogoutCancelRequest);
     }
 }
 

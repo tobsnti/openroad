@@ -14,6 +14,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   and a symptom/cause troubleshooting table
 - [`pk2-structure.md`](pk2-structure.md) — PK2 archive structure overview
 - [`bsr2glb.md`](bsr2glb.md) — BSR → glTF/FBX exporter (`make bsr2glb`)
+- [`shard-export.md`](shard-export.md) — writes the monster tables the server uses
+  from your own vSRO database backup (`cargo run -p shard_export`)
 - [`cutscene-convert.md`](cutscene-convert.md) — how the intro cutscene is chosen and
   converted from your own `Media.pk2` at startup (`make cutscene convert`)
 - [`perf-remote.md`](perf-remote.md) — remote perf inspection over the Bevy Remote
@@ -23,6 +25,12 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
 ## Client architecture
 - [`settings-live-apply.md`](settings-live-apply.md) — how a changed setting reaches
   its consumer without a restart, and the audit of every `ClientConfig` group
+
+## Server architecture
+- [`server-features.md`](server-features.md) — how a server module registers the client
+  requests it acts on, its state and its timers
+- [`server-database.md`](server-database.md) — the PostgreSQL database that keeps the
+  accounts: making it, starting on it, backing it up and restoring it
 
 ## Network protocol
 - [`protocol/client-send-sites.md`](protocol/client-send-sites.md) — the 157 opcodes

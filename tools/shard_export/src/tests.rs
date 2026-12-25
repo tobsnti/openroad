@@ -1,0 +1,168 @@
+//! Tests on a backup made here: two system tables and the user tables the
+//! test names, on pages with torn-page detection as the vSRO database has it.
+
+use super::*;
+use sro_textdata::decode_textdata;
+
+const PAGE: usize = 8192;
+
+/// A column's name and its type number.
+type Columns<'a> = &'a [(&'a str, u8)];
+
+const INT: u8 = 56;
+const SMALLINT: u8 = 52;
+const TINYINT: u8 = 48;
+const REAL: u8 = 59;
+const VARCHAR: u8 = 167;
+
+const HIVE: Columns = &[
+    ("dwHiveID", INT),
+    ("btKeepMonsterCountType", TINYINT),
+    ("dwOverwriteMaxTotalCount", INT),
+    ("fMonsterCountPerPC", REAL),
+    ("dwSpawnSpeedIncreaseRate", INT),
+    ("dwMaxIncreaseRate", INT),
+    ("btFlag", TINYINT),
+    ("GameWorldID", SMALLINT),
+    ("HatchObjType", SMALLINT),
+    ("szDescString128", VARCHAR),
+];
+
+fn utf16(text: &str) -> Vec<u8> {
+    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+}
+
+/// A row as SQL Server lays it out; `status` 0 is a row in use, 6 a deleted
+/// one.
+fn record(status: u8, fixed: &[u8], columns: u16, text: &[u8]) -> Vec<u8> {
+    let mut row = vec![0x30 | (status << 1), 0];
+    row.extend((4 + fixed.len() as u16).to_le_bytes());
+    row.extend(fixed);
+    row.extend(columns.to_le_bytes());
+    row.extend(vec![0; usize::from(columns.div_ceil(8))]);
+    row.extend(1u16.to_le_bytes());
+    let end = row.len() + 2 + text.len();
+    row.extend((end as u16).to_le_bytes());
+    row.extend(text);
+    row
+}
+
+/// A data page of `object`; its last byte in each sector carries the mark of
+/// torn-page detection, the bits under it are in the header.
+fn page(object: u32, rows: &[Vec<u8>]) -> Vec<u8> {
+    let mut page = vec![0; PAGE];
+    (page[0], page[1]) = (1, 1);
+    page[4..6].copy_from_slice(&0x100u16.to_le_bytes());
+    page[22..24].copy_from_slice(&(rows.len() as u16).to_le_bytes());
+    page[24..28].copy_from_slice(&object.to_le_bytes());
+    let mut at = 96;
+    for (slot, row) in rows.iter().enumerate() {
+        page[at..at + row.len()].copy_from_slice(row);
+        let directory = PAGE - 2 * (slot + 1);
+        page[directory..directory + 2].copy_from_slice(&(at as u16).to_le_bytes());
+        at += row.len();
+    }
+    assert!(at <= PAGE - 2 * rows.len(), "the rows fit the page");
+    let mut bits = 1u32;
+    for sector in 1..16 {
+        let last = &mut page[sector * 512 + 511];
+        bits |= u32::from(*last & 3) << (2 * sector);
+        *last = (*last & !3) | 1;
+    }
+    page[60..64].copy_from_slice(&bits.to_le_bytes());
+    page
+}
+
+/// A backup of the table `name`, object 77, its rows on the given pages.
+fn backup(name: &str, columns: Columns, pages: &[Vec<Vec<u8>>]) -> Backup {
+    let mut object = 77u32.to_le_bytes().to_vec();
+    object.extend([0; 9]);
+    object.extend(b"U ");
+    let objects = [record(0, &object, 11, &utf16(name))];
+    let columns: Vec<_> = (1u32..)
+        .zip(columns)
+        .map(|(n, (name, kind))| {
+            let mut column = 77u32.to_le_bytes().to_vec();
+            column.extend([0; 2]);
+            column.extend(n.to_le_bytes());
+            column.push(*kind);
+            record(0, &column, 12, &utf16(name))
+        })
+        .collect();
+    // What a tape header puts before the first page.
+    let mut bytes = vec![0xA5; 3 * 512];
+    bytes.extend(page(34, &objects));
+    bytes.extend(page(41, &columns));
+    for rows in pages {
+        bytes.extend(page(77, rows));
+    }
+    Backup::new(bytes)
+}
+
+fn hive(status: u8, id: i32, world: i16, text: &[u8]) -> Vec<u8> {
+    let mut fixed = id.to_le_bytes().to_vec();
+    fixed.push(1);
+    fixed.extend((id * 2).to_le_bytes());
+    fixed.extend(2.5f32.to_le_bytes());
+    fixed.extend(30i32.to_le_bytes());
+    fixed.extend(80i32.to_le_bytes());
+    fixed.push(0);
+    fixed.extend(world.to_le_bytes());
+    fixed.extend(1i16.to_le_bytes());
+    record(status, &fixed, 10, text)
+}
+
+/// Two full pages of rows, one of them deleted, come out as the table the
+/// server reads, by id: every value, also where a sector ends, and the text,
+/// CP949 with a line break in the database, on one line.
+#[test]
+fn a_table_is_exported_whole() {
+    let text = b"\xB3\xD7 A\r\nB";
+    let row = |id| hive(0, id, 1, text);
+    let first: Vec<_> = (101..=250).map(row).collect();
+    let mut second: Vec<_> = (1..=100).map(row).collect();
+    second.push(hive(6, 999, 1, text));
+    let backup = backup("Tab_RefHive", HIVE, &[first, second]);
+
+    let folder = std::env::temp_dir().join(format!("shard_export_{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    export::<RefHive>(&backup, "Tab_RefHive", &folder).unwrap();
+    let table = Table::<RefHive>::load(folder.as_path());
+    let written = decode_textdata(&fs::read(folder.join("refhive.tsv")).unwrap());
+    fs::remove_dir_all(&folder).unwrap();
+
+    let expected: Vec<_> = (1..=250)
+        .map(|id| RefHive {
+            id,
+            by_players: 1,
+            count: id * 2,
+            monsters_per_player: 2.5,
+            speed_step: 30,
+            speed_most: 80,
+            world: 1,
+            hatches: 1,
+        })
+        .collect();
+    assert_eq!(table.unwrap().rows(), expected);
+    let lines: Vec<_> = written.lines().take(2).collect();
+    assert!(lines[0].starts_with("// dwHiveID\tbtKeepMonsterCountType\t"));
+    assert_eq!(lines[1], "1\t1\t2\t2.5\t30\t80\t0\t1\t1\t\u{b124} A  B");
+}
+
+#[test]
+fn what_cannot_be_read_is_an_error() {
+    let missing = backup("Tab_RefHive", HIVE, &[]).table("Tab_RefNest");
+    assert_eq!(missing.unwrap_err(), "0 tables are named Tab_RefNest");
+
+    // A column more in the catalogue than in the row: nothing is guessed.
+    let mut wider = HIVE.to_vec();
+    wider.insert(9, ("Added", INT));
+    let rows = vec![vec![hive(0, 1, 1, b"x")]];
+    let altered = backup("Tab_RefHive", &wider, &rows).table("Tab_RefHive");
+    let error = "Tab_RefHive: a row's fixed columns end at 30, not at 34";
+    assert_eq!(altered.unwrap_err(), error);
+
+    let none = Backup::new(vec![0; 3 * PAGE]).table("Tab_RefHive");
+    let error = "no database pages: compressed, or no SQL Server backup";
+    assert_eq!(none.unwrap_err(), error);
+}

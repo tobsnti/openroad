@@ -29,3 +29,9 @@ serde_json = "1"
 sro_macro = { path = "../sro_macro" }
 sro_net = { path = "../sro_net" }
 sro_textdata = { path = "../sro_textdata" }
+toml = "1"
+
+[dev-dependencies]
+# Property tests: random trades have to keep every item and all the gold. Only
+# `std`: the default features fork a process for each test.
+proptest = { version = "1.11", default-features = false, features = ["std"] }

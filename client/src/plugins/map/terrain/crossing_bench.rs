@@ -103,11 +103,11 @@ fn build_app() -> App {
         AssetPlugin::default(),
         bevy::transform::TransformPlugin,
     ))
-    .init_asset::<JMXVMFO>()
+    .init_asset::<MfoAsset>()
     .init_asset::<JMXVMAPM>()
     .init_asset::<JMXVMAPT>()
     .init_asset::<JMXVMAPO2>()
-    .init_asset::<JMXVNVM>()
+    .init_asset::<NvmAsset>()
     .init_resource::<ViewRange>()
     .insert_resource(WorldOrigin::default())
     .add_systems(Update, streaming_systems());
@@ -126,7 +126,7 @@ fn build_app() -> App {
     };
     let map_info = app
         .world_mut()
-        .resource_mut::<Assets<JMXVMFO>>()
+        .resource_mut::<Assets<MfoAsset>>()
         .add(map_info);
     app.insert_resource(MapsAssets {
         map_info,

@@ -1,0 +1,249 @@
+//! A world with characters in the game, for the tests of the modules.
+
+pub(crate) mod fight;
+pub(crate) mod gold;
+pub(crate) mod scene;
+
+use std::sync::Arc;
+
+use bytes::Bytes;
+use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyCharacter};
+use packets::Packet;
+
+use super::travel::api::start_teleport;
+use crate::persist::ask_account;
+use crate::persist::rows::Row;
+use crate::persist::tables::ITEM_LOG;
+use crate::refdata::RefData;
+use crate::registrar::Registrar;
+use crate::store::{Character, Item, MemoryStore, Position, Store};
+use crate::world::{SessionId, World};
+
+/// The region the characters stand in.
+pub(crate) const REGION: u16 = 25000;
+
+/// The model of the characters, a player's (type ids 1/1).
+pub(crate) const MODEL: u32 = 1907;
+
+/// A table row: `values` at their columns, 0 elsewhere.
+pub(crate) fn row(width: usize, values: &[(usize, &str)]) -> String {
+    let mut row = vec!["0"; width];
+    for (at, value) in values {
+        row[*at] = value;
+    }
+    row.join("\t")
+}
+
+/// The characterdata row of model `id`: its type ids behind the first, and its
+/// walk and run speeds.
+pub(crate) fn model_row(id: u32, tid: [u32; 3], speeds: [u32; 2]) -> String {
+    let mut row = vec![0; 105];
+    row[1] = id;
+    row[9..12].copy_from_slice(&tid);
+    row[46..48].copy_from_slice(&speeds);
+    let row: Vec<String> = row.iter().map(u32::to_string).collect();
+    row.join("\t")
+}
+
+/// A level 10 character at (`x`, `z`) of [`REGION`]. Its 20 STR and INT make
+/// 239 maximum HP and MP, and it enters with both full.
+pub(crate) fn character(name: &str, x: f32, z: f32) -> Character {
+    let at = Position {
+        region: REGION,
+        x,
+        y: 0.0,
+        z,
+        heading: 0,
+    };
+    Character {
+        level: 10,
+        max_level: 10,
+        hp: 239,
+        mp: 239,
+        ..Character::new(name, MODEL, 0x22, at)
+    }
+}
+
+/// A world with everything the server can do, and with what `extra` registers
+/// for the test, in which the characters of `cast` are in the game. What their
+/// clients were sent on the way in is dropped.
+pub(crate) fn shard(
+    refdata: RefData,
+    extra: impl FnOnce(&mut Registrar),
+    cast: Vec<Character>,
+) -> (World, Vec<(SessionId, u32)>) {
+    let names: Vec<String> = cast.iter().map(|c| c.name.clone()).collect();
+    let mut world = empty_shard(refdata, extra, cast);
+    let names = names.iter();
+    let entered: Vec<(SessionId, u32)> = names.map(|name| enter(&mut world, name)).collect();
+    for (session, _) in &entered {
+        world.take_frames(*session);
+    }
+    world.take_events();
+    (world, entered)
+}
+
+/// The world of [`shard`] before anybody came into the game. The characters of
+/// `cast` are in its store, each with an account of its own, of its name: the
+/// first has JID 1 and the store's id 1, the next 2.
+pub(crate) fn empty_shard(
+    refdata: RefData,
+    extra: impl FnOnce(&mut Registrar),
+    cast: Vec<Character>,
+) -> World {
+    let mut store = MemoryStore::default();
+    for character in cast {
+        store.add_account(&character.name.clone(), "", vec![character]);
+    }
+    on_store(Arc::new(store), refdata, extra)
+}
+
+/// The world a server starts with that finds `store`, such as what an earlier
+/// one left ([`World::take_store`]).
+pub(crate) fn on_store(
+    store: Arc<dyn Store + Send + Sync>,
+    mut refdata: RefData,
+    extra: impl FnOnce(&mut Registrar),
+) -> World {
+    refdata
+        .add_characters(&model_row(MODEL, [1, 1, 0], [16, 50]))
+        .unwrap();
+    let mut registrar = Registrar::default();
+    super::register(&mut registrar);
+    extra(&mut registrar);
+    World::with(registrar, store, refdata, 1)
+}
+
+/// The character `name` comes into the game; its session and its unique id.
+pub(crate) fn enter(world: &mut World, name: &str) -> (SessionId, u32) {
+    let session = loading(world, name);
+    world.receive(session, 0x3012, Bytes::new());
+    let uid = world.uid(session).expect("the character is in the game");
+    (session, uid)
+}
+
+/// [`enter`] up to where the client loads the world: it was sent the
+/// character's record and has not answered 0x3012 yet.
+pub(crate) fn loading(world: &mut World, name: &str) -> SessionId {
+    let session = choosing(world, name);
+    join(world, session, name);
+    session
+}
+
+/// [`loading`] up to where the client was sent the characters of the account
+/// `name`.
+pub(crate) fn choosing(world: &mut World, name: &str) -> SessionId {
+    let ticket = ticket(world, name);
+    let session = log_in(world, ticket, name);
+    world.receive(session, 0x7007, Bytes::from_static(&[0x02]));
+    session
+}
+
+pub(crate) fn join(world: &mut World, session: SessionId, name: &str) {
+    let character_name = name.to_owned();
+    send(world, session, CharacterJoinRequest { character_name });
+}
+
+/// The characters the lobby's answer (0xB007) in `seen` lists.
+pub(crate) fn listed(seen: &[(u16, Vec<u8>)]) -> Vec<LobbyCharacter> {
+    let (opcode, body) = seen.iter().find(|f| f.0 == 0xB007).expect("a list");
+    let answer = Packet::deserialize(*opcode, Bytes::copy_from_slice(body));
+    let Ok(Packet::CharacterSelectionActionResponse(answer)) = answer else {
+        panic!("0xB007 does not decode");
+    };
+    answer.characters.expect("a list on success").characters
+}
+
+/// The ticket the gateway would give out for the account `name`.
+pub(crate) fn ticket(world: &mut World, name: &str) -> u32 {
+    let (question, account) = ask_account(name);
+    world.act(|world| world.ask(question));
+    let account = account.try_recv().expect("the world has its store");
+    let (account, _) = account.expect("an account of the character's name");
+    let ticket = world.admit(account, name);
+    ticket.expect("the account has no session")
+}
+
+/// A client that has sent its login with `token` as `name`.
+pub(crate) fn log_in(world: &mut World, token: u32, name: &str) -> SessionId {
+    let session = world.connect();
+    let login = AgentLoginRequest {
+        token,
+        username: name.to_owned(),
+        password: String::new(),
+        content_id: 22,
+        mac_address: [0; 6],
+    };
+    send(world, session, login);
+    session
+}
+
+/// The unique id of the NPC of model `ref_id`.
+pub(crate) fn npc(world: &World, ref_id: u32) -> u32 {
+    world.npcs().find(|(_, n)| n.ref_id == ref_id).unwrap().0
+}
+
+/// The character of `session` teleports to (`x`, `z`) of [`REGION`]; its new
+/// unique id.
+pub(crate) fn teleport(world: &mut World, session: SessionId, x: f32, z: f32) -> u32 {
+    let uid = world.uid(session).expect("the character is in the game");
+    assert!(start_teleport(world, uid, character("", x, z).position));
+    arrive(world, session)
+}
+
+/// The character `uid` teleports to where it stands, and its client has not
+/// loaded the place yet ([`arrive`]).
+pub(crate) fn depart(world: &mut World, uid: u32) {
+    let there = world.player(uid).unwrap().character.position;
+    assert!(start_teleport(world, uid, there));
+}
+
+/// The client of `session` loads the place its character teleports to, and the
+/// character comes back; its new unique id.
+pub(crate) fn arrive(world: &mut World, session: SessionId) -> u32 {
+    world.receive(session, 0x34B6, Bytes::new());
+    world.receive(session, 0x3012, Bytes::new());
+    world.uid(session).expect("the character came back")
+}
+
+/// `packet` from the client of `session`.
+pub(crate) fn send(world: &mut World, session: SessionId, packet: impl Into<Packet>) {
+    let (opcode, body) = packet.into().into_serialize();
+    world.receive(session, opcode, body);
+}
+
+/// What the client of `session` was sent since the last call.
+pub(crate) fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    let frames = world.take_frames(session).into_iter();
+    frames.map(|f| (f.opcode, f.body.to_vec())).collect()
+}
+
+/// The frame `packet` travels in.
+pub(crate) fn wire(packet: impl Into<Packet>) -> (u16, Vec<u8>) {
+    let (opcode, body) = packet.into().into_serialize();
+    (opcode, body.to_vec())
+}
+
+pub(crate) fn opcodes(frames: &[(u16, Vec<u8>)]) -> Vec<u16> {
+    frames.iter().map(|f| f.0).collect()
+}
+
+/// `items` without their serial numbers: what they are, not which.
+pub(crate) fn unnumbered(items: &[Item]) -> Vec<Item> {
+    let items = items.iter();
+    items.map(|item| Item { serial: 0, ..*item }).collect()
+}
+
+/// The lines of the item log, each without its change set and its place in it.
+/// The store goes with them, so this is the end of `world`.
+pub(crate) fn item_log(mut world: World) -> Vec<Row> {
+    let lines = world.take_store().read(&ITEM_LOG, &[]).unwrap();
+    lines.into_iter().map(|line| line[2..].to_vec()).collect()
+}
+
+/// `n` steps go by.
+pub(crate) fn steps(world: &mut World, n: u64) {
+    for _ in 0..n {
+        world.step();
+    }
+}

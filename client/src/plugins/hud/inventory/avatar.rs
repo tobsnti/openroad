@@ -38,13 +38,11 @@
 use bevy::prelude::*;
 
 use packets::agent::prelude::InventoryOperationRequest;
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::split::first_free_bag_slot;
 use crate::plugins::hud::inventory::ui::{AvatarSlotCell, DragGhost};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 
@@ -101,7 +99,7 @@ pub fn on_avatar_press(
     cells: Query<&AvatarSlotCell>,
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     ghosts: Query<Entity, With<DragGhost>>,
     mut commands: Commands,
 ) {
@@ -132,14 +130,8 @@ pub fn on_avatar_press(
     // the carry ends either way, like the bag/equipment drop does — the
     // containers themselves wait for the 0xB034 ack
     clear_carry(&mut state, &ghosts, &mut commands);
-    let Ok(conn) = conn.single() else {
-        warn!("inventory: not sending avatar move, no agent connection");
-        return;
-    };
     debug!("inventory: avatar op {request:?}");
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send avatar move: {}", e.0);
-    }
+    out.send(request);
 }
 
 /// Same two lines `ui::end_carry` runs; kept here so this module does not have

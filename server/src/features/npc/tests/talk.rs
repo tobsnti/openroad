@@ -1,0 +1,173 @@
+//! A click on an NPC in-process: its selection, a talk and its end.
+
+use packets::agent::ingame::{LogoutRequest, LOGOUT_MODE_EXIT};
+use packets::agent::prelude::{CloseTalkRequest, SelectEntityRequest, TalkRequest};
+use packets::Packet;
+
+use super::{npc, npc_row, FORTRESS};
+use crate::features::combat::api::kill;
+use crate::features::npc::api::talks_to;
+use crate::features::testing::{character, frames, opcodes, send, shard, teleport};
+use crate::refdata::RefData;
+
+/// The smith of Jangan by the hero, a warehouse one region east, and an NPC
+/// two regions east, out of its sight (`npcpos.txt`).
+const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
+                      2013\t25001\t980.79999\t-32.43\t989.13\r\n\
+                      2028\t25002\t100.0\t0.0\t100.0\r\n";
+
+/// The smith (a Jangan fortress NPC) and the warehouse, selected, talked to
+/// and closed: the selection carries the options and, for the smith only,
+/// the fortress's two bytes. A talk is refused with the vSRO server's codes: 5
+/// about an option the NPC does not offer, 4 with one too far away, and 0 with
+/// one the client was not shown.
+#[test]
+fn an_npc_is_selected_talked_to_and_closed() {
+    let mut refdata = RefData::default();
+    for (id, fortress) in [(2003, "FORTRESS_JANGAN"), (2013, "xxx"), (2028, "xxx")] {
+        refdata.add_characters(&npc_row(id, "0", fortress)).unwrap();
+    }
+    refdata.add_fortresses(FORTRESS).unwrap();
+    refdata.add_npcs(NPCPOS).unwrap();
+    let hero = character("Hero", 350.0, 1419.0);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, _) = cast[0];
+    let [smith, warehouse, far] = [2003, 2013, 2028].map(|ref_id| npc(&world, ref_id));
+    let mut ask = |packet: Packet| {
+        send(&mut world, s, packet);
+        frames(&mut world, s)
+    };
+    let select = |unique_id| SelectEntityRequest { unique_id }.into();
+    let talk = |unique_id, talk_flag| {
+        TalkRequest {
+            unique_id,
+            talk_flag,
+        }
+        .into()
+    };
+    let selected = |uid: u32, tail: &[u8]| (0xB045, [&[1], &uid.to_le_bytes()[..], tail].concat());
+    assert_eq!(
+        ask(select(smith)),
+        [selected(smith, &[0, 4, 1, 2, 4, 0x20, 0, 0, 0])]
+    );
+    assert_eq!(
+        ask(select(warehouse)),
+        [selected(warehouse, &[0, 2, 1, 3, 0])]
+    );
+    let refused = |code| (0xB046, vec![2, code, 0]);
+    assert_eq!(ask(talk(smith, 3)), [refused(5)]);
+    assert_eq!(ask(talk(warehouse, 1)), [refused(4)]);
+    assert_eq!(ask(talk(far, 1)), [refused(0)]);
+    assert_eq!(ask(talk(smith, 1)), [(0xB046, vec![0x01, 0x01])]);
+    let close = CloseTalkRequest { unique_id: smith };
+    assert_eq!(ask(close.into()), [(0xB04B, vec![0x01])]);
+}
+
+/// A talk lasts until its client closes it, or until the character leaves for
+/// another place.
+#[test]
+fn a_talk_ends_with_its_close_or_a_teleport() {
+    let mut refdata = RefData::default();
+    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
+    refdata.add_npcs(NPCPOS).unwrap();
+    let hero = character("Hero", 350.0, 1419.0);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, uid) = cast[0];
+    let smith = npc(&world, 2003);
+    let talk = TalkRequest {
+        unique_id: smith,
+        talk_flag: 1,
+    };
+    send(&mut world, s, talk.clone());
+    assert!(talks_to(&world, uid, smith, 1));
+    send(&mut world, s, CloseTalkRequest { unique_id: smith });
+    assert!(!talks_to(&world, uid, smith, 1));
+    send(&mut world, s, talk);
+    let again = teleport(&mut world, s, 969.0, 1419.0);
+    assert!(!talks_to(&world, uid, smith, 1));
+    assert!(!talks_to(&world, again, smith, 1));
+}
+
+/// A death ends an open menu, and the client is told (0xB04B `01`)
+/// [F OpenVSRO, e404152d5]. A wish to log out does not end it.
+#[test]
+fn a_death_ends_a_menu_and_a_wish_to_log_out_does_not() {
+    let mut refdata = RefData::default();
+    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
+    refdata.add_npcs(NPCPOS).unwrap();
+    let hero = character("Hero", 350.0, 1419.0);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, uid) = cast[0];
+    let smith = npc(&world, 2003);
+    let talk = TalkRequest {
+        unique_id: smith,
+        talk_flag: 1,
+    };
+    send(&mut world, s, talk);
+    let mode = LOGOUT_MODE_EXIT;
+    send(&mut world, s, LogoutRequest { mode });
+    assert_eq!(opcodes(&frames(&mut world, s)), [0xB046, 0xB005]);
+    assert!(talks_to(&world, uid, smith, 1));
+    assert!(kill(&mut world, uid));
+    assert!(frames(&mut world, s).contains(&(0xB04B, vec![1])));
+    assert!(!talks_to(&world, uid, smith, 1));
+}
+
+/// An open menu refuses every other talk with 0x1C0B until its close. A client
+/// closes first: none of 37 captured talks began before the last one had ended
+/// [V capture, peer vSRO].
+#[test]
+fn a_menu_refuses_another_talk_until_its_close() {
+    let mut refdata = RefData::default();
+    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
+    refdata.add_npcs(NPCPOS).unwrap();
+    let hero = character("Hero", 350.0, 1419.0);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, unique_id) = (cast[0].0, npc(&world, 2003));
+    let mut ask = |packet: Packet| {
+        send(&mut world, s, packet);
+        frames(&mut world, s)
+    };
+    let talk = TalkRequest {
+        unique_id,
+        talk_flag: 1,
+    };
+    let agreed = [(0xB046, vec![1, 1])];
+    assert_eq!(ask(talk.clone().into()), agreed);
+    assert_eq!(ask(talk.clone().into()), [(0xB046, vec![2, 0x0B, 0x1C])]);
+    ask(CloseTalkRequest { unique_id }.into());
+    assert_eq!(ask(talk.into()), agreed);
+}
+
+/// How the vSRO server answers a close (0x704B, 73 of 74 answers): a menu that
+/// closes leaves the selection before it, which the next close ends; a talk
+/// (option 2) takes the selection along. With nothing left it is 0x1C0D.
+#[test]
+fn a_close_ends_the_menu_and_then_the_selection() {
+    let mut refdata = RefData::default();
+    refdata.add_characters(&npc_row(2003, "0", "xxx")).unwrap();
+    refdata.add_npcs(NPCPOS).unwrap();
+    let hero = character("Hero", 350.0, 1419.0);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, unique_id) = (cast[0].0, npc(&world, 2003));
+    let mut closes = |option| {
+        send(&mut world, s, SelectEntityRequest { unique_id });
+        if let Some(talk_flag) = option {
+            let talk = TalkRequest {
+                unique_id,
+                talk_flag,
+            };
+            send(&mut world, s, talk);
+        }
+        frames(&mut world, s);
+        [(); 3].map(|()| {
+            send(&mut world, s, CloseTalkRequest { unique_id });
+            frames(&mut world, s).remove(0).1
+        })
+    };
+    let (done, nothing) = (vec![1], vec![2, 0x0D, 0x1C]);
+    let once = [done.clone(), nothing.clone(), nothing.clone()];
+    assert_eq!(closes(Some(1)), [done.clone(), done, nothing]);
+    assert_eq!(closes(Some(2)), once);
+    assert_eq!(closes(None), once);
+}

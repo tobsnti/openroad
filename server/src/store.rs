@@ -1,18 +1,26 @@
-//! What outlives a session, behind one seam (ADR 0013 §7).
+//! Accounts, characters and what they own, and the seam to what keeps them
+//! (ADR 0013 §7).
 //!
-//! Accounts and characters are read through [`Store`]: [`MemoryStore`] for
-//! tests, a Postgres store later. The simulation step never reads the store:
-//! the gateway reads an account's characters where it checks the password,
-//! and they travel with the ticket (`World::admit`). Passwords exist only as
-//! argon2id hashes. Checking one costs tens of milliseconds by design, so
-//! [`login`] belongs where the gateway checks a password, never in a step.
+//! Idea: a [`Store`] knows rows and nothing about the game. It reads them and
+//! writes a change set whole or not at all; which rows stand for a character is
+//! said once, in [`crate::persist::tables`]. So [`MemoryStore`], which tests
+//! and the bench use, and [`crate::pg_store::PgStore`] keep the same rows.
+//! What asks a running store, and when, is [`crate::persist`].
+//!
+//! Passwords exist only as argon2id hashes. Checking one costs tens of
+//! milliseconds by design, so [`verify`] belongs on a gateway connection's
+//! thread, never in a step and never on the storage thread.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
 
 use argon2::password_hash::{PasswordHash, SaltString};
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use packets::agent::character_data::SpawnPosition;
 use rand_core::OsRng;
+
+use crate::persist::rows::{Change, Row, Rows, Table, Value};
+use crate::persist::tables::{self, Counters, CHANGE_SET};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AccountId(pub u32);
@@ -59,13 +67,11 @@ pub struct Character {
     /// server has none of these.
     pub returned_from: Option<Position>,
     pub died_at: Option<Position>,
-    /// The items the character wears: inventory slot (0 to 12) and itemdata
-    /// ref, and the avatar items it wears: avatar slot and ref. Static for
-    /// now: nothing moves an item yet, and the PostgreSQL store does not keep
-    /// them.
-    pub equipment: Vec<(u8, u32)>,
-    pub avatar: Vec<(u8, u32)>,
-    /// What the bag holds. The PostgreSQL store does not keep it yet.
+    /// The items the character wears, in the inventory slots 0 to 12, and the
+    /// avatar items it wears, in the avatar slots; nothing moves these yet.
+    pub equipment: Vec<Item>,
+    pub avatar: Vec<Item>,
+    /// What the bag holds.
     pub bag: Vec<Item>,
 }
 
@@ -73,14 +79,20 @@ pub struct Character {
 /// the original numbers a bag index plus 13 on the wire [V original builder].
 pub const BAG_START: u8 = 13;
 
-/// An item in the bag or in the storage: its slot there (the bag's from
+/// An item in the inventory or in the storage: its slot there (the bag's from
 /// [`BAG_START`] on, the storage's from 0), its itemdata ref and how many the
 /// stack holds (1 for an item that does not stack).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Item {
+    /// The number that tells it from every other item there ever was. It keeps
+    /// it wherever it goes: `Item { slot, ..item }`. A new item has 0, until
+    /// the action that made it ends or the store takes it in.
+    pub serial: u64,
     pub slot: u8,
     pub ref_id: u32,
     pub count: u16,
+    /// How much of its durability is gone, nothing of a new item's.
+    pub wear: u32,
 }
 
 /// The storage of an account: its gold and its items. The vSRO database keeps
@@ -95,28 +107,140 @@ pub struct Storage {
 /// openings (0x3049 starting `96`) [V capture, peer vSRO].
 pub const STORAGE_SIZE: u8 = 150;
 
+impl Item {
+    /// A new item.
+    pub fn new(slot: u8, ref_id: u32, count: u16) -> Item {
+        Item {
+            serial: 0,
+            slot,
+            ref_id,
+            count,
+            wear: 0,
+        }
+    }
+
+    /// A single piece of `ref_id` in `slot`.
+    pub fn one(slot: u8, ref_id: u32) -> Item {
+        Item::new(slot, ref_id, 1)
+    }
+
+    /// Takes `count` off the stack. They are a new item, in `slot`.
+    pub fn split(&mut self, slot: u8, count: u16) -> Item {
+        self.count -= count;
+        Item::new(slot, self.ref_id, count)
+    }
+}
+
+/// The return point of a character that has designated none: Jangan's gate
+/// building, in the start town of the Chinese characters (decision 0028 E5)
+/// [U].
+const FIRST_RETURN_POINT: u32 = 2094;
+
 impl Character {
+    /// A new character of level 1. STR, INT, HP and MP are those of all 355
+    /// entries of level 1 in the vSRO server's lobby lists, the gold and the
+    /// slots those of the 10 records of a first entry [V capture, peer vSRO].
+    /// These also had 100,000 skill points, likely a setting of that server
+    /// [U], which are not given here. Masteries and items are the caller's to
+    /// give.
+    pub fn new(name: &str, ref_id: u32, scale: u8, position: Position) -> Character {
+        Character {
+            id: 0,
+            name: name.to_owned(),
+            ref_id,
+            scale,
+            level: 1,
+            max_level: 1,
+            exp: 0,
+            skill_exp: 0,
+            gold: 0,
+            skill_points: 0,
+            strength: 20,
+            intellect: 20,
+            stat_points: 0,
+            hp: 200,
+            mp: 200,
+            inventory_size: 109,
+            masteries: Vec::new(),
+            skills: Vec::new(),
+            position,
+            return_point: FIRST_RETURN_POINT,
+            returned_from: None,
+            died_at: None,
+            equipment: Vec::new(),
+            avatar: Vec::new(),
+            bag: Vec::new(),
+        }
+    }
+
+    /// The empty slots of the bag, the first one first.
+    pub fn free_slots(&self) -> impl Iterator<Item = u8> + '_ {
+        let bag = BAG_START..self.inventory_size;
+        bag.filter(|slot| self.bag.iter().all(|item| item.slot != *slot))
+    }
+
+    /// Whatever it wears and carries.
+    pub(crate) fn items_mut(&mut self) -> impl Iterator<Item = &mut Item> {
+        let worn = self.equipment.iter_mut().chain(&mut self.avatar);
+        worn.chain(&mut self.bag)
+    }
+
+    /// All of it but its place, HP and MP, which change all the time: what is
+    /// written as soon as it changes ([`crate::persist`]). A new field has to
+    /// be put on one of the two sides here.
+    pub(crate) fn lasting(&self) -> impl PartialEq + '_ {
+        let Character {
+            id,
+            name,
+            ref_id,
+            scale,
+            level,
+            max_level,
+            exp,
+            skill_exp,
+            gold,
+            skill_points,
+            strength,
+            intellect,
+            stat_points,
+            hp: _,
+            mp: _,
+            inventory_size,
+            masteries,
+            skills,
+            position: _,
+            return_point,
+            returned_from,
+            died_at,
+            equipment,
+            avatar,
+            bag,
+        } = self;
+        (
+            (id, name, ref_id, scale, level, max_level, exp, skill_exp),
+            (gold, skill_points, strength, intellect, stat_points),
+            (inventory_size, masteries, skills, equipment, avatar, bag),
+            (return_point, returned_from, died_at),
+        )
+    }
+
     /// The worn items the lobby list (0xB007) and the spawn (0x3015) show, with
     /// their plus: the inventory slots 0 to 7 in slot order, as the vSRO server
     /// lists them (323 lobby characters and 117 player spawns, 6 to 8 items
     /// each, none from slot 8 or above) [V capture, peer vSRO]. A static item
     /// has plus 0.
     pub fn shown_equipment(&self) -> Vec<(u32, u8)> {
-        let mut worn: Vec<(u8, u32)> = self
-            .equipment
-            .iter()
-            .copied()
-            .filter(|(slot, _)| *slot < 8)
-            .collect();
-        worn.sort_unstable();
-        worn.into_iter().map(|(_, ref_id)| (ref_id, 0)).collect()
+        let mut worn = self.equipment.clone();
+        worn.retain(|item| item.slot < 8);
+        worn.sort_unstable_by_key(|item| item.slot);
+        worn.into_iter().map(|item| (item.ref_id, 0)).collect()
     }
 
     /// The worn avatar items, in slot order, each with plus 0.
     pub fn shown_avatar(&self) -> Vec<(u32, u8)> {
         let mut worn = self.avatar.clone();
-        worn.sort_unstable();
-        worn.into_iter().map(|(_, ref_id)| (ref_id, 0)).collect()
+        worn.sort_unstable_by_key(|item| item.slot);
+        worn.into_iter().map(|item| (item.ref_id, 0)).collect()
     }
 }
 
@@ -142,35 +266,90 @@ impl From<Position> for SpawnPosition {
     }
 }
 
-/// What one accepted action changed, written as a whole or not at all
-/// (ADR 0013 §7): a trade changes two characters at once. A character is
-/// named by its name, which is unique.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Changes {
-    pub characters: Vec<Character>,
+/// What keeps the rows. An error is final: a server whose store failed ends
+/// ([`crate::persist::stop`]).
+pub trait Store {
+    /// The rows of `table` that hold these values in these columns, in the
+    /// order of their keys.
+    fn read(
+        &self,
+        table: &'static Table,
+        only: &[(&'static str, Value)],
+    ) -> Result<Vec<Row>, String>;
+
+    /// Makes `changes` in one go. Each must find its row as it was before, or
+    /// no row where one is new, and what a table wants to be unique has to be
+    /// so once all are made. On an error nothing of it was written.
+    fn write(&self, changes: &[Change]) -> Result<(), String>;
+
+    /// The account `username` names, with its password hash (PHC string).
+    fn account(&self, username: &str) -> Result<Option<(AccountId, String)>, String> {
+        tables::read_account(self, username)
+    }
+
+    /// The characters of `account`, in the order the lobby lists them.
+    fn characters(&self, account: AccountId) -> Result<Vec<Character>, String> {
+        tables::read_characters(self, account)
+    }
+
+    /// The storage of `account`.
+    fn storage(&self, account: AccountId) -> Result<Storage, String> {
+        tables::read_storage(self, account)
+    }
 }
 
-pub trait Store {
-    /// The account `username` names, with its password hash (PHC string).
-    fn account(&self, username: &str) -> Option<(AccountId, String)>;
-    /// The characters of `account`, in the order the lobby lists them.
-    fn characters(&self, account: AccountId) -> Vec<Character>;
-    /// The storage of `account`.
-    fn storage(&self, account: AccountId) -> Storage;
-    /// Writes `changes` in one go; on an error nothing of it was written.
-    fn commit(&self, changes: &Changes) -> Result<(), String>;
+/// The admin seed: the account `username` with `password`, its characters and
+/// its storage. Each character gets the next id and each item the next serial
+/// number. `None` if an account of that name exists already, which stays as it
+/// is.
+pub fn seed_account(
+    store: &dyn Store,
+    username: &str,
+    password: &str,
+    characters: &[Character],
+    mut storage: Storage,
+) -> Result<Option<AccountId>, String> {
+    if store.account(username)?.is_some() {
+        return Ok(None);
+    }
+    let mut counters = Counters::read(store)?;
+    let (mut before, mut after) = (Rows::default(), Rows::default());
+    counters.add_rows(&mut before);
+    counters.next(CHANGE_SET);
+    let account = counters.next_account();
+    tables::add_account(&mut after, account, username, &hash_password(password));
+    for character in characters {
+        let mut character = Character {
+            id: counters.next_character(),
+            ..character.clone()
+        };
+        character.items_mut().for_each(|item| item.serial = 0);
+        counters.number(character.items_mut());
+        tables::add_character(&mut after, account, &character);
+    }
+    storage.items.iter_mut().for_each(|item| item.serial = 0);
+    counters.number(&mut storage.items);
+    tables::add_storage(&mut after, account, &storage);
+    counters.add_rows(&mut after);
+    store.write(&before.changes_to(after))?;
+    Ok(Some(account))
 }
 
 /// The account `username` names, if `password` is its password.
 pub fn login(store: &dyn Store, username: &str, password: &str) -> Option<AccountId> {
-    let (account, hash) = store.account(username)?;
+    verify(store.account(username).ok()?, password)
+}
+
+/// The account found, if there is one and `password` is its password.
+pub fn verify(found: Option<(AccountId, String)>, password: &str) -> Option<AccountId> {
+    let (account, hash) = found?;
     let hash = PasswordHash::new(&hash).ok()?;
     let checked = Argon2::default().verify_password(password.as_bytes(), &hash);
     checked.is_ok().then_some(account)
 }
 
 /// `password` as an argon2id hash with a fresh salt.
-pub fn hash_password(password: &str) -> String {
+fn hash_password(password: &str) -> String {
     let salt = SaltString::generate(&mut OsRng);
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)
@@ -178,108 +357,104 @@ pub fn hash_password(password: &str) -> String {
         .to_string()
 }
 
+/// The store in memory, for tests and the bench: the same rows, gone with the
+/// process.
 #[derive(Default)]
 pub struct MemoryStore {
-    accounts: Mutex<Vec<Account>>,
+    tables: Mutex<Tables>,
 }
 
-struct Account {
-    username: String,
-    password_hash: String,
-    characters: Vec<Character>,
-    storage: Storage,
-}
+/// The rows of each table by their keys.
+type Tables = BTreeMap<&'static str, BTreeMap<Row, Row>>;
 
 impl MemoryStore {
-    /// Add an account, as the admin seed of a fresh store does. Each of its
-    /// characters gets the next id, as a new database row does.
+    /// [`seed_account`], for a store that has no account of that name.
     pub fn add_account(
         &mut self,
         username: &str,
         password: &str,
         characters: Vec<Character>,
     ) -> AccountId {
-        let accounts = self.accounts.get_mut().expect("no store user panicked");
-        let mut id: u32 = accounts.iter().map(|a| a.characters.len() as u32).sum();
-        let characters = characters
-            .into_iter()
-            .map(|c| {
-                id += 1;
-                Character { id, ..c }
-            })
-            .collect();
-        accounts.push(Account {
-            username: username.to_owned(),
-            password_hash: hash_password(password),
-            characters,
-            storage: Storage::default(),
-        });
-        AccountId(accounts.len() as u32)
+        let account = seed_account(self, username, password, &characters, Storage::default());
+        account.expect("the store takes it").expect("a new name")
     }
 
-    /// Fill the storage of `account`, as the bench does from its fixture.
-    pub fn set_storage(&mut self, account: AccountId, storage: Storage) {
-        let accounts = self.accounts.get_mut().expect("no store user panicked");
-        let index = account.0.checked_sub(1).map(|i| i as usize);
-        if let Some(a) = index.and_then(|i| accounts.get_mut(i)) {
-            a.storage = storage;
-        }
-    }
-
-    fn accounts(&self) -> MutexGuard<'_, Vec<Account>> {
-        self.accounts.lock().expect("no store user panicked")
+    fn tables(&self) -> MutexGuard<'_, Tables> {
+        self.tables.lock().expect("no store user panicked")
     }
 }
 
 impl Store for MemoryStore {
-    fn account(&self, username: &str) -> Option<(AccountId, String)> {
-        let accounts = self.accounts();
-        let index = accounts.iter().position(|a| a.username == username)?;
-        let account = AccountId(index as u32 + 1);
-        Some((account, accounts[index].password_hash.clone()))
+    fn read(
+        &self,
+        table: &'static Table,
+        only: &[(&'static str, Value)],
+    ) -> Result<Vec<Row>, String> {
+        let at = only.iter().map(|(column, _)| table.position(column));
+        let at: Vec<usize> = at.collect::<Result<_, _>>()?;
+        let tables = self.tables();
+        let rows = tables
+            .get(table.name)
+            .into_iter()
+            .flat_map(BTreeMap::values);
+        let wanted = |row: &&Row| at.iter().zip(only).all(|(at, (_, v))| row[*at] == *v);
+        Ok(rows.filter(wanted).cloned().collect())
     }
 
-    fn characters(&self, account: AccountId) -> Vec<Character> {
-        let index = account.0.checked_sub(1).map(|i| i as usize);
-        let accounts = self.accounts();
-        index
-            .and_then(|i| accounts.get(i))
-            .map(|a| a.characters.clone())
-            .unwrap_or_default()
-    }
-
-    fn storage(&self, account: AccountId) -> Storage {
-        let index = account.0.checked_sub(1).map(|i| i as usize);
-        let accounts = self.accounts();
-        index
-            .and_then(|i| accounts.get(i))
-            .map(|a| a.storage.clone())
-            .unwrap_or_default()
-    }
-
-    fn commit(&self, changes: &Changes) -> Result<(), String> {
-        let mut accounts = self.accounts();
-        let mut slots = Vec::with_capacity(changes.characters.len());
-        for changed in &changes.characters {
-            let slot = accounts.iter().enumerate().find_map(|(a, account)| {
-                let c = account
-                    .characters
-                    .iter()
-                    .position(|c| c.name == changed.name)?;
-                Some((a, c))
-            });
-            slots.push(slot.ok_or_else(|| format!("no character {}", changed.name))?);
+    fn write(&self, changes: &[Change]) -> Result<(), String> {
+        let mut tables = self.tables();
+        let mut written = tables.clone();
+        for Change {
+            table,
+            before,
+            after,
+        } in changes
+        {
+            let rows = written.entry(table.name).or_default();
+            if let Some(before) = before {
+                let found = rows.remove(&before[..table.key]);
+                if found.as_ref() != Some(before) {
+                    return Err(format!("{}: {found:?} is not {before:?}", table.name));
+                }
+            }
+            if let Some(after) = after {
+                if let Some(other) = rows.insert(after[..table.key].to_vec(), after.clone()) {
+                    return Err(format!("{}: {other:?} is there already", table.name));
+                }
+            }
         }
-        for ((a, c), changed) in slots.into_iter().zip(&changes.characters) {
-            accounts[a].characters[c] = changed.clone();
+        for change in changes {
+            check_unique(change.table, &written[change.table.name])?;
         }
+        *tables = written;
         Ok(())
     }
+}
+
+/// An error if two of `rows` agree in what `table` wants to be unique.
+fn check_unique(table: &Table, rows: &BTreeMap<Row, Row>) -> Result<(), String> {
+    if table.unique.is_empty() {
+        return Ok(());
+    }
+    let at = table.unique.iter().map(|column| table.position(column));
+    let at: Vec<usize> = at.collect::<Result<_, _>>()?;
+    let mut seen = BTreeSet::new();
+    for row in rows.values() {
+        let values: Vec<&Value> = at.iter().map(|at| &row[*at]).collect();
+        if !seen.insert(values) {
+            let (name, unique) = (table.name, table.unique);
+            return Err(format!(
+                "{name}: {row:?} shares its {unique:?} with another"
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::testing::character;
 
     #[test]
     fn only_the_password_logs_in() {
@@ -288,79 +463,22 @@ mod tests {
         assert_eq!(login(&store, "admin", "secret"), Some(admin));
         assert_eq!(login(&store, "admin", "Secret"), None);
         assert_eq!(login(&store, "nobody", "secret"), None);
-        let (_, hash) = store.account("admin").expect("the account exists");
+        let (_, hash) = store.account("admin").unwrap().expect("the account exists");
         assert!(hash.starts_with("$argon2id$"), "stored as {hash}");
-    }
-
-    fn named(name: &str) -> Character {
-        Character {
-            id: 0,
-            name: name.to_owned(),
-            ref_id: 1907,
-            scale: 34,
-            level: 1,
-            max_level: 1,
-            exp: 0,
-            skill_exp: 0,
-            gold: 0,
-            skill_points: 0,
-            strength: 20,
-            intellect: 20,
-            stat_points: 0,
-            hp: 200,
-            mp: 200,
-            inventory_size: 45,
-            masteries: Vec::new(),
-            skills: Vec::new(),
-            position: Position {
-                region: 25000,
-                x: 969.0,
-                y: 0.0,
-                z: 1419.0,
-                heading: 0,
-            },
-            return_point: 2094,
-            returned_from: None,
-            died_at: None,
-            equipment: Vec::new(),
-            avatar: Vec::new(),
-            bag: Vec::new(),
-        }
     }
 
     /// The store gives each character it takes in the next id, across
     /// accounts.
     #[test]
     fn each_character_gets_the_next_id() {
+        let hero = |name| character(name, 969.0, 1419.0);
         let mut store = MemoryStore::default();
-        let a = store.add_account("a", "a", vec![named("A1"), named("A2")]);
-        let b = store.add_account("b", "b", vec![named("B1")]);
-        let ids =
-            |account| -> Vec<u32> { store.characters(account).iter().map(|c| c.id).collect() };
+        let a = store.add_account("a", "a", vec![hero("A1"), hero("A2")]);
+        let b = store.add_account("b", "b", vec![hero("B1")]);
+        let ids = |account| -> Vec<u32> {
+            let characters = store.characters(account).unwrap();
+            characters.iter().map(|c| c.id).collect()
+        };
         assert_eq!((ids(a), ids(b)), (vec![1, 2], vec![3]));
-    }
-
-    /// A commit is all or nothing: one character the store does not know
-    /// keeps the other's change out too.
-    #[test]
-    fn a_commit_writes_all_of_it_or_nothing() {
-        let mut store = MemoryStore::default();
-        let admin = store.add_account("admin", "secret", vec![named("Hero")]);
-        let hero = Character {
-            id: 1,
-            ..named("Hero")
-        };
-        let mut moved = hero.clone();
-        moved.position.x = 1119.0;
-        let both = Changes {
-            characters: vec![moved.clone(), named("Nobody")],
-        };
-        assert_eq!(store.commit(&both), Err("no character Nobody".to_owned()));
-        assert_eq!(store.characters(admin), [hero]);
-        let one = Changes {
-            characters: vec![moved.clone()],
-        };
-        assert_eq!(store.commit(&one), Ok(()));
-        assert_eq!(store.characters(admin), [moved]);
     }
 }

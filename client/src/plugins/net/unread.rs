@@ -31,12 +31,13 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB059, "TeleportRecallResponse"),
     (0x30D2, "StateBoard"),
     (0x3068, "PartyDistribution"),
-    (0x30FF, "GuildPlayerLog"),
+    (0x30FF, "EntityGuild"),
     (0x38F5, "GuildUpdate"),
     (0x3100, "EntityGuildRemove"),
     (0xB0F1, "GuildDisbandAck"),
     (0xB0F2, "GuildLeaveAck"),
     (0xB0F6, "GuildDonateAck"),
+    (0xB0F8, "GuildJoinAck"),
     (0xB0F9, "GuildNoticeEditAck"),
     (0xB0FA, "GuildPromoteAck"),
     (0xB104, "GuildPermissionUpdateAck"),
@@ -50,6 +51,8 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB501, "GuildGpHistoryResponse"),
     (0x3109, "GuildWarInfo"),
     (0x30EF, "GuildRelationUpdate"),
+    // Another guild's declaration, in the body the client sends its own with.
+    (0x7110, "GuildWarStartRequest"),
     (0xB110, "GuildWarStartAck"),
     (0xB112, "GuildWarEndAck"),
     (0xB114, "GuildWarRewardAck"),
@@ -60,6 +63,9 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB508, "ConsignmentRegisterResponse"),
     (0xB509, "ConsignmentUnregisterResponse"),
     (0xB0B3, "StallTalkResponse"),
+    (0xB168, "StoreBuyBackResponse"),
+    (0x30CA, "PetStateUpdate"),
+    (0xB0C7, "PetUnknownResponse"),
     (0x3091, "EmoteUpdate"),
 ];
 
@@ -91,10 +97,9 @@ mod tests {
 
     /// The list against the three places that hold its parts: the registry
     /// says what is decoded, the client's code what is read, and the ledger's
-    /// Direction column what the server sends. Direction comes from the ledger
-    /// because `packets!` binds a plain entry both ways and keeps no direction
-    /// (its `inbound`/`outbound` sections exist for one opcode), and because
-    /// the range is no rule: `0x6005` arrives although it is a `0x6xxx`.
+    /// Direction column what the server sends. That column agrees with the
+    /// registry's own (`scripts/check_opcode_ledger.py`). The range is no rule:
+    /// `0x6005` arrives although it is a `0x6xxx`.
     #[test]
     fn every_decoded_server_packet_is_either_read_or_declared_unread() {
         let directions = ledger_directions();

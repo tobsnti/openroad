@@ -1,0 +1,172 @@
+//! What casting a skill takes of a character: the right weapon, the MP, and
+//! the time until it casts the skill again.
+//!
+//! Idea: attacks and imbues are modules of their own, and both cast. What the
+//! original checks and takes at every cast is here, so neither needs the other
+//! for it.
+
+use std::collections::{BTreeMap, HashMap};
+
+use packets::agent::ingame::{
+    EntityBarsUpdate, ObjectActionResponse, ObjectActionUpdate, BARS_FLAG_MP,
+};
+use packets::Packet;
+
+use crate::durability::is_broken;
+use crate::refdata::{AttackSkill, RefData};
+use crate::registrar::Registrar;
+use crate::store::Character;
+use crate::tick::steps;
+use crate::values::{self, weapon, WEAPON_SLOT};
+use crate::world::World;
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Cooldowns>();
+    r.on_leave(|world, uid| {
+        world.state_mut::<Cooldowns>().0.remove(&uid);
+    });
+}
+
+/// The step from which each skill a character cast, or the skills of its
+/// group, may be cast again, by the character's uid.
+#[derive(Default)]
+struct Cooldowns(BTreeMap<u32, HashMap<Cooling, u64>>);
+
+/// Why a skill is refused (0xB070 `02 <code>`) [V original server].
+const NO_MP: u16 = 0x3004;
+const COOLING: u16 = 0x3005;
+const WRONG_WEAPON: u16 = 0x300D;
+/// "Cannot attack because the weapon is broken."
+pub(crate) const BROKEN_WEAPON: u16 = 0x300F;
+
+/// The 0xB074 code that comes with a request refused on arrival [V original
+/// server]; the vSRO server sent it with 57 of 57 for cooldown or MP
+/// [V capture, peer vSRO].
+const REFUSED: u16 = 0x4004;
+
+/// The 0x3057 source of a skill's MP cost (28 of 28 near a cast)
+/// [V capture, peer vSRO]; `packets` names none for it yet.
+const SOURCE_COST: u16 = 0x04;
+
+/// The refusal of a skill for `error` (0xB070 `02 <code>`), with the 0xB074
+/// that tells how many actions still run or wait (`queue_len`).
+pub(crate) fn refused(error: u16, queue_len: u8) -> [Packet; 2] {
+    let update = ObjectActionUpdate::Failure { error };
+    [Packet::ObjectActionUpdate(update), failed(queue_len)]
+}
+
+/// 0xB074 for a request refused on arrival.
+pub(crate) fn failed(queue_len: u8) -> Packet {
+    Packet::ObjectActionResponse(ObjectActionResponse::Failed {
+        queue_len,
+        error: REFUSED,
+    })
+}
+
+/// Why `uid` may not cast `skill` now, if it may not, in the order the
+/// original checks [V original server]: the skill or its group cools down
+/// ([`Cooling`]), unless its Action_ReuseDelay is 0; the weapon it holds is
+/// broken ([`weapon_broke`]) or not one the skill names (ReqCast_Weapon1 and 2,
+/// bare hands type 1); or the MP falls short of its cost ([`cost`]). Between the
+/// cooldown and the weapon the original checks the states that bar a cast; none
+/// of them exists here yet.
+pub(crate) fn refusal(world: &World, uid: u32, skill: &AttackSkill) -> Option<u16> {
+    let c = &world.player(uid)?.character;
+    let kind = world.refdata().weapon_kind(weapon(c));
+    let named = |(a, b): (u8, u8)| kind.is_some_and(|k| k == a || k == b);
+    let cooldowns = world.state::<Cooldowns>().0.get(&uid);
+    let cooling = cooldowns.and_then(|c| c.get(&Cooling::of(skill)));
+    if skill.reuse_ms > 0 && cooling.is_some_and(|&from| world.steps() < from) {
+        Some(COOLING)
+    } else if weapon_broke(world, uid, skill) {
+        Some(BROKEN_WEAPON)
+    } else if !skill.weapons.is_none_or(named) {
+        Some(WRONG_WEAPON)
+    } else if c.mp < cost(c, skill, world.refdata()) {
+        Some(NO_MP)
+    } else {
+        None
+    }
+}
+
+/// Whether `uid` holds a broken weapon and `skill` asks for one, whichever it
+/// names [F OpenVSRO, e404152d5].
+pub(crate) fn weapon_broke(world: &World, uid: u32, skill: &AttackSkill) -> bool {
+    let equipment = world.player(uid).map(|player| &player.character.equipment);
+    let mut worn = equipment.into_iter().flatten();
+    let weapon = worn.find(|item| item.slot == WEAPON_SLOT);
+    skill.weapons.is_some() && weapon.is_some_and(|item| is_broken(item, world.refdata()))
+}
+
+/// The MP `c` pays for `skill`: its Consume_MP, less for a light armour set
+/// ([`values::mp_percent`]). The original adds a share of the maximum MP
+/// (Consume_MPRatio) [V original server]; that share is 0 in all 30,661 rows
+/// of the user's skilldata, so it is left out.
+fn cost(c: &Character, skill: &AttackSkill, refdata: &RefData) -> u32 {
+    skill.mp * values::mp_percent(&c.equipment, refdata) / 100
+}
+
+/// What a cast cools down: the group of its skill, when it has one, or else
+/// the skill. A skill of a group is checked by the group's cooldown alone,
+/// which every cast of a skill of the group sets [V original server]. In the
+/// user's data SMASH A and D share group 2, and PIERCE A has 17.
+#[derive(PartialEq, Eq, Hash)]
+enum Cooling {
+    Group(u8),
+    Skill(u32),
+}
+
+impl Cooling {
+    fn of(skill: &AttackSkill) -> Self {
+        match skill.group {
+            0 => Cooling::Skill(skill.skill),
+            group => Cooling::Group(group),
+        }
+    }
+}
+
+/// How long `skill` cools down from its 0xB070, in ms: its
+/// Action_ReuseDelay, and for a skill with an action at least its casting
+/// time and duration, which the original scales by the attack speed, 100
+/// for a player [V original server]; when it takes other values is open
+/// [U]. The vSRO server refused SMASH until 5.86 s after its cast and took it
+/// from 5.98 s, where the user's data says 3 s; the original adds nothing to
+/// the delay, so that server's data presumably holds about 6 s [S].
+fn cooldown(skill: &AttackSkill) -> u32 {
+    match skill.duration_ms {
+        0 => skill.reuse_ms,
+        _ => skill.reuse_ms.max(skill.casting_ms + skill.duration_ms),
+    }
+}
+
+/// `uid` casts `skill` now, and it starts to cool down ([`cooldown`]).
+pub(crate) fn cool(world: &mut World, uid: u32, skill: &AttackSkill) {
+    let from = world.steps() + steps(cooldown(skill));
+    let cooldowns = world.state_mut::<Cooldowns>().0.entry(uid);
+    cooldowns.or_default().insert(Cooling::of(skill), from);
+}
+
+/// `uid` pays the MP of `skill` ([`cost`]) as its hits land, and its client
+/// alone is told what is left (0x3057): a client that saw 7 imbues of
+/// another character was told nothing of their MP [V capture, peer vSRO].
+pub(crate) fn pay(world: &mut World, uid: u32, skill: &AttackSkill) {
+    let c = &world.player(uid).expect("who casts is a player").character;
+    let mp = cost(c, skill, world.refdata());
+    if mp == 0 {
+        return;
+    }
+    let player = world.player_mut(uid).expect("who casts is a player");
+    player.character.mp = player.character.mp.saturating_sub(mp);
+    let bars = EntityBarsUpdate {
+        unique_id: uid,
+        source: SOURCE_COST,
+        flag: BARS_FLAG_MP,
+        hp: None,
+        mp: Some(player.character.mp),
+        unknown16: None,
+        bad_status: None,
+        bad_status_levels: Vec::new(),
+    };
+    let session = player.session;
+    world.send(session, Packet::EntityBarsUpdate(bars));
+}

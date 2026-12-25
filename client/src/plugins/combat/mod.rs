@@ -17,16 +17,14 @@ use packets::agent::prelude::{
     ActionKind, CharacterDied, DamageContent, EntityLevelUp, EntityStateUpdate, HitEffect,
     HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, SkillEnd,
 };
-use packets::Packet;
 
 use crate::commands::SpawnedFromResource;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::hud::chat::model::ChatHistory;
 use crate::plugins::hud::death::PlayerDeath;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::{
     EntityVitals, NetworkEntities, NetworkId, RemoteMovement, VitalsSet,
 };
@@ -434,7 +432,7 @@ fn send_pickup_request(
 /// the original client, where moving away stops auto-attacking.
 fn cancel_attack_on_move(
     mut moves: MessageReader<PlayerMoveOrder>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut active: ResMut<ActiveAttack>,
     mut slot: ResMut<action_slot::ActionSlot>,
 ) {
@@ -448,16 +446,8 @@ fn cancel_attack_on_move(
     if active.target.take().is_none() {
         return;
     }
-    let Ok(conn) = conn.single() else {
-        return;
-    };
     info!("combat: move order cancels attack");
-    if let Err(e) = conn
-        .get_sender()
-        .send(Packet::from(ObjectActionRequest::Cancel).into())
-    {
-        error!("network: failed to send attack cancel: {}", e.0);
-    }
+    out.send(ObjectActionRequest::Cancel);
 }
 
 /// Drop the engagement when the target despawns (killed/desynced). No packet:

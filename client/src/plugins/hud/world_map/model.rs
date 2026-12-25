@@ -727,13 +727,13 @@ mod test {
     }
 
     /// The two characterdata rows the chain test joins: codename at column 2,
-    /// `SN_*` name key at column 5 (`ChardataFields::NameStrId`).
+    /// `SN_*` name key at column 5.
     fn char_data_for_chain() -> ClientCharacterData {
         let row = |code: &str| {
-            let mut fields = vec![String::new(); 60];
+            let mut fields = vec![String::from("0"); 105];
             fields[2] = code.to_string();
             fields[5] = format!("SN_{code}");
-            CharacterDataRow(fields)
+            crate::assets::textdata::test_row::<CharacterDataRow>(fields)
         };
         ClientCharacterData::from_table(CharacterData(
             [(2003, row("NPC_CH_SMITH")), (2005, row("NPC_CH_POTION"))]

@@ -1,0 +1,192 @@
+//! Death by the admin's `kill` and the death window's way back (0x3053),
+//! in-process (studio decision 0028 E8, E9).
+
+use bytes::Bytes;
+use packets::agent::entity_spawn::parse_single_spawn;
+use packets::agent::ingame::{
+    ActionCommand, ActionTarget, CharacterStatsUpdate, GetUpRequest, MovementRequest,
+    ObjectActionRequest, BODY_STATE_UNTOUCHABLE,
+};
+
+use crate::features::combat::api::kill;
+use crate::features::testing::{character, frames, opcodes, send, shard, steps, teleport};
+use crate::refdata::RefData;
+use crate::store::{Character, Position};
+use crate::world::{Event, Phase, Reason, SessionId, World};
+
+/// Jangan's gate (`teleportdata.txt:1`): the return point, arrival at
+/// (969, 0, 1369) in region 25000.
+const GATE: &str = "1\t1\tGATE_CH\t2094\tSN_ZONE_22001\t25000\t969\t0\t1369\t150\t1\t0\t1\n";
+
+/// Hero, short of HP and MP (239 at most), and Bystander next to each other
+/// in the game. Their sessions and Hero's uid.
+fn entered() -> (World, SessionId, SessionId, u32) {
+    entered_with(100)
+}
+
+/// [`entered`], Hero with `hp`.
+fn entered_with(hp: u32) -> (World, SessionId, SessionId, u32) {
+    let mut refdata = RefData::default();
+    refdata.add_teleports([GATE, "", ""]).unwrap();
+    let mut hero = Character {
+        hp,
+        mp: 50,
+        ..character("Hero", 969.0, 1419.0)
+    };
+    hero.position.heading = 0x4000;
+    let bystander = character("Bystander", 979.0, 1419.0);
+    let (world, cast) = shard(refdata, |_| {}, vec![hero, bystander]);
+    let [(a, uid), (b, _)] = cast[..] else {
+        panic!("two characters");
+    };
+    (world, a, b, uid)
+}
+
+/// A body that opens with `uid`.
+fn of(uid: u32, rest: &[u8]) -> Vec<u8> {
+    [&uid.to_le_bytes()[..], rest].concat()
+}
+
+/// Hero dies as the vSRO server's characters died (2026-08-12 13:58:23,
+/// `packet_dump/0x3011.log:4`, `0x30bf.log:90-91`, `0x3057.log:278`,
+/// `0x30d2.log:4`): cause 4, combat state 0, life state 2, HP 0 and the empty
+/// state board. The Bystander sees the two states; the dead die once.
+#[test]
+fn a_killed_character_dies_as_on_the_vsro_server() {
+    let (mut world, a, b, hero) = entered();
+    assert!(kill(&mut world, hero));
+    let states = [(0x30BF, of(hero, &[8, 0])), (0x30BF, of(hero, &[0, 2]))];
+    let died = [
+        vec![(0x3011, vec![4])],
+        states.to_vec(),
+        vec![(0x3057, of(hero, &[1, 0, 1, 0, 0, 0, 0]))],
+        vec![(0x30D2, vec![0, 0, 0, 0])],
+    ];
+    assert_eq!(frames(&mut world, a), died.concat());
+    assert_eq!(frames(&mut world, b), states);
+    assert_eq!(world.player(hero).unwrap().character.hp, 0);
+    assert!(!kill(&mut world, hero));
+}
+
+/// The dead keep where they died, which kind 5 of 0x705A goes back to; the
+/// original likely keeps it before it sends 0x3011 [U].
+#[test]
+fn a_death_keeps_where_the_character_died() {
+    let (mut world, _, _, hero) = entered();
+    let stood = world.player(hero).unwrap().character.position;
+    assert!(kill(&mut world, hero));
+    let kept = world.player(hero).unwrap().character.died_at;
+    assert_eq!(
+        kept,
+        Some(Position {
+            heading: 0,
+            ..stood
+        })
+    );
+}
+
+/// Option 1 of the death window teleports Hero to Jangan's gate with HP and
+/// MP at the maxima its client is told (0x303D). Once the client has loaded
+/// the world, Hero lives (life state 1) and is untouchable (body state 2)
+/// for 6.2 s, 186 steps. A client that comes into sight of it meanwhile is shown
+/// it so (0x3015).
+#[test]
+fn the_death_window_returns_to_the_return_point_untouchable() {
+    let (mut world, a, b, hero) = entered();
+    kill(&mut world, hero);
+    frames(&mut world, a);
+    send(&mut world, a, GetUpRequest { option: 1 });
+    let left: Vec<u16> = frames(&mut world, a).iter().map(|f| f.0).collect();
+    assert_eq!((left.first(), left.last()), (Some(&0x30D2), Some(&0x34B5)));
+    world.receive(a, 0x34B6, Bytes::new());
+    frames(&mut world, a);
+    world.receive(a, 0x3012, Bytes::new());
+    let Some(Phase::Game { uid, .. }) = world.phase(a) else {
+        panic!("Hero is in the game again");
+    };
+    let arrived = frames(&mut world, a);
+    let values = CharacterStatsUpdate::try_from(Bytes::from(arrived[0].1.clone())).unwrap();
+    let c = &world.player(uid).unwrap().character;
+    let at = (c.position.region, c.position.x, c.position.z);
+    assert_eq!(at, (25000, 969.0, 1369.0));
+    assert_eq!((c.hp, c.mp), (values.max_hp, values.max_mp));
+    let risen = [(0x30BF, of(uid, &[0, 1])), (0x30BF, of(uid, &[4, 2]))];
+    assert_eq!(arrived[arrived.len() - 2..], risen);
+
+    teleport(&mut world, b, 979.0, 1419.0);
+    let shown = frames(&mut world, b).into_iter();
+    let record = shown.filter(|f| f.0 == 0x3015).last().expect("Hero").1;
+    let tables = world.refdata().spawn_tables();
+    let (shown, _) = parse_single_spawn(&record, &tables).unwrap();
+    assert_eq!(shown.unique_id, uid);
+    assert_eq!(shown.state.unwrap().body_state, BODY_STATE_UNTOUCHABLE);
+
+    let states = |world: &mut World| {
+        let frames = frames(world, a).into_iter();
+        frames.filter(|f| f.0 == 0x30BF).collect::<Vec<_>>()
+    };
+    steps(&mut world, 185);
+    assert!(states(&mut world).is_empty());
+    world.step();
+    assert_eq!(states(&mut world), [(0x30BF, of(uid, &[4, 0]))]);
+}
+
+/// The dead neither walk nor strike, and the risen do not strike while they are
+/// untouchable. A walk goes unanswered; a strike is refused with 0xB074 `03`,
+/// no action that runs or waits, and 0x4004.
+#[test]
+fn the_dead_do_not_act_and_the_untouchable_do_not_strike() {
+    let (mut world, a, _, hero) = entered();
+    let turn = MovementRequest::ToAngle { angle: 90 };
+    let target = ActionTarget::Entity { unique_id: 1 };
+    let strike = ObjectActionRequest::Execute(ActionCommand::Attack(target));
+    let refused = [(0xB074, vec![3, 0, 0x04, 0x40])];
+    kill(&mut world, hero);
+    frames(&mut world, a);
+    send(&mut world, a, turn.clone());
+    assert!(frames(&mut world, a).is_empty());
+    send(&mut world, a, strike.clone());
+    assert_eq!(frames(&mut world, a), refused);
+
+    send(&mut world, a, GetUpRequest { option: 1 });
+    world.receive(a, 0x34B6, Bytes::new());
+    world.receive(a, 0x3012, Bytes::new());
+    frames(&mut world, a);
+    send(&mut world, a, strike);
+    assert_eq!(frames(&mut world, a), refused);
+    send(&mut world, a, turn);
+    assert_eq!(opcodes(&frames(&mut world, a)), [0xB021]);
+}
+
+/// The death window is a dead character's, and only its option 1 is taken:
+/// option 2, on the spot, the vSRO server left unanswered (5 of 5).
+#[test]
+fn the_death_window_acts_on_option_1_of_the_dead_only() {
+    let (mut world, a, _, hero) = entered();
+    let refused = || Event::Rejected {
+        session: a,
+        opcode: 0x3053,
+        len: 1,
+        reason: Reason::NotHandled,
+    };
+    send(&mut world, a, GetUpRequest { option: 1 });
+    assert!(frames(&mut world, a).is_empty());
+    assert_eq!(world.take_events(), [refused()]);
+
+    kill(&mut world, hero);
+    frames(&mut world, a);
+    send(&mut world, a, GetUpRequest { option: 2 });
+    assert!(frames(&mut world, a).is_empty());
+    assert_eq!(world.take_events(), [refused()]);
+    assert!(world.player(hero).is_some_and(|p| p.character.hp == 0));
+}
+
+/// A character that enters with HP 0 is alive, as in the original (atlas
+/// 8.12b) [V original server]: it has no death window, and it can die.
+#[test]
+fn a_character_entering_with_no_hp_is_alive() {
+    let (mut world, a, _, hero) = entered_with(0);
+    send(&mut world, a, GetUpRequest { option: 1 });
+    assert!(frames(&mut world, a).is_empty());
+    assert!(kill(&mut world, hero));
+}

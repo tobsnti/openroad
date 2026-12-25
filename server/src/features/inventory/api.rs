@@ -1,0 +1,10 @@
+//! What the other modules may use of this feature (ADR 0016).
+
+#[cfg(test)]
+pub(crate) use super::deal::settle;
+pub(crate) use super::deal::{hand_over, Deed, Offer, DEAL_IMPOSSIBLE, NOTHING_OFFERED};
+pub(crate) use super::moving::shift;
+pub(crate) use super::operation::{
+    operation, NOTHING_THERE, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT, TOO_MANY,
+};
+pub(crate) use super::wearing::fits;

@@ -19,9 +19,9 @@ use packets::agent::spawn_writer::{write_group_spawn, write_single_spawn};
 use packets::region::{is_dungeon, region_id, sector};
 use packets::Packet;
 
-use crate::movement::in_region;
+use crate::walk::in_region;
 use crate::world::{Phase, Player, SessionId, World};
-use crate::{gate, ground, monster, npc};
+use crate::{monster, placed};
 
 /// Brings who sees the character `uid`, and whom it sees, in line with where
 /// everyone is: what came into sight is shown, what left it is taken back,
@@ -57,8 +57,7 @@ pub(crate) fn update(world: &mut World, uid: u32) {
     // server sends them (every NPC and monster record in 0x3019)
     // [V capture, peer vSRO].
     let near: BTreeSet<u32> = around(me.character.position.region)
-        .into_iter()
-        .flat_map(|region| world.placed_in(region).to_vec())
+        .flat_map(|region| world.placed_in(region).iter().copied())
         .collect();
     let gone: Vec<u32> = world
         .shown_placed(me.session)
@@ -102,8 +101,8 @@ pub(crate) fn monster_crossed(world: &mut World, uid: u32, from: u16) {
     }
 }
 
-/// Monster `uid` came back at its row: the clients in the game that see its
-/// region are shown it alone ([`alone`]).
+/// Monster `uid` came up: the clients in the game that see its region are shown
+/// it alone ([`alone`]).
 pub(crate) fn monster_returned(world: &mut World, uid: u32) {
     let Some(region) = world.monster(uid).map(|m| m.position.region) else {
         return;
@@ -124,7 +123,7 @@ pub(crate) fn item_dropped(world: &mut World, uid: u32) {
         source: 5,
         dropper: Some(item.dropper),
     };
-    let entity = ground::entity(uid, &item);
+    let entity = placed::item_entity(uid, &item);
     let raw = write_single_spawn(&entity, &tail, &world.refdata().spawn_tables())
         .expect("a dropped item has its itemdata row")
         .into();
@@ -172,7 +171,7 @@ fn alone(world: &World, uid: u32) -> Bytes {
 /// ground `uid`.
 fn placed_record(world: &World, uid: u32) -> Bytes {
     let entity = if let Some(npc) = world.npc(uid) {
-        npc::entity(uid, npc, world.refdata())
+        placed::npc_entity(uid, npc, world.refdata())
     } else if let Some(m) = world.monster(uid) {
         let data = world.refdata().monster(m.ref_id);
         monster::entity(
@@ -181,36 +180,38 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
             data.expect("a placed monster has a monster's model"),
         )
     } else if let Some(gate) = world.gate(uid) {
-        gate::entity(uid, gate)
+        placed::gate_entity(uid, gate)
     } else {
         let item = world.ground_item(uid);
-        ground::entity(uid, item.expect("only these four kinds are placed"))
+        placed::item_entity(uid, item.expect("only these four kinds are placed"))
     };
     let record = write_group_spawn(&[entity], &world.refdata().spawn_tables());
     record
-        .expect("a placed entity has its model's record (World::new, ground::monster_died)")
+        .expect("a placed entity has its model's record (World::with, features/loot)")
         .into()
 }
 
 /// The regions a character in `region` sees: its own and, in the overworld,
 /// the eight around it.
-pub(crate) fn around(region: u16) -> Vec<u16> {
-    if is_dungeon(region) {
-        return vec![region];
-    }
+fn around(region: u16) -> impl Iterator<Item = u16> {
+    within(region, 1)
+}
+
+/// The regions at most `reach` regions from `region`; from a dungeon only
+/// itself.
+pub(crate) fn within(region: u16, reach: u8) -> impl Iterator<Item = u16> {
+    let dungeon = is_dungeon(region);
+    let reach = if dungeon { 0 } else { reach };
     let (x, z) = sector(region);
-    let mut regions = Vec::with_capacity(9);
-    for nz in z.saturating_sub(1)..=(z + 1).min(0x7F) {
-        for nx in x.saturating_sub(1)..=x.saturating_add(1) {
-            regions.push(region_id(nx, nz));
-        }
-    }
-    regions
+    let rows = z.saturating_sub(reach)..=(z + reach).min(0x7F);
+    let columns = x.saturating_sub(reach)..=x.saturating_add(reach);
+    let near = rows.flat_map(move |z| columns.clone().map(move |x| region_id(x, z)));
+    near.map(move |near| if dungeon { region } else { near })
 }
 
 /// Whether a character in region `a` sees one in region `b`.
 fn in_sight(a: u16, b: u16) -> bool {
-    around(a).contains(&b)
+    around(a).any(|region| region == b)
 }
 
 /// The movement block of a character standing, facing `heading`, as the vSRO
@@ -226,12 +227,14 @@ pub(crate) fn standing(heading: u16) -> EntityMovement {
 }
 
 /// The single spawn (0x3015) of a character, with the items it wears as
-/// [`crate::store::Character::shown_equipment`] lists them. What the server
-/// holds no state for yet is empty (mask, mount, guild, stall) or carries what
-/// the vSRO server sends for an ordinary player (0x3015 player records)
-/// [V capture, peer vSRO]: alive, Hwan speed 100, 5 avatar slots; before the
-/// equipment the model's scale, three bytes 0 and the inventory size; behind
-/// the name 0, 1 and 0; PK flag 0xFF; last byte 1.
+/// [`crate::store::Character::shown_equipment`] lists them, and with what the
+/// modules know of it ([`crate::registrar::Registrar::look`]). The interact
+/// mode is its occupation [F OpenVSRO, 3fd41c714]. What the server holds no
+/// state for yet is empty (mask, mount) or carries what the vSRO server sends
+/// for an ordinary player (0x3015 player records) [V capture, peer vSRO]:
+/// alive, Hwan speed 100, 5 avatar slots; before the equipment the model's
+/// scale, three bytes 0 and the inventory size; behind the name 0, 1 and 0; PK
+/// flag 0xFF; last byte 1.
 fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
     let c = &p.character;
     let movement = match p.walk.map(|walk| in_region(walk.to)) {
@@ -246,7 +249,7 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
         },
         None => standing(c.position.heading),
     };
-    let entity = SpawnedEntity {
+    let mut entity = SpawnedEntity {
         ref_id: c.ref_id,
         unique_id: uid,
         position: c.position.into(),
@@ -257,7 +260,7 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
             life_state: 1,
             unk: 0,
             motion_state: 0,
-            body_state: 0,
+            body_state: world.body_state(uid),
             walk_speed: p.walk_speed,
             run_speed: p.run_speed,
             hwan_speed: 100.0,
@@ -272,7 +275,7 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
             riding: 0,
             riding_uid: None,
             mask: None,
-            interact_mode: 0,
+            interact_mode: world.occupation(uid),
             stall: None,
             guild_after_name: 0,
             guild_tail: [0; 14],
@@ -286,11 +289,12 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
             },
         },
     };
+    world.complete_look(uid, &mut entity);
     let raw = write_single_spawn(
         &entity,
         &SingleTail::Figure(1),
         &world.refdata().spawn_tables(),
     )
-    .expect("a character in the world has a player's model (join)");
+    .expect("a player's model (join), and a stall where the interact mode is 4");
     Packet::SingleEntitySpawn(SingleEntitySpawn { raw: raw.into() })
 }

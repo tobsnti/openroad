@@ -68,6 +68,11 @@ name = "tools"
 ebene = 3
 
 [[crate]]
+name = "shard_export"
+ebene = 3
+bevy_frei = true
+
+[[crate]]
 name = "launcher"
 ebene = 3
 

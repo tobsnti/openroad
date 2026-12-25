@@ -1,0 +1,111 @@
+//! What monsters do of themselves: their calm steps, their fights, their
+//! bodies and their return. What a monster is and how a client is shown it is
+//! the core's ([`crate::monster`]).
+//!
+//! This is a feature and not the core's: a monster that fights deals damage
+//! and kills, and that is `features/combat`, which the core may not name (ADR
+//! 0016).
+
+mod fight;
+mod life;
+#[cfg(test)]
+mod tests;
+mod wander;
+
+use packets::agent::ingame::{
+    EntitySpeedUpdate, EntityStateUpdate, MOTION_STATE_RUN, MOTION_STATE_WALK, STATE_KIND_MOTION,
+};
+use packets::region::is_dungeon;
+use packets::Packet;
+
+use crate::registrar::Registrar;
+use crate::sight;
+use crate::tick::{Stage, AI_STEPS};
+use crate::walk::Point;
+use crate::world::World;
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Awake>();
+    r.timer(Stage::Ai, think);
+    fight::register(r);
+    life::register(r);
+}
+
+/// The monsters near a character, as of the last [`AI_STEPS`], and what else
+/// stands among them, which decides nothing.
+#[derive(Default)]
+struct Awake(Vec<u32>);
+
+/// The AI timer (A10): each awake monster decides once in [`AI_STEPS`]. They
+/// take turns, a ninth of them at each step, so that no step waits for all.
+fn think(world: &mut World) {
+    let every = AI_STEPS as usize;
+    let turn = world.steps() as usize % every;
+    if turn == 0 {
+        world.state_mut::<Awake>().0 = near_characters(world);
+    }
+    let awake = world.state::<Awake>().0.iter();
+    let deciding: Vec<u32> = awake.skip(turn).step_by(every).copied().collect();
+    for uid in deciding {
+        if !fight::decide(world, uid) {
+            wander::decide(world, uid);
+        }
+    }
+}
+
+/// The monsters within a region of what a character in the game sees. One
+/// strays less than a region from its place, so one whose place is in sight
+/// walks back in after it walked out, instead of standing just beyond. The
+/// others sleep and cost nothing: the AI's cost follows the characters, not
+/// the monsters of the user's data.
+fn near_characters(world: &World) -> Vec<u32> {
+    let mut is_near = vec![false; 1 << u16::BITS];
+    for (_, player) in world.players() {
+        for region in sight::within(player.character.position.region, 2) {
+            is_near[usize::from(region)] = true;
+        }
+    }
+    let near = (0..=u16::MAX).filter(|region| is_near[usize::from(*region)]);
+    near.flat_map(|region| world.placed_in(region))
+        .copied()
+        .collect()
+}
+
+/// Monster `uid` sets out for `to`, running or walking, if its row has a speed
+/// for it and it does not stand in a dungeon. When that is not how it went
+/// last, who sees it is told its speeds (0x30D0) and then its gait (0x30BF)
+/// (240 runs) [V capture, peer vSRO].
+fn set_out(world: &mut World, uid: u32, to: Point, running: bool) {
+    let monster = world.monster(uid);
+    let monster = monster.filter(|m| !is_dungeon(m.position.region));
+    let Some(row) = monster.and_then(|m| world.refdata().monster(m.ref_id)) else {
+        return;
+    };
+    let (speed, gait) = if running {
+        (row.run_speed, MOTION_STATE_RUN)
+    } else {
+        (row.walk_speed, MOTION_STATE_WALK)
+    };
+    if speed <= 0.0 {
+        return;
+    }
+    let monster = world.monster_mut(uid).expect("looked up above");
+    if monster.running != running {
+        monster.running = running;
+        let speeds = EntitySpeedUpdate {
+            unique_id: uid,
+            walk_speed: row.walk_speed,
+            run_speed: row.run_speed,
+        };
+        let gait = EntityStateUpdate {
+            unique_id: uid,
+            kind: STATE_KIND_MOTION,
+            value: gait,
+            unk_u8_00: None,
+        };
+        let observers = world.observers(uid);
+        world.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
+        world.broadcast(&observers, Packet::EntityStateUpdate(gait));
+    }
+    world.walk_monster(uid, to, speed);
+}

@@ -34,16 +34,14 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::prelude::InventoryOperationRequest;
-use packets::Packet;
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::modal_dialog::{
     modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientTextNames, ClientUiStrings};
@@ -367,7 +365,7 @@ fn on_drop_confirm_button(
     activate: On<Activate>,
     buttons: Query<&DropConfirmButton>,
     mut confirm: ResMut<DropConfirm>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
 ) {
     let Ok(button) = buttons.get(activate.entity) else {
         return;
@@ -378,25 +376,13 @@ fn on_drop_confirm_button(
     if *button == DropConfirmButton::Cancel {
         return;
     }
-    send_drop(&conn, prompt.slot, &prompt.name);
-}
-
-/// Put the drop on the wire, loudly.
-///
-/// `info!` rather than `debug!` because this is the only unverified opcode the
-/// client sends by default: the line, plus `packet_dump/c2s/0x7034.log`, is the
-/// evidence that settles whether op 7 is right (see
-/// [`InventoryOperationRequest::Drop`]).
-fn send_drop(conn: &Query<&SilkroadConnection, With<AgentConnection>>, slot: u8, name: &str) {
-    let Ok(connection) = conn.single() else {
-        info!("drop: offline — would drop {name} from slot {slot} (0x7034 op 7)");
-        return;
-    };
+    let (slot, name) = (prompt.slot, &prompt.name);
+    // `info!` rather than `debug!` because this is the only unverified opcode
+    // the client sends by default: the line, plus `packet_dump/c2s/0x7034.log`,
+    // is the evidence that settles whether op 7 is right (see
+    // `InventoryOperationRequest::Drop`).
     info!("drop: sending {name} from slot {slot} (0x7034 op 7, UNVERIFIED opcode)");
-    let request = InventoryOperationRequest::Drop { slot };
-    if let Err(e) = connection.get_sender().send(Packet::from(request).into()) {
-        error!("drop: failed to send: {}", e.0);
-    }
+    out.send(InventoryOperationRequest::Drop { slot });
 }
 
 /// Cancel an open prompt on Escape, like every other transient the inventory

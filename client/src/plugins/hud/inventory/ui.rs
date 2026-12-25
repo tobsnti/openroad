@@ -30,12 +30,11 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::{InventoryItem, ItemTypeData, COS_STATE_SUMMONED};
-use packets::agent::prelude::InventoryOperationRequest;
-use packets::Packet;
+use packets::agent::prelude::{InventoryMoveRequest, InventoryOperationRequest};
 
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::game_window::abs_node;
@@ -44,7 +43,6 @@ use crate::plugins::hud::inventory::paperdoll::{PaperDollTarget, PaperDollView, 
 use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::window_positions::PersistedWindow;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
@@ -1829,12 +1827,7 @@ pub(crate) fn end_carry(
 
 /// Ask the server to move the carried item. The inventory itself only changes
 /// when 0xB034 confirms (model.rs).
-fn send_move(
-    source: u8,
-    target: u8,
-    inventories: &Query<&Inventory, With<Player>>,
-    conn: &Query<&SilkroadConnection, With<AgentConnection>>,
-) {
+fn send_move(source: u8, target: u8, inventories: &Query<&Inventory, With<Player>>, out: &NetOut) {
     let amount = inventories
         .single()
         .ok()
@@ -1844,19 +1837,12 @@ fn send_move(
             _ => 1,
         })
         .unwrap_or(1);
-    let Ok(conn) = conn.single() else {
-        warn!("inventory: not sending move, no agent connection");
-        return;
-    };
-    let request = InventoryOperationRequest::Move {
+    debug!("inventory: requesting move {source} -> {target} (x{amount})");
+    out.send(InventoryOperationRequest::Move(InventoryMoveRequest {
         source,
         target,
         amount,
-    };
-    debug!("inventory: requesting move {source} -> {target} (x{amount})");
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send InventoryOperationRequest: {}", e.0);
-    }
+    }));
 }
 
 /// The "next click is the argument" modes a slot press has to check before it
@@ -1932,7 +1918,7 @@ fn right_click_slot(
     slot: u8,
     inventories: &Query<&Inventory, With<Player>>,
     item_data: &ClientItemData,
-    conn: &Query<&SilkroadConnection, With<AgentConnection>>,
+    out: &NetOut,
     item_uses: &mut MessageWriter<crate::plugins::hud::underbar::cast::UseItemRequest>,
     pending: &mut super::use_on_item::PendingItemUse,
 ) {
@@ -1946,7 +1932,7 @@ fn right_click_slot(
         .get(&(item.ref_id as i32))
         .and_then(|row| row.type_ids());
     match right_click_action(slot, type_ids, inventory) {
-        RightClick::Move(target) => send_move(slot, target, inventories, conn),
+        RightClick::Move(target) => send_move(slot, target, inventories, out),
         RightClick::Use => {
             item_uses.write(crate::plugins::hud::underbar::cast::UseItemRequest {
                 ref_id: item.ref_id,
@@ -1982,7 +1968,7 @@ pub fn on_slot_press(
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     ghosts: Query<Entity, With<DragGhost>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     store: Res<crate::plugins::hud::store::model::StoreState>,
     names: Res<crate::plugins::textdata::ClientTextNames>,
     mut modes: ArmedModes,
@@ -2009,7 +1995,7 @@ pub fn on_slot_press(
             slot,
             &inventories,
             &item_data,
-            &conn,
+            &out,
             &mut item_uses,
             &mut modes.pending_use,
         );
@@ -2080,7 +2066,7 @@ pub fn on_slot_press(
                 move_is_worth_sending(source, slot, inv, &item_data)
             });
             if source != slot && allowed {
-                send_move(source, slot, &inventories, &conn);
+                send_move(source, slot, &inventories, &out);
             }
             end_carry(&mut state, &ghosts, &mut commands);
         }
@@ -2135,7 +2121,7 @@ pub fn on_slot_release(
     inventories: Query<&Inventory, With<Player>>,
     item_data: Res<ClientItemData>,
     ghosts: Query<Entity, With<DragGhost>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut commands: Commands,
 ) {
     release.propagate(false);
@@ -2152,7 +2138,7 @@ pub fn on_slot_release(
         move_is_worth_sending(source, target, inv, &item_data)
     });
     if target != source && allowed {
-        send_move(source, target, &inventories, &conn);
+        send_move(source, target, &inventories, &out);
         end_carry(&mut state, &ghosts, &mut commands);
     }
 }
@@ -2167,7 +2153,7 @@ fn equip_panel_drop(
     inventories: &Query<&Inventory, With<Player>>,
     item_data: &ClientItemData,
     ghosts: &Query<Entity, With<DragGhost>>,
-    conn: &Query<&SilkroadConnection, With<AgentConnection>>,
+    out: &NetOut,
     commands: &mut Commands,
 ) {
     let Some(source) = state.drag else {
@@ -2190,7 +2176,7 @@ fn equip_panel_drop(
         return;
     };
     if target != source {
-        send_move(source, target, inventories, conn);
+        send_move(source, target, inventories, out);
     }
     end_carry(state, ghosts, commands);
 }
@@ -2201,7 +2187,7 @@ pub fn on_equip_panel_press(
     inventories: Query<&Inventory, With<Player>>,
     item_data: Res<ClientItemData>,
     ghosts: Query<Entity, With<DragGhost>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut commands: Commands,
 ) {
     equip_panel_drop(
@@ -2210,7 +2196,7 @@ pub fn on_equip_panel_press(
         &inventories,
         &item_data,
         &ghosts,
-        &conn,
+        &out,
         &mut commands,
     );
 }
@@ -2221,7 +2207,7 @@ pub fn on_equip_panel_release(
     inventories: Query<&Inventory, With<Player>>,
     item_data: Res<ClientItemData>,
     ghosts: Query<Entity, With<DragGhost>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut commands: Commands,
 ) {
     equip_panel_drop(
@@ -2230,7 +2216,7 @@ pub fn on_equip_panel_release(
         &inventories,
         &item_data,
         &ghosts,
-        &conn,
+        &out,
         &mut commands,
     );
 }
@@ -2245,7 +2231,7 @@ fn bag_panel_drop(
     state: &mut InventoryState,
     inventories: &Query<&Inventory, With<Player>>,
     ghosts: &Query<Entity, With<DragGhost>>,
-    conn: &Query<&SilkroadConnection, With<AgentConnection>>,
+    out: &NetOut,
     commands: &mut Commands,
 ) {
     let Some(source) = state.drag else {
@@ -2268,7 +2254,7 @@ fn bag_panel_drop(
         warn!("inventory: no empty bag slot to unequip into");
         return;
     };
-    send_move(source, target, inventories, conn);
+    send_move(source, target, inventories, out);
     end_carry(state, ghosts, commands);
 }
 
@@ -2277,7 +2263,7 @@ pub fn on_bag_panel_press(
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
     ghosts: Query<Entity, With<DragGhost>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut commands: Commands,
 ) {
     bag_panel_drop(
@@ -2285,7 +2271,7 @@ pub fn on_bag_panel_press(
         &mut state,
         &inventories,
         &ghosts,
-        &conn,
+        &out,
         &mut commands,
     );
 }
@@ -2295,7 +2281,7 @@ pub fn on_bag_panel_release(
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
     ghosts: Query<Entity, With<DragGhost>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut commands: Commands,
 ) {
     bag_panel_drop(
@@ -2303,7 +2289,7 @@ pub fn on_bag_panel_release(
         &mut state,
         &inventories,
         &ghosts,
-        &conn,
+        &out,
         &mut commands,
     );
 }
@@ -2410,7 +2396,6 @@ mod test {
     #[test]
     fn the_seal_grade_outranks_the_other_icon_effects() {
         let magic = ClientMagicOptions::default();
-        let rare = criteria_row((3, 2, 1, 1), 0, None);
         // a rare COS scroll whose pet is out picks the rare sheet
         let summoned = InventoryItem {
             slot: 13,
@@ -2424,8 +2409,9 @@ mod test {
                 unk: None,
             },
         };
-        let mut rare_row = rare.clone();
-        rare_row.0[2] = "ITEM_COS_P_WOLF_B_RARE".into();
+        let mut rare_row = criteria_fields((3, 2, 1, 1), 0, None);
+        rare_row[2] = "ITEM_COS_P_WOLF_B_RARE".into();
+        let rare_row: ItemDataRow = crate::assets::textdata::test_row(rare_row);
         let (_, file, tint) = icon_effect_for(Some(&rare_row), Some(&summoned), &magic, 50.0)
             .expect("a rare item must draw an effect");
         assert_eq!(file, ICON_EFFECT_RARE.file);
@@ -2454,14 +2440,22 @@ mod test {
         required_level: u32,
         sex: Option<u32>,
     ) -> ItemDataRow {
-        let mut fields = vec![String::new(); 60];
+        crate::assets::textdata::test_row(criteria_fields(type_ids, required_level, sex))
+    }
+
+    fn criteria_fields(
+        type_ids: (u32, u32, u32, u32),
+        required_level: u32,
+        sex: Option<u32>,
+    ) -> Vec<String> {
+        let mut fields = vec![String::from("0"); 161];
         fields[9] = type_ids.0.to_string();
         fields[10] = type_ids.1.to_string();
         fields[11] = type_ids.2.to_string();
         fields[12] = type_ids.3.to_string();
         fields[33] = required_level.to_string();
         fields[58] = sex.unwrap_or(2).to_string();
-        ItemDataRow(fields)
+        fields
     }
 
     /// Every criterion is reported independently, so the tooltip can redden the

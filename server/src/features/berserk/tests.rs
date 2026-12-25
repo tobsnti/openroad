@@ -1,0 +1,293 @@
+//! Berserk in-process: the points, the minute they buy, and what ends it.
+
+use packets::agent::character_data::parse_character_info;
+use packets::agent::entity_spawn::parse_single_spawn;
+use packets::agent::ingame::{
+    ActionKind, CharacterPointsUpdate, DamageValue, EntitySpeedUpdate, HitEffect,
+    HwanActionRequest, MovementRequest, ObjectActionUpdate, BODY_STATE_UNTOUCHABLE,
+};
+use packets::Packet;
+
+use super::points::{Gauge, Points};
+use crate::features::combat::api::kill;
+use crate::features::testing::fight::{arena, armed, attack, over};
+use crate::features::testing::{
+    character, frames, loading, on_store, send, shard, steps, teleport, wire, REGION,
+};
+use crate::refdata::RefData;
+use crate::registrar::Registrar;
+use crate::sight;
+use crate::store::AccountId;
+use crate::world::{SessionId, World};
+
+/// Of the [`arena`]: a normal monster and a unique one.
+const MANGNYANG: u32 = 1933;
+const TIGER: u32 = 1954;
+
+/// Hero with a sword and Bystander, who sees it; their sessions and uids.
+fn two() -> (World, [(SessionId, u32); 2]) {
+    let hero = armed(character("Hero", 969.0, 1419.0));
+    let cast = vec![hero, character("Bystander", 969.0, 1419.0)];
+    let (world, cast) = shard(arena(""), |_| {}, cast);
+    (world, [cast[0], cast[1]])
+}
+
+/// [`two`] with Hero in berserk.
+fn raging() -> (World, [(SessionId, u32); 2]) {
+    let (mut world, cast) = two();
+    give(&mut world, 5);
+    send(&mut world, cast[0].0, HwanActionRequest::berserk());
+    for (session, _) in cast {
+        world.take_frames(session);
+    }
+    (world, cast)
+}
+
+/// Hero, the first of the store, has `points` points.
+fn give(world: &mut World, points: u8) {
+    world.act(|world| {
+        world.state_mut::<Points>().0.insert(1, Gauge { points });
+    });
+}
+
+/// The last hit of the character `uid` kills a monster of `kind` beside it.
+fn killed(world: &mut World, uid: u32, kind: u32) -> u32 {
+    let beside = world.player(uid).unwrap().character.position;
+    let prey = world.place_monster(kind, beside).unwrap();
+    world.monster_mut(prey).unwrap().hurt(uid, 1);
+    world.act(|world| world.killed(uid, prey));
+    prey
+}
+
+/// What the client of `session` was told of the points (0x304E, kind 4), of
+/// speeds, of lives and bodies (0x30BF, kinds 0 and 4), and why it was refused.
+fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    let sent = frames(world, session).into_iter();
+    let concerns = |f: &(u16, Vec<u8>)| match f.0 {
+        0x304E => f.1[0] == 4,
+        0x30BF => matches!(f.1[4], 0 | 4),
+        opcode => matches!(opcode, 0x30D0 | 0xB0A7),
+    };
+    sent.filter(concerns).collect()
+}
+
+fn gauge(amount: u8, source: u32) -> (u16, Vec<u8>) {
+    wire(Packet::CharacterPointsUpdate(
+        CharacterPointsUpdate::Berserk { amount, source },
+    ))
+}
+
+fn speeds(unique_id: u32, walk_speed: f32, run_speed: f32) -> (u16, Vec<u8>) {
+    wire(Packet::EntitySpeedUpdate(EntitySpeedUpdate {
+        unique_id,
+        walk_speed,
+        run_speed,
+    }))
+}
+
+fn state(uid: u32, rest: &[u8]) -> (u16, Vec<u8>) {
+    (0x30BF, [&uid.to_le_bytes()[..], rest].concat())
+}
+
+fn refused(code: u8) -> (u16, Vec<u8>) {
+    (0xB0A7, vec![2, code, 0])
+}
+
+/// The chance is 7 % nine levels up, and the draw makes it 8.5 %. The killer
+/// alone is told.
+#[test]
+fn some_kills_give_a_point_until_there_are_five() {
+    let (mut world, [(hero, uid), (bystander, _)]) = two();
+    let mut given = Vec::new();
+    for nth in 1..=400 {
+        let prey = killed(&mut world, uid, MANGNYANG);
+        let sent = told(&mut world, hero).into_iter();
+        given.extend(sent.map(|frame| (nth, prey, frame)));
+    }
+    let frames = given.iter().map(|(_, _, frame)| frame.clone());
+    let gauges = (1..=5).zip(&given).map(|(n, (_, prey, _))| gauge(n, *prey));
+    assert!(frames.eq(gauges), "{given:?}");
+    assert!((20..150).contains(&given[4].0), "{given:?}");
+    assert_eq!(told(&mut world, bystander), []);
+}
+
+/// Whoever sees Hero is told of the start and the end, Hero of its points too.
+/// Five points buy one berserk.
+#[test]
+fn five_points_buy_a_minute() {
+    let (mut world, [(hero, uid), (bystander, _)]) = two();
+    let tiger = killed(&mut world, uid, TIGER);
+    assert_eq!(told(&mut world, hero), [gauge(5, tiger)]);
+
+    send(&mut world, hero, HwanActionRequest::berserk());
+    let started = [speeds(uid, 32.0, 100.0), state(uid, &[4, 1, 0])];
+    let sent = told(&mut world, hero);
+    assert_eq!((&sent[0], &sent[1..]), (&gauge(0, 0), &started[..]));
+    assert_eq!(told(&mut world, bystander), started);
+
+    killed(&mut world, uid, TIGER);
+    steps(&mut world, 1799);
+    assert_eq!(told(&mut world, hero), []);
+    world.step();
+    let ended = [speeds(uid, 16.0, 50.0), state(uid, &[4, 0])];
+    assert_eq!(told(&mut world, hero), ended);
+    assert_eq!(told(&mut world, bystander), ended);
+
+    send(&mut world, hero, HwanActionRequest::berserk());
+    assert_eq!(told(&mut world, hero), [refused(1)]);
+}
+
+#[test]
+fn a_request_is_refused_with_the_originals_code() {
+    let ask = |world: &mut World, session, action| {
+        send(world, session, HwanActionRequest { action });
+        told(world, session)
+    };
+    let (mut world, [(hero, _), _]) = two();
+    give(&mut world, 4);
+    assert_eq!(ask(&mut world, hero, 1), [refused(1)], "too few points");
+    assert_eq!(
+        ask(&mut world, hero, 0),
+        [refused(3)],
+        "there is none to end"
+    );
+    give(&mut world, 5);
+    ask(&mut world, hero, 1);
+    give(&mut world, 5);
+    assert_eq!(ask(&mut world, hero, 1), [refused(3)], "in berserk already");
+
+    let untouchable = |r: &mut Registrar| {
+        r.dimension("body", |_, _| BODY_STATE_UNTOUCHABLE);
+    };
+    let cast = vec![character("Hero", 969.0, 1419.0)];
+    let (mut world, cast) = shard(RefData::default(), untouchable, cast);
+    give(&mut world, 5);
+    assert_eq!(ask(&mut world, cast[0].0, 1), [refused(4)], "untouchable");
+}
+
+#[test]
+fn a_walk_goes_on_twice_as_fast() {
+    let (mut world, [(hero, uid), _]) = two();
+    give(&mut world, 5);
+    let east = MovementRequest::ToLocation {
+        region: REGION,
+        x: 1469,
+        y: 0,
+        z: 1419,
+    };
+    send(&mut world, hero, east);
+    let x = |world: &World| world.player(uid).unwrap().character.position.x;
+    steps(&mut world, 30);
+    assert_eq!(x(&world), 1019.0);
+    send(&mut world, hero, HwanActionRequest::berserk());
+    steps(&mut world, 30);
+    assert_eq!(x(&world), 1119.0);
+}
+
+/// Every hit is marked, and does twice what it does otherwise: 3, or 6 to 7 for
+/// a critical one.
+#[test]
+fn it_strikes_twice_as_hard() {
+    let (mut world, [(hero, uid), _]) = raging();
+    let beside = world.player(uid).unwrap().character.position;
+    let target = world.place_monster(MANGNYANG, beside).unwrap();
+    sight::monster_returned(&mut world, target);
+    send(&mut world, hero, attack(target));
+    let mut hits = Vec::new();
+    for (_, packet) in over(&mut world, hero, 200) {
+        if let Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+            kind: ActionKind::Attack { damage: Some(d) },
+            ..
+        }) = packet
+        {
+            hits.extend(d.entities[0].hits.clone());
+        }
+    }
+    let values = hits.iter().filter_map(|hit| match hit.effect {
+        HitEffect::Damage { value, .. } => Some(value),
+        _ => None,
+    });
+    let values: Vec<DamageValue> = values.collect();
+    assert!(!values.is_empty());
+    for value in values {
+        let span = if value.is_critical() { 12..=15 } else { 6..=7 };
+        assert!(span.contains(&value.amount), "{value:?}");
+        assert_ne!(value.kind & DamageValue::BERSERK, 0);
+    }
+}
+
+#[test]
+fn who_comes_later_sees_it() {
+    let (mut world, [(_, uid), (bystander, _)]) = raging();
+    teleport(&mut world, bystander, 979.0, 1419.0);
+    let shown = frames(&mut world, bystander).into_iter();
+    let record = shown.filter(|f| f.0 == 0x3015).last().expect("Hero").1;
+    let tables = world.refdata().spawn_tables();
+    let (shown, _) = parse_single_spawn(&record, &tables).unwrap();
+    let state = shown.state.unwrap();
+    assert_eq!((shown.unique_id, state.body_state), (uid, 1));
+    assert_eq!((state.walk_speed, state.run_speed), (32.0, 100.0));
+}
+
+#[test]
+fn a_death_ends_it() {
+    let (mut world, [(hero, uid), _]) = raging();
+    kill(&mut world, uid);
+    world.step();
+    let ended = [
+        state(uid, &[0, 2]),
+        speeds(uid, 16.0, 50.0),
+        state(uid, &[4, 0]),
+    ];
+    assert_eq!(told(&mut world, hero), ended);
+}
+
+#[test]
+fn a_leaving_ends_it() {
+    let (mut world, [(hero, old), (bystander, _)]) = raging();
+    let uid = teleport(&mut world, hero, 969.0, 1419.0);
+    let speed = world.player(uid).unwrap().run_speed;
+    assert_eq!((world.body_state(uid), speed), (0, 50.0));
+    let ended = [speeds(old, 16.0, 50.0), state(old, &[4, 0])];
+    assert_eq!(told(&mut world, bystander), ended);
+
+    give(&mut world, 5);
+    send(&mut world, hero, HwanActionRequest::berserk());
+    told(&mut world, bystander);
+    world.disconnect(hero);
+    let ended = [speeds(uid, 16.0, 50.0), state(uid, &[4, 0])];
+    assert_eq!(told(&mut world, bystander), ended);
+    steps(&mut world, 1800);
+    assert_eq!(told(&mut world, bystander), []);
+}
+
+/// The points in Hero's record (0x3013) after the server ended and another one
+/// started.
+fn stored(world: &mut World) -> u8 {
+    let mut world = on_store(world.take_store(), arena(""), |_| {});
+    let hero = loading(&mut world, "Hero");
+    let mut sent = frames(&mut world, hero).into_iter();
+    let record = sent.find(|f| f.0 == 0x3013).expect("a record").1;
+    let record = parse_character_info(&record, None, world.refdata().items());
+    record.stats.unwrap().berserk_points
+}
+
+#[test]
+fn the_points_outlive_the_server() {
+    let (mut world, [(_, uid), _]) = two();
+    killed(&mut world, uid, TIGER);
+    assert_eq!(stored(&mut world), 5);
+    assert_eq!(stored(&mut raging().0), 0);
+}
+
+/// The store would refuse to erase it with a row left.
+#[test]
+fn an_erased_character_leaves_no_points() {
+    let (mut world, [(hero, uid), _]) = two();
+    killed(&mut world, uid, TIGER);
+    let character = world.player(uid).unwrap().character.clone();
+    world.disconnect(hero);
+    world.act(|world| world.erase_character(AccountId(1), &character));
+    let world = on_store(world.take_store(), arena(""), |_| {});
+    assert_eq!(world.state::<Points>().0.iter().count(), 0);
+}
