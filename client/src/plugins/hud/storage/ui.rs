@@ -37,7 +37,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::model::{
     PendingStorageOp, StorageHoveredItem, StorageOp, StorageState, STORAGE_SLOTS_PER_PAGE,
 };
-use crate::plugins::hud::window_positions::PersistedWindow;
+use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
@@ -69,9 +69,6 @@ const CONTENT_H: f32 = VANILLA_OUTER.1
     - game_window::CONTENT_TOP
     - game_window::CHROME_PAD
     - game_window::FRAME_VIS_BOTTOM;
-/// Left of the store window's spot, clear of the right-docked inventory.
-const WINDOW_RIGHT: f32 = 560.0;
-const WINDOW_TOP: f32 = 60.0;
 
 const GRID_COLS: usize = 6;
 const GRID_ROWS: usize = 5;
@@ -217,11 +214,9 @@ pub fn sync_storage_window(
         return;
     }
     // page flips + applied acks rebuild the window — keep a dragged position
-    let mut anchor = (WINDOW_RIGHT, WINDOW_TOP);
+    let mut anchor = None;
     for (entity, node) in existing.iter() {
-        if let (Val::Px(right), Val::Px(top)) = (node.right, node.top) {
-            anchor = (right, top);
-        }
+        anchor = game_window::anchor_of(node);
         commands.entity(entity).insert(StorageClosing);
     }
     if state.session.is_none() {
@@ -240,7 +235,7 @@ pub fn sync_storage_window(
         camera,
         ui_strings.get_or("UIIT_STT_STORAGEROOM", "Storage"),
         (CONTENT_W, CONTENT_H),
-        anchor,
+        anchor.unwrap_or_default(),
         s,
     );
     commands
@@ -252,6 +247,9 @@ pub fn sync_storage_window(
             Hovered::default(),
             PersistedWindow(WndPosSlot::StorageRoom),
         ));
+    if anchor.is_none() {
+        commands.entity(window.root).insert(Stand::LeftMiddle);
+    }
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);

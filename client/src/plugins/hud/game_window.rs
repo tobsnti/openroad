@@ -36,6 +36,7 @@ pub use sro_ui::node::{abs_node, scaled};
 use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::window_positions::{record_dragged_window, Stand};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// Art extents of the frame pieces.
@@ -255,7 +256,7 @@ pub struct WindowAnchor;
 
 /// The window a title-bar drag moves, stored on the title bar.
 #[derive(Component)]
-struct ChromeDragTarget(Entity);
+pub(super) struct ChromeDragTarget(pub(super) Entity);
 
 /// Drag bookkeeping on the title bar: the root's anchor at drag start.
 #[derive(Component)]
@@ -266,7 +267,7 @@ struct ChromeDragStart {
 
 /// Build the framed-window shell. The root is anchored by its right/top
 /// corner (`anchor_right_top`, physical px) — the drag observers rely on
-/// that anchoring.
+/// that anchoring. A window that gets a [`Stand`] passes `default()`.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_game_window(
     commands: &mut Commands,
@@ -425,6 +426,7 @@ pub fn spawn_game_window_with(
             ))
             .observe(on_chrome_drag_start)
             .observe(on_chrome_drag)
+            .observe(record_dragged_window)
             .with_children(|bar| {
                 // an empty caption is real data, not a missing string:
                 // `GDR_MAINPOPUP` declares one, so it gets no text node
@@ -604,7 +606,8 @@ pub fn anchor_of(root: &Node) -> Option<(f32, f32)> {
     }
 }
 
-/// Start a window drag from the title bar: remember the root's anchor.
+/// Start a window drag from the title bar: remember the root's anchor. From here on the
+/// window is where the player wants it, so it gives up its [`Stand`].
 fn on_chrome_drag_start(
     drag: On<PointerDragStart>,
     targets: Query<&ChromeDragTarget>,
@@ -623,6 +626,7 @@ fn on_chrome_drag_start(
     commands
         .entity(drag.entity)
         .insert(ChromeDragStart { right, top });
+    commands.entity(target.0).remove::<Stand>();
 }
 
 /// Move the window with the pointer (the root is right/top-anchored).

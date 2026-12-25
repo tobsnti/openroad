@@ -251,7 +251,7 @@ pub fn spawn_action_window(
         // under-bar row that opens it does, so its key is what we show.
         ui_strings.get_or("UIIT_STT_TOGGLE_ACTION", "Action ( A )"),
         (CONTENT_W, CONTENT_H),
-        (300.0, 90.0),
+        default(),
         s,
     );
     commands.entity(window.root).insert((
@@ -261,6 +261,7 @@ pub fn spawn_action_window(
         crate::plugins::hud::window_positions::PersistedWindow(
             crate::plugins::settings::window_positions::WndPosSlot::MainPopup,
         ),
+        crate::plugins::hud::window_positions::Stand::Right,
     ));
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>, mut state: ResMut<ActionWindowState>| {
