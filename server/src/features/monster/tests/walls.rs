@@ -3,12 +3,13 @@
 use glam::Vec2;
 use packets::Packet;
 
+use super::fight::blows;
 use super::hero;
 use crate::features::monster::set_out;
-use crate::features::testing::fight::{arena, over};
+use crate::features::testing::fight::{arena, lair, over};
 use crate::features::testing::{shard, REGION};
 use crate::ground::Ground;
-use crate::walk::{in_world, Point};
+use crate::walk::{in_world, span, Point};
 use crate::world::{SessionId, World};
 
 /// A wall north of Hero, across the whole region.
@@ -76,4 +77,48 @@ fn a_step_does_not_start_towards_a_near_wall() {
         }
     }
     assert!(steps > 20, "{steps}");
+}
+
+/// A Mangnyang that attacks of itself sees Hero across a wall that ends 40 units
+/// to either side of the straight way. It goes around it and strikes him.
+#[test]
+fn a_monster_goes_around_a_wall_to_its_target() {
+    let mut refdata = lair(&format!("1933\t{REGION}\t880.0\t0.0\t1419.0\r\n"), "0");
+    let tactics = &mut refdata.nests[0].tactics;
+    (tactics.aggressive, tactics.sight) = (true, 300.0);
+    let wall = (Vec2::new(920.0, 1379.0), Vec2::new(920.0, 1459.0));
+    refdata.ground = Ground::flat(REGION, 40.0, vec![wall]);
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero()]);
+    let (mob, _) = world.monsters().next().expect("it came up");
+    let blows = blows(&mut world, cast[0].0, mob, 20 * 30);
+    assert!(
+        !blows.is_empty(),
+        "{:?}",
+        world.monster(mob).unwrap().position
+    );
+}
+
+/// A Mangnyang 300 units north of its place, with a wall of 80 units across the
+/// way, runs around it and home, to two thirds of its 250 at most, without a
+/// rest on the way.
+#[test]
+fn a_monster_runs_home_around_a_wall() {
+    let mut refdata = arena(&format!("1933\t{REGION}\t900.0\t0.0\t1300.0\r\n"));
+    let wall = (Vec2::new(860.0, 1550.0), Vec2::new(940.0, 1550.0));
+    refdata.ground = Ground::flat(REGION, 40.0, vec![wall]);
+    let (mut world, _) = shard(refdata, |_| {}, vec![hero()]);
+    let (mob, monster) = world.monsters().next().expect("it came up");
+    let home = in_world(monster.home);
+    world.monster_mut(mob).unwrap().position.z = 1600.0;
+    let away = |world: &World| span(in_world(world.monster(mob).unwrap().position), home);
+    let runs = |world: &World| world.monster(mob).unwrap().running;
+    while !runs(&world) {
+        world.step();
+    }
+    // 300 units and the way around the wall, at 22 a second.
+    let steps = (0..20 * 30).take_while(|_| {
+        world.step();
+        away(&world) > 250.0 * 2.0 / 3.0 + 1.0
+    });
+    assert!(steps.count() < 15 * 30, "{}", away(&world));
 }

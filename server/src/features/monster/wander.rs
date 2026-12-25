@@ -13,7 +13,7 @@ use std::ops::RangeInclusive;
 
 use packets::region::is_dungeon;
 
-use super::set_out;
+use super::{detour, set_out};
 use crate::monster::rest;
 use crate::tick::STEPS_PER_SECOND;
 use crate::walk::{in_world, short_of, span, Point};
@@ -57,10 +57,12 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     }
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let (at, radius) = (monster.position, monster.tactics.home_radius);
-    let mut lasts = 0;
+    let (mut lasts, mut arrives) = (0, true);
     if span(here, home) > radius {
         let ends = radius * draw(HOME, world.chance());
-        lasts = set_out(world, uid, short_of(here, home, ends), true);
+        let to = short_of(here, home, ends);
+        let next = detour(world, uid, to);
+        (lasts, arrives) = (set_out(world, uid, next, true), next == to);
     } else if rests {
         return;
     } else if world.chance().u8(0..100) < WALKS {
@@ -71,7 +73,8 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         let most = world.chance().u64(STEP_STEPS);
         lasts = set_out(world, uid, to, false).min(most);
     }
-    let rest = rest(world.chance());
+    // From aside of a wall it runs on home at once.
+    let rest = if arrives { rest(world.chance()) } else { 0 };
     if let Some(monster) = world.monster_mut(uid) {
         monster.rest_until = now + lasts + rest;
     }

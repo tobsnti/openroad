@@ -14,6 +14,8 @@ mod tests;
 mod unique;
 mod wander;
 
+use std::f32::consts::TAU;
+
 use packets::agent::ingame::{
     EntitySpeedUpdate, EntityStateUpdate, MOTION_STATE_RUN, MOTION_STATE_WALK, STATE_KIND_MOTION,
 };
@@ -36,6 +38,9 @@ pub(crate) fn register(r: &mut Registrar) {
 
 /// A monster with less than this between it and a wall stands at it.
 const AT_A_WALL: f32 = 1.0;
+
+/// How far a monster goes aside when there is a wall in its way.
+const ASIDE: f32 = 20.0;
 
 /// Who is awake, as of the last [`AI_STEPS`].
 #[derive(Default)]
@@ -98,6 +103,37 @@ fn characters_in(characters: &[(u16, u32)], region: u16) -> impl Iterator<Item =
         .iter()
         .take_while(move |(at, _)| *at == region);
     here.map(|(_, uid)| *uid)
+}
+
+/// Where monster `uid` goes to get to `to`: straight there, or if there is a wall
+/// in the way, [`ASIDE`] units in the first direction that is free for so long.
+/// It turns by 10 degrees each time, one monster left and the next one right, so
+/// that a pack parts at a wall.
+///
+/// The original has the same 36 directions, but when it is bound for a greater z
+/// it begins with the way back, and so hardly gets around anything
+/// [F OpenVSRO, e404152d5]. Here it begins ahead.
+fn detour(world: &World, uid: u32, to: Point) -> Point {
+    let Some(monster) = world.monster(uid) else {
+        return to;
+    };
+    let (ground, at) = (&world.refdata().ground, monster.position);
+    if ground.way(at, to).is_ok() {
+        return to;
+    }
+    let here = in_world(at);
+    let ahead = (to.z - here.z).atan2(to.x - here.x);
+    let turn = if uid.is_multiple_of(2) { TAU } else { -TAU } / 36.0;
+    let mut asides = (1..36u8).map(|turns| {
+        let (sin, cos) = (ahead + f32::from(turns) * turn).sin_cos();
+        Point {
+            x: here.x + ASIDE * cos,
+            y: here.y,
+            z: here.z + ASIDE * sin,
+        }
+    });
+    let free = asides.find(|aside| ground.way(at, *aside).is_ok());
+    free.unwrap_or(to)
 }
 
 /// Monster `uid` sets out for `to`, running or walking, if its row has a speed
