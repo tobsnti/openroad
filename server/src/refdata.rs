@@ -67,12 +67,12 @@ pub struct CharacterRef {
     pub run_speed: f32,
 }
 
-/// What a monster's record, selection and hits take from its characterdata row,
-/// or a mount's.
+/// What a monster's record, selection and hits take from its characterdata row
+/// and its rarity ([`MonsterRef::of_rarity`]), or a mount's from its row.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MonsterRef {
-    /// Its row's HP times what its rarity gives ([`hp_factor`]).
     pub max_hp: u32,
+    /// Its class in the low four bits, 0 for an ordinary monster.
     pub rarity: u8,
     /// Its level, 0 for a row without.
     pub level: u8,
@@ -96,6 +96,30 @@ pub struct MonsterRef {
     /// Its HR and CHR, columns 77 and 78: what its own hits reckon with.
     pub hit: f32,
     pub critical: i32,
+}
+
+impl MonsterRef {
+    /// This ordinary monster with `rarity`. That gives it more HP
+    /// ([`hp_factor`]) and makes a champion (1) 1.5 times, a giant (4) 3 times
+    /// and an elite (6) 1.7 times as large and as fast [F OpenVSRO, e404152d5].
+    /// 1126 of 1126 captured champions had 1.5 times both speeds of their row
+    /// [V capture, peer vSRO].
+    pub(crate) fn of_rarity(self, rarity: u8) -> MonsterRef {
+        let size = match rarity & 0xf {
+            1 => 1.5,
+            4 => 3.0,
+            6 => 1.7,
+            _ => 1.0,
+        };
+        MonsterRef {
+            max_hp: self.max_hp.saturating_mul(hp_factor(rarity)),
+            rarity,
+            walk_speed: self.walk_speed * size,
+            run_speed: self.run_speed * size,
+            radius: (self.radius * size).trunc(),
+            ..self
+        }
+    }
 }
 
 /// What casting a skill takes, whatever the skill does ([`crate::casting`]).
@@ -677,9 +701,9 @@ impl RefData {
 
 /// What the server takes of `row`, a monster's or a mount's.
 fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
-    Some(MonsterRef {
-        max_hp: row.max_hp()?.saturating_mul(hp_factor(row.rarity())),
-        rarity: row.rarity(),
+    let ordinary = MonsterRef {
+        max_hp: row.max_hp()?,
+        rarity: 0,
         level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
         exp: row.exp_to_give().unwrap_or(0),
         regeneration: row.regeneration().unwrap_or(0),
@@ -695,7 +719,8 @@ fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
             .unwrap_or(0),
         hit: row.hit_ratio() as f32,
         critical: i32::try_from(row.critical_ratio()).unwrap_or(0),
-    })
+    };
+    Some(ordinary.of_rarity(row.rarity()))
 }
 
 /// The basic attack of each weapon type (TypeID4; bare hands are type 1,
@@ -1062,28 +1087,37 @@ mod tests {
         assert_eq!((data.decay_ms(1), data.decay_ms(2)), (180000, 180000));
     }
 
-    /// A monster has its row's HP times its rarity's factor: 2 for rarity 1,
-    /// 20 for 4, 100 for 5, 4 for 6, 30 for 7; 0, 3 and 8 keep it.
+    /// A monster has its row's HP, speed and radius times what its rarity gives:
+    /// each row here has 100 HP and the numbers of the first line.
     #[test]
-    fn a_monsters_rarity_multiplies_its_hp() {
+    fn a_monsters_rarity_makes_it_stronger_and_faster() {
         let mut data = RefData::default();
-        let ids = ["1", "2", "3", "4", "5", "6", "7", "8"];
-        for (id, rarity) in ids
-            .into_iter()
-            .zip(["0", "1", "3", "4", "5", "6", "7", "8"])
-        {
+        for (rarity, expected) in [
+            ("0", (1, 10.0, 20.0, 4.0)),
+            ("1", (2, 15.0, 30.0, 6.0)),
+            ("3", (1, 10.0, 20.0, 4.0)),
+            ("4", (20, 30.0, 60.0, 12.0)),
+            ("5", (100, 10.0, 20.0, 4.0)),
+            ("6", (4, 17.0, 34.0, 6.0)),
+            ("7", (30, 10.0, 20.0, 4.0)),
+            ("8", (1, 10.0, 20.0, 4.0)),
+        ] {
             let monster = [
-                (1, id),
+                (1, "1"),
                 (9, "1"),
                 (10, "2"),
                 (11, "1"),
                 (15, rarity),
+                (46, "10"),
+                (47, "20"),
+                (50, "4"),
                 (59, "100"),
             ];
             data.add_characters(&row(100, &monster)).unwrap();
+            let m = data.monster(1).unwrap();
+            let has = (m.max_hp / 100, m.walk_speed, m.run_speed, m.radius);
+            assert_eq!((m.rarity.to_string(), has), (rarity.to_owned(), expected));
         }
-        let hp = (1..=8).map(|id| data.monster(id).map_or(0, |m| m.max_hp) / 100);
-        assert_eq!(hp.collect::<Vec<_>>(), [1, 2, 1, 20, 100, 4, 30, 1]);
     }
 
     /// What is ridden is found by its number and its name; the transporter in
