@@ -24,6 +24,7 @@ use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
 use bevy::scene::ScenePlugin;
 use bevy::state::app::StatesPlugin;
+use bevy::ui::RelativeCursorPosition;
 use bevy::window::PrimaryWindow;
 
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
@@ -31,6 +32,10 @@ use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::death::PlayerDeath;
 use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
+use super::system_message::model::{
+    SystemMessageClass, SystemMessageLine, SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP,
+};
+use super::system_message::ui::{Chrome, Lines, SystemMessageWindow};
 use super::HudPlugin;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::dof::DofAsset;
@@ -328,6 +333,97 @@ fn a_right_click_on_the_ui_leaves_the_popups_to_the_ui() {
             (open, *app.world().resource::<ContextMenuOwner>()),
             want,
             "over the UI: {over_ui}, a player selected: {selected}"
+        );
+    }
+}
+
+/// The system messages draw a line of the log once the window's file has loaded and drop the
+/// oldest rows with the log. Without the pointer the frame hides, unless the player switched the
+/// autohide off.
+#[test]
+fn a_system_message_is_drawn() {
+    let mut app = hud_app();
+    // The player's own file is not here. These are its text box and its size button.
+    let file = InterfaceText::from(
+        r#"Section = Create,"0","0"
+{
+GDR_SYETEM_MESSAGE_SIZE_BTN:CIFButton
+{
+DDJ=STRING,"interface\\chattingwnd\\chat_zoom.ddj"
+ID=INTEGER,"15"
+Rect=RECT,"337,265,0,0"
+}
+GDR_SYETEM_MESSAGE_TEXTBOX:CIFTextBox
+{
+ID=INTEGER,"19"
+Rect=RECT,"10,15,316,252"
+}
+}"#
+        .lines()
+        .map(str::to_string)
+        .collect::<Vec<_>>(),
+    );
+    let handle = app
+        .world()
+        .resource::<AssetServer>()
+        .get_handle::<InterfaceText>("media://resinfo/ifsystemmessage.txt")
+        .expect("the window asks for its file");
+    app.world_mut()
+        .resource_mut::<Assets<InterfaceText>>()
+        .insert(&handle, file)
+        .expect("the handle is alive");
+
+    let push = |app: &mut App, text: &str| {
+        app.world_mut()
+            .resource_mut::<SystemMessageLog>()
+            .push(SystemMessageLine {
+                class: SystemMessageClass::Acquisition,
+                text: text.to_string(),
+            });
+    };
+    push(&mut app, "[250]gold gained.");
+    app.update();
+    let mut texts = app.world_mut().query::<&Text>();
+    assert!(texts
+        .iter(app.world())
+        .any(|text| text.0 == "[250]gold gained."));
+
+    for _ in 0..SYSTEM_MESSAGE_HISTORY_CAP {
+        push(&mut app, "one more");
+    }
+    app.update();
+    let mut columns = app.world_mut().query_filtered::<&Children, With<Lines>>();
+    let rows = columns.single(app.world()).expect("one column").len();
+    assert_eq!(rows, SYSTEM_MESSAGE_HISTORY_CAP);
+    assert!(!texts
+        .iter(app.world())
+        .any(|text| text.0 == "[250]gold gained."));
+
+    for (cursor_over, autohide, want) in [
+        (false, true, Visibility::Hidden),
+        (true, true, Visibility::Inherited),
+        (false, false, Visibility::Inherited),
+    ] {
+        app.world_mut()
+            .resource_mut::<GameOptions>()
+            .gameplay
+            .toggles
+            .insert(2008, autohide);
+        let mut windows = app
+            .world_mut()
+            .query_filtered::<&mut RelativeCursorPosition, With<SystemMessageWindow>>();
+        windows
+            .single_mut(app.world_mut())
+            .expect("one window")
+            .cursor_over = cursor_over;
+        app.update();
+        let mut chrome = app
+            .world_mut()
+            .query_filtered::<&Visibility, With<Chrome>>();
+        assert_eq!(
+            chrome.single(app.world()).expect("the size button"),
+            &want,
+            "under the pointer: {cursor_over}, autohide: {autohide}"
         );
     }
 }
