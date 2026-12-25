@@ -43,7 +43,7 @@ const PIECE: f32 = 10.0;
 
 /// How far from a wall ahead a way ends or stops: 3,553 of 6,250 halts of the
 /// vSRO server are so far from the edge of closed ground [V capture, peer vSRO].
-const GAP: f32 = 0.2;
+pub(crate) const GAP: f32 = 0.2;
 
 #[derive(Default)]
 pub struct Ground {

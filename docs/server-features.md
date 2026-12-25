@@ -395,6 +395,10 @@ a frame or before it takes another way. Whoever comes into the world is put on t
 nearest to its height (`ground.nearest(at)` in `server/src/features/travel/loading.rs`): the
 places of the user's data are not all on it.
 
+A character sees what it could walk straight up to. An attack on anything else is refused
+(0xB070 `02 10 30`, `sees` in `server/src/features/combat/attack.rs`). A monster strikes through
+a wall, as in the original.
+
 The server reads the ground at its start from the user's `Data.pk2`, for the regions in
 `refregion.txt`: nobody gets into another one. It finds the archive and its key as the client
 does, in `SRO_PK2_PATH`, `SRO_PK2_KEY` and `SRO_PK2_SALT`. Without `SRO_PK2_PATH`, and in a
