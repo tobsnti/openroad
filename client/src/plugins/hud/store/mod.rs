@@ -14,7 +14,6 @@ impl Plugin for StorePlugin {
         app.init_resource::<model::StoreState>()
             .init_resource::<model::PendingStoreOp>()
             .init_resource::<model::RepairMode>()
-            .init_resource::<model::PendingRepair>()
             .init_resource::<model::RepairConfirm>()
             .init_resource::<model::StoreHoveredGood>()
             .init_resource::<ui::QuantityModal>()

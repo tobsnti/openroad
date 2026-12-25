@@ -20,11 +20,13 @@ use packets::agent::inventory::{
 };
 
 use crate::assets::textdata::shops::ShopLayout;
+use crate::plugins::error_text::{self, error_line};
+use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientShops};
+use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientShops, ClientUiStrings};
 
 #[derive(Resource, Default)]
 pub struct StoreState {
@@ -104,11 +106,6 @@ pub enum StoreOp {
 #[derive(Resource, Default)]
 pub struct RepairMode(pub bool);
 
-/// The last repair request sent, applied on the 0xB03E ack (never
-/// optimistically — like every store op).
-#[derive(Resource, Default)]
-pub struct PendingRepair(pub Option<RepairOp>);
-
 #[derive(Clone, Copy, Debug)]
 pub enum RepairOp {
     One(u8),
@@ -173,35 +170,19 @@ pub fn repair_cost_estimate(
     }
 }
 
-/// Apply the 0xB03E repair ack: restore durability on the pending slot (or all
-/// damaged equipment).
+/// 0xB03E ends a repair. What it changed was told before, the durability with
+/// 0x3052 and the gold with 0x304E: the gold may have paid for a part only. So a
+/// success changes nothing here, and a refusal shows its text, as in the original
+/// [F OpenVSRO, e404152d5].
 pub fn on_repair_response(
     mut reader: MessageReader<ItemRepairResponse>,
-    mut pending: ResMut<PendingRepair>,
-    mut inventories: Query<&mut Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
-    magic_options: Res<crate::plugins::textdata::ClientMagicOptions>,
+    ui: Res<ClientUiStrings>,
+    mut history: ResMut<ChatHistory>,
 ) {
-    for msg in reader.read() {
-        info!("store: repair ack (0xB03E) {msg:?}");
-        let Some(op) = pending.0.take() else {
-            warn!("store: unsolicited repair ack");
-            continue;
-        };
-        if !msg.is_success() {
-            warn!("store: repair {op:?} rejected");
-            continue;
-        }
-        let Ok(mut inventory) = inventories.single_mut() else {
-            continue;
-        };
-        match op {
-            RepairOp::One(slot) => inventory.repair_slot(slot, &item_data),
-            RepairOp::All => {
-                for slot in inventory.damaged_slots(&item_data, &magic_options) {
-                    inventory.repair_slot(slot, &item_data);
-                }
-            }
+    for code in reader.read().filter_map(|msg| msg.error) {
+        info!("store: repair refused, code {code:#06X}");
+        if let Some(line) = error_line(error_text::INTERACTION, code, &ui) {
+            history.push(ChatLine::system(line));
         }
     }
 }
@@ -394,6 +375,29 @@ fn record_buyback(tray: &mut Vec<BuybackEntry>, number: u8, sold: BuybackEntry) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0xB03E after a repair that went through says nothing, and what was
+    /// refused is said in the original's words. A code without a text stays
+    /// silent.
+    #[test]
+    fn a_repair_that_is_refused_says_why() {
+        let mut app = App::new();
+        app.init_resource::<ClientUiStrings>()
+            .init_resource::<ChatHistory>()
+            .add_message::<ItemRepairResponse>()
+            .add_systems(Update, on_repair_response);
+        for error in [None, Some(0x1C07), Some(0x1C09), Some(0x1C12)] {
+            let result = if error.is_none() { 1 } else { 2 };
+            let answer = ItemRepairResponse { result, error };
+            app.world_mut().write_message(answer);
+        }
+        app.update();
+
+        let history = app.world().resource::<ChatHistory>();
+        let lines: Vec<&str> = history.iter().map(|line| line.text.as_str()).collect();
+        let not_revived = "The selected item is unreproducable.";
+        assert_eq!(lines, ["Not enough gold", not_revived]);
+    }
 
     /// Seven sales, the second of which cannot be bought back: the tray keeps the
     /// last five of the others, the newest at the end.

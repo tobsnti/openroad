@@ -1020,7 +1020,6 @@ fn on_repair_confirm_button(
     state: Res<crate::plugins::hud::store::model::StoreState>,
     out: NetOut,
     mut confirm: ResMut<crate::plugins::hud::store::model::RepairConfirm>,
-    mut pending: ResMut<crate::plugins::hud::store::model::PendingRepair>,
 ) {
     use crate::plugins::hud::store::model::RepairOp;
     let Ok(button) = buttons.get(activate.entity) else {
@@ -1045,9 +1044,7 @@ fn on_repair_confirm_button(
         },
     };
     info!("store: sending {:?} (experimental 0x703E v2)", request);
-    if out.send(request) {
-        pending.0 = Some(prompt.op);
-    }
+    out.send(request);
 }
 
 /// The shop's X ends the whole conversation: the store session lives inside

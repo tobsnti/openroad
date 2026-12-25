@@ -18,9 +18,10 @@ pub struct ErrorRow {
     pub fallback: &'static str,
 }
 
-/// Category 13 — an NPC interaction refused (teleport and its kin). The rows
-/// are the codes the original server's 0x705A handler can answer with a text;
-/// its other codes (1, 2, 3, `0x1C0F`) have none in the original either.
+/// Category 13 — an NPC interaction refused: a teleport (0x705A), a repair
+/// (0x703E) and their kin. The rows are the codes with a text that the original
+/// server answers these two with; their other codes (1, 2, 3, 5, `0x1C09`,
+/// `0x1C0F`) have none in the original either.
 pub const INTERACTION: &[ErrorRow] = &[
     ErrorRow {
         code: 0x0000,
@@ -36,6 +37,16 @@ pub const INTERACTION: &[ErrorRow] = &[
         code: 0x1C07,
         key: "UIIT_MSG_INTERACTION_FAIL_NOT_ENOUGH_MONEY",
         fallback: "Not enough gold",
+    },
+    ErrorRow {
+        code: 0x1C11,
+        key: "UIIT_MSG_INTERACTION_FAIL_CANNOT_BE_REPAIRED",
+        fallback: "The selected item is unrepairable.",
+    },
+    ErrorRow {
+        code: 0x1C12,
+        key: "UIIT_MSG_INTERACTION_FAIL_CANNOT_BE_REVIVED",
+        fallback: "The selected item is unreproducable.",
     },
     ErrorRow {
         code: 0x1C14,

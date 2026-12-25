@@ -404,7 +404,7 @@ impl Inventory {
 
     /// Wire slots (equipment + bag) holding **repairable** damaged equipment —
     /// durability below the item's rolled max, on an item that can be repaired
-    /// at all. Drives the repair buttons + repair-all application.
+    /// at all. Drives the repair buttons and the price of repairing them all.
     pub fn damaged_slots(
         &self,
         item_data: &crate::plugins::textdata::ClientItemData,
@@ -427,24 +427,6 @@ impl Inventory {
             })
             .map(|item| item.slot)
             .collect()
-    }
-
-    /// Restore a slot's equipment durability to its rolled max (a confirmed
-    /// 0xB03E repair).
-    pub fn repair_slot(&mut self, slot: u8, item_data: &crate::plugins::textdata::ClientItemData) {
-        let Some(Some(item)) = self.slots.get_mut(slot as usize) else {
-            return;
-        };
-        let ref_id = item.ref_id as i32;
-        let packets::agent::character_data::ItemTypeData::Equipment(eq) = &mut item.data else {
-            return;
-        };
-        if let Some(max) = item_data
-            .get(&ref_id)
-            .and_then(|row| max_durability(row, eq))
-        {
-            eq.durability = max;
-        }
     }
 }
 
