@@ -151,10 +151,13 @@ pub(crate) fn of(
     }
 }
 
-/// The character's maximum HP and MP ([`max_hp_or_mp`]).
-pub(crate) fn maxima(c: &Character) -> (u32, u32) {
-    let max = |stat| max_hp_or_mp(c.level, stat);
-    (max(c.strength), max(c.intellect))
+/// The maximum HP and MP of `c` ([`max_hp_or_mp`]) with `boosts`.
+pub(crate) fn maxima(c: &Character, boosts: &Boosts) -> (u32, u32) {
+    let max = |stat, value| boosts.on(value, max_hp_or_mp(c.level, stat) as f32) as u32;
+    (
+        max(c.strength, Value::MaxHp),
+        max(c.intellect, Value::MaxMp),
+    )
 }
 
 /// The client of the character `uid`, which is in the game, is told its values
@@ -165,9 +168,9 @@ pub(crate) fn maxima(c: &Character) -> (u32, u32) {
 pub(crate) fn tell(world: &mut World, uid: u32) {
     let player = world.player(uid).expect("it is in the game");
     let (session, c) = (player.session, &player.character);
-    let (max_hp, max_mp) = maxima(c);
     let stats = (c.strength, c.intellect);
     let boosts = world.boosts(uid);
+    let (max_hp, max_mp) = maxima(c, &boosts);
     let v = of(
         c.level,
         stats,

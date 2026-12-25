@@ -609,7 +609,7 @@ impl RefData {
     /// no target and whose column 68 is 3 [V original server]. Of these it is
     /// an imbue (Activity 1 with `'att'`; the user's skilldata has 553 rows),
     /// or one whose parameters are its time, its gear and what [`Boosts`] reads
-    /// alone (416 rows, 314 of them skills of a character), so that nobody pays
+    /// alone (488 rows, 314 of them skills of a character), so that nobody pays
     /// for a buff that does less than its row says.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id).filter(|row| row.column_68() == 3)?;

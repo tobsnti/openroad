@@ -20,6 +20,7 @@ use packets::agent::ingame::{EntityBarsUpdate, BARS_FLAG_HP, BARS_FLAG_MP, BARS_
 use packets::agent::prelude::ITEM_USE_ERROR_REUSE_DELAY;
 use packets::Packet;
 
+use crate::boosts::{Boosts, Value};
 use crate::features::movement::api::{motion, Motion};
 use crate::registrar::Registrar;
 use crate::store::Character;
@@ -120,7 +121,8 @@ fn drink(world: &mut World, uid: u32, ref_id: u32, kind: usize) {
     let row = world.refdata().item(ref_id);
     let param = |n| row.and_then(|row| row.param(n)).unwrap_or(0);
     let c = &world.player(uid).expect("a user is a player").character;
-    let (hp, mp) = whole(c, [param(1), param(2), param(3), param(4)]);
+    let params = [param(1), param(2), param(3), param(4)];
+    let (hp, mp) = whole(c, &world.boosts(uid), params);
     let cure = Cure {
         hp: hp / PARTS,
         mp: mp / PARTS,
@@ -140,12 +142,12 @@ pub(super) fn stop(world: &mut World, uid: u32) {
     }
 }
 
-/// A potion's whole heal for `c` from its `Param1..4`: the flat amounts
+/// A potion's whole heal for `c` with `boosts` from its `Param1..4`: the flat amounts
 /// (`Param1` HP, `Param3` MP) grow with STR or INT and the level, otherwise
 /// `Param2` and `Param4` are percent of the maxima [F aegiscore, 076c63663].
 /// The four captured flat potions match it (`0x305c.log:2,3,13,23`)
 /// [V capture, peer vSRO].
-fn whole(c: &Character, [hp, hp_percent, mp, mp_percent]: [i64; 4]) -> (u32, u32) {
+fn whole(c: &Character, boosts: &Boosts, [hp, hp_percent, mp, mp_percent]: [i64; 4]) -> (u32, u32) {
     if hp != 0 || mp != 0 {
         let growth = 1.02f64.powi(i32::from(c.level.max(1)) - 1);
         let grown = |base: i64, stat: u16| {
@@ -153,7 +155,7 @@ fn whole(c: &Character, [hp, hp_percent, mp, mp_percent]: [i64; 4]) -> (u32, u32
         };
         return (grown(hp, c.strength), grown(mp, c.intellect));
     }
-    let (max_hp, max_mp) = maxima(c);
+    let (max_hp, max_mp) = maxima(c, boosts);
     let share = |max: u32, percent: i64| (i64::from(max) * percent.max(0) / 100) as u32;
     (share(max_hp, hp_percent), share(max_mp, mp_percent))
 }
@@ -174,13 +176,20 @@ fn tend(world: &mut World) {
         heal(world, uid, part, SOURCE_POTION);
         if fires(age, REGEN_STEPS) {
             let thousandths = match motion(world, uid) {
-                Motion::Stands => 8,
-                Motion::Sits => 80,
-                Motion::Walks | Motion::Runs | Motion::Changes => 0,
+                Motion::Stands => 8.0,
+                Motion::Sits => 80.0,
+                Motion::Walks | Motion::Runs | Motion::Changes => 0.0,
             };
-            let maxima = maxima(&world.player(uid).expect("listed above").character);
-            let share = |max: u32| max * thousandths / 1000;
-            let regained = (share(maxima.0), share(maxima.1));
+            let boosts = world.boosts(uid);
+            let maxima = maxima(&world.player(uid).expect("listed above").character, &boosts);
+            let share = |max: u32, regen| {
+                let thousandths = f64::from(boosts.on(regen, thousandths));
+                (f64::from(max) * thousandths / 1000.0) as u32
+            };
+            let regained = (
+                share(maxima.0, Value::HpRegen),
+                share(maxima.1, Value::MpRegen),
+            );
             heal(world, uid, regained, BARS_SOURCE_REGEN);
         }
     }
@@ -189,8 +198,9 @@ fn tend(world: &mut World) {
 /// Adds `hp` and `mp` to `uid`'s, up to its maxima, and tells whoever sees
 /// it what changed, as 0x3057 from `source`.
 fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {
+    let boosts = world.boosts(uid);
     let c = &mut world.player_mut(uid).expect("a player").character;
-    let (max_hp, max_mp) = maxima(c);
+    let (max_hp, max_mp) = maxima(c, &boosts);
     let mut flag = 0;
     if raise(&mut c.hp, hp, max_hp) {
         flag |= BARS_FLAG_HP;
@@ -215,9 +225,12 @@ fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {
     world.broadcast(&observers, Packet::EntityBarsUpdate(bars));
 }
 
-/// Raises `value` by `by` up to `max`, never lowering it; true if it changed.
+/// Raises `value` by `by` up to `max`; true if it changed. If it is above, since a
+/// buff that raised the maximum ended, it falls to it [F OpenVSRO, e404152d5].
 fn raise(value: &mut u32, by: u32, max: u32) -> bool {
     let old = *value;
-    *value = max.min(old.saturating_add(by)).max(old);
+    if by > 0 {
+        *value = max.min(old.saturating_add(by));
+    }
     *value != old
 }

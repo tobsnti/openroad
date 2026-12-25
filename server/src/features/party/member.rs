@@ -8,6 +8,7 @@ use packets::agent::party::{
 };
 use packets::region::is_dungeon;
 
+use crate::boosts::Boosts;
 use crate::store::{Character, Position};
 use crate::values::maxima;
 use crate::world::Player;
@@ -35,12 +36,13 @@ pub(super) struct Member {
 }
 
 impl Member {
-    /// The character of `player`, in the guild named `guild`, which comes in.
+    /// The character of `player`, with `boosts` and in the guild named `guild`,
+    /// which comes in.
     /// Its HP and MP are tenths of their maxima, truncated: full is 0xAA
     /// [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 35 of 35].
-    pub fn new(player: &Player, jid: u32, guild: &str) -> Self {
+    pub fn new(player: &Player, boosts: &Boosts, jid: u32, guild: &str) -> Self {
         let c = &player.character;
-        let (hp, mp) = tenths(c);
+        let (hp, mp) = tenths(c, boosts);
         Self {
             character: c.id,
             jid,
@@ -63,9 +65,9 @@ impl Member {
     /// The client takes one off HP either way, so to who came in full it is at
     /// 90 % by the first count and right by the second. The original corrects
     /// that with the member's next change, this server with the next step.
-    pub fn catch_up(&mut self, player: &Player, guild: &str) -> Vec<u8> {
+    pub fn catch_up(&mut self, player: &Player, boosts: &Boosts, guild: &str) -> Vec<u8> {
         let c = &player.character;
-        let (hp, mp) = tenths(c);
+        let (hp, mp) = tenths(c, boosts);
         let hp = if player.dead { 0 } else { hp + 1 };
         let bars = hp | mp << 4;
         let (place, masteries) = (Place::of(c.position), masteries(c));
@@ -131,8 +133,8 @@ impl Member {
 }
 
 /// HP and MP in tenths of their maxima, truncated.
-fn tenths(c: &Character) -> (u8, u8) {
-    let (max_hp, max_mp) = maxima(c);
+fn tenths(c: &Character, boosts: &Boosts) -> (u8, u8) {
+    let (max_hp, max_mp) = maxima(c, boosts);
     let tenths = |value: u32, max: u32| (value * 10 / max) as u8;
     (tenths(c.hp, max_hp), tenths(c.mp, max_mp))
 }

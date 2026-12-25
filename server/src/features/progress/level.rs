@@ -123,6 +123,7 @@ pub(crate) fn gain(
     let rise = rise(world.refdata().levels(), level, had, exp);
     let risen = rise.level - level;
     let new = u16::from(rise.level.saturating_sub(highest));
+    let boosts = world.boosts(uid);
     let c = &mut world.player_mut(uid)?.character;
     (c.level, c.exp) = (rise.level, rise.exp);
     c.max_level = c.max_level.max(c.level);
@@ -130,7 +131,7 @@ pub(crate) fn gain(
     c.intellect += new;
     c.stat_points += STAT_POINTS_PER_LEVEL * new;
     if risen > 0 {
-        (c.hp, c.mp) = values::maxima(c);
+        (c.hp, c.mp) = values::maxima(c, &boosts);
     }
     let sp_exp_now = c.skill_exp + sp_exp;
     let points = sp_exp_now / SP_EXP_PER_POINT;

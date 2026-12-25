@@ -145,7 +145,8 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
 pub(super) fn coming(world: &World, uid: u32) -> Option<(SessionId, Member)> {
     let (player, jid) = (world.player(uid)?, world.jid(uid)?);
     let guild = guild::name_of(world, player.character.id);
-    Some((player.session, Member::new(player, jid, guild)))
+    let member = Member::new(player, &world.boosts(uid), jid, guild);
+    Some((player.session, member))
 }
 
 /// The member at `place` goes out of the party `number`, and all members hear
@@ -220,8 +221,8 @@ fn tell_changes(world: &mut World) {
     let mut open = std::mem::take(&mut world.state_mut::<Parties>().open);
     let mut news = Vec::new();
     if !open.is_empty() {
-        let players = world.players().map(|(_, p)| (p.character.id, p));
-        let players: BTreeMap<u32, &Player> = players.collect();
+        let players = world.players().map(|(uid, p)| (p.character.id, (uid, p)));
+        let players: BTreeMap<u32, (u32, &Player)> = players.collect();
         for party in open.values_mut() {
             party.catch_up(world, &players, &mut news);
         }
@@ -319,17 +320,17 @@ impl Party {
     fn catch_up(
         &mut self,
         world: &World,
-        players: &BTreeMap<u32, &Player>,
+        players: &BTreeMap<u32, (u32, &Player)>,
         news: &mut Vec<(Vec<SessionId>, PartyUpdate)>,
     ) {
-        let present = |m: &Member| players.get(&m.character).map(|p| (m.jid, p.session));
+        let present = |m: &Member| players.get(&m.character).map(|(_, p)| (m.jid, p.session));
         let present: Vec<(u32, SessionId)> = self.members.iter().filter_map(present).collect();
         for member in &mut self.members {
-            let Some(player) = players.get(&member.character) else {
+            let Some(&(uid, player)) = players.get(&member.character) else {
                 continue;
             };
             let guild = guild::name_of(world, member.character);
-            for part in member.catch_up(player, guild) {
+            for part in member.catch_up(player, &world.boosts(uid), guild) {
                 let others = present.iter().filter(|(jid, _)| *jid != member.jid);
                 let change = PartyUpdate {
                     member_id: Some(member.jid),

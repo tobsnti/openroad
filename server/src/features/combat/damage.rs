@@ -80,6 +80,8 @@ pub(crate) struct Guard {
     pub defense: f32,
     /// The chance of a block ([`comes_up`]).
     pub block: i32,
+    /// The share of its damage that the hit keeps.
+    pub taken: f32,
 }
 
 /// What `monster`, or a mount, sets against a hit with `skill` ([`guard`]).
@@ -95,6 +97,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
         absorption,
         defense,
         block: monster.block,
+        taken: 1.0,
     }
 }
 
@@ -283,6 +286,7 @@ pub(crate) fn guard(
         absorption,
         defense,
         block: boosts.on(block, v.block as f32) as i32,
+        taken: boosts.taken(skill.magical),
     }
 }
 
@@ -318,6 +322,7 @@ fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
     let mut x = (base / (guard.absorption / 100.0 + 1.0) - guard.defense).max(0.0);
     x = h.percent * x / 100.0;
     x *= 1.0 + h.bonus / 100.0;
+    x *= guard.taken;
     if critical {
         x *= 2.0;
     }
@@ -580,6 +585,7 @@ mod tests {
                     absorption: 0.0,
                     defense: whole + fraction,
                     block: 0,
+                    taken: 1.0,
                 };
                 let hits = (0..50_000).map(|_| hit(&h, &guard, false, &mut rng));
                 hits.collect()
@@ -749,6 +755,31 @@ mod tests {
         let imbue = imbued(&magical, imbue);
         let bonus = |skill| hitter(&c, &buff, false, &skill, &refdata).bonus;
         assert_eq!([physical, magical, imbue].map(bonus), [8.0, 7.0, 0.0]);
+    }
+
+    /// `'odar' 15 20`, as in SKILL_QNO_EU_EASTEU_6_02_01, takes a fifth off a hit
+    /// of 1000.
+    #[test]
+    fn who_is_spared_takes_less_of_a_hit() {
+        let mut refdata = RefData::default();
+        let columns = [(1, "7105"), (69, "1868849522"), (70, "15"), (71, "20")];
+        refdata.add_skills(&row(119, &columns)).unwrap();
+        let buff = Boosts::of(refdata.skill(7105).unwrap());
+        let c = Character {
+            level: 99,
+            ..character("Hero", 969.0, 1419.0)
+        };
+        let skill = AttackSkill {
+            percent: 100,
+            adds: (1000.0, 1000.0),
+            ..AttackSkill::default()
+        };
+        let h = monster_hitter(&monster(1933), &skill);
+        let taken = |boosts| {
+            let guard = guard(&c, &boosts, &skill, &refdata);
+            hit(&h, &guard, false, &mut Rng::with_seed(7))
+        };
+        assert_eq!([Boosts::default(), buff].map(taken), [1000, 800]);
     }
 
     /// A magical skill hits with the magical attack, for bare hands 49 to

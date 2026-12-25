@@ -153,8 +153,9 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
     let (true, GetUpRequest::RETURN_TO_TOWN, Some(to)) = (player.dead, request.option, to) else {
         return Err(Reason::NotHandled);
     };
+    let boosts = world.boosts(uid);
     let player = world.player_mut(uid).expect("checked above");
-    (player.character.hp, player.character.mp) = values::maxima(&player.character);
+    (player.character.hp, player.character.mp) = values::maxima(&player.character, &boosts);
     let id = player.character.id;
     world.state_mut::<Risen>().under_way.insert(id);
     travel::start_teleport(world, uid, to);

@@ -30,6 +30,12 @@ pub enum Value {
     /// The percent of the hits that are blocked.
     PhyBlock,
     MagBlock,
+    /// The most HP and MP the character can have.
+    MaxHp,
+    MaxMp,
+    /// How much of these it regains.
+    HpRegen,
+    MpRegen,
     /// Walking and running.
     Speed,
 }
@@ -41,6 +47,9 @@ const VALUES: usize = Value::Speed as usize + 1;
 pub struct Boosts {
     fixed: [f32; VALUES],
     percent: [f32; VALUES],
+    /// The percent that a physical and a magical hit on the character loses of
+    /// its damage.
+    spared: [f32; 2],
     /// The imbue that runs: one at most, since all of them hold one place.
     pub imbue: Option<Imbue>,
 }
@@ -61,9 +70,10 @@ enum Kind {
 }
 
 /// The parameters that boost a value: the key, which of its arguments, and what
-/// that adds to [F OpenVSRO, e404152d5]. `'br'` is not among them, since its
-/// first argument tells which values its second one boosts ([`Boosts::of`]).
-const KEYS: [(&str, usize, Value, Kind); 13] = [
+/// that adds to [F OpenVSRO, e404152d5]. `'br'` and `'odar'` are not among them,
+/// since their first argument tells which hits their second one is for
+/// ([`Boosts::of`]).
+const KEYS: [(&str, usize, Value, Kind); 19] = [
     ("apau", 0, Value::PhyAttack, Kind::Fixed),
     ("apau", 1, Value::MagAttack, Kind::Fixed),
     ("defp", 0, Value::PhyDefense, Kind::Fixed),
@@ -72,17 +82,24 @@ const KEYS: [(&str, usize, Value, Kind); 13] = [
     ("dru", 1, Value::MagDamage, Kind::Fixed),
     ("er", 0, Value::Parry, Kind::Fixed),
     ("er", 1, Value::Parry, Kind::Percent),
+    ("hpi", 0, Value::MaxHp, Kind::Fixed),
+    ("hpi", 1, Value::MaxHp, Kind::Percent),
     ("hr", 0, Value::Hit, Kind::Fixed),
     ("hr", 1, Value::Hit, Kind::Percent),
     ("hst2", 0, Value::Speed, Kind::Percent),
     ("hste", 0, Value::Speed, Kind::Percent),
+    ("irgc", 0, Value::HpRegen, Kind::Percent),
+    ("irgc", 1, Value::MpRegen, Kind::Percent),
+    ("mpi", 0, Value::MaxMp, Kind::Fixed),
+    ("mpi", 1, Value::MaxMp, Kind::Percent),
     ("ru", 0, Value::Reach, Kind::Fixed),
 ];
 
-/// The bits of `'br'`'s first argument. Two more, 1 for near and 2 for far
-/// attacks, are both set in all 36 rows of the user's skilldata that a buff
-/// can come from.
-const BLOCKS: [(i64, Value); 2] = [(4, Value::PhyBlock), (8, Value::MagBlock)];
+/// Physical and magical hits: their bit in the first argument of `'br'` and
+/// `'odar'`, and the block that `'br'` boosts. Two more bits, 1 for near and 2 for
+/// far attacks, are both set in all rows of the user's skilldata that a buff can
+/// come from.
+const HITS: [(i64, Value); 2] = [(4, Value::PhyBlock), (8, Value::MagBlock)];
 
 impl Boosts {
     /// What the parameters of the skill `row` add.
@@ -96,9 +113,12 @@ impl Boosts {
             };
             added[value as usize] += arg(key, at) as f32;
         }
-        for (bit, value) in BLOCKS {
+        for (at, (bit, block)) in HITS.into_iter().enumerate() {
             if arg("br", 0) & bit != 0 {
-                boosts.fixed[value as usize] += arg("br", 1) as f32;
+                boosts.fixed[block as usize] += arg("br", 1) as f32;
+            }
+            if arg("odar", 0) & bit != 0 {
+                boosts.spared[at] = arg("odar", 1) as f32;
             }
         }
         let percent = row.attack_percent().filter(|_| row.activity() == 1);
@@ -112,7 +132,7 @@ impl Boosts {
 
     /// Whether [`Boosts::of`] reads the parameter `key`.
     pub fn reads(key: &str) -> bool {
-        key == "br" || KEYS.iter().any(|(read, ..)| *read == key)
+        matches!(key, "br" | "odar") || KEYS.iter().any(|(read, ..)| *read == key)
     }
 
     /// `base` with what is added to `value`: first what is fixed, and then the
@@ -124,9 +144,15 @@ impl Boosts {
         (percent * fixed / 100.0) as f32
     }
 
+    /// The share of its damage that a hit on the character keeps.
+    pub fn taken(&self, magical: bool) -> f32 {
+        1.0 - self.spared[usize::from(magical)] / 100.0
+    }
+
     /// Whether anything is added to a value; an imbue adds to none.
     pub fn changes_any(&self) -> bool {
-        self.fixed.iter().chain(&self.percent).any(|n| *n != 0.0)
+        let values = self.fixed.iter().chain(&self.percent);
+        values.chain(&self.spared).any(|n| *n != 0.0)
     }
 
     /// Whether anything is added to `value`.
@@ -141,6 +167,10 @@ impl Sum for Boosts {
             for at in 0..VALUES {
                 sum.fixed[at] += boosts.fixed[at];
                 sum.percent[at] += boosts.percent[at];
+            }
+            // Each spares its percent of what the others leave.
+            for (sum, spared) in sum.spared.iter_mut().zip(boosts.spared) {
+                *sum += spared - *sum * spared / 100.0;
             }
             sum.imbue = sum.imbue.or(boosts.imbue);
             sum
@@ -185,5 +215,15 @@ mod tests {
         assert_eq!(blocks("7"), [10.0, 0.0]);
         assert_eq!(blocks("11"), [0.0, 10.0]);
         assert_eq!(blocks("15"), [10.0, 10.0]);
+    }
+
+    /// `'odar' 7 20` takes a fifth off a physical hit and nothing off a magical
+    /// one, and two such leave 64 % [F OpenVSRO, e404152d5].
+    #[test]
+    fn of_two_that_spare_each_takes_its_part_of_what_is_left() {
+        let one = boosts(&["1868849522", "7", "20"]);
+        assert_eq!([one.taken(false), one.taken(true)], [0.8, 1.0]);
+        let both: Boosts = [one, one].into_iter().sum();
+        assert_eq!([both.taken(false), both.taken(true)], [0.64, 1.0]);
     }
 }
