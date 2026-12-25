@@ -457,6 +457,23 @@ fn the_modules_complete_the_look_of_a_character() {
     assert_eq!(guild_after_name, bela);
 }
 
+/// The record a character's own client is sent has what each module keeps of it,
+/// by its id in the store.
+#[test]
+fn the_modules_complete_a_characters_own_record() {
+    let parts = |r: &mut Registrar| {
+        r.record(|extras| &mut extras.auto_hp, |_, id| 100 + id as u16);
+        r.record(|extras| &mut extras.auto_potion_delay, |_, id| id as u8);
+    };
+    let cast = ["Ada", "Bela"].map(|name| testing::character(name, 100.0, 100.0));
+    let mut world = testing::empty_shard(RefData::default(), parts, cast.to_vec());
+    testing::enter(&mut world, "Ada");
+    let bela = testing::loading(&mut world, "Bela");
+    let sent = testing::frames(&mut world, bela);
+    let extras = testing::own_record(&world, &sent).extras.unwrap();
+    assert_eq!((extras.auto_hp, extras.auto_potion_delay), (102, 2));
+}
+
 #[test]
 #[should_panic(expected = "two states of")]
 fn two_states_of_one_type_panic_at_the_start() {
