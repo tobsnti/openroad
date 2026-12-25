@@ -19,8 +19,8 @@
 
 use bevy::prelude::*;
 
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::cast::UseItemRequest;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
@@ -104,7 +104,7 @@ pub fn take_armed_click(
     inventories: &Query<&Inventory, With<Player>>,
     item_data: &ClientItemData,
     names: &ClientTextNames,
-    history: &mut ChatHistory,
+    log: &mut SystemMessageLog,
 ) -> bool {
     let Some(armed) = pending.0.take() else {
         return false;
@@ -124,11 +124,11 @@ pub fn take_armed_click(
     if !is_valid_target(&armed, target_slot, inventory, item_data) {
         // Say why rather than swallowing the click: an armed cursor that does
         // nothing is the "I clicked and nothing happened" report again.
-        history.push(ChatLine::system(format!(
+        log.tell(format!(
             "{} cannot be used on {}.",
             name_of(armed.source_slot),
             name_of(target_slot),
-        )));
+        ));
         return true;
     }
     confirm.prompt = Some(UseOnItemPrompt {

@@ -37,14 +37,16 @@ use packets::agent::letter::{LetterSendRequest, LONGEST_LETTER};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::error_text::{Refusal, Shown, LETTER_NOT_SENT};
 use crate::plugins::hud::community::model::{CommunityState, LetterSubWindow};
-use crate::plugins::hud::community::page::{caption, image, scroll_by_wheel};
+use crate::plugins::hud::community::page::{caption, image, scroll_by_wheel, tiles};
 use crate::plugins::hud::focus::{enter_pressed, EnterConsumed, HudWindow};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SCRIM, MODAL_SIDE, MODAL_TOP};
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::textdata::ClientUiStrings;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -167,21 +169,6 @@ pub fn apply_letter_sub_window(
         ..default()
     };
     let image = |rect, path: String| image(&asset_server, rect, s, path);
-    let tile = |rect: (f32, f32, f32, f32), path: &'static str| {
-        (
-            abs_node(rect, s),
-            ImageNode {
-                image: asset_server.load(path),
-                image_mode: NodeImageMode::Tiled {
-                    tile_x: true,
-                    tile_y: true,
-                    stretch_value: s,
-                },
-                ..default()
-            },
-            Pickable::IGNORE,
-        )
-    };
     let line = |rect: (f32, f32, f32, f32), text: &str| {
         (
             Text::new(text.to_string()),
@@ -234,7 +221,7 @@ pub fn apply_letter_sub_window(
                         (NAME_BG_RECT, BG_TILE_E),
                         (BODY_BG_RECT, BG_TILE_E),
                     ] {
-                        plate.spawn(tile(rect, art));
+                        plate.spawn(tiles(&asset_server, rect, s, art));
                     }
                     for field in [NAME_PLATE_RECT, BODY_PLATE_RECT] {
                         for (rect, piece) in blacksquare(field) {
@@ -482,7 +469,7 @@ fn send_letter(
     receiver: Query<&EditableText, With<LetterReceiverInput>>,
     contents: Query<&EditableText, With<LetterContentsInput>>,
     ui_strings: Res<ClientUiStrings>,
-    mut history: ResMut<ChatHistory>,
+    (mut log, mut toasts): (ResMut<SystemMessageLog>, MessageWriter<ShowToast>),
     mut state: ResMut<CommunityState>,
     out: NetOut,
 ) {
@@ -491,30 +478,36 @@ fn send_letter(
     };
     let receiver = receiver.value().to_string();
     let text = contents.value().to_string();
-    if let Some((key, fallback)) = refusal(&receiver, &text) {
-        history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
+    if let Some((shown, key, fallback)) = refusal(&receiver, &text) {
+        let said = ui_strings.get_message_or(key, fallback);
+        if shown == Shown::Line {
+            log.tell(said);
+        } else {
+            toasts.write(ShowToast::new(ToastKind::Warning, said));
+        }
         return;
     }
     out.send(LetterSendRequest { receiver, text });
     state.letter_sub = LetterSubWindow::None;
 }
 
-/// Why the client does not send a letter: the textuisystem key and the English
-/// text (L2753-2755, L3110) [F OpenVSRO, e404152d5]. The last one is the server's
-/// own answer: the field counts characters and the server bytes, and by then the
-/// text would be gone.
-fn refusal(receiver: &str, text: &str) -> Option<(&'static str, &'static str)> {
+/// Why the client does not send a letter: where the original says it, the
+/// textuisystem key and the English text (L2753-2754, L3110)
+/// [F OpenVSRO, e404152d5]. The last one is the server's own answer: the field
+/// counts characters and the server bytes, and by then the text would be gone.
+fn refusal(receiver: &str, text: &str) -> Option<(Shown, &'static str, &'static str)> {
     if receiver.is_empty() {
-        Some(("UIIT_MSG_LETTERERR_IDWRITE", "Enter the ID"))
+        let key = "UIIT_MSG_LETTERERR_IDWRITE";
+        Some((Shown::Notice, key, "Enter the ID"))
     } else if text.is_empty() {
-        Some(("UIIT_MSG_LETTERERR_MESSAGEWRITE", "Write the note"))
+        let key = "UIIT_MSG_LETTERERR_MESSAGEWRITE";
+        Some((Shown::Notice, key, "Write the note"))
     } else if receiver.starts_with('*') {
-        Some((
-            "UIIT_MSG_MEMO_NOTUSE_JOB",
-            "You cannot send a message to an alias as a target.",
-        ))
+        let alias = "You cannot send a message to an alias as a target.";
+        Some((Shown::Line, "UIIT_MSG_MEMO_NOTUSE_JOB", alias))
     } else if text.len() > LONGEST_LETTER {
-        Some(("UIIT_MSG_LETTERERR_SENDERR", "Failed to send the note"))
+        let row = Refusal::Letter(LETTER_NOT_SENT).row()?;
+        Some((row.shown, row.key, row.fallback))
     } else {
         None
     }
@@ -652,7 +645,8 @@ mod test {
         .init_resource::<InputFocus>()
         .init_resource::<EnterConsumed>()
         .init_resource::<PendingPetition>()
-        .init_resource::<ChatHistory>()
+        .init_resource::<SystemMessageLog>()
+        .add_message::<ShowToast>()
         .init_resource::<ClientUiStrings>()
         .insert_resource(FontAssets {
             one: Handle::default(),
@@ -740,28 +734,28 @@ mod test {
         assert!(sent(&mut app).is_empty());
     }
 
-    /// What the client can tell by itself it says in the chat, and what was typed
-    /// stays. Any other letter goes out, and its window with it.
+    /// What the client can tell by itself it says where the original does, and what
+    /// was typed stays. Any other letter goes out, and its window with it.
     #[test]
     fn a_letter_goes_out_or_stays_in_its_window() {
-        let long = "é".repeat(LONGEST_LETTER / 2 + 1);
-        for (receiver, text, said) in [
-            ("", "Hi", "Enter the ID"),
-            ("Rina", "", "Write the note"),
-            (
-                "*Rina",
-                "Hi",
-                "You cannot send a message to an alias as a target.",
-            ),
-            ("Rina", long.as_str(), "Failed to send the note"),
+        let long: &str = &"é".repeat(LONGEST_LETTER / 2 + 1);
+        let alias = "You cannot send a message to an alias as a target.";
+        for (receiver, text, shown, said) in [
+            ("", "Hi", Shown::Notice, "Enter the ID"),
+            ("Rina", "", Shown::Notice, "Write the note"),
+            ("*Rina", "Hi", Shown::Line, alias),
+            ("Rina", long, Shown::Notice, "Failed to send the note"),
         ] {
             let mut app = letter_app(write_window(""));
             fill::<LetterReceiverInput>(&mut app, receiver);
             fill::<LetterContentsInput>(&mut app, text);
             press(&mut app, LetterSubButton::Send);
-            let history = app.world().resource::<ChatHistory>();
-            let lines: Vec<&str> = history.iter().map(|line| line.text.as_str()).collect();
-            assert_eq!(lines, [said]);
+            let mut notices = app.world_mut().resource_mut::<Messages<ShowToast>>();
+            let notices = notices.drain().map(|notice| (Shown::Notice, notice.text));
+            let mut told: Vec<_> = notices.collect();
+            let log = app.world().resource::<SystemMessageLog>();
+            told.extend(log.iter().map(|line| (Shown::Line, line.text.clone())));
+            assert_eq!(told, [(shown, said.to_string())]);
             assert!(sent(&mut app).is_empty(), "{said}");
             assert_eq!(field::<LetterContentsInput>(&mut app).1, text);
         }

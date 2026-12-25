@@ -72,11 +72,11 @@ use crate::plugins::hud::alchemy::model::{
 use crate::plugins::hud::alchemy::probability::{
     is_elixir, is_lucky_powder, is_magic_stone, reinforce_chance, ReinforceChance,
 };
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
@@ -864,14 +864,14 @@ fn on_fuse_button(
     item_data: Res<ClientItemData>,
     ui_strings: Res<ClientUiStrings>,
     mut state: ResMut<AlchemyState>,
-    mut history: ResMut<ChatHistory>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     if press.button != PointerButton::Primary || state.pending {
         return;
     }
     let Some(slots) = state.fuse_slots() else {
         let (key, fallback) = FUSE_INCOMPLETE;
-        history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
+        log.tell(ui_strings.get_or(key, fallback));
         return;
     };
     let sent = match state.page {
@@ -898,7 +898,7 @@ fn on_fuse_button(
         // checked because the two limits must not drift apart
         None => FUSE_INCOMPLETE,
     };
-    history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
+    log.tell(ui_strings.get_or(key, fallback));
 }
 
 /// Which stone kind the Att.Grant page is holding, read off the material's own

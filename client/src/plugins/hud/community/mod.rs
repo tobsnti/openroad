@@ -1,6 +1,7 @@
 pub mod friend;
 pub mod guild;
 pub mod letter;
+pub mod letter_alarm;
 pub mod letter_sub;
 pub mod mailbox;
 pub mod model;
@@ -43,6 +44,8 @@ impl Plugin for CommunityPlugin {
                     mailbox::on_letter_deleted,
                     mailbox::on_letter_sent,
                     mailbox::ask_for_letters,
+                    letter_alarm::apply_letter_alarm,
+                    letter_alarm::pulse_letter_alarm,
                 )
                     .chain()
                     .run_if(in_state(SceneState::GameWorld)),

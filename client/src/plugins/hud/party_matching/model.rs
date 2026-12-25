@@ -14,7 +14,9 @@ use packets::agent::party::{
     PartyMatchEntry, PartyMatchJoinAck, PartyMatchJoinNotify, PartyMatchListResponse,
 };
 
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::hud::system_message::model::{
+    SystemMessageClass, SystemMessageLine, SystemMessageLog,
+};
 use crate::plugins::net::party::{party_error_key, resolve_error_text, PartyRoster};
 use crate::plugins::settings::keymap::KEY_PARTY_MATCH;
 use crate::plugins::settings::options::GameOptions;
@@ -277,7 +279,7 @@ pub fn on_join_request(
 pub fn on_join_ack(
     mut reader: MessageReader<PartyMatchJoinAck>,
     mut state: ResMut<PartyMatchState>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
     strings: Option<Res<ClientUiStrings>>,
 ) {
     for message in reader.read() {
@@ -287,7 +289,7 @@ pub fn on_join_ack(
         );
         if message.result != 1 {
             state.dialog = MatchDialog::None;
-            report(&mut history, message.error_code, "join", strings.as_deref());
+            report(&mut log, message.error_code, "join", strings.as_deref());
         }
     }
 }
@@ -346,7 +348,7 @@ pub fn on_form_acks(
     mut created: MessageReader<PartyMatchCreationResponse>,
     mut edited: MessageReader<PartyMatchEditedResponse>,
     mut state: ResMut<PartyMatchState>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
     mut reload: MessageWriter<ReloadMatchList>,
     strings: Option<Res<ClientUiStrings>>,
 ) {
@@ -361,7 +363,7 @@ pub fn on_form_acks(
             reload.write(ReloadMatchList);
         } else {
             report(
-                &mut history,
+                &mut log,
                 message.error_code,
                 "registration",
                 strings.as_deref(),
@@ -374,12 +376,7 @@ pub fn on_form_acks(
             state.own_listing = message.entry.as_ref().map(|entry| entry.party_number);
             reload.write(ReloadMatchList);
         } else {
-            report(
-                &mut history,
-                message.error_code,
-                "change",
-                strings.as_deref(),
-            );
+            report(&mut log, message.error_code, "change", strings.as_deref());
         }
     }
 }
@@ -388,7 +385,7 @@ pub fn on_form_acks(
 pub fn on_delete_ack(
     mut reader: MessageReader<PartyMatchDeleteResponse>,
     mut state: ResMut<PartyMatchState>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
     strings: Option<Res<ClientUiStrings>>,
 ) {
     for message in reader.read() {
@@ -406,23 +403,18 @@ pub fn on_delete_ack(
                 }
             }
         } else {
-            report(
-                &mut history,
-                message.error_code,
-                "deletion",
-                strings.as_deref(),
-            );
+            report(&mut log, message.error_code, "deletion", strings.as_deref());
         }
     }
 }
 
-/// Push one failure line into the chat log, when there is one.
+/// Tell one failure as a system message of the party's class, when there is a log for it.
 ///
-/// `ChatHistory` is optional for the same reason the party acks make it
+/// `SystemMessageLog` is optional for the same reason the party acks make it
 /// optional: the headless netcheck harness builds no HUD, and Bevy does not
 /// skip a system whose `ResMut` is missing — it panics the schedule.
 fn report(
-    history: &mut Option<ResMut<ChatHistory>>,
+    log: &mut Option<ResMut<SystemMessageLog>>,
     code: Option<u16>,
     verb: &str,
     strings: Option<&ClientUiStrings>,
@@ -438,8 +430,11 @@ fn report(
         return;
     };
     let text = resolve_error_text(key, strings);
-    match history {
-        Some(history) => history.push(ChatLine::system(text)),
+    match log {
+        Some(log) => log.push(SystemMessageLine {
+            class: Some(SystemMessageClass::Party),
+            text,
+        }),
         None => info!("party match (headless): {text}"),
     }
 }

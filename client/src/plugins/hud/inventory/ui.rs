@@ -1859,7 +1859,7 @@ pub struct ArmedModes<'w> {
     repair_confirm: ResMut<'w, crate::plugins::hud::store::model::RepairConfirm>,
     pending_use: ResMut<'w, super::use_on_item::PendingItemUse>,
     use_confirm: ResMut<'w, super::use_on_item::UseOnItemConfirm>,
-    history: ResMut<'w, crate::plugins::hud::chat::model::ChatHistory>,
+    log: ResMut<'w, crate::plugins::hud::system_message::model::SystemMessageLog>,
     /// Needed by the repair estimate, which now skips items carrying
     /// `MATTR_NOT_REPARABLE` — and that classification lives in the magic-option
     /// table, not in itemdata.
@@ -2014,7 +2014,7 @@ pub fn on_slot_press(
             &inventories,
             &item_data,
             &names,
-            &mut modes.history,
+            &mut modes.log,
         )
     {
         return;

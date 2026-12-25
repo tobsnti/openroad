@@ -50,6 +50,7 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB501, "GuildGpHistoryResponse"),
     (0x3109, "GuildWarInfo"),
     (0x30EF, "GuildRelationUpdate"),
+    (0x385F, "SiegeUpdate"),
     // Another guild's declaration, in the body the client sends its own with.
     (0x7110, "GuildWarStartRequest"),
     (0xB110, "GuildWarStartAck"),

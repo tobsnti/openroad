@@ -2,8 +2,8 @@
 //! filters, plus the window/input state.
 //!
 //! Idea: the server's chat channels (packets `chat_type`) don't map 1:1 onto
-//! the five vanilla tabs — the All tab is a catch-all for proximity/global/
-//! system traffic and whispers appear in All/Party/Guild too. So lines are
+//! the five vanilla tabs — the All tab is a catch-all for proximity and global
+//! traffic, and whispers appear in All/Party/Guild too. So lines are
 //! stored once, tagged with a [`ChatLineKind`], and [`ChatTab::shows`] decides
 //! per tab. Own sent messages don't enter the history until the server acks
 //! them (0xB025), parked in [`ChatState::pending`] keyed by the rolling
@@ -39,8 +39,6 @@ pub enum ChatLineKind {
     Academy,
     WhisperFrom,
     WhisperTo,
-    /// Client-generated info lines (errors, restriction notices).
-    System,
 }
 
 impl ChatLineKind {
@@ -48,7 +46,7 @@ impl ChatLineKind {
     pub fn color(self, colors: &ChatColors) -> Color {
         match self {
             ChatLineKind::All | ChatLineKind::Npc | ChatLineKind::Stall => colors.normal,
-            ChatLineKind::AllGm | ChatLineKind::Notice | ChatLineKind::System => colors.gm_notice,
+            ChatLineKind::AllGm | ChatLineKind::Notice => colors.gm_notice,
             ChatLineKind::Global => colors.global,
             ChatLineKind::Party => colors.party,
             ChatLineKind::Guild => colors.guild,
@@ -60,10 +58,7 @@ impl ChatLineKind {
 
     /// Whether clicking this line's sender starts a whisper to them.
     pub fn sender_is_whisper_target(self) -> bool {
-        !matches!(
-            self,
-            ChatLineKind::Npc | ChatLineKind::Notice | ChatLineKind::System
-        )
+        !matches!(self, ChatLineKind::Npc | ChatLineKind::Notice)
     }
 }
 
@@ -71,7 +66,7 @@ impl ChatLineKind {
 #[derive(Clone, Debug)]
 pub struct ChatLine {
     pub kind: ChatLineKind,
-    /// Sender display name; `None` for notices and system lines. For
+    /// Sender display name; `None` for notices. For
     /// [`ChatLineKind::WhisperTo`] it holds the *recipient*.
     pub sender: Option<String>,
     pub text: String,
@@ -102,14 +97,6 @@ pub fn format_restriction(template: &str, seconds: u32) -> String {
 pub const WHISPER_TO_KEY: &str = "UIIT_CHATERR_WHISPER_TO_MESSAGE";
 
 impl ChatLine {
-    pub fn system(text: impl Into<String>) -> Self {
-        Self {
-            kind: ChatLineKind::System,
-            sender: None,
-            text: text.into(),
-        }
-    }
-
     /// The rendered line text (vanilla `sender:message` style; whispers use
     /// the `name(FROM|TO):message` form).
     ///
@@ -124,12 +111,6 @@ impl ChatLine {
             (_, Some(name)) => format!("{}:{}", name, self.text),
             (_, None) => self.text.clone(),
         }
-    }
-
-    /// [`Self::display_with`] with the English fallbacks, for callers that
-    /// have no string table at hand.
-    pub fn display(&self) -> String {
-        self.display_with(WHISPER_FROM_FALLBACK, WHISPER_TO_FALLBACK)
     }
 }
 
@@ -277,7 +258,6 @@ mod whisper_marker_tests {
             text: "hi".into(),
         };
         assert_eq!(line.display_with("VON", "AN"), "Meng(VON):hi");
-        assert_eq!(line.display(), "Meng(FROM):hi");
 
         let to = ChatLine {
             kind: ChatLineKind::WhisperTo,

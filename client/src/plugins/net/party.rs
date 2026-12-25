@@ -40,7 +40,9 @@ use packets::agent::party::{
 };
 
 use crate::net::out::NetOut;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::hud::system_message::model::{
+    SystemMessageClass, SystemMessageLine, SystemMessageLog,
+};
 use crate::plugins::net::entities::DisplayName;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::ClientUiStrings;
@@ -457,17 +459,21 @@ pub(crate) fn resolve_error_text(key: &str, strings: Option<&ClientUiStrings>) -
     }
 }
 
-/// Push one ack line into the chat log, when there is a chat log.
+/// Tell one ack as a system message of the party's class, when there is a log
+/// for it.
 ///
-/// `ChatHistory` is a **HUD** resource and this is the **net** layer. The
+/// `SystemMessageLog` is a **HUD** resource and this is the **net** layer. The
 /// headless netcheck harness builds the networking core with no HUD at all, and
 /// Bevy 0.19 does not skip a system whose `ResMut` is missing — it fails
 /// parameter validation and panics the schedule, which killed the harness
 /// outright. So the dependency is optional by construction: without a HUD the
 /// ack still reaches the log, it just has no window to print in.
-fn report_ack(history: &mut Option<ResMut<ChatHistory>>, text: String) {
-    match history {
-        Some(history) => history.push(ChatLine::system(text)),
+fn report_ack(log: &mut Option<ResMut<SystemMessageLog>>, text: String) {
+    match log {
+        Some(log) => log.push(SystemMessageLine {
+            class: Some(SystemMessageClass::Party),
+            text,
+        }),
         None => info!("party (headless): {text}"),
     }
 }
@@ -476,9 +482,9 @@ fn report_ack(history: &mut Option<ResMut<ChatHistory>>, text: String) {
 /// is [U] (`docs/re/net/inbound/party.md:538`), so it is logged, not modelled.
 pub fn on_party_create_response(
     mut reader: MessageReader<PartyCreateResponse>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
     // The wording lives in the player's own textdata, which is a HUD-side
-    // resource — optional here for the same reason the chat log is.
+    // resource — optional here for the same reason the message log is.
     strings: Option<Res<ClientUiStrings>>,
 ) {
     for msg in reader.read() {
@@ -488,7 +494,7 @@ pub fn on_party_create_response(
         );
         if let Some(text) = ack_feedback("creation", msg.result, msg.error_code, strings.as_deref())
         {
-            report_ack(&mut history, text);
+            report_ack(&mut log, text);
         }
     }
 }
@@ -500,7 +506,7 @@ pub fn on_party_create_response(
 pub fn on_party_join_response(
     mut reader: MessageReader<PartyJoinResponse>,
     mut roster: ResMut<PartyRoster>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
     strings: Option<Res<ClientUiStrings>>,
 ) {
     for msg in reader.read() {
@@ -513,7 +519,7 @@ pub fn on_party_join_response(
         }
         if let Some(text) = ack_feedback("joining", msg.result, msg.error_code, strings.as_deref())
         {
-            report_ack(&mut history, text);
+            report_ack(&mut log, text);
         }
     }
 }
@@ -521,7 +527,7 @@ pub fn on_party_join_response(
 /// 0xB062 — ack for our own 0x7062.
 pub fn on_party_invite_response(
     mut reader: MessageReader<PartyInviteResponse>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
     strings: Option<Res<ClientUiStrings>>,
 ) {
     for msg in reader.read() {
@@ -532,7 +538,7 @@ pub fn on_party_invite_response(
         if let Some(text) =
             ack_feedback("invitation", msg.result, msg.error_code, strings.as_deref())
         {
-            report_ack(&mut history, text);
+            report_ack(&mut log, text);
         }
     }
 }
@@ -1017,7 +1023,7 @@ pub(crate) mod tests {
     }
 
     /// The regression the headless netcheck harness caught: these two systems
-    /// live in the **net** layer but reported through `ChatHistory`, a **HUD**
+    /// live in the **net** layer but reported through `SystemMessageLog`, a **HUD**
     /// resource. The harness builds networking with no HUD, and Bevy 0.19 does
     /// not skip a system whose `ResMut` is missing — it fails parameter
     /// validation and panics the schedule, so the harness died before login.
@@ -1040,7 +1046,7 @@ pub(crate) mod tests {
                 ),
             );
         assert!(
-            !app.world().contains_resource::<ChatHistory>(),
+            !app.world().contains_resource::<SystemMessageLog>(),
             "this test is only meaningful without the HUD resource"
         );
 
@@ -1062,12 +1068,12 @@ pub(crate) mod tests {
         app.update();
     }
 
-    /// ...and with a HUD present the same acks really do reach the chat log,
+    /// ...and with a HUD present the same acks really do reach the message log,
     /// so making the dependency optional did not quietly drop the feedback.
     #[test]
-    fn the_ack_systems_still_write_to_the_chat_log_when_there_is_one() {
+    fn the_ack_systems_still_write_to_the_message_log_when_there_is_one() {
         let mut app = App::new();
-        app.init_resource::<ChatHistory>()
+        app.init_resource::<SystemMessageLog>()
             .add_message::<PartyInviteResponse>()
             .add_systems(Update, on_party_invite_response);
         app.world_mut().write_message(PartyInviteResponse {
@@ -1075,8 +1081,8 @@ pub(crate) mod tests {
             error_code: Some(11288),
         });
         app.update();
-        let history = app.world().resource::<ChatHistory>();
-        assert_eq!(history.iter().count(), 1);
+        let log = app.world().resource::<SystemMessageLog>();
+        assert_eq!(log.iter().count(), 1);
 
         // and a success stays silent — the party arrives as its own push
         app.world_mut().write_message(PartyInviteResponse {
@@ -1084,7 +1090,7 @@ pub(crate) mod tests {
             error_code: None,
         });
         app.update();
-        assert_eq!(app.world().resource::<ChatHistory>().iter().count(), 1);
+        assert_eq!(app.world().resource::<SystemMessageLog>().iter().count(), 1);
     }
 
     /// The seven (verb, code) pairs the captures actually hold, pinned against
