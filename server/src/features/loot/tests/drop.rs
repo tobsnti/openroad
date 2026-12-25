@@ -4,11 +4,13 @@ use std::sync::Arc;
 
 use packets::agent::entity_spawn::{parse_single_spawn, SingleTail, SpawnKind};
 
+use super::super::ground::lay;
 use super::{golden, hero};
-use crate::features::testing::fight::{against, armed, until_dead};
-use crate::features::testing::gold::LIES;
-use crate::features::testing::{character, enter, on_store};
-use crate::store::MemoryStore;
+use crate::features::testing::fight::{against, arena, armed, until_dead};
+use crate::features::testing::gold::{add_piles, LIES};
+use crate::features::testing::{character, enter, on_store, row, shard};
+use crate::placed::Dropped;
+use crate::store::{Character, Item, MemoryStore};
 
 /// A killed Mangnyang drops its gold for Hero in the step it dies, after the
 /// EXP (0x3056) and each pile alone (0x3015): an ITEM_ETC_GOLD_01 of 28 to 59
@@ -65,4 +67,58 @@ fn a_fixed_gold_chance_drops_one_pile_or_none() {
         world.ground_items().count()
     };
     assert_eq!((piles(1000), piles(0)), (1, 0));
+}
+
+/// What the tables have for the Mangnyang's level falls too, and for Hero: a
+/// pill that is certain, three of them at once.
+#[test]
+fn a_killed_monster_drops_items_for_its_killer() {
+    let mut data = golden();
+    let kind = [(9, "3"), (10, "3"), (11, "2"), (12, "1")];
+    let pill = [(1, "5"), (13, "180000"), (61, "1")];
+    data.add_items(&row(161, &[&kind[..], &pill].concat()))
+        .unwrap();
+    let certain = row(15, &[(0, "1"), (1, "1")]);
+    data.add_drops(|file| match file {
+        "refdropitemassign.tsv" => "1\t5\t1\t100\t-1\t3\n",
+        "refdropclasssel_cure.tsv" => &certain,
+        _ => "",
+    })
+    .unwrap();
+    let hero = Character {
+        level: 1,
+        max_level: 1,
+        ..hero()
+    };
+    let (mut world, s, uid, mob) = against(data, hero);
+    until_dead(&mut world, s, mob);
+    let items = world.ground_items().map(|(_, item)| item);
+    let items = items.filter(|item| matches!(item.what, Dropped::Item(_)));
+    let items: Vec<_> = items.collect();
+    let [pills] = items[..] else {
+        panic!("{items:?}");
+    };
+    assert_eq!(pills.what, Dropped::Item(Item::new(0, 5, 3)));
+    assert_eq!(pills.owner.map(|owner| owner.jid), world.jid(uid));
+}
+
+/// What a unique drops lands 10 to 30 units from it.
+#[test]
+fn a_uniques_loot_lies_further_away() {
+    let mut data = arena("1954\t25000\t979.0\t0.0\t1419.0\r\n");
+    add_piles(&mut data);
+    let (mut world, _) = shard(data, |_| {}, vec![]);
+    let (mob, monster) = world.monsters().next().expect("she is placed");
+    let at = monster.position;
+    let gold = Dropped::Gold {
+        ref_id: 1,
+        amount: 1,
+    };
+    for _ in 0..200 {
+        lay(&mut world, gold, mob, at, None);
+    }
+    let lies = world.ground_items().map(|(_, item)| item.position);
+    let apart: Vec<_> = lies.map(|p| (p.x - at.x).hypot(p.z - at.z)).collect();
+    assert!(apart.iter().all(|apart| (10.0..=30.0).contains(apart)));
+    assert!(apart.iter().any(|apart| *apart > 20.0));
 }

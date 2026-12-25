@@ -273,10 +273,10 @@ A module that has something to do then registers a function.
 
 - `on_kill`: it gets the unique ids of the character whose hit killed it and of the monster.
   The monster is still in the world, and its `hurt_by` says who took how much of its HP. That
-  is how EXP is given (`server/src/features/progress/kill.rs`), how the monster drops gold
+  is how EXP is given (`server/src/features/progress/kill.rs`), how the monster drops its loot
   (`server/src/features/loot/drop.rs`) and how the next one of its nest comes
   (`server/src/features/monster/life.rs`). No order is promised between these functions. One
-  that needs an order notes the kill and acts at a later stage of the step, as the gold does.
+  that needs an order notes the kill and acts at a later stage of the step, as the loot does.
 - `on_hurt`: it gets the damage as well, once for all the hits of an attack that the monster
   survives. That is how a monster fights back (`server/src/features/monster/fight.rs`).
 
