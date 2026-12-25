@@ -51,7 +51,10 @@ const CAST_WORD: u16 = 0x3000;
 /// Why a buff is refused for one that runs ([`place`]) [V original server].
 const HELD: u16 = 0x300C;
 
-/// The buffs running on each character, by its uid.
+/// The buffs running on each character, by its uid. What a character casts does
+/// not outlast a teleport or a logout. In the original only a buff that the
+/// server gives does, as for an item: its time is stored and told again (0x3206)
+/// [F OpenVSRO, e404152d5].
 #[derive(Default)]
 struct Running(BTreeMap<u32, Vec<Active>>);
 
