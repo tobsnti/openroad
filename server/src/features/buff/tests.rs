@@ -10,13 +10,15 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
+use crate::durability::set_wear;
+use crate::features::combat::api::kill;
 use crate::features::testing::fight::{against, arena, armed, attack, lair, over, MANGNYANG};
 use crate::features::testing::{
     character, frames, opcodes, record, row, send, shard, steps, teleport, REGION,
 };
 use crate::features::travel::api::start_teleport;
 use crate::refdata::RefData;
-use crate::store::Character;
+use crate::store::{Character, Item};
 use crate::world::{Event, Reason, SessionId, World};
 
 /// The skills the hero learned, in the columns the server reads of the user's
@@ -468,6 +470,58 @@ fn an_imbue_ends_once_its_duration_has_passed() {
     assert_eq!(removals(&mut world, b, 200), [(151, removed.clone())]);
     let removed = encoded(&[Packet::BuffRemove(removed)]);
     assert!(frames(&mut world, a).contains(&removed[0]));
+}
+
+/// The hero's death ends its buffs, all in one 0xB072 and before it is shown
+/// dead (0x30BF), but not COLD protection, which is kept (`'cbuf'`)
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn death_ends_the_buffs_that_are_not_kept() {
+    let (mut world, [a, b], hero, _) = versed(239);
+    send(&mut world, a, cast(93));
+    steps(&mut world, 61);
+    frames(&mut world, a);
+    let ending = [124, 44].map(|skill| {
+        send(&mut world, a, cast(skill));
+        instance_of(&frames(&mut world, a)) + 1
+    });
+    frames(&mut world, b);
+    kill(&mut world, hero);
+    let removed = BuffRemove {
+        buff_instance_ids: ending.into(),
+    };
+    let told = frames(&mut world, b);
+    assert_eq!(opcodes(&told), [0xB072, 0x30BF]);
+    assert_eq!(told[..1], encoded(&[Packet::BuffRemove(removed)]));
+    teleport(&mut world, b, 989.0, 1419.0);
+    let buffs = record(&mut world, b, hero).state.unwrap().buffs;
+    let left: Vec<u32> = buffs.iter().map(|buff| buff.ref_skill_id).collect();
+    assert_eq!(left, [93]);
+}
+
+/// SKILL_CH_SWORD_SHIELD_A_01 names the Chinese shield (`'reqi' 4 1`): the buff
+/// ends in the step after that breaks [F OpenVSRO, e404152d5].
+#[test]
+fn a_buff_ends_with_the_gear_it_names() {
+    let mut refdata = arena(MANGNYANG);
+    let buff = "27 182 1 2 0 0 60000 16777295 25 dura 15000 reqi 4 1 defp 48 0 0";
+    let skills = learn(&mut refdata, buff);
+    // ITEM_CH_SHIELD_01_A_DEF (itemdata_15000.txt:491)
+    let kind = [(1, "10886"), (9, "3"), (10, "1"), (11, "4"), (12, "1")];
+    let shield = row(160, &[&kind[..], &[(63, "46")]].concat());
+    refdata.add_items(&shield).unwrap();
+    let hero = character("Hero", 969.0, 1419.0);
+    let (mut world, session, hero, _) = against(refdata, Character { skills, ..hero });
+    let c = &mut world.player_mut(hero).unwrap().character;
+    c.equipment.push(Item::one(7, 10886));
+    send(&mut world, session, cast(27));
+    let instance = instance_of(&frames(&mut world, session)) + 1;
+    assert_eq!(removals(&mut world, session, 30), []);
+    set_wear(&mut world, hero, 7, 46);
+    let removed = BuffRemove {
+        buff_instance_ids: vec![instance],
+    };
+    assert_eq!(removals(&mut world, session, 30), [(1, removed)]);
 }
 
 /// FIRE A_01 again within its 5 s reuse (150 steps) is refused (0xB070

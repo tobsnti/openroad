@@ -148,7 +148,7 @@ pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32) {
     match replaced {
         // The buffs of a group add to the same values, so telling them once,
         // when the old one is gone, tells of both.
-        Some(old) => end(world, uid, old),
+        Some(old) => end(world, uid, |b| b.instance == old),
         None => changed(world, uid, &buff.boosts),
     }
     casting::pay(world, uid, &buff.cast);
@@ -170,35 +170,45 @@ fn place(running: &[Active], buff: &Buff) -> Result<Option<u32>, u16> {
 }
 
 /// Each step: a buff ends once more than its `'dura'` has passed since its
-/// 0xB0BD, by time alone [V original server].
+/// 0xB0BD [V original server], or when its caster no longer wears a whole piece
+/// of the gear it names ([`casting::lost_gear`]) [F OpenVSRO, e404152d5].
 fn step(world: &mut World) {
     let now = world.steps();
     let over = |b: &Active| (now - b.since) * 1000 > u64::from(b.buff.dura_ms) * STEPS_PER_SECOND;
-    let ended: Vec<(u32, u32)> = world
-        .state::<Running>()
-        .0
-        .iter()
-        .flat_map(|(uid, buffs)| {
-            let ended = buffs.iter().filter(|&b| over(b));
-            ended.map(move |b| (*uid, b.instance))
-        })
-        .collect();
-    for (uid, instance) in ended {
-        end(world, uid, instance);
+    let ends = |uid, b: &Active| over(b) || casting::lost_gear(world, uid, &b.buff.cast);
+    let ending = |(&uid, buffs): (&u32, &Vec<Active>)| {
+        let ending = buffs.iter().filter(|b| ends(uid, b));
+        (uid, ending.map(|b| b.instance).collect())
+    };
+    let ending: Vec<(u32, Vec<u32>)> = world.state::<Running>().0.iter().map(ending).collect();
+    for (uid, ending) in ending {
+        end(world, uid, |b| ending.contains(&b.instance));
     }
 }
 
-/// `uid`'s buff `instance` ends, and who knows `uid` is told (0xB072).
-fn end(world: &mut World, uid: u32, instance: u32) {
-    let running = world.state_mut::<Running>().0.entry(uid).or_default();
-    let at = running.iter().position(|b| b.instance == instance);
-    let ended = running.remove(at.expect("the buff runs on it"));
+/// `uid` dies, and its buffs end but for those that are [`Buff::kept`]
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn died(world: &mut World, uid: u32) {
+    end(world, uid, |b| !b.buff.kept);
+}
+
+/// The buffs of `uid` that `ends` picks end, if any does, and who knows `uid` is
+/// told of all in one 0xB072 [F OpenVSRO, e404152d5].
+fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
+    let Some(running) = world.state_mut::<Running>().0.get_mut(&uid) else {
+        return;
+    };
+    let ended: Vec<Active> = running.extract_if(.., |b| ends(b)).collect();
+    if ended.is_empty() {
+        return;
+    }
     let removed = BuffRemove {
-        buff_instance_ids: vec![instance],
+        buff_instance_ids: ended.iter().map(|b| b.instance).collect(),
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::BuffRemove(removed));
-    changed(world, uid, &ended.buff.boosts);
+    let boosts = ended.iter().map(|b| b.buff.boosts).sum();
+    changed(world, uid, &boosts);
 }
 
 /// Tells the speeds and the values of `uid` once a buff that adds `boosts` came
