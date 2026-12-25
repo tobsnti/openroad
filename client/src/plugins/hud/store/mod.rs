@@ -14,9 +14,8 @@ impl Plugin for StorePlugin {
         app.init_resource::<model::StoreState>()
             .init_resource::<model::PendingStoreOp>()
             .init_resource::<model::RepairMode>()
-            .init_resource::<model::PendingRepair>()
             .init_resource::<model::RepairConfirm>()
-            .init_resource::<model::StoreHoveredGood>()
+            .init_resource::<model::StoreHover>()
             .init_resource::<ui::QuantityModal>()
             .init_resource::<ui::ModalAmount>()
             .init_resource::<ui::StoreCarry>()
@@ -29,11 +28,10 @@ impl Plugin for StorePlugin {
                     model::close_store_with_dialog,
                     model::on_store_response,
                     model::on_repair_response,
+                    model::on_buyback_refused,
                     model::clear_repair_mode_with_store,
                     ui::sync_store_window,
-                    ui::update_store_detail,
                     ui::track_store_hover,
-                    ui::refresh_store_gold,
                     ui::sell_drop_on_store,
                     ui::update_store_ghost,
                     ui::finish_store_carry,

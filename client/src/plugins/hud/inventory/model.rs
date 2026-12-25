@@ -25,13 +25,14 @@ use crate::plugins::dynamic_resource_loader::{
     AttachmentRareAura, AttachmentShine, PendingItemAttachment, PendingRareAura,
     PendingWeaponShine, PreferredAnimationGroup,
 };
-use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::error_text::{self, error_line};
+use crate::plugins::hud::chat::model::{ChatHistory, ChatLine, ChatState};
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::inventory::{Inventory, AMMO_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_INVENTORY;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{ClientItemData, ClientRareEffects};
+use crate::plugins::textdata::{ClientItemData, ClientRareEffects, ClientUiStrings};
 use crate::util::commands_ext::CommandsExt;
 
 #[derive(Resource, Default)]
@@ -246,12 +247,15 @@ pub fn on_item_consumed(
 }
 
 /// Apply 0xB034: mirror a confirmed move into the player's [`Inventory`] and
-/// end the drag either way (the ghost despawn keys off `drag` clearing).
+/// end the drag either way (the ghost despawn keys off `drag` clearing). It also
+/// says why something was refused, whichever window asked for it.
 pub fn on_inventory_operation_response(
     mut reader: MessageReader<InventoryOperationResponse>,
     mut inventories: Query<&mut Inventory, With<Player>>,
     item_data: Res<ClientItemData>,
+    ui: Res<ClientUiStrings>,
     mut state: ResMut<InventoryState>,
+    mut history: ResMut<ChatHistory>,
 ) {
     for msg in reader.read() {
         match (&msg.operation, msg.error) {
@@ -425,6 +429,10 @@ pub fn on_inventory_operation_response(
             }
             (None, error) => {
                 warn!("inventory: operation rejected (error {:?})", error);
+                let line = error.and_then(|code| error_line(error_text::ITEM_OPERATION, code, &ui));
+                if let Some(line) = line {
+                    history.push(ChatLine::system(line));
+                }
             }
         }
         if state.drag.is_some() {
@@ -942,5 +950,31 @@ mod test {
             .write_message(ItemUseResponse::Error { code: 0x18A5 });
         app.update();
         assert_eq!(stack_at(&app, 13), Some(6));
+    }
+
+    /// Whatever window asked, a refusal is told in the words of its code, and one
+    /// without words (0x1809, the slot was empty) stays silent.
+    #[test]
+    fn an_operation_that_is_refused_says_why() {
+        let mut app = App::new();
+        app.init_resource::<ClientItemData>()
+            .init_resource::<ClientUiStrings>()
+            .init_resource::<InventoryState>()
+            .init_resource::<ChatHistory>()
+            .add_message::<InventoryOperationResponse>()
+            .add_systems(Update, on_inventory_operation_response);
+        for code in [0x186C, 0x1809, 0x180F] {
+            app.world_mut().write_message(InventoryOperationResponse {
+                result: 2,
+                operation: None,
+                error: Some(code),
+            });
+        }
+        app.update();
+
+        let history = app.world().resource::<ChatHistory>();
+        let lines: Vec<&str> = history.iter().map(|line| line.text.as_str()).collect();
+        let level = "The selected item is unusable because your character's level is too low.";
+        assert_eq!(lines, [level, "Not enough gold"]);
     }
 }

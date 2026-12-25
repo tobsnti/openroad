@@ -3,8 +3,9 @@
 //! Idea: transcribed from `resinfo/ifstore.txt` + ginterface's `GDR_STORE`
 //! (a 254x370 mframe window): a 4-tab strip, a 6x5 com_lattice goods grid
 //! (32px slots on a 36px pitch, exactly the inventory's lattice anatomy), a
-//! page spinner and a detail board that shows the hovered good's name and
-//! price (vanilla shows details on hover rather than a floating tooltip).
+//! page spinner and the repurchase strip on a board of its own. What a good is
+//! and what it costs is said by the item tooltip, as in the original's help
+//! bubble `[F OpenVSRO, e404152d5]`.
 //! The window is rebuilt from `StoreState` on every session change (open,
 //! close, tab, page; a dragged position survives the rebuild) — inside the
 //! shared `game_window` chrome. The spinner pages through (tab group,
@@ -17,11 +18,11 @@
 //! mode (op-9), pre-filled with the slot's full stack count. Application of
 //! both is server-confirmed only (model.rs).
 //!
-//! The repurchase ("buy back") strip below the detail board is live in this
-//! media (`RESTORE_SOLDITEM_INSHOP` is defined) and shows what this session
-//! sold: a sell ack names the tray slot the item landed in, `model.rs` mirrors
-//! it into the 5-deep session tray, and the strip draws that tray. The slots
-//! do not click — no client->server request for a repurchase is known.
+//! The repurchase ("buy back") strip is live in this media
+//! (`RESTORE_SOLDITEM_INSHOP` is defined) and shows what can be bought back, the
+//! last sale on the left. A click on it opens the same modal with the whole
+//! stack, and OK sends the 0x7168. The original wants the item dragged out of the
+//! strip for that `[F OpenVSRO, e404152d5]`.
 
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::picking::hover::Hovered;
@@ -30,9 +31,10 @@ use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle, TextEdit};
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
-use packets::agent::character_data::ItemTypeData;
+use packets::agent::character_data::InventoryItem;
 use packets::agent::prelude::{
-    CloseTalkRequest, InventoryOperationRequest, StoreBuyRequest, StoreSellRequest,
+    CloseTalkRequest, InventoryOperationRequest, StoreBuyBackRequest, StoreBuyRequest,
+    StoreSellRequest,
 };
 
 use crate::assets::textdata::shops::ShopCurrency;
@@ -41,11 +43,9 @@ use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::store::model::{
-    BuybackEntry, PendingStoreOp, StoreHoveredGood, StoreOp, StoreState, BUYBACK_TRAY_DEPTH,
-};
+use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
 use crate::plugins::hud::window_positions::PersistedWindow;
-use crate::plugins::net::inventory::Inventory;
+use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
 use crate::plugins::textdata::{ClientItemData, ClientItemIndex, ClientTextNames, ClientUiStrings};
@@ -108,9 +108,7 @@ const REPAIR_RECT: (f32, f32, f32, f32) = content_rect((86.0, 332.0, 76.0, 24.0)
 const REPAIR_ALL_RECT: (f32, f32, f32, f32) = content_rect((166.0, 332.0, 76.0, 24.0));
 
 // The repurchase ("buy back") strip, live because `RESTORE_SOLDITEM_INSHOP` is
-// defined. Which packet fills these slots is UNKNOWN — there is no builder, no
-// parser and no dump sample — so the strip is built empty: the frame and label
-// are data, an item in a slot would be an invention.
+// defined.
 /// `GDR_STORE_STRETCH_REDEEM` (`:1403`), `com_redeem_window.ddj`; the art's own
 /// 188x40 matches the rect exactly.
 const BUYBACK_REDEEM_RECT: (f32, f32, f32, f32) = content_rect((57.0, 285.0, 188.0, 40.0));
@@ -161,26 +159,15 @@ pub struct StoreSlotCell {
 }
 
 #[derive(Component)]
-pub struct StoreDetailText;
-
-/// The shop's "Gold: N" readout — refreshed every frame from the live
-/// inventory gold (a sale bumps gold via 0x304E, which does not touch
-/// `StoreState`, so the window's own rebuild would otherwise never fire).
-#[derive(Component)]
-pub struct StoreGoldText;
-
-#[derive(Component)]
 enum PageButton {
     Prev,
     Next,
 }
 
-/// One of the five repurchase slots (`GDR_STORE_ICON_SLOT_01..05`), indexed
-/// left to right. Reserves the fill site: no packet is known to deliver the
-/// sold-item list, so these stay empty.
+/// A filled repurchase slot (one of `GDR_STORE_ICON_SLOT_01..05`), with the
+/// place of its item in the buyback list.
 #[derive(Component)]
-#[allow(dead_code)]
-struct BuybackSlot(usize);
+pub struct BuybackSlot(u8);
 
 /// The blacksmith repair buttons (GDR_STORE_BTN_REPAIR / _REPAIRALL).
 #[derive(Component, Clone, Copy)]
@@ -212,19 +199,25 @@ impl Default for ModalAmount {
 
 #[derive(Clone, Debug)]
 pub struct QuantityPrompt {
-    pub sell: bool,
+    pub trade: Trade,
     pub ref_id: i32,
     pub name: String,
-    pub unit_price: u64,
-    /// What `unit_price` is denominated in. Selling back to an NPC is always
-    /// gold (itemdata col 31); buying follows the good's price policy.
-    pub currency: ShopCurrency,
+    /// What one costs, all of it due. An NPC buys and sells back for gold alone
+    /// (itemdata col 31); its goods follow their price policy.
+    pub prices: Vec<(ShopCurrency, u64)>,
     pub max: u16,
-    /// Buy: the store tab/slot; sell: the inventory slot in `slot`.
-    pub tab: u8,
-    pub slot: u8,
     pub npc_id: u32,
-    pub opt_level: u8,
+}
+
+/// What the modal's OK asks for, as the wire names it.
+#[derive(Clone, Copy, Debug)]
+pub enum Trade {
+    /// A good of the shop. The tab counts across its flattened tab groups.
+    Buy { tab: u8, slot: u8, opt_level: u8 },
+    /// Some of what lies in this inventory slot.
+    Sell { slot: u8 },
+    /// All that lies at this place of the buyback list.
+    BuyBack { index: u8 },
 }
 
 /// The active buy carry (a good picked up from the grid) and its ghost icon.
@@ -306,13 +299,18 @@ fn good_at<'a>(
     tab.goods.iter().find(|good| good.slot == wanted)
 }
 
-/// An amount with its currency — or bare, while the currency flag is still
-/// UNKNOWN, since printing the wrong unit is worse than printing none.
-fn priced(amount: u64, currency: ShopCurrency) -> String {
-    match currency.label() {
-        Some(unit) => format!("{amount} {unit}"),
-        None => amount.to_string(),
-    }
+/// The prices of `count` pieces, each with its currency — or bare, while the
+/// currency flag is still UNKNOWN, since printing the wrong unit is worse than
+/// printing none.
+pub fn priced(prices: &[(ShopCurrency, u64)], count: u16) -> String {
+    let amounts = prices.iter().map(|(currency, price)| {
+        let amount = price * u64::from(count);
+        match currency.label() {
+            Some(unit) => format!("{amount} {unit}"),
+            None => amount.to_string(),
+        }
+    });
+    amounts.collect::<Vec<_>>().join(" + ")
 }
 
 /// Tab name keys resolve in either string table depending on the shop: the
@@ -329,28 +327,30 @@ fn tab_label(name_key: &str, names: &ClientTextNames, ui_strings: &ClientUiStrin
 /// What one repurchase slot draws.
 #[derive(Debug, PartialEq)]
 struct BuybackSlotArt {
-    /// `None` when itemdata does not know the sold ref id — the slot then
-    /// still marks itself occupied, it just has no picture.
+    /// `None` when itemdata does not know the sold ref id — the slot can still
+    /// be clicked, it just has no picture.
     icon: Option<String>,
     /// The stack count, omitted for a single item like every other grid.
     count: Option<String>,
 }
 
-/// The art for the five repurchase slots. A slot past the end of the tray stays
-/// `None`, so an untouched tray leaves the frame bare.
-fn buyback_tray_art(
-    tray: &[BuybackEntry],
-    item_data: &ClientItemData,
-) -> [Option<BuybackSlotArt>; BUYBACK_TRAY_DEPTH] {
-    std::array::from_fn(|index| {
-        let entry = tray.get(index)?;
-        Some(BuybackSlotArt {
-            icon: item_data
-                .get(&(entry.ref_id as i32))
-                .and_then(|row| row.icon_path()),
-            count: (entry.quantity > 1).then(|| entry.quantity.to_string()),
+/// The filled slots of the strip from the left, each with the place of its item
+/// in the buyback list: the last sale comes first [F OpenVSRO, e404152d5].
+fn buyback_strip(list: &[InventoryItem], item_data: &ClientItemData) -> Vec<(u8, BuybackSlotArt)> {
+    let newest_first = list.iter().enumerate().rev();
+    newest_first
+        .map(|(index, item)| {
+            let art = BuybackSlotArt {
+                icon: item_data
+                    .get(&(item.ref_id as i32))
+                    .and_then(|row| row.icon_path()),
+                count: stack_count(item)
+                    .filter(|count| *count > 1)
+                    .map(|count| count.to_string()),
+            };
+            (index as u8, art)
         })
-    })
+        .collect()
 }
 
 /// Rebuild the store window whenever the session changes.
@@ -417,7 +417,6 @@ pub fn sync_store_window(
         font_size: FontSize::Px(text_px(size, s)),
         ..default()
     };
-    let gold = inventories.single().map(|inv| inv.gold).unwrap_or(0);
 
     commands.entity(window.content).with_children(|content| {
         // brighter backdrop across the WHOLE content area (first child, so
@@ -608,7 +607,7 @@ pub fn sync_store_window(
             Pickable::IGNORE,
         ));
 
-        // detail board: hovered good name + price, and the player's gold
+        // the board behind the repurchase strip
         content.spawn((
             abs_node(DETAIL_RECT, s),
             ImageNode {
@@ -620,40 +619,6 @@ pub fn sync_store_window(
                 },
                 ..default()
             },
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            StoreDetailText,
-            Text::new(""),
-            text_font(7.5),
-            TextColor(NAME_COLOR),
-            TextLayout::justify(Justify::Center),
-            abs_node(
-                (
-                    DETAIL_RECT.0 + 4.0,
-                    DETAIL_RECT.1 + 6.0,
-                    DETAIL_RECT.2 - 8.0,
-                    26.0,
-                ),
-                s,
-            ),
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            StoreGoldText,
-            Text::new(format!("Gold: {gold}")),
-            text_font(7.5),
-            TextColor(PRICE_COLOR),
-            TextLayout::justify(Justify::Center),
-            abs_node(
-                (
-                    DETAIL_RECT.0 + 4.0,
-                    DETAIL_RECT.1 + 36.0,
-                    DETAIL_RECT.2 - 8.0,
-                    14.0,
-                ),
-                s,
-            ),
             Pickable::IGNORE,
         ));
 
@@ -733,11 +698,7 @@ pub fn sync_store_window(
         }
 
         // The repurchase ("buy back") strip: the redeem frame, its label and
-        // the five tray slots, filled from the session tray.
-        //
-        // `model::record_buyback` keeps the tray as the server keeps its list,
-        // so it is real data, not an invention. A slot shows but does not click
-        // yet; the request for it is `StoreBuyBackRequest` (0x7168).
+        // the slots of what was sold.
         content.spawn((
             abs_node(BUYBACK_REDEEM_RECT, s),
             ImageNode {
@@ -759,19 +720,15 @@ pub fn sync_store_window(
             abs_node(BUYBACK_LABEL_RECT, s),
             Pickable::IGNORE,
         ));
-        let tray_art = buyback_tray_art(&session.buyback, &item_data);
-        for (index, x) in BUYBACK_SLOT_XS.iter().enumerate() {
+        let strip = buyback_strip(&state.buyback, &item_data);
+        for (x, (index, art)) in BUYBACK_SLOT_XS.into_iter().zip(strip) {
             let mut slot = content.spawn((
                 BuybackSlot(index),
-                abs_node(
-                    (*x, BUYBACK_SLOT_Y, BUYBACK_SLOT_SIZE, BUYBACK_SLOT_SIZE),
-                    s,
-                ),
-                Pickable::IGNORE,
+                Button,
+                Hovered::default(),
+                abs_node((x, BUYBACK_SLOT_Y, BUYBACK_SLOT_SIZE, BUYBACK_SLOT_SIZE), s),
             ));
-            let Some(art) = &tray_art[index] else {
-                continue;
-            };
+            slot.observe(on_buyback_slot);
             slot.with_children(|slot| {
                 if let Some(icon) = &art.icon {
                     slot.spawn((
@@ -1020,7 +977,6 @@ fn on_repair_confirm_button(
     state: Res<crate::plugins::hud::store::model::StoreState>,
     out: NetOut,
     mut confirm: ResMut<crate::plugins::hud::store::model::RepairConfirm>,
-    mut pending: ResMut<crate::plugins::hud::store::model::PendingRepair>,
 ) {
     use crate::plugins::hud::store::model::RepairOp;
     let Ok(button) = buttons.get(activate.entity) else {
@@ -1045,9 +1001,7 @@ fn on_repair_confirm_button(
         },
     };
     info!("store: sending {:?} (experimental 0x703E v2)", request);
-    if out.send(request) {
-        pending.0 = Some(prompt.op);
-    }
+    out.send(request);
 }
 
 /// The shop's X ends the whole conversation: the store session lives inside
@@ -1103,96 +1057,37 @@ fn on_page_press(
     }
 }
 
-/// Show the hovered good in the detail board.
-pub fn update_store_detail(
-    state: Res<StoreState>,
-    cells: Query<(&StoreSlotCell, &Hovered)>,
-    item_data: Res<ClientItemData>,
-    item_index: Res<ClientItemIndex>,
-    names: Res<ClientTextNames>,
-    mut detail: Query<&mut Text, With<StoreDetailText>>,
-) {
-    let Some(session) = &state.session else {
-        return;
-    };
-    let hovered = cells
-        .iter()
-        .find(|(_, hovered)| hovered.get())
-        .and_then(|(cell, _)| good_at(session, cell.cell));
-    let text = hovered
-        .map(|good| {
-            let name = item_index
-                .id(&good.item_codename)
-                .and_then(|id| item_data.get(&id))
-                .and_then(|row| row.name_key())
-                .and_then(|key| names.name(key))
-                .unwrap_or(&good.item_codename);
-            format!("{name}\n{}", priced(good.price, good.currency))
-        })
-        .unwrap_or_default();
-    for mut node in detail.iter_mut() {
-        if node.0 != text {
-            text.clone_into(&mut node.0);
-        }
-    }
-}
-
-/// Publish the hovered good's itemdata ref for the shared item tooltip
+/// Publish what is under the cursor for the shared item tooltip
 /// (`inventory::tooltip`), the way the storage window publishes its hovered
-/// item — polled from the cells' `Hovered` components, since the goods grid
-/// carries no Over/Out observers.
-///
-/// The original shows the help bubble over these slots too: the store's 30
-/// goods cells are `CIFSlotWithHelpForPackage` (`docs/re/ui/hud-store-window.md`
-/// §4), and the help bubble IS the item tooltip
-/// (`docs/re/ui/help-tooltip-widget.md`). The detail board stays — vanilla
-/// draws both.
+/// item — polled from the cells' `Hovered` components, since neither the goods
+/// grid nor the repurchase strip carries Over/Out observers.
 ///
 /// Suppressed mid-carry, matching the inventory and storage tooltips.
 pub fn track_store_hover(
     state: Res<StoreState>,
-    cells: Query<(&StoreSlotCell, &Hovered)>,
+    goods: Query<(&StoreSlotCell, &Hovered)>,
+    sold: Query<(&BuybackSlot, &Hovered)>,
     carry: Res<StoreCarry>,
     inv_state: Res<InventoryState>,
     item_index: Res<ClientItemIndex>,
-    mut hovered: ResMut<StoreHoveredGood>,
+    mut hover: ResMut<StoreHover>,
 ) {
-    let carrying = carry.0.is_some() || inv_state.drag.is_some();
-    let ref_id = state
-        .session
-        .as_ref()
-        .filter(|_| !carrying)
-        .and_then(|session| {
-            cells
-                .iter()
-                .find(|(_, hovered)| hovered.get())
-                .and_then(|(cell, _)| good_at(session, cell.cell))
-        })
-        .and_then(|good| item_index.id(&good.item_codename))
-        .map(|id| id as u32);
-    if hovered.0 != ref_id {
-        hovered.0 = ref_id;
-    }
-}
-
-/// Keep the shop's "Gold: N" readout current. A sale raises gold via 0x304E,
-/// which does not change `StoreState`, so `sync_store_window`'s change-gated
-/// rebuild never fires — without this the displayed gold only updates on a
-/// tab/page switch. Separate system (not folded into `update_store_detail`) to
-/// avoid two `&mut Text` queries conflicting in one system.
-pub fn refresh_store_gold(
-    inventories: Query<&Inventory, With<Player>>,
-    mut gold_q: Query<&mut Text, With<StoreGoldText>>,
-) {
-    let Ok(inv) = inventories.single() else {
+    if carry.0.is_some() || inv_state.drag.is_some() {
+        hover.set_if_neq(StoreHover::Nothing);
         return;
-    };
-    let text = format!("Gold: {}", inv.gold);
-    for mut node in gold_q.iter_mut() {
-        if node.0 != text {
-            text.clone_into(&mut node.0);
-        }
     }
+    let good = goods.iter().find(|(_, hovered)| hovered.get());
+    let good = good.and_then(|(cell, _)| {
+        let good = good_at(state.session.as_ref()?, cell.cell)?;
+        Some(StoreHover::Good {
+            ref_id: item_index.id(&good.item_codename)? as u32,
+            prices: good.prices(),
+        })
+    });
+    let sold = sold.iter().find(|(_, hovered)| hovered.get());
+    let sold = sold.and_then(|(slot, _)| state.buyback.get(usize::from(slot.0)));
+    let sold = sold.map(|item| StoreHover::Sold(item.clone()));
+    hover.set_if_neq(good.or(sold).unwrap_or_default());
 }
 
 /// Press on a good: start the vanilla buy carry — a ghost icon sticks to the
@@ -1240,17 +1135,16 @@ fn on_good_press(
         .clamp(1, u16::MAX as u32) as u16;
     let (group, _) = current_entry(session);
     let prompt = QuantityPrompt {
-        sell: false,
+        trade: Trade::Buy {
+            tab: session.layout.wire_tab_index(group, session.tab),
+            slot: good.slot,
+            opt_level: good.opt_level,
+        },
         ref_id,
         name,
-        unit_price: good.price,
-        currency: good.currency,
+        prices: good.prices(),
         max,
-        // the wire tab index counts across the store's flattened groups
-        tab: session.layout.wire_tab_index(group, session.tab),
-        slot: good.slot,
         npc_id: session.npc_id,
-        opt_level: good.opt_level,
     };
 
     let mut ghost = commands.spawn((
@@ -1389,34 +1283,56 @@ pub fn sell_drop_on_store(
     else {
         return;
     };
-    let row = item_data.get(&(item.ref_id as i32));
-    let name = row
-        .and_then(|row| row.name_key())
-        .and_then(|key| names.name(key))
-        .unwrap_or("?")
-        .to_string();
-    let max = match &item.data {
-        ItemTypeData::Expendable { stack_count, .. } => (*stack_count).max(1),
-        _ => 1,
-    };
-    // per-unit NPC sell value: itemdata col 31 (col 17 CanSell gates it) —
-    // unsellable items (quest/mall) don't open the modal at all
-    let Some(unit_price) = row.and_then(|row| row.sell_price()) else {
-        info!("store: {name} cannot be sold to NPCs");
+    let trade = Trade::Sell { slot };
+    let prompt = prompt_at_npc_price(trade, &item, session.npc_id, &item_data, &names);
+    if prompt.is_none() {
+        info!("store: ref {} cannot be sold to NPCs", item.ref_id);
+        return;
+    }
+    modal.prompt = prompt;
+}
+
+/// The prompt for an item at the price the NPC pays, which is also what it takes
+/// to give the item back: itemdata col 31, gated by col 17 `CanSell`. `None` for
+/// an item no NPC buys (quest/mall).
+fn prompt_at_npc_price(
+    trade: Trade,
+    item: &InventoryItem,
+    npc_id: u32,
+    item_data: &ClientItemData,
+    names: &ClientTextNames,
+) -> Option<QuantityPrompt> {
+    let ref_id = item.ref_id as i32;
+    let row = item_data.get(&ref_id)?;
+    let name = row.name_key().and_then(|key| names.name(key));
+    Some(QuantityPrompt {
+        trade,
+        ref_id,
+        name: name.unwrap_or("?").to_string(),
+        prices: vec![(ShopCurrency::Gold, row.sell_price()?)],
+        max: stack_count(item).unwrap_or(1).max(1),
+        npc_id,
+    })
+}
+
+/// A click on a repurchase slot asks whether to buy its item back.
+fn on_buyback_slot(
+    activate: On<Activate>,
+    slots: Query<&BuybackSlot>,
+    store: Res<StoreState>,
+    item_data: Res<ClientItemData>,
+    names: Res<ClientTextNames>,
+    mut modal: ResMut<QuantityModal>,
+) {
+    let (Ok(&BuybackSlot(index)), Some(session)) = (slots.get(activate.entity), &store.session)
+    else {
         return;
     };
-    modal.prompt = Some(QuantityPrompt {
-        sell: true,
-        ref_id: item.ref_id as i32,
-        name,
-        unit_price,
-        currency: ShopCurrency::Gold,
-        max,
-        tab: 0,
-        slot,
-        npc_id: session.npc_id,
-        opt_level: 0,
-    });
+    let Some(item) = store.buyback.get(usize::from(index)) else {
+        return;
+    };
+    let trade = Trade::BuyBack { index };
+    modal.prompt = prompt_at_npc_price(trade, item, session.npc_id, &item_data, &names);
 }
 
 /// Rebuild the quantity modal on prompt/count changes.
@@ -1460,21 +1376,19 @@ pub fn sync_quantity_modal(
         press: asset_server.load("media://interface/ifcommon/com_button_press.ddj"),
         ..Default::default()
     };
-    let title = if prompt.sell {
-        format!("Sell {}", prompt.name)
-    } else {
-        format!("Buy {}", prompt.name)
+    // selling defaults to the whole stack (vanilla feel), buying to 1, and
+    // buying back takes the whole stack always
+    let (title, initial) = match prompt.trade {
+        Trade::Buy { .. } => (format!("Buy {}", prompt.name), 1),
+        Trade::Sell { .. } => (format!("Sell {}", prompt.name), prompt.max),
+        Trade::BuyBack { .. } => (format!("Buy back {}", prompt.name), prompt.max),
     };
-    // selling defaults to the whole stack (vanilla feel); buying to 1
-    let initial = if prompt.sell { prompt.max.max(1) } else { 1 };
+    let fixed = matches!(prompt.trade, Trade::BuyBack { .. });
     amount.0 = initial;
     let icon = item_data
         .get(&prompt.ref_id)
         .and_then(|row| row.icon_path());
-    let price_line = format!(
-        "x{initial}   {}",
-        priced(prompt.unit_price * initial as u64, prompt.currency)
-    );
+    let price_line = format!("x{initial}   {}", priced(&prompt.prices, initial));
 
     let mut input_entity = None;
     // Captured out of the button loop so the root can point Enter at Confirm
@@ -1536,62 +1450,64 @@ pub fn sync_quantity_modal(
                         ));
                     }
                     // - [amount input] +
-                    for (button, label, x) in [
-                        (ModalButton::Minus, "-", 50.0),
-                        (ModalButton::Plus, "+", 150.0),
-                    ] {
-                        panel
-                            .spawn((
-                                button,
-                                Button,
-                                Hovered::default(),
-                                Text::new(label),
-                                text_font(11.0),
-                                TextColor(Color::srgb(0.9, 0.9, 0.9)),
-                                abs_node((x, 32.0, 20.0, 18.0), s),
-                            ))
-                            .observe(on_modal_button);
+                    if !fixed {
+                        for (button, label, x) in [
+                            (ModalButton::Minus, "-", 50.0),
+                            (ModalButton::Plus, "+", 150.0),
+                        ] {
+                            panel
+                                .spawn((
+                                    button,
+                                    Button,
+                                    Hovered::default(),
+                                    Text::new(label),
+                                    text_font(11.0),
+                                    TextColor(Color::srgb(0.9, 0.9, 0.9)),
+                                    abs_node((x, 32.0, 20.0, 18.0), s),
+                                ))
+                                .observe(on_modal_button);
+                        }
+                        // digits-only text input, clamped to the max stack by
+                        // `sync_modal_amount` (empty = 1); opens pre-filled with
+                        // the initial amount (a sell defaults to the full stack)
+                        let mut input_box = abs_node((76.0, 31.0, 68.0, 18.0), s);
+                        input_box.padding = UiRect::top(Val::Px(2.0 * s));
+                        let mut editable = EditableText {
+                            visible_lines: Some(1.0),
+                            allow_newlines: false,
+                            max_characters: Some(4),
+                            ..default()
+                        };
+                        if initial > 1 {
+                            editable.queue_edit(TextEdit::Insert(initial.to_string().into()));
+                        }
+                        input_entity = Some(
+                            panel
+                                .spawn((
+                                    ModalAmountInput,
+                                    TextInput,
+                                    editable,
+                                    EditableTextFilter::new(|c: char| c.is_ascii_digit()),
+                                    input_box,
+                                    text_font(9.0),
+                                    TextColor(Color::WHITE),
+                                    TextLayout::justify(Justify::Center),
+                                    TextCursorStyle {
+                                        color: Color::WHITE,
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgb(0.16, 0.14, 0.1)),
+                                ))
+                                .id(),
+                        );
                     }
-                    // digits-only text input, clamped to the max stack by
-                    // `sync_modal_amount` (empty = 1); opens pre-filled with
-                    // the initial amount (a sell defaults to the full stack)
-                    let mut input_box = abs_node((76.0, 31.0, 68.0, 18.0), s);
-                    input_box.padding = UiRect::top(Val::Px(2.0 * s));
-                    let mut editable = EditableText {
-                        visible_lines: Some(1.0),
-                        allow_newlines: false,
-                        max_characters: Some(4),
-                        ..default()
-                    };
-                    if initial > 1 {
-                        editable.queue_edit(TextEdit::Insert(initial.to_string().into()));
-                    }
-                    input_entity = Some(
-                        panel
-                            .spawn((
-                                ModalAmountInput,
-                                TextInput,
-                                editable,
-                                EditableTextFilter::new(|c: char| c.is_ascii_digit()),
-                                input_box,
-                                text_font(9.0),
-                                TextColor(Color::WHITE),
-                                TextLayout::justify(Justify::Center),
-                                TextCursorStyle {
-                                    color: Color::WHITE,
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgb(0.16, 0.14, 0.1)),
-                            ))
-                            .id(),
-                    );
                     panel.spawn((
                         ModalTotalText,
                         Text::new(price_line),
                         text_font(8.5),
                         TextColor(PRICE_COLOR),
                         TextLayout::justify(Justify::Center),
-                        abs_node((30.0, 52.0, 160.0, 12.0), s),
+                        abs_node((0.0, 52.0, 220.0, 12.0), s),
                         Pickable::IGNORE,
                     ));
                     for (button, key, fallback, x) in [
@@ -1683,32 +1599,40 @@ fn on_modal_button(
         }
         ModalButton::Ok => {
             let quantity = amount.0;
-            let request = if prompt.sell {
-                pending.0 = Some(StoreOp::Sell {
-                    slot: prompt.slot,
-                    quantity,
-                });
-                InventoryOperationRequest::Sell(StoreSellRequest {
-                    slot: prompt.slot,
-                    quantity,
-                    npc_unique_id: prompt.npc_id,
-                })
-            } else {
-                pending.0 = Some(StoreOp::Buy {
-                    ref_id: prompt.ref_id,
-                    opt_level: prompt.opt_level,
-                    quantity,
-                });
-                InventoryOperationRequest::Buy(StoreBuyRequest {
-                    tab: prompt.tab,
-                    slot: prompt.slot,
-                    quantity,
-                    npc_unique_id: prompt.npc_id,
-                })
-            };
+            let npc_unique_id = prompt.npc_id;
             modal.prompt = None;
-            info!("store: sending {:?}", request);
-            out.send(request);
+            info!("store: sending {:?} x{quantity}", prompt.trade);
+            match prompt.trade {
+                Trade::Buy {
+                    tab,
+                    slot,
+                    opt_level,
+                } => {
+                    pending.0 = Some(StoreOp::Buy {
+                        ref_id: prompt.ref_id,
+                        opt_level,
+                        quantity,
+                    });
+                    out.send(InventoryOperationRequest::Buy(StoreBuyRequest {
+                        tab,
+                        slot,
+                        quantity,
+                        npc_unique_id,
+                    }))
+                }
+                Trade::Sell { slot } => {
+                    pending.0 = Some(StoreOp::Sell { slot, quantity });
+                    out.send(InventoryOperationRequest::Sell(StoreSellRequest {
+                        slot,
+                        quantity,
+                        npc_unique_id,
+                    }))
+                }
+                Trade::BuyBack { index } => out.send(StoreBuyBackRequest {
+                    npc_unique_id,
+                    index,
+                }),
+            };
         }
     }
 }
@@ -1737,10 +1661,7 @@ pub fn sync_modal_amount(
     if amount.0 != parsed {
         amount.0 = parsed;
     }
-    let line = format!(
-        "x{parsed}   {}",
-        priced(prompt.unit_price * parsed as u64, prompt.currency)
-    );
+    let line = format!("x{parsed}   {}", priced(&prompt.prices, parsed));
     for mut text in totals.iter_mut() {
         if text.0 != line {
             line.clone_into(&mut text.0);
@@ -1787,7 +1708,7 @@ pub fn cleanup_store(
     for entity in windows.iter() {
         commands.entity(entity).despawn();
     }
-    state.session = None;
+    *state = StoreState::default();
     modal.prompt = None;
     carry.0 = None;
 }
@@ -1862,49 +1783,50 @@ mod test {
         assert_eq!(BUYBACK_SLOT_Y, 289.0 - game_window::CONTENT_TOP);
     }
 
-    /// What a sell ack put in the tray has to reach the strip: art for the
-    /// occupied slots only, with a stack count on a stack and none on a
-    /// single item.
+    /// The honour blade costs both, and nobody buys one knowing only its gold.
     #[test]
-    fn buyback_tray_art_fills_only_the_occupied_slots() {
+    fn a_price_names_all_that_is_due() {
+        let prices = [
+            (ShopCurrency::Gold, 2700000),
+            (ShopCurrency::HonorPoints, 1000),
+        ];
+        assert_eq!(priced(&prices, 1), "2700000 Gold + 1000 Honor Points");
+        assert_eq!(priced(&prices, 2), "5400000 Gold + 2000 Honor Points");
+    }
+
+    /// The last sale is the leftmost slot and keeps its place in the list, which
+    /// is what the request names. A stack has its count, a single item none.
+    #[test]
+    fn the_buyback_strip_starts_with_the_last_sale() {
         use crate::assets::textdata::itemdata::ItemData;
-        use std::collections::HashMap;
+        use packets::agent::character_data::{ItemTypeData, RentInfo};
 
         let mut fields = vec![String::from("0"); 161];
         fields[54] = String::from("item\\china\\weapon\\icon_spear.ddj");
-        let item_data = ClientItemData::from_data(ItemData(HashMap::from([(
-            7,
-            crate::assets::textdata::test_row(fields),
-        )])));
-        let tray = [
-            BuybackEntry {
-                ref_id: 7,
-                quantity: 1,
+        let rows = [(7, crate::assets::textdata::test_row(fields))];
+        let item_data = ClientItemData::from_data(ItemData(rows.into()));
+        let sold = |ref_id, stack_count| InventoryItem {
+            slot: 13,
+            rent: RentInfo::default(),
+            ref_id,
+            data: ItemTypeData::Expendable {
+                stack_count,
+                assimilation_prob: None,
+                mag_params: Vec::new(),
             },
-            BuybackEntry {
-                ref_id: 9,
-                quantity: 12,
-            },
-        ];
+        };
 
-        let art = buyback_tray_art(&tray, &item_data);
-        assert_eq!(
-            art[0],
-            Some(BuybackSlotArt {
-                icon: Some(String::from(
-                    "media://icon/item/china/weapon/icon_spear.ddj"
-                )),
-                count: None,
-            })
-        );
+        let strip = buyback_strip(&[sold(7, 1), sold(9, 12)], &item_data);
+        let spear = "media://icon/item/china/weapon/icon_spear.ddj";
+        let first = BuybackSlotArt {
+            icon: Some(spear.to_string()),
+            count: None,
+        };
         // ref id 9 is not in itemdata: occupied, but no picture
-        assert_eq!(
-            art[1],
-            Some(BuybackSlotArt {
-                icon: None,
-                count: Some(String::from("12")),
-            })
-        );
-        assert_eq!(art[2..], [None, None, None]);
+        let last = BuybackSlotArt {
+            icon: None,
+            count: Some(String::from("12")),
+        };
+        assert_eq!(strip, [(1, last), (0, first)]);
     }
 }

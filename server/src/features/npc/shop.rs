@@ -100,8 +100,11 @@ fn too_little(currency: ShopCurrency) -> u16 {
         ShopCurrency::GuildPoints => 0x18C4,
         ShopCurrency::HonorPoints => 0x18D4,
         ShopCurrency::ArenaCoins => 0x184D,
-        // tokens
-        ShopCurrency::Other(_) => 0x184A,
+        ShopCurrency::CopperCoins
+        | ShopCurrency::IronCoins
+        | ShopCurrency::SilverCoins
+        | ShopCurrency::GoldCoins
+        | ShopCurrency::Other(_) => 0x184A,
     }
 }
 
