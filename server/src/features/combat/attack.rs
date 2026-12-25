@@ -46,11 +46,11 @@ use crate::casting;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{approach, halt};
 use crate::monster::Monster;
-use crate::refdata::{AttackSkill, Buff, Cast};
+use crate::refdata::{Area, AttackSkill, Buff, Cast, Shape};
 use crate::registrar::{Phases, Registrar};
 use crate::tick::{steps, Stage};
 use crate::values::weapon;
-use crate::walk::distance;
+use crate::walk::{distance, in_world, span, Point};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -637,26 +637,24 @@ pub(super) fn seeing_both(world: &World, uid: u32, monster: u32) -> Vec<SessionI
 }
 
 /// Whom `skill` of `uid` hits on `target`, and what share of its damage each
-/// takes, in percent: the target, then the living monsters in the circle around
-/// it ([`AttackSkill::area`]), past the bodies of the caster and of the one hit.
-/// Height counts and a wall does not: the original looks for one only on the way
-/// to the target, before the cast. It takes them by the cells of its map
+/// takes, in percent: the target, then the living monsters in its area
+/// ([`covers`]). A wall does not shelter them: the original looks for one only on
+/// the way to the target, before the cast. It takes them by the cells of its map
 /// [F OpenVSRO, e404152d5], this server by their uids, so where more stand in
-/// the circle than the skill hits, it may hit others.
+/// the area than the skill hits, it may hit others.
 fn reached(world: &World, uid: u32, target: u32, skill: &AttackSkill) -> Vec<(u32, u32)> {
     let mut reached = vec![(target, 100)];
     let centre = world.monster(target).expect("it is there to be hit");
     let Some(area) = skill.area.filter(|_| centre.hp > 0) else {
         return reached;
     };
-    let session = world.player(uid).expect("an attacker is a player").session;
+    let player = world.player(uid).expect("an attacker is a player");
+    let way = [player.character.position, centre.position].map(in_world);
     let around = world.monsters().filter(|(other, m)| {
-        let (a, b) = (centre.position, m.position);
-        let near = CHARACTER_RADIUS + area.radius + m.data.radius;
         *other != target
             && m.hp > 0
-            && distance(a, b).hypot(b.y - a.y) <= near
-            && world.knows(session, *other)
+            && covers(&area, skill.reach, way, in_world(m.position), m.data.radius)
+            && world.knows(player.session, *other)
     });
     let mut share = 100;
     for (other, _) in around.take(area.others) {
@@ -666,7 +664,29 @@ fn reached(world: &World, uid: u32, target: u32, skill: &AttackSkill) -> Vec<(u3
     reached
 }
 
-/// The hits of `uid` with `skill` on `target` and those around it
+/// Whether `area` takes in a body at `at` that measures `radius`, for a skill
+/// that reaches `reach` far and is cast from the first point at the second. A
+/// circle counts the height. A line is measured on the ground and by nothing but
+/// the distance to it, so it takes in who stands behind the caster too
+/// [F OpenVSRO, e404152d5].
+fn covers(area: &Area, reach: f32, [from, to]: [Point; 2], at: Point, radius: f32) -> bool {
+    let bodies = CHARACTER_RADIUS + radius;
+    let length = span(from, to);
+    let (length, reach) = match area.shape {
+        Shape::Circle => return span(to, at).hypot(at.y - to.y) <= area.radius + bodies,
+        Shape::Line => (length, reach),
+        Shape::LineToTarget => {
+            let length = length.hypot(to.y - from.y);
+            (length, length)
+        }
+    };
+    let off = span(from, at);
+    let along = ((to.x - from.x) * (at.x - from.x) + (to.z - from.z) * (at.z - from.z)) / length;
+    let beside = off.powi(2) - along.powi(2);
+    off <= reach + bodies && beside < (area.radius + radius).powi(2)
+}
+
+/// The hits of `uid` with `skill` on `target` and the others in its area
 /// ([`reached`]), and what each loses by them ([`strike`]).
 fn hits(
     world: &mut World,

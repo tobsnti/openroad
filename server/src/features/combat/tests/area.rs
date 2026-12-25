@@ -1,4 +1,4 @@
-//! Skills that hit the monsters around their target too.
+//! Skills that hit more than their target.
 
 use packets::agent::ingame::{ActionKind, ObjectActionUpdate};
 use packets::Packet;
@@ -13,13 +13,15 @@ use crate::world::{SessionId, World};
 
 /// Mangnyangs around the one at (979, 1419), whose bodies measure 6 as Hero's
 /// measures 4: a circle of 10 around it ends 20 units away. In the order of
-/// their uids: at its edge, past it, above it, and three inside.
+/// their uids: at its edge, past it, above it, three inside, and one past it on
+/// the other side of Hero.
 const AROUND: &str = "1933\t25000\t979.0\t0.0\t1439.0\r\n\
                       1933\t25000\t979.0\t0.0\t1440.0\r\n\
                       1933\t25000\t984.0\t40.0\t1419.0\r\n\
                       1933\t25000\t981.0\t0.0\t1419.0\r\n\
                       1933\t25000\t989.0\t0.0\t1419.0\r\n\
-                      1933\t25000\t974.0\t0.0\t1424.0\r\n";
+                      1933\t25000\t974.0\t0.0\t1424.0\r\n\
+                      1933\t25000\t965.0\t0.0\t1434.0\r\n";
 
 /// Hero next to the Mangnyangs of `refdata`, who learned a skill with `params`
 /// and casts it at the first of them, the fifth being dead: the world, its
@@ -35,7 +37,7 @@ fn cast_among(mut refdata: RefData, params: &str) -> (World, SessionId, Vec<u32>
     (world, s, all)
 }
 
-/// Whom a cast with the circle `efr` hits, with the share each takes of what the
+/// Whom a cast with the area `efr` hits, with the share each takes of what the
 /// first one does, in percent, and for whose death Hero gains EXP.
 fn struck(efr: &str) -> (Vec<(usize, u32)>, Vec<usize>) {
     let params = format!("att 1 100 10000 10000 0 efr {efr}");
@@ -62,7 +64,7 @@ fn struck(efr: &str) -> (Vec<(usize, u32)>, Vec<usize>) {
 
 /// The living Mangnyangs in the circle are hit by their uids, not by who stands
 /// nearest, each for 65 % of what the one before takes, and no more of them than
-/// the skill hits. Each one that dies of it gives its own EXP. A line hits its
+/// the skill hits. Each one that dies of it gives its own EXP. A chain hits its
 /// target alone.
 #[test]
 fn a_circle_hits_those_around_the_target_for_less_and_less() {
@@ -72,10 +74,24 @@ fn a_circle_hits_those_around_the_target_for_less_and_less() {
         ("1 2 10 3 35 24", &three[..]),
         ("1 2 10 5 35 24", &all),
         ("1 2 10 0 35 24", &all),
-        ("1 3 10 5 35 24", &all[..1]),
+        ("1 6 10 5 35 24", &all[..1]),
     ] {
         let dead: Vec<usize> = hit.iter().map(|(place, _)| *place).collect();
         assert_eq!(struck(efr), (hit.to_vec(), dead), "{efr}");
+    }
+}
+
+/// A line hits who stands on it at any height, the one behind Hero too: past the
+/// bodies it ends after the 6 units that the skill reaches, or at the target, 10
+/// units away.
+#[test]
+fn a_line_hits_those_on_it() {
+    for (efr, places) in [
+        ("1 3 10 0 35 24", [0, 3, 6, 7]),
+        ("1 4 8 0 35 24", [0, 3, 5, 6]),
+    ] {
+        let hit: Vec<_> = places.into_iter().zip([100, 65, 42, 27]).collect();
+        assert_eq!(struck(efr).0, hit, "{efr}");
     }
 }
 
