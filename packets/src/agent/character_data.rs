@@ -668,7 +668,7 @@ pub enum ClientSettingsSave {
 }
 
 /// Account/session flags at the end of the record.
-#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, Default, PartialEq)]
 pub struct PlayerExtras {
     pub pvp_state: u8,
     pub transport_flag: u8,

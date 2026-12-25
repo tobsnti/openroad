@@ -1,25 +1,23 @@
 //! Underbar state: quickslot assignments and the player's progression numbers.
 //!
 //! Idea: both resources are session-local mirrors of CHARACTER_DATA (0x3013)
-//! fields, re-seeded on every join. The vanilla client stores the quickslot
-//! layout server-side (the `hotkeys` list inside 0x3013's extras block) and
-//! syncs changes with a config-update packet; the reference server (go-sro)
-//! sends an empty list and the sync packet is not reverse-engineered yet, so
-//! assignments made here (drag from the inventory) live in memory only. As a
-//! stopgap until a skill window exists, page 1 is auto-populated with the
-//! character's known active skills so the bar is usable at all.
+//! fields, re-seeded on every join. The server keeps the quickslots (the
+//! `hotkeys` list inside 0x3013's extras block), and [`super::kept`] tells it
+//! every change.
 
 use bevy::prelude::*;
 
-use packets::agent::prelude::{CharacterPointsUpdate, ReceiveExperience};
+use packets::agent::prelude::{CharacterPointsUpdate, ClientSettingsSave, ReceiveExperience};
 
+use super::kept::{Kept, MARK};
+use crate::net::out::NetOut;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientLevelData, Tables};
+use crate::plugins::textdata::{ClientLevelData, ClientSkillData, Tables};
 
 /// Number of quickslot pages and visible slots per page. Vanilla has 4 pages:
 /// `ifunderbar.txt`'s `TMPQS_1..40` occupy exactly 10 distinct rects
@@ -173,93 +171,73 @@ pub fn seed_progress_from_character_info(
     }
 }
 
-/// Seed the quickslots from CHARACTER_DATA: apply the server's hotkey list,
-/// then fill the remaining page-1 slots with known active skills. Runs on a
-/// fresh `CharacterInfo` AND again when the skilldata table streams in (the
-/// textdata usually loads after the join) — the re-seed is idempotent but
-/// deliberately skipped once the user has made manual assignments.
+/// Lays out the quickslots of a character that came into the game, as the server
+/// kept them ([`Kept`]). Runs on a fresh `CharacterInfo` and again when the
+/// skilldata table streams in, which usually is after the join.
 pub fn seed_quickslots_from_character_info(
-    players: Query<&CharacterInfo, With<Player>>,
+    players: Query<(Entity, &CharacterInfo), With<Player>>,
     added: Query<(), (With<Player>, Added<CharacterInfo>)>,
     tables: Res<Tables>,
+    out: NetOut,
     mut quickslots: ResMut<QuickSlots>,
+    mut kept: ResMut<Kept>,
     mut seeded: Local<bool>,
 ) {
-    let item_data = &tables.item_data;
     let skill_data = &tables.skill_data;
     if !added.is_empty() {
-        // a (re)join invalidates everything, including manual assignments
         *seeded = false;
     }
     if *seeded || !skill_data.is_loaded() {
         return;
     }
-    let Ok(info) = players.single() else {
+    let Ok((player, info)) = players.single() else {
         return;
     };
-
-    let mut slots = [None; (PAGES * SLOTS_PER_PAGE) as usize];
-
-    // server-sent hotkeys first (go-sro sends none; layout unverified — log
-    // whatever arrives so a live capture can pin the slot base and `kind`)
-    if let Some(extras) = &info.extras {
-        for hotkey in &extras.hotkeys {
-            let action = if skill_data.get(&(hotkey.data as i32)).is_some() {
-                Some(SlotAction::Skill {
-                    ref_id: hotkey.data,
-                })
-            } else if item_data.get(&(hotkey.data as i32)).is_some() {
-                Some(SlotAction::Item {
-                    ref_id: hotkey.data,
-                })
-            } else {
-                None
-            };
-            info!(
-                "underbar: server hotkey slot {} kind {} data {} -> {:?}",
-                hotkey.slot, hotkey.kind, hotkey.data, action
-            );
-            if let Some(slot) = slots.get_mut(hotkey.slot as usize) {
-                *slot = action;
-            }
-        }
-    }
-
-    // stopgap until a skill window exists: known active skills onto page 1
-    let mut column = 0usize;
-    for skill in &info.skills {
-        if column >= SLOTS_PER_PAGE as usize {
-            break;
-        }
-        if skill.enabled != 1 {
-            continue;
-        }
-        let Some(row) = skill_data.get(&(skill.id as i32)) else {
-            continue;
-        };
-        if !row.is_castable() || row.icon_path().is_none() {
-            continue;
-        }
-        let action = SlotAction::Skill { ref_id: skill.id };
-        if slots.iter().flatten().any(|a| *a == action) {
-            continue;
-        }
-        while column < SLOTS_PER_PAGE as usize && slots[column].is_some() {
-            column += 1;
-        }
-        if let Some(slot) = slots.get_mut(column) {
-            *slot = Some(action);
-        }
-    }
-
-    quickslots.slots = slots;
-    // the special "M" slot has no known server-side source yet
     quickslots.special = None;
+    match &info.extras {
+        Some(extras) if extras.settings_mark == MARK => {
+            let (of_server, actions) =
+                Kept::hotkeys(player, &extras.hotkeys, &info.inventory, skill_data);
+            *kept = of_server;
+            quickslots.special = actions[0];
+            quickslots.slots.copy_from_slice(&actions[1..]);
+        }
+        Some(_) => {
+            out.send(ClientSettingsSave::Reset { mark: MARK });
+            *kept = Kept::nothing(player);
+            quickslots.slots = known_skills(info, skill_data);
+        }
+        // Without the end of the record nobody knows what the server has.
+        None => {
+            *kept = Kept::default();
+            quickslots.slots = known_skills(info, skill_data);
+        }
+    }
     *seeded = true;
     debug!(
         "underbar: seeded {} quickslots from CHARACTER_DATA",
         quickslots.slots.iter().flatten().count()
     );
+}
+
+/// The bar of a character the server has none of: the active skills it knows on
+/// the first page. The original puts four actions there, which a slot here cannot
+/// hold yet.
+fn known_skills(
+    info: &CharacterInfo,
+    skill_data: &ClientSkillData,
+) -> [Option<SlotAction>; (PAGES * SLOTS_PER_PAGE) as usize] {
+    let castable = |id: u32| {
+        let row = skill_data.get(&(id as i32));
+        row.is_some_and(|row| row.is_castable() && row.icon_path().is_some())
+    };
+    let known = info.skills.iter().filter(|skill| skill.enabled == 1);
+    let known = known.map(|skill| skill.id).filter(|id| castable(*id));
+    let mut slots = [None; (PAGES * SLOTS_PER_PAGE) as usize];
+    for (slot, ref_id) in slots[..SLOTS_PER_PAGE as usize].iter_mut().zip(known) {
+        *slot = Some(SlotAction::Skill { ref_id });
+    }
+    slots
 }
 
 /// The level/exp result of one 0x3056 gain, given whether the packet flagged a
