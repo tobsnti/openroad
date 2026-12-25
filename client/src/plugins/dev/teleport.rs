@@ -19,7 +19,7 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::nav::NavLocation;
 use crate::plugins::player::{Player, PlayerCommands};
-use crate::plugins::textdata::{ClientOptionalTeleports, ClientTextNames};
+use crate::plugins::textdata::{ClientOptionalTeleports, ClientTextNames, Tables};
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::scenes::game_scene::server_position_to_sro;
 use crate::scenes::SceneState;
@@ -157,9 +157,10 @@ fn teleport_window(
     mut player: Query<(&mut Transform, &mut NavLocation), With<Player>>,
     mut terrain: Query<&mut Transform, (With<Terrain>, Without<Player>)>,
     mut commands: ResMut<PlayerCommands>,
-    teleports: Res<ClientOptionalTeleports>,
+    tables: Res<Tables>,
     names: Res<ClientTextNames>,
 ) {
+    let teleports = &tables.optional_teleports;
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };

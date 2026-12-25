@@ -11,6 +11,7 @@ mod life;
 mod recovery;
 #[cfg(test)]
 mod tests;
+mod unique;
 mod wander;
 
 use packets::agent::ingame::{

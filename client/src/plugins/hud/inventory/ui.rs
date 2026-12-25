@@ -49,7 +49,7 @@ use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
 use crate::plugins::textdata::{
-    ClientCharacterData, ClientItemData, ClientMagicOptions, ClientUiStrings,
+    ClientCharacterData, ClientItemData, ClientMagicOptions, ClientUiStrings, Tables,
 };
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -1004,7 +1004,7 @@ pub struct IconEffects<'w, 's> {
         ),
     >,
     /// Reads the `MATTR_NASRUN_*` options that select the Nasrun sheet.
-    magic_options: Res<'w, ClientMagicOptions>,
+    tables: Res<'w, Tables>,
     /// Optional: the offline preview scenes build the window without a config.
     config: Option<Res<'w, crate::plugins::config::ClientConfig>>,
 }
@@ -1023,7 +1023,7 @@ impl IconEffects<'_, '_> {
         row: Option<&ItemDataRow>,
         item: Option<&InventoryItem>,
     ) -> Option<(Flipbook, &'static str, Color)> {
-        icon_effect_for(row, item, &self.magic_options, self.frame_ms())
+        icon_effect_for(row, item, &self.tables.magic_options, self.frame_ms())
     }
 
     /// Show or hide one slot's overlay and point it at the right sheet.
@@ -1863,7 +1863,7 @@ pub struct ArmedModes<'w> {
     /// Needed by the repair estimate, which now skips items carrying
     /// `MATTR_NOT_REPARABLE` — and that classification lives in the magic-option
     /// table, not in itemdata.
-    magic_options: Res<'w, crate::plugins::textdata::ClientMagicOptions>,
+    tables: Res<'w, Tables>,
 }
 
 /// What a right-click on a slot resolves to.
@@ -2042,7 +2042,7 @@ pub fn on_slot_press(
             cost: repair_cost_estimate(
                 inventory,
                 &item_data,
-                &modes.magic_options,
+                &modes.tables.magic_options,
                 RepairOp::One(slot),
             ),
         });

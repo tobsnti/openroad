@@ -10,7 +10,7 @@ use crate::assets::textdata::effectsound::SoundAddress;
 use crate::assets::FontAssets;
 use crate::plugins::audio_events;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{ClientEffectSounds, ClientUiStrings};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use style::{ButtonSound, ImageButtonStyle, PasswordEcho};
 
 pub mod choice_confirm;
@@ -131,10 +131,11 @@ fn play_button_click_sound(
     activate: On<Activate>,
     sounds: Query<&ButtonSound>,
     options: Res<GameOptions>,
-    effect_sounds: Option<Res<ClientEffectSounds>>,
+    tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let effect_sounds = tables.as_deref().map(|t| &t.effect_sounds);
     let Some(playback) = options.audio.fx_playback() else {
         return;
     };
@@ -145,13 +146,7 @@ fn play_button_click_sound(
     // first row could never reach `uibutton_b.wav`.
     if let Some(table) = effect_sounds {
         if !table.sounds(&click).is_empty() {
-            audio_events::play(
-                &mut commands,
-                &asset_server,
-                table.as_ref(),
-                &options.audio,
-                &click,
-            );
+            audio_events::play(&mut commands, &asset_server, table, &options.audio, &click);
             return;
         }
     }
@@ -188,6 +183,7 @@ fn update_password_echo(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::textdata::ClientEffectSounds;
 
     /// Drive the real system in an `App`: the disabled arm used to resolve to
     /// `normal`, which is exactly the defect (#640) — a button that cannot be
@@ -272,13 +268,16 @@ mod tests {
         options.audio.fx_enabled = fx_enabled;
         app.insert_resource(options);
         if table {
-            app.insert_resource(ClientEffectSounds::from_table(
-                crate::assets::textdata::effectsound::EffectSoundTable::parse(concat!(
-                    "\tUI\tSND_BUTTON_CLICK\t-\t-\t-\t-\t0\tui\\\tuibutton_a.wav\t80\tclick#1\t\r\n",
-                    "\tUI\tSND_BUTTON_CLICK\t-\t-\t-\t-\t0\tui\\\tuibutton_b.wav\t80\tclick#2\t\r\n",
-                ))
-                .unwrap(),
-            ));
+            app.insert_resource(Tables {
+                effect_sounds: ClientEffectSounds::from_table(
+                    crate::assets::textdata::effectsound::EffectSoundTable::parse(concat!(
+                        "\tUI\tSND_BUTTON_CLICK\t-\t-\t-\t-\t0\tui\\\tuibutton_a.wav\t80\tclick#1\t\r\n",
+                        "\tUI\tSND_BUTTON_CLICK\t-\t-\t-\t-\t0\tui\\\tuibutton_b.wav\t80\tclick#2\t\r\n",
+                    ))
+                    .unwrap(),
+                ),
+                ..Default::default()
+            });
         }
 
         // A bare `Button`, with **no `ButtonSound`** — that is the HUD case:

@@ -9,14 +9,17 @@
 
 use bevy::prelude::*;
 
-use packets::agent::party::{PartyMemberCore, PartySetup};
+use packets::agent::party::{PartyDistribution, PartyMemberCore, PartySetup};
 
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine, ChatState};
+use crate::plugins::hud::system_message::lines;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::settings::keymap::KEY_PARTY;
 use crate::plugins::settings::options::GameOptions;
+use crate::plugins::textdata::{item_name, ClientItemData, ClientTextNames, ClientUiStrings};
 
 /// Rows the board draws: one pinned leader row plus seven slots. Eight is also
 /// the party's own maximum, confirmed three independent ways — the EXP-shared
@@ -89,6 +92,28 @@ pub fn send_party_invite_request(
                 }
             }
         }
+    }
+}
+
+/// Tell what another member got of the loot the party shares (0x3068). What the local player
+/// gets comes with the item itself (0xB034).
+pub fn on_party_distribution(
+    mut reader: MessageReader<PartyDistribution>,
+    roster: Res<PartyRoster>,
+    item_data: Res<ClientItemData>,
+    names: Res<ClientTextNames>,
+    ui: Res<ClientUiStrings>,
+    mut log: ResMut<SystemMessageLog>,
+) {
+    for msg in reader.read() {
+        let member = roster.member(msg.join_id);
+        let member = member.and_then(|member| member.name.as_deref());
+        let (Some(member), Some(pieces)) = (member, msg.count(&*item_data)) else {
+            warn!("party: a share of the loot names a member or an item unknown here: {msg:?}");
+            continue;
+        };
+        let item = item_name(&item_data, &names, msg.ref_item_id);
+        log.push(lines::item_distributed(&item, pieces, member, &ui));
     }
 }
 
@@ -278,7 +303,9 @@ pub fn mode_keys(setup: PartySetup) -> (&'static str, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::hud::system_message::model::SystemMessageClass;
     use crate::plugins::net::party::tests::{core, party_data};
+    use crate::plugins::textdata::items_named;
     use packets::agent::party::{PartyMemberCore as Core, PartyMemberMask};
 
     fn roster_of(members: Vec<Core>, leader: Option<u32>) -> PartyRoster {
@@ -287,6 +314,49 @@ mod tests {
         data.master_join_id = leader;
         roster.apply_data(&data);
         roster
+    }
+
+    /// Kiro got the first two. The third went to a JID that is not in the party, so nobody
+    /// can be named.
+    #[test]
+    fn the_loot_another_member_got_is_told() {
+        const POTION: u32 = 4;
+        const BLADE: u32 = 5;
+        const KIRO: u32 = 1002;
+        let (items, names) = items_named([
+            (POTION, "HP Potion", [3, 3, 1, 1]),
+            (BLADE, "Blade", [3, 1, 6, 2]),
+        ]);
+        let shares = [(KIRO, POTION, 10), (KIRO, BLADE, 1), (77, POTION, 10)];
+        let shares = shares.map(|(join_id, item, count)| {
+            PartyDistribution::new(join_id, item, count, &items).expect("the item has a class")
+        });
+        let members = vec![core(1001, "Hero", 1), core(KIRO, "Kiro", 1)];
+
+        let mut app = App::new();
+        app.insert_resource(roster_of(members, Some(1001)))
+            .insert_resource(items)
+            .insert_resource(names)
+            .init_resource::<ClientUiStrings>()
+            .init_resource::<SystemMessageLog>()
+            .add_message::<PartyDistribution>()
+            .add_systems(Update, on_party_distribution);
+        for share in shares {
+            app.world_mut().write_message(share);
+        }
+        app.update();
+
+        let log = app.world().resource::<SystemMessageLog>();
+        let party = Some(SystemMessageClass::Party);
+        assert!(log.iter().all(|line| line.class == party));
+        let told: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(
+            told,
+            [
+                "Item [HP Potion 10 pieces]is distributed to [Kiro].",
+                "Item [Blade 1 pieces]is distributed to [Kiro].",
+            ]
+        );
     }
 
     /// The defect: with no party, `roster.setup` is the default 0, so the

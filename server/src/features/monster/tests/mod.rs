@@ -2,6 +2,7 @@ mod fight;
 mod life;
 mod recovery;
 mod seek;
+mod unique;
 
 use std::collections::BTreeMap;
 

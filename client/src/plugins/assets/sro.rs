@@ -18,6 +18,11 @@ use crate::plugins::assets::fallback_reader::FallbackAssetReader;
 #[derive(Resource, Clone)]
 pub struct MediaArchive(pub Archive);
 
+/// The opened Data.pk2, for the two tables that sit outside Media's textdata
+/// folder (`plugins::textdata::Tables`).
+#[derive(Resource, Clone)]
+pub struct DataArchive(pub Archive);
+
 /// Where the user's PK2 archives are: `SRO_PK2_PATH`, else `SRO_PATH`, else
 /// `./assets`. Everything that opens one resolves it here.
 pub fn pk2_dir() -> PathBuf {
@@ -71,6 +76,7 @@ impl Plugin for SroAssetPlugin {
         println!("PK2 stamp: {}", pk2_stamp(&sro_path, &archives));
         let [media_archive, map_archive, data_archive, music_archive, particles_archive] = archives;
         app.insert_resource(MediaArchive(media_archive.clone()));
+        app.insert_resource(DataArchive(data_archive.clone()));
         // Wrapped in `FallbackAssetReader` so one missing `.ddj`/`.wav` file
         // substitutes a warned-about placeholder instead of leaving its
         // `LoadState` `Failed`, which would otherwise hang

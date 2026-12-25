@@ -31,7 +31,7 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_QUEST;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::ClientQuestTable;
+use crate::plugins::textdata::Tables;
 use crate::scenes::intro_v2::fill_placeholders;
 use packets::agent::character_data::{ActiveQuest, QuestObjective, QUEST_NO_TIME_LIMIT};
 use packets::agent::quest::{QuestJournalUpdate, QUEST_UPDATE_CHANGE};
@@ -195,10 +195,11 @@ pub fn toggle_quest(
 /// Seed the journal from the CHARACTER_DATA record when the player spawns.
 pub fn seed_journal(
     added: Query<&CharacterInfo, (With<Player>, Added<CharacterInfo>)>,
-    table: Res<ClientQuestTable>,
+    tables: Res<Tables>,
     mut journal: ResMut<QuestJournal>,
     mut state: ResMut<QuestWindowState>,
 ) {
+    let table = &tables.quest_table;
     let Some(info) = added.iter().next() else {
         return;
     };
@@ -216,9 +217,10 @@ pub fn seed_journal(
 /// Fold every `0x30D5` the server sent into the journal.
 pub fn apply_quest_updates(
     mut updates: MessageReader<QuestJournalUpdate>,
-    table: Res<ClientQuestTable>,
+    tables: Res<Tables>,
     mut journal: ResMut<QuestJournal>,
 ) {
+    let table = &tables.quest_table;
     for update in updates.read() {
         journal.apply_update(update, table.table());
     }
@@ -327,6 +329,7 @@ pub(crate) fn objective_line<'a>(
 mod test {
     use super::*;
     use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::textdata::ClientQuestTable;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::log::tracing_subscriber::fmt;
     use bytes::Bytes;
@@ -502,7 +505,7 @@ mod test {
         let mut app = App::new();
         app.init_resource::<QuestJournal>()
             .init_resource::<QuestWindowState>()
-            .init_resource::<ClientQuestTable>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .add_systems(Update, seed_journal);
         app.world_mut().spawn((
             Player,
@@ -523,7 +526,7 @@ mod test {
         let mut app = App::new();
         app.init_resource::<QuestJournal>()
             .init_resource::<QuestWindowState>()
-            .init_resource::<ClientQuestTable>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .add_systems(Update, seed_journal);
         let quest = active(57, &[("SN_CON_QNO_CH_GENARAL_1_01", &[3])], &[2037]);
         app.world_mut().spawn((
@@ -704,7 +707,10 @@ mod test {
         let mut app = App::new();
         app.init_resource::<QuestJournal>()
             .init_resource::<QuestWindowState>()
-            .insert_resource(ClientQuestTable::from_table(table()));
+            .insert_resource(crate::plugins::textdata::Tables {
+                quest_table: ClientQuestTable::from_table(table()),
+                ..Default::default()
+            });
         app.world_mut().spawn((
             Player,
             CharacterInfo {

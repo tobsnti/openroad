@@ -8,8 +8,8 @@ use sro_layout::tree::{read_resinfo_text, LayoutError};
 use sro_textdata::decode_textdata;
 use thiserror::Error;
 
-use crate::assets::resinfo::interface_text::preprocess::{Defines, PreprocessError};
-use crate::assets::resinfo::interface_text::resinfo::{InterfaceText, DEFINE_FILE};
+use sro_layout::preprocess::{Defines, PreprocessError};
+use sro_layout::resinfo::{InterfaceText, DEFINE_FILE};
 
 /// A resinfo file as a Bevy asset; the parsed file is in `sro_layout`.
 #[derive(Asset, TypePath, Deref, DerefMut)]

@@ -26,8 +26,7 @@ use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_WORLD_MAP;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{
-    authored_npc_name, ClientCharacterData, ClientNpcPos, ClientTeleport, ClientTextNames,
-    ClientWorldMap,
+    authored_npc_name, ClientCharacterData, ClientTextNames, ClientWorldMap, Tables,
 };
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::game_scene::server_position_to_sro;
@@ -235,11 +234,12 @@ pub fn sync_quest_markers(
     marks: Option<Res<QuestMarks>>,
     index: Option<Res<NetworkEntities>>,
     named: Query<&DisplayName>,
-    positions: Res<ClientNpcPos>,
+    tables: Res<Tables>,
     characters: Res<ClientCharacterData>,
     text_names: Res<ClientTextNames>,
     mut markers: ResMut<MapMarkers>,
 ) {
+    let positions = &tables.npc_pos;
     let Some(marks) = marks else {
         return;
     };
@@ -340,11 +340,12 @@ pub fn static_location_markers(
 /// change rather than once, because textdata arrives asynchronously and the
 /// resource is empty until it does.
 pub fn publish_static_location_markers(
-    teleport: Res<ClientTeleport>,
+    tables: Res<Tables>,
     names: Res<ClientTextNames>,
     mut markers: ResMut<MapMarkers>,
 ) {
-    if !teleport.is_changed() && !names.is_changed() {
+    let teleport = &tables.teleport;
+    if !tables.is_changed() && !names.is_changed() {
         return;
     }
     let Some(table) = teleport.table() else {
@@ -363,11 +364,12 @@ pub fn toggle_world_map(
     chat: Res<ChatState>,
     options: Res<GameOptions>,
     origin: Res<WorldOrigin>,
-    worldmap: Res<ClientWorldMap>,
+    tables: Res<Tables>,
     dungeon: Option<Res<MinimapDungeonContext>>,
     player: Query<&Transform, With<Player>>,
     mut state: ResMut<WorldMapState>,
 ) {
+    let worldmap = &tables.world_map;
     // Rebindable via the Key Map tab; M by default.
     let Some(key) = options.key_for(KEY_WORLD_MAP) else {
         return;
@@ -435,6 +437,7 @@ mod test {
     use crate::plugins::net::entities::NetworkId;
     use crate::plugins::net::party::tests::{core, party_data};
     use crate::plugins::net::quest::{on_quest_mark_add, on_quest_mark_remove};
+    use crate::plugins::textdata::ClientNpcPos;
     use packets::agent::quest::{QuestMarkAdd, QuestMarkRemove, QUEST_MARK_NEW};
     use std::collections::HashMap;
 
@@ -588,7 +591,7 @@ mod test {
             .init_resource::<QuestMarks>()
             .init_resource::<MapMarkers>()
             .init_resource::<NetworkEntities>()
-            .init_resource::<ClientNpcPos>()
+            .init_resource::<Tables>()
             .init_resource::<ClientCharacterData>()
             .init_resource::<ClientTextNames>()
             .add_systems(
@@ -655,13 +658,16 @@ mod test {
         app.init_resource::<QuestMarks>()
             .init_resource::<MapMarkers>()
             .init_resource::<NetworkEntities>()
-            .insert_resource(ClientNpcPos::from_table(
-                NpcPositions::parse(concat!(
-                    "2003\t25000\t332.73001\t0.0\t1406.7\r\n",
-                    "2005\t25000\t1584.08\t0.0\t1407.29\r\n",
-                ))
-                .unwrap(),
-            ))
+            .insert_resource(Tables {
+                npc_pos: ClientNpcPos::from_table(
+                    NpcPositions::parse(concat!(
+                        "2003\t25000\t332.73001\t0.0\t1406.7\r\n",
+                        "2005\t25000\t1584.08\t0.0\t1407.29\r\n",
+                    ))
+                    .unwrap(),
+                ),
+                ..Default::default()
+            })
             .insert_resource(char_data_for_chain())
             .insert_resource(ClientTextNames::from_table(TextdataNames(
                 [

@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use crate::assets::bsr::resource::SroResource;
 use crate::plugins::net::inventory::{Inventory, WEAPON_SLOT};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientSkillEffects};
+use crate::plugins::textdata::{ClientItemData, Tables};
 use crate::scenes::SceneState;
 
 pub mod book;
@@ -29,12 +29,13 @@ pub struct PreloadedSkillModels(#[allow(dead_code)] Vec<Handle<SroResource>>);
 
 /// Warm the projectile model cache once the skilleffect table arrives.
 fn preload_skill_models(
-    skill_effects: Res<ClientSkillEffects>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut preloaded: ResMut<PreloadedSkillModels>,
     mut done: Local<bool>,
 ) {
-    if *done || !skill_effects.is_changed() {
+    let skill_effects = &tables.skill_effects;
+    if *done || !tables.is_changed() {
         return;
     }
     let paths = skill_effects.model_paths();

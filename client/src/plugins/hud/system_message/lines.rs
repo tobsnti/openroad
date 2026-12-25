@@ -22,6 +22,23 @@ pub fn item_gained(name: &str, pieces: Option<u16>, ui: &ClientUiStrings) -> Sys
     acquired(template, &[name, &pieces.to_string()])
 }
 
+/// What another member got of the loot a party shares.
+pub fn item_distributed(
+    name: &str,
+    pieces: u16,
+    member: &str,
+    ui: &ClientUiStrings,
+) -> SystemMessageLine {
+    let template = ui.get_or(
+        "UIIT_MSG_PARTYGET_ITEM_EXPENDABLE",
+        "Item [%s %d pieces]is distributed to [%s].",
+    );
+    SystemMessageLine {
+        class: Some(SystemMessageClass::Party),
+        text: format_template(template, &[name, &pieces.to_string(), member]),
+    }
+}
+
 /// EXP that came in, or that a death took.
 pub fn exp_changed(change: i64, ui: &ClientUiStrings) -> SystemMessageLine {
     let template = if change < 0 {
@@ -45,7 +62,7 @@ pub fn skill_exp_gained(amount: u64, ui: &ClientUiStrings) -> SystemMessageLine 
 
 fn acquired(template: &str, args: &[&str]) -> SystemMessageLine {
     SystemMessageLine {
-        class: SystemMessageClass::Acquisition,
+        class: Some(SystemMessageClass::Acquisition),
         text: format_template(template, args),
     }
 }

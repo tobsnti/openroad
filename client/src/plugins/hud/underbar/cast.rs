@@ -19,14 +19,13 @@ use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::effects::EffectCommandsExt;
-use crate::plugins::error_text::{self, error_line};
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
-use crate::plugins::hud::toast::{ShowToast, ToastKind};
+use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::skills::cast::CastRequest;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
+use crate::plugins::textdata::ClientItemData;
 
 /// What the player is told when the #215 gate swallows an item-use.
 ///
@@ -142,7 +141,7 @@ pub fn dispatch_item_use(
     config: Res<ClientConfig>,
     mut gate: ResMut<ItemUseGate>,
     out: NetOut,
-    mut history: ResMut<ChatHistory>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for request in requests.read() {
         let Ok(inventory) = inventories.single() else {
@@ -229,22 +228,20 @@ pub fn dispatch_item_use(
             );
             // A gate the player cannot see is indistinguishable from a broken
             // client: the same "I pressed it and nothing happened" report the
-            // death window earned (#236/#143). Say it in chat, once per press.
-            history.push(ChatLine::system(ITEM_USE_DISABLED_NOTICE));
+            // death window earned (#236/#143). Say it, once per press.
+            log.tell(ITEM_USE_DISABLED_NOTICE);
         }
     }
 }
 
 /// Log the server's 0xB04C item-use result and tell the player what refused an
-/// item, in the original's words ([`error_text::ITEM_OPERATION`]). Cooldown UI
-/// is out of scope (#135/EP-07); the stack decrement rides the ack's own
-/// inventory update.
+/// item. Cooldown UI is out of scope (#135/EP-07); the stack decrement rides the
+/// ack's own inventory update.
 pub fn log_item_use_response(
     mut reader: MessageReader<ItemUseResponse>,
-    ui: Res<ClientUiStrings>,
     mut gate: ResMut<ItemUseGate>,
-    mut history: ResMut<ChatHistory>,
-    mut toasts: MessageWriter<ShowToast>,
+    mut refusals: MessageWriter<Refusal>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for response in reader.read() {
         match response {
@@ -263,64 +260,17 @@ pub fn log_item_use_response(
                     "item use rejected: code {code:#06x} for item {:?} (0xB04C)",
                     gate.in_flight.take(),
                 );
+                let refusal = Refusal::ItemOperation(*code);
+                refusals.write(refusal);
                 // The original says nothing for a code without a text. A press
                 // that does nothing looks like a broken client, so the player
                 // reads the code and can quote it.
-                let text = error_line(error_text::ITEM_OPERATION, *code, &ui)
-                    .unwrap_or_else(|| format!("The server refused this item (code {code:#06x})."));
-                toasts.write(ShowToast::new(ToastKind::Notice, text.clone()));
-                history.push(ChatLine::system(text));
+                if refusal.row().is_none() {
+                    log.tell(format!("The server refused this item (code {code:#06x})."));
+                }
             }
         }
     }
-}
-
-/// Two refusal packets for one press (the 0xB074 ack and a failed 0xB070) land
-/// within a round trip of each other; one notice covers both. Origin: the
-/// send→ack p90 in the captures is 219 ms (`combat::action_slot`), so half a
-/// second is past any pair and short of a deliberate re-press.
-const REFUSAL_NOTICE_DEDUPE_SECS: f64 = 0.5;
-
-/// Tell the player when the server refuses an action, instead of only logging
-/// it: a refused cast used to look exactly like a dropped keypress.
-///
-/// The refusal's `u16` is the original's notice id, and no table mapping those
-/// ids to `textuisystem` keys is decoded yet (`packets` `ACTION_ERROR_*`), so —
-/// the same choice as the item-use refusal above — the notice carries the raw
-/// code the player can quote back. **Invented copy, stated deviation (ADR
-/// 0009):** a plain sentence until the id table is known. The slot-busy
-/// rejection (`01 02`) is not reported: the action slot re-sends it by itself.
-pub fn report_refused_actions(
-    time: Res<Time>,
-    mut acks: MessageReader<packets::agent::prelude::ObjectActionResponse>,
-    mut updates: MessageReader<packets::agent::prelude::ObjectActionUpdate>,
-    mut history: ResMut<ChatHistory>,
-    mut toasts: MessageWriter<ShowToast>,
-    mut last_notice: Local<Option<f64>>,
-) {
-    use packets::agent::prelude::{ObjectActionResponse, ObjectActionUpdate};
-    let refused = acks
-        .read()
-        .filter_map(|ack| match ack {
-            ObjectActionResponse::Failed { error, .. } => Some(*error),
-            _ => None,
-        })
-        .chain(updates.read().filter_map(|update| match update {
-            ObjectActionUpdate::Failure { error } => Some(*error),
-            _ => None,
-        }))
-        .last();
-    let Some(error) = refused else {
-        return;
-    };
-    let now = time.elapsed_secs_f64();
-    if last_notice.is_some_and(|at| now - at < REFUSAL_NOTICE_DEDUPE_SECS) {
-        return;
-    }
-    *last_notice = Some(now);
-    let text = format!("The server refused this action (code {error:#06x}).");
-    toasts.write(ShowToast::new(ToastKind::Notice, text.clone()));
-    history.push(ChatLine::system(text));
 }
 
 /// Play the configured particle effect on the player when the server confirms
@@ -414,6 +364,7 @@ pub fn play_item_use_effect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::error_text::refusals_told;
 
     /// The item-use effect picks its table entry from the ack's own `type_id`,
     /// so the unpack has to be the exact inverse of the pack — a shifted field
@@ -440,37 +391,28 @@ mod tests {
     fn the_gated_item_use_notice_explains_itself() {
         assert!(ITEM_USE_DISABLED_NOTICE.contains("item_use_enabled"));
         assert!(ITEM_USE_DISABLED_NOTICE.contains("#215"));
-        // It goes out as a system line, which is what the All tab renders
-        // unprefixed — no "sender:" glued in front of it.
-        let line = ChatLine::system(ITEM_USE_DISABLED_NOTICE);
-        assert_eq!(line.display(), ITEM_USE_DISABLED_NOTICE);
     }
 
-    /// A second horse is refused in the original's words, a scroll during a
-    /// teleport by its number: the original has no text for that one.
+    /// The original has a text for a second horse and none for a scroll during
+    /// a teleport: there the player reads the code.
     #[test]
     fn an_item_that_is_refused_says_why() {
+        let codes = [0x185C, 0x1869];
         let mut app = App::new();
-        app.init_resource::<ClientUiStrings>()
-            .init_resource::<ItemUseGate>()
-            .init_resource::<ChatHistory>()
+        app.init_resource::<ItemUseGate>()
+            .init_resource::<SystemMessageLog>()
             .add_message::<ItemUseResponse>()
-            .add_message::<ShowToast>()
+            .add_message::<Refusal>()
             .add_systems(Update, log_item_use_response);
-        for code in [0x185C, 0x1869] {
+        for code in codes {
             app.world_mut()
                 .write_message(ItemUseResponse::Error { code });
         }
         app.update();
 
-        let history = app.world().resource::<ChatHistory>();
-        let lines: Vec<&str> = history.iter().map(|line| line.text.as_str()).collect();
-        assert_eq!(
-            lines,
-            [
-                "Cannot summon more than one transport.",
-                "The server refused this item (code 0x1869)."
-            ]
-        );
+        assert_eq!(refusals_told(&mut app), codes.map(Refusal::ItemOperation));
+        let log = app.world().resource::<SystemMessageLog>();
+        let lines: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(lines, ["The server refused this item (code 0x1869)."]);
     }
 }

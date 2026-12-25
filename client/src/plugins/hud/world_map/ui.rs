@@ -31,7 +31,7 @@ use crate::plugins::hud::world_map::model::{
 };
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{ClientTextNames, ClientUiStrings, ClientWorldMap, ClientZoneNames};
+use crate::plugins::textdata::{ClientTextNames, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::util::region::world_to_du;
@@ -151,10 +151,9 @@ pub struct WmFollowLabel;
 pub fn sync_world_map_window(
     state: Res<WorldMapState>,
     existing: Query<Entity, With<WmWindowRoot>>,
-    worldmap: Res<ClientWorldMap>,
     names: Res<ClientTextNames>,
     ui_strings: Res<ClientUiStrings>,
-    zone_names: Res<ClientZoneNames>,
+    tables: Res<Tables>,
     markers: Res<MapMarkers>,
     follow: Res<WorldMapFollow>,
     fonts: Res<FontAssets>,
@@ -162,6 +161,8 @@ pub fn sync_world_map_window(
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let worldmap = &tables.world_map;
+    let zone_names = &tables.zone_names;
     if !state.is_changed() && !markers.is_changed() {
         return;
     }
@@ -822,12 +823,13 @@ fn apply_pan(canvas: &WmCanvas, node: &mut Node, target: Vec2) {
 pub fn update_world_map_arrow(
     mut state: ResMut<WorldMapState>,
     follow: Res<WorldMapFollow>,
-    worldmap: Res<ClientWorldMap>,
+    tables: Res<Tables>,
     origin: Res<WorldOrigin>,
     player: Query<&Transform, With<Player>>,
     mut canvases: Query<(&WmCanvas, &mut Node), Without<WmArrow>>,
     mut arrows: Query<(&mut Node, &mut UiTransform, &mut Visibility), With<WmArrow>>,
 ) {
+    let worldmap = &tables.world_map;
     if !state.open {
         return;
     }

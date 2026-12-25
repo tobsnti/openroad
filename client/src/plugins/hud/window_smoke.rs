@@ -32,10 +32,9 @@ use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::death::PlayerDeath;
 use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
-use super::system_message::model::{
-    SystemMessageClass, SystemMessageLine, SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP,
-};
+use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
+use super::toast::{ShowToast, Toast, ToastKind};
 use super::HudPlugin;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::dof::DofAsset;
@@ -382,10 +381,7 @@ Rect=RECT,"10,15,316,252"
     let push = |app: &mut App, text: &str| {
         app.world_mut()
             .resource_mut::<SystemMessageLog>()
-            .push(SystemMessageLine {
-                class: SystemMessageClass::Acquisition,
-                text: text.to_string(),
-            });
+            .tell(text);
     };
     push(&mut app, "[250]gold gained.");
     app.update();
@@ -432,4 +428,33 @@ Rect=RECT,"10,15,316,252"
             "under the pointer: {cursor_over}, autohide: {autohide}"
         );
     }
+}
+
+/// A toast takes the place of the one its instance showed before, also within a frame, and leaves
+/// the other instances alone.
+#[test]
+fn a_new_toast_takes_the_place_of_the_one_before() {
+    let mut app = hud_app();
+    let mut toasts = app.world_mut().query_filtered::<&Text, With<Toast>>();
+    let mut shown_after = |messages: &[(ToastKind, &str)]| {
+        for &(kind, text) in messages {
+            app.world_mut().write_message(ShowToast::new(kind, text));
+        }
+        app.update();
+        let mut shown: Vec<String> = toasts
+            .iter(app.world())
+            .map(|text| text.0.clone())
+            .collect();
+        shown.sort_unstable();
+        shown
+    };
+
+    let (server, refusal) = (ToastKind::Notice, ToastKind::Warning);
+    let shown = shown_after(&[
+        (server, "a notice"),
+        (refusal, "first"),
+        (refusal, "second"),
+    ]);
+    assert_eq!(shown, ["a notice", "second"]);
+    assert_eq!(shown_after(&[(refusal, "third")]), ["a notice", "third"]);
 }

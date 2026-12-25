@@ -26,16 +26,15 @@ use crate::plugins::combat::{
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::effects::OneShotEffect;
 use crate::plugins::error_text::{
-    self, error_line, SKILL_NOT_ENOUGH_HP, SKILL_NOT_ENOUGH_MP, SKILL_NO_TARGET, SKILL_WRONG_WEAPON,
+    Refusal, SKILL_NOT_ENOUGH_HP, SKILL_NOT_ENOUGH_MP, SKILL_NO_TARGET, SKILL_WRONG_WEAPON,
 };
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::EntityVitals;
 use crate::plugins::player::Player;
 use crate::plugins::skills::book::SkillBook;
 use crate::plugins::skills::status::{apply_status_effects, IncapacitatedFilter};
 use crate::plugins::skills::{EquippedWeapon, LocalCombat};
-use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects, ClientUiStrings};
+use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects, Tables};
 
 /// Ask to cast a skill (by skilldata id) at an optional target entity.
 /// Emitted by the underbar; consumed by [`dispatch_casts`].
@@ -1112,31 +1111,17 @@ pub struct CastLookups<'w, 's> {
     liveness: crate::plugins::combat::TargetLiveness<'w, 's>,
 }
 
-/// A refused skill or attack, told the way the original tells it: `code` is a
-/// category-4 error ([`error_text::SKILL_USE`]) and becomes one chat line; a
-/// code the original has no text for stays silent. One line per refusal, as
-/// in the original; a held key is one request, so holding it cannot flood.
-pub(crate) fn show_skill_refusal(
-    code: u16,
-    ui: Option<&ClientUiStrings>,
-    history: Option<&mut ChatHistory>,
-) {
-    let default_ui = ClientUiStrings::default();
-    let line = error_line(error_text::SKILL_USE, code, ui.unwrap_or(&default_ui));
-    if let (Some(line), Some(history)) = (line, history) {
-        history.push(ChatLine::system(line));
-    }
-}
-
 /// Turn [`CastRequest`]s into either the 0x7074 packet (online) or the local
-/// simulation pipeline (offline, [`LocalCombat`] present).
+/// simulation pipeline (offline, [`LocalCombat`] present). A cast our own checks
+/// turn down is told like one the server refuses: once per press, a held key is
+/// one request.
 #[allow(clippy::too_many_arguments)]
 pub fn dispatch_casts(
     mut requests: MessageReader<CastRequest>,
     local: Option<Res<LocalCombat>>,
     time: Res<Time>,
     skill_data: Res<ClientSkillData>,
-    skill_effects: Res<ClientSkillEffects>,
+    tables: Res<Tables>,
     book: Res<SkillBook>,
     weapon: Res<EquippedWeapon>,
     lookups: CastLookups,
@@ -1153,10 +1138,10 @@ pub fn dispatch_casts(
         ResMut<QueuedPress>,
     ),
     mut swings: MessageWriter<SkillSwing>,
-    ui: Option<Res<ClientUiStrings>>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut refusals: MessageWriter<Refusal>,
     mut commands: Commands,
 ) {
+    let skill_effects = &tables.skill_effects;
     let CastLookups {
         players,
         incapacitated,
@@ -1373,7 +1358,7 @@ pub fn dispatch_casts(
                     "skills: {} requires weapon class {w1}/{w2}, wielding {equipped}",
                     row.code_name()
                 );
-                show_skill_refusal(SKILL_WRONG_WEAPON, ui.as_deref(), history.as_deref_mut());
+                refusals.write(Refusal::SkillUse(SKILL_WRONG_WEAPON));
                 continue;
             }
         }
@@ -1391,12 +1376,12 @@ pub fn dispatch_casts(
                 row.mp_cost(),
                 player_vitals.mp
             );
-            show_skill_refusal(SKILL_NOT_ENOUGH_MP, ui.as_deref(), history.as_deref_mut());
+            refusals.write(Refusal::SkillUse(SKILL_NOT_ENOUGH_MP));
             continue;
         }
         if row.hp_cost() > 0 && player_vitals.hp <= row.hp_cost() {
             info!("skills: {} would drain all HP", row.code_name());
-            show_skill_refusal(SKILL_NOT_ENOUGH_HP, ui.as_deref(), history.as_deref_mut());
+            refusals.write(Refusal::SkillUse(SKILL_NOT_ENOUGH_HP));
             continue;
         }
 
@@ -1426,7 +1411,7 @@ pub fn dispatch_casts(
                     // The original's text covers nothing selected; what it
                     // shows for a dead target is `[U]`, so that stays logged.
                     if request.target.is_none() {
-                        show_skill_refusal(SKILL_NO_TARGET, ui.as_deref(), history.as_deref_mut());
+                        refusals.write(Refusal::SkillUse(SKILL_NO_TARGET));
                     }
                     continue;
                 }
@@ -1600,13 +1585,14 @@ pub fn advance_chain_casts(
     time: Res<Time>,
     local: Option<Res<LocalCombat>>,
     skill_data: Res<ClientSkillData>,
-    skill_effects: Res<ClientSkillEffects>,
+    tables: Res<Tables>,
     incapacitated: Query<(), IncapacitatedFilter>,
     vitals: Query<&EntityVitals>,
     mut chain: ResMut<ChainCast>,
     mut swings: MessageWriter<SkillSwing>,
     mut commands: Commands,
 ) {
+    let skill_effects = &tables.skill_effects;
     let Some(local) = local.as_deref() else {
         // online the server drives execution (see the type doc)
         chain.0 = None;
@@ -1830,12 +1816,13 @@ fn spawn_impact_effect(
 /// path + combat's [`TimedEffect`].
 pub fn spawn_cast_effects(
     mut started: MessageReader<SkillSwingStarted>,
-    skill_effects: Res<ClientSkillEffects>,
+    tables: Res<Tables>,
     skeletons: Query<&SkeletonBinding>,
     transforms: Query<&GlobalTransform>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let skill_effects = &tables.skill_effects;
     for swing in started.read() {
         let Some(entry) = skill_effects.get(&swing.codename) else {
             warn_once!(
@@ -2524,6 +2511,7 @@ pub fn apply_pending_hits(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::error_text::refusals_told;
 
     /// A skilldata row from its columns, read the way the table reads it.
     fn skill_row(columns: Vec<String>) -> SkillDataRow {
@@ -3029,11 +3017,10 @@ mod tests {
         assert_eq!(replay_remaining_ms(0, 3_000), 0);
     }
 
-    /// Offline the cast gates speak the original's words: a skill costing more
-    /// MP than the player has, and an attack with nothing selected, each add
-    /// one chat line read from the player's data.
+    /// Offline the cast gates tell what they turn down: a skill costing more MP
+    /// than the player has, and an attack with nothing selected.
     #[test]
-    fn a_refused_cast_is_told_in_the_originals_words() {
+    fn a_cast_our_own_gates_refuse_is_told() {
         let mut attack = vec![String::from("0"); 119];
         attack[8] = "2".into(); // castable
         attack[29] = "1".into(); // targets enemy monsters
@@ -3045,15 +3032,8 @@ mod tests {
                 (1, skill_row(costly)),
                 (2, skill_row(attack)),
             ]))
-            .insert_resource(ClientUiStrings::from_rows(&[
-                ("UIIT_SKILL_USE_FAIL_NOTENOUGHMP", "MP too low (fixture)"),
-                (
-                    "UIIT_SKILL_USE_FAIL_NONESELECTETARGET",
-                    "No target (fixture)",
-                ),
-            ]))
             .init_resource::<Time>()
-            .init_resource::<ClientSkillEffects>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<SkillBook>()
             .init_resource::<EquippedWeapon>()
             .init_resource::<PlayerVitals>()
@@ -3064,9 +3044,9 @@ mod tests {
             .init_resource::<ChainCast>()
             .init_resource::<PredictedCasts>()
             .init_resource::<QueuedPress>()
-            .init_resource::<ChatHistory>()
             .add_message::<CastRequest>()
             .add_message::<SkillSwing>()
+            .add_message::<Refusal>()
             .add_systems(Update, dispatch_casts);
         app.world_mut().spawn(Player);
         for skill_id in [1, 2] {
@@ -3077,8 +3057,9 @@ mod tests {
         }
         app.update();
 
-        let history = app.world().resource::<ChatHistory>();
-        let lines: Vec<_> = history.iter().map(|line| line.text.as_str()).collect();
-        assert_eq!(lines, ["MP too low (fixture)", "No target (fixture)"]);
+        assert_eq!(
+            refusals_told(&mut app),
+            [SKILL_NOT_ENOUGH_MP, SKILL_NO_TARGET].map(Refusal::SkillUse)
+        );
     }
 }

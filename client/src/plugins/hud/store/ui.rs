@@ -48,7 +48,9 @@ use crate::plugins::hud::window_positions::PersistedWindow;
 use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{ClientItemData, ClientItemIndex, ClientTextNames, ClientUiStrings};
+use crate::plugins::textdata::{
+    ClientItemData, ClientItemIndex, ClientTextNames, ClientUiStrings, Tables,
+};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// The live `GDR_STORE` block: `ginterface.txt:590`, id 15,
@@ -360,7 +362,7 @@ pub fn sync_store_window(
     existing: Query<(Entity, &Node), With<StoreWindowRoot>>,
     item_data: Res<ClientItemData>,
     item_index: Res<ClientItemIndex>,
-    magic_options: Res<crate::plugins::textdata::ClientMagicOptions>,
+    tables: Res<Tables>,
     names: Res<ClientTextNames>,
     ui_strings: Res<ClientUiStrings>,
     inventories: Query<&Inventory, With<Player>>,
@@ -369,6 +371,7 @@ pub fn sync_store_window(
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let magic_options = &tables.magic_options;
     if !state.is_changed() {
         return;
     }
@@ -775,11 +778,12 @@ fn on_repair_button(
     state: Res<crate::plugins::hud::store::model::StoreState>,
     inventories: Query<&Inventory, With<Player>>,
     item_data: Res<ClientItemData>,
-    magic_options: Res<crate::plugins::textdata::ClientMagicOptions>,
+    tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     mut repair_mode: ResMut<crate::plugins::hud::store::model::RepairMode>,
     mut confirm: ResMut<crate::plugins::hud::store::model::RepairConfirm>,
 ) {
+    let magic_options = &tables.magic_options;
     use crate::plugins::hud::store::model::{repair_cost_estimate, RepairOp, RepairPrompt};
     let Ok(button) = buttons.get(activate.entity) else {
         return;

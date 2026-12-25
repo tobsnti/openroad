@@ -58,7 +58,8 @@ pub(crate) struct Values {
     /// The physical attack before the weapon's mastery grows it, which a hit
     /// takes whole and grows by its own skill's (`features/combat/damage.rs`).
     pub phy_base: (f32, f32),
-    pub mag_attack: (u32, u32),
+    /// Not truncated either, and no weapon's mastery grows it.
+    pub mag_attack: (f32, f32),
     /// Not truncated either: a hit on the character takes them whole.
     pub phy_defense: f32,
     pub mag_defense: f32,
@@ -138,7 +139,7 @@ pub(crate) fn of(
     Values {
         phy_attack: (grown(phy.0, factor), grown(phy.1, factor)),
         phy_base: phy,
-        mag_attack: (mag.0 as u32, mag.1 as u32),
+        mag_attack: mag,
         phy_defense: boosts.on(Value::PhyDefense, phy_defense),
         mag_defense: boosts.on(Value::MagDefense, mag_defense),
         hit: boosts.on(Value::Hit, base + worn.hit) as u16,
@@ -178,8 +179,8 @@ pub(crate) fn tell(world: &mut World, uid: u32) {
     let values = CharacterStatsUpdate {
         phys_attack_min: v.phy_attack.0 as u32,
         phys_attack_max: v.phy_attack.1 as u32,
-        mag_attack_min: v.mag_attack.0,
-        mag_attack_max: v.mag_attack.1,
+        mag_attack_min: v.mag_attack.0 as u32,
+        mag_attack_max: v.mag_attack.1 as u32,
         phys_defense: v.phy_defense as u16,
         mag_defense: v.mag_defense as u16,
         hit_rate: v.hit,
@@ -530,7 +531,7 @@ mod tests {
                 &Boosts::default(),
                 &refdata,
             );
-            (whole(v.phy_attack), v.mag_attack)
+            (whole(v.phy_attack), whole(v.mag_attack))
         };
         assert_eq!(attack(24, (50, 91), 16), ((15, 17), (44, 49)));
         assert_eq!(attack(9, (49, 28), 7), ((14, 16), (13, 15)));
@@ -549,7 +550,7 @@ mod tests {
         let armed = |masteries: &[(u32, u8)]| {
             let worn = wearing(&[(6, 3632), (7, 251)]);
             let v = of(10, (20, 20), masteries, &worn, &Boosts::default(), &refdata);
-            (whole(v.phy_attack), v.mag_attack, v.hit)
+            (whole(v.phy_attack), whole(v.mag_attack), v.hit)
         };
         assert_eq!(armed(&[]), ((21, 23), (35, 39), 44));
         assert_eq!(armed(&[(257, 5), (259, 9)]), ((22, 23), (35, 39), 44));
@@ -572,7 +573,7 @@ mod tests {
         worn[0].wear = 1;
         let broken = values(&worn);
         assert_eq!((whole_blade.hit, broken.hit), (43, 19));
-        let attack = (whole(broken.phy_attack), broken.mag_attack);
+        let attack = (whole(broken.phy_attack), whole(broken.mag_attack));
         assert_eq!(attack, ((16, 17), (13, 15)));
         let others = |v: &Values| (v.parry, whole((v.phy_defense, v.mag_defense)), v.block);
         assert_eq!(others(&broken), others(&whole_blade));
@@ -629,7 +630,7 @@ mod tests {
         );
         let defense = whole((v.phy_defense, v.mag_defense));
         assert_eq!(
-            (whole(v.phy_attack), v.mag_attack, defense),
+            (whole(v.phy_attack), whole(v.mag_attack), defense),
             ((22, 23), (35, 39), (11, 16))
         );
         assert_eq!((v.hit, v.parry, v.critical), (44, 33, 3));

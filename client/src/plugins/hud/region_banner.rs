@@ -38,7 +38,7 @@ use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::minimap::MinimapDungeonContext;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::ClientZoneNames;
+use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::util::region::{region_id, REGION_SIZE};
 
@@ -101,7 +101,7 @@ pub fn update_region_banner(
     time: Res<Time>,
     config: Res<ClientConfig>,
     origin: Res<WorldOrigin>,
-    zone_names: Res<ClientZoneNames>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     dungeon: Option<Res<MinimapDungeonContext>>,
@@ -111,6 +111,7 @@ pub fn update_region_banner(
     mut state: ResMut<RegionBannerState>,
     mut commands: Commands,
 ) {
+    let zone_names = &tables.zone_names;
     let dwell = config.hud.region_banner_seconds;
     if dwell <= 0.0 {
         return;

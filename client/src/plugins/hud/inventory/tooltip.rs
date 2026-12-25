@@ -41,6 +41,7 @@ use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{
     ClientCharacterData, ClientItemData, ClientMagicOptions, ClientTextNames, ClientUiStrings,
+    Tables,
 };
 
 #[derive(Component)]
@@ -166,12 +167,13 @@ pub fn refresh_tooltip(
     item_data: Res<ClientItemData>,
     names: Res<ClientTextNames>,
     ui_strings: Res<ClientUiStrings>,
-    magic_options: Res<ClientMagicOptions>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     roots: Query<Entity, With<InventoryTooltipRoot>>,
     mut visibilities: Query<&mut Visibility, With<InventoryTooltipRoot>>,
     mut commands: Commands,
 ) {
+    let magic_options = &tables.magic_options;
     if !state.is_changed()
         && !hovered_storage.is_changed()
         && !hovered_store.is_changed()
@@ -1067,7 +1069,7 @@ mod test {
         .init_resource::<CosState>()
         .init_resource::<ClientTextNames>()
         .init_resource::<ClientUiStrings>()
-        .init_resource::<ClientMagicOptions>()
+        .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<PlayerProgress>()
         .insert_resource(FontAssets {
             one: Handle::default(),

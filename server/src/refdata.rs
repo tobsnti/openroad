@@ -73,7 +73,8 @@ pub struct CharacterRef {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MonsterRef {
     pub max_hp: u32,
-    /// Its class in the low four bits, 0 for an ordinary monster.
+    /// Its class in the low four bits, 0 for an ordinary monster, and
+    /// [`PARTY`] with a party monster.
     pub rarity: u8,
     /// Its level, 0 for a row without.
     pub level: u8,
@@ -92,6 +93,10 @@ pub struct MonsterRef {
     pub defense: f32,
     pub absorption: f32,
     pub parry: f32,
+    /// Its MD and MAR, columns 72 and 74: what a magical hit meets instead of
+    /// PD and PAR.
+    pub mag_defense: f32,
+    pub mag_absorption: f32,
     /// Its BR, column 76: the chance in percent that it blocks a hit.
     pub block: i32,
     /// Its HR and CHR, columns 77 and 78: what its own hits reckon with.
@@ -99,7 +104,20 @@ pub struct MonsterRef {
     pub critical: i32,
 }
 
+/// What a party monster's rarity has besides its class.
+pub const PARTY: u8 = 0x10;
+
 impl MonsterRef {
+    /// Whether it is one of those that come up where parties hunt.
+    pub(crate) fn is_party_monster(&self) -> bool {
+        self.rarity & 0xf0 == PARTY
+    }
+
+    /// Whether it is a unique monster, which the bosses of rarity 8 are not.
+    pub(crate) fn is_unique(&self) -> bool {
+        self.rarity & 0xf == 3
+    }
+
     /// This ordinary monster with `rarity`. That gives it more HP
     /// ([`hp_factor`]) and makes a champion (1) 1.5 times, a giant (4) 3 times
     /// and an elite (6) 1.7 times as large and as fast [F OpenVSRO, e404152d5].
@@ -170,6 +188,12 @@ pub struct AttackSkill {
     /// Whether it hits against the magical defence: its `'att'` kind has 8
     /// [F OpenVSRO, e404152d5].
     pub magical: bool,
+    /// Whether a 'dru' grows its damage: its `'att'` kind has 1 for near or 2
+    /// for far [F OpenVSRO, e404152d5].
+    pub dru: bool,
+    /// The share of an imbue's damage that each of its hits carries, in percent
+    /// (`'att'`, fifth); 0 for a skill that carries none.
+    pub imbued: u16,
     /// The masteries whose higher level grows its attack, if it carries
     /// 'MAAT' ([`crate::values::growth`]).
     pub masteries: Option<(u32, u32)>,
@@ -387,6 +411,13 @@ impl RefData {
         Some(self.row(ref_id)?.code_name().as_str())
     }
 
+    /// Whether the monster `ref_id` belongs to a quest, by its name. Of the
+    /// user's monsters with a nest these are the ones of TypeID4 4.
+    pub fn is_quest_monster(&self, ref_id: u32) -> bool {
+        let name = self.code_name(ref_id);
+        name.is_some_and(|name| name.contains("_QT_"))
+    }
+
     /// The country of characterdata row `ref_id`: 0 China, 1 Europe.
     pub fn country(&self, ref_id: u32) -> Option<u8> {
         self.row(ref_id)?.country()?.try_into().ok()
@@ -515,15 +546,21 @@ impl RefData {
         attack(i32::try_from(id).ok()?, row, reach)
     }
 
-    /// What the monster model `ref_id` attacks with: its own skills that are
-    /// attacks, but for those it casts when it appears or dies, in the order
-    /// of its row.
-    pub fn monster_attacks(&self, ref_id: u32) -> Vec<AttackSkill> {
+    /// What a monster of model `ref_id` and of `class`, the low four bits of its
+    /// rarity, attacks with: its own skills that are attacks, in the order of its
+    /// row, but for those it casts when it appears or dies and those for other
+    /// classes. `'mscc'` has a bit for each class that may use the skill
+    /// [F OpenVSRO, e404152d5].
+    pub fn monster_attacks(&self, ref_id: u32, class: u8) -> Vec<AttackSkill> {
         let own = self.row(ref_id).into_iter();
         let own = own.flat_map(|row| row.default_skills());
         let chosen = |id: &u32| {
             let row = self.skill(*id);
-            row.is_some_and(|row| !matches!(row.ai_type(), b'S' | b'D'))
+            row.is_some_and(|row| {
+                let classes = row.param_after("mscc");
+                !matches!(row.ai_type(), b'S' | b'D')
+                    && classes.is_none_or(|classes| (classes >> class) & 1 == 1)
+            })
         };
         let own = own.filter(chosen);
         own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()))
@@ -622,9 +659,12 @@ impl RefData {
         Ok(())
     }
 
-    /// What the tables of [`NEST_FILES`], in that order, say of those rows.
+    /// What the tables of [`NEST_FILES`], in that order, say of those rows. The
+    /// rows of the monsters come before ([`RefData::add_characters`]).
     pub fn add_nests(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
-        nest::describe(&mut self.nests, tables)
+        let monsters = &self.monsters;
+        let unique = |id| monsters.get(&id).is_some_and(MonsterRef::is_unique);
+        nest::describe(&mut self.nests, tables, unique)
     }
 
     /// What monsters drop, from the exported tables: `text` gives the text of a
@@ -724,6 +764,8 @@ fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
         defense: row.physical_defence().map_or(0.0, |v| v as f32),
         absorption: row.physical_absorption().map_or(0.0, |v| v as f32),
         parry: row.parry_ratio().map_or(0.0, |v| v as f32),
+        mag_defense: row.magical_defence() as f32,
+        mag_absorption: row.magical_absorption() as f32,
         block: row
             .block_ratio()
             .and_then(|v| i32::try_from(v).ok())
@@ -791,6 +833,10 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         adds: attack_adds(row),
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
         magical: row.param_after("att").is_some_and(|kind| kind & 8 != 0),
+        dru: row.param_after("att").is_some_and(|kind| kind & 3 != 0),
+        imbued: row
+            .param_arg("att", 4)
+            .map_or(0, |share| u16::try_from(share).unwrap_or(0)),
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
         weight: row.ai_attack_chance(),
@@ -926,8 +972,8 @@ mod tests {
     }
 
     /// The sword strikes with the skill that names its type, for that skill's
-    /// duration, hits and share, as the rows above say; both basic attacks
-    /// are of kind 5, which can be critical.
+    /// duration, hits and shares, as the rows above say; both basic attacks
+    /// are of kind 5, which can be critical and which a 'dru' grows.
     #[test]
     fn a_weapons_basic_attack_comes_from_its_rows() {
         let data = armoury();
@@ -941,6 +987,8 @@ mod tests {
             hits: 2,
             percent: 60,
             critical: true,
+            dru: true,
+            imbued: 60,
             reach: 6.0,
             ..AttackSkill::default()
         };
@@ -954,6 +1002,8 @@ mod tests {
             hits: 1,
             percent: 150,
             critical: true,
+            dru: true,
+            imbued: 150,
             ..AttackSkill::default()
         };
         assert_eq!(
@@ -1009,6 +1059,8 @@ mod tests {
             percent: 143,
             adds: (15.0, 18.0),
             critical: true,
+            dru: true,
+            imbued: 143,
             masteries: Some((257, 0)),
             reach: 6.0,
             ..AttackSkill::default()

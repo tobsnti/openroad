@@ -46,14 +46,13 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, LayoutNode};
 
-use crate::assets::resinfo::interface_text::{
-    Element, InterfaceText, InterfaceTextAsset, Properties, Section, Value,
-};
-use crate::plugins::hud::game_window::abs_node;
-use crate::plugins::hud::scale::text_px;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::loader::InterfaceTextAsset;
+use crate::node::{abs_node, text_px};
+use crate::properties::Properties;
+use crate::strings::UiStrings;
 
 /// Registers the layout cache and the systems that finish art-size-dependent
 /// controls (atlas cut-outs and frames) once their images have loaded.
@@ -269,7 +268,7 @@ fn rect_of(node: &LayoutNode) -> (f32, f32, f32, f32) {
 pub fn spawn_controls<'a>(
     commands: &mut Commands,
     asset_server: &AssetServer,
-    strings: &ClientUiStrings,
+    strings: &dyn UiStrings,
     font: &TextFont,
     controls: impl DoubleEndedIterator<Item = &'a Element>,
     parent: Entity,
@@ -294,7 +293,7 @@ pub fn spawn_controls<'a>(
 fn spawn_control(
     commands: &mut Commands,
     asset_server: &AssetServer,
-    strings: &ClientUiStrings,
+    strings: &dyn UiStrings,
     font: &TextFont,
     element: &Element,
     parent: Entity,
@@ -739,8 +738,8 @@ mod test {
         ))
         .init_asset::<Image>();
         let text = fixture();
-        let strings =
-            ClientUiStrings::from_tsv("1\tUIIT_STT_SKILLPOINT\t\t\t\t\t\t\t\tSkill point\n");
+        let strings: HashMap<String, String> =
+            HashMap::from([("UIIT_STT_SKILLPOINT".into(), "Skill point".into())]);
         let parent = app.world_mut().spawn(Node::default()).id();
 
         let world = app.world_mut();

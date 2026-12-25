@@ -29,7 +29,7 @@ fn a_blow_that_kills_may_cost_a_stack_of_the_bag() {
         panic!("two came in");
     };
     let mob = world.monsters().next().unwrap().0;
-    let bite = world.refdata().monster_attacks(1933)[0];
+    let bite = world.refdata().monster_attacks(1933, 0)[0];
     let mut told = Vec::new();
     for _ in 0..200 {
         let player = world.player_mut(hero).unwrap();

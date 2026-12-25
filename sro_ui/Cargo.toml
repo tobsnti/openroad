@@ -1,0 +1,16 @@
+[package]
+name = "sro_ui"
+version.workspace = true
+publish = false
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The game's windows on Bevy UI, built from the layout tree of sro_layout."
+license.workspace = true
+
+[dependencies]
+bevy = { workspace = true }
+sro_layout = { path = "../sro_layout" }
+sro_textdata = { path = "../sro_textdata" }
+thiserror = { workspace = true }
