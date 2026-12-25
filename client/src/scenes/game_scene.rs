@@ -210,11 +210,12 @@ fn spawn_selected_player(
     joining: Option<Res<JoiningCharacter>>,
     char_data: Res<ClientCharacterData>,
     item_data: Res<ClientItemData>,
-    rare_effects: Res<ClientRareEffects>,
+    tables: Res<Tables>,
     config: Res<PlayerConfig>,
     origin: Res<WorldOrigin>,
     mut tree_race: ResMut<crate::plugins::hud::skill_window::model::SkillTreeRace>,
 ) {
+    let rare_effects = &tables.rare_effects;
     // Spawn on the world's start point (jangan), where the terrain and the
     // follow camera live. This is the fallback position;
     // `apply_pending_character_data` repositions the player to the server-given
@@ -1175,8 +1176,6 @@ fn on_group_spawn(
     entities: Res<NetworkEntities>,
     char_data: Res<ClientCharacterData>,
     item_data: Res<ClientItemData>,
-    rare_effects: Res<ClientRareEffects>,
-    names: Res<ClientTextNames>,
     ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
@@ -1184,6 +1183,8 @@ fn on_group_spawn(
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
+    let names = &tables.text_names;
+    let rare_effects = &tables.rare_effects;
     let teleport = &tables.teleport;
     for packet in packets.read() {
         let Some((spawning, count, raw)) = group.read(packet) else {
@@ -1247,8 +1248,6 @@ fn on_single_spawn(
     entities: Res<NetworkEntities>,
     char_data: Res<ClientCharacterData>,
     item_data: Res<ClientItemData>,
-    rare_effects: Res<ClientRareEffects>,
-    names: Res<ClientTextNames>,
     ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
@@ -1256,6 +1255,8 @@ fn on_single_spawn(
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
+    let names = &tables.text_names;
+    let rare_effects = &tables.rare_effects;
     let teleport = &tables.teleport;
     for msg in despawns.read() {
         if Some(msg.unique_id) == local.unique_id {

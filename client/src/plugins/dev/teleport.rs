@@ -158,8 +158,8 @@ fn teleport_window(
     mut terrain: Query<&mut Transform, (With<Terrain>, Without<Player>)>,
     mut commands: ResMut<PlayerCommands>,
     tables: Res<Tables>,
-    names: Res<ClientTextNames>,
 ) {
+    let names = &tables.text_names;
     let teleports = &tables.optional_teleports;
     let Ok(ctx) = contexts.ctx_mut() else {
         return;

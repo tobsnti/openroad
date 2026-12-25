@@ -151,7 +151,6 @@ pub struct WmFollowLabel;
 pub fn sync_world_map_window(
     state: Res<WorldMapState>,
     existing: Query<Entity, With<WmWindowRoot>>,
-    names: Res<ClientTextNames>,
     ui_strings: Res<ClientUiStrings>,
     tables: Res<Tables>,
     markers: Res<MapMarkers>,
@@ -161,6 +160,7 @@ pub fn sync_world_map_window(
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let names = &tables.text_names;
     let worldmap = &tables.world_map;
     let zone_names = &tables.zone_names;
     if !state.is_changed() && !markers.is_changed() {

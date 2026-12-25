@@ -39,7 +39,6 @@ use super::HudPlugin;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::dof::DofAsset;
 use crate::assets::resinfo::interface_text::{InterfaceText, InterfaceTextAsset};
-use crate::assets::resinfo::item_rare::ItemRareTable;
 use crate::assets::textdata::Textdata;
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
@@ -109,7 +108,6 @@ pub(super) fn hud_app() -> App {
         .init_asset::<DofAsset>()
         .init_asset::<SroResource>()
         .init_asset::<Textdata>()
-        .init_asset::<ItemRareTable>()
         .init_asset::<InterfaceTextAsset>()
         // InputDispatchPlugin
         .init_resource::<InputFocus>()

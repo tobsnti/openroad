@@ -30,7 +30,7 @@ use packets::agent::pet::{
 
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientLevelData};
+use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientLevelData, Tables};
 
 /// HGP is stored per-10,000. Re-exported from `packets` rather than declared
 /// here: this used to be a second copy of the same 10,000 that the packet crate
@@ -253,9 +253,10 @@ fn apply_pet_exp_gain(level: u8, exp: u64, delta: i64, level_data: &ClientLevelD
 /// available.
 pub fn on_pet_update(
     mut reader: MessageReader<PetUpdate>,
-    level_data: Res<ClientLevelData>,
+    tables: Res<Tables>,
     mut state: ResMut<CosState>,
 ) {
+    let level_data = &tables.level_data;
     for msg in reader.read() {
         if msg.update_type == PET_UPDATE_UNSUMMONED {
             state.remove(msg.unique_id);

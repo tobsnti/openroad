@@ -28,9 +28,7 @@ use crate::plugins::net::entities::{
     DisplayName, EntityVitals, NetworkEntities, RemoteEntity, RemoteMovement,
 };
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{
-    ClientCharacterData, ClientItemData, ClientTextNames, ClientUiStrings,
-};
+use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientUiStrings, Tables};
 use crate::scenes::{in_playable_world, SceneState};
 use packets::agent::pet::{CosKind, PetUpdatePayload};
 
@@ -438,7 +436,7 @@ fn respawn_grown_cos(
     mut reader: MessageReader<PetUpdate>,
     asset_server: Res<AssetServer>,
     char_data: Res<ClientCharacterData>,
-    names: Option<Res<ClientTextNames>>,
+    tables: Option<Res<Tables>>,
     index: Res<NetworkEntities>,
     list: Res<ActiveCosList>,
     ui_strings: Option<Res<ClientUiStrings>>,
@@ -452,6 +450,7 @@ fn respawn_grown_cos(
     riders: Query<(Entity, &RiderOf)>,
     mut commands: Commands,
 ) {
+    let names = tables.as_deref().map(|t| &t.text_names);
     for update in reader.read() {
         let PetUpdatePayload::ModelChanged { new_ref_obj_id } = &update.payload else {
             continue;

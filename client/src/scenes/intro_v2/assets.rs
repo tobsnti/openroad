@@ -68,10 +68,6 @@ pub struct IntroV2Assets {
     // character_data
     #[asset(path = "media://server_dep/silkroad/textdata/characterdata.txt")]
     pub character_data: Handle<Textdata>,
-    // gates the loading state on leveldata.txt so the exp percentage in the
-    // character info box never races the textdata parse
-    #[asset(path = "media://server_dep/silkroad/textdata/leveldata.txt")]
-    pub level_data: Handle<Textdata>,
 
     // Server List
     #[asset(path = "media://interface/outer/server_window.ddj")]

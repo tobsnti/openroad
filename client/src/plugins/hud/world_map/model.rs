@@ -236,9 +236,9 @@ pub fn sync_quest_markers(
     named: Query<&DisplayName>,
     tables: Res<Tables>,
     characters: Res<ClientCharacterData>,
-    text_names: Res<ClientTextNames>,
     mut markers: ResMut<MapMarkers>,
 ) {
+    let text_names = &tables.text_names;
     let positions = &tables.npc_pos;
     let Some(marks) = marks else {
         return;
@@ -339,13 +339,10 @@ pub fn static_location_markers(
 /// Publish the static markers once the teleporter table has loaded. Runs on
 /// change rather than once, because textdata arrives asynchronously and the
 /// resource is empty until it does.
-pub fn publish_static_location_markers(
-    tables: Res<Tables>,
-    names: Res<ClientTextNames>,
-    mut markers: ResMut<MapMarkers>,
-) {
+pub fn publish_static_location_markers(tables: Res<Tables>, mut markers: ResMut<MapMarkers>) {
+    let names = &tables.text_names;
     let teleport = &tables.teleport;
-    if !tables.is_changed() && !names.is_changed() {
+    if !tables.is_changed() && !tables.is_changed() {
         return;
     }
     let Some(table) = teleport.table() else {
@@ -593,7 +590,6 @@ mod test {
             .init_resource::<NetworkEntities>()
             .init_resource::<Tables>()
             .init_resource::<ClientCharacterData>()
-            .init_resource::<ClientTextNames>()
             .add_systems(
                 Update,
                 (on_quest_mark_add, on_quest_mark_remove, sync_quest_markers).chain(),
@@ -666,23 +662,23 @@ mod test {
                     ))
                     .unwrap(),
                 ),
+                text_names: ClientTextNames::from_table(TextdataNames(
+                    [
+                        (
+                            "SN_NPC_CH_SMITH".to_string(),
+                            "Blacksmith Chulsan".to_string(),
+                        ),
+                        (
+                            "SN_NPC_CH_POTION".to_string(),
+                            "Herbalist Yangyun".to_string(),
+                        ),
+                    ]
+                    .into_iter()
+                    .collect(),
+                )),
                 ..Default::default()
             })
             .insert_resource(char_data_for_chain())
-            .insert_resource(ClientTextNames::from_table(TextdataNames(
-                [
-                    (
-                        "SN_NPC_CH_SMITH".to_string(),
-                        "Blacksmith Chulsan".to_string(),
-                    ),
-                    (
-                        "SN_NPC_CH_POTION".to_string(),
-                        "Herbalist Yangyun".to_string(),
-                    ),
-                ]
-                .into_iter()
-                .collect(),
-            )))
             .add_systems(Update, sync_quest_markers);
 
         // mark 1's target is spawned and the server called it something else

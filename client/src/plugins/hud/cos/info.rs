@@ -44,7 +44,7 @@ use crate::plugins::hud::cos::state::{Cos, CosState};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
-use crate::plugins::textdata::{ClientCharacterData, ClientLevelData, ClientUiStrings};
+use crate::plugins::textdata::{ClientCharacterData, ClientLevelData, ClientUiStrings, Tables};
 
 // --- Colours, straight off each block's FontColor ----------------------------
 
@@ -500,7 +500,7 @@ pub fn build_info_page(
 pub fn apply_cos_info(
     state: Res<CosState>,
     char_data: Res<ClientCharacterData>,
-    level_data: Res<ClientLevelData>,
+    tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     list: Res<ActiveCosList>,
     index: Res<NetworkEntities>,
@@ -543,6 +543,7 @@ pub fn apply_cos_info(
         ),
     >,
 ) {
+    let level_data = &tables.level_data;
     let cos = state.active_pet();
     // Live HP over the growth stage's own characterdata maximum, with the
     // summon-time seed as the fallback while the entity has not spawned.

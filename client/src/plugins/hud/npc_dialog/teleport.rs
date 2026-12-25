@@ -48,7 +48,7 @@ use crate::plugins::hud::npc_dialog::ui::DialogClosing;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::entities::{CharacterRef, NetworkId};
-use crate::plugins::textdata::{ClientTextNames, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// `ifteleportboard.txt` ids 1 and 3: the board's title is
@@ -166,13 +166,13 @@ pub fn sync_teleport_window(
     existing: Query<Entity, With<TeleportWindowRoot>>,
     npcs: Query<(&CharacterRef, &NetworkId)>,
     tables: Res<Tables>,
-    names: Res<ClientTextNames>,
     ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let names = &tables.text_names;
     let teleport = &tables.teleport;
     if !state.is_changed() {
         return;

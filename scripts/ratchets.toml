@@ -199,7 +199,7 @@ gruppe = "daten"
 glob = "client/src/plugins/textdata.rs"
 regex = 'init_resource::<Client\w+>'
 bis_testmodul = true
-grenze = 9
+grenze = 5
 ziel = 0
 herkunft = "A3 §4 (31 Huellen); C-BESCHLUSS L-3; PLAN M1.13"
 pflanze = { datei = "client/src/plugins/textdata.rs", zeile = "app.init_resource::<ClientX>();" }

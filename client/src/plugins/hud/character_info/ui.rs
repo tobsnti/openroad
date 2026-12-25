@@ -36,7 +36,7 @@ use crate::plugins::hud::window_positions::PersistedWindow;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{ClientLevelData, ClientUiStrings};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (content space = resinfo window space - (12, 36)) -----
@@ -768,7 +768,7 @@ pub fn refresh_character_info(
     stats: Res<PlayerStats>,
     vitals: Res<PlayerVitals>,
     progress: Res<PlayerProgress>,
-    level_data: Res<ClientLevelData>,
+    tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     asset_server: Res<AssetServer>,
     player: Query<&CharacterInfo, With<Player>>,
@@ -781,6 +781,7 @@ pub fn refresh_character_info(
     >,
     mut commands: Commands,
 ) {
+    let level_data = &tables.level_data;
     let sheet = stats.sheet.as_ref();
     let job = player.single().ok().and_then(|info| info.job.as_ref());
 

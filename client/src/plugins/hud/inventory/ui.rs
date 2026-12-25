@@ -1972,11 +1972,12 @@ pub fn on_slot_press(
     ghosts: Query<Entity, With<DragGhost>>,
     out: NetOut,
     store: Res<crate::plugins::hud::store::model::StoreState>,
-    names: Res<crate::plugins::textdata::ClientTextNames>,
+    tables: Res<Tables>,
     mut modes: ArmedModes,
     mut item_uses: MessageWriter<crate::plugins::hud::underbar::cast::UseItemRequest>,
     mut commands: Commands,
 ) {
+    let names = &tables.text_names;
     press.propagate(false);
     let Some(slot) = wire_slot_of(press.entity, &grid, &equip, &state) else {
         return;

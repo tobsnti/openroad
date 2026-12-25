@@ -76,7 +76,7 @@ use crate::plugins::hud::stall::model::StallState;
 use crate::plugins::hud::stall::ui::{StallSlot, StallWindowRoot};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientTextNames, ClientUiStrings};
+use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// What the box is about: a bag slot going up for sale (`0x70BA` type 2) or a
@@ -193,12 +193,13 @@ pub fn stock_drop_on_stall(
     stall_roots: Query<&Hovered, With<StallWindowRoot>>,
     inventories: Query<&Inventory, With<Player>>,
     item_data: Res<ClientItemData>,
-    names: Res<ClientTextNames>,
+    tables: Res<Tables>,
     ghosts: Query<Entity, With<crate::plugins::hud::inventory::ui::DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
     mut modal: ResMut<StockModal>,
     mut commands: Commands,
 ) {
+    let names = &tables.text_names;
     if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
         return;
     }

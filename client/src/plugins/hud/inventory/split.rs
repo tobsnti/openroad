@@ -54,7 +54,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientTextNames, ClientUiStrings};
+use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// The open split prompt, or `None`. One at a time, like every other msgbox.
@@ -142,8 +142,8 @@ pub fn open_split_prompt(world: &mut World, slot: u8) -> bool {
         .and_then(|row| row.name_key())
         .and_then(|key| {
             world
-                .get_resource::<ClientTextNames>()
-                .and_then(|names| names.name(key))
+                .get_resource::<Tables>()
+                .and_then(|tables| tables.text_names.name(key))
         })
         .map(str::to_string)
         .unwrap_or_default();

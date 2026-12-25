@@ -37,7 +37,7 @@ use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::skills::cast::CastRequest;
 use crate::plugins::system_window::{spawn_system_window, SystemWindow};
-use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientSkillData};
+use crate::plugins::textdata::{ClientItemData, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (resinfo/ifunderbar.txt, window space) ----------------
@@ -646,12 +646,13 @@ pub fn on_slot_drag_start(
     cells: Query<&UbSlotCell>,
     mut quickslots: ResMut<QuickSlots>,
     mut skill_drag: ResMut<SkillDrag>,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     ghosts: Query<Entity, With<DragGhost>>,
     cam_query: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let skill_data = &tables.skill_data;
     drag_start.propagate(false);
     if drag_start.button != PointerButton::Primary || skill_drag.skill.is_some() {
         return;
@@ -930,13 +931,13 @@ fn on_option_button(
 pub fn underbar_needs_refresh(
     quickslots: Res<QuickSlots>,
     progress: Res<PlayerProgress>,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     item_data: Res<ClientItemData>,
     fresh: Query<(), Added<UnderbarRoot>>,
 ) -> bool {
     quickslots.is_changed()
         || progress.is_changed()
-        || skill_data.is_changed()
+        || tables.is_changed()
         || item_data.is_changed()
         || !fresh.is_empty()
 }
@@ -947,9 +948,8 @@ pub fn underbar_needs_refresh(
 pub fn refresh_underbar(
     quickslots: Res<QuickSlots>,
     progress: Res<PlayerProgress>,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     item_data: Res<ClientItemData>,
-    level_data: Res<ClientLevelData>,
     asset_server: Res<AssetServer>,
     cells: Query<(&UbSlotCell, &Children)>,
     special_cells: Query<&Children, With<UbSpecialSlotCell>>,
@@ -981,6 +981,8 @@ pub fn refresh_underbar(
         ),
     >,
 ) {
+    let level_data = &tables.level_data;
+    let skill_data = &tables.skill_data;
     let icon_of = |action: &SlotAction| match action {
         SlotAction::Skill { ref_id } => skill_data
             .get(&(*ref_id as i32))

@@ -64,7 +64,7 @@ use crate::plugins::hud::art::art_path;
 use crate::plugins::hud::game_window::{self, abs_node, GameWindowStyle};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::{
-    ClientItemData, ClientItemIndex, ClientShops, ClientTextNames, ClientUiStrings, Tables,
+    ClientItemData, ClientItemIndex, ClientShops, ClientUiStrings, Tables,
 };
 
 /// Authored screen origin of this window's content: the menu column's corner
@@ -205,13 +205,13 @@ pub fn sync_mall_shop_window(
     tables: Res<Tables>,
     item_index: Res<ClientItemIndex>,
     item_data: Res<ClientItemData>,
-    names: Res<ClientTextNames>,
     ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let names = &tables.text_names;
     let shops = &tables.shops;
     let menu = &tables.mall_menu;
     if !state.is_changed() {

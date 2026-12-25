@@ -168,11 +168,11 @@ pub fn refresh_collection_window(
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     ui_strings: Res<ClientUiStrings>,
-    names: Res<ClientTextNames>,
     tables: Res<Tables>,
     state: Res<CollectionWindowState>,
     boards: Query<Entity, With<CollectionBoard>>,
 ) {
+    let names = &tables.text_names;
     let book = &tables.collection_book;
     if !state.is_changed() && !tables.is_changed() {
         return;

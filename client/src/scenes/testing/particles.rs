@@ -25,7 +25,7 @@ use crate::plugins::dynamic_resource_loader::{
 };
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::map::objects::{SroBindPoses, SroMeshes};
-use crate::plugins::textdata::ClientRareEffects;
+use crate::plugins::textdata::{ClientRareEffects, Tables};
 use crate::scenes::testing::equipments::{ARMOR_PIECES, RACES};
 use crate::scenes::SceneState;
 use crate::util::mesh::needs_winding_reversal;
@@ -157,8 +157,9 @@ fn character_spawner_window(
     mut spawner: ResMut<CharacterSpawner>,
     libraries: Query<(Entity, &SpawnedFromResource, &AnimationLibrary)>,
     mut players: Query<&mut AnimationPlayer>,
-    rare_effects: Res<ClientRareEffects>,
+    tables: Res<Tables>,
 ) {
+    let rare_effects = &tables.rare_effects;
     let Ok(ctx) = contexts.ctx_mut() else { return };
 
     // animation library of the spawned character's body wrapper; appears

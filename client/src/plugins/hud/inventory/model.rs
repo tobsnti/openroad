@@ -34,9 +34,7 @@ use crate::plugins::net::inventory::{stack_count, Inventory, AMMO_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_INVENTORY;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{
-    item_name, ClientItemData, ClientRareEffects, ClientTextNames, ClientUiStrings,
-};
+use crate::plugins::textdata::{item_name, ClientItemData, ClientUiStrings, Tables};
 use crate::util::commands_ext::CommandsExt;
 
 #[derive(Resource, Default)]
@@ -264,12 +262,13 @@ pub fn on_inventory_operation_response(
     mut reader: MessageReader<InventoryOperationResponse>,
     mut inventories: Query<&mut Inventory, With<Player>>,
     item_data: Res<ClientItemData>,
-    names: Res<ClientTextNames>,
+    tables: Res<Tables>,
     ui: Res<ClientUiStrings>,
     mut state: ResMut<InventoryState>,
     mut refusals: MessageWriter<Refusal>,
     mut log: ResMut<SystemMessageLog>,
 ) {
+    let names = &tables.text_names;
     for msg in reader.read() {
         match (&msg.operation, msg.error) {
             (
@@ -524,10 +523,11 @@ pub fn on_entity_equip(
     wrappers: Query<(), With<SkeletonBinding>>,
     pending: Query<(Entity, &PendingItemAttachment, &ChildOf)>,
     item_data: Res<ClientItemData>,
-    rare_effects: Res<ClientRareEffects>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let rare_effects = &tables.rare_effects;
     for msg in reader.read() {
         // 0x3038 is broadcast for everyone in range; resolve the local
         // player first, then nearby remote players by NetworkId.
@@ -766,7 +766,7 @@ mod test {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<SroResource>()
             .insert_resource(ClientItemData::from_data(items))
-            .init_resource::<ClientRareEffects>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .add_message::<EntityEquip>()
             .add_systems(Update, on_entity_equip);
         let other = app
@@ -982,7 +982,7 @@ mod test {
     fn bag_app() -> App {
         let mut app = App::new();
         app.init_resource::<ClientItemData>()
-            .init_resource::<ClientTextNames>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<ClientUiStrings>()
             .init_resource::<InventoryState>()
             .init_resource::<SystemMessageLog>()
@@ -1057,7 +1057,11 @@ mod test {
             let operation = InventoryOperationResult::pickup(&item, &items);
             pick_up(&mut app, operation.expect("the data fits the class"));
         }
-        app.insert_resource(items).insert_resource(names);
+        app.insert_resource(items)
+            .insert_resource(crate::plugins::textdata::Tables {
+                text_names: names,
+                ..Default::default()
+            });
         app.update();
 
         assert_eq!(

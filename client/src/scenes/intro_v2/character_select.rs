@@ -28,7 +28,7 @@ use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{
-    ClientCharacterData, ClientItemData, ClientLevelData, ClientUiStrings,
+    ClientCharacterData, ClientItemData, ClientLevelData, ClientUiStrings, Tables,
 };
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 use crate::plugins::ui_v2::widgets::{image_button, label};
@@ -946,13 +946,14 @@ pub fn spawn_selection_ui(
     selected: Res<SelectedCharacterV2>,
     info_query: Query<&CharacterInfoV2>,
     controls: Query<Entity, With<CharSelectControls>>,
-    level_data: Res<ClientLevelData>,
+    tables: Res<Tables>,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
     ui_strings: Res<ClientUiStrings>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let level_data = &tables.level_data;
     let Ok(info) = info_query.get(selected.0) else {
         return;
     };

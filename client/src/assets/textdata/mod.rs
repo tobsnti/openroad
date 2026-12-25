@@ -7,9 +7,6 @@ use thiserror::Error;
 
 use crate::assets::textdata::characterdata::CharacterData;
 use crate::assets::textdata::itemdata::ItemData;
-use crate::assets::textdata::leveldata::LevelData;
-use crate::assets::textdata::names::TextdataNames;
-use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::textdata::uisystem::UiSystemText;
 
 pub use sro_textdata::actionwnddata;
@@ -78,9 +75,6 @@ async fn read_sibling(
 pub enum Textdata {
     CharacterData(CharacterData),
     ItemData(ItemData),
-    LevelData(LevelData),
-    Names(TextdataNames),
-    SkillData(SkillData),
     UiSystem(UiSystemText),
 }
 
@@ -115,9 +109,6 @@ impl AssetLoader for TextdataLoader {
             .to_string();
         if !file_stem.starts_with("characterdata")
             && !file_stem.starts_with("itemdata")
-            && !file_stem.starts_with("leveldata")
-            && !file_stem.starts_with("textdata")
-            && !file_stem.starts_with("skilldata")
             && !file_stem.starts_with("textuisystem")
         {
             return Err(TextdataError::UnknownTextdata(format!(
@@ -173,73 +164,6 @@ impl AssetLoader for TextdataLoader {
         } else if file_stem.starts_with("textuisystem") {
             // single file: UIIT_* UI strings
             Ok(Textdata::UiSystem(UiSystemText::parse(&content)?))
-        } else if file_stem.starts_with("textdataname") {
-            // master file listing the name-table shards (textdata_object etc.)
-            let files = content
-                .lines()
-                .map(|l| l.to_lowercase())
-                .filter(|l| !l.trim().is_empty())
-                .collect::<Vec<_>>();
-
-            let mut data = HashMap::new();
-            for file in files {
-                let loaded = match load_context
-                    .load_builder()
-                    .load_untyped_value(format!("media://server_dep/silkroad/textdata/{}", file))
-                    .await
-                {
-                    Ok(loaded) => loaded,
-                    Err(e) => {
-                        warn!("textdataname: shard {file} missing or unreadable ({e}); skipping — entries from this file will be absent");
-                        continue;
-                    }
-                };
-                let Some(Textdata::Names(names)) = loaded.take::<Textdata>() else {
-                    warn!("textdataname: shard {file} did not decode as a name table; skipping");
-                    continue;
-                };
-                data.extend(names.0);
-            }
-            Ok(Textdata::Names(TextdataNames(data)))
-        } else if file_stem.starts_with("textdata_") {
-            Ok(Textdata::Names(TextdataNames::parse(&content)?))
-        } else if file_stem.starts_with("skilldata") {
-            if file_stem.ends_with("skilldata") {
-                // master file listing the actual data files
-                let files = content
-                    .lines()
-                    .map(|l| l.to_lowercase())
-                    .filter(|l| !l.trim().is_empty())
-                    .collect::<Vec<_>>();
-
-                let mut data = HashMap::new();
-                for file in files {
-                    let loaded = match load_context
-                        .load_builder()
-                        .load_untyped_value(format!(
-                            "media://server_dep/silkroad/textdata/{}",
-                            file
-                        ))
-                        .await
-                    {
-                        Ok(loaded) => loaded,
-                        Err(e) => {
-                            warn!("skilldata: shard {file} missing or unreadable ({e}); skipping — entries from this file will be absent");
-                            continue;
-                        }
-                    };
-                    let Some(Textdata::SkillData(skill_data)) = loaded.take::<Textdata>() else {
-                        warn!("skilldata: shard {file} did not decode as skill data; skipping");
-                        continue;
-                    };
-                    data.extend(skill_data.0);
-                }
-                Ok(Textdata::SkillData(SkillData(data)))
-            } else {
-                Ok(Textdata::SkillData(SkillData::parse_shard(&content)?))
-            }
-        } else if file_stem.starts_with("leveldata") {
-            Ok(Textdata::LevelData(LevelData::parse(&content)?))
         } else {
             if file_stem.ends_with("itemdata") {
                 // master file listing the actual data files

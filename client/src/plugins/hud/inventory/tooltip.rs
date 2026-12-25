@@ -165,7 +165,6 @@ pub fn refresh_tooltip(
     char_data: Res<ClientCharacterData>,
     cos_state: Res<CosState>,
     item_data: Res<ClientItemData>,
-    names: Res<ClientTextNames>,
     ui_strings: Res<ClientUiStrings>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
@@ -173,6 +172,7 @@ pub fn refresh_tooltip(
     mut visibilities: Query<&mut Visibility, With<InventoryTooltipRoot>>,
     mut commands: Commands,
 ) {
+    let names = &tables.text_names;
     let magic_options = &tables.magic_options;
     if !state.is_changed()
         && !hovered_storage.is_changed()
@@ -1067,7 +1067,6 @@ mod test {
         .init_resource::<ClientItemData>()
         .init_resource::<ClientCharacterData>()
         .init_resource::<CosState>()
-        .init_resource::<ClientTextNames>()
         .init_resource::<ClientUiStrings>()
         .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<PlayerProgress>()

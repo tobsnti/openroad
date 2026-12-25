@@ -165,8 +165,6 @@ impl Plugin for SroAssetStructsPlugin {
             .init_asset::<CharacterData>()
             .init_asset::<Textdata>()
             .init_asset_loader::<TextdataLoader>()
-            .init_asset::<crate::assets::resinfo::item_rare::ItemRareTable>()
-            .init_asset_loader::<crate::assets::resinfo::item_rare::ItemRareLoader>()
             .add_systems(Update, apply_pk2_face);
     }
 }
