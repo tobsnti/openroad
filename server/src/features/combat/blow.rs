@@ -119,9 +119,7 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
         ..
     } = blow;
     let monster = world.monster(by).expect("who strikes is there");
-    let row = world.refdata().monster(monster.ref_id);
-    let row = row.expect("a placed monster has its row");
-    let hitter = damage::monster_hitter(&row, &skill);
+    let hitter = damage::monster_hitter(&monster.data, &skill);
     let player = world.player(target).expect("it is there to be hit");
     let (guard, mut hp) = match world.mount(target) {
         Some(mount) => {
@@ -160,8 +158,9 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
 /// even if they dealt none [F OpenVSRO, e404152d5], and is in a fight; what it
 /// wears may lose a point, then its client, and no other, is told its HP
 /// (0x3057), or it dies (3 of 3) [V capture, peer vSRO], which costs it EXP
-/// ([`penalty`]). That it is told so before its death is [U]; both came in the
-/// same millisecond (3 of 3).
+/// ([`penalty`]) and is told to the modules ([`Registrar::on_death`]). That it
+/// is told of the EXP before its death is [U]; both came in the same
+/// millisecond (3 of 3).
 ///
 /// In the saddle it is in the fight too [U], but they cost the mount HP: without
 /// any left that is gone, and its rider on foot [F OpenVSRO, 3fd41c714].
@@ -185,6 +184,7 @@ fn hurt(world: &mut World, uid: u32, dealt: u32, counted: Hits) {
     if hp == 0 {
         penalty::lose(world, uid);
         death::kill(world, uid);
+        world.died(uid);
         return;
     }
     let bars = EntityBarsUpdate {

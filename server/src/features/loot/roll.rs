@@ -10,7 +10,7 @@ use sro_textdata::itemdata::ItemDataRow;
 
 use crate::drops::Kind;
 use crate::placed::Dropped;
-use crate::refdata::RefData;
+use crate::refdata::{MonsterRef, RefData};
 use crate::store::Item;
 use crate::world::World;
 
@@ -99,29 +99,37 @@ impl Share {
     }
 }
 
-/// What a monster of `ref_id` drops for a character whose highest level was
-/// `killer`. The bench may fix the chance of gold
+/// What `monster`, one of `ref_id`, drops for a character whose highest level
+/// was `killer`. The bench may fix the chance of gold
 /// (`BENCH_GOLD_DROP_PERMILLE`, bench contract); then one pile at that chance
 /// is all, so that a test kill drops at most one (lead, 2026-11-21).
-pub(super) fn roll(world: &mut World, ref_id: u32, killer: u8) -> Vec<Dropped> {
+pub(super) fn roll(
+    world: &mut World,
+    ref_id: u32,
+    monster: &MonsterRef,
+    killer: u8,
+) -> Vec<Dropped> {
     let mut chance = world.chance().fork();
     let fixed = world.gold_drop();
     let data = world.refdata();
     match fixed {
-        None => loot(data, chance, ref_id, killer),
+        None => loot(data, chance, ref_id, monster, killer),
         Some(permille) if chance.u16(0..1000) < permille => {
-            let monster = data.monster(ref_id);
-            let pile = monster.and_then(|monster| pile(data, &mut chance, monster.level, 1));
+            let pile = pile(data, &mut chance, monster.level, 1);
             pile.into_iter().collect()
         }
         Some(_) => Vec::new(),
     }
 }
 
-pub(super) fn loot(data: &RefData, chance: Rng, ref_id: u32, killer: u8) -> Vec<Dropped> {
-    let (Some(monster), Some(name)) = (data.monster(ref_id), data.code_name(ref_id)) else {
-        return Vec::new();
-    };
+pub(super) fn loot(
+    data: &RefData,
+    chance: Rng,
+    ref_id: u32,
+    monster: &MonsterRef,
+    killer: u8,
+) -> Vec<Dropped> {
+    let name = data.code_name(ref_id).unwrap_or_default();
     // A quest's own monsters drop nothing.
     if name.contains("_QT_") {
         return Vec::new();

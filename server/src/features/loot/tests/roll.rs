@@ -61,8 +61,9 @@ fn only(class: usize, chance: &str, classes: usize) -> String {
 /// How many of each item fell in `kills` for a killer of `level`, by its ref id.
 fn fallen(data: &RefData, kills: u64, level: u8) -> BTreeMap<u32, u32> {
     let mut fallen = BTreeMap::new();
+    let monster = data.monster(MOB).unwrap();
     for seed in 0..kills {
-        for what in loot(data, Rng::with_seed(seed), MOB, level) {
+        for what in loot(data, Rng::with_seed(seed), MOB, &monster, level) {
             *fallen.entry(what.ref_id()).or_default() += 1;
         }
     }
@@ -119,8 +120,9 @@ fn a_unique_drops_scrolls_and_equipment() {
     let equip = only(8, "0.0000001", 36);
     let tables = [CLASSES, ("refdropclasssel_equip.tsv", equip.as_str())];
     let data = data("MOB", "3", &tables);
+    let monster = data.monster(MOB).unwrap();
     let scrolls = |seed| {
-        let found = loot(&data, Rng::with_seed(seed), MOB, 20);
+        let found = loot(&data, Rng::with_seed(seed), MOB, &monster, 20);
         found.iter().filter(|what| what.ref_id() == 2198).count()
     };
     assert!((0..100).all(|seed| (10..=20).contains(&scrolls(seed))));

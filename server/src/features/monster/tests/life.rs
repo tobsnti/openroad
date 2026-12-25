@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 
 use crate::features::testing::empty_shard;
 use crate::features::testing::fight::arena;
-use crate::nest::Nest;
+use crate::nest::{Nest, Tactics};
 use crate::world::World;
 
 /// The steps from one monster of a nest to its next: its 8 to 12 s and up to a
@@ -79,4 +79,28 @@ fn a_hive_of_one_has_its_monster_in_any_of_its_nests() {
         assert!(DELAY.contains(&(back - 150)), "{back}");
     }
     assert!(places.len() > 1, "{places:?}");
+}
+
+/// A nest that has nothing but champions, which attack of themselves. Each
+/// Mangnyang comes up with twice the 54 HP and 1.5 times the speeds of its row,
+/// 8 and 22, as on the vSRO server (`packet_dump/0x3015.log:3`), and behaves as
+/// they do.
+#[test]
+fn a_champion_comes_up_with_numbers_of_its_own() {
+    let mut world = nests(1, |nest| {
+        let theirs = Tactics {
+            aggressive: true,
+            ..nest.tactics
+        };
+        nest.champions = Some((101, theirs));
+    });
+    for _ in 0..2 {
+        let (uid, champion) = world.monsters().next().unwrap();
+        let data = champion.data;
+        let shown = (data.rarity, champion.hp, data.walk_speed, data.run_speed);
+        assert_eq!(shown, (1, 108, 12.0, 33.0));
+        assert!(champion.tactics.aggressive);
+        die(&mut world, uid);
+        counts(&mut world, 150 + DELAY.end());
+    }
 }
