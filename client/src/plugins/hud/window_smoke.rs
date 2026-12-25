@@ -35,7 +35,7 @@ use super::quest_reward_confirm::QuestRewardConfirmState;
 use super::system_message::model::{
     SystemMessageClass, SystemMessageLine, SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP,
 };
-use super::system_message::ui::{Chrome, Lines, SystemMessageWindow};
+use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
 use super::HudPlugin;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::dof::DofAsset;
@@ -372,6 +372,12 @@ Rect=RECT,"10,15,316,252"
         .resource_mut::<Assets<InterfaceTextAsset>>()
         .insert(&handle, file.into())
         .expect("the handle is alive");
+    // Without the archive the load has failed already, and the window gave its file up.
+    let mut windows = app
+        .world_mut()
+        .query_filtered::<Entity, With<SystemMessageWindow>>();
+    let window = windows.single(app.world()).expect("one window");
+    app.world_mut().entity_mut(window).insert(LayoutPending);
 
     let push = |app: &mut App, text: &str| {
         app.world_mut()

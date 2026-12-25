@@ -529,7 +529,7 @@ pub(crate) fn spawn_game_pane(
         ));
 
         // The vanilla control is a CIFScrollManager; the row stack is taller
-        // than the viewport (9 rows of 24 in 101 px, i.e. 4.2 rows visible), so
+        // than the viewport (10 rows of 24 in 101 px, i.e. 4.2 rows visible), so
         // it clips *and* scrolls. The rows are laid out in flow rather than
         // absolutely on purpose: bevy derives the scrollable content size from
         // the in-flow children, so an absolutely positioned row stack reports a
@@ -1260,7 +1260,7 @@ mod test {
             ));
         }
         // Every row of both sections is reachable, not just the new pair.
-        for (section_rows, count) in [(NAME_VIEW_ROWS.len(), 6), (rows, 9)] {
+        for (section_rows, count) in [(NAME_VIEW_ROWS.len(), 6), (rows, 10)] {
             assert_eq!(section_rows, count);
             for index in 0..section_rows {
                 let offset = offset_revealing_row(index, section_rows, viewport_h);
@@ -1305,10 +1305,10 @@ mod test {
         assert_eq!(clamp_scroll(-WHEEL_STEP, rows, h), 0.0);
         assert_eq!(clamp_scroll(WHEEL_STEP, rows, h), ROW_H);
         assert_eq!(max_scroll(rows, h), rows as f32 * ROW_H - h);
-        // Five notches take the list from the top to the bottom of a 9-row
-        // stack (216 - 101 = 115 px, i.e. 4.8 rows).
+        // Six notches take the list from the top to the bottom of a 10-row
+        // stack (240 - 101 = 139 px, i.e. 5.8 rows).
         let mut offset = 0.0;
-        for _ in 0..5 {
+        for _ in 0..6 {
             offset = clamp_scroll(offset + WHEEL_STEP, rows, h);
         }
         assert_eq!(offset, max_scroll(rows, h));
