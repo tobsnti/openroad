@@ -47,7 +47,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
-use sro_layout::tree::{self, LayoutNode};
+use sro_layout::tree::{self, CtlKey, LayoutNode};
 
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, text_px};
@@ -130,6 +130,8 @@ pub fn control_by_id(section: &Section, id: i32) -> Option<&Element> {
 #[derive(Debug, Default)]
 pub struct LayoutEntities {
     pub by_name: HashMap<String, Entity>,
+    /// Unique within a window, also for `.2dt`, whose `ID`s repeat.
+    pub by_key: HashMap<CtlKey, Entity>,
     pub by_id: HashMap<i32, Entity>,
     /// The `Text` child of each control that has one, by control `ID` — what
     /// a window writes its live values into.
@@ -277,9 +279,10 @@ pub fn spawn_controls<'a>(
     let mut out = LayoutEntities::default();
     // first listed = topmost, and Bevy draws later siblings on top
     for element in controls.rev() {
-        let (entity, text) =
-            spawn_control(commands, asset_server, strings, font, element, parent, s);
+        let node = LayoutNode::from_element(element);
+        let (entity, text) = spawn_node(commands, asset_server, strings, font, &node, parent, s);
         out.by_name.insert(element.name.clone(), entity);
+        out.by_key.insert(node.key, entity);
         if let Some(Value::Integer(id)) = element.entries.get("ID") {
             out.by_id.insert(*id, entity);
             if let Some(text) = text {
@@ -290,26 +293,27 @@ pub fn spawn_controls<'a>(
     out
 }
 
-fn spawn_control(
+/// One control from its node: placed by its rect, painted by its art, with a
+/// text child for a label. Returns the control and its text child.
+pub(crate) fn spawn_node(
     commands: &mut Commands,
     asset_server: &AssetServer,
     strings: &dyn UiStrings,
     font: &TextFont,
-    element: &Element,
+    node: &LayoutNode,
     parent: Entity,
     s: f32,
 ) -> (Entity, Option<Entity>) {
-    let node = LayoutNode::from_element(element);
-    let rect = rect_of(&node);
+    let rect = rect_of(node);
     let art_sized = rect.2 == 0.0 || rect.3 == 0.0;
     let mut entity = commands.spawn((
-        Name::new(element.name.clone()),
+        Name::new(node.name.clone()),
         abs_node(rect, s),
         Pickable::IGNORE,
         ChildOf(parent),
     ));
 
-    let art = node_art(&node);
+    let art = node_art(node);
     // An art-less control is a label: it gets its text node even when the
     // data leaves `Text` empty, because that is the control a window fills
     // with a live value (a counter, a name).
