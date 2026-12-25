@@ -691,70 +691,10 @@ impl From<ItemUseRequest> for Bytes {
     }
 }
 
-/// 0xB04C error codes (non-exhaustive — always keep the raw `code`).
+/// 0xB04C error codes that the server names here; what the player reads for a
+/// code is the client's table (`error_text::ITEM_OPERATION`).
 pub const ITEM_USE_ERROR_REUSE_DELAY: u16 = 0x185B;
-/// ⚠️ **Label refuted.** A live server returned this for a COS scroll used by a
-/// living character (`docs/net-item-use-0x704c.md`), so the SPEC name is wrong
-/// and the real meaning is `[U]`. Kept under its historical name only so the
-/// number is not silently reused.
-pub const ITEM_USE_ERROR_CHARACTER_DEAD: u16 = 0x1889;
 pub const ITEM_USE_ERROR_ITEM_GONE: u16 = 0x1809;
-/// The COS behind this scroll cannot be summoned — it is dead, or the scroll's
-/// rental period has expired. **[V]**, observed live 2026-08-18: clicking a
-/// dead attack pet's scroll answered `02 a4 18`.
-pub const ITEM_USE_ERROR_COS_NOT_SUMMONABLE: u16 = 0x18A4;
-
-// --- Observed live, meaning UNKNOWN -----------------------------------------
-//
-// These are named only so the numbers are not silently reused and so a reader
-// can see what the capture actually contains. **None of them has a message**
-// (`item_use_error_message` returns `None`), and that is deliberate: the
-// code→string table is server-side and is *not* derivable from the client's
-// archive. `textuisystem.txt` does carry the neighbouring COS strings, but the
-// two codes we can anchor sit 73 apart while their keys are 109 entries apart,
-// so the ordering hypothesis is refuted. Guessing here would put words in the
-// server's mouth.
-
-/// **`[U]`** — by far the most common refusal in `packet_dump/0xb04c.log`
-/// (7 of 11 errors). Every occurrence is a COS summon on a scroll whose pet was
-/// unsummoned moments earlier, and it persists for 13+ minutes, which rules out
-/// a cooldown. See the timeline in `docs/net-item-use-0x704c.md`.
-pub const ITEM_USE_ERROR_COS_UNKNOWN_18A5: u16 = 0x18A5;
-/// **`[U]`** — observed 3× in the capture, always on a *rentable* COS scroll
-/// (`(3,2,1,2)`). Note the value is not in the `0x18xx` family the other
-/// item-use errors share.
-pub const ITEM_USE_ERROR_UNKNOWN_0003: u16 = 0x0003;
-/// **`[U]`** — observed once, 2026-08-18.
-pub const ITEM_USE_ERROR_UNKNOWN_1849: u16 = 0x1849;
-
-/// The textdata key describing an item-use rejection, or `None` when we have no
-/// evidence for that code.
-///
-/// Returns a **key**, not English: the wording then comes from the user's own
-/// `textuisystem.txt` in their own language, the same way every other
-/// server-driven message is rendered.
-///
-/// Deliberately sparse. Of the seven codes named above only two have a message
-/// we can defend — one from a live capture, one from the client's own reuse
-/// gate — and `0x1889`'s documented label is already **refuted** by a capture.
-///
-/// An unmapped code is **not** silent to the player: the caller
-/// (`hud::underbar::cast::log_item_use_response`) falls back to a neutral line
-/// quoting the raw hex. Showing the number is honest; inventing a sentence for
-/// it is not.
-pub fn item_use_error_message(code: u16) -> Option<&'static str> {
-    match code {
-        // "Cannot summon because the period of summon item has expired, or pet
-        // of the summon item is dead." — textuisystem.txt. Matches the observed
-        // cause exactly (a dead pet's scroll). [V]
-        ITEM_USE_ERROR_COS_NOT_SUMMONABLE => Some("UIIT_MSG_COS_STATE_IS_NOT_SUMMONABLE"),
-        // "Still have time to reuse the item." The client gates reuse locally
-        // too, so the meaning is not in doubt even though the code itself is
-        // spec-derived. [U]
-        ITEM_USE_ERROR_REUSE_DELAY => Some("UIIT_MSG_STRGERR_WAIT_FOR_REUSE_DELAY"),
-        _ => None,
-    }
-}
 
 /// 0x305C — an entity used an item, and whoever sees it is shown the item's
 /// effect: the entity and the item's itemdata row. The vSRO server sends it
@@ -1908,61 +1848,6 @@ mod tests {
             ItemUseRequest::try_from(Bytes::from_static(&[13, 0, 0, 1, 0, 0, 0, 2])).unwrap(),
             ItemUseRequest::WithTarget { .. }
         ));
-    }
-
-    /// The table maps only what we can defend. A plausible-looking sentence
-    /// attached to the wrong code is worse than a raw hex value — `0x1889`'s
-    /// documented label was already refuted by a capture, which is exactly why
-    /// it stays unmapped.
-    #[test]
-    fn item_use_errors_map_only_what_is_evidenced() {
-        assert_eq!(
-            item_use_error_message(ITEM_USE_ERROR_COS_NOT_SUMMONABLE),
-            Some("UIIT_MSG_COS_STATE_IS_NOT_SUMMONABLE"),
-            "observed live for a dead pet's scroll",
-        );
-        assert_eq!(
-            item_use_error_message(ITEM_USE_ERROR_REUSE_DELAY),
-            Some("UIIT_MSG_STRGERR_WAIT_FOR_REUSE_DELAY"),
-        );
-        // Refuted label, and a code we have no reading for: both stay silent
-        // so the caller falls back to logging the raw code.
-        assert_eq!(item_use_error_message(ITEM_USE_ERROR_CHARACTER_DEAD), None);
-        assert_eq!(item_use_error_message(ITEM_USE_ERROR_ITEM_GONE), None);
-        assert_eq!(item_use_error_message(0xFFFF), None);
-        // The observed code, spelled out: `02 a4 18` on the wire.
-        assert_eq!(ITEM_USE_ERROR_COS_NOT_SUMMONABLE, 0x18A4);
-    }
-
-    /// The three codes seen live with no known meaning are named but **not**
-    /// given a message. Naming them stops the numbers being reused; mapping
-    /// them would be inventing the server's words.
-    ///
-    /// `0x18A5` is the one to watch: it is 7 of the 11 refusals in the capture
-    /// and it sits one past `COS_NOT_SUMMONABLE`, which makes a COS meaning
-    /// tempting — and unevidenced. The code→string table is server-side.
-    #[test]
-    fn codes_observed_without_a_reading_stay_unmapped() {
-        for code in [
-            ITEM_USE_ERROR_COS_UNKNOWN_18A5,
-            ITEM_USE_ERROR_UNKNOWN_0003,
-            ITEM_USE_ERROR_UNKNOWN_1849,
-        ] {
-            assert_eq!(
-                item_use_error_message(code),
-                None,
-                "{code:#06x} has no evidenced meaning and must not be given one",
-            );
-        }
-        // pinned as the capture spells them
-        assert_eq!(ITEM_USE_ERROR_COS_UNKNOWN_18A5, 0x18A5);
-        assert_eq!(ITEM_USE_ERROR_UNKNOWN_0003, 0x0003);
-        assert_eq!(ITEM_USE_ERROR_UNKNOWN_1849, 0x1849);
-        // and they are distinct from the two we *can* name
-        assert_ne!(
-            ITEM_USE_ERROR_COS_UNKNOWN_18A5,
-            ITEM_USE_ERROR_COS_NOT_SUMMONABLE
-        );
     }
 
     /// `cos_is_dead` gates both the inventory tint and the tooltip line, so it
