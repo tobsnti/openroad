@@ -262,14 +262,9 @@ pub fn sync_grant_window(
         anchor,
         s,
     );
-    commands.entity(window.root).insert((
-        GrantWindowRoot,
-        layer::FRONT_WINDOW,
-        // See `AlchemyWindowRoot`: this window hovers its cells, so the
-        // root needs `Hovered` for the drop detector to see the window at
-        // all.
-        Hovered::default(),
-    ));
+    commands
+        .entity(window.root)
+        .insert((GrantWindowRoot, layer::FRONT_WINDOW));
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);

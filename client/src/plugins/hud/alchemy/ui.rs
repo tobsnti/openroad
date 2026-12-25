@@ -492,15 +492,9 @@ pub fn sync_alchemy_window(
         anchor,
         s,
     );
-    commands.entity(window.root).insert((
-        AlchemyWindowRoot,
-        layer::FRONT_WINDOW,
-        // Hovered so the drop detector can tell "released on the alchemy
-        // window" from "released on nothing" — this window's own catcher
-        // hovers its *cells*, so without this the gaps between them would
-        // read as empty screen and offer to destroy the item.
-        Hovered::default(),
-    ));
+    commands
+        .entity(window.root)
+        .insert((AlchemyWindowRoot, layer::FRONT_WINDOW));
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);
