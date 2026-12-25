@@ -14,9 +14,10 @@ The folder's files are private. What another module may use is named in `api.rs`
 are no feature use nothing of a feature.
 
 One feature uses another only through that one's `api`, and the uses do not go round in a
-circle. Every feature may use `combat`, `inventory`, `movement` and `travel`; the uses of
-any other feature only become fewer. `make features` checks all of it. Where a feature may
-not use another, a hook of the registrar or a type of the core takes the place of the use.
+circle. Every feature may use `combat`, `inventory`, `movement`, `progress` and `travel`;
+the uses of any other feature only become fewer. `make features` checks all of it. Where a
+feature may not use another, a hook of the registrar or a type of the core takes the place
+of the use.
 
 ## How a module registers its handlers
 
