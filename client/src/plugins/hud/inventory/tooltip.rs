@@ -31,13 +31,12 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{
-    equip_criteria, local_equip_context, EquipCriteria, EquipSlotCell, InventoryGridCell,
+    equip_criteria, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer,
 };
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::store::model::StoreHover;
 use crate::plugins::hud::store::ui::priced;
-use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{
@@ -161,7 +160,7 @@ pub fn refresh_tooltip(
     hovered_store: Res<StoreHover>,
     inventories: Query<&Inventory, With<Player>>,
     changed: Query<(), (With<Player>, Changed<Inventory>)>,
-    players: Query<&CharacterInfo, With<Player>>,
+    wearer: Wearer,
     char_data: Res<ClientCharacterData>,
     cos_state: Res<CosState>,
     item_data: Res<ClientItemData>,
@@ -197,7 +196,7 @@ pub fn refresh_tooltip(
     // `ui::equip_criteria`.
     let empty_inventory = Inventory::default();
     let inventory = inventories.single().unwrap_or(&empty_inventory);
-    let (player_level, player_gender) = local_equip_context(&players, &char_data);
+    let (player_level, player_gender) = wearer.level_and_sex();
     let criteria = |row: Option<&ItemDataRow>| {
         row.map(|row| equip_criteria(row, player_level, player_gender, &item_data, inventory))
             .unwrap_or(EquipCriteria::MET)
@@ -945,6 +944,7 @@ fn sort_of_item(row: &ItemDataRow) -> Option<&'static str> {
 mod test {
     use super::*;
     use crate::assets::textdata::shops::ShopCurrency;
+    use crate::plugins::hud::underbar::model::PlayerProgress;
     use packets::agent::character_data::RentInfo;
     use packets::agent::pet::{CosBody, CosGrowth, CosKind};
 
@@ -1068,6 +1068,7 @@ mod test {
         .init_resource::<ClientTextNames>()
         .init_resource::<ClientUiStrings>()
         .init_resource::<ClientMagicOptions>()
+        .init_resource::<PlayerProgress>()
         .insert_resource(FontAssets {
             one: Handle::default(),
             two: Handle::default(),
@@ -1172,6 +1173,35 @@ mod test {
         let prices = ["<Price>", "2700000 Gold", "1000 Honor Points"];
         assert_eq!(lines[0], "Item #4");
         assert_eq!(lines[2..], prices);
+    }
+
+    /// The level that an item asks for is red until the character has it. One
+    /// gained in the game counts: the character came into it at another.
+    #[test]
+    fn the_required_level_goes_by_the_level_of_now() {
+        let (mut app, root) = tooltip_app(None);
+        let mut columns = vec![String::from("0"); 161];
+        for (column, value) in [(9, 3), (10, 1), (11, 6), (12, 2), (33, 5)] {
+            columns[column] = value.to_string();
+        }
+        let sword = crate::assets::textdata::test_row(columns);
+        app.insert_resource(ClientItemData::from_data(
+            crate::assets::textdata::itemdata::ItemData([(107, sword)].into()),
+        ));
+        let color_at = |level| {
+            app.world_mut().resource_mut::<PlayerProgress>().level = level;
+            *app.world_mut().resource_mut::<StoreHover>() = StoreHover::Good {
+                ref_id: 107,
+                prices: Vec::new(),
+            };
+            app.update();
+            let world = app.world();
+            let required = world.get::<Children>(root).unwrap()[..]
+                .iter()
+                .find(|line| world.get::<Text>(**line).unwrap().0 == "Required level 5");
+            world.get::<TextColor>(*required.unwrap()).unwrap().0
+        };
+        assert_eq!([4, 5].map(color_at), [WARN_COLOR, TEXT_COLOR]);
     }
 
     #[test]

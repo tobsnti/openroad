@@ -42,6 +42,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::paperdoll::{PaperDollTarget, PaperDollView, PaperDollYaw};
 use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::PersistedWindow;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
@@ -1285,9 +1286,14 @@ pub fn inventory_needs_refresh(
     changed: Query<(), (With<Player>, Changed<Inventory>)>,
     state: Res<InventoryState>,
     item_data: Res<ClientItemData>,
+    progress: Res<PlayerProgress>,
     fresh: Query<(), Added<InventoryRoot>>,
 ) -> bool {
-    !changed.is_empty() || state.is_changed() || item_data.is_changed() || !fresh.is_empty()
+    !changed.is_empty()
+        || state.is_changed()
+        || item_data.is_changed()
+        || progress.is_changed()
+        || !fresh.is_empty()
 }
 
 /// Repaint everything data-driven: bag icons + stack counts for the active
@@ -1325,9 +1331,8 @@ fn apply_slot_count(text: &mut Text, visibility: &mut Visibility, count: Option<
 pub fn refresh_inventory(
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
-    players: Query<&CharacterInfo, With<Player>>,
+    wearer: Wearer,
     item_data: Res<ClientItemData>,
-    char_data: Res<ClientCharacterData>,
     asset_server: Res<AssetServer>,
     grid_cells: Query<(&InventoryGridCell, &Children)>,
     equip_cells: Query<(&EquipSlotCell, &Children)>,
@@ -1354,7 +1359,7 @@ pub fn refresh_inventory(
     let inventory = inventories.single().unwrap_or(&empty);
 
     // Local player's level and sex drive the un-equippable red tint below.
-    let (player_level, player_gender) = local_equip_context(&players, &char_data);
+    let (player_level, player_gender) = wearer.level_and_sex();
 
     // keep the page valid as the inventory (re)arrives
     let pages = inventory.page_count();
@@ -1639,31 +1644,28 @@ fn armor_family(tid3: u32) -> Option<u8> {
     }
 }
 
-/// The local character's `(level, sex)` — the two facts
-/// [`equip_criteria`] needs about the *player* rather than the item.
+/// What [`equip_criteria`] needs about the *player* rather than the item.
 ///
-/// Shared because it now has two consumers ([`refresh_inventory`]'s slot wash
-/// and the tooltip's requirement lines) and they must not disagree: a tooltip
-/// that reddened `Required level` for a level the wash considered fine would be
-/// two answers to one question, visible at once. Level comes from the 0x3013
-/// stats block, sex from the character's own `characterdata` row.
-pub(super) fn local_equip_context(
-    players: &Query<&CharacterInfo, With<Player>>,
-    char_data: &ClientCharacterData,
-) -> (u32, Option<&'static str>) {
-    players
-        .single()
-        .ok()
-        .and_then(|info| info.stats.as_ref())
-        .map(|stats| {
-            (
-                stats.level as u32,
-                char_data
-                    .get(&(stats.ref_id as i32))
-                    .and_then(|row| row.gender()),
-            )
-        })
-        .unwrap_or((0, None))
+/// Shared because it has two consumers ([`refresh_inventory`]'s slot wash and
+/// the tooltip's requirement lines) and they must not disagree: a tooltip that
+/// reddened `Required level` for a level the wash considered fine would be two
+/// answers to one question, visible at once.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Wearer<'w, 's> {
+    progress: Res<'w, PlayerProgress>,
+    players: Query<'w, 's, &'static CharacterInfo, With<Player>>,
+    char_data: Res<'w, ClientCharacterData>,
+}
+
+impl Wearer<'_, '_> {
+    /// The character's level as it is now — its [`CharacterInfo`] keeps the one
+    /// it came into the game with — and the sex of its `characterdata` row.
+    pub(super) fn level_and_sex(&self) -> (u32, Option<&'static str>) {
+        let info = self.players.single().ok();
+        let stats = info.and_then(|info| info.stats.as_ref());
+        let row = stats.and_then(|stats| self.char_data.get(&(stats.ref_id as i32)));
+        (self.progress.level as u32, row.and_then(|row| row.gender()))
+    }
 }
 
 /// Which of the vanilla equip conditions this character meets for one item.

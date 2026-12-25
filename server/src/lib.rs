@@ -12,6 +12,7 @@
 mod boosts;
 mod casting;
 pub mod clock;
+pub mod drops;
 mod durability;
 mod features;
 mod filter;
