@@ -2631,6 +2631,7 @@ pub fn apply_practice_prompt(
             Text::new(name.clone()),
             text_font(9.0),
             TextColor(Color::WHITE),
+            TextLayout::no_wrap(),
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(name_rect.0 * s),
@@ -2695,6 +2696,7 @@ pub fn apply_practice_prompt(
             Text::new("Need SP"),
             text_font(8.5),
             TextColor(Color::srgb(1.0, 0.85, 0.33)),
+            TextLayout::no_wrap(),
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(pb(PB_NEEDSP).0 * s),
