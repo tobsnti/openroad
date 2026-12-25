@@ -26,6 +26,7 @@
 // the pulsing two-color TFACTOR, added post-lighting in scene-linear HDR
 // so it punches through tonemapping like an emissive.
 import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
+import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing};
 import bevy_pbr::render::mesh_view_bindings::{globals, view};
@@ -76,6 +77,14 @@ var env_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104)
 var env_sampler: sampler;
 
+// The colour an ailment gives this body (`ailment_tint` in
+// `plugins/skills/status.rs`): sRGB bytes in the tag of its mesh, 0 for none.
+fn ailment_tint(instance_index: u32) -> vec4<f32> {
+    let tag = get_tag(instance_index);
+    let color = pow(unpack4x8unorm(tag).rgb, vec3<f32>(2.2));
+    return vec4<f32>(select(color, vec3<f32>(1.0), tag == 0u), 1.0);
+}
+
 @fragment
 fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var in = vertex_output;
@@ -101,6 +110,7 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         mix(pbr_input.material.reflectance, vec3<f32>(sheen_settings.reflectance), mask);
     // the alpha carried its mask duty; render fully opaque
     pbr_input.material.base_color.a = 1.0;
+    pbr_input.material.base_color *= ailment_tint(in.instance_index);
 
     // the original's env-map coordinate: the surface normal in view
     // space as a sphere map (normal.xy * 0.5 + 0.5), so the reflection
