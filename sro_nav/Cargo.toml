@@ -1,0 +1,15 @@
+[package]
+name = "sro_nav"
+version.workspace = true
+publish = false
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Walking on the game's nav meshes: heights, walls and objects, without Bevy."
+license.workspace = true
+
+[dependencies]
+# The minor that bevy_math 0.20 uses, as in sro_formats.
+glam = "0.33"
+sro_formats = { path = "../sro_formats" }

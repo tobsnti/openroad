@@ -3,7 +3,7 @@
 Three sibling text files that name and place the world's objects. **Text, not
 binary** — each has a header line, an entry-count line, then one entry per line.
 
-Column layout derived from openroad's parser (`client/src/assets/ifo/object.rs`).
+Column layout derived from openroad's parser (`sro_formats/src/object_ifo.rs`).
 Upstream reference: `SilkroadDoc.wiki/JMXVOBJI` —
 https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVOBJI
 

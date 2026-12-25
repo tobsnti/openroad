@@ -17,7 +17,7 @@ const INDEX_MAX_CELLS: u32 = 128;
 /// side" — the edge borders the outside of the walkable area.
 ///
 /// Documents the format; nothing consumes it since blocking stopped depending
-/// on which side an edge's cell is on (see `plugins/nav/edges.rs`).
+/// on which side an edge's cell is on (see `sro_nav::edges`).
 #[allow(dead_code)]
 pub const NO_CELL: u16 = 0xFFFF;
 

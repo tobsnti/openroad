@@ -17,7 +17,7 @@ pub struct NavEdgeInternal {
     /// edges `.0` is valid and `.1` is `-1` — a blocked edge separates a
     /// walkable cell from void, so there is no far side to stand on. Unblocked
     /// edges have both valid. Nothing reads this today; it is why blocking can
-    /// safely ignore the flag's direction (see `plugins/nav/edges.rs`).
+    /// safely ignore the flag's direction (see `sro_nav::edges`).
     #[allow(dead_code)]
     pub assoc_cell: (i16, i16),
 }

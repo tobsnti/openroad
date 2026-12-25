@@ -1,12 +1,12 @@
-use std::io::{Cursor, Seek, SeekFrom};
+//! `.cpd` compound objects: one placed object made of several `.bsr` parts.
+
+use std::io::Cursor;
 use std::path::{PathBuf, MAIN_SEPARATOR_STR};
 
-use bevy::asset::{io::Reader, Asset, AssetLoader, LoadContext};
-use bevy::reflect::TypePath;
 use bytes::Buf;
 use thiserror::Error;
 
-use crate::util::buf_ext::BufExt;
+use crate::buf_ext::BufExt;
 
 /// The 12-byte signature every `.cpd` starts with.
 const SIGNATURE: &str = "JMXVCPD 0101";
@@ -18,8 +18,7 @@ const HEADER_TAIL_LEN: usize = 2 * 4;
 /// Smallest possible resource entry: a `u32` length prefix and nothing else.
 const MIN_RESOURCE_LEN: usize = 4;
 
-#[derive(TypePath, Asset, Clone)]
-#[allow(dead_code)]
+#[derive(Clone)]
 pub struct JMXVCPD {
     pub header: Header,
     /// Per-compound collision geometry, present on `Type == 2` compounds only
@@ -30,7 +29,6 @@ pub struct JMXVCPD {
 }
 
 #[derive(Clone)]
-#[allow(dead_code)]
 pub struct Header {
     pub collision_offset: u32,
     pub resource_offset: u32,
@@ -52,13 +50,8 @@ pub struct Header {
     pub unknown6: u32,
 }
 
-#[derive(Default, bevy::reflect::TypePath)]
-pub struct CpdLoader;
-
 #[derive(Error, Debug)]
-pub enum CpdLoaderError {
-    #[error("could not read the .cpd file: {0}")]
-    Io(#[from] std::io::Error),
+pub enum CpdError {
     #[error("not a JMXVCPD file: signature was {0:?}")]
     BadSignature(String),
     #[error("truncated .cpd: {needed} byte(s) needed at offset {at}, file is {len} byte(s)")]
@@ -75,12 +68,12 @@ pub enum CpdLoaderError {
 /// inside an asset-loader task (#290 — the loader used to `unwrap` the read,
 /// discard the signature and seek unguarded, so it could only panic, never
 /// degrade).
-fn parse(bytes: &[u8]) -> Result<JMXVCPD, CpdLoaderError> {
+pub fn parse(bytes: &[u8]) -> Result<JMXVCPD, CpdError> {
     let len = bytes.len();
     let mut cursor = Cursor::new(bytes);
 
     if len < SIGNATURE.len() {
-        return Err(CpdLoaderError::Truncated {
+        return Err(CpdError::Truncated {
             at: 0,
             needed: SIGNATURE.len(),
             len,
@@ -88,7 +81,7 @@ fn parse(bytes: &[u8]) -> Result<JMXVCPD, CpdLoaderError> {
     }
     let signature = cursor.get_fixed_size_string(SIGNATURE.len());
     if signature != SIGNATURE {
-        return Err(CpdLoaderError::BadSignature(signature));
+        return Err(CpdError::BadSignature(signature));
     }
 
     need(&cursor, HEADER_FIXED_LEN, len)?;
@@ -127,7 +120,7 @@ fn parse(bytes: &[u8]) -> Result<JMXVCPD, CpdLoaderError> {
     // A resource entry cannot be shorter than its own length prefix, so a count
     // the remaining bytes cannot possibly hold is a corrupt file, not a long one.
     if count.saturating_mul(MIN_RESOURCE_LEN) > cursor.remaining() {
-        return Err(CpdLoaderError::Truncated {
+        return Err(CpdError::Truncated {
             at: cursor.position(),
             needed: count.saturating_mul(MIN_RESOURCE_LEN),
             len,
@@ -148,7 +141,7 @@ fn parse(bytes: &[u8]) -> Result<JMXVCPD, CpdLoaderError> {
 /// A `u32`-length-prefixed string, with the declared length validated before it
 /// is read: `BufExt`'s helpers clamp a too-long string instead of failing, which
 /// would turn a truncated file into a silently short value.
-fn read_string(cursor: &mut Cursor<&[u8]>, len: usize) -> Result<String, CpdLoaderError> {
+fn read_string(cursor: &mut Cursor<&[u8]>, len: usize) -> Result<String, CpdError> {
     need(cursor, 4, len)?;
     let declared = cursor.get_u32_le() as usize;
     need(cursor, declared, len)?;
@@ -157,16 +150,16 @@ fn read_string(cursor: &mut Cursor<&[u8]>, len: usize) -> Result<String, CpdLoad
 
 /// The same, normalised into a path the way `BufExt::get_path_buf_double_len`
 /// does (SRO writes Windows separators).
-fn read_path(cursor: &mut Cursor<&[u8]>, len: usize) -> Result<PathBuf, CpdLoaderError> {
+fn read_path(cursor: &mut Cursor<&[u8]>, len: usize) -> Result<PathBuf, CpdError> {
     let raw = read_string(cursor, len)?;
     Ok(PathBuf::from(
         raw.replace(r"\\", r"\").replace(r"\", MAIN_SEPARATOR_STR),
     ))
 }
 
-fn need(cursor: &Cursor<&[u8]>, bytes: usize, len: usize) -> Result<(), CpdLoaderError> {
+fn need(cursor: &Cursor<&[u8]>, bytes: usize, len: usize) -> Result<(), CpdError> {
     if cursor.remaining() < bytes {
-        return Err(CpdLoaderError::Truncated {
+        return Err(CpdError::Truncated {
             at: cursor.position(),
             needed: bytes,
             len,
@@ -176,36 +169,16 @@ fn need(cursor: &Cursor<&[u8]>, bytes: usize, len: usize) -> Result<(), CpdLoade
 }
 
 /// Follow a file-supplied offset, refusing one that points past the end.
-fn seek_to(cursor: &mut Cursor<&[u8]>, offset: u32, len: usize) -> Result<(), CpdLoaderError> {
+fn seek_to(cursor: &mut Cursor<&[u8]>, offset: u32, len: usize) -> Result<(), CpdError> {
     if offset as usize > len {
-        return Err(CpdLoaderError::Truncated {
+        return Err(CpdError::Truncated {
             at: offset as u64,
             needed: 1,
             len,
         });
     }
-    cursor.seek(SeekFrom::Start(offset as u64))?;
+    cursor.set_position(offset as u64);
     Ok(())
-}
-
-impl AssetLoader for CpdLoader {
-    type Asset = JMXVCPD;
-    type Settings = ();
-    type Error = CpdLoaderError;
-    async fn load(
-        &self,
-        reader: &mut dyn Reader,
-        _settings: &Self::Settings,
-        _load_context: &mut LoadContext<'_>,
-    ) -> Result<Self::Asset, Self::Error> {
-        let mut buf = Vec::new();
-        reader.read_to_end(&mut buf).await?;
-        parse(&buf)
-    }
-
-    fn extensions(&self) -> &[&str] {
-        &["cpd"]
-    }
 }
 
 #[cfg(test)]
@@ -268,10 +241,7 @@ mod tests {
         let mut bytes = cpd_file(0, "", &[]);
         bytes[0..12].copy_from_slice(b"JMXVBSR 0110");
 
-        assert!(matches!(
-            parse(&bytes),
-            Err(CpdLoaderError::BadSignature(_))
-        ));
+        assert!(matches!(parse(&bytes), Err(CpdError::BadSignature(_))));
     }
 
     /// Offsets and the resource count come from the file, and the getters panic
@@ -294,17 +264,11 @@ mod tests {
         let resource_offset_at = SIGNATURE.len() + 4;
         bytes[resource_offset_at..resource_offset_at + 4]
             .copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
-        assert!(matches!(
-            parse(&bytes),
-            Err(CpdLoaderError::Truncated { .. })
-        ));
+        assert!(matches!(parse(&bytes), Err(CpdError::Truncated { .. })));
 
         let mut bytes = cpd_file(2, "collision.bms", &["a.bsr"]);
         let count_at = bytes.len() - (4 + 4 + "a.bsr".len());
         bytes[count_at..count_at + 4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
-        assert!(matches!(
-            parse(&bytes),
-            Err(CpdLoaderError::Truncated { .. })
-        ));
+        assert!(matches!(parse(&bytes), Err(CpdError::Truncated { .. })));
     }
 }

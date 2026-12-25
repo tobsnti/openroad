@@ -185,6 +185,10 @@ profile.
   water. Without this a mover walked the lake bed *under* the rendered ice (the
   Karakoram bug). See `JMXVNVM::walkable_height_at` / `is_ice_at` and
   `docs/formats/nvm-jmxvnvm.md`.
+- The rules themselves are the crate `sro_nav`: `Walk` over the trait
+  `NavMeshes`, without Bevy, so that the server can use the same ones.
+  `NavMeshRaycast` answers the trait from the loaded assets
+  (`plugins/nav/raycast.rs`).
 - Plain `Water` is still unmodelled: it is not lifted to a surface, so falling
   off a bridge over open water still lands on the terrain height field rather
   than a water plane.

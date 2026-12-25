@@ -236,11 +236,11 @@ netcheck:
 
 watch:
 	@case "$(RUN_TARGET)" in \
-		"") SCENE=$(SCENE) cargo watch -w client -w bevy_pk2 -w packets -w sro_formats -w sro_net -w sro_textdata -w sro_macro -w sro_macro_derive -w tools -i assets -i target -x "run -p client" ;; \
+		"") SCENE=$(SCENE) cargo watch -w client -w bevy_pk2 -w packets -w sro_formats -w sro_nav -w sro_net -w sro_textdata -w sro_macro -w sro_macro_derive -w tools -i assets -i target -x "run -p client" ;; \
 		launcher) set -a; [ ! -f .env ] || . ./.env; set +a; SRO_PATH="$${SRO_PATH:-.}" cargo watch -w launcher -w bevy_pk2 -w packets -w sro_macro -w sro_macro_derive -w tools -i assets -i target -x "run -p launcher" ;; \
-		intro|intro_v2) SCENE=intro_v2 cargo watch -w client -w bevy_pk2 -w packets -w sro_formats -w sro_net -w sro_textdata -w sro_macro -w sro_macro_derive -w tools -i assets -i target -x "run -p client" ;; \
-		world|world_debug|animations|ui_testing|asset_loading|skills|dungeons) SCENE=$(RUN_TARGET) cargo watch -w client -w bevy_pk2 -w packets -w sro_formats -w sro_net -w sro_textdata -w sro_macro -w sro_macro_derive -w tools -i assets -i target -x "run -p client" ;; \
-		asset-loading) SCENE=asset_loading cargo watch -w client -w bevy_pk2 -w packets -w sro_formats -w sro_net -w sro_textdata -w sro_macro -w sro_macro_derive -w tools -i assets -i target -x "run -p client" ;; \
+		intro|intro_v2) SCENE=intro_v2 cargo watch -w client -w bevy_pk2 -w packets -w sro_formats -w sro_nav -w sro_net -w sro_textdata -w sro_macro -w sro_macro_derive -w tools -i assets -i target -x "run -p client" ;; \
+		world|world_debug|animations|ui_testing|asset_loading|skills|dungeons) SCENE=$(RUN_TARGET) cargo watch -w client -w bevy_pk2 -w packets -w sro_formats -w sro_nav -w sro_net -w sro_textdata -w sro_macro -w sro_macro_derive -w tools -i assets -i target -x "run -p client" ;; \
+		asset-loading) SCENE=asset_loading cargo watch -w client -w bevy_pk2 -w packets -w sro_formats -w sro_nav -w sro_net -w sro_textdata -w sro_macro -w sro_macro_derive -w tools -i assets -i target -x "run -p client" ;; \
 		*) echo "Unknown watch target: $(RUN_TARGET)"; exit 2 ;; \
 	esac
 
