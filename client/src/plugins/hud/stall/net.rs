@@ -24,8 +24,7 @@
 //!   `docs/re/ui/hud-stall-window.md` §3h is therefore **not** wired here:
 //!   its binding is `[S]` (§9-U6/U7) and it has no field to fill on the wire.
 //!
-//! Error feedback: a refused request shows the original's line for its code,
-//! looked up in category 10 of [`error_text`], as a warning toast.
+//! Error feedback: a refused request is told by its code, as [`Refusal::Stall`].
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
@@ -36,7 +35,7 @@ use packets::agent::stall::{
 };
 
 use crate::net::out::NetOut;
-use crate::plugins::error_text::{self, error_line};
+use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::stall::model::{StallRow, StallState};
 use crate::plugins::hud::stall::stock::StallCarry;
@@ -44,22 +43,13 @@ use crate::plugins::hud::stall::ui::{StallSlot, STALL_SLOTS};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{item_name, ClientItemData, ClientTextNames, ClientUiStrings};
+use crate::plugins::textdata::{item_name, ClientItemData, ClientTextNames};
 
-/// Show a refused stall request as the original does: the line category 10
-/// of [`error_text`] has for `code`, as a warning toast. A code without a line
-/// shows nothing, there as here; the log keeps every code.
-pub fn report_refusal(
-    request: &str,
-    code: u16,
-    ui: &ClientUiStrings,
-    toasts: &mut MessageWriter<ShowToast>,
-) {
-    let line = error_line(error_text::STALL, code, ui);
-    warn!("stall: {request} refused, error {code:#06X}: {line:?}");
-    if let Some(line) = line {
-        toasts.write(ShowToast::new(ToastKind::Warning, line));
-    }
+/// Tell the player of a refused stall request. The original has no text for some
+/// codes; the log keeps every one.
+pub fn report_refusal(request: &str, code: u16, refusals: &mut MessageWriter<Refusal>) {
+    warn!("stall: {request} refused, error {code:#06X}");
+    refusals.write(Refusal::Stall(code));
 }
 
 /// What a `0xB0B4` means, decoded once so the system stays a thin shell and
@@ -212,15 +202,14 @@ pub fn on_stall_entity_action(
 /// arrives over the normal inventory paths (`docs/re/systems/stall.md` §3).
 pub fn on_stall_buy_response(
     mut reader: MessageReader<StallBuyResponse>,
-    ui: Res<ClientUiStrings>,
-    mut toasts: MessageWriter<ShowToast>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for response in reader.read() {
         match buy_outcome(response) {
             BuyOutcome::Bought(slot) => {
                 info!("stall: bought slot {slot} (0xB0B4)");
             }
-            BuyOutcome::Failed(code) => report_refusal("buy", code, &ui, &mut toasts),
+            BuyOutcome::Failed(code) => report_refusal("buy", code, &mut refusals),
             BuyOutcome::Malformed => {
                 warn!("stall: 0xB0B4 carried neither a slot nor an error code — ignored");
             }
@@ -234,8 +223,7 @@ pub fn on_stall_buy_response(
 pub fn on_stall_leave_response(
     mut reader: MessageReader<StallLeaveResponse>,
     mut state: ResMut<StallState>,
-    ui: Res<ClientUiStrings>,
-    mut toasts: MessageWriter<ShowToast>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for response in reader.read() {
         if response.result == 1 {
@@ -244,7 +232,7 @@ pub fn on_stall_leave_response(
             continue;
         }
         match response.error_code {
-            Some(code) => report_refusal("leave", code, &ui, &mut toasts),
+            Some(code) => report_refusal("leave", code, &mut refusals),
             None => warn!("stall: leave refused with no error code (0xB0B5) — window stays open"),
         }
     }
@@ -330,6 +318,7 @@ pub fn on_stall_close_button(_: On<Activate>, out: NetOut, mut state: ResMut<Sta
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::error_text::refusals_told;
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
     use packets::Packet;
 
@@ -421,34 +410,21 @@ mod test {
         );
     }
 
-    /// A refused buy shows the player's own line for its code, and a code the
-    /// original has no line for shows nothing. Runs the real system, so its
+    /// A refused buy is told by its code. Runs the real system, so its
     /// parameters are validated as in the app.
     #[test]
-    fn a_refused_buy_shows_the_players_line_and_an_unlisted_code_nothing() {
+    fn a_refused_buy_is_told_by_its_code() {
         let mut app = App::new();
         app.add_message::<StallBuyResponse>()
-            .add_message::<ShowToast>()
-            .insert_resource(ClientUiStrings::from_rows(&[(
-                "UIIT_MSG_FLEAMARKET_ERR_NOT_ENOUGH_GOLD",
-                "row 3C11",
-            )]))
+            .add_message::<Refusal>()
             .add_systems(Update, on_stall_buy_response);
-        for code in [0x3C11, 0x1234] {
-            app.world_mut().write_message(StallBuyResponse {
-                result: 2,
-                stall_slot: None,
-                error_code: Some(code),
-            });
-        }
+        app.world_mut().write_message(StallBuyResponse {
+            result: 2,
+            stall_slot: None,
+            error_code: Some(0x3C11),
+        });
         app.update();
-        let toasts: Vec<String> = app
-            .world_mut()
-            .resource_mut::<Messages<ShowToast>>()
-            .drain()
-            .map(|toast| toast.text)
-            .collect();
-        assert_eq!(toasts, ["row 3C11"]);
+        assert_eq!(refusals_told(&mut app), [Refusal::Stall(0x3C11)]);
     }
 
     /// The broadcast reaches every viewer, so only OUR uid may open or close

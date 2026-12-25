@@ -322,7 +322,7 @@ fn apply_exp_loss(level: u8, exp_offset: u64, lost: u64, levels: &ClientLevelDat
 /// the server's real threshold was lower). SP-exp accumulates toward skill
 /// points (400 per point — 0x304E later overwrites the authoritative total). Any
 /// [`PlayerProgress`] change re-renders the underbar gauges. Both kinds are told in the
-/// system messages, a new level shows as a notice over the world.
+/// system messages, a new level shows over the world.
 pub fn on_experience_gain(
     mut reader: MessageReader<ReceiveExperience>,
     mut progress: ResMut<PlayerProgress>,
@@ -359,7 +359,7 @@ pub fn on_experience_gain(
         if level > progress.level {
             let template = ui.get_or("UIIT_MSG_STRGERR_LEVEL", "You have advanced to level [%d].");
             let text = format_template(template, &[&level.to_string()]);
-            toasts.write(ShowToast::new(ToastKind::Notice, text));
+            toasts.write(ShowToast::new(ToastKind::Warning, text));
         }
         progress.level = level;
         progress.exp_offset = exp_offset;
@@ -619,8 +619,12 @@ mod test {
 
         assert_eq!(app.world().resource::<PlayerProgress>().level, 17);
         let mut toasts = app.world_mut().resource_mut::<Messages<ShowToast>>();
-        let shown: Vec<String> = toasts.drain().map(|toast| toast.text).collect();
-        assert_eq!(shown, ["You have advanced to level [18]."]);
+        let shown: Vec<_> = toasts
+            .drain()
+            .map(|toast| (toast.kind, toast.text))
+            .collect();
+        let text = String::from("You have advanced to level [18].");
+        assert_eq!(shown, [(ToastKind::Warning, text)]);
     }
 
     /// Without the leveldata of the level below nothing says how far the

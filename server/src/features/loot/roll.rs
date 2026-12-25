@@ -46,10 +46,11 @@ impl Share {
         }
     }
 
-    /// The numbers of a monster called `name` by its rarity, or those that the
+    /// The numbers of `monster`, called `name`, by its class, or those that the
     /// tables have for it alone. They have more kinds for MOB_RM_ROC, but
-    /// nothing places it.
-    fn of(data: &RefData, ref_id: u32, name: &str, rarity: u8) -> Share {
+    /// nothing places it. A party monster has 9 times the gold and the tries.
+    fn of(data: &RefData, ref_id: u32, name: &str, monster: &MonsterRef) -> Share {
+        let class = monster.rarity & 0xf;
         let unique = Share {
             unrepairable: [5, 8],
             equipment: [0, 2],
@@ -57,7 +58,7 @@ impl Share {
             scrolls: [10, 20],
             ..Share::rounds(10, 60, 30, 30)
         };
-        let mut share = match (rarity, name) {
+        let mut share = match (class, name) {
             (3, "MOB_TK_BONELORD") => Share {
                 equipment: [0, 1],
                 ..unique
@@ -91,9 +92,13 @@ impl Share {
                 (1, 12) => share.tries = row.values[0],
                 (2, 0) => share.unrepairable = row.values,
                 (2, 6) => share.elixirs = row.values,
-                (2, 14) if rarity != 8 => share.scrolls = row.values,
+                (2, 14) if class != 8 => share.scrolls = row.values,
                 _ => {}
             }
+        }
+        if monster.is_party_monster() {
+            share.gold *= 9;
+            share.tries *= 9;
         }
         share
     }
@@ -129,12 +134,12 @@ pub(super) fn loot(
     monster: &MonsterRef,
     killer: u8,
 ) -> Vec<Dropped> {
-    let name = data.code_name(ref_id).unwrap_or_default();
     // A quest's own monsters drop nothing.
-    if name.contains("_QT_") {
+    if data.is_quest_monster(ref_id) {
         return Vec::new();
     }
-    let share = Share::of(data, ref_id, name, monster.rarity);
+    let name = data.code_name(ref_id).unwrap_or_default();
+    let share = Share::of(data, ref_id, name, monster);
     let mut draw = Draw {
         data,
         chance,

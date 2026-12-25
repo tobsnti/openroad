@@ -71,9 +71,8 @@ pub(crate) fn who_gains(world: &World, uid: u32, killer: Position) -> Vec<(u32, 
 /// to who has more than 0.7 of the sum, where they are three or more and one is
 /// at level 21 or above [F OpenVSRO, 3fd41c714].
 ///
-/// The original adds more for characters of another country and gives half for
-/// a party monster below their mean level. The user's data has no such
-/// character, and this server places no such monster.
+/// The original adds more for characters of another country. The user's data has
+/// no such character.
 fn shares(levels: &[u8]) -> Vec<f32> {
     let sum: u32 = levels.iter().map(|&level| u32::from(level)).sum();
     let addition = 0.1 * levels.len().saturating_sub(1) as f32;

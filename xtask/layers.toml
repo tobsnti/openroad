@@ -47,7 +47,6 @@ bevy_frei = true
 [[crate]]
 name = "sro_ui"
 ebene = 2
-soon = true
 
 [[crate]]
 name = "bevy_pk2"

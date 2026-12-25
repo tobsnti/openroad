@@ -19,7 +19,7 @@ use crate::walk::{in_region, Walk};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monster {
     pub ref_id: u32,
-    /// What it is by its row, or as a champion or giant of it.
+    /// What it is by its row, or as a champion, giant or party monster of it.
     pub data: MonsterRef,
     pub position: Position,
     pub hp: u32,

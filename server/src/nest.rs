@@ -4,7 +4,8 @@
 //! original's server (12,367 of 12,367) [V Shard]. The nest's own row says how
 //! many monsters it keeps and how soon the next one comes, but a server has
 //! that table only if its user exported it from their database
-//! (`docs/shard-export.md`). Without it a row is a nest of one monster.
+//! (`docs/shard-export.md`). Without it a row is a nest of one monster, and the
+//! nests of a unique monster have one together.
 
 use std::collections::HashMap;
 
@@ -107,7 +108,15 @@ impl Nest {
 /// Tells `nests` what the texts of [`NEST_FILES`] say of them. The original
 /// leaves out a nest without its tactics (2,407 of 16,563); none of those is in
 /// `npcpos.txt` [V Shard].
-pub(crate) fn describe(nests: &mut [Nest], tables: [&str; 3]) -> Result<(), LoadError> {
+///
+/// Of which they say nothing, those of a monster that is `unique` have one
+/// together, and the next comes after 3 to 6 hours. That is what the tables say
+/// of all 70 in the open world [V Shard].
+pub(crate) fn describe(
+    nests: &mut [Nest],
+    tables: [&str; 3],
+    unique: impl Fn(u32) -> bool,
+) -> Result<(), LoadError> {
     let [rows, hives, tactics] = tables;
     let hives = Table::<RefHive>::parse(hives)?;
     let all = Table::<RefTactics>::parse(tactics)?;
@@ -125,6 +134,10 @@ pub(crate) fn describe(nests: &mut [Nest], tables: [&str; 3]) -> Result<(), Load
         let mut rows = rows.into_iter().flatten();
         let here = |(row, _): &&(RefNest, _)| same(row.x, place.x) && same(row.z, place.z);
         let Some((row, tactics)) = rows.find(here) else {
+            if unique(nest.ref_id) {
+                nest.delay = (10_800, 21_600);
+                nest.hive = Some((nest.ref_id, 1));
+            }
             continue;
         };
         nest.position.heading = row.heading;
@@ -145,6 +158,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::features::testing::fight::arena;
     use crate::refdata::RefData;
 
     /// Two rows of `npcpos.txt` and the nest of the first: 15 monsters within
@@ -196,6 +210,18 @@ mod tests {
             ..plain[0]
         };
         assert_eq!(data.nests, [told, plain[1]]);
+    }
+
+    /// Without the tables the Tiger Woman lives in one of her nests at a time and
+    /// is gone for hours after her death; a Mangnyang is back in seconds.
+    #[test]
+    fn the_nests_of_a_unique_monster_have_one_together() {
+        let at = |id| format!("{id}\t25000\t979.0\t0.0\t1419.0\r\n");
+        let mut data = arena(&[1954, 1954, 1933].map(at).concat());
+        data.add_nests([""; 3]).unwrap();
+        let nests = data.nests.iter().map(|nest| (nest.delay, nest.hive));
+        let unique = ((10_800, 21_600), Some((1954, 1)));
+        assert!(nests.eq([unique, unique, ((8, 12), None)]));
     }
 
     /// The user's 12,110 nests of monsters have one each at most, or 53,895

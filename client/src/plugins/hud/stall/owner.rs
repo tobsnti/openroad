@@ -37,6 +37,7 @@ use packets::agent::stall::{
 };
 
 use crate::net::out::NetOut;
+use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::stall::model::{StallRow, StallState, StallTradingState};
 use crate::plugins::hud::stall::net::{report_refusal, rows_to_slots};
@@ -105,13 +106,13 @@ pub fn on_stall_create_response(
     mut reader: MessageReader<StallCreateResponse>,
     mut state: ResMut<StallState>,
     mut requested: ResMut<RequestedStallTitle>,
-    ui: Res<ClientUiStrings>,
+    mut refusals: MessageWriter<Refusal>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
     for response in reader.read() {
         if response.result != 1 {
             match response.error_code {
-                Some(code) => report_refusal("create", code, &ui, &mut toasts),
+                Some(code) => report_refusal("create", code, &mut refusals),
                 None => {
                     let text = "Stall: could not open the stall";
                     warn!("stall: create refused — {text}");
@@ -138,7 +139,7 @@ pub fn on_stall_create_response(
 pub fn on_stall_destroy_response(
     mut reader: MessageReader<StallDestroyResponse>,
     mut state: ResMut<StallState>,
-    ui: Res<ClientUiStrings>,
+    mut refusals: MessageWriter<Refusal>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
     for response in reader.read() {
@@ -148,7 +149,7 @@ pub fn on_stall_destroy_response(
             continue;
         }
         match response.error_code {
-            Some(code) => report_refusal("destroy", code, &ui, &mut toasts),
+            Some(code) => report_refusal("destroy", code, &mut refusals),
             None => {
                 let text = "Stall: could not close the stall";
                 warn!("stall: destroy refused — {text}");
@@ -218,8 +219,7 @@ pub fn on_stall_update_response(
     item_data: Res<ClientItemData>,
     names: Res<ClientTextNames>,
     mut state: ResMut<StallState>,
-    ui: Res<ClientUiStrings>,
-    mut toasts: MessageWriter<ShowToast>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for response in reader.read() {
         match response {
@@ -232,7 +232,7 @@ pub fn on_stall_update_response(
             StallUpdateResponse::Failure {
                 error_code: Some(code),
                 ..
-            } => report_refusal("edit", *code, &ui, &mut toasts),
+            } => report_refusal("edit", *code, &mut refusals),
             StallUpdateResponse::Failure { result, .. } => {
                 warn!("stall: edit refused with result {result} and no code (0xB0BA)");
             }
@@ -305,6 +305,7 @@ pub fn on_trading_state_button(_: On<Activate>, out: NetOut, state: Res<StallSta
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::error_text::refusals_told;
     use bytes::Bytes;
 
     fn owned_stall() -> StallState {
@@ -349,35 +350,25 @@ mod test {
         }
     }
 
-    /// A refused edit is its code and nothing else on the wire: it shows the
-    /// player's own line for it and leaves the window alone. Runs the real
-    /// system on the frame's bytes.
+    /// A refused edit is its code and nothing else on the wire: it is told by
+    /// that code and leaves the window alone. Runs the real system on the
+    /// frame's bytes.
     #[test]
-    fn a_refused_edit_shows_the_line_of_its_code_and_changes_nothing() {
+    fn a_refused_edit_is_told_by_its_code_and_changes_nothing() {
         let refused = StallUpdateResponse::try_from(Bytes::from_static(&[2, 0x2B, 0x3C]));
         let mut app = App::new();
         app.insert_resource(owned_stall())
             .init_resource::<ClientItemData>()
             .init_resource::<ClientTextNames>()
-            .insert_resource(ClientUiStrings::from_rows(&[(
-                "UIIT_MSG_FLEAMARKET_ERR_INVALID_HOST_STATE",
-                "row 3C2B",
-            )]))
             .add_message::<StallUpdateResponse>()
-            .add_message::<ShowToast>()
+            .add_message::<Refusal>()
             .add_systems(Update, on_stall_update_response);
         app.world_mut()
             .write_message(refused.expect("a refusal decodes"));
 
         app.update();
 
-        let toasts: Vec<String> = app
-            .world_mut()
-            .resource_mut::<Messages<ShowToast>>()
-            .drain()
-            .map(|toast| toast.text)
-            .collect();
-        assert_eq!(toasts, ["row 3C2B"]);
+        assert_eq!(refusals_told(&mut app), [Refusal::Stall(0x3C2B)]);
         assert_eq!(*app.world().resource::<StallState>(), owned_stall());
     }
 

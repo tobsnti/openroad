@@ -285,66 +285,72 @@ fn block_result(msg: &WhisperBlockResponse) -> Option<(&'static str, &'static st
     })
 }
 
-/// Apply 0x300C: the unique-monster notices become a system line and a notice
-/// toast.
+/// The unique monsters that have sentences of their own: the key of the name,
+/// and what the keys of the sentences end with [F OpenVSRO, e404152d5].
+const OWN_SENTENCES: [(&str, &str); 5] = [
+    ("SN_MOB_CH_TIGERWOMAN", "TIGER_GIRL"),
+    ("SN_MOB_KK_ISYUTARU", "IYUTARU"),
+    ("SN_MOB_OA_URUCHI", "URRUCHI"),
+    ("SN_MOB_TK_BONELORD", "BONELORD"),
+    ("SN_MOB_RM_TAHOMET", "TAHOMET"),
+];
+
+/// The killer's name when the server does not know it [F OpenVSRO, e404152d5].
+const UNKNOWN_KILLER: &str = "???";
+
+/// Apply 0x300C: that a unique monster came up or was killed becomes a system
+/// line and a toast. The original's client shows it where it tells things of
+/// its own, id 35, not among the server's notices [F OpenVSRO, e404152d5].
 ///
-/// Idea: the original renders these through `FUN_008c9c30(L"<textdata key>")`
-/// and those key strings did not survive into the decompilation
-/// (`docs/net-misc-0x2113.md` §0x300C, "Unknowns"). So the *routing* is cloned —
-/// a global, senderless announcement, which is what `ChatUpdate::Notice`
-/// already does — while the **wording is a stated deviation**: our own English
-/// sentence around the localized monster name, until a string xref pass
-/// recovers the original key. The name itself is not invented: `ref_id` is a
-/// ref-data object id (the original hands it to its ref lookup), so it resolves
-/// through characterdata's `NameStrID` exactly like the target window names a
-/// mob. An unresolvable id degrades to the raw number rather than dropping the
-/// announcement.
-///
-/// Codes other than the two unique ones carry no recorded field widths, so they
-/// are logged and ignored — the original's `default:` arm does nothing either.
+/// A monster whose row is missing goes by its number. The other codes carry no
+/// recorded field widths, so they are logged and ignored.
 pub fn on_notice_update(
     mut reader: MessageReader<NoticeUpdate>,
     char_data: Res<ClientCharacterData>,
     names: Res<ClientTextNames>,
+    ui_strings: Res<ClientUiStrings>,
     mut history: ResMut<ChatHistory>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
     for msg in reader.read() {
-        let monster = |ref_id: u32| -> String {
-            char_data
-                .get(&(ref_id as i32))
-                .and_then(|row| row.name_key())
-                .and_then(|key| names.name(key))
-                .map(str::to_string)
-                .unwrap_or_else(|| ref_id.to_string())
+        let (ref_id, killer) = match msg {
+            NoticeUpdate::UniqueAppeared { ref_id } => (*ref_id, None),
+            NoticeUpdate::UniqueKilled { ref_id, player } => (*ref_id, Some(player.as_str())),
+            other => {
+                debug!("notice: unhandled code {:#06x} ({other:?})", other.code());
+                continue;
+            }
         };
-
-        let Some(text) = notice_line(msg, monster) else {
-            continue;
-        };
-
-        toasts.write(ShowToast::new(ToastKind::Notice, text.clone()));
+        let row = char_data.get(&(ref_id as i32));
+        let key = row.and_then(|row| row.name_key()).unwrap_or_default();
+        let name = names.name(key).map(str::to_string);
+        let name = name.unwrap_or_else(|| ref_id.to_string());
+        let text = unique_line(&ui_strings, key, &name, killer);
+        toasts.write(ShowToast::new(ToastKind::Warning, text.clone()));
         history.push(ChatLine::system(text));
     }
 }
 
-/// The wording for one notice, or `None` for a code we do not render.
-///
-/// Split out from the system so the two sentences can be tested without a
-/// characterdata table: `monster` is whatever resolves a ref id to a name.
-fn notice_line(msg: &NoticeUpdate, monster: impl Fn(u32) -> String) -> Option<String> {
-    match msg {
-        NoticeUpdate::UniqueAppeared { ref_id } => {
-            Some(format!("{} has appeared.", monster(*ref_id)))
-        }
-        NoticeUpdate::UniqueKilled { ref_id, player } => {
-            Some(format!("{} was killed by {player}.", monster(*ref_id)))
-        }
-        other => {
-            debug!("notice: unhandled code {:#06x} ({other:?})", other.code());
-            None
-        }
-    }
+/// What the original says of a unique monster (textuisystem L1073-1089): that
+/// it came up, or that `killer` killed it. `key` is the one of its `name`.
+fn unique_line(
+    ui_strings: &ClientUiStrings,
+    key: &str,
+    name: &str,
+    killer: Option<&str>,
+) -> String {
+    let (what, fallback) = match killer {
+        None => ("APPEAR", "[%s] has appeared."),
+        Some(UNKNOWN_KILLER) => ("DEAD", "[%s] has disappeared."),
+        Some(_) => ("ANYONE_DEAD", "[%s] has killed [%s]."),
+    };
+    let own = OWN_SENTENCES.iter().find(|(of, _)| *of == key);
+    let own = own.and_then(|(_, end)| ui_strings.get(&format!("UIIT_MSG_{what}_{end}")));
+    let any = format!("UIIT_MSG_{what}_UNIC");
+    let text = own.unwrap_or_else(|| ui_strings.get_or(&any, fallback));
+    let killer = killer.filter(|killer| *killer != UNKNOWN_KILLER);
+    let named = killer.into_iter().chain([name]);
+    named.fold(text.to_string(), |text, name| text.replacen("%s", name, 1))
 }
 
 #[cfg(test)]
@@ -515,46 +521,70 @@ mod tests {
         assert_eq!(lines, read);
     }
 
-    /// The two captured spawn lines name the monster, not the raw ref id.
+    /// The Tiger Girl and Demon Shaitan have sentences of their own, except that
+    /// there is none for a Shaitan of whom nobody knows the killer.
     #[test]
-    fn a_captured_unique_spawn_becomes_a_named_announcement() {
-        let notice = NoticeUpdate::try_from(Bytes::from_static(&[0x05, 0x0c, 0x43, 0x95, 0, 0]))
-            .expect("capture decodes");
-
-        let line = notice_line(&notice, |id| {
-            assert_eq!(id, 38211);
-            "Tiger Girl".to_string()
-        });
-
-        assert_eq!(line.as_deref(), Some("Tiger Girl has appeared."));
+    fn a_unique_monster_is_told_of_in_the_words_of_the_original() {
+        let texts = ClientUiStrings::from_rows(&[
+            (
+                "UIIT_MSG_APPEAR_TIGER_GIRL",
+                "Tiger Girl has appeared on Tiger Mountain.",
+            ),
+            (
+                "UIIT_MSG_ANYONE_DEAD_TIGER_GIRL",
+                "[%s] killed Tiger girl from Tiger Mountain.",
+            ),
+            (
+                "UIIT_MSG_DEAD_TIGER_GIRL",
+                "Tiger Girl has disappeared from Tiger Mountain.",
+            ),
+        ]);
+        let tiger = ("SN_MOB_CH_TIGERWOMAN", "Tiger Girl");
+        let shaitan = ("SN_MOB_RM_TAHOMET", "Demon Shaitan");
+        let ivy = ("SN_MOB_AM_IVY", "Captain Ivy");
+        for ((key, name), killer, line) in [
+            (tiger, None, "Tiger Girl has appeared on Tiger Mountain."),
+            (
+                tiger,
+                Some("Hero"),
+                "[Hero] killed Tiger girl from Tiger Mountain.",
+            ),
+            (
+                tiger,
+                Some("???"),
+                "Tiger Girl has disappeared from Tiger Mountain.",
+            ),
+            (shaitan, Some("???"), "[Demon Shaitan] has disappeared."),
+            (ivy, None, "[Captain Ivy] has appeared."),
+            (ivy, Some("Hero"), "[Hero] has killed [Captain Ivy]."),
+        ] {
+            assert_eq!(unique_line(&texts, key, name, killer), line);
+        }
     }
 
-    /// An unresolvable ref id still announces — degrading to the number beats
-    /// swallowing the notice.
+    /// Of the two captured notices, the first is of a monster that is in no
+    /// table here, and what the second means is not known.
     #[test]
-    fn an_unresolvable_ref_id_degrades_to_the_number() {
-        let notice = NoticeUpdate::UniqueAppeared { ref_id: 38211 };
-        let line = notice_line(&notice, |id| id.to_string());
-        assert_eq!(line.as_deref(), Some("38211 has appeared."));
-    }
+    fn a_unique_monster_without_a_row_goes_by_its_number() {
+        let mut app = App::new();
+        app.init_resource::<ClientCharacterData>()
+            .init_resource::<ClientTextNames>()
+            .init_resource::<ClientUiStrings>()
+            .init_resource::<ChatHistory>()
+            .add_message::<NoticeUpdate>()
+            .add_message::<ShowToast>()
+            .add_systems(Update, on_notice_update);
+        for body in [&[0x05, 0x0c, 0x43, 0x95, 0, 0][..], &[0x18, 0x0c, 2, 3]] {
+            let notice = NoticeUpdate::try_from(Bytes::from_static(body)).unwrap();
+            app.world_mut().write_message(notice);
+        }
+        app.update();
 
-    /// A kill names the killer.
-    #[test]
-    fn a_unique_kill_names_the_killer() {
-        let notice = NoticeUpdate::UniqueKilled {
-            ref_id: 38211,
-            player: "Hunter".to_string(),
-        };
-        let line = notice_line(&notice, |_| "Tiger Girl".to_string());
-        assert_eq!(line.as_deref(), Some("Tiger Girl was killed by Hunter."));
-    }
-
-    /// The captured 0x0C18 code has no recorded meaning, so it renders nothing
-    /// rather than an invented sentence.
-    #[test]
-    fn an_unrecorded_notice_code_renders_nothing() {
-        let notice =
-            NoticeUpdate::try_from(Bytes::from_static(&[0x18, 0x0c, 0x02, 0x03])).expect("decodes");
-        assert_eq!(notice_line(&notice, |id| id.to_string()), None);
+        let history = app.world().resource::<ChatHistory>();
+        let lines: Vec<_> = history.iter().map(|l| (l.kind, l.text.as_str())).collect();
+        assert_eq!(lines, [(ChatLineKind::System, "[38211] has appeared.")]);
+        let mut toasts = app.world_mut().resource_mut::<Messages<ShowToast>>();
+        let shown: Vec<_> = toasts.drain().map(|toast| toast.kind).collect();
+        assert_eq!(shown, [ToastKind::Warning]);
     }
 }

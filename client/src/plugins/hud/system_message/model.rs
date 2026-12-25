@@ -65,10 +65,11 @@ impl SystemMessageClass {
     }
 }
 
-/// One composed line.
+/// One composed line. Most of what the original writes here belongs to no class,
+/// so that no filter hides it [F OpenVSRO, e404152d5].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemMessageLine {
-    pub class: SystemMessageClass,
+    pub class: Option<SystemMessageClass>,
     pub text: String,
 }
 
@@ -87,6 +88,14 @@ impl SystemMessageLog {
         }
         self.lines.push_back(line);
         self.pushed += 1;
+    }
+
+    /// Push a line that belongs to no class.
+    pub fn tell(&mut self, text: impl Into<String>) {
+        self.push(SystemMessageLine {
+            class: None,
+            text: text.into(),
+        });
     }
 
     /// How many lines were ever pushed, the dropped ones too.
@@ -236,10 +245,7 @@ mod tests {
     fn log_drops_the_oldest_line_at_capacity() {
         let mut log = SystemMessageLog::default();
         for i in 0..SYSTEM_MESSAGE_HISTORY_CAP + 5 {
-            log.push(SystemMessageLine {
-                class: SystemMessageClass::Acquisition,
-                text: i.to_string(),
-            });
+            log.tell(i.to_string());
         }
         assert_eq!(log.len(), SYSTEM_MESSAGE_HISTORY_CAP);
         assert_eq!(log.iter().next().expect("oldest").text, "5");

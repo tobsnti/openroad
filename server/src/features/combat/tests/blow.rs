@@ -33,7 +33,7 @@ fn left(world: &World, uid: u32) -> (u32, Option<u32>) {
 #[test]
 fn a_horse_takes_the_blows_for_its_rider() {
     let (mut world, s, uid, horse, mob) = hunted("0");
-    let bite = world.refdata().monster_attacks(1933)[0];
+    let bite = world.refdata().monster_attacks(1933, 0)[0];
     strike(&mut world, mob, uid, bite);
     let (239, Some(hp)) = left(&world, uid) else {
         panic!("the horse alone is hurt");
@@ -71,7 +71,7 @@ fn a_horse_takes_the_blows_for_its_rider() {
 #[test]
 fn a_blow_at_a_horse_does_not_land_on_who_got_off() {
     let (mut world, s, uid, _, mob) = hunted("500");
-    let bite = world.refdata().monster_attacks(1933)[0];
+    let bite = world.refdata().monster_attacks(1933, 0)[0];
     strike(&mut world, mob, uid, bite);
     dismount(&mut world, uid);
     frames(&mut world, s);
