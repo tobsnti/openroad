@@ -2117,6 +2117,7 @@ pub fn update_skill_tooltip(
     };
 
     let text = |name, word| ui_strings.get_or(name, word);
+    let skill = |id: i32| skill_data.get(&id);
     let lv = text("UIIT_STT_LEVEL_LV", "Lv");
 
     // a hovered branch badge shows the series' own title + description; a
@@ -2165,7 +2166,7 @@ pub fn update_skill_tooltip(
                 .unwrap_or_default();
             req_lines.extend(
                 shown
-                    .map(|row| row.stat_lines(text))
+                    .map(|row| row.stat_lines(skill, text))
                     .unwrap_or_default()
                     .into_iter()
                     .map(|line| (line, true)),
@@ -2249,7 +2250,8 @@ pub fn update_skill_tooltip(
                 .unwrap_or("")
                 .to_string();
             let mut stats: Vec<(String, bool)> = consume_lines(shown, &ui_strings);
-            stats.extend(shown.stat_lines(text).into_iter().map(|line| (line, true)));
+            let lines = shown.stat_lines(skill, text);
+            stats.extend(lines.into_iter().map(|line| (line, true)));
             (
                 format!("{display_name}  {lv} {level}"),
                 description,
@@ -2324,7 +2326,7 @@ pub fn update_skill_tooltip(
                 lines.push((remaining_line(remaining.ceil() as u32, &ui_strings), true));
             }
             lines.extend(
-                row.map(|r| r.stat_lines(text))
+                row.map(|r| r.stat_lines(skill, text))
                     .unwrap_or_default()
                     .into_iter()
                     .map(|line| (line, true)),
