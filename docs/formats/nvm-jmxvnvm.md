@@ -212,7 +212,7 @@ global edge to *another object's* — object↔object, never object↔terrain.
 
 The client therefore treats a `Global` outline edge as a **portal**: crossing it
 from inside an object is a step onto whichever loaded object has an outline
-edge meeting it (endpoints within 5 units, `SEAM_EPSILON` in `plugins/nav`),
+edge meeting it (endpoints within 5 units, `SEAM_EPSILON` in `sro_nav`),
 and a wall while no such object exists. Before, every `Global` edge was a plain
 walk-off, so the rim of a dungeon block or bridge span whose neighbour was
 missing dropped the mover off the edge. Unflagged outline edges are unchanged:
@@ -247,7 +247,7 @@ stops you stepping off into the drop; approaching from *outside* (below/beside)
 you may still pass onto it.
 
 The client honours this **directionally, by construction**: an Underpass outline
-crossing is blocked only in `object_crossing` (`plugins/nav/mod.rs`), which runs
+crossing is blocked only in `object_crossing` (`sro_nav/src/lib.rs`), which runs
 solely for the object the mover is standing on — where every outline crossing is
 outward, i.e. "from inside". The terrain/entry path (`blocked_edge_crossed`)
 tests only `is_blocked()` edges and so never blocks entry, preserving

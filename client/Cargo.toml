@@ -51,6 +51,7 @@ palette = "0.7.2"
 packets = { path = "../packets", features = ["bevy"] }
 sro_formats = { path = "../sro_formats" }
 sro_layout = { path = "../sro_layout" }
+sro_nav = { path = "../sro_nav" }
 sro_ui = { path = "../sro_ui" }
 sro_net = { path = "../sro_net" }
 sro_textdata = { path = "../sro_textdata", features = ["bevy"] }

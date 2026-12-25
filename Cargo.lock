@@ -2862,6 +2862,7 @@ dependencies = [
  "serde_yaml",
  "sro_formats",
  "sro_layout",
+ "sro_nav",
  "sro_net",
  "sro_textdata",
  "sro_ui",
@@ -8816,6 +8817,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "sro_nav"
+version = "0.2.0"
+dependencies = [
+ "glam 0.33.12",
+ "sro_formats",
 ]
 
 [[package]]

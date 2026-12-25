@@ -23,7 +23,7 @@
 //! boundary — "passthrough from outside, blocked from inside" — and this module
 //! has no notion of which side is "inside". Its one legitimate use, holding a
 //! mover on the elevated surface it stands on (a bridge railing, a stair side),
-//! is applied one level up in [`object_crossing`](super::NavMeshRaycast), where
+//! is applied one level up in [`object_crossing`](super::Walk), where
 //! the mover is known to be inside the object's outline so the direction is
 //! fixed. See `docs/formats/nvm-jmxvnvm.md`. (An earlier revision *did* treat
 //! `Underpass` as an unconditional wall here; blocking it in both directions
@@ -33,9 +33,9 @@
 //! The module is deliberately free of ECS and asset types so it can be tested
 //! without PK2 data.
 
-use bevy::math::Vec2;
+use glam::Vec2;
 
-use crate::assets::nvm::nav_mesh_edge_flag::NavMeshEdgeFlag;
+use sro_formats::nav_mesh_edge_flag::NavMeshEdgeFlag;
 
 /// One nav edge reduced to what a blocking test needs, in whichever 2D frame
 /// the caller works in — region-local for terrain edges, object-local for

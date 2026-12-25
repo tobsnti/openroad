@@ -6,14 +6,12 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 
 use super::dungeon::ActiveDungeonNav;
-use super::{
-    ray_hits_aabb, ray_triangle_intersection, to_local, NavLocation, NavMeshes, NavObjectGrid,
-    NavStep, Step, Walk,
-};
+use super::{NavLocation, NavObjectGrid, NavStep};
 use crate::assets::bms::navmesh::BmsNavMesh;
 use crate::assets::bms::BmsAsset;
 use crate::assets::nvm::{NvmAsset, JMXVNVM};
 use crate::plugins::map::terrain::{TerrainNavMeshData, REGION_SIZE};
+use sro_nav::{ray_hits_aabb, ray_triangle_intersection, to_local, NavMeshes, Step, Walk};
 
 /// How far along the ray (in world units) a nav mesh hit is searched for.
 const MAX_CAST_DISTANCE: f32 = 100_000.0;

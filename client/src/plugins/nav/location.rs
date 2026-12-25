@@ -20,7 +20,7 @@
 
 use bevy::prelude::*;
 
-use super::Location;
+use sro_nav::Location;
 
 /// The nav surface a mover is currently on. Attached to anything that walks.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -1,20 +1,13 @@
-use bevy::math::Affine3A;
-use bevy::prelude::*;
+//! Walking on the game's nav meshes, shared by client and server: which
+//! surface a mover is on, what stops a step and how high it stands.
 
-use crate::assets::bms::navmesh::{BmsNavMesh, NavCell};
-use crate::plugins::map::terrain::REGION_SIZE;
+use glam::{Affine3A, Vec2, Vec3, Vec3Swizzles};
+use sro_formats::bms::navmesh::{BmsNavMesh, NavCell};
+use sro_formats::nvm::REGION_SIZE;
 
-pub mod decal;
-pub mod dungeon;
 pub mod edges;
-pub mod index;
-pub mod location;
-mod raycast;
 
 use edges::{classify_crossing, edge_param, segments_intersect, EdgeCross, EdgeProbe};
-pub use index::NavObjectGrid;
-pub use location::{NavLocation, NavStep};
-pub use raycast::{NavMeshRaycast, ObjectNavMesh};
 
 /// How far above the reference height the downward probe for object nav mesh
 /// surfaces starts (see [`Walk::object_surface_height`]).
@@ -23,7 +16,7 @@ const HEIGHT_PROBE_RANGE: f32 = 500.0;
 /// apply (see [`Walk::object_crossing`]). Keeps a wall on one floor
 /// from blocking movement on a different stacked level of the same object
 /// (character bodies are ~18 units tall, so 100 clears a storey).
-pub(crate) const OBJECT_BLOCK_Y_BAND: f32 = 100.0;
+pub const OBJECT_BLOCK_Y_BAND: f32 = 100.0;
 /// How far above the mover's feet a walkable surface may sit and still be
 /// stepped onto (see [`pick_step_height`]). Lets a mover climb
 /// stairs/step objects (whose next tread is a little above), while a full
@@ -924,12 +917,12 @@ fn pick_step_height(current: Option<f32>, candidate: f32, reference_y: f32) -> f
 /// World position → region-local nav mesh coordinates. Regions are spawned at
 /// `x * -REGION_SIZE` with X-mirrored meshes (see terrain/mod.rs), so world X is
 /// negated relative to the region origin; both axes land in `[0, REGION_SIZE]`.
-fn to_local(origin: Vec3, world: Vec3) -> Vec2 {
+pub fn to_local(origin: Vec3, world: Vec3) -> Vec2 {
     Vec2::new(origin.x - world.x, world.z - origin.z)
 }
 
 /// Slab test: does the ray (origin, dir) pass through the AABB, at t >= 0?
-fn ray_hits_aabb(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> bool {
+pub fn ray_hits_aabb(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> bool {
     let mut t_enter = 0.0_f32;
     let mut t_exit = f32::INFINITY;
     for axis in 0..3 {
@@ -953,7 +946,13 @@ fn ray_hits_aabb(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> bool {
 
 /// Möller–Trumbore without backface culling (instance transforms mirror X,
 /// which flips triangle winding). Returns the distance along `dir`.
-fn ray_triangle_intersection(origin: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3) -> Option<f32> {
+pub fn ray_triangle_intersection(
+    origin: Vec3,
+    dir: Vec3,
+    v0: Vec3,
+    v1: Vec3,
+    v2: Vec3,
+) -> Option<f32> {
     let e0 = v1 - v0;
     let e1 = v2 - v0;
     let h = dir.cross(e1);
