@@ -31,9 +31,9 @@ use crate::plugins::hud::community::letter_guild::{
 use crate::plugins::hud::community::mailbox::{Letters, PickedLetter};
 use crate::plugins::hud::community::model::{CommunityState, LetterSubWindow};
 use crate::plugins::hud::community::page::{
-    bar, bar_art, caption, image, scroll_by_wheel, spawn_base, spawn_command, spawn_count,
-    text_font, value, HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT, RACE_MARK_DDJ, ROW_HEIGHT,
-    ROW_PITCH, VALUE_COLOR,
+    bar, bar_art, caption, count_text, image, scroll_by_wheel, spawn_base, spawn_command,
+    spawn_count, text_font, value, HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT,
+    RACE_MARK_DDJ, ROW_HEIGHT, ROW_PITCH, VALUE_COLOR,
 };
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::petition::{PendingPetition, Question};
@@ -119,7 +119,8 @@ pub fn spawn_letter_page(
     page.spawn(image(HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ));
 
     let label = ui_strings.get_or("UIIT_STT_LETTER", "Msg");
-    spawn_count(page, LetterCountText, label, count_text(0), &font, s);
+    let count = count_text(0, MOST_LETTERS);
+    spawn_count(page, LetterCountText, label, count, &font, s);
 
     page.spawn((
         LetterList,
@@ -144,11 +145,6 @@ pub fn spawn_letter_page(
         };
     }
     spawn_guild_letter(page, asset_server, s);
-}
-
-/// `: 12 / 20` [F OpenVSRO, e404152d5].
-fn count_text(letters: usize) -> String {
-    format!(": {letters} / {MOST_LETTERS}")
 }
 
 /// `25-12-25 Afternoon 01:47`: the hours after 12 count anew, and the one after
@@ -242,7 +238,7 @@ pub fn update_letter_list(
     tables: Res<Tables>,
     lists: Query<Entity, With<LetterList>>,
     mut bars: Query<(&LetterRowBar, &mut ImageNode)>,
-    mut count: Query<&mut Text, With<LetterCountText>>,
+    mut count: Query<&mut TextSpan, With<LetterCountText>>,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -256,7 +252,7 @@ pub fn update_letter_list(
         return;
     }
     if let Ok(mut text) = count.single_mut() {
-        text.0 = count_text(letters.list.len());
+        text.0 = count_text(letters.list.len(), MOST_LETTERS);
     }
     let Ok(list) = lists.single() else {
         return;

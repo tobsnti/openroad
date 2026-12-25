@@ -3,15 +3,15 @@ use bevy::animation::transition::AnimationTransitions;
 use bevy::animation::ActiveAnimation;
 use bevy::prelude::*;
 
-use packets::agent::prelude::PlayerPickupAnimation;
+use packets::agent::prelude::{EmoteUpdate, PlayerPickupAnimation};
 
 use crate::assets::ban::BanAsset;
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::{
     SroResource, ANIM_GROUP_RIDING, ANIM_TYPE_ATTACKS, ANIM_TYPE_DAMAGE, ANIM_TYPE_DIE,
     ANIM_TYPE_DOWN_DAMAGE, ANIM_TYPE_DOWN_DIE, ANIM_TYPE_DOWN_ENTER, ANIM_TYPE_DOWN_LOOP,
-    ANIM_TYPE_DOWN_UP, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN, ANIM_TYPE_STAND, ANIM_TYPE_STUN,
-    ANIM_TYPE_WALK,
+    ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN, ANIM_TYPE_STAND,
+    ANIM_TYPE_STUN, ANIM_TYPE_WALK,
 };
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
 use crate::plugins::combat::{AttackSwing, DamagePopup, EntityDied, HitcountSet};
@@ -402,6 +402,7 @@ impl Plugin for PlayerPlugin {
                     play_skill_swings,
                     advance_charging_casts,
                     play_pickup_animations,
+                    play_emotes,
                     // Before the flinch: a body going down must not also play
                     // the standing hit reaction from the very same packet.
                     play_knockdowns,
@@ -765,6 +766,8 @@ struct AttackAnim {
 /// knockdowns.
 #[derive(Component, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum ClipPriority {
+    /// An emote. Everything ends it, the first step too ([`holds_the_body`]).
+    Emote,
     /// A flinch — the shortest and most interruptible thing a body plays.
     Reaction,
     /// A basic-attack swing, a pickup, a mount pose: the body's own doing, but
@@ -783,6 +786,13 @@ pub(crate) enum ClipPriority {
 /// movement animation switching pauses until the player reports it finished.
 #[derive(Component)]
 pub(crate) struct OneShotAttack(pub(crate) ClipPriority);
+
+/// Whether the one-shot clip `running` still keeps the movement path off the
+/// body. An emote lets go of one that sets off `[F OpenVSRO, e404152d5]`.
+fn holds_the_body(running: ClipPriority, finished: bool, gait: Gait) -> bool {
+    let left = running == ClipPriority::Emote && gait != Gait::Standing;
+    !finished && !left
+}
 
 /// Whether a clip of rank `want` may take a body currently owned by `running`.
 ///
@@ -1037,8 +1047,8 @@ fn drive_character_animation(
         if let Some(mut movement) = movement {
             // A one-shot attack owns the player until it finishes; `current`
             // is parked at the sentinel, so the switch below then fires.
-            if running.is_some() {
-                if !anim_player.all_finished() {
+            if let Some(running) = running {
+                if holds_the_body(running.0, anim_player.all_finished(), gait) {
                     continue;
                 }
                 commands.entity(entity).try_remove::<OneShotAttack>();
@@ -2267,6 +2277,70 @@ fn play_pickup_animations(
     }
 }
 
+/// Play the emote of 0x3091 on whoever it names, our own character too: once, and
+/// only on a body that stands `[F OpenVSRO, e404152d5]`. The original hides the
+/// weapon meanwhile, here it stays in the hand.
+#[allow(clippy::too_many_arguments)]
+fn play_emotes(
+    mut commands: Commands,
+    mut reader: MessageReader<EmoteUpdate>,
+    net: Res<NetworkEntities>,
+    children_query: Query<&Children>,
+    mut wrapper_query: CharacterWrapperQuery,
+    mut libraries: Query<&mut crate::commands::AnimationLibrary>,
+    sro_resources: Res<Assets<SroResource>>,
+    bsk_assets: Res<Assets<BskAsset>>,
+    ban_assets: Res<Assets<BanAsset>>,
+    mut animation_clips: SharedClips,
+    mut animation_graphs: ResMut<Assets<AnimationGraph>>,
+) {
+    for msg in reader.read() {
+        let Some(owner) = net.get(msg.unique_id) else {
+            continue;
+        };
+        for child in children_query
+            .get(owner)
+            .into_iter()
+            .flat_map(|children| children.iter())
+        {
+            let Ok((entity, spawned, mut anim_player, graph_handle, movement, _, dead, _)) =
+                wrapper_query.get_mut(child)
+            else {
+                continue;
+            };
+            let Some(mut movement) = movement else {
+                continue;
+            };
+            // Whatever else a living body does has moved `current` off the stand.
+            if dead || movement.current != ANIM_TYPE_STAND {
+                continue;
+            }
+            let Some((emote, _)) = resolve_or_add_clip(
+                ANIM_TYPE_EMOTE + u32::from(msg.emote),
+                movement.group.as_deref(),
+                false,
+                entity,
+                &spawned.0,
+                &graph_handle,
+                &mut libraries,
+                &sro_resources,
+                &bsk_assets,
+                &ban_assets,
+                &mut animation_clips,
+                &mut animation_graphs,
+            ) else {
+                continue;
+            };
+            anim_player.switch_to(emote);
+            movement.current = u32::MAX;
+            commands
+                .entity(entity)
+                .try_insert(OneShotAttack(ClipPriority::Emote));
+            break;
+        }
+    }
+}
+
 /// Hit reactions still waiting out their popup's delay: `(body owner, seconds
 /// left)`. The flinch has to land *with* the number, and auto-attack damage is
 /// deliberately deferred to the swing clip's hit keytimes
@@ -3060,6 +3134,16 @@ mod test {
         ] {
             assert!(!may_take_body(Some(ClipPriority::Knockdown), want));
         }
+    }
+
+    #[test]
+    fn an_emote_ends_with_the_first_step() {
+        let holds = holds_the_body;
+        assert!(holds(ClipPriority::Emote, false, Gait::Standing));
+        assert!(!holds(ClipPriority::Emote, false, Gait::Running));
+        assert!(!holds(ClipPriority::Emote, true, Gait::Standing));
+        // A swing goes on over a step.
+        assert!(holds(ClipPriority::Action, false, Gait::Running));
     }
 
     /// An avoided hit landed nothing, so it gets no flinch — otherwise every
