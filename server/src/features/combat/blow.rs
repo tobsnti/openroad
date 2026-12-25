@@ -15,7 +15,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::attack::{seeing_both, SWING_WORD};
-use super::damage::{self, Dice, Guard};
+use super::damage::{self, Dice};
 use super::wear::{self, Hits};
 use super::{death, penalty, stance};
 use crate::features::movement::api::{dismount, rise, tell_mount_hp};
@@ -124,7 +124,8 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
     let (guard, mut hp) = match world.mount(target) {
         Some(mount) => {
             let row = world.refdata().mount(mount.ref_id);
-            (Guard::from(row.expect("a mount has its row")), mount.hp)
+            let row = row.expect("a mount has its row");
+            (damage::monster_guard(&row, &skill), mount.hp)
         }
         None => {
             let boosts = world.boosts(target);

@@ -127,16 +127,17 @@ pub struct CharacterDataRow {
     can_be_vehicle: u8,
     /// RefObjChar PD(71), PAR(73), ER(75), BR(76): physical defence, physical
     /// absorption in percent, parry ratio and block ratio, what a hit on the
-    /// character reckons with; MD(72) and MAR(74) are the magical pair. Plain
+    /// character reckons with; MD(72) and MAR(74) are the pair for a magical
+    /// hit. Plain
     /// integers in all 13,685 rows of the user's data: MOB_CH_MANGNYANG 7 / 1 /
     /// 27 / 0, and 939 of the 7,261 monster rows have a block ratio. HR(77) and
     /// CHR(78) are its own: hit ratio, equal to ER in every monster row, and
     /// critical ratio, 2 in 7,203 of them.
     #[row(skip = 4)]
     pd: u32,
-    #[row(skip = 1)]
+    md: u32,
     par: u32,
-    #[row(skip = 1)]
+    mar: u32,
     er: u32,
     br: u32,
     hr: u32,
@@ -326,6 +327,16 @@ impl CharacterDataRow {
     /// RefObjChar `PAR` (col 73) in percent; always `Some`.
     pub fn physical_absorption(&self) -> Option<u32> {
         Some(self.par)
+    }
+
+    /// RefObjChar `MD` (col 72).
+    pub fn magical_defence(&self) -> u32 {
+        self.md
+    }
+
+    /// RefObjChar `MAR` (col 74) in percent.
+    pub fn magical_absorption(&self) -> u32 {
+        self.mar
     }
 
     /// RefObjChar `ER` (col 75); always `Some`.
@@ -559,7 +570,7 @@ mod test {
     }
 
     #[test]
-    fn the_defences_are_columns_71_73_75_and_76() {
+    fn the_defences_are_columns_71_to_76() {
         let mut fields = zeros();
         for (at, value) in [
             (71, "7"),
@@ -579,6 +590,7 @@ mod test {
             row.block_ratio(),
         );
         assert_eq!(read, (Some(7), Some(1), Some(27), Some(40)));
+        assert_eq!((row.magical_defence(), row.magical_absorption()), (10, 2));
     }
 
     /// A party monster (high half-byte 1) has ten times its class's HP:

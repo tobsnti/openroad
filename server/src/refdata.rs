@@ -92,6 +92,10 @@ pub struct MonsterRef {
     pub defense: f32,
     pub absorption: f32,
     pub parry: f32,
+    /// Its MD and MAR, columns 72 and 74: what a magical hit meets instead of
+    /// PD and PAR.
+    pub mag_defense: f32,
+    pub mag_absorption: f32,
     /// Its BR, column 76: the chance in percent that it blocks a hit.
     pub block: i32,
     /// Its HR and CHR, columns 77 and 78: what its own hits reckon with.
@@ -724,6 +728,8 @@ fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
         defense: row.physical_defence().map_or(0.0, |v| v as f32),
         absorption: row.physical_absorption().map_or(0.0, |v| v as f32),
         parry: row.parry_ratio().map_or(0.0, |v| v as f32),
+        mag_defense: row.magical_defence() as f32,
+        mag_absorption: row.magical_absorption() as f32,
         block: row
             .block_ratio()
             .and_then(|v| i32::try_from(v).ok())

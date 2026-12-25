@@ -635,7 +635,7 @@ fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (Damag
     let boosts = world.boosts(uid);
     let hitter = damage::hitter(&player.character, &boosts, berserk, skill, world.refdata());
     let monster = world.monster(target).expect("it is there to be hit");
-    let guard = monster.data.into();
+    let guard = damage::monster_guard(&monster.data, skill);
     let mut hp = monster.hp;
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
     let mut dice = dice.unwrap_or_default();

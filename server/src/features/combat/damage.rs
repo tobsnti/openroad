@@ -11,14 +11,15 @@
 //! target's absorption divides that attack and its defence takes off; the
 //! attack's share, the 'dru' of passive skills and buffs, a critical, the
 //! berserk, the level lead and the STR balance multiply what is left. Every step
-//! stays in single precision, as in the original.
+//! stays in single precision, as in the original. A magical hit goes the same
+//! way with the magical attack, defence and absorption and an INT balance
+//! [F OpenVSRO, e404152d5].
 //!
 //! A target blocks with the chance that its BR and its buffs give, drawn as a
 //! critical is: after the critical, from a counter of its own. A blocked hit
 //! deals nothing.
 //!
-//! Not modelled yet: imbues, the target's part of the critical chance, and a
-//! character's magical attacks, which this reckons as physical.
+//! Not modelled yet: imbues and the target's part of the critical chance.
 
 use fastrand::Rng;
 use packets::agent::ingame::{DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AVOIDED};
@@ -48,7 +49,8 @@ pub(crate) struct Hitter {
     /// The level as it is now: the original counts a level-up at once, before
     /// the next 0x3013 tells it.
     pub level: u8,
-    /// The STR balance ([`balance`]).
+    /// The STR balance ([`balance`]), for a magical hit the INT balance
+    /// ([`int_balance`]).
     pub balance: f32,
     /// The attack's share, and the 'dru' of passive skills and buffs, in
     /// percent.
@@ -61,6 +63,7 @@ pub(crate) struct Hitter {
     /// What a monster's class makes of the amount in the end, 1 for a character
     /// ([`monster_hitter`]).
     pub class: f32,
+    pub magical: bool,
 }
 
 /// What a target sets against a hit.
@@ -75,15 +78,19 @@ pub(crate) struct Guard {
     pub block: i32,
 }
 
-impl From<MonsterRef> for Guard {
-    fn from(monster: MonsterRef) -> Self {
-        Guard {
-            level: monster.level,
-            parry: monster.parry,
-            absorption: monster.absorption,
-            defense: monster.defense,
-            block: monster.block,
-        }
+/// What `monster`, or a mount, sets against a hit with `skill` ([`guard`]).
+pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard {
+    let (absorption, defense) = if skill.magical {
+        (monster.mag_absorption, monster.mag_defense)
+    } else {
+        (monster.absorption, monster.defense)
+    };
+    Guard {
+        level: monster.level,
+        parry: monster.parry,
+        absorption,
+        defense,
+        block: monster.block,
     }
 }
 
@@ -104,28 +111,34 @@ pub(crate) fn hitter(
     let stats = (c.strength, c.intellect);
     let v = values::of(c.level, stats, &c.masteries, &c.equipment, boosts, refdata);
     let chance = if skill.critical { v.critical } else { 0 };
-    let bonus = if skill.magical {
-        boosts.on(Value::MagDamage, 0.0)
+    let (base, bonus, balance) = if skill.magical {
+        (
+            v.mag_attack,
+            boosts.on(Value::MagDamage, 0.0),
+            int_balance(f32::from(c.intellect), c.max_level),
+        )
     } else {
-        boosts.on(Value::PhyDamage, refdata.passive_bonus(&c.skills))
+        (
+            v.phy_base,
+            boosts.on(Value::PhyDamage, refdata.passive_bonus(&c.skills)),
+            balance(f32::from(c.strength), c.max_level),
+        )
     };
     let growth = skill
         .masteries
         .map_or(1.0, |pair| values::growth(&c.masteries, pair));
     let grown = |base: f32, add: f32| values::grown(base + add, growth);
     Hitter {
-        attack: (
-            grown(v.phy_base.0, skill.adds.0),
-            grown(v.phy_base.1, skill.adds.1),
-        ),
+        attack: (grown(base.0, skill.adds.0), grown(base.1, skill.adds.1)),
         hit: f32::from(v.hit),
         level: c.level,
-        balance: balance(f32::from(c.strength), c.max_level),
+        balance,
         percent: f32::from(skill.percent),
         bonus,
         critical: i32::from(chance),
         berserk,
         class: 1.0,
+        magical: skill.magical,
     }
 }
 
@@ -215,6 +228,7 @@ pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitte
         critical: if skill.critical { monster.critical } else { 0 },
         berserk: false,
         class,
+        magical: skill.magical,
     }
 }
 
@@ -284,9 +298,10 @@ fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
     x *= 1.0 + lead;
     x *= h.balance;
     // At or under a twentieth of the attack rolled, the hit is a draw
-    // between 1 and a tenth of that attack.
+    // between 1 and a tenth of that attack, a whole number for a magical one.
     if 0.05 * base >= x {
         let tenth = base * 10.0 / 100.0;
+        let tenth = if h.magical { tenth.trunc() } else { tenth };
         let tenth = if tenth > 0.0 { tenth } else { 1.0 };
         x = (tenth - 1.0) * draw(rng) + 1.0;
     }
@@ -305,6 +320,14 @@ fn balance(strength: f32, max_level: u8) -> f32 {
     let past = f32::from(max_level) - 1.0;
     let due = (past * 7.0 + 56.0) * (6.0 / 7.0);
     ((strength + 16.0 + 2.0 * past) / due).clamp(0.0, 1.2)
+}
+
+/// The INT balance of a character with `intellect` whose highest level is
+/// `max_level`: INT over 4/5 of 40 plus 5 a level past the first, 1.2 at most
+/// [F OpenVSRO, e404152d5].
+fn int_balance(intellect: f32, max_level: u8) -> f32 {
+    let due = ((f32::from(max_level) - 1.0) * 5.0 + 40.0) * 0.8;
+    (intellect / due).clamp(0.0, 1.2)
 }
 
 #[cfg(test)]
@@ -369,15 +392,15 @@ mod tests {
         ((39, 43), 43, 49, (9, 9), 1933, 60, true, 0, (44, 44)),      // 1
     ];
 
-    /// The level, PD, PAR and ER of the five monsters in the user's data
+    /// The level, PD, MD, PAR and ER of the five monsters in the user's data
     /// (`characterdata_5000.txt:27`, `:36`, `:37`, `:48` and `:50`).
     fn monster(id: u32) -> MonsterRef {
-        let (level, defense, absorption, parry) = match id {
-            1933 => (1, 7.0, 1.0, 27.0),
-            1942 => (10, 26.0, 10.0, 45.0),
-            1943 => (10, 22.0, 10.0, 45.0),
-            1954 => (20, 42.0, 20.0, 65.0),
-            1956 => (20, 64.0, 20.0, 65.0),
+        let (level, defense, mag_defense, absorption, parry) = match id {
+            1933 => (1, 7.0, 10.0, 1.0, 27.0),
+            1942 => (10, 26.0, 35.0, 10.0, 45.0),
+            1943 => (10, 22.0, 41.0, 10.0, 45.0),
+            1954 => (20, 42.0, 51.0, 20.0, 65.0),
+            1956 => (20, 64.0, 102.0, 20.0, 65.0),
             other => panic!("{other}"),
         };
         MonsterRef {
@@ -385,7 +408,9 @@ mod tests {
             defense,
             absorption,
             parry,
-            // The HR of each equals its ER.
+            mag_defense,
+            // The MAR of each equals its PAR, and its HR its ER.
+            mag_absorption: absorption,
             hit: parry,
             ..MonsterRef::default()
         }
@@ -405,8 +430,10 @@ mod tests {
             critical: 0,
             berserk: false,
             class: 1.0,
+            magical: false,
         };
-        let (guard, mut rng) = (Guard::from(monster(id)), Rng::with_seed(7));
+        let guard = monster_guard(&monster(id), &AttackSkill::default());
+        let mut rng = Rng::with_seed(7);
         (0..n).map(move |_| super::hit(&h, &guard, critical, &mut rng))
     }
 
@@ -487,7 +514,7 @@ mod tests {
             let yeoha = monster(1943);
             monster_hitter(&MonsterRef { rarity, ..yeoha }, &skill)
         };
-        let guard = Guard::from(monster(1933));
+        let guard = monster_guard(&monster(1933), &skill);
         let deals = |rarity| hit(&of(rarity), &guard, false, &mut Rng::with_seed(7));
         let plain = deals(0);
         assert_eq!([1, 3, 4].map(deals), [plain, plain, plain * 3 / 2]);
@@ -620,5 +647,32 @@ mod tests {
             hitter(&c, &buff, false, &skill, &refdata).bonus
         };
         assert_eq!((bonus(false), bonus(true)), (8.0, 7.0));
+    }
+
+    /// A magical skill hits with the magical attack, for bare hands 49 to
+    /// 54.8 % of INT, and at level 17 an INT of 96 is balanced. It meets MD and
+    /// MAR.
+    #[test]
+    fn a_magical_hit_reckons_with_int_and_meets_the_magical_defence() {
+        let skill = AttackSkill {
+            magical: true,
+            ..AttackSkill::default()
+        };
+        let c = Character {
+            intellect: 84,
+            max_level: 17,
+            ..character("Hero", 969.0, 1419.0)
+        };
+        let h = hitter(&c, &Boosts::default(), false, &skill, &RefData::default());
+        let of_int = |percent: f32| 84.0 * percent / 100.0;
+        assert_eq!(h.attack, (of_int(49.0), of_int(54.8)));
+        assert_eq!(h.balance, 0.875);
+        let monster = MonsterRef {
+            mag_defense: 41.0,
+            mag_absorption: 12.0,
+            ..monster(1943)
+        };
+        let guard = monster_guard(&monster, &skill);
+        assert_eq!((guard.defense, guard.absorption), (41.0, 12.0));
     }
 }
