@@ -312,6 +312,21 @@ impl ClientTextNames {
     }
 }
 
+/// Display name for an item ref id, via itemdata's `SN_*` key. Falls back to
+/// the ref id so an item missing from the user's tables still has a handle.
+pub(crate) fn item_name(
+    item_data: &ClientItemData,
+    names: &ClientTextNames,
+    ref_id: u32,
+) -> String {
+    item_data
+        .get(&(ref_id as i32))
+        .and_then(|row| row.name_key())
+        .and_then(|key| names.name(key))
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("#{ref_id}"))
+}
+
 /// The game's own teleport destinations (`refoptionalteleport.txt`): zone key
 /// plus a server-style position per row. The label comes from the zone key
 /// through [`ClientTextNames`], so the list reads in the player's own
