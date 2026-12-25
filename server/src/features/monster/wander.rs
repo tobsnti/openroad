@@ -14,7 +14,7 @@ use std::ops::RangeInclusive;
 use packets::region::is_dungeon;
 
 use super::{detour, set_out};
-use crate::monster::rest;
+use crate::monster::{rest, Monster};
 use crate::tick::STEPS_PER_SECOND;
 use crate::walk::{in_world, short_of, span, Point};
 use crate::world::World;
@@ -41,30 +41,37 @@ const STEP_STEPS: RangeInclusive<u64> = 5 * STEPS_PER_SECOND..=6 * STEPS_PER_SEC
 /// How far from its place a run home ends, in home radii.
 const HOME: RangeInclusive<f32> = 1.0 / 3.0..=2.0 / 3.0;
 
-/// The turn of monster `uid`, which does not fight. It runs home as soon as a
-/// step takes it out of its home radius, or else after its rest. One in a
-/// dungeon, or without a speed, stays where it is.
+/// Whether `monster`, which does not fight, goes on with what it does at its turn
+/// at step `now`: until its rest is over, or until a step takes it out of its home
+/// radius. One in a dungeon stays where it is.
+pub(super) fn idles(monster: &Monster, now: u64) -> bool {
+    let bound = monster.hp == 0 || is_dungeon(monster.position.region);
+    let steps = monster.walk.is_some() && !monster.running;
+    bound || monster.rest_until > now && !(steps && strays(monster))
+}
+
+/// Whether `monster` is out of its home radius.
+fn strays(monster: &Monster) -> bool {
+    let (here, home) = (in_world(monster.position), in_world(monster.home));
+    span(here, home) > monster.tactics.home_radius
+}
+
+/// The turn of monster `uid`, which does not fight and does not go on with what
+/// it does ([`idles`]). It runs home from out of its home radius; in it, it walks
+/// a step or rests again. One without a speed stays where it is.
 pub(super) fn decide(world: &mut World, uid: u32) {
     let now = world.steps();
     let Some(monster) = world.monster(uid) else {
         return;
     };
-    let rests = monster.rest_until > now;
-    let steps = monster.walk.is_some() && !monster.running;
-    let bound = monster.hp == 0 || is_dungeon(monster.position.region);
-    if bound || rests && !steps {
-        return;
-    }
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let (at, radius) = (monster.position, monster.tactics.home_radius);
     let (mut lasts, mut arrives) = (0, true);
-    if span(here, home) > radius {
+    if strays(monster) {
         let ends = radius * draw(HOME, world.chance());
         let to = short_of(here, home, ends);
         let next = detour(world, uid, to);
         (lasts, arrives) = (set_out(world, uid, next, true), next == to);
-    } else if rests {
-        return;
     } else if world.chance().u8(0..100) < WALKS {
         let to = step(here, at.heading, world.chance());
         let ahead = short_of(here, to, span(here, to) - AHEAD);
