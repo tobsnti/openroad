@@ -83,7 +83,7 @@ fn main() -> ExitCode {
 /// manifest is no data error, so a new installation still starts; the warning
 /// names the data stamp it leaves, which no data run counts as evidence. A
 /// file the manifest does not list only warns, so that exported tables can be
-/// tried out: the server reads them, and the stamp says nothing about them. A
+/// tried out: the server reads them, and the stamp says that they are there. A
 /// listed file that is missing or changed ends the server.
 fn check_manifest(dir: &Path) -> Result<(), String> {
     let shown = dir.display();
@@ -91,7 +91,7 @@ fn check_manifest(dir: &Path) -> Result<(), String> {
     if let Some(check) = &check {
         for file in &check.extra {
             eprintln!(
-                "manifest.json does not list {shown}/{file}: unchecked, the data stamp leaves it out"
+                "manifest.json does not list {shown}/{file}: unchecked, so this run is no evidence"
             );
         }
     }

@@ -133,15 +133,17 @@ pub fn write(dir: &Path, fassung: &str) -> Result<(PathBuf, Manifest), String> {
 /// The outcome of [`check`].
 #[derive(Debug, PartialEq)]
 pub struct Check {
-    /// The first eight characters of the SHA-256 of `manifest.json`, the
-    /// `manifest=` field of the data stamp (`scripts/stamp.py`).
+    /// The `manifest=` field of the data stamp, as `scripts/stamp.py` writes it:
+    /// the first eight characters of the SHA-256 of `manifest.json`, and
+    /// `+ungelistet:<n>` with `n` files in [`Check::extra`]. A run with that is
+    /// no evidence, like one without a manifest (C-BESCHLUSS E-11).
     pub stamp: String,
     pub files: usize,
     /// One line per listed file that is missing or changed; empty when the
     /// folder matches.
     pub differences: Vec<String>,
-    /// The files the manifest does not list, so nothing checks them and the
-    /// stamp leaves them out. The server reads those it knows by name.
+    /// The files the manifest does not list, so nothing checks them. The server
+    /// reads those it knows by name.
     pub extra: Vec<String>,
 }
 
@@ -156,15 +158,17 @@ pub fn check(dir: &Path) -> Result<Option<Check>, String> {
     let manifest: Manifest =
         serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     let found = scan(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let listed = |path: &&String| manifest.files.contains_key(*path);
+    let extra: Vec<String> = found.keys().filter(|p| !listed(p)).cloned().collect();
+    let mut stamp = hex(&Sha256::digest(&text))[..8].to_string();
+    if !extra.is_empty() {
+        stamp += &format!("+ungelistet:{}", extra.len());
+    }
     Ok(Some(Check {
-        stamp: hex(&Sha256::digest(&text))[..8].to_string(),
+        stamp,
         files: found.len(),
         differences: differences(&manifest.files, &found),
-        extra: found
-            .keys()
-            .filter(|p| !manifest.files.contains_key(*p))
-            .cloned()
-            .collect(),
+        extra,
     }))
 }
 
@@ -218,6 +222,7 @@ mod tests {
             check.differences[0].starts_with("a.txt") && check.differences[0].ends_with("missing")
         );
         assert_eq!(check.extra, ["c.txt"]);
+        assert!(check.stamp.ends_with("+ungelistet:1"), "{}", check.stamp);
         let _ = std::fs::remove_dir_all(root);
     }
 
