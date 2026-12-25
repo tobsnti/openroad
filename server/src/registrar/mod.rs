@@ -68,6 +68,8 @@ pub struct Registrar {
     refusals: BTreeMap<u16, Refusal>,
     /// By the channel's number on the wire.
     channels: BTreeMap<u8, Channel>,
+    /// By the group's number on the wire.
+    letter_groups: BTreeMap<u8, LetterGroup>,
     looks: Vec<Look>,
     boosts: Vec<Boost>,
     records: Vec<Box<Record>>,
@@ -86,6 +88,7 @@ type Hook = fn(&mut World, u32);
 type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
 type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
+type LetterGroup = fn(&World, u32, Vec<String>) -> Result<Vec<String>, u16>;
 type Look = fn(&World, u32, &mut SpawnedEntity);
 type Boost = fn(&World, u32) -> Boosts;
 type Record = dyn Fn(&World, u32, &mut PlayerExtras) + Send + Sync;
@@ -232,6 +235,19 @@ impl Registrar {
     ) {
         let other = self.channels.insert(kind, hearers);
         assert!(other.is_none(), "chat channel {kind} has two modules");
+    }
+
+    /// Whom one letter can go to at once as the group `kind`
+    /// ([`packets::agent::letter::letter_group`]): `receivers` gives those of
+    /// the names that the character `uid` may write to there, or the code its
+    /// client is told when it may write to nobody.
+    pub fn letter_group(
+        &mut self,
+        kind: u8,
+        receivers: fn(&World, uid: u32, names: Vec<String>) -> Result<Vec<String>, u16>,
+    ) {
+        let other = self.letter_groups.insert(kind, receivers);
+        assert!(other.is_none(), "letter group {kind} has two modules");
     }
 
     /// Calls `look` when the character `uid` comes into the sight of a client, to
@@ -602,6 +618,18 @@ impl World {
     /// ([`Registrar::channel`]). For the chat.
     pub(crate) fn hearers(&self, kind: u8, uid: u32) -> Option<Result<Vec<SessionId>, u16>> {
         Some(self.registrar().channels.get(&kind)?(self, uid))
+    }
+
+    /// Those of `names` that the character `uid` may write to in the letter
+    /// group `kind`, or the code for its client; `None` for a group no module
+    /// has ([`Registrar::letter_group`]). For the letters.
+    pub(crate) fn receivers(
+        &self,
+        kind: u8,
+        uid: u32,
+        names: Vec<String>,
+    ) -> Option<Result<Vec<String>, u16>> {
+        Some(self.registrar().letter_groups.get(&kind)?(self, uid, names))
     }
 
     /// What the character `uid` is busy with: the `occupation` of
