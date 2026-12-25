@@ -18,7 +18,7 @@ fn killed(world: &mut World, killer: u32, monster: u32) {
     let Some(monster) = world.monster(monster) else {
         return;
     };
-    let monster = monster.ref_id;
+    let monster = (monster.ref_id, monster.data.rarity);
     let asks = |goal: &Goal| asks(goal, monster);
     for (quest, hunters) in turns::in_turn(world, killer, asks) {
         for uid in hunters {
@@ -31,13 +31,17 @@ fn killed(world: &mut World, killer: u32, monster: u32) {
     }
 }
 
-fn asks(goal: &Goal, monster: u32) -> bool {
-    goal.item.is_none() && goal.monsters.contains(&monster)
+/// Whether a kill of `monster`, its ref and its rarity, counts for `goal`. That it
+/// was a party monster does not matter [F OpenVSRO, e404152d5].
+fn asks(goal: &Goal, (monster, rarity): (u32, u8)) -> bool {
+    goal.item.is_none()
+        && goal.monsters.contains(&monster)
+        && goal.rarity.is_none_or(|asked| asked == rarity & 0x0F)
 }
 
 /// Adds a kill of `monster` to each goal of the quest `id` that asks for it, for
 /// the character `uid`, and tells its client.
-fn count(world: &mut World, uid: u32, id: u32, monster: u32) {
+fn count(world: &mut World, uid: u32, id: u32, monster: (u32, u8)) {
     let (Some(player), Some(quest)) = (world.player(uid), quest(world, id)) else {
         return;
     };

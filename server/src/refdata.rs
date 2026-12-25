@@ -698,11 +698,18 @@ impl RefData {
     }
 
     /// What the tables of [`NEST_FILES`], in that order, say of those rows. The
-    /// rows of the monsters come before ([`RefData::add_characters`]).
+    /// rows of the monsters come before ([`RefData::add_characters`]), and the
+    /// quests ([`RefData::add_quests`]): without champions in the world none is
+    /// given that asks for them.
     pub fn add_nests(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
         let monsters = &self.monsters;
         let unique = |id| monsters.get(&id).is_some_and(MonsterRef::is_unique);
-        nest::describe(&mut self.nests, tables, unique)
+        nest::describe(&mut self.nests, tables, unique)?;
+        if self.nests.iter().all(|nest| nest.champions.is_none()) {
+            let of_any = |quest: &Quest| quest.goals.iter().all(|goal| goal.rarity.is_none());
+            self.quests.retain(of_any);
+        }
+        Ok(())
     }
 
     /// What monsters drop, from the exported tables: `text` gives the text of a

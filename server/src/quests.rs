@@ -74,6 +74,8 @@ pub struct Goal {
     /// The key of its text in the journal.
     pub line: String,
     pub monsters: Vec<u32>,
+    /// The rarity they must have, 0 for an ordinary one, if only those count.
+    pub rarity: Option<u8>,
     pub count: u32,
     pub item: Option<u32>,
 }
@@ -221,8 +223,16 @@ impl Tables<'_> {
                 .flat_map(|quest| self.items(&quest.codename))
                 .collect();
         }
+        let mut rarities = Vec::new();
         let monsters: Result<Vec<_>, _> = match listed {
-            Some(codes) => codes.split('/').map(|code| self.monster(code)).collect(),
+            Some(codes) => {
+                let codes = codes.split('/').map(|code| {
+                    let (code, rarity) = rarity(code)?;
+                    rarities.push(rarity);
+                    self.monster(code)
+                });
+                codes.collect()
+            }
             None => {
                 let named = self
                     .text(row.description_key.as_deref())?
@@ -263,6 +273,7 @@ impl Tables<'_> {
             goals.push(Goal {
                 line: line.clone(),
                 monsters,
+                rarity: rarities.get(at).copied().flatten(),
                 count: count.ok_or_else(|| format!("{line} says no number"))?,
                 item,
             });
@@ -398,6 +409,20 @@ fn times(text: &str) -> Option<u8> {
     }
 }
 
+/// What the list has for a monster: its code name and, after a `=`, the rarity
+/// that it must have.
+fn rarity(listed: &str) -> Result<(&str, Option<u8>), String> {
+    let Some((code, rarity)) = listed.split_once('=') else {
+        return Ok((listed, None));
+    };
+    match rarity {
+        "normal" => Ok((code, Some(0))),
+        "champion" => Ok((code, Some(1))),
+        "giant" => Ok((code, Some(4))),
+        _ => Err(format!("no monster is {rarity}")),
+    }
+}
+
 /// How many a line asks for: the one number in "Hunt 14 Weasel (%d)".
 fn count(line: &str) -> Option<u32> {
     let numbers = line.split(|c: char| !c.is_ascii_digit());
@@ -413,6 +438,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::features::testing::row;
+    use crate::nest::NEST_FILES;
     use crate::refdata::RefData;
 
     const WEASELS: &str = "QNO_CH_SOLDIER_EA1_1";
@@ -553,6 +579,22 @@ pub(crate) mod tests {
         listed(&list, tables).unwrap()
     }
 
+    /// The same where the hunt for weasels asks for ordinary ones, and in a second
+    /// line for 5 champions.
+    pub(crate) fn given_apart() -> RefData {
+        with_a_second_line("MOB_CH_GYO=normal/MOB_CH_GYO=champion").unwrap()
+    }
+
+    /// The hunt for weasels has two lines, and the list has `monsters` for them.
+    fn with_a_second_line(monsters: &str) -> Result<RefData, String> {
+        let mut tables = tables();
+        let (first, second) = (format!("SN_CON_{WEASELS}"), format!("SN_CON_{WEASELS}_2"));
+        tables[1] = tables[1].replace(&format!("{first}\txxx"), &format!("{first}\t{second}"));
+        tables[4] += &text(&second, "Hunt 5 Champion Weasels (%d)");
+        let list = THREE.replacen("\t-\t-\t-\n", &format!("\t-\t{monsters}\t-\n"), 1);
+        listed(&list, tables)
+    }
+
     /// The same where the tables have `instead` for `said`.
     pub(crate) fn given_with(said: &str, instead: &str) -> RefData {
         refdata(tables().map(|table| table.replace(said, instead))).unwrap()
@@ -610,6 +652,7 @@ pub(crate) mod tests {
         Goal {
             line: line.to_owned(),
             monsters: monsters.to_vec(),
+            rarity: None,
             count,
             item: None,
         }
@@ -683,7 +726,9 @@ pub(crate) mod tests {
         let placed = |model: &u32| data.nests.iter().any(|nest| nest.ref_id == *model);
 
         let quests = data.quests();
-        assert_eq!(quests.len(), tsv::lines(LIST).count());
+        let champions = dir.join(NEST_FILES[0]).exists();
+        let listed = tsv::lines(LIST).filter(|line| champions || !line.contains('='));
+        assert_eq!(quests.len(), listed.count());
         for quest in quests {
             let code = quest.code.as_str();
             let given = |id: &u32| quests.iter().any(|quest| quest.id == *id);
@@ -691,6 +736,13 @@ pub(crate) mod tests {
             assert!(placed(&quest.npc), "{code} has no NPC");
             for goal in &quest.goals {
                 assert!(goal.monsters.iter().any(placed), "{code} has no monsters");
+                let nests = data.nests.iter();
+                let mut nests = nests.filter(|nest| goal.monsters.contains(&nest.ref_id));
+                let special = nests.any(|nest| nest.champions.is_some_and(|(share, _)| share > 0));
+                assert!(
+                    special || goal.rarity.unwrap_or(0) == 0,
+                    "{code} has no champions"
+                );
                 let row = goal.item.and_then(|item| data.item(item));
                 assert!(row.is_none_or(|row| row.can_pick()), "{code}");
             }
@@ -825,6 +877,29 @@ pub(crate) mod tests {
         ] {
             assert!(read(npc, monsters, texts).is_err());
         }
+    }
+
+    #[test]
+    fn the_list_tells_champions_and_giants_from_ordinary_monsters() {
+        let rarities = |monsters: &str| {
+            let data = with_a_second_line(monsters)?;
+            let goals = data.quests()[0].goals.iter();
+            Ok::<_, String>(goals.map(|goal| goal.rarity).collect::<Vec<_>>())
+        };
+        let apart = rarities("MOB_CH_GYO=normal/MOB_CH_GYO=champion").unwrap();
+        assert_eq!(apart, [Some(0), Some(1)]);
+        let apart = rarities("MOB_CH_GYO/MOB_CH_GYO=giant").unwrap();
+        assert_eq!(apart, [None, Some(4)]);
+        assert!(rarities("MOB_CH_GYO/MOB_CH_GYO=big").is_err());
+    }
+
+    /// Without the tables that are exported for them, no nest has champions.
+    #[test]
+    fn a_quest_for_champions_is_not_given_where_none_comes_up() {
+        let mut data = given_apart();
+        assert_eq!(data.quests().len(), 3);
+        data.add_nests([""; 3]).unwrap();
+        assert_eq!(data.quests().len(), 2);
     }
 
     #[test]

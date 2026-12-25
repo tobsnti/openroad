@@ -5,7 +5,8 @@
 # npc: who gives the quest, where neither its code name nor its text names the NPC.
 # monsters: who is hunted, or drops what the quest asks for, where its description calls them
 #   something else than the client does, or others elsewhere have the same name. A `/` stands
-#   between them as it does there.
+#   between them as it does there. Where a quest tells ordinary ones, champions and giants apart,
+#   the code name is followed by `=normal`, `=champion` or `=giant`.
 # texts: the numbers of what the NPC says, where they are not in the usual order: the offer, the
 #   offer to one who has done the quest, that it is taken, denied and not done yet, that the bag is
 #   full (0 for none), that the quest is paid, and last what the player reads when it is done.
@@ -17,6 +18,9 @@ QNO_CH_EUROPE_2	-	-	-
 QNO_CH_FERRY2_1	-	-	-
 QNO_CH_GENARAL_BO_1	-	MOB_CH_BANDITARCHER/MOB_CH_BANDITARCHER_CLON	-
 QNO_CH_GENARAL_BO_2	-	-	-
+QNO_CH_GENARAL_1	-	MOB_CH_TIGER=champion/MOB_CH_TIGER=normal/MOB_CH_TIGER_CLON=normal	1,1,2,3,4,5,6,9
+QNO_CH_GENARAL_2	-	MOB_CH_TIGER=champion/MOB_CH_TIGER=normal/MOB_CH_TIGER_CLON=normal	1,1,2,3,4,0,6,7
+QNO_CH_GENARAL_3	-	MOB_CH_TIGER=champion/MOB_CH_TIGER=normal/MOB_CH_TIGER_CLON=normal	-
 QNO_CH_GENARAL_SP_1	-	MOB_CH_BANDIT/MOB_CH_BANDIT_CLON	-
 QNO_CH_GENARAL_SW_1	-	-	-
 QNO_CH_HORSE_1	-	-	-
@@ -66,6 +70,9 @@ QNO_CA_HORSE_2	-	-	-
 QNO_CA_MERCHANT_1	-	-	-
 QNO_CA_SOLDIER_EA2_1	-	-	1,2,3,4,5,0,6,7
 QNO_CA_SPECIAL_1	-	-	1,2,3,4,5,0,6,7
+QNO_AM_FERRY1_1	-	MOB_AM_CRAB=normal/MOB_AM_CRAB=champion	1,2,3,4,5,0,6,7
+QNO_CA_POTION_1	-	MOB_CA_ONG=normal/MOB_CA_ONG=champion/MOB_CA_ONG=giant	1,2,3,4,5,8,6,7
+QNO_CA_SOLDIER_SO1_1	-	MOB_CA_HUNLANCER=normal/MOB_CA_HUNLANCER=champion/MOB_CA_HUNLANCER=giant	1,2,3,4,5,0,6,7
 QNO_KT_MANAGER_1	-	-	1,1,2,3,4,0,5,6
 QNO_KT_PLUS_001	-	-	-
 QNO_KT_PLUS_002	-	-	-

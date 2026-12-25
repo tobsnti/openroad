@@ -18,8 +18,8 @@ use super::journal::Journals;
 use crate::features::testing::{
     character, enter, frames, loading, npc, on_store, own_record, send, shard, steps, wire,
 };
-use crate::quests::tests::{given, given_again, given_with};
-use crate::refdata::RefData;
+use crate::quests::tests::{given, given_again, given_apart, given_with};
+use crate::refdata::{RefData, PARTY};
 use crate::store::{AccountId, Character};
 use crate::world::{SessionId, World};
 
@@ -299,6 +299,34 @@ fn the_kills_that_a_quest_asks_for_count() {
     ];
     assert_eq!(kill(&mut world, s, uid, WEASELS[0]), last);
     assert_eq!(kill(&mut world, s, uid, WEASELS[1]), []);
+}
+
+/// How many weasels count for each of two lines of the hunt when a hero killed one
+/// of each of these `rarities`.
+fn counted(refdata: RefData, rarities: [u8; 5]) -> [u32; 2] {
+    let (mut world, s, uid) = hero_among(with_givers(refdata), 5);
+    take(&mut world, s);
+    let hero = world.player(uid).unwrap().character.clone();
+    for rarity in rarities {
+        let prey = world.place_monster(1937, hero.position).unwrap();
+        let monster = world.monster_mut(prey).unwrap();
+        monster.data = monster.data.of_rarity(rarity);
+        monster.hurt(uid, 1);
+        world.act(|world| world.killed(uid, prey));
+    }
+    let journal = world.state::<Journals>().0.get(hero.id).unwrap();
+    [1, 2].map(|line| journal.taken[&5].get(&line).copied().unwrap_or(0))
+}
+
+/// Where a quest tells champions from ordinary monsters, each counts for its own
+/// line and a giant for neither. That it came up for a party does not matter. For
+/// any other quest all of them count.
+#[test]
+fn a_champion_counts_for_its_own_line() {
+    let (champion, giant) = (1, 4);
+    let killed = [0, PARTY, champion, champion | PARTY, giant];
+    assert_eq!(counted(given_apart(), killed), [2, 2]);
+    assert_eq!(counted(given(), killed), [5, 0]);
 }
 
 /// The reward is paid before the quest ends, and that before the talk. The

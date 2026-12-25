@@ -394,9 +394,11 @@ Only the kills of a quest are stored. How far it is follows from them and from t
 bag (`Journal::counts` in `journal.rs`), so there is no second place that could disagree. `news.rs`
 has what the client is told when that changes.
 
-A kill counts for the character whose last hit it was (`hunt.rs`). What a quest asks for falls from
-its monsters (`gather.rs`), for the same character and only as long as it needs more. How often is
-our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
+A kill counts for the character whose last hit it was (`hunt.rs`). Whether it was an ordinary
+monster, a champion or a giant matters only where the list tells them apart. Without the tables of
+[shard-export.md](shard-export.md) no champion comes up, and such a quest is not given. What a quest
+asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
+more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
 
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
