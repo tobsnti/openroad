@@ -30,6 +30,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::config::chat::ChatColors;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -369,7 +370,7 @@ fn chat_window(
             width: px(WINDOW_W * s),
             flex_direction: FlexDirection::Column,
         }
-        GlobalZIndex(50)
+        layer::STANDING
         // hoverable (the idle fade un-fades on hover) but never blocking the
         // world behind the window
         Pickable { should_block_lower: false, is_hoverable: true }
@@ -614,7 +615,7 @@ fn chat_window(
                     flex_direction: FlexDirection::Column,
                     display: Display::None,
                 }
-                GlobalZIndex(51)
+                layer::STANDING_POPUP
                 Children [
                     ImageNode { image: {mode_bg_up}, image_mode: NodeImageMode::Stretch, rect: {Some(mode_up_crop)} }
                     Node { width: percent(100), height: px(MODE_CAP_H * s) }

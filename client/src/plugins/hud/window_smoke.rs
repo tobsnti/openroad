@@ -76,6 +76,54 @@ pub(crate) fn panic_naming_the_system(mut error: BevyError, ctx: ErrorContext) {
     panic!("{ctx}: {error}{}", inner.unwrap_or_default());
 }
 
+/// An app that lays its UI out, on a screen of `size` pixels, with the camera of
+/// that screen. [`hud_app`] runs the HUD's systems but has no layout.
+pub(crate) fn layout_app(size: UVec2) -> (App, Entity) {
+    use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
+
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin::default(),
+        bevy::image::ImagePlugin::default(),
+        bevy::transform::TransformPlugin,
+        bevy::camera::visibility::VisibilityPlugin,
+        bevy::text::TextPlugin,
+        bevy::window::WindowPlugin {
+            primary_window: None,
+            exit_condition: bevy::window::ExitCondition::DontExit,
+            ..default()
+        },
+        InputPlugin,
+        bevy::picking::DefaultPickingPlugins,
+        bevy::ui::UiPlugin,
+    ))
+    .init_asset::<bevy::image::TextureAtlasLayout>()
+    .init_asset::<Mesh>()
+    .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
+    let camera = app
+        .world_mut()
+        .spawn((
+            Camera2d,
+            Camera {
+                computed: ComputedCameraValues {
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: size,
+                        scale_factor: 1.0,
+                    }),
+                    ..default()
+                },
+                viewport: Some(Viewport {
+                    physical_size: size,
+                    ..default()
+                }),
+                ..default()
+            },
+        ))
+        .id();
+    (app, camera)
+}
+
 /// The HUD as the game runs it, one frame into `GameWorld`.
 pub(super) fn hud_app() -> App {
     let mut config = ClientConfig::from_file(
@@ -153,34 +201,65 @@ pub(super) fn hud_app() -> App {
         .set(SceneState::GameWorld);
     app.update();
     assert!(
-        shown_roots(&mut app) > 0,
+        !shown_roots(&mut app).is_empty(),
         "entering GameWorld spawned no HUD at all"
     );
     app
 }
 
-/// UI roots that are laid out: what a player sees as open surfaces.
-fn shown_roots(app: &mut App) -> usize {
-    let mut roots = app.world_mut().query_filtered::<&Node, Without<ChildOf>>();
+/// UI roots that are laid out, what a player sees as open surfaces: the name and
+/// the layer of each.
+fn shown_roots(app: &mut App) -> Vec<(String, i32)> {
+    let mut roots = app
+        .world_mut()
+        .query_filtered::<(&Node, Option<&Name>, Option<&GlobalZIndex>), Without<ChildOf>>();
     roots
         .iter(app.world())
-        .filter(|node| node.display != Display::None)
-        .count()
+        .filter(|(node, ..)| node.display != Display::None)
+        .map(|(_, name, layer)| {
+            (
+                name.map_or(String::new(), |name| name.to_string()),
+                layer.map_or(0, |layer| layer.0),
+            )
+        })
+        .collect()
 }
 
+/// What stands on the screen all the time.
+const STANDING: [&str; 5] = [
+    "ChatWindow",
+    "Minimap",
+    "Player Mini Info",
+    "Target Window",
+    "Underbar",
+];
+
 /// Open a window, give it three frames, close it, give it one more. It must
-/// show something while open, or the test opened nothing.
+/// show something while open, or the test opened nothing. All it shows must lie
+/// over what stands on the screen all the time, or that takes its clicks.
 fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let mut app = hud_app();
-    let closed = shown_roots(&mut app);
+    app.update();
+    let before = shown_roots(&mut app);
     set_open(app.world_mut(), true);
     for _ in 0..3 {
         app.update();
     }
-    assert!(
-        shown_roots(&mut app) > closed,
-        "opening `{window}` showed nothing"
-    );
+    let mut opened = shown_roots(&mut app);
+    opened.retain(|(name, _)| !before.iter().any(|(there, _)| there == name));
+    assert!(!opened.is_empty(), "opening `{window}` showed nothing");
+    for standing in STANDING {
+        let (_, under) = before
+            .iter()
+            .find(|(name, _)| name == standing)
+            .unwrap_or_else(|| panic!("`{standing}` does not stand on the screen"));
+        for (name, layer) in &opened {
+            assert!(
+                layer > under,
+                "`{name}` of `{window}` opens under `{standing}`"
+            );
+        }
+    }
     set_open(app.world_mut(), false);
     app.update();
 }
@@ -424,6 +503,32 @@ Rect=RECT,"10,15,316,252"
             "under the pointer: {cursor_over}, autohide: {autohide}"
         );
     }
+}
+
+/// A root without art of its own only places its children, and a click between them belongs to the
+/// world or to the window under it. With every window closed the roots shown are the surfaces that
+/// stand on the screen all the time.
+#[test]
+fn a_standing_surface_takes_no_click_where_it_draws_nothing() {
+    let mut app = hud_app();
+    let mut roots = app.world_mut().query_filtered::<(
+        NameOrEntity,
+        &Node,
+        &Visibility,
+        &BackgroundColor,
+        Option<&Pickable>,
+    ), (Without<ChildOf>, Without<ImageNode>)>();
+    let catchers: Vec<String> = roots
+        .iter(app.world())
+        .filter(|(_, node, visibility, background, pickable)| {
+            node.display != Display::None
+                && **visibility != Visibility::Hidden
+                && background.0.is_fully_transparent()
+                && pickable.is_none_or(|pickable| pickable.should_block_lower)
+        })
+        .map(|(name, ..)| name.to_string())
+        .collect();
+    assert!(catchers.is_empty(), "these take the click: {catchers:?}");
 }
 
 /// A toast takes the place of the one its instance showed before, also within a frame, and leaves

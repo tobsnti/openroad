@@ -1,10 +1,10 @@
 //! Which HUD window Escape closes, and which dialog Enter confirms.
 //!
-//! Idea: the client had **no notion of window focus at all**. Layering is ~30
-//! hand-assigned `GlobalZIndex` literals that never change, and Escape ran a
-//! chain in `plugins::system_window` that closed the Esc menu, dropped the
-//! target, or opened the Esc menu — and never touched a HUD window, so an open
-//! inventory could only be closed by its own (X) or its own hotkey.
+//! Idea: the client had **no notion of window focus at all**. The layers of
+//! `hud::layer` never change, and Escape ran a chain in
+//! `plugins::system_window` that closed the Esc menu, dropped the target, or
+//! opened the Esc menu — and never touched a HUD window, so an open inventory
+//! could only be closed by its own (X) or its own hotkey.
 //!
 //! This adds the smallest thing that fixes that: a **recency stamp** per
 //! window. A window is stamped when it opens and re-stamped whenever a click

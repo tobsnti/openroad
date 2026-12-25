@@ -77,9 +77,8 @@ use packets::agent::letter::LetterDeleteRequest;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::community::mailbox::PickedLetter;
-use crate::plugins::hud::modal_dialog::{
-    modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
-};
+use crate::plugins::hud::layer;
+use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
@@ -94,7 +93,6 @@ use crate::plugins::textdata::{ClientUiStrings, Tables};
 /// than measured — the art has no single "plate" file to read a size off.
 pub const PLATE: (f32, f32) = (316.0, 178.0);
 
-const PLATE_ART: &str = "media://interface/messagebox/msgbox2_window_";
 const ART: &str = "media://interface/";
 
 /// `GDR_MSGBOX_BG` — `com_bg_tile_b.ddj` over the interior (`Section = Create`).
@@ -456,40 +454,14 @@ pub fn sync_petition_dialog(
             PetitionDialog,
             Name::from("Invite Petition"),
             UiTargetCamera(camera),
-            GlobalZIndex(95),
+            layer::QUESTION,
             modal_scrim_node(),
         ))
         .with_children(|scrim| {
             scrim
                 .spawn((modal_plate_node(PLATE.0, PLATE.1, hud_scale()),))
                 .with_children(|plate| {
-                    let (w, h) = PLATE;
-                    let side_h = h - MODAL_TOP - MODAL_BOTTOM;
-                    let mid_w = w - 2.0 * MODAL_SIDE;
-                    for ((x, y, pw, ph), piece) in [
-                        ((0.0, 0.0, MODAL_SIDE, MODAL_TOP), "left_up"),
-                        ((MODAL_SIDE, 0.0, mid_w, MODAL_TOP), "mid_up"),
-                        ((w - MODAL_SIDE, 0.0, MODAL_SIDE, MODAL_TOP), "right_up"),
-                        ((0.0, MODAL_TOP, MODAL_SIDE, side_h), "left_side"),
-                        (
-                            (w - MODAL_SIDE, MODAL_TOP, MODAL_SIDE, side_h),
-                            "right_side",
-                        ),
-                        (
-                            (0.0, h - MODAL_BOTTOM, MODAL_SIDE, MODAL_BOTTOM),
-                            "left_down",
-                        ),
-                        (
-                            (MODAL_SIDE, h - MODAL_BOTTOM, mid_w, MODAL_BOTTOM),
-                            "mid_down",
-                        ),
-                        (
-                            (w - MODAL_SIDE, h - MODAL_BOTTOM, MODAL_SIDE, MODAL_BOTTOM),
-                            "right_down",
-                        ),
-                    ] {
-                        plate.spawn(img((x, y, pw, ph), format!("{PLATE_ART}{piece}.ddj")));
-                    }
+                    spawn_modal_frame(plate, &asset_server, PLATE.0, PLATE.1, hud_scale());
                     plate.spawn(img(
                         BG_RECT,
                         format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj"),
@@ -707,7 +679,7 @@ mod test {
     // scope would be an unused import in a non-test build, which `make
     // warnings` rejects.
     use crate::net::connection::{AgentConnection, SilkroadConnection};
-    use crate::plugins::hud::modal_dialog::modal_interior;
+    use crate::plugins::hud::modal_dialog::{modal_interior, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP};
     use packets::agent::friend::FRIEND_DECLINED;
     use packets::agent::party::PartySetup;
     use packets::Packet;

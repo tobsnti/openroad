@@ -400,9 +400,7 @@ pub fn spawn_stall_network(
         (60.0, 18.0),
         s,
     );
-    commands
-        .entity(window.root)
-        .insert((StallNetworkRoot, GlobalZIndex(20)));
+    commands.entity(window.root).insert(StallNetworkRoot);
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>, mut state: ResMut<StallNetworkState>| {
             state.open = false;

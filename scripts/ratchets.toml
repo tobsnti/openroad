@@ -62,7 +62,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/plugins/options_*.rs", "cl
 regex = 'abs_node\('
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 369
+grenze = 368
 ziel = 0
 herkunft = "A3 §3 (380); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "abs_node(1.0, 2.0, 3.0, 4.0)," }
@@ -214,6 +214,19 @@ grenze = 3
 ziel = 0
 herkunft = "A3 §3 (D2: free_pvp, quest_mini, arena/scoreboard, alchemy/enchant); KONZEPT/06 6.2.10"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn rows(descriptor: &JMXV2DT) {}" }
+
+# What lies over what is said in one place, by name. A number at a window of its
+# own put the practice window under the chat, which then took its clicks.
+[[ratsche]]
+name = "ebene"
+gruppe = "ui"
+glob = "client/src/**/*.rs"
+regex = 'GlobalZIndex\('
+ohne = ["client/src/plugins/hud/layer.rs"]
+grenze = 0
+ziel = 0
+herkunft = "89 places in 76 files, 25.12.2026; client/src/plugins/hud/layer.rs"
+pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "GlobalZIndex(50)," }
 
 # Packet tests with fixed bytes that do not name where the bytes come from
 # (ADR-0017 no. 5): a `Witness:` line in the test's doc comment, form as in

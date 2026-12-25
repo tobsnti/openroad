@@ -100,9 +100,7 @@ pub fn spawn_quest_window(
     );
     // Hidden by `apply_quest_visibility` on its first run, like the other
     // spawn-once windows.
-    commands
-        .entity(window.root)
-        .insert((QuestWindowRoot, GlobalZIndex(20)));
+    commands.entity(window.root).insert(QuestWindowRoot);
     let close_button = window.expect_close_button();
     commands.entity(close_button).observe(
         |_: On<Activate>, mut state: ResMut<QuestWindowState>| {

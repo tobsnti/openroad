@@ -40,6 +40,7 @@ use crate::plugins::hud::autopotion::model::{
     AutoPotionRow, AutoPotionSettings, AutoPotionState, MAX_PERCENT,
 };
 use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -276,7 +277,7 @@ pub fn spawn_autopotion_window(
     );
     commands
         .entity(window.root)
-        .insert((ApWindowRoot, GlobalZIndex(59)))
+        .insert((ApWindowRoot, layer::FRONT_WINDOW))
         .entry::<Node>()
         .and_modify(|mut node| node.display = Display::None);
     commands

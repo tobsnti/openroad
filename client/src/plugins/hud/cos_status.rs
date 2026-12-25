@@ -27,6 +27,7 @@ use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
 use crate::plugins::textdata::Tables;
@@ -106,7 +107,8 @@ pub fn spawn_cos_status(mut commands: Commands, cam_query: Query<Entity, With<Ca
                 row_gap: Val::Px(SLOT_GAP * s),
                 ..default()
             },
-            GlobalZIndex(40),
+            Pickable::IGNORE,
+            layer::STANDING,
             Visibility::default(),
             UiTargetCamera(camera),
         ))

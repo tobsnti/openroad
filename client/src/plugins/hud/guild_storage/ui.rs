@@ -47,6 +47,7 @@ use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::guild_storage::model::GuildStorageState;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
@@ -194,9 +195,7 @@ pub fn sync_guild_storage_window(
     );
     commands.entity(window.root).insert((
         GuildStorageWindowRoot,
-        // one above the personal warehouse (z=58): the two can be open
-        // together at the same NPC and the guild window is the one just opened
-        GlobalZIndex(59),
+        layer::FRONT_WINDOW,
         Hovered::default(),
     ));
     commands
@@ -607,7 +606,7 @@ fn on_guild_slot_press(
             image_mode: NodeImageMode::Stretch,
             ..default()
         },
-        GlobalZIndex(80),
+        layer::DRAGGED,
         Pickable::IGNORE,
     ));
     if let Ok(camera) = cam_query.single() {

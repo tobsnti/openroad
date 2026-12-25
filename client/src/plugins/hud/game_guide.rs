@@ -201,9 +201,7 @@ pub fn spawn_game_guide_window(
         (160.0, 100.0),
         hud_scale(),
     );
-    commands
-        .entity(window.root)
-        .insert((GameGuideWindowRoot, GlobalZIndex(20)));
+    commands.entity(window.root).insert(GameGuideWindowRoot);
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>, mut state: ResMut<GameGuideWindowState>| {
             state.open = false;

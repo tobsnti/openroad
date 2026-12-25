@@ -24,6 +24,7 @@ use crate::plugins::config::nameplates::NameplateColors;
 use crate::plugins::cos::CosOwner;
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
 use crate::plugins::net::entities::{
     DisplayName, DropRarity, RemoteEntity, SealDrop, UniqueMonster,
@@ -252,8 +253,7 @@ pub fn spawn_nameplate_pool(
                 // anchor the text's bottom-centre on the projected head point:
                 // shift left by half its width and up by its full height
                 UiTransform::from_translation(Val2::new(Val::Percent(-50.0), Val::Percent(-100.0))),
-                // below the HUD windows (the mini-info panel sits at GlobalZIndex(50))
-                GlobalZIndex(10),
+                layer::NAMEPLATE,
                 Visibility::Hidden,
                 Pickable::IGNORE,
             ))

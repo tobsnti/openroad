@@ -4,6 +4,7 @@ use bevy::color::ColorToComponents;
 use bevy::prelude::*;
 use bevy_tweening::{Delay, EaseMethod, Lens, RepeatStrategy, Tween, TweenAnim};
 
+use crate::plugins::hud::layer;
 use crate::plugins::ui_v2::style::TargetColor;
 use crate::util::tweening_ext::color_lens::ColorLens;
 use crate::util::tweening_ext::visibility_toggle_lens::VisibilityLens;
@@ -49,9 +50,6 @@ impl FadeToBlackTimer {
 #[derive(Message)]
 pub struct FadeToBlack;
 
-/// The fade covers every pre-game layer that may be up when it runs.
-pub(super) const FADE_Z: i32 = 100;
-
 pub fn fade_screen() -> impl Scene {
     bsn! {
         FadeScreenV2
@@ -60,7 +58,7 @@ pub fn fade_screen() -> impl Scene {
             width: percent(100),
             height: percent(100),
         }
-        GlobalZIndex(FADE_Z)
+        layer::FADE
         BackgroundColor(Color::NONE)
         Pickable::IGNORE
     }

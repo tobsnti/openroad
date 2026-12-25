@@ -19,6 +19,7 @@ use bevy::ui_widgets::{Activate, Button};
 use super::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::FontAssets;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{
     control_by_id, control_rect, lower_edge_node, section_with, spawn_controls, stretched_node,
     HudLayouts,
@@ -111,8 +112,7 @@ pub fn spawn_window(
         SystemMessageWindow { step: FIRST_STEP },
         LayoutPending,
         window_node(FIRST_STEP),
-        // Over the name plates and under every window.
-        GlobalZIndex(15),
+        layer::MESSAGE,
         UiTargetCamera(camera),
         // A click goes through to the world, so the pointer is only measured, not caught.
         Pickable::IGNORE,

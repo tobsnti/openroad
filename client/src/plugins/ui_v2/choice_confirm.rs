@@ -37,9 +37,8 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::spawn_blacksquare;
-use crate::plugins::hud::modal_dialog::{
-    modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
-};
+use crate::plugins::hud::layer;
+use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::Tables;
 
@@ -49,7 +48,6 @@ const PLATE: (f32, f32) = (226.0, 190.0);
 /// Rows the authored plate holds.
 const AUTHORED_ROWS: usize = 2;
 
-const PLATE_ART: &str = "media://interface/messagebox/msgbox2_window_";
 const ART: &str = "media://interface/";
 
 /// `GDR_GUILD_POSITION_GRANT_BG` `16,40,194,136` — `com_bg_tile_b.ddj` over
@@ -228,7 +226,7 @@ pub fn sync_choice_confirm(
             ChoiceConfirmDialog,
             Name::from("Choice Confirm"),
             UiTargetCamera(camera),
-            GlobalZIndex(90),
+            layer::QUESTION,
             // The shared scrim/plate pair, which is what centres the dialog.
             // Hand-rolling it here is how this one ended up in the top-left
             // corner: its plate was `Absolute` with `margin: Auto`, and auto
@@ -240,46 +238,7 @@ pub fn sync_choice_confirm(
             scrim
                 .spawn(modal_plate_node(pw, ph, s))
                 .with_children(|plate| {
-                    for ((x, y, w, h), piece) in [
-                        ((0.0, 0.0, MODAL_SIDE, MODAL_TOP), "left_up"),
-                        (
-                            (MODAL_SIDE, 0.0, pw - 2.0 * MODAL_SIDE, MODAL_TOP),
-                            "mid_up",
-                        ),
-                        ((pw - MODAL_SIDE, 0.0, MODAL_SIDE, MODAL_TOP), "right_up"),
-                        (
-                            (0.0, MODAL_TOP, MODAL_SIDE, ph - MODAL_TOP - MODAL_BOTTOM),
-                            "left_side",
-                        ),
-                        (
-                            (
-                                pw - MODAL_SIDE,
-                                MODAL_TOP,
-                                MODAL_SIDE,
-                                ph - MODAL_TOP - MODAL_BOTTOM,
-                            ),
-                            "right_side",
-                        ),
-                        (
-                            (0.0, ph - MODAL_BOTTOM, MODAL_SIDE, MODAL_BOTTOM),
-                            "left_down",
-                        ),
-                        (
-                            (
-                                MODAL_SIDE,
-                                ph - MODAL_BOTTOM,
-                                pw - 2.0 * MODAL_SIDE,
-                                MODAL_BOTTOM,
-                            ),
-                            "mid_down",
-                        ),
-                        (
-                            (pw - MODAL_SIDE, ph - MODAL_BOTTOM, MODAL_SIDE, MODAL_BOTTOM),
-                            "right_down",
-                        ),
-                    ] {
-                        plate.spawn(img((x, y, w, h), format!("{PLATE_ART}{piece}.ddj")));
-                    }
+                    spawn_modal_frame(plate, &asset_server, pw, ph, s);
 
                     // the three background layers, grown with the rows
                     let grown = |(x, y, w, h): (f32, f32, f32, f32)| (x, y, w, h + (ph - PLATE.1));

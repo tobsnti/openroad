@@ -18,6 +18,7 @@ use bevy::ui::{UiTransform, Val2};
 
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::combat::{DamagePopup, HitcountSet};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
 
 /// Concurrent popups; further hits while all slots are busy are dropped.
@@ -195,8 +196,7 @@ pub fn spawn_hitcount_pool(
                 },
                 // anchor the number's bottom-centre on the projected point
                 UiTransform::from_translation(Val2::new(Val::Percent(-50.0), Val::Percent(-100.0))),
-                // above nameplates (10), below the HUD windows (50)
-                GlobalZIndex(20),
+                layer::DAMAGE,
                 Visibility::Hidden,
                 Pickable::IGNORE,
             ))

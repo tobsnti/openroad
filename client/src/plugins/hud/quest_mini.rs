@@ -51,6 +51,7 @@ use sro_layout::tree::{Art, LayoutDoc, LayoutNode};
 
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::spawn_node;
 use crate::plugins::hud::quest::model::{objective_line, quest_title, QuestJournal};
 use crate::plugins::hud::scale::hud_scale;
@@ -205,7 +206,7 @@ fn rebuild_quest_strip(
                 ..default()
             },
             Pickable::IGNORE,
-            GlobalZIndex(30),
+            layer::STANDING,
             UiTargetCamera(camera),
         ))
         .id();

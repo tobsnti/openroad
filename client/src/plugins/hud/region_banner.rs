@@ -36,6 +36,7 @@ use bevy::ui::UiTargetCamera;
 
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::minimap::MinimapDungeonContext;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -181,7 +182,7 @@ fn spawn_banner(
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             },
-            GlobalZIndex(60),
+            layer::NOTICE,
             Pickable::IGNORE,
             UiTargetCamera(camera),
         ))

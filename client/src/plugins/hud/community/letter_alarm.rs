@@ -15,6 +15,7 @@ use crate::plugins::hud::community::mailbox::Letters;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::community::page::image;
 use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
 
 /// The first place of the row, from the top right corner of the screen
@@ -66,7 +67,7 @@ pub fn apply_letter_alarm(
                 top: Val::ZERO,
                 ..default()
             },
-            GlobalZIndex(40),
+            layer::STANDING,
             UiTargetCamera(camera),
         ))
         .with_children(|corner| {

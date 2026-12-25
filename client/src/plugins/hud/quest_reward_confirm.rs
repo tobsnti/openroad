@@ -30,9 +30,8 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::hud::modal_dialog::{
-    modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
-};
+use crate::plugins::hud::layer;
+use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::quest_reward::{accept, QuestRewardState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -44,10 +43,6 @@ use crate::plugins::textdata::Tables;
 /// (the 2dt canvas is 1024x768 and our window is not).
 const PLATE: (f32, f32) = (379.0, 250.0);
 
-/// `msgbox2_window_` art directory; the 8 pieces measure 16x40 / 64x40 /
-/// 16x64 / 16x16 in the user's PK2, which is where [`MODAL_SIDE`],
-/// [`MODAL_TOP`] and [`MODAL_BOTTOM`] come from.
-const PLATE_ART: &str = "media://interface/messagebox/msgbox2_window_";
 const ART: &str = "media://interface/";
 
 /// idx 1, id 2 — `com_bg_tile_b.ddj` over the plate's interior.
@@ -179,53 +174,14 @@ pub fn sync_quest_reward_confirm(
             QuestRewardConfirmDialog,
             Name::from("Quest Reward Confirm"),
             UiTargetCamera(camera),
-            GlobalZIndex(90),
+            layer::QUESTION,
             modal_scrim_node(),
         ))
         .with_children(|scrim| {
             scrim
                 .spawn((modal_plate_node(PLATE.0, PLATE.1, hud_scale()),))
                 .with_children(|plate| {
-                    // the msgbox2_window_ 9-slice, 16 at the sides, 40 top,
-                    // 16 bottom
-                    let (w, h) = PLATE;
-                    for ((x, y, pw, ph), piece) in [
-                        ((0.0, 0.0, MODAL_SIDE, MODAL_TOP), "left_up"),
-                        ((MODAL_SIDE, 0.0, w - 2.0 * MODAL_SIDE, MODAL_TOP), "mid_up"),
-                        ((w - MODAL_SIDE, 0.0, MODAL_SIDE, MODAL_TOP), "right_up"),
-                        (
-                            (0.0, MODAL_TOP, MODAL_SIDE, h - MODAL_TOP - MODAL_BOTTOM),
-                            "left_side",
-                        ),
-                        (
-                            (
-                                w - MODAL_SIDE,
-                                MODAL_TOP,
-                                MODAL_SIDE,
-                                h - MODAL_TOP - MODAL_BOTTOM,
-                            ),
-                            "right_side",
-                        ),
-                        (
-                            (0.0, h - MODAL_BOTTOM, MODAL_SIDE, MODAL_BOTTOM),
-                            "left_down",
-                        ),
-                        (
-                            (
-                                MODAL_SIDE,
-                                h - MODAL_BOTTOM,
-                                w - 2.0 * MODAL_SIDE,
-                                MODAL_BOTTOM,
-                            ),
-                            "mid_down",
-                        ),
-                        (
-                            (w - MODAL_SIDE, h - MODAL_BOTTOM, MODAL_SIDE, MODAL_BOTTOM),
-                            "right_down",
-                        ),
-                    ] {
-                        plate.spawn(img((x, y, pw, ph), format!("{PLATE_ART}{piece}.ddj")));
-                    }
+                    spawn_modal_frame(plate, &asset_server, PLATE.0, PLATE.1, hud_scale());
 
                     plate.spawn(img(
                         BG_B_RECT,
@@ -352,6 +308,7 @@ pub fn cleanup_quest_reward_confirm(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::modal_dialog::{MODAL_SIDE, MODAL_TOP};
 
     /// The authored frame and slot x runs, from the doc's §4.3 table. Kept in
     /// the test rather than in the code: they are what the deviation is

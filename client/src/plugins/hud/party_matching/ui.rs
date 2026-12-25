@@ -45,6 +45,7 @@ use packets::agent::party::{
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node, spawn_blacksquare};
+use crate::plugins::hud::layer;
 use bevy::log::warn_once;
 
 use crate::plugins::config::chat::parse_argb;
@@ -297,7 +298,7 @@ pub fn spawn_match_window(
     );
     commands
         .entity(window.root)
-        .insert((MatchWindowRoot, GlobalZIndex(58)))
+        .insert((MatchWindowRoot, layer::FRONT_WINDOW))
         .entry::<Node>()
         .and_modify(|mut node| node.display = Display::None);
     commands

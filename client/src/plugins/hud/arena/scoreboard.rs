@@ -39,6 +39,7 @@
 //!   claim we cannot make; the row still names and scores its player.
 
 use crate::plugins::hud::art::art_path;
+use crate::plugins::hud::layer;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 
@@ -217,7 +218,7 @@ fn rebuild_board(
                 height: Val::Px(size.y * s),
                 ..default()
             },
-            GlobalZIndex(25),
+            layer::MESSAGE,
             UiTargetCamera(camera),
             Pickable::IGNORE,
         ))

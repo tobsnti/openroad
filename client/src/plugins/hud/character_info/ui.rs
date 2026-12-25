@@ -230,7 +230,6 @@ pub fn spawn_character_info_window(
         .entity(window.root)
         .insert((
             CiWindowRoot,
-            GlobalZIndex(55),
             // Shares the MainPopup wndpos slot with the other pages of the
             // original's single frame — see `hud::main_popup`.
             PersistedWindow(WndPosSlot::MainPopup),

@@ -244,7 +244,6 @@ pub fn spawn_party_window(
         .entity(window.root)
         .insert((
             PartyWindowRoot,
-            GlobalZIndex(55),
             // Shares the MainPopup wndpos slot with the other pages of the
             // original's single frame — see `hud::main_popup`.
             crate::plugins::hud::window_positions::PersistedWindow(

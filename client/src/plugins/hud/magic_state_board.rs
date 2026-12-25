@@ -28,6 +28,7 @@ use packets::agent::prelude::{
 
 use crate::net::out::NetOut;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
+use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::player::Player;
@@ -143,7 +144,7 @@ pub fn update_magic_state_board(
                         top: Val::Px(BOARD_POS.1 * hud_scale()),
                         ..default()
                     },
-                    GlobalZIndex(50),
+                    layer::STANDING,
                     Pickable::IGNORE,
                     UiTargetCamera(camera),
                 ))
