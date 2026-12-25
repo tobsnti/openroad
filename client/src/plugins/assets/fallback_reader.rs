@@ -25,13 +25,9 @@ use crate::assets::ddj::placeholder_ddj_bytes;
 /// `SceneState::Loading`). Substituting a real, decodable placeholder for
 /// the file kinds where that's safe keeps the load succeeding instead.
 ///
-/// Deliberately scoped to `ddj`/`wav`: substituting bytes for a `.txt`
-/// (`Textdata`) path would silently feed garbage into a structured parser
-/// rather than producing an obviously-fake result, so those keep surfacing
-/// `NotFound` unchanged. `assets::textdata::TextdataLoader`'s own
-/// master-list loaders (characterdata/skilldata/itemdata/textdataname)
-/// separately warn-and-skip a missing *shard* a master file references; a
-/// genuinely absent top-level table is left as a hard stop on purpose.
+/// Deliberately scoped to `ddj`/`wav`: substituting bytes for a `.txt` path
+/// would silently feed garbage into a structured parser rather than producing
+/// an obviously-fake result, so those keep surfacing `NotFound` unchanged.
 #[derive(Clone)]
 pub struct FallbackAssetReader {
     pub inner: Archive,

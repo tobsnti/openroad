@@ -791,6 +791,8 @@ packets! {
     0xB30A => LetterDeleteResponse { s2c },
     0x7309 => LetterSendRequest { c2s, rate: Rare },
     0xB309 => LetterSendResponse { s2c },
+    0x730C => LetterGroupRequest { c2s, rate: Rare },
+    0xB30C => LetterGroupResponse { s2c },
 
     // Friends (agent/friend.rs). The question itself, 0x7302, travels both ways
     // and is in the sections below.

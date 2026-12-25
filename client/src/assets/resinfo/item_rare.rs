@@ -6,10 +6,6 @@
 //! `Bone01`/`Bone03` = bow/shield mounts). Tab-separated ASCII:
 //! `CODE \t system\foo.efp \t 130 \t ai_end \t none`.
 
-use bevy::asset::io::Reader;
-use bevy::asset::{Asset, AssetLoader, LoadContext};
-use bevy::prelude::TypePath;
-
 use std::collections::HashMap;
 
 use sro_textdata::{decode_textdata, LoadError, Row, Table};
@@ -29,41 +25,6 @@ pub struct RareEffect {
     pub min_opt: Option<u8>,
 }
 
-/// `ItemRare.txt` keyed by item code name (`ITEM_CH_SWORD_01_A_RARE`).
-/// One code can carry several rows — e.g. the C-tier blade aura is a blade
-/// wrap at `ai_start` *plus* a `_add` tip flash at `ai_end` — so every row
-/// is kept.
-#[derive(Asset, TypePath, Clone, Debug, Default)]
-pub struct ItemRareTable(pub HashMap<String, Vec<RareEffect>>);
-
-#[derive(Default, bevy::reflect::TypePath)]
-pub struct ItemRareLoader;
-
-impl AssetLoader for ItemRareLoader {
-    type Asset = ItemRareTable;
-    type Settings = ();
-    type Error = std::io::Error;
-
-    async fn load(
-        &self,
-        reader: &mut dyn Reader,
-        _settings: &Self::Settings,
-        _load_context: &mut LoadContext<'_>,
-    ) -> Result<Self::Asset, Self::Error> {
-        let mut buf = Vec::new();
-        reader.read_to_end(&mut buf).await?;
-        Ok(ItemRareTable(
-            parse_table(&buf).map_err(std::io::Error::other)?,
-        ))
-    }
-
-    fn extensions(&self) -> &[&str] {
-        // Loaded by explicit typed handle; the ".txt" is shared with other
-        // loaders and disambiguated by the requested asset type.
-        &[]
-    }
-}
-
 /// A row of `itemoptionefp.txt` (8 columns) or `ItemRare.txt` (5, no
 /// enhancement level): code, particle, scale percent, bone, offset, level.
 #[derive(Debug, Clone, PartialEq, Row)]
@@ -78,9 +39,10 @@ pub struct RareEffectRow {
 }
 
 /// Parse `itemoptionefp.txt` or `ItemRare.txt` into `item codename ->
-/// effects`. CP949, not Latin-1: the files carry Korean in their `//` header
+/// effects`. One code can carry several rows (the C-tier blade wrap at
+/// `ai_start` plus a `_add` tip flash at `ai_end`), so every row is kept. CP949, not Latin-1: the files carry Korean in their `//` header
 /// comment.
-fn parse_table(bytes: &[u8]) -> Result<HashMap<String, Vec<RareEffect>>, LoadError> {
+pub(crate) fn parse_table(bytes: &[u8]) -> Result<HashMap<String, Vec<RareEffect>>, LoadError> {
     let mut table: HashMap<String, Vec<RareEffect>> = HashMap::new();
     for row in Table::<RareEffectRow>::parse(&decode_textdata(bytes))?.into_rows() {
         table

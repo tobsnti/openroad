@@ -50,6 +50,7 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB501, "GuildGpHistoryResponse"),
     (0x3109, "GuildWarInfo"),
     (0x30EF, "GuildRelationUpdate"),
+    (0x385F, "SiegeUpdate"),
     // Another guild's declaration, in the body the client sends its own with.
     (0x7110, "GuildWarStartRequest"),
     (0xB110, "GuildWarStartAck"),
@@ -65,6 +66,7 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x30CA, "PetStateUpdate"),
     (0xB0C7, "PetUnknownResponse"),
     (0x3091, "EmoteUpdate"),
+    (0xB30C, "LetterGroupResponse"),
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame

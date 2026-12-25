@@ -28,9 +28,7 @@ use crate::plugins::net::entities::{
     DisplayName, EntityVitals, NetworkEntities, RemoteEntity, RemoteMovement,
 };
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{
-    ClientCharacterData, ClientItemData, ClientTextNames, ClientUiStrings,
-};
+use crate::plugins::textdata::Tables;
 use crate::scenes::{in_playable_world, SceneState};
 use packets::agent::pet::{CosKind, PetUpdatePayload};
 
@@ -151,20 +149,14 @@ impl Plugin for CosPlugin {
             .add_systems(
                 Update,
                 (
-                    // `on_pet_data` borrows itemdata as well as characterdata,
-                    // and the two land from *separate* asset-load events
-                    // (`plugins::textdata`) — guarding on only one leaves a
-                    // window where SystemParam validation panics.
+                    // They read `Tables`, which only `TextdataPlugin` registers.
                     (
                         on_pet_data,
                         on_pet_update,
                         respawn_grown_cos,
                         apply_cos_rename,
                     )
-                        .run_if(
-                            resource_exists::<ClientCharacterData>
-                                .and_then(resource_exists::<ClientItemData>),
-                        ),
+                        .run_if(resource_exists::<Tables>),
                     on_pet_mounted,
                     resolve_pending_mounts,
                     pet::handle_pet_commands,
@@ -223,12 +215,13 @@ fn reset_cos_state(
 /// resolved that. Pets used to be decoded here and thrown away.
 fn on_pet_data(
     mut reader: MessageReader<PetData>,
-    char_data: Res<ClientCharacterData>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     index: Res<NetworkEntities>,
     mut list: ResMut<ActiveCosList>,
     vitals: Query<&EntityVitals>,
 ) {
+    let item_data = &tables.item_data;
+    let char_data = &tables.character_data;
     for data in reader.read() {
         let Some(row) = char_data.get(&(data.ref_obj_id as i32)) else {
             warn!(
@@ -304,7 +297,7 @@ fn on_pet_data(
 fn on_pet_update(
     mut reader: MessageReader<PetUpdate>,
     index: Res<NetworkEntities>,
-    char_data: Res<ClientCharacterData>,
+    tables: Res<Tables>,
     mut list: ResMut<ActiveCosList>,
     mut rider: ResMut<RiderState>,
     riders: Query<(Entity, &RiderOf)>,
@@ -313,6 +306,7 @@ fn on_pet_update(
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
+    let char_data = &tables.character_data;
     for update in reader.read() {
         match &update.payload {
             PetUpdatePayload::Unsummoned => {
@@ -391,10 +385,11 @@ fn on_pet_update(
 fn apply_cos_rename(
     mut reader: MessageReader<PetUpdate>,
     index: Res<NetworkEntities>,
-    ui_strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
     mut list: ResMut<ActiveCosList>,
     mut names: Query<&mut DisplayName>,
 ) {
+    let ui_strings = tables.as_deref().map(|t| &t.ui_strings);
     for update in reader.read() {
         let PetUpdatePayload::Renamed { name } = &update.payload else {
             continue;
@@ -437,11 +432,9 @@ fn apply_cos_rename(
 fn respawn_grown_cos(
     mut reader: MessageReader<PetUpdate>,
     asset_server: Res<AssetServer>,
-    char_data: Res<ClientCharacterData>,
-    names: Option<Res<ClientTextNames>>,
+    tables: Res<Tables>,
     index: Res<NetworkEntities>,
     list: Res<ActiveCosList>,
-    ui_strings: Option<Res<ClientUiStrings>>,
     existing: Query<(
         &CosEntity,
         &Transform,
@@ -452,6 +445,9 @@ fn respawn_grown_cos(
     riders: Query<(Entity, &RiderOf)>,
     mut commands: Commands,
 ) {
+    let char_data = &tables.character_data;
+    let names = Some(&tables.text_names);
+    let ui_strings = Some(&tables.ui_strings);
     for update in reader.read() {
         let PetUpdatePayload::ModelChanged { new_ref_obj_id } = &update.payload else {
             continue;
@@ -486,7 +482,7 @@ fn respawn_grown_cos(
             &asset_server,
             &char_data,
             names.as_deref(),
-            ui_strings.as_deref(),
+            ui_strings,
             params,
         ) else {
             warn!("cos: grown ref {new_ref_obj_id} has no characterdata row");
@@ -1194,7 +1190,7 @@ mod test {
         app.init_resource::<NetworkEntities>()
             .init_resource::<RiderState>()
             .init_resource::<ActiveCosList>()
-            .insert_resource(ClientCharacterData::default())
+            .init_resource::<crate::plugins::textdata::Tables>()
             .add_message::<PetUpdate>()
             .add_message::<EntityDied>()
             .add_systems(Update, on_pet_update);
@@ -1223,7 +1219,7 @@ mod test {
         let mut app = App::new();
         app.init_resource::<NetworkEntities>()
             .init_resource::<ActiveCosList>()
-            .init_resource::<ClientUiStrings>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .add_message::<PetUpdate>()
             .add_systems(Update, apply_cos_rename);
         app.world_mut()

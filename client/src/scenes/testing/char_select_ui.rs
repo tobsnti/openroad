@@ -10,7 +10,7 @@ use packets::agent::prelude::LobbyCharacter;
 
 use crate::assets::FontAssets;
 use crate::plugins::camera::{spawn_player_camera, DebugCamera, PlayerCamera};
-use crate::plugins::textdata::{ClientCharacterData, ClientLevelData, ClientUiStrings};
+use crate::plugins::textdata::Tables;
 use crate::scenes::intro_v2::assets::IntroV2Assets;
 use crate::scenes::intro_v2::character_select::spawn_lobby_character;
 use crate::scenes::intro_v2::{character_select, chrome, fade};
@@ -59,11 +59,12 @@ fn dummy_character() -> LobbyCharacter {
 fn spawn_preview(
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
-    level_data: Res<ClientLevelData>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let level_data = &tables.level_data;
     let Some(camera) = cam_query.iter().next() else {
         warn!("no 2d camera found");
         return;
@@ -122,9 +123,10 @@ fn spawn_preview(
 /// only in a session against a server.
 fn spawn_preview_figure(
     asset_server: Res<AssetServer>,
-    char_data: Res<ClientCharacterData>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let char_data = &tables.character_data;
     let character = dummy_character();
     // 1907 is the first playable row in `characterdata_5000.txt`
     // (`char\china\chinaman_adventurer.bsr`); every shipped corpus has it.

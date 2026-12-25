@@ -265,11 +265,12 @@ pub fn spawn_skill_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut state: ResMut<SkillWindowState>,
     mut layouts: ResMut<HudLayouts>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
         warn!("skill window: no 2d camera to attach to");
         return;
@@ -424,12 +425,13 @@ pub fn spawn_skill_layout(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     layouts: Res<HudLayouts>,
     texts: Res<Assets<InterfaceTextAsset>>,
     pending: Query<Entity, With<SkillLayoutPending>>,
     boards: Query<Entity, With<SkillBoardNode>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(page) = pending.single() else {
         return;
     };
@@ -465,7 +467,7 @@ pub fn spawn_skill_layout(
     spawn_controls(
         &mut commands,
         &asset_server,
-        &ui_strings,
+        ui_strings,
         &font(8.0),
         create.structs.iter(),
         page,
@@ -485,7 +487,7 @@ pub fn spawn_skill_layout(
         let spawned = spawn_controls(
             &mut commands,
             &asset_server,
-            &ui_strings,
+            ui_strings,
             &font(8.0),
             controls.collect::<Vec<_>>().into_iter(),
             page,
@@ -530,7 +532,7 @@ pub fn spawn_skill_layout(
     let spawned = spawn_controls(
         &mut commands,
         &asset_server,
-        &ui_strings,
+        ui_strings,
         &font(9.0),
         header.collect::<Vec<_>>().into_iter(),
         board,
@@ -1080,8 +1082,6 @@ pub fn refresh_skill_window(
     mut state: ResMut<SkillWindowState>,
     race: Res<SkillTreeRace>,
     tables: Res<Tables>,
-    skill_data: Res<ClientSkillData>,
-    (names, ui_strings): (Res<ClientTextNames>, Res<ClientUiStrings>),
     index: Res<SkillGroupIndex>,
     book: Res<SkillBook>,
     (progress, stats): (Res<PlayerProgress>, Res<PlayerStats>),
@@ -1092,6 +1092,9 @@ pub fn refresh_skill_window(
     mut header: SkillHeader,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let names = &tables.text_names;
+    let skill_data = &tables.skill_data;
     let masteries = &tables.mastery_data;
     let skill_groups = &tables.skill_groups;
     let Ok((board, area)) = boards.single() else {
@@ -1905,7 +1908,7 @@ fn on_mastery_plus(
 pub fn on_skill_cell_press(
     mut press: On<PointerPress>,
     cells: Query<&SkillCell>,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     book: Res<SkillBook>,
     mut withdrawal: ResMut<SkillWithdrawalState>,
     mut drag: ResMut<SkillDrag>,
@@ -1914,6 +1917,7 @@ pub fn on_skill_cell_press(
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let skill_data = &tables.skill_data;
     press.propagate(false);
     let Ok(cell) = cells.get(press.entity) else {
         return;
@@ -2076,8 +2080,7 @@ pub fn update_skill_tooltip(
     mut commands: Commands,
     cells: Query<(&SkillCell, &Hovered)>,
     badges: Query<(&BranchBadge, &Hovered)>,
-    skill_data: Res<ClientSkillData>,
-    names: Res<ClientTextNames>,
+    tables: Res<Tables>,
     index: Res<SkillGroupIndex>,
     book: Res<SkillBook>,
     (progress, stats): (Res<PlayerProgress>, Res<PlayerStats>),
@@ -2101,7 +2104,7 @@ pub fn update_skill_tooltip(
             Without<SkillTooltipDesc>,
         ),
     >,
-    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status, tables, ui_strings): (
+    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status): (
         Query<Entity, With<SkillTooltipReqs>>,
         Query<(&UbSlotCell, &Hovered)>,
         Query<&Hovered, With<UbSpecialSlotCell>>,
@@ -2111,11 +2114,12 @@ pub fn update_skill_tooltip(
             (Option<&ActiveBuffs>, Option<&Stunned>, Option<&Frozen>),
             With<crate::plugins::player::Player>,
         >,
-        Res<Tables>,
-        Res<ClientUiStrings>,
     ),
     mut req_cache: Local<Vec<(String, bool)>>,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let names = &tables.text_names;
+    let skill_data = &tables.skill_data;
     let masteries = &tables.mastery_data;
     let Ok((mut root, computed)) = roots.single_mut() else {
         return;
@@ -2499,18 +2503,18 @@ const fn pb(r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
 pub fn apply_practice_prompt(
     state: Res<SkillWindowState>,
     existing: Query<Entity, With<PracticeBoxRoot>>,
-    skill_data: Res<ClientSkillData>,
-    names: Res<ClientTextNames>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     book: Res<SkillBook>,
-    level_data: Res<ClientLevelData>,
     progress: Res<PlayerProgress>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let level_data = &tables.level_data;
+    let names = &tables.text_names;
+    let skill_data = &tables.skill_data;
     let masteries = &tables.mastery_data;
     if !state.is_changed() {
         return;
@@ -2886,14 +2890,15 @@ fn confirm_practice(
 fn on_practice_confirm(
     _: On<Activate>,
     mut state: ResMut<SkillWindowState>,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     index: Res<SkillGroupIndex>,
-    level_data: Res<ClientLevelData>,
     mut book: ResMut<SkillBook>,
     mut progress: ResMut<PlayerProgress>,
     local: Option<Res<crate::plugins::skills::LocalCombat>>,
     out: NetOut,
 ) {
+    let level_data = &tables.level_data;
+    let skill_data = &tables.skill_data;
     confirm_practice(
         &mut state,
         &skill_data,
@@ -2910,14 +2915,15 @@ fn on_practice_confirm(
 pub fn practice_prompt_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<SkillWindowState>,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     index: Res<SkillGroupIndex>,
-    level_data: Res<ClientLevelData>,
     mut book: ResMut<SkillBook>,
     mut progress: ResMut<PlayerProgress>,
     local: Option<Res<crate::plugins::skills::LocalCombat>>,
     out: NetOut,
 ) {
+    let level_data = &tables.level_data;
+    let skill_data = &tables.skill_data;
     if state.prompt.is_none() {
         return;
     }

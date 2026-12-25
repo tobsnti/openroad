@@ -1017,10 +1017,11 @@ fn replay_remaining_ms(raw: u32, reuse_delay_ms: u32) -> u32 {
 /// logged only — we have no item-cooldown store yet (#135).
 pub fn apply_cooldown_replay(
     time: Res<Time>,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     mut finished: MessageReader<CharacterFinished>,
     mut cooldowns: ResMut<SkillCooldowns>,
 ) {
+    let skill_data = &tables.skill_data;
     let now = time.elapsed_secs_f64();
     for msg in finished.read() {
         if !msg.item_cooldowns.is_empty() {
@@ -1120,7 +1121,6 @@ pub fn dispatch_casts(
     mut requests: MessageReader<CastRequest>,
     local: Option<Res<LocalCombat>>,
     time: Res<Time>,
-    skill_data: Res<ClientSkillData>,
     tables: Res<Tables>,
     book: Res<SkillBook>,
     weapon: Res<EquippedWeapon>,
@@ -1141,6 +1141,7 @@ pub fn dispatch_casts(
     mut refusals: MessageWriter<Refusal>,
     mut commands: Commands,
 ) {
+    let skill_data = &tables.skill_data;
     let skill_effects = &tables.skill_effects;
     let CastLookups {
         players,
@@ -1584,7 +1585,6 @@ fn chain_follow_up(row: &SkillDataRow, remaining: u8) -> Option<u32> {
 pub fn advance_chain_casts(
     time: Res<Time>,
     local: Option<Res<LocalCombat>>,
-    skill_data: Res<ClientSkillData>,
     tables: Res<Tables>,
     incapacitated: Query<(), IncapacitatedFilter>,
     vitals: Query<&EntityVitals>,
@@ -1592,6 +1592,7 @@ pub fn advance_chain_casts(
     mut swings: MessageWriter<SkillSwing>,
     mut commands: Commands,
 ) {
+    let skill_data = &tables.skill_data;
     let skill_effects = &tables.skill_effects;
     let Some(local) = local.as_deref() else {
         // online the server drives execution (see the type doc)
@@ -3028,12 +3029,14 @@ mod tests {
         costly[53] = "10".into(); // MP cost, the player has 0
         let mut app = App::new();
         app.insert_resource(LocalCombat::default())
-            .insert_resource(ClientSkillData::from_rows([
-                (1, skill_row(costly)),
-                (2, skill_row(attack)),
-            ]))
+            .insert_resource(crate::plugins::textdata::Tables {
+                skill_data: ClientSkillData::from_rows([
+                    (1, skill_row(costly)),
+                    (2, skill_row(attack)),
+                ]),
+                ..Default::default()
+            })
             .init_resource::<Time>()
-            .init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<SkillBook>()
             .init_resource::<EquippedWeapon>()
             .init_resource::<PlayerVitals>()

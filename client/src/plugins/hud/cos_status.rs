@@ -29,7 +29,7 @@ use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
-use crate::plugins::textdata::{ClientItemData, ClientItemIndex};
+use crate::plugins::textdata::Tables;
 
 // --- Layout ------------------------------------------------------------------
 
@@ -134,11 +134,12 @@ pub fn sync_cos_status_slots(
     mut last_uids: Local<Vec<u32>>,
     roots: Query<Entity, With<CosStatusRoot>>,
     asset_server: Res<AssetServer>,
-    item_index: Option<Res<ClientItemIndex>>,
-    item_data: Option<Res<ClientItemData>>,
-    char_data: Option<Res<crate::plugins::textdata::ClientCharacterData>>,
+    tables: Option<Res<Tables>>,
     mut commands: Commands,
 ) {
+    let char_data = tables.as_deref().map(|t| &t.character_data);
+    let item_data = tables.as_deref().map(|t| &t.item_data);
+    let item_index = tables.as_deref().map(|t| &t.item_index);
     let Ok(root) = roots.single() else { return };
     let uids: Vec<u32> = list.0.iter().map(|c| c.unique_id).collect();
     if *last_uids == uids {

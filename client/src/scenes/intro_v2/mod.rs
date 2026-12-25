@@ -20,6 +20,7 @@ use crate::plugins::ui_v2::UiV2Plugin;
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::scenes::SceneState;
 
+use crate::plugins::textdata::Tables;
 use assets::IntroV2Assets;
 use scene_data::{
     ActiveCharSelectSceneV2, ActiveIntroSceneV2, DesiredCharSelectSceneV2, DesiredIntroSceneV2,
@@ -428,9 +429,10 @@ fn spawn_chrome(
     mut commands: Commands,
     assets: Res<IntroV2Assets>,
     fonts: Res<crate::assets::FontAssets>,
-    ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Some(camera) = ui_camera(&cam_query) else {
         return;
     };

@@ -35,7 +35,7 @@ use crate::plugins::net::entities::{
     CharacterRef, DisplayName, EntityAilments, EntityVitals, MonsterRarity, RemoteEntity,
 };
 use crate::plugins::skills::status::ActiveBuffs;
-use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::label;
 
@@ -420,8 +420,7 @@ pub fn update_target_window(
     selected: Res<SelectedEntity>,
     assets: Option<Res<TargetWindowAssets>>,
     player_vitals: Res<PlayerVitals>,
-    char_data: Option<Res<ClientCharacterData>>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     targets: Query<(
         &DisplayName,
         &RemoteEntity,
@@ -482,6 +481,8 @@ pub fn update_target_window(
     >,
     mut rarity_texts: Query<&mut Text, With<TwRarityText>>,
 ) {
+    let char_data = Some(&tables.character_data);
+    let ui_strings = &tables.ui_strings;
     let Ok((mut root_node, mut frame, mut visibility)) = root.single_mut() else {
         return;
     };
@@ -815,7 +816,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<SelectedEntity>()
             .init_resource::<PlayerVitals>()
-            .init_resource::<ClientUiStrings>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .add_systems(Update, update_target_window);
         app.update();
     }

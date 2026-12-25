@@ -32,7 +32,7 @@ use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::player::Player;
 use crate::plugins::skills::status::{self, ActiveBuffs, Frozen, Stunned};
-use crate::plugins::textdata::ClientSkillData;
+use crate::plugins::textdata::{ClientSkillData, Tables};
 
 /// Board anchor in vanilla window units, straight from the registry:
 /// `GDR_MAGICSTATEBOARD` `Rect="220,10,160,40"` (`ginterface.txt:407`, ID 22).
@@ -268,10 +268,11 @@ fn on_buff_press(
     icons: Query<&BuffIcon>,
     mut buffs: Query<&mut ActiveBuffs, With<Player>>,
     local: Option<Res<crate::plugins::skills::LocalCombat>>,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     out: NetOut,
     mut commands: Commands,
 ) {
+    let skill_data = &tables.skill_data;
     if press.button != PointerButton::Secondary {
         return;
     }

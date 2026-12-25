@@ -49,7 +49,7 @@ use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::pointer_over_ui;
 use crate::plugins::hud::chat::input::prefill_whisper_input;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine, ChatState};
+use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::context_menu::{
     close_context_menus, spawn_context_menu, ContextMenuItem, ContextMenuOwner, ContextMenuRoot,
@@ -57,10 +57,12 @@ use crate::plugins::hud::context_menu::{
 };
 use crate::plugins::hud::exchange;
 use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::hud::system_message::model::format_template;
+use crate::plugins::hud::system_message::model::{
+    format_template, SystemMessageClass, SystemMessageLine, SystemMessageLog,
+};
 use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
 use crate::plugins::net::party::PartyAction;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 
 /// Target-window geometry the anchor is expressed against
 /// (`iftargetwindow.txt`: the player plate is `196x36` at `PANEL_TOP`).
@@ -148,7 +150,7 @@ pub fn open_target_menu(
     ui_nodes: Query<(), With<Node>>,
     selected: Res<SelectedEntity>,
     remotes: Query<&RemoteEntity>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     cameras: Query<Entity, With<Camera2d>>,
@@ -158,6 +160,7 @@ pub fn open_target_menu(
     mut press_at: Local<Option<Vec2>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let cursor = windows.iter().next().and_then(|w| w.cursor_position());
     if buttons.just_pressed(MouseButton::Right) {
         *press_at = cursor;
@@ -304,9 +307,10 @@ pub fn send_target_menu_exchange_invite(
     mut actions: MessageReader<TargetMenuAction>,
     targets: Query<(&NetworkId, Option<&DisplayName>)>,
     out: NetOut,
-    ui_strings: Res<ClientUiStrings>,
-    mut history: ResMut<ChatHistory>,
+    tables: Res<Tables>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for action in actions.read() {
         if action.action != TargetAction::Exchange {
             continue;
@@ -319,10 +323,10 @@ pub fn send_target_menu_exchange_invite(
                 // an unanswered request looks like a dead click.
                 let (key, fallback) = exchange::model::DEAL_ASKING;
                 let who = name.map(|n| n.0.as_str()).unwrap_or_default();
-                history.push(ChatLine::system(format_template(
-                    ui_strings.get_or(key, fallback),
-                    &[who],
-                )));
+                log.push(SystemMessageLine {
+                    class: Some(SystemMessageClass::Game),
+                    text: format_template(ui_strings.get_or(key, fallback), &[who]),
+                });
             }
             Err(_) => warn!(
                 "target menu: exchange on {:?}, which has no NetworkId",

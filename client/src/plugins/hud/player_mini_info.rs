@@ -42,17 +42,18 @@ use crate::net::out::NetOut;
 use crate::plugins::camera::CameraLayers;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::character_info::model::{balance_text, CharacterInfoState, PlayerStats};
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine, ChatState};
+use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge, gauge_fill_width};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_BERSERKER_MODE;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::label;
 
@@ -426,9 +427,10 @@ pub fn spawn_mini_info(
     fonts: Res<FontAssets>,
     mut images: ResMut<Assets<Image>>,
     mut vitals: ResMut<PlayerVitals>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Some(camera) = cam_query.iter().next() else {
         warn!("no 2d camera found for the player mini info");
         return;
@@ -1270,10 +1272,9 @@ pub fn berserk_hotkey(
 
 /// Shown when the server refuses a berserk activation (0xB0A7 `result != 1`).
 ///
-/// The refusal's `u16` is appended **verbatim**, never translated: no source
-/// names that value space, so a sentence like "your gauge is not full" would
-/// be invented. Same rule as the exchange invite refusal and the stall buyer
-/// flow, whose codes are equally unsourced.
+/// Ours: the original hands the code to its table of refusals, which has no row
+/// for berserk, and says nothing `[F OpenVSRO, e404152d5]`. The code is
+/// appended as it came, since no source names its values.
 pub const BERSERK_REFUSED_NOTICE: &str = "Berserk was refused by the server.";
 
 /// Apply 0xB0A7: the server's verdict on our 0x70A7.
@@ -1290,18 +1291,11 @@ pub const BERSERK_REFUSED_NOTICE: &str = "Berserk was refused by the server.";
 /// presses of `0x70A7 01` with `0xB0A7 02 03 00` — refusal, code 3. Both were
 /// invisible to the player; the only trace was a `warn!` in the log.
 ///
-/// **What code 3 means is [U]** — nothing in the corpus names it — and this
-/// change does not pretend otherwise: it shows the number. The original does
-/// the same thing, one step further: `sro_client.exe@008a7a20` reads the
-/// `u16` and hands it straight to the message box
-/// (`FUN_00778190(0x1a, code, …)`). Swallowing it was a deviation from the
-/// reference client, not a design choice.
-///
 /// Success stays silent on purpose — the state change itself arrives as
 /// 0x304E (gauge) / 0x30DF (hwan level).
 pub fn on_hwan_action_response(
     mut reader: MessageReader<HwanActionResponse>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
 ) {
     for msg in reader.read() {
         if msg.is_success() {
@@ -1316,11 +1310,11 @@ pub fn on_hwan_action_response(
             Some(code) => format!("{BERSERK_REFUSED_NOTICE} (code {code:#06x})"),
             None => BERSERK_REFUSED_NOTICE.to_string(),
         };
-        // `ChatHistory` is optional for the reason the party-matching acks
+        // The log is optional for the reason the party-matching acks
         // give: the headless netcheck harness builds no HUD, and Bevy panics a
         // schedule whose `ResMut` is missing rather than skipping the system.
-        match &mut history {
-            Some(history) => history.push(ChatLine::system(text)),
+        match &mut log {
+            Some(log) => log.tell(text),
             None => info!("mini-info (headless): {text}"),
         }
     }
@@ -2133,11 +2127,11 @@ mod tests {
     /// not 1).
     const CAPTURED_SUCCESS_SHAPE: [u8; 1] = [0x01];
 
-    fn chat_lines(app: &App) -> Vec<String> {
+    fn told(app: &App) -> Vec<String> {
         app.world()
-            .resource::<ChatHistory>()
+            .resource::<SystemMessageLog>()
             .iter()
-            .map(|line| line.display())
+            .map(|line| line.text.clone())
             .collect()
     }
 
@@ -2145,7 +2139,7 @@ mod tests {
         let packet = Packet::deserialize(0xB0A7, Bytes::copy_from_slice(body))
             .expect("0xB0A7 is registered");
         let mut app = App::new();
-        app.init_resource::<ChatHistory>()
+        app.init_resource::<SystemMessageLog>()
             .add_network_events()
             .add_systems(Update, on_hwan_action_response);
         app.world_mut().write_message(packet);
@@ -2156,10 +2150,10 @@ mod tests {
     #[test]
     fn a_refused_berserk_activation_reaches_the_player() {
         // RED before this change: the handler wrote a `warn!` and nothing
-        // else, so the chat log stayed empty and the player saw a button that
+        // else, so the message log stayed empty and the player saw a button that
         // did nothing. Reported as "berserk still doesn't work".
         let app = app_with(&CAPTURED_REFUSAL);
-        let lines = chat_lines(&app);
+        let lines = told(&app);
 
         assert_eq!(
             lines.len(),
@@ -2180,10 +2174,10 @@ mod tests {
     fn an_accepted_berserk_activation_stays_silent() {
         // Positive control. Without it the test above would also pass on a
         // handler that announces every response, which would put a line in the
-        // chat log on every successful berserk.
+        // message log on every successful berserk.
         let app = app_with(&CAPTURED_SUCCESS_SHAPE);
         assert!(
-            chat_lines(&app).is_empty(),
+            told(&app).is_empty(),
             "success is carried by 0x304E/0x30DF, not by a notice"
         );
     }
@@ -2193,7 +2187,7 @@ mod tests {
         // `error_code` is conditional on the wire, so a refusal can arrive
         // without one. The player still has to learn that the press failed.
         let mut app = App::new();
-        app.init_resource::<ChatHistory>()
+        app.init_resource::<SystemMessageLog>()
             .add_message::<HwanActionResponse>()
             .add_systems(Update, on_hwan_action_response);
         app.world_mut().write_message(HwanActionResponse {
@@ -2202,7 +2196,7 @@ mod tests {
         });
         app.update();
 
-        let lines = chat_lines(&app);
+        let lines = told(&app);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].contains(BERSERK_REFUSED_NOTICE));
         assert!(

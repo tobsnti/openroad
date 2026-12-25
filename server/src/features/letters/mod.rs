@@ -6,8 +6,8 @@
 //! is answered at once.
 //!
 //! No capture has an answer to any of them. All here is [F OpenVSRO,
-//! e404152d5], and what is not has its mark. A letter to a whole guild or union
-//! (0x730C) cannot be sent yet.
+//! e404152d5], and what is not has its mark. Whom one letter can go to at once
+//! (0x730C) says the module that has the group ([`Registrar::letter_group`]).
 
 mod mailbox;
 mod send;

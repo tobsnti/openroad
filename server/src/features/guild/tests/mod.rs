@@ -2,6 +2,7 @@
 //! clients send and get.
 
 mod founding;
+mod letters;
 mod master;
 mod members;
 mod notice;

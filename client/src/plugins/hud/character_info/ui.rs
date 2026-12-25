@@ -36,7 +36,7 @@ use crate::plugins::hud::window_positions::PersistedWindow;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{ClientLevelData, ClientUiStrings};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (content space = resinfo window space - (12, 36)) -----
@@ -198,10 +198,11 @@ pub fn spawn_character_info_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     vitals: Res<PlayerVitals>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
         warn!("character info: no 2d camera to attach to");
         return;
@@ -768,8 +769,7 @@ pub fn refresh_character_info(
     stats: Res<PlayerStats>,
     vitals: Res<PlayerVitals>,
     progress: Res<PlayerProgress>,
-    level_data: Res<ClientLevelData>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     player: Query<&CharacterInfo, With<Player>>,
     mut values: Query<(&CiValue, &mut Text)>,
@@ -781,6 +781,8 @@ pub fn refresh_character_info(
     >,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let level_data = &tables.level_data;
     let sheet = stats.sheet.as_ref();
     let job = player.single().ok().and_then(|info| info.job.as_ref());
 

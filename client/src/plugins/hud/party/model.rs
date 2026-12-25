@@ -12,14 +12,14 @@ use bevy::prelude::*;
 use packets::agent::party::{PartyDistribution, PartyMemberCore, PartySetup};
 
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine, ChatState};
+use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::settings::keymap::KEY_PARTY;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{item_name, ClientItemData, ClientTextNames, ClientUiStrings};
+use crate::plugins::textdata::{item_name, Tables};
 
 /// Rows the board draws: one pinned leader row plus seven slots. Eight is also
 /// the party's own maximum, confirmed three independent ways — the EXP-shared
@@ -66,7 +66,7 @@ pub fn send_party_invite_request(
     selected: Res<SelectedEntity>,
     players: Query<(&NetworkId, &RemoteEntity)>,
     mut actions: MessageWriter<PartyAction>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for request in requests.read() {
         if !matches!(
@@ -84,13 +84,7 @@ pub fn send_party_invite_request(
             Some(id) => {
                 actions.write(PartyAction::Invite(id));
             }
-            None => {
-                let text = "Select a player to invite.".to_string();
-                match history.as_mut() {
-                    Some(history) => history.push(ChatLine::system(text)),
-                    None => info!("party: {text}"),
-                }
-            }
+            None => log.tell("Select a player to invite."),
         }
     }
 }
@@ -100,11 +94,12 @@ pub fn send_party_invite_request(
 pub fn on_party_distribution(
     mut reader: MessageReader<PartyDistribution>,
     roster: Res<PartyRoster>,
-    item_data: Res<ClientItemData>,
-    names: Res<ClientTextNames>,
-    ui: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut log: ResMut<SystemMessageLog>,
 ) {
+    let ui = &tables.ui_strings;
+    let item_data = &tables.item_data;
+    let names = &tables.text_names;
     for msg in reader.read() {
         let member = roster.member(msg.join_id);
         let member = member.and_then(|member| member.name.as_deref());
@@ -335,9 +330,11 @@ mod tests {
 
         let mut app = App::new();
         app.insert_resource(roster_of(members, Some(1001)))
-            .insert_resource(items)
-            .insert_resource(names)
-            .init_resource::<ClientUiStrings>()
+            .insert_resource(crate::plugins::textdata::Tables {
+                item_data: items,
+                text_names: names,
+                ..Default::default()
+            })
             .init_resource::<SystemMessageLog>()
             .add_message::<PartyDistribution>()
             .add_systems(Update, on_party_distribution);

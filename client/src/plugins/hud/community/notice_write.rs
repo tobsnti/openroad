@@ -12,10 +12,10 @@
 //! rather than growing a second one.
 //!
 //! Unlike mail's Send, this one **is** wired: `0x70F9 GuildNoticeEditRequest`
-//! carries `{title, message}` with both fields named — no unknown slot — and its
-//! ack `0xB0F9` is already read by `net::guild` (it is the one guild ack whose
-//! *success* the original reports). So the chain is complete here: strip →
-//! modal → `GuildAction::EditNotice` → 0x70F9 → 0xB0F9 → chat line.
+//! carries `{title, message}` with both fields named — no unknown slot. So the
+//! way out is complete: strip → modal → `GuildAction::EditNotice` → 0x70F9. Its
+//! ack `0xB0F9`, whose success the original reports, is decoded and not read
+//! yet (`net::unread`).
 //!
 //! Two deliberate gaps, stated rather than invented:
 //!
@@ -36,7 +36,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::error_text::{Refusal, GUILD_NOT_PERMITTED};
 use crate::plugins::hud::community::guild::{blacksquare_ring, BLACKSQUARE_DIR, NOTICE_OK_COLOR};
 use crate::plugins::hud::community::letter_sub::plate_ring;
 use crate::plugins::hud::community::model::CommunityState;
@@ -46,7 +46,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 
 // --- Layout (ginterface.txt §GuildNotifyWrite + ifguildnotifywrite.txt) ------
 
@@ -91,13 +91,6 @@ const BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 /// `FontColor=255,239,218,164` on both statics (`:164`, `:183`).
 const CAPTION_COLOR: Color = Color::srgb(239.0 / 255.0, 218.0 / 255.0, 164.0 / 255.0);
 
-/// "You are not authorized." — the guild family's own refusal string, the same
-/// one guild storage uses for its client-side gate
-/// (`hud/guild_storage/model.rs`), and the message the server's own
-/// `0x4C1E`/`0x4C52` codes map to.
-const DENIED_KEY: &str = "UIIT_MSG_GUILDERR_PERMISSION_DENIED";
-const DENIED_FALLBACK: &str = "You are not authorized.";
-
 // --- State ------------------------------------------------------------------
 
 /// Is the write modal up? A resource rather than a field on `CommunityState`
@@ -130,7 +123,7 @@ pub enum GuildNoticeWriteButton {
 }
 
 /// The edit button on the notice strip: open the modal if this member may edit
-/// the notice, and say so in the chat if not.
+/// the notice, and refuse it if not.
 ///
 /// Name-matched against the roster because the guild record carries no "this
 /// is you" marker — the same lookup, for the same reason, that guild storage
@@ -139,8 +132,7 @@ pub fn on_notice_edit(
     _: On<Activate>,
     roster: Res<GuildRoster>,
     players: Query<&CharacterInfo, With<Player>>,
-    ui_strings: Res<ClientUiStrings>,
-    mut history: ResMut<ChatHistory>,
+    mut refusals: MessageWriter<Refusal>,
     mut write: ResMut<GuildNoticeWrite>,
 ) {
     let name = players.single().ok().and_then(|info| info.name.clone());
@@ -149,9 +141,7 @@ pub fn on_notice_edit(
         .and_then(|n| roster.permissions_for(n))
         .is_some_and(|p| p.can_edit_notice());
     if !permitted {
-        history.push(ChatLine::system(
-            ui_strings.get_or(DENIED_KEY, DENIED_FALLBACK),
-        ));
+        refusals.write(Refusal::Guild(GUILD_NOT_PERMITTED));
         return;
     }
     write.0 = true;
@@ -167,10 +157,11 @@ pub fn apply_guild_notice_write(
     existing: Query<Entity, With<GuildNoticeWriteRoot>>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !write.is_changed() && !state.is_changed() {
         return;
     }
@@ -423,8 +414,8 @@ fn spawn_field(
 }
 
 /// Completed sends 0x70F9 with what is in the two fields; Cancel drops it.
-/// Both close the modal — the strip itself updates when `0xB0F9` comes back,
-/// not here.
+/// Both close the modal — the strip shows the guild's record, which this does
+/// not touch.
 fn on_notice_write_button(
     activate: On<Activate>,
     buttons: Query<&GuildNoticeWriteButton>,

@@ -51,7 +51,7 @@ use crate::plugins::hud::scale::text_px;
 use crate::plugins::hud::stall::owner::OpenStallCommand;
 use crate::plugins::hud::unavailable::Unavailable;
 use crate::plugins::system_window::{spawn_system_window, SystemWindow};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// The popup frame, bar-local. Authored at `758,44,138,403` in the 2dt's flat
@@ -449,11 +449,12 @@ fn on_row_activate(
     window: Query<Entity, With<SystemWindow>>,
     cameras: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut targets: MenuRowTargets,
     mut unavailable: MessageWriter<Unavailable>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(MenuRow(id)) = rows.get(activate.entity) else {
         return;
     };
@@ -657,10 +658,13 @@ pub(crate) mod test {
             bevy::app::TaskPoolPlugin::default(),
             bevy::asset::AssetPlugin::default(),
         ))
-        .insert_resource(ClientUiStrings::from_rows(&[(
-            "UIIT_STT_TC_MACHING_TITLE",
-            "Guardian Matching, from the data",
-        )]))
+        .insert_resource(crate::plugins::textdata::Tables {
+            ui_strings: ClientUiStrings::from_rows(&[(
+                "UIIT_STT_TC_MACHING_TITLE",
+                "Guardian Matching, from the data",
+            )]),
+            ..Default::default()
+        })
         .add_message::<Unavailable>();
         init_row_targets(&mut app);
         let mut click = |id: u32| -> Vec<String> {

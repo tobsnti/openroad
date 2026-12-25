@@ -36,7 +36,7 @@ use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
 /// `0,0,372,400` — only the size is used; the window is centred on the scrim
@@ -326,13 +326,14 @@ fn spawn_ring(
 /// Spawn/despawn the window to match [`AppearanceChangeState`].
 pub fn sync_appearance_change(
     state: Res<AppearanceChangeState>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cameras: Query<Entity, With<Camera2d>>,
     open: Query<Entity, With<AppearanceChangeWindow>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !state.is_changed() {
         return;
     }

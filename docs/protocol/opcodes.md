@@ -222,7 +222,7 @@ unverified (see the struct docs in `agent/ingame.rs`).
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x3153` | SilkUpdate | S→C | wired | account silks `{own, gift, point}` (u32×3); capture-verified; kept in `net::silk::SilkBalance` and reported as a chat line when it changes. The original's surface is the mall's My-Info pane (`resinfo/ifitemmallmyinfo.txt:120,139,158`); that window waits on a purchase opcode, which is [U] |
+| `0x3153` | SilkUpdate | S→C | wired | account silks `{own, gift, point}` (u32×3); capture-verified; kept in `net::silk::SilkBalance` and shown in the mall's My-Info pane (`resinfo/ifitemmallmyinfo.txt:120,139,158`) |
 | `0x3809` | WeatherUpdate | S→C | experimental | `{weather_type, intensity}` (u8×2); EP-27 (environment/weather) |
 | `0x3077` | CharacterFinished | S→C | wired | join-time cooldown replay (item + skill lists); captured empty; EP-07 |
 
@@ -630,8 +630,7 @@ captured (2026-09-29, 10 and 15 B). The meanings and all other bodies are
 The original client is captured asking for the list (`0x730B`, empty) and
 sending one letter (`0x7309`, 2026-09-29, 43 B). No answer is captured: they and
 all meanings are `[F OpenVSRO, e404152d5]`. A letter goes by its place in the
-server's list, from 0, the newest last. A character has at most 20. To the
-members of a guild or a union goes `0x730C`, which is not modelled yet.
+server's list, from 0, the newest last. A character has at most 20.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
@@ -643,6 +642,8 @@ members of a guild or a union goes `0x730C`, which is not modelled yet.
 | `0xB30A` | LetterDeleteResponse | S→C | wired | `1` and the place, or `2` and a `u16` code, as in `0xB308` |
 | `0x7309` | LetterSendRequest | C→S | wired | the receiver's name and the text |
 | `0xB309` | LetterSendResponse | S→C | wired | `1`, or `2` and a `u16` code: `3` without a receiver, `0x6410` without a text or for one of more than 1000 bytes, `0x640D` for a receiver there is not, `0x6414` for one who has 20 letters |
+| `0x730C` | LetterGroupRequest | C→S | wired | one letter to many: `1` for members of the own guild, from its level 3 on, or `2` for the masters of the union, from level 4 on; their names and the text. With `1` a name that is not in the guild is left out, with `2` any name passes |
+| `0xB30C` | LetterGroupResponse | S→C | wired | `1` and who did not get it, with the code of `0xB309` for each; or `2` and a `u16` code: `0x6416` without a guild, `0x6415` below the level, `5` for another kind, `3` and `0x6410` as in `0xB309` |
 
 ## Pet / COS (consumed by `client/src/plugins/cos/`, EP-19 #101)
 

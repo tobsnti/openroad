@@ -11,7 +11,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::net::gateway::shard_list::ShardList;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle, TargetColor};
 use crate::plugins::ui_v2::widgets::{image_button, label};
 
@@ -532,9 +532,10 @@ pub fn update_shard_rows(
     existing_rows: Query<Entity, With<ShardRow>>,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(window) = window_query.single() else {
         return;
     };

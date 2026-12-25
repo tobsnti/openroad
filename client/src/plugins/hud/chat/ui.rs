@@ -31,7 +31,7 @@ use crate::assets::FontAssets;
 use crate::plugins::config::chat::ChatColors;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
 
@@ -273,11 +273,12 @@ pub fn spawn_chat_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut state: ResMut<ChatState>,
     mut history: ResMut<ChatHistory>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Some(camera) = cam_query.iter().next() else {
         warn!("no 2d camera found for the chat window");
         return;
@@ -897,12 +898,13 @@ pub fn refresh_chat_list(
     state: Res<ChatState>,
     fonts: Res<FontAssets>,
     colors: Res<ChatColors>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     vitals: Res<PlayerVitals>,
     list: Query<Entity, With<ChatMessageList>>,
     fresh: Query<(), Added<ChatMessageList>>,
     mut last_tab: Local<Option<ChatTab>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let tab_changed = *last_tab != Some(state.active_tab);
     if !history.is_changed() && !tab_changed && fresh.is_empty() {
         return;
@@ -1245,9 +1247,10 @@ pub fn fade_chat_window(
 pub fn update_chat_penalty(
     time: Res<Time>,
     state: Res<ChatState>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut labels: Query<(&mut Text, &mut Node), With<ChatPenaltyLabel>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let remaining = state
         .restricted_until
         .map(|until| until - time.elapsed_secs_f64());

@@ -50,14 +50,17 @@ use bevy::log::warn_once;
 use crate::plugins::config::chat::parse_argb;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::chat::input::prefill_whisper_input;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine, ChatState};
+use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::party_matching::dialogs::{AUTO_MATCH, PROGRESS_TIMEOUT_SECS};
 use crate::plugins::hud::party_matching::model::{
     MatchDialog, MatchSort, PartyMatchState, ReloadMatchList, MATCH_ROWS,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::hud::system_message::model::{
+    SystemMessageClass, SystemMessageLine, SystemMessageLog,
+};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout (content space = host space - (12, 42)) -------------------------
@@ -272,9 +275,10 @@ pub fn spawn_match_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
         warn!("party match: no 2d camera to attach to");
         return;
@@ -838,7 +842,7 @@ pub fn match_needs_refresh(state: Res<PartyMatchState>) -> bool {
 
 pub fn refresh_match_board(
     state: Res<PartyMatchState>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     config: Res<ClientConfig>,
     asset_server: Res<AssetServer>,
     mut rows: Query<(&MatchRow, &mut Visibility)>,
@@ -850,6 +854,7 @@ pub fn refresh_match_board(
         (Without<MatchRow>, Without<MatchRowBar>),
     >,
 ) {
+    let ui_strings = &tables.ui_strings;
     let sorted = state.sorted();
     let own_tint = own_party_tint(&config.hud.party.own_party_color);
     for (row, mut visibility) in rows.iter_mut() {
@@ -1168,13 +1173,14 @@ pub fn tick_join_progress(
     time: Res<Time>,
     // Both optional by construction. Bevy 0.19 does NOT skip a system whose
     // `Res` is missing — it fails parameter validation and panics the whole
-    // schedule (the same trap `net/party.rs` records for `ChatHistory`). The
+    // schedule (the same trap `net/party.rs` records for `SystemMessageLog`). The
     // timeout has to keep firing whether or not the string table is loaded, so
     // a `run_if` gate would be wrong here too.
-    ui_strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
     mut state: ResMut<PartyMatchState>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
 ) {
+    let ui_strings = tables.as_deref().map(|t| &t.ui_strings);
     // The check has to go through the IMMUTABLE deref first. `&mut state.dialog`
     // calls `ResMut::deref_mut`, which sets the changed tick *before* the
     // pattern is even tested — so writing this as a bare `if let` marks
@@ -1205,8 +1211,11 @@ pub fn tick_join_progress(
             .as_ref()
             .map(|strings| strings.get_plain_or("UIIT_MSG_PARTYMATCH_JOIN_NOREPLY", NO_REPLY))
             .unwrap_or_else(|| NO_REPLY.to_string());
-        match history.as_mut() {
-            Some(history) => history.push(ChatLine::system(text)),
+        match log.as_mut() {
+            Some(log) => log.push(SystemMessageLine {
+                class: Some(SystemMessageClass::Party),
+                text,
+            }),
             None => info!("party match: {text}"),
         }
     }

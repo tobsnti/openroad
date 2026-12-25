@@ -6,14 +6,15 @@ use bevy::prelude::*;
 use super::model::{SystemMessageLine, SystemMessageLog};
 use crate::plugins::error_text::{Refusal, Shown};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 
 pub fn show_refusals(
     mut refusals: MessageReader<Refusal>,
-    ui: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut log: ResMut<SystemMessageLog>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
+    let ui = &tables.ui_strings;
     for refused in refusals.read() {
         let Some(row) = refused.row() else {
             continue;
@@ -34,6 +35,7 @@ mod tests {
     use super::*;
     use crate::plugins::error_text::SKILL_NOT_ENOUGH_MP;
     use crate::plugins::hud::system_message::model::SystemMessageClass;
+    use crate::plugins::textdata::ClientUiStrings;
 
     /// No gold is a notice over the world and a line the filter for the game hides, no MP a notice
     /// alone, a stall's refusal a line no filter hides. The words are the player's own data's, and
@@ -42,11 +44,14 @@ mod tests {
     fn a_refusal_is_told_where_the_original_tells_it() {
         let mut app = App::new();
         let names = [("UIIT_MSG_FREEMARKET_NOTUSE_JOB", "row 3C3B")];
-        app.insert_resource(ClientUiStrings::from_rows(&names))
-            .init_resource::<SystemMessageLog>()
-            .add_message::<Refusal>()
-            .add_message::<ShowToast>()
-            .add_systems(Update, show_refusals);
+        app.insert_resource(crate::plugins::textdata::Tables {
+            ui_strings: ClientUiStrings::from_rows(&names),
+            ..Default::default()
+        })
+        .init_resource::<SystemMessageLog>()
+        .add_message::<Refusal>()
+        .add_message::<ShowToast>()
+        .add_systems(Update, show_refusals);
         for refused in [
             Refusal::ItemOperation(0x180F),
             Refusal::SkillUse(SKILL_NOT_ENOUGH_MP),

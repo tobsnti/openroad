@@ -23,7 +23,7 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{NetworkEntities, NetworkId, RemoteBodyState, RemoteEntity};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{
-    ClientCharacterData, ClientCharacterIndex, ClientItemData, ClientItemIndex,
+    ClientCharacterData, ClientCharacterIndex, ClientItemData, ClientItemIndex, Tables,
 };
 use crate::scenes::SceneState;
 
@@ -83,12 +83,13 @@ impl Plugin for GmPlugin {
 fn dispatch_slash_commands(
     mut reader: MessageReader<SlashCommand>,
     out: NetOut,
-    item_index: Option<Res<ClientItemIndex>>,
-    item_data: Option<Res<ClientItemData>>,
-    char_index: Option<Res<ClientCharacterIndex>>,
-    char_data: Option<Res<ClientCharacterData>>,
+    tables: Option<Res<Tables>>,
     mut gm: ResMut<GmState>,
 ) {
+    let char_data = tables.as_deref().map(|t| &t.character_data);
+    let char_index = tables.as_deref().map(|t| &t.character_index);
+    let item_data = tables.as_deref().map(|t| &t.item_data);
+    let item_index = tables.as_deref().map(|t| &t.item_index);
     for SlashCommand(line) in reader.read() {
         // The original's command registry lowercases the typed name before
         // looking it up (`0x0053fd40`), so `/Makeitem` and `/makeitem` are the

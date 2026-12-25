@@ -151,8 +151,6 @@ pub struct WmFollowLabel;
 pub fn sync_world_map_window(
     state: Res<WorldMapState>,
     existing: Query<Entity, With<WmWindowRoot>>,
-    names: Res<ClientTextNames>,
-    ui_strings: Res<ClientUiStrings>,
     tables: Res<Tables>,
     markers: Res<MapMarkers>,
     follow: Res<WorldMapFollow>,
@@ -161,6 +159,8 @@ pub fn sync_world_map_window(
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let names = &tables.text_names;
     let worldmap = &tables.world_map;
     let zone_names = &tables.zone_names;
     if !state.is_changed() && !markers.is_changed() {
@@ -742,9 +742,10 @@ fn on_follow_button(_: On<Activate>, mut follow: ResMut<WorldMapFollow>) {
 /// Repaint the follow toggle's label when the mode flips.
 pub fn update_follow_label(
     follow: Res<WorldMapFollow>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut labels: Query<&mut Text, With<WmFollowLabel>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !follow.is_changed() {
         return;
     }

@@ -50,7 +50,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
 /// The descriptor, as the exe spells it (`FUN_00786f30`'s
@@ -245,13 +245,14 @@ fn rebuild_free_pvp_panel(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     descriptors: Res<Assets<TwoDtAsset>>,
     handle: Option<Res<FreePvpDescriptor>>,
     state: Res<FreePvpState>,
     panels: Query<Entity, With<FreePvpPanel>>,
     cameras: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let changed = state.is_changed() || descriptors.is_changed();
     if !changed {
         return;

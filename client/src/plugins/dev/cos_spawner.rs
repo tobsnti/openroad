@@ -25,7 +25,7 @@ use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientTextNames};
+use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientTextNames, Tables};
 use crate::scenes::in_playable_world;
 use packets::agent::pet::{CosBody, CosGrowth, CosKind, COS_HGP_FULL, COS_INVENTORY_PAGE_SLOTS};
 
@@ -71,9 +71,7 @@ fn cos_spawner_window(
     mut state: ResMut<CosSpawnerState>,
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    char_data: Option<Res<ClientCharacterData>>,
-    item_data: Option<Res<ClientItemData>>,
-    names: Option<Res<ClientTextNames>>,
+    tables: Option<Res<Tables>>,
     config: Option<Res<ClientConfig>>,
     mut list: ResMut<ActiveCosList>,
     mut cos_state: ResMut<CosState>,
@@ -84,6 +82,9 @@ fn cos_spawner_window(
     mut cos_commands: MessageWriter<CosCommand>,
     mut item_uses: MessageWriter<UseItemRequest>,
 ) {
+    let item_data = tables.as_deref().map(|t| &t.item_data);
+    let char_data = tables.as_deref().map(|t| &t.character_data);
+    let names = tables.as_deref().map(|t| &t.text_names);
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let Some(char_data) = char_data.as_deref() else {
         return;

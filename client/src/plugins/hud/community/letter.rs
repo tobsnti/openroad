@@ -36,7 +36,7 @@ use crate::plugins::hud::community::page::{
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 // --- The page, `ifletter.txt`; what the Friend page shares is in `page.rs` ---
 
@@ -216,12 +216,13 @@ pub fn update_letter_list(
     picked: Res<PickedLetter>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     lists: Query<Entity, With<LetterList>>,
     mut bars: Query<(&LetterRowBar, &mut ImageNode)>,
     mut count: Query<&mut Text, With<LetterCountText>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !letters.is_changed() {
         if picked.is_changed() {
             for (bar, mut image) in &mut bars {

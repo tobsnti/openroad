@@ -29,6 +29,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::scale::text_px;
+use crate::plugins::textdata::Tables;
 
 /// `CIFLattice com_lattice_` — the 7×4 grid's rect inside the page.
 const LATTICE_RECT: (f32, f32, f32, f32) = (41.0, 59.0, 252.0, 144.0);
@@ -236,7 +237,7 @@ pub fn build_inventory_page(
 pub fn refresh_cos_inventory(
     state: Res<CosState>,
     page: Res<CosBagPage>,
-    item_data: Res<crate::plugins::textdata::ClientItemData>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     cells: Query<(&CosGridCell, &Children)>,
     mut icons: Query<(&mut ImageNode, &mut Visibility), With<CosSlotIcon>>,
@@ -244,6 +245,7 @@ pub fn refresh_cos_inventory(
     mut blocked: Query<&mut Visibility, (With<CosSlotBlocked>, Without<CosSlotIcon>)>,
     mut names: Query<&mut Text, (With<CosBagName>, Without<CosSlotCount>)>,
 ) {
+    let item_data = &tables.item_data;
     if !state.is_changed() && !page.is_changed() {
         return;
     }

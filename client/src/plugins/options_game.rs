@@ -59,7 +59,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::settings::options::{default_toggle, GameOptions};
 use crate::plugins::settings::persistence::{sroptionset_import_path, ImportOriginalSettings};
 use crate::plugins::settings::tooltip::{attach_tooltip, spawn_tooltip_line};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// Section header positions, pane-local (`ifoption_game.txt:31,50`).
 const NAME_VIEW_HEADER: (f32, f32) = (13.0, 19.0);
@@ -991,10 +991,11 @@ fn on_toggle_activate(
 pub(crate) fn refresh_game_toggles(
     options: Res<GameOptions>,
     asset_server: Res<AssetServer>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut boxes: Query<(&GameToggle, &mut ImageNode)>,
     mut states: Query<(&StateColumn, &mut Text)>,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !options.is_changed() {
         return;
     }
