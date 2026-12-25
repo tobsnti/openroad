@@ -380,10 +380,18 @@ fn detail_lines(
         });
         lines.push((paid.collect::<Vec<_>>().join("   "), Color::WHITE));
     }
-    if let Some(next) = &detail.follow_up {
-        lines.push((format!("Next: {next}"), MUTED_TEXT));
+    if !detail.follow_ups.is_empty() {
+        lines.push((next_line(&detail.follow_ups), MUTED_TEXT));
     }
     lines
+}
+
+/// The quests that come next, of which the pane has room for three. One quest
+/// leads to 42.
+fn next_line(titles: &[String]) -> String {
+    let shown = titles.len().min(3);
+    let more = if titles.len() > shown { ", ..." } else { "" };
+    format!("Next: {}{more}", titles[..shown].join(", "))
 }
 
 /// Mouse-wheel scrolling for the list, clamped to its content — the same
@@ -467,7 +475,7 @@ mod test {
             title: "t".into(),
             required_level: Some(13),
             objectives: vec![line("a", false), line("b", true)],
-            follow_up: Some("n".into()),
+            follow_ups: vec!["n".into()],
             reward: Some(QuestRewardValue {
                 gold: 1,
                 exp: 2,
@@ -488,5 +496,12 @@ mod test {
                 "Next: n"
             ]
         );
+    }
+
+    #[test]
+    fn at_most_three_of_the_next_quests_are_named() {
+        let titles = ["a", "b", "c", "d"].map(String::from);
+        assert_eq!(next_line(&titles[..3]), "Next: a, b, c");
+        assert_eq!(next_line(&titles), "Next: a, b, c, ...");
     }
 }

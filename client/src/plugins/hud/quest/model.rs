@@ -265,8 +265,8 @@ pub struct QuestDetail {
     /// `questdata.txt` column 3; `None` when the table has no row for the id.
     pub required_level: Option<u8>,
     pub objectives: Vec<ObjectiveLine>,
-    /// Title of the quest this one chains into.
-    pub follow_up: Option<String>,
+    /// Titles of the quests this one leads to.
+    pub follow_ups: Vec<String>,
     pub reward: Option<QuestRewardValue>,
 }
 
@@ -345,16 +345,18 @@ pub fn quest_detail<'a>(
             .collect(),
         (None, None) => Vec::new(),
     };
-    let follow_up = contents.and_then(|contents| contents.follow_up.as_deref());
+    let follow_ups = contents.iter().flat_map(|contents| &contents.follow_ups);
     QuestDetail {
         title: quest_title(table, speech, id),
         required_level: row.map(|row| row.required_level),
         objectives,
-        follow_up: follow_up.map(|codename| {
-            speech(&conventional_title_key(codename))
-                .unwrap_or(codename)
-                .to_string()
-        }),
+        follow_ups: follow_ups
+            .map(|codename| {
+                speech(&conventional_title_key(codename))
+                    .unwrap_or(codename)
+                    .to_string()
+            })
+            .collect(),
         reward: reward(id),
     }
 }
@@ -428,7 +430,7 @@ mod test {
     }
 
     #[test]
-    fn the_detail_joins_level_objectives_follow_up_and_reward() {
+    fn the_detail_joins_level_objectives_follow_ups_and_reward() {
         let reward = QuestRewardValue {
             gold: 50,
             exp: 300,
@@ -453,10 +455,7 @@ mod test {
                 ("SN_CON_QNO_CH_GENARAL_1_02", true)
             ]
         );
-        assert_eq!(
-            detail.follow_up.as_deref(),
-            Some("General's Second Request")
-        );
+        assert_eq!(detail.follow_ups, ["General's Second Request"]);
         assert_eq!(detail.reward, Some(reward));
     }
 

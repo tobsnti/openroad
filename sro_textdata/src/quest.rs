@@ -29,8 +29,9 @@
 //! string table, not the raw table text), `[6] SN_PAY_*`, one more key of the
 //! *detail pane*; `[7]` is `xxx` in all 706 rows and `[11]` is empty.
 //!
-//! `questcontentsdata.txt` (17 columns): `[0] codename`, `[3]` follow-up quest
-//! codename (`xxx` = none; 373 of 985 rows carry one), `[5..=12]` up to eight
+//! `questcontentsdata.txt` (17 columns): `[0] codename`, `[3]` the codenames of
+//! the follow-up quests (`xxx` = none; 373 of 985 rows carry some, ten of them
+//! several), `[5..=12]` up to eight
 //! `SN_CON_*` objective keys. **Not read:** `[1]` Korean description, `[2]`
 //! (∈ {0,1,3}, unlabelled), `[4]` a 0/1 flag that is *not* an objective count
 //! (160 rows disagree with their own key count), `[13]`/`[16]` 0/1
@@ -65,7 +66,7 @@ pub struct QuestDataRow {
 pub struct QuestContentsRow {
     pub codename: String,
     #[row(skip = 2)]
-    pub follow_up: String,
+    pub follow_ups: String,
     #[row(skip = 1)]
     pub objective_keys: [String; 8],
 }
@@ -93,8 +94,9 @@ pub struct QuestRow {
 /// One `questcontentsdata.txt` row, reduced likewise.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QuestContents {
-    /// Column 3: the quest this one chains into, `None` for `xxx`.
-    pub follow_up: Option<String>,
+    /// Column 3: the quests that can be taken once this one is done, as code
+    /// names with commas between them, none for `xxx`.
+    pub follow_ups: Vec<String>,
     /// Columns 5..=12 in file order, `xxx` entries dropped. These are the same
     /// `SN_CON_*` keys the wire sends per objective, which is what lets a
     /// journal cross-check the wire against the table instead of trusting
@@ -133,7 +135,7 @@ impl QuestTable {
             .into_iter()
             .filter_map(|row| {
                 let quest = QuestContents {
-                    follow_up: present(&row.follow_up),
+                    follow_ups: row.follow_ups.split(',').filter_map(present).collect(),
                     objective_keys: row
                         .objective_keys
                         .iter()
@@ -213,12 +215,14 @@ mod test {
          1\t1\tQEVENT_GUIDE\t0\t<KOR>\txxx\txxx\txxx\txxx\txxx\txxx\t\n\
          //DBtoMedia";
 
-    /// Real rows: the three-objective quest, the single-objective one, and the
-    /// two codenames whose **ids** are missing from `questdata.txt`.
+    /// Real rows: the three-objective quest, the single-objective one, the two
+    /// codenames whose **ids** are missing from `questdata.txt`, and one that
+    /// leads to two quests.
     const QUESTCONTENTS: &str = "QNO_CH_GENARAL_1\t<KOR>\t0\tQNO_CH_GENARAL_2\t1\tSN_CON_QNO_CH_GENARAL_1_01\tSN_CON_QNO_CH_GENARAL_1_02\tSN_CON_QNO_CH_GENARAL_1_03\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0\n\
          QNO_CH_SMITH_1\t<KOR>\t0\txxx\t1\tSN_CON_QNO_CH_SMITH_1\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0\n\
          QSP_CH_EXINVENTORY_1\t<KOR>\t0\tQSP_WC_EXINVENTORY_2\t1\tSN_CON_QSP_CH_EXINVENTORY_1\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0\n\
-         QTUTORIAL2_CH_1\t<KOR>\t0\tQTUTORIAL2_CH_2\t0\tSN_CON_QTUTORIAL2_CH_1\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0";
+         QTUTORIAL2_CH_1\t<KOR>\t0\tQTUTORIAL2_CH_2\t0\tSN_CON_QTUTORIAL2_CH_1\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0\n\
+         QNO_KT_SOLDIER_WE2_1\t<KOR>\t3\tQNO_KT_SOLDIER_WE2_2, QNO_KT_SOLDIER_WIFE_1\t1\tSN_CON_QNO_KT_SOLDIER_WE2_1\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0";
 
     fn table() -> QuestTable {
         QuestTable::parse(QUESTDATA, QUESTCONTENTS).unwrap()
@@ -265,18 +269,17 @@ mod test {
                 "SN_CON_QNO_CH_GENARAL_1_03"
             ]
         );
-        assert_eq!(genaral.follow_up.as_deref(), Some("QNO_CH_GENARAL_2"));
-        // `xxx` in the follow-up column is "no follow-up", not a quest name
+        assert_eq!(genaral.follow_ups, ["QNO_CH_GENARAL_2"]);
+        let soldier = table.contents("QNO_KT_SOLDIER_WE2_1").expect("row");
         assert_eq!(
-            table.contents("QNO_CH_SMITH_1").expect("row").follow_up,
-            None
+            soldier.follow_ups,
+            ["QNO_KT_SOLDIER_WE2_2", "QNO_KT_SOLDIER_WIFE_1"]
         );
+        let smith = table.contents("QNO_CH_SMITH_1").expect("row");
+        // `xxx` in the follow-up column is "no follow-up", not a quest name
+        assert!(smith.follow_ups.is_empty());
         assert_eq!(
-            table
-                .contents("QNO_CH_SMITH_1")
-                .expect("row")
-                .objective_keys
-                .len(),
+            smith.objective_keys.len(),
             1,
             "the seven trailing xxx columns are not objectives"
         );

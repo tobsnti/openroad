@@ -581,8 +581,8 @@ pub(crate) mod tests {
 
         let rows = table.by_id.values();
         let contents = rows.filter_map(|row| table.contents(&row.codename));
-        let next = contents.filter_map(|contents| contents.follow_up.as_deref());
-        let next: Vec<&str> = next.flat_map(|quests| quests.split(',')).collect();
+        let next = contents.flat_map(|contents| &contents.follow_ups);
+        let next: Vec<&String> = next.collect();
         let placed = |model: &u32| data.nests.iter().any(|nest| nest.ref_id == *model);
 
         let quests = data.quests();
@@ -590,7 +590,7 @@ pub(crate) mod tests {
         for quest in quests {
             let code = quest.code.as_str();
             assert!(items.items(quest.id).is_empty(), "{code} gives an item");
-            assert!(!next.contains(&code), "{code} follows another quest");
+            assert!(!next.contains(&&quest.code), "{code} follows another quest");
             assert!(placed(&quest.npc), "{code} has no NPC");
             for goal in &quest.goals {
                 assert!(goal.monsters.iter().any(placed), "{code} has no monsters");
