@@ -19,8 +19,6 @@ use packets::agent::ingame::{
 use packets::region::is_dungeon;
 use packets::Packet;
 
-use crate::monster::Monster;
-use crate::nest::Tactics;
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::tick::{Stage, AI_STEPS, STEPS_PER_SECOND};
@@ -96,12 +94,6 @@ fn characters_in(characters: &[(u16, u32)], region: u16) -> impl Iterator<Item =
         .iter()
         .take_while(move |(at, _)| *at == region);
     here.map(|(_, uid)| *uid)
-}
-
-/// How `monster` behaves: as its nest says.
-fn tactics(world: &World, monster: &Monster) -> Tactics {
-    let nest = monster.nest.map(|at| world.refdata().nests[at].tactics);
-    nest.unwrap_or_default()
 }
 
 /// Monster `uid` sets out for `to`, running or walking, if its row has a speed

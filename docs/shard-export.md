@@ -43,8 +43,9 @@ All are optional. With the first three, each nest keeps as many monsters as
 its row says, and a dead one is replaced after the row's delay
 (`server/src/features/monster/life.rs`). How far its monsters stray, see and
 follow, and whether they attack of themselves, is in the rows too
-(`server/src/nest.rs`). A server without them runs on `npcpos.txt`: it has one
-monster for each of its rows, and none attacks of itself.
+(`server/src/nest.rs`), and so is how many of them are champions and giants. A
+server without them runs on `npcpos.txt`: it has one monster for each of its
+rows, none is a champion, and none attacks of itself.
 
 With the drop tables, monsters drop items as the original's do
 (`server/src/features/loot/roll.rs`). Without them, there are only gold, whose

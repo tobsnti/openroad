@@ -32,6 +32,9 @@ pub struct Nest {
     /// The hive whose nests together have at most so many monsters.
     pub hive: Option<(u32, u32)>,
     pub tactics: Tactics,
+    /// How many of 101 new monsters are champions or giants, and how those
+    /// behave; `None` where there are none.
+    pub champions: Option<(u32, Tactics)>,
 }
 
 /// How the monsters of a nest behave.
@@ -45,6 +48,21 @@ pub struct Tactics {
     pub sight: f32,
     /// Whether it attacks of itself who comes in sight.
     pub aggressive: bool,
+}
+
+impl Tactics {
+    /// What `row` says of the monsters of `nest`. Kind 1 of `btHomingType`
+    /// strays half as far again; kinds 0 and 3 of `btAggressType` attack who
+    /// comes in sight [F OpenVSRO, e404152d5].
+    fn of(row: &RefTactics, nest: &RefNest) -> Tactics {
+        let homing = if row.homing == 1 { 1.5 } else { 1.0 };
+        Tactics {
+            home_radius: nest.radius as f32 * homing,
+            chase: row.pursuit_range as f32,
+            sight: row.sight as f32,
+            aggressive: matches!(row.aggression, 0 | 3),
+        }
+    }
 }
 
 impl Default for Tactics {
@@ -81,6 +99,7 @@ impl Nest {
             delay: (8, 12),
             hive: None,
             tactics: Tactics::default(),
+            champions: None,
         })
     }
 }
@@ -91,10 +110,10 @@ impl Nest {
 pub(crate) fn describe(nests: &mut [Nest], tables: [&str; 3]) -> Result<(), LoadError> {
     let [rows, hives, tactics] = tables;
     let hives = Table::<RefHive>::parse(hives)?;
-    let tactics = Table::<RefTactics>::parse(tactics)?;
+    let all = Table::<RefTactics>::parse(tactics)?;
     let mut rows_of = HashMap::<(u32, u16), Vec<(RefNest, &RefTactics)>>::new();
     for row in Table::<RefNest>::parse(rows)?.into_rows() {
-        if let Some(tactics) = tactics.get(row.tactics) {
+        if let Some(tactics) = all.get(row.tactics) {
             let of = rows_of.entry((tactics.monster, row.region)).or_default();
             of.push((row, tactics));
         }
@@ -114,15 +133,9 @@ pub(crate) fn describe(nests: &mut [Nest], tables: [&str; 3]) -> Result<(), Load
         nest.delay = (row.delay_min, row.delay_max);
         let hive = hives.get(row.hive).filter(|hive| hive.count > 0);
         nest.hive = hive.map(|hive| (hive.id, hive.count));
-        // Kind 1 of `btHomingType` strays half as far again; kinds 0 and 3 of
-        // `btAggressType` attack who comes in sight [F OpenVSRO, e404152d5].
-        let homing = if tactics.homing == 1 { 1.5 } else { 1.0 };
-        nest.tactics = Tactics {
-            home_radius: row.radius as f32 * homing,
-            chase: tactics.pursuit_range as f32,
-            sight: tactics.sight as f32,
-            aggressive: matches!(tactics.aggression, 0 | 3),
-        };
+        nest.tactics = Tactics::of(tactics, row);
+        let theirs = all.get(tactics.champion);
+        nest.champions = theirs.map(|theirs| (row.champion_percent, Tactics::of(theirs, row)));
     }
     Ok(())
 }
@@ -137,7 +150,9 @@ mod tests {
     /// Two rows of `npcpos.txt` and the nest of the first: 15 monsters within
     /// 500 units, the next one after 8 to 12 s, at most 130 with those of its
     /// hive. They stray 400 units, see 100, follow for 300 and attack of
-    /// themselves. The second row's nest names a tactics that is missing.
+    /// themselves. Of 101 of them 10 are champions or giants, which see 150 and
+    /// stray half as far again. The second row's nest names a tactics that is
+    /// missing.
     #[test]
     fn a_row_gets_what_its_nest_says() {
         let mut data = RefData::default();
@@ -147,10 +162,26 @@ mod tests {
         let nests = "36\t2\t1\t25000\t979\t0\t1419\t-16385\t400\t500\t10\t8\t12\t15\t0\t1\t0\n\
                      37\t2\t9\t25000\t100\t0\t100\t0\t400\t500\t10\t8\t12\t15\t0\t1\t0\n";
         let hives = "2\t0\t130\t0\t0\t0\t0\t1\t1\tname\n";
-        let mut tactics = vec!["0"; 43];
-        tactics[..2].copy_from_slice(&["1", "1933"]);
-        (tactics[5], tactics[35]) = ("100", "300");
-        data.add_nests([nests, hives, &tactics.join("\t")]).unwrap();
+        let tactics = |id, sight, homing, champion| {
+            let mut row = vec!["0"; 43];
+            row[..2].copy_from_slice(&[id, "1933"]);
+            (row[5], row[35]) = (sight, "300");
+            (row[36], row[40]) = (homing, champion);
+            row.join("\t")
+        };
+        let tactics = [tactics("1", "100", "0", "3"), tactics("3", "150", "1", "0")];
+        data.add_nests([nests, hives, &tactics.join("\n")]).unwrap();
+        let own = Tactics {
+            home_radius: 400.0,
+            chase: 300.0,
+            sight: 100.0,
+            aggressive: true,
+        };
+        let theirs = Tactics {
+            home_radius: 600.0,
+            sight: 150.0,
+            ..own
+        };
         let told = Nest {
             position: Position {
                 heading: 49_151,
@@ -160,19 +191,16 @@ mod tests {
             spread: 500.0,
             delay: (8, 12),
             hive: Some((2, 130)),
-            tactics: Tactics {
-                home_radius: 400.0,
-                chase: 300.0,
-                sight: 100.0,
-                aggressive: true,
-            },
+            tactics: own,
+            champions: Some((10, theirs)),
             ..plain[0]
         };
         assert_eq!(data.nests, [told, plain[1]]);
     }
 
     /// The user's 12,110 nests of monsters have one each at most, or 53,895
-    /// together with the tables of `docs/shard-export.md`.
+    /// together with the tables of `docs/shard-export.md`, and 9,752 of them
+    /// have champions and giants then.
     #[test]
     #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
     fn the_users_nests() {
@@ -181,8 +209,14 @@ mod tests {
         let data = RefData::load(dir).unwrap();
         let nests = data.nests.iter();
         let nests = nests.filter(|nest| data.monster(nest.ref_id).is_some());
-        let most: u32 = nests.map(|nest| nest.count).sum();
+        let most: u32 = nests.clone().map(|nest| nest.count).sum();
+        let special = nests.filter(|nest| nest.champions.is_some_and(|(share, _)| share > 0));
         let exported = dir.join(NEST_FILES[0]).exists();
-        assert_eq!(most, if exported { 53_895 } else { 12_110 });
+        let expected = if exported {
+            (53_895, 9_752)
+        } else {
+            (12_110, 0)
+        };
+        assert_eq!((most, special.count()), expected);
     }
 }

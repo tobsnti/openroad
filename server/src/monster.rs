@@ -9,6 +9,7 @@ use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use packets::agent::ingame::{MOTION_STATE_RUN, MOTION_STATE_WALK};
 use packets::agent::prelude::SelectEntityResponse;
 
+use crate::nest::Tactics;
 use crate::refdata::MonsterRef;
 use crate::sight;
 use crate::store::Position;
@@ -18,7 +19,7 @@ use crate::walk::{in_region, Walk};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monster {
     pub ref_id: u32,
-    /// What it is by its row.
+    /// What it is by its row, or as a champion or giant of it.
     pub data: MonsterRef,
     pub position: Position,
     pub hp: u32,
@@ -29,6 +30,8 @@ pub struct Monster {
     /// Its nest in [`crate::refdata::RefData::nests`]. A monster without one is
     /// not replaced when it dies.
     pub nest: Option<usize>,
+    /// How it behaves, as its nest says.
+    pub tactics: Tactics,
     /// Whether it runs where it goes, as it does in a fight.
     pub running: bool,
     /// The step until which it is new: it neither goes nor attacks of itself.

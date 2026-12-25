@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 use packets::agent::prelude::MovementPositionUpdate;
 use packets::Packet;
 
-use super::{characters_in, set_out, tactics};
+use super::{characters_in, set_out};
 use crate::features::combat::api as combat;
 use crate::monster::rest;
 use crate::nest::Tactics;
@@ -175,7 +175,7 @@ fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
         -6..=-4 => 0.8,
         _ => 0.6,
     };
-    let sight = far * (tactics(world, monster).sight + data.radius);
+    let sight = far * (monster.tactics.sight + data.radius);
     let here = in_world(monster.position);
     let regions = sight::within(monster.position.region, 1);
     let others = regions.flat_map(|region| world.placed_in(region));
@@ -241,7 +241,7 @@ pub(super) fn seek(world: &mut World, uid: u32, characters: &[(u16, u32)]) -> bo
     let Some(monster) = monster.filter(|m| m.hp > 0 && m.new_until <= now) else {
         return false;
     };
-    let tactics = tactics(world, monster);
+    let tactics = monster.tactics;
     if !tactics.aggressive {
         return false;
     }
@@ -280,7 +280,7 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     let (ref_id, moving) = (monster.ref_id, monster.walk.is_some());
     let radii = monster.data.radius + CHARACTER_RADIUS;
     let (here, home) = (in_world(monster.position), in_world(monster.home));
-    let leash = leash(here, home, tactics(world, monster));
+    let leash = leash(here, home, monster.tactics);
     let target = stands(world, fight.target.uid);
     let target = target.filter(|(there, _)| span(here, *there) <= leash);
     let Some((there, walks)) = target else {
