@@ -177,6 +177,7 @@ impl Plugin for CosPlugin {
                     riding::route_move_orders_while_mounted,
                     riding::resolve_saddle_seats,
                     riding::hide_held_items_while_mounted,
+                    riding::stand_after_the_ride,
                 )
                     .run_if(in_playable_world),
             )
@@ -630,7 +631,7 @@ mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::net::character_info::MovementSpeed;
-    use crate::plugins::net::entities::{NetworkId, RemoteMovement};
+    use crate::plugins::net::entities::{NeedsGroundSnap, NetworkId, RemoteMovement};
     use crate::plugins::player::{PlayerCommands, PlayerMoveOrder};
     use crate::plugins::world_origin::WorldOrigin;
     use packets::agent::pet::{CosKind, PET_UPDATE_UNSUMMONED};
@@ -858,6 +859,7 @@ mod test {
                     riding::handle_cos_commands,
                     riding::route_move_orders_while_mounted,
                     riding::slave_riders_to_cos,
+                    riding::stand_after_the_ride,
                 )
                     .chain(),
             );
@@ -1009,6 +1011,34 @@ mod test {
         app.update();
         assert!(app.world().get::<RiderOf>(player).is_none());
         assert_eq!(app.world().resource::<RiderState>().0, None);
+    }
+
+    /// The saddle held the rider in the air, and on a slope at a tilt.
+    #[test]
+    fn who_gets_off_stands_upright_on_the_ground() {
+        let (mut app, horse, player) = riding_app();
+        app.world_mut()
+            .entity_mut(player)
+            .insert(NetworkId(PLAYER_UID));
+        let heading = Quat::from_rotation_y(1.0);
+        let slope = Quat::from_rotation_x(0.5);
+        app.world_mut()
+            .entity_mut(horse)
+            .insert(Transform::from_rotation(heading * slope));
+        app.world_mut()
+            .write_message(mount_ack(PLAYER_UID, LOCAL_UID));
+        app.update();
+        let in_the_saddle = app.world().get::<Transform>(player).unwrap();
+        assert!(in_the_saddle.rotation.abs_diff_eq(heading * slope, 1e-5));
+
+        app.world_mut().write_message(PetPlayerMounted {
+            is_mounting: Some(false),
+            ..mount_ack(PLAYER_UID, LOCAL_UID)
+        });
+        app.update();
+        let on_foot = app.world().get::<Transform>(player).unwrap();
+        assert!(on_foot.rotation.abs_diff_eq(heading, 1e-5));
+        assert!(app.world().get::<NeedsGroundSnap>(player).is_some());
     }
 
     /// A rider's held items vanish while mounted and come back on dismount.
