@@ -81,8 +81,7 @@ fn struck(efr: &str, targeted: bool) -> (Vec<(usize, u32)>, Vec<usize>) {
 
 /// The living Mangnyangs in the circle are hit by their uids, not by who stands
 /// nearest, each for 65 % of what the one before takes, and no more of them than
-/// the skill hits. Each one that dies of it gives its own EXP. A chain hits its
-/// target alone.
+/// the skill hits. Each one that dies of it gives its own EXP.
 #[test]
 fn a_circle_hits_those_around_the_target_for_less_and_less() {
     let three = [(0, 100), (1, 65), (5, 42)];
@@ -91,7 +90,6 @@ fn a_circle_hits_those_around_the_target_for_less_and_less() {
         ("1 2 10 3 35 24", &three[..]),
         ("1 2 10 5 35 24", &all),
         ("1 2 10 0 35 24", &all),
-        ("1 6 10 5 35 24", &all[..1]),
     ] {
         let dead: Vec<usize> = hit.iter().map(|(place, _)| *place).collect();
         assert_eq!(struck(efr, true), (hit.to_vec(), dead), "{efr}");
@@ -100,13 +98,16 @@ fn a_circle_hits_those_around_the_target_for_less_and_less() {
 
 /// A circle around Hero hits who stands near Hero. A line hits who stands on it
 /// at any height, the one behind Hero too: past the bodies it ends after the 6
-/// units that the skill reaches, or at the target, 10 units away.
+/// units that the skill reaches, or at the target, 10 units away. A chain hits
+/// those nearest to the target, from centre to centre.
 #[test]
 fn the_other_shapes_hit_those_in_them() {
     for (efr, places) in [
         ("1 1 10 0 35 24", [0, 5, 6, 7]),
         ("1 3 10 0 35 24", [0, 3, 6, 7]),
         ("1 4 8 0 35 24", [0, 3, 5, 6]),
+        ("1 6 20 5 35 24", [0, 6, 5, 1]),
+        ("1 6 21 4 35 24", [0, 6, 5, 1]),
     ] {
         let hit: Vec<_> = places.into_iter().zip([100, 65, 42, 27]).collect();
         assert_eq!(struck(efr, true).0, hit, "{efr}");

@@ -238,6 +238,8 @@ pub enum Shape {
     Line,
     /// On that line, as far as the target.
     LineToTarget,
+    /// Near the target, the nearest first.
+    Chain,
 }
 
 /// A buff that sits on its caster for its `'dura'` ([`RefData::buff`]).
@@ -940,8 +942,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
 
 /// The area of an attack: `'efr'` 1 (whom a hit takes in) with its shape, its
 /// radius, how many it hits with the target, 0 for any number, and how much less
-/// each takes than the one before, in percent [F OpenVSRO, e404152d5]. The other
-/// shapes hit their target alone here.
+/// each takes than the one before, in percent [F OpenVSRO, e404152d5].
 fn area(row: &SkillDataRow) -> Option<Area> {
     let &[1, shape, radius, most, less, _] = row.param("efr")? else {
         return None;
@@ -951,6 +952,7 @@ fn area(row: &SkillDataRow) -> Option<Area> {
         2 => Shape::Circle,
         3 => Shape::Line,
         4 => Shape::LineToTarget,
+        6 => Shape::Chain,
         _ => return None,
     };
     let most = usize::try_from(most).ok()?;

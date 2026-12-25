@@ -678,9 +678,9 @@ pub(super) fn seeing_both(world: &World, uid: u32, monster: Option<u32>) -> Vec<
 /// takes, in percent: the target, then the living monsters in its area
 /// ([`covers`]), of which the first takes less even without a target. A wall does
 /// not shelter them: the original looks for one only on the way to the target,
-/// before the cast. It takes them by the cells of its map [F OpenVSRO,
-/// e404152d5], this server by their uids, so where more stand in the area than
-/// the skill hits, it may hit others.
+/// before the cast. A chain takes the nearest first. Otherwise the original goes
+/// by the cells of its map [F OpenVSRO, e404152d5], this server by their uids, so
+/// where more stand in the area than the skill hits, it may hit others.
 fn reached(world: &World, uid: u32, target: Option<u32>, skill: &AttackSkill) -> Vec<(u32, u32)> {
     let mut reached: Vec<_> = target.into_iter().map(|target| (target, 100)).collect();
     let centre = target.map(|target| world.monster(target).expect("it is there to be hit"));
@@ -697,31 +697,37 @@ fn reached(world: &World, uid: u32, target: Option<u32>, skill: &AttackSkill) ->
             && covers(&area, skill.reach, way, in_world(m.position), m.data.radius)
             && world.knows(player.session, *other)
     });
+    let mut around: Vec<_> = around.collect();
+    if area.shape == Shape::Chain {
+        let far = |m: &Monster| apart(way[1], in_world(m.position));
+        around.sort_by(|(_, a), (_, b)| far(a).total_cmp(&far(b)));
+    }
     let mut share = 100;
-    for (other, _) in around.take(area.most - reached.len()) {
+    for (other, _) in around.into_iter().take(area.most - reached.len()) {
         share = share * area.share / 100;
         reached.push((other, share));
     }
     reached
 }
 
+/// How far apart two points are, their heights counted.
+fn apart(a: Point, b: Point) -> f32 {
+    span(a, b).hypot(b.y - a.y)
+}
+
 /// Whether `area` takes in a body at `at` that measures `radius`, for a skill
 /// that reaches `reach` far and is cast from the first point at the second. A
-/// circle counts the height. A line is measured on the ground and by nothing but
-/// the distance to it, so it takes in who stands behind the caster too
-/// [F OpenVSRO, e404152d5].
+/// circle counts the height and the bodies, a chain the height alone. A line is
+/// measured on the ground and by nothing but the distance to it, so it takes in
+/// who stands behind the caster too [F OpenVSRO, e404152d5].
 fn covers(area: &Area, reach: f32, [from, to]: [Point; 2], at: Point, radius: f32) -> bool {
     let bodies = CHARACTER_RADIUS + radius;
-    let circle = |centre: Point| span(centre, at).hypot(at.y - centre.y) <= area.radius + bodies;
-    let length = span(from, to);
     let (length, reach) = match area.shape {
-        Shape::Circle => return circle(to),
-        Shape::CircleAroundCaster => return circle(from),
-        Shape::Line => (length, reach),
-        Shape::LineToTarget => {
-            let length = length.hypot(to.y - from.y);
-            (length, length)
-        }
+        Shape::Circle => return apart(to, at) <= area.radius + bodies,
+        Shape::CircleAroundCaster => return apart(from, at) <= area.radius + bodies,
+        Shape::Chain => return apart(to, at) <= area.radius,
+        Shape::Line => (span(from, to), reach),
+        Shape::LineToTarget => (apart(from, to), apart(from, to)),
     };
     let off = span(from, at);
     let along = ((to.x - from.x) * (at.x - from.x) + (to.z - from.z) * (at.z - from.z)) / length;
