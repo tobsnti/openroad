@@ -109,6 +109,14 @@ fn instance_of(sent: &[(u16, Vec<u8>)]) -> u32 {
     sent.iter().find_map(instance).unwrap()
 }
 
+/// `session` casts the buff `skill`, which has no casting time: one step starts
+/// it and the next has it run, if it does not run at once. Its instance.
+fn run_buff(world: &mut World, session: SessionId, skill: u32) -> u32 {
+    send(world, session, cast(skill));
+    steps(world, 2);
+    instance_of(&frames(world, session)) + 1
+}
+
 /// The skill of the sword's basic attack ([`arena`]).
 const SWING: u32 = 2;
 
@@ -477,10 +485,7 @@ fn an_imbue_ends_once_its_duration_has_passed() {
 #[test]
 fn a_buff_ends_when_its_caster_asks_while_the_attack_goes_on() {
     let (mut world, [a, b], hero, tiger) = versed(239);
-    let [_, imbue] = [44, 124].map(|skill| {
-        send(&mut world, a, cast(skill));
-        instance_of(&frames(&mut world, a)) + 1
-    });
+    let [_, imbue] = [44, 124].map(|skill| run_buff(&mut world, a, skill));
     send(&mut world, a, attack(tiger));
     steps(&mut world, 10);
     frames(&mut world, a);
@@ -511,10 +516,7 @@ fn death_ends_the_buffs_that_are_not_kept() {
     send(&mut world, a, cast(93));
     steps(&mut world, 61);
     frames(&mut world, a);
-    let ending = [124, 44].map(|skill| {
-        send(&mut world, a, cast(skill));
-        instance_of(&frames(&mut world, a)) + 1
-    });
+    let ending = [124, 44].map(|skill| run_buff(&mut world, a, skill));
     frames(&mut world, b);
     kill(&mut world, hero);
     let removed = BuffRemove {
@@ -544,8 +546,7 @@ fn a_buff_ends_with_the_gear_it_names() {
     let (mut world, session, hero, _) = against(refdata, Character { skills, ..hero });
     let c = &mut world.player_mut(hero).unwrap().character;
     c.equipment.push(Item::one(7, 10886));
-    send(&mut world, session, cast(27));
-    let instance = instance_of(&frames(&mut world, session)) + 1;
+    let instance = run_buff(&mut world, session, 27);
     assert_eq!(removals(&mut world, session, 30), []);
     set_wear(&mut world, hero, 7, 46);
     let removed = BuffRemove {
