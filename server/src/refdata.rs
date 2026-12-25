@@ -242,14 +242,18 @@ pub enum Shape {
     Chain,
 }
 
-/// A buff that sits on its caster for its `'dura'` ([`RefData::buff`]).
+/// What a skill does to its caster's good ([`RefData::buff`]): a buff that sits on
+/// it for its `'dura'`, or a heal.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Buff {
     pub cast: Cast,
     /// Whether it runs at once, whatever its caster does (Basic_Activity 1);
     /// any other waits its turn and is cast over its casting time.
     pub at_once: bool,
-    pub dura_ms: u32,
+    /// `None` for a heal, which works once.
+    pub dura_ms: Option<u32>,
+    /// The HP it gives.
+    pub heal: u32,
     /// Whether no other of its group takes its place (`'cbuf'`).
     pub kept: bool,
     /// Basic_GroupID and Basic_Level (columns 2 and 7).
@@ -654,26 +658,33 @@ impl RefData {
             .collect()
     }
 
-    /// The buff the skill `id` puts on its caster: a cast skill that asks for
-    /// no target and whose column 68 is 3 [V original server]. Of these it is
-    /// an imbue (Activity 1 with `'att'`; the user's skilldata has 553 rows),
+    /// What the skill `id` does to its caster's good: a cast skill that asks for
+    /// no target. Its column 68 is 3 for a buff [V original server]. Of these it
+    /// is an imbue (Activity 1 with `'att'`; the user's skilldata has 553 rows),
     /// or one whose parameters are its time, its gear and what [`Boosts`] reads
     /// alone (416 rows, 314 of them skills of a character), so that nobody pays
-    /// for a buff that does less than its row says.
+    /// for a buff that does less than its row says. Column 68 is 0 for a heal
+    /// [F OpenVSRO, e404152d5], of which it is one that gives HP and does nothing
+    /// else (40 rows of a character).
     pub fn buff(&self, id: u32) -> Option<Buff> {
-        let row = self.skill(id).filter(|row| row.column_68() == 3)?;
+        let row = self.skill(id)?;
         let at_once = row.activity() == 1;
         let imbue = at_once && row.param("att").is_some();
         let read = |key| matches!(key, "dura" | "cbuf" | "reqi") || Boosts::reads(key);
-        let known = imbue || row.params().all(|(key, _)| read(key));
-        if !row.is_castable() || row.target_required() || !known {
+        let (dura_ms, heal) = match (row.column_68(), row.param("heal")) {
+            (3, _) if imbue || row.params().all(|(key, _)| read(key)) => (row.duration_ms()?, 0),
+            (0, Some(&[hp, 0, 0, 0])) if row.params().count() == 1 => (0, hp),
+            _ => return None,
+        };
+        if !row.is_castable() || row.target_required() {
             return None;
         }
         let [places @ .., _] = row.action_overlap().to_le_bytes();
         Some(Buff {
             cast: cast(id, row),
             at_once,
-            dura_ms: row.duration_ms()?,
+            dura_ms: (heal == 0).then_some(dura_ms),
+            heal: u32::try_from(heal).ok()?,
             kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),
             level: row.basic_level(),

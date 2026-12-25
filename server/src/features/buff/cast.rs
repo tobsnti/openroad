@@ -1,5 +1,6 @@
 //! The buffs a character casts on itself with 0x7074 `01 04 <id> 00`, how long
-//! they run, and what they add to its values and its hits meanwhile.
+//! they run, and what they add to its values and its hits meanwhile. What heals it
+//! is cast the same way, but works once and does not run.
 //!
 //! Idea: a cast is two steps, [`begin`] and [`finish`], with the casting time
 //! between them. A buff that waits its turn is cast in the queue of the
@@ -43,9 +44,13 @@ pub(crate) fn register(r: &mut Registrar) {
     });
 }
 
-/// The word of a buff's 0xB070, where an attack's has 0x3002 (37 of 37 casts
-/// of imbues) [V capture, peer vSRO].
-const CAST_WORD: u16 = 0x3000;
+/// The word of a buff's 0xB070 (37 of 37 casts of imbues) [V capture, peer vSRO],
+/// and that of a heal's, which is an attack's [F OpenVSRO, e404152d5].
+const BUFF_WORD: u16 = 0x3000;
+const HEAL_WORD: u16 = 0x3002;
+
+/// The 0x3057 source of the HP a skill gives [F OpenVSRO, e404152d5].
+const SOURCE_HEAL: u16 = 0x40;
 
 /// Why a buff is refused for one that runs ([`place`]) [V original server].
 const HELD: u16 = 0x300C;
@@ -91,8 +96,9 @@ pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
 /// instance of the cast, for [`finish`].
 pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff) -> u32 {
     let instance = world.next_action();
+    let runs = buff.dura_ms.is_some();
     let update = ObjectActionUpdate::Success {
-        unknown: CAST_WORD,
+        unknown: if runs { BUFF_WORD } else { HEAL_WORD },
         skill_id: buff.cast.skill,
         source: uid,
         instance,
@@ -132,27 +138,32 @@ pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32) {
         target: 0,
         kind: ActionKind::None,
     };
-    let active = Active {
-        buff: *buff,
-        instance: world.next_action(),
-        since: world.steps(),
-    };
+    let runs = buff.dura_ms.is_some();
+    let instance = if runs { world.next_action() } else { 0 };
     let added = BuffAdd {
         unique_id: uid,
         ref_skill_id: buff.cast.skill,
-        buff_instance_id: active.instance,
+        buff_instance_id: instance,
         skill_fields: Bytes::new(),
     };
     world.broadcast(&observers, Packet::SkillEnd(ended));
     world.broadcast(&observers, Packet::BuffAdd(added));
-    let running = world.state_mut::<Running>();
-    running.0.entry(uid).or_default().push(active);
+    if runs {
+        let active = Active {
+            buff: *buff,
+            instance,
+            since: world.steps(),
+        };
+        let running = world.state_mut::<Running>();
+        running.0.entry(uid).or_default().push(active);
+    }
     match replaced {
         // The buffs of a group add to the same values, so telling them once,
         // when the old one is gone, tells of both.
         Some(old) => end(world, uid, |b| b.instance == old),
         None => changed(world, uid, &buff.boosts),
     }
+    values::heal(world, uid, (buff.heal, 0), SOURCE_HEAL);
     casting::pay(world, uid, &buff.cast);
 }
 
@@ -176,7 +187,8 @@ fn place(running: &[Active], buff: &Buff) -> Result<Option<u32>, u16> {
 /// of the gear it names ([`casting::lost_gear`]) [F OpenVSRO, e404152d5].
 fn step(world: &mut World) {
     let now = world.steps();
-    let over = |b: &Active| (now - b.since) * 1000 > u64::from(b.buff.dura_ms) * STEPS_PER_SECOND;
+    let past = |b: &Active, ms| (now - b.since) * 1000 > u64::from(ms) * STEPS_PER_SECOND;
+    let over = |b: &Active| b.buff.dura_ms.is_some_and(|ms| past(b, ms));
     let ends = |uid, b: &Active| over(b) || casting::lost_gear(world, uid, &b.buff.cast);
     let ending = |(&uid, buffs): (&u32, &Vec<Active>)| {
         let ending = buffs.iter().filter(|b| ends(uid, b));
