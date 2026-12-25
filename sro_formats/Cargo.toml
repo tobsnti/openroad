@@ -12,6 +12,8 @@ license.workspace = true
 [dependencies]
 byteorder = { workspace = true }
 bytes = { workspace = true }
+# The DDS inside a `.ddj`; the version the client reads it with.
+ddsfile = "0.6.0"
 encoding_rs = "0.8"
 # The minor that bevy_math 0.20 uses, so `glam::Vec3` here is the client's
 # `bevy::math::Vec3` and parsed types need no conversion.
@@ -21,6 +23,8 @@ glam = "0.33"
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
 sha2 = "0.11"
+# `D3dResourceType` from the container's raw resource type.
+num_enum = "0.7.3"
 # The string decoder of the text tables, which binread.rs reads names with.
 sro_textdata = { path = "../sro_textdata" }
 thiserror = { workspace = true }

@@ -9,6 +9,7 @@ pub mod bms;
 pub mod bsk;
 pub mod bsr;
 pub mod buf_ext;
+pub mod ddj;
 pub mod dof;
 pub mod mfo;
 pub mod nav_mesh_edge_flag;
