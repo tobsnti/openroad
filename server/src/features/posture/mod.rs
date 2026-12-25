@@ -3,8 +3,7 @@
 //!
 //! Idea: what the character is at belongs to the movement ([`Motion`]). The
 //! request is a feature of its own because it has to know of a fight, which
-//! itself uses the movement: nothing happens in the middle of a cast, and who
-//! sits down gives up its attack.
+//! itself uses the movement: who sits down gives up its attack.
 
 #[cfg(test)]
 mod tests;
@@ -13,7 +12,7 @@ use packets::agent::ingame::{
     CharacterActionRequest, CHARACTER_ACTION_RUN, CHARACTER_ACTION_SIT_STAND, CHARACTER_ACTION_WALK,
 };
 
-use crate::features::combat::api::{break_off, casts};
+use crate::features::combat::api::break_off;
 use crate::features::movement::api::{change_gait, motion, rise, sit, Motion};
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
@@ -37,7 +36,6 @@ fn request(
     let uid = world.uid(session)?;
     match (request.action, motion(world, uid)) {
         (_, Motion::Changes) => {}
-        _ if casts(world, uid) => {}
         (CHARACTER_ACTION_SIT_STAND | STAND, Motion::Sits) => rise(world, uid),
         (CHARACTER_ACTION_SIT_STAND, _) => {
             break_off(world, uid);

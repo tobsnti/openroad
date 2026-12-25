@@ -506,8 +506,7 @@ fn a_trade_ends_with_nothing_changed_when_a_trader_goes() {
 }
 
 /// The asker breaks off its attack when it asks, the other when the trade
-/// opens. Each is told as if it had cancelled, twice since its sword swings,
-/// and swings no more.
+/// opens. Each is told so once [F OpenVSRO, e404152d5], and swings no more.
 #[test]
 fn a_fight_stops_for_a_trade() {
     let tiger = "1954\t25000\t979.0\t0.0\t1419.0\r\n";
@@ -526,11 +525,9 @@ fn a_fight_stops_for_a_trade() {
         "
         A> 7081 {B}
         A< B074 0200
-        A< B074 0200
         B< 3080 01{A}
         B> 3080 0101
         A< B081 01{B}
-        B< B074 0200
         B< B074 0200
         B< 3085 {A}
         ",

@@ -55,6 +55,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.state::<Fighters>();
     r.handle(request, Phases::GAME);
     r.refusal::<ObjectActionRequest>(|world, uid| casting::failed(actions(world, uid)));
+    r.dimension("cast", |world, uid| u8::from(casts(world, uid)));
     r.timer(Stage::Combat, step);
     r.on_leave(|world, uid| {
         world.state_mut::<Fighters>().0.remove(&uid);
@@ -119,7 +120,7 @@ pub(crate) fn actions(world: &World, uid: u32) -> u8 {
 
 /// Whether `uid` is in the middle of a cast: its hits are still to land, or a
 /// step of its chain is still to come. A swing is none [F OpenVSRO, e404152d5].
-pub(crate) fn casts(world: &World, uid: u32) -> bool {
+fn casts(world: &World, uid: u32) -> bool {
     let fighter = world.state::<Fighters>().0.get(&uid);
     let Some(attack) = fighter.and_then(|f| f.attack) else {
         return false;
@@ -135,28 +136,37 @@ pub(crate) fn stop(world: &mut World, uid: u32) {
     (f.attack, f.queued, f.pickup) = (None, None, None);
 }
 
-/// [`stop`], and what the client that cancels is answered.
+/// What the client of `uid` that cancels is answered. The request that waits is
+/// dropped alone (`02 01`), and a skill runs to its end (`03 01 04 40`)
+/// [F OpenVSRO, e404152d5]; anything else ends ([`stop`]): with `02 00`, twice
+/// while a swing runs (4 of 4 cancels during a swing, 3 of 3 outside one)
+/// [V capture, peer vSRO].
 fn cancel(world: &mut World, uid: u32) -> Vec<Packet> {
-    let now = world.steps();
-    let swing_ends = fighter(world, uid).attack.and_then(|a| a.swing_ends);
-    let swinging = swing_ends.is_some_and(|end| now < end);
+    let ended = |queue_len| Packet::ObjectActionResponse(ObjectActionResponse::Ended { queue_len });
+    let f = fighter(world, uid);
+    let swings = f.swings();
+    if swings && (f.queued.take().is_some() || f.pickup.take().is_some()) {
+        return vec![ended(1)];
+    }
+    if swings && f.attack.is_some_and(|a| a.skill.is_some()) {
+        return vec![casting::failed(1)];
+    }
     stop(world, uid);
-    let ended = Packet::ObjectActionResponse(ObjectActionResponse::Ended { queue_len: 0 });
-    vec![ended; 1 + usize::from(swinging)]
+    vec![ended(0); 1 + usize::from(swings)]
 }
 
-/// Character `uid`, in the game, breaks off what it does, if it does anything.
-/// That its client is told so as if it had cancelled is [U].
+/// Character `uid`, in the game, breaks off what it does, if it does anything,
+/// and its client is told (`02 00`), as when it sits down [F OpenVSRO,
+/// e404152d5].
 pub(crate) fn break_off(world: &mut World, uid: u32) {
     let f = fighter(world, uid);
     if f.attack.is_none() && f.queued.is_none() && f.pickup.is_none() {
         return;
     }
-    let answers = cancel(world, uid);
+    stop(world, uid);
     if let Some(session) = world.session_of(uid) {
-        for answer in answers {
-            world.send(session, answer);
-        }
+        let ended = ObjectActionResponse::Ended { queue_len: 0 };
+        world.send(session, Packet::ObjectActionResponse(ended));
     }
 }
 
@@ -185,9 +195,8 @@ const NO_TARGET: u16 = 0x3006;
 /// ([`casting::refusal`]), and either when it starts ([`refusal_at_start`]).
 /// Picking up an item is answered the same way, even one that is not there
 /// (115 of 115) [V capture, peer vSRO], and run by who asks for the
-/// [`pickers`]; a buff is cast by [`start_buff`]. A cancel ends either with
-/// `02 00`, twice while a swing runs (4 of 4 cancels during a swing, 3 of 3
-/// outside one) [V capture, peer vSRO]. Other actions are not handled yet.
+/// [`pickers`]; a buff is cast by [`start_buff`]. What a cancel does is
+/// [`cancel`]'s. Other actions are not handled yet.
 fn request(
     world: &mut World,
     session: SessionId,

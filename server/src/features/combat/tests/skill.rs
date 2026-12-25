@@ -2,15 +2,15 @@
 //! chains.
 
 use packets::agent::ingame::{
-    ActionCommand, ActionKind, ActionTarget, CharacterActionRequest, ObjectActionRequest,
-    ObjectActionResponse, ObjectActionUpdate, SkillEnd,
+    ActionCommand, ActionKind, ActionTarget, CharacterActionRequest, MovementRequest,
+    ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, SkillEnd,
 };
 use packets::Packet;
 
 use super::{against, hero, TIGER};
 use crate::features::movement::api::{motion, Motion};
 use crate::features::testing::fight::{arena, attack, over};
-use crate::features::testing::{frames, opcodes, row, send, steps};
+use crate::features::testing::{frames, opcodes, row, send, steps, REGION};
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
@@ -260,19 +260,18 @@ fn a_skill_cools_down_with_its_group() {
     assert_eq!(frames(&mut world, s), [taken(1)]);
 }
 
-/// SMASH A, cancelled in its cast, still bars the next attack for its casting
-/// time and duration (43 steps from its 0xB070): SMASH B, of another group, is
-/// taken (`01 01`) and ends without a word (`02 00`), and a swing at the Tiger
-/// Woman waits in reach until then.
+/// A swing, even cancelled, bars the next attack for its duration (36 steps
+/// from its 0xB070): SMASH is taken (`01 01`) and ends without a word
+/// (`02 00`), and a new swing at the Tiger Woman waits in reach until then.
 #[test]
-fn a_cancelled_cast_still_bars_the_next_attack() {
-    let (mut world, s, _, tiger) = skilled(&[3, 4], 239);
-    send(&mut world, s, cast(3, tiger));
+fn a_cancelled_swing_still_bars_the_next_attack() {
+    let (mut world, s, _, tiger) = skilled(&[3], 239);
+    send(&mut world, s, attack(tiger));
     steps(&mut world, 1);
     send(&mut world, s, ObjectActionRequest::Cancel);
     steps(&mut world, 1);
     frames(&mut world, s);
-    send(&mut world, s, cast(4, tiger));
+    send(&mut world, s, cast(3, tiger));
     assert_eq!(frames(&mut world, s), [taken(1)]);
     steps(&mut world, 1);
     assert_eq!(frames(&mut world, s), [(0xB074, vec![2, 0])]);
@@ -280,7 +279,31 @@ fn a_cancelled_cast_still_bars_the_next_attack() {
     let swing = over(&mut world, s, 50)
         .into_iter()
         .find(|(_, p)| matches!(p, Packet::ObjectActionUpdate(_)));
-    assert_eq!(swing.expect("it swings").0, 41);
+    assert_eq!(swing.expect("it swings").0, 34);
+}
+
+/// A cancel during SMASH drops the swing that waits behind it (`02 01`), and
+/// the next is refused (`03 01 04 40`): SMASH hits and ends as if nobody had
+/// asked [F OpenVSRO, e404152d5].
+#[test]
+fn a_cancel_does_not_end_a_cast() {
+    let (mut world, s, _, tiger) = skilled(&[3], 239);
+    send(&mut world, s, cast(3, tiger));
+    steps(&mut world, 1);
+    send(&mut world, s, attack(tiger));
+    frames(&mut world, s);
+    for answer in [vec![2, 1], vec![3, 1, 4, 0x40]] {
+        send(&mut world, s, ObjectActionRequest::Cancel);
+        assert_eq!(frames(&mut world, s), [(0xB074, answer)]);
+    }
+    let sent = over(&mut world, s, 60).into_iter();
+    let sent = sent.filter_map(|(step, packet)| match packet {
+        Packet::SkillEnd(_) => Some((step, 0xB071)),
+        Packet::ObjectActionResponse(_) => Some((step, 0xB074)),
+        Packet::ObjectActionUpdate(_) => Some((step, 0xB070)),
+        _ => None,
+    });
+    assert_eq!(sent.collect::<Vec<_>>(), [(13, 0xB071), (43, 0xB074)]);
 }
 
 /// CHAIN_A at the Tiger Woman: its first step, without casting time, hits in
@@ -349,18 +372,31 @@ fn a_waiting_skill_is_checked_again_when_it_starts() {
     assert_eq!(answers, expected);
 }
 
-/// SMASH until its hit lands, and the chain until its last step begins.
+/// Until SMASH hits, and until the last step of the chain begins, Hero neither
+/// sits down nor walks, and its client is told nothing [F OpenVSRO,
+/// e404152d5].
 #[test]
-fn who_casts_does_not_sit_down() {
-    for (skill, over) in [(3, 14), (6, 33)] {
-        let (mut world, s, uid, tiger) = skilled(&[skill], 239);
-        send(&mut world, s, cast(skill, tiger));
-        steps(&mut world, over - 1);
-        send(&mut world, s, CharacterActionRequest::sit_stand());
-        assert_eq!(motion(&world, uid), Motion::Stands, "{skill}");
-        steps(&mut world, 1);
-        send(&mut world, s, CharacterActionRequest::sit_stand());
-        assert_eq!(motion(&world, uid), Motion::Changes, "{skill}");
+fn who_casts_stays_where_it_is() {
+    let way = MovementRequest::ToLocation {
+        region: REGION,
+        x: 969,
+        y: 0,
+        z: 1219,
+    };
+    let seat = Packet::from(CharacterActionRequest::sit_stand());
+    for (request, does) in [(seat, Motion::Changes), (way.into(), Motion::Runs)] {
+        for (skill, over) in [(3, 14), (6, 33)] {
+            let (mut world, s, uid, tiger) = skilled(&[skill], 239);
+            send(&mut world, s, cast(skill, tiger));
+            steps(&mut world, over - 1);
+            frames(&mut world, s);
+            send(&mut world, s, request.clone());
+            assert_eq!(frames(&mut world, s), []);
+            assert_eq!(motion(&world, uid), Motion::Stands, "{skill}");
+            steps(&mut world, 1);
+            send(&mut world, s, request.clone());
+            assert_eq!(motion(&world, uid), does, "{skill}");
+        }
     }
 }
 
