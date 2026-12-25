@@ -21,7 +21,7 @@ mod tests;
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
-use packets::agent::character_data::PlayerExtras;
+use packets::agent::character_data::ParsedCharacterInfo;
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
@@ -91,7 +91,7 @@ type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
 type LetterGroup = fn(&World, u32, Vec<String>) -> Result<Vec<String>, u16>;
 type Look = fn(&World, u32, &mut SpawnedEntity);
 type Boost = fn(&World, u32) -> Boosts;
-type Record = dyn Fn(&World, u32, &mut PlayerExtras) + Send + Sync;
+type Record = dyn Fn(&World, u32, &mut ParsedCharacterInfo) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
 
@@ -272,11 +272,13 @@ impl Registrar {
     /// store, and `place` names the one field where it goes.
     pub fn record<T: 'static>(
         &mut self,
-        place: fn(&mut PlayerExtras) -> &mut T,
+        place: fn(&mut ParsedCharacterInfo) -> Option<&mut T>,
         part: fn(&World, character: u32) -> T,
     ) {
-        let put = move |world: &World, character: u32, extras: &mut PlayerExtras| {
-            *place(extras) = part(world, character);
+        let put = move |world: &World, character: u32, record: &mut ParsedCharacterInfo| {
+            if let Some(place) = place(record) {
+                *place = part(world, character);
+            }
         };
         self.records.push(Box::new(put));
     }
@@ -666,9 +668,9 @@ impl World {
     /// Lets the modules put what they keep of the character with the id
     /// `character` in the store into the record its own client is sent
     /// ([`Registrar::record`]). For the way into the world.
-    pub(crate) fn complete_record(&self, character: u32, extras: &mut PlayerExtras) {
+    pub(crate) fn complete_record(&self, character: u32, record: &mut ParsedCharacterInfo) {
         for put in &self.registrar().records {
-            put(self, character, extras);
+            put(self, character, record);
         }
     }
 }

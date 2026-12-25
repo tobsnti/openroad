@@ -319,11 +319,14 @@ character. A module that keeps more of it, such as whose whispers it does not he
 `server/src/features/chat/blocked.rs`:
 
 ```rust
-r.record(|extras| &mut extras.blocked_whispers, names); // fn(&World, character: u32) -> Vec<String>
+r.record(
+    |record| Some(&mut record.extras.as_mut()?.blocked_whispers),
+    names, // fn(&World, character: u32) -> Vec<String>
+);
 ```
 
 - The first function names the field, the second gives what goes there. So each module fills in
-  its own field and no other.
+  its own field and no other. The field may be anywhere in the record.
 - `character` is the character's `id`. Its uid is not in the world yet.
 
 ## What a character rides
