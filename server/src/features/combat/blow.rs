@@ -78,7 +78,7 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
         target: blow.takes,
         kind,
     };
-    let both = seeing_both(world, target, by);
+    let both = seeing_both(world, target, Some(by));
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
     if skill.cast.casting_ms == 0 {
         hurt(world, target, dealt, counted);
@@ -103,7 +103,7 @@ fn step(world: &mut World) {
             target: blow.takes,
             kind,
         };
-        let both = seeing_both(world, blow.target, blow.by);
+        let both = seeing_both(world, blow.target, Some(blow.by));
         world.broadcast(&both, Packet::SkillEnd(end));
         hurt(world, blow.target, dealt, counted);
     }

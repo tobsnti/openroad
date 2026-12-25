@@ -44,7 +44,7 @@ fn skilled_from(rows: &str, skills: &[u32], mp: u32) -> (World, SessionId, u32, 
             values;
         let columns = [(1, id), (3, code), (8, "2"), (9, chain)];
         let times = [(12, casting), (13, duration), (14, reuse), (18, overlap)];
-        let more = [(50, w1), (51, w2), (53, cost)];
+        let more = [(22, "1"), (50, w1), (51, w2), (53, cost)];
         let att = ["6386804", "5", share, least, most, share];
         let params: Vec<_> = (69..).zip(att).collect();
         let values = [&columns[..], &times[..], &more[..], &params[..]].concat();
@@ -167,7 +167,7 @@ fn a_skill_is_refused_for_a_broken_weapon() {
 fn a_skill_that_names_gear_wants_a_whole_piece_of_it() {
     let mut refdata = arena(TIGER);
     let columns = [(1, "8699"), (8, "2"), (13, "1500"), (14, "4000")];
-    let any = [(50, "255"), (51, "255"), (53, "44")];
+    let any = [(22, "1"), (50, "255"), (51, "255"), (53, "44")];
     let params = [
         "6386804",
         "5",
