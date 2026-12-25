@@ -626,51 +626,54 @@ pub struct PartyMatchJoinAck {
     pub error_code: Option<u16>,
 }
 
-/// 0x3068 — an item dropped by the party was distributed to a member.
+/// 0x3068 — a member of a party that shares its items got what one of them
+/// picked up.
 ///
-/// Hand-written for the same reason as the stall rows: the tail's *width*
-/// depends on the item's class in the client's own itemdata
-/// (`TID2 == 1` → one `opt_level` byte, `TID2 == 2` → nothing at all,
-/// `TID2 == 3` → a `u16` quantity), and `Deserialize` cannot take an
-/// [`ItemClassResolver`]. The tail is therefore kept raw behind a
+/// Hand-written for the same reason as the stall rows: how many it got is a
+/// `u16` for an expendable (TypeIDs 3/3) and one byte for anything else
+/// [F OpenVSRO, 3fd41c714], and `Deserialize` cannot take an
+/// [`ItemClassResolver`]. The count is therefore kept raw behind a
 /// resolver-taking accessor, exactly like `StallEntityAction::rows`.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct PartyDistribution {
-    /// The member who received it.
+    /// The JID of the member that got it.
     pub join_id: u32,
     pub ref_item_id: u32,
-    /// The class-dependent tail, undecoded — read with [`Self::detail`].
-    pub raw_tail: Bytes,
-}
-
-/// The class-dependent tail of a 0x3068.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PartyDistributionDetail {
-    /// `TID2 == 1` (equipment): the item's plus level.
-    OptLevel(u8),
-    /// `TID2 == 2` (containers/COS): the original triggers no message and
-    /// writes no tail.
-    None,
-    /// `TID2 == 3` (expendables): how many.
-    Quantity(u16),
+    /// How many, undecoded — read with [`Self::count`].
+    pub raw_count: Bytes,
 }
 
 impl PartyDistribution {
-    /// Decode the tail against the client's itemdata. `None` when the class is
-    /// unknown (the tail's width is then unknowable, and guessing it is what
-    /// forged a fake record in `InventoryItem` once already) or the tail is
-    /// short.
-    pub fn detail(&self, resolver: &impl ItemClassResolver) -> Option<PartyDistributionDetail> {
+    /// `None` when the class of the item is unknown.
+    pub fn new(
+        join_id: u32,
+        ref_item_id: u32,
+        count: u16,
+        resolver: &impl ItemClassResolver,
+    ) -> Option<Self> {
+        let raw_count = match resolver.item_class(ref_item_id) {
+            ItemClass::Expendable { .. } => Bytes::copy_from_slice(&count.to_le_bytes()),
+            ItemClass::Equipment | ItemClass::Container { .. } => Bytes::from_static(&[1]),
+            ItemClass::Unknown => return None,
+        };
+        Some(Self {
+            join_id,
+            ref_item_id,
+            raw_count,
+        })
+    }
+
+    /// How many the member got. `None` when the class is unknown (the count's
+    /// width is then unknowable, and guessing it is what forged a fake record
+    /// in `InventoryItem` once already) or the body is short.
+    pub fn count(&self, resolver: &impl ItemClassResolver) -> Option<u16> {
         match resolver.item_class(self.ref_item_id) {
-            ItemClass::Equipment => self
-                .raw_tail
-                .first()
-                .copied()
-                .map(PartyDistributionDetail::OptLevel),
-            ItemClass::Container { .. } => Some(PartyDistributionDetail::None),
             ItemClass::Expendable { .. } => {
-                let bytes: [u8; 2] = self.raw_tail.get(..2)?.try_into().ok()?;
-                Some(PartyDistributionDetail::Quantity(u16::from_le_bytes(bytes)))
+                let bytes = self.raw_count.get(..2)?.try_into().ok()?;
+                Some(u16::from_le_bytes(bytes))
+            }
+            ItemClass::Equipment | ItemClass::Container { .. } => {
+                self.raw_count.first().map(|&count| count.into())
             }
             ItemClass::Unknown => None,
         }
@@ -687,7 +690,7 @@ impl TryFrom<Bytes> for PartyDistribution {
         Ok(PartyDistribution {
             join_id,
             ref_item_id,
-            raw_tail: value.slice(read..),
+            raw_count: value.slice(read..),
         })
     }
 }
@@ -697,7 +700,7 @@ impl From<PartyDistribution> for Bytes {
         let mut buf = BytesMut::new();
         buf.put_u32_le(p.join_id);
         buf.put_u32_le(p.ref_item_id);
-        buf.extend_from_slice(&p.raw_tail);
+        buf.extend_from_slice(&p.raw_count);
         buf.freeze()
     }
 }
@@ -1201,12 +1204,12 @@ mod tests {
         assert!(crate::Packet::deserialize(opcode, body).is_err());
     }
 
-    /// 0x3068's tail width is a property of the ITEM, not of the packet: one
-    /// byte for equipment, nothing for a container, two bytes for an
-    /// expendable — and unknown when the class is unknown, because a guessed
-    /// width is how a fake record gets forged.
+    /// How wide 0x3068's count is, is a property of the ITEM, not of the
+    /// packet: two bytes for an expendable, one for anything else — and unknown
+    /// when the class is unknown, because a guessed width is how a fake record
+    /// gets forged.
     #[test]
-    fn the_distribution_tail_is_read_against_the_item_class() {
+    fn the_count_of_a_distribution_is_as_wide_as_the_item_class_says() {
         struct Fixed(ItemClass);
         impl ItemClassResolver for Fixed {
             fn item_class(&self, _ref_id: u32) -> ItemClass {
@@ -1214,34 +1217,23 @@ mod tests {
             }
         }
 
-        let mut body = 7u32.to_le_bytes().to_vec();
-        body.extend(4242u32.to_le_bytes());
-        body.push(9); // opt level, or the low byte of a quantity
-        body.push(0);
-        let wire = Bytes::from(body);
-
-        let decoded = PartyDistribution::try_from(wire.clone()).unwrap();
-        assert_eq!(decoded.join_id, 7);
-        assert_eq!(decoded.ref_item_id, 4242);
-        assert_eq!(
-            decoded.detail(&Fixed(ItemClass::Equipment)),
-            Some(PartyDistributionDetail::OptLevel(9))
-        );
-        assert_eq!(
-            decoded.detail(&Fixed(ItemClass::Expendable { tid3: 0, tid4: 0 })),
-            Some(PartyDistributionDetail::Quantity(9))
-        );
-        assert_eq!(
-            decoded.detail(&Fixed(ItemClass::Container { tid3: 0, tid4: 0 })),
-            Some(PartyDistributionDetail::None)
-        );
-        assert_eq!(
-            decoded.detail(&Fixed(ItemClass::Unknown)),
-            None,
-            "an unknown class must not guess the tail's width"
-        );
-
-        let back: Bytes = decoded.into();
-        assert_eq!(back, wire);
+        let (tid3, tid4) = (0, 0);
+        let expendable = ItemClass::Expendable { tid3, tid4 };
+        let container = ItemClass::Container { tid3, tid4 };
+        for (class, count, tail) in [
+            (expendable, 300, &[0x2C, 1][..]),
+            (ItemClass::Equipment, 1, &[1]),
+            (container, 1, &[1]),
+        ] {
+            let told = PartyDistribution::new(7, 4242, count, &Fixed(class)).unwrap();
+            let body = Bytes::from(told.clone());
+            assert_eq!(body, [&[7, 0, 0, 0, 0x92, 0x10, 0, 0], tail].concat());
+            let read = PartyDistribution::try_from(body).unwrap();
+            assert_eq!(read, told);
+            assert_eq!(read.count(&Fixed(class)), Some(count));
+            assert_eq!(read.count(&Fixed(ItemClass::Unknown)), None);
+        }
+        let unknown = PartyDistribution::new(7, 4242, 1, &Fixed(ItemClass::Unknown));
+        assert_eq!(unknown, None);
     }
 }

@@ -66,7 +66,8 @@ pub struct Registrar {
     /// By the channel's number on the wire.
     channels: BTreeMap<u8, Channel>,
     looks: Vec<Look>,
-    hunters: Option<Hunters>,
+    hunters: Option<Together>,
+    sharers: Option<Together>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
@@ -78,7 +79,7 @@ type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
 type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
 type Look = fn(&World, u32, &mut SpawnedEntity);
-type Hunters = fn(&World, u32) -> Option<Vec<u32>>;
+type Together = fn(&World, u32) -> Option<Vec<u32>>;
 
 /// What is left to do for a frame once its handler ran.
 pub(crate) struct Outcome {
@@ -285,6 +286,15 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who hunts together");
     }
 
+    /// Who shares what it picks up: `sharers` gives the unique ids of the
+    /// characters in the game that share it with the character `uid`, itself
+    /// among them and first who has the first turn, or `None` where it keeps it.
+    /// One module says so.
+    pub fn sharers(&mut self, sharers: fn(&World, uid: u32) -> Option<Vec<u32>>) {
+        let other = self.sharers.replace(sharers);
+        assert!(other.is_none(), "two modules say who shares");
+    }
+
     /// Keeps the lobby from deleting a character for as long as `needed` is true
     /// for its id in the store: its guild would have no master. Of several
     /// modules one is enough.
@@ -439,6 +449,14 @@ impl World {
     /// `uid`, itself among them ([`Registrar::hunters`]).
     pub(crate) fn hunters(&self, uid: u32) -> Vec<u32> {
         let together = self.registrar().hunters.and_then(|of| of(self, uid));
+        together.unwrap_or_else(|| vec![uid])
+    }
+
+    /// The unique ids of the characters that share what they pick up with the
+    /// character `uid`, itself among them ([`Registrar::sharers`]). For the
+    /// loot; quests are to share what happens to one of them the same way.
+    pub(crate) fn sharers(&self, uid: u32) -> Vec<u32> {
+        let together = self.registrar().sharers.and_then(|of| of(self, uid));
         together.unwrap_or_else(|| vec![uid])
     }
 
