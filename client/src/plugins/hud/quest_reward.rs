@@ -30,8 +30,8 @@
 //! show [F OpenVSRO, e404152d5].
 //!
 //! Not built, deliberately: the id-40 scroll (nothing to scroll past 20 slots).
-//! The words of the NPC are cut where they do not fit. Not drawn yet: the trim of
-//! the black squares and the lattice under the slots.
+//! The words of the NPC are cut where they do not fit. Not drawn yet: the lattice
+//! under the slots.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -45,8 +45,10 @@ use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
-use crate::plugins::hud::game_window::{anchor_of, outer_size, spawn_game_window};
-use crate::plugins::hud::layout::spawn_node;
+use crate::plugins::hud::game_window::{
+    anchor_of, outer_size, spawn_blacksquare, spawn_game_window,
+};
+use crate::plugins::hud::layout::{rect_of, spawn_node};
 use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
 use crate::plugins::hud::npc_dialog::ui::{NpcDialogRoot, OUTER_SIZE as DIALOG_SIZE};
 use crate::plugins::hud::quest_reward_confirm::QuestRewardConfirmState;
@@ -284,8 +286,15 @@ pub fn sync_quest_reward_window(
         let row = row.and_then(|row| paid.get(row));
         for part in &outer.children {
             // The renderer draws whole frames, which these two families are not.
-            if matches!(part.art, Art::Frame { .. }) && part.class != "CNIFFrame" {
-                continue;
+            match &part.art {
+                Art::Frame { prefix } if prefix.ends_with("com_blacksquare_") => {
+                    commands.entity(parent).with_children(|parent| {
+                        spawn_blacksquare(parent, &asset_server, rect_of(part), s);
+                    });
+                    continue;
+                }
+                Art::Frame { .. } if part.class != "CNIFFrame" => continue,
+                _ => {}
             }
             let (entity, text) = spawn_node(
                 &mut commands,
