@@ -311,6 +311,11 @@ impl ItemDataRow {
         self.stat(93) == 1.0
     }
 
+    /// The ItemClass column: three classes of equipment are a degree.
+    pub fn class(&self) -> u32 {
+        self.item_class
+    }
+
     /// The item's degree (1-based tier shown in tooltips), from the ItemClass
     /// column. Only meaningful for equipment.
     pub fn degree(&self) -> Option<u32> {
@@ -364,6 +369,13 @@ impl ItemDataRow {
     /// set on 9,328 of the user's 12,061 items.
     pub fn can_drop(&self) -> bool {
         self.can_drop & 1 != 0
+    }
+
+    /// Whether a character may lose the item when it dies: bit 2 of col 20
+    /// `CanDrop`, set on 9,241 of the user's 12,061 items, each of which it may
+    /// throw away too.
+    pub fn falls_at_death(&self) -> bool {
+        self.can_drop & 2 != 0
     }
 
     /// Whether the item can be picked up from the ground (col 21 `CanPick`):

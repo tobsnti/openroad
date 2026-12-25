@@ -39,8 +39,14 @@ pub struct RefDropOptLvlSel {
     pub up_to: f32,
 }
 
-/// The rows of the `_RefDropClassSel_*` tables: one for each level of a
-/// monster, with a chance for each class of the kind of item.
+/// A row of a `_RefDropClassSel_*` table: a monster's level, with a chance for
+/// each class of the kind of item.
+pub trait ClassChances: Row {
+    fn level(&self) -> u8;
+    fn chances(&self) -> &[f32];
+}
+
+/// The ten types of such rows.
 macro_rules! class_chances {
     ($($(#[$doc:meta])* $name:ident($file:literal, $columns:literal, $classes:tt);)*) => {$(
         $(#[$doc])*
@@ -53,6 +59,16 @@ macro_rules! class_chances {
             /// Of 1, for the classes 1, 2 and so on; what they leave of 1 is
             /// the chance of no item.
             pub chances: [f32; $classes],
+        }
+
+        impl ClassChances for $name {
+            fn level(&self) -> u8 {
+                self.level
+            }
+
+            fn chances(&self) -> &[f32] {
+                &self.chances
+            }
         }
     )*};
 }
@@ -98,7 +114,7 @@ pub struct RefDropItemAssign {
     /// Counted from 1; negative for the item's own `ItemClass`.
     pub class: i32,
     /// How many fall. An equipment is always one.
-    pub count: u32,
+    pub count: u16,
 }
 
 /// `_RefDropItemGroup`: one item of a group.

@@ -35,11 +35,10 @@ network_settings:
   # turn it on once one live login confirms the encrypted form is accepted.
   outbound_encryption: false
   # Send item-use requests (0x704C) — using a potion, summoning a COS from its
-  # scroll. Off by default because the go-sro reference server does not
-  # implement the opcode and RESETS THE CONNECTION on receipt (#215); turn it
-  # on against a server that supports it (e.g. vSRO), where item use is
-  # otherwise silently suppressed with a log line.
-  item_use_enabled: false
+  # scroll. Turn it off for a go-sro server without the opcode: it RESETS THE
+  # CONNECTION on receipt (#215). While it is off no item is used, and the chat
+  # says so.
+  item_use_enabled: true
 window_settings:
   width: 1920.0
   height: 1080.0

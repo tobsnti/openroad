@@ -9,12 +9,13 @@
 //! target's parry plus the level lead, kept between 10 and 90, and strays to
 //! either side by the least of three draws, so it seldom strays far. The
 //! target's absorption divides that attack and its defence takes off; the
-//! attack's share, the passive skills' 'dru', a critical, the berserk, the level
-//! lead and the STR balance multiply what is left. Every step stays in single
-//! precision, as in the original.
+//! attack's share, the 'dru' of passive skills and buffs, a critical, the
+//! berserk, the level lead and the STR balance multiply what is left. Every step
+//! stays in single precision, as in the original.
 //!
-//! A target with a BR blocks with that chance, drawn as a critical is: after
-//! the critical, from a counter of its own. A blocked hit deals nothing.
+//! A target blocks with the chance that its BR and its buffs give, drawn as a
+//! critical is: after the critical, from a counter of its own. A blocked hit
+//! deals nothing.
 //!
 //! Not modelled yet: imbues, the target's part of the critical chance, and a
 //! character's magical attacks, which this reckons as physical.
@@ -22,6 +23,7 @@
 use fastrand::Rng;
 use packets::agent::ingame::{DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AVOIDED};
 
+use crate::boosts::{Boosts, Value};
 use crate::refdata::{AttackSkill, MonsterRef, RefData};
 use crate::store::Character;
 use crate::values;
@@ -48,13 +50,17 @@ pub(crate) struct Hitter {
     pub level: u8,
     /// The STR balance ([`balance`]).
     pub balance: f32,
-    /// The attack's share and the passive skills' 'dru', in percent.
+    /// The attack's share, and the 'dru' of passive skills and buffs, in
+    /// percent.
     pub percent: f32,
     pub bonus: f32,
     /// The chance of a critical ([`comes_up`]).
     pub critical: i32,
     /// It hits twice as hard and the hit is marked [F OpenVSRO, e404152d5].
     pub berserk: bool,
+    /// What a monster's class makes of the amount in the end, 1 for a character
+    /// ([`monster_hitter`]).
+    pub class: f32,
 }
 
 /// What a target sets against a hit.
@@ -81,21 +87,28 @@ impl From<MonsterRef> for Guard {
     }
 }
 
-/// What `c` brings to a hit with `skill`. The skill's adds join its attack,
-/// and the skill's mastery grows both; for a basic attack, which adds
-/// nothing, that is the weapon's mastery, as in 0x303D [V original server].
-/// Its chance of a critical is the CHR of its items if the attack's 'att'
-/// kind has 4 (the melee and the bow basic attacks; the staff's and the
-/// wand's have not), 0 otherwise.
+/// What `c`, with `boosts`, brings to a hit with `skill`. The skill's adds
+/// join its attack, and the skill's mastery grows both; for a basic attack,
+/// which adds nothing, that is the weapon's mastery, as in 0x303D
+/// [V original server]. Its chance of a critical is the CHR of its items if the
+/// attack's 'att' kind has 4 (the melee and the bow basic attacks; the staff's
+/// and the wand's have not), 0 otherwise. The passive skills' 'dru' is for
+/// physical hits alone, as all 9 rows of the user's skilldata have it.
 pub(crate) fn hitter(
     c: &Character,
+    boosts: &Boosts,
     berserk: bool,
     skill: &AttackSkill,
     refdata: &RefData,
 ) -> Hitter {
     let stats = (c.strength, c.intellect);
-    let v = values::of(c.level, stats, &c.masteries, &c.equipment, refdata);
+    let v = values::of(c.level, stats, &c.masteries, &c.equipment, boosts, refdata);
     let chance = if skill.critical { v.critical } else { 0 };
+    let bonus = if skill.magical {
+        boosts.on(Value::MagDamage, 0.0)
+    } else {
+        boosts.on(Value::PhyDamage, refdata.passive_bonus(&c.skills))
+    };
     let growth = skill
         .masteries
         .map_or(1.0, |pair| values::growth(&c.masteries, pair));
@@ -109,9 +122,10 @@ pub(crate) fn hitter(
         level: c.level,
         balance: balance(f32::from(c.strength), c.max_level),
         percent: f32::from(skill.percent),
-        bonus: refdata.passive_bonus(&c.skills),
+        bonus,
         critical: i32::from(chance),
         berserk,
+        class: 1.0,
     }
 }
 
@@ -149,11 +163,11 @@ pub(crate) fn roll(
             continue;
         }
         let critical = comes_up(dice.critical.get_or_insert(h.critical), h.critical, rng);
-        // The original draws the block after the critical, at the BR plus the
-        // target's block from skills, over 1 plus a hundredth of one of the
-        // attacker's blue options [V original server]; neither of those exists
-        // here yet. Every attack here carries 'att', for which the original
-        // never skips the draw [V original server].
+        // The original draws the block after the critical, at the target's
+        // chance over 1 plus a hundredth of one of the attacker's blue options
+        // [V original server], which does not exist here yet. Every attack here
+        // carries 'att', for which the original never skips the draw
+        // [V original server].
         let block = guard.block;
         if block > 0 && comes_up(dice.block.get_or_insert(block), block, rng) {
             hits.push(nothing(HIT_ARM_AVOIDED));
@@ -180,10 +194,19 @@ pub(crate) fn roll(
 }
 
 /// What `monster` brings to a hit with `skill`. It has no attack of its own,
-/// only the skill's, and no STR to balance [F OpenVSRO, e404152d5].
+/// only the skill's, and no STR to balance. Its class multiplies what a giant
+/// (4), a titan (5), an elite (6) and a strong one (7) deal in the end, and the
+/// attack of an elite [F OpenVSRO, e404152d5].
 pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitter {
+    let (attack, class) = match monster.rarity & 0xf {
+        4 | 5 => (1.0, 1.5),
+        6 => (1.5, 1.5),
+        7 => (1.0, 1.8),
+        _ => (1.0, 1.0),
+    };
+    let (least, most) = skill.adds;
     Hitter {
-        attack: skill.adds,
+        attack: (attack * least, attack * most),
         hit: monster.hit,
         level: monster.level,
         balance: 1.0,
@@ -191,25 +214,32 @@ pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitte
         bonus: 0.0,
         critical: if skill.critical { monster.critical } else { 0 },
         berserk: false,
+        class,
     }
 }
 
-/// What `c` sets against a hit with `skill`: its magical defence and
-/// absorption if the skill hits against those, otherwise the physical ones.
-pub(crate) fn guard(c: &Character, skill: &AttackSkill, refdata: &RefData) -> Guard {
+/// What `c`, with `boosts`, sets against a hit with `skill`: its magical
+/// defence, absorption and block if the skill hits against those, otherwise the
+/// physical ones.
+pub(crate) fn guard(
+    c: &Character,
+    boosts: &Boosts,
+    skill: &AttackSkill,
+    refdata: &RefData,
+) -> Guard {
     let stats = (c.strength, c.intellect);
-    let v = values::of(c.level, stats, &c.masteries, &c.equipment, refdata);
-    let (absorption, defense) = if skill.magical {
-        (v.mag_absorption, v.mag_defense)
+    let v = values::of(c.level, stats, &c.masteries, &c.equipment, boosts, refdata);
+    let (absorption, defense, block) = if skill.magical {
+        (v.mag_absorption, v.mag_defense, Value::MagBlock)
     } else {
-        (v.phy_absorption, v.phy_defense)
+        (v.phy_absorption, v.phy_defense, Value::PhyBlock)
     };
     Guard {
         level: c.level,
         parry: f32::from(v.parry),
         absorption,
         defense,
-        block: v.block,
+        block: boosts.on(block, v.block as f32) as i32,
     }
 }
 
@@ -221,8 +251,8 @@ pub(crate) fn guard(c: &Character, skill: &AttackSkill, refdata: &RefData) -> Gu
 /// 100 / `chance` comes up, give or take one. Without a chance nothing does
 /// [S]: re-team's reading leaves it open, and 31 captured hits without CHR
 /// had no critical. For a chance of 100 or more the original keeps no
-/// counter [V original server]; this one does, and no BR of the user's data
-/// is over 40.
+/// counter [V original server]; this one does, and in the user's data no BR is
+/// over 40 and no buff adds more than 39.
 pub(crate) fn comes_up(counter: &mut i32, chance: i32, rng: &mut Rng) -> bool {
     if chance <= 0 {
         return false;
@@ -260,7 +290,7 @@ fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
         let tenth = if tenth > 0.0 { tenth } else { 1.0 };
         x = (tenth - 1.0) * draw(rng) + 1.0;
     }
-    x.clamp(0.0, MOST) as u32
+    (f64::from(x.clamp(0.0, MOST).trunc()) * f64::from(h.class)) as u32
 }
 
 /// A draw of 0 to 1.
@@ -282,7 +312,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::features::testing::character;
+    use crate::features::testing::{character, row};
 
     /// Captured hits whose inputs agree, most hits first: the physical attack,
     /// HR and STR of the last 0x303D before them, the level and the highest
@@ -374,6 +404,7 @@ mod tests {
             bonus: f32::from(bonus),
             critical: 0,
             berserk: false,
+            class: 1.0,
         };
         let (guard, mut rng) = (Guard::from(monster(id)), Rng::with_seed(7));
         (0..n).map(move |_| super::hit(&h, &guard, critical, &mut rng))
@@ -441,6 +472,26 @@ mod tests {
             let (lo, hi) = (all.iter().min().unwrap(), all.iter().max().unwrap());
             assert!(*lo <= seen.0 && seen.1 <= *hi, "{s:?}: {lo}..={hi}");
         }
+    }
+
+    /// With the same draws a champion and a unique monster deal what an ordinary
+    /// one deals and a giant half as much again. An elite attacks harder, too.
+    #[test]
+    fn a_giant_deals_half_as_much_again() {
+        let skill = AttackSkill {
+            percent: 167,
+            adds: (94.0, 105.0),
+            ..AttackSkill::default()
+        };
+        let of = |rarity| {
+            let yeoha = monster(1943);
+            monster_hitter(&MonsterRef { rarity, ..yeoha }, &skill)
+        };
+        let guard = Guard::from(monster(1933));
+        let deals = |rarity| hit(&of(rarity), &guard, false, &mut Rng::with_seed(7));
+        let plain = deals(0);
+        assert_eq!([1, 3, 4].map(deals), [plain, plain, plain * 3 / 2]);
+        assert_eq!((of(6).attack, of(6).class), ((141.0, 157.5), 1.5));
     }
 
     /// The five groups of over 100 hits: the count of each amount from the
@@ -531,7 +582,8 @@ mod tests {
             ..character("Hero", 969.0, 1419.0)
         };
         let refdata = RefData::default();
-        let attack = |skill: &AttackSkill| hitter(&c, false, skill, &refdata).attack;
+        let attack =
+            |skill: &AttackSkill| hitter(&c, &Boosts::default(), false, skill, &refdata).attack;
         let plain = attack(&AttackSkill::default());
         let adds = AttackSkill {
             adds: (15.0, 18.0),
@@ -544,5 +596,29 @@ mod tests {
         };
         let by_7 = |a: f32| (f64::from(a) * 1.07) as f32;
         assert_eq!(attack(&smash), (by_7(plain.0 + 15.0), by_7(plain.1 + 18.0)));
+    }
+
+    /// The first number of a 'dru' is for physical hits and the second one for
+    /// magical ones. FIRE_PASSIVE_A_05 has 5 and 0, this made-up buff 3 and 7.
+    #[test]
+    fn a_dru_is_for_the_hits_of_its_kind() {
+        let mut refdata = RefData::default();
+        for (id, physical, magical) in [("1503", "5", "0"), ("9", "3", "7")] {
+            let columns = [(1, id), (69, "6582901"), (70, physical), (71, magical)];
+            refdata.add_skills(&row(119, &columns)).unwrap();
+        }
+        let c = Character {
+            skills: vec![1503],
+            ..character("Hero", 969.0, 1419.0)
+        };
+        let buff = Boosts::of(refdata.skill(9).unwrap());
+        let bonus = |magical| {
+            let skill = AttackSkill {
+                magical,
+                ..AttackSkill::default()
+            };
+            hitter(&c, &buff, false, &skill, &refdata).bonus
+        };
+        assert_eq!((bonus(false), bonus(true)), (8.0, 7.0));
     }
 }

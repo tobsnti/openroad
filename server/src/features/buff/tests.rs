@@ -2,17 +2,23 @@
 //! long a buff runs, and which one bars another.
 
 use bytes::Bytes;
+use packets::agent::character_data::ActiveBuff;
 use packets::agent::prelude::{
-    ActionCommand, ActionKind, ActionTarget, BuffAdd, BuffRemove, EntityBarsUpdate,
-    MovementRequest, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, SkillEnd,
-    BARS_FLAG_MP,
+    ActionCommand, ActionKind, ActionTarget, BuffAdd, BuffRemove, CharacterStatsUpdate,
+    EntityBarsUpdate, EntitySpeedUpdate, HitEffect, MovementRequest, ObjectActionRequest,
+    ObjectActionResponse, ObjectActionUpdate, SkillEnd, BARS_FLAG_MP,
 };
 use packets::Packet;
 
-use crate::features::testing::fight::{arena, armed, attack, over};
-use crate::features::testing::{character, frames, opcodes, row, send, shard, steps, REGION};
+use crate::durability::set_wear;
+use crate::features::combat::api::kill;
+use crate::features::testing::fight::{against, arena, armed, attack, lair, over, MANGNYANG};
+use crate::features::testing::{
+    character, frames, opcodes, record, row, send, shard, steps, teleport, REGION,
+};
 use crate::features::travel::api::start_teleport;
-use crate::store::Character;
+use crate::refdata::RefData;
+use crate::store::{Character, Item};
 use crate::world::{Event, Reason, SessionId, World};
 
 /// The skills the hero learned, in the columns the server reads of the user's
@@ -20,7 +26,8 @@ use crate::world::{Event, Reason, SessionId, World};
 /// Action_Overlap, MP and the parameters. The imbues
 /// SKILL_CH_FIRE_GIGONGTA_A_01 and _A_07 and SKILL_CH_COLD_GIGONGTA_A_01; the
 /// protections SKILL_CH_COLD_GANGGI_A_01 and SKILL_CH_FIRE_GANGGI_A_01, which
-/// run for 21 days; and SKILL_EU_WARLOCK_SOULA_RETURN_A_01, with a parameter
+/// run for 21 days; SKILL_CH_SPEAR_SPIN_A_01 and SKILL_EU_ROG_DAGGERA_SPEED_A_01,
+/// which run for 15 s; and SKILL_EU_WARLOCK_SOULA_RETURN_A_01, with a parameter
 /// that is not known here (`'dmgr'`).
 const SKILLS: &str = "\
     124 271 1 1 0 0 5000 1 52 dura 5000 att 8 100 16 26 100 bu 30 25 1 getv 1296122196\n\
@@ -28,6 +35,8 @@ const SKILLS: &str = "\
     90 237 1 1 0 0 5000 1 52 dura 5000 att 8 100 13 19 100 fz 30 5 fb 30 25 getv 1296122196\n\
     93 240 1 2 1000 1000 2000 2 72 cbuf dura -1875767296 dura 1814400000 defp 2 0 0\n\
     133 280 1 2 1000 1000 5000 3 137 cbuf dura -1875767296 dura 1814400000 defp 0 6 0\n\
+    44 199 1 2 0 0 60000 335544401 20 dura 15000 defp 0 37 0\n\
+    9834 628 1 1 0 0 120000 78 30 dura 15000 hst2 48\n\
     11110 711 1 2 0 1166 120000 91 230 dura 45000 dmgr 35 30 30 150 reqi 6 10";
 
 /// The number a skill row has for the parameter `key`: its letters. A number
@@ -38,24 +47,29 @@ fn number(word: &str) -> String {
     number.to_string()
 }
 
-/// The hero, who learned [`SKILLS`] and has `mp`, holds the sword next to the
-/// Tiger Woman (10 units east), and a second character, who sees the hero,
-/// stands 10 units east of her. The hero's and the second's sessions, the
-/// hero's uid and the Tiger Woman's.
-fn versed(mp: u32) -> (World, [SessionId; 2], u32, u32) {
-    let mut refdata = arena("1954\t25000\t979.0\t0.0\t1419.0\r\n");
-    let mut skills = Vec::new();
-    for line in SKILLS.lines() {
+/// Puts rows as those of [`SKILLS`] into `refdata`, for any weapon; their ids.
+fn learn(refdata: &mut RefData, skills: &str) -> Vec<u32> {
+    let mut ids = Vec::new();
+    for line in skills.lines() {
         let words: Vec<String> = line.split(' ').map(number).collect();
         let columns = [1, 2, 7, 8, 12, 13, 14, 18, 53].into_iter().chain(69..);
         let any_weapon = [(50, "255"), (51, "255"), (68, "3")];
         let values = columns.zip(words.iter().map(String::as_str));
         let values: Vec<_> = values.chain(any_weapon).collect();
         refdata.add_skills(&row(119, &values)).unwrap();
-        skills.push(words[0].parse().unwrap());
+        ids.push(words[0].parse().unwrap());
     }
+    ids
+}
+
+/// The hero, who learned [`SKILLS`] and has `mp`, holds the sword next to the
+/// Tiger Woman (10 units east), and a second character, who sees the hero,
+/// stands 10 units east of her. The hero's and the second's sessions, the
+/// hero's uid and the Tiger Woman's.
+fn versed(mp: u32) -> (World, [SessionId; 2], u32, u32) {
+    let mut refdata = arena("1954\t25000\t979.0\t0.0\t1419.0\r\n");
     let caster = Character {
-        skills,
+        skills: learn(&mut refdata, SKILLS),
         mp,
         ..armed(character("Hero", 969.0, 1419.0))
     };
@@ -93,6 +107,14 @@ fn instance_of(sent: &[(u16, Vec<u8>)]) -> u32 {
         }
     };
     sent.iter().find_map(instance).unwrap()
+}
+
+/// `session` casts the buff `skill`, which has no casting time: one step starts
+/// it and the next has it run, if it does not run at once. Its instance.
+fn run_buff(world: &mut World, session: SessionId, skill: u32) -> u32 {
+    send(world, session, cast(skill));
+    steps(world, 2);
+    instance_of(&frames(world, session)) + 1
 }
 
 /// The skill of the sword's basic attack ([`arena`]).
@@ -210,9 +232,9 @@ fn an_imbue_does_not_wait_behind_an_attack() {
 /// COLD protection, asked for on the way, is answered `01 01`. In the next
 /// step the hero stops (0xB023) and casts it (0xB070), and who sees the hero is
 /// told; 30 steps (1000 ms) later the cast ends (0xB071), the buff runs
-/// (0xB0BD) and the hero pays its 72 MP, and another 30 later, its
-/// Action_ActionDuration, the hero's turn is over (`02 00`) [V original
-/// server].
+/// (0xB0BD), the hero is told its values and pays the 72 MP, and another 30
+/// later, its Action_ActionDuration, the hero's turn is over (`02 00`)
+/// [V original server].
 #[test]
 fn a_buff_runs_once_its_casting_time_has_passed() {
     let (mut world, [a, b], hero, _) = versed(239);
@@ -234,8 +256,8 @@ fn a_buff_runs_once_its_casting_time_has_passed() {
         world.step();
     }
     let cast = [(0, 0xB074), (1, 0xB023), (1, 0xB070)];
-    let runs = [(31, 0xB071), (31, 0xB0BD), (31, 0x3057), (61, 0xB074)];
-    assert_eq!(sent, [&cast[..], &runs[..]].concat());
+    let runs = [(31, 0xB071), (31, 0xB0BD), (31, 0x303D), (31, 0x3057)];
+    assert_eq!(sent, [&cast[..], &runs[..], &[(61, 0xB074)]].concat());
     let told = frames(&mut world, b);
     assert_eq!(told[0].0, 0xB023);
     assert_eq!(told[1..], encoded(&buffed(hero, 93, instance_of(&told))));
@@ -327,6 +349,118 @@ fn a_buff_with_a_parameter_that_is_not_known_is_not_cast() {
     assert!(frames(&mut world, a).is_empty());
 }
 
+/// SPEAR SPIN adds 37 to its caster's magical defence (`'defp' 0 37`), and to
+/// nothing else the 0x303D shows. The 0x303D without them comes in the first step
+/// in which more than its 15 s have passed. The caster alone is told.
+#[test]
+fn a_buff_adds_to_its_casters_values_until_it_ends() {
+    let (mut world, [a, b], ..) = versed(239);
+    send(&mut world, a, cast(44));
+    let sent = over(&mut world, a, 500).into_iter();
+    let told = sent.filter_map(|(step, packet)| match packet {
+        Packet::CharacterStatsUpdate(values) => Some((step, values)),
+        _ => None,
+    });
+    let told: Vec<_> = told.collect();
+    let [(start, with), (end, without)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(end - start, 451);
+    let boosted = CharacterStatsUpdate {
+        mag_defense: without.mag_defense + 37,
+        ..without.clone()
+    };
+    assert_eq!(*with, boosted);
+    assert!(!opcodes(&frames(&mut world, b)).contains(&0x303D));
+}
+
+/// The rogue's speed (`'hst2' 48`) makes its caster 48 % faster for its 15 s.
+/// Who sees it is told so (0x30D0) after the 0xB0BD, and after the 0xB072 that
+/// it goes at its model's speeds again [F OpenVSRO, e404152d5].
+#[test]
+fn a_buff_makes_its_caster_faster_until_it_ends() {
+    let (mut world, [a, b], hero, _) = versed(239);
+    let c = &world.player(hero).unwrap().character;
+    let model = world.refdata().character(c.ref_id).unwrap();
+    let speeds = |factor: f32| EntitySpeedUpdate {
+        unique_id: hero,
+        walk_speed: model.walk_speed * factor,
+        run_speed: model.run_speed * factor,
+    };
+    let (fast, slow) = (speeds(1.48), speeds(1.0));
+    send(&mut world, a, cast(9834));
+    steps(&mut world, 500);
+    let mut sent = frames(&mut world, b);
+    sent.retain(|(op, _)| [0xB0BD, 0x30D0, 0xB072].contains(op));
+    assert_eq!(opcodes(&sent), [0xB0BD, 0x30D0, 0xB072, 0x30D0]);
+    let told = [fast, slow].map(Packet::EntitySpeedUpdate);
+    assert_eq!(encoded(&told), [sent[1].clone(), sent[3].clone()]);
+}
+
+/// What a buff adds counts in its caster's fights. With this made-up one the
+/// sword reaches 100 units further (`'ru'`), so that the hero hits the
+/// Mangnyang from 70 units away without a step, its hits deal a hundred times
+/// as much (`'dru' 9900`), and it blocks every bite (`'br' 15 100`).
+#[test]
+fn a_buff_counts_in_its_casters_fights() {
+    let plain = fight(false);
+    assert!(plain.x > 909.0);
+    assert!(!plain.bites.is_empty() && !plain.bites.contains(&0));
+    let most = *plain.hits.iter().max().unwrap();
+    let buffed = fight(true);
+    assert_eq!(buffed.x, 909.0);
+    assert!(!buffed.hits.is_empty() && buffed.hits.iter().all(|hit| *hit > most));
+    assert!(!buffed.bites.is_empty() && buffed.bites.iter().all(|bite| *bite == 0));
+}
+
+/// Where the hero stands after 10 s of a fight that it began 70 units away from
+/// the Mangnyang, and what its hits and the bites took.
+struct Fight {
+    x: f32,
+    hits: Vec<u32>,
+    bites: Vec<u32>,
+}
+
+fn fight(buffed: bool) -> Fight {
+    let mut refdata = lair(MANGNYANG, "0");
+    let buff = "9 9 1 1 0 0 0 0 1 dura 60000 ru 100 dru 9900 0 br 15 100";
+    let hero = Character {
+        skills: learn(&mut refdata, buff),
+        ..character("Hero", 909.0, 1419.0)
+    };
+    let (mut world, session, hero, mob) = against(refdata, hero);
+    world.monster_mut(mob).unwrap().hp = 1_000_000;
+    if buffed {
+        send(&mut world, session, cast(9));
+    }
+    send(&mut world, session, attack(mob));
+    let (mut hits, mut bites) = (vec![], vec![]);
+    for (_, packet) in over(&mut world, session, 300) {
+        let Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+            source,
+            kind: ActionKind::Attack {
+                damage: Some(dealt),
+            },
+            ..
+        }) = packet
+        else {
+            continue;
+        };
+        let amounts = dealt.entities[0].hits.iter().map(|hit| match hit.effect {
+            HitEffect::Damage { value, .. } => value.amount,
+            _ => 0,
+        });
+        let by = if source == hero {
+            &mut hits
+        } else {
+            &mut bites
+        };
+        by.extend(amounts);
+    }
+    let x = world.player(hero).unwrap().character.position.x;
+    Fight { x, hits, bites }
+}
+
 /// FIRE A_01 ends in the 151st step after its 0xB0BD, the first in which more
 /// than its 5000 ms ('dura') have passed, and by time alone: the hero's
 /// attack does not end it [V original server]. Who knows the hero is told
@@ -344,6 +478,81 @@ fn an_imbue_ends_once_its_duration_has_passed() {
     assert_eq!(removals(&mut world, b, 200), [(151, removed.clone())]);
     let removed = encoded(&[Packet::BuffRemove(removed)]);
     assert!(frames(&mut world, a).contains(&removed[0]));
+}
+
+/// FIRE A_01 ends as soon as the hero asks for it (0x7074 `01 05`), answered
+/// `01 01` as it attacks. SPEAR SPIN runs on, and the hero swings on (ADR-0009).
+#[test]
+fn a_buff_ends_when_its_caster_asks_while_the_attack_goes_on() {
+    let (mut world, [a, b], hero, tiger) = versed(239);
+    let [_, imbue] = [44, 124].map(|skill| run_buff(&mut world, a, skill));
+    send(&mut world, a, attack(tiger));
+    steps(&mut world, 10);
+    frames(&mut world, a);
+    frames(&mut world, b);
+    let end = ActionCommand::CancelBuff {
+        ref_skill_id: 124,
+        target: ActionTarget::None,
+    };
+    send(&mut world, a, ObjectActionRequest::Execute(end));
+    let started = ObjectActionResponse::Started { queue_len: 1 };
+    let started = Packet::ObjectActionResponse(started);
+    let removed = Packet::BuffRemove(BuffRemove {
+        buff_instance_ids: vec![imbue],
+    });
+    assert_eq!(frames(&mut world, b), encoded(&[removed.clone()]));
+    assert_eq!(frames(&mut world, a), encoded(&[started, removed]));
+    let (answers, casts) = actions(&mut world, a, hero, 80);
+    assert!(answers.is_empty(), "{answers:?}");
+    assert!(casts.iter().any(|c| c.1 == SWING), "{casts:?}");
+}
+
+/// The hero's death ends its buffs, all in one 0xB072 and before it is shown
+/// dead (0x30BF), but not COLD protection, which is kept (`'cbuf'`)
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn death_ends_the_buffs_that_are_not_kept() {
+    let (mut world, [a, b], hero, _) = versed(239);
+    send(&mut world, a, cast(93));
+    steps(&mut world, 61);
+    frames(&mut world, a);
+    let ending = [124, 44].map(|skill| run_buff(&mut world, a, skill));
+    frames(&mut world, b);
+    kill(&mut world, hero);
+    let removed = BuffRemove {
+        buff_instance_ids: ending.into(),
+    };
+    let told = frames(&mut world, b);
+    assert_eq!(opcodes(&told), [0xB072, 0x30BF]);
+    assert_eq!(told[..1], encoded(&[Packet::BuffRemove(removed)]));
+    teleport(&mut world, b, 989.0, 1419.0);
+    let buffs = record(&mut world, b, hero).state.unwrap().buffs;
+    let left: Vec<u32> = buffs.iter().map(|buff| buff.ref_skill_id).collect();
+    assert_eq!(left, [93]);
+}
+
+/// SKILL_CH_SWORD_SHIELD_A_01 names the Chinese shield (`'reqi' 4 1`): the buff
+/// ends in the step after that breaks [F OpenVSRO, e404152d5].
+#[test]
+fn a_buff_ends_with_the_gear_it_names() {
+    let mut refdata = arena(MANGNYANG);
+    let buff = "27 182 1 2 0 0 60000 16777295 25 dura 15000 reqi 4 1 defp 48 0 0";
+    let skills = learn(&mut refdata, buff);
+    // ITEM_CH_SHIELD_01_A_DEF (itemdata_15000.txt:491)
+    let kind = [(1, "10886"), (9, "3"), (10, "1"), (11, "4"), (12, "1")];
+    let shield = row(160, &[&kind[..], &[(63, "46")]].concat());
+    refdata.add_items(&shield).unwrap();
+    let hero = character("Hero", 969.0, 1419.0);
+    let (mut world, session, hero, _) = against(refdata, Character { skills, ..hero });
+    let c = &mut world.player_mut(hero).unwrap().character;
+    c.equipment.push(Item::one(7, 10886));
+    let instance = run_buff(&mut world, session, 27);
+    assert_eq!(removals(&mut world, session, 30), []);
+    set_wear(&mut world, hero, 7, 46);
+    let removed = BuffRemove {
+        buff_instance_ids: vec![instance],
+    };
+    assert_eq!(removals(&mut world, session, 30), [(1, removed)]);
 }
 
 /// FIRE A_01 again within its 5 s reuse (150 steps) is refused (0xB070
@@ -418,18 +627,41 @@ fn an_imbue_takes_the_place_of_a_running_one_of_its_group_and_level() {
     assert_eq!(removals(&mut world, b, 200), [(151, removed(instance + 1))]);
 }
 
-/// A teleport takes the imbue from the character. Its client is not told of
-/// the end while it loads the world, when it takes no such frame, and an imbue
-/// that was barred is taken as soon as it is back.
+/// Who comes into sight of the hero is shown the buffs that run on it, each with
+/// the instance its end (0xB072) will name [V capture, peer vSRO].
 #[test]
-fn a_teleport_ends_an_imbue_untold() {
+fn who_comes_later_is_shown_the_buffs() {
+    let (mut world, [a, b], hero, _) = versed(239);
+    let running = [124, 9834].map(|skill| {
+        send(&mut world, a, cast(skill));
+        ActiveBuff {
+            ref_skill_id: skill,
+            buff_instance_id: instance_of(&frames(&mut world, a)) + 1,
+        }
+    });
+    teleport(&mut world, b, 989.0, 1419.0);
+    let shown = record(&mut world, b, hero).state.unwrap();
+    assert_eq!(shown.buffs, running);
+}
+
+/// A teleport takes the buffs from the character. Its client is not told of
+/// their end while it loads the world, when it takes no such frame. An imbue
+/// that was barred is taken as soon as it is back, and the character is as fast
+/// again as before the rogue's speed.
+#[test]
+fn a_teleport_ends_the_buffs_untold() {
     let (mut world, [a, _], hero, _) = versed(239);
+    let run = world.player(hero).unwrap().run_speed;
     send(&mut world, a, cast(1375));
+    send(&mut world, a, cast(9834));
+    assert!(world.player(hero).unwrap().run_speed > run);
     let here = world.player(hero).unwrap().character.position;
     assert!(start_teleport(&mut world, hero, here));
     assert_eq!(removals(&mut world, a, 200), []);
     world.receive(a, 0x34B6, Bytes::new());
     world.receive(a, 0x3012, Bytes::new());
+    let hero = world.uid(a).unwrap();
+    assert_eq!(world.player(hero).unwrap().run_speed, run);
     frames(&mut world, a);
     send(&mut world, a, cast(124));
     assert_eq!(frames(&mut world, a)[0], (0xB074, vec![1, 0]));

@@ -44,7 +44,7 @@ use crate::plugins::hud::stall::ui::{StallSlot, STALL_SLOTS};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientTextNames, ClientUiStrings};
+use crate::plugins::textdata::{item_name, ClientItemData, ClientTextNames, ClientUiStrings};
 
 /// Show a refused stall request as the original does: the line category 10
 /// of [`error_text`] has for `code`, as a warning toast. A code without a line
@@ -149,21 +149,6 @@ pub fn rows_to_slots(
         });
     }
     slots
-}
-
-/// Display name for an item ref id, via itemdata's `SN_*` key. Falls back to
-/// the ref id so an item missing from the user's tables still has a handle.
-pub(crate) fn item_name(
-    item_data: &ClientItemData,
-    names: &ClientTextNames,
-    ref_id: u32,
-) -> String {
-    item_data
-        .get(&(ref_id as i32))
-        .and_then(|row| row.name_key())
-        .and_then(|key| names.name(key))
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("#{ref_id}"))
 }
 
 /// `0x30B7` — a viewer entered or left, or a purchase went through.

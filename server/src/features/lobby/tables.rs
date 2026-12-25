@@ -1,15 +1,10 @@
-//! What the lobby keeps in the store: the deletions that can be taken back. The
-//! names are the characters' own.
-
-use std::collections::BTreeSet;
+//! What the lobby keeps in the store: the deletions that can be taken back.
 
 use crate::persist::rows::{Reader, Row, Rows, Table};
-use crate::persist::{tables, Kept, Persist, Record};
+use crate::persist::{Kept, Persist, Record};
 use crate::store::{AccountId, Store};
 
 pub(super) struct Lobby {
-    /// The name of every character there is, in small letters.
-    pub names: BTreeSet<String>,
     /// By the characters' ids.
     pub deletions: Kept<Deletion>,
 }
@@ -31,11 +26,9 @@ static DELETIONS: Table = Table {
 
 impl Persist for Lobby {
     fn load(store: &dyn Store) -> Result<Lobby, String> {
-        let known = tables::read_known(store)?.into_values();
-        let names = known.map(|c| c.name.to_ascii_lowercase()).collect();
         let rows = store.read(&DELETIONS, &[])?;
         let deletions = rows.iter().map(read_deletion).collect::<Result<_, _>>()?;
-        Ok(Lobby { names, deletions })
+        Ok(Lobby { deletions })
     }
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {

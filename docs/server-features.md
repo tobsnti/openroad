@@ -267,18 +267,25 @@ that is left the store refuses the change set, and the server ends
 function is true for its `id`, as it is for the master of a guild
 (`server/src/features/guild/leave.rs`).
 
-## When a monster is hurt or killed
+A character need not be in the game to be found by its name: `World::character_named` gives its
+`id` until it is erased. The lobby goes by it, so that no name is given twice
+(`server/src/features/lobby/creation.rs`).
+
+## When a monster is hurt or killed, or a character dies
 
 A module that has something to do then registers a function.
 
 - `on_kill`: it gets the unique ids of the character whose hit killed it and of the monster.
   The monster is still in the world, and its `hurt_by` says who took how much of its HP. That
-  is how EXP is given (`server/src/features/progress/kill.rs`), how the monster drops gold
+  is how EXP is given (`server/src/features/progress/kill.rs`), how the monster drops its loot
   (`server/src/features/loot/drop.rs`) and how the next one of its nest comes
   (`server/src/features/monster/life.rs`). No order is promised between these functions. One
-  that needs an order notes the kill and acts at a later stage of the step, as the gold does.
+  that needs an order notes the kill and acts at a later stage of the step, as the loot does.
 - `on_hurt`: it gets the damage as well, once for all the hits of an attack that the monster
   survives. That is how a monster fights back (`server/src/features/monster/fight.rs`).
+- `on_death`: a blow killed the character whose unique id it gets. The character is still in the
+  world, and what it was at is over. That is how it may lose something from its bag
+  (`server/src/features/loot/loss.rs`).
 
 Who hunts together counts as one there. The party says who that is, with
 `r.hunters(hunters); // fn(&World, uid: u32) -> Option<Vec<u32>>`, and any module asks the world:

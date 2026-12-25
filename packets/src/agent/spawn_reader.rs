@@ -121,7 +121,7 @@ impl<'a> Reader<'a> {
         for _ in 0..buff_count {
             buffs.push(ActiveBuff {
                 ref_skill_id: self.u32()?,
-                duration: self.u32()?,
+                buff_instance_id: self.u32()?,
             });
         }
         Some(EntityState {

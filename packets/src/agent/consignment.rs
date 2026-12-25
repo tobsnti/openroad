@@ -1,5 +1,5 @@
-//! Mail/memo send (0x7309) and the consignment / "avatar market" flow (0x750E
-//! list request, 0xB508 register response, 0xB509 unregister response).
+//! The consignment / "avatar market" flow (0x750E list request, 0xB508 register
+//! response, 0xB509 unregister response).
 //!
 //! **Spec-derived, not capture-verified.** No `packet_dump/` sample exists for
 //! any opcode in this family. Byte-level notes, per-field [V]/[S]/[U] tags and the
@@ -16,12 +16,11 @@
 //! `sale_status` enum the doc marks [U]. Where they differ, the checkable source
 //! wins; the divergences are recorded in the doc.
 //!
-//! Three siblings are deliberately **not** wired, per this issue's acceptance
-//! criteria: `0xB309` (mail/memo send response), `0x7508` and `0x7509` (the
-//! consignment register/unregister *requests*). See
-//! `docs/protocol/opcodes.md` for each one's resolving read.
+//! Two siblings are deliberately **not** wired, per this issue's acceptance
+//! criteria: `0x7508` and `0x7509` (the consignment register/unregister
+//! *requests*). See `docs/protocol/opcodes.md` for each one's resolving read.
 
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 
 use crate::Message;
 use bytes::{BufMut, Bytes, BytesMut};
@@ -224,63 +223,6 @@ impl From<ConsignmentUnregisterResponse> for Bytes {
             buf.put_u16_le(error);
         }
         buf.extend_from_slice(&p.raw);
-        buf.freeze()
-    }
-}
-
-/// 0x7309 — client → server: send a letter — the receiver's name, then the
-/// message, two length-prefixed strings and nothing after them. The original
-/// client sent exactly that, `Testmate` + `hello from the measurement lane` in
-/// 43 bytes (capture of 2026-09-29) `[V capture, peer original client]`, and
-/// its builder writes only the two strings `[V original builder]`; the write
-/// window asks for RECEIVER and CONTENTS. The first string used to be named a
-/// title, and an unknown tail was required behind the message.
-///
-/// ⚠️ Both are user-authored free text carried as `String`, i.e. UTF-8, while
-/// the wire is cp1252. Inbound, a high byte fails the packet (the tree-wide
-/// derived-string property `party.rs` documents); outbound, the length prefix
-/// counts UTF-8 bytes, so a non-ASCII character would ship mojibake. Both are
-/// moot while nothing sends this, but neither is fixed here.
-#[derive(Message, Clone, Debug, PartialEq)]
-pub struct MailSendRequest {
-    pub receiver: String,
-    pub message: String,
-}
-
-/// SRO `Ascii`: u16 byte-length prefix + bytes, the framing the derive uses for
-/// `String`.
-fn read_ascii(cursor: &mut Cursor<&[u8]>) -> Result<String, SerializationError> {
-    let len = u16::read_from(cursor)? as usize;
-    let mut bytes = vec![0u8; len];
-    cursor.read_exact(&mut bytes)?;
-    String::from_utf8(bytes).map_err(|_| {
-        SerializationError::IoError(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "0x7309 string is not valid UTF-8",
-        ))
-    })
-}
-
-fn put_ascii(buf: &mut BytesMut, value: &str) {
-    buf.put_u16_le(value.len() as u16);
-    buf.extend_from_slice(value.as_bytes());
-}
-
-impl TryFrom<Bytes> for MailSendRequest {
-    type Error = SerializationError;
-    fn try_from(value: Bytes) -> Result<Self, SerializationError> {
-        let mut cursor = Cursor::new(&value[..]);
-        let receiver = read_ascii(&mut cursor)?;
-        let message = read_ascii(&mut cursor)?;
-        Ok(MailSendRequest { receiver, message })
-    }
-}
-
-impl From<MailSendRequest> for Bytes {
-    fn from(p: MailSendRequest) -> Self {
-        let mut buf = BytesMut::new();
-        put_ascii(&mut buf, &p.receiver);
-        put_ascii(&mut buf, &p.message);
         buf.freeze()
     }
 }
@@ -499,25 +441,5 @@ mod tests {
 
         assert!(decoded.records(&MockResolver(ItemClass::Unknown)).is_none());
         assert!(!decoded.raw.is_empty());
-    }
-
-    /// The original client's own 0x7309, byte for byte.
-    #[test]
-    fn mail_send_request_is_receiver_and_message() {
-        let mut wire = 8u16.to_le_bytes().to_vec();
-        wire.extend_from_slice(b"Testmate");
-        wire.extend_from_slice(&31u16.to_le_bytes());
-        wire.extend_from_slice(b"hello from the measurement lane");
-        assert_eq!(wire.len(), 43);
-
-        let decoded = MailSendRequest::try_from(Bytes::from(wire.clone())).unwrap();
-        assert_eq!(decoded.receiver, "Testmate");
-        assert_eq!(decoded.message, "hello from the measurement lane");
-        assert_eq!(Bytes::from(decoded), Bytes::from(wire));
-    }
-
-    #[test]
-    fn mail_send_request_rejects_a_truncated_head() {
-        assert!(MailSendRequest::try_from(Bytes::from_static(&[5, 0, b'x'])).is_err());
     }
 }

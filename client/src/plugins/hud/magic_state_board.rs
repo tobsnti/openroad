@@ -22,13 +22,17 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 
-use packets::agent::prelude::{Ailment, BadStatus};
+use packets::agent::prelude::{
+    ActionCommand, ActionTarget, Ailment, BadStatus, ObjectActionRequest,
+};
 
+use crate::net::out::NetOut;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::player::Player;
 use crate::plugins::skills::status::{self, ActiveBuffs, Frozen, Stunned};
+use crate::plugins::textdata::ClientSkillData;
 
 /// Board anchor in vanilla window units, straight from the registry:
 /// `GDR_MAGICSTATEBOARD` `Rect="220,10,160,40"` (`ginterface.txt:407`, ID 22).
@@ -255,35 +259,50 @@ pub fn update_magic_state_board(
     *signature = current;
 }
 
-/// Right-click on a BUFF icon cancels the buff (the curse row ignores it —
-/// debuffs can't be clicked away). Offline simulation only.
-///
-/// Online the click does nothing: no client→server buff-cancel request is
-/// documented or captured (`packets` `ActionCommand` has no such arm), and
-/// removing the buff only locally hid its icon and aura while the server kept
-/// it running — the board then lied about the player's own state. It comes
-/// back once the request is verified against a capture.
+/// Right-click on a BUFF icon asks the server to end the buff (the curse row
+/// ignores it — debuffs can't be clicked away). Its icon and aura go when the
+/// server says so (0xB072): one that refuses keeps the buff running, and the
+/// board shows what runs. Where combat is simulated here, the buff ends here.
 fn on_buff_press(
     mut press: On<PointerPress>,
     icons: Query<&BuffIcon>,
     mut buffs: Query<&mut ActiveBuffs, With<Player>>,
     local: Option<Res<crate::plugins::skills::LocalCombat>>,
+    skill_data: Res<ClientSkillData>,
+    out: NetOut,
     mut commands: Commands,
 ) {
     if press.button != PointerButton::Secondary {
-        return;
-    }
-    if local.is_none() {
-        debug!("buffs: right-click cancel is offline-only (no verified cancel request)");
         return;
     }
     let Ok(BuffIcon(GaugeSource::Buff(codename))) = icons.get(press.entity) else {
         return;
     };
     press.propagate(false);
-    if let Ok(mut active) = buffs.single_mut() {
+    let Ok(mut active) = buffs.single_mut() else {
+        return;
+    };
+    if local.is_some() {
         status::cancel_buff(&mut active, codename, &mut commands);
+        return;
     }
+    let buff = active.0.iter().find(|buff| buff.codename == *codename);
+    let skill = buff.and_then(|buff| buff.skill_id);
+    if let Some(request) = skill.and_then(|skill| end_request(skill, &skill_data)) {
+        out.send(request);
+    }
+}
+
+/// The request to end the buff cast from `skill`; none for a link (`'lnks'`),
+/// whose request has a field more ([`ActionCommand::CancelBuff`]).
+fn end_request(skill: u32, skill_data: &ClientSkillData) -> Option<ObjectActionRequest> {
+    let row = skill_data.get(&(skill as i32))?;
+    let end = ActionCommand::CancelBuff {
+        ref_skill_id: skill,
+        target: ActionTarget::None,
+    };
+    let link = row.param("lnks").is_some();
+    (!link).then_some(ObjectActionRequest::Execute(end))
 }
 
 /// Track the gauge fills against their timers every frame.
@@ -318,7 +337,10 @@ pub fn update_state_gauges(
 
 #[cfg(test)]
 mod test {
+    use bytes::Bytes;
+
     use super::*;
+    use crate::assets::textdata::test_row;
 
     /// The registry entry is the only anchor this board has: it is absent from
     /// the 10-entry `wndpos` list (`docs/formats/wndpos.md:16-25`), so the
@@ -344,6 +366,20 @@ mod test {
         // derives both as `y + SLOT`, so that identity must hold.
         assert_eq!(0.0 + SLOT, 20.0);
         assert_eq!(CURSE_Y + SLOT, 47.0);
+    }
+
+    /// 0x7074 `01 05 <skill> 00` ends a buff, but not a link.
+    #[test]
+    fn a_click_ends_any_buff_but_a_link() {
+        let skill = |param: u32| {
+            let mut columns = vec!["0".to_string(); 119];
+            columns[69] = param.to_string();
+            ClientSkillData::from_rows([(5, test_row(columns))])
+        };
+        let request = end_request(5, &skill(0)).expect("a request");
+        assert_eq!(&Bytes::from(request)[..], &[1, 5, 5, 0, 0, 0, 0]);
+        let link = skill(u32::from_be_bytes(*b"lnks"));
+        assert_eq!(end_request(5, &link), None);
     }
 }
 

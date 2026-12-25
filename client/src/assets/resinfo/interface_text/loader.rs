@@ -4,10 +4,11 @@ use bevy::asset::{io::Reader, Asset, AssetLoader, AssetPath, LoadContext};
 use bevy::log::warn;
 use bevy::prelude::{Deref, DerefMut};
 use bevy::reflect::TypePath;
+use sro_layout::tree::{read_resinfo_text, LayoutError};
 use sro_textdata::decode_textdata;
 use thiserror::Error;
 
-use crate::assets::resinfo::interface_text::preprocess::{preprocess, Defines, PreprocessError};
+use crate::assets::resinfo::interface_text::preprocess::{Defines, PreprocessError};
 use crate::assets::resinfo::interface_text::resinfo::{InterfaceText, DEFINE_FILE};
 
 /// A resinfo file as a Bevy asset; the parsed file is in `sro_layout`.
@@ -31,8 +32,6 @@ pub enum InterfaceTextLoaderError {
     InvalidData,
     #[error("{0}")]
     Preprocess(#[from] PreprocessError),
-    #[error("empty file")]
-    EmptyFile,
     #[error("IO error: {0}")]
     IO(#[from] std::io::Error),
 }
@@ -59,13 +58,6 @@ impl AssetLoader for InterfaceTextLoader {
                 }
             }
         }
-        let text = decode_textdata(bytes);
-        match text.lines().next() {
-            Some(header) if header.trim() == "Interface Text" => {}
-            Some(_) => return Err(InterfaceTextLoaderError::InvalidData),
-            None => return Err(InterfaceTextLoaderError::EmptyFile),
-        }
-
         let define_path =
             AssetPath::from(DEFINE_FILE).with_source(load_context.path().source().clone_owned());
         let defines = match load_context.read_asset_bytes(define_path).await {
@@ -75,15 +67,11 @@ impl AssetLoader for InterfaceTextLoader {
                 Defines::default()
             }
         };
-        let text = preprocess(&text, &defines)?;
-
-        let lines = text
-            .lines()
-            .skip(1)
-            .map(|line| String::from(line.trim()))
-            .collect::<Vec<String>>();
-
-        Ok(InterfaceText::from(lines).into())
+        match read_resinfo_text(bytes, &defines) {
+            Ok(text) => Ok(text.into()),
+            Err(LayoutError::Preprocess(e)) => Err(e.into()),
+            Err(_) => Err(InterfaceTextLoaderError::InvalidData),
+        }
     }
 
     fn extensions(&self) -> &[&str] {

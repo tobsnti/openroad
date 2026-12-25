@@ -23,14 +23,15 @@
 //! so this layout is what its data describes either way. If the generation
 //! question later resolves toward the 2DT tree, this pane's row set is scoped
 //! wrong by construction and the `Setting` ids with no home here (2001-2004,
-//! 2008-2009, 2016-2018, 2025-2028) gain one.
+//! 2009, 2016-2018, 2025-2028) gain one.
 //!
 //! Each row carries its `SROptionSet` id (`docs/formats/sroptionset.md:106-133`)
 //! and its textuisystem key, and writes straight into
 //! `GameOptions.gameplay.toggles`, which is already id-keyed and already
 //! persisted. The ids with a runtime consumer today are the five name
-//! indicators (`hud/nameplates.rs:88-92`) and the two Community switches
-//! 2002/2003 (`hud/petition.rs::auto_refusal`) — those are `Backing::Live`;
+//! indicators (`hud/nameplates.rs:88-92`), the two Community switches
+//! 2002/2003 (`hud/petition.rs::auto_refusal`) and the autohide of the system
+//! messages 2008 (`hud/system_message/ui.rs`) — those are `Backing::Live`;
 //! every other row renders but is inert and dimmed rather than silently doing
 //! nothing. 2024 `MonsterConditionCheckbox` has no reader in the tree either,
 //! so it is inert like its three siblings.
@@ -335,7 +336,7 @@ const NAME_VIEW_ROWS: [ToggleRow; 6] = [
 /// `Game Settings`. The seven labels the vanilla block offers (textuisystem
 /// :866-872); five of them have tooltips (`UIIT_STT_GAMESET_TTDESC_01..05`) and
 /// two do not, which is why the tooltip count is not the row count.
-const GAME_SET_ROWS: [ToggleRow; 7] = [
+const GAME_SET_ROWS: [ToggleRow; 8] = [
     ToggleRow {
         id: Some(2021),
         key: "UIIT_STT_QUICKSTATE_OWNER",
@@ -382,6 +383,14 @@ const GAME_SET_ROWS: [ToggleRow; 7] = [
         key: "UIIT_STT_CAUTION_SOUND",
         english: "Warning Sound",
         backing: Backing::Inert,
+    },
+    // Not of the label block: the original's code adds it to the pane
+    // [F OpenVSRO, e404152d5].
+    ToggleRow {
+        id: Some(2008),
+        key: "UIIT_MSG_SYSTEM_WND_HIDEMSG",
+        english: "System UI Autohide",
+        backing: Backing::Live,
     },
 ];
 
@@ -520,7 +529,7 @@ pub(crate) fn spawn_game_pane(
         ));
 
         // The vanilla control is a CIFScrollManager; the row stack is taller
-        // than the viewport (9 rows of 24 in 101 px, i.e. 4.2 rows visible), so
+        // than the viewport (10 rows of 24 in 101 px, i.e. 4.2 rows visible), so
         // it clips *and* scrolls. The rows are laid out in flow rather than
         // absolutely on purpose: bevy derives the scrollable content size from
         // the in-flow children, so an absolutely positioned row stack reports a
@@ -1076,10 +1085,10 @@ mod test {
     }
 
     /// Every row that claims a backing must be one an actual system reads, and
-    /// every row an actual system reads must claim it. The two readers in the
-    /// tree are `hud/nameplates.rs:88-92` (2010..=2014) and
-    /// `hud/petition.rs::auto_refusal` (2002/2003); nothing else looks at
-    /// `gameplay.toggles`. 2024 is deliberately absent: nothing reads it.
+    /// every row an actual system reads must claim it. The three readers in the
+    /// tree are `hud/nameplates.rs:88-92` (2010..=2014),
+    /// `hud/system_message/ui.rs` (2008) and `hud/petition.rs::auto_refusal`
+    /// (2002/2003); nothing else looks at `gameplay.toggles`. 2024 is deliberately absent: nothing reads it.
     /// Moving a row in or out of this list has to be a deliberate edit here, in
     /// both directions.
     #[test]
@@ -1099,6 +1108,7 @@ mod test {
                 Some(2012),
                 Some(2013),
                 Some(2014),
+                Some(2008),
                 Some(2002),
                 Some(2003),
             ]
@@ -1147,16 +1157,17 @@ mod test {
                 seen.push(id);
             }
         }
-        assert_eq!(seen.len(), 13);
+        assert_eq!(seen.len(), 14);
     }
 
     /// Vanilla's classic pane is two sections of six and seven rows — the row
     /// count is the label block's, not the tooltip block's (five tooltips
-    /// against seven labels, per `docs/re/ui/options-gameplay.md`).
+    /// against seven labels, per `docs/re/ui/options-gameplay.md`). The eighth
+    /// row is the autohide of the system messages.
     #[test]
     fn section_row_counts_match_the_label_blocks() {
         assert_eq!(NAME_VIEW_ROWS.len(), 6);
-        assert_eq!(GAME_SET_ROWS.len(), 7);
+        assert_eq!(GAME_SET_ROWS.len(), 8);
         // The Community pair is ours to place, not a vanilla block of this
         // pane — kept separate so the two counts above stay checkable.
         assert_eq!(COMMUNITY_ROWS.len(), 2);
@@ -1207,8 +1218,8 @@ mod test {
         assert!(GAME_SET_ROWS.len() as f32 * ROW_H > GAME_SET_VIEWPORT.3);
     }
 
-    /// **The reachability proof.** Nine rows in a 101 px viewport means rows
-    /// 5..9 — both Community switches among them — are drawn and then clipped
+    /// **The reachability proof.** Ten rows in a 101 px viewport means rows
+    /// 5..10 — both Community switches among them — are drawn and then clipped
     /// away, so finding an id in the row table proves nothing. This test is
     /// about *geometry after scrolling* instead.
     #[test]
@@ -1249,7 +1260,7 @@ mod test {
             ));
         }
         // Every row of both sections is reachable, not just the new pair.
-        for (section_rows, count) in [(NAME_VIEW_ROWS.len(), 6), (rows, 9)] {
+        for (section_rows, count) in [(NAME_VIEW_ROWS.len(), 6), (rows, 10)] {
             assert_eq!(section_rows, count);
             for index in 0..section_rows {
                 let offset = offset_revealing_row(index, section_rows, viewport_h);
@@ -1294,10 +1305,10 @@ mod test {
         assert_eq!(clamp_scroll(-WHEEL_STEP, rows, h), 0.0);
         assert_eq!(clamp_scroll(WHEEL_STEP, rows, h), ROW_H);
         assert_eq!(max_scroll(rows, h), rows as f32 * ROW_H - h);
-        // Five notches take the list from the top to the bottom of a 9-row
-        // stack (216 - 101 = 115 px, i.e. 4.8 rows).
+        // Six notches take the list from the top to the bottom of a 10-row
+        // stack (240 - 101 = 139 px, i.e. 5.8 rows).
         let mut offset = 0.0;
-        for _ in 0..5 {
+        for _ in 0..6 {
             offset = clamp_scroll(offset + WHEEL_STEP, rows, h);
         }
         assert_eq!(offset, max_scroll(rows, h));

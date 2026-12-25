@@ -1073,6 +1073,15 @@ pub enum ActionCommand {
         ref_skill_id: u32,
         target: ActionTarget,
     },
+    /// The buff of this skill that runs on the sender is to end; no target
+    /// [F OpenVSRO, e404152d5; skrillax, 881ab28fd]. That of a link (`'lnks'`)
+    /// carries the buff's instance before the target, one more u32
+    /// [F OpenVSRO, e404152d5], and is not modelled.
+    #[sro_packet(value = 5)]
+    CancelBuff {
+        ref_skill_id: u32,
+        target: ActionTarget,
+    },
 }
 
 /// Target selector: a flag byte, then the unique id when targeting an entity.
@@ -4093,6 +4102,16 @@ mod test {
         });
         let bytes: Bytes = packet.clone().into();
         assert_eq!(&bytes[..], &[1, 4, 3, 0, 0, 0, 0]);
+        let decoded: ObjectActionRequest = bytes.try_into().unwrap();
+        assert_eq!(decoded, packet);
+
+        // the end of a buff: 01 05 id LE 00
+        let packet = ObjectActionRequest::Execute(ActionCommand::CancelBuff {
+            ref_skill_id: 3,
+            target: ActionTarget::None,
+        });
+        let bytes: Bytes = packet.clone().into();
+        assert_eq!(&bytes[..], &[1, 5, 3, 0, 0, 0, 0]);
         let decoded: ObjectActionRequest = bytes.try_into().unwrap();
         assert_eq!(decoded, packet);
 

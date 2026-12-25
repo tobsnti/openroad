@@ -22,6 +22,7 @@ use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
 use crate::monster::{self, Monster};
+use crate::nest::Tactics;
 use crate::outbox::{Frame, Outbox};
 use crate::persist::tables::Passed;
 use crate::persist::{ask_content, Order, Question, Saving};
@@ -288,17 +289,19 @@ impl World {
     /// row's times its rarity's factor), as the original does; its unique id,
     /// or `None` when `ref_id` is no monster model.
     pub fn place_monster(&mut self, ref_id: u32, position: Position) -> Option<u32> {
-        let hp = self.refdata.monster(ref_id)?.max_hp;
+        let data = self.refdata.monster(ref_id)?;
         let new_until = self.step + monster::NEW_STEPS;
         let uid = self.next_uid();
         self.placed_in.entry(position.region).or_default().push(uid);
         let monster = Monster {
             ref_id,
+            data,
             position,
-            hp,
+            hp: data.max_hp,
             walk: None,
             home: position,
             nest: None,
+            tactics: Tactics::default(),
             running: false,
             new_until,
             rest_until: new_until + monster::rest(&mut self.chance),
@@ -907,6 +910,12 @@ impl World {
     pub(crate) fn erase_character(&mut self, account: AccountId, character: &Character) {
         self.erased(character);
         self.saving.erase_character(account, character);
+    }
+
+    /// The id of the character of that name, in the game or not. Capitals make
+    /// no other name, and one that is deleted has its name until it is erased.
+    pub(crate) fn character_named(&self, name: &str) -> Option<u32> {
+        self.saving.character_named(name)
     }
 
     /// Whether the client of `session` was sent the storage of its account. For

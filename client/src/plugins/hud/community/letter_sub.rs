@@ -23,7 +23,7 @@
 //!   is sender + body. Nothing here adds either.
 //! * **Read/unread state is UNKNOWN**: no control for it exists anywhere in
 //!   the mail trees, so no badge, bold row or colour swap is invented.
-//! * **Send is inert.** `0x7309 MailSendRequest` (receiver + message) is
+//! * **Send is inert.** `0x7309 LetterSendRequest` (receiver + text) is
 //!   settled, but its response `0xB309` is unwired pending
 //!   `packet_dump/0xb309.log`. A request with no response path is worse than a
 //!   button that does nothing, so Send is drawn and does nothing until that

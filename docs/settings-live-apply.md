@@ -80,7 +80,7 @@ field that decides plugin registration next to a field a system reads every
 frame. `network_settings` is exactly that: `enabled` gates `GatewayPlugin`
 (`net/plugin.rs:97`) and `packet_dump` / `outbound_encryption` decide an
 `init_resource` in `NetworkCorePlugin::build`, while `item_use_enabled` is read
-from `Res<ClientConfig>` in the cast system (`hud/underbar/cast.rs:140`) and
+from `Res<ClientConfig>` in `dispatch_item_use` (`hud/underbar/cast.rs`) and
 `gateway_address` is read per connect attempt in `init_gateway_service`. A
 single verdict is wrong about half of that group whichever way it goes, so the
 row is `Liveness::Mixed` and its note names the `restart:` half and the `live:`

@@ -13,7 +13,7 @@ use std::ops::RangeInclusive;
 
 use packets::region::is_dungeon;
 
-use super::{set_out, tactics};
+use super::set_out;
 use crate::monster::rest;
 use crate::tick::STEPS_PER_SECOND;
 use crate::walk::{in_world, short_of, span, Point};
@@ -52,10 +52,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         return;
     }
     let (here, home) = (in_world(monster.position), in_world(monster.home));
-    let (facing, radius) = (
-        monster.position.heading,
-        tactics(world, monster).home_radius,
-    );
+    let (facing, radius) = (monster.position.heading, monster.tactics.home_radius);
     let mut lasts = 0;
     if span(here, home) > radius {
         let ends = radius * draw(HOME, world.chance());

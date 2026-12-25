@@ -38,7 +38,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/plugins/options_*.rs", "cl
 regex = '(?:const|static)\s+[A-Z_0-9]+:\s*\(f32,\s*f32,\s*f32,\s*f32\)'
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 628
+grenze = 619
 ziel = 0
 herkunft = "A3 §3 (628); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "const RECT: (f32, f32, f32, f32) = (1.0, 2.0, 3.0, 4.0);" }
@@ -189,3 +189,15 @@ grenze = 0
 ziel = 0
 herkunft = "Leitung 2026-12-24 (M1.10, offener Punkt 2); KONZEPT/05 5.1"
 pflanze = { datei = "server/src/x.rs", zeile = "let text = String::from_utf16_lossy(&units);" }
+# Windows that build from the old `.2dt` record API instead of the layout
+# tree. They move with their group's window wave; no new window takes it up.
+[[ratsche]]
+name = "twodt_satz_api"
+gruppe = "ui"
+glob = ["client/src/plugins/**/*.rs", "client/src/scenes/**/*.rs"]
+regex = '\bJMXV2DT\b'
+je_datei = true
+grenze = 4
+ziel = 0
+herkunft = "A3 §3 (D2: free_pvp, quest_mini, arena/scoreboard, alchemy/enchant); KONZEPT/06 6.2.10"
+pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn rows(descriptor: &JMXV2DT) {}" }

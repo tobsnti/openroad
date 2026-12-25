@@ -12,6 +12,7 @@ mod exchange;
 mod friends;
 mod guild;
 pub(crate) mod inventory;
+mod letters;
 mod lobby;
 mod login;
 mod loot;
@@ -47,6 +48,7 @@ fn register(r: &mut Registrar) {
     friends::register(r);
     guild::register(r);
     inventory::register(r);
+    letters::register(r);
     lobby::register(r);
     login::register(r);
     loot::register(r);

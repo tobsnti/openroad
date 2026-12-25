@@ -1,0 +1,51 @@
+//! The lines of the window, in the words of the player's client. Which of them stand here and
+//! under which class is the choice of the original's code [F OpenVSRO, e404152d5].
+
+use super::model::{format_template, SystemMessageClass, SystemMessageLine};
+use crate::plugins::textdata::ClientUiStrings;
+
+pub fn gold_gained(amount: u64, ui: &ClientUiStrings) -> SystemMessageLine {
+    let template = ui.get_or("UIIT_MSG_STATE_GAIN_GOLD", "[%d]gold gained.");
+    acquired(template, &[&amount.to_string()])
+}
+
+/// `pieces` is what came in of a stack, `None` for an item that does not stack.
+pub fn item_gained(name: &str, pieces: Option<u16>, ui: &ClientUiStrings) -> SystemMessageLine {
+    let Some(pieces) = pieces else {
+        let template = ui.get_or("UIIT_MSG_STATE_GET_ITEM_NONEXPENDABLE", "item [%s]gained.");
+        return acquired(template, &[name]);
+    };
+    let template = ui.get_or(
+        "UIIT_MSG_STATE_GET_ITEM_EXPENDABLE",
+        "item [%s %d pieces]gained.",
+    );
+    acquired(template, &[name, &pieces.to_string()])
+}
+
+/// EXP that came in, or that a death took.
+pub fn exp_changed(change: i64, ui: &ClientUiStrings) -> SystemMessageLine {
+    let template = if change < 0 {
+        ui.get_or("UIIT_MSG_STATE_LOSE_EXP", "[%I64d]Experience Points lost.")
+    } else {
+        ui.get_or(
+            "UIIT_MSG_STATE_GAIN_EXP",
+            "[%I64d]Experience Points gained.",
+        )
+    };
+    acquired(template, &[&change.unsigned_abs().to_string()])
+}
+
+pub fn skill_exp_gained(amount: u64, ui: &ClientUiStrings) -> SystemMessageLine {
+    let template = ui.get_or(
+        "UIIT_MSG_STATE_GET_SKILL_EXP",
+        "[%u]skill experience point gained.",
+    );
+    acquired(template, &[&amount.to_string()])
+}
+
+fn acquired(template: &str, args: &[&str]) -> SystemMessageLine {
+    SystemMessageLine {
+        class: SystemMessageClass::Acquisition,
+        text: format_template(template, args),
+    }
+}
