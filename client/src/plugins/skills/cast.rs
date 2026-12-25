@@ -1197,6 +1197,10 @@ pub fn dispatch_casts(
                         info!("skills: {} — target is already dead", row.code_name());
                         continue;
                     }
+                } else if row.targets_enemy() && row.target_required() {
+                    info!("skills: {} needs a target", row.code_name());
+                    refusals.write(Refusal::SkillUse(SKILL_NO_TARGET));
+                    continue;
                 }
                 if let Some(target) = request.target {
                     if row.targets_enemy() {
@@ -3018,40 +3022,50 @@ mod tests {
         assert_eq!(replay_remaining_ms(0, 3_000), 0);
     }
 
+    /// An app that casts from these rows, their ids from 1 on.
+    fn cast_app<const N: usize>(rows: [Vec<String>; N]) -> App {
+        let rows = (1..).zip(rows).map(|(id, row)| (id, skill_row(row)));
+        let mut app = App::new();
+        app.insert_resource(crate::plugins::textdata::Tables {
+            skill_data: ClientSkillData::from_rows(rows),
+            ..Default::default()
+        })
+        .init_resource::<Time>()
+        .init_resource::<SkillBook>()
+        .init_resource::<EquippedWeapon>()
+        .init_resource::<PlayerVitals>()
+        .init_resource::<SkillCooldowns>()
+        .init_resource::<AutoAttackResume>()
+        .init_resource::<ActiveAttack>()
+        .init_resource::<ActionSlot>()
+        .init_resource::<ChainCast>()
+        .init_resource::<PredictedCasts>()
+        .init_resource::<QueuedPress>()
+        .add_message::<CastRequest>()
+        .add_message::<SkillSwing>()
+        .add_message::<Refusal>()
+        .add_systems(Update, dispatch_casts);
+        app.world_mut().spawn(Player);
+        app
+    }
+
+    /// A castable skill that hits monsters.
+    fn attack_columns() -> Vec<String> {
+        let mut attack = vec![String::from("0"); 119];
+        attack[8] = "2".into(); // castable
+        attack[22] = "1".into(); // needs a target
+        attack[29] = "1".into(); // targets enemy monsters
+        attack
+    }
+
     /// Offline the cast gates tell what they turn down: a skill costing more MP
     /// than the player has, and an attack with nothing selected.
     #[test]
     fn a_cast_our_own_gates_refuse_is_told() {
-        let mut attack = vec![String::from("0"); 119];
-        attack[8] = "2".into(); // castable
-        attack[29] = "1".into(); // targets enemy monsters
-        let mut costly = attack.clone();
+        let mut costly = attack_columns();
         costly[53] = "10".into(); // MP cost, the player has 0
-        let mut app = App::new();
-        app.insert_resource(LocalCombat::default())
-            .insert_resource(crate::plugins::textdata::Tables {
-                skill_data: ClientSkillData::from_rows([
-                    (1, skill_row(costly)),
-                    (2, skill_row(attack)),
-                ]),
-                ..Default::default()
-            })
-            .init_resource::<Time>()
-            .init_resource::<SkillBook>()
-            .init_resource::<EquippedWeapon>()
-            .init_resource::<PlayerVitals>()
-            .init_resource::<SkillCooldowns>()
-            .init_resource::<AutoAttackResume>()
-            .init_resource::<ActiveAttack>()
-            .init_resource::<ActionSlot>()
-            .init_resource::<ChainCast>()
-            .init_resource::<PredictedCasts>()
-            .init_resource::<QueuedPress>()
-            .add_message::<CastRequest>()
-            .add_message::<SkillSwing>()
-            .add_message::<Refusal>()
-            .add_systems(Update, dispatch_casts);
-        app.world_mut().spawn(Player);
+        let mut app = cast_app([costly, attack_columns()]);
+        app.insert_resource(LocalCombat::default());
         for skill_id in [1, 2] {
             app.world_mut().write_message(CastRequest {
                 skill_id,
@@ -3064,5 +3078,23 @@ mod tests {
             refusals_told(&mut app),
             [SKILL_NOT_ENOUGH_MP, SKILL_NO_TARGET].map(Refusal::SkillUse)
         );
+    }
+
+    /// In the game too: an attack with nothing selected is told, and neither
+    /// swings nor asks the server, which leaves such a request unanswered.
+    #[test]
+    fn an_attack_without_a_target_stays_here() {
+        let mut app = cast_app([attack_columns()]);
+        app.world_mut().write_message(CastRequest {
+            skill_id: 1,
+            target: None,
+        });
+        app.update();
+
+        assert_eq!(
+            refusals_told(&mut app),
+            [Refusal::SkillUse(SKILL_NO_TARGET)]
+        );
+        assert!(app.world().resource::<Messages<SkillSwing>>().is_empty());
     }
 }
