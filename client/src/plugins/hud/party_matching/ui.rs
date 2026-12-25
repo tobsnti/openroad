@@ -50,13 +50,16 @@ use bevy::log::warn_once;
 use crate::plugins::config::chat::parse_argb;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::chat::input::prefill_whisper_input;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine, ChatState};
+use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::party_matching::dialogs::{AUTO_MATCH, PROGRESS_TIMEOUT_SECS};
 use crate::plugins::hud::party_matching::model::{
     MatchDialog, MatchSort, PartyMatchState, ReloadMatchList, MATCH_ROWS,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::system_message::model::{
+    SystemMessageClass, SystemMessageLine, SystemMessageLog,
+};
 use crate::plugins::textdata::ClientUiStrings;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -1168,12 +1171,12 @@ pub fn tick_join_progress(
     time: Res<Time>,
     // Both optional by construction. Bevy 0.19 does NOT skip a system whose
     // `Res` is missing — it fails parameter validation and panics the whole
-    // schedule (the same trap `net/party.rs` records for `ChatHistory`). The
+    // schedule (the same trap `net/party.rs` records for `SystemMessageLog`). The
     // timeout has to keep firing whether or not the string table is loaded, so
     // a `run_if` gate would be wrong here too.
     ui_strings: Option<Res<ClientUiStrings>>,
     mut state: ResMut<PartyMatchState>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
 ) {
     // The check has to go through the IMMUTABLE deref first. `&mut state.dialog`
     // calls `ResMut::deref_mut`, which sets the changed tick *before* the
@@ -1205,8 +1208,11 @@ pub fn tick_join_progress(
             .as_ref()
             .map(|strings| strings.get_plain_or("UIIT_MSG_PARTYMATCH_JOIN_NOREPLY", NO_REPLY))
             .unwrap_or_else(|| NO_REPLY.to_string());
-        match history.as_mut() {
-            Some(history) => history.push(ChatLine::system(text)),
+        match log.as_mut() {
+            Some(log) => log.push(SystemMessageLine {
+                class: Some(SystemMessageClass::Party),
+                text,
+            }),
             None => info!("party match: {text}"),
         }
     }

@@ -30,7 +30,7 @@ use packets::agent::exchange::{
     ExchangeStarted,
 };
 
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::error_text::Refusal;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::ClientItemData;
@@ -39,16 +39,6 @@ use crate::plugins::textdata::ClientItemData;
 /// 200-211); the 0x308C capacity-12 assumption in `docs/re/systems/exchange.md`
 /// §9.9 is the same number seen from the wire.
 pub const EXCHANGE_SLOTS: usize = 12;
-
-/// Shown when the server refuses our exchange invite. **Ours, stated deviation
-/// (ADR-0009):** `FUN_00778190(1, code, …)` proves the original renders these
-/// codes through its error-message box in category 1 (exchange,
-/// `docs/re/net/inbound/exchange-trade.md` §0xB081), but nothing in this
-/// repository — and no `UIIT_*` key in the user's own `textuisystem.txt` —
-/// enumerates a single value of that category, so there is no string id to
-/// bind. The raw code is printed with the line; an invented sentence per code
-/// would look sourced and would not be.
-pub const INVITE_REFUSED_NOTICE: &str = "The exchange request was refused.";
 
 /// `UIIT_MSG_DEAL_ASKING`, textuisystem L1714 — the inviter's own "waiting for
 /// an answer" line, with `%s` for the target. The invitee's side of the same
@@ -224,6 +214,7 @@ pub fn on_partner_confirmed(
 pub fn on_confirm_response(
     mut reader: MessageReader<ExchangeConfirmResponse>,
     mut state: ResMut<ExchangeState>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for msg in reader.read() {
         let Some(session) = state.session.as_mut() else {
@@ -237,6 +228,7 @@ pub fn on_confirm_response(
                 "exchange: confirm refused (0xB082 code {:?})",
                 msg.error_code
             );
+            refusals.write_batch(msg.error_code.map(Refusal::ItemOperation));
         }
     }
 }
@@ -245,6 +237,7 @@ pub fn on_confirm_response(
 pub fn on_approve_response(
     mut reader: MessageReader<ExchangeApproveResponse>,
     mut state: ResMut<ExchangeState>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for msg in reader.read() {
         let Some(session) = state.session.as_mut() else {
@@ -258,6 +251,7 @@ pub fn on_approve_response(
                 "exchange: approve refused (0xB083 code {:?})",
                 msg.error_code
             );
+            refusals.write_batch(msg.error_code.map(Refusal::ItemOperation));
         }
     }
 }
@@ -312,12 +306,15 @@ fn settle(inventory: &mut Inventory, session: &ExchangeSession) -> bool {
     session.partner_items.len() <= free.len()
 }
 
-/// 0x3088 — the trade was called off by the peer or the server.
+/// 0x3088 — the trade was called off by the peer or the server. The code says
+/// which.
 pub fn on_exchange_canceled(
     mut reader: MessageReader<ExchangeCanceled>,
     mut state: ResMut<ExchangeState>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for msg in reader.read() {
+        refusals.write_batch(msg.code.map(Refusal::ItemOperation));
         if state.session.take().is_some() {
             info!("exchange: cancelled (0x3088, reason {:?})", msg.code);
         }
@@ -330,6 +327,7 @@ pub fn on_exchange_canceled(
 pub fn on_exit_response(
     mut reader: MessageReader<ExchangeExitResponse>,
     mut state: ResMut<ExchangeState>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for msg in reader.read() {
         if msg.result != 1 {
@@ -337,6 +335,7 @@ pub fn on_exit_response(
                 "exchange: exit refused (0xB084 code {:?}) — window stays open",
                 msg.error_code
             );
+            refusals.write_batch(msg.error_code.map(Refusal::ItemOperation));
             continue;
         }
         if state.session.take().is_some() {
@@ -348,13 +347,11 @@ pub fn on_exit_response(
 /// 0xB081 — the inviter's side of our own 0x7081.
 ///
 /// `Accepted` opens the trade: a vSRO server sends the inviter no 0x3085 (see
-/// [`ExchangeInviteResponse`]). A refusal carries a `u16` code, reported
-/// verbatim until the error texts are wired rather than translated into an
-/// invented sentence — the same rule the stall buyer flow follows.
+/// [`ExchangeInviteResponse`]). A refusal is told as every other of the trade.
 pub fn on_invite_response(
     mut reader: MessageReader<ExchangeInviteResponse>,
     mut state: ResMut<ExchangeState>,
-    mut history: ResMut<ChatHistory>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for msg in reader.read() {
         match msg {
@@ -364,9 +361,7 @@ pub fn on_invite_response(
             }
             ExchangeInviteResponse::Refused { error } => {
                 warn!("exchange: invite refused (0xB081 code {error:#06x})");
-                history.push(ChatLine::system(format!(
-                    "{INVITE_REFUSED_NOTICE} (code {error:#06x})"
-                )));
+                refusals.write(Refusal::ItemOperation(*error));
             }
             ExchangeInviteResponse::Other(result) => {
                 warn!("exchange: invite answered with result {result} and no code (0xB081)");
@@ -378,6 +373,7 @@ pub fn on_invite_response(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::error_text::refusals_told;
     use packets::agent::character_data::{ItemTypeData, RentInfo};
 
     fn item(slot: u8, ref_id: u32) -> InventoryItem {
@@ -393,6 +389,33 @@ mod test {
         }
     }
 
+    /// Declining an invite, refusing a step and calling the trade off each
+    /// come with a code, and the player reads what it means.
+    #[test]
+    fn every_refusal_of_a_trade_is_told() {
+        let mut app = App::new();
+        app.init_resource::<ExchangeState>()
+            .add_message::<ExchangeInviteResponse>()
+            .add_message::<ExchangeCanceled>()
+            .add_message::<Refusal>()
+            .add_systems(Update, (on_invite_response, on_exchange_canceled).chain());
+        app.world_mut()
+            .write_message(ExchangeInviteResponse::Refused { error: 0x1828 });
+        app.world_mut()
+            .write_message(ExchangeCanceled { code: Some(0x182C) });
+        app.update();
+
+        let told = refusals_told(&mut app);
+        assert_eq!(
+            told,
+            [
+                Refusal::ItemOperation(0x1828),
+                Refusal::ItemOperation(0x182C)
+            ]
+        );
+        assert!(told.iter().all(|refusal| refusal.row().is_some()));
+    }
+
     /// A vSRO server opens the inviter's trade with 0xB081 alone — openroad
     /// waited for a 0x3085 that never came. Our stub announced the trade on
     /// both, so the second announcement must keep what the first opened.
@@ -400,7 +423,7 @@ mod test {
     fn the_inviters_trade_opens_on_0xb081_and_a_repeat_keeps_it() {
         let mut app = App::new();
         app.init_resource::<ExchangeState>()
-            .init_resource::<ChatHistory>()
+            .add_message::<Refusal>()
             .add_message::<ExchangeInviteResponse>()
             .add_message::<ExchangeStarted>()
             .add_systems(Update, (on_invite_response, on_exchange_started));

@@ -16,7 +16,7 @@ use crate::net::connection::{AgentConnection, GatewayConnection, SilkroadConnect
 use crate::net::out::NetOut;
 use crate::net::response_lock::ANSWER_WAIT;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::gateway::plugin::GatewayPlugin;
 use crate::plugins::net::packet_dump::PacketDump;
 use crate::plugins::net::unread::report_unread;
@@ -84,7 +84,6 @@ impl Plugin for NetworkCorePlugin {
             .add_plugins(crate::plugins::net::party::PartyPlugin)
             .add_plugins(crate::plugins::net::guild::GuildPlugin)
             .add_plugins(crate::plugins::net::quest::QuestMarkPlugin)
-            .add_plugins(crate::plugins::net::siege::SiegePlugin)
             .add_plugins(crate::plugins::net::silk::SilkPlugin)
             .add_plugins(crate::plugins::net::stall::StallEntitiesPlugin)
             .init_resource::<NetworkState>()
@@ -348,15 +347,15 @@ fn frame_opcode(frame: &SilkroadFrame) -> Option<u16> {
 /// the original never stops waiting for one.
 const UNANSWERED_LINE: &str = "The server did not answer. Please try again.";
 
-/// A request given back without its answer: the opcode to the log, and one
-/// line to the chat log when there is one. `ChatHistory` is a HUD resource and
-/// this is the net layer, hence optional (see `party::report_ack`).
-fn report_unanswered(history: &mut Option<ResMut<ChatHistory>>, request: u16) {
+/// A request given back without its answer: the opcode to our log, and one
+/// system message for the player. `SystemMessageLog` is a HUD resource and this
+/// is the net layer, hence optional (see `party::report_ack`).
+fn report_unanswered(log: &mut Option<ResMut<SystemMessageLog>>, request: u16) {
     warn!(
         "network: {request:#06X} got no answer within {ANSWER_WAIT:?}, sending it again is allowed"
     );
-    if let Some(history) = history {
-        history.push(ChatLine::system(UNANSWERED_LINE));
+    if let Some(log) = log {
+        log.tell(UNANSWERED_LINE);
     }
 }
 
@@ -370,12 +369,12 @@ fn send_packets(
     encrypt_outbound: Option<Res<OutboundEncryption>>,
     // Wall-clock time, so a stalled frame does not stretch the answer wait.
     time: Res<Time<Real>>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
 ) {
     let now = time.elapsed();
     for (entity, mut conn) in query.iter_mut() {
         while let Some(request) = conn.response_lock.expire(now) {
-            report_unanswered(&mut history, request);
+            report_unanswered(&mut log, request);
         }
         if conn.o_receiver.is_empty() && conn.write_buf.is_empty() {
             continue;
@@ -597,7 +596,7 @@ mod tests {
     fn wire_app(connection: SilkroadConnection) -> (App, Entity) {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .init_resource::<ChatHistory>()
+            .init_resource::<SystemMessageLog>()
             .add_message::<Packet>()
             .add_systems(PreUpdate, receive_packets)
             .add_systems(PostUpdate, send_packets);
@@ -647,9 +646,9 @@ mod tests {
         frame
     }
 
-    fn chat_lines(app: &App) -> Vec<String> {
+    fn told(app: &App) -> Vec<String> {
         app.world()
-            .resource::<ChatHistory>()
+            .resource::<SystemMessageLog>()
             .iter()
             .map(|line| line.text.clone())
             .collect()
@@ -816,12 +815,12 @@ mod tests {
             queue(app.world_mut(), [request, 0x7034]);
             step(&mut app, Duration::from_millis(1900));
             assert_eq!(next_opcodes(&mut peer, 1), [0x7034]);
-            assert!(chat_lines(&app).is_empty(), "{:?}", chat_lines(&app));
+            assert!(told(&app).is_empty(), "{:?}", told(&app));
 
             queue(app.world_mut(), [request, 0x7034]);
             step(&mut app, Duration::from_millis(200));
             assert_eq!(next_opcodes(&mut peer, 2), [request, 0x7034]);
-            assert_eq!(chat_lines(&app), [UNANSWERED_LINE], "{request:#06X}");
+            assert_eq!(told(&app), [UNANSWERED_LINE], "{request:#06X}");
         }
     }
 

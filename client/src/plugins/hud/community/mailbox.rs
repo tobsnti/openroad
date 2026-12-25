@@ -7,9 +7,9 @@
 //! **Two stated deviations (ADR 0009).** The original asks for the list once and
 //! puts a letter that 0x3B07 brings behind it. Here such a letter only makes the
 //! list out of date, and the page asks again: whether an answer on its way has
-//! the letter already cannot be told. And the chat tells of the letters that wait
-//! at the login. The original does so in a notice over the world, which here
-//! could run out behind the loading screen.
+//! the letter already cannot be told. And the system messages tell of the letters
+//! that wait at the login. The original does so in a notice over the world, which
+//! here could run out behind the loading screen.
 
 use bevy::prelude::*;
 
@@ -21,10 +21,10 @@ use packets::agent::letter::{
 
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::community::letter_alarm::LetterAlarm;
 use crate::plugins::hud::community::letter_sub::LetterSubRoot;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState, LetterSubWindow};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::textdata::ClientUiStrings;
 
@@ -100,7 +100,7 @@ pub fn on_letter_news(
     state: Res<CommunityState>,
     ui_strings: Res<ClientUiStrings>,
     mut letters: ResMut<Letters>,
-    mut history: ResMut<ChatHistory>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for msg in reader.read() {
         match msg {
@@ -110,8 +110,7 @@ pub fn on_letter_news(
             }
             FriendUpdate::UnreadLetters { .. } => {
                 let key = "UIIT_MSG_LETTERERR_UNKNOWNLETTER";
-                let text = ui_strings.get_or(key, "You have a new message.");
-                history.push(ChatLine::system(text));
+                log.tell(ui_strings.get_or(key, "You have a new message."));
             }
             _ => {}
         }
@@ -253,7 +252,7 @@ mod tests {
         let (connection, _peer) = SilkroadConnection::loopback();
         let mut app = App::new();
         app.init_resource::<ClientUiStrings>()
-            .init_resource::<ChatHistory>()
+            .init_resource::<SystemMessageLog>()
             .init_resource::<CommunityState>()
             .init_resource::<Letters>()
             .add_message::<FriendUpdate>()
@@ -294,12 +293,11 @@ mod tests {
         assert!(frame(&mut app, false, true, Some(letter())).is_empty());
         assert!(app.world().resource::<Letters>().unseen);
         assert_eq!(frame(&mut app, true, false, None), request);
-        assert_eq!(app.world().resource::<ChatHistory>().iter().count(), 0);
 
         let waiting = FriendUpdate::UnreadLetters { count: 2 };
         assert!(frame(&mut app, false, true, Some(waiting)).is_empty());
-        let history = app.world().resource::<ChatHistory>();
-        let lines: Vec<_> = history.iter().map(|line| line.text.as_str()).collect();
+        let log = app.world().resource::<SystemMessageLog>();
+        let lines: Vec<_> = log.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(lines, ["You have a new message."]);
     }
 
