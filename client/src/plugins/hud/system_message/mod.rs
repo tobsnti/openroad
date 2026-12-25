@@ -1,6 +1,8 @@
 //! The system messages (`CIFSystemMessage`, id 68): `model` owns the log, the message classes and
-//! the printf-template formatter, `ui` the window at the lower right.
+//! the printf-template formatter, `lines` composes what is told, `ui` is the window at the lower
+//! right. Whoever applies a packet pushes its line.
 
+pub mod lines;
 pub mod model;
 pub mod ui;
 
