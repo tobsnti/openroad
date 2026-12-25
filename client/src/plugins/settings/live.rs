@@ -93,8 +93,8 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                decide an init_resource in NetworkCorePlugin::build \
                (net/plugin.rs:52-69) — none of the three can be undone in a \
                built App. live: `item_use_enabled` is read from \
-               Res<ClientConfig> in the cast system \
-               (hud/underbar/cast.rs:140), so it follows a change on the next \
+               Res<ClientConfig> in dispatch_item_use \
+               (hud/underbar/cast.rs), so it follows a change on the next \
                use, and `gateway_address` is read per connect attempt in \
                net::gateway::systems::init_gateway_service (:41), so an edit \
                lands on the next connect — nothing reconnects mid-session, \
