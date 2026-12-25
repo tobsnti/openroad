@@ -11,3 +11,6 @@ license.workspace = true
 
 [dependencies]
 bevy = { workspace = true }
+sro_layout = { path = "../sro_layout" }
+sro_textdata = { path = "../sro_textdata" }
+thiserror = { workspace = true }

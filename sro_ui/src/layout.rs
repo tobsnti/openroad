@@ -46,13 +46,13 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, LayoutNode};
-use sro_ui::node::{abs_node, text_px};
-use sro_ui::strings::UiStrings;
 
-use crate::assets::resinfo::interface_text::{
-    Element, InterfaceText, InterfaceTextAsset, Properties, Section, Value,
-};
+use crate::loader::InterfaceTextAsset;
+use crate::node::{abs_node, text_px};
+use crate::properties::Properties;
+use crate::strings::UiStrings;
 
 /// Registers the layout cache and the systems that finish art-size-dependent
 /// controls (atlas cut-outs and frames) once their images have loaded.

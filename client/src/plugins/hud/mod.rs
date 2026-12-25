@@ -51,7 +51,7 @@ pub mod guild_storage;
 pub mod hitcount;
 pub mod inventory;
 pub mod item_mall;
-pub mod layout;
+pub use sro_ui::layout;
 pub mod magic_state_board;
 pub mod main_popup;
 pub mod minimap;
