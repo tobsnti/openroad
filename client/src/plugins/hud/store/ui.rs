@@ -31,12 +31,13 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::InventoryOperationRequest;
-use packets::Packet;
+use packets::agent::prelude::{
+    CloseTalkRequest, InventoryOperationRequest, StoreBuyRequest, StoreSellRequest,
+};
 
 use crate::assets::textdata::shops::ShopCurrency;
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -44,7 +45,6 @@ use crate::plugins::hud::store::model::{
     BuybackEntry, PendingStoreOp, StoreHoveredGood, StoreOp, StoreState, BUYBACK_TRAY_DEPTH,
 };
 use crate::plugins::hud::window_positions::PersistedWindow;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
@@ -336,14 +336,14 @@ struct BuybackSlotArt {
     count: Option<String>,
 }
 
-/// The art for the five repurchase slots. An empty tray entry stays `None`,
-/// so an untouched tray leaves the frame bare.
+/// The art for the five repurchase slots. A slot past the end of the tray stays
+/// `None`, so an untouched tray leaves the frame bare.
 fn buyback_tray_art(
-    tray: &[Option<BuybackEntry>; BUYBACK_TRAY_DEPTH],
+    tray: &[BuybackEntry],
     item_data: &ClientItemData,
 ) -> [Option<BuybackSlotArt>; BUYBACK_TRAY_DEPTH] {
     std::array::from_fn(|index| {
-        let entry = tray[index]?;
+        let entry = tray.get(index)?;
         Some(BuybackSlotArt {
             icon: item_data
                 .get(&(entry.ref_id as i32))
@@ -735,12 +735,9 @@ pub fn sync_store_window(
         // The repurchase ("buy back") strip: the redeem frame, its label and
         // the five tray slots, filled from the session tray.
         //
-        // The sell ack carries the tray index the sold item landed in
-        // (`sold_buyback` in `packets/src/agent/inventory.rs`) and
-        // `model::record_buyback` mirrors it, so the tray is real data, not an
-        // invention. A slot shows but does not click: no client->server
-        // request for a repurchase is known, and guessing one would send a
-        // body the original never sends.
+        // `model::record_buyback` keeps the tray as the server keeps its list,
+        // so it is real data, not an invention. A slot shows but does not click
+        // yet; the request for it is `StoreBuyBackRequest` (0x7168).
         content.spawn((
             abs_node(BUYBACK_REDEEM_RECT, s),
             ImageNode {
@@ -1021,7 +1018,7 @@ fn on_repair_confirm_button(
     activate: On<Activate>,
     buttons: Query<&RepairConfirmButton>,
     state: Res<crate::plugins::hud::store::model::StoreState>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut confirm: ResMut<crate::plugins::hud::store::model::RepairConfirm>,
     mut pending: ResMut<crate::plugins::hud::store::model::PendingRepair>,
 ) {
@@ -1047,14 +1044,9 @@ fn on_repair_confirm_button(
             npc_unique_id: session.npc_id,
         },
     };
-    let Ok(conn) = conn.single() else {
-        warn!("store: no agent connection, dropping repair request");
-        return;
-    };
-    pending.0 = Some(prompt.op);
     info!("store: sending {:?} (experimental 0x703E v2)", request);
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send ItemRepairRequest: {}", e.0);
+    if out.send(request) {
+        pending.0 = Some(prompt.op);
     }
 }
 
@@ -1064,12 +1056,14 @@ fn on_repair_confirm_button(
 /// leave the client showing a conversation the server has ended).
 fn on_close_button(
     _: On<Activate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut state: ResMut<StoreState>,
     mut dialog: ResMut<crate::plugins::hud::npc_dialog::model::NpcDialogState>,
 ) {
     if let Some(session) = state.session.take() {
-        crate::plugins::hud::npc_dialog::model::send_close_to(&conn, session.npc_id);
+        out.send(CloseTalkRequest {
+            unique_id: session.npc_id,
+        });
     }
     *dialog = crate::plugins::hud::npc_dialog::model::NpcDialogState::Closed;
 }
@@ -1654,7 +1648,7 @@ pub fn sync_quantity_modal(
 fn on_modal_button(
     activate: On<Activate>,
     buttons: Query<&ModalButton>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     amount: Res<ModalAmount>,
     mut inputs: Query<&mut EditableText, With<ModalAmountInput>>,
     mut modal: ResMut<QuantityModal>,
@@ -1694,33 +1688,27 @@ fn on_modal_button(
                     slot: prompt.slot,
                     quantity,
                 });
-                InventoryOperationRequest::Sell {
+                InventoryOperationRequest::Sell(StoreSellRequest {
                     slot: prompt.slot,
                     quantity,
                     npc_unique_id: prompt.npc_id,
-                }
+                })
             } else {
                 pending.0 = Some(StoreOp::Buy {
                     ref_id: prompt.ref_id,
                     opt_level: prompt.opt_level,
                     quantity,
                 });
-                InventoryOperationRequest::Buy {
+                InventoryOperationRequest::Buy(StoreBuyRequest {
                     tab: prompt.tab,
                     slot: prompt.slot,
                     quantity,
                     npc_unique_id: prompt.npc_id,
-                }
+                })
             };
             modal.prompt = None;
-            let Ok(conn) = conn.single() else {
-                warn!("store: no agent connection, dropping store request");
-                return;
-            };
             info!("store: sending {:?}", request);
-            if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-                error!("network: failed to send store request: {}", e.0);
-            }
+            out.send(request);
         }
     }
 }
@@ -1879,22 +1867,25 @@ mod test {
     /// single item.
     #[test]
     fn buyback_tray_art_fills_only_the_occupied_slots() {
-        use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
+        use crate::assets::textdata::itemdata::ItemData;
         use std::collections::HashMap;
 
-        let mut fields = vec![String::new(); 161];
+        let mut fields = vec![String::from("0"); 161];
         fields[54] = String::from("item\\china\\weapon\\icon_spear.ddj");
-        let item_data =
-            ClientItemData::from_data(ItemData(HashMap::from([(7, ItemDataRow(fields))])));
-        let mut tray = [None; BUYBACK_TRAY_DEPTH];
-        tray[0] = Some(BuybackEntry {
-            ref_id: 7,
-            quantity: 1,
-        });
-        tray[3] = Some(BuybackEntry {
-            ref_id: 9,
-            quantity: 12,
-        });
+        let item_data = ClientItemData::from_data(ItemData(HashMap::from([(
+            7,
+            crate::assets::textdata::test_row(fields),
+        )])));
+        let tray = [
+            BuybackEntry {
+                ref_id: 7,
+                quantity: 1,
+            },
+            BuybackEntry {
+                ref_id: 9,
+                quantity: 12,
+            },
+        ];
 
         let art = buyback_tray_art(&tray, &item_data);
         assert_eq!(
@@ -1906,16 +1897,14 @@ mod test {
                 count: None,
             })
         );
-        assert_eq!(art[1], None);
-        assert_eq!(art[2], None);
         // ref id 9 is not in itemdata: occupied, but no picture
         assert_eq!(
-            art[3],
+            art[1],
             Some(BuybackSlotArt {
                 icon: None,
                 count: Some(String::from("12")),
             })
         );
-        assert_eq!(art[4], None);
+        assert_eq!(art[2..], [None, None, None]);
     }
 }

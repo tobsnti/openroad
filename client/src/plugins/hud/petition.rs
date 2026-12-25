@@ -57,14 +57,13 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::exchange::ExchangeCanceled;
 use packets::agent::ingame::{
-    GameInvite, InvitePetition, InviteResponse, PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED,
-    PETITION_ACADEMY, PETITION_EXCHANGE, PETITION_GUILD, PETITION_PARTY_CREATION,
-    PETITION_PARTY_INVITATION, PETITION_RESURRECTION, PETITION_UNION,
+    InvitePetition, InviteResponse, PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED, PETITION_ACADEMY,
+    PETITION_EXCHANGE, PETITION_GUILD, PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
+    PETITION_RESURRECTION, PETITION_UNION,
 };
-use packets::Packet;
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
@@ -72,7 +71,6 @@ use crate::plugins::hud::modal_dialog::{
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::unavailable::Unavailable;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::{DisplayName, NetworkEntities};
 use crate::plugins::options_game::toggle_on;
 use crate::plugins::settings::options::GameOptions;
@@ -204,7 +202,7 @@ pub fn refusal_option(petition: u8) -> Option<u16> {
 /// code runs, so the asker gets an immediate no instead of a server timeout.
 /// The check sits directly behind the type dispatch, ahead of every state
 /// test — it applies unconditionally, at reception.
-pub fn auto_refusal(petition: u8, options: &GameOptions) -> Option<GameInvite> {
+pub fn auto_refusal(petition: u8, options: &GameOptions) -> Option<InviteResponse> {
     let id = refusal_option(petition)?;
     if toggle_on(options, id) {
         return None;
@@ -231,19 +229,15 @@ fn auto_refused_notice(petition: u8) -> &'static str {
 /// the answer correlates by session, so the box must
 /// describe whatever the server currently considers pending — and the newest
 /// arrival is the only candidate for that. Never two boxes.
-pub fn on_game_invite(
-    mut reader: MessageReader<GameInvite>,
+pub fn on_petition(
+    mut reader: MessageReader<InvitePetition>,
     mut pending: ResMut<PendingPetition>,
     mut history: ResMut<ChatHistory>,
     options: Res<GameOptions>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut unavailable: MessageWriter<Unavailable>,
 ) {
-    for invite in reader.read() {
-        let GameInvite::Petition(petition) = invite else {
-            // The C->S half never arrives; decoding always yields Petition.
-            continue;
-        };
+    for petition in reader.read() {
         info!(
             "petition: 0x3080 type={} uid={} setup={:?}",
             petition.petition, petition.unique_id, petition.setup
@@ -255,14 +249,7 @@ pub fn on_game_invite(
                 "petition: refusing type {} by setting ({:?})",
                 petition.petition, response
             );
-            match conn.single() {
-                Ok(conn) => {
-                    if let Err(e) = conn.get_sender().send(Packet::from(response).into()) {
-                        error!("network: failed to send the automatic refusal: {}", e.0);
-                    }
-                }
-                Err(_) => warn!("petition: no agent connection, dropping the automatic refusal"),
-            }
+            out.send(response);
             history.push(ChatLine::system(auto_refused_notice(petition.petition)));
             continue;
         }
@@ -511,7 +498,7 @@ fn message_rect(index: usize) -> (f32, f32, f32, f32) {
 fn on_petition_answer(
     activate: On<Activate>,
     answers: Query<&PetitionAnswer>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut pending: ResMut<PendingPetition>,
 ) {
     let Ok(answer) = answers.get(activate.entity) else {
@@ -521,28 +508,22 @@ fn on_petition_answer(
         return;
     };
     let response = petition_response(petition.petition, *answer == PetitionAnswer::Accept);
-    let Ok(conn) = conn.single() else {
-        warn!("petition: no agent connection, dropping the answer");
-        return;
-    };
     info!(
         "petition: answering type {} with {:?}",
         petition.petition, response
     );
-    if let Err(e) = conn.get_sender().send(Packet::from(response).into()) {
-        error!("network: failed to send petition response: {}", e.0);
-    }
+    out.send(response);
 }
 
 /// Accept is `01 01` for every arm; decline branches on the arm, and each
 /// party arm declines with its own code.
-pub fn petition_response(petition: u8, accept: bool) -> GameInvite {
-    GameInvite::Response(match (accept, petition) {
-        (true, _) => InviteResponse::Accept,
-        (false, PETITION_PARTY_CREATION) => InviteResponse::DeclineParty(PARTY_CREATION_REFUSED),
-        (false, PETITION_PARTY_INVITATION) => InviteResponse::DeclineParty(PARTY_JOIN_REFUSED),
-        (false, _) => InviteResponse::Decline,
-    })
+pub fn petition_response(petition: u8, accept: bool) -> InviteResponse {
+    match (accept, petition) {
+        (true, _) => InviteResponse::ACCEPT,
+        (false, PETITION_PARTY_CREATION) => InviteResponse::decline_party(PARTY_CREATION_REFUSED),
+        (false, PETITION_PARTY_INVITATION) => InviteResponse::decline_party(PARTY_JOIN_REFUSED),
+        (false, _) => InviteResponse::DECLINE,
+    }
 }
 
 /// 0x3088 calls a trade off for both parties, also one still waiting in the
@@ -586,11 +567,7 @@ impl Plugin for PetitionPlugin {
             .add_systems(OnExit(SceneState::GameWorld), cleanup_petitions)
             .add_systems(
                 Update,
-                (
-                    on_game_invite,
-                    close_exchange_petition,
-                    sync_petition_dialog,
-                )
+                (on_petition, close_exchange_petition, sync_petition_dialog)
                     .chain()
                     .run_if(in_state(SceneState::GameWorld)),
             );
@@ -657,8 +634,8 @@ mod test {
     /// avoid. Accept is `01 01` everywhere.
     #[test]
     fn decline_encodes_per_arm_and_accept_does_not() {
-        let bytes = |invite: GameInvite| {
-            let (opcode, body) = Packet::from(invite).into_serialize();
+        let bytes = |response: InviteResponse| {
+            let (opcode, body) = Packet::from(response).into_serialize();
             (opcode, body.to_vec())
         };
         assert_eq!(
@@ -706,11 +683,10 @@ mod test {
             app.insert_resource(options)
                 .init_resource::<PendingPetition>()
                 .init_resource::<ChatHistory>()
-                .add_message::<GameInvite>()
+                .add_message::<InvitePetition>()
                 .add_message::<Unavailable>()
-                .add_systems(Update, on_game_invite);
-            app.world_mut()
-                .write_message(GameInvite::Petition(petition(kind, Some(0))));
+                .add_systems(Update, on_petition);
+            app.world_mut().write_message(petition(kind, Some(0)));
             app.update();
             let world = app.world();
             (
@@ -751,7 +727,7 @@ mod test {
             o.gameplay.toggles.insert(id, false);
             o
         };
-        let bytes = |invite: GameInvite| Packet::from(invite).into_serialize().1.to_vec();
+        let bytes = |response: InviteResponse| Packet::from(response).into_serialize().1.to_vec();
 
         assert_eq!(
             auto_refusal(PETITION_PARTY_CREATION, &off(2002)).map(bytes),
@@ -883,7 +859,7 @@ mod test {
         .init_resource::<ChatHistory>()
         .init_resource::<ClientUiStrings>()
         .init_resource::<NetworkEntities>()
-        // `on_game_invite` consults the gameplay toggles to decide whether an
+        // `on_petition` consults the gameplay toggles to decide whether an
         // arm is auto-refused; shipped defaults refuse nothing.
         .init_resource::<GameOptions>()
         .insert_resource(FontAssets {
@@ -892,17 +868,12 @@ mod test {
             three: Handle::default(),
             nine: Handle::default(),
         })
-        .add_message::<GameInvite>()
+        .add_message::<InvitePetition>()
         .add_message::<ExchangeCanceled>()
         .add_message::<Unavailable>()
         .add_systems(
             Update,
-            (
-                on_game_invite,
-                close_exchange_petition,
-                sync_petition_dialog,
-            )
-                .chain(),
+            (on_petition, close_exchange_petition, sync_petition_dialog).chain(),
         );
         app.world_mut().spawn(Camera2d);
         app
@@ -924,7 +895,7 @@ mod test {
         let mut app = petition_app();
 
         app.world_mut()
-            .write_message(GameInvite::Petition(petition(PETITION_RESURRECTION, None)));
+            .write_message(petition(PETITION_RESURRECTION, None));
         app.update();
 
         assert_eq!(open_dialogs(&mut app), 1, "no box opened");
@@ -966,7 +937,7 @@ mod test {
     fn a_called_off_trade_closes_its_waiting_petition() {
         let mut app = petition_app();
         app.world_mut()
-            .write_message(GameInvite::Petition(petition(PETITION_EXCHANGE, None)));
+            .write_message(petition(PETITION_EXCHANGE, None));
         app.update();
         assert_eq!(open_dialogs(&mut app), 1, "no box opened");
 
@@ -976,10 +947,8 @@ mod test {
         assert!(app.world().resource::<PendingPetition>().0.is_none());
         assert_eq!(open_dialogs(&mut app), 0, "the box outlived the trade");
 
-        app.world_mut().write_message(GameInvite::Petition(petition(
-            PETITION_PARTY_INVITATION,
-            Some(0),
-        )));
+        app.world_mut()
+            .write_message(petition(PETITION_PARTY_INVITATION, Some(0)));
         app.update();
         app.world_mut()
             .write_message(ExchangeCanceled { code: Some(0x1826) });

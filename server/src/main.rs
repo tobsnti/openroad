@@ -1,10 +1,14 @@
 //! The server as the test bench starts it (studio bench contract v1): no
 //! arguments; the start world, the event file and the admin socket come from
-//! the environment, and nothing outlives the process. A setting it cannot use
-//! ends it with a message naming the setting, not with a panic.
+//! the environment. A setting it cannot use ends it with a message naming the
+//! setting, not with a panic.
 //!
+//! - `DATABASE_URL`: the PostgreSQL database that keeps the accounts
+//!   (`docs/server-database.md`). Unset, they are in memory and nothing
+//!   outlives the process, as the bench wants it; the log warns of it.
 //! - `BENCH_FIXTURE`: the start world. Each `konto<suffix>` (`konto`,
-//!   `konto_b`) becomes an account with `charakter<suffix>` as its character.
+//!   `konto_b`) becomes an account with `charakter<suffix>` as its character,
+//!   unless the database has an account of that name: that one stays as it is.
 //!   As the fixture's own rule says, a suffixed entry names only what differs:
 //!   it is laid over its unsuffixed one. A character wears the items its
 //!   `ausruestung` and `avatar` name by itemdata code name. Each of the
@@ -33,6 +37,7 @@
 //!   of a group carries, so that a small world sends a group over several
 //!   (the contract's test knob); unset, a group is split only past one frame.
 
+use std::env::VarError;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -46,18 +51,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
+use server::pg_store::{self, PgStore};
 use server::refdata::RefData;
 use server::runtime::{
-    self, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE,
+    self, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE, PER_ADDRESS,
 };
 use server::store::{
-    Character, Item, MemoryStore, Position, Storage, Store, BAG_START, STORAGE_SIZE,
+    seed_account, Character, Item, MemoryStore, Position, Storage, Store, BAG_START, STORAGE_SIZE,
 };
-use server::teleport;
 use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
 
 fn main() -> ExitCode {
+    runtime::end_on_panic();
     eprintln!("server build: commit {}", env!("OPENROAD_BUILD_COMMIT"));
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -74,11 +80,15 @@ fn run() -> Result<(), String> {
     let fixture: Value =
         serde_json::from_str(&fixture).map_err(|e| format!("BENCH_FIXTURE {path}: {e}"))?;
     let textdata = var("OPENROAD_TEXTDATA_DIR")?;
-    let refdata = RefData::load(Path::new(&textdata))
+    let mut refdata = RefData::load(Path::new(&textdata))
         .map_err(|e| format!("OPENROAD_TEXTDATA_DIR {textdata}: {e}"))?;
+    if let Ok(ids) = std::env::var("OPENROAD_ORIGINAL") {
+        let chosen = refdata.switches.choose_original(&ids);
+        chosen.map_err(|e| format!("OPENROAD_ORIGINAL: {e}"))?;
+    }
     let start = start_position(&var("BENCH_START_POS")?)?;
-    let store = accounts(&fixture, start, &refdata)?;
-    let store: Arc<dyn Store + Send + Sync> = Arc::new(store);
+    let store = store()?;
+    add_accounts(&*store, &fixture, start, &refdata)?;
     let events = var("BENCH_EVENTS")?;
     let events = OpenOptions::new()
         .create(true)
@@ -95,8 +105,9 @@ fn run() -> Result<(), String> {
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
         agent_idle: AGENT_IDLE,
+        per_address: PER_ADDRESS,
     };
-    let mut world = World::seeded(store.clone(), refdata, world_seed()?);
+    let mut world = World::seeded(store, refdata, world_seed()?);
     if let Some(bytes) = group_part()? {
         world.limit_group_parts(bytes);
     }
@@ -116,7 +127,6 @@ fn run() -> Result<(), String> {
     let running = runtime::start(
         config,
         world,
-        store,
         move |world, event| reporter.report(world, event),
         move |notice| notices.notice(&notice),
     )
@@ -139,13 +149,38 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// Every `konto<suffix>` of the fixture with its `charakter<suffix>` and its
-/// `lager<suffix>`.
-fn accounts(fixture: &Value, start: Position, refdata: &RefData) -> Result<MemoryStore, String> {
+/// What keeps the accounts, as `DATABASE_URL` has it. The log says which it is,
+/// and never the password.
+fn store() -> Result<Arc<dyn Store + Send + Sync>, String> {
+    let url = match std::env::var("DATABASE_URL") {
+        Ok(url) => url,
+        Err(VarError::NotPresent) => {
+            eprintln!("WARNING: ephemeral: accounts are kept in memory and nothing outlives this process (DATABASE_URL is not set)");
+            return Ok(Arc::new(MemoryStore::default()));
+        }
+        Err(VarError::NotUnicode(_)) => return Err("DATABASE_URL is not text".to_owned()),
+    };
+    // The reason could quote the URL, and with it the password.
+    let config = url.parse();
+    let config = config.map_err(|_| "DATABASE_URL is no PostgreSQL connection string")?;
+    let place = pg_store::place(&config);
+    let store = PgStore::open(&config, &server::migrations());
+    let store = store.map_err(|why| format!("DATABASE_URL: {place}: {why}"))?;
+    eprintln!("store: PostgreSQL, {place}");
+    Ok(Arc::new(store))
+}
+
+/// Gives `store` every `konto<suffix>` of the fixture with its
+/// `charakter<suffix>` and its `lager<suffix>`.
+fn add_accounts(
+    store: &dyn Store,
+    fixture: &Value,
+    start: Position,
+    refdata: &RefData,
+) -> Result<(), String> {
     let entries = fixture
         .as_object()
         .ok_or("BENCH_FIXTURE is not a JSON object")?;
-    let mut store = MemoryStore::default();
     for key in entries.keys().filter(|key| key.starts_with("konto")) {
         let suffix = &key["konto".len()..];
         let account = laid_over(entries, "konto", key)?;
@@ -153,10 +188,13 @@ fn accounts(fixture: &Value, start: Position, refdata: &RefData) -> Result<Memor
         let entry = laid_over(entries, "charakter", &name)?;
         let character = character(&entry, &name, start, refdata)?;
         let user = text(&account, key, "name")?;
-        let id = store.add_account(user, text(&account, key, "passwort")?, vec![character]);
-        store.set_storage(id, storage(entries, suffix, refdata)?);
+        let password = text(&account, key, "passwort")?;
+        let storage = storage(entries, suffix, refdata)?;
+        if seed_account(store, user, password, &[character], storage)?.is_none() {
+            eprintln!("BENCH_FIXTURE {key}: the account {user} exists and stays as it is");
+        }
     }
-    Ok(store)
+    Ok(())
 }
 
 /// The entry `key` laid over the entry `base`, field by field.
@@ -192,7 +230,7 @@ fn answer(command: &str, running: &Running) -> Value {
         }
         Some("npcs") => {
             let npcs = running.query(|world| {
-                let row = |(uid, n): (u32, &server::npc::Npc)| {
+                let row = |(uid, n): (u32, &server::placed::Npc)| {
                     let at = n.position;
                     json!({"uid": uid, "ref": n.ref_id, "region": at.region, "x": at.x,
                         "y": at.y, "z": at.z})
@@ -214,7 +252,7 @@ fn answer(command: &str, running: &Running) -> Value {
         }
         Some("loot") => {
             let drops = running.query(|world| {
-                let row = |(uid, item): (u32, &server::ground::GroundItem)| {
+                let row = |(uid, item): (u32, &server::placed::GroundItem)| {
                     let at = item.position;
                     json!({"uid": uid, "from": item.dropper, "region": at.region, "x": at.x,
                         "y": at.y, "z": at.z})
@@ -242,7 +280,7 @@ fn answer(command: &str, running: &Running) -> Value {
             let Some((uid, at)) = parsed else {
                 return json!({"ok": false, "error": "usage: teleport <uid> <region> <x> <y> <z>"});
             };
-            match running.act(move |world| server::teleport::start(world, uid, at)) {
+            match running.act(move |world| server::start_teleport(world, uid, at)) {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "no such player in the game"}),
             }
@@ -252,7 +290,7 @@ fn answer(command: &str, running: &Running) -> Value {
             let (Some(Ok(uid)), None) = (args.next(), args.next()) else {
                 return json!({"ok": false, "error": "usage: kill <uid>"});
             };
-            match running.act(move |world| server::death::kill(world, uid)) {
+            match running.act(move |world| server::kill(world, uid)) {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "no such living player in the game"}),
             }
@@ -263,7 +301,7 @@ fn answer(command: &str, running: &Running) -> Value {
             else {
                 return json!({"ok": false, "error": "usage: grant-exp <uid> <exp>"});
             };
-            match running.act(move |world| server::progress::grant(world, uid, exp)) {
+            match running.act(move |world| server::grant_exp(world, uid, exp)) {
                 Some(Some((leveled_up, level))) => {
                     json!({"ok": true, "leveled_up": leveled_up, "level": level})
                 }
@@ -328,6 +366,7 @@ impl Events {
                     Reason::UnknownOpcode => "unknown_opcode",
                     Reason::DecodeError => "decode_error",
                     Reason::NotHandled => "not_handled",
+                    Reason::Forbidden => "forbidden",
                 };
                 let op = format!("0x{opcode:04X}");
                 self.write(
@@ -337,6 +376,17 @@ impl Events {
             }
             Event::UnknownItem { ref_id, .. } => {
                 eprintln!("item {ref_id}: no itemdata row, so its owner's client is not sent it");
+            }
+            Event::Unwritable {
+                session,
+                section,
+                ref items,
+            } => {
+                eprintln!(
+                    "session {}: its {section} cannot be written, items that do not fit their \
+                     class: {items:?}",
+                    session.0
+                );
             }
             _ => {}
         }
@@ -414,15 +464,16 @@ fn character(
     refdata: &RefData,
 ) -> Result<Character, String> {
     let level = number(c, key, "level")?;
+    let new = Character::new(
+        text(c, key, "name")?,
+        number(c, key, "ref")?,
+        0x22,
+        position,
+    );
     Ok(Character {
-        id: 0,
-        name: text(c, key, "name")?.to_owned(),
-        ref_id: number(c, key, "ref")?,
-        scale: 0x22,
         level,
         max_level: level,
         exp: number(c, key, "exp")?,
-        skill_exp: 0,
         gold: number(c, key, "gold")?,
         skill_points: match c.get("sp") {
             Some(_) => number(c, key, "sp")?,
@@ -433,16 +484,11 @@ fn character(
         stat_points: number(c, key, "statuspunkte")?,
         hp: number(c, key, "hp")?,
         mp: number(c, key, "mp")?,
-        inventory_size: 109,
         masteries: masteries(c, key)?,
-        skills: Vec::new(),
-        position,
-        return_point: teleport::FIRST_RETURN_POINT,
-        returned_from: None,
-        died_at: None,
         equipment: worn(c, key, "ausruestung", refdata, 0..=7)?,
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,
+        ..new
     })
 }
 
@@ -492,11 +538,7 @@ fn bag(c: &Value, key: &str, refdata: &RefData) -> Result<Vec<Item>, String> {
                 "BENCH_FIXTURE {at}.fach {index} is no free bag slot"
             ))?;
         let (ref_id, count) = held(entry, &at, refdata, false)?;
-        bag.push(Item {
-            slot,
-            ref_id,
-            count,
-        });
+        bag.push(Item::new(slot, ref_id, count));
     }
     Ok(bag)
 }
@@ -533,11 +575,7 @@ fn storage(
             ));
         }
         let (ref_id, count) = held(item, &at, refdata, true)?;
-        items.push(Item {
-            slot,
-            ref_id,
-            count,
-        });
+        items.push(Item::new(slot, ref_id, count));
     }
     let gold = number(entry, &key, "gold")?;
     Ok(Storage { gold, items })
@@ -547,7 +585,7 @@ fn storage(
 /// stack, its count (`anzahl`, 1 to the item's MaxStack). Where `equipment` is
 /// allowed, an item with a plus (`plus`, only 0 is kept) counts one. Only
 /// plain stacks are taken, not the stones and cards whose records carry more
-/// than a count (see `join::held_item`); anything else ends the server.
+/// than a count (`server/src/held.rs`); anything else ends the server.
 fn held(entry: &Value, at: &str, refdata: &RefData, equipment: bool) -> Result<(u32, u16), String> {
     let ref_id: u32 = number(entry, at, "ref")?;
     match refdata.items().item_class(ref_id) {
@@ -590,18 +628,18 @@ fn worn(
     field: &str,
     refdata: &RefData,
     slots: RangeInclusive<u8>,
-) -> Result<Vec<(u8, u32)>, String> {
+) -> Result<Vec<Item>, String> {
     let Some(list) = c.get(field) else {
         return Ok(Vec::new());
     };
     let list = list
         .as_array()
         .ok_or(format!("BENCH_FIXTURE {key}.{field} is not a list"))?;
-    let mut worn: Vec<(u8, u32)> = Vec::new();
+    let mut worn: Vec<Item> = Vec::new();
     for (i, entry) in list.iter().enumerate() {
         let at = format!("{key}.{field}[{i}]");
         let slot: u8 = number(entry, &at, "platz")?;
-        if !slots.contains(&slot) || worn.iter().any(|(taken, _)| *taken == slot) {
+        if !slots.contains(&slot) || worn.iter().any(|taken| taken.slot == slot) {
             return Err(format!(
                 "BENCH_FIXTURE {at}.platz {slot} is no free slot of {slots:?}"
             ));
@@ -615,7 +653,7 @@ fn worn(
                 "BENCH_FIXTURE {at}.codename {code} is no equipment"
             ));
         }
-        worn.push((slot, ref_id));
+        worn.push(Item::one(slot, ref_id));
     }
     Ok(worn)
 }
@@ -746,7 +784,7 @@ mod tests {
     /// sword, in the columns the reader takes.
     fn potion_and_sword() -> RefData {
         let row = |id: u32, code: &str, tid: [u32; 4], most: u32| {
-            let mut cols = vec![String::from("0"); 70];
+            let mut cols = vec![String::from("0"); 161];
             (cols[1], cols[2], cols[57]) = (id.to_string(), code.to_owned(), most.to_string());
             for (i, t) in tid.iter().enumerate() {
                 cols[9 + i] = t.to_string();
@@ -754,8 +792,12 @@ mod tests {
             cols.join("\t")
         };
         let mut refdata = RefData::default();
-        refdata.add_items(&row(4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], 1000));
-        refdata.add_items(&row(71, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2], 1));
+        refdata
+            .add_items(&row(4, "ITEM_ETC_HP_POTION_01", [3, 3, 1, 1], 1000))
+            .unwrap();
+        refdata
+            .add_items(&row(71, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2], 1))
+            .unwrap();
         refdata
     }
 
@@ -765,11 +807,7 @@ mod tests {
             { "fach": 0, "ref": 4, "anzahl": 50 },
             { "fach": 2, "ref": 4, "anzahl": 1000 }
         ] });
-        let stack = |slot, count| Item {
-            slot,
-            ref_id: 4,
-            count,
-        };
+        let stack = |slot, count| Item::new(slot, 4, count);
         let bag = bag(&c, "charakter", &potion_and_sword());
         assert_eq!(bag, Ok(vec![stack(13, 50), stack(15, 1000)]));
     }
@@ -781,11 +819,7 @@ mod tests {
             { "fach": 1, "ref": 71, "plus": 0 }
         ] } });
         let entries = entries.as_object().unwrap();
-        let item = |slot, ref_id| Item {
-            slot,
-            ref_id,
-            count: 1,
-        };
+        let item = |slot, ref_id| Item::new(slot, ref_id, 1);
         let expected = Storage {
             gold: 1234,
             items: vec![item(0, 4), item(1, 71)],

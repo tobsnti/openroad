@@ -27,11 +27,6 @@
 //! player could click expecting a transfer — the money button is simply not
 //! spawned yet, rather than spawned inert.
 //!
-//! One open question carried over from the wire slice: op 29
-//! (`GuildStorageToGuildStorage`) is modelled with an `amount`, op 1
-//! (`StorageToStorage`) without, and **neither has a captured frame**. A
-//! capture of one warehouse move settles both at once.
-//!
 //! Not persisted in `wndpos.dat`: the original's file has ten slots
 //! (`settings/window_positions.rs`, transcribed in file order) and none of
 //! them is the guild warehouse, so the window keeps a dragged position for
@@ -44,11 +39,10 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::InventoryOperationRequest;
-use packets::Packet;
+use packets::agent::prelude::{CloseTalkRequest, InventoryOperationRequest};
 
 use crate::assets::FontAssets;
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::guild_storage::model::GuildStorageState;
 use crate::plugins::hud::inventory::model::InventoryState;
@@ -56,8 +50,7 @@ use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
-use crate::plugins::hud::storage::ui::{GoldModal, GoldTarget};
-use crate::plugins::net::agent::AgentConnection;
+use crate::plugins::hud::storage::ui::{stack_at, GoldModal, GoldTarget};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
@@ -501,12 +494,14 @@ fn on_money_button(_: On<Activate>, mut modal: ResMut<GoldModal>) {
 /// (`docs/re/systems/guild-storage.md` §11/§15 S4).
 fn on_close_button(
     _: On<Activate>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     state: Res<GuildStorageState>,
     mut dialog: ResMut<crate::plugins::hud::npc_dialog::model::NpcDialogState>,
 ) {
     if let Some(session) = state.session.as_ref() {
-        crate::plugins::hud::npc_dialog::model::send_close_to(&conn, session.npc_id);
+        out.send(CloseTalkRequest {
+            unique_id: session.npc_id,
+        });
     }
     *dialog = crate::plugins::hud::npc_dialog::model::NpcDialogState::Closed;
 }
@@ -654,7 +649,7 @@ pub fn finish_guild_storage_carry(
     guild_cells: Query<(&GuildStorageSlotCell, &Hovered)>,
     inv_roots: Query<&Hovered, With<InventoryRoot>>,
     inventories: Query<&Inventory, With<Player>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut carry: ResMut<GuildStorageCarry>,
     mut commands: Commands,
 ) {
@@ -694,11 +689,8 @@ pub fn finish_guild_storage_carry(
             }
             None
         } else {
-            // Op 29 is the one guild op that carries a quantity. The amount is
-            // the source stack, the same value the personal warehouse feeds
-            // into op 1 — and the open question from the wire slice lives
-            // exactly here: op 1 is modelled without it, op 29 with it, and
-            // neither has a captured frame. A capture of this drop settles it.
+            // Op 29 is the one guild op that carries a quantity: the source
+            // stack, as the personal warehouse names it in op 1.
             Some(InventoryOperationRequest::GuildStorageToGuildStorage {
                 source,
                 target,
@@ -741,14 +733,8 @@ pub fn finish_guild_storage_carry(
     let Some(request) = request else {
         return;
     };
-    let Ok(conn) = conn.single() else {
-        warn!("guild storage: no agent connection, dropping request");
-        return;
-    };
     info!("guild storage: sending {:?}", request);
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send guild storage request: {}", e.0);
-    }
+    out.send(request);
 }
 
 /// Dropping a carried inventory item onto the guild window deposits it (op 30)
@@ -761,7 +747,7 @@ pub fn deposit_drop_on_guild_storage(
     state: Res<GuildStorageState>,
     guild_roots: Query<&Hovered, With<GuildStorageWindowRoot>>,
     guild_cells: Query<(&GuildStorageSlotCell, &Hovered)>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     ghosts: Query<Entity, With<DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
     mut commands: Commands,
@@ -803,23 +789,8 @@ pub fn deposit_drop_on_guild_storage(
         target,
         npc_unique_id: session.npc_id,
     };
-    let Ok(conn) = conn.single() else {
-        warn!("guild storage: no agent connection, dropping deposit");
-        return;
-    };
     info!("guild storage: sending {:?}", request);
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send guild storage deposit: {}", e.0);
-    }
-}
-
-/// The stack a whole-stack guild move reports. Equipment and pets are single
-/// records and report 1; only an expendable carries a count.
-fn stack_at(items: &Inventory, slot: u8) -> u16 {
-    match items.get(slot).map(|item| &item.data) {
-        Some(ItemTypeData::Expendable { stack_count, .. }) => *stack_count,
-        _ => 1,
-    }
+    out.send(request);
 }
 
 /// First empty guild slot, for a drop that named no cell.

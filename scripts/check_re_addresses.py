@@ -39,12 +39,13 @@ ROOT = Path(__file__).resolve().parent.parent
 # directory that is not listed has a ceiling of (0, 0, 0).
 CEILING = {
     "assets": (0, 1, 0),
-    "client": (16, 90, 4),
-    "docs": (161, 192, 16),
-    "packets": (0, 71, 0),
+    "client": (15, 83, 4),
+    "docs": (161, 192, 15),
+    "packets": (0, 68, 0),
     "scripts": (8, 24, 11),
+    "sro_formats": (0, 5, 0),
     "sro_macro": (0, 1, 0),
-    "sro_net": (0, 22, 0),
+    "sro_net": (0, 21, 0),
 }
 
 NAME = re.compile(r"(?:FUN|DAT|LAB|PTR)_[0-9a-fA-F]{6,8}")

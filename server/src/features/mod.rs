@@ -1,0 +1,90 @@
+//! What the server can do, one line for each module that registers something
+//! (ADR 0016). The world does not know this list: [`World::new`] is here and
+//! not with it.
+
+mod berserk;
+pub(crate) mod buff;
+mod chat;
+pub(crate) mod combat;
+mod consignment;
+mod exchange;
+mod guild;
+pub(crate) mod inventory;
+mod lobby;
+mod login;
+mod loot;
+mod monster;
+pub(crate) mod movement;
+mod npc;
+pub(crate) mod party;
+pub(crate) mod progress;
+mod stall;
+#[cfg(test)]
+pub(crate) mod testing;
+pub(crate) mod travel;
+
+use std::sync::Arc;
+
+use crate::persist::Migrations;
+use crate::refdata::RefData;
+use crate::registrar::Registrar;
+use crate::store::Store;
+use crate::world::World;
+use crate::{casting, question};
+
+fn register(r: &mut Registrar) {
+    berserk::register(r);
+    buff::register(r);
+    casting::register(r);
+    chat::register(r);
+    combat::register(r);
+    consignment::register(r);
+    exchange::register(r);
+    guild::register(r);
+    inventory::register(r);
+    lobby::register(r);
+    login::register(r);
+    loot::register(r);
+    monster::register(r);
+    movement::register(r);
+    npc::register(r);
+    party::register(r);
+    progress::register(r);
+    question::register(r);
+    stall::register(r);
+    travel::register(r);
+}
+
+/// What makes the modules' own tables, in the order the modules stand above.
+pub fn migrations() -> Vec<Migrations> {
+    let mut registrar = Registrar::default();
+    register(&mut registrar);
+    registrar.migrations()
+}
+
+impl World {
+    /// A world with everything the server can do.
+    pub fn new(store: Arc<dyn Store + Send + Sync>, refdata: RefData) -> World {
+        World::seeded(store, refdata, fastrand::u64(..))
+    }
+
+    /// [`World::new`] whose chance starts from `seed`, so that a run repeats.
+    pub fn seeded(store: Arc<dyn Store + Send + Sync>, refdata: RefData, seed: u64) -> World {
+        let mut registrar = Registrar::default();
+        register(&mut registrar);
+        World::with(registrar, store, refdata, seed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::MemoryStore;
+
+    /// Two modules that claim the same request, or two states of one type,
+    /// panic here before a server starts with them.
+    #[test]
+    fn every_module_registers_without_a_clash() {
+        World::new(Arc::new(MemoryStore::default()), RefData::default());
+    }
+}

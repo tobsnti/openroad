@@ -4,7 +4,7 @@
 Run: `python3 -m unittest discover -s scripts/re -p 'test_*.py'`
 
 The fixtures are trimmed excerpts of the two real shapes: a `Setup.Add` line
-from Settings.cs and a `#[repr(usize)]` enum from our textdata parsers.
+from Settings.cs and a `#[derive(Row)]` struct from `sro_textdata`.
 """
 
 import importlib.util
@@ -32,18 +32,18 @@ SELECT_STAR_FIXTURE = (
     'Query = "SELECT * FROM _RefSkill" });'
 )
 
-ENUM_FIXTURE = """
-#[repr(usize)]
-enum ChardataFields {
-    ID = 1,
-    CodeName,
-    // A comment mentioning Lvl(57) and MaxHP(59) must not be parsed.
-    TypeId1 = 9,
-    TypeId2,
-    TypeId3,
-    TypeId4,
-    Level = 57,
-    Gender = 58,
+ROW_FIXTURE = """
+#[derive(Debug, Clone, Row)]
+#[row(files = ["characterdata_5000.txt"], columns = 105, service)]
+pub struct CharacterDataRow {
+    id: u32,
+    code_name: String,
+    // A comment mentioning level: u8 (57) must not be parsed.
+    #[row(skip = 6)]
+    type_ids: [u32; 4],
+    #[row(skip = 44)]
+    level: u8,
+    gender: u8,
 }
 """
 
@@ -110,24 +110,19 @@ class SettingsParsing(unittest.TestCase):
         self.assertEqual(crd.settings_columns(SELECT_STAR_FIXTURE), {"skilldata": {}})
 
 
-class RustEnumParsing(unittest.TestCase):
-    def test_implicit_successors_are_numbered(self):
-        fields = crd.rust_enum(ENUM_FIXTURE, "ChardataFields")
-        self.assertEqual(fields["codename"], 2)
-        self.assertEqual(fields["typeid2"], 10)
-        self.assertEqual(fields["typeid3"], 11)
-        self.assertEqual(fields["typeid4"], 12)
-
-    def test_explicit_discriminants_win(self):
-        fields = crd.rust_enum(ENUM_FIXTURE, "ChardataFields")
+class RowParsing(unittest.TestCase):
+    def test_columns_follow_service_skips_and_arrays(self):
+        fields = crd.rust_row(ROW_FIXTURE, "CharacterDataRow")
         self.assertEqual(fields["id"], 1)
+        self.assertEqual(fields["codename"], 2)
         self.assertEqual(fields["typeid1"], 9)
+        self.assertEqual(fields["typeid4"], 12)
+        self.assertEqual(fields["level"], 57)
         self.assertEqual(fields["gender"], 58)
 
-    def test_numbers_inside_comments_are_not_fields(self):
-        fields = crd.rust_enum(ENUM_FIXTURE, "ChardataFields")
-        self.assertNotIn("lvl", fields)
-        self.assertNotIn("maxhp", fields)
+    def test_fields_inside_comments_are_not_fields(self):
+        fields = crd.rust_row(ROW_FIXTURE, "CharacterDataRow")
+        self.assertEqual(len(fields), 8)
 
 
 class Drift(unittest.TestCase):
@@ -141,8 +136,8 @@ class Drift(unittest.TestCase):
         self.assertEqual(checked, 2)
 
     def test_an_injected_gender_drift_is_named(self):
-        drifted = ENUM_FIXTURE.replace("Gender = 58,", "Gender = 57,")
-        ours = crd.rust_enum(drifted, "ChardataFields")
+        drifted = ROW_FIXTURE.replace("#[row(skip = 44)]", "#[row(skip = 43)]")
+        ours = crd.rust_row(drifted, "CharacterDataRow")
         mismatches, _, _ = crd.compare_table(
             "characterdata", ours, {"gender": 58}
         )

@@ -1,5 +1,5 @@
-use crate::assets::bms::mesh::JMXVBMS;
-use crate::assets::nvm::JMXVNVM;
+use crate::assets::bms::BmsAsset;
+use crate::assets::nvm::{NvmAsset, JMXVNVM};
 use crate::plugins::cursor::GameCursorCamera;
 use crate::plugins::dev::render_debug::RenderDebugSettings;
 use crate::plugins::map::terrain::TerrainNavMeshData;
@@ -81,7 +81,7 @@ pub fn draw_debug_lines_for_nav_mesh(
     // check never marks it visible — the same reason the object gizmo below
     // silently drew nothing.
     navmesh_query: Query<(&TerrainNavMeshData, &InheritedVisibility, &GlobalTransform)>,
-    nav_meshes: Res<Assets<JMXVNVM>>,
+    nav_meshes: Res<Assets<NvmAsset>>,
 ) {
     // No hotkey here: `T` is read per frame by `dev/lighting.rs` (it adds
     // illuminance while held), so a shared letter would move the sun every time
@@ -179,7 +179,7 @@ pub fn draw_object_nav_meshes(
     // visibility check never marks it visible and the gizmo drew nothing.
     objects: Query<(&ObjectNavMesh, &InheritedVisibility, &GlobalTransform)>,
     players: Query<&GlobalTransform, With<Player>>,
-    bms_meshes: Res<Assets<JMXVBMS>>,
+    bms_meshes: Res<Assets<BmsAsset>>,
 ) {
     if keys.just_pressed(KeyCode::KeyY) {
         settings.render_object_navmesh = !settings.render_object_navmesh;
@@ -257,7 +257,7 @@ pub fn draw_object_global_edges(
     // InheritedVisibility, not ViewVisibility: the nav mesh lives on the
     // resource *root*, which carries no mesh of its own.
     objects: Query<(&ObjectNavMesh, &InheritedVisibility, &GlobalTransform)>,
-    bms_meshes: Res<Assets<JMXVBMS>>,
+    bms_meshes: Res<Assets<BmsAsset>>,
     active_dungeon: Option<Res<crate::plugins::dungeon::ActiveDungeon>>,
 ) {
     // Inside a dungeon every room mesh carries global edges (they mark the
@@ -341,8 +341,8 @@ pub fn dump_nav_snapshot(
     players: Query<(&GlobalTransform, &NavLocation), With<Player>>,
     objects: Query<(Entity, &ObjectNavMesh, &GlobalTransform, Option<&Name>)>,
     regions: Query<(&TerrainNavMeshData, &GlobalTransform)>,
-    nav_meshes: Res<Assets<JMXVNVM>>,
-    bms_meshes: Res<Assets<JMXVBMS>>,
+    nav_meshes: Res<Assets<NvmAsset>>,
+    bms_meshes: Res<Assets<BmsAsset>>,
     nav: NavMeshRaycast,
     grid: Option<Res<NavObjectGrid>>,
 ) {
@@ -751,7 +751,7 @@ fn closest_point_on_segment(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
 pub fn warn_when_inside_solid_ground(
     players: Query<(&GlobalTransform, &NavLocation), With<Player>>,
     regions: Query<(&TerrainNavMeshData, &GlobalTransform)>,
-    nav_meshes: Res<Assets<JMXVNVM>>,
+    nav_meshes: Res<Assets<NvmAsset>>,
     mut was_inside: Local<bool>,
 ) {
     let Ok((transform, location)) = players.single() else {
@@ -799,8 +799,8 @@ pub fn log_nav_diagnostics(
     players: Query<(&GlobalTransform, &NavLocation), With<Player>>,
     objects: Query<(Entity, &ObjectNavMesh, &GlobalTransform, Option<&Name>)>,
     regions: Query<(&TerrainNavMeshData, &GlobalTransform)>,
-    nav_meshes: Res<Assets<JMXVNVM>>,
-    bms_meshes: Res<Assets<JMXVBMS>>,
+    nav_meshes: Res<Assets<NvmAsset>>,
+    bms_meshes: Res<Assets<BmsAsset>>,
     nav: NavMeshRaycast,
 ) {
     if !settings.render_object_navmesh {

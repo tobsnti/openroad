@@ -7,7 +7,7 @@ use bevy::log::{debug, trace, warn};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::{Entity, Handle, Mesh, Mut, Name, Quat, Transform, Visibility, World};
 
-use crate::assets::bms::mesh::JMXVBMS;
+use crate::assets::bms::BmsAsset;
 use crate::assets::bsk::JMXVBSK;
 use crate::assets::bsr::bsr::ResAttachInfo;
 use crate::assets::bsr::resource::SroResource;
@@ -255,7 +255,7 @@ impl AttachResource {
                 .get::<SpawnedFromResource>()
                 .and_then(|spawned| world.resource::<Assets<SroResource>>().get(spawned.0.id()))
                 .and_then(|character| character.skeleton.clone());
-            let bms_assets = world.resource::<Assets<JMXVBMS>>();
+            let bms_assets = world.resource::<Assets<BmsAsset>>();
             let asset_server = world.resource::<AssetServer>();
             // worn clothes/armor are the character's visible body — they get
             // the always-on rim whenever it is enabled, regardless of their

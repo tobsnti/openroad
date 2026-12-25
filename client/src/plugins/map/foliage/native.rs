@@ -12,7 +12,7 @@ use bevy::asset::{AssetPath, Handle};
 use bevy::pbr::StandardMaterial;
 use bevy::prelude::*;
 
-use crate::assets::bms::mesh::JMXVBMS;
+use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::material_label;
 use crate::assets::bsr::resource::SroResource;
 use crate::commands::material_asset_path;
@@ -24,7 +24,7 @@ use super::{FoliageModel, FoliagePartGeometry};
 /// resident — the caller retries next frame.
 pub(super) fn extract_model(
     resource: &SroResource,
-    bms_assets: &Assets<JMXVBMS>,
+    bms_assets: &Assets<BmsAsset>,
     asset_server: &AssetServer,
     materials: &mut Assets<StandardMaterial>,
     material_cache: &mut std::collections::HashMap<

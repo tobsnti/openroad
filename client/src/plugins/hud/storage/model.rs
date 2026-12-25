@@ -27,11 +27,10 @@ use packets::agent::storage::{
     parse_storage_items, StorageDataBegin, StorageDataChunk, StorageDataEnd, StorageDataRequest,
     StorageDataResponse,
 };
-use packets::{hexdump, Packet};
+use packets::hexdump;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStorage};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::{DisplayName, NetworkId};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
@@ -115,7 +114,7 @@ pub enum StorageOp {
 pub fn open_storage(
     mut requests: MessageReader<OpenStorage>,
     npcs: Query<(&NetworkId, Option<&DisplayName>)>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut state: ResMut<StorageState>,
     mut buffer: ResMut<StorageDataBuffer>,
     mut inventory: ResMut<crate::plugins::hud::inventory::model::InventoryState>,
@@ -145,17 +144,11 @@ pub fn open_storage(
         }
         state.items = Inventory::default();
         buffer.0.clear();
-        let Ok(conn) = conn.single() else {
-            continue;
-        };
-        let request = StorageDataRequest::new(network_id.0);
         info!(
             "storage: requesting storage data (0x703C) from npc {}",
             network_id.0
         );
-        if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-            error!("network: failed to send StorageDataRequest: {}", e.0);
-        }
+        out.send(StorageDataRequest::new(network_id.0));
     }
 }
 

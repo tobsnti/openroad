@@ -1,0 +1,17 @@
+mod attack;
+mod death;
+mod kill;
+mod recovery;
+mod skill;
+mod wear;
+
+use crate::features::testing::character;
+use crate::features::testing::fight::{against, until_dead, MANGNYANG};
+use crate::store::Character;
+
+/// The Tiger Woman 10 units east of [`hero`].
+const TIGER: &str = "1954\t25000\t979.0\t0.0\t1419.0\r\n";
+
+fn hero() -> Character {
+    character("Hero", 969.0, 1419.0)
+}

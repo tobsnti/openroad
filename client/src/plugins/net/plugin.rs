@@ -12,17 +12,18 @@ use packets::global::{GlobalStateRequest, GlobalStateUpdate, KeepAlive};
 use packets::judge::{judge_decoded, Verdict};
 use packets::{NetworkExt, Packet, PacketError};
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::connection::{AgentConnection, GatewayConnection, SilkroadConnection};
+use crate::net::out::NetOut;
 use crate::net::response_lock::ANSWER_WAIT;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::gateway::plugin::GatewayPlugin;
-use crate::plugins::net::gateway::GatewayConnection;
 use crate::plugins::net::packet_dump::PacketDump;
 use crate::plugins::net::unread::report_unread;
 use sro_net::frame::SilkroadFrame;
-use sro_net::stream::{flush_pending, next_packet, read_available, FrameStep, ReadEnd};
+use sro_net::stream::{
+    flush_pending, next_packet, read_available, FrameStep, ReadEnd, MASSIVE_LIMIT,
+};
 
 #[derive(Resource)]
 pub struct KeepAliveTimer {
@@ -242,7 +243,7 @@ fn receive_packets(
         // Everything the socket holds is taken first and dispatched before a
         // close or an error is acted on: frames the server sent right before
         // closing still count.
-        let read = read_available(&mut *stream, &mut conn.read_buf);
+        let mut read = read_available(&mut *stream, &mut conn.read_buf);
         // Drain every complete frame off the front of the accumulator. The
         // server packs the post-join burst (character-data begin/body/end,
         // celestial, ...) back-to-back and a read can end mid-frame; carrying
@@ -278,6 +279,12 @@ fn receive_packets(
                         conn.read_buf.len() - consumed
                     );
                     consumed = conn.read_buf.len();
+                    break;
+                }
+                FrameStep::TooLong { opcode } => {
+                    read = Err(std::io::Error::other(format!(
+                        "the parts of {opcode:#06X} add up to more than {MASSIVE_LIMIT} bytes"
+                    )));
                     break;
                 }
             }
@@ -444,29 +451,10 @@ fn fetch_disconnects(
     }
 }
 
-fn keep_alive(
-    mut query: Query<&mut SilkroadConnection>,
-    time: Res<Time>,
-    mut timer: Local<KeepAliveTimer>,
-) {
-    let timer = timer.timer.tick(time.delta());
-    if !timer.just_finished() {
-        return;
+fn keep_alive(out: NetOut, time: Res<Time>, mut timer: Local<KeepAliveTimer>) {
+    if timer.timer.tick(time.delta()).just_finished() {
+        out.send(KeepAlive);
     }
-    query.iter_mut().for_each(|conn| {
-        let sender = conn.get_sender();
-        let (opcode, data) = Packet::from(KeepAlive).into_serialize();
-        let frame = SilkroadFrame::Packet {
-            count: 0,
-            crc: 0,
-            opcode,
-            encrypted: 0,
-            data,
-        };
-        if let Err(e) = sender.send(frame) {
-            error!("failed to send frame: {}", e.0);
-        }
-    });
 }
 
 pub(crate) fn on_global_state_update(mut events: MessageReader<GlobalStateUpdate>) {
@@ -516,16 +504,15 @@ fn on_gateway_disconnected(
 #[cfg(test)]
 mod tests {
     use std::io::Read;
-    use std::net::{TcpListener, TcpStream};
-    use std::sync::{Arc, Mutex, RwLock};
+    use std::net::TcpStream;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use bevy::ecs::system::RunSystemOnce;
     use bevy::log::tracing_subscriber::fmt;
     use bevy::prelude::{MinimalPlugins, World};
     use bevy::time::TimeUpdateStrategy;
-    use crossbeam::channel::Sender;
-    use sro_net::security::SilkroadSecurityState;
+    use packets::agent::ingame::SelectEntityRequest;
 
     use super::*;
     use crate::plugins::net::agent::AgentConnectionBundle;
@@ -605,38 +592,6 @@ mod tests {
         assert!(!line.contains("redacted"), "{line}");
     }
 
-    /// A connection over loopback, live as far as the two systems can tell,
-    /// and the peer end that reads what was sent.
-    fn loopback_connection() -> (SilkroadConnection, TcpStream) {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
-        let stream = TcpStream::connect(listener.local_addr().expect("listener addr"))
-            .expect("connect to the loopback listener");
-        stream
-            .set_nonblocking(true)
-            .expect("non-blocking, as `establish` leaves it");
-        let (peer, _) = listener.accept().expect("accept the loopback client");
-        peer.set_read_timeout(Some(Duration::from_secs(5)))
-            .expect("peer read timeout");
-        let (i_sender, i_receiver) = crossbeam::channel::unbounded();
-        let (o_sender, o_receiver) = crossbeam::channel::unbounded();
-        let (dc_sender, dc_receiver) = crossbeam::channel::bounded(1);
-        let connection = SilkroadConnection {
-            security: Arc::new(RwLock::new(SilkroadSecurityState::new())),
-            i_receiver,
-            i_sender,
-            o_receiver,
-            o_sender,
-            dc_receiver,
-            dc_sender,
-            stream: Arc::new(Mutex::new(stream)),
-            read_buf: Vec::new(),
-            write_buf: Vec::new(),
-            peer: String::new(),
-            response_lock: Default::default(),
-        };
-        (connection, peer)
-    }
-
     /// The two systems every frame passes, on a clock that moves only when a
     /// test steps it.
     fn wire_app(connection: SilkroadConnection) -> (App, Entity) {
@@ -646,7 +601,10 @@ mod tests {
             .add_message::<Packet>()
             .add_systems(PreUpdate, receive_packets)
             .add_systems(PostUpdate, send_packets);
-        let entity = app.world_mut().spawn(connection).id();
+        let entity = app
+            .world_mut()
+            .spawn(AgentConnectionBundle::new(connection))
+            .id();
         (app, entity)
     }
 
@@ -655,12 +613,15 @@ mod tests {
         app.update();
     }
 
-    fn queue(sender: &Sender<SilkroadFrame>, opcodes: &[u16]) {
-        for &opcode in opcodes {
-            sender
-                .send(outbound_packet(opcode, &[]))
-                .expect("queue the frame");
-        }
+    /// Queues an empty frame per opcode on the agent connection.
+    fn queue<const N: usize>(world: &mut World, opcodes: [u16; N]) {
+        world
+            .run_system_once(move |out: NetOut| {
+                for opcode in opcodes {
+                    assert!(out.send_raw(opcode, Bytes::new()));
+                }
+            })
+            .expect("the frames are queued");
     }
 
     /// The opcodes of the next `n` frames the peer reads, in wire order.
@@ -721,18 +682,41 @@ mod tests {
         text.lines().map(str::to_string).collect()
     }
 
+    /// What `NetOut` takes is on the socket after one frame of the app: size,
+    /// opcode, count, crc, body. Count and crc are the connection's own and
+    /// tested in `sro_net`.
+    #[test]
+    fn a_sent_packet_is_its_frame_on_the_socket() {
+        let (connection, mut peer) = SilkroadConnection::loopback();
+        let (mut app, _) = wire_app(connection);
+        app.world_mut()
+            .run_system_once(|out: NetOut| {
+                assert!(out.send(SelectEntityRequest { unique_id: 7 }));
+                assert!(out.send(KeepAlive));
+            })
+            .expect("the packets are queued");
+        step(&mut app, Duration::ZERO);
+
+        let mut wire = [0u8; 16];
+        peer.read_exact(&mut wire)
+            .expect("both frames within the timeout");
+        let (select, keep_alive) = wire.split_at(10);
+        assert_eq!(select[..4], [4, 0, 0x45, 0x70]);
+        assert_eq!(select[6..], [7, 0, 0, 0]);
+        assert_eq!(keep_alive[..4], [0, 0, 0x02, 0x20]);
+    }
+
     /// A frame the lock holds back is logged on `info` with its opcode. The
     /// original drops it without a word, but a capture has to show what did
     /// not go out: four probes once vanished from the wire and from the log.
     /// `run_system_once` keeps the system on this thread, where the capture is.
     #[test]
     fn a_held_back_frame_is_logged_on_info() {
-        let (connection, _peer) = loopback_connection();
-        let sender = connection.get_sender();
+        let (connection, _peer) = SilkroadConnection::loopback();
         let mut world = World::new();
         world.init_resource::<Time<Real>>();
-        world.spawn(connection);
-        queue(&sender, &[0x7046, 0x7046]);
+        world.spawn(AgentConnectionBundle::new(connection));
+        queue(&mut world, [0x7046, 0x7046]);
         let lines = log_lines(bevy::log::Level::INFO, || {
             world
                 .run_system_once(send_packets)
@@ -755,7 +739,7 @@ mod tests {
             DECODED_UNREAD.contains(&(0x34BE, "ServerTime")),
             "0x34BE has a reader now; take another listed opcode here"
         );
-        let (mut connection, _peer) = loopback_connection();
+        let (mut connection, _peer) = SilkroadConnection::loopback();
         for _ in 0..2 {
             connection.read_buf.extend(wire_frame(0x34BE, &[0; 4]));
         }
@@ -785,7 +769,7 @@ mod tests {
     /// decodes, and one that no decoder reads.
     #[test]
     fn a_received_frame_is_noted_by_its_opcode_decoded_or_not() {
-        let (mut connection, _peer) = loopback_connection();
+        let (mut connection, _peer) = SilkroadConnection::loopback();
         // 0xB060 with an error result decodes; 0xFFFF has no decoder
         connection
             .read_buf
@@ -812,11 +796,10 @@ mod tests {
     #[test]
     fn a_held_request_waits_for_its_answer_or_two_seconds() {
         for (request, answer) in [(0x7046u16, 0xB046u16), (0x70B5, 0xB0B5)] {
-            let (connection, mut peer) = loopback_connection();
-            let sender = connection.get_sender();
+            let (connection, mut peer) = SilkroadConnection::loopback();
             let (mut app, entity) = wire_app(connection);
 
-            queue(&sender, &[request, request, 0x7034, 0x7034]);
+            queue(app.world_mut(), [request, request, 0x7034, 0x7034]);
             step(&mut app, Duration::ZERO);
             assert_eq!(next_opcodes(&mut peer, 3), [request, 0x7034, 0x7034]);
 
@@ -826,16 +809,16 @@ mod tests {
                 .expect("the connection")
                 .read_buf
                 .extend(wire_frame(answer, &[2, 0x1C, 0x0B]));
-            queue(&sender, &[request, 0x7034]);
+            queue(app.world_mut(), [request, 0x7034]);
             step(&mut app, Duration::ZERO);
             assert_eq!(next_opcodes(&mut peer, 2), [request, 0x7034]);
 
-            queue(&sender, &[request, 0x7034]);
+            queue(app.world_mut(), [request, 0x7034]);
             step(&mut app, Duration::from_millis(1900));
             assert_eq!(next_opcodes(&mut peer, 1), [0x7034]);
             assert!(chat_lines(&app).is_empty(), "{:?}", chat_lines(&app));
 
-            queue(&sender, &[request, 0x7034]);
+            queue(app.world_mut(), [request, 0x7034]);
             step(&mut app, Duration::from_millis(200));
             assert_eq!(next_opcodes(&mut peer, 2), [request, 0x7034]);
             assert_eq!(chat_lines(&app), [UNANSWERED_LINE], "{request:#06X}");
@@ -853,7 +836,7 @@ mod tests {
         fn count(mut drops: MessageReader<AgentConnectionDisconnected>, mut n: ResMut<Reported>) {
             n.0 += drops.read().count();
         }
-        let (connection, peer) = loopback_connection();
+        let (connection, peer) = SilkroadConnection::loopback();
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, NetworkCorePlugin))
             .init_resource::<Reported>()

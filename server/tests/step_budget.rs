@@ -1,49 +1,60 @@
-//! The time `World::step` takes with a busy world: 200 characters in the game
-//! and 1,000 monsters, all in one block of nine regions so that every
-//! character sees most of them, run for 9,000 steps (five minutes of the
-//! original's 1/30 s grid). The step is the real one: movement, sight, AI,
-//! the timers (C-BESCHLUSS 1.3, P4).
+//! The time `World::step` takes with a busy world. The step is the real one, on
+//! the original's 1/30 s grid: movement, sight, AI, the timers (C-BESCHLUSS
+//! 1.3, P4).
 //!
 //! The gate counts, it does not time: on a machine shared with other work the
 //! 99th percentile of the step varied 10 to 22 % between runs of one build
 //! (P4 sheet, outside the repository), too much for a limit of the measure plus 20 %.
 //! What a step costs in work does not vary: the allocations it makes and the
 //! frames it queues. The wall clock is printed, with a warning above
-//! [`P99_WARN_US`], and never fails the test.
+//! [`Budget::p99_us`], and never fails the test.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, MovementRequest};
 use packets::Packet;
 use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Storage, Store};
+use server::store::{login, Character, MemoryStore, Position};
 use server::world::{Phase, SessionId, World};
 
+mod common;
+use common::level_10;
+
 const REGION: u16 = 25000;
-const PLAYERS: usize = 200;
-const MONSTERS: usize = 1_000;
-const STEPS: usize = 9_000;
 /// A character starts a walk to a new place every 3 s, each at its own phase.
 const WALK_EVERY: usize = 90;
-/// The nine regions of the block, a 3 by 3 around [`REGION`].
-fn block() -> impl Iterator<Item = u16> {
-    (0..3).flat_map(|row| (0..3).map(move |col| REGION + col + row * 256))
+
+/// `columns` by `rows` regions, from `first` on to the east and the north.
+fn regions(first: u16, columns: u16, rows: u16) -> Vec<u16> {
+    let row = |row| (0..columns).map(move |column| first + column + row * 256);
+    (0..rows).flat_map(row).collect()
 }
 
-/// What the step may cost, each the measured value plus 20 % (C-BESCHLUSS 1.3).
-/// Measured with this test as it stands, seed 1, in five runs that gave the
-/// same counts to the unit (the sheet is outside the repository).
-const ALLOCATIONS_P99: u64 = 2_588; // measured 2,156
-const ALLOCATIONS_MAX: u64 = 4_181; // measured 3,484
-const FRAMES_P99: u64 = 596; // measured 496
-const FRAMES_MAX: u64 = 1_013; // measured 844
-/// Above this 99th percentile of the step's wall clock the test warns: the
-/// highest of fifteen runs on a shared machine (1,249 us), plus 20 %.
-const P99_WARN_US: u64 = 1_499;
+/// A world to step through, with characters in the game who walk about.
+struct Load {
+    world: World,
+    sessions: Vec<SessionId>,
+    monsters: usize,
+    /// Where characters and monsters stand at first, dealt out in turn.
+    regions: Vec<u16>,
+    /// How many regions to the east of its own a character walks to.
+    east: u16,
+    chance: fastrand::Rng,
+}
+
+/// What a step may cost, the 99th percentile and the most of each count: the
+/// measured value plus 20 % (C-BESCHLUSS 1.3). Seed 1 gives the same counts to
+/// the unit in every run (the sheet is outside the repository).
+struct Budget {
+    allocations: (u64, u64),
+    frames: (u64, u64),
+    /// The step's wall clock above which the test warns.
+    p99_us: u64,
+}
 
 /// The system allocator, counting the allocations made.
 struct Counting;
@@ -67,47 +78,24 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
+/// The count is the process's, so one test steps at a time.
+static ALONE: Mutex<()> = Mutex::new(());
+
 fn character(name: &str, region: u16) -> Character {
-    Character {
-        id: 0,
-        name: name.to_owned(),
-        ref_id: 1907,
-        scale: 0x22,
-        level: 10,
-        max_level: 10,
-        exp: 0,
-        skill_exp: 0,
-        gold: 0,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
-        hp: 1000,
-        mp: 1000,
-        inventory_size: 109,
-        masteries: Vec::new(),
-        skills: Vec::new(),
-        position: Position {
-            region,
-            x: 969.0,
-            y: 0.0,
-            z: 969.0,
-            heading: 0,
-        },
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
-    }
+    let new = level_10(name);
+    let position = Position {
+        region,
+        z: 969.0,
+        ..new.position
+    };
+    Character { position, ..new }
 }
 
 /// A player's model (type ids 1/1) and a monster's (1/2/1) with their walk and
 /// run speeds, the monster with its HP.
 fn refdata() -> RefData {
     let row = |id: &str, tid: [&str; 3], (walk, run): (&str, &str), hp: &str| {
-        let mut row = vec![String::from("0"); 60];
+        let mut row = vec![String::from("0"); 105];
         (row[1], row[9], row[10], row[11]) =
             (id.into(), tid[0].into(), tid[1].into(), tid[2].into());
         (row[46], row[47], row[59]) = (walk.into(), run.into(), hp.into());
@@ -118,7 +106,7 @@ fn refdata() -> RefData {
         row("1933", ["1", "2", "1"], ("8", "22"), "54"),
     ];
     let mut refdata = RefData::default();
-    refdata.add_characters(&rows.join("\n"));
+    refdata.add_characters(&rows.join("\n")).unwrap();
     refdata
 }
 
@@ -131,14 +119,7 @@ fn send(world: &mut World, session: SessionId, packet: Packet) {
 fn enter(world: &mut World, store: &MemoryStore, n: usize) -> SessionId {
     let user = format!("u{n}");
     let account = login(store, &user, &user).unwrap();
-    let token = world
-        .admit(
-            account,
-            &user,
-            store.characters(account),
-            Storage::default(),
-        )
-        .unwrap();
+    let token = world.admit(account, &user).unwrap();
     let s = world.connect();
     let login = AgentLoginRequest {
         token,
@@ -158,100 +139,176 @@ fn enter(world: &mut World, store: &MemoryStore, n: usize) -> SessionId {
     s
 }
 
-/// The `p`th percentile (0 to 100) of the sorted `values`.
-fn percentile<T: Copy>(values: &[T], p: usize) -> T {
-    values[(values.len() * p / 100).min(values.len() - 1)]
+impl Load {
+    /// A world with `characters` in the game and no monsters yet. A login takes
+    /// tens of milliseconds, so a test logs them in once.
+    fn new(characters: usize, regions: Vec<u16>, east: u16) -> Self {
+        let mut store = MemoryStore::default();
+        for n in 0..characters {
+            let user = format!("u{n}");
+            let home = regions[n % regions.len()];
+            store.add_account(&user, &user, vec![character(&format!("P{n}"), home)]);
+        }
+        let store = Arc::new(store);
+        let mut world = World::seeded(store.clone(), refdata(), 1);
+        let enter = |n| enter(&mut world, &store, n);
+        let sessions = (0..characters).map(enter).collect();
+        // As on a server: the step gives its orders and does not do them.
+        world.take_store();
+        Load {
+            world,
+            sessions,
+            monsters: 0,
+            regions,
+            east,
+            chance: fastrand::Rng::with_seed(2),
+        }
+    }
+
+    /// Adds `monsters`.
+    fn place(&mut self, monsters: usize) {
+        for n in 0..monsters {
+            let at = Position {
+                region: self.regions[n % self.regions.len()],
+                x: 100.0 + self.chance.f32() * 1700.0,
+                y: 0.0,
+                z: 100.0 + self.chance.f32() * 1700.0,
+                heading: 0,
+            };
+            let placed = self.world.place_monster(1933, at);
+            placed.expect("1933 is a monster model");
+        }
+        self.monsters += monsters;
+    }
+
+    /// Takes `steps` steps and holds what each cost against `budget`.
+    fn check(&mut self, steps: usize, budget: &Budget) {
+        let mut times = Vec::with_capacity(steps);
+        let mut allocations = Vec::with_capacity(steps);
+        let mut frames = Vec::with_capacity(steps);
+        for step in 0..steps {
+            for n in 0..self.sessions.len() {
+                if step % WALK_EVERY == n % WALK_EVERY {
+                    self.walk_on(self.sessions[n]);
+                }
+                self.world.take_frames(self.sessions[n]);
+            }
+            let before = ALLOCATIONS.load(Ordering::Relaxed);
+            let started = Instant::now();
+            self.world.step();
+            times.push(started.elapsed().as_micros() as u64);
+            allocations.push(ALLOCATIONS.load(Ordering::Relaxed) - before);
+            let sent = self.sessions.iter();
+            let sent = sent.map(|&s| self.world.take_frames(s).len() as u64);
+            frames.push(sent.sum());
+            self.world.take_events();
+            self.world.take_orders();
+        }
+        eprintln!(
+            "step_budget: {steps} steps, {} characters, {} monsters",
+            self.sessions.len(),
+            self.monsters
+        );
+        let (p99_us, _) = spread("wall clock us", times);
+        if p99_us > budget.p99_us {
+            eprintln!("  WARNING the 99th percentile is over {} us", budget.p99_us);
+        }
+        let within = |cost: (u64, u64), most: (u64, u64)| cost.0 <= most.0 && cost.1 <= most.1;
+        let allocations = spread("allocations", allocations);
+        let frames = spread("frames", frames);
+        assert!(within(allocations, budget.allocations), "allocations");
+        assert!(within(frames, budget.frames), "frames");
+    }
+
+    /// The character of `session` sets out for a place [`Load::east`] of its
+    /// region.
+    fn walk_on(&mut self, session: SessionId) {
+        let Some(Phase::Game { uid, .. }) = self.world.phase(session) else {
+            panic!("the session is in the game");
+        };
+        let at = self.world.player(uid).unwrap().character.position.region;
+        let walk = MovementRequest::ToLocation {
+            region: at + self.east,
+            x: self.chance.i32(100..1800),
+            y: 0,
+            z: self.chance.i32(100..1800),
+        };
+        send(&mut self.world, session, Packet::MovementRequest(walk));
+    }
 }
 
+/// Prints the spread of `cost` over the steps; its 99th percentile and the most.
+fn spread(name: &str, mut cost: Vec<u64>) -> (u64, u64) {
+    cost.sort_unstable();
+    let percentile = |p: usize| cost[(cost.len() * p / 100).min(cost.len() - 1)];
+    let (p50, p99, max) = (percentile(50), percentile(99), percentile(100));
+    eprintln!("  {name}: p50 {p50} p99 {p99} max {max}");
+    (p99, max)
+}
+
+/// 200 characters and 1,000 monsters in one block of nine regions, where every
+/// character sees most of them, for five minutes.
 #[test]
 fn the_step_of_a_busy_world_stays_within_its_budget() {
-    let regions: Vec<u16> = block().collect();
-    let mut store = MemoryStore::default();
-    for n in 0..PLAYERS {
-        let region = regions[n % regions.len()];
-        store.add_account(
-            &format!("u{n}"),
-            &format!("u{n}"),
-            vec![character(&format!("P{n}"), region)],
-        );
-    }
-    let store = Arc::new(store);
-    let mut world = World::seeded(store.clone(), refdata(), 1);
-    let sessions: Vec<SessionId> = (0..PLAYERS).map(|n| enter(&mut world, &store, n)).collect();
-    let mut chance = fastrand::Rng::with_seed(2);
-    for n in 0..MONSTERS {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut load = Load::new(200, regions(REGION, 3, 3), 0);
+    load.place(1_000);
+    let budget = Budget {
+        allocations: (519, 1_630), // measured 432 and 1,358
+        frames: (449, 687),        // measured 374 and 572
+        // The highest of fifteen runs on a shared machine (1,249), plus 20 %.
+        p99_us: 1_499,
+    };
+    load.check(9_000, &budget);
+}
+
+/// 1,000 characters who walk over all of a world as large as the user's data,
+/// which has monsters in 1,387 regions, so that nearly every monster is awake.
+/// First with one for each of the 12,110 monster rows of its `npcpos.txt`, then
+/// with as many as the nests of the original's server hold together.
+#[test]
+fn the_step_of_the_whole_world_stays_within_its_budget() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut load = Load::new(1_000, regions(REGION - 20 * 256, 40, 35), 1);
+    load.place(12_110);
+    let one_a_row = Budget {
+        allocations: (9_611, 14_616), // measured 8,009 and 12,180
+        frames: (558, 632),           // measured 465 and 526
+        p99_us: 3_300,
+    };
+    load.check(900, &one_a_row);
+    load.place(53_895 - 12_110);
+    let every_nest_full = Budget {
+        allocations: (5_615, 8_555), // measured 4,679 and 7,129
+        frames: (512, 590),          // measured 426 and 491
+        p99_us: 3_300,
+    };
+    load.check(900, &every_nest_full);
+}
+
+/// Monsters with no character near cost nothing: with 200,000 of them the
+/// step takes as long as without. One that looked at each would take
+/// milliseconds, so the limit leaves room for any machine.
+#[test]
+fn a_sleeping_monster_costs_nothing() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut world = Load::new(1, vec![REGION], 0).world;
+    for n in 0..200_000_u32 {
         let at = Position {
-            region: regions[n % regions.len()],
-            x: 100.0 + chance.f32() * 1700.0,
+            region: REGION + 10 + (n % 30) as u16,
+            x: 960.0,
             y: 0.0,
-            z: 100.0 + chance.f32() * 1700.0,
+            z: 960.0,
             heading: 0,
         };
-        world
-            .place_monster(1933, at)
-            .expect("1933 is a monster model");
+        world.place_monster(1933, at).unwrap();
     }
-    for &s in &sessions {
-        world.take_frames(s);
-    }
-
-    let mut times = Vec::with_capacity(STEPS);
-    let mut allocations = Vec::with_capacity(STEPS);
-    let mut frames = Vec::with_capacity(STEPS);
-    for step in 0..STEPS {
-        for (n, &s) in sessions.iter().enumerate() {
-            if step % WALK_EVERY == n % WALK_EVERY {
-                let walk = MovementRequest::ToLocation {
-                    region: regions[n % regions.len()],
-                    x: chance.i32(100..1800),
-                    y: 0,
-                    z: chance.i32(100..1800),
-                };
-                send(&mut world, s, Packet::MovementRequest(walk));
-            }
-            world.take_frames(s);
-        }
-        let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let step = |_| {
         let started = Instant::now();
         world.step();
-        times.push(started.elapsed());
-        allocations.push(ALLOCATIONS.load(Ordering::Relaxed) - before);
-        frames.push(
-            sessions
-                .iter()
-                .map(|&s| world.take_frames(s).len() as u64)
-                .sum::<u64>(),
-        );
-        world.take_events();
-        world.take_commits();
-    }
-
-    times.sort();
-    allocations.sort();
-    frames.sort();
-    let p99_us = percentile(&times, 99).as_micros() as u64;
-    eprintln!(
-        "step_budget: {STEPS} steps, {PLAYERS} characters, {MONSTERS} monsters\n  wall clock us: p50 {} p99 {p99_us} max {}\n  allocations:   p50 {} p99 {} max {}\n  frames:        p50 {} p99 {} max {}",
-        percentile(&times, 50).as_micros(),
-        times[times.len() - 1].as_micros(),
-        percentile(&allocations, 50),
-        percentile(&allocations, 99),
-        allocations[allocations.len() - 1],
-        percentile(&frames, 50),
-        percentile(&frames, 99),
-        frames[frames.len() - 1],
-    );
-    if p99_us > P99_WARN_US {
-        eprintln!("step_budget: WARNING the step's p99 is {p99_us} us, over {P99_WARN_US} us");
-    }
-    assert!(
-        percentile(&allocations, 99) <= ALLOCATIONS_P99,
-        "allocations, p99"
-    );
-    assert!(
-        allocations[allocations.len() - 1] <= ALLOCATIONS_MAX,
-        "allocations, max"
-    );
-    assert!(percentile(&frames, 99) <= FRAMES_P99, "frames, p99");
-    assert!(frames[frames.len() - 1] <= FRAMES_MAX, "frames, max");
+        started.elapsed()
+    };
+    let mut times: Vec<Duration> = (0..100).map(step).collect();
+    times.sort_unstable();
+    assert!(times[50] < Duration::from_micros(200), "{:?}", times[50]);
 }

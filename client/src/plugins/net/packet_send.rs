@@ -6,25 +6,24 @@
 //! is the same send, available mid-session over BRP, so a question about an
 //! opcode costs a request instead of a login, a walk and a window.
 //!
-//! What it is **not**: it builds a frame and hands it to the existing outbound
-//! queue, so every server-side check still applies, and it replaces no part of
-//! the login. Two opcodes are refused outright — see [`refuses_opcode`].
+//! What it is **not**: it hands the frame to the outbound queue every packet
+//! goes through ([`NetOut`]), so every server-side check still applies, and it
+//! replaces no part of the login. Two opcodes are refused outright — see
+//! [`refuses_opcode`].
 
-use bevy::prelude::{In, Query, With};
+use bevy::prelude::In;
 use bevy::remote::error_codes::{INTERNAL_ERROR, INVALID_PARAMS};
 use bevy::remote::{BrpError, BrpResult};
 use bytes::Bytes;
 use serde_json::{json, Value};
 
-use crate::net::connection::SilkroadConnection;
-use crate::plugins::net::agent::AgentConnection;
+use crate::net::out::NetOut;
 use crate::plugins::net::plugin::carries_credentials;
-use sro_net::frame::SilkroadFrame;
 
-/// The longest body this accepts. A frame's length field is 16 bits, and a
-/// bigger body would be refused by the serialiser after the request looked
-/// like it had worked.
-const MAX_BODY_LEN: usize = u16::MAX as usize;
+/// The longest body this accepts. A frame's size field has 15 bits for it, and
+/// the serialiser would write a bigger one without complaint after the request
+/// looked like it had worked.
+const MAX_BODY_LEN: usize = 0x7FFF;
 
 /// The two login opcodes carry an account password. The frame buffer already
 /// withholds their bodies, and a tool that writes to the wire needs the same
@@ -101,37 +100,20 @@ fn parse_hex_body(hex: &str) -> Result<Bytes, String> {
 }
 
 /// `openroad/packet_send`: queue one frame to the agent server.
-pub fn brp_packet_send(
-    In(params): In<Option<Value>>,
-    connection: Query<&SilkroadConnection, With<AgentConnection>>,
-) -> BrpResult {
+pub fn brp_packet_send(In(params): In<Option<Value>>, out: NetOut) -> BrpResult {
     let (opcode, body) = parse_send_params(params.as_ref()).map_err(|message| BrpError {
         code: INVALID_PARAMS,
         message,
         data: None,
     })?;
-    let Ok(connection) = connection.single() else {
+    let len = body.len();
+    if !out.send_raw(opcode, body) {
         return Err(BrpError {
             code: INTERNAL_ERROR,
             message: "no agent connection: join a character first".to_string(),
             data: None,
         });
-    };
-    let len = body.len();
-    // Counters and crc are what the outbound path fills in; a hand-built frame
-    // uses the same zeroes the headless probe does.
-    let frame = SilkroadFrame::Packet {
-        count: 0,
-        crc: 0,
-        opcode,
-        encrypted: 0,
-        data: body,
-    };
-    connection.get_sender().send(frame).map_err(|e| BrpError {
-        code: INTERNAL_ERROR,
-        message: format!("the outbound queue refused the frame: {}", e.0),
-        data: None,
-    })?;
+    }
     // "Queued", not "sent": `send_packets` writes it on the next PostUpdate,
     // and the wire result shows up in `openroad/packet_tail`.
     Ok(json!({
@@ -182,6 +164,15 @@ mod tests {
         assert!(error.contains("two"), "{error}");
         assert!(parse_send_params(Some(&json!({ "opcode": "0x7021", "body": "zz" }))).is_err());
         assert!(parse_send_params(Some(&json!({ "opcode": "0x7021", "body": 12 }))).is_err());
+    }
+
+    /// The top bit of a frame's size field marks an encrypted frame, so a body
+    /// whose length reaches it would go out as another frame.
+    #[test]
+    fn a_body_longer_than_the_size_field_holds_is_refused() {
+        let params = |len: usize| json!({ "opcode": "0x7021", "body": "00".repeat(len) });
+        assert!(parse_send_params(Some(&params(0x7FFF))).is_ok());
+        assert!(parse_send_params(Some(&params(0x8000))).is_err());
     }
 
     #[test]

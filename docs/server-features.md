@@ -1,0 +1,340 @@
+# Server features
+
+What the server does with a client's request is a function in the module of that request.
+The module registers the function with the registrar (`server/src/registrar/`), and the
+world calls it. The reasons are in [ADR 0015](adrs/adr-0015-server-runtime.md) and
+[ADR 0016](adrs/adr-0016-feature-modules.md).
+
+A feature is a folder, `server/src/features/<name>/`: `mod.rs` with its one `register`, a
+file for each subject, and `tests.rs`. `features/login/` is the example. The modules that
+still lie in `server/src/` move there one by one.
+
+The folder's files are private. What another module may use is named in `api.rs`
+(`features/npc/api.rs`), and the world, the sight and the other parts of the server that
+are no feature use nothing of a feature.
+
+One feature uses another only through that one's `api`, and the uses do not go round in a
+circle. `make features` checks both. Where a feature would use one that already needs it, a
+hook of the registrar or a type of the core takes the place of the use.
+
+## How a module registers its handlers
+
+1. Write the handler. The type of its third parameter is the packet, and the packet fixes
+   the opcode. The signature follows from what the client is owed:
+
+   | The client | Handler | Method |
+   |---|---|---|
+   | gets the frames the handler sends | `fn(&mut World, SessionId, P) -> Result<(), Reason>` | `handle` |
+   | expects no answer | `fn(&mut World, SessionId, P)` | `handle_silent` |
+   | waits, locked, for one answer | `fn(&mut World, SessionId, P) -> A`, and `fn() -> A` for the refusal | `handle_locked` |
+
+   A `Reason` says why the server did not act. It is reported to the operator, not to the
+   client.
+
+2. Register it with the session phases in which it is called.
+   `server/src/features/npc/talk.rs`:
+
+   ```rust
+   pub(crate) fn register(r: &mut Registrar) {
+       r.handle(select, Phases::GAME);
+       // Outside the game the client was shown no NPC, which `talk` refuses.
+       r.handle_locked(talk, talk_refusal, Phases::ANY);
+       r.handle(close, Phases::GAME);
+   }
+   ```
+
+3. A new module gets one line in `register` of `server/src/features/mod.rs`:
+
+   ```rust
+   login::register(r);
+   ```
+
+The packet needs a `c2s` row in the opcode table (`packets/src/lib.rs`). Without it the
+registration does not compile.
+
+### An opcode several features share
+
+The first byte of 0x7034 says what it is: moving an item, buying, selling, trading. Each of
+these sub-kinds belongs to a feature of its own, so each is a type of its own, with
+`SubKind` naming the opcode's type and the byte (`packets/src/agent/inventory.rs`), and
+`handle_sub` registers a handler for one of them.
+
+For 0x7034 use `operation` of `server/src/features/inventory/api.rs` instead. It stops the
+character, refuses the dead and sends the one answer (0xB034), so the handler is only the
+operation: it returns what was done or the code of the refusal, as in
+`server/src/features/npc/selling.rs`:
+
+```rust
+operation(r, sell); // fn(&mut World, uid: u32, StoreSellRequest) -> Result<InventoryOperationResult, u16>
+```
+
+## What happens before the handler is called
+
+The registrar reads the body strictly: a field that cannot be read or a byte left over is
+a refusal. Then it checks the session's phase, and in the game whether the state of the
+character allows the request. If one of them fails, the handler is not called and the
+reason is reported; a locked request is also answered with its refusal, so the client is
+never left waiting.
+
+Two handlers for one opcode, or for one sub-kind of it, panic when the server starts; the
+test in `server/src/features/mod.rs` finds that before.
+
+## When the state of a character forbids a request
+
+The dead do not walk, and who trades does not talk to an NPC. These rules are the original
+server's and are data: `server/data/msgfilter.tsv` says for each value of a dimension
+(`life`, `occupation`, `logout` and others) which opcodes it refuses. All dimensions are
+asked, and one refusal is enough. A handler does not check them again.
+
+A dimension is a function of the module that knows the state. It gives the original's
+number for it. `server/src/features/login/logout.rs`:
+
+```rust
+r.dimension("logout", |world, uid| {
+    let counts = world.state::<Countdowns>().0.contains_key(&uid);
+    if counts { COUNTS_DOWN } else { IN_WORLD }
+});
+```
+
+A character has one occupation at a time: a trade, a stall, an NPC, a market search. Each
+is another module's, so each registers `occupation` with its own values and gives 0 while
+the character is not busy with it. Whether somebody else is busy a handler asks with
+`world.occupation(uid)`. The state of its body, such as untouchable, is given the same way as
+`body` and asked with `world.body_state(uid)`; whoever sees the character is shown it.
+
+What the client is told depends on the opcode alone (`server/data/msgfilter_antwort.tsv`):
+nothing, a code, or what the module says that handles the request
+(`r.refusal::<P>(..)`, as in `server/src/features/combat/attack.rs`).
+
+## What a module keeps, and what it does with time
+
+What a module has to remember is a type of its own, registered with `state`. `World` and
+`Player` get no field for it. What happens without a request is a function registered with
+`timer`; it is called on every step. `server/src/features/login/logout.rs`:
+
+```rust
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Countdowns>();
+    r.handle(request, Phases::GAME);
+    r.handle(cancel, Phases::GAME);
+    r.timer(Stage::Timers, tend);
+}
+
+/// The step on which each countdown ends, by the character's uid.
+#[derive(Default)]
+struct Countdowns(BTreeMap<u32, u64>);
+```
+
+- Handlers and timers reach it with `world.state::<Countdowns>()` and
+  `world.state_mut::<Countdowns>()`. The type is private, so no other module can.
+- A step runs its stages in the order of `Stage` (`server/src/tick.rs`): `Movement`,
+  `Combat`, `World`, `Timers`, `Ai`, `Deadlines`. This order is a contract. Between two
+  timers of one stage no order is promised.
+- Time is counted in steps (`world.steps()`, 30 a second). Keep the step on which something
+  is due, not a number to count down.
+- A teleport gives a character a new uid, and no uid is given twice. So what is kept by uid
+  can outlive the character but never meets another one; `world.session_of(uid)` is then
+  `None`. What has to survive a teleport is kept by the character's `id`, as a drop keeps its
+  owner.
+- What a module has to know about a character it asks with a named function of `World`, such
+  as `world.scroll_works(uid)`, and does not read the fields of `Player`. The comment of
+  such a function names who uses it.
+
+## What is stored, and when
+
+A module that changes a character has nothing to do for storing it. `server/src/shop.rs`:
+
+```rust
+let character = &mut world.player_mut(uid).ok_or(Reason::NotHandled)?.character;
+// ...
+character.gold -= cost;
+character.bag.extend(stacks);
+```
+
+When the action ends, the world compares each character it touched with what the store has
+of it and writes the rows that differ, all in one transaction (`server/src/persist/`,
+[ADR 0018](adrs/adr-0018-persistence.md)). An action is one request's handler, one step with
+all its timers, or the end of one session with what `on_leave` does.
+
+- **What belongs together is done in one action.** A trade changes both characters in the
+  same handler. Then the store never has one half of it, whenever the server dies.
+- An item has a serial number and keeps it wherever it goes: into another slot, to another
+  character, into the storage. So it goes as a whole, `Item { slot, ..item }`. A new one is
+  made with `Item::new`, and `item.split(slot, count)` takes some off a stack, which are a new
+  item too. New items get their numbers when the action ends. The store refuses an item that is
+  there twice and a second one in a slot, and then the server ends.
+- How far an item is worn down (`Item::wear`) changes through `set_wear` of
+  `server/src/durability.rs` alone, which tells the client. What counts a worn item asks
+  `is_broken` there first.
+- An item that nobody has when an action ends is not in the store, and a crash loses it. So what
+  is only offered stays with its owner until the action that hands it over.
+- The storage of the account that plays a character is `world.storage(uid)`, and it is changed
+  through `world.storage_mut(uid)`.
+- What passes from one character to another goes into the item log too, a line for each side,
+  in the change set of the action. `inventory::api::hand_over` does it for a deal between two
+  characters: it moves items and gold and writes the lines under the original's numbers, which
+  the module gives it as a `Deed`. For anything else there are
+  `world.log_item(number, (giver, taker), &mut item)` and `world.log_gold`.
+- A character's place, HP and MP are no reason to write. They go along with the next change
+  that is, when the character leaves, and once a minute.
+- What a module keeps, such as a party, a countdown or an open question, ends with the process,
+  unless the module says otherwise (below).
+- A new field of `Character` needs a column (`server/src/persist/tables.rs`) and its place in
+  `Character::lasting`, which says whether it is written at once. Reading it back and
+  `lasting` do not compile without it; a test writes and reads a character with every field
+  set.
+- No module can reach the store. What it needs to load it asks with a question that waits
+  behind everything written before it, as the login does with `World::load`. The answer is
+  an action of its own.
+
+### Tables of a module's own
+
+What a module keeps ends with the process, unless it registers its state with `persist`
+instead of `state`:
+
+```rust
+r.persist::<Guilds>("guild", &[include_str!("migrations/0001_guilds.sql")]);
+```
+
+- The state says how it is read when the server starts (`Persist::load`) and which rows stand
+  for what the running action touched, before and now (`Persist::changed`). `Kept<Guild>`, records
+  by their numbers, does the second: its `get_mut`, `insert` and `remove` note what they touch,
+  and `Record::add_rows` names the rows of one guild, those of its members included.
+- That is all. The rows go into the change set of the action, next to those of the characters. So
+  a guild is founded exactly if its founder paid for it.
+- The tables, their rows and `Persist` stand in the module's `tables.rs`. It is the only file of a
+  module that may read the store, and the ratchet `direkte_store_aufrufe` keeps it so.
+- The tables belong to the module. They may refer to the core's (`REFERENCES characters`), and
+  the core and the other modules do not know them. The files stand in its folder. One that was
+  applied to a database is never edited, or the server does not start on it: a change is a new
+  file at the end. `"guild"` is the name the database knows them by, so it stays as well.
+- `world.next_number("guild")` numbers the module's own things. No number comes twice.
+- Name, model and level of a character are the core's alone. A module that shows characters which
+  are not in the game reads them with `tables::read_known` when it is loaded and keeps them in
+  memory.
+
+`server/src/persist/tests.rs` has a small module of this kind.
+
+### In a test
+
+A test that wants to see the store takes it out of the world with `World::take_store` and
+does the orders by hand (`server/src/persist/tests.rs`).
+
+## When the world starts
+
+A module that puts something into the world registers a function with `on_start`. It is
+called once, when the world has its NPCs and gate buildings and nobody is in it yet. That is
+how the nests get their first monsters (`server/src/features/monster/life.rs`).
+
+## When a character comes or leaves
+
+A module that has something to do for a character that comes into the game registers a
+function with `on_enter`. It gets the character's unique id after its client has loaded the
+world (0x3012), at the login and after every teleport. The character is in the game by
+then, and its client was sent what stands around it and gets what the function sends. A
+risen character lives again there (`server/src/features/combat/death.rs`).
+
+A module that keeps something for a character registers a function with `on_leave`. It gets
+the character's unique id while `world.player(uid)` still has the character, and
+`world.session_of(uid)` says how it leaves:
+
+| `world.session_of(uid)` | The character | Its client |
+|---|---|---|
+| its session | teleports: it comes back under another unique id and keeps its `id` | gets what the function sends |
+| `None` | is gone: its session ended by a disconnect, a logout or an overflow | gets nothing any more |
+
+What the function changes of the character is stored with it. A session can also end on
+the way into the game, so the function has to take a unique id it does not know. A party
+keeps its member through a teleport and loses it with the session
+(`server/src/features/party/roster.rs`).
+
+`on_interrupt` is for a character that stays but has to drop what it is at with others: it
+dies, or its client asks to log out. A trade ends with either, as it does with a leaving
+(`server/src/features/exchange/mod.rs`).
+
+`on_erase` is for a character that is gone for good, 7 days after its player deleted it in the
+lobby. The function gets the character as the store had it; its account is not connected. Rows of
+a module that name the character (`REFERENCES characters`) have to go in the function. With one
+that is left the store refuses the change set, and the server ends
+(`server/src/features/lobby/mod.rs`).
+
+`keep` stops the deletion before it begins: the lobby refuses to delete a character while the
+function is true for its `id`, as it is for the master of a guild
+(`server/src/features/guild/leave.rs`).
+
+## When a monster is hurt or killed
+
+A module that has something to do then registers a function.
+
+- `on_kill`: it gets the unique ids of the character whose hit killed it and of the monster.
+  The monster is still in the world, and its `hurt_by` says who took how much of its HP. That
+  is how EXP is given (`server/src/features/progress/kill.rs`), how the monster drops gold
+  (`server/src/features/loot/drop.rs`) and how the next one of its nest comes
+  (`server/src/features/monster/life.rs`). No order is promised between these functions. One
+  that needs an order notes the kill and acts at a later stage of the step, as the gold does.
+- `on_hurt`: it gets the damage as well, once for all the hits of an attack that the monster
+  survives. That is how a monster fights back (`server/src/features/monster/fight.rs`).
+
+## How others see a character
+
+When a character comes into the sight of a client, the client is sent its record (0x3015).
+`server/src/sight.rs` writes what every character has. A module that knows more of it, such
+as its guild or its stall, fills that in:
+
+```rust
+r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
+```
+
+- Each module fills in fields of its own; no order is promised between them.
+- It is called for whoever comes near later. A client that sees the character already hears
+  of a change from the module's own packets.
+
+## Asking another player
+
+Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer
+names neither the asker nor the kind, so `server/src/question.rs` keeps the open questions,
+and a feature asks with
+
+```rust
+question::ask(world, target, petition, ended)
+```
+
+- `petition` is what the target's client is sent: the kind, the asker's unique id, and for a
+  party its setup.
+- `ended` is a function of the feature, `fn(&mut World, Question, End)`. It is called once:
+  with the answer byte, with the client's refusal code, or after 30 s without an answer. What
+  a byte or a code means is the feature's: a founding takes any byte but 0 for a yes, a trade
+  only 1.
+- A character is asked one thing at a time. A second question gives `Err(2)`, the original's
+  code for the asker.
+- Until the end the asker is told nothing. Asker and target may both be gone by then:
+  `world.session_of` is `None` for one that logged out or teleported.
+- `question::busy_with(world, uid)` lists what keeps a character busy: the question it is
+  asked, and a founding or a trade it asks for. Who asks into its own party or guild stays
+  free.
+- `question::withdraw(world, target)` takes a question back. `ended` is not called then.
+- `question::within_reach(world, uid, target)` is what a party and a guild check alike before
+  they ask: the asker's client was shown the target, it is a player in the game, and it is near.
+
+## A chat channel
+
+A line of the chat (0x7025) goes into a channel: the local one, a party's, a guild's.
+`server/src/features/chat/` handles the request for all of them, and the feature that has
+the channel says who hears it. `server/src/features/party/roster.rs`:
+
+```rust
+r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<SessionId>, u16>
+```
+
+- `uid` is the speaker. It hears its own line, so its session is one of the hearers.
+- A session that loads the world must not be one: the original client crashes on a chat
+  frame before its 0x3012. `world.players()` gives only characters in the game.
+- An `Err` is the code the speaker is told where it may not speak (0xB025 `{2, code}`),
+  such as 0x200A without a party.
+
+## Tests
+
+A test needs no socket: it gives the world a frame with `World::receive`, lets time pass
+with `World::step` and looks at the answers with `World::take_frames`
+(`server/src/features/login/tests/`). `server/src/features/testing.rs` has a world with
+characters in the game, for a test of several players.

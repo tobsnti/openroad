@@ -2,8 +2,9 @@
 //! loopback, and a connection's limits hold.
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::ops::Range;
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -17,54 +18,20 @@ use packets::gateway::PatchRequest;
 use packets::login::{LoginInfo, LoginRequest, LoginResponse};
 use packets::Packet;
 use server::gateway::Gateway;
-use server::refdata::RefData;
+use server::grant_exp;
+use server::persist::rows::{Change, Row, Table, Value};
+use server::persist::{PATIENCE, STORE_FAILED};
 use server::runtime::{
-    start, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE, INBOUND,
+    end_on_panic, start, Config, Notice, Peer, Running, Why, GATEWAY_IDLE, HANDSHAKE, INBOUND,
 };
-use server::store::{Character, MemoryStore, Position, Store};
+use server::store::{MemoryStore, Store};
 use server::tick::STEPS_PER_SECOND;
 use server::transport::Broken;
 use server::world::{Phase, SessionId, World};
 use sro_net::sequence::Sequence;
 
 mod common;
-use common::Wire;
-
-fn hero() -> Character {
-    Character {
-        id: 0,
-        name: "Hero".to_owned(),
-        ref_id: 1907,
-        scale: 34,
-        level: 10,
-        max_level: 10,
-        exp: 0,
-        skill_exp: 0,
-        gold: 100,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
-        hp: 1000,
-        mp: 1000,
-        inventory_size: 45,
-        masteries: Vec::new(),
-        skills: Vec::new(),
-        position: Position {
-            region: 25000,
-            x: 969.0,
-            y: 0.0,
-            z: 1419.0,
-            heading: 0,
-        },
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
-    }
-}
+use common::{level_10, Wire};
 
 /// A running server with `admin` (password `secret`) and Hero, and its store.
 fn server(
@@ -85,26 +52,16 @@ fn noticed(
     started(config(capacity, handshake, gateway_idle), notice)
 }
 
-/// Loopback listeners on ports of their own; the gateway announces the
-/// agent's.
 fn config(capacity: u16, handshake: Duration, gateway_idle: Duration) -> Config {
-    let loopback = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let loopback = common::loopback();
     Config {
         gateway: Gateway {
-            farm_id: 20,
-            farm_name: "OpenRoad".to_owned(),
-            farm_ip: Ipv4Addr::LOCALHOST,
-            shard_id: 64,
-            shard_name: "Testserver".to_owned(),
             capacity,
-            agent_ip: "127.0.0.1".to_owned(),
-            agent_port: 0,
+            ..loopback.gateway
         },
-        gateway_listen: loopback,
-        agent_listen: loopback,
         handshake,
         gateway_idle,
-        agent_idle: AGENT_IDLE,
+        ..loopback
     }
 }
 
@@ -114,22 +71,10 @@ fn started(
     notice: impl Fn(Notice) + Send + Sync + 'static,
 ) -> (Running, Arc<MemoryStore>) {
     let mut store = MemoryStore::default();
-    store.add_account("admin", "secret", vec![hero()]);
+    store.add_account("admin", "secret", vec![level_10("Hero")]);
     let store = Arc::new(store);
-    let mut refdata = RefData::default();
-    let mut row = vec![String::from("0"); 48];
-    // A player's model (type ids 1/1) with its walk and run speeds.
-    (row[1], row[9], row[10], row[46], row[47]) = (
-        "1907".into(),
-        "1".into(),
-        "1".into(),
-        "16".into(),
-        "50".into(),
-    );
-    refdata.add_characters(&row.join("\t"));
-    let world = World::new(store.clone(), refdata);
-    let running =
-        start(config, world, store.clone(), |_, _| {}, notice).expect("the server starts");
+    let (world, _) = common::world_with(store.clone(), &[]);
+    let running = start(config, world, |_, _| {}, notice).expect("the server starts");
     (running, store)
 }
 
@@ -225,8 +170,8 @@ fn a_client_walks_the_gateway_and_enters_the_world_over_sockets() {
     let turn = MovementRequest::ToAngle { angle: 0x4000 };
     agent_wire.send(0x7021, &bytes(Packet::MovementRequest(turn)), false);
     drop(agent_wire);
-    let account = store.account("admin").expect("seeded").0;
-    let heading = || store.characters(account)[0].position.heading;
+    let (account, _) = store.account("admin").unwrap().expect("seeded");
+    let heading = || store.characters(account).unwrap()[0].position.heading;
     let started = Instant::now();
     while heading() != 0x4000 {
         assert!(
@@ -327,8 +272,7 @@ fn has_a_place(listener: SocketAddr) -> bool {
     next.read(&mut [0u8; 1]).is_ok_and(|n| n > 0)
 }
 
-/// Waits until `listener`, which has one place, has it free again, doing
-/// `meanwhile` every 10 ms.
+/// Waits until `listener` has a free place again, doing `meanwhile` every 10 ms.
 fn until_a_place_is_free(listener: SocketAddr, mut meanwhile: impl FnMut()) {
     let started = Instant::now();
     while !has_a_place(listener) {
@@ -338,6 +282,21 @@ fn until_a_place_is_free(listener: SocketAddr, mut meanwhile: impl FnMut()) {
         );
         meanwhile();
         thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// An address that has its connections is closed any further one at once, on
+/// either listener, and gets the next when some of them have left.
+#[test]
+fn an_address_holds_no_more_connections_than_it_may() {
+    let mut config = config(10, HANDSHAKE, GATEWAY_IDLE);
+    config.per_address = 2;
+    let (server, _) = started(config, |_| {});
+    for listener in [server.agent, server.gateway] {
+        let held = [Wire::connect(listener), Wire::connect(listener)];
+        assert!(!has_a_place(listener));
+        drop(held);
+        until_a_place_is_free(listener, || {});
     }
 }
 
@@ -574,4 +533,120 @@ fn a_connection_ended_over_its_security_bytes_is_noticed_with_its_seeds() {
         why: Why::Broken(Broken::SecurityBytes),
     };
     assert_eq!(*notices.lock().unwrap(), [Notice::Opened(peer), ended]);
+}
+
+/// Set for a child process, a test of this program run by another one.
+const CHILD: &str = "OPENROAD_TEST_CHILD";
+
+/// How the child process `test` ended, for which it has twenty seconds.
+fn end_of(test: &str) -> ExitStatus {
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--ignored"])
+        .env(CHILD, "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(20) {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    panic!("{test} goes on");
+}
+
+/// A store that is read like any other and writes like this.
+struct Faulty(MemoryStore, fn() -> Result<(), String>);
+
+impl Store for Faulty {
+    fn read(
+        &self,
+        table: &'static Table,
+        only: &[(&'static str, Value)],
+    ) -> Result<Vec<Row>, String> {
+        self.0.read(table, only)
+    }
+
+    fn write(&self, _: &[Change]) -> Result<(), String> {
+        self.1()
+    }
+}
+
+/// A server on a [`Faulty`] store with Hero in its world.
+fn faulty(write: fn() -> Result<(), String>) -> (Running, u32) {
+    let mut store = MemoryStore::default();
+    store.add_account("Hero", "", vec![level_10("Hero")]);
+    let store = Arc::new(Faulty(store, write));
+    let (world, entered) = common::world_with(store, &["Hero"]);
+    let server = start(common::loopback(), world, |_, _| {}, |_| {});
+    (server.expect("the server starts"), entered[0].1)
+}
+
+fn no_space() -> Result<(), String> {
+    Err("no space left".to_owned())
+}
+
+fn hang() -> Result<(), String> {
+    loop {
+        thread::park();
+    }
+}
+
+/// What the store did not take, no later action may build on.
+#[test]
+fn a_server_whose_store_fails_ends() {
+    let status = end_of("the_server_whose_store_fails");
+    assert_eq!(status.code(), Some(STORE_FAILED));
+}
+
+#[test]
+#[ignore = "a child process of a_server_whose_store_fails_ends"]
+fn the_server_whose_store_fails() {
+    if std::env::var_os(CHILD).is_some() {
+        let (server, hero) = faulty(no_space);
+        server.act(move |world| grant_exp(world, hero, 1));
+        thread::sleep(Duration::from_secs(5));
+    }
+}
+
+/// A store that hangs holds the world once the queue is full, and ends the
+/// server when it has not gone on in time.
+#[test]
+fn a_server_whose_store_hangs_ends() {
+    let started = Instant::now();
+    let status = end_of("the_server_whose_store_hangs");
+    assert_eq!(status.code(), Some(STORE_FAILED));
+    assert!(started.elapsed() >= PATIENCE);
+}
+
+#[test]
+#[ignore = "a child process of a_server_whose_store_hangs_ends"]
+fn the_server_whose_store_hangs() {
+    if std::env::var_os(CHILD).is_some() {
+        let (server, hero) = faulty(hang);
+        loop {
+            server.act(move |world| grant_exp(world, hero, 1));
+        }
+    }
+}
+
+/// Without its world a server would keep its clients waiting for nothing.
+#[test]
+fn a_panic_in_the_world_ends_the_server() {
+    assert!(!end_of("the_server_that_panics").success());
+}
+
+#[test]
+#[ignore = "a child process of a_panic_in_the_world_ends_the_server"]
+fn the_server_that_panics() {
+    if std::env::var_os(CHILD).is_some() {
+        end_on_panic();
+        let (server, _) = faulty(no_space);
+        server.act(|_| -> () { panic!("a mistake") });
+        thread::sleep(Duration::from_secs(5));
+    }
 }

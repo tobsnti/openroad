@@ -21,19 +21,22 @@ allocation of that size.
 ## Decision
 
 1. **One table, one identity per row.** Each row carries: direction (c2s or s2c),
-   service (gateway or game server), massive yes/no, rate class, and, for c2s, the
-   link to the state filter (ADR 0016).
-2. **Direction is a type.** The table generates marker types `C2s` and `S2c`. The
-   server decodes only `C2s` and encodes only `S2c`; the client the reverse. A
+   service (gateway or game server), massive yes/no and, for c2s rows, a rate
+   class and the link to the state filter (ADR 0016).
+2. **Direction is a type.** The table implements the trait `C2s` or
+   `S2c` for the packet type of each row. The server decodes only `C2s` and encodes only `S2c`; the client the reverse. A
    wrong direction is a compile error. The registrar and the client's single send
    path (`NetOut::send<P: C2s>`) take these bounds.
 3. **Strict decoding stays.** `decode_exact` is required for every type. A packet
    that leaves bytes over is a decode error, not a warning.
 4. **Every collection has a limit.** The derive macro refuses a collection field
-   without a bound or an explicit `none` with a reason. Total size of a massive
-   receive is capped (largest seen in recorded traffic times four, at least
-   1 MiB); above it the session is dropped. The rate budget is checked before
-   decoding, so decoding is protected.
+   without a bound or an explicit `none` with a reason. A list the client sends
+   takes the rule that limits it, because a server reads it from anyone. A list
+   only the server builds says `none`: a number there would shut out a server
+   that allows more than the original. Total size of a massive receive is capped
+   (largest seen in recorded traffic times four, at least 1 MiB); above it the
+   session is dropped. The rate budget is checked before decoding, so decoding is
+   protected.
 5. **Gold bytes name their witness.** Each packet's test bytes say whether they come
    from a recording of the original or from a public reconstruction, facts only.
    Only recorded bytes count as proof.

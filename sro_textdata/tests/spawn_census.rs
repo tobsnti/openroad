@@ -26,21 +26,7 @@ use packets::agent::spawn_writer::{write_group_despawn, write_group_spawn, write
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::itemdata::ItemData;
 use sro_textdata::spawn::SpawnTables;
-use sro_textdata::teleportbuilding;
-
-/// A textdata file: UTF-16LE behind a byte-order mark, or UTF-8.
-fn text(bytes: &[u8]) -> String {
-    match bytes.strip_prefix(&[0xFF, 0xFE]) {
-        Some(utf16) => {
-            let units: Vec<u16> = utf16
-                .chunks_exact(2)
-                .map(|p| u16::from_le_bytes([p[0], p[1]]))
-                .collect();
-            String::from_utf16_lossy(&units)
-        }
-        None => String::from_utf8_lossy(bytes).into_owned(),
-    }
-}
+use sro_textdata::{decode_textdata, teleportbuilding};
 
 /// The frames of one dump file: timestamp and body.
 fn frames(path: &Path) -> Vec<(String, Vec<u8>)> {
@@ -108,13 +94,15 @@ fn every_captured_spawn_reads_to_its_last_byte_and_writes_back() {
         .flatten()
     {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        let read = || text(&std::fs::read(entry.path()).expect("a textdata file"));
+        let read = || decode_textdata(&std::fs::read(entry.path()).expect("a textdata file"));
         if name.starts_with("characterdata_") && name.ends_with(".txt") {
-            characters.0.extend(CharacterData::parse_shard(&read()).0);
+            characters
+                .0
+                .extend(CharacterData::parse_shard(&read()).unwrap().0);
         } else if name.starts_with("itemdata_") && name.ends_with(".txt") {
-            items.0.extend(ItemData::parse_shard(&read()).0);
+            items.0.extend(ItemData::parse_shard(&read()).unwrap().0);
         } else if name == "teleportbuilding.txt" {
-            gates = teleportbuilding::parse(&read());
+            gates = teleportbuilding::parse(&read()).expect("teleportbuilding.txt reads");
         }
     }
     let tables = SpawnTables {

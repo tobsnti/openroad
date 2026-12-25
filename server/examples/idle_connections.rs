@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use server::gateway::Gateway;
 use server::refdata::RefData;
 use server::runtime::{start, Config, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE};
-use server::store::{MemoryStore, Store};
+use server::store::MemoryStore;
 use server::world::World;
 
 #[path = "../tests/common/mod.rs"]
@@ -28,7 +28,6 @@ fn main() {
     let n: u16 = std::env::args()
         .nth(1)
         .map_or(1000, |n| n.parse().expect("a count"));
-    let store: Arc<dyn Store + Send + Sync> = Arc::new(MemoryStore::default());
     let loopback = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let config = Config {
         gateway: Gateway {
@@ -46,9 +45,10 @@ fn main() {
         handshake: HANDSHAKE,
         gateway_idle: GATEWAY_IDLE,
         agent_idle: AGENT_IDLE,
+        per_address: usize::from(n),
     };
-    let world = World::new(store.clone(), RefData::default());
-    let server = start(config, world, store, |_, _| {}, |_| {}).expect("the server starts");
+    let world = World::new(Arc::new(MemoryStore::default()), RefData::default());
+    let server = start(config, world, |_, _| {}, |_| {}).expect("the server starts");
     thread::sleep(Duration::from_millis(200));
     let (rss_before, threads_before) = sample();
 

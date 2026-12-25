@@ -34,14 +34,13 @@ use packets::agent::guild_storage::{
     GuildStorageResponse,
 };
 use packets::agent::prelude::{InventoryOperationResponse, InventoryOperationResult};
-use packets::{hexdump, Packet};
+use packets::hexdump;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenGuildStorage};
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
 use crate::plugins::hud::system_message::model::format_template;
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::guild::GuildRoster;
@@ -152,7 +151,7 @@ pub fn open_guild_storage(
     players: Query<&CharacterInfo, With<Player>>,
     roster: Res<GuildRoster>,
     ui_strings: Res<ClientUiStrings>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut state: ResMut<GuildStorageState>,
     mut buffer: ResMut<GuildStorageDataBuffer>,
     mut history: ResMut<ChatHistory>,
@@ -186,16 +185,10 @@ pub fn open_guild_storage(
         state.items = Inventory::default();
         state.synced = false;
         buffer.0.clear();
-        let Ok(conn) = conn.single() else {
-            continue;
-        };
         info!("guild storage: opening (0x7250) at npc {}", network_id.0);
-        let request = GuildStorageOpenRequest {
+        out.send(GuildStorageOpenRequest {
             npc_unique_id: network_id.0,
-        };
-        if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-            error!("network: failed to send GuildStorageOpenRequest: {}", e.0);
-        }
+        });
     }
 }
 
@@ -206,7 +199,7 @@ pub fn open_guild_storage(
 pub fn on_guild_storage_response(
     mut reader: MessageReader<GuildStorageResponse>,
     ui_strings: Res<ClientUiStrings>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     state: Res<GuildStorageState>,
     mut history: ResMut<ChatHistory>,
 ) {
@@ -230,9 +223,6 @@ pub fn on_guild_storage_response(
             warn!("guild storage: unsolicited 0xB250 success — no open session, not listing");
             continue;
         };
-        let Ok(conn) = conn.single() else {
-            continue;
-        };
         // [U] which value the original echoes: its 0xB250 arm stores a `u32`
         // read from `FUN_00778b70()` (a client-side getter, NOT a field of the
         // packet — 0xB250's success arm carries no body) and 0x7252 sends
@@ -243,12 +233,9 @@ pub fn on_guild_storage_response(
             "guild storage: requesting contents (0x7252, storage_id = npc {})",
             session.npc_id
         );
-        let request = GuildStorageListRequest {
+        out.send(GuildStorageListRequest {
             storage_id: session.npc_id,
-        };
-        if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-            error!("network: failed to send GuildStorageListRequest: {}", e.0);
-        }
+        });
     }
 }
 
@@ -342,7 +329,7 @@ pub fn on_guild_storage_end(
 /// locks the warehouse for the whole guild.
 pub fn close_guild_storage_with_dialog(
     dialog: Res<NpcDialogState>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut state: ResMut<GuildStorageState>,
 ) {
     let Some(session) = state.session.as_ref() else {
@@ -354,16 +341,10 @@ pub fn close_guild_storage_with_dialog(
     let npc_id = session.npc_id;
     state.session = None;
     state.synced = false;
-    let Ok(conn) = conn.single() else {
-        return;
-    };
     info!("guild storage: closing (0x7251) at npc {npc_id}");
-    let request = GuildStorageCloseRequest {
+    out.send(GuildStorageCloseRequest {
         npc_unique_id: npc_id,
-    };
-    if let Err(e) = conn.get_sender().send(Packet::from(request).into()) {
-        error!("network: failed to send GuildStorageCloseRequest: {}", e.0);
-    }
+    });
 }
 
 #[cfg(test)]

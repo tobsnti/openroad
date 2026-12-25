@@ -1,0 +1,143 @@
+//! Monsters and a sword to fight them with, for the tests of the modules: the
+//! rows of the user's data, as far as the server reads them.
+
+use packets::agent::ingame::{ActionCommand, ActionTarget, ObjectActionRequest};
+use packets::Packet;
+
+use super::{frames, opcodes, row, send, shard};
+use crate::refdata::RefData;
+use crate::store::{Character, Item};
+use crate::world::{SessionId, World};
+
+/// The columns of [`MONSTERS`]: id, rarity, walk and run speed, level, HP, PD,
+/// PAR, ER and EXP.
+const COLUMNS: [usize; 10] = [1, 15, 46, 47, 57, 59, 71, 73, 75, 79];
+
+/// MOB_CH_MANGNYANG, a normal monster, and MOB_CH_TIGERWOMAN, a unique one.
+/// Without the skills of their rows they do not fight back.
+const MONSTERS: [[&str; 10]; 2] = [
+    ["1933", "0", "8", "22", "1", "54", "7", "1", "27", "24"],
+    [
+        "1954", "3", "20", "90", "20", "598720", "42", "20", "65", "451200",
+    ],
+];
+
+/// The Mangnyang's two attacks (`skilldata_5000.txt`), by the arguments of
+/// their `'att'` and `'mc'`: one hit of 200 % and two of 100 %.
+const BITES: [(&str, &str, &str, &str); 2] =
+    [("160", "2400", "200", "1"), ("161", "2500", "100", "2")];
+
+/// A row of characterdata for a monster of [`MONSTERS`], with `more` columns.
+fn monster_row(values: [&str; 10], more: &[(usize, &str)]) -> String {
+    let kind = [(9, "1"), (10, "2"), (11, "1"), (12, "1")];
+    let values: Vec<_> = COLUMNS.into_iter().zip(values).collect();
+    row(105, &[&kind[..], &values[..], more].concat())
+}
+
+/// The sword of the bench (`itemdata_5000.txt:1683`), with its attack and CHR.
+const SWORD: u32 = 3632;
+
+/// The sword's row with a durability, 0 for a sword that a fight does not wear
+/// down.
+pub(crate) fn sword(durability: &str) -> String {
+    let kind = [(1, "3632"), (9, "3"), (10, "1"), (11, "6"), (12, "2")];
+    let white = [(94, "6"), (95, "15"), (96, "16"), (97, "16"), (98, "18")];
+    let more = [(63, durability), (116, "3"), (117, "15")];
+    row(160, &[&kind[..], &white[..], &more[..]].concat())
+}
+
+/// The Mangnyang (1933) and the Tiger Woman (1954) where the rows of `npcpos`
+/// put them, the sword, and the basic attack with it
+/// (`skilldata_5000.txt:2`).
+pub(crate) fn arena(npcpos: &str) -> RefData {
+    let mut refdata = RefData::default();
+    for values in MONSTERS {
+        refdata.add_characters(&monster_row(values, &[])).unwrap();
+    }
+    refdata.add_npcs(npcpos).unwrap();
+    refdata.add_items(&sword("0")).unwrap();
+    let base = [(1, "2"), (3, "SKILL_CH_SWORD_BASE_01"), (7, "1"), (8, "2")];
+    let times = [
+        (13, "1200"),
+        (14, "1200"),
+        (50, "2"),
+        (51, "3"),
+        (57, "255"),
+    ];
+    let params = ["6386804", "5", "60", "0", "0", "60", "28003", "2", "2"];
+    let params: Vec<_> = (69..).zip(params).collect();
+    let base = row(119, &[&base[..], &times[..], &params[..]].concat());
+    refdata.add_skills(&base).unwrap();
+    refdata
+}
+
+/// [`arena`] with a Mangnyang that fights back: with the radius, HR and CHR of
+/// its row and its attacks, whose hits land `casting` ms after the blow.
+pub(crate) fn lair(npcpos: &str, casting: &str) -> RefData {
+    let mut refdata = arena(npcpos);
+    let own = [(50, "6"), (77, "27"), (78, "2"), (83, "160"), (84, "161")];
+    let mangnyang = monster_row(MONSTERS[0], &own);
+    refdata.add_characters(&mangnyang).unwrap();
+    for (id, duration, percent, hits) in BITES {
+        let times = [(12, casting), (13, duration), (14, "3000")];
+        let kind = [(1, id), (8, "2"), (21, "10"), (66, "100"), (67, "80")];
+        let params = [
+            "6386804", "5", percent, "17", "19", "100", "28003", "2", hits,
+        ];
+        let params: Vec<_> = (69..).zip(params).collect();
+        let bite = row(119, &[&kind[..], &times[..], &params[..]].concat());
+        refdata.add_skills(&bite).unwrap();
+    }
+    refdata
+}
+
+/// `character` with the sword in its hand.
+pub(crate) fn armed(character: Character) -> Character {
+    Character {
+        equipment: vec![Item::one(6, SWORD)],
+        ..character
+    }
+}
+
+/// The Mangnyang at (979, 1419), where [`arena`] and [`lair`] put it.
+pub(crate) const MANGNYANG: &str = "1933\t25000\t979.0\t0.0\t1419.0\r\n";
+
+/// `hero` with the sword in the game, in a world of `refdata`: its session,
+/// its uid and the first monster's.
+pub(crate) fn against(refdata: RefData, hero: Character) -> (World, SessionId, u32, u32) {
+    let (world, cast) = shard(refdata, |_| {}, vec![armed(hero)]);
+    let monster = world.monsters().next().expect("it is placed").0;
+    (world, cast[0].0, cast[0].1, monster)
+}
+
+/// The basic attack on `target`.
+pub(crate) fn attack(target: u32) -> ObjectActionRequest {
+    let target = ActionTarget::Entity { unique_id: target };
+    ObjectActionRequest::Execute(ActionCommand::Attack(target))
+}
+
+/// Hero attacks the Mangnyang `mob` until it dies, within ten swings of 39
+/// steps; what its client is sent in that step.
+pub(crate) fn until_dead(world: &mut World, session: SessionId, mob: u32) -> Vec<(u16, Vec<u8>)> {
+    send(world, session, attack(mob));
+    for _ in 0..10 * 39 {
+        world.step();
+        let seen = frames(world, session);
+        if opcodes(&seen).contains(&0x30BF) {
+            return seen;
+        }
+    }
+    panic!("the Mangnyang lives");
+}
+
+/// What the client of `session` is sent over `steps` steps, read, with the
+/// step it came in.
+pub(crate) fn over(world: &mut World, session: SessionId, steps: u64) -> Vec<(u64, Packet)> {
+    let mut seen = Vec::new();
+    for step in 0..steps {
+        let sent = world.take_frames(session).into_iter();
+        seen.extend(sent.map(|f| (step, Packet::deserialize(f.opcode, f.body).unwrap())));
+        world.step();
+    }
+    seen
+}

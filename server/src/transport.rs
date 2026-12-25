@@ -1,6 +1,6 @@
 //! A client connection's bytes, for the server.
 //!
-//! The server opens the security handshake ([`crate::handshake`]). From the
+//! The server opens the security handshake ([`sro_net::handshake`]). From the
 //! client's first answer on, every client frame carries a sequence byte and a
 //! CRC derived from seeds the server drew, and a frame whose bytes do not match
 //! ends the connection: they prove the frame comes from the client that took
@@ -16,12 +16,13 @@
 use std::sync::{Arc, RwLock};
 
 use bytes::Bytes;
+use rand_core::OsRng;
 use sro_net::crc::CRC;
 use sro_net::frame::SilkroadFrame;
+use sro_net::handshake::server::{Handshake, Step};
+use sro_net::handshake::{Refused, SETUP};
 use sro_net::security::{SilkroadSecurity, SilkroadSecurityState};
 use sro_net::sequence::Sequence;
-
-use crate::handshake::{Handshake, Refused, Step};
 
 /// Opcodes the original client reads only from a 0x600D multi-part.
 const MULTI_PART: [u16; 2] = [0xA100, 0xA104];
@@ -70,12 +71,12 @@ pub struct Transport {
 impl Transport {
     /// A new connection, and the bytes to send first: the opening handshake.
     pub fn open() -> (Transport, Vec<u8>) {
-        Self::start(Handshake::open())
+        Self::start(Handshake::open(&mut OsRng))
     }
 
     /// [`Self::open`] with the handshake's seeds given ([`Handshake::seeded`]).
     pub fn seeded(sequence_seed: u8, crc_seed: u8) -> (Transport, Vec<u8>) {
-        Self::start(Handshake::seeded(sequence_seed, crc_seed))
+        Self::start(Handshake::seeded(&mut OsRng, sequence_seed, crc_seed))
     }
 
     fn start((handshake, opening): (Handshake, Bytes)) -> (Transport, Vec<u8>) {
@@ -166,7 +167,7 @@ impl Transport {
 }
 
 fn handshake_frame(body: &[u8]) -> Vec<u8> {
-    frame(0x5000, body).expect("the server's handshake bodies are 37 and 9 bytes")
+    frame(SETUP, body).expect("the server's handshake bodies are 37 and 9 bytes")
 }
 
 /// The wire bytes of one server frame: a multi-part for the opcodes that need

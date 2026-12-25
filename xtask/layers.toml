@@ -33,7 +33,6 @@ bevy_frei = true
 name = "sro_formats"
 ebene = 1
 bevy_frei = true
-soon = true
 
 [[crate]]
 name = "sro_textdata"
@@ -67,6 +66,11 @@ bevy_frei = true
 [[crate]]
 name = "tools"
 ebene = 3
+
+[[crate]]
+name = "shard_export"
+ebene = 3
+bevy_frei = true
 
 [[crate]]
 name = "launcher"

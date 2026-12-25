@@ -1,0 +1,149 @@
+//! The run over the whole `textdata` folder (C-BESCHLUSS E-06): every file
+//! decodes, every line splits, and each table with a row type loads whole,
+//! its rows as wide as the type says; the tables a user exports from the
+//! server's database only where they are there. It prints a data stamp: date,
+//! commit, folder, files, rows, errors and time. Without
+//! `OPENROAD_TEXTDATA_DIR` it says so and checks nothing.
+//!
+//! `OPENROAD_TEXTDATA_DIR=<textdata> cargo test -p sro_textdata --test data_run -- --nocapture`
+
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use sro_textdata::characterdata::CharacterDataRow;
+use sro_textdata::itemdata::ItemDataRow;
+use sro_textdata::leveldata::Level;
+use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefTactics};
+use sro_textdata::npcpos::NpcPos;
+use sro_textdata::shops::{
+    PackageItemRow, PackagePriceRow, ShopGoodsRow, ShopGroupRow, ShopGroupStoreRow, ShopTabRow,
+    StoreTabGroupRow,
+};
+use sro_textdata::siegefortress::Fortress;
+use sro_textdata::skilldata::SkillDataRow;
+use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
+use sro_textdata::teleportbuilding::GateBuildingRow;
+use sro_textdata::{decode_textdata, Fields, Row, Table};
+
+/// The header of the skilldata the game ships encrypted: no text to decode.
+const ENCRYPTED: [u8; 2] = [0xE2, 0xB0];
+
+/// Above this the stamp warns. The wall clock varies with the machine's
+/// load, so it is no failure; measured 223-321 ms (M1.10).
+const SLOW: Duration = Duration::from_secs(1);
+
+#[test]
+fn every_textdata_file_reads() {
+    let Ok(dir) = std::env::var("OPENROAD_TEXTDATA_DIR") else {
+        println!("data run skipped: OPENROAD_TEXTDATA_DIR is not set");
+        return;
+    };
+    let dir = Path::new(&dir);
+    let start = Instant::now();
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
+        .expect("the textdata folder")
+        .map(|entry| entry.expect("a folder entry").path())
+        .filter(|path| path.is_file())
+        .collect();
+    paths.sort();
+    let (mut errors, mut encrypted) = (Vec::new(), Vec::new());
+    let (mut rows, mut cells) = (0, 0);
+    for path in &paths {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let bytes = std::fs::read(path).expect("a textdata file");
+        if bytes.starts_with(&ENCRYPTED) {
+            encrypted.push(name);
+            continue;
+        }
+        let text = decode_textdata(&bytes);
+        if text.contains('\u{FFFD}') {
+            errors.push(format!("{name}: does not decode"));
+        }
+        for line in text.lines().filter(|line| is_row(line)) {
+            rows += 1;
+            cells += Fields::new(line).len();
+        }
+    }
+    let mut tables: Vec<fn(&Path, &mut Vec<String>)> = vec![
+        check::<NpcPos>,
+        check::<Fortress>,
+        check::<Level>,
+        check::<TeleportDataRow>,
+        check::<TeleportLinkRow>,
+        check::<GateBuildingRow>,
+        check::<SkillDataRow>,
+        check::<CharacterDataRow>,
+        check::<ItemDataRow>,
+        check::<ShopGroupRow>,
+        check::<ShopGroupStoreRow>,
+        check::<StoreTabGroupRow>,
+        check::<ShopTabRow>,
+        check::<ShopGoodsRow>,
+        check::<PackageItemRow>,
+        check::<PackagePriceRow>,
+    ];
+    if dir.join(RefNest::FILES[0]).exists() {
+        tables.extend([check::<RefNest>, check::<RefHive>, check::<RefTactics>]);
+        tables.push(check::<RefAiSkill>);
+    }
+    for check in &tables {
+        check(dir, &mut errors);
+    }
+    let elapsed = start.elapsed();
+
+    println!(
+        "data stamp: date {} commit {} folder {}\n  files {} (encrypted, not read: {} {:?})\n  \
+         rows {rows} cells {cells} tables with a row type {}\n  errors {} time {} ms",
+        output("date", &["+%F %T"]),
+        output("git", &["rev-parse", "--short", "HEAD"]),
+        dir.display(),
+        paths.len(),
+        encrypted.len(),
+        encrypted,
+        tables.len(),
+        errors.len(),
+        elapsed.as_millis(),
+    );
+    if elapsed > SLOW {
+        println!("  warning: slower than {} ms", SLOW.as_millis());
+    }
+    for error in &errors {
+        println!("  {error}");
+    }
+    assert!(errors.is_empty(), "{} errors", errors.len());
+}
+
+fn is_row(line: &str) -> bool {
+    !line.trim().is_empty() && !line.starts_with("//")
+}
+
+/// The table loads whole, and each of its rows is `R::COLUMNS` wide; a
+/// trailing tab adds one empty column.
+fn check<R: Row>(dir: &Path, errors: &mut Vec<String>) {
+    if let Err(error) = Table::<R>::load(dir) {
+        errors.push(error.to_string());
+    }
+    for file in R::FILES {
+        let text = decode_textdata(&std::fs::read(dir.join(file)).unwrap_or_default());
+        for (at, line) in text.lines().enumerate().filter(|(_, line)| is_row(line)) {
+            let width = Fields::new(line).len();
+            let trailing = line.ends_with('\t') && width == R::COLUMNS + 1;
+            if width != R::COLUMNS && !trailing {
+                let line = at + 1;
+                errors.push(format!(
+                    "{file}:{line}: {width} columns, the row type has {}",
+                    R::COLUMNS
+                ));
+            }
+        }
+    }
+}
+
+fn output(program: &str, args: &[&str]) -> String {
+    Command::new(program)
+        .args(args)
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_else(|_| String::from("?"))
+}

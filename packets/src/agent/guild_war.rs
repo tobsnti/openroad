@@ -64,12 +64,18 @@ pub struct SiegeAuthorityUpdateRequest {
     pub unk_u8_00: u8,
 }
 
-/// 0x7110 — client → server: declare a guild war.
+/// 0x7110 — client → server: declare a guild war; server → client: another
+/// guild declares one.
 /// Body `strS b1 b4 b1 b4` [V original builder].
 ///
 /// The only request in the guild family with a mixed body, and the only one that
 /// names anything: the string is the opposing guild, which is how the original's
 /// war dialog addresses it. The four scalars are [U].
+///
+/// The original client reads the same body and opens that dialog with it
+/// [V original handler]. A vSRO server asks the other guild's master with a
+/// `0x3080` petition of type 10 instead, which ends in the same handler
+/// [F OpenVSRO, e404152d5].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildWarStartRequest {
     pub target_guild: String,

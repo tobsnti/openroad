@@ -12,6 +12,7 @@ license.workspace = true
 [dependencies]
 byteorder = { workspace = true }
 bytes = { workspace = true }
-packets = { path = "../packets" }
+# Only the trait: the caller brings the randomness of the handshake.
+rand_core = { version = "0.6", default-features = false }
 thiserror = { workspace = true }
 tracing = "0.1"

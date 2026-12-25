@@ -7,8 +7,9 @@ members = [
     "sro_macro_derive",
     "packets",
     "tools",
+    "tools/shard_export",
     "bevy_pk2"
-, "launcher", "server", "sro_net", "sro_textdata", "xtask"]
+, "launcher", "server", "sro_formats", "sro_net", "sro_textdata", "xtask"]
 
 [workspace.package]
 version = "0.2.0"

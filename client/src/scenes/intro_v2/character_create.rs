@@ -18,12 +18,10 @@ use bevy::ui::{InteractionDisabled, Pressed};
 use bevy::ui_widgets::Activate;
 
 use packets::agent::prelude::*;
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{
     ClientCharacterData, ClientItemData, ClientItemIndex, ClientUiStrings,
@@ -1465,7 +1463,7 @@ fn humanize_codename(code_name: &str) -> String {
 pub fn on_check_name_activate(
     _activate: On<Activate>,
     name_query: Query<&EditableText, With<NameInput>>,
-    conn_query: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     ui_strings: Res<ClientUiStrings>,
     mut feedback: Query<&mut Text, With<NameFeedback>>,
 ) {
@@ -1477,18 +1475,14 @@ pub fn on_check_name_activate(
         text.0 = msg;
         return;
     }
-    let Ok(conn) = conn_query.single() else {
-        return;
+    let check = CharacterSelectionActionRequest {
+        action: CharacterSelectionAction::CheckName,
+        name: Some(name),
+        create: None,
     };
-    send_action(
-        conn,
-        CharacterSelectionActionRequest {
-            action: CharacterSelectionAction::CheckName,
-            name: Some(name),
-            create: None,
-        },
-    );
-    text.0 = "Checking name...".to_string();
+    if out.send(check) {
+        text.0 = "Checking name...".to_string();
+    }
 }
 
 /// Shows the `CheckName` availability result (original messages: "Valid ID" /
@@ -1650,16 +1644,29 @@ pub fn on_create_confirm_activate(
     name_query: Query<&EditableText, With<NameInput>>,
     char_data: Res<ClientCharacterData>,
     item_index: Res<ClientItemIndex>,
-    conn_query: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut commands: Commands,
 ) {
     let name = current_name(&name_query);
     let Some(refs) = resolve_starter(&selection, &char_data, &item_index) else {
         return;
     };
-    let Ok(conn) = conn_query.single() else {
-        return;
+    let create = CharacterSelectionActionRequest {
+        action: CharacterSelectionAction::Create,
+        name: None,
+        create: Some(CharacterCreate {
+            name,
+            ref_obj_id: refs.body,
+            scale: DEFAULT_SCALE,
+            chest: refs.chest,
+            pants: refs.pants,
+            boots: refs.boots,
+            weapon: refs.weapon,
+        }),
     };
+    if !out.send(create) {
+        return;
+    }
 
     // double-activation guard (same pattern as the Start button); the response
     // re-enables it on rejection
@@ -1667,28 +1674,6 @@ pub fn on_create_confirm_activate(
         .entity(activate.entity)
         .insert(InteractionDisabled)
         .remove::<Pressed>();
-
-    let sent = send_action(
-        conn,
-        CharacterSelectionActionRequest {
-            action: CharacterSelectionAction::Create,
-            name: None,
-            create: Some(CharacterCreate {
-                name,
-                ref_obj_id: refs.body,
-                scale: DEFAULT_SCALE,
-                chest: refs.chest,
-                pants: refs.pants,
-                boots: refs.boots,
-                weapon: refs.weapon,
-            }),
-        },
-    );
-    if !sent {
-        commands
-            .entity(activate.entity)
-            .remove::<InteractionDisabled>();
-    }
 }
 
 /// Handles the create response: success returns to a refreshed `CharacterList`;
@@ -1774,16 +1759,6 @@ fn validate_name(name: &str, ui_strings: &ClientUiStrings) -> Result<(), String>
         ));
     }
     Ok(())
-}
-
-/// Sends a lobby action frame; returns whether it was queued.
-fn send_action(conn: &SilkroadConnection, request: CharacterSelectionActionRequest) -> bool {
-    let frame = Packet::from(request).into();
-    if let Err(e) = conn.get_sender().send(frame) {
-        error!("failed to send frame: {}", e.0);
-        return false;
-    }
-    true
 }
 
 #[cfg(test)]

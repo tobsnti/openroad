@@ -10,8 +10,8 @@
 // #[cfg(test)] suites run for both, which is benign. Extend the list if a
 // new transitive module reference appears.
 pub mod util {
-    pub mod binread;
-    pub mod buf_ext;
+    pub use sro_formats::binread;
+    pub use sro_formats::buf_ext;
     pub mod mesh;
     pub mod mips;
     /// The region grid (ids, sector size, display units). Here because
@@ -24,7 +24,7 @@ pub mod util {
     /// references nothing outside `util`.
     pub mod tweening_ext;
     /// XZ bucket grid the nav mesh parsers build their broad phase with.
-    pub mod xz_buckets;
+    pub use sro_formats::xz_buckets;
 }
 
 pub mod assets {

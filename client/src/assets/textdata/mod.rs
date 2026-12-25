@@ -66,6 +66,13 @@ pub mod worldmap;
 pub mod zonenames;
 pub mod zonesound;
 
+/// A table row from its columns, read the way its table reads it (tests).
+#[cfg(test)]
+pub(crate) fn test_row<R: sro_textdata::Row>(columns: Vec<String>) -> R {
+    let table = sro_textdata::Table::<R>::parse(&columns.join("\t")).unwrap();
+    table.into_rows().remove(0)
+}
+
 /// Shared marker for the textdata loader family. Currently unconstructed: the
 /// per-file loaders each carry their own type, and this one is the anchor the
 /// `read_sibling` helper below hangs off.
@@ -153,6 +160,8 @@ pub enum TextdataError {
     UnknownTextdata(String),
     #[error("IO Error: {0}")]
     IO(std::io::Error),
+    #[error(transparent)]
+    Table(#[from] sro_textdata::LoadError),
 }
 
 impl AssetLoader for TextdataLoader {
@@ -251,7 +260,7 @@ impl AssetLoader for TextdataLoader {
             } else {
                 Ok(Textdata::CharacterData(CharacterData::parse_shard(
                     &content,
-                )))
+                )?))
             }
         } else if file_stem.starts_with("collectionbook_theme") {
             // the theme file is the entry point: its item sibling never loads
@@ -317,7 +326,7 @@ impl AssetLoader for TextdataLoader {
         } else if file_stem.starts_with("npcchat") {
             Ok(Textdata::NpcChat(NpcChat::parse(&content)))
         } else if file_stem.starts_with("npcpos") {
-            Ok(Textdata::NpcPos(NpcPositions::parse(&content)))
+            Ok(Textdata::NpcPos(NpcPositions::parse(&content)?))
         } else if file_stem.starts_with("refshopgroup") {
             // refshopgroup.txt is the entry point of the ref-shop chain: the
             // six sibling files are read raw here (they never load standalone)
@@ -336,7 +345,7 @@ impl AssetLoader for TextdataLoader {
                 &goods,
                 &scrap,
                 &prices,
-            )))
+            )?))
         } else if file_stem.starts_with("teleportdata") {
             // teleportdata.txt is the entry point; the link + building tables
             // ride along.
@@ -344,7 +353,7 @@ impl AssetLoader for TextdataLoader {
             let buildings = read_sibling(load_context, "teleportbuilding.txt").await?;
             Ok(Textdata::Teleport(TeleportTable::parse(
                 &content, &links, &buildings,
-            )))
+            )?))
         } else if file_stem.starts_with("dungeoninfo") {
             Ok(Textdata::DungeonInfo(DungeonInfo::parse(&content)))
         } else if file_stem.starts_with("worldmap_mapinfo") {
@@ -416,7 +425,7 @@ impl AssetLoader for TextdataLoader {
                 }
                 Ok(Textdata::SkillData(SkillData(data)))
             } else {
-                Ok(Textdata::SkillData(SkillData::parse_shard(&content)))
+                Ok(Textdata::SkillData(SkillData::parse_shard(&content)?))
             }
         } else if file_stem.starts_with("skilleffect") {
             // #section-structured, not a row table — dedicated parser
@@ -426,7 +435,7 @@ impl AssetLoader for TextdataLoader {
         } else if file_stem.starts_with("skillgroup") {
             Ok(Textdata::SkillGroups(SkillGroupTable::parse(&content)))
         } else if file_stem.starts_with("leveldata") {
-            Ok(Textdata::LevelData(LevelData::parse(&content)))
+            Ok(Textdata::LevelData(LevelData::parse(&content)?))
         } else if file_stem.starts_with("magicoptionassign") {
             // Before the `magicoption` arm on purpose: that one is a prefix of
             // this name, so the shorter test would eat this file and parse its
@@ -486,7 +495,7 @@ impl AssetLoader for TextdataLoader {
                 }
                 Ok(Textdata::ItemData(ItemData(data)))
             } else {
-                Ok(Textdata::ItemData(ItemData::parse_shard(&content)))
+                Ok(Textdata::ItemData(ItemData::parse_shard(&content)?))
             }
         }
     }

@@ -1,0 +1,112 @@
+//! The tables of the guilds and the penalties, the rows that stand for one, and
+//! how both are read when the server starts.
+
+use std::collections::BTreeMap;
+
+use super::penalty::{Penalties, Penalty};
+use super::roster::{member, Guild, Guilds};
+use crate::persist::rows::{Reader, Row, Rows, Table};
+use crate::persist::tables::read_known;
+use crate::persist::{Kept, Persist, Record};
+use crate::store::Store;
+
+static GUILDS: Table = Table {
+    name: "guilds",
+    key: 1,
+    columns: &["id", "name", "level", "points", "notice", "message"],
+    unique: &["name"],
+};
+
+static MEMBERS: Table = Table {
+    name: "guild_members",
+    key: 1,
+    columns: &["character_id", "guild_id", "class", "permissions"],
+    unique: &[],
+};
+
+static PENALTIES: Table = Table {
+    name: "guild_penalties",
+    key: 1,
+    columns: &["character_id", "ends"],
+    unique: &[],
+};
+
+impl Record for Guild {
+    fn add_rows(&self, id: u32, rows: &mut Rows) {
+        let guild = vec![
+            id.into(),
+            self.name.as_str().into(),
+            self.level.into(),
+            self.points.into(),
+            self.notice.as_str().into(),
+            self.message.as_str().into(),
+        ];
+        rows.add(&GUILDS, guild);
+        for m in &self.members {
+            let (class, rights) = (m.class.into(), m.permissions.into());
+            rows.add(&MEMBERS, vec![m.member_id.into(), id.into(), class, rights]);
+        }
+    }
+}
+
+impl Persist for Guilds {
+    /// No member is in the game yet.
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let mut guilds = BTreeMap::new();
+        for row in store.read(&GUILDS, &[])? {
+            let mut row = Reader::new(&GUILDS, &row);
+            let number: u32 = row.take()?;
+            let guild = Guild {
+                name: row.take()?,
+                level: row.take()?,
+                points: row.take()?,
+                notice: row.take()?,
+                message: row.take()?,
+                members: Vec::new(),
+            };
+            guilds.insert(number, guild);
+        }
+        let mut of = BTreeMap::new();
+        let mut known = read_known(store)?;
+        for row in store.read(&MEMBERS, &[])? {
+            let mut row = Reader::new(&MEMBERS, &row);
+            let (character, number): (u32, u32) = (row.take()?, row.take()?);
+            let who = known.remove(&character).ok_or("a member is no character")?;
+            let guild = guilds.get_mut(&number).ok_or("a member has no guild")?;
+            let member = member(character, who, row.take()?, row.take()?);
+            guild.members.push(member);
+            of.insert(character, number);
+        }
+        Ok(Self {
+            open: guilds.into_iter().collect(),
+            of,
+            missed: BTreeMap::new(),
+        })
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.open.changed(before, after);
+    }
+}
+
+impl Record for Penalty {
+    fn add_rows(&self, character: u32, rows: &mut Rows) {
+        rows.add(&PENALTIES, vec![character.into(), self.ends.into()]);
+    }
+}
+
+impl Persist for Penalties {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let penalty = |row: &Row| -> Result<(u32, Penalty), String> {
+            let mut row = Reader::new(&PENALTIES, row);
+            Ok((row.take()?, Penalty { ends: row.take()? }))
+        };
+        let rows = store.read(&PENALTIES, &[])?;
+        let penalties: Result<Kept<Penalty>, String> = rows.iter().map(penalty).collect();
+        Ok(Self(penalties?))
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}

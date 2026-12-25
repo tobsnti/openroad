@@ -4,32 +4,21 @@ use bevy::asset::Asset;
 use bevy::prelude::TypePath;
 use packets::agent::pet::CosKind;
 use std::collections::HashMap;
-use std::fmt::{Display, Formatter};
-use std::ops::{Deref, Index};
+use std::ops::Deref;
 
-// TODO: There are other files that use tab-separated rows as well.
-//  Only thing that's different are number and order of fields.
-//  Should also be made immutably readable so that we can prevent cloning / copying of data.
-#[derive(Debug, Clone)]
-pub struct CharacterDataRow(pub Vec<String>);
+use crate::{LoadError, Row, Table};
 
 #[cfg_attr(feature = "bevy", derive(Asset, TypePath))]
 #[derive(Debug, Clone)]
 pub struct CharacterData(pub HashMap<i32, CharacterDataRow>);
 
 impl CharacterData {
-    /// One `characterdata_*.txt` shard: tab-separated rows keyed by their id
-    /// column. Shorter rows are headers or blanks, and a row whose id does not
-    /// parse is skipped rather than taking the whole table down.
-    pub fn parse_shard(content: &str) -> Self {
-        Self(
-            content
-                .lines()
-                .map(|l| l.split('\t').map(String::from).collect::<Vec<String>>())
-                .filter(|l| l.len() > 10)
-                .filter_map(|l| l[1].parse::<i32>().ok().map(|id| (id, CharacterDataRow(l))))
-                .collect(),
-        )
+    /// One `characterdata_*.txt` shard, keyed by the id column.
+    pub fn parse_shard(content: &str) -> Result<Self, LoadError> {
+        let rows = Table::<CharacterDataRow>::parse(content)?.into_rows();
+        Ok(Self(
+            rows.into_iter().map(|row| (row.id as i32, row)).collect(),
+        ))
     }
 }
 
@@ -43,122 +32,137 @@ impl CharacterData {
 /// still reads as one knockdown rather than a bug.
 pub const KNOCKDOWN_RECOVER_MAX_SECS: f32 = 5.0;
 
-#[repr(usize)]
-#[allow(dead_code)]
-enum ChardataFields {
-    ID = 1,
-    CodeName,
-    // RefObjCommon OrgObjCodeOfObjName128: the code name of the base object a
-    // variant reuses the model of. `xxx` for base objects; a code name (e.g.
-    // `MOB_CH_WATERGHOST`) for summon clones/variants that carry no own model.
-    OrgObjCode = 4,
-    // RefObjCommon NameStrID: the `SN_*` key resolved against textdataname to a
-    // localized display name (shared column with itemdata, see `itemdata.rs`).
-    NameStrId = 5,
-    // RefObjCommon DescStrID128. On growth-pet ladder rows this holds the *next*
-    // stage's code name (`COS_P_WOLF_001` → `COS_P_WOLF_002`, `xxx` at the top) —
-    // the chain the 0x30C9 ModelChanged update walks. See
-    // docs/formats/textdata-characterdata.md §3.
-    DescStrId128 = 6,
-    // TypeID1..4 (RefObjCommon schema, shared with itemdata): the character
-    // family and its subtype. TID1 == 1 is the bionic/character family.
-    TypeId1 = 9,
-    TypeId2,
-    TypeId3,
-    TypeId4,
-    // RefObjCommon: ... DecayTime(13), Country(14), Rarity(15)
-    Rarity = 15,
-    // RefObjChar Speed1/Speed2: walk/run speed in world units per second
-    // (players are 16/50; COS_C mounts run 90-150, COS_T transports 36-50).
-    // Column numbers per docs/formats/textdata-characterdata.md §3
-    // (SR_Db2Media/Settings.cs:43-51).
-    Speed1 = 46,
-    Speed2 = 47,
-    // RefObjChar Scale, the column right after the two speeds: the character's
-    // size as a **percentage**, 100 = normal. Across every shipped
-    // `characterdata*.txt`, all 26 `CHAR_*` player rows are exactly 100, and the
-    // file-wide spread is 25 … 400 with the `MOB_THIEF_NPC_*` families forming a
-    // clean size ladder 94/96/98/100/102/104/106 — which is what a percentage
-    // looks like and a flag or an id does not. The original client reads the
-    // same value and converts it in exactly the shape
-    // [`CharacterDataRow::scale_factor`] copies.
-    Scale = 48,
-    ResourcePath = 52,
-    // RefObjCommon AssocFileIcon_128 — the object's own 32x32 UI icon, the
-    // third of the `52-56 AssocFile{Obj,Drop,Icon,1,2}_128` run
-    // (docs/formats/textdata-characterdata.md §3, SR_Db2Media/Settings.cs).
-    // Corpus-checked against the user's Media.pk2: 5,579 of the 5,587 COS rows
-    // (TID 1/2/3/*) carry one, e.g. ref 6106 `COS_P_WOLF_001` ->
-    // `cos\cos_p_wolf_01.ddj`. This is the only per-COS icon source there is —
-    // the summon *item*'s icon does not reach the laddered growth stages,
-    // which have no 1:1 item.
-    AssocFileIcon = 54,
-    // RefObjCommon AssocFile1_128, the fourth of that run; see
-    // [`CharacterDataRow::fortress`].
-    AssocFile1 = 55,
-    // RefObjChar tail (after the shared RefObjCommon columns): Lvl(57),
-    // CharGender(58), MaxHP(59). Verified against Media.pk2 characterdata:
-    // MOB_CH_MANGNYANG lvl 1 / 54 HP, MOB_CH_TIGERWOMAN lvl 20 / 598720 HP,
-    // NPCs 0 / 0. CharGender: CHAR_CH_MAN_* = 1, CHAR_CH_WOMAN_* = 0, 2 on
-    // gender-neutral monsters — matches itemdata's Sex encoding.
-    Level = 57,
-    Gender = 58,
-    MaxHp = 59,
-    // RefObjChar: InventorySize(61) — the COS cargo-grid capacity for
-    // transports (COS_T_DONKEY 32 ... COS_T_COW3 135; 0 for ride-only mounts);
-    // CanBeVehicle(66)/CanControl(67) — 1 on rideable/commandable COS.
-    InventorySize = 61,
-    CanBeVehicle = 66,
-    CanControl = 67,
-    // RefObjChar PD(71), PAR(73), ER(75), BR(76): physical defence, physical
-    // absorption in percent, parry ratio and block ratio, what a hit on the
-    // character reckons with; MD(72) and MAR(74) are the magical pair. Plain
-    // integers in all 13,685 rows of the user's data: MOB_CH_MANGNYANG 7 / 1 /
-    // 27 / 0, and 939 of the 7,261 monster rows have a block ratio.
-    Pd = 71,
-    Par = 73,
-    Er = 75,
-    Br = 76,
-    // RefObjChar ExpToGive, the base of what killing the monster gives. For
-    // a normal monster it equals leveldata col 5 at its level (Mangnyang 24
-    // at 1, Yeoha 235 at 10, Chakji 470 at 20); col 80 is a packed value
-    // (0x14141414 for the Mangnyang), not EXP.
-    ExpToGive = 79,
-    // RefObjChar Knockdown / KO_RecoverTime. These map 1:1 onto go-sro
-    // `model/ref_char.go:13-36` (`… ExpToGive, Knockdown, KORecoveryTime, …`),
-    // per docs/formats/textdata-characterdata.md §3.
-    //
-    // Read for the knockdown animation's prone dwell: the wire says a hit
-    // knocked its target down (the displacement arms of 0xB070/0xB071) but
-    // nowhere says for how long, and the original's timing is code-side. This
-    // is the only *data* answer to that question, and it is per-victim — which
-    // is the right granularity, since lying on the ground is a property of the
-    // body that fell, not of the skill that felled it.
-    //
-    // The **unit is `[U]`**: the doc calls both columns "knockdown flags" and
-    // no census of their value distribution exists. `ClientCharacterData::
-    // knockdown_recover_secs` therefore refuses implausible values rather than
-    // trusting the column blindly — see there.
-    Knockdown = 81,
-    KoRecoverTime = 82,
-}
-
-impl Index<ChardataFields> for Vec<String> {
-    type Output = String;
-
-    fn index(&self, index: ChardataFields) -> &Self::Output {
-        &self[index as usize]
-    }
-}
-
-impl Display for CharacterDataRow {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        let mut s = String::new();
-        self.0.iter().enumerate().for_each(|(i, e)| {
-            s.push_str(&format!("{} -> '{}'", i, e));
-        });
-        f.write_str(&s)
-    }
+/// One row of a `characterdata_*.txt` shard: the columns the game reads,
+/// named once here (RefObjCommon / RefObjChar names in the accessors).
+#[derive(Debug, Clone, Row)]
+#[row(
+    files = [
+        "characterdata_5000.txt",
+        "characterdata_10000.txt",
+        "characterdata_15000.txt",
+        "characterdata_20000.txt",
+        "characterdata_25000.txt",
+        "characterdata_30000.txt",
+        "characterdata_35000.txt",
+        "characterdata_40000.txt",
+        "characterdata_45000.txt"
+    ],
+    columns = 105
+)]
+pub struct CharacterDataRow {
+    #[row(skip = 1, key)]
+    id: u32,
+    code_name: String,
+    /// RefObjCommon OrgObjCodeOfObjName128: the code name of the base object a
+    /// variant reuses the model of. `xxx` for base objects; a code name (e.g.
+    /// `MOB_CH_WATERGHOST`) for summon clones/variants that carry no own model.
+    #[row(skip = 1)]
+    org_obj_code: String,
+    /// RefObjCommon NameStrID: the `SN_*` key resolved against textdataname to a
+    /// localized display name (shared column with itemdata, see `itemdata.rs`).
+    name_str_id: String,
+    /// TypeID1..4 (RefObjCommon schema, shared with itemdata): the character
+    /// family and its subtype. TID1 == 1 is the bionic/character family.
+    #[row(skip = 3)]
+    type_ids: [u32; 4],
+    /// RefObjCommon: ... DecayTime(13), Country(14), Rarity(15)
+    #[row(skip = 1)]
+    country: u32,
+    rarity: u8,
+    /// RefObjChar Speed1/Speed2: walk/run speed in world units per second
+    /// (players are 16/50; COS_C mounts run 90-150, COS_T transports 36-50).
+    /// Column numbers per docs/formats/textdata-characterdata.md §3
+    /// (SR_Db2Media/Settings.cs:43-51).
+    #[row(skip = 30)]
+    speed1: f32,
+    speed2: f32,
+    /// RefObjChar Scale, the column right after the two speeds: the character's
+    /// size as a **percentage**, 100 = normal. Across every shipped
+    /// `characterdata*.txt`, all 26 `CHAR_*` player rows are exactly 100, and the
+    /// file-wide spread is 25 … 400 with the `MOB_THIEF_NPC_*` families forming a
+    /// clean size ladder 94/96/98/100/102/104/106 — which is what a percentage
+    /// looks like and a flag or an id does not. The original client reads the
+    /// same value and converts it in exactly the shape
+    /// [`CharacterDataRow::scale_factor`] copies.
+    scale: f32,
+    /// RefObjCommon BCRadius(50): how far the body reaches from its centre, in
+    /// world units: 4 for every player model, 6 for MOB_CH_MANGNYANG.
+    #[row(skip = 1)]
+    radius: u32,
+    #[row(skip = 1)]
+    resource_path: String,
+    /// RefObjCommon AssocFileIcon_128 — the object's own 32x32 UI icon, the
+    /// third of the `52-56 AssocFile{Obj,Drop,Icon,1,2}_128` run
+    /// (docs/formats/textdata-characterdata.md §3, SR_Db2Media/Settings.cs).
+    /// Corpus-checked against the user's Media.pk2: 5,579 of the 5,587 COS rows
+    /// (TID 1/2/3/*) carry one, e.g. ref 6106 `COS_P_WOLF_001` ->
+    /// `cos\cos_p_wolf_01.ddj`. This is the only per-COS icon source there is —
+    /// the summon *item*'s icon does not reach the laddered growth stages,
+    /// which have no 1:1 item.
+    #[row(skip = 1)]
+    assoc_file_icon: String,
+    /// RefObjCommon AssocFile1_128, the fourth of that run; see
+    /// [`CharacterDataRow::fortress`].
+    assoc_file1: String,
+    /// RefObjChar tail (after the shared RefObjCommon columns): Lvl(57),
+    /// CharGender(58), MaxHP(59). Verified against Media.pk2 characterdata:
+    /// MOB_CH_MANGNYANG lvl 1 / 54 HP, MOB_CH_TIGERWOMAN lvl 20 / 598720 HP,
+    /// NPCs 0 / 0. CharGender: CHAR_CH_MAN_* = 1, CHAR_CH_WOMAN_* = 0, 2 on
+    /// gender-neutral monsters — matches itemdata's Sex encoding.
+    #[row(skip = 1)]
+    level: u32,
+    gender: u8,
+    max_hp: u32,
+    /// RefObjChar: InventorySize(61) — the COS cargo-grid capacity for
+    /// transports (COS_T_DONKEY 32 ... COS_T_COW3 135; 0 for ride-only mounts);
+    /// CanBeVehicle(66) — 1 on rideable/commandable COS.
+    #[row(skip = 1)]
+    inventory_size: u8,
+    #[row(skip = 4)]
+    can_be_vehicle: u8,
+    /// RefObjChar PD(71), PAR(73), ER(75), BR(76): physical defence, physical
+    /// absorption in percent, parry ratio and block ratio, what a hit on the
+    /// character reckons with; MD(72) and MAR(74) are the magical pair. Plain
+    /// integers in all 13,685 rows of the user's data: MOB_CH_MANGNYANG 7 / 1 /
+    /// 27 / 0, and 939 of the 7,261 monster rows have a block ratio. HR(77) and
+    /// CHR(78) are its own: hit ratio, equal to ER in every monster row, and
+    /// critical ratio, 2 in 7,203 of them.
+    #[row(skip = 4)]
+    pd: u32,
+    #[row(skip = 1)]
+    par: u32,
+    #[row(skip = 1)]
+    er: u32,
+    br: u32,
+    hr: u32,
+    chr: u32,
+    /// RefObjChar ExpToGive, the base of what killing the monster gives. For
+    /// a normal monster it equals leveldata col 5 at its level (Mangnyang 24
+    /// at 1, Yeoha 235 at 10, Chakji 470 at 20); col 80 is a packed value
+    /// (0x14141414 for the Mangnyang), not EXP.
+    exp_to_give: u32,
+    /// RefObjChar KO_RecoverTime (col 82; Knockdown is col 81). Both map 1:1 onto go-sro
+    /// `model/ref_char.go:13-36` (`… ExpToGive, Knockdown, KORecoveryTime, …`),
+    /// per docs/formats/textdata-characterdata.md §3.
+    ///
+    /// Read for the knockdown animation's prone dwell: the wire says a hit
+    /// knocked its target down (the displacement arms of 0xB070/0xB071) but
+    /// nowhere says for how long, and the original's timing is code-side. This
+    /// is the only *data* answer to that question, and it is per-victim — which
+    /// is the right granularity, since lying on the ground is a property of the
+    /// body that fell, not of the skill that felled it.
+    ///
+    /// The **unit is `[U]`**: the doc calls both columns "knockdown flags" and
+    /// no census of their value distribution exists. `ClientCharacterData::
+    /// knockdown_recover_secs` therefore refuses implausible values rather than
+    /// trusting the column blindly — see there.
+    #[row(skip = 2)]
+    ko_recover_time: u32,
+    /// RefObjChar DefaultSkill_1 to _10 (83 to 92): the skills a monster has of
+    /// itself. All 12,623 entries of the 7,261 monster rows name a skilldata
+    /// row, without a gap from the first on: MOB_CH_MANGNYANG 160 and 161,
+    /// MSKILL_CH_MANGNYANG_ATTACK01 and 02.
+    default_skills: [u32; 10],
 }
 
 impl Deref for CharacterData {
@@ -197,7 +201,7 @@ impl CharacterDataRow {
     /// produced spurious `Path not found: res/xxx` errors, so callers skip
     /// the model when this is `None` (the entity still spawns, indexed).
     pub fn resource_path(&self) -> Option<String> {
-        let path = &self.0[ChardataFields::ResourcePath];
+        let path = &self.resource_path;
         if path.is_empty() || path == "xxx" {
             return None;
         }
@@ -212,7 +216,7 @@ impl CharacterDataRow {
     /// its model scale setter, whose product *model extent × scale × 20* is the
     /// camera's character height (`camera::character_height`).
     ///
-    /// An unreadable or non-positive column falls back to 1.0 rather than
+    /// A non-positive column falls back to 1.0 rather than
     /// collapsing a character to nothing: this feeds a transform scale, and a
     /// bad row must not make a model disappear.
     ///
@@ -222,11 +226,7 @@ impl CharacterDataRow {
     /// (`packets::agent::lobby::CharacterCreate::scale`). Feeding `0x11`
     /// through this conversion would draw a 17 % character.
     pub fn scale_factor(&self) -> f32 {
-        let percent = self
-            .0
-            .get(ChardataFields::Scale as usize)
-            .and_then(|v| v.trim().parse::<f32>().ok())
-            .unwrap_or(100.0);
+        let percent = self.scale;
         if percent == 100.0 || !percent.is_finite() || percent <= 0.0 {
             return 1.0;
         }
@@ -234,7 +234,7 @@ impl CharacterDataRow {
     }
 
     pub fn code_name(&self) -> &String {
-        &self.0[ChardataFields::CodeName]
+        &self.code_name
     }
 
     /// The object's own UI icon as an asset path (`media://icon/...`), or
@@ -244,7 +244,7 @@ impl CharacterDataRow {
     /// — both columns hold a backslashed, mixed-case path under `icon/`, and
     /// `bevy_pk2` is case-insensitive, so lowercasing is only for consistency.
     pub fn icon_path(&self) -> Option<String> {
-        let path = self.0.get(ChardataFields::AssocFileIcon as usize)?.trim();
+        let path = self.assoc_file_icon.trim();
         if path.is_empty() || path == "xxx" {
             return None;
         }
@@ -257,7 +257,7 @@ impl CharacterDataRow {
     /// Code name of the base object this row reuses the model of (a summon
     /// clone / variant), or `None` for a base object (`xxx`/blank).
     pub fn org_obj_code(&self) -> Option<&str> {
-        let code = &self.0[ChardataFields::OrgObjCode];
+        let code = &self.org_obj_code;
         (!code.is_empty() && code != "xxx").then_some(code.as_str())
     }
 
@@ -265,21 +265,16 @@ impl CharacterDataRow {
     /// blank. Resolve it to a localized display name via `ClientTextNames::name`,
     /// mirroring how the inventory tooltip names items.
     pub fn name_key(&self) -> Option<&str> {
-        let key = &self.0[ChardataFields::NameStrId];
+        let key = &self.name_str_id;
         (!key.is_empty()).then_some(key.as_str())
     }
 
-    /// The character's SRO type tuple `(TypeID1..4)`, or `None` if the columns
-    /// are unparseable. `TID1 == 1` is the character family; `TID2` splits it
+    /// The character's SRO type tuple `(TypeID1..4)`; always `Some` since the
+    /// table reads whole rows. `TID1 == 1` is the character family; `TID2` splits it
     /// into player (1) vs NPC/monster (2).
     pub fn type_ids(&self) -> Option<(u32, u32, u32, u32)> {
-        let field = |f: ChardataFields| self.0[f].parse::<u32>().ok();
-        Some((
-            field(ChardataFields::TypeId1)?,
-            field(ChardataFields::TypeId2)?,
-            field(ChardataFields::TypeId3)?,
-            field(ChardataFields::TypeId4)?,
-        ))
+        let [tid1, tid2, tid3, tid4] = self.type_ids;
+        Some((tid1, tid2, tid3, tid4))
     }
 
     /// A player character (`TID1/2 == 1/1`): uses the full player spawn record
@@ -291,57 +286,71 @@ impl CharacterDataRow {
     /// Monster rarity class: 0 normal, 1 champion, 3 unique, 4 giant, ...
     /// (verified against Media.pk2 characterdata: MOB_CH_TIGERWOMAN = 3).
     pub fn rarity(&self) -> u8 {
-        self.0[ChardataFields::Rarity].parse().unwrap_or(0)
+        self.rarity
     }
 
     /// The character's level (RefObjChar `Lvl`), or `None` when the column is
-    /// missing/zero — NPCs carry 0 there, so "no level" and "NPC" coincide.
+    /// zero — NPCs carry 0 there, so "no level" and "NPC" coincide.
     pub fn level(&self) -> Option<u32> {
-        let level = self.0.get(ChardataFields::Level as usize)?.parse().ok()?;
-        (level > 0).then_some(level)
+        (self.level > 0).then_some(self.level)
     }
 
     /// The character's maximum HP (RefObjChar `MaxHP`), or `None` when the
-    /// column is missing/zero (NPCs).
+    /// column is zero (NPCs).
     pub fn max_hp(&self) -> Option<u32> {
-        let hp = self.0.get(ChardataFields::MaxHp as usize)?.parse().ok()?;
-        (hp > 0).then_some(hp)
+        (self.max_hp > 0).then_some(self.max_hp)
     }
 
     /// What killing this monster gives (RefObjChar `ExpToGive`), or `None`
-    /// when the column is missing or zero.
+    /// when the column is zero.
     pub fn exp_to_give(&self) -> Option<u32> {
-        let exp = self
-            .0
-            .get(ChardataFields::ExpToGive as usize)?
-            .parse()
-            .ok()?;
-        (exp > 0).then_some(exp)
+        (self.exp_to_give > 0).then_some(self.exp_to_give)
     }
 
-    /// RefObjChar `PD` (col 71), or `None` when the column is missing.
+    /// RefObjChar `PD` (col 71); always `Some` since the table reads whole rows.
     pub fn physical_defence(&self) -> Option<u32> {
-        self.0.get(ChardataFields::Pd as usize)?.parse().ok()
+        Some(self.pd)
     }
 
-    /// RefObjChar `PAR` (col 73) in percent, or `None` when missing.
+    /// RefObjChar `PAR` (col 73) in percent; always `Some`.
     pub fn physical_absorption(&self) -> Option<u32> {
-        self.0.get(ChardataFields::Par as usize)?.parse().ok()
+        Some(self.par)
     }
 
-    /// RefObjChar `ER` (col 75), or `None` when the column is missing.
+    /// RefObjChar `ER` (col 75); always `Some`.
     pub fn parry_ratio(&self) -> Option<u32> {
-        self.0.get(ChardataFields::Er as usize)?.parse().ok()
+        Some(self.er)
     }
 
-    /// RefObjChar `BR` (col 76), or `None` when the column is missing.
+    /// RefObjChar `BR` (col 76); always `Some`.
     pub fn block_ratio(&self) -> Option<u32> {
-        self.0.get(ChardataFields::Br as usize)?.parse().ok()
+        Some(self.br)
+    }
+
+    /// RefObjCommon `BCRadius` (col 50).
+    pub fn radius(&self) -> u32 {
+        self.radius
+    }
+
+    /// RefObjChar `HR` (col 77).
+    pub fn hit_ratio(&self) -> u32 {
+        self.hr
+    }
+
+    /// RefObjChar `CHR` (col 78) in percent.
+    pub fn critical_ratio(&self) -> u32 {
+        self.chr
+    }
+
+    /// The skills a monster has of itself (RefObjChar `DefaultSkill_1` to
+    /// `_10`), by their skilldata ids.
+    pub fn default_skills(&self) -> impl Iterator<Item = u32> + '_ {
+        self.default_skills.iter().copied().filter(|id| *id != 0)
     }
 
     /// How long this body stays prone after a knockdown (RefObjChar
     /// `KO_RecoverTime`, col 82), in seconds — or `None` when the column is
-    /// missing, zero, or reads as something other than a duration.
+    /// zero or reads as something other than a duration.
     ///
     /// **The column's unit is `[U]`.** It maps 1:1 onto go-sro's
     /// `KORecoveryTime`, but `docs/formats/textdata-characterdata.md` calls
@@ -358,12 +367,7 @@ impl CharacterDataRow {
     /// (`player::play_knockdowns`), which is data-derived too. Either way no
     /// number is invented here.
     pub fn knockdown_recover_secs(&self) -> Option<f32> {
-        let raw: u32 = self
-            .0
-            .get(ChardataFields::KoRecoverTime as usize)?
-            .trim()
-            .parse()
-            .ok()?;
+        let raw = self.ko_recover_time;
         // 0/1 is the flag reading, not a 1 ms recovery.
         if raw <= 1 {
             return None;
@@ -376,11 +380,16 @@ impl CharacterDataRow {
     /// like itemdata's Sex column, so it compares directly against
     /// `ItemDataRow::gender()` for equip checks.
     pub fn gender(&self) -> Option<&'static str> {
-        match self.0.get(ChardataFields::Gender as usize)?.trim() {
-            "0" => Some("Woman"),
-            "1" => Some("Man"),
+        match self.gender {
+            0 => Some("Woman"),
+            1 => Some("Man"),
             _ => None,
         }
+    }
+
+    /// The character's race: 0 Chinese, 1 European, as itemdata has it.
+    pub fn country(&self) -> Option<u32> {
+        Some(self.country)
     }
 
     /// A monster (`TID1/2/3 == 1/2/1`): NPC record plus a trailing rarity byte.
@@ -407,20 +416,18 @@ impl CharacterDataRow {
     /// [V original handler]: `FORTRESS_JANGAN` on the Jangan smith. `None` for
     /// `xxx`.
     pub fn fortress(&self) -> Option<&str> {
-        let name = self.0.get(ChardataFields::AssocFile1 as usize)?.trim();
+        let name = self.assoc_file1.trim();
         (name != "xxx").then_some(name)
     }
 
-    /// RefObjChar `Speed1` — walk speed in world units/s, `None` when missing.
+    /// RefObjChar `Speed1` — walk speed in world units/s, `None` when 0.
     pub fn walk_speed(&self) -> Option<f32> {
-        let speed: f32 = self.0.get(ChardataFields::Speed1 as usize)?.parse().ok()?;
-        (speed > 0.0).then_some(speed)
+        (self.speed1 > 0.0).then_some(self.speed1)
     }
 
-    /// RefObjChar `Speed2` — run speed in world units/s, `None` when missing.
+    /// RefObjChar `Speed2` — run speed in world units/s, `None` when 0.
     pub fn run_speed(&self) -> Option<f32> {
-        let speed: f32 = self.0.get(ChardataFields::Speed2 as usize)?.parse().ok()?;
-        (speed > 0.0).then_some(speed)
+        (self.speed2 > 0.0).then_some(self.speed2)
     }
 
     /// RefObjChar `InventorySize` — transport cargo capacity, `None` when 0.
@@ -434,12 +441,7 @@ impl CharacterDataRow {
     /// pets a uniform 140 (→ 5 pages), the 26 `CHAR_CH_*` player rows 45 (the
     /// 5×9 player inventory) and two `MOB_SD_*` rows 255; every other row is 0.
     pub fn inventory_size(&self) -> Option<u8> {
-        let size: u8 = self
-            .0
-            .get(ChardataFields::InventorySize as usize)?
-            .parse()
-            .ok()?;
-        (size > 0).then_some(size)
+        (self.inventory_size > 0).then_some(self.inventory_size)
     }
 
     /// RefObjChar `CanBeVehicle` — whether players can board this character.
@@ -453,9 +455,7 @@ impl CharacterDataRow {
     /// clears it on a `COS_C_*` row would still be answered correctly here,
     /// while deriving rideability from the type nibble alone could not see it.
     pub fn can_be_vehicle(&self) -> bool {
-        self.0
-            .get(ChardataFields::CanBeVehicle as usize)
-            .is_some_and(|v| v.trim() == "1")
+        self.can_be_vehicle == 1
     }
 }
 
@@ -463,25 +463,35 @@ impl CharacterDataRow {
 mod test {
     use super::*;
 
+    /// A full row of zeros, the columns as wide as the data's.
+    fn zeros() -> Vec<String> {
+        vec![String::from("0"); 105]
+    }
+
+    /// A row from its columns, read the way the table reads it.
+    fn parse_row(columns: Vec<String>) -> CharacterDataRow {
+        let table = Table::<CharacterDataRow>::parse(&columns.join("\t")).unwrap();
+        table.into_rows().remove(0)
+    }
+
     #[test]
     fn the_fortress_is_column_55_unless_it_reads_xxx() {
         let row = |value: &str| {
-            let mut fields = vec![String::new(); 56];
+            let mut fields = zeros();
             fields[55] = value.to_string();
-            CharacterDataRow(fields)
+            parse_row(fields)
         };
         assert_eq!(row("FORTRESS_JANGAN").fortress(), Some("FORTRESS_JANGAN"));
         assert_eq!(row("xxx").fortress(), None);
-        assert_eq!(CharacterDataRow(vec![String::new(); 3]).fortress(), None);
     }
 
     fn typed_row(tid: (u32, u32, u32, u32)) -> CharacterDataRow {
-        let mut fields = vec![String::new(); 53];
+        let mut fields = zeros();
         fields[9] = tid.0.to_string();
         fields[10] = tid.1.to_string();
         fields[11] = tid.2.to_string();
         fields[12] = tid.3.to_string();
-        CharacterDataRow(fields)
+        parse_row(fields)
     }
 
     /// The shape of the column (see the enum comment): players are exactly 100,
@@ -490,9 +500,9 @@ mod test {
     #[test]
     fn the_scale_column_is_a_percentage_with_100_as_normal() {
         let row = |percent: &str| {
-            let mut fields = vec![String::new(); 53];
-            fields[ChardataFields::Scale as usize] = percent.to_string();
-            CharacterDataRow(fields)
+            let mut fields = zeros();
+            fields[48] = percent.to_string();
+            parse_row(fields)
         };
 
         // Every shipped CHAR_* row: 100, and the original shortcuts this case.
@@ -505,36 +515,29 @@ mod test {
         assert_eq!(row("400").scale_factor(), 4.0);
 
         // A broken row must not make a character vanish.
-        for broken in ["", "xxx", "0", "-5"] {
+        for broken in ["0", "-5"] {
             assert_eq!(
                 row(broken).scale_factor(),
                 1.0,
                 "'{broken}' must fall back to normal size"
             );
         }
-
-        // Short rows (the index files are one column wide) must not panic.
-        assert_eq!(CharacterDataRow(vec![String::new(); 3]).scale_factor(), 1.0);
     }
 
     #[test]
     fn exp_to_give_is_column_79_when_above_zero() {
         let row = |value: &str| {
-            let mut fields = vec![String::new(); 105];
+            let mut fields = zeros();
             fields[79] = value.to_string();
-            CharacterDataRow(fields)
+            parse_row(fields)
         };
         assert_eq!(row("24").exp_to_give(), Some(24));
         assert_eq!(row("0").exp_to_give(), None);
-        assert_eq!(
-            CharacterDataRow(vec![String::new(); 60]).exp_to_give(),
-            None
-        );
     }
 
     #[test]
     fn the_defences_are_columns_71_73_75_and_76() {
-        let mut fields = vec![String::new(); 105];
+        let mut fields = zeros();
         for (at, value) in [
             (71, "7"),
             (72, "10"),
@@ -545,7 +548,7 @@ mod test {
         ] {
             fields[at] = value.to_string();
         }
-        let row = CharacterDataRow(fields);
+        let row = parse_row(fields);
         let read = (
             row.physical_defence(),
             row.physical_absorption(),
@@ -553,9 +556,6 @@ mod test {
             row.block_ratio(),
         );
         assert_eq!(read, (Some(7), Some(1), Some(27), Some(40)));
-        let short = CharacterDataRow(vec![String::new(); 60]);
-        assert_eq!(short.physical_defence(), None);
-        assert_eq!(short.block_ratio(), None);
     }
 
     /// A party monster (high half-byte 1) has ten times its class's HP:
@@ -568,9 +568,9 @@ mod test {
     }
 
     fn recover_row(raw: &str) -> CharacterDataRow {
-        let mut fields = vec![String::new(); 90];
-        fields[ChardataFields::KoRecoverTime as usize] = raw.to_string();
-        CharacterDataRow(fields)
+        let mut fields = zeros();
+        fields[82] = raw.to_string();
+        parse_row(fields)
     }
 
     /// The plain reading: milliseconds into seconds.
@@ -586,9 +586,6 @@ mod test {
     fn a_flag_valued_column_is_not_a_duration() {
         assert_eq!(recover_row("0").knockdown_recover_secs(), None);
         assert_eq!(recover_row("1").knockdown_recover_secs(), None);
-        // ...and so is a missing or unparseable column
-        assert_eq!(recover_row("").knockdown_recover_secs(), None);
-        assert_eq!(CharacterDataRow(vec![]).knockdown_recover_secs(), None);
     }
 
     /// The column's unit is unverified, so an absurd value is clamped rather
@@ -638,19 +635,19 @@ mod test {
     #[test]
     fn speeds_and_inventory_read_their_columns() {
         // COS_T_HORSE1-shaped row: walk 24 / run 48 / cargo 33 / vehicle 1.
-        let mut fields = vec![String::new(); 68];
+        let mut fields = zeros();
         fields[46] = "24".to_string();
         fields[47] = "48".to_string();
         fields[61] = "33".to_string();
         fields[66] = "1".to_string();
-        let row = CharacterDataRow(fields);
+        let row = parse_row(fields);
         assert_eq!(row.walk_speed(), Some(24.0));
         assert_eq!(row.run_speed(), Some(48.0));
         assert_eq!(row.inventory_size(), Some(33));
         assert!(row.can_be_vehicle());
 
-        // Zero/short rows read as absent, not as 0-speed.
-        let short = CharacterDataRow(vec![String::new(); 53]);
+        // Zero columns read as absent, not as 0-speed.
+        let short = parse_row(zeros());
         assert_eq!(short.walk_speed(), None);
         assert_eq!(short.run_speed(), None);
         assert_eq!(short.inventory_size(), None);
@@ -658,41 +655,32 @@ mod test {
     }
 
     #[test]
-    fn unparseable_types_classify_as_nothing() {
-        let blank = CharacterDataRow(vec![String::new(); 53]);
-        assert!(!blank.is_player() && !blank.is_monster());
-        assert_eq!(blank.type_ids(), None);
-    }
-
-    #[test]
     fn level_and_max_hp_read_refobjchar_tail() {
-        let mut fields = vec![String::new(); 61];
+        let mut fields = zeros();
         fields[57] = "20".to_string();
         fields[59] = "598720".to_string();
-        let row = CharacterDataRow(fields);
+        let row = parse_row(fields);
         assert_eq!(row.level(), Some(20));
         assert_eq!(row.max_hp(), Some(598720));
 
-        // NPC rows carry 0/0 there; short rows (test fixtures) have no tail.
-        let mut npc = vec![String::new(); 61];
+        // NPC rows carry 0/0 there.
+        let mut npc = zeros();
         npc[57] = "0".to_string();
         npc[59] = "0".to_string();
-        let npc = CharacterDataRow(npc);
+        let npc = parse_row(npc);
         assert_eq!(npc.level(), None);
         assert_eq!(npc.max_hp(), None);
-        let short = CharacterDataRow(vec![String::new(); 53]);
-        assert_eq!(short.level(), None);
-        assert_eq!(short.max_hp(), None);
     }
 
     #[test]
     fn name_key_reads_col_5_and_skips_blanks() {
-        let mut fields = vec![String::new(); 53];
+        let mut fields = zeros();
         fields[5] = "SN_MOB_THIEF_NPC".to_string();
-        let row = CharacterDataRow(fields);
+        let row = parse_row(fields);
         assert_eq!(row.name_key(), Some("SN_MOB_THIEF_NPC"));
 
-        let blank = CharacterDataRow(vec![String::new(); 53]);
-        assert_eq!(blank.name_key(), None);
+        let mut blank = zeros();
+        blank[5] = String::new();
+        assert_eq!(parse_row(blank).name_key(), None);
     }
 }

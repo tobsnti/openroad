@@ -12,23 +12,18 @@
 //! notice, log — is a separate piece of work (#25, #252) and nothing here
 //! anticipates it.
 //!
-//! The 0x38F5 incremental update (`GuildUpdate`) is **not** applied: only its
-//! discriminator is known and every arm's payload is `[U]`
-//! (`docs/net-guild-0x3101.md`), so folding it in would mean inventing a
-//! layout. A permission change therefore only lands on the next full push —
-//! stated rather than papered over.
+//! The 0x38F5 incremental update (`GuildUpdate`) is **not** applied yet, so
+//! what changes in the guild only lands on the next full push.
 
 use bevy::prelude::*;
 
-use crate::net::connection::SilkroadConnection;
 use packets::agent::guild::{
     GuildCreatedData, GuildData, GuildDataBegin, GuildDataBody, GuildDataEnd, GuildInviteAck,
     GuildKickAck, GuildKickRequest, GuildNoticeEditRequest, GuildPermissions,
 };
 use packets::agent::ingame::GuildInviteRequest;
-use packets::Packet;
 
-use crate::plugins::net::agent::AgentConnection;
+use crate::net::out::NetOut;
 
 /// The local player's guild, as the server last pushed it.
 #[derive(Resource, Default, Debug)]
@@ -157,46 +152,29 @@ pub enum GuildAction {
     EditNotice { title: String, message: String },
 }
 
-/// The intent-to-opcode mapping, split out so it is testable without a live
-/// connection — the same shape `party_action_packet` has.
-pub fn guild_action_packet(action: &GuildAction) -> Packet {
-    match action {
-        GuildAction::Invite(unique_id) => Packet::from(GuildInviteRequest {
-            unique_id: *unique_id,
-        }),
-        GuildAction::Kick(member_name) => Packet::from(GuildKickRequest {
-            member_name: member_name.clone(),
-        }),
-        GuildAction::EditNotice { title, message } => Packet::from(GuildNoticeEditRequest {
-            title: title.clone(),
-            message: message.clone(),
-        }),
+/// Turn [`GuildAction`]s into wire packets.
+pub fn send_guild_actions(mut reader: MessageReader<GuildAction>, out: NetOut) {
+    for action in reader.read() {
+        info!("guild: sending {action:?}");
+        send_guild_action(&out, action);
     }
 }
 
-/// Turn [`GuildAction`]s into wire packets.
-pub fn send_guild_actions(
-    mut reader: MessageReader<GuildAction>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-) {
-    let mut pending = reader.read().peekable();
-    if pending.peek().is_none() {
-        return;
-    }
-    let Ok(conn) = conn.single() else {
-        // Draining without a connection is the point: a queued invite must not
-        // fire at a later, unrelated session.
-        for action in pending {
-            warn!("guild: no agent connection, dropping {action:?}");
-        }
-        return;
+/// The intent-to-opcode mapping, split out so it is testable on its own — the
+/// same shape `party::send_party_action` has.
+fn send_guild_action(out: &NetOut, action: &GuildAction) {
+    match action {
+        GuildAction::Invite(unique_id) => out.send(GuildInviteRequest {
+            unique_id: *unique_id,
+        }),
+        GuildAction::Kick(member_name) => out.send(GuildKickRequest {
+            member_name: member_name.clone(),
+        }),
+        GuildAction::EditNotice { title, message } => out.send(GuildNoticeEditRequest {
+            title: title.clone(),
+            message: message.clone(),
+        }),
     };
-    for action in pending {
-        info!("guild: sending {action:?}");
-        if let Err(e) = conn.get_sender().send(guild_action_packet(action).into()) {
-            error!("network: failed to send guild action: {}", e.0);
-        }
-    }
 }
 
 /// 0xB0F3 / 0xB0F4 — the answers to the two commands above.
@@ -251,23 +229,24 @@ impl Plugin for GuildPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::out::sent_by;
     use bytes::Bytes;
-    use packets::agent::guild::GuildMember;
+    use packets::agent::guild::{GuildMember, GUILD_CLASS_MEMBER};
 
     fn member(name: &str, permissions: u32) -> GuildMember {
         GuildMember {
             member_id: 7,
             name: name.to_string(),
-            unk_u8_01: 0,
+            class: GUILD_CLASS_MEMBER,
             level: 40,
             guild_points: 0,
             permissions,
-            unk_u32_01: 0,
-            unk_u32_02: 0,
-            unk_u32_03: 0,
+            contribution: 0,
+            war_kills: 0,
+            war_deaths: 0,
             nickname: String::new(),
             model_id: 1907,
-            is_master: permissions == GuildPermissions::MASTER,
+            fortress_position: 0,
             is_offline: false,
         }
     }
@@ -280,11 +259,11 @@ mod tests {
             guild_points: 0,
             notice: String::new(),
             message: String::new(),
-            unk_u32_00: 0,
-            unk_u8_00: 0,
+            crest: 0,
+            mercenary_attr: 0,
             member_count: members.len() as u8,
             members,
-            unk_entries: vec![],
+            candidates: vec![],
         }
     }
 
@@ -306,24 +285,26 @@ mod tests {
     /// the type name: invite is the 4-byte id form, expel is the name form.
     #[test]
     fn the_two_commands_encode_as_their_sourced_bodies() {
-        let invite = guild_action_packet(&GuildAction::Invite(0x2A)).into_serialize();
-        assert_eq!(invite.0, 0x70F3);
-        assert_eq!(invite.1.as_ref(), &[0x2A, 0x00, 0x00, 0x00]);
-
-        let kick = guild_action_packet(&GuildAction::Kick("Grunt".into())).into_serialize();
-        assert_eq!(kick.0, 0x70F4);
-        assert_eq!(kick.1.as_ref(), b"\x05\x00Grunt");
-
+        let sent =
+            |action: GuildAction| sent_by(move |out: NetOut| send_guild_action(&out, &action));
+        assert_eq!(
+            sent(GuildAction::Invite(0x2A)),
+            [(0x70F3, vec![0x2A, 0x00, 0x00, 0x00])]
+        );
+        assert_eq!(
+            sent(GuildAction::Kick("Grunt".into())),
+            [(0x70F4, b"\x05\x00Grunt".to_vec())]
+        );
         // 0x70F9 is the one with two named halves, and their order is the
         // whole risk: swapped, every other client in the guild reads the body
         // as the strip.
-        let notice = guild_action_packet(&GuildAction::EditNotice {
-            title: "Raid".into(),
-            message: "8pm".into(),
-        })
-        .into_serialize();
-        assert_eq!(notice.0, 0x70F9);
-        assert_eq!(notice.1.as_ref(), b"\x04\x00Raid\x03\x008pm");
+        assert_eq!(
+            sent(GuildAction::EditNotice {
+                title: "Raid".into(),
+                message: "8pm".into(),
+            }),
+            [(0x70F9, b"\x04\x00Raid\x03\x008pm".to_vec())]
+        );
     }
 
     /// Without a connection the queue must drain rather than hold an invite

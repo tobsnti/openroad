@@ -11,9 +11,12 @@ umbrella opcode↔type wiring lives in the
 
 Source of truth:
 
-- `client/src/net/frame.rs` — `SilkroadFrame`, `parse`/`serialize`/`wire_len`.
-- `client/src/plugins/net/plugin.rs` — `receive_packets`, `next_packet`,
-  `FrameStep` (the accumulator + massive reassembly).
+- `sro_net/src/frame.rs` — `SilkroadFrame`, `parse`/`serialize`/`wire_len`.
+- `sro_net/src/stream.rs` — `next_packet`, `FrameStep` (cutting frames off the
+  accumulator + massive reassembly).
+- `client/src/plugins/net/plugin.rs` — `receive_packets` and `send_packets`, the
+  client's two ends.
+- `client/src/net/out.rs` — `NetOut`, how the client sends (§8).
 - `client/src/net/connection.rs` — `SilkroadConnection.read_buf` (the
   accumulator field).
 
@@ -36,8 +39,8 @@ Post-decrypt (or plaintext) layout:
 |---|---|---|---|
 | 0x00 | 2 | `size` | u16. Bit `0x8000` = encrypted flag. Low 15 bits (`0x7FFF`) = `content_len` = the plaintext **body** length (excludes these 6 header bytes and any padding). |
 | 0x02 | 2 | `opcode` | u16. `0x600D` selects the massive-packet path (§4). |
-| 0x04 | 1 | `count` | sequence byte, derived per frame from the handshake sequence seed (`client/src/net/sequence.rs`). |
-| 0x05 | 1 | `crc` | frame CRC over the header+body (`client/src/net/crc.rs`). |
+| 0x04 | 1 | `count` | sequence byte, derived per frame from the handshake sequence seed (`sro_net/src/sequence.rs`). |
+| 0x05 | 1 | `crc` | frame CRC over the header+body (`sro_net/src/crc.rs`). |
 | 0x06 | `content_len` | `data` | payload. For `0x600D` the first byte is the massive flag (§4). |
 
 `parse` reads `size` at `[0..2]`, then works relative to `data[2..]`: `opcode`
@@ -223,9 +226,14 @@ is cosmetic or a live desync. Also note the retry is not free: on `Incomplete`
 the header and every already-seen payload are re-parsed from scratch next tick
 [V] `plugin.rs:154,177-195`, which is O(amount²) and, on an encrypted stream,
 **re-decrypts already-decrypted bytes in place** [V] `frame.rs:168-171` — the
-group then stops parsing as `0x600D` and is dispatched as garbage. Gated on the
-same UNKNOWN-2 as above. With `amount: u16` and no inbound size cap, `read_buf`
-can also be driven to ~2 GB before a group completes.
+group then stops parsing as `0x600D` and is dispatched as garbage. None of the
+3,003 massive packets in the captures (160 sessions, 2026-12-24) is encrypted,
+so that has not been seen to happen.
+
+**The parts may add up to 1 MiB** (`MASSIVE_LIMIT`, `stream.rs`). The part above
+it is `TooLong`, whether or not more are missing, and the client closes the
+connection. Without the limit, `amount: u16` lets a server have us buffer 2 GB.
+The largest massive packet in the captures has 10 bytes.
 
 ---
 
@@ -243,6 +251,7 @@ loop {
         Skip  { consumed: n }               => { consumed += n }
         Incomplete                          => break            // keep the tail
         Corrupt                             => { drop rest; break }
+        TooLong { opcode }                  => { disconnect; break }
     }
 }
 read_buf.drain(..consumed);   // the unparsed tail survives to the next read
@@ -256,6 +265,7 @@ read_buf.drain(..consumed);   // the unparsed tail survives to the next read
 | `Skip { consumed }` | a frame that carries nothing to dispatch (a stray `MassivePayload`, or a future frame kind) | advance past it |
 | `Incomplete` | not enough bytes buffered for the next frame | stop; keep the tail for the next read |
 | `Corrupt` | impossible length prefix or a frame failed to parse | drop all remaining buffered bytes and stop |
+| `TooLong { opcode }` | the parts of a massive packet add up to more than `MASSIVE_LIMIT` (§4.1) | close the connection |
 
 `next_packet` steps, in order:
 
@@ -279,38 +289,38 @@ single 4 KB read routinely ends mid-frame. The accumulator fixes this by keeping
 the unparsed tail in `read_buf` across reads (verified by the
 `frame_split_across_reads_is_not_dropped`,
 `split_between_frames_keeps_the_second`, and
-`massive_packet_reassembled_across_reads` tests in `plugin.rs`).
+`massive_packet_reassembled_across_reads` tests in `stream.rs`).
 
 ---
 
 ## 6. Handshake & security (pointers only)
 
 Framing above assumes security is already set up. The handshake runs
-synchronously in `SilkroadConnection::connect` before the socket goes
+synchronously in `SilkroadConnection::establish` before the socket goes
 non-blocking (`client/src/net/connection.rs`), exchanging unencrypted `0x5000`
 frames and finishing with `0x9000`:
 
 | file | responsibility |
 |---|---|
-| `client/src/net/handshake.rs` | `0x5000` setup → challenge → `0x9000` finalize; Diffie-Hellman (`g_pow_x_mod_p`), challenge derivation, final blowfish key |
-| `client/src/net/security.rs` | `SilkroadSecurityState` (`None`→`Initialized`→`Established`) + the `SilkroadSecurityData` context (blowfish, sequence, CRC, DH values) |
-| `client/src/net/blowfish.rs` | the blowfish cipher used for frame en/decryption |
-| `client/src/net/crc.rs` | per-frame CRC (byte at header offset 0x05), seeded from the handshake `crc_seed` |
-| `client/src/net/sequence.rs` | per-frame `count` byte (header offset 0x04), seeded from the handshake `sequence_seed` |
+| `sro_net/src/handshake.rs` | both roles as state machines without I/O: the flag byte of the `0x5000` setup, answer, challenge, `0x9000`; key derivation and signatures |
+| `sro_net/src/key_exchange.rs` | the arithmetic: Diffie-Hellman (`g_pow_x_mod_p`), challenge and key transforms |
+| `client/src/net/handshake.rs` | the client's socket side: reads whole frames, sends the answers, seeds sequence and CRC |
+| `sro_net/src/security.rs` | `SilkroadSecurityState` (`None`→`Initialized`→`Established`) and its context (blowfish, sequence, CRC) |
+| `sro_net/src/blowfish.rs` | the blowfish cipher used for frame en/decryption |
+| `sro_net/src/crc.rs` | per-frame CRC (byte at header offset 0x05), seeded by the handshake |
+| `sro_net/src/sequence.rs` | per-frame `count` byte (header offset 0x04), seeded by the handshake |
 
-The encoding options advertised in the `0x5000` setup packet
-(`encryption` / `edc` / `key_exchange` / `key_challenge`) are decoded by
-`SilkroadEncodingOptions` (`client/src/net/codec.rs`). After the client sends
-`0x9000`, it sends the module-identification frame (`0x2001`, encrypted) and
-expects the server's `0x2001` reply. `parse` only decrypts when the state is
-`Established`, so all pre-handshake frames take the plaintext path.
+After the client sends `0x9000`, it sends the module-identification frame
+(`0x2001`, encrypted) and expects the server's `0x2001` reply. `parse` only
+decrypts when the state is `Established`, so all pre-handshake frames take the
+plaintext path.
 
 ---
 
 ## 7. Illustrative frames
 
 Constructed (synthetic) frames — **not** live captures; no real capture bytes
-are reproduced here. They mirror the byte fixtures in the `plugin.rs` tests.
+are reproduced here. They mirror the byte fixtures in the `stream.rs` tests.
 
 **Unencrypted `Packet`** — opcode `0x3013`, 3-byte body `01 02 03`:
 
@@ -332,5 +342,28 @@ payload2: 03 00  0D 60  00 00  00  04 05
 
 reassembled → opcode 0x34A5, body 01 02 03 04 05
 ```
+
+---
+
+## 8. Sending
+
+A system or an observer that sends takes the parameter `NetOut`
+(`client/src/net/out.rs`) and calls `out.send(packet)`. The packet's row in
+`packets!` answers the rest: only a type marked `c2s` or `both` compiles, and
+its opcode and its server (gateway, agent, or both for the keep-alive) come from
+the same row. Without a connection to that server the packet is dropped, not
+kept for a later session, and `send` answers `false`.
+
+The frame waits in the connection's queue. `send_packets` writes the queues in
+`PostUpdate`; the answer lock (`client/src/net/response_lock.rs`), the
+encryption (§2), `count` and `crc` are applied there, to every frame alike.
+
+Two calls stand beside `send`, each for a case it cannot serve:
+
+- `SilkroadConnection::opening_with` queues the first packet of a connection
+  that is not an entity yet, such as the agent login.
+- `NetOut::send_raw` takes opcode and body for the two probes that learn both at
+  run time, `NETCHECK_PROBE` and `openroad/packet_send`. The ratchet
+  `roher_rahmen` counts its uses.
 
 ---

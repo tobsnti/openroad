@@ -63,12 +63,31 @@ pub fn decode_exact(opcode: u16, body: &[u8]) -> Result<Packet, Verdict> {
     }
 }
 
+/// [`decode_exact`] for a body whose type the caller names, as a server's
+/// handler does: the type stands for the opcode, or for a sub-kind of it
+/// ([`crate::SubKind`]).
+pub fn decode_exact_as<P>(body: &[u8]) -> Result<P, Verdict>
+where
+    P: Clone + TryFrom<Bytes> + Into<Bytes>,
+{
+    let packet = P::try_from(Bytes::copy_from_slice(body)).map_err(|_| Verdict::Error)?;
+    match compare(&packet.clone().into(), body) {
+        Verdict::Exact => Ok(packet),
+        other => Err(other),
+    }
+}
+
 /// Judge a body that already decoded into `packet`.
 pub fn judge_decoded(opcode: u16, packet: Packet, body: &[u8]) -> Verdict {
     if NO_ENCODER.contains(&opcode) {
         return Verdict::NoEncoder;
     }
     let (_, encoded) = packet.into_serialize();
+    compare(&encoded, body)
+}
+
+/// Judge `body` by what re-encoding its decoded form gave.
+fn compare(encoded: &Bytes, body: &[u8]) -> Verdict {
     if encoded.as_ref() == body {
         Verdict::Exact
     } else if encoded.len() < body.len() {
@@ -85,6 +104,7 @@ pub fn judge_decoded(opcode: u16, packet: Packet, body: &[u8]) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::ingame::LogoutRequest;
 
     /// A body with bytes behind the decoded form is short by exactly those
     /// bytes; the same body without them is exact. `0x3086` (the partner's
@@ -103,5 +123,14 @@ mod tests {
         assert!(decode_exact(0x3086, &[]).is_ok());
         assert_eq!(decode_exact(0x3086, &[7]).err(), Some(Verdict::Short(1)));
         assert_eq!(decode_exact(0xFFFF, &[]).err(), Some(Verdict::Unwired));
+    }
+
+    /// Naming the type refuses what naming its opcode refuses.
+    #[test]
+    fn decode_exact_as_is_as_strict() {
+        let read = decode_exact_as::<LogoutRequest>;
+        assert!(read(&[1]).is_ok());
+        assert_eq!(read(&[1, 7]).err(), Some(Verdict::Short(1)));
+        assert_eq!(read(&[]).err(), Some(Verdict::Error));
     }
 }

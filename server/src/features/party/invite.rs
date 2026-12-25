@@ -1,0 +1,199 @@
+//! Asking a character into a party, a new one (0x7060) or one's own (0x7062).
+//! The checks, their order and their codes are the original's, as far as this
+//! server has the states they read [F OpenVSRO, 3fd41c714]. A target that
+//! passes them is asked through the 0x3080 popup, and the asker hears nothing
+//! before the answer [V capture, peer vSRO].
+
+use packets::agent::ingame::{
+    InvitePetition, PartyInviteRequest, PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED,
+    PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
+};
+use packets::agent::party::{
+    PartyCreateResponse, PartyCreationRequest, PartyInviteResponse, PartyJoinResponse,
+};
+use packets::Packet;
+
+use super::codes::*;
+use super::roster::{self, party_of, MIN_LEVEL};
+use super::{asked, board};
+use crate::question::{self, End, Question};
+use crate::registrar::{Phases, Registrar};
+use crate::world::{Reason, SessionId, World};
+
+pub(super) fn register(r: &mut Registrar) {
+    r.handle(found, Phases::GAME);
+    r.handle(invite, Phases::GAME);
+}
+
+/// 0x7060: found a party with the character `unique_id`; a refusal is 0xB060
+/// `{2, code}`. A request for oneself gets no answer [F OpenVSRO, 3fd41c714].
+fn found(
+    world: &mut World,
+    session: SessionId,
+    request: PartyCreationRequest,
+) -> Result<(), Reason> {
+    let (uid, target) = (world.uid(session)?, request.unique_id);
+    let me = world
+        .player(uid)
+        .expect("a character in the game has a player");
+    let asked = if me.character.level < MIN_LEVEL {
+        Err(TOO_LOW_CREATOR_LEVEL)
+    } else if target == uid {
+        return Err(Reason::NotHandled);
+    } else {
+        free(world, uid, target).and_then(|()| {
+            let petition = petition(PETITION_PARTY_CREATION, uid, request.setup);
+            question::ask(world, target, petition, founding_ended)
+        })
+    };
+    if let Err(code) = asked {
+        world.send(session, not_founded(code));
+    }
+    Ok(())
+}
+
+/// 0x7062: ask the character `unique_id` into one's own party; a refusal is
+/// 0xB062 `{2, code}`. The leader may, and with the setup's flag for it every
+/// member. Who may not or asks itself gets no answer [F OpenVSRO, 3fd41c714].
+fn invite(
+    world: &mut World,
+    session: SessionId,
+    request: PartyInviteRequest,
+) -> Result<(), Reason> {
+    let (uid, target) = (world.uid(session)?, request.unique_id);
+    let (number, place) = party_of(world, uid).ok_or(Reason::NotHandled)?;
+    let party = roster::party(world, number);
+    let (setup, room) = (party.setup, party.room());
+    if target == uid || !(place == 0 || setup.anyone_can_invite()) {
+        return Err(Reason::NotHandled);
+    }
+    let free = room.and_then(|()| free(world, uid, target));
+    let asked = free.and_then(|()| {
+        let petition = petition(PETITION_PARTY_INVITATION, uid, setup.0);
+        question::ask(world, target, petition, invitation_ended)
+    });
+    if let Err(code) = asked {
+        world.send(session, not_invited(code));
+    }
+    Ok(())
+}
+
+/// The question of `kind` that the character `asker` asks.
+fn petition(kind: u8, asker: u32, setup: u8) -> InvitePetition {
+    InvitePetition {
+        petition: kind,
+        unique_id: asker,
+        setup: Some(setup),
+        academy_text: None,
+    }
+}
+
+/// Whether `target` may be asked into a party by the character `uid`, or why
+/// not: it is not within reach, it is in a party or looks for one's members on
+/// the board, or it asks or is asked about a party or a trade. A dead one may
+/// be asked.
+fn free(world: &World, uid: u32, target: u32) -> Result<(), u16> {
+    question::within_reach(world, uid, target)?;
+    let party = |uid| party_of(world, uid).map(|(number, _)| number);
+    match party(target) {
+        None => {}
+        theirs if theirs == party(uid) => return Err(EXISTING_MEMBER),
+        Some(_) => return Err(MEMBER_OF_ANOTHER_PARTY),
+    }
+    if board::entry_of(world, target).is_some() {
+        return Err(HAS_ENTRY);
+    }
+    if asked(world, target) {
+        return Err(ALREADY_ASKED);
+    }
+    match world.occupation(target) {
+        0 => Ok(()),
+        _ => Err(BUSY),
+    }
+}
+
+/// The end of a founding's question. Any answer byte but 0 is a yes and
+/// founds the party, as the original's server reads it [F OpenVSRO, 3fd41c714].
+fn founding_ended(world: &mut World, question: Question, end: End) {
+    let founded = answer(world, &question, end).and_then(|answer| {
+        if answer == 0 {
+            return Err(PARTY_CREATION_REFUSED);
+        }
+        let setup = question.petition.setup.unwrap_or_default();
+        board::may_found(world, question.asker(), setup)?;
+        board::found(world, question.asker(), question.target, setup);
+        Ok(())
+    });
+    if let Err(code) = founded {
+        refuse(world, &question, code);
+    }
+}
+
+/// The end of an invitation's question. Only the answer byte 1 is a yes
+/// [F OpenVSRO, 3fd41c714]; it leads into the party the asker is in now, if
+/// that is not full by then.
+fn invitation_ended(world: &mut World, question: Question, end: End) {
+    let joined = answer(world, &question, end).and_then(|answer| {
+        if answer != 1 {
+            return Err(PARTY_JOIN_REFUSED);
+        }
+        let (number, _) = party_of(world, question.asker()).ok_or(CANT_FIND_PARTY)?;
+        roster::party(world, number).room()?;
+        roster::join(world, number, question.target);
+        Ok(())
+    });
+    if let Err(code) = joined {
+        refuse(world, &question, code);
+    }
+}
+
+/// The answer byte that ended `question`, or the code for none: no answer in
+/// time is 0x2C10 [V capture, peer vSRO], an asker that left before the answer
+/// 0x2C0E, and a refusal carries the client's code [F OpenVSRO, 3fd41c714].
+fn answer(world: &World, question: &Question, end: End) -> Result<u8, u16> {
+    match end {
+        End::Expired => Err(TIMEOUT),
+        _ if world.session_of(question.asker()).is_none() => Err(CANT_FIND_CREATOR),
+        End::Refusal(code) => Err(code),
+        End::Answer(answer) => Ok(answer),
+    }
+}
+
+/// Tells both why nothing came of `question`: the asker as the answer to its
+/// request, the target as 0xB067 [F OpenVSRO, 3fd41c714].
+fn refuse(world: &mut World, question: &Question, code: u16) {
+    if let Some(session) = world.session_of(question.asker()) {
+        let founding = question.petition.petition == PETITION_PARTY_CREATION;
+        let refused = if founding { not_founded } else { not_invited };
+        world.send(session, refused(code));
+    }
+    if let Some(session) = world.session_of(question.target) {
+        world.send(session, not_joined(code));
+    }
+}
+
+/// 0xB060 for the asker of a founding that came to nothing.
+fn not_founded(code: u16) -> Packet {
+    Packet::PartyCreateResponse(PartyCreateResponse {
+        result: 2,
+        leader_join_id: None,
+        error_code: Some(code),
+    })
+}
+
+/// 0xB062 for the asker of an invitation that came to nothing.
+fn not_invited(code: u16) -> Packet {
+    Packet::PartyInviteResponse(PartyInviteResponse {
+        result: 2,
+        error_code: Some(code),
+    })
+}
+
+/// 0xB067 for the character asked.
+fn not_joined(code: u16) -> Packet {
+    Packet::PartyJoinResponse(PartyJoinResponse {
+        result: 2,
+        own_join_id: None,
+        error_code: Some(code),
+    })
+}

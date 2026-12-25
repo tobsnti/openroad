@@ -16,11 +16,9 @@ use bevy::prelude::*;
 use packets::agent::prelude::{
     body_state_is_invisible, hidden_render, EntityStateUpdate, GmCommand, GmResponse, HiddenRender,
 };
-use packets::Packet;
 
 use crate::assets::bmt::sheen::SroSheenMaterial;
-use crate::net::connection::SilkroadConnection;
-use crate::plugins::net::agent::AgentConnection;
+use crate::net::out::NetOut;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{NetworkEntities, NetworkId, RemoteBodyState, RemoteEntity};
 use crate::plugins::player::Player;
@@ -84,7 +82,7 @@ impl Plugin for GmPlugin {
 /// Route a slash command to its GM packet. Unknown commands only log.
 fn dispatch_slash_commands(
     mut reader: MessageReader<SlashCommand>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     item_index: Option<Res<ClientItemIndex>>,
     item_data: Option<Res<ClientItemData>>,
     char_index: Option<Res<ClientCharacterIndex>>,
@@ -123,17 +121,10 @@ fn dispatch_slash_commands(
                 continue;
             }
         };
-        let Ok(conn) = conn.single() else {
-            warn!("gm: not sending /{command}, no agent connection");
-            continue;
-        };
         info!("gm: sending /{command} ({} packet(s))", requests.len());
         for request in requests {
-            if let Err(e) = conn.get_sender().send(Packet::from(request.clone()).into()) {
-                error!("network: failed to send GM command: {}", e.0);
-                break;
-            }
-            if request == GmCommand::Invisible {
+            let invisible = request == GmCommand::Invisible;
+            if out.send(request) && invisible {
                 gm.pending_invisible = true;
             }
         }
@@ -663,13 +654,13 @@ mod test {
     /// A row wide enough to carry `MaxStack` (column 57), with only the
     /// columns these helpers read filled in.
     fn row(type_ids: (u32, u32, u32, u32), max_stack: u32) -> ItemDataRow {
-        let mut fields = vec![String::new(); 60];
+        let mut fields = vec![String::from("0"); 161];
         fields[9] = type_ids.0.to_string();
         fields[10] = type_ids.1.to_string();
         fields[11] = type_ids.2.to_string();
         fields[12] = type_ids.3.to_string();
         fields[57] = max_stack.to_string();
-        ItemDataRow(fields)
+        crate::assets::textdata::test_row(fields)
     }
 
     fn item_data() -> ClientItemData {
@@ -695,13 +686,13 @@ mod test {
 
     /// A characterdata row: codename at 2, TypeID1..4 at 9..12.
     fn char_row(code: &str, type_ids: (u32, u32, u32, u32)) -> CharacterDataRow {
-        let mut fields = vec![String::new(); 60];
+        let mut fields = vec![String::from("0"); 105];
         fields[2] = code.to_string();
         fields[9] = type_ids.0.to_string();
         fields[10] = type_ids.1.to_string();
         fields[11] = type_ids.2.to_string();
         fields[12] = type_ids.3.to_string();
-        CharacterDataRow(fields)
+        crate::assets::textdata::test_row(fields)
     }
 
     fn char_data() -> ClientCharacterData {

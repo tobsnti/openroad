@@ -39,9 +39,8 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use packets::agent::prelude::{CharacterActionRequest, EmoteRequest};
-use packets::Packet;
 
-use crate::net::connection::SilkroadConnection;
+use crate::net::out::NetOut;
 use crate::plugins::animation_sit::SitStandToggle;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
@@ -54,7 +53,6 @@ use crate::plugins::hud::underbar::menu_popup::{
     MenuRowTargets, ACADEMY_ROW_ID, ALCHEMY_ROW_ID, AUTO_POTION_ROW_ID, PARTY_MATCH_ROW_ID,
     STALL_ROW_ID,
 };
-use crate::plugins::net::agent::AgentConnection;
 use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_ACTION_PANEL;
@@ -464,38 +462,11 @@ pub fn verb_for(command_id: u32) -> SlotVerb {
     }
 }
 
-/// Put one of this window's own one-byte requests on the wire, or say why not.
-/// Shared by the posture and emote slots: both are packets nothing else in the
-/// client builds, so there is still exactly one sender per verb.
-fn send_self(
-    conn: &Query<&SilkroadConnection, With<AgentConnection>>,
-    packet: Packet,
-    command_id: u32,
-) {
-    let Ok(conn) = conn.single() else {
-        warn!("action window: no agent connection for command {command_id}");
-        return;
-    };
-    if let Err(e) = conn.get_sender().send(packet.into()) {
-        error!(
-            "network: failed to send action-window command {command_id}: {}",
-            e.0
-        );
-    }
-}
-
 /// Command 1000 on the wire for both of its entry points, the sit slot and
 /// `KeySitStand`. `0x704F` is a true toggle, so nothing local is read.
-fn send_sit_stand(
-    mut toggles: MessageReader<SitStandToggle>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
-) {
+fn send_sit_stand(mut toggles: MessageReader<SitStandToggle>, out: NetOut) {
     for _ in toggles.read() {
-        send_self(
-            &conn,
-            Packet::from(CharacterActionRequest::sit_stand()),
-            ACTION_COMMAND_SIT_STAND,
-        );
+        out.send(CharacterActionRequest::sit_stand());
     }
 }
 
@@ -521,7 +492,7 @@ fn on_slot_activate(
     mut attacks: MessageWriter<AttackOrder>,
     mut pickups: MessageWriter<PickupOrder>,
     player: Query<&RemoteMovement, With<Player>>,
-    conn: Query<&SilkroadConnection, With<AgentConnection>>,
+    out: NetOut,
     mut menu: MenuRowTargets,
     mut unavailable: MessageWriter<Unavailable>,
     mut sit_stand: MessageWriter<SitStandToggle>,
@@ -545,7 +516,7 @@ fn on_slot_activate(
             // owns outright.
             let request = match verb {
                 SelfVerb::Emote(emote) => {
-                    send_self(&conn, Packet::from(EmoteRequest { emote }), id);
+                    out.send(EmoteRequest { emote });
                     return;
                 }
                 // `KeySitStand` asks for the same, so both raise one toggle
@@ -563,7 +534,7 @@ fn on_slot_activate(
             // Sent here rather than through an order message because nothing
             // else in the client sends these — the same shape the mini-info's
             // berserk button uses for its own one-byte request.
-            send_self(&conn, Packet::from(request), id);
+            out.send(request);
             return;
         }
         SlotVerb::OnTarget(verb) => verb,

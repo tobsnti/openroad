@@ -8,8 +8,6 @@ use bevy::prelude::{
     Startup, Time, Timer, TimerMode, Transform, Update, With,
 };
 
-use packets::agent::character_data::ItemTypeData;
-
 use crate::assets::bmt::material::sheen_probe_textures;
 use crate::assets::bmt::sheen::{set_shine, ShineColor, SroSheenMaterial};
 use crate::assets::bsk::JMXVBSK;
@@ -17,7 +15,6 @@ use crate::assets::bsr::resource::SroResource;
 use crate::assets::resinfo::item_rare::RareEffect;
 use crate::commands::{MaterialVariant, SkeletonBinding, SpawnedFromResource};
 use crate::plugins::effects::EffectCommandsExt;
-use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::util::commands_ext::CommandsExt;
 
@@ -32,7 +29,7 @@ pub struct UnloadedResource(pub Handle<SroResource>);
 /// coordinate conversion (`scale.x = -1`). Its meshes need their triangle winding
 /// reversed so backface culling keeps the front faces. Set from the placement
 /// transform's determinant via `util::mesh::needs_winding_reversal`. See
-/// `JMXVBMS::to_mesh`.
+/// `BmsAsset::to_mesh`.
 #[derive(Component)]
 pub struct MirroredResource;
 
@@ -47,35 +44,21 @@ pub struct PreferredAnimationGroup(pub String);
 #[derive(Component)]
 pub struct PendingItemAttachment(pub Handle<SroResource>);
 
-/// Optional companion to [`PendingItemAttachment`]: how to pick the
-/// alchemy-enhancement glow tier for a (skeleton'd) item once attached. Kept
-/// separate so the many plain-attachment call sites are unaffected — only
-/// enhanced-equipment spawners add it.
+/// Optional companion to [`PendingItemAttachment`]: the alchemy-enhancement
+/// glow tier for a (skeleton'd) item once attached. Kept separate so the many
+/// plain-attachment call sites are unaffected — only enhanced-equipment
+/// spawners add it.
 #[derive(Component, Clone, Copy, Debug)]
-pub enum AttachmentShine {
-    /// Tier known up front (spawn from `LobbyItem.plus`, char-select).
-    Tier(ShineColor),
-    /// Live equip: resolve from the local player's equipment slot once it has
-    /// settled. The 0x3038 equip broadcast precedes the 0xB034 move that
-    /// fills the slot, so the opt level isn't readable when the attachment is
-    /// requested; `ref_id` guards against reading a stale/previous item.
-    EquipSlot { slot: u8, ref_id: u32 },
-}
+pub struct AttachmentShine(pub ShineColor);
 
 /// Optional companion to [`PendingItemAttachment`] for rare ("Seal of …")
 /// weapons/shields: the looping aura from `ItemRare.txt` — effect path, scale,
 /// and the weapon bone (`ai_end` = blade tip, …) it hangs off. Kept separate
-/// like [`AttachmentShine`] so plain attachments are unaffected.
+/// like [`AttachmentShine`] so plain attachments are unaffected. The spawner
+/// checks each row's `min_opt`.
 #[derive(Component, Clone)]
 pub struct AttachmentRareAura {
     pub auras: Vec<RareEffect>,
-    /// For rows whose `min_opt` gate couldn't be evaluated at request time
-    /// (a live 0x3038 equip precedes the 0xB034 move that fills the slot,
-    /// same ordering problem [`AttachmentShine::EquipSlot`] solves): the
-    /// equipment `(slot, ref_id)` to resolve the opt level from once the
-    /// inventory settles. `None` = rows were pre-validated (spawn-time
-    /// attach, test scenes).
-    pub gate: Option<(u8, u32)>,
 }
 
 /// A queued rare aura waiting for its item's root to spawn under the character,
@@ -93,11 +76,6 @@ pub struct PendingRareAura {
     scale: f32,
     /// The weapon bone to hang the effect on (`ai_end`, `Bone01`, …).
     bone: String,
-    /// The row's minimum enhancement, with the [`AttachmentRareAura::gate`]
-    /// to resolve it against; `(Some(min), Some(gate))` defers the attach
-    /// until the slot settles at `opt_level >= min`.
-    min_opt: Option<u8>,
-    gate: Option<(u8, u32)>,
     /// Give-up bound if the item root never materializes.
     timeout: Timer,
 }
@@ -112,25 +90,16 @@ pub struct PendingWeaponShine {
     /// The weapon's resource handle — identifies its spawned root by
     /// [`SpawnedFromResource`].
     pub item: Handle<SroResource>,
-    shine: AttachmentShine,
-    /// Give-up bound for resolving the **tier**, i.e. for the equipment slot to
-    /// settle. Only ticks while the tier is still unresolved.
-    resolve_timeout: Timer,
-    /// Give-up bound for the **meshes**: weapon sheen materials normally arrive
-    /// within a few frames of the item root spawning; a resource that never
-    /// yields any (e.g. a non-sheen item) stops here. Only ticks once the tier
-    /// is resolved, so a slow inventory settle cannot spend this budget.
-    ///
-    /// Splitting the two matters: a single wall-clock budget covering both
-    /// waits let a slow 0xB034 eat the whole allowance and drop the glow while
-    /// the weapon was still streaming in — a live `+N` equip silently produced
-    /// no shine at all, which is #14 as reported.
-    mesh_timeout: Timer,
+    tier: ShineColor,
+    /// Give-up bound: weapon sheen materials normally arrive within a few
+    /// frames of the item root spawning; a resource that never yields any
+    /// (e.g. a non-sheen item) stops here.
+    timeout: Timer,
 }
 
-/// How long each of [`PendingWeaponShine`]'s two waits may take before the
-/// request is abandoned (with a `warn!` naming which one expired).
-const SHINE_STAGE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a [`PendingWeaponShine`] may wait before the request is abandoned
+/// (with a `warn!` naming what was missing).
+const SHINE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Session-lifetime strong handles to the textures every sheen material and
 /// every enhancement glow shares: the two sphere-map probes and the five tier
@@ -319,9 +288,8 @@ fn attach_pending_items(
                 commands.spawn(PendingWeaponShine {
                     wrapper: *wrapper,
                     item: pending_item.0.clone(),
-                    shine: *shine,
-                    resolve_timeout: Timer::new(SHINE_STAGE_TIMEOUT, TimerMode::Once),
-                    mesh_timeout: Timer::new(SHINE_STAGE_TIMEOUT, TimerMode::Once),
+                    tier: shine.0,
+                    timeout: Timer::new(SHINE_TIMEOUT, TimerMode::Once),
                 });
             }
         }
@@ -335,8 +303,6 @@ fn attach_pending_items(
                     effect: spec.effect.clone(),
                     scale: spec.scale,
                     bone: spec.bone.clone(),
-                    min_opt: spec.min_opt,
-                    gate: aura.gate,
                     timeout: Timer::new(Duration::from_secs(5), TimerMode::Once),
                 });
             }
@@ -347,10 +313,10 @@ fn attach_pending_items(
     }
 }
 
-/// Apply a queued [`PendingWeaponShine`] once its tier is resolvable and the
-/// weapon's meshes/sheen materials have loaded: locate the weapon root under
-/// the character by its [`SpawnedFromResource`] handle and run `set_shine` on
-/// that subtree only (so the sweep is on the weapon, not the whole body).
+/// Apply a queued [`PendingWeaponShine`] once the weapon's meshes/sheen
+/// materials have loaded: locate the weapon root under the character by its
+/// [`SpawnedFromResource`] handle and run `set_shine` on that subtree only (so
+/// the sweep is on the weapon, not the whole body).
 #[allow(clippy::too_many_arguments)]
 fn apply_weapon_shine(
     time: Res<Time>,
@@ -358,7 +324,6 @@ fn apply_weapon_shine(
     children: Query<&Children>,
     from_resource: Query<&SpawnedFromResource>,
     sheen_meshes: Query<&MeshMaterial3d<SroSheenMaterial>>,
-    inventories: Query<&Inventory, With<Player>>,
     // Optional: the offline test scenes build this plugin without a config.
     config: Option<Res<crate::plugins::config::ClientConfig>>,
     mut materials: ResMut<Assets<SroSheenMaterial>>,
@@ -369,45 +334,8 @@ fn apply_weapon_shine(
         .as_deref()
         .map_or(1.0, |c| c.graphics.sheen.intensity);
     for (marker, mut req) in pending.iter_mut() {
-        // Resolve the tier. `None` = not yet resolvable (equip slot still
-        // catching up), `Some(None)` = resolved to no glow (opt < 3),
-        // `Some(Some(tier))` = apply this tier.
-        let resolved: Option<Option<ShineColor>> = match req.shine {
-            AttachmentShine::Tier(tier) => Some(Some(tier)),
-            AttachmentShine::EquipSlot { slot, ref_id } => inventories
-                .single()
-                .ok()
-                .and_then(|inv| inv.get(slot))
-                .filter(|item| item.ref_id == ref_id)
-                .map(|item| match &item.data {
-                    ItemTypeData::Equipment(eq) => ShineColor::for_opt_level(eq.opt_level),
-                    _ => None,
-                }),
-        };
-        let tier = match resolved {
-            Some(Some(tier)) => tier,
-            // resolved to no glow — nothing to do
-            Some(None) => {
-                commands.entity(marker).despawn();
-                continue;
-            }
-            // Not resolvable yet: the 0xB034 move that fills the equipment slot
-            // has not landed. Only this budget ticks here, so a slow ack cannot
-            // spend the mesh budget below.
-            None => {
-                if req.resolve_timeout.tick(time.delta()).is_finished() {
-                    warn!(
-                        "shine: gave up resolving the +N tier for {:?} after {:.0}s — the \
-                         equipment slot never settled, so the weapon renders unenhanced",
-                        req.shine,
-                        SHINE_STAGE_TIMEOUT.as_secs_f32(),
-                    );
-                    commands.entity(marker).despawn();
-                }
-                continue;
-            }
-        };
-        let timed_out = req.mesh_timeout.tick(time.delta()).is_finished();
+        let timed_out = req.timeout.tick(time.delta()).is_finished();
+        let tier = req.tier;
 
         let root = children.iter_descendants(req.wrapper).find(|e| {
             from_resource
@@ -453,7 +381,7 @@ fn apply_weapon_shine(
                 warn!(
                     "shine: gave up applying the {:?} glow after {:.0}s — {}",
                     tier,
-                    SHINE_STAGE_TIMEOUT.as_secs_f32(),
+                    SHINE_TIMEOUT.as_secs_f32(),
                     if root.is_some() {
                         "the weapon has no sheen materials"
                     } else {
@@ -479,42 +407,11 @@ fn apply_rare_aura(
     children: Query<&Children>,
     from_resource: Query<&SpawnedFromResource>,
     bindings: Query<&SkeletonBinding>,
-    inventories: Query<&Inventory, With<Player>>,
     mut pending: Query<(Entity, &mut PendingRareAura)>,
     mut commands: Commands,
 ) {
     for (marker, mut req) in pending.iter_mut() {
         let timed_out = req.timeout.tick(time.delta()).is_finished();
-        // A min_opt row queued from a live equip needs the settled slot's
-        // opt level first (mirrors AttachmentShine::EquipSlot in
-        // apply_weapon_shine). None = slot not settled yet, Some(false) =
-        // settled below the threshold (no aura), Some(true) = go.
-        let gate_ok: Option<bool> = match (req.min_opt, req.gate) {
-            (Some(min), Some((slot, ref_id))) => inventories
-                .single()
-                .ok()
-                .and_then(|inv| inv.get(slot))
-                .filter(|item| item.ref_id == ref_id)
-                .map(|item| match &item.data {
-                    ItemTypeData::Equipment(eq) => eq.opt_level >= min,
-                    _ => false,
-                }),
-            // pre-validated (spawn-time attach) or no threshold at all
-            _ => Some(true),
-        };
-        match gate_ok {
-            Some(true) => {}
-            Some(false) => {
-                commands.entity(marker).despawn();
-                continue;
-            }
-            None => {
-                if timed_out {
-                    commands.entity(marker).despawn();
-                }
-                continue;
-            }
-        }
         let root = children.iter_descendants(req.wrapper).find(|e| {
             from_resource
                 .get(*e)

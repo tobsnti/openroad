@@ -931,6 +931,7 @@ pub struct FriendListInfo {
     /// Number of roster entries that follow (0 in the only capture).
     pub count: u8,
     #[sro_packet(list_type = "by-size-field", size_field = "count")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub friends: Vec<FriendEntry>,
 }
 
@@ -975,9 +976,11 @@ pub struct FriendEntry {
 pub struct CharacterFinished {
     pub item_cooldown_count: u8,
     #[sro_packet(list_type = "by-size-field", size_field = "item_cooldown_count")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub item_cooldowns: Vec<Cooldown>,
     pub skill_cooldown_count: u8,
     #[sro_packet(list_type = "by-size-field", size_field = "skill_cooldown_count")]
+    #[sro_packet(max = none, reason = "s2c: only the server builds it")]
     pub skill_cooldowns: Vec<Cooldown>,
 }
 
@@ -1459,7 +1462,8 @@ impl From<ObjectActionResponse> for Bytes {
 /// zero, which it is in every capture we hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DamageValue {
-    /// Wire `kind` byte: 1 = standard, 2 = critical, other = UNKNOWN outcome.
+    /// Wire `kind` byte: 1 = standard, 2 = critical, either with 4 in berserk,
+    /// other = UNKNOWN outcome.
     pub kind: u8,
     /// 24-bit on the wire; values above `0xFF_FFFF` cannot be encoded.
     pub amount: u32,
@@ -1471,16 +1475,20 @@ impl DamageValue {
     /// Wire kind for a critical hit ([U]: skrillax `combat.rs`, and the only
     /// non-1 value in our captures).
     pub const KIND_CRITICAL: u8 = 2;
+    /// Joins either of the two when the attacker is in berserk
+    /// `[F OpenVSRO, e404152d5]`.
+    pub const BERSERK: u8 = 4;
 
     pub fn is_critical(&self) -> bool {
-        self.kind == Self::KIND_CRITICAL
+        self.kind & !Self::BERSERK == Self::KIND_CRITICAL
     }
 
-    /// True for a `kind` neither of the two we have ever captured — an
+    /// True for a `kind` that is neither an ordinary nor a critical hit — an
     /// outcome the presentation layer must treat as log-only rather than as
     /// a plain hit.
     pub fn is_unknown_kind(&self) -> bool {
-        !matches!(self.kind, Self::KIND_NORMAL | Self::KIND_CRITICAL)
+        let kind = self.kind & !Self::BERSERK;
+        !matches!(kind, Self::KIND_NORMAL | Self::KIND_CRITICAL)
     }
 }
 
@@ -2716,6 +2724,9 @@ pub const STATE_KIND_COMBAT: u8 = 8;
 /// Body-state values (kind 4), from skrillax's `BodyState`. The three that
 /// hide the entity are grouped in [`body_state_is_invisible`].
 pub const BODY_STATE_NONE: u8 = 0;
+/// The minute the five points of the gauge buy (0x70A7) `[F OpenVSRO,
+/// e404152d5]`. No capture of a vSRO server has it.
+pub const BODY_STATE_BERSERK: u8 = 1;
 /// Post-resurrect invulnerability (skrillax: `Untouchable`). All three captured
 /// revives set it in the same millisecond as life→alive and clear it after
 /// 6.13–6.29 s; it occurs nowhere else in the capture
@@ -3106,11 +3117,13 @@ impl HwanActionRequest {
 ///
 /// Two things that measurement does **not** settle. The answers all come from
 /// **skrillax**, our test server, not from a vSRO one, so `3` is its refusal
-/// code and the vanilla table is `[U]`. And no captured `0xB0A7` carries
-/// `result = 1`, so the success arm — a one-byte body — is still only the
-/// handler's reading. Unlike the action codes in [`ObjectActionUpdate`]'s note
-/// (`0x3006`, `0x4004`: string ids), `3` is a small ordinal, which is one more
-/// reason not to assume it is what vSRO sends.
+/// code. The original's are 1 for fewer than five points, 3 in berserk, 4 while
+/// untouchable and 5 while transformed `[F OpenVSRO, e404152d5]`. And no
+/// captured `0xB0A7` carries `result = 1`: the original tells a success only by
+/// what changes `[F OpenVSRO, e404152d5]`, so that arm — a one-byte body — is
+/// still only the handler's reading. Unlike the action codes in
+/// [`ObjectActionUpdate`]'s note (`0x3006`, `0x4004`: string ids), these are
+/// small ordinals.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct HwanActionResponse {
     pub result: u8,
@@ -3157,7 +3170,9 @@ pub struct EntityStateUpdate {
     pub unique_id: u32,
     pub kind: u8,
     pub value: u8,
-    /// Body state 1 only: one byte more `[V original handler]`, meaning [U].
+    /// Body state 1 only: one byte more `[V original handler]`, 1 if a member
+    /// of its party is near and in berserk as well and both have a hwan level
+    /// `[F OpenVSRO, e404152d5]`.
     #[sro_packet(when = "kind == STATE_KIND_BODY && value == 1")]
     pub unk_u8_00: Option<u8>,
 }
@@ -3462,8 +3477,11 @@ pub const PARTY_SETUP_EXP_SHARED: u8 = 1;
 pub const PARTY_SETUP_ITEM_SHARED: u8 = 2;
 pub const PARTY_SETUP_ANYONE_CAN_INVITE: u8 = 4;
 
-/// The petition body the server pushes to the invitee.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// 0x3080 — server → client (`SERVER_PLAYER_PETITION_REQUEST`): the popup on
+/// the invitee. One opcode serves the party, exchange, guild, academy and
+/// resurrection invites, keyed by the leading type byte. The answer goes back
+/// on the same opcode with a body of its own, [`InviteResponse`].
+#[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub struct InvitePetition {
     /// One of the `PETITION_*` constants.
     pub petition: u8,
@@ -3498,39 +3516,34 @@ pub const PARTY_CREATION_REFUSED: u16 = 0x2C0C;
 /// See [`PARTY_CREATION_REFUSED`].
 pub const PARTY_JOIN_REFUSED: u16 = 0x2C17;
 
-/// The invitee's answer. The wire carries no echoed id or type — the server
-/// correlates by session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 0x3080 — client → server (`CLIENT_PLAYER_INVITATION_RESPONSE`): the
+/// invitee's answer to an [`InvitePetition`], as the original's server reads it
+/// [F OpenVSRO, 3fd41c714]: a result byte, then after a 1 the answer byte, kept
+/// raw, and after any other a code. What the answer byte means is the
+/// question's. The wire carries no echoed id or type — the server correlates
+/// by session.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InviteResponse {
-    /// `01 01`
-    Accept,
-    /// `01 00`
-    Decline,
-    /// `02` and a party error code: [`PARTY_CREATION_REFUSED`] or
-    /// [`PARTY_JOIN_REFUSED`].
-    DeclineParty(u16),
+    /// `01` and the answer byte.
+    Answer(u8),
+    /// Any other result byte and a code.
+    Refusal { result: u8, code: u16 },
 }
 
-/// 0x3080 — the shared invite/petition popup.
-///
-/// The opcode is **dual-mapped**: server → client it is
-/// `SERVER_PLAYER_PETITION_REQUEST` (the popup on the invitee), client →
-/// server it is `CLIENT_PLAYER_INVITATION_RESPONSE` (accept/decline). One
-/// opcode services party / exchange / guild / academy / resurrection invites,
-/// keyed by the leading `type` byte.
-///
-/// Because the two directions carry different bodies under one opcode, this
-/// enum is the codec for both: decoding always yields [`Self::Petition`] and
-/// encoding a [`Self::Response`] emits the answer bytes.
-#[derive(Message, Clone, Debug, PartialEq)]
-pub enum GameInvite {
-    /// S→C.
-    Petition(InvitePetition),
-    /// C→S.
-    Response(InviteResponse),
+impl InviteResponse {
+    /// The client's yes, `01 01`.
+    pub const ACCEPT: Self = Self::Answer(1);
+    /// The client's no where the invitation is not a party's, `01 00`.
+    pub const DECLINE: Self = Self::Answer(0);
+
+    /// The client's no to a party: `02` and a party error code,
+    /// [`PARTY_CREATION_REFUSED`] or [`PARTY_JOIN_REFUSED`].
+    pub const fn decline_party(code: u16) -> Self {
+        Self::Refusal { result: 2, code }
+    }
 }
 
-impl TryFrom<Bytes> for GameInvite {
+impl TryFrom<Bytes> for InvitePetition {
     type Error = SerializationError;
     fn try_from(value: Bytes) -> Result<Self, Self::Error> {
         let mut r = Reader::new(&value);
@@ -3550,31 +3563,48 @@ impl TryFrom<Bytes> for GameInvite {
             let len = r.u16()? as usize;
             invite.academy_text = Some(String::from_utf8_lossy(r.take(len)?).into_owned());
         }
-        Ok(GameInvite::Petition(invite))
+        Ok(invite)
     }
 }
 
-impl From<GameInvite> for Bytes {
-    fn from(p: GameInvite) -> Self {
+impl From<InvitePetition> for Bytes {
+    fn from(p: InvitePetition) -> Self {
+        let mut buf = BytesMut::new();
+        buf.put_u8(p.petition);
+        buf.put_u32_le(p.unique_id);
+        if let Some(setup) = p.setup {
+            buf.put_u8(setup);
+        }
+        if let Some(text) = p.academy_text {
+            buf.put_u16_le(text.len() as u16);
+            buf.extend_from_slice(text.as_bytes());
+        }
+        buf.freeze()
+    }
+}
+
+impl TryFrom<Bytes> for InviteResponse {
+    type Error = SerializationError;
+    fn try_from(value: Bytes) -> Result<Self, Self::Error> {
+        let mut r = Reader::new(&value);
+        Ok(match r.u8()? {
+            1 => InviteResponse::Answer(r.u8()?),
+            result => InviteResponse::Refusal {
+                result,
+                code: r.u16()?,
+            },
+        })
+    }
+}
+
+impl From<InviteResponse> for Bytes {
+    fn from(p: InviteResponse) -> Self {
         let mut buf = BytesMut::new();
         match p {
-            GameInvite::Response(InviteResponse::Accept) => buf.extend_from_slice(&[0x01, 0x01]),
-            GameInvite::Response(InviteResponse::Decline) => buf.extend_from_slice(&[0x01, 0x00]),
-            GameInvite::Response(InviteResponse::DeclineParty(code)) => {
-                buf.put_u8(2);
+            InviteResponse::Answer(answer) => buf.extend_from_slice(&[0x01, answer]),
+            InviteResponse::Refusal { result, code } => {
+                buf.put_u8(result);
                 buf.put_u16_le(code);
-            }
-            // Round-trip only: the client never sends a petition.
-            GameInvite::Petition(invite) => {
-                buf.put_u8(invite.petition);
-                buf.put_u32_le(invite.unique_id);
-                if let Some(setup) = invite.setup {
-                    buf.put_u8(setup);
-                }
-                if let Some(text) = invite.academy_text {
-                    buf.put_u16_le(text.len() as u16);
-                    buf.extend_from_slice(text.as_bytes());
-                }
             }
         }
         buf.freeze()
@@ -4442,11 +4472,10 @@ mod test {
         let back: Bytes = decoded.into();
         assert_eq!(back, wire);
 
-        // same line with the outcome byte the resolver would call PARRY
-        // (never captured): it must survive the round trip as itself, not be
-        // rewritten into an ordinary hit
+        // same line with an outcome byte never captured: it must survive the
+        // round trip as itself, not be rewritten into an ordinary hit
         let mut unknown_kind = wire.to_vec();
-        unknown_kind[27] = 0x06;
+        unknown_kind[27] = 0x08;
         let unknown_kind = Bytes::from(unknown_kind);
         let decoded: ObjectActionUpdate = unknown_kind.clone().try_into().unwrap();
         let ObjectActionUpdate::Success {
@@ -4459,11 +4488,22 @@ mod test {
             panic!("unknown-outcome line did not decode as an attack");
         };
         let value = damage.entities[0].hits[0].value().unwrap();
-        assert_eq!(value.kind, 0x06);
+        assert_eq!(value.kind, 0x08);
         assert!(value.is_unknown_kind());
         assert!(!value.is_critical());
         let back: Bytes = decoded.into();
         assert_eq!(back, unknown_kind);
+    }
+
+    /// The mark of the berserk joins the kind and leaves it what it is.
+    #[test]
+    fn a_hit_in_berserk_is_an_ordinary_or_a_critical_one() {
+        let kinds = [DamageValue::KIND_NORMAL, DamageValue::KIND_CRITICAL].map(|kind| {
+            let kind = kind | DamageValue::BERSERK;
+            let value = DamageValue { kind, amount: 1 };
+            (value.is_critical(), value.is_unknown_kind())
+        });
+        assert_eq!(kinds, [(false, false), (true, false)]);
     }
 
     /// #547 — the per-hit record is a tagged record whose damage is a `u24`
@@ -5253,12 +5293,10 @@ mod test {
     /// 0x3080 S->C: `{type, uid}`, plus a party-only `setup` byte and an
     /// academy-only string. The discriminator is `SRTypes.PlayerPetition`.
     #[test]
-    fn game_invite_decodes_a_petition() {
+    fn a_petition_decodes() {
         // exchange (1), uid 0x0001_60AA, no setup byte
         let body = Bytes::from_static(&[0x01, 0xAA, 0x60, 0x01, 0x00]);
-        let GameInvite::Petition(p) = GameInvite::try_from(body).unwrap() else {
-            panic!("decoding always yields a petition")
-        };
+        let p = InvitePetition::try_from(body).unwrap();
         assert_eq!(p.petition, PETITION_EXCHANGE);
         assert_eq!(p.unique_id, 0x0001_60AA);
         assert_eq!(p.setup, None, "only party petitions carry setup");
@@ -5277,9 +5315,7 @@ mod test {
     #[test]
     fn a_party_petition_carries_its_setup_flags() {
         let body = Bytes::from_static(&[0x03, 0x01, 0x00, 0x00, 0x00, 0x05]);
-        let GameInvite::Petition(p) = GameInvite::try_from(body).unwrap() else {
-            panic!("petition")
-        };
+        let p = InvitePetition::try_from(body).unwrap();
         assert_eq!(p.petition, PETITION_PARTY_INVITATION);
         assert!(p.is_party());
         let setup = p.setup.expect("party petitions carry setup");
@@ -5296,27 +5332,55 @@ mod test {
     #[test]
     fn a_party_petition_without_its_setup_byte_still_decodes() {
         let body = Bytes::from_static(&[0x02, 0x01, 0x00, 0x00, 0x00]);
-        let GameInvite::Petition(p) = GameInvite::try_from(body).unwrap() else {
-            panic!("petition")
-        };
+        let p = InvitePetition::try_from(body).unwrap();
         assert_eq!(p.petition, PETITION_PARTY_CREATION);
         assert_eq!(p.setup, None);
     }
 
-    /// C->S: the answer carries no echoed id or type; the server correlates by
-    /// session. A party decline carries the code of its petition.
+    /// C->S on the same opcode: the answer carries no echoed id or type; the
+    /// server correlates by session. A party decline carries the code of its
+    /// petition.
     #[test]
-    fn invite_responses_serialize_to_the_original_bytes() {
-        let accept: Bytes = GameInvite::Response(InviteResponse::Accept).into();
-        assert_eq!(&accept[..], &[0x01, 0x01]);
-        let decline: Bytes = GameInvite::Response(InviteResponse::Decline).into();
-        assert_eq!(&decline[..], &[0x01, 0x00]);
-        let creation: Bytes =
-            GameInvite::Response(InviteResponse::DeclineParty(PARTY_CREATION_REFUSED)).into();
-        assert_eq!(&creation[..], &[0x02, 0x0C, 0x2C]);
-        let join: Bytes =
-            GameInvite::Response(InviteResponse::DeclineParty(PARTY_JOIN_REFUSED)).into();
-        assert_eq!(&join[..], &[0x02, 0x17, 0x2C]);
+    fn invite_responses_have_the_original_bytes() {
+        for (response, wire) in [
+            (InviteResponse::ACCEPT, &[0x01, 0x01][..]),
+            (InviteResponse::DECLINE, &[0x01, 0x00]),
+            (
+                InviteResponse::decline_party(PARTY_CREATION_REFUSED),
+                &[0x02, 0x0C, 0x2C],
+            ),
+            (
+                InviteResponse::decline_party(PARTY_JOIN_REFUSED),
+                &[0x02, 0x17, 0x2C],
+            ),
+        ] {
+            let (opcode, body) = crate::Packet::from(response).into_serialize();
+            assert_eq!((opcode, &body[..]), (0x3080, wire));
+            assert_eq!(InviteResponse::try_from(body).unwrap(), response);
+        }
+    }
+
+    /// `01` and any answer byte decodes with the byte kept, and any other
+    /// result byte with its code, as the original's server reads them
+    /// [F OpenVSRO, 3fd41c714]; the client sends none of these.
+    #[test]
+    fn any_answer_byte_or_result_decodes() {
+        let refusal = InviteResponse::Refusal {
+            result: 0,
+            code: 0x2C0C,
+        };
+        for (body, answer) in [
+            (&[0x01, 0x02][..], InviteResponse::Answer(2)),
+            (&[0x00, 0x0C, 0x2C], refusal),
+        ] {
+            let decoded = InviteResponse::try_from(Bytes::copy_from_slice(body)).unwrap();
+            assert_eq!(decoded, answer);
+            assert_eq!(&Bytes::from(decoded)[..], body);
+        }
+        // a result without its answer byte or its code is cut off
+        for body in [&[0x01][..], &[0x02, 0x0C]] {
+            assert!(InviteResponse::try_from(Bytes::copy_from_slice(body)).is_err());
+        }
     }
 
     /// The four funnel requests are a bare target uid.

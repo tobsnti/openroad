@@ -1,0 +1,218 @@
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use tracing::{error, info};
+
+use crate::pk2::blowfish::Blowfish;
+use crate::pk2::constants::HEADER_SIZE;
+use crate::pk2::directory::Directory;
+use crate::pk2::entry::Entry;
+use crate::pk2::errors::Error;
+use crate::pk2::header::Header;
+use crate::pk2::key::Pk2Key;
+use crate::pk2::read_stats;
+
+/// A structure to access an SRO PK2 archive.
+#[derive(Clone)]
+#[allow(dead_code)]
+pub struct Archive {
+    /// Shared without a lock: after indexing, all reads are positioned
+    /// (`read_exact_at`), so concurrent asset loads from one archive don't
+    /// serialize on a mutex around a shared file cursor.
+    file: Arc<File>,
+    /// The archive's own length, taken once at open. An entry's `size` is a
+    /// `u32` straight out of the index, and the index is untrusted input like
+    /// the rest of the file — without a bound, a corrupt four-byte field turns
+    /// into a four-gigabyte allocation before the read that would have failed.
+    /// Kept here rather than asked of the filesystem per read, so the
+    /// lock-free positioned-read path stays syscall-free.
+    file_len: u64,
+    blowfish: Blowfish,
+    strip_prefix: OsString,
+    pub root: Directory,
+    entries: HashMap<PathBuf, Entry>,
+}
+
+/// Reads `buf.len()` bytes at `offset` without touching a shared cursor, so
+/// concurrent readers of the same [`File`] need no synchronization.
+#[cfg(unix)]
+fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    file.read_exact_at(buf, offset)
+}
+
+/// Windows has no true positional read; `seek_read` moves the file cursor,
+/// which is fine here because nothing reads through the cursor after the
+/// archive index is built.
+#[cfg(windows)]
+fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    let mut pos = 0;
+    while pos < buf.len() {
+        let read = file.seek_read(&mut buf[pos..], offset + pos as u64)?;
+        if read == 0 {
+            return Err(std::io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "failed to fill whole buffer",
+            ));
+        }
+        pos += read;
+    }
+    Ok(())
+}
+
+/// PK2 archive lookups are case-insensitive — the original Windows client
+/// relies on it: textdata routinely references files in a different case than
+/// the archive stores them (e.g. `char\china\chinaman_adventurer.bsr` for the
+/// stored `Res/Char/China/chinaman_Adventurer.bsr`). Lowercasing both the
+/// index keys and every query lets a mixed-case archive (the official-casing
+/// PK2s) resolve the client's lowercase asset paths, while an already
+/// all-lowercase archive (the normalized vSRO assets) is unaffected.
+pub fn normalize(path: &Path) -> PathBuf {
+    PathBuf::from(path.to_string_lossy().to_ascii_lowercase())
+}
+
+impl Archive {
+    /// Open and index an archive, surfacing every failure as an [`Error`]
+    /// rather than a panic. The archive is our trust boundary — SRO drops are
+    /// treated as potentially hostile — so a malformed header, a short read or
+    /// a cyclic block chain must be reportable, not fatal.
+    pub fn open<P: AsRef<Path>>(path: P, key: &Pk2Key) -> Result<Archive, Error> {
+        let path = path.as_ref();
+        let blowfish = Blowfish::from_key(key)
+            .map_err(|_| Error::InvalidHeader("PK2 key rejected by the cipher (bad length?)"))?;
+        let mut header_buf: [u8; HEADER_SIZE] = [0; HEADER_SIZE];
+        let mut file = File::open(path).map_err(Error::IO)?;
+        file.read_exact(&mut header_buf)
+            .map_err(|_| Error::InvalidHeader("header shorter than 256 bytes"))?;
+        let header = Header::from(header_buf);
+        header.verify(&blowfish)?;
+        let file_len = file.metadata().map_err(Error::IO)?.len();
+        let root = Directory::index(&mut file, &blowfish)?;
+        let entries = root
+            .get_all_entries()
+            .into_iter()
+            .map(|(k, v)| (normalize(&k), v))
+            .collect();
+        Ok(Archive {
+            file: Arc::new(file),
+            file_len,
+            blowfish,
+            strip_prefix: "".into(),
+            root,
+            entries,
+        })
+    }
+}
+
+/// An entry can only be as large as the archive that holds it. Returns the size
+/// as a buffer length, or `None` when the index claims more.
+fn checked_size(size: u32, file_len: u64) -> Option<usize> {
+    (u64::from(size) <= file_len).then_some(size as usize)
+}
+
+impl Archive {
+    /// Convenience wrapper over [`Archive::open`] for the startup paths, where
+    /// a missing or corrupt PK2 is genuinely fatal (the client cannot run
+    /// without its assets). Anything that wants to handle the failure should
+    /// call [`Archive::open`] instead.
+    ///
+    /// This replaces the old `From<P>` conversion, which could not carry the
+    /// key now that one is required.
+    pub fn open_or_panic<P: AsRef<Path>>(path: P, key: &Pk2Key) -> Self {
+        let path = path.as_ref();
+        Archive::open(path, key).unwrap_or_else(|e| {
+            error!("failed to open archive {}: {:?}", path.display(), e);
+            panic!("failed to open archive {}: {:?}", path.display(), e)
+        })
+    }
+
+    /// Open one archive with the key resolved from the user's own environment
+    /// or `config.yaml` ([`Pk2Key::resolve`]).
+    ///
+    /// For the one-off callers — tools and tests — that open a single archive
+    /// and have no reason to thread a key around. A startup path opening
+    /// several archives should resolve the key once and use
+    /// [`Archive::open_or_panic`] instead, so a misconfigured key is reported
+    /// once rather than five times.
+    pub fn configured<P: AsRef<Path>>(path: P) -> Self {
+        let key = Pk2Key::resolve().unwrap_or_else(|err| panic!("{err}"));
+        Archive::open_or_panic(path, &key)
+    }
+}
+
+impl Archive {
+    /// Synchronously reads a contained file's bytes, for callers outside the
+    /// asset system (e.g. test-scene tooling reading textdata directly).
+    pub fn read_file_bytes(&self, path: &Path) -> Option<Vec<u8>> {
+        let entry = self.entry(path)?;
+        if !entry.is_file() {
+            return None;
+        }
+        self.read_entry(path, entry).ok()
+    }
+
+    /// The index entry of `path` (looked up case-insensitively).
+    pub fn entry(&self, path: &Path) -> Option<&Entry> {
+        self.entries.get(&normalize(path))
+    }
+
+    /// Reads an entry's bytes with one positioned read: no lock (a burst of
+    /// loads from one archive used to serialize on it) and no intermediate
+    /// copy. `path` only names the entry in the error and the read stats.
+    pub fn read_entry(&self, path: &Path, entry: &Entry) -> io::Result<Vec<u8>> {
+        let path = normalize(path);
+        let size = checked_size(entry.size, self.file_len).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{}: entry claims {} bytes, archive holds {}",
+                    path.display(),
+                    entry.size,
+                    self.file_len
+                ),
+            )
+        })?;
+        let mut bytes = vec![0u8; size];
+        read_exact_at(&self.file, &mut bytes, entry.position)?;
+        // #434 step 1: count what a cache would have served. Inert unless
+        // PK2_READ_STATS is set.
+        read_stats::record(&path, entry.size as u64);
+        Ok(bytes)
+    }
+
+    /// The path (lower case, as indexed) and size of every file in the index,
+    /// for a stamp that names a game version without reading any content.
+    pub fn file_sizes(&self) -> Vec<(String, u32)> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| entry.is_file())
+            .map(|(path, entry)| (path.to_string_lossy().into_owned(), entry.size))
+            .collect()
+    }
+
+    pub fn print_all_entries(&self) {
+        self.entries.iter().for_each(|(k, _v)| {
+            info!("Entry: {}", k.display());
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_size;
+
+    /// The index is untrusted input, so an entry that claims more bytes than the
+    /// whole archive holds is refused before anything is allocated for it.
+    #[test]
+    fn an_entry_cannot_be_larger_than_its_archive() {
+        assert_eq!(checked_size(64, 64), Some(64), "exactly the archive fits");
+        assert_eq!(checked_size(0, 64), Some(0), "an empty entry is fine");
+        assert_eq!(checked_size(65, 64), None, "one byte too many");
+        assert_eq!(checked_size(u32::MAX, 64), None, "a corrupt size field");
+    }
+}

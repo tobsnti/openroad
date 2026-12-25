@@ -59,7 +59,7 @@ use packets::agent::prelude::{EntityEquip, EntityLevelUp, ItemRepairResponse};
 /// spellings occur in `Media.pk2`/`Data.pk2`). The data has no single
 /// spelling, so these literals are written in the one form both normalizations
 /// agree on: [`EffectSound::path`] is lowercased at parse time and `bevy_pk2`
-/// indexes case-insensitively (`bevy_pk2/src/pk2/archive.rs:66`). Comparing
+/// indexes case-insensitively (`sro_formats/src/pk2/archive.rs:64`). Comparing
 /// against the raw column instead would make this list fail for a difference
 /// that cannot reach a lookup — see
 /// [`test::the_error_row_is_capitalised_in_the_data_and_lowercased_by_the_parser`].

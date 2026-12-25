@@ -5,57 +5,27 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use packets::agent::entity_spawn::{parse_single_spawn, SingleTail, SpawnKind};
-use packets::agent::prelude::{
-    AgentLoginRequest, CharacterJoinRequest, ChatRequest, MovementRequest,
-};
+use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, MovementRequest};
 use packets::Packet;
 use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position, Storage, Store};
-use server::transport::MAX_BODY;
-use server::world::{Event, Phase, Reason, SessionId, World};
+use server::store::{login, Character, Item, MemoryStore, Position};
+use server::world::{Phase, SessionId, World};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::itemdata::ItemData;
 use sro_textdata::spawn::SpawnTables;
 
 mod common;
-use common::item_row;
+use common::{item_row, level_10};
 
 const REGION: u16 = 25000;
 
 fn character(name: &str, region: u16) -> Character {
-    Character {
-        id: 0,
-        name: name.to_owned(),
-        ref_id: 1907,
-        scale: 0x22,
-        level: 10,
-        max_level: 10,
-        exp: 0,
-        skill_exp: 0,
-        gold: 0,
-        skill_points: 0,
-        strength: 20,
-        intellect: 20,
-        stat_points: 0,
-        hp: 1000,
-        mp: 1000,
-        inventory_size: 109,
-        masteries: Vec::new(),
-        skills: Vec::new(),
-        position: Position {
-            region,
-            x: 969.0,
-            y: 0.0,
-            z: 1419.0,
-            heading: 0,
-        },
-        return_point: 2094,
-        returned_from: None,
-        died_at: None,
-        equipment: Vec::new(),
-        avatar: Vec::new(),
-        bag: Vec::new(),
-    }
+    let new = level_10(name);
+    let position = Position {
+        region,
+        ..new.position
+    };
+    Character { position, ..new }
 }
 
 /// Accounts a, b, c, d (each with its name as password): Hero and Kiro in
@@ -73,7 +43,7 @@ fn world() -> (World, Arc<MemoryStore>) {
 
 /// The model 1907: a player's (type ids 1/1), with its walk and run speeds.
 fn model_row() -> String {
-    let mut row = vec![String::from("0"); 48];
+    let mut row = vec![String::from("0"); 105];
     (row[1], row[9], row[10], row[46], row[47]) = (
         "1907".into(),
         "1".into(),
@@ -98,8 +68,8 @@ fn item_rows() -> String {
 
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
-    refdata.add_characters(&model_row());
-    refdata.add_items(&item_rows());
+    refdata.add_characters(&model_row()).unwrap();
+    refdata.add_items(&item_rows()).unwrap();
     refdata
 }
 
@@ -110,23 +80,13 @@ fn send(world: &mut World, session: SessionId, packet: Packet) {
 
 /// `user`'s character in the game, as its client gets it there; what the
 /// session was sent on the way is dropped.
-fn enter(shard: &mut (World, Arc<MemoryStore>), user: &str, name: &str) -> (SessionId, u32) {
-    let s = loading(shard, user, name);
-    let world = &mut shard.0;
-    world.receive(s, 0x3012, Bytes::new());
-    let Some(Phase::Game { uid, .. }) = world.phase(s) else {
-        panic!("{name} is in the game");
-    };
-    (s, uid)
-}
-
-/// `user`'s character joined, its client loading the world: after the
-/// entry's 0x34A6, before its own 0x3012. What it was sent is dropped.
-fn loading((world, store): &mut (World, Arc<MemoryStore>), user: &str, name: &str) -> SessionId {
+fn enter(
+    (world, store): &mut (World, Arc<MemoryStore>),
+    user: &str,
+    name: &str,
+) -> (SessionId, u32) {
     let account = login(store.as_ref(), user, user).unwrap();
-    let token = world
-        .admit(account, user, store.characters(account), Storage::default())
-        .unwrap();
+    let token = world.admit(account, user).unwrap();
     let s = world.connect();
     let login = AgentLoginRequest {
         token,
@@ -142,7 +102,11 @@ fn loading((world, store): &mut (World, Arc<MemoryStore>), user: &str, name: &st
     };
     send(world, s, Packet::CharacterJoinRequest(join));
     world.take_frames(s);
-    s
+    world.receive(s, 0x3012, Bytes::new());
+    let Some(Phase::Game { uid, .. }) = world.phase(s) else {
+        panic!("{name} is in the game");
+    };
+    (s, uid)
 }
 
 /// The frames `session` was sent, but for the entering character's own values
@@ -222,15 +186,16 @@ fn a_spawn_shows_the_items_the_character_wears() {
     let mut store = MemoryStore::default();
     store.add_account("a", "a", vec![character("Hero", REGION)]);
     let mut kiro = character("Kiro", REGION);
-    (kiro.equipment, kiro.avatar) = (vec![(6, 3632), (1, 3637)], vec![(0, 5893)]);
+    kiro.equipment = vec![Item::one(6, 3632), Item::one(1, 3637)];
+    kiro.avatar = vec![Item::one(0, 5893)];
     store.add_account("b", "b", vec![kiro]);
     let store = Arc::new(store);
     let mut shard = (World::new(store.clone(), refdata()), store);
     let (a, _) = enter(&mut shard, "a", "Hero");
     enter(&mut shard, "b", "Kiro");
     let to_a = opcodes(&mut shard.0, a);
-    let characters = CharacterData::parse_shard(&model_row());
-    let items = ItemData::parse_shard(&item_rows());
+    let characters = CharacterData::parse_shard(&model_row()).unwrap();
+    let items = ItemData::parse_shard(&item_rows()).unwrap();
     let client = SpawnTables {
         characters: Some(&characters),
         items: Some(&items),
@@ -358,98 +323,4 @@ fn a_character_that_leaves_is_taken_back_once() {
     );
     shard.0.disconnect(b);
     assert!(opcodes(&mut shard.0, a).is_empty());
-}
-
-/// A line said in the local channel reaches the speaker and whoever sees it,
-/// as 0x3026 with the speaker's id, and the speaker then gets the
-/// acknowledgement with its index; a character out of sight hears nothing,
-/// and a whisper is not handled yet.
-#[test]
-fn a_line_said_is_heard_by_whoever_sees_the_speaker() {
-    let mut shard = world();
-    let (a, hero) = enter(&mut shard, "a", "Hero");
-    let (b, _) = enter(&mut shard, "b", "Kiro");
-    let (c, _) = enter(&mut shard, "c", "Far");
-    for s in [a, b, c] {
-        opcodes(&mut shard.0, s);
-    }
-    let hallo = ChatRequest {
-        chat_type: 1,
-        chat_index: 5,
-        receiver: None,
-        message: "Hallo".to_owned(),
-    };
-    send(&mut shard.0, a, Packet::ChatRequest(hallo));
-    let mut line = vec![0x01];
-    line.extend(hero.to_le_bytes());
-    line.extend(b"\x05\x00Hallo");
-    let heard = (0x3026, Bytes::from(line));
-    let ack = (0xB025, Bytes::from_static(&[0x01, 0x01, 0x05]));
-    assert_eq!(opcodes(&mut shard.0, a), [heard.clone(), ack]);
-    assert_eq!(opcodes(&mut shard.0, b), [heard]);
-    assert!(opcodes(&mut shard.0, c).is_empty());
-
-    let whisper = ChatRequest {
-        chat_type: 2,
-        chat_index: 6,
-        receiver: Some("Kiro".to_owned()),
-        message: "psst".to_owned(),
-    };
-    send(&mut shard.0, a, Packet::ChatRequest(whisper));
-    assert!(opcodes(&mut shard.0, b).is_empty());
-    let rejected = shard.0.take_events().into_iter().any(|e| {
-        matches!(
-            e,
-            Event::Rejected {
-                opcode: 0x7025,
-                reason: Reason::NotHandled,
-                ..
-            }
-        )
-    });
-    assert!(rejected);
-}
-
-/// The longest line a frame can bring is refused. Its 0x3026 is three bytes
-/// longer than the request and fits no frame, which ended the world for
-/// everybody.
-#[test]
-fn a_line_too_long_to_pass_on_is_refused() {
-    let mut shard = world();
-    let (a, _) = enter(&mut shard, "a", "Hero");
-    let (b, _) = enter(&mut shard, "b", "Kiro");
-    for s in [a, b] {
-        opcodes(&mut shard.0, s);
-    }
-    let shout = ChatRequest {
-        chat_type: 1,
-        chat_index: 5,
-        receiver: None,
-        message: "a".repeat(MAX_BODY - 4),
-    };
-    send(&mut shard.0, a, Packet::ChatRequest(shout));
-    assert!(opcodes(&mut shard.0, a).is_empty());
-    assert!(opcodes(&mut shard.0, b).is_empty());
-}
-
-/// A client loading the world crashes on a chat frame before its own 0x3012
-/// [V original handler], so a line said nearby while it loads does not reach
-/// it, neither then nor once it is in the game.
-#[test]
-fn a_client_loading_the_world_does_not_hear_a_line() {
-    let mut shard = world();
-    let (a, _) = enter(&mut shard, "a", "Hero");
-    let b = loading(&mut shard, "b", "Kiro");
-    opcodes(&mut shard.0, a);
-    let hallo = ChatRequest {
-        chat_type: 1,
-        chat_index: 1,
-        receiver: None,
-        message: "Hallo".to_owned(),
-    };
-    send(&mut shard.0, a, Packet::ChatRequest(hallo));
-    assert!(opcodes(&mut shard.0, b).is_empty());
-    shard.0.receive(b, 0x3012, Bytes::new());
-    let codes: Vec<u16> = opcodes(&mut shard.0, b).iter().map(|f| f.0).collect();
-    assert_eq!(codes, [0x3015], "only Hero's spawn, no chat");
 }

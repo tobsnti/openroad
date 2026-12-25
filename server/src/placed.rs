@@ -1,0 +1,217 @@
+//! NPCs and gate buildings: where they stand, what their models offer and the
+//! record that shows each to a client. How a click on one is answered is not
+//! here but with the requests (`features/npc/`). Of an item on the ground, what
+//! it is and its record are here, too.
+//!
+//! NPCs stand where the user's data puts them: the server places one per NPC
+//! row of `npcpos.txt` when it starts. The vSRO server does the same; every NPC
+//! measured in its captures stands at its `npcpos.txt` row (0x3019, refs
+//! 2003-2014 in region 25000) [V capture, peer vSRO].
+//!
+//! The file places more than NPCs: of its 12,367 rows in the user's data,
+//! 12,110 are monsters and 12 name models that are not in the client's data
+//! (the user's characterdata). The original client reads a monster's record
+//! with more bytes [V original handler], and what is not in the client's data
+//! is not sent to it. So only NPC models (`RefData::is_npc`) are placed here;
+//! monsters come from their nests (`features/monster`), and the rest is counted
+//! and skipped.
+//!
+//! Gate buildings stand where `teleportbuilding.txt` places them, as the vSRO
+//! server stood the Jangan gate (ref 2094 at 25000 / 1254, -6, 1374, 20 of 20
+//! records) [V capture, peer vSRO]. Each of the user's 55 placed buildings owns
+//! a teleporter (`teleportdata.txt`), whose row gives it its services
+//! ([`services`]).
+
+use packets::agent::character_data::EntityState;
+use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
+use sro_textdata::teleport::TeleportTable;
+
+use crate::refdata::RefData;
+use crate::sight;
+use crate::store::Position;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Npc {
+    pub ref_id: u32,
+    pub position: Position,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gate {
+    pub ref_id: u32,
+    pub position: Position,
+}
+
+/// An item on the ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundItem {
+    pub ref_id: u32,
+    /// The gold it holds.
+    pub amount: u32,
+    pub position: Position,
+    /// The id of the character it was dropped for (decision 0021 E3).
+    pub owner: u32,
+    /// The monster that dropped it.
+    pub dropper: u32,
+    /// The step it goes at.
+    pub decays: u64,
+}
+
+/// What a click on these NPCs offers besides their teleport services, as the
+/// vSRO server sends it in the NPC's spawn and in its selection (0xB045)
+/// [V capture, peer vSRO]. Where the original takes it from is open [U]: the
+/// shop groups of `refshopgroup.txt` fit option 02 for five of these but also
+/// name the warehouse, which has none.
+const OPTIONS: [(u32, &[u8]); 10] = [
+    (2003, &[0x01, 0x02, 0x04, 0x20]), // NPC_CH_SMITH
+    (2004, &[0x01, 0x02, 0x04]),       // NPC_CH_ARMOR
+    (2005, &[0x01, 0x02]),             // NPC_CH_POTION
+    (2008, &[0x01, 0x02]),             // NPC_CH_ACCESSORY
+    (2009, &[0x01, 0x02, 0x0B]),       // NPC_CH_HORSE
+    (2013, &[0x01, 0x03]),             // NPC_CH_WAREHOUSE_M
+    (2014, &[0x01, 0x03]),             // NPC_CH_WAREHOUSE_W
+    (2021, &[0x01, 0x02, 0x0F]),       // NPC_CH_GENARAL_SP, selection only
+    (2037, &[0x08]),                   // NPC_CH_SOLDIER_SO1, selection only
+    (3861, &[0x02]),                   // NPC_CH_EVENT_KISAENG1, selection only
+];
+
+/// The NPCs the original server gives service 0x1E, the guides, by a part of
+/// their code name [V original server]: 2031 and 19497 in the user's data.
+const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
+const GUIDE_SERVICE: u8 = 0x1E;
+
+/// What NPC model `ref_id` offers, ascending, as the original writes an NPC's
+/// services [V original server]: the options of [`OPTIONS`], the services of
+/// the teleport point the model owns ([`services`]) and 0x1E for a
+/// guide. An NPC with none of these offers nothing.
+pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
+    let captured = OPTIONS.iter().find(|(id, _)| *id == ref_id);
+    let mut options = captured.map_or(Vec::new(), |(_, options)| options.to_vec());
+    options.extend(services(refdata.teleports(), ref_id));
+    let name = refdata.code_name(ref_id).unwrap_or_default();
+    if GUIDES.iter().any(|guide| name.contains(guide)) {
+        options.push(GUIDE_SERVICE);
+    }
+    options.sort_unstable();
+    options.dedup();
+    options
+}
+
+/// `GATE_RC_MOUNTAIN_GATE`, the one point with a link whose
+/// BindInteractionMask is 0, so that the original gives it no 8
+/// [V Shard, _RefTeleport.BindInteractionMask]. The client's tables lack the
+/// column, so this one value stands here (studio decision 0029).
+const MOUNTAIN_GATE_POINT: u32 = 160;
+
+/// The services the teleport point of model `ref_id` gives it, ascending, as
+/// the original server gives them when it loads its teleport tables
+/// [V original server]: 7 for `can_be_resurrect_pos` (a return point a
+/// character may keep), 8 for a point with a link of its own, 9 for
+/// `can_goto_resurrect_pos`. For 8 the original also wants the point's
+/// BindInteractionMask to be 1, a column its teleport table has and the
+/// client's lacks. It is 1 at every NPC teleporter and at every gate with a
+/// link but the Roc's mountain gate ([`MOUNTAIN_GATE_POINT`])
+/// [V Shard, _RefTeleport.BindInteractionMask].
+pub(crate) fn services(table: &TeleportTable, ref_id: u32) -> Vec<u8> {
+    let Some(id) = point(table, ref_id) else {
+        return Vec::new();
+    };
+    let Some(info) = table.info.get(&id) else {
+        return Vec::new();
+    };
+    let linked = id != MOUNTAIN_GATE_POINT && table.links.get(&id).is_some_and(|l| !l.is_empty());
+    let offered = [
+        (info.can_be_resurrect_pos, 0x07),
+        (linked, 0x08),
+        (info.can_goto_resurrect_pos, 0x09),
+    ];
+    offered
+        .into_iter()
+        .filter_map(|(offers, service)| offers.then_some(service))
+        .collect()
+}
+
+/// The teleport point model `ref_id` owns, if any.
+pub(crate) fn point(table: &TeleportTable, ref_id: u32) -> Option<u32> {
+    let owner = i32::try_from(ref_id).ok()?;
+    table.by_owner_ref.get(&owner).copied()
+}
+
+/// The NPC as its record in a group spawn shows it, for the spawn writer. A
+/// standing NPC as the vSRO server sends it [V capture, peer vSRO]: alive,
+/// speeds 0, 0 and 100, no buffs, and when it offers something, interaction
+/// flag 2 with its options. It faces as its nest says (8 of 8 NPCs); a server
+/// without `refnest.tsv` does not know that, and it faces 0.
+pub(crate) fn npc_entity(uid: u32, npc: &Npc, refdata: &RefData) -> SpawnedEntity {
+    let options = options(refdata, npc.ref_id);
+    let flags = if options.is_empty() { 0 } else { 2 };
+    SpawnedEntity {
+        ref_id: npc.ref_id,
+        unique_id: uid,
+        position: npc.position.into(),
+        name: None,
+        guild: None,
+        movement: Some(sight::standing(npc.position.heading)),
+        state: Some(EntityState {
+            life_state: 1,
+            unk: 0,
+            motion_state: 0,
+            body_state: 0,
+            walk_speed: 0.0,
+            run_speed: 0.0,
+            hwan_speed: 100.0,
+            buffs: Vec::new(),
+        }),
+        spawn_rarity: None,
+        talk_options: options,
+        interaction: Some(Interaction {
+            flags,
+            ..Interaction::default()
+        }),
+        kind: SpawnKind::Npc,
+    }
+}
+
+/// The 12 bytes after a building's position in its spawn record, all 20 of
+/// the Jangan gate's alike [V capture, peer vSRO]; their layout is [U].
+const RECORD_TAIL: [u8; 12] = [1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+
+/// The building as its record in a group spawn shows it.
+pub(crate) fn gate_entity(uid: u32, gate: &Gate) -> SpawnedEntity {
+    SpawnedEntity {
+        ref_id: gate.ref_id,
+        unique_id: uid,
+        position: gate.position.into(),
+        name: None,
+        guild: None,
+        movement: None,
+        state: None,
+        spawn_rarity: None,
+        talk_options: Vec::new(),
+        interaction: None,
+        kind: SpawnKind::Structure { tail: RECORD_TAIL },
+    }
+}
+
+/// The item as its record in a spawn shows it: the owner set, rarity 0, as on
+/// all 461 gold piles of the vSRO server [V capture, peer vSRO].
+pub(crate) fn item_entity(uid: u32, item: &GroundItem) -> SpawnedEntity {
+    SpawnedEntity {
+        ref_id: item.ref_id,
+        unique_id: uid,
+        position: item.position.into(),
+        name: None,
+        guild: None,
+        movement: None,
+        state: None,
+        spawn_rarity: Some(0),
+        talk_options: Vec::new(),
+        interaction: None,
+        kind: SpawnKind::Item {
+            amount: Some(item.amount),
+            name: None,
+            opt_level: None,
+            owner: Some(item.owner),
+        },
+    }
+}

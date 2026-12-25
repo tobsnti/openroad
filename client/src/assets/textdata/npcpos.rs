@@ -20,7 +20,8 @@
 
 use std::collections::HashMap;
 
-use sro_textdata::npcpos;
+use sro_textdata::npcpos::NpcPos;
+use sro_textdata::{LoadError, Table};
 
 /// Slack on x and z, in world units.
 ///
@@ -52,16 +53,16 @@ pub struct NpcPositions(HashMap<u16, Vec<NpcSpawnPoint>>);
 
 impl NpcPositions {
     /// Index the file content (already decoded from UTF-16) by region.
-    pub fn parse(content: &str) -> Self {
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
         let mut by_region: HashMap<u16, Vec<NpcSpawnPoint>> = HashMap::new();
-        for row in npcpos::parse(content) {
+        for row in Table::<NpcPos>::parse(content)?.into_rows() {
             let (ref_id, x, z) = (row.ref_id, row.x, row.z);
             by_region
                 .entry(row.region)
                 .or_default()
                 .push(NpcSpawnPoint { ref_id, x, z });
         }
-        Self(by_region)
+        Ok(Self(by_region))
     }
 
     /// The one NPC the data authors within [`POSITION_TOLERANCE`] of this
@@ -103,7 +104,7 @@ mod test {
 
     #[test]
     fn parses_rows_and_finds_the_npc_at_a_captured_mark_position() {
-        let positions = NpcPositions::parse(ROWS);
+        let positions = NpcPositions::parse(ROWS).unwrap();
         assert_eq!(positions.len(), 3);
         // `packet_dump/0x30d6.log` carries (332, 1406) for this target; the
         // table says (332.73, 1406.7), so truncation must still match.
@@ -118,7 +119,7 @@ mod test {
     /// 11.0 while the wire said 9. Any y must resolve the same ref.
     #[test]
     fn the_authored_height_is_not_part_of_the_key() {
-        let positions = NpcPositions::parse(ROWS);
+        let positions = NpcPositions::parse(ROWS).unwrap();
         assert_eq!(positions.ref_at(25000, 1760.0, 480.0), Some(2010));
     }
 
@@ -127,7 +128,8 @@ mod test {
     #[test]
     fn two_candidates_in_reach_resolve_to_nothing() {
         let positions =
-            NpcPositions::parse("1\t25000\t100.0\t0.0\t200.0\r\n2\t25000\t100.5\t0.0\t200.0\r\n");
+            NpcPositions::parse("1\t25000\t100.0\t0.0\t200.0\r\n2\t25000\t100.5\t0.0\t200.0\r\n")
+                .unwrap();
         assert_eq!(positions.ref_at(25000, 100.0, 200.0), None);
         // and just outside the box the first one is unambiguous again
         assert_eq!(positions.ref_at(25000, 99.2, 200.0), Some(1));
