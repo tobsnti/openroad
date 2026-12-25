@@ -345,8 +345,9 @@ where its rider is.
 
 `world.refdata().ground` is the land with its walls and the objects on it
 (`server/src/ground.rs`). The rules are those the client walks by, the crate `sro_nav`.
-`ground.way(from, to)` says how high the end of a straight way is, or `None` if there is a
-wall in it.
+`ground.way(from, to)` says how high the end of a straight way is, or where the way stops
+before a wall. A monster asks once, when it sets out: who sees it is told where it wants to go
+(0xB021) and, if a wall stops it, where it stands then (0xB023).
 
 The server reads the ground at its start from the user's `Data.pk2`, for the regions with
 nests and those next to them. It finds the archive and its key as the client does, in

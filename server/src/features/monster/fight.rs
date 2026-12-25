@@ -15,9 +15,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::TAU;
 
-use packets::agent::prelude::MovementPositionUpdate;
-use packets::Packet;
-
 use super::{characters_in, set_out};
 use crate::features::combat::api as combat;
 use crate::monster::rest;
@@ -372,7 +369,8 @@ fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkill> {
 
 /// Monster `uid` runs to `to`, its place or, behind a target that walks, as far
 /// in that direction as the target is away. On its way there it goes on as it
-/// goes, unless it is nearly there or `to` lies elsewhere by now.
+/// goes, unless it is nearly there or `to` lies elsewhere by now; to a wall it
+/// goes on until it stands there.
 fn run(world: &mut World, uid: u32, to: Point) {
     let monster = world.monster(uid).expect("a monster that fights is there");
     let here = in_world(monster.position);
@@ -380,7 +378,7 @@ fn run(world: &mut World, uid: u32, to: Point) {
         let left = span(here, walk.to);
         let ways = (walk.to.x - here.x) * (to.x - here.x) + (walk.to.z - here.z) * (to.z - here.z);
         let straight = ways >= TURNED * left * span(here, to);
-        if span(walk.to, to) < 1.0 || left > NEARLY_THERE && straight {
+        if span(walk.to, to) < 1.0 || straight && (walk.wall || left > NEARLY_THERE) {
             return;
         }
     }
@@ -392,21 +390,10 @@ fn run(world: &mut World, uid: u32, to: Point) {
 /// [V capture, peer vSRO].
 fn halt(world: &mut World, uid: u32) {
     let walking = world.monster_mut(uid).filter(|m| m.walk.is_some());
-    let Some(monster) = walking else {
-        return;
-    };
-    monster.walk = None;
-    let at = monster.position;
-    let stopped = MovementPositionUpdate {
-        unique_id: uid,
-        region: at.region,
-        x: at.x,
-        y: at.y,
-        z: at.z,
-        heading: at.heading,
-    };
-    let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::MovementPositionUpdate(stopped));
+    if let Some(monster) = walking {
+        monster.walk = None;
+        world.tell_stop(uid);
+    }
 }
 
 /// Monster `uid` fights no more and stands for a while. Its HP stay as they

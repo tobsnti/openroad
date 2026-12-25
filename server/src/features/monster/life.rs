@@ -168,7 +168,7 @@ fn hatch(world: &mut World, at: usize, waited: u64) {
         let row = row.expect("only a nest of monsters waits");
         let mut up = place(&nest, row.is_unique(), world.chance());
         let ground = &world.refdata().ground;
-        let Some(height) = ground.way(nest.position, in_world(up)) else {
+        let Ok(height) = ground.way(nest.position, in_world(up)) else {
             wait_for(world, at, (waited / 2).max(STEPS_PER_SECOND));
             return;
         };

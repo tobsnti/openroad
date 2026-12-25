@@ -30,6 +30,10 @@ const LENGTH: RangeInclusive<f32> = 46.0..=124.0;
 /// of a full circle: 45 to 135 degrees.
 const TURN: RangeInclusive<f32> = 0.125..=0.375;
 
+/// How far ahead a step looks for a wall. If there is one, it goes the other
+/// way.
+const AHEAD: f32 = 30.0;
+
 /// After this time the next rest begins, even if the step is not at its end:
 /// the monster goes on to it.
 const STEP_STEPS: RangeInclusive<u64> = 5 * STEPS_PER_SECOND..=6 * STEPS_PER_SECOND;
@@ -52,7 +56,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         return;
     }
     let (here, home) = (in_world(monster.position), in_world(monster.home));
-    let (facing, radius) = (monster.position.heading, monster.tactics.home_radius);
+    let (at, radius) = (monster.position, monster.tactics.home_radius);
     let mut lasts = 0;
     if span(here, home) > radius {
         let ends = radius * draw(HOME, world.chance());
@@ -60,13 +64,25 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     } else if rests {
         return;
     } else if world.chance().u8(0..100) < WALKS {
-        let to = step(here, facing, world.chance());
+        let to = step(here, at.heading, world.chance());
+        let ahead = short_of(here, to, span(here, to) - AHEAD);
+        let shut = world.refdata().ground.way(at, ahead).is_err();
+        let to = if shut { opposite(here, to) } else { to };
         let most = world.chance().u64(STEP_STEPS);
         lasts = set_out(world, uid, to, false).min(most);
     }
     let rest = rest(world.chance());
     if let Some(monster) = world.monster_mut(uid) {
         monster.rest_until = now + lasts + rest;
+    }
+}
+
+/// As far from `here` as `to`, on the other side.
+fn opposite(here: Point, to: Point) -> Point {
+    Point {
+        x: 2.0 * here.x - to.x,
+        z: 2.0 * here.z - to.z,
+        ..to
     }
 }
 

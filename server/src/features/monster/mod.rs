@@ -34,6 +34,9 @@ pub(crate) fn register(r: &mut Registrar) {
     recovery::register(r);
 }
 
+/// A monster with less than this between it and a wall stands at it.
+const AT_A_WALL: f32 = 1.0;
+
 /// Who is awake, as of the last [`AI_STEPS`].
 #[derive(Default)]
 struct Awake {
@@ -98,15 +101,26 @@ fn characters_in(characters: &[(u16, u32)], region: u16) -> impl Iterator<Item =
 }
 
 /// Monster `uid` sets out for `to`, running or walking, if its row has a speed
-/// for it and it does not stand in a dungeon. When that is not how it went
-/// last, who sees it is told its speeds (0x30D0) and then its gait (0x30BF)
+/// for it and it does not stand in a dungeon. A wall in the way stops it; it
+/// does not set out if it stands at one. When running or walking is not how it
+/// went last, who sees it is told its speeds (0x30D0) and then its gait (0x30BF)
 /// (240 runs) [V capture, peer vSRO]. Returns how many steps the way takes, 0 if
 /// it does not go.
 fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
-    let monster = world.monster_mut(uid);
+    let monster = world.monster(uid);
     let Some(monster) = monster.filter(|m| !is_dungeon(m.position.region)) else {
         return 0;
     };
+    let from = in_world(monster.position);
+    let (ends, wall) = match world.refdata().ground.way(monster.position, to) {
+        Ok(height) => (Point { y: height, ..to }, false),
+        Err(stop) => (stop, true),
+    };
+    let way = span(from, ends);
+    if wall && way < AT_A_WALL {
+        return 0;
+    }
+    let monster = world.monster_mut(uid).expect("it was just there");
     let data = monster.data;
     let (speed, gait) = if running {
         (data.run_speed, MOTION_STATE_RUN)
@@ -116,7 +130,6 @@ fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
     if speed <= 0.0 {
         return 0;
     }
-    let way = span(in_world(monster.position), to);
     if monster.running != running {
         monster.running = running;
         let speeds = EntitySpeedUpdate {
@@ -134,6 +147,11 @@ fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
         world.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
         world.broadcast(&observers, Packet::EntityStateUpdate(gait));
     }
-    world.walk_monster(uid, to, speed);
+    // Who sees it is told the whole way; that a wall ends it, once it is there.
+    world.walk_monster(uid, Point { y: ends.y, ..to }, speed);
+    let monster = world.monster_mut(uid);
+    if let Some(walk) = monster.and_then(|m| m.walk.as_mut()) {
+        (walk.to, walk.wall) = (ends, wall);
+    }
     (way / speed * STEPS_PER_SECOND as f32).ceil() as u64
 }

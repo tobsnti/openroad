@@ -1,4 +1,4 @@
-//! The ground that monsters come up on: the height of the land, the walls in it
+//! The ground that monsters walk on: the height of the land, the walls in it
 //! and what stands on it, from the user's `Data.pk2`. Which way is free is for
 //! `sro_nav` to say, by the rules the client walks by; this module reads the
 //! data and answers its questions.
@@ -40,7 +40,7 @@ const PLANE: f32 = REGION_SIZE / PLANES as f32;
 /// monsters, 870 end at a wall with these, and as many with pieces of 1.
 const PIECE: f32 = 10.0;
 
-/// How far a way ends from a wall ahead at least: 3,553 of 6,250 halts of the
+/// How far from a wall ahead a way ends or stops: 3,553 of 6,250 halts of the
 /// vSRO server are so far from the edge of closed ground [V capture, peer vSRO].
 const GAP: f32 = 0.2;
 
@@ -134,17 +134,17 @@ impl Ground {
         self.regions.get(usize::from(id))?.as_deref()
     }
 
-    /// The height at which a straight way from `from` to `to` ends, or `None` if
-    /// there is a wall in it. Where no ground is known, as in a dungeon, a way
-    /// is free and flat.
-    pub(crate) fn way(&self, from: Position, to: Point) -> Option<f32> {
+    /// The height at which a straight way from `from` to `to` ends, or where it
+    /// stops before the first wall in it. Where no ground is known, as in a
+    /// dungeon, a way is free and flat.
+    pub(crate) fn way(&self, from: Position, to: Point) -> Result<f32, Point> {
         let view = View::from(self, from.region);
         let walk = Walk(&view);
         let start = view.point(in_world(from));
         let land = self.region(from.region);
         let ground = land.and_then(|_| walk.ground(start.xz(), start.y, Location::Unresolved));
         let Some((height, mut on)) = ground else {
-            return Some(to.y);
+            return Ok(to.y);
         };
         let mut at = start.with_y(height);
         // It does not end at a wall either: from the wall itself, the next way
@@ -157,11 +157,13 @@ impl Ground {
             let next = start.xz() + way * (piece as f32 / pieces);
             match walk.step(at, next, on) {
                 Step::Moved { position, location } => (at, on) = (position, location),
-                Step::Blocked | Step::Unknown => return None,
+                Step::Blocked | Step::Unknown => {
+                    return Err(view.world(before_wall(&walk, at, next, on)));
+                }
             }
         }
         let ground = walk.ground(end, at.y, on);
-        Some(ground.map_or(at.y, |(height, _)| height))
+        Ok(ground.map_or(at.y, |(height, _)| height))
     }
 }
 
@@ -234,6 +236,25 @@ impl Object {
     }
 }
 
+/// Where a way stops that a wall crosses between `at` and `next`.
+fn before_wall(walk: &Walk<View>, at: Vec3, next: Vec2, on: Location<u32>) -> Vec3 {
+    let way = next - at.xz();
+    let (mut free, mut shut) = (0.0, way.length());
+    let step = |to: f32| match walk.step(at, at.xz() + way.normalize_or_zero() * to, on) {
+        Step::Moved { position, .. } => Some(position),
+        Step::Blocked | Step::Unknown => None,
+    };
+    while shut - free > GAP / 4.0 {
+        let half = (free + shut) / 2.0;
+        if step(half).is_some() {
+            free = half;
+        } else {
+            shut = half;
+        }
+    }
+    step((free - GAP).max(0.0)).unwrap_or(at)
+}
+
 /// The mesh that says where the object of `file` can be walked, if it has one.
 fn mesh_of(archive: &Archive, file: &ObjectInfo) -> Option<BmsNavMesh> {
     let bytes = archive.read_file_bytes(&file.path)?;
@@ -268,6 +289,15 @@ impl View<'_> {
             world.y,
             world.z - z * REGION_SIZE,
         )
+    }
+
+    fn world(&self, point: Vec3) -> Point {
+        let (x, z) = (self.home.0 as f32, self.home.1 as f32);
+        Point {
+            x: x * REGION_SIZE - point.x,
+            y: point.y,
+            z: z * REGION_SIZE + point.z,
+        }
     }
 
     fn corner(&self, region: u16) -> Vec3 {
@@ -357,6 +387,7 @@ impl Ground {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::walk::in_region;
 
     const REGION: u16 = 25000;
 
@@ -376,18 +407,21 @@ mod tests {
         Ground::flat(REGION, 40.0, vec![wall])
     }
 
-    /// A way ends on the ground, except through the wall or up to it. Past the
-    /// end of the wall and beside it the way is free; one of no length ends
-    /// where it starts.
+    /// A way ends on the ground, but one through the wall stops just before it,
+    /// from either side. Past the end of the wall and beside it the way is free;
+    /// one of no length ends where it starts.
     #[test]
-    fn a_wall_is_in_the_way() {
+    fn a_way_stops_before_a_wall() {
         let ground = walled();
         let way = |from, to| ground.way(from, in_world(to));
-        assert_eq!(way(at(400.0, 1100.0), at(600.0, 1100.0)), Some(40.0));
-        assert_eq!(way(at(400.0, 100.0), at(400.0, 900.0)), Some(40.0));
-        assert_eq!(way(at(400.0, 900.0), at(400.0, 900.0)), Some(40.0));
-        for (from, to) in [(400.0, 600.0), (600.0, 400.0), (400.0, 500.0)] {
-            assert_eq!(way(at(from, 900.0), at(to, 900.0)), None);
+        assert_eq!(way(at(400.0, 1100.0), at(600.0, 1100.0)), Ok(40.0));
+        assert_eq!(way(at(400.0, 100.0), at(400.0, 900.0)), Ok(40.0));
+        assert_eq!(way(at(400.0, 900.0), at(400.0, 900.0)), Ok(40.0));
+        for (from, to) in [(400.0, 600.0), (600.0, 400.0)] {
+            let stop = way(at(from, 900.0), at(to, 900.0)).unwrap_err();
+            let short = (stop.x - in_world(at(500.0, 900.0)).x).abs();
+            assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{stop:?}");
+            assert_eq!(stop.y, 40.0);
         }
     }
 
@@ -401,11 +435,12 @@ mod tests {
             ..at(x, 100.0)
         };
         let ground = walled();
-        assert_eq!(ground.way(at(9.0, 100.0), in_world(west(1900.0))), None);
-        assert_eq!(ground.way(west(1900.0), in_world(west(1800.0))), Some(0.0));
+        let stop = ground.way(at(9.0, 100.0), in_world(west(1900.0)));
+        assert_eq!(in_region(stop.unwrap_err()).0, REGION);
+        assert_eq!(ground.way(west(1900.0), in_world(west(1800.0))), Ok(0.0));
         let none = Ground::default();
         let through = none.way(at(400.0, 900.0), in_world(at(600.0, 900.0)));
-        assert_eq!(through, Some(0.0));
+        assert_eq!(through, Ok(0.0));
     }
 
     /// Where characters and Mangnyangs of the vSRO server stood on the stairs
@@ -430,7 +465,7 @@ mod tests {
                 ..at(x, z)
             };
             let height = ground.way(there, in_world(there));
-            let is_there = height.is_some_and(|height| (height - y).abs() < 0.05);
+            let is_there = height.is_ok_and(|height| (height - y).abs() < 0.05);
             assert!(is_there, "{there:?} {height:?}");
         }
     }
