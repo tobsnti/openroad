@@ -33,12 +33,15 @@ use bevy::text::{EditableText, TextCursorStyle};
 use bevy::ui::{Overflow, ScrollPosition, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
-use packets::agent::letter::{LetterSendRequest, LONGEST_LETTER};
+use packets::agent::letter::{letter_group, LetterGroupRequest, LetterSendRequest, LONGEST_LETTER};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, Shown, LETTER_NOT_SENT};
-use crate::plugins::hud::community::model::{CommunityState, LetterSubWindow};
+use crate::plugins::hud::community::letter_guild::GuildLetter;
+use crate::plugins::hud::community::model::{
+    CommunityPage, CommunityState, LetterSubWindow, Receivers,
+};
 use crate::plugins::hud::community::page::{
     caption, image, label_static, scroll_by_wheel, spawn_blacksquare, tiles, BLACKSQUARE_PIECE,
 };
@@ -137,9 +140,17 @@ fn field_plate((x, y, w, h): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
 /// Spawn / despawn the sub-window when [`CommunityState::letter_sub`] changes.
 /// One reactive system rather than two hidden trees: the two windows share a
 /// rect and are mutually exclusive in the data, so only one can ever be up.
+///
+/// The windows belong to their page: it takes them with it rather than leave a
+/// modal floating over the game, and brings them back as they were
+/// [F OpenVSRO, e404152d5].
 pub fn apply_letter_sub_window(
-    state: Res<CommunityState>,
-    existing: Query<Entity, With<LetterSubRoot>>,
+    mut state: ResMut<CommunityState>,
+    (existing, receiver, contents): (
+        Query<Entity, With<LetterSubRoot>>,
+        Query<&EditableText, With<LetterReceiverInput>>,
+        Query<&EditableText, With<LetterContentsInput>>,
+    ),
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     tables: Res<Tables>,
@@ -150,12 +161,13 @@ pub fn apply_letter_sub_window(
     if !state.is_changed() {
         return;
     }
+    // Only this window has to know what is typed in it.
+    let window = &mut state.bypass_change_detection().letter_sub;
+    keep_typed(window, receiver.single().ok(), contents.single().ok());
     for entity in existing.iter() {
         commands.entity(entity).despawn();
     }
-    // The sub-windows belong to the shell: closing the community window has to
-    // take them with it rather than leave a modal floating over the game.
-    if !state.open || state.letter_sub == LetterSubWindow::None {
+    if !state.shows(CommunityPage::Letter) || state.letter_sub == LetterSubWindow::None {
         return;
     }
     let Ok(camera) = cam_query.single() else {
@@ -243,27 +255,38 @@ pub fn apply_letter_sub_window(
                             plate.spawn(line(SENDER_RECT, sender));
                             spawn_contents(plate, text, &font, s);
                         }
-                        LetterSubWindow::Write { receiver } => {
-                            let to = ui_strings.get_or("UIIT_STT_LETTER_ADDRESEE", "To");
-                            plate.spawn(line(CAPTION_RECT, to));
-                            let name = EditableText {
-                                max_characters: Some(LONGEST_NAME),
-                                ..EditableText::new(receiver)
+                        LetterSubWindow::Write { to, text } => {
+                            let addressee = ui_strings.get_or("UIIT_STT_LETTER_ADDRESEE", "To");
+                            plate.spawn(line(CAPTION_RECT, addressee));
+                            let no_name = match to {
+                                Receivers::One(name) => {
+                                    let field = EditableText {
+                                        max_characters: Some(LONGEST_NAME),
+                                        ..EditableText::new(name)
+                                    };
+                                    let field = spawn_input(
+                                        plate,
+                                        LetterReceiverInput,
+                                        RECEIVER_RECT,
+                                        field,
+                                        &font,
+                                        s,
+                                    );
+                                    name.is_empty().then_some(field)
+                                }
+                                Receivers::Guild(_) => {
+                                    let key = "UIIT_MSG_LETTERERR_GUILD";
+                                    let members = ui_strings.get_or(key, "Guild member");
+                                    plate.spawn(line(SENDER_RECT, members));
+                                    None
+                                }
                             };
                             let text = EditableText {
                                 max_characters: Some(LONGEST_LETTER),
                                 visible_lines: None,
                                 allow_newlines: true,
-                                ..default()
+                                ..EditableText::new(text)
                             };
-                            let name = spawn_input(
-                                plate,
-                                LetterReceiverInput,
-                                RECEIVER_RECT,
-                                name,
-                                &font,
-                                s,
-                            );
                             let text = spawn_input(
                                 plate,
                                 LetterContentsInput,
@@ -272,8 +295,7 @@ pub fn apply_letter_sub_window(
                                 &font,
                                 s,
                             );
-                            // An answer has its receiver already.
-                            let first = if receiver.is_empty() { name } else { text };
+                            let first = no_name.unwrap_or(text);
                             plate.commands_mut().entity(first).insert(AutoFocus);
                         }
                     }
@@ -312,6 +334,24 @@ pub fn apply_letter_sub_window(
         .id();
     if let Some(close_button) = close_button {
         commands.entity(root).insert(HudWindow { close_button });
+    }
+}
+
+/// Puts what stands in the fields into the letter that is being written. One to
+/// the guild has no field for the name.
+fn keep_typed(
+    window: &mut LetterSubWindow,
+    receiver: Option<&EditableText>,
+    contents: Option<&EditableText>,
+) {
+    let LetterSubWindow::Write { to, text } = window else {
+        return;
+    };
+    if let (Receivers::One(name), Some(field)) = (to, receiver) {
+        *name = field.value().to_string();
+    }
+    if let Some(field) = contents {
+        *text = field.value().to_string();
     }
 }
 
@@ -448,31 +488,35 @@ fn leave_letter_window(
     let window = std::mem::take(&mut state.letter_sub);
     match (buttons.get(activate.entity), window) {
         (Ok(LetterSubButton::Reply), LetterSubWindow::Read { sender, .. }) => {
-            state.letter_sub = LetterSubWindow::Write { receiver: sender };
+            state.letter_sub = LetterSubWindow::Write {
+                to: Receivers::One(sender),
+                text: String::new(),
+            };
         }
         (Ok(LetterSubButton::Delete), _) => pending.0 = Some(Question::DeleteLetter),
         _ => {}
     }
 }
 
-/// "Send". The window does not wait for the answer [F OpenVSRO, e404152d5].
+/// "Send". The window does not wait for the answer. After a letter to the guild
+/// the list of its members is open again, with no name ticked
+/// [F OpenVSRO, e404152d5].
 fn send_letter(
     _: On<Activate>,
     receiver: Query<&EditableText, With<LetterReceiverInput>>,
     contents: Query<&EditableText, With<LetterContentsInput>>,
     tables: Res<Tables>,
     (mut log, mut toasts): (ResMut<SystemMessageLog>, MessageWriter<ShowToast>),
-    mut state: ResMut<CommunityState>,
+    (mut state, mut guild_letter): (ResMut<CommunityState>, ResMut<GuildLetter>),
     out: NetOut,
 ) {
-    let ui_strings = &tables.ui_strings;
-    let (Ok(receiver), Ok(contents)) = (receiver.single(), contents.single()) else {
+    let mut window = state.letter_sub.clone();
+    keep_typed(&mut window, receiver.single().ok(), contents.single().ok());
+    let LetterSubWindow::Write { to, text } = window else {
         return;
     };
-    let receiver = receiver.value().to_string();
-    let text = contents.value().to_string();
-    if let Some((shown, key, fallback)) = refusal(&receiver, &text) {
-        let said = ui_strings.get_message_or(key, fallback);
+    if let Some((shown, key, fallback)) = refusal(&to, &text) {
+        let said = tables.ui_strings.get_message_or(key, fallback);
         if shown == Shown::Line {
             log.tell(said);
         } else {
@@ -480,7 +524,19 @@ fn send_letter(
         }
         return;
     }
-    out.send(LetterSendRequest { receiver, text });
+    match to {
+        Receivers::One(receiver) => {
+            out.send(LetterSendRequest { receiver, text });
+        }
+        Receivers::Guild(receivers) => {
+            out.send(LetterGroupRequest {
+                kind: letter_group::GUILD,
+                receivers,
+                text,
+            });
+            guild_letter.0 = Some(default());
+        }
+    }
     state.letter_sub = LetterSubWindow::None;
 }
 
@@ -488,14 +544,18 @@ fn send_letter(
 /// textuisystem key and the English text (L2753-2754, L3110)
 /// [F OpenVSRO, e404152d5]. The last one is the server's own answer: the field
 /// counts characters and the server bytes, and by then the text would be gone.
-fn refusal(receiver: &str, text: &str) -> Option<(Shown, &'static str, &'static str)> {
-    if receiver.is_empty() {
+fn refusal(to: &Receivers, text: &str) -> Option<(Shown, &'static str, &'static str)> {
+    let name = match to {
+        Receivers::One(name) => Some(name),
+        Receivers::Guild(_) => None,
+    };
+    if name.is_some_and(|name| name.is_empty()) {
         let key = "UIIT_MSG_LETTERERR_IDWRITE";
         Some((Shown::Notice, key, "Enter the ID"))
     } else if text.is_empty() {
         let key = "UIIT_MSG_LETTERERR_MESSAGEWRITE";
         Some((Shown::Notice, key, "Write the note"))
-    } else if receiver.starts_with('*') {
+    } else if name.is_some_and(|name| name.starts_with('*')) {
         let alias = "You cannot send a message to an alias as a target.";
         Some((Shown::Line, "UIIT_MSG_MEMO_NOTUSE_JOB", alias))
     } else if text.len() > LONGEST_LETTER {
@@ -511,21 +571,20 @@ fn refusal(receiver: &str, text: &str) -> Option<(Shown, &'static str, &'static 
 /// the chat or a question that came up meanwhile.
 pub fn handle_letter_enter(
     keys: Res<ButtonInput<KeyCode>>,
-    receiver: Query<Entity, With<LetterReceiverInput>>,
+    receivers: Query<(), With<LetterReceiverInput>>,
     contents: Query<Entity, With<LetterContentsInput>>,
     mut focus: ResMut<InputFocus>,
     mut consumed: ResMut<EnterConsumed>,
 ) {
-    let (Ok(receiver), Ok(contents)) = (receiver.single(), contents.single()) else {
+    let (Some(field), Ok(contents)) = (focus.get(), contents.single()) else {
         return;
     };
-    let field = focus.get();
-    let writes = field == Some(receiver) || field == Some(contents);
-    if !writes || !enter_pressed(&keys) {
+    let in_name = receivers.contains(field);
+    if !(in_name || field == contents) || !enter_pressed(&keys) {
         return;
     }
     consumed.claim();
-    if field == Some(receiver) {
+    if in_name {
         focus.set(contents, FocusCause::Navigated);
     }
 }
@@ -585,7 +644,15 @@ mod test {
 
     fn write_window(receiver: &str) -> LetterSubWindow {
         LetterSubWindow::Write {
-            receiver: receiver.into(),
+            to: Receivers::One(receiver.into()),
+            text: String::new(),
+        }
+    }
+
+    fn guild_window() -> LetterSubWindow {
+        LetterSubWindow::Write {
+            to: Receivers::Guild(vec!["Abel".into(), "Rina".into()]),
+            text: String::new(),
         }
     }
 
@@ -638,6 +705,7 @@ mod test {
         .init_resource::<InputFocus>()
         .init_resource::<EnterConsumed>()
         .init_resource::<PendingPetition>()
+        .init_resource::<GuildLetter>()
         .init_resource::<SystemMessageLog>()
         .add_message::<ShowToast>()
         .init_resource::<crate::plugins::textdata::Tables>()
@@ -752,7 +820,8 @@ mod test {
             assert!(sent(&mut app).is_empty(), "{said}");
             assert_eq!(field::<LetterContentsInput>(&mut app).1, text);
         }
-        assert_eq!(refusal("Rina", &"a".repeat(LONGEST_LETTER)), None);
+        let rina = Receivers::One("Rina".into());
+        assert_eq!(refusal(&rina, &"a".repeat(LONGEST_LETTER)), None);
 
         let mut app = letter_app(write_window("Rina"));
         fill::<LetterContentsInput>(&mut app, "Hi");
@@ -761,12 +830,59 @@ mod test {
         assert_eq!(window(&app), &LetterSubWindow::None);
     }
 
+    /// A letter to the guild is one letter with the names in it, and like any
+    /// other it needs a text. After it the members can be ticked anew.
+    #[test]
+    fn a_letter_to_the_guild_goes_out_once() {
+        let mut app = letter_app(guild_window());
+        press(&mut app, LetterSubButton::Send);
+        assert!(sent(&mut app).is_empty());
+        assert_eq!(app.world().resource::<GuildLetter>().0, None);
+        fill::<LetterContentsInput>(&mut app, "Hi");
+        press(&mut app, LetterSubButton::Send);
+        let letter = b"\x01\x02\x04\0Abel\x04\0Rina\x02\0Hi".to_vec();
+        assert_eq!(sent(&mut app), [(0x730C, letter)]);
+        assert_eq!(window(&app), &LetterSubWindow::None);
+        let ticked = &app.world().resource::<GuildLetter>().0;
+        assert_eq!(ticked, &Some(default()));
+    }
+
+    /// The window goes with its page and comes back with it, and what was typed
+    /// is still there.
+    #[test]
+    fn a_letter_waits_while_its_page_is_away() {
+        let ways: [fn(&mut CommunityState); 2] = [
+            |state| state.open = false,
+            |state| state.page = CommunityPage::Friend,
+        ];
+        for leave in ways {
+            for open in [write_window(""), guild_window()] {
+                let names_one = open == write_window("");
+                let mut app = letter_app(open);
+                if names_one {
+                    fill::<LetterReceiverInput>(&mut app, "Rina");
+                }
+                fill::<LetterContentsInput>(&mut app, "Hi");
+                leave(&mut app.world_mut().resource_mut::<CommunityState>());
+                app.update();
+                let mut roots = app.world_mut().query::<&LetterSubRoot>();
+                assert_eq!(roots.iter(app.world()).count(), 0);
+                let mut state = app.world_mut().resource_mut::<CommunityState>();
+                state.open = true;
+                state.page = CommunityPage::Letter;
+                app.update();
+                if names_one {
+                    assert_eq!(field::<LetterReceiverInput>(&mut app).1, "Rina");
+                }
+                assert_eq!(field::<LetterContentsInput>(&mut app).1, "Hi");
+            }
+        }
+    }
+
     /// Enter goes from the receiver to the text and stays there. The chat gets
     /// neither press, and it gets the one that no field has.
     #[test]
     fn an_enter_in_a_letter_is_not_for_the_chat() {
-        let mut app = letter_app(write_window(""));
-        let (contents, _) = field::<LetterContentsInput>(&mut app);
         let enter = |app: &mut App| {
             let mut keys = ButtonInput::default();
             keys.press(KeyCode::Enter);
@@ -775,12 +891,16 @@ mod test {
                 .update();
             app.world().resource::<EnterConsumed>().0
         };
-        for _ in 0..2 {
-            assert!(enter(&mut app));
-            assert_eq!(app.world().resource::<InputFocus>().get(), Some(contents));
+        for open in [write_window(""), guild_window()] {
+            let mut app = letter_app(open);
+            let (contents, _) = field::<LetterContentsInput>(&mut app);
+            for _ in 0..2 {
+                assert!(enter(&mut app));
+                assert_eq!(app.world().resource::<InputFocus>().get(), Some(contents));
+            }
+            app.world_mut().resource_mut::<InputFocus>().clear();
+            assert!(!enter(&mut app));
         }
-        app.world_mut().resource_mut::<InputFocus>().clear();
-        assert!(!enter(&mut app));
     }
 
     /// Escape presses the button that `HudWindow` names.

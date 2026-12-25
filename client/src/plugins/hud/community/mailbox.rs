@@ -4,19 +4,20 @@
 //! place in the server's list, which is oldest first. So [`Letters::list`] keeps
 //! that order, and only [`Letters::shown`] sorts.
 //!
-//! **Two stated deviations (ADR 0009).** The original asks for the list once and
+//! **Three stated deviations (ADR 0009).** The original asks for the list once and
 //! puts a letter that 0x3B07 brings behind it. Here such a letter only makes the
 //! list out of date, and the page asks again: whether an answer on its way has
-//! the letter already cannot be told. And the system messages tell of the letters
-//! that wait at the login. The original does so in a notice over the world, which
-//! here could run out behind the loading screen.
+//! the letter already cannot be told. The system messages tell of the letters that
+//! wait at the login. The original does so in a notice over the world, which here
+//! could run out behind the loading screen. And they name everybody whom a letter
+//! to many did not reach, about which the original says nothing.
 
 use bevy::prelude::*;
 
 use packets::agent::friend::FriendUpdate;
 use packets::agent::letter::{
-    LetterDeleteResponse, LetterEntry, LetterListRequest, LetterListResponse, LetterReadResponse,
-    LetterSendResponse,
+    LetterDeleteResponse, LetterEntry, LetterGroupResponse, LetterListRequest, LetterListResponse,
+    LetterReadResponse, LetterSendResponse,
 };
 
 use crate::net::out::NetOut;
@@ -26,7 +27,7 @@ use crate::plugins::hud::community::letter_sub::LetterSubRoot;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState, LetterSubWindow};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
-use crate::plugins::textdata::Tables;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// The player's letters and how the page shows them.
 #[derive(Resource, Default)]
@@ -184,15 +185,50 @@ pub fn on_letter_sent(
     for msg in reader.read() {
         match msg {
             LetterSendResponse::Sent => {
-                let sent = "The note has been sent successfully.";
-                let text = ui_strings.get_message_or("UIIT_MSG_LETTER_SENDOK", sent);
-                toasts.write(ShowToast::new(ToastKind::Warning, text));
+                toasts.write(sent_notice(ui_strings));
             }
             LetterSendResponse::Refused { code } => {
                 refusals.write(Refusal::Letter(*code));
             }
         }
     }
+}
+
+/// Apply 0xB30C, which answers a letter to many: the same notice when everybody
+/// has it, or else a line for each one who has not.
+pub fn on_group_letter_sent(
+    mut reader: MessageReader<LetterGroupResponse>,
+    tables: Res<Tables>,
+    mut log: ResMut<SystemMessageLog>,
+    mut toasts: MessageWriter<ShowToast>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    let ui_strings = &tables.ui_strings;
+    for msg in reader.read() {
+        match msg {
+            LetterGroupResponse::Sent { failed } if failed.is_empty() => {
+                toasts.write(sent_notice(ui_strings));
+            }
+            LetterGroupResponse::Sent { failed } => {
+                for failure in failed {
+                    let Some(row) = Refusal::Letter(failure.code).row() else {
+                        continue;
+                    };
+                    let why = ui_strings.get_message_or(row.key, row.fallback);
+                    log.tell(format!("{}: {why}", failure.receiver));
+                }
+            }
+            LetterGroupResponse::Refused { code } => {
+                refusals.write(Refusal::Letter(*code));
+            }
+        }
+    }
+}
+
+fn sent_notice(ui_strings: &ClientUiStrings) -> ShowToast {
+    let sent = "The note has been sent successfully.";
+    let text = ui_strings.get_message_or("UIIT_MSG_LETTER_SENDOK", sent);
+    ShowToast::new(ToastKind::Warning, text)
 }
 
 /// The next character has letters of its own, and a window that starts closed.
@@ -214,10 +250,12 @@ pub fn cleanup_letters(
 #[cfg(test)]
 mod tests {
     use packets::agent::ingame::ServerTime;
+    use packets::agent::letter::LetterFailure;
 
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::hud::community::letter::LetterRow;
+    use crate::plugins::hud::community::model::Receivers;
     use crate::plugins::hud::window_smoke::hud_app;
 
     fn letter(sender: &str) -> LetterEntry {
@@ -337,7 +375,8 @@ mod tests {
 
         // No answer takes away what the player is writing.
         let write = LetterSubWindow::Write {
-            receiver: "Devi".into(),
+            to: Receivers::One("Devi".into()),
+            text: String::new(),
         };
         app.world_mut().resource_mut::<CommunityState>().letter_sub = write.clone();
         app.world_mut().write_message(LetterReadResponse::Text {
@@ -379,5 +418,39 @@ mod tests {
                 "You cannot receive a note anymore because your box is full.",
             ]
         );
+    }
+
+    /// A letter to many has the same answers, but for a line in the system
+    /// messages about each one who did not get it.
+    #[test]
+    fn the_answer_to_a_letter_to_many_names_who_has_not_got_it() {
+        let mut app = hud_app();
+        let (unknown, full, refused) = (0x640D, 0x6414, 0x6410);
+        let failed = [("Abel", unknown), ("Rina", full)].map(|(receiver, code)| LetterFailure {
+            receiver: receiver.into(),
+            code,
+        });
+        for answer in [
+            LetterGroupResponse::Sent { failed: vec![] },
+            LetterGroupResponse::Sent {
+                failed: failed.into(),
+            },
+            LetterGroupResponse::Refused { code: refused },
+        ] {
+            app.world_mut().write_message(answer);
+        }
+        app.update();
+        app.update();
+        let why = |code| Refusal::Letter(code).row().unwrap().fallback;
+        let mut notices = app.world_mut().resource_mut::<Messages<ShowToast>>();
+        let notices: Vec<String> = notices.drain().map(|notice| notice.text).collect();
+        assert_eq!(
+            notices,
+            ["The note has been sent successfully.", why(refused)]
+        );
+        let log = app.world().resource::<SystemMessageLog>();
+        let lines: Vec<_> = log.iter().map(|line| line.text.clone()).collect();
+        let line = |name, code| format!("{name}: {}", why(code));
+        assert_eq!(lines, [line("Abel", unknown), line("Rina", full)]);
     }
 }

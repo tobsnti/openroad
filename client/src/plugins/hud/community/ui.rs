@@ -30,8 +30,10 @@ use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::community::friend::spawn_friend_page;
 use crate::plugins::hud::community::guild::spawn_guild_page;
 use crate::plugins::hud::community::letter::spawn_letter_page;
+use crate::plugins::hud::community::letter_guild;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::layout::HudLayouts;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::textdata::Tables;
 
@@ -119,7 +121,7 @@ pub struct CommunityTab {
 /// Spawn the (initially hidden) community window.
 pub fn spawn_community_window(
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
+    (asset_server, mut layouts): (Res<AssetServer>, ResMut<HudLayouts>),
     fonts: Res<FontAssets>,
     tables: Res<Tables>,
     state: Res<CommunityState>,
@@ -132,6 +134,9 @@ pub fn spawn_community_window(
         return;
     };
     let s = hud_scale();
+    for file in [letter_guild::LIST_FILE, letter_guild::ROW_FILE] {
+        layouts.request(&asset_server, file);
+    }
 
     let window = game_window::spawn_game_window(
         &mut commands,

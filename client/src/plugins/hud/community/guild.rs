@@ -1044,11 +1044,11 @@ fn ring(w: f32, h: f32, p: f32) -> [((f32, f32, f32, f32), &'static str); 8] {
 }
 
 #[cfg(test)]
-mod test {
+pub(super) mod test {
     use super::*;
     use packets::agent::guild::{GuildData, GuildMember, GUILD_CLASS_MASTER, GUILD_CLASS_MEMBER};
 
-    fn member(name: &str, is_master: bool) -> GuildMember {
+    pub fn member(name: &str, is_master: bool) -> GuildMember {
         GuildMember {
             member_id: 1,
             name: name.to_string(),
@@ -1069,7 +1069,7 @@ mod test {
         }
     }
 
-    fn record() -> GuildData {
+    pub fn record() -> GuildData {
         GuildData {
             guild_id: 7,
             name: "Roadmen".to_string(),

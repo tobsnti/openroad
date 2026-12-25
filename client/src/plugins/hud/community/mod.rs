@@ -2,6 +2,7 @@ pub mod friend;
 pub mod guild;
 pub mod letter;
 pub mod letter_alarm;
+pub mod letter_guild;
 pub mod letter_sub;
 pub mod mailbox;
 pub mod model;
@@ -23,6 +24,7 @@ impl Plugin for CommunityPlugin {
         app.init_resource::<model::CommunityState>()
             .init_resource::<friend::FriendSelection>()
             .init_resource::<guild::GuildNoticeOpen>()
+            .init_resource::<letter_guild::GuildLetter>()
             .init_resource::<mailbox::Letters>()
             .init_resource::<mailbox::PickedLetter>()
             .init_resource::<notice_write::GuildNoticeWrite>()
@@ -43,6 +45,7 @@ impl Plugin for CommunityPlugin {
                     mailbox::on_letter_read,
                     mailbox::on_letter_deleted,
                     mailbox::on_letter_sent,
+                    mailbox::on_group_letter_sent,
                     mailbox::ask_for_letters,
                     letter_alarm::apply_letter_alarm,
                     letter_alarm::pulse_letter_alarm,
@@ -63,6 +66,19 @@ impl Plugin for CommunityPlugin {
                     // The dialogs in turn come before the chat.
                     letter_sub::handle_letter_enter.before(confirm_focused_dialog_on_enter),
                 )
+                    .run_if(
+                        in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
+                    ),
+            )
+            .add_systems(
+                Update,
+                (
+                    letter_guild::lock_guild_letter,
+                    letter_guild::close_guild_letter,
+                    letter_guild::build_guild_letter,
+                    letter_guild::update_guild_letter,
+                )
+                    .chain()
                     .run_if(
                         in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
                     ),
