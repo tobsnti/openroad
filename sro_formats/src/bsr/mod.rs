@@ -395,7 +395,7 @@ pub struct ResAttachInfo {
 
 /// ModData type tag of an environment map entry (`0x0004 0000`, see the
 /// [`ModData`] table).
-const MOD_DATA_ENVMAP: u32 = 0x0004_0000;
+pub const MOD_DATA_ENVMAP: u32 = 0x0004_0000;
 
 /// Checks whether the resource's "ambient" system mod set has an EnvMap
 /// ModData entry among its mods, returning `Some(alpha_test)` when it
