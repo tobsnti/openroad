@@ -12,7 +12,6 @@ use crate::registrar::Registrar;
 use crate::sight;
 use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
-use crate::walk::{in_region, in_world, Point};
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -77,23 +76,10 @@ fn near(world: &mut World, at: Position, scatter: RangeInclusive<f32>) -> Positi
     let (angle, roll) = (chance.f32() * TAU, chance.f32());
     let heading = chance.u16(..);
     let distance = scatter.start() + roll * (scatter.end() - scatter.start());
-    let here = in_world(at);
-    let aim = Point {
-        x: here.x + distance * angle.cos(),
-        y: here.y,
-        z: here.z + distance * angle.sin(),
-    };
-    let way = world.refdata().ground.way(at, aim);
-    let (region, local) = in_region(match way {
-        Ok(height) => Point { y: height, ..aim },
-        Err(stop) => stop,
-    });
+    let place = world.refdata().ground.beside(at, angle, distance);
     Position {
-        region,
-        x: local.x,
-        y: local.y,
-        z: local.z,
         heading,
+        ..place.unwrap_or_else(|stop| stop)
     }
 }
 

@@ -129,6 +129,11 @@ impl Ground {
         (self.regions.iter().flatten().count(), self.objects.len())
     }
 
+    /// Whether the ground and the walls of `region` are known.
+    pub(crate) fn knows(&self, region: u16) -> bool {
+        self.region(region).is_some()
+    }
+
     fn region(&self, id: u16) -> Option<&Region> {
         self.regions.get(usize::from(id))?.as_deref()
     }
@@ -165,11 +170,39 @@ impl Ground {
         Ok(ground.map_or(at.y, |(height, _)| height))
     }
 
+    /// The place `distance` units from `at` in the direction `angle`, or the one
+    /// before the first wall on the way there, on the ground ([`Ground::way`]).
+    pub(crate) fn beside(
+        &self,
+        at: Position,
+        angle: f32,
+        distance: f32,
+    ) -> Result<Position, Position> {
+        let here = in_world(at);
+        let there = Point {
+            x: here.x + distance * angle.cos(),
+            y: here.y,
+            z: here.z + distance * angle.sin(),
+        };
+        let placed = |point: Point| {
+            let (region, local) = in_region(point);
+            Position {
+                region,
+                x: local.x,
+                y: local.y,
+                z: local.z,
+                heading: at.heading,
+            }
+        };
+        let way = self.way(at, there);
+        way.map(|y| placed(Point { y, ..there })).map_err(placed)
+    }
+
     /// `at` on the ground nearest to its height, be it the land or an object:
     /// there the original puts whoever comes into the world [F OpenVSRO,
     /// e404152d5]. Where no ground is known, it stays as high as it is.
     pub(crate) fn nearest(&self, at: Position) -> Position {
-        if self.region(at.region).is_none() {
+        if !self.knows(at.region) {
             return at;
         }
         let view = View::from(self, at.region);

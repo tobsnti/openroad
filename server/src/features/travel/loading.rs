@@ -10,6 +10,8 @@
 //! hold yet is set to what a character without it carries in the 243 captured
 //! vSRO records [V capture, peer vSRO], each value marked where it is set.
 
+use std::f32::consts::TAU;
+
 use packets::agent::character_data::{
     write_character_info, CharacterStats, CollectionBook, EntityMovement, EntityState,
     InventoryItem, JobInfo, KnownSkill, Mastery, MissingSection, ParsedCharacterData,
@@ -20,14 +22,16 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
+use super::teleport::arrival;
 use crate::clock::{game_time, server_time, unix_now};
 use crate::features::berserk::api as berserk;
 use crate::held::{held_item, report_unwritable};
 use crate::refdata::CharacterRef;
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
-use crate::store::{AccountId, Character, Item};
+use crate::store::{AccountId, Character, Item, Position};
 use crate::values;
+use crate::walk::distance;
 use crate::world::{Event, Phase, Player, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -37,11 +41,6 @@ pub(crate) fn register(r: &mut Registrar) {
 /// The character comes into the world under a new unique id, on the ground, and
 /// its client is sent its record; it then loads the world and says so with
 /// 0x3012. The join and a teleport end here.
-///
-/// The places of `teleportdata.txt` are not on the ground: Jangan's gate is said
-/// to be at height 0 and is at -32.6, where the vSRO server put who arrived [V
-/// capture, peer vSRO]. A client that was told 0 beside a building there did not
-/// walk any more.
 pub(crate) fn load(
     world: &mut World,
     session: SessionId,
@@ -49,7 +48,7 @@ pub(crate) fn load(
     mut character: Character,
     speeds: CharacterRef,
 ) {
-    character.position = world.refdata().ground.nearest(character.position);
+    character.position = landing(world, character.position);
     let uid = world.next_uid();
     let info = record(world, &character, uid, speeds, account);
     let player = Player {
@@ -65,6 +64,44 @@ pub(crate) fn load(
     world.add_player(uid, player);
     world.enter(session, Phase::Joining { account, uid });
     send_record(world, session, uid, &info);
+}
+
+/// Where who comes to `at` stands: on the ground, and [`around`] it where a
+/// teleporter brings everyone.
+///
+/// The places of `teleportdata.txt` are not on the ground: Jangan's gate is said
+/// to be at height 0 and is at -32.6, where the vSRO server put who arrived [V
+/// capture, peer vSRO]. A client that was told 0 beside a building there did not
+/// walk any more.
+fn landing(world: &mut World, at: Position) -> Position {
+    let table = world.refdata().teleports();
+    let mut arrivals = table.info.keys().filter_map(|id| arrival(table, *id));
+    if arrivals.any(|place| distance(place, at) <= 1.0) {
+        return around(world, at);
+    }
+    world.refdata().ground.nearest(at)
+}
+
+/// A place around `at`, where many come into the world: 20 to 30 units away in
+/// half of all cases, 10 to 20 in three of ten and less in the others, or `at`
+/// itself if a wall is in the way [F OpenVSRO, e404152d5]. Six who came to
+/// Jangan's gate stood 3.2 to 29.8 units from it [V capture, peer vSRO].
+///
+/// Where the ground is not known, nor are the walls: there it is `at`.
+pub(crate) fn around(world: &mut World, at: Position) -> Position {
+    if !world.refdata().ground.knows(at.region) {
+        return at;
+    }
+    let chance = world.chance();
+    let least = match chance.u8(..101) {
+        0..50 => 20.0,
+        50..80 => 10.0,
+        _ => 0.0,
+    };
+    let (angle, away) = (chance.f32() * TAU, least + chance.f32() * 10.0);
+    let ground = &world.refdata().ground;
+    let at = ground.nearest(at);
+    ground.beside(at, angle, away).unwrap_or(at)
 }
 
 /// The character record as the client reads it (0x34A5, 0x3013, 0x34A6) and
