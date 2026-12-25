@@ -16,7 +16,7 @@
 
 use bevy::prelude::*;
 
-use packets::agent::character_data::{EquipmentData, InventoryItem, ItemTypeData, RentInfo};
+use packets::agent::character_data::{InventoryItem, ItemClassResolver, ItemTypeData, RentInfo};
 use packets::agent::inventory::{
     InventoryOperationResponse, InventoryOperationResult, ItemRepairResponse, StoreBuyBackResponse,
     BUYBACK_SLOT_NONE,
@@ -27,7 +27,7 @@ use crate::plugins::error_text::{self, error_line};
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId};
-use crate::plugins::net::inventory::{set_stack, Inventory};
+use crate::plugins::net::inventory::{max_durability, set_stack, Inventory};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientShops, ClientUiStrings};
 
@@ -153,10 +153,7 @@ pub fn repair_cost_estimate(
         let Some(row) = item_data.get(&(item.ref_id as i32)) else {
             return 0;
         };
-        let (Some(cost), Some(max)) = (
-            row.cost_repair(),
-            crate::plugins::net::inventory::max_durability(row, eq),
-        ) else {
+        let (Some(cost), Some(max)) = (row.cost_repair(), max_durability(row, eq)) else {
             return 0;
         };
         if eq.durability >= max {
@@ -296,7 +293,7 @@ pub fn on_store_response(
                     warn!("store: unsolicited 0xB034 buy ack");
                     continue;
                 };
-                let Some((slots, echoed_quantity)) = op.bought() else {
+                let Some((slots, quantity)) = op.bought() else {
                     warn!(
                         "store: buy ack tail {} not understood — capture 0xB034 for decode \
                          (inventory now stale until next login)",
@@ -304,31 +301,19 @@ pub fn on_store_response(
                     );
                     continue;
                 };
-                let stackable = item_data
-                    .get(&ref_id)
-                    .and_then(|row| row.type_ids())
-                    .map(|(_, tid2, _, _)| tid2 == 3)
-                    .unwrap_or(false);
+                // One stack in one slot, or one piece in each.
+                let count = quantity / (slots.len() as u16).max(1);
+                let class = item_data.item_class(ref_id as u32);
+                let mut data =
+                    ItemTypeData::new_item(class, count, 0).unwrap_or(ItemTypeData::Unknown);
+                if let (ItemTypeData::Equipment(equipment), Some(row)) =
+                    (&mut data, item_data.get(&ref_id))
+                {
+                    equipment.opt_level = opt_level;
+                    equipment.durability = max_durability(row, equipment).unwrap_or(0);
+                }
+                debug!("store: bought ref {ref_id} x{quantity} into slots {slots:?}");
                 for slot in slots {
-                    let data = if stackable {
-                        ItemTypeData::Expendable {
-                            stack_count: echoed_quantity,
-                            assimilation_prob: None,
-                            mag_params: Vec::new(),
-                        }
-                    } else {
-                        ItemTypeData::Equipment(EquipmentData {
-                            opt_level,
-                            variance: 0,
-                            durability: 0,
-                            mag_params: Vec::new(),
-                            socket_tag: 1,
-                            sockets: Vec::new(),
-                            elixir_tag: 2,
-                            adv_elixirs: Vec::new(),
-                        })
-                    };
-                    debug!("store: bought ref {ref_id} x{echoed_quantity} into slot {slot}");
                     for mut inventory in inventories.iter_mut() {
                         inventory.gain_item(InventoryItem {
                             slot,
@@ -418,56 +403,98 @@ mod tests {
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
 
+    const BLADE: u32 = 107;
+    const POTION: u32 = 4;
+
+    /// A blade of 42 durability that costs 198 gold to repair and 297 on top
+    /// once it is broken, and a potion.
+    fn item_data() -> ClientItemData {
+        let of_the_blade = [
+            (9, 3),
+            (10, 1),
+            (11, 6),
+            (23, 1),
+            (27, 198),
+            (28, 297),
+            (63, 42),
+            (64, 42),
+        ];
+        let of_the_potion = [(9, 3), (10, 3), (11, 1), (12, 1)];
+        let row = |values: &[(usize, u32)]| {
+            let mut columns = vec![String::from("0"); 161];
+            for (column, value) in values {
+                columns[*column] = value.to_string();
+            }
+            crate::assets::textdata::test_row(columns)
+        };
+        let rows = [
+            (BLADE as i32, row(&of_the_blade)),
+            (POTION as i32, row(&of_the_potion)),
+        ];
+        ClientItemData::from_data(ItemData(rows.into()))
+    }
+
+    fn item(slot: u8, ref_id: u32, count: u16, durability: u32) -> InventoryItem {
+        let class = item_data().item_class(ref_id);
+        InventoryItem {
+            slot,
+            rent: RentInfo::default(),
+            ref_id,
+            data: ItemTypeData::new_item(class, count, durability).unwrap(),
+        }
+    }
+
     fn blade(slot: u8, durability: u32) -> InventoryItem {
-        let blade = EquipmentData {
-            opt_level: 0,
-            variance: 0,
-            durability,
-            mag_params: Vec::new(),
-            socket_tag: 1,
-            sockets: Vec::new(),
-            elixir_tag: 2,
-            adv_elixirs: Vec::new(),
-        };
-        InventoryItem {
-            slot,
-            rent: RentInfo::default(),
-            ref_id: 107,
-            data: ItemTypeData::Equipment(blade),
-        }
+        item(slot, BLADE, 1, durability)
     }
 
-    fn potions(slot: u8, stack_count: u16) -> InventoryItem {
-        let data = ItemTypeData::Expendable {
-            stack_count,
-            assimilation_prob: None,
-            mag_params: Vec::new(),
-        };
-        InventoryItem {
-            slot,
-            rent: RentInfo::default(),
-            ref_id: 4,
-            data,
-        }
+    fn potions(slot: u8, count: u16) -> InventoryItem {
+        item(slot, POTION, count, 0)
     }
 
-    /// A blade of 42 durability that costs 198 gold to repair, and 297 on top
-    /// once it is broken: the server takes the same (`npc/repair.rs`).
+    /// A player with `bag` behind the 13 slots of what it wears.
+    fn app_with_bag(bag: Vec<Option<InventoryItem>>) -> App {
+        let mut app = App::new();
+        app.init_resource::<StoreState>()
+            .init_resource::<PendingStoreOp>()
+            .insert_resource(item_data())
+            .add_message::<InventoryOperationResponse>()
+            .add_systems(Update, on_store_response);
+        let mut slots = vec![None; 13];
+        slots.extend(bag);
+        app.world_mut()
+            .spawn((Player, Inventory { slots, ..default() }));
+        app
+    }
+
+    /// The bag after the server answered `asked` with `operation`.
+    fn bag_after(
+        app: &mut App,
+        asked: Option<StoreOp>,
+        operation: InventoryOperationResult,
+    ) -> Vec<Option<InventoryItem>> {
+        app.world_mut().resource_mut::<PendingStoreOp>().0 = asked;
+        app.world_mut().write_message(InventoryOperationResponse {
+            result: 1,
+            operation: Some(operation),
+            error: None,
+        });
+        app.update();
+        let mut inventories = app.world_mut().query::<&Inventory>();
+        let inventory = inventories.single(app.world()).unwrap();
+        inventory.slots[13..].to_vec()
+    }
+
+    /// A worn, a broken and a whole blade: the server takes the same
+    /// (`npc/repair.rs`).
     #[test]
     fn a_repair_costs_what_the_server_takes() {
-        let mut columns = vec![String::from("0"); 161];
-        let of_the_blade = [(9, 3), (10, 1), (11, 6), (23, 1), (27, 198), (28, 297)];
-        for (column, value) in [(63, 42), (64, 42)].into_iter().chain(of_the_blade) {
-            columns[column] = value.to_string();
-        }
-        let rows = [(107, crate::assets::textdata::test_row(columns))];
-        let item_data = ClientItemData::from_data(ItemData(rows.into()));
         let worn = [(0, 32), (1, 0), (2, 42)].map(|(slot, durability)| blade(slot, durability));
         let inventory = Inventory {
             slots: worn.map(Some).into(),
             ..default()
         };
-        let cost = |op| repair_cost_estimate(&inventory, &item_data, &default(), op);
+        let cost = |op| repair_cost_estimate(&inventory, &item_data(), &default(), op);
         let each = [0, 1, 2].map(|slot| cost(RepairOp::One(slot)));
         assert_eq!(each, [47, 490, 0]);
         assert_eq!(cost(RepairOp::All), 537);
@@ -509,53 +536,60 @@ mod tests {
         assert_eq!(kept, [3, 4, 5, 6, 7]);
     }
 
+    /// Two blades come whole, and so do two pieces of a good that stacks but
+    /// lands piece by piece: one to a slot. Seven potions of a stack share one.
+    #[test]
+    fn what_was_bought_is_new_and_lies_as_the_server_put_it() {
+        let mut app = app_with_bag(vec![None; 5]);
+        let mut buy = |ref_id: u32, slots: &[u8], quantity| {
+            let asked = StoreOp::Buy {
+                ref_id: ref_id as i32,
+                opt_level: 0,
+                quantity,
+            };
+            let bought = InventoryOperationResult::buy(0, 0, slots, quantity);
+            bag_after(&mut app, Some(asked), bought)
+        };
+        buy(BLADE, &[13, 14], 2);
+        buy(POTION, &[15, 16], 2);
+        let bag = buy(POTION, &[17], 7);
+        let bought = [
+            blade(13, 42),
+            blade(14, 42),
+            potions(15, 1),
+            potions(16, 1),
+            potions(17, 7),
+        ];
+        assert_eq!(bag, bought.map(Some));
+    }
+
     /// A worn blade and a part of a stack are sold and bought back: each comes
     /// back as it was sold, into the slot the server names, and leaves the list.
     /// No store window has to be open for it.
     #[test]
     fn what_was_sold_comes_back_as_it_was() {
-        let mut app = App::new();
-        app.init_resource::<StoreState>()
-            .init_resource::<PendingStoreOp>()
-            .insert_resource(ClientItemData::from_data(ItemData([].into())))
-            .add_message::<InventoryOperationResponse>()
-            .add_systems(Update, on_store_response);
-        let mut slots = vec![None; 13];
-        slots.extend([Some(blade(13, 32)), Some(potions(14, 50))]);
-        let inventory = Inventory { slots, ..default() };
-        let player = app.world_mut().spawn((Player, inventory)).id();
-        let mut answer = |pending, operation| {
-            app.world_mut().resource_mut::<PendingStoreOp>().0 = pending;
-            app.world_mut().write_message(InventoryOperationResponse {
-                result: 1,
-                operation: Some(operation),
-                error: None,
-            });
-            app.update();
-            let bag = app.world().get::<Inventory>(player).unwrap().slots[13..].to_vec();
-            (bag, app.world().resource::<StoreState>().buyback.clone())
-        };
-
+        let mut app = app_with_bag(vec![Some(blade(13, 32)), Some(potions(14, 50))]);
         for (slot, quantity, number) in [(13, 1, 1), (14, 30, 2)] {
             let sale = InventoryOperationResult::sell(slot, quantity, 0xD7, number);
-            answer(Some(StoreOp::Sell { slot, quantity }), sale);
+            bag_after(&mut app, Some(StoreOp::Sell { slot, quantity }), sale);
         }
         let blade_back = InventoryOperationResult::BuyBack {
             slot: 15,
             slot_buyback: 0,
             quantity: 1,
         };
-        let (bag, list) = answer(None, blade_back);
+        let bag = bag_after(&mut app, None, blade_back);
         assert_eq!(bag, [None, Some(potions(14, 20)), Some(blade(15, 32))]);
-        assert_eq!(list, [potions(14, 30)]);
+        let list = |app: &App| app.world().resource::<StoreState>().buyback.clone();
+        assert_eq!(list(&app), [potions(14, 30)]);
         let potions_back = InventoryOperationResult::BuyBack {
             slot: 13,
             slot_buyback: 0,
             quantity: 30,
         };
-        let (bag, list) = answer(None, potions_back);
+        let bag = bag_after(&mut app, None, potions_back);
         assert_eq!(bag[0], Some(potions(13, 30)));
-        assert!(list.is_empty());
+        assert!(list(&app).is_empty());
     }
 
     /// A refused buy-back is told like a refused repair, out of another category.

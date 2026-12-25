@@ -31,13 +31,13 @@ use bevy::text::{EditableText, EditableTextFilter, TextCursorStyle, TextEdit};
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
-use packets::agent::character_data::InventoryItem;
+use packets::agent::character_data::{InventoryItem, ItemClassResolver};
 use packets::agent::prelude::{
     CloseTalkRequest, InventoryOperationRequest, StoreBuyBackRequest, StoreBuyRequest,
     StoreSellRequest,
 };
 
-use crate::assets::textdata::shops::ShopCurrency;
+use crate::assets::textdata::shops::{ShopCurrency, ShopGood};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
@@ -292,7 +292,7 @@ fn current_entry(session: &crate::plugins::hud::store::model::StoreSession) -> (
 fn good_at<'a>(
     session: &'a crate::plugins::hud::store::model::StoreSession,
     cell: usize,
-) -> Option<&'a crate::assets::textdata::shops::ShopGood> {
+) -> Option<&'a ShopGood> {
     let (group, chunk) = current_entry(session);
     let tab = session.layout.pages.get(group)?.tabs.get(session.tab)?;
     let wanted = (chunk * SLOTS_PER_PAGE + cell) as u8;
@@ -1129,10 +1129,13 @@ fn on_good_press(
         .and_then(|key| names.name(key))
         .unwrap_or(&good.item_codename)
         .to_string();
-    let max = row
-        .and_then(|row| row.max_stack())
-        .unwrap_or(1)
-        .clamp(1, u16::MAX as u32) as u16;
+    let max = match good.per_piece(item_data.item_class(ref_id as u32)) {
+        true => ShopGood::MOST_PIECES,
+        false => row
+            .and_then(|row| row.max_stack())
+            .unwrap_or(1)
+            .clamp(1, u16::MAX as u32) as u16,
+    };
     let (group, _) = current_entry(session);
     let prompt = QuantityPrompt {
         trade: Trade::Buy {
