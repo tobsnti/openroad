@@ -214,3 +214,18 @@ grenze = 4
 ziel = 0
 herkunft = "A3 §3 (D2: free_pvp, quest_mini, arena/scoreboard, alchemy/enchant); KONZEPT/06 6.2.10"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn rows(descriptor: &JMXV2DT) {}" }
+
+# Packet tests with fixed bytes that do not name where the bytes come from
+# (ADR-0017 no. 5): a `Witness:` line in the test's doc comment, form as in
+# packets/src/agent/guild.rs. Counted per test; existing tests are not marked in bulk.
+[[ratsche]]
+name = "bytes_ohne_zeuge"
+gruppe = "draht"
+glob = "packets/src/**/*.rs"
+regex = '(?:&|vec!)\[\s*(?:0x[0-9A-Fa-f]+|\d+|b\x27(?:[^\x27\\]|\\.)+\x27)(?:u8)?\s*[,\]]|\[\s*(?:0x[0-9A-Fa-f]+|\d+|b\x27(?:[^\x27\\]|\\.)+\x27)(?:u8)?\s*,\s*(?:0x[0-9A-Fa-f]+|\d+|b\x27(?:[^\x27\\]|\\.)+\x27)|b\x22[^\x22]*\\x|\(\x22(?:[0-9a-fA-F]{2} ?){2,}\x22\)'
+je_test = true
+marke = "Witness:"
+grenze = 366
+ziel = 0
+herkunft = "ADR-0017 Nr. 5; PLAN M1.17 (Zeugenart-Ratsche); 366 von 509 Tests am Stand c4e27b48"
+pflanze = { datei = "packets/src/x.rs", zeile = "#[test]\nfn reads() { decode(&[1, 2]); }" }
