@@ -93,6 +93,10 @@ pub struct MonsterRef {
     pub defense: f32,
     pub absorption: f32,
     pub parry: f32,
+    /// Its MD and MAR, columns 72 and 74: what a magical hit meets instead of
+    /// PD and PAR.
+    pub mag_defense: f32,
+    pub mag_absorption: f32,
     /// Its BR, column 76: the chance in percent that it blocks a hit.
     pub block: i32,
     /// Its HR and CHR, columns 77 and 78: what its own hits reckon with.
@@ -179,6 +183,12 @@ pub struct AttackSkill {
     /// Whether it hits against the magical defence: its `'att'` kind has 8
     /// [F OpenVSRO, e404152d5].
     pub magical: bool,
+    /// Whether a 'dru' grows its damage: its `'att'` kind has 1 for near or 2
+    /// for far [F OpenVSRO, e404152d5].
+    pub dru: bool,
+    /// The share of an imbue's damage that each of its hits carries, in percent
+    /// (`'att'`, fifth); 0 for a skill that carries none.
+    pub imbued: u16,
     /// The masteries whose higher level grows its attack, if it carries
     /// 'MAAT' ([`crate::values::growth`]).
     pub masteries: Option<(u32, u32)>,
@@ -746,6 +756,8 @@ fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
         defense: row.physical_defence().map_or(0.0, |v| v as f32),
         absorption: row.physical_absorption().map_or(0.0, |v| v as f32),
         parry: row.parry_ratio().map_or(0.0, |v| v as f32),
+        mag_defense: row.magical_defence() as f32,
+        mag_absorption: row.magical_absorption() as f32,
         block: row
             .block_ratio()
             .and_then(|v| i32::try_from(v).ok())
@@ -813,6 +825,10 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         adds: attack_adds(row),
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
         magical: row.param_after("att").is_some_and(|kind| kind & 8 != 0),
+        dru: row.param_after("att").is_some_and(|kind| kind & 3 != 0),
+        imbued: row
+            .param_arg("att", 4)
+            .map_or(0, |share| u16::try_from(share).unwrap_or(0)),
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
         weight: row.ai_attack_chance(),
@@ -948,8 +964,8 @@ mod tests {
     }
 
     /// The sword strikes with the skill that names its type, for that skill's
-    /// duration, hits and share, as the rows above say; both basic attacks
-    /// are of kind 5, which can be critical.
+    /// duration, hits and shares, as the rows above say; both basic attacks
+    /// are of kind 5, which can be critical and which a 'dru' grows.
     #[test]
     fn a_weapons_basic_attack_comes_from_its_rows() {
         let data = armoury();
@@ -963,6 +979,8 @@ mod tests {
             hits: 2,
             percent: 60,
             critical: true,
+            dru: true,
+            imbued: 60,
             reach: 6.0,
             ..AttackSkill::default()
         };
@@ -976,6 +994,8 @@ mod tests {
             hits: 1,
             percent: 150,
             critical: true,
+            dru: true,
+            imbued: 150,
             ..AttackSkill::default()
         };
         assert_eq!(
@@ -1031,6 +1051,8 @@ mod tests {
             percent: 143,
             adds: (15.0, 18.0),
             critical: true,
+            dru: true,
+            imbued: 143,
             masteries: Some((257, 0)),
             reach: 6.0,
             ..AttackSkill::default()

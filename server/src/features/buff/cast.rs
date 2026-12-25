@@ -1,6 +1,6 @@
 //! The buffs a character casts on itself with 0x7074 `01 04 <id> 00`, how long
-//! they run, and what they add to its values meanwhile. An imbue's attack comes
-//! in a later change.
+//! they run, and what they add to its values and its hits meanwhile. The states
+//! an imbue puts on a target and the jump of lightning's come in a later change.
 //!
 //! Idea: a cast is two steps, [`begin`] and [`finish`], with the casting time
 //! between them. A buff that waits its turn is cast in the queue of the
@@ -224,7 +224,7 @@ fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
 /// nothing the packet shows, but not when that buff goes
 /// [F OpenVSRO, e404152d5]; here one rule holds for both (ADR-0009).
 fn changed(world: &mut World, uid: u32, boosts: &Boosts) {
-    if *boosts == Boosts::default() {
+    if !boosts.changes_any() {
         return;
     }
     if boosts.changes(Value::Speed) {

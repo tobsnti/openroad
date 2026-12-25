@@ -36,11 +36,21 @@ pub enum Value {
 
 const VALUES: usize = Value::Speed as usize + 1;
 
-/// What is added to each [`Value`].
+/// What is added to each [`Value`], and to each hit.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Boosts {
     fixed: [f32; VALUES],
     percent: [f32; VALUES],
+    /// The imbue that runs: one at most, since all of them hold one place.
+    pub imbue: Option<Imbue>,
+}
+
+/// The attack an imbue adds to the hits of its caster (`'att'`): its share in
+/// percent and what it adds to the least and the most magical attack.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Imbue {
+    pub percent: u16,
+    pub adds: (f32, f32),
 }
 
 enum Kind {
@@ -89,6 +99,11 @@ impl Boosts {
                 boosts.fixed[value as usize] += arg("br", 1) as f32;
             }
         }
+        let percent = row.attack_percent().filter(|_| row.activity() == 1);
+        boosts.imbue = percent.map(|percent| Imbue {
+            percent: u16::try_from(percent).unwrap_or(0),
+            adds: (arg("att", 2) as f32, arg("att", 3) as f32),
+        });
         boosts
     }
 
@@ -106,6 +121,11 @@ impl Boosts {
         (percent * fixed / 100.0) as f32
     }
 
+    /// Whether anything is added to a value; an imbue adds to none.
+    pub fn changes_any(&self) -> bool {
+        self.fixed.iter().chain(&self.percent).any(|n| *n != 0.0)
+    }
+
     /// Whether anything is added to `value`.
     pub fn changes(&self, value: Value) -> bool {
         self.fixed[value as usize] != 0.0 || self.percent[value as usize] != 0.0
@@ -119,6 +139,7 @@ impl Sum for Boosts {
                 sum.fixed[at] += boosts.fixed[at];
                 sum.percent[at] += boosts.percent[at];
             }
+            sum.imbue = sum.imbue.or(boosts.imbue);
             sum
         })
     }
