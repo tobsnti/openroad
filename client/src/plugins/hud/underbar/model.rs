@@ -298,8 +298,9 @@ fn apply_exp_loss(level: u8, exp_offset: u64, lost: u64, levels: &ClientLevelDat
 /// client-side leveldata thresholds, because private servers run custom (much
 /// lower) requirements the client cannot know (#209). On a level-up the
 /// completed level's media threshold is consumed best-effort (floors at 0 when
-/// the server's real threshold was lower). SP-exp accumulates toward skill
-/// points (400 per point — 0x304E later overwrites the authoritative total). Any
+/// the server's real threshold was lower). SP-exp counts up to the next skill
+/// point. The point itself comes by 0x304E, which the server sends just before
+/// [V capture, peer vSRO: `0x304e.log`, 5 of 5]. Any
 /// [`PlayerProgress`] change re-renders the underbar gauges. Both kinds are told in the
 /// system messages, a new level shows over the world.
 pub fn on_experience_gain(
@@ -347,13 +348,8 @@ pub fn on_experience_gain(
             vitals.level = progress.level;
         }
 
-        progress.skill_exp = progress.skill_exp.saturating_add(msg.sp_exp as u32);
-        if progress.skill_exp >= SKILL_EXP_PER_SP {
-            progress.skill_points = progress
-                .skill_points
-                .saturating_add(progress.skill_exp / SKILL_EXP_PER_SP);
-            progress.skill_exp %= SKILL_EXP_PER_SP;
-        }
+        let skill_exp = progress.skill_exp.saturating_add(msg.sp_exp as u32);
+        progress.skill_exp = skill_exp % SKILL_EXP_PER_SP;
         debug!(
             "underbar: +{} exp (offset {}), +{} sp-exp (offset {}, {} SP)",
             msg.experience,
@@ -665,5 +661,26 @@ mod test {
         assert_eq!(progress.level, 18);
         assert_eq!(progress.exp_offset, 202);
         assert_eq!(progress.skill_exp, 23);
+    }
+
+    /// The server tells the new number of skill points and then the kill that
+    /// completed one. It was counted twice.
+    #[test]
+    fn a_skill_point_counts_once() {
+        let mut app = app_at_level_17(0);
+        app.world_mut().resource_mut::<PlayerProgress>().skill_exp = 390;
+        app.world_mut().write_message(CharacterPointsUpdate::Sp {
+            amount: 1,
+            display: 0,
+        });
+        app.update();
+        app.world_mut().write_message(ReceiveExperience {
+            sp_exp: 119,
+            ..death()
+        });
+        app.update();
+
+        let progress = app.world().resource::<PlayerProgress>();
+        assert_eq!((progress.skill_points, progress.skill_exp), (1, 109));
     }
 }

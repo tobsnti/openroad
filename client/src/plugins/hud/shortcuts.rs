@@ -1,11 +1,13 @@
-//! Five Key Map shortcuts whose targets the HUD already had: Community (`U`),
-//! Help (`H`), Academy (`L`), Sit/Stand (`N`) and Reply Whisper (`R`).
+//! Six Key Map shortcuts whose targets the game already had: Community (`U`),
+//! Help (`H`), Academy (`L`), Sit/Stand (`N`), Reply Whisper (`R`) and Auto
+//! Pickup (`G`).
 //!
 //! Idea: a key here adds no behaviour of its own. It goes through the entry
 //! point its target already has — the window's `open` flag that the under-bar
 //! menu, the bar's Community button and the System window's Help flip; the
 //! [`SitStandToggle`] the action panel's sit slot raises; the whisper prefill a
-//! click on a sender's name runs — so a key and its button cannot drift apart.
+//! click on a sender's name runs; the [`PickupOrder`] of a click on an item —
+//! so a key and its button cannot drift apart.
 //! The three windows share one table rather than a toggle system each.
 
 use bevy::input_focus::InputFocus;
@@ -19,8 +21,12 @@ use super::chat::ui::ChatInputBox;
 use super::community::model::CommunityState;
 use super::game_guide::GameGuideWindowState;
 use crate::plugins::animation_sit::SitStandToggle;
+use crate::plugins::combat::PickupOrder;
+use crate::plugins::net::entities::RemoteEntity;
+use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::{
-    text_field_focused, KEY_ACADEMY, KEY_COMMUNITY, KEY_HELP, KEY_REPLY_WHISPER, KEY_SIT_STAND,
+    text_field_focused, KEY_ACADEMY, KEY_AUTO_PICKUP, KEY_COMMUNITY, KEY_HELP, KEY_REPLY_WHISPER,
+    KEY_SIT_STAND,
 };
 use crate::plugins::settings::options::GameOptions;
 use crate::scenes::SceneState;
@@ -85,13 +91,46 @@ pub fn reply_whisper(
     }
 }
 
+/// How far from the character [`pick_up`] looks for an item
+/// [F OpenVSRO, e404152d5].
+const PICK_UP_RANGE: f32 = 50.0;
+
+/// Order the nearest item, as a click on it does. Whether it may be taken is
+/// the server's to say.
+pub fn pick_up(
+    keys: Res<ButtonInput<KeyCode>>,
+    options: Res<GameOptions>,
+    chat: Res<ChatState>,
+    player: Query<&Transform, With<Player>>,
+    things: Query<(Entity, &RemoteEntity, &Transform), Without<Player>>,
+    mut pickups: MessageWriter<PickupOrder>,
+) {
+    if !pressed(&options, &keys, KEY_AUTO_PICKUP) || chat.input_open {
+        return;
+    }
+    let Ok(player) = player.single() else {
+        return;
+    };
+    let items = things
+        .iter()
+        .filter(|(_, kind, _)| matches!(kind, RemoteEntity::Item));
+    let far = |at: &Transform| at.translation.distance(player.translation);
+    let near = items
+        .map(|(item, _, at)| (far(at), item))
+        .filter(|(far, _)| *far < PICK_UP_RANGE)
+        .min_by(|(a, _), (b, _)| a.total_cmp(b));
+    if let Some((_, item)) = near {
+        pickups.write(PickupOrder(item));
+    }
+}
+
 pub struct ShortcutsPlugin;
 
 impl Plugin for ShortcutsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (toggle_windows, sit_stand, reply_whisper)
+            (toggle_windows, sit_stand, reply_whisper, pick_up)
                 .run_if(not(text_field_focused))
                 .run_if(in_state(SceneState::GameWorld)),
         );
@@ -185,5 +224,30 @@ mod tests {
             Some(&TextEdit::Insert("$Partner ".into()))
         );
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
+    }
+
+    /// Not the monster that stands closer, and nothing beyond its reach.
+    #[test]
+    fn g_picks_up_the_nearest_item() {
+        let mut app = hud_app();
+        let mut lies = |kind, x| {
+            let there = Transform::from_xyz(x, 0.0, 0.0);
+            app.world_mut().spawn((kind, there)).id()
+        };
+        lies(RemoteEntity::Monster, 5.0);
+        let near = lies(RemoteEntity::Item, -20.0);
+        lies(RemoteEntity::Item, 30.0);
+        let player = app.world_mut().spawn(Player).id();
+        let mut ordered = |x| {
+            let at = Transform::from_xyz(x, 0.0, 0.0);
+            app.world_mut().entity_mut(player).insert(at);
+            key(&mut app, KeyCode::KeyG, ButtonState::Pressed);
+            key(&mut app, KeyCode::KeyG, ButtonState::Released);
+            let mut orders = app.world_mut().resource_mut::<Messages<PickupOrder>>();
+            let ordered = orders.drain().map(|PickupOrder(item)| item);
+            ordered.collect::<Vec<_>>()
+        };
+        assert_eq!(ordered(0.0), [near]);
+        assert!(ordered(-71.0).is_empty());
     }
 }

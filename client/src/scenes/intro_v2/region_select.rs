@@ -307,7 +307,7 @@ fn spawn_plate(
         // race description: dimming alone is indistinguishable from a client
         // bug, and the cause (missing characterdata rows) is not guessable.
         let body_text = if available {
-            ui_strings.get_or(desc_key, "").to_string()
+            super::unescape_newlines(ui_strings.get_or(desc_key, ""))
         } else {
             PLATE_DISABLED_REASON.to_string()
         };
