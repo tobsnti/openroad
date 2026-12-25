@@ -86,6 +86,13 @@ pub(crate) fn unable(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
     unfit(world, uid, skill).or(short.then_some(NO_MP))
 }
 
+/// Whether `skill` names gear of which `uid` wears no whole piece, which ends its
+/// buff; the weapon it is cast with counts for the cast alone [F OpenVSRO,
+/// e404152d5].
+pub(crate) fn lost_gear(world: &World, uid: u32, skill: &Cast) -> bool {
+    skill.gear.iter().any(Option::is_some) && unfit(world, uid, skill).is_some()
+}
+
 /// Why what `uid` wears does not do for `skill`, if it does not
 /// [F OpenVSRO, e404152d5]: a skill that names gear wants a whole piece of it,
 /// whatever the weapon. Any other wants no broken weapon ([`weapon_broke`])

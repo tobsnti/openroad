@@ -30,6 +30,7 @@ use packets::{C2s, Packet, S2c, SubKind};
 pub use phases::Phases;
 pub(crate) use state::States;
 
+use crate::boosts::Boosts;
 use crate::filter::{Answer, Filter};
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
@@ -67,6 +68,7 @@ pub struct Registrar {
     /// By the channel's number on the wire.
     channels: BTreeMap<u8, Channel>,
     looks: Vec<Look>,
+    boosts: Vec<Boost>,
     records: Vec<Box<Record>>,
     hunters: Option<Together>,
     sharers: Option<Together>,
@@ -83,6 +85,7 @@ type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
 type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
 type Look = fn(&World, u32, &mut SpawnedEntity);
+type Boost = fn(&World, u32) -> Boosts;
 type Record = dyn Fn(&World, u32, &mut PlayerExtras) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 
@@ -235,6 +238,13 @@ impl Registrar {
     /// the character already hears of a change from the module's packets.
     pub fn look(&mut self, look: fn(&World, uid: u32, &mut SpawnedEntity)) {
         self.looks.push(look);
+    }
+
+    /// Adds to the values of characters: `boosts` gives what the module adds to
+    /// those of the character `uid`, and is asked whenever one is reckoned with.
+    /// The buffs do so; the passive skills are to.
+    pub fn boosts(&mut self, boosts: fn(&World, uid: u32) -> Boosts) {
+        self.boosts.push(boosts);
     }
 
     /// Puts what the module keeps of a character into the record that its own
@@ -484,6 +494,13 @@ impl World {
         for hook in &self.registrar().kills {
             hook(self, killer, monster);
         }
+    }
+
+    /// What the modules add to the values of the character `uid`
+    /// ([`Registrar::boosts`]).
+    pub(crate) fn boosts(&self, uid: u32) -> Boosts {
+        let boosts = &self.registrar().boosts;
+        boosts.iter().map(|of| of(self, uid)).sum()
     }
 
     /// The unique ids of the characters that hunt together with the character

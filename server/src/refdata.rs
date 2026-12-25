@@ -22,6 +22,7 @@ use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
 use sro_textdata::{decode_textdata, LoadError, Table};
 
+use crate::boosts::{Boosts, Value};
 use crate::drops::Drops;
 use crate::nest::{self, Nest, NEST_FILES};
 use crate::original::Switches;
@@ -170,6 +171,8 @@ pub struct Buff {
     /// The places it holds, 0 for none: the numbers in the three lower bytes
     /// of Action_Overlap; the fourth is the cooldown group.
     pub places: [u8; 3],
+    /// What it adds to its caster's values while it runs.
+    pub boosts: Boosts,
 }
 
 pub struct RefData {
@@ -463,23 +466,28 @@ impl RefData {
         Ok(())
     }
 
-    /// The basic attack of a character holding `weapon` (an itemdata ref), or
-    /// bare-handed ([`RefData::basic_skill`]).
-    pub fn basic_attack(&self, weapon: Option<u32>) -> Option<AttackSkill> {
+    /// The basic attack of a character with `boosts` holding `weapon` (an
+    /// itemdata ref), or bare-handed ([`RefData::basic_skill`]).
+    pub fn basic_attack(&self, weapon: Option<u32>, boosts: &Boosts) -> Option<AttackSkill> {
         let (skill, row) = self.basic_skill(self.weapon_kind(weapon)?)?;
-        attack(skill, row, self.reach(weapon))
+        attack(skill, row, self.reach(weapon, boosts))
     }
 
-    /// The attack skill `id` (a cast skill with `'att'`) of a character
-    /// holding `weapon`. It reaches as far as its Action_Range says, and
-    /// where that is 0, as the sword's skills have it, as far as the weapon
-    /// does [V original server]. The original adds a skill's 'ru', and
+    /// The attack skill `id` (a cast skill with `'att'`) of a character with
+    /// `boosts` holding `weapon`. It reaches as far as its Action_Range says,
+    /// and where that is 0, as the sword's skills have it, as far as the weapon
+    /// does [V original server]. The original adds the attack's own 'ru', and
     /// through 'CBRA' a passive's bonus, to either [V original server]; only
     /// bow skills name them in the user's skilldata [S], so neither is added
     /// yet.
-    pub fn attack_skill(&self, id: u32, weapon: Option<u32>) -> Option<AttackSkill> {
+    pub fn attack_skill(
+        &self,
+        id: u32,
+        weapon: Option<u32>,
+        boosts: &Boosts,
+    ) -> Option<AttackSkill> {
         let row = self.skill(id).filter(|row| row.activity() == 2)?;
-        let reach = row.action_range().unwrap_or(self.reach(weapon));
+        let reach = row.action_range().unwrap_or(self.reach(weapon, boosts));
         attack(i32::try_from(id).ok()?, row, reach)
     }
 
@@ -494,20 +502,22 @@ impl RefData {
             row.is_some_and(|row| !matches!(row.ai_type(), b'S' | b'D'))
         };
         let own = own.filter(chosen);
-        own.filter_map(|id| self.attack_skill(id, None)).collect()
+        own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()))
+            .collect()
     }
 
     /// The buff the skill `id` puts on its caster: a cast skill that asks for
     /// no target and whose column 68 is 3 [V original server]. Of these it is
     /// an imbue (Activity 1 with `'att'`; the user's skilldata has 553 rows),
-    /// or one of [`KNOWN`] parameters alone (416 rows, 314 of them skills of
-    /// a character), so that nobody pays for a buff that does less than its
-    /// row says.
+    /// or one whose parameters are its time, its gear and what [`Boosts`] reads
+    /// alone (416 rows, 314 of them skills of a character), so that nobody pays
+    /// for a buff that does less than its row says.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id).filter(|row| row.column_68() == 3)?;
         let at_once = row.activity() == 1;
         let imbue = at_once && row.param("att").is_some();
-        let known = imbue || row.params().all(|(key, _)| KNOWN.contains(&key));
+        let read = |key| matches!(key, "dura" | "cbuf" | "reqi") || Boosts::reads(key);
+        let known = imbue || row.params().all(|(key, _)| read(key));
         if !row.is_castable() || row.target_required() || !known {
             return None;
         }
@@ -515,11 +525,12 @@ impl RefData {
         Some(Buff {
             cast: cast(id, row),
             at_once,
-            dura_ms: u32::try_from(row.param_after("dura")?).ok()?,
+            dura_ms: row.duration_ms()?,
             kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),
             level: row.basic_level(),
             places,
+            boosts: Boosts::of(row),
         })
     }
 
@@ -545,11 +556,11 @@ impl RefData {
         weapon.and_then(|id| self.items.0.get(&i32::try_from(id).ok()?))
     }
 
-    /// How far `weapon` reaches past the bodies; 0 for bare hands, where the
-    /// original's value is open [U].
-    fn reach(&self, weapon: Option<u32>) -> f32 {
+    /// How far `weapon` reaches past the bodies, with what `boosts` adds; 0 for
+    /// bare hands, where the original's value is open [U].
+    fn reach(&self, weapon: Option<u32>, boosts: &Boosts) -> f32 {
         let reach = self.weapon(weapon).and_then(|w| w.attack_reach());
-        reach.unwrap_or(0.0)
+        boosts.on(Value::Reach, reach.unwrap_or(0.0))
     }
 
     /// The basic attack of weapons of type `kind`, from the index
@@ -724,13 +735,6 @@ fn basic_skills(skills: &SkillData) -> HashMap<u8, i32> {
     }
     index
 }
-
-/// The parameters a buff may have to be cast at all ([`RefData::buff`]): its
-/// time and gear, and what it adds to its caster, which joins the caster's
-/// values in a later change.
-const KNOWN: [&str; 12] = [
-    "dura", "cbuf", "reqi", "defp", "br", "hr", "ru", "dru", "hste", "er", "apau", "hst2",
-];
 
 /// What casting `skill`, the skill of `row`, takes.
 fn cast(skill: u32, row: &SkillDataRow) -> Cast {
@@ -927,8 +931,11 @@ mod tests {
             critical: true,
             ..AttackSkill::default()
         };
-        assert_eq!(data.basic_attack(Some(3632)), Some(sword));
-        assert_eq!(data.basic_attack(None), Some(fist));
+        assert_eq!(
+            data.basic_attack(Some(3632), &Boosts::default()),
+            Some(sword)
+        );
+        assert_eq!(data.basic_attack(None, &Boosts::default()), Some(fist));
     }
 
     /// SKILL_CH_SWORD_SMASH_A_01 as the user's data holds it
@@ -981,7 +988,10 @@ mod tests {
             reach: 6.0,
             ..AttackSkill::default()
         };
-        assert_eq!(data.attack_skill(3, Some(3632)), Some(smash));
+        assert_eq!(
+            data.attack_skill(3, Some(3632), &Boosts::default()),
+            Some(smash)
+        );
     }
 
     /// The bench's weapons in the user's data: the sword
@@ -995,7 +1005,10 @@ mod tests {
     fn the_benchs_weapons_strike_as_the_users_data_says() {
         let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
         let data = RefData::load(Path::new(&dir)).unwrap();
-        let sword = data.basic_attack(data.item_named("ITEM_CH_SWORD_01_A_DEF"));
+        let sword = data.basic_attack(
+            data.item_named("ITEM_CH_SWORD_01_A_DEF"),
+            &Boosts::default(),
+        );
         let expected = AttackSkill {
             cast: Cast {
                 skill: 2,
@@ -1012,7 +1025,10 @@ mod tests {
             ..AttackSkill::default()
         };
         assert_eq!(sword, Some(expected));
-        let glaive = data.basic_attack(data.item_named("ITEM_CH_TBLADE_01_A_DEF"));
+        let glaive = data.basic_attack(
+            data.item_named("ITEM_CH_TBLADE_01_A_DEF"),
+            &Boosts::default(),
+        );
         let expected = AttackSkill {
             cast: Cast {
                 skill: 40,
@@ -1030,7 +1046,7 @@ mod tests {
         };
         assert_eq!(glaive, Some(expected));
         let fist = data
-            .basic_attack(None)
+            .basic_attack(None, &Boosts::default())
             .map(|a| (a.cast.skill, a.cast.duration_ms, a.hits));
         assert_eq!(fist, Some((1, 1500, 1)));
         let basic: std::collections::HashSet<i32> = data.basic_skills.values().copied().collect();

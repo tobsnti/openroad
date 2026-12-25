@@ -129,7 +129,8 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
             (Guard::from(row.expect("a mount has its row")), mount.hp)
         }
         None => {
-            let guard = damage::guard(&player.character, &skill, world.refdata());
+            let boosts = world.boosts(target);
+            let guard = damage::guard(&player.character, &boosts, &skill, world.refdata());
             (guard, player.character.hp)
         }
     };

@@ -572,10 +572,12 @@ impl EntityMovement {
 }
 
 /// An active buff in the character-state block.
-#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActiveBuff {
     pub ref_skill_id: u32,
-    pub duration: u32,
+    /// The id 0xB0BD gave the buff and 0xB072 ends it by: in all 7 captured
+    /// records whose buff was seen to begin [V capture, peer vSRO].
+    pub buff_instance_id: u32,
 }
 
 /// The character-state block shared by spawn records and CHARACTER_DATA:
