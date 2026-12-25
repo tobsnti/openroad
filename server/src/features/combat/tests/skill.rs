@@ -61,7 +61,7 @@ fn skilled_from(rows: &str, skills: &[u32], mp: u32) -> (World, SessionId, u32, 
     )
 }
 
-fn cast(skill: u32, target: u32) -> ObjectActionRequest {
+pub(super) fn cast(skill: u32, target: u32) -> ObjectActionRequest {
     ObjectActionRequest::Execute(ActionCommand::CastSkill {
         ref_skill_id: skill,
         target: ActionTarget::Entity { unique_id: target },

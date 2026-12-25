@@ -14,13 +14,14 @@ use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
 use sro_textdata::leveldata::LevelData;
+use sro_textdata::nest::{RefObjChar, RefObjCommon};
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::shops::{ShopCurrency, ShopTab, ShopTable};
 use sro_textdata::siegefortress::Fortress;
 use sro_textdata::skilldata::{SkillData, SkillDataRow};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
-use sro_textdata::{decode_textdata, LoadError, Table};
+use sro_textdata::{decode_textdata, LoadError, Row, Table};
 
 use crate::boosts::{Boosts, Value};
 use crate::drops::Drops;
@@ -104,6 +105,9 @@ pub struct MonsterRef {
     /// Its HR and CHR, columns 77 and 78: what its own hits reckon with.
     pub hit: f32,
     pub critical: i32,
+    /// What it keeps off of the states that hits bring: nothing without the
+    /// exported tables.
+    pub resists: RefObjChar,
 }
 
 /// What a party monster's rarity has besides its class.
@@ -284,8 +288,8 @@ impl RefData {
     /// `levelgold.txt`, `leveldata.txt`, `refregion.txt`, the seven files of the
     /// stores ([`SHOP_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the six of the quests ([`QUEST_FILES`]) and, if the
-    /// user exported them, those of the nests ([`NEST_FILES`]) and of what
-    /// monsters drop ([`Drops`]).
+    /// user exported them, those of the nests ([`NEST_FILES`]), of what monsters
+    /// drop ([`Drops`]) and of what they resist ([`RefObjChar`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
@@ -341,6 +345,7 @@ impl RefData {
         data.add_nests(NEST_FILES.map(exported))
             .map_err(std::io::Error::other)?;
         data.add_drops(exported).map_err(std::io::Error::other)?;
+        data.add_resists(exported).map_err(std::io::Error::other)?;
         Ok(data)
     }
 
@@ -716,6 +721,19 @@ impl RefData {
         Ok(())
     }
 
+    /// What monsters resist, from the exported tables; `text` as for
+    /// [`RefData::add_drops`]. The rows of the monsters come before
+    /// ([`RefData::add_characters`]).
+    pub fn add_resists<'a>(&mut self, text: impl Fn(&str) -> &'a str) -> Result<(), LoadError> {
+        let characters = Table::<RefObjChar>::parse(text(RefObjChar::FILES[0]))?;
+        let models = Table::<RefObjCommon>::parse(text(RefObjCommon::FILES[0]))?;
+        for (&id, monster) in &mut self.monsters {
+            let row = models.get(id).and_then(|model| characters.get(model.link));
+            monster.resists = row.copied().unwrap_or_default();
+        }
+        Ok(())
+    }
+
     pub fn drops(&self) -> &Drops {
         &self.drops
     }
@@ -813,6 +831,7 @@ fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
             .unwrap_or(0),
         hit: row.hit_ratio() as f32,
         critical: i32::try_from(row.critical_ratio()).unwrap_or(0),
+        resists: RefObjChar::default(),
     };
     Some(ordinary.of_rarity(row.rarity()))
 }
@@ -1138,6 +1157,8 @@ mod tests {
             hits: 2,
             percent: 60,
             critical: true,
+            dru: true,
+            imbued: 60,
             masteries: Some((257, 0)),
             reach: 6.0,
             ..AttackSkill::default()
@@ -1158,6 +1179,8 @@ mod tests {
             hits: 1,
             percent: 117,
             critical: true,
+            dru: true,
+            imbued: 117,
             masteries: Some((258, 0)),
             reach: 18.0,
             ..AttackSkill::default()
@@ -1280,5 +1303,22 @@ mod tests {
         let exp = |model| data.monster(model).map(|m| m.exp);
         let read = (exp(1933), exp(1943), exp(1954));
         assert_eq!(read, (Some(24), Some(235), Some(451200)));
+    }
+
+    /// What monsters of level 1, 10, 14 and 20 keep off of a fire: nothing
+    /// without the tables of `docs/shard-export.md`.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
+    fn the_monsters_resist_as_the_users_do() {
+        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
+        let dir = Path::new(&dir);
+        let data = RefData::load(dir).unwrap();
+        let burn = |model| data.monster(model).map(|m| m.resists.burn);
+        let expected = if dir.join(RefObjChar::FILES[0]).exists() {
+            [0, 20, 28, 40]
+        } else {
+            [0; 4]
+        };
+        assert_eq!([1933, 1943, 1947, 1956].map(burn), expected.map(Some));
     }
 }

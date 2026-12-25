@@ -677,9 +677,10 @@ fn hits(
         instance_count: skill.hits,
         entities: vec![PerEntityDamage { target, hits }],
     };
-    if let Some(imbue) = imbue {
-        let struck = Hits::from(&damage).struck;
-        ailment::bring(world, uid, target, imbue.skill, struck);
+    let struck = Hits::from(&damage).struck;
+    let imbue = imbue.map(|imbue| imbue.skill);
+    for skill in imbue.into_iter().chain([skill.cast.skill]) {
+        ailment::bring(world, uid, target, skill, struck);
     }
     (damage, dealt)
 }
