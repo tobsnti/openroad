@@ -45,7 +45,7 @@ use crate::plugins::hud::stall::ui::STALL_SLOTS;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{item_name, ClientItemData, ClientTextNames, ClientUiStrings};
+use crate::plugins::textdata::{item_name, Tables};
 
 /// `/Stall [title]` was typed. Carried as a message so the chat module keeps
 /// knowing nothing about the stall wire.
@@ -78,11 +78,12 @@ pub fn on_open_stall_command(
     mut reader: MessageReader<OpenStallCommand>,
     out: NetOut,
     vitals: Res<PlayerVitals>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     state: Res<StallState>,
     mut requested: ResMut<RequestedStallTitle>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for command in reader.read() {
         if state.owner {
             warn!("stall: /Stall while a stall is already open — ignored");
@@ -216,11 +217,12 @@ pub fn apply_update_ack(
 /// `0xB0BA` — an owner edit was applied (or refused).
 pub fn on_stall_update_response(
     mut reader: MessageReader<StallUpdateResponse>,
-    item_data: Res<ClientItemData>,
-    names: Res<ClientTextNames>,
+    tables: Res<Tables>,
     mut state: ResMut<StallState>,
     mut refusals: MessageWriter<Refusal>,
 ) {
+    let item_data = &tables.item_data;
+    let names = &tables.text_names;
     for response in reader.read() {
         match response {
             StallUpdateResponse::Success(ack) => {
@@ -358,8 +360,7 @@ mod test {
         let refused = StallUpdateResponse::try_from(Bytes::from_static(&[2, 0x2B, 0x3C]));
         let mut app = App::new();
         app.insert_resource(owned_stall())
-            .init_resource::<ClientItemData>()
-            .init_resource::<ClientTextNames>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .add_message::<StallUpdateResponse>()
             .add_message::<Refusal>()
             .add_systems(Update, on_stall_update_response);

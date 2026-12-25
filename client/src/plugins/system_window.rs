@@ -46,7 +46,7 @@ use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::plugin::AgentConnectionDisconnected;
 use crate::plugins::player::PlayerMoveOrder;
 use crate::plugins::small_popup::spawn_small_popup;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::scenes::SceneState;
 
@@ -187,9 +187,10 @@ pub(crate) fn toggle_system_window(
     options: Query<(), With<crate::plugins::options_window::OptionsWindow>>,
     cameras: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !keys.just_pressed(KeyCode::Escape) {
         return;
     }
@@ -398,10 +399,11 @@ fn on_settings(
     window: Query<Entity, With<SystemWindow>>,
     cameras: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     options: Res<crate::plugins::settings::options::GameOptions>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Some(camera) = cameras.iter().next() else {
         warn!("options window: no 2d camera to target");
         return;
@@ -455,13 +457,14 @@ fn update_button_visuals(
 fn on_logout_response(
     mut reader: MessageReader<LogoutResponse>,
     asset_server: Res<AssetServer>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cameras: Query<Entity, With<Camera2d>>,
     window: Query<Entity, With<SystemWindow>>,
     overlay: Query<Entity, With<LogoutCountdown>>,
     mut refusals: MessageWriter<Refusal>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     for res in reader.read() {
         if res.result != 1 {
             warn!(
@@ -548,10 +551,11 @@ fn spawn_countdown_overlay(
 
 fn tick_logout_countdown(
     time: Res<Time>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     pending: Option<ResMut<LogoutPending>>,
     mut text: Query<&mut Text, With<CountdownText>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Some(mut pending) = pending else {
         return;
     };
@@ -619,13 +623,14 @@ fn cancel_logout_on_move(
 
 fn on_logout_cancel_response(
     mut reader: MessageReader<LogoutCancelResponse>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     overlay: Query<Entity, With<LogoutCountdown>>,
     mut toasts: MessageWriter<ShowToast>,
     mut log: ResMut<SystemMessageLog>,
     mut refusals: MessageWriter<Refusal>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     for res in reader.read() {
         if res.result == 1 {
             for o in overlay.iter() {
@@ -666,9 +671,10 @@ fn notify_lost_connection(
     cameras: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if dropped.read().count() > 0 && due.is_none() {
         *due = Some(time.elapsed() + NET_OFF_DELAY);
     }
@@ -865,7 +871,7 @@ mod tests {
         app.add_message::<LogoutCancelResponse>()
             .add_message::<ShowToast>()
             .add_message::<Refusal>()
-            .init_resource::<ClientUiStrings>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<SystemMessageLog>()
             .insert_resource(LogoutPending {
                 mode: LOGOUT_MODE_EXIT,
@@ -925,7 +931,10 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default(), StatesPlugin))
             .init_asset::<Image>()
             .init_state::<SceneState>()
-            .insert_resource(ui_strings)
+            .insert_resource(crate::plugins::textdata::Tables {
+                ui_strings: ui_strings,
+                ..Default::default()
+            })
             .insert_resource(FontAssets {
                 one: default(),
                 two: default(),

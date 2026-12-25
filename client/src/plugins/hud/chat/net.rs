@@ -26,7 +26,7 @@ use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::{DisplayName, NetworkEntities, NetworkId};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientTextNames, ClientUiStrings};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 use super::model::{ChatHistory, ChatLine, ChatLineKind, ChatState};
 
@@ -168,11 +168,12 @@ fn named(kind: ChatLineKind, sender: &str, message: &str) -> ChatLine {
 /// is a system message that says why.
 pub fn on_chat_response(
     mut reader: MessageReader<ChatResponse>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut state: ResMut<ChatState>,
     mut history: ResMut<ChatHistory>,
     mut log: ResMut<SystemMessageLog>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for msg in reader.read() {
         let pending = state.pending.remove(&msg.chat_index);
         if msg.result == 1 {
@@ -241,9 +242,10 @@ pub fn on_chat_restriction(
 /// nothing came of it.
 pub fn on_whisper_block_response(
     mut reader: MessageReader<WhisperBlockResponse>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut log: ResMut<SystemMessageLog>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for msg in reader.read() {
         let Some((key, fallback)) = block_result(msg) else {
             warn!("chat: 0xB30D result {} has no text", msg.result);
@@ -300,12 +302,13 @@ const UNKNOWN_KILLER: &str = "???";
 /// recorded field widths, so they are logged and ignored.
 pub fn on_notice_update(
     mut reader: MessageReader<NoticeUpdate>,
-    char_data: Res<ClientCharacterData>,
-    names: Res<ClientTextNames>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut log: ResMut<SystemMessageLog>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let char_data = &tables.character_data;
+    let names = &tables.text_names;
     for msg in reader.read() {
         let (ref_id, killer) = match msg {
             NoticeUpdate::UniqueAppeared { ref_id } => (*ref_id, None),
@@ -455,7 +458,7 @@ mod tests {
     #[test]
     fn a_whisper_that_finds_nobody_says_so() {
         let mut app = App::new();
-        app.init_resource::<ClientUiStrings>()
+        app.init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<ChatHistory>()
             .init_resource::<SystemMessageLog>()
             .init_resource::<ChatState>()
@@ -485,7 +488,7 @@ mod tests {
         use WhisperBlockAction::{Block, Unblock};
 
         let mut app = App::new();
-        app.init_resource::<ClientUiStrings>()
+        app.init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<SystemMessageLog>()
             .add_message::<WhisperBlockResponse>()
             .add_systems(Update, on_whisper_block_response);
@@ -562,9 +565,7 @@ mod tests {
     #[test]
     fn a_unique_monster_without_a_row_goes_by_its_number() {
         let mut app = App::new();
-        app.init_resource::<ClientCharacterData>()
-            .init_resource::<ClientTextNames>()
-            .init_resource::<ClientUiStrings>()
+        app.init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<SystemMessageLog>()
             .add_message::<NoticeUpdate>()
             .add_message::<ShowToast>()

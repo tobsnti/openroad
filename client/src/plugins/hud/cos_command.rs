@@ -45,7 +45,7 @@ use crate::plugins::settings::keymap::{
     KEY_COS_AI_TYPE, KEY_COS_ATTACK, KEY_COS_FOLLOW, KEY_COS_RELEASE, KEY_COS_RIDE,
 };
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 use packets::agent::pet::{AttackPetSettings, CosKind};
 
 // --- Layout -------------------------------------------------------------------
@@ -955,7 +955,7 @@ pub fn update_cos_command_bar(
     selected: Option<Res<SelectedEntity>>,
     ids: Query<&NetworkId>,
     players: Query<Entity, With<Player>>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     bars: Query<&CosBarFolded>,
     hovered: Query<(&Hovered, &CosCellCaption, Option<&CosAltFace>)>,
@@ -976,6 +976,7 @@ pub fn update_cos_command_bar(
     >,
     mut captions: Query<&mut Text, With<CosBarCaption>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let status = bar_subject(&subject, &list, &rider);
     let mounted = status
         .as_ref()
@@ -1443,7 +1444,7 @@ mod tests {
             .init_resource::<ActiveCosList>()
             .init_resource::<RiderState>()
             .init_resource::<CosBarSubject>()
-            .init_resource::<ClientUiStrings>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<GameOptions>()
             .init_resource::<ButtonInput<KeyCode>>()
             .add_message::<CosCommand>()

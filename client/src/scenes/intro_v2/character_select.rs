@@ -27,9 +27,7 @@ use crate::plugins::dynamic_resource_loader::{
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{
-    ClientCharacterData, ClientItemData, ClientLevelData, ClientUiStrings,
-};
+use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 use crate::plugins::ui_v2::widgets::{image_button, label};
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
@@ -379,14 +377,15 @@ pub fn start_camera_animation(
 /// old `on_char_selection_action_response`.
 pub fn on_char_selection_action_response(
     char_select_scene: Res<ActiveCharSelectSceneV2>,
-    char_data: Res<ClientCharacterData>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut reader: MessageReader<CharacterSelectionActionResponse>,
     mut commands: Commands,
     origin: Res<WorldOrigin>,
     existing_characters: Query<Entity, With<SelectableCharacterV2>>,
 ) {
+    let item_data = &tables.item_data;
+    let char_data = &tables.character_data;
     for res in reader.read() {
         if let Some(err) = res.error_code {
             error!("[CharacterSelectionAction] Error : {}", err);
@@ -946,13 +945,14 @@ pub fn spawn_selection_ui(
     selected: Res<SelectedCharacterV2>,
     info_query: Query<&CharacterInfoV2>,
     controls: Query<Entity, With<CharSelectControls>>,
-    level_data: Res<ClientLevelData>,
+    tables: Res<Tables>,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let level_data = &tables.level_data;
     let Ok(info) = info_query.get(selected.0) else {
         return;
     };
@@ -1161,10 +1161,11 @@ pub fn on_delete_activate(
     existing_modal: Query<(), With<DeleteConfirmModal>>,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !existing_modal.is_empty() {
         return;
     }
@@ -1254,9 +1255,10 @@ pub fn on_character_delete_response(
     assets: Res<IntroV2Assets>,
     origin: Res<WorldOrigin>,
     options: Res<GameOptions>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     for res in reader.read() {
         let action = match res.action {
             CharacterSelectionAction::Delete => "deletion",
@@ -1378,9 +1380,10 @@ pub fn on_character_join_response(
     start_buttons: Query<Entity, (With<StartButton>, With<InteractionDisabled>)>,
     assets: Res<IntroV2Assets>,
     options: Res<GameOptions>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     for res in reader.read() {
         if res.result == 1 {
             // Enter the dedicated in-game scene, which assembles the selected

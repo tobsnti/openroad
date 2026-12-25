@@ -23,7 +23,7 @@ use crate::plugins::hud::skill_window::model::SkillWindowState;
 use crate::plugins::hud::skill_window::ui::{spawn_skill_window, update_skill_tooltip, SkillCell};
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::skills::book::SkillBook;
-use crate::plugins::textdata::{ClientSkillData, Tables};
+use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
 /// `SKILL_CH_SWORD_CHAIN_F_1S_01`, whose effects only later steps have.
@@ -74,9 +74,18 @@ fn seed_mock_stats(mut stats: ResMut<PlayerStats>, mut book: ResMut<SkillBook>) 
 }
 
 /// `spawn_skill_window` resets the state it is given, so opening has to come
-/// after it rather than with the seed.
-fn open_skill_window(mut state: ResMut<SkillWindowState>) {
+/// after it rather than with the seed. It opens on the tab of the skill.
+fn open_skill_window(
+    mut state: ResMut<SkillWindowState>,
+    previewed: Res<PreviewedSkill>,
+    tables: Res<Tables>,
+) {
     state.open = true;
+    let skill = tables.skill_data.get(&previewed.0);
+    if let Some((mastery, _)) = skill.and_then(|skill| skill.mastery_req()) {
+        state.top_tab = tables.mastery_data.get(mastery).map_or(0, |info| info.tab);
+        state.mastery = Some(mastery);
+    }
 }
 
 /// Before every `Update` Bevy clears `Hovered` where the mouse is not, so the
@@ -84,21 +93,12 @@ fn open_skill_window(mut state: ResMut<SkillWindowState>) {
 fn hover_skill(
     mut commands: Commands,
     previewed: Res<PreviewedSkill>,
-    skills: Res<ClientSkillData>,
     tables: Res<Tables>,
-    mut state: ResMut<SkillWindowState>,
     cells: Query<(Entity, &SkillCell, &Hovered)>,
 ) {
-    let Some(skill) = skills.get(&previewed.0) else {
+    let Some(skill) = tables.skill_data.get(&previewed.0) else {
         return;
     };
-    // the skills arrive after the scene has begun, and with them the tab to open
-    if skills.is_changed() {
-        if let Some((mastery, _)) = skill.mastery_req() {
-            state.top_tab = tables.mastery_data.get(mastery).map_or(0, |info| info.tab);
-            state.mastery = Some(mastery);
-        }
-    }
     if cells.iter().any(|(.., hovered)| hovered.get()) {
         return;
     }

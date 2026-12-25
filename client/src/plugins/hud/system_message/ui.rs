@@ -26,7 +26,7 @@ use crate::plugins::hud::layout::{
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::options_game::toggle_on;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 const LAYOUT_FILE: &str = "ifsystemmessage.txt";
@@ -135,11 +135,12 @@ pub fn cleanup_window(
 pub fn build_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     layouts: Res<HudLayouts>,
     files: Res<Assets<InterfaceTextAsset>>,
     pending: Query<Entity, With<LayoutPending>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(window) = pending.single() else {
         return;
     };
@@ -162,7 +163,7 @@ pub fn build_window(
     let chrome = spawn_controls(
         &mut commands,
         &asset_server,
-        &ui_strings,
+        ui_strings,
         &TextFont::default(),
         section.structs.iter().filter(|control| {
             matches!(

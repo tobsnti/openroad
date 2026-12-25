@@ -47,7 +47,7 @@ use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (resinfo/ifletterread.txt + ifletterwrite.txt) --------
@@ -135,10 +135,11 @@ pub fn apply_letter_sub_window(
     existing: Query<Entity, With<LetterSubRoot>>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !state.is_changed() {
         return;
     }
@@ -468,11 +469,12 @@ fn send_letter(
     _: On<Activate>,
     receiver: Query<&EditableText, With<LetterReceiverInput>>,
     contents: Query<&EditableText, With<LetterContentsInput>>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     (mut log, mut toasts): (ResMut<SystemMessageLog>, MessageWriter<ShowToast>),
     mut state: ResMut<CommunityState>,
     out: NetOut,
 ) {
+    let ui_strings = &tables.ui_strings;
     let (Ok(receiver), Ok(contents)) = (receiver.single(), contents.single()) else {
         return;
     };
@@ -647,7 +649,7 @@ mod test {
         .init_resource::<PendingPetition>()
         .init_resource::<SystemMessageLog>()
         .add_message::<ShowToast>()
-        .init_resource::<ClientUiStrings>()
+        .init_resource::<crate::plugins::textdata::Tables>()
         .insert_resource(FontAssets {
             one: Handle::default(),
             two: Handle::default(),

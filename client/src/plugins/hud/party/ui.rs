@@ -54,7 +54,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::DisplayName;
 use crate::plugins::net::party::{PartyAction, PartyCreateSetup, PartyRoster};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout (vanilla page space, used verbatim; see the module doc) ----------
@@ -216,11 +216,12 @@ pub fn spawn_party_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     config: Res<ClientConfig>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut layouts: ResMut<HudLayouts>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
         warn!("party: no 2d camera to attach to");
         return;
@@ -473,11 +474,12 @@ pub fn spawn_party_layout(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     layouts: Res<HudLayouts>,
     texts: Res<Assets<InterfaceTextAsset>>,
     pending: Query<Entity, With<PartyLayoutPending>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(layer) = pending.single() else {
         return;
     };
@@ -510,7 +512,7 @@ pub fn spawn_party_layout(
     let chrome = spawn_controls(
         &mut commands,
         &asset_server,
-        &ui_strings,
+        ui_strings,
         &font(9.0),
         with_ids(&CHROME_IDS).into_iter(),
         layer,
@@ -532,7 +534,7 @@ pub fn spawn_party_layout(
     let footer = spawn_controls(
         &mut commands,
         &asset_server,
-        &ui_strings,
+        ui_strings,
         &font(8.5),
         with_ids(&footer_ids).into_iter(),
         layer,
@@ -782,11 +784,11 @@ pub fn compute_party_views(
     // schedule on a missing `Res` rather than skipping the system.
     pending: Option<Res<PartyCreateSetup>>,
     config: Res<ClientConfig>,
-    char_data: Res<ClientCharacterData>,
     tables: Res<Tables>,
     local: Query<&DisplayName, With<Player>>,
     mut views: ResMut<PartyRowViews>,
 ) {
+    let char_data = &tables.character_data;
     let mastery_data = &tables.mastery_data;
     let Some(roster) = roster else {
         views.rows.clear();
@@ -855,7 +857,7 @@ pub fn compute_party_views(
 /// Paint the text fields: name, level, guild and the two mode readout lines.
 pub fn refresh_party_text(
     views: Res<PartyRowViews>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut names: Query<(&PartyName, &mut Text)>,
     mut levels: Query<(&PartyLevel, &mut Text), Without<PartyName>>,
     mut guilds: Query<(&PartyGuild, &mut Text), (Without<PartyName>, Without<PartyLevel>)>,
@@ -864,6 +866,7 @@ pub fn refresh_party_text(
         (Without<PartyName>, Without<PartyLevel>, Without<PartyGuild>),
     >,
 ) {
+    let ui_strings = &tables.ui_strings;
     for (marker, mut text) in names.iter_mut() {
         text.0 = views
             .get(marker.0)
@@ -1080,7 +1083,7 @@ fn on_party_row_click(
     slots: Query<&PartyRowSlot>,
     views: Res<PartyRowViews>,
     roster: Option<Res<PartyRoster>>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     cameras: Query<Entity, With<Camera2d>>,
@@ -1090,6 +1093,7 @@ fn on_party_row_click(
     mut state: ResMut<PartyWindowState>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if click.button != PointerButton::Secondary {
         return;
     }

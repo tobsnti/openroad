@@ -53,7 +53,7 @@ use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_BERSERKER_MODE;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::label;
 
@@ -427,9 +427,10 @@ pub fn spawn_mini_info(
     fonts: Res<FontAssets>,
     mut images: ResMut<Assets<Image>>,
     mut vitals: ResMut<PlayerVitals>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Some(camera) = cam_query.iter().next() else {
         warn!("no 2d camera found for the player mini info");
         return;

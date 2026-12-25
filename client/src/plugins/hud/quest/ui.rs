@@ -27,7 +27,7 @@ use crate::plugins::hud::quest::model::{
     quest_detail, quest_title, QuestJournal, QuestTab, QuestWindowState,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 
 /// Content size whose shell is exactly the MainPopup rect: `outer_size` adds
 /// 24 across and 52 down, so `364 x 356` frames to `388 x 408`.
@@ -77,9 +77,10 @@ pub fn spawn_quest_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cameras: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cameras.single() else {
         warn!("quest window: no 2d camera to attach to");
         return;

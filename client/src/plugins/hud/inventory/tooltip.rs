@@ -40,8 +40,7 @@ use crate::plugins::hud::store::ui::priced;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{
-    ClientCharacterData, ClientItemData, ClientMagicOptions, ClientTextNames, ClientUiStrings,
-    Tables,
+    ClientCharacterData, ClientMagicOptions, ClientTextNames, ClientUiStrings, Tables,
 };
 
 #[derive(Component)]
@@ -162,17 +161,17 @@ pub fn refresh_tooltip(
     inventories: Query<&Inventory, With<Player>>,
     changed: Query<(), (With<Player>, Changed<Inventory>)>,
     wearer: Wearer,
-    char_data: Res<ClientCharacterData>,
     cos_state: Res<CosState>,
-    item_data: Res<ClientItemData>,
-    names: Res<ClientTextNames>,
-    ui_strings: Res<ClientUiStrings>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
     roots: Query<Entity, With<InventoryTooltipRoot>>,
     mut visibilities: Query<&mut Visibility, With<InventoryTooltipRoot>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
+    let item_data = &tables.item_data;
+    let char_data = &tables.character_data;
+    let names = &tables.text_names;
     let magic_options = &tables.magic_options;
     if !state.is_changed()
         && !hovered_storage.is_changed()
@@ -947,6 +946,7 @@ mod test {
     use super::*;
     use crate::assets::textdata::shops::ShopCurrency;
     use crate::plugins::hud::underbar::model::PlayerProgress;
+    use crate::plugins::textdata::ClientItemData;
     use packets::agent::character_data::RentInfo;
     use packets::agent::pet::{CosBody, CosGrowth, CosKind};
 
@@ -1064,11 +1064,7 @@ mod test {
         })
         .init_resource::<StorageHoveredItem>()
         .init_resource::<StoreHover>()
-        .init_resource::<ClientItemData>()
-        .init_resource::<ClientCharacterData>()
         .init_resource::<CosState>()
-        .init_resource::<ClientTextNames>()
-        .init_resource::<ClientUiStrings>()
         .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<PlayerProgress>()
         .insert_resource(FontAssets {
@@ -1187,8 +1183,10 @@ mod test {
             columns[column] = value.to_string();
         }
         let sword = crate::assets::textdata::test_row(columns);
-        app.insert_resource(ClientItemData::from_data(
-            crate::assets::textdata::itemdata::ItemData([(107, sword)].into()),
+        app.world_mut()
+            .resource_mut::<crate::plugins::textdata::Tables>()
+            .item_data = ClientItemData::from_data(crate::assets::textdata::itemdata::ItemData(
+            [(107, sword)].into(),
         ));
         let color_at = |level| {
             app.world_mut().resource_mut::<PlayerProgress>().level = level;

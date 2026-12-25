@@ -20,7 +20,7 @@ use std::collections::HashMap;
 
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
 use crate::plugins::hud::underbar::model::PlayerProgress;
-use crate::plugins::textdata::ClientSkillData;
+use crate::plugins::textdata::Tables;
 
 /// One learned skill ladder: the currently learned rung.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,11 +83,11 @@ impl SkillGroupIndex {
 /// (Re)build the index whenever the skilldata table arrives. Ladders include
 /// every castable/passive row with a mastery; the per-mastery root lists only
 /// level-1 rows with icons (what the window shows).
-pub fn index_skill_groups(skill_data: Res<ClientSkillData>, mut index: ResMut<SkillGroupIndex>) {
-    if !skill_data.is_changed() {
+pub fn index_skill_groups(tables: Res<Tables>, mut index: ResMut<SkillGroupIndex>) {
+    if !tables.is_changed() {
         return;
     }
-    let Some(data) = skill_data.data() else {
+    let Some(data) = tables.skill_data.data() else {
         return;
     };
     let (ladders, by_mastery) = build_index(data);
@@ -329,10 +329,11 @@ pub fn seed_skillbook_from_character_info(
             Added<crate::plugins::net::character_info::CharacterInfo>,
         ),
     >,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     mut book: ResMut<SkillBook>,
     mut seeded: Local<bool>,
 ) {
+    let skill_data = &tables.skill_data;
     if !added.is_empty() {
         *seeded = false;
     }
@@ -388,9 +389,10 @@ pub fn seed_skillbook_from_character_info(
 pub fn apply_learn_responses(
     mut skill_acks: MessageReader<packets::agent::prelude::SkillLearnResponse>,
     mut mastery_acks: MessageReader<packets::agent::prelude::MasteryLearnResponse>,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     mut book: ResMut<SkillBook>,
 ) {
+    let skill_data = &tables.skill_data;
     use packets::agent::prelude::{MasteryLearnResponse, SkillLearnResponse};
     // ResMut derefs below would dirty book.is_changed() (and repaint the
     // window) every frame — bail before touching it on ack-free frames

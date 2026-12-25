@@ -26,7 +26,7 @@ use crate::plugins::hud::community::letter_sub::LetterSubRoot;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState, LetterSubWindow};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 
 /// The player's letters and how the page shows them.
 #[derive(Resource, Default)]
@@ -98,10 +98,11 @@ pub fn on_letter_list(mut reader: MessageReader<LetterListResponse>, mut letters
 pub fn on_letter_news(
     mut reader: MessageReader<FriendUpdate>,
     state: Res<CommunityState>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut letters: ResMut<Letters>,
     mut log: ResMut<SystemMessageLog>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for msg in reader.read() {
         match msg {
             FriendUpdate::Letter { .. } => {
@@ -175,10 +176,11 @@ pub fn on_letter_deleted(
 /// Apply 0xB309: a notice says that the letter is sent, or why not.
 pub fn on_letter_sent(
     mut reader: MessageReader<LetterSendResponse>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut toasts: MessageWriter<ShowToast>,
     mut refusals: MessageWriter<Refusal>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for msg in reader.read() {
         match msg {
             LetterSendResponse::Sent => {
@@ -251,7 +253,7 @@ mod tests {
     fn the_page_asks_for_letters_it_does_not_have() {
         let (connection, _peer) = SilkroadConnection::loopback();
         let mut app = App::new();
-        app.init_resource::<ClientUiStrings>()
+        app.init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<SystemMessageLog>()
             .init_resource::<CommunityState>()
             .init_resource::<Letters>()

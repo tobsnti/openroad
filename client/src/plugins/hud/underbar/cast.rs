@@ -25,7 +25,7 @@ use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::skills::cast::CastRequest;
-use crate::plugins::textdata::ClientItemData;
+use crate::plugins::textdata::Tables;
 
 /// What the player is told when the #215 gate swallows an item-use.
 ///
@@ -137,12 +137,13 @@ fn unpack_type_id(word: u16) -> (u32, u32, u32, u32) {
 pub fn dispatch_item_use(
     mut requests: MessageReader<UseItemRequest>,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     config: Res<ClientConfig>,
     mut gate: ResMut<ItemUseGate>,
     out: NetOut,
     mut log: ResMut<SystemMessageLog>,
 ) {
+    let item_data = &tables.item_data;
     for request in requests.read() {
         let Ok(inventory) = inventories.single() else {
             warn!(

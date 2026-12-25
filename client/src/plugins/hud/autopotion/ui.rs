@@ -41,7 +41,7 @@ use crate::plugins::hud::autopotion::model::{
 };
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Shell geometry ---------------------------------------------------------
@@ -251,9 +251,10 @@ pub fn spawn_autopotion_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
         warn!("autopotion: no 2d camera to attach to");
         return;

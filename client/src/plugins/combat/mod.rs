@@ -704,7 +704,6 @@ fn on_object_action_update(
     net: Res<NetworkEntities>,
     player: Query<&NetworkId, With<Player>>,
     transforms: Query<&GlobalTransform>,
-    skill_data: Res<crate::plugins::textdata::ClientSkillData>,
     tables: Res<Tables>,
     mut vitals: Query<&mut EntityVitals>,
     mut player_vitals: ResMut<PlayerVitals>,
@@ -737,6 +736,7 @@ fn on_object_action_update(
     ),
     mut commands: Commands,
 ) {
+    let skill_data = &tables.skill_data;
     let skill_effects = &tables.skill_effects;
     let local_uid = player.single().ok().map(|id| id.0);
     let now = time.elapsed_secs_f64();
@@ -1603,7 +1603,6 @@ mod tests {
             .init_resource::<RunningSwings>()
             .init_resource::<crate::plugins::skills::cast::PredictedCasts>()
             .init_resource::<crate::plugins::skills::cast::PendingSwings>()
-            .init_resource::<crate::plugins::textdata::ClientSkillData>()
             .init_resource::<crate::plugins::textdata::Tables>()
             .add_message::<Appears>()
             .add_message::<ObjectActionUpdate>()

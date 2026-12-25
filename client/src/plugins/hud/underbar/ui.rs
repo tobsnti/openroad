@@ -37,7 +37,7 @@ use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::skills::cast::CastRequest;
 use crate::plugins::system_window::{spawn_system_window, SystemWindow};
-use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientSkillData};
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (resinfo/ifunderbar.txt, window space) ----------------
@@ -646,12 +646,13 @@ pub fn on_slot_drag_start(
     cells: Query<&UbSlotCell>,
     mut quickslots: ResMut<QuickSlots>,
     mut skill_drag: ResMut<SkillDrag>,
-    skill_data: Res<ClientSkillData>,
+    tables: Res<Tables>,
     ghosts: Query<Entity, With<DragGhost>>,
     cam_query: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let skill_data = &tables.skill_data;
     drag_start.propagate(false);
     if drag_start.button != PointerButton::Primary || skill_drag.skill.is_some() {
         return;
@@ -888,9 +889,10 @@ fn on_menu_button(
     popups: Query<Entity, With<menu_popup::MenuPopupRoot>>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(bar) = bars.single() else {
         warn!("underbar: no bar body for the menu popup");
         return;
@@ -911,9 +913,10 @@ fn on_option_button(
     window: Query<Entity, With<SystemWindow>>,
     cameras: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
-    ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if let Ok(open) = window.single() {
         commands.entity(open).despawn();
     } else if let Some(camera) = cameras.iter().next() {
@@ -930,15 +933,10 @@ fn on_option_button(
 pub fn underbar_needs_refresh(
     quickslots: Res<QuickSlots>,
     progress: Res<PlayerProgress>,
-    skill_data: Res<ClientSkillData>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     fresh: Query<(), Added<UnderbarRoot>>,
 ) -> bool {
-    quickslots.is_changed()
-        || progress.is_changed()
-        || skill_data.is_changed()
-        || item_data.is_changed()
-        || !fresh.is_empty()
+    quickslots.is_changed() || progress.is_changed() || tables.is_changed() || !fresh.is_empty()
 }
 
 /// Push [`QuickSlots`] + [`PlayerProgress`] into the bar: slot icons, the
@@ -947,9 +945,7 @@ pub fn underbar_needs_refresh(
 pub fn refresh_underbar(
     quickslots: Res<QuickSlots>,
     progress: Res<PlayerProgress>,
-    skill_data: Res<ClientSkillData>,
-    item_data: Res<ClientItemData>,
-    level_data: Res<ClientLevelData>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     cells: Query<(&UbSlotCell, &Children)>,
     special_cells: Query<&Children, With<UbSpecialSlotCell>>,
@@ -981,6 +977,9 @@ pub fn refresh_underbar(
         ),
     >,
 ) {
+    let item_data = &tables.item_data;
+    let level_data = &tables.level_data;
+    let skill_data = &tables.skill_data;
     let icon_of = |action: &SlotAction| match action {
         SlotAction::Skill { ref_id } => skill_data
             .get(&(*ref_id as i32))

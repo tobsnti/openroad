@@ -41,7 +41,7 @@ use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spaw
 use crate::plugins::hud::party::ui::PartyWindowRequest;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::party::{PartyCreateSetup, PartyRoster};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout (plate space, verbatim from ifsetpartymode.txt) -----------------
@@ -150,13 +150,14 @@ pub fn open_party_mode_modal(
 /// that ever changes.
 pub fn sync_party_mode_modal(
     state: Res<PartyModeState>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     cameras: Query<Entity, With<Camera2d>>,
     roots: Query<Entity, With<PartyModeRoot>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !state.is_changed() {
         return;
     }
