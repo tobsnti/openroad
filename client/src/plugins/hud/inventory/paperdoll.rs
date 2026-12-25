@@ -30,7 +30,7 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{Inventory, EQUIP_SLOT_COUNT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
-use crate::util::mesh::{mirrored, needs_winding_reversal};
+use crate::util::mesh::{camera_on_mirrored, mirrored, needs_winding_reversal};
 
 /// Render-target resolution (2x the ~102x300 UI slot, aspect preserved).
 pub const RT_W: u32 = 204;
@@ -304,7 +304,7 @@ pub fn aim_paperdoll_camera(
 
         // orbit pose: in front of the body (it faces -Z), rotated by yaw
         let offset = Quat::from_rotation_y(yaw.0) * Vec3::new(0.0, 0.0, -aim.distance);
-        *transform = Transform::from_translation(aim.focus + offset).looking_at(aim.focus, Vec3::Y);
+        *transform = camera_on_mirrored(aim.focus + offset, aim.focus);
     }
 }
 

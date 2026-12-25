@@ -36,6 +36,18 @@ pub fn mirrored(mut transform: Transform) -> Transform {
     transform
 }
 
+/// The pose of a camera that hangs off a [`mirrored`] body and looks at `focus`
+/// from `eye`, both in the body's space.
+///
+/// It mirrors back. In a mirrored view the front faces come out as back faces,
+/// so the renderer culls them and shows the far side of the body from within: a
+/// camera in front of the face showed the back of the head.
+pub fn camera_on_mirrored(eye: Vec3, focus: Vec3) -> Transform {
+    Transform::from_translation(eye)
+        .looking_at(focus, Vec3::Y)
+        .with_scale(Vec3::new(-1.0, 1.0, 1.0))
+}
+
 /// Reverses the winding order of a triangle-list index buffer in place by
 /// swapping the 2nd and 3rd vertex of every triangle. Used for the terrain
 /// `u32` index buffers; `.bms` meshes reverse their `u16` indices inline while
@@ -57,6 +69,21 @@ mod test {
         let plain = Transform::from_translation(Vec3::new(1.0, 2.0, 3.0));
         assert!(!needs_winding_reversal(&plain.to_matrix()));
         assert!(needs_winding_reversal(&mirrored(plain).to_matrix()));
+    }
+
+    /// The body faces -Z. A camera there looks at its face, and its view is not
+    /// mirrored.
+    #[test]
+    fn a_camera_on_a_mirrored_body_sees_its_front() {
+        let body = GlobalTransform::from(mirrored(Transform::from_xyz(3.0, 0.0, 5.0)));
+        let head = Vec3::new(0.0, 9.0, 0.0);
+        let camera = body.mul_transform(camera_on_mirrored(Vec3::new(0.0, 9.0, -20.0), head));
+        assert!(!needs_winding_reversal(&camera.to_matrix()));
+        assert!(camera
+            .translation()
+            .abs_diff_eq(Vec3::new(3.0, 9.0, -15.0), 1e-4));
+        assert!(camera.forward().abs_diff_eq(Vec3::Z, 1e-4));
+        assert!(camera.up().abs_diff_eq(Vec3::Y, 1e-4));
     }
 
     /// A unique monster's rarity scale must survive the mirror — assigning

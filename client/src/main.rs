@@ -22,6 +22,7 @@ use bevy_tweening::TweeningPlugin;
 mod app_start;
 mod assets;
 mod commands;
+mod error_handler;
 mod net;
 mod netcheck;
 mod plugins;
@@ -441,6 +442,7 @@ fn main() {
     let diagnostics = config.diagnostics_enabled();
 
     let mut app = App::new();
+    app.set_error_handler(error_handler::log_and_go_on);
     // read by the spawn path when it builds rim/sheen material variants
     // (`SroMaterialVariants`)
     let material_defaults = config.graphics.to_material_defaults();
