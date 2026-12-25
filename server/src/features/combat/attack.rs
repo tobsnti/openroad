@@ -32,11 +32,12 @@ use std::collections::{BTreeMap, HashMap};
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
     ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, PerEntityDamage, SkillEnd,
-    BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, LIFE_STATE_DEAD,
-    STATE_KIND_LIFE,
+    BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_SOURCE_BAD_STATUS, BARS_SOURCE_DAMAGE,
+    BODY_STATE_BERSERK, LIFE_STATE_DEAD, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
+use super::ailment;
 use super::damage::{self, Dice};
 use super::stance;
 use super::wear::{self, Hits};
@@ -655,75 +656,94 @@ fn hits(
     };
     let blow = part(skill);
     let imbue = boosts.imbue.or(imbue).filter(|_| skill.imbued > 0);
-    let imbue = imbue.map(|imbue| part(&damage::imbued(skill, imbue)));
+    let added = imbue.map(|imbue| part(&damage::imbued(skill, imbue)));
     let mut hp = monster.hp;
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
     let mut dice = dice.unwrap_or_default();
     let (hits, dealt) = damage::roll(
         &blow,
-        imbue.as_ref(),
+        added.as_ref(),
         skill,
         &mut hp,
         &mut dice,
         world.chance(),
     );
     fighter(world, uid).dice.insert(skill.cast.skill, dice);
-    let monster = world.monster_mut(target).expect("it was hit");
-    monster.hp = hp;
-    if dealt > 0 {
-        monster.hurt(uid, dealt);
-    }
-    if hp == 0 {
-        monster.walk = None;
-    }
+    world.monster_mut(target).expect("it was hit").hp = hp;
     let damage = DamageContent {
         instance_count: skill.hits,
         entities: vec![PerEntityDamage { target, hits }],
     };
+    if let Some(imbue) = imbue {
+        let struck = Hits::from(&damage).struck;
+        ailment::bring(world, uid, target, imbue.skill, struck);
+    }
     (damage, dealt)
 }
 
-/// Who has monster `uid` selected is told the HP it has after `source` changed
-/// it (0x3057). The original sends this only when the monster's HP, MP or state
-/// changed since the last one [V original server]; a monster here has only HP so
-/// far.
+/// Who has monster `uid` selected is told its HP and its states after `source`
+/// changed its HP or a state came or went (0x3057). Who sees it is told the
+/// states when they changed, and both when it dies in one (2 of 2) [V capture,
+/// peer vSRO].
 pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
-    let bars = EntityBarsUpdate {
+    let hp = world.monster(uid).map_or(0, |m| m.hp);
+    let (mask, changed) = ailment::news(world, uid);
+    let source = if changed {
+        source | BARS_SOURCE_BAD_STATUS
+    } else {
+        source
+    };
+    let bars = |flag| EntityBarsUpdate {
         unique_id: uid,
         source,
-        flag: BARS_FLAG_HP | BARS_FLAG_BAD_STATUS,
-        hp: Some(world.monster(uid).map_or(0, |m| m.hp)),
+        flag,
+        hp: (flag & BARS_FLAG_HP != 0).then_some(hp),
         mp: None,
         unknown16: None,
-        bad_status: Some(0),
+        bad_status: Some(mask),
         bad_status_levels: Vec::new(),
     };
+    let both = bars(BARS_FLAG_HP | BARS_FLAG_BAD_STATUS);
     let selecting = world.selecting(uid);
-    world.broadcast(&selecting, Packet::EntityBarsUpdate(bars));
+    world.broadcast(&selecting, Packet::EntityBarsUpdate(both.clone()));
+    let observers = world.observers(uid);
+    if changed {
+        let states = bars(BARS_FLAG_BAD_STATUS);
+        world.broadcast(&observers, Packet::EntityBarsUpdate(states));
+    } else if hp == 0 && mask != 0 {
+        world.broadcast(&observers, Packet::EntityBarsUpdate(both));
+    }
 }
 
-/// After `uid`'s hits `dealt` damage to `target`: `uid` is in a fight, who has
-/// the monster selected is told its HP ([`tell_hp`]), who sees it its death
-/// (0x30BF) if it died of them, the modules either way, and `uid` pays the MP of
-/// `skill` ([`casting::pay`]).
+/// After `uid`'s hits `dealt` damage to `target`: `uid` is in a fight, the
+/// damage is told ([`lost`]), and `uid` pays the MP of `skill`
+/// ([`casting::pay`]).
 fn landed(world: &mut World, uid: u32, target: u32, skill: &AttackSkill, dealt: u32) {
     stance::engage(world, uid);
-    let hp = world.monster(target).map_or(0, |m| m.hp);
     if dealt > 0 {
-        tell_hp(world, target, BARS_SOURCE_DAMAGE);
-    }
-    if dealt > 0 && hp == 0 {
-        let dead = EntityStateUpdate {
-            unique_id: target,
-            kind: STATE_KIND_LIFE,
-            value: LIFE_STATE_DEAD,
-            unk_u8_00: None,
-        };
-        let observers = world.observers(target);
-        world.broadcast(&observers, Packet::EntityStateUpdate(dead));
-        world.killed(uid, target);
-    } else if dealt > 0 {
-        world.hurt(uid, target, dealt);
+        lost(world, uid, target, dealt, BARS_SOURCE_DAMAGE);
     }
     casting::pay(world, uid, &skill.cast);
+}
+
+/// Monster `uid` lost `damage` by `source`, which counts for the character
+/// `by`: who has the monster selected is told its HP ([`tell_hp`]), who sees it
+/// its death (0x30BF) if it died of it, and the modules either way.
+pub(super) fn lost(world: &mut World, by: u32, uid: u32, damage: u32, source: u16) {
+    tell_hp(world, uid, source);
+    let monster = world.monster_mut(uid).expect("it is there to lose HP");
+    monster.hurt(by, damage);
+    if monster.hp > 0 {
+        return world.hurt(by, uid, damage);
+    }
+    monster.walk = None;
+    let dead = EntityStateUpdate {
+        unique_id: uid,
+        kind: STATE_KIND_LIFE,
+        value: LIFE_STATE_DEAD,
+        unk_u8_00: None,
+    };
+    let observers = world.observers(uid);
+    world.broadcast(&observers, Packet::EntityStateUpdate(dead));
+    world.killed(by, uid);
 }

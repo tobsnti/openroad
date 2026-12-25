@@ -352,6 +352,7 @@ packets! {
     // Vitals / points / stats (player mini-info HUD).
     0x3056 => ReceiveExperience { s2c },
     0x3057 => EntityBarsUpdate { s2c },
+    0x3058 => AilmentDamage { s2c },
     0x304E => CharacterPointsUpdate { s2c },
     0x303D => CharacterStatsUpdate { s2c },
 

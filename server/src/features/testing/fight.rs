@@ -110,6 +110,39 @@ pub(crate) fn against(refdata: RefData, hero: Character) -> (World, SessionId, u
     (world, cast[0].0, cast[0].1, monster)
 }
 
+/// The number a skill row has for the parameter `key`: its letters. A number
+/// stays what it is.
+fn number(word: &str) -> String {
+    let letters = |key: &str| key.bytes().fold(0, |n, b| n << 8 | i64::from(b));
+    let number = word.parse().unwrap_or_else(|_| letters(word));
+    number.to_string()
+}
+
+/// Puts the skill rows `skills` into `refdata`, for any weapon; their ids. A row
+/// has these columns of the user's: id, GroupID, level, Activity, casting time,
+/// duration, reuse, Action_Overlap, MP and the parameters.
+pub(crate) fn learn(refdata: &mut RefData, skills: &str) -> Vec<u32> {
+    let mut ids = Vec::new();
+    for line in skills.lines() {
+        let words: Vec<String> = line.split(' ').map(number).collect();
+        let columns = [1, 2, 7, 8, 12, 13, 14, 18, 53].into_iter().chain(69..);
+        let any_weapon = [(50, "255"), (51, "255"), (68, "3")];
+        let values = columns.zip(words.iter().map(String::as_str));
+        let values: Vec<_> = values.chain(any_weapon).collect();
+        refdata.add_skills(&row(119, &values)).unwrap();
+        ids.push(words[0].parse().unwrap());
+    }
+    ids
+}
+
+/// The cast of `skill`, a buff, on oneself.
+pub(crate) fn cast(skill: u32) -> ObjectActionRequest {
+    ObjectActionRequest::Execute(ActionCommand::CastSkill {
+        ref_skill_id: skill,
+        target: ActionTarget::None,
+    })
+}
+
 /// The basic attack on `target`.
 pub(crate) fn attack(target: u32) -> ObjectActionRequest {
     let target = ActionTarget::Entity { unique_id: target };

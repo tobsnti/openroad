@@ -46,9 +46,11 @@ pub struct Boosts {
 }
 
 /// The attack an imbue adds to the hits of its caster (`'att'`): its share in
-/// percent and what it adds to the least and the most magical attack.
+/// percent and what it adds to the least and the most magical attack. The states
+/// its hits may bring stand in the row of its `skill`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Imbue {
+    pub skill: u32,
     pub percent: u16,
     pub adds: (f32, f32),
 }
@@ -101,6 +103,7 @@ impl Boosts {
         }
         let percent = row.attack_percent().filter(|_| row.activity() == 1);
         boosts.imbue = percent.map(|percent| Imbue {
+            skill: row.id(),
             percent: u16::try_from(percent).unwrap_or(0),
             adds: (arg("att", 2) as f32, arg("att", 3) as f32),
         });

@@ -10,7 +10,8 @@
 //! per-digit vertical offset baked in, so adjacent native-size layout matches
 //! the original look. Color sets, pixel-verified: neutral = white = the local
 //! player's own damage, `_enemy` = red = damage received from monsters,
-//! `_player` = gray = other players' damage.
+//! `_player` = gray = other players' damage. What an ailment takes is the
+//! neutral set in a colour of its own ([`tint`]).
 
 use bevy::prelude::*;
 use bevy::ui::{UiTransform, Val2};
@@ -136,9 +137,18 @@ fn digits_of(amount: u32, blocked: bool) -> Vec<usize> {
 
 fn set_index(set: HitcountSet) -> usize {
     match set {
-        HitcountSet::Dealt => 0,
+        HitcountSet::Dealt | HitcountSet::Ailment => 0,
         HitcountSet::Received => 1,
         HitcountSet::Other => 2,
+    }
+}
+
+/// The colour over a set's digits: the original draws what an ailment takes off
+/// a monster in this orange [F OpenVSRO, e404152d5].
+fn tint(set: HitcountSet) -> Color {
+    match set {
+        HitcountSet::Ailment => Color::srgb_u8(0xFF, 0x71, 0x3A),
+        _ => Color::WHITE,
     }
 }
 
@@ -326,7 +336,7 @@ pub fn update_hitcounts(
                 match digits.get(i) {
                     Some(&d) => {
                         image.image = assets.digits[set][d].clone();
-                        image.color = Color::WHITE;
+                        image.color = tint(popup.set);
                         node.display = Display::Flex;
                     }
                     None => node.display = Display::None,
@@ -439,7 +449,7 @@ pub fn update_hitcounts(
         let alpha = ((1.0 - t) / (1.0 - FADE_START)).min(1.0);
         for child in children.iter_descendants(entity) {
             if let Ok((mut image, _)) = glyphs.get_mut(child) {
-                image.color = Color::WHITE.with_alpha(alpha);
+                image.color.set_alpha(alpha);
             }
         }
         if *visibility != Visibility::Inherited {
