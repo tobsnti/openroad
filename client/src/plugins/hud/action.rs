@@ -16,7 +16,7 @@
 //!    mis-fire. The identity of a slot is the pair `(group, index)`.
 //! 2. **The layout carries no content at all**: all 52 slots have `Text=""`,
 //!    `HelpString=""` and `DDJ=""`. The content lives in
-//!    `textdata/actionwnddata.txt` ([`ClientActionCommands`]), which binds
+//!    `textdata/actionwnddata.txt` ([`Tables::action_commands`]), which binds
 //!    `(group, index)` → icon + textuisystem key, and that table is *newer* than
 //!    the layout: it assigns 1012/1014-1017 and the COS charm 5000 to slot
 //!    indices whose `CommandID=` in `ifaction.txt` is still the bare index
@@ -57,7 +57,7 @@ use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_ACTION_PANEL;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{ClientActionCommands, ClientUiStrings};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// The page extent the four sub-frames tile: `0,240,364,117` is the last row,
 /// so the page is 364 x (240+117) = 364x357.
@@ -230,10 +230,11 @@ pub fn spawn_action_window(
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     ui_strings: Res<ClientUiStrings>,
-    actions: Res<ClientActionCommands>,
+    tables: Res<Tables>,
     cameras: Query<Entity, With<Camera2d>>,
     mut state: ResMut<ActionWindowState>,
 ) {
+    let actions = &tables.action_commands;
     let Ok(camera) = cameras.single() else {
         warn!("action window: no 2d camera to attach to");
         return;

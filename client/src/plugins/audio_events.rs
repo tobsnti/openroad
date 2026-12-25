@@ -32,11 +32,10 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::assets::textdata::effectsound::{EffectSound, SoundAddress};
-use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::{AudioOptions, GameOptions};
-use crate::plugins::textdata::{ClientEffectSounds, ClientItemData};
+use crate::plugins::textdata::{ClientEffectSounds, ClientItemData, Tables};
 
 use packets::agent::prelude::{EntityEquip, EntityLevelUp, ItemRepairResponse};
 
@@ -80,7 +79,6 @@ pub const INTRO_FALLBACK_SOUNDS: [(&str, &str, &str); 4] = [
     ("UI", "SND_ERROR", "prim/snd/ui/error.wav"),
 ];
 
-/// `UI / SND_ERROR` -> `ui\Error.wav` (80).
 /// `UI / SND_WINDOW_OPEN` -> `ui\uiwinopen.wav`, volume 80. From the table the
 /// client actually loads (`textdata.rs:805` ->
 /// `server_dep/silkroad/textdata/effectsound.txt:54`), whose description column
@@ -95,7 +93,6 @@ const WINDOW_OPEN: (&str, &str) = ("UI", "SND_WINDOW_OPEN");
 /// (`docs/re/ui/ui-motion-and-sound.md` §1.4) — which is why this is hooked
 /// once on the shared shell and not per window.
 const WINDOW_CLOSE: (&str, &str) = ("UI", "SND_WINDOW_CLOSE");
-const ERROR: (&str, &str) = ("UI", "SND_ERROR");
 /// `UI / SND_LEVUP` -> `ui\itlevelup.wav` (80).
 const LEVUP: (&str, &str) = ("UI", "SND_LEVUP");
 /// `UI / SND_REPAIR` -> `ui\itRepair_a|b|c.wav` (80).
@@ -141,7 +138,6 @@ impl Plugin for AudioEventsPlugin {
                 // It needs no HUD resource, so it is safe wherever the plugin
                 // itself is built.
                 play_window_sounds,
-                play_error_sound.run_if(resource_exists::<Messages<ShowToast>>),
                 play_level_up_sound.run_if(resource_exists::<Messages<EntityLevelUp>>),
                 play_repair_sound.run_if(resource_exists::<Messages<ItemRepairResponse>>),
                 play_equip_sound.run_if(resource_exists::<Messages<EntityEquip>>),
@@ -260,10 +256,11 @@ fn play_window_sounds(
     opened: Query<(), Added<crate::plugins::hud::game_window::WindowAnchor>>,
     mut closed: RemovedComponents<crate::plugins::hud::game_window::WindowAnchor>,
     options: Res<GameOptions>,
-    sounds: Option<Res<ClientEffectSounds>>,
+    tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let sounds = tables.as_deref().map(|t| &t.effect_sounds);
     let Some(sounds) = sounds else {
         closed.clear();
         return;
@@ -272,7 +269,7 @@ fn play_window_sounds(
         play(
             &mut commands,
             &asset_server,
-            sounds.as_ref(),
+            sounds,
             &options.audio,
             &address(WINDOW_OPEN),
         );
@@ -281,39 +278,10 @@ fn play_window_sounds(
         play(
             &mut commands,
             &asset_server,
-            sounds.as_ref(),
+            sounds,
             &options.audio,
             &address(WINDOW_CLOSE),
         );
-    }
-}
-
-/// `SND_ERROR` on the warning toast — our error/warning path
-/// (`hud::toast::ShowToast` with [`ToastKind::Warning`], the `GDR_WARNING_WND`
-/// instance id 35). Quest-update and notice toasts stay silent: the original's
-/// `snd_error` call sites are error sites, and giving every banner a sound would
-/// be an invention.
-fn play_error_sound(
-    mut reader: MessageReader<ShowToast>,
-    options: Res<GameOptions>,
-    sounds: Option<Res<ClientEffectSounds>>,
-    asset_server: Res<AssetServer>,
-    mut commands: Commands,
-) {
-    let Some(sounds) = sounds else {
-        reader.clear();
-        return;
-    };
-    for toast in reader.read() {
-        if toast.kind == ToastKind::Warning {
-            play(
-                &mut commands,
-                &asset_server,
-                sounds.as_ref(),
-                &options.audio,
-                &address(ERROR),
-            );
-        }
     }
 }
 
@@ -333,10 +301,11 @@ fn play_level_up_sound(
     net: Res<NetworkEntities>,
     players: Query<(), With<Player>>,
     options: Res<GameOptions>,
-    sounds: Option<Res<ClientEffectSounds>>,
+    tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let sounds = tables.as_deref().map(|t| &t.effect_sounds);
     let Some(sounds) = sounds else {
         reader.clear();
         return;
@@ -346,16 +315,10 @@ fn play_level_up_sound(
         if !is_local {
             continue;
         }
-        let Some(addr) = levup_address(sounds.as_ref()) else {
+        let Some(addr) = levup_address(sounds) else {
             continue;
         };
-        play(
-            &mut commands,
-            &asset_server,
-            sounds.as_ref(),
-            &options.audio,
-            &addr,
-        );
+        play(&mut commands, &asset_server, sounds, &options.audio, &addr);
     }
 }
 
@@ -365,10 +328,11 @@ fn play_level_up_sound(
 fn play_repair_sound(
     mut reader: MessageReader<ItemRepairResponse>,
     options: Res<GameOptions>,
-    sounds: Option<Res<ClientEffectSounds>>,
+    tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let sounds = tables.as_deref().map(|t| &t.effect_sounds);
     let Some(sounds) = sounds else {
         reader.clear();
         return;
@@ -378,7 +342,7 @@ fn play_repair_sound(
             play(
                 &mut commands,
                 &asset_server,
-                sounds.as_ref(),
+                sounds,
                 &options.audio,
                 &address(REPAIR),
             );
@@ -432,10 +396,11 @@ fn play_equip_sound(
     players: Query<(), With<Player>>,
     items: Option<Res<ClientItemData>>,
     options: Res<GameOptions>,
-    sounds: Option<Res<ClientEffectSounds>>,
+    tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let sounds = tables.as_deref().map(|t| &t.effect_sounds);
     let (Some(sounds), Some(items)) = (sounds, items) else {
         reader.clear();
         return;
@@ -455,7 +420,7 @@ fn play_equip_sound(
         play(
             &mut commands,
             &asset_server,
-            sounds.as_ref(),
+            sounds,
             &options.audio,
             &address(EQUIP).with_events([Some(event1), None, None]),
         );

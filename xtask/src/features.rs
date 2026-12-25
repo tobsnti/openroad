@@ -1,12 +1,13 @@
 //! The feature check (ADR 0016, decision 2): a module under
 //! `server/src/features` uses another only through that one's `api`, the uses
 //! do not go round in a circle, and those outside the [`FOUNDATION`] only become
-//! fewer.
+//! fewer, its own among them too.
 //!
 //! The files are read as tokens: a comment or a string is no use, and a path is
 //! one wherever it stands, in a macro too. What is under `#[cfg(test)]` is left
 //! out, with the files of such a module.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -14,11 +15,15 @@ use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 /// What every feature may use. ADR 0016 names these, and only a decision there
 /// changes them.
-const FOUNDATION: [&str; 4] = ["combat", "inventory", "movement", "travel"];
+const FOUNDATION: [&str; 5] = ["combat", "inventory", "movement", "progress", "travel"];
 
 /// How many uses there are outside the [`FOUNDATION`]. Who needs a new one takes
 /// a hook of the registrar or a type of the core instead.
-pub const OTHER_USES: usize = 5;
+pub const OTHER_USES: usize = 4;
+
+/// How many of the [`OTHER_USES`] are the foundation's own. All of these are to
+/// go: what everyone uses should not need a feature that few use.
+pub const ITS_OWN: usize = 2;
 
 pub struct Report {
     pub problems: Vec<String>,
@@ -51,8 +56,13 @@ struct Found {
 }
 
 /// Checks the features that `features/mod.rs` names. `read` gives a file under
-/// `server/src`, if there is one; `other_uses` is [`OTHER_USES`].
-pub fn check(read: impl Fn(&Path) -> Option<String>, other_uses: usize) -> Result<Report, String> {
+/// `server/src`, if there is one; `other_uses` is [`OTHER_USES`] and `its_own`
+/// is [`ITS_OWN`].
+pub fn check(
+    read: impl Fn(&Path) -> Option<String>,
+    other_uses: usize,
+    its_own: usize,
+) -> Result<Report, String> {
     let mut found = Found::default();
     let mut modules = vec![vec!["features".to_owned()]];
     while let Some(module) = modules.pop() {
@@ -75,16 +85,23 @@ pub fn check(read: impl Fn(&Path) -> Option<String>, other_uses: usize) -> Resul
     }
     let mut problems = std::mem::take(&mut found.problems);
     problems.extend(circles(&found.uses));
-    let others = outside_the_foundation(&found.uses);
-    match others.len() {
-        n if n > other_uses => problems.push(format!(
-            "{n} uses outside the foundation, {other_uses} allowed: {}",
-            others.join(", ")
-        )),
-        n if n < other_uses => problems.push(format!(
-            "{n} uses outside the foundation: lower OTHER_USES from {other_uses} to that"
-        )),
-        _ => {}
+    let others = outside_the_foundation(&found.uses, |_| true);
+    let own = outside_the_foundation(&found.uses, |from| FOUNDATION.contains(&from));
+    for (uses, by, name, allowed) in [
+        (&others, "", "OTHER_USES", other_uses),
+        (&own, " by the foundation", "ITS_OWN", its_own),
+    ] {
+        let n = uses.len();
+        match n.cmp(&allowed) {
+            Ordering::Greater => problems.push(format!(
+                "{n} uses outside the foundation{by}, {allowed} allowed: {}",
+                uses.join(", ")
+            )),
+            Ordering::Less => problems.push(format!(
+                "{n} uses outside the foundation{by}: lower {name} from {allowed} to that"
+            )),
+            Ordering::Equal => {}
+        }
     }
     Ok(Report {
         problems,
@@ -227,10 +244,14 @@ fn rest_of_item(tokens: &[TokenTree]) -> usize {
     end.map_or(tokens.len(), |end| end + 1)
 }
 
-fn outside_the_foundation(uses: &BTreeMap<(String, String), String>) -> Vec<String> {
+/// The uses outside the [`FOUNDATION`] of the features that are `whose`.
+fn outside_the_foundation(
+    uses: &BTreeMap<(String, String), String>,
+    whose: impl Fn(&str) -> bool,
+) -> Vec<String> {
     let others = uses
         .iter()
-        .filter(|((_, to), _)| !FOUNDATION.contains(&&to[..]));
+        .filter(|((from, to), _)| whose(from) && !FOUNDATION.contains(&&to[..]));
     let told = others.map(|((from, to), place)| format!("{from} -> {to} ({place})"));
     told.collect()
 }
@@ -291,7 +312,7 @@ mod tests {
             "features/shop/mod.rs" => Some(shop.to_owned()),
             _ => None,
         };
-        check(read, other_uses).unwrap().problems
+        check(read, other_uses, 0).unwrap().problems
     }
 
     #[test]
@@ -351,5 +372,26 @@ mod tests {
         assert_eq!(problems("", shop, 0), [more]);
         let fewer = "1 uses outside the foundation: lower OTHER_USES from 2 to that";
         assert_eq!(problems("", shop, 2), [fewer]);
+    }
+
+    /// A use that `combat` has of `shop` is told besides the count of all: who
+    /// takes one away elsewhere has no room for it.
+    #[test]
+    fn the_foundation_uses_fewer_and_fewer_features_outside_it() {
+        let read = |path: &Path| match path.to_str()? {
+            "features/mod.rs" => Some("mod combat; mod progress; mod shop;".to_owned()),
+            "features/combat.rs" => {
+                Some("use crate::features::{progress::api, shop::api};".to_owned())
+            }
+            "features/progress.rs" | "features/shop.rs" => Some(String::new()),
+            _ => None,
+        };
+        let told = |its_own| check(read, 1, its_own).unwrap().problems;
+        assert_eq!(told(1), [""; 0]);
+        let more = "1 uses outside the foundation by the foundation, 0 allowed: \
+                    combat -> shop (features/combat.rs:1)";
+        assert_eq!(told(0), [more]);
+        let fewer = "1 uses outside the foundation by the foundation: lower ITS_OWN from 2 to that";
+        assert_eq!(told(2), [fewer]);
     }
 }

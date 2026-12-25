@@ -7,7 +7,7 @@ use crate::features::combat::api::kill;
 use crate::features::testing::fight::over;
 use crate::features::testing::gold::add_piles;
 use crate::features::testing::{found_party, row, teleport};
-use crate::refdata::RefData;
+use crate::refdata::{RefData, PARTY};
 use crate::world::{SessionId, World};
 
 const PREY: u32 = 1933;
@@ -99,6 +99,28 @@ fn a_party_that_does_not_share_gives_each_3_percent_for_each_other_member() {
     let gained = dies(&mut world, cast, prey, &[(0, 50), (2, 50)]);
     let own = Some((536, 536));
     assert_eq!(gained, [own, None, own, None, None]);
+}
+
+/// A party monster gives 7.5 times the EXP: 7597 to Hero and (5379, 12551) to
+/// Low. Its level 7 is the mean of the two; with Rin the mean is 8, and it gives
+/// half. Who does not share goes by its own level.
+#[test]
+fn a_party_monster_gives_more_but_half_below_the_mean_level() {
+    let gained = |setup, others: &[usize], damage: &[(usize, u32)]| {
+        let (mut world, cast, prey) = hunt(setup, others);
+        let monster = world.monster_mut(prey).unwrap();
+        monster.data = monster.data.of_rarity(PARTY);
+        dies(&mut world, cast, prey, damage)
+    };
+    let two = gained(1, &[3], &[(0, 1000)]);
+    let whole = (Some((5969, 5969)), Some((1690, 3944)));
+    assert_eq!(two, [whole.0, None, None, whole.1, None]);
+    let three = gained(1, &[2, 3], &[(0, 1000)]);
+    let half = (Some((1899, 1899)), Some((537, 1255)));
+    assert_eq!(three, [half.0, None, half.0, half.1, None]);
+    let each = gained(0, &[3], &[(0, 500), (3, 500)]);
+    let own = (Some((1955, 1955)), Some((2769, 6463)));
+    assert_eq!(each, [own.0, None, None, own.1, None]);
 }
 
 /// Hero does 30, Rin 25, and Far strikes last and does 45. The gold is Hero's,

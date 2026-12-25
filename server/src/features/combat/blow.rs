@@ -15,7 +15,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::attack::{seeing_both, SWING_WORD};
-use super::damage::{self, Dice, Guard};
+use super::damage::{self, Dice};
 use super::wear::{self, Hits};
 use super::{death, penalty, stance};
 use crate::features::movement::api::{dismount, rise, tell_mount_hp};
@@ -124,7 +124,8 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
     let (guard, mut hp) = match world.mount(target) {
         Some(mount) => {
             let row = world.refdata().mount(mount.ref_id);
-            (Guard::from(row.expect("a mount has its row")), mount.hp)
+            let row = row.expect("a mount has its row");
+            (damage::monster_guard(&row, &skill), mount.hp)
         }
         None => {
             let boosts = world.boosts(target);
@@ -135,7 +136,8 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
     let mut dice = dice.copied().unwrap_or_default();
-    let (hits, dealt) = damage::roll(&hitter, &guard, &skill, &mut hp, &mut dice, world.chance());
+    let blow = (hitter, guard);
+    let (hits, dealt) = damage::roll(&blow, None, &skill, &mut hp, &mut dice, world.chance());
     let all = &mut world.state_mut::<Blows>().dice;
     all.entry(by).or_default().insert(skill.cast.skill, dice);
     match world.mount_mut(target) {

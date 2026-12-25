@@ -26,8 +26,9 @@ The most common hidden core change is a new occupation byte or a new invitation.
      `server/data/original_fehler.toml`, read at the start.
 2. **Edges.** A feature uses another only through that feature's `api` module, and
    the uses do not go round in a circle. The foundation is `combat`, `inventory`,
-   `movement` and `travel`: every feature may use these. Uses of any other feature
-   are counted, and their number only goes down. Everything else goes through
+   `movement`, `progress` and `travel`: every feature may use these. Uses of any
+   other feature are counted, and their number only goes down; so does that of the
+   foundation's own among them. Everything else goes through
    extension points. `cargo xtask features` checks all of it for the server. Only a
    decision of the project lead, recorded here, changes the foundation.
 3. **Extension points in the core** (each has at least two users today):
@@ -83,3 +84,14 @@ commit cebae47e):
 What the switches were for is that features stay apart. The count of the six does that,
 in a check that runs anyway. The number of all edges would not: one ordinary feature,
 sitting and walking, brought five, all to the foundation.
+
+## Change 2026-12-25
+
+`progress` joins the foundation. Kills, quests, items and the academy all give
+experience, and they do it through one function, `progress::api::grant_exp`. A hook of
+the core for experience alone would be more code for the same.
+
+What everyone uses should not need a feature that few use. `cargo xtask features` lets
+the number of such uses only go down. There were three; progress -> party went the same
+day, since `party` now registers who gains by a kill (`Registrar::gainers`). Left are
+combat -> buff and travel -> berserk.

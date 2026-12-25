@@ -34,7 +34,7 @@ use crate::plugins::hud::minimap::MinimapDungeonContext;
 use crate::plugins::map::terrain::REGION_SIZE;
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::ClientZoneSounds;
+use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::SceneState;
 
@@ -103,7 +103,7 @@ fn sector_local(sro: Vec3) -> (f32, f32) {
 /// The region id gate keeps this to one table lookup per sector crossing;
 /// everything else is the pure [`zone_bgm_action`].
 pub fn update_zone_bgm(
-    zone_sounds: Res<ClientZoneSounds>,
+    tables: Res<Tables>,
     origin: Res<WorldOrigin>,
     options: Res<GameOptions>,
     asset_server: Res<AssetServer>,
@@ -113,6 +113,7 @@ pub fn update_zone_bgm(
     mut state: ResMut<ZoneBgmState>,
     mut commands: Commands,
 ) {
+    let zone_sounds = &tables.zone_sounds;
     // In a dungeon the region id comes from the dungeon context and every
     // claim in the table is `ALL`, so there is no in-sector position to apply.
     let located = match &dungeon {

@@ -14,9 +14,10 @@ The folder's files are private. What another module may use is named in `api.rs`
 are no feature use nothing of a feature.
 
 One feature uses another only through that one's `api`, and the uses do not go round in a
-circle. Every feature may use `combat`, `inventory`, `movement` and `travel`; the uses of
-any other feature only become fewer. `make features` checks all of it. Where a feature may
-not use another, a hook of the registrar or a type of the core takes the place of the use.
+circle. Every feature may use `combat`, `inventory`, `movement`, `progress` and `travel`;
+the uses of any other feature only become fewer. `make features` checks all of it. Where a
+feature may not use another, a hook of the registrar or a type of the core takes the place
+of the use.
 
 ## How a module registers its handlers
 
@@ -292,7 +293,9 @@ Who hunts together counts as one there. The party says who that is, with
 `world.hunters(uid)` gives the unique ids of the characters in the game that hunt together with
 `uid`, itself among them, and only its own where it hunts alone. Who shares what it picks up is
 asked in the same way: `r.sharers(sharers)` and `world.sharers(uid)`
-(`server/src/features/loot/pickup.rs`).
+(`server/src/features/loot/pickup.rs`). So is who gains EXP by a monster's death, each with a
+factor: `r.gainers(gainers)` and `world.gainers(uid, killer)`
+(`server/src/features/progress/kill.rs`).
 
 ## How others see a character
 

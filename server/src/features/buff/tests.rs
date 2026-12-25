@@ -5,8 +5,8 @@ use bytes::Bytes;
 use packets::agent::character_data::ActiveBuff;
 use packets::agent::prelude::{
     ActionCommand, ActionKind, ActionTarget, BuffAdd, BuffRemove, CharacterStatsUpdate,
-    EntityBarsUpdate, EntitySpeedUpdate, HitEffect, MovementRequest, ObjectActionRequest,
-    ObjectActionResponse, ObjectActionUpdate, SkillEnd, BARS_FLAG_MP,
+    DamageContent, EntityBarsUpdate, EntitySpeedUpdate, HitEffect, MovementRequest,
+    ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, SkillEnd, BARS_FLAG_MP,
 };
 use packets::Packet;
 
@@ -27,8 +27,8 @@ use crate::world::{Event, Reason, SessionId, World};
 /// SKILL_CH_FIRE_GIGONGTA_A_01 and _A_07 and SKILL_CH_COLD_GIGONGTA_A_01; the
 /// protections SKILL_CH_COLD_GANGGI_A_01 and SKILL_CH_FIRE_GANGGI_A_01, which
 /// run for 21 days; SKILL_CH_SPEAR_SPIN_A_01 and SKILL_EU_ROG_DAGGERA_SPEED_A_01,
-/// which run for 15 s; and SKILL_EU_WARLOCK_SOULA_RETURN_A_01, with a parameter
-/// that is not known here (`'dmgr'`).
+/// which run for 15 s; SKILL_EU_WARLOCK_SOULA_RETURN_A_01, with a parameter
+/// that is not known here (`'dmgr'`); and an attack, SKILL_CH_SWORD_SMASH_A_01.
 const SKILLS: &str = "\
     124 271 1 1 0 0 5000 1 52 dura 5000 att 8 100 16 26 100 bu 30 25 1 getv 1296122196\n\
     1375 271 7 1 0 0 5000 1 132 dura 5000 att 8 100 40 66 100 bu 54 25 13 getv 1296122196\n\
@@ -37,7 +37,8 @@ const SKILLS: &str = "\
     133 280 1 2 1000 1000 5000 3 137 cbuf dura -1875767296 dura 1814400000 defp 0 6 0\n\
     44 199 1 2 0 0 60000 335544401 20 dura 15000 defp 0 37 0\n\
     9834 628 1 1 0 0 120000 78 30 dura 15000 hst2 48\n\
-    11110 711 1 2 0 1166 120000 91 230 dura 45000 dmgr 35 30 30 150 reqi 6 10";
+    11110 711 1 2 0 1166 120000 91 230 dura 45000 dmgr 35 30 30 150 reqi 6 10\n\
+    3 3 1 2 411 1022 3000 33554432 19 att 5 143 15 18 143";
 
 /// The number a skill row has for the parameter `key`: its letters. A number
 /// stays what it is.
@@ -403,14 +404,72 @@ fn a_buff_makes_its_caster_faster_until_it_ends() {
 /// as much (`'dru' 9900`), and it blocks every bite (`'br' 15 100`).
 #[test]
 fn a_buff_counts_in_its_casters_fights() {
-    let plain = fight(false);
+    let plain = fight(None);
     assert!(plain.x > 909.0);
     assert!(!plain.bites.is_empty() && !plain.bites.contains(&0));
     let most = *plain.hits.iter().max().unwrap();
-    let buffed = fight(true);
+    let buff = "9 9 1 1 0 0 0 0 1 dura 60000 ru 100 dru 9900 0 br 15 100";
+    let buffed = fight(Some(buff));
     assert_eq!(buffed.x, 909.0);
     assert!(!buffed.hits.is_empty() && buffed.hits.iter().all(|hit| *hit > most));
     assert!(!buffed.bites.is_empty() && buffed.bites.iter().all(|bite| *bite == 0));
+}
+
+/// Each hit carries the imbue that runs, and none does once that has ended. This
+/// made-up one adds over 200 to a hit, which takes 20 at most without it.
+#[test]
+fn a_hit_carries_the_imbue_that_runs() {
+    let imbue = "9 9 1 1 0 0 0 0 1 dura 5000 att 8 100 1000 1000 100";
+    let hits = fight(Some(imbue)).hits;
+    let carried = hits.iter().take_while(|hit| **hit > 200).count();
+    assert!((2..hits.len()).contains(&carried), "{hits:?}");
+    assert!(hits[carried..].iter().all(|hit| *hit <= 20), "{hits:?}");
+}
+
+/// A cast lands under the imbue it began under, even if its caster ends that
+/// meanwhile [F OpenVSRO, e404152d5].
+#[test]
+fn a_cast_keeps_the_imbue_it_began_under() {
+    let smash = |imbued: bool| {
+        let (mut world, [a, _], hero, tiger) = versed(239);
+        if imbued {
+            run_buff(&mut world, a, 124);
+        }
+        let smash = ActionCommand::CastSkill {
+            ref_skill_id: 3,
+            target: ActionTarget::Entity { unique_id: tiger },
+        };
+        send(&mut world, a, ObjectActionRequest::Execute(smash));
+        steps(&mut world, 2);
+        if imbued {
+            let end = ActionCommand::CancelBuff {
+                ref_skill_id: 124,
+                target: ActionTarget::None,
+            };
+            send(&mut world, a, ObjectActionRequest::Execute(end));
+        }
+        assert_eq!(world.boosts(hero).imbue, None);
+        let sent = over(&mut world, a, 20).into_iter();
+        let mut dealt = sent.filter_map(|(_, packet)| match packet {
+            Packet::SkillEnd(SkillEnd::Success {
+                kind: ActionKind::Attack { damage },
+                ..
+            }) => damage,
+            _ => None,
+        });
+        amounts(&dealt.next().unwrap())[0]
+    };
+    assert!(smash(true) > smash(false));
+}
+
+/// What each hit of `damage` on its first target takes, 0 for a blocked one.
+fn amounts(damage: &DamageContent) -> Vec<u32> {
+    let hits = damage.entities[0].hits.iter();
+    let amount = |effect| match effect {
+        HitEffect::Damage { value, .. } => value.amount,
+        _ => 0,
+    };
+    hits.map(|hit| amount(hit.effect)).collect()
 }
 
 /// Where the hero stands after 10 s of a fight that it began 70 units away from
@@ -421,16 +480,15 @@ struct Fight {
     bites: Vec<u32>,
 }
 
-fn fight(buffed: bool) -> Fight {
+fn fight(buff: Option<&str>) -> Fight {
     let mut refdata = lair(MANGNYANG, "0");
-    let buff = "9 9 1 1 0 0 0 0 1 dura 60000 ru 100 dru 9900 0 br 15 100";
     let hero = Character {
-        skills: learn(&mut refdata, buff),
+        skills: learn(&mut refdata, buff.unwrap_or_default()),
         ..character("Hero", 909.0, 1419.0)
     };
     let (mut world, session, hero, mob) = against(refdata, hero);
     world.monster_mut(mob).unwrap().hp = 1_000_000;
-    if buffed {
+    if buff.is_some() {
         send(&mut world, session, cast(9));
     }
     send(&mut world, session, attack(mob));
@@ -446,16 +504,12 @@ fn fight(buffed: bool) -> Fight {
         else {
             continue;
         };
-        let amounts = dealt.entities[0].hits.iter().map(|hit| match hit.effect {
-            HitEffect::Damage { value, .. } => value.amount,
-            _ => 0,
-        });
         let by = if source == hero {
             &mut hits
         } else {
             &mut bites
         };
-        by.extend(amounts);
+        by.extend(amounts(&dealt));
     }
     let x = world.player(hero).unwrap().character.position.x;
     Fight { x, hits, bites }

@@ -28,6 +28,7 @@ use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{NetworkEntities, RemoteEntity, RemoteMovement};
 use crate::plugins::skills::cast::{PendingHit, PendingHits, SkillSwing, SkillSwingStarted};
 use crate::plugins::skills::status::{Frozen, Stunned};
+use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::world_scene::SpawnPoints;
 use crate::scenes::{in_playable_world, SceneState};
@@ -1730,14 +1731,15 @@ fn play_skill_swings(
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
     transforms: Query<&GlobalTransform>,
     // Grouped to stay under Bevy's 16-parameter limit.
-    (mut popups, mut pending, mut started, skill_effects): (
+    (mut popups, mut pending, mut started, tables): (
         MessageWriter<DamagePopup>,
         ResMut<PendingHits>,
         MessageWriter<SkillSwingStarted>,
-        Res<crate::plugins::textdata::ClientSkillEffects>,
+        Res<Tables>,
     ),
     mut cycle: Local<usize>,
 ) {
+    let skill_effects = &tables.skill_effects;
     for swing in swings.read() {
         // A projectile's hit lands on arrival: every hit below waits out the
         // flight on top of its keytime (`projectile_flight_secs`).

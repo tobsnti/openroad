@@ -50,7 +50,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/plugins/options_*.rs", "cl
 regex = 'Val::Px\('
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 768
+grenze = 764
 ziel = 0
 herkunft = "A3 §3 (768); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "left: Val::Px(1.0)," }
@@ -62,7 +62,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/plugins/options_*.rs", "cl
 regex = 'abs_node\('
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 378
+grenze = 373
 ziel = 0
 herkunft = "A3 §3 (380); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "abs_node(1.0, 2.0, 3.0, 4.0)," }
@@ -189,6 +189,20 @@ grenze = 0
 ziel = 0
 herkunft = "Leitung 2026-12-24 (M1.10, offener Punkt 2); KONZEPT/05 5.1"
 pflanze = { datei = "server/src/x.rs", zeile = "let text = String::from_utf16_lossy(&units);" }
+
+# One resource per table beside `Tables` (C-BESCHLUSS L-3), counted where the
+# plugin registers it. The tables move
+# into `Tables` a few at a time (M1.13); each move lowers the ceiling.
+[[ratsche]]
+name = "tabellen_huellen"
+gruppe = "daten"
+glob = "client/src/plugins/textdata.rs"
+regex = 'init_resource::<Client\w+>'
+bis_testmodul = true
+grenze = 9
+ziel = 0
+herkunft = "A3 §4 (31 Huellen); C-BESCHLUSS L-3; PLAN M1.13"
+pflanze = { datei = "client/src/plugins/textdata.rs", zeile = "app.init_resource::<ClientX>();" }
 # Windows that build from the old `.2dt` record API instead of the layout
 # tree. They move with their group's window wave; no new window takes it up.
 [[ratsche]]

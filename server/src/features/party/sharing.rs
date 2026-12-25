@@ -36,34 +36,33 @@ fn members(world: &World, number: u32) -> Vec<u32> {
 }
 
 /// The number of the party the character `uid` shares its EXP with.
-pub(crate) fn shares_exp_in(world: &World, uid: u32) -> Option<u32> {
+fn shares_exp_in(world: &World, uid: u32) -> Option<u32> {
     let (number, _) = party_of(world, uid)?;
     let shared = party(world, number).setup.is_exp_shared();
     shared.then_some(number)
 }
 
 /// Who gains for the damage of the character `uid`, or of its party where that
-/// shares its EXP, and by which factor on what the damage gives alone.
+/// shares its EXP, and by which factor on what the damage gives alone
+/// ([`Registrar::gainers`](crate::registrar::Registrar::gainers)).
 ///
 /// Sharing, the members gain that are alive and near the killer, who stands at
 /// `killer`, whether they fought or not ([`shares`]). Else only `uid` does,
 /// with 3 % more for each other member, wherever that is
 /// [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 6 kills in parties of three].
-pub(crate) fn who_gains(world: &World, uid: u32, killer: Position) -> Vec<(u32, f32)> {
-    let Some((number, _)) = party_of(world, uid) else {
-        return vec![(uid, 1.0)];
-    };
+pub(super) fn gainers(world: &World, uid: u32, killer: Position) -> Option<Vec<(u32, f32)>> {
+    let (number, _) = party_of(world, uid)?;
     let party = party(world, number);
     if !party.setup.is_exp_shared() {
         let others = party.size() - 1;
-        return vec![(uid, 1.0 + 0.03 * f32::from(others))];
+        return Some(vec![(uid, 1.0 + 0.03 * f32::from(others))]);
     }
     let near = world.players().filter(|(_, player)| {
         let c = &player.character;
         party.has(c.id) && !player.dead && distance(c.position, killer) <= REACH
     });
     let (uids, levels): (Vec<u32>, Vec<u8>) = near.map(|(uid, p)| (uid, p.character.level)).unzip();
-    uids.into_iter().zip(shares(&levels)).collect()
+    Some(uids.into_iter().zip(shares(&levels)).collect())
 }
 
 /// The factors for members of these `levels`: each one's part of the sum of the
@@ -71,9 +70,8 @@ pub(crate) fn who_gains(world: &World, uid: u32, killer: Position) -> Vec<(u32, 
 /// to who has more than 0.7 of the sum, where they are three or more and one is
 /// at level 21 or above [F OpenVSRO, 3fd41c714].
 ///
-/// The original adds more for characters of another country and gives half for
-/// a party monster below their mean level. The user's data has no such
-/// character, and this server places no such monster.
+/// The original adds more for characters of another country. The user's data has
+/// no such character.
 fn shares(levels: &[u8]) -> Vec<f32> {
     let sum: u32 = levels.iter().map(|&level| u32::from(level)).sum();
     let addition = 0.1 * levels.len().saturating_sub(1) as f32;

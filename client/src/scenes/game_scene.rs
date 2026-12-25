@@ -48,8 +48,7 @@ use crate::plugins::dynamic_resource_loader::{
 };
 use crate::plugins::effects::{rare, EffectCommandsExt};
 use crate::plugins::environment::TimeOfDay;
-use crate::plugins::error_text::{self, error_line};
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::error_text::Refusal;
 use crate::plugins::map::terrain::{Terrain, TerrainLoadState};
 use crate::plugins::nav::NavLocation;
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
@@ -62,10 +61,10 @@ use crate::plugins::player::{
     spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
 use crate::plugins::skills::EquippedWeapon;
-use crate::plugins::textdata::TextdataResolver;
 use crate::plugins::textdata::{
-    ClientCharacterData, ClientItemData, ClientRareEffects, ClientTextNames, ClientUiStrings,
+    ClientCharacterData, ClientItemData, ClientRareEffects, ClientTextNames,
 };
+use crate::plugins::textdata::{Tables, TextdataResolver};
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
 use crate::scenes::intro_v2::character_select::{JoiningCharacter, PendingWorldJoin};
 use crate::scenes::loading_screen::{spawn_loading_surface, LoadingProgress};
@@ -900,12 +899,13 @@ fn apply_pending_character_data(
     mut local: ResMut<LocalPlayer>,
     char_data: Res<ClientCharacterData>,
     item_data: Res<ClientItemData>,
-    teleport: Res<crate::plugins::textdata::ClientTeleport>,
+    tables: Res<Tables>,
     mut player: Query<(Entity, &mut Transform, &mut NavLocation), With<Player>>,
     mut terrain: Query<&mut Transform, (With<Terrain>, Without<Player>)>,
     mut player_commands: ResMut<PlayerCommands>,
     mut commands: Commands,
 ) {
+    let teleport = &tables.teleport;
     let Some(raw) = local.pending_character_data.clone() else {
         return;
     };
@@ -1060,12 +1060,10 @@ fn apply_pending_character_data(
 /// `TeleportResponse` (0xB05A). Success needs no action here — the world reset
 /// arrives as 0x34B5 and the arrival position inside the CHARACTER_DATA replay
 /// (byte-identical for dungeon destinations). Status 1 comes with a successful
-/// teleport; any other status is a refusal, shown as the original shows it
-/// (category 13) or, for a code the original has no text for, only logged.
+/// teleport; any other status is a refusal.
 fn on_teleport_response(
     mut reader: MessageReader<TeleportResponse>,
-    ui: Option<Res<ClientUiStrings>>,
-    mut history: Option<ResMut<ChatHistory>>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for response in reader.read() {
         match response {
@@ -1075,14 +1073,7 @@ fn on_teleport_response(
             }
             TeleportResponse::Status { code } => {
                 info!("network: teleport refused, code {code:#06X}");
-                let default_ui = ClientUiStrings::default();
-                let ui = ui.as_deref().unwrap_or(&default_ui);
-                if let (Some(line), Some(history)) = (
-                    error_line(error_text::INTERACTION, *code, ui),
-                    history.as_mut(),
-                ) {
-                    history.push(ChatLine::system(line));
-                }
+                refusals.write(Refusal::Interaction(*code));
             }
             TeleportResponse::Unknown { result, tail } => warn!(
                 "network: unknown 0xB05A teleport response {result:#04x} tail {:?}",
@@ -1187,12 +1178,13 @@ fn on_group_spawn(
     rare_effects: Res<ClientRareEffects>,
     names: Res<ClientTextNames>,
     ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
-    teleport: Res<crate::plugins::textdata::ClientTeleport>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
+    let teleport = &tables.teleport;
     for packet in packets.read() {
         let Some((spawning, count, raw)) = group.read(packet) else {
             continue;
@@ -1258,12 +1250,13 @@ fn on_single_spawn(
     rare_effects: Res<ClientRareEffects>,
     names: Res<ClientTextNames>,
     ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
-    teleport: Res<crate::plugins::textdata::ClientTeleport>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
+    let teleport = &tables.teleport;
     for msg in despawns.read() {
         if Some(msg.unique_id) == local.unique_id {
             continue; // never despawn the local player
@@ -2174,7 +2167,7 @@ mod test {
                     &ClientItemData::default(),
                     &ClientRareEffects::default(),
                     &ClientTextNames::default(),
-                    &ClientUiStrings::default(),
+                    &crate::plugins::textdata::ClientUiStrings::default(),
                     &crate::plugins::textdata::ClientTeleport::default(),
                     &WorldOrigin::default(),
                     champion.clone(),

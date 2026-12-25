@@ -16,30 +16,34 @@
 //! y=234. Read is SENDER + CONTENTS + Reply/Delete/Close; write is RECEIVER +
 //! CONTENTS + Send/Cancel.
 //!
-//! Three absences are load-bearing (`docs/re/ui/mail-letter-window.md` §3, §9)
-//! and are **deliberately not filled in**:
+//! **No subject and no attachment slot** exist in either tree — v1.188 mail is
+//! sender + body (`docs/re/ui/mail-letter-window.md` §3, §9). Nothing here adds
+//! either.
 //!
-//! * **No subject and no attachment slot** exist in either tree — v1.188 mail
-//!   is sender + body. Nothing here adds either.
-//! * **Read/unread state is UNKNOWN**: no control for it exists anywhere in
-//!   the mail trees, so no badge, bold row or colour swap is invented.
-//! * **Send is inert.** `0x7309 LetterSendRequest` (receiver + text) is
-//!   settled, but its response `0xB309` is unwired pending
-//!   `packet_dump/0xb309.log`. A request with no response path is worse than a
-//!   button that does nothing, so Send is drawn and does nothing until that
-//!   dump exists. Delete is inert for the same reason. Reply, Cancel and Close
-//!   are pure UI and do work.
+//! **Two stated deviations (ADR 0009).** A letter that the client itself does not
+//! send stays in its window. The original closes it when the receiver is an
+//! alias, and the text is gone. And a long letter scrolls by the mouse wheel,
+//! without a scroll bar.
 
+use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
+use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, TextCursorStyle};
-use bevy::ui::UiTargetCamera;
+use bevy::ui::{Overflow, ScrollPosition, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
+use packets::agent::letter::{LetterSendRequest, LONGEST_LETTER};
+
 use crate::assets::FontAssets;
+use crate::net::out::NetOut;
+use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::community::model::{CommunityState, LetterSubWindow};
+use crate::plugins::hud::community::page::{caption, image, scroll_by_wheel};
+use crate::plugins::hud::focus::{enter_pressed, EnterConsumed, HudWindow};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SCRIM, MODAL_SIDE, MODAL_TOP};
+use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::ClientUiStrings;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -84,6 +88,9 @@ const BUTTON_SIZE: (f32, f32) = (76.0, 24.0);
 const READ_BUTTON_XS: [f32; 3] = [94.0, 182.0, 270.0];
 const WRITE_BUTTON_XS: [f32; 2] = [140.0, 228.0];
 
+/// A character's name has at most this many characters.
+const LONGEST_NAME: usize = 12;
+
 const LABEL_COLOR: Color = Color::srgb(0.92, 0.92, 0.92);
 const FIELD_FONT: f32 = 8.0;
 
@@ -92,14 +99,13 @@ const FIELD_FONT: f32 = 8.0;
 /// One of the buttons of either sub-window, named after its `GDR_*` block.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LetterSubButton {
-    /// `GDR_LETTER_READ_REPLY_BTN` — opens the write window. Pure UI.
+    /// `GDR_LETTER_READ_REPLY_BTN`.
     Reply,
-    /// `GDR_LETTER_READ_DELETE_BTN` — inert: it needs the unverified 0x7309
-    /// mail family (module doc).
+    /// `GDR_LETTER_READ_DELETE_BTN`.
     Delete,
     /// `GDR_LETTER_READ_CLOSE_BTN`.
     Close,
-    /// `GDR_LETTER_WRITE_SEND_BTN` — inert, same reason as [`Self::Delete`].
+    /// `GDR_LETTER_WRITE_SEND_BTN`.
     Send,
     /// `GDR_LETTER_WRITE_CANCEL_BTN`.
     Cancel,
@@ -109,8 +115,7 @@ pub enum LetterSubButton {
 #[derive(Component)]
 pub struct LetterSubRoot;
 
-/// The write window's addressee field (`GDR_LETTER_WRITE_RECEIVER`), so the
-/// wire slice that eventually sends has something to read.
+/// The write window's addressee field (`GDR_LETTER_WRITE_RECEIVER`).
 #[derive(Component)]
 pub struct LetterReceiverInput;
 
@@ -138,13 +143,9 @@ pub fn apply_letter_sub_window(
     for entity in existing.iter() {
         commands.entity(entity).despawn();
     }
-    let window = match state.letter_sub {
-        LetterSubWindow::None => return,
-        window => window,
-    };
     // The sub-windows belong to the shell: closing the community window has to
     // take them with it rather than leave a modal floating over the game.
-    if !state.open {
+    if !state.open || state.letter_sub == LetterSubWindow::None {
         return;
     }
     let Ok(camera) = cam_query.single() else {
@@ -152,31 +153,20 @@ pub fn apply_letter_sub_window(
         return;
     };
     let s = hud_scale();
-    let text_font = |size: f32| TextFont {
+    let font = TextFont {
         font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
+        font_size: FontSize::Px(text_px(FIELD_FONT, s)),
         ..default()
     };
     let button_style = ImageButtonStyle {
         normal: asset_server.load("media://interface/ifcommon/com_button.ddj"),
         hover: asset_server.load("media://interface/ifcommon/com_button_focus.ddj"),
         press: asset_server.load("media://interface/ifcommon/com_button_press.ddj"),
-        // No `disable` art: neither sub-window disables a button today (Send
-        // and Delete are inert but drawn normally, per #654's acceptance 4).
-        // The shared updater's `normal` fallback (#640) covers it.
+        // No `disable` art: neither sub-window disables a button. The shared
+        // updater's `normal` fallback (#640) covers it.
         ..default()
     };
-    let image = |rect: (f32, f32, f32, f32), path: String| {
-        (
-            abs_node(rect, s),
-            ImageNode {
-                image: asset_server.load(path),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        )
-    };
+    let image = |rect, path: String| image(&asset_server, rect, s, path);
     let tile = |rect: (f32, f32, f32, f32), path: &'static str| {
         (
             abs_node(rect, s),
@@ -192,13 +182,19 @@ pub fn apply_letter_sub_window(
             Pickable::IGNORE,
         )
     };
-
-    let (caption_key, caption_fallback) = match window {
-        LetterSubWindow::Write => ("UIIT_STT_LETTER_ADDRESEE", "To"),
-        _ => ("UIIT_STT_LETTER_SENDER", "Sender"),
+    let line = |rect: (f32, f32, f32, f32), text: &str| {
+        (
+            Text::new(text.to_string()),
+            font.clone(),
+            TextColor(LABEL_COLOR),
+            TextLayout::justify(Justify::Left),
+            abs_node(rect, s),
+            Pickable::IGNORE,
+        )
     };
 
-    commands
+    let mut close_button = None;
+    let root = commands
         .spawn((
             LetterSubRoot,
             Name::from("Letter Sub Window"),
@@ -218,6 +214,7 @@ pub fn apply_letter_sub_window(
         .with_children(|scrim| {
             scrim
                 .spawn((
+                    TabGroup::modal(),
                     Node {
                         width: Val::Px(PLATE_SIZE.0 * s),
                         height: Val::Px(PLATE_SIZE.1 * s),
@@ -228,8 +225,8 @@ pub fn apply_letter_sub_window(
                 .with_children(|plate| {
                     // the msgbox2_window_ ring: 16px sides, a 40px top strip
                     // and a 16px bottom (modal_dialog's measured insets)
-                    for ((x, y, w, h), piece) in plate_ring(PLATE_SIZE.0, PLATE_SIZE.1) {
-                        plate.spawn(image((x, y, w, h), format!("{PLATE_DIR}{piece}.ddj")));
+                    for (rect, piece) in plate_ring(PLATE_SIZE.0, PLATE_SIZE.1) {
+                        plate.spawn(image(rect, format!("{PLATE_DIR}{piece}.ddj")));
                     }
                     for (rect, art) in [
                         (HEADER_BG_RECT, BG_TILE_B),
@@ -239,100 +236,124 @@ pub fn apply_letter_sub_window(
                     ] {
                         plate.spawn(tile(rect, art));
                     }
-                    for rect in [NAME_PLATE_RECT, BODY_PLATE_RECT] {
-                        for ((x, y, w, h), piece) in blacksquare(rect) {
-                            plate.spawn(image(
-                                (x, y, w, h),
-                                format!("{BLACKSQUARE_DIR}{piece}.ddj"),
-                            ));
+                    for field in [NAME_PLATE_RECT, BODY_PLATE_RECT] {
+                        for (rect, piece) in blacksquare(field) {
+                            plate.spawn(image(rect, format!("{BLACKSQUARE_DIR}{piece}.ddj")));
                         }
                     }
 
-                    // the field caption ("Sender" / "To")
-                    plate.spawn((
-                        Text::new(ui_strings.get_or(caption_key, caption_fallback).to_string()),
-                        text_font(FIELD_FONT),
-                        TextColor(LABEL_COLOR),
-                        TextLayout::justify(Justify::Left),
-                        abs_node(CAPTION_RECT, s),
-                        Pickable::IGNORE,
-                    ));
-
-                    match window {
-                        LetterSubWindow::Write => {
-                            spawn_input(
+                    match &state.letter_sub {
+                        LetterSubWindow::None => {}
+                        LetterSubWindow::Read { sender, text } => {
+                            let from = ui_strings.get_or("UIIT_STT_LETTER_SENDER", "Sender");
+                            plate.spawn(line(CAPTION_RECT, from));
+                            plate.spawn(line(SENDER_RECT, sender));
+                            spawn_contents(plate, text, &font, s);
+                        }
+                        LetterSubWindow::Write { receiver } => {
+                            let to = ui_strings.get_or("UIIT_STT_LETTER_ADDRESEE", "To");
+                            plate.spawn(line(CAPTION_RECT, to));
+                            let name = EditableText {
+                                max_characters: Some(LONGEST_NAME),
+                                ..EditableText::new(receiver)
+                            };
+                            let text = EditableText {
+                                max_characters: Some(LONGEST_LETTER),
+                                visible_lines: None,
+                                allow_newlines: true,
+                                ..default()
+                            };
+                            let name = spawn_input(
                                 plate,
                                 LetterReceiverInput,
                                 RECEIVER_RECT,
+                                name,
+                                &font,
                                 s,
-                                text_font(FIELD_FONT),
-                                true,
                             );
-                            spawn_input(
+                            let text = spawn_input(
                                 plate,
                                 LetterContentsInput,
                                 CONTENTS_RECT,
+                                text,
+                                &font,
                                 s,
-                                text_font(FIELD_FONT),
-                                false,
                             );
-                        }
-                        _ => {
-                            // Read is a *view*: the sender and body are
-                            // statics in the tree (CIFStatic / a read-only
-                            // CIFEdit) and stay empty until a mail list
-                            // exists on the wire.
-                            plate.spawn((
-                                Text::new(""),
-                                text_font(FIELD_FONT),
-                                TextColor(LABEL_COLOR),
-                                TextLayout::justify(Justify::Left),
-                                abs_node(SENDER_RECT, s),
-                                Pickable::IGNORE,
-                            ));
-                            plate.spawn((
-                                Text::new(""),
-                                text_font(FIELD_FONT),
-                                TextColor(LABEL_COLOR),
-                                TextLayout::justify(Justify::Left),
-                                abs_node(CONTENTS_RECT, s),
-                                Pickable::IGNORE,
-                            ));
+                            // An answer has its receiver already.
+                            let first = if receiver.is_empty() { name } else { text };
+                            plate.commands_mut().entity(first).insert(AutoFocus);
                         }
                     }
 
-                    for (button, x, key, fallback) in buttons(window) {
-                        plate
-                            .spawn((
-                                button,
-                                Button,
-                                Hovered::default(),
-                                abs_node((x, BUTTON_Y, BUTTON_SIZE.0, BUTTON_SIZE.1), s),
-                                ImageNode {
-                                    image: button_style.normal.clone(),
-                                    image_mode: NodeImageMode::Stretch,
-                                    ..default()
-                                },
-                                button_style.clone(),
-                            ))
-                            .observe(on_letter_sub_button)
-                            .with_children(|b| {
-                                b.spawn((
-                                    Text::new(ui_strings.get_or(key, fallback).to_string()),
-                                    text_font(FIELD_FONT),
-                                    TextColor(LABEL_COLOR),
-                                    TextLayout::justify(Justify::Center),
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        top: Val::Px(6.0 * s),
-                                        width: Val::Percent(100.0),
-                                        ..default()
-                                    },
-                                    Pickable::IGNORE,
-                                ));
-                            });
+                    for (button, x, key, fallback) in buttons(&state.letter_sub) {
+                        let mut control = plate.spawn((
+                            button,
+                            Button,
+                            Hovered::default(),
+                            abs_node((x, BUTTON_Y, BUTTON_SIZE.0, BUTTON_SIZE.1), s),
+                            ImageNode {
+                                image: button_style.normal.clone(),
+                                image_mode: NodeImageMode::Stretch,
+                                ..default()
+                            },
+                            button_style.clone(),
+                        ));
+                        control.with_children(|b| {
+                            b.spawn(caption(
+                                ui_strings.get_or(key, fallback),
+                                &font,
+                                LABEL_COLOR,
+                                s,
+                            ));
+                        });
+                        match button {
+                            LetterSubButton::Send => control.observe(send_letter),
+                            _ => control.observe(leave_letter_window),
+                        };
+                        if matches!(button, LetterSubButton::Close | LetterSubButton::Cancel) {
+                            close_button = Some(control.id());
+                        }
                     }
                 });
+        })
+        .id();
+    if let Some(close_button) = close_button {
+        commands.entity(root).insert(HudWindow { close_button });
+    }
+}
+
+/// What stands in a field keeps off its plate.
+fn field_node(rect: (f32, f32, f32, f32), s: f32) -> Node {
+    Node {
+        padding: UiRect::all(Val::Px(2.0 * s)),
+        ..abs_node(rect, s)
+    }
+}
+
+/// The text of the read window.
+fn spawn_contents(plate: &mut ChildSpawnerCommands, text: &str, font: &TextFont, s: f32) {
+    plate
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::scroll_y(),
+                ..field_node(CONTENTS_RECT, s)
+            },
+            ScrollPosition::default(),
+        ))
+        .observe(scroll_by_wheel)
+        .with_children(|contents| {
+            contents.spawn((
+                Text::new(text.to_string()),
+                font.clone(),
+                TextColor(LABEL_COLOR),
+                TextLayout::new(Justify::Left, LineBreak::WordOrCharacter),
+                Node {
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
         });
 }
 
@@ -341,35 +362,33 @@ fn spawn_input(
     plate: &mut ChildSpawnerCommands,
     marker: impl Component,
     rect: (f32, f32, f32, f32),
+    text: EditableText,
+    font: &TextFont,
     s: f32,
-    font: TextFont,
-    single_line: bool,
-) {
-    let mut node = abs_node(rect, s);
-    node.padding = UiRect::all(Val::Px(2.0 * s));
-    plate.spawn((
-        marker,
-        TextInput,
-        EditableText {
-            visible_lines: if single_line { Some(1.0) } else { None },
-            allow_newlines: !single_line,
-            ..default()
-        },
-        node,
-        font,
-        TextColor(Color::WHITE),
-        TextLayout::justify(Justify::Left),
-        TextCursorStyle {
-            color: Color::WHITE,
-            ..default()
-        },
-    ));
+) -> Entity {
+    plate
+        .spawn((
+            marker,
+            TextInput,
+            text,
+            // Tab goes from field to field, and a click into one keeps the focus.
+            TabIndex(0),
+            field_node(rect, s),
+            font.clone(),
+            TextColor(Color::WHITE),
+            TextLayout::justify(Justify::Left),
+            TextCursorStyle {
+                color: Color::WHITE,
+                ..default()
+            },
+        ))
+        .id()
 }
 
 /// The buttons a sub-window declares, left to right, with their `Text` keys.
-fn buttons(window: LetterSubWindow) -> Vec<(LetterSubButton, f32, &'static str, &'static str)> {
+fn buttons(window: &LetterSubWindow) -> Vec<(LetterSubButton, f32, &'static str, &'static str)> {
     match window {
-        LetterSubWindow::Write => vec![
+        LetterSubWindow::Write { .. } => vec![
             (
                 LetterSubButton::Send,
                 WRITE_BUTTON_XS[0],
@@ -440,31 +459,95 @@ fn blacksquare(rect: (f32, f32, f32, f32)) -> [((f32, f32, f32, f32), &'static s
 
 // --- Behavior ---------------------------------------------------------------
 
-/// Reply, Cancel and Close move UI state; Send and Delete do nothing on
-/// purpose — see the module doc for why a half-wired Send is worse than an
-/// inert one.
-fn on_letter_sub_button(
+/// Every button but Send leaves its window, whatever comes next.
+fn leave_letter_window(
     activate: On<Activate>,
     buttons: Query<&LetterSubButton>,
     mut state: ResMut<CommunityState>,
+    mut pending: ResMut<PendingPetition>,
 ) {
-    let Ok(button) = buttons.get(activate.entity) else {
+    let window = std::mem::take(&mut state.letter_sub);
+    match (buttons.get(activate.entity), window) {
+        (Ok(LetterSubButton::Reply), LetterSubWindow::Read { sender, .. }) => {
+            state.letter_sub = LetterSubWindow::Write { receiver: sender };
+        }
+        (Ok(LetterSubButton::Delete), _) => pending.0 = Some(Question::DeleteLetter),
+        _ => {}
+    }
+}
+
+/// "Send". The window does not wait for the answer [F OpenVSRO, e404152d5].
+fn send_letter(
+    _: On<Activate>,
+    receiver: Query<&EditableText, With<LetterReceiverInput>>,
+    contents: Query<&EditableText, With<LetterContentsInput>>,
+    ui_strings: Res<ClientUiStrings>,
+    mut history: ResMut<ChatHistory>,
+    mut state: ResMut<CommunityState>,
+    out: NetOut,
+) {
+    let (Ok(receiver), Ok(contents)) = (receiver.single(), contents.single()) else {
         return;
     };
-    match button {
-        LetterSubButton::Reply => state.letter_sub = LetterSubWindow::Write,
-        LetterSubButton::Close | LetterSubButton::Cancel => {
-            state.letter_sub = LetterSubWindow::None
-        }
-        LetterSubButton::Send | LetterSubButton::Delete => {
-            info!("mail {button:?} is inert: 0xB309 has no packet_dump sample yet");
-        }
+    let receiver = receiver.value().to_string();
+    let text = contents.value().to_string();
+    if let Some((key, fallback)) = refusal(&receiver, &text) {
+        history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
+        return;
+    }
+    out.send(LetterSendRequest { receiver, text });
+    state.letter_sub = LetterSubWindow::None;
+}
+
+/// Why the client does not send a letter: the textuisystem key and the English
+/// text (L2753-2755, L3110) [F OpenVSRO, e404152d5]. The last one is the server's
+/// own answer: the field counts characters and the server bytes, and by then the
+/// text would be gone.
+fn refusal(receiver: &str, text: &str) -> Option<(&'static str, &'static str)> {
+    if receiver.is_empty() {
+        Some(("UIIT_MSG_LETTERERR_IDWRITE", "Enter the ID"))
+    } else if text.is_empty() {
+        Some(("UIIT_MSG_LETTERERR_MESSAGEWRITE", "Write the note"))
+    } else if receiver.starts_with('*') {
+        Some((
+            "UIIT_MSG_MEMO_NOTUSE_JOB",
+            "You cannot send a message to an alias as a target.",
+        ))
+    } else if text.len() > LONGEST_LETTER {
+        Some(("UIIT_MSG_LETTERERR_SENDERR", "Failed to send the note"))
+    } else {
+        None
+    }
+}
+
+/// Enter goes from the receiver on to the text [F OpenVSRO, e404152d5]. In the
+/// text it breaks the line, which the field does itself. Neither press may reach
+/// the chat or a question that came up meanwhile.
+pub fn handle_letter_enter(
+    keys: Res<ButtonInput<KeyCode>>,
+    receiver: Query<Entity, With<LetterReceiverInput>>,
+    contents: Query<Entity, With<LetterContentsInput>>,
+    mut focus: ResMut<InputFocus>,
+    mut consumed: ResMut<EnterConsumed>,
+) {
+    let (Ok(receiver), Ok(contents)) = (receiver.single(), contents.single()) else {
+        return;
+    };
+    let field = focus.get();
+    let writes = field == Some(receiver) || field == Some(contents);
+    if !writes || !enter_pressed(&keys) {
+        return;
+    }
+    consumed.claim();
+    if field == Some(receiver) {
+        focus.set(contents, FocusCause::Navigated);
     }
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
 
     /// Every transcribed rect stays inside the `0,0,439,271` host both trees
     /// declare — a rect past it would mean a bad transcription.
@@ -507,40 +590,32 @@ mod test {
         assert_eq!(BUTTON_SIZE, (76.0, 24.0), "com_button.ddj is 76x24");
     }
 
-    /// The whole point of the ticket: neither sub-window grows a subject field
-    /// or an attachment slot, and neither tree has one to grow it from.
-    #[test]
-    fn neither_sub_window_invents_a_subject_or_attachment() {
-        for window in [LetterSubWindow::Read, LetterSubWindow::Write] {
-            for (_, _, key, fallback) in buttons(window) {
-                for word in ["ITEM", "GOLD", "TITLE", "SUBJECT"] {
-                    assert!(!key.contains(word), "{key} looks like {word} control");
-                }
-                assert!(!fallback.is_empty());
-            }
+    fn read_window() -> LetterSubWindow {
+        LetterSubWindow::Read {
+            sender: "Rina".into(),
+            text: "See you at the gate.".into(),
         }
     }
 
-    /// Send and Delete are the two controls that would need the unverified
-    /// 0x7309 family, so they are declared and must stay inert.
+    fn write_window(receiver: &str) -> LetterSubWindow {
+        LetterSubWindow::Write {
+            receiver: receiver.into(),
+        }
+    }
+
+    /// Each window has the buttons its tree declares, and none of them is for a
+    /// subject or an attachment.
     #[test]
-    fn send_and_delete_exist_but_carry_no_wire() {
-        let write: Vec<LetterSubButton> = buttons(LetterSubWindow::Write)
-            .into_iter()
-            .map(|(b, ..)| b)
-            .collect();
+    fn each_sub_window_has_the_buttons_of_its_tree() {
+        let names = |window| buttons(&window).into_iter().map(|(button, ..)| button);
         assert_eq!(
-            write,
-            vec![LetterSubButton::Send, LetterSubButton::Cancel],
+            names(write_window("")).collect::<Vec<_>>(),
+            [LetterSubButton::Send, LetterSubButton::Cancel],
             "ifletterwrite.txt declares exactly Send + Cancel"
         );
-        let read: Vec<LetterSubButton> = buttons(LetterSubWindow::Read)
-            .into_iter()
-            .map(|(b, ..)| b)
-            .collect();
         assert_eq!(
-            read,
-            vec![
+            names(read_window()).collect::<Vec<_>>(),
+            [
                 LetterSubButton::Reply,
                 LetterSubButton::Delete,
                 LetterSubButton::Close
@@ -562,5 +637,177 @@ mod test {
         assert_eq!(top_h + side_h + down_h, PLATE_SIZE.1);
         assert_eq!(side_y, MODAL_TOP);
         assert_eq!(down_y + down_h, PLATE_SIZE.1);
+    }
+
+    /// The sub-window over the open shell, with a connection to the agent server.
+    fn letter_app(window: LetterSubWindow) -> App {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<InputFocus>()
+        .init_resource::<EnterConsumed>()
+        .init_resource::<PendingPetition>()
+        .init_resource::<ChatHistory>()
+        .init_resource::<ClientUiStrings>()
+        .insert_resource(FontAssets {
+            one: Handle::default(),
+            two: Handle::default(),
+            three: Handle::default(),
+            nine: Handle::default(),
+        })
+        .insert_resource(CommunityState {
+            open: true,
+            letter_sub: window,
+            ..default()
+        })
+        .add_systems(
+            Update,
+            (handle_letter_enter, apply_letter_sub_window).chain(),
+        );
+        app.world_mut().spawn(Camera2d);
+        app.world_mut().spawn((connection, AgentConnection));
+        app.update();
+        app
+    }
+
+    fn window(app: &App) -> &LetterSubWindow {
+        &app.world().resource::<CommunityState>().letter_sub
+    }
+
+    fn sent(app: &mut App) -> Vec<(u16, Vec<u8>)> {
+        let mut connections = app.world_mut().query::<&SilkroadConnection>();
+        connections.single(app.world()).unwrap().queued()
+    }
+
+    /// One field of the write window and what stands in it.
+    fn field<M: Component>(app: &mut App) -> (Entity, String) {
+        let mut fields = app
+            .world_mut()
+            .query_filtered::<(Entity, &EditableText), With<M>>();
+        let (entity, text) = fields.single(app.world()).unwrap();
+        (entity, text.value().to_string())
+    }
+
+    fn fill<M: Component>(app: &mut App, text: &str) {
+        let (entity, _) = field::<M>(app);
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(EditableText::new(text));
+    }
+
+    /// Presses a button of the window, through the event the mouse sends.
+    fn press(app: &mut App, button: LetterSubButton) {
+        let mut buttons = app.world_mut().query::<(Entity, &LetterSubButton)>();
+        let entity = buttons
+            .iter(app.world())
+            .find(|(_, other)| **other == button)
+            .map(|(entity, _)| entity)
+            .expect("the window has the button");
+        app.world_mut().trigger(Activate { entity });
+        app.update();
+    }
+
+    /// An answer has its receiver already, so the typing starts with the text; a
+    /// new letter starts with the receiver.
+    #[test]
+    fn the_typing_starts_with_the_first_empty_field() {
+        let mut app = letter_app(read_window());
+        press(&mut app, LetterSubButton::Reply);
+        assert_eq!(field::<LetterReceiverInput>(&mut app).1, "Rina");
+        let (contents, _) = field::<LetterContentsInput>(&mut app);
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(contents));
+
+        let mut app = letter_app(write_window(""));
+        let (receiver, _) = field::<LetterReceiverInput>(&mut app);
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(receiver));
+    }
+
+    /// "Delete" only asks, and the box is not under the letter it asks about.
+    #[test]
+    fn deleting_the_letter_one_reads_asks_first() {
+        let mut app = letter_app(read_window());
+        press(&mut app, LetterSubButton::Delete);
+        assert!(matches!(
+            app.world().resource::<PendingPetition>().0,
+            Some(Question::DeleteLetter)
+        ));
+        assert_eq!(window(&app), &LetterSubWindow::None);
+        assert!(sent(&mut app).is_empty());
+    }
+
+    /// What the client can tell by itself it says in the chat, and what was typed
+    /// stays. Any other letter goes out, and its window with it.
+    #[test]
+    fn a_letter_goes_out_or_stays_in_its_window() {
+        let long = "é".repeat(LONGEST_LETTER / 2 + 1);
+        for (receiver, text, said) in [
+            ("", "Hi", "Enter the ID"),
+            ("Rina", "", "Write the note"),
+            (
+                "*Rina",
+                "Hi",
+                "You cannot send a message to an alias as a target.",
+            ),
+            ("Rina", long.as_str(), "Failed to send the note"),
+        ] {
+            let mut app = letter_app(write_window(""));
+            fill::<LetterReceiverInput>(&mut app, receiver);
+            fill::<LetterContentsInput>(&mut app, text);
+            press(&mut app, LetterSubButton::Send);
+            let history = app.world().resource::<ChatHistory>();
+            let lines: Vec<&str> = history.iter().map(|line| line.text.as_str()).collect();
+            assert_eq!(lines, [said]);
+            assert!(sent(&mut app).is_empty(), "{said}");
+            assert_eq!(field::<LetterContentsInput>(&mut app).1, text);
+        }
+        assert_eq!(refusal("Rina", &"a".repeat(LONGEST_LETTER)), None);
+
+        let mut app = letter_app(write_window("Rina"));
+        fill::<LetterContentsInput>(&mut app, "Hi");
+        press(&mut app, LetterSubButton::Send);
+        assert_eq!(sent(&mut app), [(0x7309, b"\x04\0Rina\x02\0Hi".to_vec())]);
+        assert_eq!(window(&app), &LetterSubWindow::None);
+    }
+
+    /// Enter goes from the receiver to the text and stays there. The chat gets
+    /// neither press, and it gets the one that no field has.
+    #[test]
+    fn an_enter_in_a_letter_is_not_for_the_chat() {
+        let mut app = letter_app(write_window(""));
+        let (contents, _) = field::<LetterContentsInput>(&mut app);
+        let enter = |app: &mut App| {
+            let mut keys = ButtonInput::default();
+            keys.press(KeyCode::Enter);
+            app.insert_resource(keys)
+                .insert_resource(EnterConsumed(false))
+                .update();
+            app.world().resource::<EnterConsumed>().0
+        };
+        for _ in 0..2 {
+            assert!(enter(&mut app));
+            assert_eq!(app.world().resource::<InputFocus>().get(), Some(contents));
+        }
+        app.world_mut().resource_mut::<InputFocus>().clear();
+        assert!(!enter(&mut app));
+    }
+
+    /// Escape presses the button that `HudWindow` names.
+    #[test]
+    fn escape_closes_either_window() {
+        for open in [read_window(), write_window("Rina")] {
+            let mut app = letter_app(open);
+            let mut roots = app.world_mut().query::<&HudWindow>();
+            let entity = roots.single(app.world()).unwrap().close_button;
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+            assert_eq!(window(&app), &LetterSubWindow::None);
+            assert!(app.world().resource::<PendingPetition>().0.is_none());
+            assert_eq!(roots.iter(app.world()).count(), 0);
+        }
     }
 }

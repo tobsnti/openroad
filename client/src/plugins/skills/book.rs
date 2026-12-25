@@ -15,6 +15,7 @@
 //! withdrawn levels.
 
 use bevy::prelude::*;
+use packets::agent::ingame::CharacterStatsUpdate;
 use std::collections::HashMap;
 
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
@@ -170,27 +171,48 @@ fn build_index(data: &SkillData) -> (HashMap<i32, Vec<i32>>, HashMap<u32, Vec<i3
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LearnBlock {
     MasteryTooLow { mastery: u32, required: u32 },
+    StatTooLow { required: u32 },
     MissingPrereq { group_id: i32, level: u8 },
     NotEnoughSp { required: u32 },
 }
 
-/// One mastery/skill requirement of a rung (the tooltip lists all of them,
+/// One mastery/stat/skill requirement of a rung (the tooltip lists all of them,
 /// met or not; SP is handled separately as the cost line).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LearnReq {
     Mastery { mastery: u32, required: u32 },
+    Strength { required: u32 },
+    Intelligence { required: u32 },
     Skill { group_id: i32, level: u8 },
 }
 
-/// Every mastery/prereq requirement of a rung with its met status,
-/// mastery first (its failure alone locks the cell art).
-pub fn learn_requirements(row: &SkillDataRow, book: &SkillBook) -> Vec<(LearnReq, bool)> {
+/// Every mastery/stat/prereq requirement of a rung with its met status, in the
+/// original's order [F OpenVSRO, e404152d5]: mastery first (its failure alone
+/// locks the cell art). Without a server there is no `sheet` to hold STR and INT
+/// against, so neither is required.
+pub fn learn_requirements(
+    row: &SkillDataRow,
+    book: &SkillBook,
+    sheet: Option<&CharacterStatsUpdate>,
+) -> Vec<(LearnReq, bool)> {
     let mut reqs = Vec::new();
     if let Some((mastery, required)) = row.mastery_req() {
         reqs.push((
             LearnReq::Mastery { mastery, required },
             book.mastery_level(mastery) >= required,
         ));
+    }
+    if let Some(sheet) = sheet {
+        let (required, _) = row.stat_reqs();
+        if required > 0 {
+            let met = u32::from(sheet.strength) >= required;
+            reqs.push((LearnReq::Strength { required }, met));
+        }
+        let (_, required) = row.stat_reqs();
+        if required > 0 {
+            let met = u32::from(sheet.intelligence) >= required;
+            reqs.push((LearnReq::Intelligence { required }, met));
+        }
     }
     for (group_id, level) in row.skill_prereqs() {
         reqs.push((
@@ -201,13 +223,21 @@ pub fn learn_requirements(row: &SkillDataRow, book: &SkillBook) -> Vec<(LearnReq
     reqs
 }
 
-/// Check the next rung's requirements against the book and SP wallet.
-pub fn can_learn(row: &SkillDataRow, book: &SkillBook, sp: u32) -> Result<(), LearnBlock> {
-    for (req, met) in learn_requirements(row, book) {
+/// Check the next rung's requirements against the book, stat sheet and SP wallet.
+pub fn can_learn(
+    row: &SkillDataRow,
+    book: &SkillBook,
+    sheet: Option<&CharacterStatsUpdate>,
+    sp: u32,
+) -> Result<(), LearnBlock> {
+    for (req, met) in learn_requirements(row, book, sheet) {
         if !met {
             return Err(match req {
                 LearnReq::Mastery { mastery, required } => {
                     LearnBlock::MasteryTooLow { mastery, required }
+                }
+                LearnReq::Strength { required } | LearnReq::Intelligence { required } => {
+                    LearnBlock::StatTooLow { required }
                 }
                 LearnReq::Skill { group_id, level } => {
                     LearnBlock::MissingPrereq { group_id, level }
@@ -234,7 +264,7 @@ pub fn learn_next(
 ) -> Option<i32> {
     let next_id = index.next_level_id(book, group_id)?;
     let row = skill_data.get(&next_id)?;
-    can_learn(row, book, progress.skill_points).ok()?;
+    can_learn(row, book, None, progress.skill_points).ok()?;
     progress.skill_points -= row.sp_cost();
     book.learned.insert(
         group_id,
@@ -599,7 +629,7 @@ mod tests {
 
         // no mastery at all
         assert_eq!(
-            can_learn(data.get(&291).unwrap(), &book, 100),
+            can_learn(data.get(&291).unwrap(), &book, None, 100),
             Err(LearnBlock::MasteryTooLow {
                 mastery: 257,
                 required: 1
@@ -609,7 +639,7 @@ mod tests {
 
         // group 175 requires group 174 at level 2
         assert_eq!(
-            can_learn(data.get(&300).unwrap(), &book, 100),
+            can_learn(data.get(&300).unwrap(), &book, None, 100),
             Err(LearnBlock::MissingPrereq {
                 group_id: 174,
                 level: 2
@@ -617,13 +647,32 @@ mod tests {
         );
         learn_next(&mut book, &index, &data, &mut sp, 174);
         learn_next(&mut book, &index, &data, &mut sp, 174);
-        assert!(can_learn(data.get(&300).unwrap(), &book, 100).is_ok());
+        assert!(can_learn(data.get(&300).unwrap(), &book, None, 100).is_ok());
 
         // SP wallet short
         assert_eq!(
-            can_learn(data.get(&300).unwrap(), &book, 4),
+            can_learn(data.get(&300).unwrap(), &book, None, 4),
             Err(LearnBlock::NotEnoughSp { required: 5 })
         );
+    }
+
+    /// SKILL_CH_COLD_SHIELD_B_01 (8098) asks for INT 150.
+    #[test]
+    fn a_rung_can_ask_for_intelligence() {
+        let mut columns = vec![String::from("0"); 119];
+        (columns[1], columns[39]) = (String::from("8098"), String::from("150"));
+        let (row, book) = (skill_row(columns), SkillBook::default());
+        let empty = bytes::Bytes::from_static(&[0; 36]);
+        let mut sheet = CharacterStatsUpdate::try_from(empty).unwrap();
+
+        sheet.intelligence = 149;
+        assert_eq!(
+            can_learn(&row, &book, Some(&sheet), 0),
+            Err(LearnBlock::StatTooLow { required: 150 })
+        );
+        sheet.intelligence = 150;
+        assert_eq!(can_learn(&row, &book, Some(&sheet), 0), Ok(()));
+        assert_eq!(can_learn(&row, &book, None, 0), Ok(()));
     }
 
     #[test]
@@ -636,7 +685,7 @@ mod tests {
 
         // group 176: slot-1 prereq (174 lv 1) met, slot-2 (175 lv 1) not
         assert_eq!(
-            can_learn(data.get(&310).unwrap(), &book, 100),
+            can_learn(data.get(&310).unwrap(), &book, None, 100),
             Err(LearnBlock::MissingPrereq {
                 group_id: 175,
                 level: 1
@@ -644,7 +693,7 @@ mod tests {
         );
         learn_next(&mut book, &index, &data, &mut sp, 174);
         learn_next(&mut book, &index, &data, &mut sp, 175);
-        assert!(can_learn(data.get(&310).unwrap(), &book, 100).is_ok());
+        assert!(can_learn(data.get(&310).unwrap(), &book, None, 100).is_ok());
     }
 
     #[test]
@@ -662,7 +711,7 @@ mod tests {
 
         // group 175's rung: mastery 257 lv 10 met, 174 lv 2 not (only lv 1)
         assert_eq!(
-            learn_requirements(data.get(&300).unwrap(), &book),
+            learn_requirements(data.get(&300).unwrap(), &book, None),
             vec![
                 (
                     LearnReq::Mastery {

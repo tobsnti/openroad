@@ -14,7 +14,6 @@
 //! from the parties and the open questions ([`crate::question`]), so it cannot
 //! go stale.
 
-pub(crate) mod api;
 mod apply;
 mod board;
 mod codes;
@@ -34,6 +33,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.dimension("party", standing);
     r.hunters(sharing::hunters);
     r.sharers(sharing::sharers);
+    r.gainers(sharing::gainers);
     roster::register(r);
     invite::register(r);
     leave::register(r);

@@ -15,7 +15,8 @@ use packets::agent::prelude::{CharacterPointsUpdate, ReceiveExperience};
 
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::system_message::lines;
-use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
+use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientSkillData, ClientUiStrings};
@@ -321,7 +322,7 @@ fn apply_exp_loss(level: u8, exp_offset: u64, lost: u64, levels: &ClientLevelDat
 /// the server's real threshold was lower). SP-exp accumulates toward skill
 /// points (400 per point — 0x304E later overwrites the authoritative total). Any
 /// [`PlayerProgress`] change re-renders the underbar gauges. Both kinds are told in the
-/// system messages.
+/// system messages, a new level shows over the world.
 pub fn on_experience_gain(
     mut reader: MessageReader<ReceiveExperience>,
     mut progress: ResMut<PlayerProgress>,
@@ -329,6 +330,7 @@ pub fn on_experience_gain(
     level_data: Res<ClientLevelData>,
     ui: Res<ClientUiStrings>,
     mut log: ResMut<SystemMessageLog>,
+    mut toasts: MessageWriter<ShowToast>,
 ) {
     for msg in reader.read() {
         if msg.experience != 0 {
@@ -353,6 +355,11 @@ pub fn on_experience_gain(
         };
         if level != progress.level {
             info!("underbar: level {} is now {level}", progress.level);
+        }
+        if level > progress.level {
+            let template = ui.get_or("UIIT_MSG_STRGERR_LEVEL", "You have advanced to level [%d].");
+            let text = format_template(template, &[&level.to_string()]);
+            toasts.write(ShowToast::new(ToastKind::Warning, text));
         }
         progress.level = level;
         progress.exp_offset = exp_offset;
@@ -512,6 +519,7 @@ mod test {
     fn app_at_level_17(exp_offset: u64) -> App {
         let mut app = App::new();
         app.add_message::<ReceiveExperience>()
+            .add_message::<ShowToast>()
             .init_resource::<PlayerVitals>()
             .init_resource::<ClientUiStrings>()
             .init_resource::<SystemMessageLog>()
@@ -595,6 +603,28 @@ mod test {
                 "[3235]Experience Points lost.",
             ]
         );
+    }
+
+    /// A new level shows over the world, a lost one shows nothing.
+    #[test]
+    fn a_new_level_is_announced() {
+        let mut app = app_at_level_17(161_000);
+        app.world_mut().write_message(ReceiveExperience {
+            experience: 1_000,
+            stat_points: Some(51),
+            ..death()
+        });
+        app.world_mut().write_message(death());
+        app.update();
+
+        assert_eq!(app.world().resource::<PlayerProgress>().level, 17);
+        let mut toasts = app.world_mut().resource_mut::<Messages<ShowToast>>();
+        let shown: Vec<_> = toasts
+            .drain()
+            .map(|toast| (toast.kind, toast.text))
+            .collect();
+        let text = String::from("You have advanced to level [18].");
+        assert_eq!(shown, [(ToastKind::Warning, text)]);
     }
 
     /// Without the leveldata of the level below nothing says how far the
