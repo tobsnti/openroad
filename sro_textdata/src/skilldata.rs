@@ -461,9 +461,11 @@ impl SkillDataRow {
     /// The lines the original's tooltip has for the parameters read here (attack
     /// power, critical, duration, ...) [F OpenVSRO, e404152d5]; a number that is
     /// 0 has none. A chain, whose steps `skill` looks up, has the mean of their
-    /// attacks and all their hits. `text` looks a name up in `textuisystem.txt`,
-    /// with the word for it if the file lacks it. A space parts every number from
-    /// the word behind it, which the original has in some lines only ("28Day").
+    /// attacks, all their hits and the effects of each. `text` looks a name up in
+    /// `textuisystem.txt`, with the word for it if the file lacks it. A space
+    /// parts every number from the word behind it, which the original has in some
+    /// lines only ("28Day"), and the hits that have an effect stand behind its
+    /// chance, where the original has them in three places.
     pub fn stat_lines<'a>(
         &'a self,
         skill: impl Fn(i32) -> Option<&'a Self>,
@@ -475,13 +477,26 @@ impl SkillDataRow {
             (number != 0).then(|| format!("{name} {number}{unit} {what}"))
         };
         let more = text("PARAM_INCREASE", "increase");
+        // the hits of the steps that have `key`
+        let hits = |key: &str| -> u32 {
+            let having = steps.iter().filter(|step| step.param(key).is_some());
+            having.map(|step| u32::from(step.hit_count())).sum()
+        };
+        // the chance of an effect and, of a skill's several hits, those that have it
+        let odds = |key: &str, pct: i64| match hits("att") {
+            0 | 1 => format!("{pct}%"),
+            _ => format!("{pct}% {} {}", hits(key), text("UIIT_STT_COUNT", "times")),
+        };
         // the kind of an attack has the bit 4 if it is physical, else 8
         let power = |kind: i64| match kind & 4 {
             0 => text("PARAM_MA", "Magical attack power"),
             _ => text("PARAM_PA", "Physical attack power"),
         };
+        // 46 of the 475 chains have an effect that only a later step brings
+        let later = steps[1..].iter().flat_map(|step| step.params());
+        let later = later.filter(|(key, _)| self.param(key).is_none());
         let mut lines = Vec::new();
-        for (key, args) in self.params() {
+        for (key, args) in self.params().chain(later) {
             let arg = |n: usize| args.get(n - 1).copied().unwrap_or(0);
             // <flat> <pct>
             let rate = |name: &str| {
@@ -499,7 +514,7 @@ impl SkillDataRow {
                     if min != 0 && max != 0 {
                         lines.push(format!("{name} {min}~{max} ({pct}%)"));
                     }
-                    let hits: u32 = steps.iter().map(|step| u32::from(step.hit_count())).sum();
+                    let hits = hits(key);
                     if hits > 1 {
                         let name = text("PARAM_MC_COUNT", "Consecutive hits");
                         let times = text("UIIT_STT_COUNT", "times");
@@ -537,18 +552,28 @@ impl SkillDataRow {
                 // 'summ' <lifetime_ms> <10> <3500> <power>: the attack hawk,
                 // whose rows all have 'dura' too
                 "summ" => lines.push(format!("{} {}", power(4), arg(4))),
-                // 'st' <duration_ms> <prob%> <level> (see skills/status.rs)
-                "st" => {
-                    let name = text("PARAM_STUN", "Stun");
-                    let grade = text("UIIT_STT_GRADE", "level");
-                    let chance = text("UIIT_STT_PROBABILITY", "chance");
-                    let second = text("PARAM_SECOND", "seconds");
-                    let (seconds, pct, level) = (arg(1) as f64 / 1000.0, arg(2), arg(3));
-                    lines.push(format!(
-                        "{name} {level} {grade} ({chance} {pct}%, {seconds:.1} {second})"
-                    ));
+                // 'da' <pct>: against a target on the ground, with 'reqc' only there
+                "da" => {
+                    let name = text("PARAM_DA", "Down-attack damage");
+                    let only = text("PARAM_SKILL_ABILITY_NST", "(only)");
+                    let more = match self.param("reqc") {
+                        Some(_) => format!("{more} {only}"),
+                        None => more.into(),
+                    };
+                    lines.extend(line(name, arg(1) - 100, "%", &more));
                 }
-                _ => {}
+                // 'kb' <prob%> <x>
+                "kb" => {
+                    let name = text("PARAM_KB", "Knock-back probability");
+                    lines.push(format!("{name} {}", odds(key, arg(1))));
+                }
+                // 'ko' <level> <prob%>
+                "ko" => {
+                    let name = text("PARAM_KO", "Knock-down");
+                    let level = format!("{} {}", text("UIIT_STT_LEVEL_LV", "Lv"), arg(1));
+                    lines.push(format!("{name} {} ({level})", odds(key, arg(2))));
+                }
+                _ => lines.extend(state_line(key, arg, &odds(key, arg(2)), &text)),
             }
         }
         lines
@@ -559,6 +584,62 @@ impl SkillDataRow {
 fn authored(value: &str) -> Option<&str> {
     let value = value.trim();
     (!value.is_empty() && value != "xxx" && value != "0").then_some(value)
+}
+
+/// The states a hit can leave on its target: the parameter, its name in
+/// `textuisystem.txt` and a word for it [F OpenVSRO, e404152d5].
+const STATES: [(&str, &str, &str); 22] = [
+    // <effect> <prob%>, of which 'bu' tells its third, the level, too
+    ("fz", "PARAM_FZ", "Freezing"),
+    ("fb", "PARAM_FB", "Frostbite"),
+    ("es", "PARAM_ES", "Electric shock"),
+    ("bu", "PARAM_BU", "Burn"),
+    ("ps", "PARAM_PS", "Poison"),
+    // <duration_ms> <prob%> <level>
+    ("se", "PARAM_SLEEP", "Sleep"),
+    ("rt", "PARAM_ROOT", "Root"),
+    ("sl", "PARAM_SLOW", "Slow"),
+    ("fe", "PARAM_FEAR", "Fear"),
+    ("my", "PARAM_MYOPIA", "Myopia"),
+    ("bl", "PARAM_BLOOD", "Bleed"),
+    ("dn", "PARAM_DN", "Darkness"),
+    ("st", "PARAM_STUN", "Stun"),
+    ("ds", "PARAM_DISEASE", "Disease"),
+    ("ca", "PARAM_CHAOS", "Chaos"),
+    ("cssr", "PARAM_CURSE_STR", "STR curse"),
+    ("csit", "PARAM_CURSE_INT", "INT curse"),
+    ("cspd", "PARAM_CURSE_PD", "Physical defense curse"),
+    ("csmd", "PARAM_CURSE_MD", "Magical defense curse"),
+    ("cshp", "PARAM_CURSE_HP", "HP curse"),
+    ("csmp", "PARAM_CURSIE_MP", "MP curse"),
+    // the time bomb, without a duration
+    ("tb", "PARAM_TIME_BOMB", "Time bomb"),
+];
+
+/// The line of the state `key`, `None` if it is none of [`STATES`].
+fn state_line<'a>(
+    key: &str,
+    arg: impl Fn(usize) -> i64,
+    odds: &str,
+    text: impl Fn(&'static str, &'static str) -> &'a str,
+) -> Option<String> {
+    let (_, name, word) = STATES.iter().find(|(state, ..)| *state == key)?;
+    let name = text(name, word);
+    let chance = format!("{} {odds}", text("UIIT_STT_PROBABILITY", "chance"));
+    let effect = format!("{} {}", text("PARAM_POWER", "effect"), arg(1));
+    let grade = format!("{} {}", arg(3), text("UIIT_STT_GRADE", "level"));
+    Some(match key {
+        "fz" | "fb" | "es" | "ps" => format!("{name} {chance} ({effect})"),
+        "bu" => {
+            let lv = text("UIIT_STT_LEVEL_LV", "Lv");
+            format!("{name} {chance} ({effect}, {lv} {})", arg(3))
+        }
+        "tb" => format!("{name} {grade} ({chance})"),
+        _ => {
+            let (seconds, second) = (arg(1) as f64 / 1000.0, text("PARAM_SECOND", "seconds"));
+            format!("{name} {grade} ({chance}, {seconds:.1} {second})")
+        }
+    })
 }
 
 /// How long a skill's effect lasts: with one decimal below ten seconds, and in
@@ -833,15 +914,19 @@ mod test {
             ]
         );
 
-        // Sword Down Attack lvl 1 (skilldata_10000.txt:2222): 'cr' 5 stands
-        // behind 'da' 150 and 'reqc' 1, which have no line
+        // Sword Down Attack lvl 1 (skilldata_10000.txt:2222): 'da' 150 and
+        // 'reqc' 1, then 'cr' 5
         let stream = [
             6386804, 5, 121, 636, 777, 121, 25697, 150, 1919250787, 1, 25458, 5, 0, 1734702198,
             1296122196,
         ];
         assert_eq!(
             lines(&stream),
-            ["PARAM_PA 636~777 (121%)", "PARAM_CRITICAL 5 PARAM_INCREASE"]
+            [
+                "PARAM_PA 636~777 (121%)",
+                "PARAM_DA 50% PARAM_INCREASE PARAM_SKILL_ABILITY_NST",
+                "PARAM_CRITICAL 5 PARAM_INCREASE"
+            ]
         );
 
         // Hawk Training: White Hawk Summon lvl 1 = 'dura' 345378, 'hr' 9 0
@@ -884,6 +969,49 @@ mod test {
         assert_eq!(
             steps[0].stat_lines(skill, |name, _| name),
             ["PARAM_PA 338~458 (42%)", "PARAM_MC_COUNT 5 UIIT_STT_COUNT"]
+        );
+    }
+
+    /// SKILL_EU_WARRIOR_ONEHANDA_SHIELD_B_01 (8711) and its second step, which alone
+    /// knocks back: 'sl' 20000 25 6 has both hits, 'kb' 80 80 one.
+    #[test]
+    fn a_chain_tells_how_many_hits_have_an_effect() {
+        let attack = |percent| [6386804, 5, percent, 364, 445, 0, 28003, 2, 1];
+        let slow = [29548, 20000, 25, 6];
+        let (mut first, mut second) = (row(), row());
+        (first.chain_code, second.id) = (8726, 8726);
+        first.params[..13].copy_from_slice(&[&attack(97)[..], &slow].concat());
+        second.params[..16].copy_from_slice(&[&attack(87)[..], &[27490, 80, 80], &slow].concat());
+        assert_eq!(
+            first.stat_lines(|id| (id == 8726).then_some(&second), |_, word| word),
+            [
+                "Physical attack power 364~445 (92%)",
+                "Consecutive hits 2 times",
+                "Slow 6 level (chance 25% 2 times, 20.0 seconds)",
+                "Knock-back probability 80% 1 times"
+            ]
+        );
+    }
+
+    /// From the rows 96, 124, 33, 21230 and 10966 of the user's skilldata.
+    #[test]
+    fn an_effect_has_its_chance() {
+        assert_eq!(
+            lines(&[26210, 44, 100]),
+            ["PARAM_FB UIIT_STT_PROBABILITY 100% (PARAM_POWER 44)"]
+        );
+        assert_eq!(
+            lines(&[25205, 30, 25, 1]),
+            ["PARAM_BU UIIT_STT_PROBABILITY 25% (PARAM_POWER 30, UIIT_STT_LEVEL_LV 1)"]
+        );
+        assert_eq!(
+            lines(&[27503, 19, 50]),
+            ["PARAM_KO 50% (UIIT_STT_LEVEL_LV 19)"]
+        );
+        assert_eq!(lines(&[27490, 50, 30]), ["PARAM_KB 50%"]);
+        assert_eq!(
+            lines(&[29794, 84545280, 80, 5, 2091]),
+            ["PARAM_TIME_BOMB 5 UIIT_STT_GRADE (UIIT_STT_PROBABILITY 80%)"]
         );
     }
 
@@ -952,7 +1080,7 @@ mod test {
 
         // skilldata_10000.txt:3151 SKILL_EU_WARRIOR_DUALA_TWIST_A_01:
         // 'bl' 30000 25 1 10 20 — five arguments, and 'st' follows it; its
-        // 'mc' 2 1 is one hit, so no hit line
+        // 'mc' 2 1 is one hit, so no hit is counted
         assert_eq!(
             lines(&[
                 6386804, 5, 131, 34, 42, 0, 28003, 2, 1, 25196, 30000, 25, 1, 10, 20, 29556, 5000,
@@ -960,6 +1088,7 @@ mod test {
             ]),
             [
                 "PARAM_PA 34~42 (131%)",
+                "PARAM_BLOOD 1 UIIT_STT_GRADE (UIIT_STT_PROBABILITY 25%, 30.0 PARAM_SECOND)",
                 "PARAM_STUN 1 UIIT_STT_GRADE (UIIT_STT_PROBABILITY 20%, 5.0 PARAM_SECOND)"
             ]
         );

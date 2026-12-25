@@ -42,20 +42,7 @@ fn seed_mock_stats(
     mut progress: ResMut<PlayerProgress>,
     mut state: ResMut<CharacterInfoState>,
 ) {
-    stats.sheet = Some(CharacterStatsUpdate {
-        phys_attack_min: 312,
-        phys_attack_max: 388,
-        mag_attack_min: 501,
-        mag_attack_max: 622,
-        phys_defense: 148,
-        mag_defense: 201,
-        hit_rate: 96,
-        parry_rate: 87,
-        max_hp: 2210,
-        max_mp: 2890,
-        strength: 41,
-        intelligence: 58,
-    });
+    stats.sheet = Some(mock_sheet());
     stats.stat_points = 9;
 
     vitals.name = "Testcharacter".into();
@@ -69,6 +56,25 @@ fn seed_mock_stats(
     progress.exp_offset = 1_284_550;
 
     state.open = true;
+}
+
+/// The stat sheet, which the skill window's preview holds a skill's STR and INT
+/// against.
+pub(super) fn mock_sheet() -> CharacterStatsUpdate {
+    CharacterStatsUpdate {
+        phys_attack_min: 312,
+        phys_attack_max: 388,
+        mag_attack_min: 501,
+        mag_attack_max: 622,
+        phys_defense: 148,
+        mag_defense: 201,
+        hit_rate: 96,
+        parry_rate: 87,
+        max_hp: 2210,
+        max_mp: 2890,
+        strength: 41,
+        intelligence: 58,
+    }
 }
 
 /// The one real job record in our captures, byte for byte:
