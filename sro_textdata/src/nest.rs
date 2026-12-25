@@ -1,14 +1,16 @@
-//! Where monsters come from and how they behave: four tables of the vSRO
-//! server's shard database, which the client's `textdata` does not hold. The
-//! user exports them from their own database backup into files next to the
-//! `textdata` tables; without them a server has only `npcpos.txt`.
+//! Where monsters come from, how they behave and what they resist: six tables
+//! of the vSRO server's shard database, which the client's `textdata` does not
+//! hold. The user exports them from their own database backup into files next
+//! to the `textdata` tables; without them a server has only `npcpos.txt`.
 //!
 //! A [`RefNest`] is a place that keeps up to so many monsters of one kind
 //! alive: each row of `npcpos.txt` is the place of one nest (12,367 of 12,367)
 //! [V Shard, Tab_RefNest]. Its [`RefHive`] limits nests together, its
 //! [`RefTactics`] says which monster it is and how that monster behaves, and
-//! [`RefAiSkill`] lists the skills a behaviour casts on a condition. What the
-//! server does with each column is [F OpenVSRO, e404152d5] unless marked.
+//! [`RefAiSkill`] lists the skills a behaviour casts on a condition. A
+//! [`RefObjChar`] says how well a monster resists, and [`RefObjCommon`] which
+//! one is the monster's. What the server does with each column is
+//! [F OpenVSRO, e404152d5] unless marked.
 
 use crate::npcpos::region as unsigned;
 use crate::Row;
@@ -122,6 +124,34 @@ pub struct RefAiSkill {
     pub option: u32,
 }
 
+/// `_RefObjChar`: what a character keeps off of each state that a hit brings,
+/// in percent of its strength. The columns skipped here are resistances to
+/// other states, and what `characterdata` has too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Row)]
+#[row(files = ["refobjchar.tsv"], columns = 81)]
+pub struct RefObjChar {
+    #[row(key)]
+    pub id: u32,
+    #[row(skip = 4)]
+    pub freezing: u32,
+    pub frostbite: u32,
+    pub burn: u32,
+    pub shock: u32,
+    pub poison: u32,
+}
+
+/// `_RefObjCommon`: every model and item, exported with these two columns.
+/// `characterdata` and `itemdata` have the others.
+#[derive(Debug, Clone, Copy, PartialEq, Row)]
+#[row(files = ["refobjcommon.tsv"], columns = 2)]
+pub struct RefObjCommon {
+    /// The ref id.
+    #[row(key)]
+    pub id: u32,
+    /// A character's row in `_RefObjChar`; an item's is in another table.
+    pub link: u32,
+}
+
 #[cfg(test)]
 pub(crate) mod test {
     use super::*;
@@ -199,6 +229,15 @@ pub(crate) mod test {
             option: 4,
         };
         assert_eq!(numbered::<RefAiSkill>(Some(1)).rows(), [skill]);
+        let character = RefObjChar {
+            id: 0,
+            freezing: 5,
+            frostbite: 6,
+            burn: 7,
+            shock: 8,
+            poison: 9,
+        };
+        assert_eq!(numbered::<RefObjChar>(None).rows(), [character]);
     }
 
     /// The export writes region and heading as the database holds them: a

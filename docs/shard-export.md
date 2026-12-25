@@ -20,6 +20,8 @@ repository. A data manifest of the folder has to be written anew afterwards
 | `refhive.tsv` | `Tab_RefHive` | `RefHive` | nests that count together, such as the places of a unique monster |
 | `reftactics.tsv` | `Tab_RefTactics` | `RefTactics` | which monster a nest makes, how far it sees and follows, whether it attacks first |
 | `refaiskill.tsv` | `Tab_RefAISkill` | `RefAiSkill` | skills a monster casts at a share of its HP or at an interval |
+| `refobjchar.tsv` | `_RefObjChar` | `RefObjChar` | how much a monster keeps off of each state that a hit brings |
+| `refobjcommon.tsv` | `_RefObjCommon` | `RefObjCommon` | which row of `refobjchar.tsv` a monster has |
 
 What monsters drop:
 
@@ -36,6 +38,8 @@ What monsters drop:
 
 Each file holds every column of its table, tab-separated, in UTF-16 like the
 `textdata` tables, with the column names in a first line that starts with `//`.
+Only `refobjcommon.tsv` is cut to `ID` and `Link`: `characterdata` and
+`itemdata` have the table's other columns.
 A row of `refnest.tsv` is a row of `npcpos.txt`, with the numbers that file
 lacks.
 
@@ -86,6 +90,9 @@ source:
   (unique) or 8 in `characterdata`.
 - `refaiskill.tsv`: 198 rows. `skilldata` has every skill, and `characterdata`
   gives 192 of them to the monster in question.
+- `refobjchar.tsv`: 14,405 rows, `refobjcommon.tsv`: 35,818. All but one of the
+  13,685 models in `characterdata` have a row, each with the same HP and all
+  but 19 with the same level.
 - `refdropgold.tsv`: 140 rows. The least and the most gold of every level are
   those of `levelgold.txt`.
 - `refdropitemassign.tsv`: 8,966 rows, 7,244 of them for monsters. `itemdata`

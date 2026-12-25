@@ -2,8 +2,8 @@
 //! files the server reads (`docs/shard-export.md`).
 //!
 //! The original server keeps in its shard database what the client's
-//! `textdata` lacks: where monsters come from and how they behave
-//! ([`sro_textdata::nest`]), and what they drop ([`sro_textdata::drops`]).
+//! `textdata` lacks: where monsters come from, how they behave and what they
+//! resist ([`sro_textdata::nest`]), and what they drop ([`sro_textdata::drops`]).
 //! This tool reads a backup of that database as plain data ([`backup`]) and
 //! writes those tables next to the `textdata` ones, so one reader serves
 //! both. The files are the user's game data and never go into the repository.
@@ -16,9 +16,9 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use backup::Backup;
+use backup::{Backup, Rows};
 use sro_textdata::drops::*;
-use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefTactics};
+use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCommon, RefTactics};
 use sro_textdata::{Row, Table};
 
 fn main() -> ExitCode {
@@ -43,6 +43,10 @@ fn run(path: &Path, folder: &Path) -> Result<(), String> {
     export::<RefHive>(&backup, "Tab_RefHive", folder)?;
     export::<RefTactics>(&backup, "Tab_RefTactics", folder)?;
     export::<RefAiSkill>(&backup, "Tab_RefAISkill", folder)?;
+    export::<RefObjChar>(&backup, "_RefObjChar", folder)?;
+    // The client's own tables have the other columns of this one.
+    let models = backup.table("_RefObjCommon")?.only(&["ID", "Link"])?;
+    write::<RefObjCommon>("_RefObjCommon", &models, folder)?;
     export::<RefDropGold>(&backup, "_RefDropGold", folder)?;
     export::<RefDropOptLvlSel>(&backup, "_RefDropOptLvlSel", folder)?;
     export::<RefDropClassSelEquip>(&backup, "_RefDropClassSel_Equip", folder)?;
@@ -76,7 +80,10 @@ fn run(path: &Path, folder: &Path) -> Result<(), String> {
 
 /// Writes the table `name` to the file `R` reads, and reads it back.
 fn export<R: Row>(backup: &Backup, name: &str, folder: &Path) -> Result<(), String> {
-    let table = backup.table(name)?;
+    write::<R>(name, &backup.table(name)?, folder)
+}
+
+fn write<R: Row>(name: &str, table: &Rows, folder: &Path) -> Result<(), String> {
     let (width, rows) = (table.columns.len(), table.rows.len());
     if width != R::COLUMNS {
         let expected = R::COLUMNS;

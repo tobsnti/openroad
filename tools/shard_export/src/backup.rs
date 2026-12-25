@@ -34,6 +34,22 @@ pub struct Rows {
     pub rows: Vec<Vec<String>>,
 }
 
+impl Rows {
+    /// The table with these columns alone.
+    pub fn only(&self, names: &[&str]) -> Result<Rows, String> {
+        let place = |name: &&str| {
+            let place = self.columns.iter().position(|column| column == name);
+            place.ok_or_else(|| format!("no column {name}"))
+        };
+        let places = names.iter().map(place).collect::<Result<Vec<_>, _>>()?;
+        let pick = |row: &Vec<String>| places.iter().map(|&at| row[at].clone()).collect();
+        Ok(Rows {
+            columns: pick(&self.columns),
+            rows: self.rows.iter().map(pick).collect(),
+        })
+    }
+}
+
 struct Column {
     name: String,
     kind: Kind,
