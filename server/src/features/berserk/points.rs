@@ -37,31 +37,41 @@ pub(crate) fn points(world: &World, character: u32) -> u8 {
 }
 
 /// The last hit of the character `killer` killed `monster`, which may give it
-/// points. In berserk it gets none.
+/// points. A party monster gives them to all alive that hunt together with it,
+/// however far away [F OpenVSRO, e404152d5]. In berserk one gets none.
 fn killed(world: &mut World, killer: u32, monster: u32) {
     let (Some(player), Some(dead)) = (world.player(killer), world.monster(monster)) else {
         return;
     };
-    let (character, level) = (player.character.id, player.character.level);
-    let (chance, gain) = gain(level, &dead.data);
-    let before = points(world, character);
-    let after = FULL.min(before + gain);
-    if world.body_state(killer) == BODY_STATE_BERSERK || after == before {
+    let (chance, gain) = gain(player.character.level, &dead.data);
+    let mut hunters = vec![killer];
+    if dead.data.is_party_monster() {
+        hunters = world.hunters(killer);
+        hunters.retain(|uid| world.player(*uid).is_some_and(|p| !p.dead));
+    }
+    let gains = |uid: u32| {
+        let character = world.player(uid)?.character.id;
+        let before = points(world, character);
+        let after = FULL.min(before + gain);
+        let raging = world.body_state(uid) == BODY_STATE_BERSERK;
+        (after != before && !raging).then_some((uid, character, after))
+    };
+    let gaining: Vec<_> = hunters.into_iter().filter_map(gains).collect();
+    // The original's draw is `rand()`, 0 to 32767.
+    if gaining.is_empty() || world.chance().u32(..=32767) % 10_000 >= chance {
         return;
     }
-    // The original's draw is `rand()`, 0 to 32767.
-    if world.chance().u32(..=32767) % 10_000 < chance {
+    for (uid, character, points) in gaining {
         let gauges = &mut world.state_mut::<Points>().0;
-        gauges.insert(character, Gauge { points: after });
-        tell(world, killer, after, monster);
+        gauges.insert(character, Gauge { points });
+        tell(world, uid, points, monster);
     }
 }
 
 /// Of 10,000 kills of `monster` by a character of `level`, how many give points,
 /// and how many points [F OpenVSRO, e404152d5]. Each level the monster is more
 /// than 5 below takes 25 off; a unique always fills the gauge, a giant gives
-/// five times as often and an elite twice. A party monster gives them to the
-/// whole party, but this server places none. In admin6, 40 kills gave the five
+/// five times as often and an elite twice. In admin6, 40 kills gave the five
 /// points [V capture, peer vSRO].
 fn gain(level: u8, monster: &MonsterRef) -> (u32, u8) {
     let below = u32::from(level.saturating_sub(monster.level));

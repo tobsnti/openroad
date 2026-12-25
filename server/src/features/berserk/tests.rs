@@ -5,15 +5,17 @@ use packets::agent::ingame::{
     ActionKind, CharacterPointsUpdate, DamageValue, EntitySpeedUpdate, HitEffect,
     HwanActionRequest, MovementRequest, ObjectActionUpdate, BODY_STATE_UNTOUCHABLE,
 };
+use packets::agent::party::PartySetup;
 use packets::Packet;
 
 use super::points::{Gauge, Points};
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{arena, armed, attack, over};
 use crate::features::testing::{
-    character, frames, loading, on_store, own_record, send, shard, steps, teleport, wire, REGION,
+    character, found_party, frames, loading, on_store, own_record, send, shard, steps, teleport,
+    wire, REGION,
 };
-use crate::refdata::RefData;
+use crate::refdata::{RefData, PARTY};
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::store::AccountId;
@@ -51,9 +53,16 @@ fn give(world: &mut World, points: u8) {
 
 /// The last hit of the character `uid` kills a monster of `kind` beside it.
 fn killed(world: &mut World, uid: u32, kind: u32) -> u32 {
+    killed_as(world, uid, kind, 0)
+}
+
+/// [`killed`] with `party` in the monster's rarity.
+fn killed_as(world: &mut World, uid: u32, kind: u32, party: u8) -> u32 {
     let beside = world.player(uid).unwrap().character.position;
     let prey = world.place_monster(kind, beside).unwrap();
-    world.monster_mut(prey).unwrap().hurt(uid, 1);
+    let monster = world.monster_mut(prey).unwrap();
+    monster.hurt(uid, 1);
+    monster.data.rarity |= party;
     world.act(|world| world.killed(uid, prey));
     prey
 }
@@ -108,6 +117,25 @@ fn some_kills_give_a_point_until_there_are_five() {
     assert!(frames.eq(gauges), "{given:?}");
     assert!((20..150).contains(&given[4].0), "{given:?}");
     assert_eq!(told(&mut world, bystander), []);
+}
+
+/// Hero and Bystander, who is 1048 units away, are in a party. Both get the
+/// points of Hero's kill, but only where the party shares its EXP and the prey
+/// is a party monster. It is a unique one, for these always give five.
+#[test]
+fn a_party_monster_gives_points_to_the_whole_party() {
+    let shares = PartySetup::EXP_SHARED;
+    for (setup, party, both) in [(shares, PARTY, true), (0, PARTY, false), (shares, 0, false)] {
+        let (mut world, cast) = two();
+        let [(hero, uid), (bystander, _)] = cast;
+        found_party(&mut world, &cast, setup);
+        teleport(&mut world, bystander, 1900.0, 1900.0);
+        world.take_frames(bystander);
+        let prey = killed_as(&mut world, uid, TIGER, party);
+        assert_eq!(told(&mut world, hero), [gauge(5, prey)]);
+        let other = told(&mut world, bystander);
+        assert_eq!(other, vec![gauge(5, prey); usize::from(both)]);
+    }
 }
 
 /// Whoever sees Hero is told of the start and the end, Hero of its points too.

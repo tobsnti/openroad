@@ -31,7 +31,7 @@ const KEPT: u64 = 30 * STEPS_PER_SECOND;
 /// [V capture, peer vSRO].
 fn scatter(world: &World, dropper: u32) -> RangeInclusive<f32> {
     let monster = world.monster(dropper);
-    match monster.map(|monster| monster.data.rarity) {
+    match monster.map(|monster| monster.data.rarity & 0xf) {
         Some(3 | 8) => 10.0..=30.0,
         Some(4) => 10.0..=40.0,
         Some(5) => 20.0..=100.0,

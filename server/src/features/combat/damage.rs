@@ -196,13 +196,18 @@ pub(crate) fn roll(
 /// What `monster` brings to a hit with `skill`. It has no attack of its own,
 /// only the skill's, and no STR to balance. Its class multiplies what a giant
 /// (4), a titan (5), an elite (6) and a strong one (7) deal in the end, and the
-/// attack of an elite [F OpenVSRO, e404152d5].
+/// attack of an elite. A party monster has 1.2 times the attack of its class
+/// and deals 1.3 times as much in the end [F OpenVSRO, e404152d5].
 pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitter {
     let (attack, class) = match monster.rarity & 0xf {
         4 | 5 => (1.0, 1.5),
         6 => (1.5, 1.5),
         7 => (1.0, 1.8),
         _ => (1.0, 1.0),
+    };
+    let (attack, class) = match monster.is_party_monster() {
+        true => (1.2 * attack, 1.3 * class),
+        false => (attack, class),
     };
     let (least, most) = skill.adds;
     Hitter {
@@ -475,7 +480,8 @@ mod tests {
     }
 
     /// With the same draws a champion and a unique monster deal what an ordinary
-    /// one deals and a giant half as much again. An elite attacks harder, too.
+    /// one deals and a giant half as much again. An elite attacks harder, too,
+    /// and so does a party monster, on top of its class.
     #[test]
     fn a_giant_deals_half_as_much_again() {
         let skill = AttackSkill {
@@ -492,6 +498,9 @@ mod tests {
         let plain = deals(0);
         assert_eq!([1, 3, 4].map(deals), [plain, plain, plain * 3 / 2]);
         assert_eq!((of(6).attack, of(6).class), ((141.0, 157.5), 1.5));
+        let party = (1.2 * 94.0, 1.2 * 105.0);
+        assert_eq!((of(0x10).attack, of(0x10).class), (party, 1.3));
+        assert_eq!((of(0x14).attack, of(0x14).class), (party, 1.3 * 1.5));
     }
 
     /// The five groups of over 100 hits: the count of each amount from the

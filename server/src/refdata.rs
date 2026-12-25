@@ -73,7 +73,8 @@ pub struct CharacterRef {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MonsterRef {
     pub max_hp: u32,
-    /// Its class in the low four bits, 0 for an ordinary monster.
+    /// Its class in the low four bits, 0 for an ordinary monster, and
+    /// [`PARTY`] with a party monster.
     pub rarity: u8,
     /// Its level, 0 for a row without.
     pub level: u8,
@@ -99,7 +100,15 @@ pub struct MonsterRef {
     pub critical: i32,
 }
 
+/// What a party monster's rarity has besides its class.
+pub const PARTY: u8 = 0x10;
+
 impl MonsterRef {
+    /// Whether it is one of those that come up where parties hunt.
+    pub(crate) fn is_party_monster(&self) -> bool {
+        self.rarity & 0xf0 == PARTY
+    }
+
     /// This ordinary monster with `rarity`. That gives it more HP
     /// ([`hp_factor`]) and makes a champion (1) 1.5 times, a giant (4) 3 times
     /// and an elite (6) 1.7 times as large and as fast [F OpenVSRO, e404152d5].
@@ -385,6 +394,13 @@ impl RefData {
     /// The code name of characterdata row `ref_id`.
     pub fn code_name(&self, ref_id: u32) -> Option<&str> {
         Some(self.row(ref_id)?.code_name().as_str())
+    }
+
+    /// Whether the monster `ref_id` belongs to a quest, by its name. Of the
+    /// user's monsters with a nest these are the ones of TypeID4 4.
+    pub fn is_quest_monster(&self, ref_id: u32) -> bool {
+        let name = self.code_name(ref_id);
+        name.is_some_and(|name| name.contains("_QT_"))
     }
 
     /// The country of characterdata row `ref_id`: 0 China, 1 Europe.
