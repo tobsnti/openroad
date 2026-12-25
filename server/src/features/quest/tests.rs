@@ -3,10 +3,10 @@
 use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, OBJECTIVE_OPEN,
 };
-use packets::agent::prelude::TalkRequest;
+use packets::agent::prelude::{CharacterPointsUpdate, ReceiveExperience, TalkRequest};
 use packets::agent::quest::{
-    QuestJournalUpdate, QuestNotice, TalkMenu, TalkMenuAnswer, QUEST_UPDATE_ADD,
-    QUEST_UPDATE_CHANGE, TALK_FIRST_ENTRY,
+    QuestJournalUpdate, QuestNotice, QuestRewardOffer, QuestRewardRequest, TalkMenu,
+    TalkMenuAnswer, QUEST_UPDATE_ADD, QUEST_UPDATE_CHANGE, QUEST_UPDATE_END, TALK_FIRST_ENTRY,
 };
 use packets::Packet;
 
@@ -22,11 +22,16 @@ use crate::world::{SessionId, World};
 /// The soldier Iyang, who gives the hunt for weasels from level 3 on.
 const SOLDIER: u32 = 2033;
 
-/// The quests that are given, with the soldier by the hero.
+/// Who gives the hunt for wolves from level 5 on.
+const HUNTRESS: u32 = 7500;
+
+/// The quests that are given, with the two that give them by the hero.
 fn refdata() -> RefData {
     let mut refdata = given();
-    let soldier = "2033\t25000\t350.0\t0.0\t1400.0";
-    refdata.add_npcs(soldier).unwrap();
+    for model in [SOLDIER, HUNTRESS] {
+        let row = format!("{model}\t25000\t350.0\t0.0\t1400.0");
+        refdata.add_npcs(&row).unwrap();
+    }
     refdata
 }
 
@@ -51,8 +56,12 @@ fn ask(world: &mut World, session: SessionId, packet: Packet) -> Vec<(u16, Vec<u
 
 /// The character wants to talk to the soldier.
 fn talk(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    talk_to(world, session, SOLDIER)
+}
+
+fn talk_to(world: &mut World, session: SessionId, model: u32) -> Vec<(u16, Vec<u8>)> {
     let request = TalkRequest {
-        unique_id: npc(world, SOLDIER),
+        unique_id: npc(world, model),
         talk_flag: 2,
     };
     ask(world, session, request.into())
@@ -62,6 +71,15 @@ fn talk(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
 fn choose(world: &mut World, session: SessionId, entry: u8) -> Vec<(u16, Vec<u8>)> {
     let answer = TALK_FIRST_ENTRY + entry;
     ask(world, session, TalkMenuAnswer { answer }.into())
+}
+
+fn claim(
+    world: &mut World,
+    session: SessionId,
+    quest: u32,
+    chosen: Vec<u32>,
+) -> Vec<(u16, Vec<u8>)> {
+    ask(world, session, QuestRewardRequest { quest, chosen }.into())
 }
 
 fn menu(text: &str, entries: &[&str]) -> (u16, Vec<u8>) {
@@ -75,6 +93,11 @@ fn menu(text: &str, entries: &[&str]) -> (u16, Vec<u8>) {
 fn last_word(number: &str) -> (u16, Vec<u8>) {
     let text = format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{number}");
     menu(&text, &["SN_TALK_COMMON_OK"])
+}
+
+/// The NPC has nothing to talk about.
+fn nothing() -> (u16, Vec<u8>) {
+    (0xB046, vec![2, 5, 0])
 }
 
 fn offer() -> (u16, Vec<u8>) {
@@ -107,10 +130,9 @@ fn hunt() -> ActiveQuest {
 
 #[test]
 fn an_npc_offers_its_quest_from_the_level_on() {
-    let refused = vec![(0xB046, vec![2, 5, 0])];
     let quests = menu("SN_NPC_CH_SOLDIER_EA1_QS", &["SN_QNO_CH_SOLDIER_EA1_1"]);
     let offered = vec![(0xB046, vec![1, 2]), quests];
-    for (level, answer) in [(2, refused), (3, offered)] {
+    for (level, answer) in [(2, vec![nothing()]), (3, offered)] {
         let (mut world, s, _) = hero(level);
         assert_eq!(talk(&mut world, s), answer, "level {level}");
     }
@@ -147,12 +169,13 @@ fn a_denied_quest_is_offered_again() {
     assert_eq!(choose(&mut world, s, 0), [offer()]);
 }
 
-/// A hero that took the hunt.
+/// A hero that took the hunt for weasels, and could take the other.
 fn hunter() -> (World, SessionId, u32) {
-    let (mut world, s, uid) = hero(3);
+    let (mut world, s, uid) = hero(5);
     talk(&mut world, s);
-    choose(&mut world, s, 0);
-    choose(&mut world, s, 0);
+    for _the_quest_yes_ok in 0..3 {
+        choose(&mut world, s, 0);
+    }
     (world, s, uid)
 }
 
@@ -166,6 +189,15 @@ fn kill(world: &mut World, session: SessionId, uid: u32, kind: u32) -> Vec<(u16,
     let mut told = frames(world, session);
     told.retain(|(opcode, _)| [0x30D5, 0x30EC].contains(opcode));
     told
+}
+
+/// A hero that took the hunt and killed `kills` weasels.
+fn after(kills: u32) -> (World, SessionId, u32) {
+    let (mut world, s, uid) = hunter();
+    for _ in 0..kills {
+        kill(&mut world, s, uid, 1936);
+    }
+    (world, s, uid)
 }
 
 /// The hunt with `kills`, whose line has the state `line`.
@@ -230,6 +262,79 @@ fn the_kills_that_a_quest_asks_for_count() {
     assert_eq!(kill(&mut world, s, uid, WEASELS[1]), []);
 }
 
+/// The reward is paid before the quest ends, and that before the talk. The
+/// soldier has nothing to say then, also not after a restart.
+#[test]
+fn a_quest_that_is_done_is_paid_once() {
+    let (mut world, s, uid) = after(14);
+    talk(&mut world, s);
+    let ready = QuestRewardOffer {
+        quest: 5,
+        unused: 4,
+        text: "SN_TALK_QNO_CH_SOLDIER_EA1_1_05".to_owned(),
+    };
+    assert_eq!(choose(&mut world, s, 0), [wire(ready)]);
+
+    let gold = world.player(uid).unwrap().character.gold + 1000;
+    let experience = ReceiveExperience {
+        exp_origin: npc(&world, SOLDIER),
+        experience: 2752,
+        sp_exp: 0,
+        flags: 0,
+        cumulated: None,
+        accumulated: None,
+        stat_points: None,
+    };
+    let over = QuestJournalUpdate {
+        kind: QUEST_UPDATE_END,
+        quest_id: 5,
+        quest: None,
+    };
+    let notice = QuestNotice {
+        text: "SN_TALK_COMMON_END".to_owned(),
+    };
+    let paid = [
+        wire(experience),
+        wire(CharacterPointsUpdate::Gold {
+            amount: gold,
+            display: 1,
+        }),
+        wire(over),
+        wire(notice),
+        (0xB04B, vec![1]),
+        (0xB515, vec![1]),
+    ];
+    assert_eq!(claim(&mut world, s, 5, vec![]), paid);
+    assert_eq!(talk(&mut world, s), [nothing()]);
+
+    world.disconnect(s);
+    let mut world = on_store(world.take_store(), refdata(), |_| {});
+    let s = loading(&mut world, "Hero");
+    let sent = frames(&mut world, s);
+    let record = own_record(&world, &sent);
+    assert_eq!(record.completed_quests, Some(vec![5]));
+    assert_eq!(record.active_quests, Some(vec![]));
+}
+
+/// Neither before the quest is done, nor from another NPC, nor for a quest that
+/// the hero did not take. The hunt has no item to choose from.
+#[test]
+fn a_reward_that_is_not_due_is_refused() {
+    for (kills, from, quest, chosen, code) in [
+        (13, SOLDIER, 5, vec![], 1),
+        (14, HUNTRESS, 5, vec![], 1),
+        (14, HUNTRESS, 154, vec![], 1),
+        (14, SOLDIER, 5, vec![9], 2),
+    ] {
+        let (mut world, s, uid) = after(kills);
+        let before = world.player(uid).unwrap().character.clone();
+        talk_to(&mut world, s, from);
+        let refused = [(0xB04B, vec![1]), (0xB515, vec![2, code])];
+        assert_eq!(claim(&mut world, s, quest, chosen), refused);
+        assert_eq!(world.player(uid).unwrap().character, before);
+    }
+}
+
 /// A server that starts without the quests shows none, and keeps what is stored.
 #[test]
 fn a_quest_outlives_a_restart() {
@@ -244,10 +349,7 @@ fn a_quest_outlives_a_restart() {
         ..hunted(14, OBJECTIVE_DONE)
     };
     for (kills, quest) in [(0, hunt()), (13, running(13)), (14, done)] {
-        let (mut world, s, uid) = hunter();
-        for _ in 0..kills {
-            kill(&mut world, s, uid, 1936);
-        }
+        let (mut world, s, _) = after(kills);
         world.disconnect(s);
         for (refdata, quests) in [(RefData::default(), vec![]), (refdata(), vec![quest])] {
             world = on_store(world.take_store(), refdata, |_| {});

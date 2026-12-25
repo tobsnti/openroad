@@ -160,6 +160,9 @@ pub struct QuestMarkRemove {
 /// original's switch.
 pub const QUEST_UPDATE_ADD: u8 = 1;
 pub const QUEST_UPDATE_CHANGE: u8 = 2;
+/// The quest is over, done or failed. Kind 4 says that the player gave it up
+/// `[F OpenVSRO, e404152d5]`.
+pub const QUEST_UPDATE_END: u8 = 3;
 
 /// 0x30D5 — server → client journal delta: a quest was added, changed or
 /// finished.
@@ -182,9 +185,8 @@ pub struct QuestJournalUpdate {
 }
 
 impl QuestJournalUpdate {
-    /// Kinds 3 and 4 are one branch in the original: the quest leaves the
-    /// window and its id goes on the completed list `[V original handler]`.
-    /// What tells the two apart is `[U]`.
+    /// [`QUEST_UPDATE_END`] and 4 are one branch in the original: the quest leaves
+    /// the window and its id goes on the completed list `[V original handler]`.
     pub fn removes_quest(&self) -> bool {
         matches!(self.kind, 3 | 4)
     }

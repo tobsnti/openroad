@@ -3,8 +3,8 @@
 //! Idea: what the character can say leads to what the NPC says next, so each step
 //! of the talk is a function and nothing has to be kept between them.
 
-use super::journal::{self, Journals};
-use super::quest;
+use super::journal::{self, Journals, DONE};
+use super::{quest, reward, text, Text};
 use crate::quests::Quest;
 use crate::registrar::Registrar;
 use crate::talk::{self, Entry};
@@ -13,12 +13,6 @@ use crate::world::World;
 pub(super) fn register(r: &mut Registrar) {
     r.topics(topics);
 }
-
-// The texts of a quest, by the number at the end of their keys.
-const OFFER: u8 = 1;
-const TAKEN: u8 = 2;
-const DENIED: u8 = 3;
-const RUNNING: u8 = 4;
 
 /// The quests the NPC `npc` has for the character `uid`: those it took, and those
 /// it is of the level for and has not finished.
@@ -39,40 +33,37 @@ fn topics(world: &World, uid: u32, npc: u32) -> Vec<Entry> {
 
 /// The character asks for the quest `id`.
 fn open(world: &mut World, uid: u32, id: u32) {
-    if journal::has_taken(world, uid, id) {
-        return last_word(world, uid, id, RUNNING);
+    match journal::state(world, uid, id) {
+        None => {
+            let entries = vec![
+                Entry::new("SN_TALK_COMMON_ACCEPT", accept, id),
+                Entry::new("SN_TALK_COMMON_DENY", deny, id),
+            ];
+            say(world, uid, id, Text::Offer, entries);
+        }
+        Some(DONE) => reward::show(world, uid, id),
+        Some(_) => last_word(world, uid, id, Text::Running),
     }
-    let entries = vec![
-        Entry::new("SN_TALK_COMMON_ACCEPT", accept, id),
-        Entry::new("SN_TALK_COMMON_DENY", deny, id),
-    ];
-    say(world, uid, id, OFFER, entries);
 }
 
 fn accept(world: &mut World, uid: u32, id: u32) {
     journal::take(world, uid, id);
-    last_word(world, uid, id, TAKEN);
+    last_word(world, uid, id, Text::Taken);
 }
 
 fn deny(world: &mut World, uid: u32, id: u32) {
-    last_word(world, uid, id, DENIED);
+    last_word(world, uid, id, Text::Denied);
 }
 
-/// The NPC says the text `text` of the quest `id`, after which there is only to go.
-fn last_word(world: &mut World, uid: u32, id: u32, text: u8) {
+/// The NPC says `words` of the quest `id`, after which there is only to go.
+fn last_word(world: &mut World, uid: u32, id: u32, words: Text) {
     let go = |world: &mut World, uid, _| talk::dismiss(world, uid);
-    say(
-        world,
-        uid,
-        id,
-        text,
-        vec![Entry::new("SN_TALK_COMMON_OK", go, id)],
-    );
+    let entries = vec![Entry::new("SN_TALK_COMMON_OK", go, id)];
+    say(world, uid, id, words, entries);
 }
 
-fn say(world: &mut World, uid: u32, id: u32, text: u8, entries: Vec<Entry>) {
+fn say(world: &mut World, uid: u32, id: u32, words: Text, entries: Vec<Entry>) {
     if let Some(quest) = quest(world, id) {
-        let text = format!("SN_TALK_{}_{text:02}", quest.code);
-        talk::say(world, uid, text, entries);
+        talk::say(world, uid, text(quest, words), entries);
     }
 }

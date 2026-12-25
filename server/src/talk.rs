@@ -217,11 +217,15 @@ pub(crate) fn near(world: &World, uid: u32, npc: u32) -> Result<&Npc, u16> {
     Ok(npc)
 }
 
+/// The NPC the character `uid` talks to, about whatever.
+pub(crate) fn partner(world: &World, uid: u32) -> Option<u32> {
+    let (npc, _) = world.state::<Visits>().0.get(&uid)?.talk?;
+    Some(npc)
+}
+
 /// Whether the character `uid` talks to the NPC `npc`, about whatever, and the
 /// NPC offers `option`.
 pub(crate) fn talks_to(world: &World, uid: u32, npc: u32, option: u8) -> bool {
-    let visit = world.state::<Visits>().0.get(&uid);
-    let talk = visit.and_then(|visit| visit.talk);
     let offers = |n: &Npc| options(world.refdata(), n.ref_id).contains(&option);
-    talk.is_some_and(|(with, _)| with == npc) && world.npc(npc).is_some_and(offers)
+    partner(world, uid) == Some(npc) && world.npc(npc).is_some_and(offers)
 }

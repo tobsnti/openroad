@@ -8,6 +8,7 @@ use packets::agent::quest::{QuestJournalUpdate, QuestNotice, QUEST_UPDATE_CHANGE
 use packets::Packet;
 
 use super::journal::{goals, record, Journals, Kills, DONE, HUNTING, TAKEN};
+use super::{text, Text};
 use crate::quests::Quest;
 use crate::registrar::Registrar;
 use crate::world::World;
@@ -87,7 +88,7 @@ fn count(quest: &Quest, kills: &mut Kills, monster: u32) -> Vec<Packet> {
         ..Default::default()
     }));
     if after.state == Some(DONE) {
-        let text = format!("SN_TALK_{}_06", quest.code);
+        let text = text(quest, Text::Done);
         news.push(QuestNotice { text }.into());
         news.push(change(ActiveQuest {
             quest_type: QUEST_HAS_STATE | QUEST_HAS_NPCS,

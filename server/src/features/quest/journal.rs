@@ -9,7 +9,7 @@ use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_DONE, OBJECTIVE_OPEN, QUEST_HAS_NPCS,
     QUEST_HAS_OBJECTIVES, QUEST_HAS_STATE,
 };
-use packets::agent::quest::{QuestJournalUpdate, QUEST_UPDATE_ADD};
+use packets::agent::quest::{QuestJournalUpdate, QUEST_UPDATE_ADD, QUEST_UPDATE_END};
 use packets::Packet;
 
 use super::quest;
@@ -42,11 +42,12 @@ pub(super) struct Journal {
 /// How many monsters a character killed for a quest, by the number of the goal.
 pub(super) type Kills = BTreeMap<u8, u32>;
 
-/// Whether the character `uid` took the quest `quest` and has not finished it.
-pub(super) fn has_taken(world: &World, uid: u32, quest: u32) -> bool {
-    let player = world.player(uid);
-    let journal = player.and_then(|player| world.state::<Journals>().0.get(player.character.id));
-    journal.is_some_and(|journal| journal.taken.contains_key(&quest))
+/// The state of the quest `id`, if the character `uid` took it and has not
+/// finished it.
+pub(super) fn state(world: &World, uid: u32, id: u32) -> Option<u8> {
+    let character = world.player(uid)?.character.id;
+    let journal = world.state::<Journals>().0.get(character)?;
+    record(quest(world, id)?, journal.taken.get(&id)?).state
 }
 
 /// The goals of `quest` with their numbers, which the client counts from 1.
@@ -128,5 +129,24 @@ pub(super) fn take(world: &mut World, uid: u32, id: u32) {
     }
     let journal = journals.get_mut(character).expect("it has one now");
     journal.taken.insert(id, kills);
+    world.send(session, Packet::QuestJournalUpdate(update));
+}
+
+/// The quest `id`, which the character `uid` took, is finished.
+pub(super) fn finish(world: &mut World, uid: u32, id: u32) {
+    let Some(player) = world.player(uid) else {
+        return;
+    };
+    let (character, session) = (player.character.id, player.session);
+    let Some(journal) = world.state_mut::<Journals>().0.get_mut(character) else {
+        return;
+    };
+    journal.taken.remove(&id);
+    journal.finished.insert(id);
+    let update = QuestJournalUpdate {
+        kind: QUEST_UPDATE_END,
+        quest_id: id,
+        quest: None,
+    };
     world.send(session, Packet::QuestJournalUpdate(update));
 }

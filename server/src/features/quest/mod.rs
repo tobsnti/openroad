@@ -9,6 +9,7 @@
 
 mod hunt;
 mod journal;
+mod reward;
 mod tables;
 mod talk;
 #[cfg(test)]
@@ -21,7 +22,24 @@ use crate::world::World;
 pub(crate) fn register(r: &mut Registrar) {
     hunt::register(r);
     journal::register(r);
+    reward::register(r);
     talk::register(r);
+}
+
+/// The texts of a quest, by the number at the end of their keys.
+#[derive(Clone, Copy)]
+enum Text {
+    Offer = 1,
+    Taken,
+    Denied,
+    Running,
+    Reward,
+    Done,
+}
+
+/// The key of what the player reads at a point of `quest`.
+fn text(quest: &Quest, text: Text) -> String {
+    format!("SN_TALK_{}_{:02}", quest.code, text as u8)
 }
 
 /// The quest with the number `id`.

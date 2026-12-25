@@ -41,8 +41,8 @@ pub struct Quest {
     pub npc: u32,
     pub goals: Vec<Goal>,
     pub gold: u64,
-    pub exp: u64,
-    pub skill_exp: u64,
+    pub exp: u32,
+    pub skill_exp: u32,
 }
 
 /// A line of a quest: `count` kills of any of `monsters`.
@@ -116,6 +116,7 @@ impl Tables<'_> {
                 count: count.ok_or_else(|| format!("{line} says no number"))?,
             });
         }
+        let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
         Ok(Quest {
             id,
             code: row.codename.clone(),
@@ -123,8 +124,8 @@ impl Tables<'_> {
             npc: self.giver(row)?,
             goals,
             gold: reward.gold,
-            exp: reward.exp,
-            skill_exp: reward.skill_exp,
+            exp: exp(reward.exp)?,
+            skill_exp: exp(reward.skill_exp)?,
         })
     }
 
