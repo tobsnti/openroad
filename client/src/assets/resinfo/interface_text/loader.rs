@@ -4,10 +4,11 @@ use bevy::asset::{io::Reader, Asset, AssetLoader, AssetPath, LoadContext};
 use bevy::log::warn;
 use bevy::prelude::{Deref, DerefMut};
 use bevy::reflect::TypePath;
+use sro_textdata::decode_textdata;
 use thiserror::Error;
 
 use crate::assets::resinfo::interface_text::preprocess::{preprocess, Defines, PreprocessError};
-use crate::assets::resinfo::interface_text::resinfo::{decode_text, InterfaceText, DEFINE_FILE};
+use crate::assets::resinfo::interface_text::resinfo::{InterfaceText, DEFINE_FILE};
 
 /// A resinfo file as a Bevy asset; the parsed file is in `sro_layout`.
 #[derive(Asset, TypePath, Deref, DerefMut)]
@@ -58,7 +59,7 @@ impl AssetLoader for InterfaceTextLoader {
                 }
             }
         }
-        let text = decode_text(bytes);
+        let text = decode_textdata(bytes);
         match text.lines().next() {
             Some(header) if header.trim() == "Interface Text" => {}
             Some(_) => return Err(InterfaceTextLoaderError::InvalidData),
@@ -68,7 +69,7 @@ impl AssetLoader for InterfaceTextLoader {
         let define_path =
             AssetPath::from(DEFINE_FILE).with_source(load_context.path().source().clone_owned());
         let defines = match load_context.read_asset_bytes(define_path).await {
-            Ok(bytes) => Defines::parse(&decode_text(&bytes)),
+            Ok(bytes) => Defines::parse(&decode_textdata(&bytes)),
             Err(e) => {
                 warn!("resinfo: no {DEFINE_FILE} ({e}); every #ifdef symbol counts as unset");
                 Defines::default()

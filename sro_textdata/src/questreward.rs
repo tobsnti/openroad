@@ -19,21 +19,37 @@
 
 use std::collections::HashMap;
 
-/// `SelectionCnt` column index in `refqusetreward.txt`.
-const SELECTION_CNT_COL: usize = 7;
-/// `refqusetreward.txt` columns `[10]`/`[11]` **[V]**: gold and experience.
-/// Named against the client's *own* pre-rendered reward text (`SN_PAYCON_*` in
-/// `textquest_otherstring.txt`) — `[10]`
-/// appears in its quest's reward sentence in 399 of the 402 rows where it is
-/// non-zero, `[11]` in 502 of 610, and every miss inspected is the text's
-/// thousands separator (`186,120` for `186120`), not a disagreement.
+use crate::{LoadError, Row, Table};
+
+/// A row of `refqusetreward.txt`. Column 7 is `SelectionCnt`; columns 10 and
+/// 11 **[V]** are gold and experience, named against the client's *own*
+/// pre-rendered reward text (`SN_PAYCON_*` in `textquest_otherstring.txt`):
+/// `[10]` appears in its quest's reward sentence in 399 of the 402 rows where
+/// it is non-zero, `[11]` in 502 of 610, and every miss inspected is the
+/// text's thousands separator (`186,120` for `186120`), not a disagreement.
 /// `QNO_CH_SMITH_1`: `[10]=205 [11]=270` vs "Exp 270 / GOLD 205".
-const GOLD_COL: usize = 10;
-const EXP_COL: usize = 11;
-/// `refquestrewarditems.txt`: quest id, item codename, count.
-const ITEM_QUEST_COL: usize = 0;
-const ITEM_CODE_COL: usize = 3;
-const ITEM_COUNT_COL: usize = 7;
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["refqusetreward.txt"], columns = 25)]
+pub struct QuestRewardRow {
+    #[row(key)]
+    pub quest: u32,
+    #[row(skip = 6)]
+    pub selection: u32,
+    #[row(skip = 2)]
+    pub gold: u64,
+    pub exp: u64,
+}
+
+/// A row of `refquestrewarditems.txt`: quest id, item codename, count.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["refquestrewarditems.txt"], columns = 12)]
+pub struct QuestRewardItemRow {
+    pub quest: u32,
+    #[row(skip = 2)]
+    pub codename: String,
+    #[row(skip = 3)]
+    pub count: u32,
+}
 
 /// Per-quest `SelectionCnt` (`true` = the player picks exactly one).
 #[derive(Debug, Clone, Default)]
@@ -50,27 +66,16 @@ pub struct QuestRewardValue {
 }
 
 impl QuestRewardValues {
-    pub fn parse(content: &str) -> Self {
-        let mut map = HashMap::new();
-        for line in content.lines() {
-            let cols: Vec<&str> = line.split('\t').collect();
-            let Some(quest) = cols.first().and_then(|c| c.trim().parse::<u32>().ok()) else {
-                continue;
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
+        let rows = Table::<QuestRewardRow>::parse(content)?.into_rows();
+        let values = rows.into_iter().map(|row| {
+            let value = QuestRewardValue {
+                gold: row.gold,
+                exp: row.exp,
             };
-            let number = |col: usize| {
-                cols.get(col)
-                    .and_then(|c| c.trim().parse::<u64>().ok())
-                    .unwrap_or(0)
-            };
-            map.insert(
-                quest,
-                QuestRewardValue {
-                    gold: number(GOLD_COL),
-                    exp: number(EXP_COL),
-                },
-            );
-        }
-        QuestRewardValues(map)
+            (row.quest, value)
+        });
+        Ok(QuestRewardValues(values.collect()))
     }
 
     /// Gold/exp for a quest, `None` for an id the table does not carry (ids
@@ -94,22 +99,10 @@ pub struct QuestRewardItem {
 }
 
 impl QuestRewardModes {
-    pub fn parse(content: &str) -> Self {
-        let mut map = HashMap::new();
-        for line in content.lines() {
-            let cols: Vec<&str> = line.split('\t').collect();
-            let Some(quest) = cols.first().and_then(|c| c.trim().parse::<u32>().ok()) else {
-                continue;
-            };
-            let Some(selection) = cols
-                .get(SELECTION_CNT_COL)
-                .and_then(|c| c.trim().parse::<u32>().ok())
-            else {
-                continue;
-            };
-            map.insert(quest, selection > 0);
-        }
-        QuestRewardModes(map)
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
+        let rows = Table::<QuestRewardRow>::parse(content)?.into_rows();
+        let modes = rows.into_iter().map(|row| (row.quest, row.selection > 0));
+        Ok(QuestRewardModes(modes.collect()))
     }
 
     /// `true` when the quest's reward is a choose-one pick.
@@ -119,33 +112,21 @@ impl QuestRewardModes {
 }
 
 impl QuestRewardItems {
-    pub fn parse(content: &str) -> Self {
+    /// The rows that name an item; `xxx` names none (5 rows in the v1.188
+    /// data).
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
         let mut map: HashMap<u32, Vec<QuestRewardItem>> = HashMap::new();
-        for line in content.lines() {
-            let cols: Vec<&str> = line.split('\t').collect();
-            // the `//DBtoMedia` comment line has one column and no quest id
-            let Some(quest) = cols
-                .get(ITEM_QUEST_COL)
-                .and_then(|c| c.trim().parse::<u32>().ok())
-            else {
-                continue;
-            };
-            let Some(codename) = cols.get(ITEM_CODE_COL).map(|c| c.trim()) else {
-                continue;
-            };
+        for row in Table::<QuestRewardItemRow>::parse(content)?.into_rows() {
+            let codename = row.codename.trim();
             if codename.is_empty() || codename == "xxx" {
                 continue;
             }
-            let count = cols
-                .get(ITEM_COUNT_COL)
-                .and_then(|c| c.trim().parse::<u32>().ok())
-                .unwrap_or(1);
-            map.entry(quest).or_default().push(QuestRewardItem {
-                codename: codename.to_string(),
-                count,
+            map.entry(row.quest).or_default().push(QuestRewardItem {
+                codename: codename.to_owned(),
+                count: row.count,
             });
         }
-        QuestRewardItems(map)
+        Ok(QuestRewardItems(map))
     }
 
     pub fn items(&self, quest: u32) -> &[QuestRewardItem] {
@@ -165,7 +146,7 @@ mod test {
         let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\r\n\
                        9\tQNO_CH_SHAMAN_1\t1\t0\t1\t1\t1\t1\t0\t0\t0\t0\r\n\
                        //comment";
-        let modes = QuestRewardModes::parse(content);
+        let modes = QuestRewardModes::parse(content).unwrap();
         assert_eq!(modes.0.len(), 2);
         assert!(!modes.choose_one(3), "678 quests receive every item");
         assert!(modes.choose_one(9), "17 quests pick exactly one");
@@ -180,7 +161,7 @@ mod test {
         let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\r\n\
                        11\tQNO_CH_GENARAL_SP_1\t1\t1\t0\t0\t0\t0\t0\t0\t0\t14500\r\n\
                        //comment";
-        let values = QuestRewardValues::parse(content);
+        let values = QuestRewardValues::parse(content).unwrap();
         assert_eq!(
             values.get(3),
             Some(QuestRewardValue {
@@ -210,7 +191,7 @@ mod test {
                        9\tQNO_CH_SHAMAN_1\t0\tITEM_CH_SWORD_02_B\txxx\txxx\t0\t1\t0\txxx\r\n\
                        9\tQNO_CH_SHAMAN_1\t0\tITEM_CH_BLADE_02_B\txxx\txxx\t0\t1\t0\txxx\r\n\
                        //DBtoMedia";
-        let items = QuestRewardItems::parse(content);
+        let items = QuestRewardItems::parse(content).unwrap();
         assert_eq!(items.0.len(), 2, "the comment line is not a row");
         assert_eq!(
             items.items(6),

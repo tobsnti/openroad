@@ -40,11 +40,18 @@
 
 use std::collections::{HashMap, HashSet};
 
-/// Where the attribute list starts; `[0..4]` are the four numeric columns.
-const FIRST_ATTR_COL: usize = 4;
-/// `[2]` and `[3]`: the item's `TID3` and `TID4`.
-const TID3_COL: usize = 2;
-const TID4_COL: usize = 3;
+use crate::{LoadError, Row, Table};
+
+/// A row: service flag, origin, the item's `TID3` and `TID4`, then 26
+/// attribute slots.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["magicoptionassign.txt"], columns = 30, service)]
+pub struct MagicOptionAssignRow {
+    #[row(skip = 1)]
+    pub tid3: u32,
+    pub tid4: u32,
+    pub attrs: [String; 26],
+}
 
 /// The authored legality table, keyed by the item's `(TID3, TID4)`.
 #[derive(Debug, Clone, Default)]
@@ -56,20 +63,11 @@ pub struct MagicOptionAssign {
 }
 
 impl MagicOptionAssign {
-    pub fn parse(content: &str) -> Self {
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
         let mut table = Self::default();
-        for line in content.lines() {
-            let cols: Vec<&str> = line.split('\t').collect();
-            if cols.len() <= FIRST_ATTR_COL {
-                continue;
-            }
-            let (Ok(tid3), Ok(tid4)) = (
-                cols[TID3_COL].trim().parse::<u32>(),
-                cols[TID4_COL].trim().parse::<u32>(),
-            ) else {
-                continue;
-            };
-            let attrs: Vec<String> = cols[FIRST_ATTR_COL..]
+        for row in Table::<MagicOptionAssignRow>::parse(content)?.into_rows() {
+            let attrs: Vec<String> = row
+                .attrs
                 .iter()
                 .map(|a| a.trim())
                 .filter(|a| a.starts_with("MATTR_"))
@@ -82,9 +80,9 @@ impl MagicOptionAssign {
             // The second row of a doubly-listed pair carries the same list, so
             // overwriting is a no-op; it is not a merge, because a merge would
             // invent a union the file does not author.
-            table.allowed.insert((tid3, tid4), attrs);
+            table.allowed.insert((row.tid3, row.tid4), attrs);
         }
-        table
+        Ok(table)
     }
 
     /// The attributes this item class may carry, or `None` where the file has
@@ -120,17 +118,29 @@ mod test {
 
     /// Four rows copied from the player's own file: a CH sword (`6/2`), light
     /// armour (`1/1`), and the job-equipment pair `7/1` that is listed twice,
-    /// once per origin, with the same list. Shortened to six attribute slots —
-    /// the parser takes the row's width as it finds it.
-    const ROWS: &str = "1\t0\t6\t2\tMATTR_STR\tMATTR_HR\tMATTR_REPAIR\txxx\txxx\txxx\n\
-                        1\t0\t1\t1\tMATTR_STR\tMATTR_HP\tMATTR_MP\txxx\txxx\txxx\n\
-                        1\t0\t7\t1\tMATTR_STR_3JOB\tMATTR_INT_3JOB\txxx\txxx\txxx\txxx\n\
-                        1\t1\t7\t1\tMATTR_STR_3JOB\tMATTR_INT_3JOB\txxx\txxx\txxx\txxx\n\
-                        //DBtoMedia";
+    /// once per origin, with the same list. The 26 slots padded with `xxx`.
+    fn rows() -> String {
+        let row = |head: &str, attrs: &[&str]| {
+            let mut cols: Vec<&str> = head.split(' ').collect();
+            cols.extend(attrs);
+            cols.resize(30, "xxx");
+            cols.join("\t")
+        };
+        let sword = ["MATTR_STR", "MATTR_HR", "MATTR_REPAIR"];
+        let job = ["MATTR_STR_3JOB", "MATTR_INT_3JOB"];
+        [
+            row("1 0 6 2", &sword),
+            row("1 0 1 1", &["MATTR_STR", "MATTR_HP", "MATTR_MP"]),
+            row("1 0 7 1", &job),
+            row("1 1 7 1", &job),
+            String::from("//DBtoMedia"),
+        ]
+        .join("\n")
+    }
 
     #[test]
     fn the_padding_and_the_trailing_comment_are_not_rows() {
-        let table = MagicOptionAssign::parse(ROWS);
+        let table = MagicOptionAssign::parse(&rows()).unwrap();
         // three pairs, not four: the doubly-listed `7/1` is one class
         assert_eq!(table.len(), 3);
         assert_eq!(
@@ -152,7 +162,7 @@ mod test {
     /// armour, and the HP stone the other way round.
     #[test]
     fn a_stones_attribute_is_decided_by_the_items_class() {
-        let table = MagicOptionAssign::parse(ROWS);
+        let table = MagicOptionAssign::parse(&rows()).unwrap();
         assert_eq!(table.permits(6, 2, "MATTR_HR"), Some(true));
         assert_eq!(table.permits(1, 1, "MATTR_HR"), Some(false));
         assert_eq!(table.permits(1, 1, "MATTR_HP"), Some(true));
@@ -162,7 +172,7 @@ mod test {
     /// Silence is not a prohibition, in both of its forms.
     #[test]
     fn what_the_table_does_not_cover_stays_undecided() {
-        let table = MagicOptionAssign::parse(ROWS);
+        let table = MagicOptionAssign::parse(&rows()).unwrap();
         // the fortress hammer's class has no row in the real file either
         assert_eq!(table.permits(6, 16, "MATTR_HR"), None);
         assert_eq!(table.allowed(6, 16), None);

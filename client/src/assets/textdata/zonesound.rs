@@ -32,6 +32,9 @@
 
 use std::collections::HashMap;
 
+use sro_textdata::zonesound::{EnvSoundRow, RegionInfoRow};
+use sro_textdata::{LoadError, Table};
+
 use crate::util::region::REGION_SIZE;
 
 /// `#TOWN` or `#FIELD` — the two block kinds `regioninfo.txt` uses.
@@ -165,15 +168,15 @@ pub struct ZoneSoundTable {
 #[allow(dead_code)]
 impl ZoneSoundTable {
     /// Parse `regioninfo.txt` (already decoded) joined with `effectenvsnd.txt`.
-    pub fn parse(regioninfo: &str, effectenvsnd: &str) -> Self {
-        let mut sounds = parse_effectenvsnd(effectenvsnd);
+    pub fn parse(regioninfo: &str, effectenvsnd: &str) -> Result<Self, LoadError> {
+        let mut sounds = parse_effectenvsnd(effectenvsnd)?;
         let mut zones: Vec<ZoneSound> = Vec::new();
         let mut sectors: HashMap<u16, Vec<SectorClaim>> = HashMap::new();
         let mut unmatched_zones = Vec::new();
 
-        for line in regioninfo.lines() {
-            let fields: Vec<&str> = line.split('\t').map(str::trim).collect();
-            let first = fields.first().copied().unwrap_or_default();
+        for row in Table::<RegionInfoRow>::parse(regioninfo)?.rows() {
+            let fields = row.cells();
+            let first = fields[0];
             if first.is_empty() {
                 continue;
             }
@@ -230,11 +233,11 @@ impl ZoneSoundTable {
         unmatched_zones.extend(sounds.into_keys());
         unmatched_zones.sort();
 
-        ZoneSoundTable {
+        Ok(ZoneSoundTable {
             zones,
             sectors,
             unmatched_zones,
-        }
+        })
     }
 
     pub fn zones(&self) -> &[ZoneSound] {
@@ -313,17 +316,13 @@ fn parse_rect(fields: &[&str]) -> Option<SectorRect> {
 type ZoneSounds = (Option<String>, Vec<Ambient>, Vec<Ambient>);
 
 /// `<1>` zone / bare `"track.ogg"` / `<2>` day-night section / `<3>` ambient.
-fn parse_effectenvsnd(content: &str) -> HashMap<String, ZoneSounds> {
+fn parse_effectenvsnd(content: &str) -> Result<HashMap<String, ZoneSounds>, LoadError> {
     let mut out: HashMap<String, ZoneSounds> = HashMap::new();
     let mut zone: Option<String> = None;
     let mut when = TimeOfDay::Day;
 
-    for line in content.lines() {
-        let fields: Vec<&str> = line
-            .split('\t')
-            .map(str::trim)
-            .filter(|f| !f.is_empty())
-            .collect();
+    for row in Table::<EnvSoundRow>::parse(content)?.rows() {
+        let fields: Vec<&str> = row.cells().into_iter().filter(|f| !f.is_empty()).collect();
         let Some(first) = fields.first().copied() else {
             continue;
         };
@@ -377,7 +376,7 @@ fn parse_effectenvsnd(content: &str) -> HashMap<String, ZoneSounds> {
             _ => {}
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -413,7 +412,7 @@ mod test {
         \t\t\t<3>\t\"dd_wind_01.wav\"  \t10~15\r\n";
 
     fn table() -> ZoneSoundTable {
-        ZoneSoundTable::parse(REGIONINFO, EFFECTENVSND)
+        ZoneSoundTable::parse(REGIONINFO, EFFECTENVSND).unwrap()
     }
 
     #[test]

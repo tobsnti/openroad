@@ -364,7 +364,7 @@ fn main() -> Result<(), String> {
     // --- the grid comes from the data, not from this file -------------------
     let mapinfo = decode_textdata(&read_entry(&archive, MAPINFO)?);
     let localinfo = decode_textdata(&read_entry(&archive, LOCALINFO)?);
-    let table = WorldMapTable::parse(&mapinfo, &localinfo);
+    let table = WorldMapTable::parse(&mapinfo, &localinfo).expect("the world map tables read");
     let map = table
         .map(map_id)
         .ok_or_else(|| format!("no WLocalmap row with id {map_id}"))?;

@@ -490,7 +490,7 @@ mod test {
     );
 
     fn table() -> EffectSoundTable {
-        EffectSoundTable::parse(ROWS)
+        EffectSoundTable::parse(ROWS).unwrap()
     }
 
     fn channel(volume: f32) -> PlaybackSettings {

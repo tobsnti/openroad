@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use crate::{LoadError, Row, Table};
+
 #[derive(Debug, Clone, Default)]
 pub struct NpcChat(pub HashMap<String, NpcChatEntry>);
 
@@ -17,33 +19,32 @@ pub struct NpcChatEntry {
     pub talk_key: String,
 }
 
+/// `service \t codename \t msg1_strid \t msg2_strid`. Service-0 rows are
+/// kept: the flag gates server-side chat, but their string ids are valid and
+/// minor NPCs still greet with them.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["npcchat.txt"], columns = 4)]
+pub struct NpcChatRow {
+    #[row(skip = 1)]
+    pub codename: String,
+    pub greeting_key: String,
+    pub talk_key: String,
+}
+
 impl NpcChat {
-    /// Parse the tab-separated file content (already decoded from UTF-16).
-    /// Rows: `service \t codename \t msg1_strid \t msg2_strid`. Service-0
-    /// rows are kept: the flag gates server-side chat, but their string ids
-    /// are valid and minor NPCs still greet with them.
-    pub fn parse(content: &str) -> Self {
-        let entries = content
-            .lines()
-            .filter_map(|line| {
-                let fields: Vec<&str> = line.split('\t').collect();
-                if fields.len() < 4 || fields[0].trim_start_matches('\u{feff}').starts_with("//") {
-                    return None;
-                }
-                let codename = fields[1].trim();
-                if codename.is_empty() {
-                    return None;
-                }
-                Some((
-                    codename.to_string(),
-                    NpcChatEntry {
-                        greeting_key: fields[2].trim().to_string(),
-                        talk_key: fields[3].trim().to_string(),
-                    },
-                ))
-            })
-            .collect();
-        Self(entries)
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
+        let rows = Table::<NpcChatRow>::parse(content)?.into_rows();
+        let entries = rows
+            .into_iter()
+            .filter(|row| !row.codename.trim().is_empty())
+            .map(|row| {
+                let entry = NpcChatEntry {
+                    greeting_key: row.greeting_key.trim().to_owned(),
+                    talk_key: row.talk_key.trim().to_owned(),
+                };
+                (row.codename.trim().to_owned(), entry)
+            });
+        Ok(Self(entries.collect()))
     }
 
     pub fn get(&self, codename: &str) -> Option<&NpcChatEntry> {
@@ -57,10 +58,10 @@ mod test {
 
     #[test]
     fn parses_npc_chat_rows() {
-        let content = "\u{feff}//Service\tOwnerCodeName_128\tmsg1\tmsg2\r\n\
+        let content = "//Service\tOwnerCodeName_128\tmsg1\tmsg2\r\n\
                        1\tNPC_CH_SMITH\tSN_NPC_CH_SMITH_BS\tSN_NPC_CH_SMITH_PS\r\n\
                        0\tNPC_CH_MINISTER\tSN_A\tSN_B\r\n";
-        let chat = NpcChat::parse(content);
+        let chat = NpcChat::parse(content).unwrap();
         let smith = chat.get("NPC_CH_SMITH").unwrap();
         assert_eq!(smith.greeting_key, "SN_NPC_CH_SMITH_BS");
         assert_eq!(smith.talk_key, "SN_NPC_CH_SMITH_PS");

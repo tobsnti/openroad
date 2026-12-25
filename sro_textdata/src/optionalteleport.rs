@@ -13,21 +13,27 @@
 //! Columns: service flag · index · Korean name · **zone key** · **region** ·
 //! **x** · **y** · **z**, then flags this reader does not need. Measured over
 //! the user's own file (2026-10-26): **32 rows, 31 in service**, every one
-//! with a `SN_ZONE_*` key that resolves through `textdata_object.txt`
+//! but row 29 with a `SN_ZONE_*` key that resolves through `textdata_object.txt`
 //! (`SN_ZONE_22004` is "Constantinople").
 //!
 //! **Version note.** This file is the v1.188 table; another client version
 //! ships its own. Reading it is what makes the destination list follow the
 //! installed data instead of a transcription that only fits one version.
 
+use crate::{LoadError, Row, Table};
+
 /// One row of `refoptionalteleport.txt`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["refoptionalteleport.txt"], columns = 19)]
 pub struct OptionalTeleport {
     /// Column 1: the table's own service flag. Rows with `0` are not offered.
     pub active: bool,
     /// Column 4, the zone's string key (`SN_ZONE_*`) — the label's source.
+    #[row(skip = 2)]
     pub zone_key: String,
-    /// Column 5. Region id in the usual packed form (`z << 8 | x`).
+    /// Column 5. Region id in the usual packed form (`z << 8 | x`); the file
+    /// writes a dungeon's signed (`-32767` on row 30).
+    #[row(with = crate::npcpos::region)]
     pub region: u16,
     /// Columns 6-8, region-local.
     pub x: f32,
@@ -39,34 +45,14 @@ pub struct OptionalTeleport {
 pub struct OptionalTeleportTable(pub Vec<OptionalTeleport>);
 
 impl OptionalTeleportTable {
-    pub fn parse(content: &str) -> Self {
-        let rows = content
-            .lines()
-            .filter_map(|line| {
-                let fields: Vec<&str> = line
-                    .trim_end_matches('\r')
-                    .split('\t')
-                    .map(str::trim)
-                    .collect();
-                if fields.len() < 8 {
-                    return None;
-                }
-                let active = fields[0].trim_start_matches('\u{feff}') == "1";
-                let zone_key = fields[3];
-                if !zone_key.starts_with("SN_") {
-                    return None;
-                }
-                Some(OptionalTeleport {
-                    active,
-                    zone_key: zone_key.to_string(),
-                    region: fields[4].parse().ok()?,
-                    x: fields[5].parse().ok()?,
-                    y: fields[6].parse().ok()?,
-                    z: fields[7].parse().ok()?,
-                })
-            })
-            .collect();
-        Self(rows)
+    /// The rows with a zone key; row 29 has `xxx` there
+    /// (`refoptionalteleport.txt:29`) and names no destination.
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
+        let rows = Table::<OptionalTeleport>::parse(content)?.into_rows();
+        let rows = rows
+            .into_iter()
+            .filter(|row| row.zone_key.starts_with("SN_"));
+        Ok(Self(rows.collect()))
     }
 
     /// The destinations the table puts in service, in file order.
@@ -80,17 +66,18 @@ mod test {
     use super::*;
 
     /// Real rows, byte-for-byte from `Media/server_dep/silkroad/textdata/
-    /// refoptionalteleport.txt` (decoded from UTF-16), including the BOM on
-    /// the first field and a row taken out of service.
-    const FIXTURE: &str = "\u{feff}1\t1\t콘스탄티노플\tSN_ZONE_22004\t26959\t1030\t80\t512\t1\t-1\t1\t0\t0\t-1\txxx\r\n\
+    /// refoptionalteleport.txt` (decoded from UTF-16), with a row taken out
+    /// of service and the row without a zone key.
+    const FIXTURE: &str =
+        "1\t1\t콘스탄티노플\tSN_ZONE_22004\t26959\t1030\t80\t512\t1\t-1\t1\t0\t0\t-1\txxx\r\n\
         1\t2\t슬픔의 숲\tSN_ZONE_25063\t27207\t648\t-21\t194\t1\t-1\t1\t0\t0\t-1\txxx\r\n\
         0\t3\t신들의 정원\tSN_ZONE_25068\t25416\t735\t0\t1674\t1\t-1\t1\t0\t0\t-1\txxx\r\n\
-        garbage line\r\n";
+        1\t29\t오아시스\txxx\t27027\t1814\t452\t1834\t1\t-1\t1\t0\t0\t-1\txxx\r\n";
 
     #[test]
     fn rows_carry_a_zone_key_and_a_server_position() {
-        let table = OptionalTeleportTable::parse(FIXTURE);
-        assert_eq!(table.0.len(), 3, "the garbage line is dropped");
+        let table = OptionalTeleportTable::parse(FIXTURE).unwrap();
+        assert_eq!(table.0.len(), 3, "the row without a zone key is dropped");
         assert_eq!(table.active().count(), 2, "row 3 is out of service");
 
         let first = &table.0[0];
@@ -106,7 +93,7 @@ mod test {
     /// sits below zero), so the parse must not treat it as a bad field.
     #[test]
     fn a_negative_height_parses() {
-        let table = OptionalTeleportTable::parse(FIXTURE);
+        let table = OptionalTeleportTable::parse(FIXTURE).unwrap();
         assert_eq!(table.0[1].y, -21.0);
     }
 }

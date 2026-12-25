@@ -1,16 +1,16 @@
 //! magicoption.txt — the definitions of item "blue" (magic) options.
 //!
 //! An equipment item's magic params (0x3013) reference these rows by id: each
-//! [`MagicParam`](packets::agent::character_data::MagicParam)'s `kind` is the
+//! `MagicParam`'s `kind` is the
 //! option id (col 1) and its `value` is the rolled magnitude. The row supplies
 //! the `MATTR_*` code name (col 2) and the display operator (col 3). The table
 //! carries no localized `SN_*` key, so [`mattr_display`] maps the codes to
 //! English inline.
 
-use bevy::asset::Asset;
-use bevy::prelude::TypePath;
 use std::collections::HashMap;
 use std::ops::Deref;
+
+use crate::{LoadError, Row, Table};
 
 /// One magic-option ("blue" stat) definition.
 #[derive(Debug, Clone)]
@@ -21,9 +21,33 @@ pub struct MagicOptionInfo {
     pub op: String,
 }
 
+/// A row of `magicoption.txt`: column 0 is `1` in every row and not read.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["magicoption.txt"], columns = 49)]
+pub struct MagicOptionRow {
+    #[row(skip = 1, key)]
+    pub id: u32,
+    pub codename: String,
+    pub op: String,
+}
+
 /// magicoption.txt keyed by option id (col 1).
-#[derive(Asset, TypePath, Debug, Clone)]
+#[derive(Debug, Clone)]
 pub struct MagicOptionData(pub HashMap<u32, MagicOptionInfo>);
+
+impl MagicOptionData {
+    pub fn parse(content: &str) -> Result<Self, LoadError> {
+        let rows = Table::<MagicOptionRow>::parse(content)?.into_rows();
+        let rows = rows.into_iter().map(|row| {
+            let info = MagicOptionInfo {
+                codename: row.codename,
+                op: row.op,
+            };
+            (row.id, info)
+        });
+        Ok(MagicOptionData(rows.collect()))
+    }
+}
 
 impl Deref for MagicOptionData {
     type Target = HashMap<u32, MagicOptionInfo>;
