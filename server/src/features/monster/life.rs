@@ -13,7 +13,8 @@ use std::f32::consts::TAU;
 use fastrand::Rng;
 use packets::region::is_dungeon;
 
-use crate::nest::Nest;
+use crate::nest::{Nest, Tactics};
+use crate::refdata::MonsterRef;
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::store::Position;
@@ -47,8 +48,10 @@ struct Nests {
 /// of 173 kills) [V capture, peer vSRO].
 const BODY_STEPS: u64 = 150;
 
-/// The rarity of a unique monster.
+/// The rarities of a champion, a unique monster and a giant.
+const CHAMPION: u8 = 1;
 const UNIQUE: u8 = 3;
+const GIANT: u8 = 4;
 
 /// The world starts: each nest of monsters gets its first one, but of a limited
 /// hive's only as many as it may have, drawn by lot. The original fills those
@@ -131,12 +134,13 @@ fn hatch(world: &mut World, at: usize) {
         *having += 1;
         let more = *having < nest.count;
         let row = world.refdata().monster(nest.ref_id);
-        let unique = row.is_some_and(|row| row.rarity == UNIQUE);
-        let up = place(&nest, unique, world.chance());
-        let uid = world.place_monster(nest.ref_id, up);
-        let uid = uid.expect("only a nest of monsters waits");
+        let row = row.expect("only a nest of monsters waits");
+        let up = place(&nest, row.rarity == UNIQUE, world.chance());
+        let (data, tactics) = next(&nest, row, world.chance());
+        let uid = world.place_monster(nest.ref_id, up).expect("it has a row");
         let monster = world.monster_mut(uid).expect("it was just placed");
         (monster.home, monster.nest) = (nest.position, Some(at));
+        (monster.data, monster.hp, monster.tactics) = (data, data.max_hp, tactics);
         sight::monster_returned(world, uid);
         if more && nest.hive.is_none() {
             wait(world, at);
@@ -168,6 +172,21 @@ fn wait(world: &mut World, at: usize) {
     let due = world.steps() + 1 + world.chance().u64(steps);
     let nests = world.state_mut::<Nests>();
     nests.due.entry(due).or_default().push(at);
+}
+
+/// What comes up in `nest`, whose monsters are by their row what `row` says, and
+/// how it behaves. In place of an ordinary one it is a champion or a giant as
+/// often as the nest says; 15 of 101 of these are giants, but none up to level
+/// 10 [F OpenVSRO, e404152d5].
+fn next(nest: &Nest, row: MonsterRef, chance: &mut Rng) -> (MonsterRef, Tactics) {
+    match nest.champions {
+        Some((share, theirs)) if row.rarity == 0 && chance.u32(..101) < share => {
+            let giant = chance.u32(..101) < 15 && row.level > 10;
+            let rarity = if giant { GIANT } else { CHAMPION };
+            (row.of_rarity(rarity), theirs)
+        }
+        _ => (row, nest.tactics),
+    }
 }
 
 /// Where a monster of `nest` comes up: in any direction, at 70 % in the outer
@@ -207,15 +226,11 @@ fn place(nest: &Nest, unique: bool, chance: &mut Rng) -> Position {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nest::Tactics;
     use crate::walk::distance;
 
-    /// 1000 monsters of a nest at the western edge of its region come up within
-    /// its 600 units, in this region and the next one: about 700 in the outer
-    /// third and 100 in the inner one.
-    #[test]
-    fn most_monsters_come_up_in_the_outer_third_of_the_spread() {
-        let nest = Nest {
+    /// A nest at the western edge of its region.
+    fn nest() -> Nest {
+        Nest {
             ref_id: 1933,
             position: Position {
                 region: 25000,
@@ -229,7 +244,15 @@ mod tests {
             delay: (8, 12),
             hive: None,
             tactics: Tactics::default(),
-        };
+            champions: None,
+        }
+    }
+
+    /// 1000 monsters of [`nest`] come up within its 600 units, in this region
+    /// and the next one: about 700 in the outer third and 100 in the inner one.
+    #[test]
+    fn most_monsters_come_up_in_the_outer_third_of_the_spread() {
+        let nest = nest();
         let mut chance = Rng::with_seed(19);
         let (mut thirds, mut west) = ([0; 3], 0);
         for _ in 0..1000 {
@@ -240,5 +263,41 @@ mod tests {
         assert!((650..750).contains(&thirds[2]), "{thirds:?}");
         assert!((50..150).contains(&thirds[0]), "{thirds:?}");
         assert!((400..600).contains(&west), "{west}");
+    }
+
+    /// Of 101,000 monsters of a nest that says 10, about 8,515 come up as
+    /// champions and 1,485 as giants, up to level 10 all of them as champions;
+    /// each behaves as they do. An elite stays what it is.
+    #[test]
+    fn some_monsters_come_up_as_champions_and_giants() {
+        let theirs = Tactics {
+            aggressive: true,
+            ..Tactics::default()
+        };
+        let nest = Nest {
+            champions: Some((10, theirs)),
+            ..nest()
+        };
+        let mut chance = Rng::with_seed(19);
+        let mut come = |rarity, level| {
+            let row = MonsterRef {
+                rarity,
+                level,
+                ..MonsterRef::default()
+            };
+            let mut of = [0_u32; 7];
+            for _ in 0..101_000 {
+                let (data, tactics) = next(&nest, row, &mut chance);
+                assert_eq!(tactics.aggressive, data.rarity != rarity);
+                of[usize::from(data.rarity)] += 1;
+            }
+            of
+        };
+        let [_, champions, _, _, giants, ..] = come(0, 11);
+        assert!(champions.abs_diff(8_515) < 400, "{champions}");
+        assert!(giants.abs_diff(1_485) < 180, "{giants}");
+        let [_, champions, _, _, giants, ..] = come(0, 10);
+        assert!(champions.abs_diff(10_000) < 400, "{champions}");
+        assert_eq!((giants, come(6, 60)[6]), (0, 101_000));
     }
 }

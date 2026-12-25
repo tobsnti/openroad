@@ -10,10 +10,8 @@
 //! The skilldata path below is the OFFLINE simulation's, and it rests on
 //! weaker evidence: only `'st' <duration_ms> <prob%> <level>` (stun) is
 //! corpus-verified. `'fz'/'fb'/'es'/'bu'` — freeze / frostbite / electric
-//! shock / burn — have **inferred names and UNKNOWN argument counts**
-//! (`docs/re/gamedata/textdata-effect-option-tables.md`), `'fb'` does not even
-//! appear in the tag census, and they are read with `param_after`, a linear
-//! scan that can match an argument value rather than a tag. Treat what it
+//! shock / burn — have **inferred names**
+//! (`docs/re/gamedata/textdata-effect-option-tables.md`). Treat what it
 //! produces as a demo, not as fact. The local simulation applies them
 //! deterministically (no
 //! probability roll — documented simplification, so a stun skill always
@@ -68,6 +66,9 @@ pub struct BuffInstance {
     /// The server's buff-instance id (0xB0BD), what the assumed 0xB072
     /// removal references; `None` for purely local applications.
     pub instance_id: Option<u32>,
+    /// The skill it was cast from, which a request to end it names. The
+    /// codename does not tell: all levels of a skill share it.
+    pub skill_id: Option<u32>,
 }
 
 /// An entity's active buffs: the local player's and, online, every networked
@@ -242,9 +243,8 @@ pub fn apply_self_buffs(
             continue;
         }
         let duration = row
-            .and_then(|r| r.param_after("dura"))
-            .map(|ms| ms as f32 / 1000.0)
-            .unwrap_or(BUFF_FALLBACK_SECS);
+            .and_then(|r| r.duration_ms())
+            .map_or(BUFF_FALLBACK_SECS, buff_timer_secs);
 
         // re-cast of an active buff just refreshes its timer (only the
         // timer: an adopted 0xB0BD instance_id must survive the refresh)
@@ -277,6 +277,7 @@ pub fn apply_self_buffs(
             loop_effects,
             icon: row.and_then(|r| r.icon_path()),
             instance_id: None,
+            skill_id: swing.skill_id,
         };
         push_buff_instance(&mut buffs, &mut commands, swing.owner, instance);
     }
@@ -302,6 +303,7 @@ pub(crate) fn push_buff_instance(
             existing.timer = instance.timer;
             if instance.instance_id.is_some() {
                 existing.instance_id = instance.instance_id;
+                existing.skill_id = instance.skill_id;
             }
             for effect in instance.loop_effects {
                 if let Ok(mut e) = commands.get_entity(effect) {
@@ -337,7 +339,7 @@ pub(crate) fn push_buff_instance(
 /// arrives.
 const PERMANENT_BUFF_SECS: f32 = 24.0 * 3600.0;
 
-/// A 0x3206 remaining time as Timer seconds.
+/// A buff's time, from its 0x3206 or its row, as Timer seconds.
 ///
 /// No conversion of the time base is needed and that is the point: the wire
 /// value counts down with time spent in the game, not with the clock
@@ -414,7 +416,7 @@ pub fn apply_network_buffs(
         }
     }
 
-    let mut adopt = |owner: Entity, skill_id: u32, instance_id: Option<u32>| {
+    let mut adopt = |owner: Entity, skill_id: u32, instance_id: u32| {
         let Some(row) = skill_data.get(&(skill_id as i32)) else {
             debug!("skills: buff add for unknown skill {skill_id}");
             return;
@@ -423,16 +425,15 @@ pub fn apply_network_buffs(
         // time when its 0x3206 arrived with the add, then skilldata's 'dura',
         // else permanent-until-0xB072. NOT the 10s BUFF_FALLBACK — that would
         // silently expire real permanent buffs.
-        let duration = instance_id
-            .and_then(|id| wire_remaining.remove(&id))
-            .map(buff_timer_secs)
-            .or_else(|| row.param_after("dura").map(|ms| ms as f32 / 1000.0))
-            .unwrap_or(PERMANENT_BUFF_SECS);
+        let duration = wire_remaining
+            .remove(&instance_id)
+            .or_else(|| row.duration_ms())
+            .map_or(PERMANENT_BUFF_SECS, buff_timer_secs);
         let codename = row.basic_group().unwrap_or(row.code_name()).to_string();
         let already_shown = buffs
             .get(owner)
             .is_ok_and(|active| active.0.iter().any(|buff| buff.codename == codename));
-        info!("skills: buff {codename} on {owner} ({duration:.0}s, instance {instance_id:?})");
+        info!("skills: buff {codename} on {owner} ({duration:.0}s, instance {instance_id})");
         let loop_effects = if already_shown {
             Vec::new()
         } else {
@@ -458,7 +459,8 @@ pub fn apply_network_buffs(
                 timer: Timer::from_seconds(duration, TimerMode::Once),
                 loop_effects,
                 icon: row.icon_path(),
-                instance_id,
+                instance_id: Some(instance_id),
+                skill_id: Some(skill_id),
             },
         );
     };
@@ -469,20 +471,15 @@ pub fn apply_network_buffs(
             debug!("skills: buff add for unknown uid {}", add.unique_id);
             continue;
         };
-        adopt(owner, add.ref_skill_id, Some(add.buff_instance_id));
+        adopt(owner, add.ref_skill_id, add.buff_instance_id);
     }
     // Buffs an entity already carries when it comes into view arrive in its
-    // spawn record, not as 0xB0BD. They used to stay a bare id list for the
-    // target window: no aura, and never updated, so a buffed player walking
-    // into view looked unbuffed. They join the same live list now.
-    //
-    // The entry's second u32 is read as `duration` but its meaning is not
-    // verified, so it is neither trusted as remaining time nor as the
-    // instance id: the full authored 'dura' bounds the entry, and a later
-    // 0xB0BD for the same skill merges by codename (`push_buff_instance`).
+    // spawn record, not as 0xB0BD, and join the same live list. The record does
+    // not say how long they still run, so the full authored 'dura' bounds each
+    // until its 0xB072.
     for (owner, remote) in spawned.iter() {
-        for &skill_id in &remote.0 {
-            adopt(owner, skill_id, None);
+        for buff in &remote.0 {
+            adopt(owner, buff.ref_skill_id, buff.buff_instance_id);
         }
     }
     // Whatever is left names a buff that was added in an earlier frame. No
@@ -539,10 +536,9 @@ pub fn apply_network_buffs(
 }
 
 /// Cancel an active buff by codename: despawn its aura wrappers and drop
-/// the instance (the magic state board's right-click path). Returns whether
-/// a buff was removed. Nothing goes to the server — SilkroadDoc documents
-/// buff add/remove only as server→client (0xB0BD/0xB072); the client's
-/// cancel-request opcode needs a vanilla capture before it can be wired.
+/// the instance (the magic state board's right-click path where combat is
+/// simulated here; online the server's 0xB072 does it). Returns whether a buff
+/// was removed.
 pub fn cancel_buff(active: &mut ActiveBuffs, codename: &str, commands: &mut Commands) -> bool {
     let Some(pos) = active.0.iter().position(|buff| buff.codename == codename) else {
         return false;
@@ -704,7 +700,9 @@ pub fn sync_ailment_effects(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::net::entities::NetworkEntities;
+    use crate::assets::textdata::test_row;
+    use crate::plugins::net::entities::{NetworkEntities, RemoteBuffs};
+    use packets::agent::character_data::ActiveBuff;
     use packets::agent::prelude::{BuffAdd, BuffRemove};
 
     /// One buff already held, started on [`PERMANENT_BUFF_SECS`] — the value
@@ -734,6 +732,7 @@ mod tests {
             loop_effects: Vec::new(),
             icon: None,
             instance_id,
+            skill_id: None,
         }]));
         app
     }
@@ -805,6 +804,54 @@ mod tests {
             held_timer(&mut app).duration().as_secs(),
             PERMANENT_BUFF_SECS as u64
         );
+    }
+
+    /// The levels of one skill, by their ids.
+    fn levels<const N: usize>(ids: [i32; N]) -> ClientSkillData {
+        ClientSkillData::from_rows(ids.map(|id| {
+            let mut columns = vec!["0".to_string(); 119];
+            columns[1] = id.to_string();
+            (id, test_row(columns))
+        }))
+    }
+
+    /// The levels of a skill are one buff to the board: it is the one the server
+    /// named last, by its instance and its skill.
+    #[test]
+    fn a_buff_is_the_level_cast_last() {
+        let mut app = app_holding(None);
+        app.insert_resource(levels([5, 6]));
+        let casts = [(5, 100), (6, 101)].map(|(ref_skill_id, buff_instance_id)| ActiveBuff {
+            ref_skill_id,
+            buff_instance_id,
+        });
+        let holder = (ActiveBuffs::default(), RemoteBuffs(casts.to_vec()));
+        let holder = app.world_mut().spawn(holder).id();
+        app.update();
+        let buffs = app.world().get::<ActiveBuffs>(holder).unwrap().0.iter();
+        let known: Vec<_> = buffs.map(|b| (b.instance_id, b.skill_id)).collect();
+        assert_eq!(known, [(Some(101), Some(6))]);
+    }
+
+    /// Who comes into view with a buff running loses it by the instance its
+    /// spawn record named.
+    #[test]
+    fn a_buff_of_the_spawn_record_ends_by_its_instance() {
+        let mut app = app_holding(None);
+        app.insert_resource(levels([5]));
+        let buff = ActiveBuff {
+            ref_skill_id: 5,
+            buff_instance_id: CAPTURED_INSTANCE,
+        };
+        let holder = app.world_mut().spawn(RemoteBuffs(vec![buff])).id();
+        app.update();
+        assert_eq!(app.world().get::<ActiveBuffs>(holder).unwrap().0.len(), 1);
+
+        app.world_mut().write_message(BuffRemove {
+            buff_instance_ids: vec![CAPTURED_INSTANCE],
+        });
+        app.update();
+        assert!(app.world().get::<ActiveBuffs>(holder).unwrap().0.is_empty());
     }
 
     /// Why [`buff_timer_secs`] clamps: a zero-length Timer divides by zero in

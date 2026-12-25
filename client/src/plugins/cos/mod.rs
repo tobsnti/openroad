@@ -177,6 +177,7 @@ impl Plugin for CosPlugin {
                     riding::route_move_orders_while_mounted,
                     riding::resolve_saddle_seats,
                     riding::hide_held_items_while_mounted,
+                    riding::stand_after_the_ride,
                 )
                     .run_if(in_playable_world),
             )
@@ -628,8 +629,9 @@ fn resolve_pending_mounts(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::net::character_info::MovementSpeed;
-    use crate::plugins::net::entities::{NetworkId, RemoteMovement};
+    use crate::plugins::net::entities::{NeedsGroundSnap, NetworkId, RemoteMovement};
     use crate::plugins::player::{PlayerCommands, PlayerMoveOrder};
     use crate::plugins::world_origin::WorldOrigin;
     use packets::agent::pet::{CosKind, PET_UPDATE_UNSUMMONED};
@@ -857,6 +859,7 @@ mod test {
                     riding::handle_cos_commands,
                     riding::route_move_orders_while_mounted,
                     riding::slave_riders_to_cos,
+                    riding::stand_after_the_ride,
                 )
                     .chain(),
             );
@@ -1010,6 +1013,34 @@ mod test {
         assert_eq!(app.world().resource::<RiderState>().0, None);
     }
 
+    /// The saddle held the rider in the air, and on a slope at a tilt.
+    #[test]
+    fn who_gets_off_stands_upright_on_the_ground() {
+        let (mut app, horse, player) = riding_app();
+        app.world_mut()
+            .entity_mut(player)
+            .insert(NetworkId(PLAYER_UID));
+        let heading = Quat::from_rotation_y(1.0);
+        let slope = Quat::from_rotation_x(0.5);
+        app.world_mut()
+            .entity_mut(horse)
+            .insert(Transform::from_rotation(heading * slope));
+        app.world_mut()
+            .write_message(mount_ack(PLAYER_UID, LOCAL_UID));
+        app.update();
+        let in_the_saddle = app.world().get::<Transform>(player).unwrap();
+        assert!(in_the_saddle.rotation.abs_diff_eq(heading * slope, 1e-5));
+
+        app.world_mut().write_message(PetPlayerMounted {
+            is_mounting: Some(false),
+            ..mount_ack(PLAYER_UID, LOCAL_UID)
+        });
+        app.update();
+        let on_foot = app.world().get::<Transform>(player).unwrap();
+        assert!(on_foot.rotation.abs_diff_eq(heading, 1e-5));
+        assert!(app.world().get::<NeedsGroundSnap>(player).is_some());
+    }
+
     /// A rider's held items vanish while mounted and come back on dismount.
     /// Armor must NOT be touched — it hangs off the body wrapper, not a bone.
     #[test]
@@ -1126,6 +1157,33 @@ mod test {
         assert_eq!(app.world().resource::<RiderState>().0, None);
         assert!(app.world().get_entity(cos).is_err(), "mount despawned");
         assert!(app.world().resource::<ActiveCosList>().0.is_empty());
+    }
+
+    /// The player only asks to dismiss a summon. It stays, and its rider in the
+    /// saddle, until the server takes it away.
+    #[test]
+    fn a_horse_and_a_pet_are_dismissed_by_packets_of_their_own() {
+        let (mut app, _horse, player) = riding_app();
+        app.world_mut().write_message(CosCommand::Board(LOCAL_UID));
+        app.update();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+
+        for (kind, opcode) in [(CosKind::Vehicle, 0x70C6), (CosKind::GrabPet, 0x7116)] {
+            let mut list = app.world_mut().resource_mut::<ActiveCosList>();
+            list.0[0].kind = kind;
+            list.0[0].local_only = false;
+            app.world_mut()
+                .write_message(CosCommand::Unsummon(LOCAL_UID));
+            app.update();
+            let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+            assert_eq!(
+                connection.queued(),
+                [(opcode, LOCAL_UID.to_le_bytes().to_vec())]
+            );
+        }
+        assert!(app.world().get::<RiderOf>(player).is_some());
+        assert_eq!(app.world().resource::<ActiveCosList>().0.len(), 1);
     }
 
     /// A harness for the 0x30C9 arm-1 path — the packet, not the local

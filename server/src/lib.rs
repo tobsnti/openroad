@@ -9,8 +9,10 @@
 //! [`features`] lists the modules. Tests drive the same world in-process,
 //! without sockets, one step at a time ([`tick`]).
 
+mod boosts;
 mod casting;
 pub mod clock;
+pub mod drops;
 mod durability;
 mod features;
 mod filter;

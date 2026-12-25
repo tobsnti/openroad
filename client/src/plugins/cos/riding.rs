@@ -25,12 +25,14 @@
 use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 
-use packets::agent::prelude::{PetActionRequest, PetMountRequest, PetUnsummonRequest};
+use packets::agent::prelude::{
+    PetActionRequest, PetMountRequest, PetTerminateRequest, PetUnsummonRequest,
+};
 use packets::identity::Service;
 
 use crate::net::out::NetOut;
 use crate::plugins::net::character_info::MovementSpeed;
-use crate::plugins::net::entities::{NetworkEntities, RemoteMovement};
+use crate::plugins::net::entities::{NeedsGroundSnap, NetworkEntities, RemoteMovement};
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::plugins::world_origin::WorldOrigin;
 
@@ -257,6 +259,22 @@ pub fn slave_riders_to_cos(
     }
 }
 
+/// Who got off stands on the ground, upright. The saddle held it in the air and
+/// tilted it with the mount. The original puts the character back on its own
+/// place and leaves it its heading only [F OpenVSRO, e404152d5].
+pub fn stand_after_the_ride(
+    mut dismounted: RemovedComponents<RiderOf>,
+    mut transforms: Query<&mut Transform>,
+    mut commands: Commands,
+) {
+    for rider in dismounted.read() {
+        if let Ok(mut transform) = transforms.get_mut(rider) {
+            transform.rotation = Quat::from_rotation_y(yaw_of(transform.rotation));
+            commands.entity(rider).try_insert(NeedsGroundSnap);
+        }
+    }
+}
+
 // --- Ground alignment ---------------------------------------------------------
 
 /// Sample distance for the central-difference ground normal. This is the
@@ -470,21 +488,25 @@ pub fn handle_cos_commands(
                 let Some(status) = status_of(uid) else {
                     continue;
                 };
-                if rider.0 == Some(uid) {
-                    dismount_locally(
-                        &mut ecs,
-                        player_entity,
-                        player_transform,
-                        &mut rider,
-                        &mut player_commands,
-                    );
-                }
                 if status.local_only || offline {
                     info!("cos: unsummoning {} locally", uid);
+                    if rider.0 == Some(uid) {
+                        dismount_locally(
+                            &mut ecs,
+                            player_entity,
+                            player_transform,
+                            &mut rider,
+                            &mut player_commands,
+                        );
+                    }
                     if let Some(cos_entity) = index.get(uid) {
                         ecs.entity(cos_entity).despawn();
                     }
                     list_mut.push(uid);
+                } else if status.kind.is_rideable() {
+                    // Horses and transports have a packet of their own
+                    // [F OpenVSRO, e404152d5].
+                    out.send(PetTerminateRequest { unique_id: uid });
                 } else {
                     out.send(PetUnsummonRequest { unique_id: uid });
                 }
@@ -538,8 +560,7 @@ fn dismount_locally(
     ecs.entity(player_entity).try_remove::<RiderOf>();
     rider.0 = None;
     player_commands.stop();
-    // Step off sideways so the player doesn't stand inside the mount; the
-    // player's own systems reconcile the height on the next move.
+    // Step off sideways so the player doesn't stand inside the mount.
     let side = player_transform.rotation * Vec3::X;
     let offset = side.xz().normalize_or_zero() * DISMOUNT_OFFSET;
     let target = player_transform.translation + Vec3::new(offset.x, 0.0, offset.y);

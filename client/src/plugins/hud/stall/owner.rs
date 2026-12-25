@@ -39,12 +39,12 @@ use packets::agent::stall::{
 use crate::net::out::NetOut;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::stall::model::{StallRow, StallState, StallTradingState};
-use crate::plugins::hud::stall::net::{item_name, report_refusal, rows_to_slots};
+use crate::plugins::hud::stall::net::{report_refusal, rows_to_slots};
 use crate::plugins::hud::stall::ui::STALL_SLOTS;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientTextNames, ClientUiStrings};
+use crate::plugins::textdata::{item_name, ClientItemData, ClientTextNames, ClientUiStrings};
 
 /// `/Stall [title]` was typed. Carried as a message so the chat module keeps
 /// knowing nothing about the stall wire.

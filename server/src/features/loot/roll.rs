@@ -1,83 +1,316 @@
-//! What falls when a monster dies. Nothing else decides it, so the rule by the
-//! original's drop tables takes the place of [`roll`] (decision 0029 E4).
+//! What falls when a monster dies: the original's rule over its tables
+//! ([`crate::drops`]) [F OpenVSRO, e404152d5]. Nothing else decides it.
+//!
+//! The original draws a monster's loot when it spawns, and at its death only
+//! which of it falls. Here both happen at its death, which comes to the same.
+//! Equipment has no plus and no options yet.
 
-use crate::refdata::MonsterRef;
+use fastrand::Rng;
+use sro_textdata::itemdata::ItemDataRow;
+
+use crate::drops::Kind;
+use crate::placed::Dropped;
+use crate::refdata::{MonsterRef, RefData};
+use crate::store::Item;
 use crate::world::World;
 
-/// A normal monster drops gold in two throws, each a pile with chance one half
-/// (decision 0021 E2). That follows the vSRO server over 164 kills of the
-/// Mangnyang, the Yeoha and the Chakji [V capture, peer vSRO]: no pile in 53
-/// (32 %), one in 68 (41 %), two in 43 (26 %), where two throws at one half
-/// give 25, 50 and 25 %. By monster it differed, which this rule does not
-/// follow [U]: the Mangnyang (level 1) dropped two piles in none of its 55
-/// kills, and the Chakji (level 20) dropped none in 3 of its 42.
-const THROWS: usize = 2;
-const PILE_CHANCE: f32 = 0.5;
-
-/// The piles of gold that `monster` drops, by the amount in each: one from
-/// `levelgold.txt` at its level. A unique drops by another rule on the vSRO
-/// server (the Tiger Woman 1 to 8 piles of 2850 to 5910 gold in each of 61
-/// kills); that rule is not built, so only normal monsters drop gold yet.
-pub(super) fn roll(world: &mut World, monster: &MonsterRef) -> Vec<u32> {
-    let gold = world.refdata().gold_at(monster.level);
-    let Some(gold) = gold.filter(|_| monster.rarity == 0) else {
-        return Vec::new();
-    };
-    let fixed = world.gold_drop();
-    let chance = world.chance();
-    let piles = piles(chance, fixed);
-    (0..piles).map(|_| chance.u32(gold.clone())).collect()
+/// How much a monster drops. Of a pair of numbers one between them is drawn.
+struct Share {
+    rounds: u32,
+    /// How many finds there are at most.
+    most: usize,
+    /// How many times the gold of its level a pile holds.
+    gold: u32,
+    /// How often a round tries for each kind of item until it has one.
+    tries: u32,
+    /// What falls before the rounds: equipment that nobody can repair, other
+    /// equipment, what adds a plus, and return scrolls.
+    unrepairable: [u32; 2],
+    equipment: [u32; 2],
+    elixirs: [u32; 2],
+    scrolls: [u32; 2],
 }
 
-/// How many piles one kill drops. The bench may fix the chance
-/// (`BENCH_GOLD_DROP_PERMILLE`, bench contract); then one throw at that chance
-/// replaces the two, so that a test kill drops at most one pile (lead,
-/// 2026-11-21).
-fn piles(chance: &mut fastrand::Rng, fixed: Option<u16>) -> usize {
-    match fixed {
-        Some(permille) => usize::from(chance.u16(0..1000) < permille),
-        None => (0..THROWS).filter(|_| chance.f32() < PILE_CHANCE).count(),
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use super::*;
-
-    /// Over 10,000 kills the share of none, one and two piles is a quarter, a
-    /// half and a quarter, within one percent.
-    #[test]
-    fn two_throws_at_one_half() {
-        let mut chance = fastrand::Rng::with_seed(19);
-        let mut count = [0u32; 3];
-        for _ in 0..10_000 {
-            count[piles(&mut chance, None)] += 1;
+impl Share {
+    /// A monster that drops nothing before the rounds.
+    fn rounds(rounds: u32, most: usize, gold: u32, tries: u32) -> Share {
+        Share {
+            rounds,
+            most,
+            gold,
+            tries,
+            unrepairable: [0, 0],
+            equipment: [0, 0],
+            elixirs: [0, 0],
+            scrolls: [0, 0],
         }
-        let near = |n: u32, share: u32| n.abs_diff(share * 100) <= 100;
-        assert!(
-            near(count[0], 25) && near(count[1], 50) && near(count[2], 25),
-            "{count:?}"
-        );
     }
 
-    /// With the bench's chance fixed, one throw: at 1000 a pile every time, at
-    /// 0 never, at 250 in a quarter of 10,000 kills, within one percent; never
-    /// two.
-    #[test]
-    fn one_throw_at_a_fixed_chance() {
-        let mut chance = fastrand::Rng::with_seed(19);
-        let mut count = |permille| {
-            let mut count = [0u32; 3];
-            for _ in 0..10_000 {
-                count[piles(&mut chance, Some(permille))] += 1;
-            }
-            count
+    /// The numbers of a monster called `name` by its rarity, or those that the
+    /// tables have for it alone. They have more kinds for MOB_RM_ROC, but
+    /// nothing places it.
+    fn of(data: &RefData, ref_id: u32, name: &str, rarity: u8) -> Share {
+        let unique = Share {
+            unrepairable: [5, 8],
+            equipment: [0, 2],
+            elixirs: [0, 2],
+            scrolls: [10, 20],
+            ..Share::rounds(10, 60, 30, 30)
         };
-        assert_eq!((count(1000), count(0)), ([0, 10_000, 0], [10_000, 0, 0]));
-        let quarter = count(250);
-        assert!(
-            quarter[1].abs_diff(2500) <= 100 && quarter[2] == 0,
-            "{quarter:?}"
-        );
+        let mut share = match (rarity, name) {
+            (3, "MOB_TK_BONELORD") => Share {
+                equipment: [0, 1],
+                ..unique
+            },
+            (3, "MOB_TQ_WHITESNAKE") => Share {
+                tries: 60,
+                equipment: [1, 3],
+                elixirs: [1, 3],
+                ..unique
+            },
+            (3, _) => unique,
+            (8, _) => Share {
+                unrepairable: [1, 2],
+                elixirs: [1, 2],
+                ..Share::rounds(10, 60, 30, 30)
+            },
+            (1, _) => Share::rounds(2, 9, 1, 1),
+            (4, _) => Share::rounds(5, 30, 4, 4),
+            (5, _) => Share::rounds(60, 60, 1, 1),
+            (6, _) => Share::rounds(4, 20, 1, 1),
+            (7, _) => Share::rounds(8, 30, 4, 1),
+            _ => Share::rounds(1, 8, 1, 1),
+        };
+        let own = data.drops().own(ref_id);
+        if !own.is_empty() {
+            share = Share::rounds(1, share.most, 1, 1);
+        }
+        for row in own {
+            match (row.command, row.group) {
+                (1, 11) => [share.gold, share.rounds] = row.values,
+                (1, 12) => share.tries = row.values[0],
+                (2, 0) => share.unrepairable = row.values,
+                (2, 6) => share.elixirs = row.values,
+                (2, 14) if rarity != 8 => share.scrolls = row.values,
+                _ => {}
+            }
+        }
+        share
     }
+}
+
+/// What `monster`, one of `ref_id`, drops for a character whose highest level
+/// was `killer`. The bench may fix the chance of gold
+/// (`BENCH_GOLD_DROP_PERMILLE`, bench contract); then one pile at that chance
+/// is all, so that a test kill drops at most one (lead, 2026-11-21).
+pub(super) fn roll(
+    world: &mut World,
+    ref_id: u32,
+    monster: &MonsterRef,
+    killer: u8,
+) -> Vec<Dropped> {
+    let mut chance = world.chance().fork();
+    let fixed = world.gold_drop();
+    let data = world.refdata();
+    match fixed {
+        None => loot(data, chance, ref_id, monster, killer),
+        Some(permille) if chance.u16(0..1000) < permille => {
+            let pile = pile(data, &mut chance, monster.level, 1);
+            pile.into_iter().collect()
+        }
+        Some(_) => Vec::new(),
+    }
+}
+
+pub(super) fn loot(
+    data: &RefData,
+    chance: Rng,
+    ref_id: u32,
+    monster: &MonsterRef,
+    killer: u8,
+) -> Vec<Dropped> {
+    let name = data.code_name(ref_id).unwrap_or_default();
+    // A quest's own monsters drop nothing.
+    if name.contains("_QT_") {
+        return Vec::new();
+    }
+    let share = Share::of(data, ref_id, name, monster.rarity);
+    let mut draw = Draw {
+        data,
+        chance,
+        level: monster.level,
+        country: data.country(ref_id).unwrap_or(0),
+        found: Vec::new(),
+    };
+    draw.fixed(&share);
+    draw.given(ref_id);
+    for _ in 0..share.rounds {
+        draw.round(share.gold, share.tries);
+    }
+    let Draw {
+        mut chance,
+        mut found,
+        ..
+    } = draw;
+    found.truncate(share.most);
+    // Up to 6 levels above the monster cost the killer nothing.
+    let above = killer.saturating_sub(monster.level);
+    if above > 6 {
+        found.retain(|_| chance.f32() < 1.0 - 0.04 * f32::from(above));
+    }
+    found
+}
+
+/// A pile of `times` the gold that a monster of `level` drops.
+fn pile(data: &RefData, chance: &mut Rng, level: u8, times: u32) -> Option<Dropped> {
+    let amount = chance.u32(data.gold_at(level)?) * times;
+    let ref_id = data.gold_pile(amount)?;
+    Some(Dropped::Gold { ref_id, amount })
+}
+
+/// The loot of one monster while it is drawn.
+struct Draw<'a> {
+    data: &'a RefData,
+    chance: Rng,
+    level: u8,
+    country: u8,
+    found: Vec<Dropped>,
+}
+
+impl Draw<'_> {
+    /// What falls before the rounds, one by one.
+    fn fixed(&mut self, share: &Share) {
+        // The tables have one class of equipment for each level.
+        let chances = self.data.drops().chances(Kind::Equip, self.level);
+        let mut classes = (1..).zip(chances).filter(|(_, chance)| **chance > 0.0);
+        let class = classes.next().map_or(0, |(class, _)| class);
+        let no_jewellery = |item: &ItemDataRow| !matches!(item.type_ids(), Some((3, 1, 5 | 12, _)));
+        for _ in 0..self.between(share.unrepairable) + self.between(share.equipment) {
+            // Only a piece with a magic option falls, and 3 of 10 have one.
+            if self.chance.f32() < 0.3 {
+                let item = self.item(Kind::Equip, class, no_jewellery);
+                self.found.extend(item);
+            }
+        }
+        for _ in 0..self.between(share.elixirs) {
+            let of = ["WEAPON", "SHIELD", "ARMOR", "ACCESSARY"][self.chance.usize(..4)];
+            let elixir = format!("ITEM_ETC_ARCHEMY_REINFORCE_RECIPE_{of}_B");
+            self.give(self.data.item_named(&elixir));
+        }
+        let scroll = self.data.item_named("ITEM_ETC_SCROLL_RETURN_02");
+        for _ in 0..self.between(share.scrolls) {
+            self.give(scroll);
+        }
+    }
+
+    /// One of the item `ref_id`, if there is one.
+    fn give(&mut self, ref_id: Option<u32>) {
+        let item = ref_id.map(|ref_id| Dropped::Item(Item::one(0, ref_id)));
+        self.found.extend(item);
+    }
+
+    /// A number from the first to the second, or the first if a row has them the
+    /// wrong way round.
+    fn between(&mut self, [least, most]: [u32; 2]) -> u32 {
+        self.chance.u32(least..=most.max(least))
+    }
+
+    /// What only monsters of this `ref_id` drop: items of a group, any of them
+    /// each time, and single ones.
+    fn given(&mut self, ref_id: u32) {
+        let drops = self.data.drops();
+        for row in drops.given_groups(ref_id) {
+            if self.chance.f32() < row.chance {
+                for _ in 0..self.between([row.min.into(), row.max.into()]) {
+                    let item = self.chance.choice(drops.group(row.group));
+                    let item = item.filter(|item| self.chance.f32() < item.chance);
+                    self.give(item.map(|item| item.item));
+                }
+            }
+        }
+        for row in drops.given(ref_id) {
+            for _ in 0..self.between([row.draws_min.into(), row.draws_max.into()]) {
+                let falls = self.chance.f32() < row.chance;
+                self.give(falls.then_some(row.item));
+            }
+        }
+    }
+
+    /// One round: gold, and one item of each kind but for what is drawn in
+    /// place of another. One piece of equipment in 1,000 is a rare one.
+    fn round(&mut self, gold: u32, tries: u32) {
+        let falls = if self.level < 40 { 0.7 } else { 0.9 };
+        if self.chance.f32() < falls {
+            let pile = pile(self.data, &mut self.chance, self.level, gold);
+            self.found.extend(pile);
+        }
+        let mut either = |one, other, of| match self.chance.u32(0..of) {
+            0 => one,
+            _ => other,
+        };
+        let kinds = [
+            either(Kind::RareEquip, Kind::Equip, 1000),
+            Kind::Recover,
+            Kind::Cure,
+            Kind::Reinforce,
+            Kind::Tablet,
+            either(Kind::Ammo, Kind::Scroll, 2),
+            either(Kind::MagicStone, Kind::AttrStone, 2),
+        ];
+        for kind in kinds {
+            let item = (0..tries).find_map(|_| {
+                let class = self.class(kind)?;
+                self.item(kind, class, |_| true)
+            });
+            self.found.extend(item);
+        }
+    }
+
+    /// The class that is drawn for an item of `kind`, `None` for no item.
+    fn class(&mut self, kind: Kind) -> Option<u32> {
+        let chances = self.data.drops().chances(kind, self.level);
+        let at = hit(self.chance.f32(), chances.iter().copied())?;
+        u32::try_from(at + 1).ok()
+    }
+
+    /// One of the items of `class` that `fits`, by their weights. For one whose
+    /// level is above the monster's another of the same type is drawn, from the
+    /// next class below; that of rare equipment is the third.
+    fn item(
+        &mut self,
+        kind: Kind,
+        mut class: u32,
+        fits: impl Fn(&ItemDataRow) -> bool,
+    ) -> Option<Dropped> {
+        let below = if kind == Kind::RareEquip { 3 } else { 1 };
+        // A monster of country 3 is of both.
+        let country = match self.country {
+            3 => self.chance.u8(0..=1),
+            country => country,
+        };
+        let mut type_ids = None;
+        loop {
+            let rows = self.data.drops().items(kind, country, class).iter();
+            let rows = rows.filter_map(|row| Some((row, self.data.item(row.item)?)));
+            let same = |item: &ItemDataRow| type_ids.is_none_or(|ids| item.type_ids() == ids);
+            let rows: Vec<_> = rows.filter(|(_, item)| fits(item) && same(item)).collect();
+            let weights = rows.iter().map(|(row, _)| row.weight as f32);
+            let at = hit(self.chance.f32() * weights.clone().sum::<f32>(), weights)?;
+            let (row, item) = rows[at];
+            if item.required_level().unwrap_or(0) <= self.level.into() {
+                let falls = self.chance.u32(0..100) < row.percent;
+                return falls.then(|| Dropped::Item(Item::new(0, row.item, row.count)));
+            }
+            type_ids = Some(item.type_ids());
+            class = class.checked_sub(below)?;
+        }
+    }
+}
+
+/// Which of `shares`, laid end to end, `at` lies in; `None` past the last.
+fn hit(mut at: f32, mut shares: impl Iterator<Item = f32>) -> Option<usize> {
+    shares.position(|share| {
+        at -= share;
+        at < 0.0
+    })
 }

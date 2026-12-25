@@ -22,9 +22,10 @@
 //!   left before its handshake was done; also a line on stderr).
 //! - `BENCH_ADMIN`: a Unix socket; one command line in, one JSON line out.
 //! - `OPENROAD_TEXTDATA_DIR`: the user's textdata, for the reference data.
-//!   When a `manifest.json` lies next to it (`tools/data_manifest`), a file
-//!   that does not match it ends the server, naming the file; without one the
-//!   server starts with a warning that the data are unchecked.
+//!   When a `manifest.json` lies next to it (`tools/data_manifest`), a listed
+//!   file that is missing or changed ends the server, naming the file, and an
+//!   unlisted one is a warning; without a manifest the server starts with a
+//!   warning that the data are unchecked.
 //! - `BENCH_GATEWAY`, `BENCH_AGENT`: where to listen; the bench's ports
 //!   127.0.0.1:4011 and 4012 unless set.
 //! - `BENCH_AGENT_ADVERTISE`: the agent address the gateway tells clients
@@ -80,17 +81,29 @@ fn main() -> ExitCode {
 
 /// The textdata against the manifest next to it (C-BESCHLUSS E-06). A missing
 /// manifest is no data error, so a new installation still starts; the warning
-/// names the data stamp it leaves, which no data run counts as evidence.
+/// names the data stamp it leaves, which no data run counts as evidence. A
+/// file the manifest does not list only warns, so that exported tables can be
+/// tried out: the server reads them, and the stamp says that they are there. A
+/// listed file that is missing or changed ends the server.
 fn check_manifest(dir: &Path) -> Result<(), String> {
     let shown = dir.display();
-    match manifest::check(dir).map_err(|e| format!("OPENROAD_TEXTDATA_DIR {shown}: {e}"))? {
+    let check = manifest::check(dir).map_err(|e| format!("OPENROAD_TEXTDATA_DIR {shown}: {e}"))?;
+    if let Some(check) = &check {
+        for file in &check.extra {
+            eprintln!(
+                "manifest.json does not list {shown}/{file}: unchecked, so this run is no evidence"
+            );
+        }
+    }
+    match check {
         None => eprintln!(
             "manifest.json missing next to {shown}: data unchecked (data stamp manifest=fehlt) \
              — `data_manifest {shown}` (tools) writes it"
         ),
         Some(check) if check.differences.is_empty() => eprintln!(
             "manifest.json: manifest={}, {} files match",
-            check.stamp, check.files
+            check.stamp,
+            check.files - check.extra.len()
         ),
         Some(check) => {
             return Err(format!(

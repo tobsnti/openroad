@@ -721,8 +721,8 @@ pub struct PetUnsummonResponse {
 
 /// 0x70C6 — client → server terminate (4 bytes, [V original builder]).
 ///
-/// Distinct from [`PetUnsummonRequest`]: unsummon puts a COS away, terminate
-/// ends it (the original's `UIIT_STT_COS_CLEAN` "Terminated" action).
+/// It dismisses a horse or a transport, where [`PetUnsummonRequest`] dismisses a
+/// pet [F OpenVSRO, e404152d5].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PetTerminateRequest {
     pub unique_id: u32,

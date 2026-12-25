@@ -14,9 +14,11 @@ use bevy::prelude::*;
 use packets::agent::prelude::{CharacterPointsUpdate, ReceiveExperience};
 
 use crate::plugins::hud::player_mini_info::PlayerVitals;
+use crate::plugins::hud::system_message::lines;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientSkillData};
+use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientSkillData, ClientUiStrings};
 
 /// Number of quickslot pages and visible slots per page. Vanilla has 4 pages:
 /// `ifunderbar.txt`'s `TMPQS_1..40` occupy exactly 10 distinct rects
@@ -293,39 +295,64 @@ fn apply_exp_gain(
     (level.saturating_add(1), exp_offset)
 }
 
+/// The level and its EXP after a death took `lost` of it. With less than that
+/// the character falls to the level below, and the rest comes off that one's
+/// EXP. The packet does not name the fall: the original finds it in its own
+/// leveldata as well [F OpenVSRO, e404152d5].
+fn apply_exp_loss(level: u8, exp_offset: u64, lost: u64, levels: &ClientLevelData) -> (u8, u64) {
+    let (mut level, mut left, mut lost) = (level, exp_offset, lost);
+    while lost > left {
+        let Some(below) = level.checked_sub(1).and_then(|level| levels.max_exp(level)) else {
+            return (level, 0);
+        };
+        lost -= left;
+        (level, left) = (level - 1, below);
+    }
+    (level, left - lost)
+}
+
 /// Apply 0x3056: the signed EXP/SP-exp delta — a per-kill gain, or the
-/// negative EXP penalty charged on death (#306). EXP accumulates within the
-/// level; **the level only changes when the packet flags a level-up** (its
-/// trailing stat-point field is present) — never from client-side leveldata
-/// thresholds, because private servers run custom (much lower) requirements
-/// the client cannot know (#209). On a level-up the completed level's media
-/// threshold is consumed best-effort (floors at 0 when the server's real
-/// threshold was lower). SP-exp accumulates toward skill points (400 per
-/// point — 0x304E later overwrites the authoritative total). Any
-/// [`PlayerProgress`] change re-renders the underbar gauges.
+/// negative EXP penalty charged on death ([`apply_exp_loss`], #306). EXP
+/// accumulates within the level; **the level only rises when the packet flags a
+/// level-up** (its trailing stat-point field is present) — never from
+/// client-side leveldata thresholds, because private servers run custom (much
+/// lower) requirements the client cannot know (#209). On a level-up the
+/// completed level's media threshold is consumed best-effort (floors at 0 when
+/// the server's real threshold was lower). SP-exp accumulates toward skill
+/// points (400 per point — 0x304E later overwrites the authoritative total). Any
+/// [`PlayerProgress`] change re-renders the underbar gauges. Both kinds are told in the
+/// system messages.
 pub fn on_experience_gain(
     mut reader: MessageReader<ReceiveExperience>,
     mut progress: ResMut<PlayerProgress>,
     mut vitals: ResMut<PlayerVitals>,
     level_data: Res<ClientLevelData>,
+    ui: Res<ClientUiStrings>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for msg in reader.read() {
+        if msg.experience != 0 {
+            log.push(lines::exp_changed(msg.experience, &ui));
+        }
+        if msg.sp_exp > 0 {
+            log.push(lines::skill_exp_gained(msg.sp_exp, &ui));
+        }
         let progress = &mut *progress;
-        // The delta is signed: death charges the EXP penalty as a negative
-        // value, which drains the within-level offset and floors at 0 — losing
-        // exp never de-levels, so only a gain walks the curve below (#306).
-        // Saturating: a large/bogus server EXP value must never panic the client
-        // (debug overflow-checks) — the display just clamps. See #218.
-        progress.exp_offset = progress.exp_offset.saturating_add_signed(msg.experience);
-        let leveled_up = msg.stat_points.is_some();
-        let (level, exp_offset) = apply_exp_gain(
-            progress.level,
-            progress.exp_offset,
-            leveled_up,
-            level_data.max_exp(progress.level),
-        );
+        let (level, exp_offset) = if msg.experience < 0 {
+            let lost = msg.experience.unsigned_abs();
+            apply_exp_loss(progress.level, progress.exp_offset, lost, &level_data)
+        } else {
+            // Saturating: a large/bogus server EXP value must never panic the
+            // client (debug overflow-checks) — the display just clamps. See #218.
+            apply_exp_gain(
+                progress.level,
+                progress.exp_offset.saturating_add_signed(msg.experience),
+                msg.stat_points.is_some(),
+                level_data.max_exp(progress.level),
+            )
+        };
         if level != progress.level {
-            info!("underbar: level up! now {level}");
+            info!("underbar: level {} is now {level}", progress.level);
         }
         progress.level = level;
         progress.exp_offset = exp_offset;
@@ -480,23 +507,40 @@ mod test {
     use crate::assets::textdata::leveldata::LevelData;
     use std::collections::HashMap;
 
-    /// Both captured deaths happened at level 17; leveldata.txt col 1 for 17
-    /// is 161798 and for 18 is 198810.
+    /// Both captured deaths happened at level 17; leveldata.txt col 1 for 16,
+    /// 17 and 18 is 127840, 161798 and 198810.
     fn app_at_level_17(exp_offset: u64) -> App {
         let mut app = App::new();
         app.add_message::<ReceiveExperience>()
             .init_resource::<PlayerVitals>()
+            .init_resource::<ClientUiStrings>()
+            .init_resource::<SystemMessageLog>()
             .insert_resource(PlayerProgress {
                 level: 17,
                 exp_offset,
                 ..Default::default()
             })
             .insert_resource(ClientLevelData::from_data(LevelData {
-                exp: HashMap::from([(17, 161_798), (18, 198_810)]),
+                exp: HashMap::from([(16, 127_840), (17, 161_798), (18, 198_810)]),
                 ..Default::default()
             }))
             .add_systems(Update, on_experience_gain);
         app
+    }
+
+    /// The captured 0x3056 of a death (`packet_dump/0x3056.log`,
+    /// 09:45:51.937Z): -3235, which is 2% of the level-17 requirement, charged
+    /// on the player's own uid.
+    fn death() -> ReceiveExperience {
+        ReceiveExperience {
+            exp_origin: 0x1AB80,
+            experience: -3235,
+            sp_exp: 0,
+            flags: 0,
+            cumulated: None,
+            accumulated: None,
+            stat_points: None,
+        }
     }
 
     /// The 0x3056 death penalty is a negative i64. Read as u64 it was
@@ -505,18 +549,8 @@ mod test {
     /// maximum on every death (#306).
     #[test]
     fn death_exp_penalty_drains_the_level_and_never_levels_up() {
-        // real packet_dump/0x3056.log line (09:45:51.937Z): -3235, which is
-        // 2% of the level-17 requirement, charged on the player's own uid.
         let mut app = app_at_level_17(89_890);
-        app.world_mut().write_message(ReceiveExperience {
-            exp_origin: 0x1AB80,
-            experience: -3235,
-            sp_exp: 0,
-            flags: 0,
-            cumulated: None,
-            accumulated: None,
-            stat_points: None,
-        });
+        app.world_mut().write_message(death());
         app.update();
 
         let progress = app.world().resource::<PlayerProgress>();
@@ -525,26 +559,51 @@ mod test {
         assert_eq!(app.world().resource::<PlayerVitals>().level, 17);
     }
 
-    /// Dying inside the first 2% of a level underflows the within-level
-    /// offset. It floors at 0: a v1.188 character never loses a level (the
-    /// textdata has job-level-down strings but no character-level-down one).
+    /// Dying with less EXP than a death costs takes the level, with the numbers
+    /// of the server (`combat/penalty.rs`): the rest comes off what level 16
+    /// takes.
     #[test]
-    fn death_exp_penalty_floors_at_zero() {
-        let mut app = app_at_level_17(1_000);
-        app.world_mut().write_message(ReceiveExperience {
-            exp_origin: 0x1AB80,
-            experience: -3235,
-            sp_exp: 0,
-            flags: 0,
-            cumulated: None,
-            accumulated: None,
-            stat_points: None,
-        });
+    fn a_death_that_costs_more_than_the_level_holds_takes_the_level() {
+        let mut app = app_at_level_17(35);
+        app.world_mut().write_message(death());
         app.update();
 
         let progress = app.world().resource::<PlayerProgress>();
-        assert_eq!(progress.exp_offset, 0);
-        assert_eq!(progress.level, 17);
+        assert_eq!((progress.level, progress.exp_offset), (16, 124_640));
+        assert_eq!(app.world().resource::<PlayerVitals>().level, 16);
+    }
+
+    /// A kill tells both kinds of EXP, a death what it took.
+    #[test]
+    fn exp_that_comes_and_goes_is_told() {
+        let mut app = app_at_level_17(89_890);
+        app.world_mut().write_message(ReceiveExperience {
+            experience: 120,
+            sp_exp: 23,
+            ..death()
+        });
+        app.world_mut().write_message(death());
+        app.update();
+
+        let log = app.world().resource::<SystemMessageLog>();
+        let told: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(
+            told,
+            [
+                "[120]Experience Points gained.",
+                "[23]skill experience point gained.",
+                "[3235]Experience Points lost.",
+            ]
+        );
+    }
+
+    /// Without the leveldata of the level below nothing says how far the
+    /// character falls, so it stays where it is.
+    #[test]
+    fn a_loss_below_the_known_levels_floors_at_zero() {
+        let levels = ClientLevelData::default();
+        assert_eq!(apply_exp_loss(17, 1_000, 3_235, &levels), (17, 0));
+        assert_eq!(apply_exp_loss(1, 0, 5, &levels), (1, 0));
     }
 
     /// A kill still levels the character up against the leveldata curve.

@@ -30,6 +30,7 @@ use packets::{C2s, Packet, S2c, SubKind};
 pub use phases::Phases;
 pub(crate) use state::States;
 
+use crate::boosts::Boosts;
 use crate::filter::{Answer, Filter};
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
@@ -55,6 +56,7 @@ pub struct Registrar {
     interrupts: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
+    deaths: Vec<Hook>,
     keeps: Vec<fn(&World, u32) -> bool>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
@@ -67,6 +69,7 @@ pub struct Registrar {
     /// By the channel's number on the wire.
     channels: BTreeMap<u8, Channel>,
     looks: Vec<Look>,
+    boosts: Vec<Boost>,
     records: Vec<Box<Record>>,
     hunters: Option<Together>,
     sharers: Option<Together>,
@@ -83,6 +86,7 @@ type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
 type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
 type Look = fn(&World, u32, &mut SpawnedEntity);
+type Boost = fn(&World, u32) -> Boosts;
 type Record = dyn Fn(&World, u32, &mut PlayerExtras) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 
@@ -237,6 +241,13 @@ impl Registrar {
         self.looks.push(look);
     }
 
+    /// Adds to the values of characters: `boosts` gives what the module adds to
+    /// those of the character `uid`, and is asked whenever one is reckoned with.
+    /// The buffs do so; the passive skills are to.
+    pub fn boosts(&mut self, boosts: fn(&World, uid: u32) -> Boosts) {
+        self.boosts.push(boosts);
+    }
+
     /// Puts what the module keeps of a character into the record that its own
     /// client is sent on the way into the world (0x3013), at the login and after
     /// every teleport: `part` gives it for the character with this id in the
@@ -303,6 +314,13 @@ impl Registrar {
     /// between the hooks.
     pub fn on_kill(&mut self, hook: fn(&mut World, killer: u32, monster: u32)) {
         self.kills.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that a blow killed; the
+    /// admin's `kill` is none. It is still in the world, and who sees it was
+    /// told that it died. No order is promised between the hooks.
+    pub fn on_death(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.deaths.push(hook);
     }
 
     /// Who hunts as one: `hunters` gives the unique ids of the characters in the
@@ -483,6 +501,21 @@ impl World {
     pub(crate) fn killed(&mut self, killer: u32, monster: u32) {
         for hook in &self.registrar().kills {
             hook(self, killer, monster);
+        }
+    }
+
+    /// What the modules add to the values of the character `uid`
+    /// ([`Registrar::boosts`]).
+    pub(crate) fn boosts(&self, uid: u32) -> Boosts {
+        let boosts = &self.registrar().boosts;
+        boosts.iter().map(|of| of(self, uid)).sum()
+    }
+
+    /// Tells the modules that a blow killed the character `uid`
+    /// ([`Registrar::on_death`]).
+    pub(crate) fn died(&mut self, uid: u32) {
+        for hook in &self.registrar().deaths {
+            hook(self, uid);
         }
     }
 

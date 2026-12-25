@@ -456,6 +456,7 @@ pub(crate) mod tests {
         assert_eq!(config.window_settings.width, 1920.0);
         assert_eq!(config.window_settings.title, "OpenRoad Client");
         assert!(config.network_settings.enabled);
+        assert!(config.network_settings.item_use_enabled);
         assert!(!config.dev_tools);
         assert!(!config.dev_fast_login.enabled);
         // An empty `captcha_answer:` is YAML null, i.e. "let the modal handle

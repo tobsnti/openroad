@@ -25,6 +25,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::{attack, recovery, stance};
+use crate::features::buff::api as buff;
 use crate::features::travel::api as travel;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
@@ -95,9 +96,9 @@ pub(crate) fn attackable(world: &World, uid: u32) -> bool {
 /// client the end of what it did (0xB074 `02 00`), HP 0 (0x3057) and the empty
 /// state board, in the vSRO server's order
 /// (2026-08-12 13:58:23; the board came 0.05 to 0.22 s after the rest, 7 of
-/// 7). A talk with an NPC ends with it (0xB04B `01`) [F OpenVSRO, e404152d5],
-/// and so does a trade; that they end first is [U]. Whether there was such a
-/// player.
+/// 7). Its buffs end before its fight does; a talk with an NPC ends with it too
+/// (0xB04B `01`) [F OpenVSRO, e404152d5], and so does a trade; that these two
+/// end first is [U]. Whether there was such a player.
 pub fn kill(world: &mut World, uid: u32) -> bool {
     let alive = world.player(uid).filter(|p| !p.dead);
     let Some(session) = alive.map(|p| p.session) else {
@@ -118,6 +119,7 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     world.interrupt(uid);
     let died = CharacterDied { death_cause: CAUSE };
     world.send(session, Packet::CharacterDied(died));
+    buff::died(world, uid);
     stance::end(world, uid);
     let observers = world.observers(uid);
     world.broadcast(&observers, state(uid, STATE_KIND_LIFE, LIFE_STATE_DEAD));

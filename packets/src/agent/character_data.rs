@@ -162,9 +162,8 @@ pub const COS_STATE_NEVER_SUMMONED: u8 = 1;
 pub const COS_STATE_SUMMONED: u8 = 2;
 pub const COS_STATE_UNSUMMONED: u8 = 3;
 /// The pet behind the scroll is dead. It cannot be summoned again until it is
-/// revived — a `0x704C` use answers `0xB04C` error
-/// [`ITEM_USE_ERROR_COS_NOT_SUMMONABLE`](crate::agent::inventory::ITEM_USE_ERROR_COS_NOT_SUMMONABLE)
-/// (observed live 2026-08-18).
+/// revived — a `0x704C` use answers `0xB04C` error 0x18A4 (observed live
+/// 2026-08-18).
 pub const COS_STATE_DEAD: u8 = 4;
 
 /// The class-dependent part of an inventory item. Selected via
@@ -573,10 +572,12 @@ impl EntityMovement {
 }
 
 /// An active buff in the character-state block.
-#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActiveBuff {
     pub ref_skill_id: u32,
-    pub duration: u32,
+    /// The id 0xB0BD gave the buff and 0xB072 ends it by: in all 7 captured
+    /// records whose buff was seen to begin [V capture, peer vSRO].
+    pub buff_instance_id: u32,
 }
 
 /// The character-state block shared by spawn records and CHARACTER_DATA:

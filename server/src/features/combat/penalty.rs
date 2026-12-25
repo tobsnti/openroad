@@ -1,7 +1,7 @@
 //! What it costs a character that a monster kills it: EXP, and at worst a level
 //! [F OpenVSRO, e404152d5]. At level 17 it was 3,235 EXP (3 of 3), at levels 1
-//! and 2 nothing (4 of 4) [V capture, peer vSRO]. In 6 of 101 deaths the
-//! original also drops an item of the character's; this server does not yet.
+//! and 2 nothing (4 of 4) [V capture, peer vSRO]. What it may lose from its bag
+//! is in `features/loot`.
 //!
 //! This is not in `features/progress`, where a character rises: that one uses
 //! the party and by way of it the fight, and the uses must not go round in a
@@ -15,7 +15,7 @@ use crate::values;
 use crate::world::World;
 
 /// Up to this level a death costs nothing.
-const SPARED_LEVEL: u8 = 10;
+pub(crate) const SPARED_LEVEL: u8 = 10;
 
 /// What a character of `level` with `exp` EXP loses, and its level and EXP then.
 /// It loses 100 times the EXP of a monster of its level, at least 1 and at most
@@ -59,9 +59,7 @@ pub(super) fn lose(world: &mut World, uid: u32) {
     };
     world.send(session, Packet::ReceiveExperience(lost));
     if level < before {
-        let c = &world.player(uid).expect("looked up above").character;
-        let values = values::packet(c, world.refdata());
-        world.send(session, Packet::CharacterStatsUpdate(values));
+        values::tell(world, uid);
     }
 }
 

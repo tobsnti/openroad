@@ -173,11 +173,8 @@ pub(crate) fn break_off(world: &mut World, uid: u32) {
 /// The pause after a swing's duration (100 ms, see the module).
 const SWING_PAUSE: u64 = 3;
 
-/// What reach adds for the two bodies: itemdata's reach is measured past them
-/// (a sword reaches 6), positions are their centres [U]. vSRO attackers with a
-/// sword stopped 16 to 19 units from where their target was last told to be
-/// (p10 to p25 of 48 approaches).
-const BODIES: f32 = 10.0;
+/// The radius of a character's body, 4 in the row of every player model.
+pub(crate) const CHARACTER_RADIUS: f32 = 4.0;
 
 /// The `unknown` word of every captured basic-attack swing [V capture, peer
 /// vSRO: 4754 of 4754]; its meaning is open [U]. The captured casts of SMASH
@@ -198,6 +195,11 @@ const NO_TARGET: u16 = 0x3006;
 /// [`pickers`]; a buff is cast by [`start_buff`]. What a cancel does is
 /// [`cancel`]'s. In the saddle an attack and any skill are refused [F OpenVSRO,
 /// 3fd41c714]. Other actions are not handled yet.
+///
+/// A buff ends as soon as its caster asks for that, and an attack goes on. In
+/// the original that is an action of its own, which waits behind a swing, ends
+/// the attack and is answered `02` when done [F OpenVSRO, e404152d5]; but who
+/// drops a buff does not mean to stop fighting (ADR-0009).
 fn request(
     world: &mut World,
     session: SessionId,
@@ -221,6 +223,13 @@ fn request(
             ref_skill_id,
             target: ActionTarget::None,
         }) => start_buff(world, session, uid, ref_skill_id)?,
+        ObjectActionRequest::Execute(ActionCommand::CancelBuff { ref_skill_id, .. }) => {
+            let queue_len = actions(world, uid);
+            let started = ObjectActionResponse::Started { queue_len };
+            world.send(session, Packet::ObjectActionResponse(started));
+            buff::cancel(world, uid, ref_skill_id);
+            Vec::new()
+        }
         ObjectActionRequest::Execute(ActionCommand::Pickup(ActionTarget::Entity {
             unique_id: item,
         })) => {
@@ -267,7 +276,7 @@ fn start(
             .expect("a character in the game has a player")
             .character;
         let learned = c.skills.contains(&id);
-        let skill = learned.then(|| world.refdata().attack_skill(id, weapon(c)));
+        let skill = learned.then(|| resolve(world, uid, Some(id)));
         let Some(skill) = skill.flatten() else {
             return Err(Reason::NotHandled);
         };
@@ -418,8 +427,9 @@ fn attack(world: &mut World, uid: u32) {
         }
         return;
     }
-    let target = living(world, attack).map(|(target, m)| (target, m.position));
-    let (Some((target, at)), Some(skill)) = (target, resolve(world, uid, attack.skill)) else {
+    let target = living(world, attack).map(|(target, m)| (target, m.position, m.data.radius));
+    let skill = resolve(world, uid, attack.skill);
+    let (Some((target, at, body)), Some(skill)) = (target, skill) else {
         end(world, uid);
         return;
     };
@@ -430,7 +440,8 @@ fn attack(world: &mut World, uid: u32) {
         end(world, uid);
         return;
     }
-    let reach = skill.reach + BODIES;
+    // Between the centres, so past both bodies [F OpenVSRO, e404152d5].
+    let reach = skill.reach + CHARACTER_RADIUS + body;
     if distance(here, at) <= reach {
         if starts {
             halt(world, uid);
@@ -510,9 +521,10 @@ fn end(world: &mut World, uid: u32) {
 /// What `uid` attacks with: the skill `skill`, or its weapon's basic attack.
 fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
     let held = weapon(&world.player(uid)?.character);
+    let boosts = world.boosts(uid);
     match skill {
-        Some(id) => world.refdata().attack_skill(id, held),
-        None => world.refdata().basic_attack(held),
+        Some(id) => world.refdata().attack_skill(id, held, &boosts),
+        None => world.refdata().basic_attack(held, &boosts),
     }
 }
 
@@ -620,10 +632,10 @@ pub(super) fn seeing_both(world: &World, uid: u32, monster: u32) -> Vec<SessionI
 fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (DamageContent, u32) {
     let player = world.player(uid).expect("an attacker is a player");
     let berserk = world.body_state(uid) == BODY_STATE_BERSERK;
-    let hitter = damage::hitter(&player.character, berserk, skill, world.refdata());
+    let boosts = world.boosts(uid);
+    let hitter = damage::hitter(&player.character, &boosts, berserk, skill, world.refdata());
     let monster = world.monster(target).expect("it is there to be hit");
-    let row = world.refdata().monster(monster.ref_id);
-    let guard = row.expect("a placed monster has its row").into();
+    let guard = monster.data.into();
     let mut hp = monster.hp;
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
     let mut dice = dice.unwrap_or_default();

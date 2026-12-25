@@ -19,10 +19,12 @@ pub struct ErrorRow {
 }
 
 /// Category 1 — an item operation refused, by 0xB034 or, for a buy-back, by
-/// 0xB168. The rows are the codes with a text that our server refuses with what
-/// this client can ask for; the others of that kind (`0x0002`, `0x0005`,
-/// `0x1806`, `0x1809`, `0x1842`, `0x1C0D`) have none in the original either
-/// [F OpenVSRO, e404152d5].
+/// 0xB168, and an item that is not used, by 0xB04C. The rows are the codes with
+/// a text that our server refuses with what this client can ask for, and the
+/// two that a vSRO server refused a pet's scroll with on 2026-08-18 (`0x18A4`,
+/// `0x18A5`) [V capture, peer vSRO]. The other codes of ours (`0x0002`,
+/// `0x0005`, `0x1806`, `0x1809`, `0x1842`, `0x1869`, `0x1C0D`) have none in the
+/// original either [F OpenVSRO, e404152d5].
 pub const ITEM_OPERATION: &[ErrorRow] = &[
     ErrorRow {
         code: 0x0003,
@@ -105,6 +107,11 @@ pub const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot trade the selected item at the current shop.",
     },
     ErrorRow {
+        code: 0x183E,
+        key: "UIIT_MSG_STRGERR_CANNOT_BE_USED",
+        fallback: "The selected item is unusable.",
+    },
+    ErrorRow {
         code: 0x183F,
         key: "UIIT_MSG_STRGERR_CANT_SELL_EQUIPED_ITEM",
         fallback: "Cannot sell item when equipped.",
@@ -115,6 +122,11 @@ pub const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The selected item cannot be stored.",
     },
     ErrorRow {
+        code: 0x1849,
+        key: "UIIT_MSG_STRGERR_YOU_CANT_ACTIVATE_CART",
+        fallback: "Only trader or thief can summon a transport.",
+    },
+    ErrorRow {
         code: 0x184A,
         key: "UIIT_MSG_NOT_ENOUGH_COIN",
         fallback: "Not enough gold to purchase that item",
@@ -123,6 +135,16 @@ pub const ITEM_OPERATION: &[ErrorRow] = &[
         code: 0x184D,
         key: "UIIT_MGS_ARENA_NOT_ENOUGH_COIN",
         fallback: "Not enough coin to purchase that item",
+    },
+    ErrorRow {
+        code: 0x185B,
+        key: "UIIT_MSG_STRGERR_WAIT_FOR_REUSE_DELAY",
+        fallback: "Still have time to reuse the item.",
+    },
+    ErrorRow {
+        code: 0x185C,
+        key: "UIIT_MSG_STRGERR_CANT_SUMMON_MULTIPLE_COSOBJ",
+        fallback: "Cannot summon more than one transport.",
     },
     ErrorRow {
         code: 0x186C,
@@ -140,9 +162,34 @@ pub const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot collect quest items anymore since requirements for completion have been met.",
     },
     ErrorRow {
+        code: 0x1878,
+        key: "UIIT_MSG_COS_CAN_NOT_CREATE_BATTLE",
+        fallback: "Cannot summon a vehicle or a pet to move or transport for 20 seconds after the end of combat.",
+    },
+    ErrorRow {
+        code: 0x1879,
+        key: "UIIT_MSG_COS_CREATE_DUNGEON",
+        fallback: "Cannot summon a vehicle to move or transport in the dungeon.",
+    },
+    ErrorRow {
         code: 0x1880,
         key: "UIIT_MSG_STRGERR_NOT_ENOUGH_SILK_TO_BUY_ITEM",
         fallback: "This purchase cannot complete due to insufficient silks.",
+    },
+    ErrorRow {
+        code: 0x1889,
+        key: "UIIT_SKILL_USE_FAIL_CHAR_DEAD",
+        fallback: "Cannot the use selected item while dead.",
+    },
+    ErrorRow {
+        code: 0x18A4,
+        key: "UIIT_MSG_COS_STATE_IS_NOT_SUMMONABLE",
+        fallback: "Cannot summon because the period of summon item has expired, or pet of the summon item is dead.",
+    },
+    ErrorRow {
+        code: 0x18A5,
+        key: "UIIT_MSG_COSPETERR_CANT_PETSUM_HIGHLEVEL",
+        fallback: "Cannot summon a pet because its lvl is higher than yours.",
     },
     ErrorRow {
         code: 0x18C4,

@@ -2,10 +2,10 @@
 //! before one of them comes into the game (0x7001). It lists them, asks whether
 //! a name is free, makes a new one, deletes one and takes that back.
 //!
-//! The names of all characters and the deletions are in memory. So each request
-//! is answered at once, and no two characters can get the same name. The
-//! original has to ask its database, and refuses what comes meanwhile (0x40E)
-//! [F OpenVSRO, e404152d5].
+//! The names of all characters ([`World::character_named`]) and the deletions are
+//! in memory. So each request is answered at once, and no two characters can get
+//! the same name. The original has to ask its database, and refuses what comes
+//! meanwhile (0x40E) [F OpenVSRO, e404152d5].
 
 mod creation;
 mod deletion;
@@ -32,13 +32,9 @@ pub(crate) fn register(r: &mut Registrar) {
     r.handle(manage, Phases::LOBBY);
     r.handle(join::join, Phases::LOBBY);
     r.timer(Stage::Timers, deletion::erase_due);
-    r.on_erase(forget);
-}
-
-fn forget(world: &mut World, erased: &Character) {
-    let lobby = world.state_mut::<Lobby>();
-    lobby.names.remove(&erased.name.to_ascii_lowercase());
-    lobby.deletions.remove(erased.id);
+    r.on_erase(|world, erased| {
+        world.state_mut::<Lobby>().deletions.remove(erased.id);
+    });
 }
 
 /// 0x7007.

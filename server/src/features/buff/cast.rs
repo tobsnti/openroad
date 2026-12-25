@@ -1,6 +1,6 @@
-//! The buffs a character casts on itself with 0x7074 `01 04 <id> 00`, and how
-//! long they run. What they give their caster, an imbue's attack too, comes in
-//! a later change.
+//! The buffs a character casts on itself with 0x7074 `01 04 <id> 00`, how long
+//! they run, and what they add to its values meanwhile. An imbue's attack comes
+//! in a later change.
 //!
 //! Idea: a cast is two steps, [`begin`] and [`finish`], with the casting time
 //! between them. A buff that waits its turn is cast in the queue of the
@@ -13,18 +13,32 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
+use packets::agent::character_data::ActiveBuff;
 use packets::agent::ingame::{ActionKind, BuffAdd, BuffRemove, ObjectActionUpdate, SkillEnd};
 use packets::Packet;
 
+use crate::boosts::{Boosts, Value};
 use crate::casting;
+use crate::features::movement::api::update_speeds;
 use crate::refdata::Buff;
 use crate::registrar::Registrar;
 use crate::tick::{Stage, STEPS_PER_SECOND};
+use crate::values;
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Running>();
     r.timer(Stage::Combat, step);
+    r.boosts(|world, uid| running(world, uid).iter().map(|b| b.buff.boosts).sum());
+    r.look(|world, uid, shown| {
+        if let Some(state) = &mut shown.state {
+            let shown = |b: &Active| ActiveBuff {
+                ref_skill_id: b.buff.cast.skill,
+                buff_instance_id: b.instance,
+            };
+            state.buffs = running(world, uid).iter().map(shown).collect();
+        }
+    });
     r.on_leave(|world, uid| {
         world.state_mut::<Running>().0.remove(&uid);
     });
@@ -37,7 +51,10 @@ const CAST_WORD: u16 = 0x3000;
 /// Why a buff is refused for one that runs ([`place`]) [V original server].
 const HELD: u16 = 0x300C;
 
-/// The buffs running on each character, by its uid.
+/// The buffs running on each character, by its uid. What a character casts does
+/// not outlast a teleport or a logout. In the original only a buff that the
+/// server gives does, as for an item: its time is stored and told again (0x3206)
+/// [F OpenVSRO, e404152d5].
 #[derive(Default)]
 struct Running(BTreeMap<u32, Vec<Active>>);
 
@@ -131,8 +148,11 @@ pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32) {
     world.broadcast(&observers, Packet::BuffAdd(added));
     let running = world.state_mut::<Running>();
     running.0.entry(uid).or_default().push(active);
-    if let Some(old) = replaced {
-        end(world, uid, old);
+    match replaced {
+        // The buffs of a group add to the same values, so telling them once,
+        // when the old one is gone, tells of both.
+        Some(old) => end(world, uid, |b| b.instance == old),
+        None => changed(world, uid, &buff.boosts),
     }
     casting::pay(world, uid, &buff.cast);
 }
@@ -153,33 +173,62 @@ fn place(running: &[Active], buff: &Buff) -> Result<Option<u32>, u16> {
 }
 
 /// Each step: a buff ends once more than its `'dura'` has passed since its
-/// 0xB0BD, by time alone [V original server].
+/// 0xB0BD [V original server], or when its caster no longer wears a whole piece
+/// of the gear it names ([`casting::lost_gear`]) [F OpenVSRO, e404152d5].
 fn step(world: &mut World) {
     let now = world.steps();
     let over = |b: &Active| (now - b.since) * 1000 > u64::from(b.buff.dura_ms) * STEPS_PER_SECOND;
-    let ended: Vec<(u32, u32)> = world
-        .state::<Running>()
-        .0
-        .iter()
-        .flat_map(|(uid, buffs)| {
-            let ended = buffs.iter().filter(|&b| over(b));
-            ended.map(move |b| (*uid, b.instance))
-        })
-        .collect();
-    for (uid, instance) in ended {
-        end(world, uid, instance);
+    let ends = |uid, b: &Active| over(b) || casting::lost_gear(world, uid, &b.buff.cast);
+    let ending = |(&uid, buffs): (&u32, &Vec<Active>)| {
+        let ending = buffs.iter().filter(|b| ends(uid, b));
+        (uid, ending.map(|b| b.instance).collect())
+    };
+    let ending: Vec<(u32, Vec<u32>)> = world.state::<Running>().0.iter().map(ending).collect();
+    for (uid, ending) in ending {
+        end(world, uid, |b| ending.contains(&b.instance));
     }
 }
 
-/// `uid`'s buff `instance` ends, and who knows `uid` is told (0xB072).
-fn end(world: &mut World, uid: u32, instance: u32) {
-    let running = world.state_mut::<Running>().0.get_mut(&uid);
-    running
-        .expect("the buff runs on it")
-        .retain(|b| b.instance != instance);
+/// `uid` asks to end its buff of the skill `id` (0x7074 `01 05`).
+pub(crate) fn cancel(world: &mut World, uid: u32, id: u32) {
+    end(world, uid, |b| b.buff.cast.skill == id);
+}
+
+/// `uid` dies, and its buffs end but for those that are [`Buff::kept`]
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn died(world: &mut World, uid: u32) {
+    end(world, uid, |b| !b.buff.kept);
+}
+
+/// The buffs of `uid` that `ends` picks end, if any does, and who knows `uid` is
+/// told of all in one 0xB072 [F OpenVSRO, e404152d5].
+fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
+    let Some(running) = world.state_mut::<Running>().0.get_mut(&uid) else {
+        return;
+    };
+    let ended: Vec<Active> = running.extract_if(.., |b| ends(b)).collect();
+    if ended.is_empty() {
+        return;
+    }
     let removed = BuffRemove {
-        buff_instance_ids: vec![instance],
+        buff_instance_ids: ended.iter().map(|b| b.instance).collect(),
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::BuffRemove(removed));
+    let boosts = ended.iter().map(|b| b.buff.boosts).sum();
+    changed(world, uid, &boosts);
+}
+
+/// Tells the speeds and the values of `uid` once a buff that adds `boosts` came
+/// or went. The original leaves the 0x303D out for a buff that comes and changes
+/// nothing the packet shows, but not when that buff goes
+/// [F OpenVSRO, e404152d5]; here one rule holds for both (ADR-0009).
+fn changed(world: &mut World, uid: u32, boosts: &Boosts) {
+    if *boosts == Boosts::default() {
+        return;
+    }
+    if boosts.changes(Value::Speed) {
+        update_speeds(world, uid);
+    }
+    values::tell(world, uid);
 }

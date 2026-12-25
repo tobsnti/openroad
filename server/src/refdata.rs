@@ -22,6 +22,8 @@ use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
 use sro_textdata::{decode_textdata, LoadError, Table};
 
+use crate::boosts::{Boosts, Value};
+use crate::drops::Drops;
 use crate::nest::{self, Nest, NEST_FILES};
 use crate::original::Switches;
 
@@ -66,12 +68,12 @@ pub struct CharacterRef {
     pub run_speed: f32,
 }
 
-/// What a monster's record, selection and hits take from its characterdata row,
-/// or a mount's.
+/// What a monster's record, selection and hits take from its characterdata row
+/// and its rarity ([`MonsterRef::of_rarity`]), or a mount's from its row.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MonsterRef {
-    /// Its row's HP times what its rarity gives ([`hp_factor`]).
     pub max_hp: u32,
+    /// Its class in the low four bits, 0 for an ordinary monster.
     pub rarity: u8,
     /// Its level, 0 for a row without.
     pub level: u8,
@@ -95,6 +97,30 @@ pub struct MonsterRef {
     /// Its HR and CHR, columns 77 and 78: what its own hits reckon with.
     pub hit: f32,
     pub critical: i32,
+}
+
+impl MonsterRef {
+    /// This ordinary monster with `rarity`. That gives it more HP
+    /// ([`hp_factor`]) and makes a champion (1) 1.5 times, a giant (4) 3 times
+    /// and an elite (6) 1.7 times as large and as fast [F OpenVSRO, e404152d5].
+    /// 1126 of 1126 captured champions had 1.5 times both speeds of their row
+    /// [V capture, peer vSRO].
+    pub(crate) fn of_rarity(self, rarity: u8) -> MonsterRef {
+        let size = match rarity & 0xf {
+            1 => 1.5,
+            4 => 3.0,
+            6 => 1.7,
+            _ => 1.0,
+        };
+        MonsterRef {
+            max_hp: self.max_hp.saturating_mul(hp_factor(rarity)),
+            rarity,
+            walk_speed: self.walk_speed * size,
+            run_speed: self.run_speed * size,
+            radius: (self.radius * size).trunc(),
+            ..self
+        }
+    }
 }
 
 /// What casting a skill takes, whatever the skill does ([`crate::casting`]).
@@ -169,6 +195,8 @@ pub struct Buff {
     /// The places it holds, 0 for none: the numbers in the three lower bytes
     /// of Action_Overlap; the fourth is the cooldown group.
     pub places: [u8; 3],
+    /// What it adds to its caster's values while it runs.
+    pub boosts: Boosts,
 }
 
 pub struct RefData {
@@ -180,6 +208,7 @@ pub struct RefData {
     items: ItemData,
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
+    drops: Drops,
     levels: LevelData,
     /// Where the data puts NPCs and monsters, in the order of `npcpos.txt`.
     pub nests: Vec<Nest>,
@@ -201,6 +230,7 @@ impl Default for RefData {
             mounts: BTreeMap::new(),
             items: ItemData(HashMap::new()),
             level_gold: HashMap::new(),
+            drops: Drops::default(),
             levels: LevelData::default(),
             nests: Vec::new(),
             fortresses: Table::default(),
@@ -218,12 +248,13 @@ impl RefData {
     /// `skilldata_*.txt` under `textdata`, `npcpos.txt`, `siegefortress.txt`,
     /// `levelgold.txt`, `leveldata.txt`, the seven files of the stores
     /// ([`SHOP_FILES`]), the three of the teleporters ([`TELEPORT_FILES`]) and,
-    /// if the user exported them, those of the nests ([`NEST_FILES`]).
+    /// if the user exported them, those of the nests ([`NEST_FILES`]) and of
+    /// what monsters drop ([`Drops`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
         let mut teleports: [String; 3] = Default::default();
-        let mut nests: [String; 3] = Default::default();
+        let mut exported = HashMap::new();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
             let name = path
@@ -255,16 +286,18 @@ impl RefData {
                 shops[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = TELEPORT_FILES.iter().position(|file| *file == name) {
                 teleports[at] = decode_textdata(&std::fs::read(&path)?);
-            } else if let Some(at) = NEST_FILES.iter().position(|file| *file == name) {
-                nests[at] = decode_textdata(&std::fs::read(&path)?);
+            } else if name.ends_with(".tsv") {
+                exported.insert(name, decode_textdata(&std::fs::read(&path)?));
             }
         }
         data.add_shops(shops.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_teleports(teleports.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
-        data.add_nests(nests.each_ref().map(String::as_str))
+        let exported = |file: &str| exported.get(file).map_or("", String::as_str);
+        data.add_nests(NEST_FILES.map(exported))
             .map_err(std::io::Error::other)?;
+        data.add_drops(exported).map_err(std::io::Error::other)?;
         Ok(data)
     }
 
@@ -457,23 +490,28 @@ impl RefData {
         Ok(())
     }
 
-    /// The basic attack of a character holding `weapon` (an itemdata ref), or
-    /// bare-handed ([`RefData::basic_skill`]).
-    pub fn basic_attack(&self, weapon: Option<u32>) -> Option<AttackSkill> {
+    /// The basic attack of a character with `boosts` holding `weapon` (an
+    /// itemdata ref), or bare-handed ([`RefData::basic_skill`]).
+    pub fn basic_attack(&self, weapon: Option<u32>, boosts: &Boosts) -> Option<AttackSkill> {
         let (skill, row) = self.basic_skill(self.weapon_kind(weapon)?)?;
-        attack(skill, row, self.reach(weapon))
+        attack(skill, row, self.reach(weapon, boosts))
     }
 
-    /// The attack skill `id` (a cast skill with `'att'`) of a character
-    /// holding `weapon`. It reaches as far as its Action_Range says, and
-    /// where that is 0, as the sword's skills have it, as far as the weapon
-    /// does [V original server]. The original adds a skill's 'ru', and
+    /// The attack skill `id` (a cast skill with `'att'`) of a character with
+    /// `boosts` holding `weapon`. It reaches as far as its Action_Range says,
+    /// and where that is 0, as the sword's skills have it, as far as the weapon
+    /// does [V original server]. The original adds the attack's own 'ru', and
     /// through 'CBRA' a passive's bonus, to either [V original server]; only
     /// bow skills name them in the user's skilldata [S], so neither is added
     /// yet.
-    pub fn attack_skill(&self, id: u32, weapon: Option<u32>) -> Option<AttackSkill> {
+    pub fn attack_skill(
+        &self,
+        id: u32,
+        weapon: Option<u32>,
+        boosts: &Boosts,
+    ) -> Option<AttackSkill> {
         let row = self.skill(id).filter(|row| row.activity() == 2)?;
-        let reach = row.action_range().unwrap_or(self.reach(weapon));
+        let reach = row.action_range().unwrap_or(self.reach(weapon, boosts));
         attack(i32::try_from(id).ok()?, row, reach)
     }
 
@@ -488,20 +526,22 @@ impl RefData {
             row.is_some_and(|row| !matches!(row.ai_type(), b'S' | b'D'))
         };
         let own = own.filter(chosen);
-        own.filter_map(|id| self.attack_skill(id, None)).collect()
+        own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()))
+            .collect()
     }
 
     /// The buff the skill `id` puts on its caster: a cast skill that asks for
     /// no target and whose column 68 is 3 [V original server]. Of these it is
     /// an imbue (Activity 1 with `'att'`; the user's skilldata has 553 rows),
-    /// or one of [`KNOWN`] parameters alone (416 rows, 314 of them skills of
-    /// a character), so that nobody pays for a buff that does less than its
-    /// row says.
+    /// or one whose parameters are its time, its gear and what [`Boosts`] reads
+    /// alone (416 rows, 314 of them skills of a character), so that nobody pays
+    /// for a buff that does less than its row says.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id).filter(|row| row.column_68() == 3)?;
         let at_once = row.activity() == 1;
         let imbue = at_once && row.param("att").is_some();
-        let known = imbue || row.params().all(|(key, _)| KNOWN.contains(&key));
+        let read = |key| matches!(key, "dura" | "cbuf" | "reqi") || Boosts::reads(key);
+        let known = imbue || row.params().all(|(key, _)| read(key));
         if !row.is_castable() || row.target_required() || !known {
             return None;
         }
@@ -509,11 +549,12 @@ impl RefData {
         Some(Buff {
             cast: cast(id, row),
             at_once,
-            dura_ms: u32::try_from(row.param_after("dura")?).ok()?,
+            dura_ms: row.duration_ms()?,
             kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),
             level: row.basic_level(),
             places,
+            boosts: Boosts::of(row),
         })
     }
 
@@ -539,11 +580,11 @@ impl RefData {
         weapon.and_then(|id| self.items.0.get(&i32::try_from(id).ok()?))
     }
 
-    /// How far `weapon` reaches past the bodies; 0 for bare hands, where the
-    /// original's value is open [U].
-    fn reach(&self, weapon: Option<u32>) -> f32 {
+    /// How far `weapon` reaches past the bodies, with what `boosts` adds; 0 for
+    /// bare hands, where the original's value is open [U].
+    fn reach(&self, weapon: Option<u32>, boosts: &Boosts) -> f32 {
         let reach = self.weapon(weapon).and_then(|w| w.attack_reach());
-        reach.unwrap_or(0.0)
+        boosts.on(Value::Reach, reach.unwrap_or(0.0))
     }
 
     /// The basic attack of weapons of type `kind`, from the index
@@ -584,6 +625,18 @@ impl RefData {
     /// What the tables of [`NEST_FILES`], in that order, say of those rows.
     pub fn add_nests(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
         nest::describe(&mut self.nests, tables)
+    }
+
+    /// What monsters drop, from the exported tables: `text` gives the text of a
+    /// file, which is empty for one that is missing. The rows of the items come
+    /// before ([`RefData::add_items`]).
+    pub fn add_drops<'a>(&mut self, text: impl Fn(&str) -> &'a str) -> Result<(), LoadError> {
+        self.drops = Drops::read(text, &self.items)?;
+        Ok(())
+    }
+
+    pub fn drops(&self) -> &Drops {
+        &self.drops
     }
 
     /// Whether `ref_id` is an NPC's model: a characterdata row with the type
@@ -659,9 +712,9 @@ impl RefData {
 
 /// What the server takes of `row`, a monster's or a mount's.
 fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
-    Some(MonsterRef {
-        max_hp: row.max_hp()?.saturating_mul(hp_factor(row.rarity())),
-        rarity: row.rarity(),
+    let ordinary = MonsterRef {
+        max_hp: row.max_hp()?,
+        rarity: 0,
         level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
         exp: row.exp_to_give().unwrap_or(0),
         regeneration: row.regeneration().unwrap_or(0),
@@ -677,7 +730,8 @@ fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
             .unwrap_or(0),
         hit: row.hit_ratio() as f32,
         critical: i32::try_from(row.critical_ratio()).unwrap_or(0),
-    })
+    };
+    Some(ordinary.of_rarity(row.rarity()))
 }
 
 /// The basic attack of each weapon type (TypeID4; bare hands are type 1,
@@ -706,13 +760,6 @@ fn basic_skills(skills: &SkillData) -> HashMap<u8, i32> {
     }
     index
 }
-
-/// The parameters a buff may have to be cast at all ([`RefData::buff`]): its
-/// time and gear, and what it adds to its caster, which joins the caster's
-/// values in a later change.
-const KNOWN: [&str; 12] = [
-    "dura", "cbuf", "reqi", "defp", "br", "hr", "ru", "dru", "hste", "er", "apau", "hst2",
-];
 
 /// What casting `skill`, the skill of `row`, takes.
 fn cast(skill: u32, row: &SkillDataRow) -> Cast {
@@ -909,8 +956,11 @@ mod tests {
             critical: true,
             ..AttackSkill::default()
         };
-        assert_eq!(data.basic_attack(Some(3632)), Some(sword));
-        assert_eq!(data.basic_attack(None), Some(fist));
+        assert_eq!(
+            data.basic_attack(Some(3632), &Boosts::default()),
+            Some(sword)
+        );
+        assert_eq!(data.basic_attack(None, &Boosts::default()), Some(fist));
     }
 
     /// SKILL_CH_SWORD_SMASH_A_01 as the user's data holds it
@@ -963,7 +1013,10 @@ mod tests {
             reach: 6.0,
             ..AttackSkill::default()
         };
-        assert_eq!(data.attack_skill(3, Some(3632)), Some(smash));
+        assert_eq!(
+            data.attack_skill(3, Some(3632), &Boosts::default()),
+            Some(smash)
+        );
     }
 
     /// The bench's weapons in the user's data: the sword
@@ -977,7 +1030,10 @@ mod tests {
     fn the_benchs_weapons_strike_as_the_users_data_says() {
         let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
         let data = RefData::load(Path::new(&dir)).unwrap();
-        let sword = data.basic_attack(data.item_named("ITEM_CH_SWORD_01_A_DEF"));
+        let sword = data.basic_attack(
+            data.item_named("ITEM_CH_SWORD_01_A_DEF"),
+            &Boosts::default(),
+        );
         let expected = AttackSkill {
             cast: Cast {
                 skill: 2,
@@ -994,7 +1050,10 @@ mod tests {
             ..AttackSkill::default()
         };
         assert_eq!(sword, Some(expected));
-        let glaive = data.basic_attack(data.item_named("ITEM_CH_TBLADE_01_A_DEF"));
+        let glaive = data.basic_attack(
+            data.item_named("ITEM_CH_TBLADE_01_A_DEF"),
+            &Boosts::default(),
+        );
         let expected = AttackSkill {
             cast: Cast {
                 skill: 40,
@@ -1012,7 +1071,7 @@ mod tests {
         };
         assert_eq!(glaive, Some(expected));
         let fist = data
-            .basic_attack(None)
+            .basic_attack(None, &Boosts::default())
             .map(|a| (a.cast.skill, a.cast.duration_ms, a.hits));
         assert_eq!(fist, Some((1, 1500, 1)));
         let basic: std::collections::HashSet<i32> = data.basic_skills.values().copied().collect();
@@ -1044,28 +1103,37 @@ mod tests {
         assert_eq!((data.decay_ms(1), data.decay_ms(2)), (180000, 180000));
     }
 
-    /// A monster has its row's HP times its rarity's factor: 2 for rarity 1,
-    /// 20 for 4, 100 for 5, 4 for 6, 30 for 7; 0, 3 and 8 keep it.
+    /// A monster has its row's HP, speed and radius times what its rarity gives:
+    /// each row here has 100 HP and the numbers of the first line.
     #[test]
-    fn a_monsters_rarity_multiplies_its_hp() {
+    fn a_monsters_rarity_makes_it_stronger_and_faster() {
         let mut data = RefData::default();
-        let ids = ["1", "2", "3", "4", "5", "6", "7", "8"];
-        for (id, rarity) in ids
-            .into_iter()
-            .zip(["0", "1", "3", "4", "5", "6", "7", "8"])
-        {
+        for (rarity, expected) in [
+            ("0", (1, 10.0, 20.0, 4.0)),
+            ("1", (2, 15.0, 30.0, 6.0)),
+            ("3", (1, 10.0, 20.0, 4.0)),
+            ("4", (20, 30.0, 60.0, 12.0)),
+            ("5", (100, 10.0, 20.0, 4.0)),
+            ("6", (4, 17.0, 34.0, 6.0)),
+            ("7", (30, 10.0, 20.0, 4.0)),
+            ("8", (1, 10.0, 20.0, 4.0)),
+        ] {
             let monster = [
-                (1, id),
+                (1, "1"),
                 (9, "1"),
                 (10, "2"),
                 (11, "1"),
                 (15, rarity),
+                (46, "10"),
+                (47, "20"),
+                (50, "4"),
                 (59, "100"),
             ];
             data.add_characters(&row(100, &monster)).unwrap();
+            let m = data.monster(1).unwrap();
+            let has = (m.max_hp / 100, m.walk_speed, m.run_speed, m.radius);
+            assert_eq!((m.rarity.to_string(), has), (rarity.to_owned(), expected));
         }
-        let hp = (1..=8).map(|id| data.monster(id).map_or(0, |m| m.max_hp) / 100);
-        assert_eq!(hp.collect::<Vec<_>>(), [1, 2, 1, 20, 100, 4, 30, 1]);
     }
 
     /// What is ridden is found by its number and its name; the transporter in

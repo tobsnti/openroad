@@ -9,16 +9,16 @@ use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
-/// The columns of [`MONSTERS`]: id, rarity, walk and run speed, level, HP, PD,
-/// PAR, ER and EXP.
-const COLUMNS: [usize; 10] = [1, 15, 46, 47, 57, 59, 71, 73, 75, 79];
+/// The columns of [`MONSTERS`]: id, rarity, walk and run speed, radius, level,
+/// HP, PD, PAR, ER and EXP.
+const COLUMNS: [usize; 11] = [1, 15, 46, 47, 50, 57, 59, 71, 73, 75, 79];
 
 /// MOB_CH_MANGNYANG, a normal monster, and MOB_CH_TIGERWOMAN, a unique one.
 /// Without the skills of their rows they do not fight back.
-const MONSTERS: [[&str; 10]; 2] = [
-    ["1933", "0", "8", "22", "1", "54", "7", "1", "27", "24"],
+const MONSTERS: [[&str; 11]; 2] = [
+    ["1933", "0", "8", "22", "6", "1", "54", "7", "1", "27", "24"],
     [
-        "1954", "3", "20", "90", "20", "598720", "42", "20", "65", "451200",
+        "1954", "3", "20", "90", "28", "20", "598720", "42", "20", "65", "451200",
     ],
 ];
 
@@ -28,7 +28,7 @@ const BITES: [(&str, &str, &str, &str); 2] =
     [("160", "2400", "200", "1"), ("161", "2500", "100", "2")];
 
 /// A row of characterdata for a monster of [`MONSTERS`], with `more` columns.
-fn monster_row(values: [&str; 10], more: &[(usize, &str)]) -> String {
+fn monster_row(values: [&str; 11], more: &[(usize, &str)]) -> String {
     let kind = [(9, "1"), (10, "2"), (11, "1"), (12, "1")];
     let values: Vec<_> = COLUMNS.into_iter().zip(values).collect();
     row(105, &[&kind[..], &values[..], more].concat())
@@ -71,11 +71,11 @@ pub(crate) fn arena(npcpos: &str) -> RefData {
     refdata
 }
 
-/// [`arena`] with a Mangnyang that fights back: with the radius, HR and CHR of
-/// its row and its attacks, whose hits land `casting` ms after the blow.
+/// [`arena`] with a Mangnyang that fights back: with the HR and CHR of its row
+/// and its attacks, whose hits land `casting` ms after the blow.
 pub(crate) fn lair(npcpos: &str, casting: &str) -> RefData {
     let mut refdata = arena(npcpos);
-    let own = [(50, "6"), (77, "27"), (78, "2"), (83, "160"), (84, "161")];
+    let own = [(77, "27"), (78, "2"), (83, "160"), (84, "161")];
     let mangnyang = monster_row(MONSTERS[0], &own);
     refdata.add_characters(&mangnyang).unwrap();
     for (id, duration, percent, hits) in BITES {

@@ -18,7 +18,7 @@ use std::f32::consts::TAU;
 use packets::agent::prelude::MovementPositionUpdate;
 use packets::Packet;
 
-use super::{characters_in, set_out, tactics};
+use super::{characters_in, set_out};
 use crate::features::combat::api as combat;
 use crate::monster::rest;
 use crate::nest::Tactics;
@@ -125,9 +125,6 @@ const JOINING: usize = 10;
 /// How near the monster a member of the party counts for that.
 const HUNTING: f32 = 1000.0;
 
-/// The radius of a character's body, 4 in the row of every player model.
-const CHARACTER_RADIUS: f32 = 4.0;
-
 /// The places around a target, 45 degrees apart.
 const PLACES: u16 = 8;
 
@@ -167,16 +164,15 @@ fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
     let Some((monster, player)) = monster.filter(|_| hunters.len() > 1) else {
         return Vec::new();
     };
-    let row = world.refdata().monster(monster.ref_id);
-    let (level, radius) = row.map_or((0, 0.0), |row| (row.level, row.radius));
-    let far = match i16::from(level) - i16::from(player.character.level) {
+    let data = monster.data;
+    let far = match i16::from(data.level) - i16::from(player.character.level) {
         4.. => 1.4,
         1..=3 => 1.2,
         -3..=0 => 1.0,
         -6..=-4 => 0.8,
         _ => 0.6,
     };
-    let sight = far * (tactics(world, monster).sight + radius);
+    let sight = far * (monster.tactics.sight + data.radius);
     let here = in_world(monster.position);
     let regions = sight::within(monster.position.region, 1);
     let others = regions.flat_map(|region| world.placed_in(region));
@@ -242,12 +238,11 @@ pub(super) fn seek(world: &mut World, uid: u32, characters: &[(u16, u32)]) -> bo
     let Some(monster) = monster.filter(|m| m.hp > 0 && m.new_until <= now) else {
         return false;
     };
-    let tactics = tactics(world, monster);
+    let tactics = monster.tactics;
     if !tactics.aggressive {
         return false;
     }
-    let row = world.refdata().monster(monster.ref_id);
-    let sight = tactics.sight + row.map_or(0.0, |row| row.radius);
+    let sight = tactics.sight + monster.data.radius;
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     // On its run home it only looks around once it has run as far as it sees.
     let way = monster.walk.filter(|_| monster.running);
@@ -280,8 +275,9 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
         return true;
     };
     let (ref_id, moving) = (monster.ref_id, monster.walk.is_some());
+    let radii = monster.data.radius + combat::CHARACTER_RADIUS;
     let (here, home) = (in_world(monster.position), in_world(monster.home));
-    let leash = leash(here, home, tactics(world, monster));
+    let leash = leash(here, home, monster.tactics);
     let target = stands(world, fight.target.uid);
     let target = target.filter(|(there, _)| span(here, *there) <= leash);
     let Some((there, walks)) = target else {
@@ -292,8 +288,6 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     if now < fight.busy_until {
         return true;
     }
-    let radius = world.refdata().monster(ref_id).map_or(0.0, |m| m.radius);
-    let radii = radius + CHARACTER_RADIUS;
     let gap = span(here, there);
     let next = fight.next.or_else(|| choose(world, ref_id, gap - radii));
     let Some(skill) = next else {

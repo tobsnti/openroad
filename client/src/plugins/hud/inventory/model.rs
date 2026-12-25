@@ -27,12 +27,16 @@ use crate::plugins::dynamic_resource_loader::{
 };
 use crate::plugins::error_text::{self, error_line};
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine, ChatState};
+use crate::plugins::hud::system_message::lines;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
-use crate::plugins::net::inventory::{Inventory, AMMO_SLOT};
+use crate::plugins::net::inventory::{stack_count, Inventory, AMMO_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_INVENTORY;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{ClientItemData, ClientRareEffects, ClientUiStrings};
+use crate::plugins::textdata::{
+    item_name, ClientItemData, ClientRareEffects, ClientTextNames, ClientUiStrings,
+};
 use crate::util::commands_ext::CommandsExt;
 
 #[derive(Resource, Default)]
@@ -185,14 +189,20 @@ pub fn predict_ammo_consumption(
     inventory.set_stack_count(AMMO_SLOT, remaining);
 }
 
-/// Apply 0x304E gold updates (pickups, spending, drops).
+/// Apply 0x304E gold updates (pickups, spending, drops), and tell what came in when the server
+/// asks for it.
 pub fn on_gold_update(
     mut reader: MessageReader<CharacterPointsUpdate>,
     mut inventories: Query<&mut Inventory, With<Player>>,
+    ui: Res<ClientUiStrings>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for msg in reader.read() {
-        if let CharacterPointsUpdate::Gold { amount, .. } = msg {
+        if let CharacterPointsUpdate::Gold { amount, display } = msg {
             for mut inventory in inventories.iter_mut() {
+                if *display != 0 && *amount > inventory.gold {
+                    log.push(lines::gold_gained(*amount - inventory.gold, &ui));
+                }
                 if inventory.gold != *amount {
                     inventory.gold = *amount;
                 }
@@ -248,14 +258,17 @@ pub fn on_item_consumed(
 
 /// Apply 0xB034: mirror a confirmed move into the player's [`Inventory`] and
 /// end the drag either way (the ghost despawn keys off `drag` clearing). It also
-/// says why something was refused, whichever window asked for it.
+/// tells what was picked up, and why something was refused, whichever window asked for it.
+#[allow(clippy::too_many_arguments)]
 pub fn on_inventory_operation_response(
     mut reader: MessageReader<InventoryOperationResponse>,
     mut inventories: Query<&mut Inventory, With<Player>>,
     item_data: Res<ClientItemData>,
+    names: Res<ClientTextNames>,
     ui: Res<ClientUiStrings>,
     mut state: ResMut<InventoryState>,
     mut history: ResMut<ChatHistory>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for msg in reader.read() {
         match (&msg.operation, msg.error) {
@@ -350,14 +363,24 @@ pub fn on_inventory_operation_response(
                     // `on_gold_update`. Adding `amount` on top double-counts,
                     // which reads as the pickup granting less than it should
                     // (each 0x304E then corrects the inflated value back
-                    // down). This packet is log-only for gold.
+                    // down). Here the amount is only told.
                     debug!("inventory: picked up {} gold (total via 0x304E)", amount);
+                    log.push(lines::gold_gained(amount.into(), &ui));
                 } else if let Some(item) = op.pickup_item(&*item_data) {
                     debug!(
                         "inventory: picked up item ref {} into slot {}",
                         item.ref_id, item.slot
                     );
                     for mut inventory in inventories.iter_mut() {
+                        // The wire has what the slot holds now, the line tells what came in.
+                        let before = inventory
+                            .get(item.slot)
+                            .filter(|held| held.ref_id == item.ref_id)
+                            .and_then(stack_count)
+                            .unwrap_or(0);
+                        let pieces = stack_count(&item).map(|now| now.saturating_sub(before));
+                        let name = item_name(&item_data, &names, item.ref_id);
+                        log.push(lines::item_gained(&name, pieces, &ui));
                         inventory.gain_item(item.clone());
                     }
                 } else {
@@ -701,11 +724,14 @@ pub fn on_entity_unequip(
 mod test {
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::names::TextdataNames;
     use crate::assets::textdata::test_row;
     use crate::plugins::hud::window_smoke::hud_app;
     use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
     use bevy::input::ButtonState;
-    use packets::agent::character_data::{ItemTypeData, RentInfo};
+    use bytes::Bytes;
+    use packets::agent::character_data::{EquipmentData, InventoryItem, ItemTypeData, RentInfo};
+    use packets::agent::inventory::INVENTORY_SLOT_GOLD;
 
     /// The `spielbar` step "open the inventory": the key goes through
     /// `InputPlugin` in the HUD as the game runs it, and the window opens.
@@ -952,17 +978,137 @@ mod test {
         assert_eq!(stack_at(&app, 13), Some(6));
     }
 
+    /// An empty bag and 100 gold, kept up to date by 0x304E and 0xB034.
+    fn bag_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<ClientItemData>()
+            .init_resource::<ClientTextNames>()
+            .init_resource::<ClientUiStrings>()
+            .init_resource::<InventoryState>()
+            .init_resource::<ChatHistory>()
+            .init_resource::<SystemMessageLog>()
+            .add_message::<CharacterPointsUpdate>()
+            .add_message::<InventoryOperationResponse>()
+            .add_systems(
+                Update,
+                (on_gold_update, on_inventory_operation_response).chain(),
+            );
+        app.world_mut().spawn((
+            Player,
+            Inventory {
+                slots: vec![None; 45],
+                avatar_slots: vec![None; 5],
+                gold: 100,
+            },
+        ));
+        app
+    }
+
+    fn pick_up(app: &mut App, operation: InventoryOperationResult) {
+        app.world_mut().write_message(InventoryOperationResponse {
+            result: 1,
+            operation: Some(operation),
+            error: None,
+        });
+    }
+
+    fn system_messages(app: &App) -> Vec<&str> {
+        let log = app.world().resource::<SystemMessageLog>();
+        log.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    /// The wire has what the slot holds now, the line tells what came in.
+    #[test]
+    fn a_pickup_is_told_by_name_and_pieces() {
+        const POTION: u32 = 4;
+        const BLADE: u32 = 5;
+        let row = |name: &str, class: [u8; 4]| {
+            let mut fields = vec![String::from("0"); 161];
+            fields[5] = name.to_string();
+            for (column, id) in (9..).zip(class) {
+                fields[column] = id.to_string();
+            }
+            test_row(fields)
+        };
+        let rows = [
+            (POTION as i32, row("SN_POTION", [3, 3, 1, 1])),
+            (BLADE as i32, row("SN_BLADE", [3, 1, 6, 2])),
+        ];
+        let items = ClientItemData::from_data(ItemData(rows.into()));
+        let names = [("SN_POTION", "HP Potion"), ("SN_BLADE", "Blade")]
+            .map(|(key, name)| (key.to_string(), name.to_string()));
+
+        let potions = |stack_count| InventoryItem {
+            slot: 13,
+            rent: RentInfo::default(),
+            ref_id: POTION,
+            data: ItemTypeData::Expendable {
+                stack_count,
+                assimilation_prob: None,
+                mag_params: vec![],
+            },
+        };
+        let blade = InventoryItem {
+            slot: 14,
+            rent: RentInfo::default(),
+            ref_id: BLADE,
+            data: ItemTypeData::Equipment(EquipmentData {
+                opt_level: 0,
+                variance: 0,
+                durability: 60,
+                mag_params: vec![],
+                socket_tag: 1,
+                sockets: vec![],
+                elixir_tag: 2,
+                adv_elixirs: vec![],
+            }),
+        };
+        let mut app = bag_app();
+        for item in [potions(20), potions(50), blade] {
+            let operation = InventoryOperationResult::pickup(&item, &items);
+            pick_up(&mut app, operation.expect("the data fits the class"));
+        }
+        app.insert_resource(items)
+            .insert_resource(ClientTextNames::from_table(TextdataNames(names.into())));
+        app.update();
+
+        assert_eq!(
+            system_messages(&app),
+            [
+                "item [HP Potion 20 pieces]gained.",
+                "item [HP Potion 30 pieces]gained.",
+                "item [Blade]gained.",
+            ]
+        );
+    }
+
+    /// 0x304E comes with every pickup and speaks only when the server asks for it, so gold from
+    /// the ground is told by 0xB034 alone and a share of the party's by 0x304E.
+    #[test]
+    fn gold_that_comes_in_is_told_once() {
+        let mut app = bag_app();
+        let purse = |amount, display| CharacterPointsUpdate::Gold { amount, display };
+        app.world_mut().write_message(purse(350, 0));
+        let from_the_ground = InventoryOperationResult::Pickup {
+            slot: INVENTORY_SLOT_GOLD,
+            tail: Bytes::from_static(&[250, 0, 0, 0]),
+        };
+        pick_up(&mut app, from_the_ground);
+        app.world_mut().write_message(purse(400, 1));
+        // spent, not gained
+        app.world_mut().write_message(purse(10, 1));
+        app.update();
+
+        let mut told = system_messages(&app);
+        told.sort_unstable();
+        assert_eq!(told, ["[250]gold gained.", "[50]gold gained."]);
+    }
+
     /// Whatever window asked, a refusal is told in the words of its code, and one
     /// without words (0x1809, the slot was empty) stays silent.
     #[test]
     fn an_operation_that_is_refused_says_why() {
-        let mut app = App::new();
-        app.init_resource::<ClientItemData>()
-            .init_resource::<ClientUiStrings>()
-            .init_resource::<InventoryState>()
-            .init_resource::<ChatHistory>()
-            .add_message::<InventoryOperationResponse>()
-            .add_systems(Update, on_inventory_operation_response);
+        let mut app = bag_app();
         for code in [0x186C, 0x1809, 0x180F] {
             app.world_mut().write_message(InventoryOperationResponse {
                 result: 2,
