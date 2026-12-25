@@ -28,6 +28,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::Button;
+pub use sro_ui::node::{abs_node, scaled};
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::scale::text_px;
@@ -519,25 +520,6 @@ pub fn spawn_game_window_with(
         root,
         content: content.expect("content spawned"),
         close_button,
-    }
-}
-
-/// `(x, y, w, h)` scaled uniformly — the resinfo-rect-to-pixels step shared by
-/// all HUD windows.
-pub fn scaled(rect: (f32, f32, f32, f32), s: f32) -> (f32, f32, f32, f32) {
-    (rect.0 * s, rect.1 * s, rect.2 * s, rect.3 * s)
-}
-
-/// Absolutely positioned node from a `(x, y, w, h)` resinfo rect at scale `s`.
-pub fn abs_node(rect: (f32, f32, f32, f32), s: f32) -> Node {
-    let (x, y, w, h) = scaled(rect, s);
-    Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(x),
-        top: Val::Px(y),
-        width: Val::Px(w),
-        height: Val::Px(h),
-        ..default()
     }
 }
 

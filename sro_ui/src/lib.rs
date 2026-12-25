@@ -1,0 +1,5 @@
+//! The game's windows on Bevy UI (KONZEPT/06 §6.2): layout trees from
+//! `sro_layout` become UI nodes. Level 2: Bevy yes, the client no.
+
+pub mod node;
+pub mod strings;
