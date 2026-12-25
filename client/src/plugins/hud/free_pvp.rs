@@ -26,13 +26,13 @@
 //! against everyone *including* the yellow group. We keep it as a distinct
 //! free-for-all state rather than dressing it as a team (doc §3b).
 //!
+//! The authored origin `817,76` is a point of the original's 1024x768 canvas. The
+//! original does not leave the panel there, it puts it beside the minimap,
+//! measured from the right edge of the screen ([`RIGHT_MARGIN`]). Everything
+//! inside stays as authored, panel-local.
+//!
 //! Stated deviations (ADR 0009):
 //!
-//! * **Anchored top-right instead of the authored `817,76`.** The authored
-//!   origin is a point on the original's 1024x768 canvas; the original itself
-//!   re-anchors windows at runtime, and pinning a docked panel to an absolute
-//!   coordinate would put it off-screen at other resolutions. Internal geometry
-//!   stays exactly as authored, panel-local.
 //! * **Button state art (`_focus/_press/_disable`) is resolved by suffix**, not
 //!   by four hardcoded paths — the descriptor names only the base art, and the
 //!   original resolves the states by the same convention (doc §3c).
@@ -59,6 +59,11 @@ use crate::scenes::SceneState;
 const DESCRIPTOR: &str = "media://res_ui/frpvp.2dt";
 /// Where the descriptor's `Background` paths are rooted.
 const CAPTION_FONT: f32 = 9.0;
+
+/// From the right edge of the screen to the left side of the panel, and from the
+/// top of the screen to its top [F OpenVSRO, e404152d5].
+const RIGHT_MARGIN: f32 = 207.0;
+const TOP: f32 = 77.0;
 
 /// One of the four Free-PvP teams, plus the yellow free-for-all state.
 ///
@@ -290,16 +295,14 @@ fn rebuild_free_pvp_panel(
         ..default()
     };
 
-    // The panel root is the authored size, but docked top-right (see the module
-    // note); everything inside keeps the authored panel-local geometry.
     let panel = commands
         .spawn((
             FreePvpPanel,
             Name::from("Free PvP Panel"),
             Node {
                 position_type: PositionType::Absolute,
-                right: Val::Px(8.0 * s),
-                top: Val::Px(8.0 * s),
+                right: Val::Px((RIGHT_MARGIN - root_size.x) * s),
+                top: Val::Px(TOP * s),
                 width: Val::Px(root_size.x * s),
                 height: Val::Px(root_size.y * s),
                 ..default()
