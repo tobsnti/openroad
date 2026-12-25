@@ -16,15 +16,14 @@
 
 use std::collections::BTreeMap;
 
-use packets::agent::ingame::{EntityBarsUpdate, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_REGEN};
+use packets::agent::ingame::BARS_SOURCE_REGEN;
 use packets::agent::prelude::ITEM_USE_ERROR_REUSE_DELAY;
-use packets::Packet;
 
 use crate::features::movement::api::{motion, Motion};
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
-use crate::values::maxima;
+use crate::values::{heal, maxima};
 use crate::world::{Phase, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -176,40 +175,4 @@ fn tend(world: &mut World) {
             heal(world, uid, regained, BARS_SOURCE_REGEN);
         }
     }
-}
-
-/// Adds `hp` and `mp` to `uid`'s, up to its maxima, and tells whoever sees
-/// it what changed, as 0x3057 from `source`.
-fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {
-    let c = &mut world.player_mut(uid).expect("a player").character;
-    let (max_hp, max_mp) = maxima(c);
-    let mut flag = 0;
-    if raise(&mut c.hp, hp, max_hp) {
-        flag |= BARS_FLAG_HP;
-    }
-    if raise(&mut c.mp, mp, max_mp) {
-        flag |= BARS_FLAG_MP;
-    }
-    if flag == 0 {
-        return;
-    }
-    let bars = EntityBarsUpdate {
-        unique_id: uid,
-        source,
-        flag,
-        hp: (flag & BARS_FLAG_HP != 0).then_some(c.hp),
-        mp: (flag & BARS_FLAG_MP != 0).then_some(c.mp),
-        unknown16: None,
-        bad_status: None,
-        bad_status_levels: Vec::new(),
-    };
-    let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::EntityBarsUpdate(bars));
-}
-
-/// Raises `value` by `by` up to `max`, never lowering it; true if it changed.
-fn raise(value: &mut u32, by: u32, max: u32) -> bool {
-    let old = *value;
-    *value = max.min(old.saturating_add(by)).max(old);
-    *value != old
 }
