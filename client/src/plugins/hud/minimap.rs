@@ -35,7 +35,7 @@ use crate::plugins::hud::world_anchor::move_ui_node;
 use crate::plugins::hud::world_map::model::{MapMarkers, MarkerKind};
 use crate::plugins::net::entities::{DisplayName, RemoteEntity, UniqueMonster};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientWorldMap, ClientZoneNames};
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::{image_button, label};
 use crate::plugins::world_origin::WorldOrigin;
@@ -357,13 +357,14 @@ fn build_dungeon_groups(archive: &bevy_pk2::prelude::Archive) -> MinimapDungeonG
 pub fn sync_minimap_dungeon_context(
     active: Option<Res<ActiveDungeon>>,
     dofs: Res<Assets<DofAsset>>,
-    worldmap: Res<ClientWorldMap>,
+    tables: Res<Tables>,
     media: Option<Res<MediaArchive>>,
     groups: Option<Res<MinimapDungeonGroups>>,
     context: Option<Res<MinimapDungeonContext>>,
     mut state: ResMut<MinimapState>,
     mut commands: Commands,
 ) {
+    let worldmap = &tables.world_map;
     let Some(active) = active else {
         if context.is_some() {
             commands.remove_resource::<MinimapDungeonContext>();
@@ -659,7 +660,7 @@ fn minimap(asset_server: &AssetServer, fonts: &FontAssets) -> impl Scene {
             Node { position_type: PositionType::Absolute, left: px(mb_l), top: px(mb_t) }
             on(|_activate: On<Activate>,
                 origin: Res<crate::plugins::world_origin::WorldOrigin>,
-                worldmap: Res<crate::plugins::textdata::ClientWorldMap>,
+                tables: Res<Tables>,
                 dungeon: Option<Res<MinimapDungeonContext>>,
                 player: Query<&Transform, With<Player>>,
                 mut state: ResMut<crate::plugins::hud::world_map::model::WorldMapState>| {
@@ -667,7 +668,7 @@ fn minimap(asset_server: &AssetServer, fonts: &FontAssets) -> impl Scene {
                     state.open = false;
                 } else {
                     crate::plugins::hud::world_map::model::open_for_player_region(
-                        &origin, &worldmap, &player, dungeon.as_deref(), &mut state,
+                        &origin, &tables.world_map, &player, dungeon.as_deref(), &mut state,
                     );
                 }
             })
@@ -971,9 +972,10 @@ fn coord_text(axis: char, value: i32) -> String {
 pub fn update_minimap_area_name(
     state: Res<MinimapState>,
     dungeon: Option<Res<MinimapDungeonContext>>,
-    zone_names: Res<ClientZoneNames>,
+    tables: Res<Tables>,
     mut texts: Query<&mut Text, With<MinimapAreaText>>,
 ) {
+    let zone_names = &tables.zone_names;
     let region = match &dungeon {
         Some(ctx) => ctx.region_id,
         None => {

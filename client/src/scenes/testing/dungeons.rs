@@ -24,7 +24,7 @@ use crate::plugins::dynamic_resource_loader::{
 use crate::plugins::map::objects::{SroBindPoses, SroMeshes};
 use crate::plugins::net::entities::DisplayName;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::ClientDungeonInfo;
+use crate::plugins::textdata::Tables;
 use crate::scenes::testing::equipments::{ARMOR_PIECES, RACES};
 use crate::scenes::SceneState;
 use crate::util::mesh::needs_winding_reversal;
@@ -150,10 +150,11 @@ fn spawn_test_character(
 /// every `dungeoninfo.txt` entry.
 fn dungeons_scene_window(
     mut contexts: EguiContexts,
-    dungeon_info: Res<ClientDungeonInfo>,
+    tables: Res<Tables>,
     active: Option<Res<ActiveDungeon>>,
     mut enter: MessageWriter<EnterDungeon>,
 ) {
+    let dungeon_info = &tables.dungeon_info;
     let Ok(ctx) = contexts.ctx_mut() else { return };
     egui::Window::new("Dungeons").show(ctx, |ui| {
         match &active {

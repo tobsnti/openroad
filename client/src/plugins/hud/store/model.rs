@@ -28,7 +28,7 @@ use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId};
 use crate::plugins::net::inventory::{max_durability, set_stack, Inventory};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientShops};
+use crate::plugins::textdata::{ClientCharacterData, ClientItemData, Tables};
 
 #[derive(Resource, Default)]
 pub struct StoreState {
@@ -216,10 +216,11 @@ pub fn open_store(
     mut requests: MessageReader<OpenStore>,
     npcs: Query<(&CharacterRef, &NetworkId, Option<&DisplayName>)>,
     char_data: Res<ClientCharacterData>,
-    shops: Res<ClientShops>,
+    tables: Res<Tables>,
     mut state: ResMut<StoreState>,
     mut inventory: ResMut<crate::plugins::hud::inventory::model::InventoryState>,
 ) {
+    let shops = &tables.shops;
     for OpenStore { npc } in requests.read() {
         let Ok((char_ref, network_id, display_name)) = npcs.get(*npc) else {
             warn!("store: OpenStore for an entity without NPC identity");

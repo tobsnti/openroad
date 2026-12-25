@@ -22,7 +22,7 @@ use super::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::assets::textdata::teleport::TeleportTable;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::ClientTeleport;
+use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::game_scene::server_position_to_sro;
 use crate::scenes::SceneState;
@@ -58,13 +58,14 @@ pub fn offline_gate_scene(state: Res<State<SceneState>>) -> bool {
 pub fn sync_gate_circles(
     mut context: Local<GateContext>,
     active: Option<Res<ActiveDungeon>>,
-    teleport: Res<ClientTeleport>,
+    tables: Res<Tables>,
     config: Res<ClientConfig>,
     existing: Query<Entity, With<GateCircle>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
+    let teleport = &tables.teleport;
     let Some(table) = teleport.table() else {
         return;
     };
@@ -192,10 +193,11 @@ pub fn update_gate_transforms(
 pub fn trigger_gates(
     mut gates: Query<(&mut GateCircle, &Transform)>,
     player: Query<&Transform, With<Player>>,
-    teleport: Res<ClientTeleport>,
+    tables: Res<Tables>,
     mut enter: MessageWriter<EnterDungeon>,
     mut leave: MessageWriter<LeaveDungeon>,
 ) {
+    let teleport = &tables.teleport;
     let Ok(player) = player.single() else { return };
     let Some(table) = teleport.table() else {
         return;

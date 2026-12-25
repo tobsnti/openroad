@@ -1,6 +1,9 @@
+use std::path::Path;
+use std::time::Instant;
+
 use bevy::app::App;
 use bevy::asset::{AssetServer, Assets};
-use bevy::log::{debug, info};
+use bevy::log::{debug, error, info};
 use bevy::prelude::{
     AssetEvent, Commands, Handle, MessageReader, OnEnter, Plugin, Res, ResMut, Resource, Update,
 };
@@ -28,7 +31,7 @@ use crate::assets::textdata::questreward::{
 };
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
-use crate::assets::textdata::skilleffect::{SkillEffectTable, SkillEntry};
+use crate::assets::textdata::skilleffect::{parse_skilleffect, SkillEffectTable, SkillEntry};
 use crate::assets::textdata::skillgroup::SkillGroupTable;
 use crate::assets::textdata::teleport::{GateBuilding, TeleportInfo, TeleportLink, TeleportTable};
 use crate::assets::textdata::uisystem::UiSystemText;
@@ -36,8 +39,11 @@ use crate::assets::textdata::worldmap::WorldMapTable;
 use crate::assets::textdata::zonenames::ZoneNames;
 use crate::assets::textdata::zonesound::{ZoneSound, ZoneSoundTable};
 use crate::assets::textdata::Textdata;
+use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
+use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
+use sro_textdata::decode_textdata;
 use sro_textdata::spawn::SpawnTables;
 
 #[derive(Default)]
@@ -194,7 +200,7 @@ impl ClientSkillData {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientSkillEffects(Option<SkillEffectTable>);
 
 impl ClientSkillEffects {
@@ -228,7 +234,7 @@ impl ClientSkillEffects {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientSkillGroups(Option<SkillGroupTable>);
 
 impl ClientSkillGroups {
@@ -252,7 +258,7 @@ impl ClientSkillGroups {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientMasteryData(Option<MasteryData>);
 
 impl ClientMasteryData {
@@ -352,7 +358,7 @@ pub(crate) fn items_named<const N: usize>(
 /// plus a server-style position per row. The label comes from the zone key
 /// through [`ClientTextNames`], so the list reads in the player's own
 /// language and follows the installed data rather than a transcription.
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientOptionalTeleports(Option<OptionalTeleportTable>);
 
 impl ClientOptionalTeleports {
@@ -366,7 +372,7 @@ impl ClientOptionalTeleports {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientMagicOptions(Option<MagicOptionData>);
 
 impl ClientMagicOptions {
@@ -377,7 +383,7 @@ impl ClientMagicOptions {
 }
 
 /// The alchemy legality table (`magicoptionassign.txt`).
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientMagicOptionAssign(Option<MagicOptionAssign>);
 
 impl ClientMagicOptionAssign {
@@ -439,7 +445,7 @@ struct RareEffectHandles(Vec<Handle<ItemRareTable>>);
 /// The action window's command table (`actionwnddata.txt`). Its slots are keyed
 /// on `(group, index)` — the layout's `CommandID` is not unique (see
 /// `assets/textdata/actionwnddata.rs`).
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientActionCommands(Option<ActionWndData>);
 
 impl ClientActionCommands {
@@ -458,7 +464,7 @@ impl ClientActionCommands {
 /// division bits (including the `Recommend` key no `SILKMALL` grep finds).
 /// [`Self::tabs`] has its caller since the mall's article page landed; the
 /// division keys still wait for the article list's caption row.
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientMallMenu(Option<MallMenuTable>);
 
 impl ClientMallMenu {
@@ -490,7 +496,7 @@ impl ClientMallMenu {
 
 /// The talisman collection book (`collectionbook_theme.txt` + its item
 /// sibling) — the whole book's content, entirely client-side.
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientCollectionBook(Option<CollectionBookTable>);
 
 impl ClientCollectionBook {
@@ -631,7 +637,7 @@ pub fn plain_text(pml: &str) -> String {
     out
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientShops(Option<ShopTable>);
 
 impl ClientShops {
@@ -698,7 +704,7 @@ impl ClientCharacterIndex {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientWorldMap(Option<WorldMapTable>);
 
 impl ClientWorldMap {
@@ -709,7 +715,7 @@ impl ClientWorldMap {
 
 /// `regioninfo.txt` x `effectenvsnd.txt` — which zone a region id belongs to
 /// and what that zone sounds like (EP-22.1). Playback lives elsewhere.
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientZoneSounds(Option<ZoneSoundTable>);
 
 // Consumed by the playback half (#771).
@@ -732,7 +738,7 @@ impl ClientZoneSounds {
 /// `effectsound.txt` — the SFX registry (EP-22.2): an address tuple resolves
 /// to a `.wav` under `Data.pk2:prim/snd/` plus the row's own volume, so a call
 /// site plays what the data says instead of a hard-coded path.
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientEffectSounds(Option<EffectSoundTable>);
 
 impl ClientEffectSounds {
@@ -758,7 +764,7 @@ impl ClientEffectSounds {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientDungeonInfo(Option<DungeonInfo>);
 
 impl ClientDungeonInfo {
@@ -773,7 +779,7 @@ impl ClientDungeonInfo {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientTeleport(Option<TeleportTable>);
 
 impl ClientTeleport {
@@ -825,7 +831,7 @@ impl ClientTeleport {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientSpeechText(Option<UiSystemText>);
 
 impl ClientSpeechText {
@@ -836,7 +842,7 @@ impl ClientSpeechText {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientNpcChat(Option<NpcChat>);
 
 impl ClientNpcChat {
@@ -847,7 +853,7 @@ impl ClientNpcChat {
 }
 
 /// The authored NPC spawn positions (`npcpos.txt`).
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientNpcPos(Option<NpcPositions>);
 
 impl ClientNpcPos {
@@ -889,7 +895,7 @@ pub fn authored_npc_name(
 }
 
 /// Quest reward tables (`refqusetreward.txt` + `refquestrewarditems.txt`).
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientQuestRewards(Option<(QuestRewardModes, QuestRewardValues, QuestRewardItems)>);
 
 impl ClientQuestRewards {
@@ -919,7 +925,7 @@ impl ClientQuestRewards {
 /// The quest structure tables (`questdata.txt` + `questcontentsdata.txt`) —
 /// journal decoration only: the active set itself comes off the wire, and this
 /// table does not cover every id the server can send.
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientQuestTable(Option<QuestTable>);
 
 impl ClientQuestTable {
@@ -939,7 +945,7 @@ impl ClientQuestTable {
 /// The in-game help book (#575): the `gameguidedata.txt` tree and the
 /// `texthelp.txt` bodies behind it. Two files, one resource, because a guide
 /// node without its body is not usable on its own.
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientGameGuide {
     index: Option<GuideIndex>,
     bodies: Option<UiSystemText>,
@@ -975,7 +981,7 @@ impl ClientGameGuide {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientZoneNames(Option<ZoneNames>);
 
 impl ClientZoneNames {
@@ -985,41 +991,360 @@ impl ClientZoneNames {
     }
 }
 
+/// The client's tables (C-BESCHLUSS L-3): one resource, read once from the
+/// player's PK2 archives when the app enters its loading scene. A field is the
+/// table's access type with the lookups its callers use. A table whose files
+/// do not read stays empty and says why in the log, as a failed asset did.
+/// The tables not yet moved here (M1.13) still arrive as `Textdata` assets,
+/// each into its own resource.
+#[derive(Resource, Default)]
+pub struct Tables {
+    pub action_commands: ClientActionCommands,
+    pub collection_book: ClientCollectionBook,
+    pub dungeon_info: ClientDungeonInfo,
+    pub effect_sounds: ClientEffectSounds,
+    pub game_guide: ClientGameGuide,
+    // Read by `alchemy_fusion_allowed` once the alchemy window asks it.
+    #[allow(dead_code)]
+    pub magic_option_assign: ClientMagicOptionAssign,
+    pub magic_options: ClientMagicOptions,
+    pub mall_menu: ClientMallMenu,
+    pub mastery_data: ClientMasteryData,
+    pub npc_chat: ClientNpcChat,
+    pub npc_pos: ClientNpcPos,
+    pub optional_teleports: ClientOptionalTeleports,
+    pub quest_rewards: ClientQuestRewards,
+    pub quest_table: ClientQuestTable,
+    pub shops: ClientShops,
+    pub skill_effects: ClientSkillEffects,
+    pub skill_groups: ClientSkillGroups,
+    pub speech_text: ClientSpeechText,
+    pub teleport: ClientTeleport,
+    pub world_map: ClientWorldMap,
+    pub zone_names: ClientZoneNames,
+    pub zone_sounds: ClientZoneSounds,
+}
+
+type Read<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// `read`'s table, or `None` with the reason in the log.
+fn table<T>(name: &str, read: impl FnOnce() -> Read<T>) -> Option<T> {
+    read()
+        .inspect_err(|why| error!("table {name} not read: {why}"))
+        .ok()
+}
+
+/// One text file of an archive, decoded.
+fn text(archive: &Archive, path: &str) -> Read<String> {
+    let bytes = archive
+        .read_file_bytes(Path::new(path))
+        .ok_or_else(|| format!("{path} is not in the archive"))?;
+    Ok(decode_textdata(&bytes))
+}
+
+impl Tables {
+    /// Every table from the player's archives: `media` holds the textdata
+    /// folder, `data` the two tables that sit outside it.
+    pub fn read(media: &Archive, data: &Archive) -> Self {
+        let textdata = |name: &str| text(media, &format!("server_dep/silkroad/textdata/{name}"));
+        let action_commands = table("actionwnddata", || {
+            Ok(ActionWndData::parse(&textdata("actionwnddata.txt")?)?)
+        });
+        // The theme file and its item sibling are one table, as the original reads them.
+        let collection_book = table("collectionbook", || {
+            Ok(CollectionBookTable::parse(
+                &textdata("collectionbook_theme.txt")?,
+                &textdata("collectionbook_item.txt")?,
+            )?)
+        });
+        let dungeon_info = table("dungeoninfo", || {
+            Ok(DungeonInfo::parse(&text(data, "dungeon/dungeoninfo.txt")?)?)
+        });
+        let effect_sounds = table("effectsound", || {
+            Ok(EffectSoundTable::parse(&textdata("effectsound.txt")?)?)
+        });
+        let guide_index = table("gameguidedata", || {
+            Ok(GuideIndex::parse(&textdata("gameguidedata.txt")?)?)
+        });
+        let guide_bodies = table("texthelp", || {
+            Ok(UiSystemText::parse(&textdata("texthelp.txt")?)?)
+        });
+        let magic_option_assign = table("magicoptionassign", || {
+            Ok(MagicOptionAssign::parse(&textdata(
+                "magicoptionassign.txt",
+            )?)?)
+        });
+        let magic_options = table("magicoption", || {
+            Ok(MagicOptionData::parse(&textdata("magicoption.txt")?)?)
+        });
+        let mall_menu = table("mallitemmenulistdata", || {
+            Ok(MallMenuTable::parse(&textdata(
+                "mallitemmenulistdata.txt",
+            )?)?)
+        });
+        let mastery_data = table("skillmasterydata", || {
+            Ok(MasteryData::parse(&textdata("skillmasterydata.txt")?)?)
+        });
+        let npc_chat = table("npcchat", || Ok(NpcChat::parse(&textdata("npcchat.txt")?)?));
+        let npc_pos = table("npcpos", || {
+            Ok(NpcPositions::parse(&textdata("npcpos.txt")?)?)
+        });
+        let optional_teleports = table("refoptionalteleport", || {
+            Ok(OptionalTeleportTable::parse(&textdata(
+                "refoptionalteleport.txt",
+            )?)?)
+        });
+        // The mode table names no items and the item table names no mode, so
+        // the pair is read together. "quset" is the archive's own spelling.
+        let quest_rewards = table("refqusetreward", || {
+            let modes = textdata("refqusetreward.txt")?;
+            Ok((
+                QuestRewardModes::parse(&modes)?,
+                QuestRewardValues::parse(&modes)?,
+                QuestRewardItems::parse(&textdata("refquestrewarditems.txt")?)?,
+            ))
+        });
+        // questdata keys by quest id, questcontentsdata by codename; a journal
+        // needs both because the wire carries ids our questdata does not have.
+        let quest_table = table("questdata", || {
+            Ok(QuestTable::parse(
+                &textdata("questdata.txt")?,
+                &textdata("questcontentsdata.txt")?,
+            )?)
+        });
+        // The ref-shop chain, denormalized into one table.
+        let shops = table("refshopgroup", || {
+            Ok(ShopTable::assemble(
+                &textdata("refshopgroup.txt")?,
+                &textdata("refmappingshopgroup.txt")?,
+                &textdata("refmappingshopwithtab.txt")?,
+                &textdata("refshoptab.txt")?,
+                &textdata("refshopgoods.txt")?,
+                &textdata("refscrapofpackageitem.txt")?,
+                &textdata("refpricepolicyofitem.txt")?,
+            )?)
+        });
+        let skill_effects = table("skilleffect", || {
+            Ok(parse_skilleffect(&textdata("skilleffect.txt")?)?)
+        });
+        let skill_groups = table("skillgroup", || {
+            Ok(SkillGroupTable::parse(&textdata("skillgroup.txt")?)?)
+        });
+        let speech_text = table("textquest_speech&name", || {
+            Ok(UiSystemText::parse(&textdata(
+                "textquest_speech&name.txt",
+            )?)?)
+        });
+        let teleport = table("teleportdata", || {
+            Ok(TeleportTable::parse(
+                &textdata("teleportdata.txt")?,
+                &textdata("teleportlink.txt")?,
+                &textdata("teleportbuilding.txt")?,
+            )?)
+        });
+        let world_map = table("worldmap_mapinfo", || {
+            Ok(WorldMapTable::parse(
+                &textdata("worldmap_mapinfo.txt")?,
+                &textdata("worldmap_localinfo.txt")?,
+            )?)
+        });
+        let zone_names = table("textzonename", || {
+            Ok(ZoneNames::parse(&textdata("textzonename.txt")?)?)
+        });
+        // regioninfo names the zones and their sectors at the root of
+        // Data.pk2; effectenvsnd keys its sounds off the same names (EP-22.1).
+        let zone_sounds = table("regioninfo", || {
+            Ok(ZoneSoundTable::parse(
+                &text(data, "regioninfo.txt")?,
+                &textdata("effectenvsnd.txt")?,
+            )?)
+        });
+
+        let tables = Tables {
+            action_commands: ClientActionCommands(action_commands),
+            collection_book: ClientCollectionBook(collection_book),
+            dungeon_info: ClientDungeonInfo(dungeon_info),
+            effect_sounds: ClientEffectSounds(effect_sounds),
+            game_guide: ClientGameGuide {
+                index: guide_index,
+                bodies: guide_bodies,
+            },
+            magic_option_assign: ClientMagicOptionAssign(magic_option_assign),
+            magic_options: ClientMagicOptions(magic_options),
+            mall_menu: ClientMallMenu(mall_menu),
+            mastery_data: ClientMasteryData(mastery_data),
+            npc_chat: ClientNpcChat(npc_chat),
+            npc_pos: ClientNpcPos(npc_pos),
+            optional_teleports: ClientOptionalTeleports(optional_teleports),
+            quest_rewards: ClientQuestRewards(quest_rewards),
+            quest_table: ClientQuestTable(quest_table),
+            shops: ClientShops(shops),
+            skill_effects: ClientSkillEffects(skill_effects),
+            skill_groups: ClientSkillGroups(skill_groups),
+            speech_text: ClientSpeechText(speech_text),
+            teleport: ClientTeleport(teleport),
+            world_map: ClientWorldMap(world_map),
+            zone_names: ClientZoneNames(zone_names),
+            zone_sounds: ClientZoneSounds(zone_sounds),
+        };
+        tables.report();
+        tables
+    }
+
+    /// What was read, one line per table, as the asset path logged it.
+    fn report(&self) {
+        if let Some(table) = &self.action_commands.0 {
+            info!("loaded {} action-window commands", table.0.len());
+        }
+        if let Some(table) = &self.collection_book.0 {
+            info!(
+                "loaded {} collection themes, {} talismans",
+                table.themes.len(),
+                table.items.len()
+            );
+        }
+        if let Some(dungeons) = &self.dungeon_info.0 {
+            info!("loaded {} dungeon info rows", dungeons.0.len());
+        }
+        if let Some(sounds) = &self.effect_sounds.0 {
+            info!(
+                "loaded {} effect sound rows ({} addresses, {} mute)",
+                sounds.row_count(),
+                sounds.len(),
+                sounds.mute_rows()
+            );
+        }
+        if let Some(index) = &self.game_guide.index {
+            info!("loaded {} game-guide nodes", index.nodes.len());
+            for mismatch in index.child_count_mismatches() {
+                debug!(
+                    "gameguidedata: category {} states {} children, {} rows point at it",
+                    mismatch.category, mismatch.stated, mismatch.actual
+                );
+            }
+        }
+        if let Some(bodies) = &self.game_guide.bodies {
+            info!("loaded {} game-guide bodies", bodies.0.len());
+        }
+        if let Some(assign) = &self.magic_option_assign.0 {
+            info!("loaded {} magic-option item classes", assign.len());
+        }
+        if let Some(magic_options) = &self.magic_options.0 {
+            info!("loaded {} magic-option rows", magic_options.len());
+        }
+        if let Some(table) = &self.mall_menu.0 {
+            info!(
+                "loaded {} mall tabs ({} in service), {} division bits",
+                table.tabs.len(),
+                table.active_tabs().count(),
+                table.divisions.len()
+            );
+        }
+        if let Some(masteries) = &self.mastery_data.0 {
+            info!("loaded {} masteries", masteries.len());
+        }
+        if let Some(chat) = &self.npc_chat.0 {
+            info!("loaded {} npc chat entries", chat.0.len());
+        }
+        if let Some(positions) = &self.npc_pos.0 {
+            info!("loaded {} authored npc positions", positions.len());
+        }
+        if let Some(table) = &self.optional_teleports.0 {
+            info!(
+                "loaded {} teleport destinations ({} in service)",
+                table.0.len(),
+                table.active().count()
+            );
+        }
+        if let Some((modes, _, items)) = &self.quest_rewards.0 {
+            info!(
+                "loaded {} quest reward modes, {} quests with reward rows",
+                modes.0.len(),
+                items.0.len()
+            );
+        }
+        if let Some(table) = &self.quest_table.0 {
+            info!(
+                "loaded {} questdata rows, {} questcontentsdata rows",
+                table.by_id.len(),
+                table.contents.len()
+            );
+        }
+        if let Some(shops) = &self.shops.0 {
+            info!("loaded {} npc shops", shops.by_npc.len());
+        }
+        if let Some(table) = &self.skill_effects.0 {
+            info!("loaded {} skilleffect entries", table.skills.len());
+        }
+        if let Some(groups) = &self.skill_groups.0 {
+            info!("loaded {} skill-group branches", groups.len());
+        }
+        if let Some(strings) = &self.speech_text.0 {
+            info!("loaded {} speech strings", strings.0.len());
+        }
+        if let Some(teleport) = &self.teleport.0 {
+            info!(
+                "loaded {} teleporters ({} linked)",
+                teleport.info.len(),
+                teleport.links.len()
+            );
+        }
+        if let Some(worldmap) = &self.world_map.0 {
+            info!(
+                "loaded {} world maps, {} POIs",
+                worldmap.maps.len(),
+                worldmap.pois.len()
+            );
+        }
+        if let Some(names) = &self.zone_names.0 {
+            info!("loaded {} zone names", names.0.len());
+        }
+        if let Some(zones) = &self.zone_sounds.0 {
+            info!(
+                "loaded {} sound zones ({} with a BGM track)",
+                zones.zones().len(),
+                zones.zones().iter().filter(|z| z.bgm.is_some()).count()
+            );
+            if !zones.unmatched_zones.is_empty() {
+                debug!(
+                    "zone sounds: {} zone names in only one of regioninfo/effectenvsnd: {}",
+                    zones.unmatched_zones.len(),
+                    zones.unmatched_zones.join(", ")
+                );
+            }
+        }
+    }
+}
+
+/// Reads [`Tables`] when the app enters its loading scene. Without the
+/// archives (a test app) they stay empty.
+fn load_tables(
+    media: Option<Res<MediaArchive>>,
+    data: Option<Res<DataArchive>>,
+    mut tables: ResMut<Tables>,
+) {
+    let (Some(media), Some(data)) = (media, data) else {
+        return;
+    };
+    let start = Instant::now();
+    *tables = Tables::read(&media.0, &data.0);
+    info!("tables read in {} ms", start.elapsed().as_millis());
+}
+
 impl Plugin for TextdataPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TextdataHandles>()
+            .init_resource::<Tables>()
             .init_resource::<ClientCharacterData>()
             .init_resource::<ClientItemData>()
             .init_resource::<ClientSkillData>()
-            .init_resource::<ClientSkillEffects>()
-            .init_resource::<ClientMasteryData>()
-            .init_resource::<ClientSkillGroups>()
             .init_resource::<ClientLevelData>()
             .init_resource::<ClientTextNames>()
-            .init_resource::<ClientOptionalTeleports>()
-            .init_resource::<ClientMagicOptions>()
-            .init_resource::<ClientMagicOptionAssign>()
             .init_resource::<ClientRareEffects>()
-            .init_resource::<ClientZoneNames>()
-            .init_resource::<ClientGameGuide>()
-            .init_resource::<ClientActionCommands>()
-            .init_resource::<ClientMallMenu>()
-            .init_resource::<ClientCollectionBook>()
-            .init_resource::<ClientQuestRewards>()
-            .init_resource::<ClientQuestTable>()
             .init_resource::<ClientUiStrings>()
-            .init_resource::<ClientSpeechText>()
-            .init_resource::<ClientNpcChat>()
-            .init_resource::<ClientNpcPos>()
-            .init_resource::<ClientShops>()
             .init_resource::<ClientItemIndex>()
             .init_resource::<ClientCharacterIndex>()
-            .init_resource::<ClientTeleport>()
-            .init_resource::<ClientWorldMap>()
-            .init_resource::<ClientDungeonInfo>()
-            .init_resource::<ClientZoneSounds>()
-            .init_resource::<ClientEffectSounds>()
-            .add_systems(OnEnter(SceneState::Loading), load_textdata)
+            .add_systems(OnEnter(SceneState::Loading), (load_tables, load_textdata))
             .add_systems(
                 Update,
                 (
@@ -1035,43 +1360,9 @@ fn load_textdata(asset_server: Res<AssetServer>, mut commands: Commands) {
         asset_server.load("media://server_dep/silkroad/textdata/characterdata.txt"),
         asset_server.load("media://server_dep/silkroad/textdata/itemdata.txt"),
         asset_server.load("media://server_dep/silkroad/textdata/skilldata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/skilleffect.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/skillmasterydata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/skillgroup.txt"),
         asset_server.load("media://server_dep/silkroad/textdata/leveldata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/textzonename.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/refoptionalteleport.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/refqusetreward.txt"),
-        // Quest structure: questdata.txt pulls in questcontentsdata.txt.
-        asset_server.load("media://server_dep/silkroad/textdata/questdata.txt"),
         asset_server.load("media://server_dep/silkroad/textdata/textdataname.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/magicoption.txt"),
-        // the alchemy legality rule: which MATTR_* an item class may carry
-        asset_server.load("media://server_dep/silkroad/textdata/magicoptionassign.txt"),
         asset_server.load("media://server_dep/silkroad/textdata/textuisystem.txt"),
-        // the in-game help book: the tree and its bodies (#575)
-        asset_server.load("media://server_dep/silkroad/textdata/gameguidedata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/texthelp.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/actionwnddata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/mallitemmenulistdata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/collectionbook_theme.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/textquest_speech&name.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/npcchat.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/npcpos.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/refshopgroup.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/teleportdata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/worldmap_mapinfo.txt"),
-        // Dungeon id → .dof path table; lives in Data.pk2, not Media.pk2.
-        asset_server.load("data://dungeon/dungeoninfo.txt"),
-        // Zone sound tables: regioninfo.txt pulls in effectenvsnd.txt (EP-22.1).
-        // regioninfo is the one table that is NOT in Media's server_dep tree —
-        // it sits at the root of Data.pk2 as `RegionInfo.txt` (the archive
-        // lookup lowercases, so the request need not match its casing). Its
-        // effectenvsnd sibling stays in Media, which is where `read_sibling`
-        // looks either way, so the join still resolves across both archives.
-        asset_server.load("data://regioninfo.txt"),
-        // The SFX registry (EP-22.2).
-        asset_server.load("media://server_dep/silkroad/textdata/effectsound.txt"),
     ];
     commands.insert_resource(TextdataHandles(handles));
     // Two aura layers per rare item: the raretype glow, then the enchant.
@@ -1118,7 +1409,6 @@ fn add_rare_effects_when_loaded(
 fn add_resource_when_textdata_loaded(
     mut reader: MessageReader<AssetEvent<Textdata>>,
     mut commands: Commands,
-    mut guide: ResMut<ClientGameGuide>,
     mut textdata_assets: ResMut<Assets<Textdata>>,
 ) {
     for event in reader.read() {
@@ -1152,26 +1442,6 @@ fn add_resource_when_textdata_loaded(
                 Textdata::LevelData(level_data) => {
                     commands.insert_resource(ClientLevelData(Some(level_data)))
                 }
-                Textdata::QuestRewards(modes, values, items) => {
-                    info!(
-                        "loaded {} quest reward modes, {} quests with reward rows",
-                        modes.0.len(),
-                        items.0.len()
-                    );
-                    commands.insert_resource(ClientQuestRewards(Some((modes, values, items))))
-                }
-                Textdata::Quests(table) => {
-                    info!(
-                        "loaded {} questdata rows, {} questcontentsdata rows",
-                        table.by_id.len(),
-                        table.contents.len()
-                    );
-                    commands.insert_resource(ClientQuestTable(Some(table)))
-                }
-                Textdata::ZoneNames(zone_names) => {
-                    info!("loaded {} zone names", zone_names.0.len());
-                    commands.insert_resource(ClientZoneNames(Some(zone_names)))
-                }
                 Textdata::Names(names) => {
                     info!("loaded {} display names", names.0.len());
                     commands.insert_resource(ClientTextNames(Some(names)))
@@ -1180,138 +1450,9 @@ fn add_resource_when_textdata_loaded(
                     info!("loaded {} skilldata rows", skill_data.len());
                     commands.insert_resource(ClientSkillData(Some(skill_data)))
                 }
-                Textdata::SkillEffects(table) => {
-                    info!("loaded {} skilleffect entries", table.skills.len());
-                    commands.insert_resource(ClientSkillEffects(Some(table)))
-                }
-                Textdata::MasteryData(masteries) => {
-                    info!("loaded {} masteries", masteries.len());
-                    commands.insert_resource(ClientMasteryData(Some(masteries)))
-                }
-                Textdata::SkillGroups(groups) => {
-                    info!("loaded {} skill-group branches", groups.len());
-                    commands.insert_resource(ClientSkillGroups(Some(groups)))
-                }
-                Textdata::MagicOptionAssign(assign) => {
-                    info!("loaded {} magic-option item classes", assign.len());
-                    commands.insert_resource(ClientMagicOptionAssign(Some(assign)))
-                }
-                Textdata::MagicOption(magic_options) => {
-                    info!("loaded {} magic-option rows", magic_options.len());
-                    commands.insert_resource(ClientMagicOptions(Some(magic_options)))
-                }
-                Textdata::CollectionBook(book) => {
-                    info!(
-                        "loaded {} collection themes, {} talismans",
-                        book.themes.len(),
-                        book.items.len()
-                    );
-                    commands.insert_resource(ClientCollectionBook(Some(book)))
-                }
-                Textdata::OptionalTeleport(table) => {
-                    info!(
-                        "loaded {} teleport destinations ({} in service)",
-                        table.0.len(),
-                        table.active().count()
-                    );
-                    commands.insert_resource(ClientOptionalTeleports(Some(table.clone())))
-                }
-                Textdata::ActionWnd(table) => {
-                    info!("loaded {} action-window commands", table.0.len());
-                    commands.insert_resource(ClientActionCommands(Some(table)))
-                }
-                Textdata::MallMenu(table) => {
-                    info!(
-                        "loaded {} mall tabs ({} in service), {} division bits",
-                        table.tabs.len(),
-                        table.active_tabs().count(),
-                        table.divisions.len()
-                    );
-                    commands.insert_resource(ClientMallMenu(Some(table.clone())))
-                }
-                // The guide's two halves land independently and fill one
-                // resource, so they mutate it rather than replacing it.
-                Textdata::GameGuide(index) => {
-                    info!("loaded {} game-guide nodes", index.nodes.len());
-                    for mismatch in index.child_count_mismatches() {
-                        debug!(
-                            "gameguidedata: category {} states {} children, {} rows point at it",
-                            mismatch.category, mismatch.stated, mismatch.actual
-                        );
-                    }
-                    guide.index = Some(index);
-                }
-                Textdata::GuideText(bodies) => {
-                    info!("loaded {} game-guide bodies", bodies.0.len());
-                    guide.bodies = Some(bodies);
-                }
                 Textdata::UiSystem(strings) => {
                     info!("loaded {} UI strings", strings.0.len());
                     commands.insert_resource(ClientUiStrings(Some(strings)))
-                }
-                Textdata::SpeechText(strings) => {
-                    info!("loaded {} speech strings", strings.0.len());
-                    commands.insert_resource(ClientSpeechText(Some(strings)))
-                }
-                Textdata::NpcChat(chat) => {
-                    info!("loaded {} npc chat entries", chat.0.len());
-                    commands.insert_resource(ClientNpcChat(Some(chat)))
-                }
-                Textdata::NpcPos(positions) => {
-                    info!("loaded {} authored npc positions", positions.len());
-                    commands.insert_resource(ClientNpcPos(Some(positions)))
-                }
-                Textdata::Shops(shops) => {
-                    info!("loaded {} npc shops", shops.by_npc.len());
-                    commands.insert_resource(ClientShops(Some(shops)))
-                }
-                Textdata::Teleport(teleport) => {
-                    info!(
-                        "loaded {} teleporters ({} linked)",
-                        teleport.info.len(),
-                        teleport.links.len()
-                    );
-                    commands.insert_resource(ClientTeleport(Some(teleport)))
-                }
-                Textdata::WorldMap(worldmap) => {
-                    info!(
-                        "loaded {} world maps, {} POIs",
-                        worldmap.maps.len(),
-                        worldmap.pois.len()
-                    );
-                    commands.insert_resource(ClientWorldMap(Some(worldmap)))
-                }
-                Textdata::DungeonInfo(dungeons) => {
-                    info!("loaded {} dungeon info rows", dungeons.0.len());
-                    commands.insert_resource(ClientDungeonInfo(Some(dungeons)))
-                }
-                Textdata::ZoneSounds(zone_sounds) => {
-                    info!(
-                        "loaded {} sound zones ({} with a BGM track)",
-                        zone_sounds.zones().len(),
-                        zone_sounds
-                            .zones()
-                            .iter()
-                            .filter(|z| z.bgm.is_some())
-                            .count()
-                    );
-                    if !zone_sounds.unmatched_zones.is_empty() {
-                        debug!(
-                            "zone sounds: {} zone names in only one of regioninfo/effectenvsnd: {}",
-                            zone_sounds.unmatched_zones.len(),
-                            zone_sounds.unmatched_zones.join(", ")
-                        );
-                    }
-                    commands.insert_resource(ClientZoneSounds(Some(zone_sounds)))
-                }
-                Textdata::EffectSounds(effect_sounds) => {
-                    info!(
-                        "loaded {} effect sound rows ({} addresses, {} mute)",
-                        effect_sounds.row_count(),
-                        effect_sounds.len(),
-                        effect_sounds.mute_rows()
-                    );
-                    commands.insert_resource(ClientEffectSounds::from_table(effect_sounds))
                 }
             }
         }

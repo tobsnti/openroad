@@ -34,7 +34,7 @@ use crate::plugins::player::Player;
 use crate::plugins::skills::book::SkillBook;
 use crate::plugins::skills::status::{apply_status_effects, IncapacitatedFilter};
 use crate::plugins::skills::{EquippedWeapon, LocalCombat};
-use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects};
+use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects, Tables};
 
 /// Ask to cast a skill (by skilldata id) at an optional target entity.
 /// Emitted by the underbar; consumed by [`dispatch_casts`].
@@ -1121,7 +1121,7 @@ pub fn dispatch_casts(
     local: Option<Res<LocalCombat>>,
     time: Res<Time>,
     skill_data: Res<ClientSkillData>,
-    skill_effects: Res<ClientSkillEffects>,
+    tables: Res<Tables>,
     book: Res<SkillBook>,
     weapon: Res<EquippedWeapon>,
     lookups: CastLookups,
@@ -1141,6 +1141,7 @@ pub fn dispatch_casts(
     mut refusals: MessageWriter<Refusal>,
     mut commands: Commands,
 ) {
+    let skill_effects = &tables.skill_effects;
     let CastLookups {
         players,
         incapacitated,
@@ -1584,13 +1585,14 @@ pub fn advance_chain_casts(
     time: Res<Time>,
     local: Option<Res<LocalCombat>>,
     skill_data: Res<ClientSkillData>,
-    skill_effects: Res<ClientSkillEffects>,
+    tables: Res<Tables>,
     incapacitated: Query<(), IncapacitatedFilter>,
     vitals: Query<&EntityVitals>,
     mut chain: ResMut<ChainCast>,
     mut swings: MessageWriter<SkillSwing>,
     mut commands: Commands,
 ) {
+    let skill_effects = &tables.skill_effects;
     let Some(local) = local.as_deref() else {
         // online the server drives execution (see the type doc)
         chain.0 = None;
@@ -1814,12 +1816,13 @@ fn spawn_impact_effect(
 /// path + combat's [`TimedEffect`].
 pub fn spawn_cast_effects(
     mut started: MessageReader<SkillSwingStarted>,
-    skill_effects: Res<ClientSkillEffects>,
+    tables: Res<Tables>,
     skeletons: Query<&SkeletonBinding>,
     transforms: Query<&GlobalTransform>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let skill_effects = &tables.skill_effects;
     for swing in started.read() {
         let Some(entry) = skill_effects.get(&swing.codename) else {
             warn_once!(
@@ -3030,7 +3033,7 @@ mod tests {
                 (2, skill_row(attack)),
             ]))
             .init_resource::<Time>()
-            .init_resource::<ClientSkillEffects>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<SkillBook>()
             .init_resource::<EquippedWeapon>()
             .init_resource::<PlayerVitals>()

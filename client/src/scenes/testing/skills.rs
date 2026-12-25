@@ -35,7 +35,7 @@ use crate::plugins::skills::book::SkillBook;
 use crate::plugins::skills::cast::{SkillCooldowns, SkillSwing};
 use crate::plugins::skills::status::{Frozen, Stunned};
 use crate::plugins::skills::{EquippedWeapon, LocalCombat};
-use crate::plugins::textdata::{ClientCharacterData, ClientMasteryData, ClientTextNames};
+use crate::plugins::textdata::{ClientCharacterData, ClientTextNames, Tables};
 use crate::scenes::testing::equipments::{ARMOR_PIECES, RACES};
 use crate::scenes::SceneState;
 use crate::util::mesh::needs_winding_reversal;
@@ -189,7 +189,7 @@ fn skills_scene_window(
     mut state: ResMut<SkillsSceneState>,
     char_data: Res<ClientCharacterData>,
     names: Res<ClientTextNames>,
-    masteries: Res<ClientMasteryData>,
+    tables: Res<Tables>,
     mut progress: ResMut<PlayerProgress>,
     mut book: ResMut<SkillBook>,
     mut cooldowns: ResMut<SkillCooldowns>,
@@ -199,6 +199,7 @@ fn skills_scene_window(
     mut vitals: ResMut<crate::plugins::hud::player_mini_info::PlayerVitals>,
     mut swings: MessageWriter<SkillSwing>,
 ) {
+    let masteries = &tables.mastery_data;
     let Ok(ctx) = contexts.ctx_mut() else { return };
 
     egui::Window::new("Skills Scene")

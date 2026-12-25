@@ -48,7 +48,7 @@ use crate::plugins::hud::party_matching::model::{MatchDialog, PartyMatchState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::unavailable::Unavailable;
 use crate::plugins::net::party::{PartyCreateSetup, PartyRoster};
-use crate::plugins::textdata::{ClientMasteryData, ClientUiStrings};
+use crate::plugins::textdata::{ClientMasteryData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ImageButtonStyle, TargetColor};
 
 const ART_COMMON: &str = "media://interface/ifcommon/";
@@ -240,7 +240,7 @@ fn dialog_key(dialog: &MatchDialog, setup: u8) -> DialogKey {
 pub fn sync_match_dialogs(
     state: Res<PartyMatchState>,
     ui_strings: Res<ClientUiStrings>,
-    mastery_data: Res<ClientMasteryData>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     cameras: Query<Entity, With<Camera2d>>,
@@ -252,6 +252,7 @@ pub fn sync_match_dialogs(
     mut built: Local<Option<DialogKey>>,
     mut commands: Commands,
 ) {
+    let mastery_data = &tables.mastery_data;
     let setup = effective_setup(
         roster.as_deref(),
         pending.map(|pending| pending.0).unwrap_or_default(),

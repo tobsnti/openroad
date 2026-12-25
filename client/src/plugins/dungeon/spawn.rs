@@ -22,7 +22,7 @@ use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::nav::NavLocation;
 use crate::plugins::player::{Player, PlayerCommands};
-use crate::plugins::textdata::ClientDungeonInfo;
+use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
 use crate::util::mesh::needs_winding_reversal;
 
@@ -57,11 +57,12 @@ pub struct PendingArrivalSnap {
 
 pub fn begin_enter_dungeon(
     mut requests: MessageReader<EnterDungeon>,
-    dungeon_info: Res<ClientDungeonInfo>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     active: Option<Res<ActiveDungeon>>,
     mut commands: Commands,
 ) {
+    let dungeon_info = &tables.dungeon_info;
     let Some(request) = requests.read().last().copied() else {
         return;
     };

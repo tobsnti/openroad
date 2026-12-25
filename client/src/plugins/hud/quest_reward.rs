@@ -35,9 +35,7 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{
-    ClientItemData, ClientItemIndex, ClientQuestRewards, ClientUiStrings,
-};
+use crate::plugins::textdata::{ClientItemData, ClientItemIndex, ClientUiStrings, Tables};
 
 /// Authored root rect `554,195,425,456`. The chrome shell derives its outer
 /// size from the content, and the authored `int_window_` interior
@@ -106,7 +104,7 @@ fn content_y(abs: f32) -> f32 {
 #[allow(clippy::too_many_arguments)]
 pub fn sync_quest_reward_window(
     state: Res<QuestRewardState>,
-    rewards: Res<ClientQuestRewards>,
+    tables: Res<Tables>,
     item_index: Res<ClientItemIndex>,
     item_data: Res<ClientItemData>,
     ui_strings: Res<ClientUiStrings>,
@@ -116,6 +114,7 @@ pub fn sync_quest_reward_window(
     windows: Query<Entity, With<QuestRewardWindow>>,
     mut commands: Commands,
 ) {
+    let rewards = &tables.quest_rewards;
     if !state.is_changed() {
         return;
     }
@@ -245,9 +244,10 @@ pub fn sync_quest_reward_window(
 fn on_slot_activate(
     activate: On<Activate>,
     slots: Query<&QuestRewardSlot>,
-    rewards: Res<ClientQuestRewards>,
+    tables: Res<Tables>,
     mut state: ResMut<QuestRewardState>,
 ) {
+    let rewards = &tables.quest_rewards;
     let Ok(QuestRewardSlot(index)) = slots.get(activate.entity) else {
         return;
     };
@@ -268,10 +268,11 @@ fn on_slot_activate(
 /// carries the choice back is UNKNOWN (doc §9).
 fn on_reward_activate(
     _: On<Activate>,
-    rewards: Res<ClientQuestRewards>,
+    tables: Res<Tables>,
     state: Res<QuestRewardState>,
     mut confirm: ResMut<super::quest_reward_confirm::QuestRewardConfirmState>,
 ) {
+    let rewards = &tables.quest_rewards;
     let Some(quest) = state.quest else {
         return;
     };
