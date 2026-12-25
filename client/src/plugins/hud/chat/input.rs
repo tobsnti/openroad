@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, TextEdit};
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::chat::{chat_type, ChatRequest};
+use packets::agent::chat::{chat_type, ChatRequest, WhisperBlockAction, WhisperBlockRequest};
 use packets::agent::friend::FriendAddRequest;
 
 use crate::assets::FontAssets;
@@ -88,6 +88,12 @@ const REPLY_COMMANDS: [&str; 4] = ["/Reply", "/r", "/re", "/R"];
 /// `[F OpenVSRO, e404152d5]`; the third is in the data with them.
 const FRIEND_COMMANDS: [&str; 3] = ["/invite", "/friend", "/f"];
 
+/// Block the whispers of a character, textuisystem L689, and hear them again,
+/// L690 (0x730D). `/ban` and `/unban` beside them are for a list that the
+/// original's client keeps on its own computer `[F OpenVSRO, e404152d5]`.
+const WHISPER_BLOCK_COMMAND: &str = "/mute";
+const WHISPER_UNBLOCK_COMMAND: &str = "/unmute";
+
 /// The rest of the original's vocabulary, verbatim from the same table. Every
 /// one of these needs a request path we do not have (guild and trade invites,
 /// sit, PvP proposal, block lists), so they are **named here
@@ -97,7 +103,7 @@ const FRIEND_COMMANDS: [&str; 3] = ["/invite", "/friend", "/f"];
 /// the player gets feedback and the gap stays visible.
 ///
 /// L663-671, L681-692 and L4584-4589 in reading order:
-const UNSUPPORTED_COMMANDS: [&str; 15] = [
+const UNSUPPORTED_COMMANDS: [&str; 13] = [
     "/Acquire",                // L663 _FINDUSER
     "/Exchange",               // L664 _TRADE
     "/Fight",                  // L665 _PVP_PROPOSAL
@@ -107,8 +113,6 @@ const UNSUPPORTED_COMMANDS: [&str; 15] = [
     "/trade",                  // L686 _TRADE2
     "/ban",                    // L687 _BLOCK
     "/unban",                  // L688 _ADMISSION
-    "/mute",                   // L689 _WHISPER_BLOCK
-    "/unmute",                 // L690 _WHISPER_ADMISSION
     "/g",                      // L692 _GUILD_INVITE
     "/BlockFriendInvitation",  // L4584 _FRIEND_BLOCK
     "/AcceptFriendInvitation", // L4585 _FRIEND_ADMISSION
@@ -171,6 +175,8 @@ pub enum SlashRoute {
     /// Ask the character of this name to become a friend. The wire takes the
     /// name, so there is nothing to resolve.
     Friend(String),
+    /// Block the whispers of the character of this name, or hear them again.
+    WhisperBlock(WhisperBlockAction, String),
     /// One of the four party verbs. The name is still unresolved here:
     /// `route_slash` is a pure parser with no view of the world or the roster,
     /// so resolution happens at the call site.
@@ -263,6 +269,20 @@ pub fn route_slash(text: &str, last_whisper_from: Option<&str>) -> SlashRoute {
             return SlashRoute::Incomplete;
         }
         return SlashRoute::Friend(name.to_string());
+    }
+
+    let block = match command {
+        WHISPER_BLOCK_COMMAND => Some(WhisperBlockAction::Block),
+        WHISPER_UNBLOCK_COMMAND => Some(WhisperBlockAction::Unblock),
+        _ => None,
+    };
+    if let Some(action) = block {
+        // The server blocks a name whether or not somebody has it, so a word too
+        // many must not become part of it.
+        let Some(name) = rest.split_whitespace().next() else {
+            return SlashRoute::Incomplete;
+        };
+        return SlashRoute::WhisperBlock(action, name.to_string());
     }
 
     if command == STALL_COMMAND {
@@ -384,6 +404,12 @@ pub fn handle_chat_enter(
             }
             SlashRoute::Friend(name) => {
                 out.send(FriendAddRequest { name });
+                editable.clear();
+                close(&mut state, &mut focus);
+                return;
+            }
+            SlashRoute::WhisperBlock(action, name) => {
+                out.send(WhisperBlockRequest { action, name });
                 editable.clear();
                 close(&mut state, &mut focus);
                 return;
@@ -725,11 +751,11 @@ mod tests {
         assert_eq!(WHISPER_COMMANDS.len(), 4);
         assert_eq!(REPLY_COMMANDS, ["/Reply", "/r", "/re", "/R"]);
         // 26 without a request path, minus the four party verbs, the three for
-        // a friend and `/Stall`, which now have one and moved to their own
-        // constants.
+        // a friend, the two for whispers and `/Stall`, which now have one and
+        // moved to their own constants.
         assert_eq!(
             UNSUPPORTED_COMMANDS.len() + UNSUPPORTED_COMMANDS_TAIL.len(),
-            18
+            16
         );
         assert_eq!(PARTY_INVITE_COMMANDS.len(), 2);
         let party_commands = [PARTY_EXPEL_COMMAND, PARTY_LEAVE_COMMAND];
@@ -738,6 +764,7 @@ mod tests {
             .chain(REPLY_COMMANDS.iter())
             .chain([STALL_COMMAND].iter())
             .chain(FRIEND_COMMANDS.iter())
+            .chain([WHISPER_BLOCK_COMMAND, WHISPER_UNBLOCK_COMMAND].iter())
             .chain(UNSUPPORTED_COMMANDS.iter())
             .chain(UNSUPPORTED_COMMANDS_TAIL.iter())
             .chain(PARTY_INVITE_COMMANDS.iter())
@@ -829,6 +856,23 @@ mod tests {
                 SlashRoute::Incomplete,
                 "{command}"
             );
+        }
+    }
+
+    /// Only the first word is the name.
+    #[test]
+    fn the_mute_commands_block_a_name_and_unblock_it() {
+        use WhisperBlockAction::{Block, Unblock};
+
+        for (command, action) in [("/mute", Block), ("/unmute", Unblock)] {
+            let block = SlashRoute::WhisperBlock(action, "Alice".to_string());
+            for typed in ["Alice", " Alice ", "Alice please"] {
+                assert_eq!(route_slash(&format!("{command} {typed}"), None), block);
+            }
+            for nobody in ["", "  "] {
+                let route = route_slash(&format!("{command}{nobody}"), None);
+                assert_eq!(route, SlashRoute::Incomplete, "{command}");
+            }
         }
     }
 

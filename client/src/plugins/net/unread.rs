@@ -67,7 +67,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x30CA, "PetStateUpdate"),
     (0xB0C7, "PetUnknownResponse"),
     (0x3091, "EmoteUpdate"),
-    (0xB30D, "WhisperBlockResponse"),
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame
