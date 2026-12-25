@@ -310,10 +310,12 @@ fn the_blocked_names_come_with_the_record() {
     change(&mut world, a, Unblock, "Zed");
     teleport(&mut world, a, 969.0, 1419.0);
     assert_eq!(blocked(&mut world, a), ["Abel", "Kiro"]);
+    // The teleport gave Hero another uid. The names go by its id in the store.
+    change(&mut world, a, Block, "Ines");
 
     let mut world = on_store(world.take_store(), RefData::default(), |_| {});
     let (a, b) = (loading(&mut world, "Hero"), loading(&mut world, "Kiro"));
-    assert_eq!(blocked(&mut world, a), ["Abel", "Kiro"]);
+    assert_eq!(blocked(&mut world, a), ["Abel", "Ines", "Kiro"]);
     assert!(blocked(&mut world, b).is_empty());
 }
 
