@@ -141,17 +141,17 @@ pub(super) fn caption(text: &str, font: &TextFont, color: Color, s: f32) -> impl
     )
 }
 
-/// The frame, the command column's tiles and the list plate.
-pub(super) fn spawn_base(page: &mut ChildSpawnerCommands, asset_server: &AssetServer, s: f32) {
-    let (fx, fy, fw, fh) = FRAME_RECT;
-    for ((x, y, w, h), piece) in ring(fw, fh, FRAME_PIECE) {
-        let path = format!("{FRAME_DIR}{piece}.ddj");
-        page.spawn(image(asset_server, (fx + x, fy + y, w, h), s, path));
-    }
-    page.spawn((
-        abs_node(COMMAND_BG_RECT, s),
+/// Art laid out in tiles over `rect`, deaf to the pointer.
+pub(super) fn tiles(
+    asset_server: &AssetServer,
+    rect: (f32, f32, f32, f32),
+    s: f32,
+    path: &'static str,
+) -> impl Bundle {
+    (
+        abs_node(rect, s),
         ImageNode {
-            image: asset_server.load(BG_TILE_DDJ),
+            image: asset_server.load(path),
             image_mode: NodeImageMode::Tiled {
                 tile_x: true,
                 tile_y: true,
@@ -160,7 +160,17 @@ pub(super) fn spawn_base(page: &mut ChildSpawnerCommands, asset_server: &AssetSe
             ..default()
         },
         Pickable::IGNORE,
-    ));
+    )
+}
+
+/// The frame, the command column's tiles and the list plate.
+pub(super) fn spawn_base(page: &mut ChildSpawnerCommands, asset_server: &AssetServer, s: f32) {
+    let (fx, fy, fw, fh) = FRAME_RECT;
+    for ((x, y, w, h), piece) in ring(fw, fh, FRAME_PIECE) {
+        let path = format!("{FRAME_DIR}{piece}.ddj");
+        page.spawn(image(asset_server, (fx + x, fy + y, w, h), s, path));
+    }
+    page.spawn(tiles(asset_server, COMMAND_BG_RECT, s, BG_TILE_DDJ));
     let (bx, by, bw, bh) = LIST_PLATE_RECT;
     page.spawn((
         abs_node(LIST_PLATE_RECT, s),

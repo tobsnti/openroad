@@ -7,9 +7,9 @@
 //! **Two stated deviations (ADR 0009).** The original asks for the list once and
 //! puts a letter that 0x3B07 brings behind it. Here such a letter only makes the
 //! list out of date, and the page asks again: whether an answer on its way has
-//! the letter already cannot be told. And for a letter that comes while the page
-//! does not show, the original lights a mark of its own; here the chat says what
-//! it says of the letters that wait at the login.
+//! the letter already cannot be told. And the chat tells of the letters that wait
+//! at the login. The original does so in a notice over the world, which here
+//! could run out behind the loading screen.
 
 use bevy::prelude::*;
 
@@ -20,9 +20,12 @@ use packets::agent::letter::{
 };
 
 use crate::net::out::NetOut;
+use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::hud::community::letter_alarm::LetterAlarm;
 use crate::plugins::hud::community::letter_sub::LetterSubRoot;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState, LetterSubWindow};
+use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::textdata::ClientUiStrings;
 
 /// The player's letters and how the page shows them.
@@ -33,6 +36,8 @@ pub struct Letters {
     pub list: Vec<LetterEntry>,
     /// `list` is what the server has.
     pub loaded: bool,
+    /// One came while the page did not show, and it has not since.
+    pub unseen: bool,
     by_sender: bool,
     oldest_first: bool,
 }
@@ -99,14 +104,16 @@ pub fn on_letter_news(
 ) {
     for msg in reader.read() {
         match msg {
-            FriendUpdate::Letter { .. } => letters.loaded = false,
-            FriendUpdate::UnreadLetters { .. } => {}
-            _ => continue,
-        }
-        if !state.shows(CommunityPage::Letter) {
-            let key = "UIIT_MSG_LETTERERR_UNKNOWNLETTER";
-            let text = ui_strings.get_or(key, "You have a new message.");
-            history.push(ChatLine::system(text));
+            FriendUpdate::Letter { .. } => {
+                letters.loaded = false;
+                letters.unseen = !state.shows(CommunityPage::Letter);
+            }
+            FriendUpdate::UnreadLetters { .. } => {
+                let key = "UIIT_MSG_LETTERERR_UNKNOWNLETTER";
+                let text = ui_strings.get_or(key, "You have a new message.");
+                history.push(ChatLine::system(text));
+            }
+            _ => {}
         }
     }
 }
@@ -166,51 +173,31 @@ pub fn on_letter_deleted(
     }
 }
 
-/// Apply 0xB309: a system line says that the letter is sent, or why not.
+/// Apply 0xB309: a notice says that the letter is sent, or why not.
 pub fn on_letter_sent(
     mut reader: MessageReader<LetterSendResponse>,
     ui_strings: Res<ClientUiStrings>,
-    mut history: ResMut<ChatHistory>,
+    mut toasts: MessageWriter<ShowToast>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for msg in reader.read() {
-        match send_result(msg) {
-            Some((key, fallback)) => {
-                history.push(ChatLine::system(ui_strings.get_or(key, fallback)));
+        match msg {
+            LetterSendResponse::Sent => {
+                let sent = "The note has been sent successfully.";
+                let text = ui_strings.get_message_or("UIIT_MSG_LETTER_SENDOK", sent);
+                toasts.write(ShowToast::new(ToastKind::Warning, text));
             }
-            None => warn!("letters: 0xB309 has no text for {msg:?}"),
+            LetterSendResponse::Refused { code } => {
+                refusals.write(Refusal::Letter(*code));
+            }
         }
     }
-}
-
-/// The textuisystem key and the English text (L2751-2768) for 0xB309
-/// [F OpenVSRO, e404152d5]. The original tells the sender of a full mailbox in
-/// words meant for its owner. The page itself refuses a letter without a receiver,
-/// which is what the original has no text for.
-fn send_result(msg: &LetterSendResponse) -> Option<(&'static str, &'static str)> {
-    Some(match msg {
-        LetterSendResponse::Sent => (
-            "UIIT_MSG_LETTER_SENDOK",
-            "The note has been sent successfully.",
-        ),
-        LetterSendResponse::Refused { code: 0x640D } => (
-            "UIIT_MSG_MLEAVEERR_USERNOTEXIST",
-            "The name of that character is not listed in the game.",
-        ),
-        LetterSendResponse::Refused { code: 0x6410 } => {
-            ("UIIT_MSG_LETTERERR_SENDERR", "Failed to send the note")
-        }
-        LetterSendResponse::Refused { code: 0x6414 } => (
-            "UIIT_MSG_LETTERERR_FULLLETTERBOX",
-            "You cannot receive a note anymore because your box is full.",
-        ),
-        LetterSendResponse::Refused { .. } => return None,
-    })
 }
 
 /// The next character has letters of its own, and a window that starts closed.
 pub fn cleanup_letters(
     mut commands: Commands,
-    windows: Query<Entity, With<LetterSubRoot>>,
+    windows: Query<Entity, Or<(With<LetterSubRoot>, With<LetterAlarm>)>>,
     mut letters: ResMut<Letters>,
     mut picked: ResMut<PickedLetter>,
     mut state: ResMut<CommunityState>,
@@ -275,7 +262,7 @@ mod tests {
 
         // What one frame sends, with the page shown or not and the list as it
         // was or answered meanwhile.
-        let frame = |app: &mut App, open: bool, answered: bool, news: bool| {
+        let frame = |app: &mut App, open: bool, answered: bool, news: Option<FriendUpdate>| {
             let world = app.world_mut();
             if world.resource::<CommunityState>().open != open {
                 world.resource_mut::<CommunityState>().open = open;
@@ -283,34 +270,37 @@ mod tests {
             if answered {
                 world.resource_mut::<Letters>().loaded = true;
             }
-            if news {
-                world.write_message(FriendUpdate::Letter {
-                    sender: "Devi".into(),
-                    char_model: 1907,
-                    sent: ServerTime { packed: 0 },
-                });
+            if let Some(news) = news {
+                world.write_message(news);
             }
             app.update();
             let mut connections = app.world_mut().query::<&SilkroadConnection>();
             connections.single(app.world()).unwrap().queued()
         };
+        let letter = || FriendUpdate::Letter {
+            sender: "Devi".into(),
+            char_model: 1907,
+            sent: ServerTime { packed: 0 },
+        };
         let request = [(0x730B, vec![])];
-        assert!(frame(&mut app, false, false, false).is_empty());
-        assert_eq!(frame(&mut app, true, false, false), request);
-        assert!(
-            frame(&mut app, true, false, false).is_empty(),
-            "asked twice"
-        );
-        assert!(frame(&mut app, true, true, false).is_empty());
-        assert_eq!(frame(&mut app, true, false, true), request);
+        assert!(frame(&mut app, false, false, None).is_empty());
+        assert_eq!(frame(&mut app, true, false, None), request);
+        assert!(frame(&mut app, true, false, None).is_empty(), "asked twice");
+        assert!(frame(&mut app, true, true, None).is_empty());
+        assert_eq!(frame(&mut app, true, false, Some(letter())), request);
+        assert!(!app.world().resource::<Letters>().unseen);
+
+        // Out of sight, the list only goes out of date.
+        assert!(frame(&mut app, false, true, Some(letter())).is_empty());
+        assert!(app.world().resource::<Letters>().unseen);
+        assert_eq!(frame(&mut app, true, false, None), request);
         assert_eq!(app.world().resource::<ChatHistory>().iter().count(), 0);
 
-        // Out of sight, the player only hears of it.
-        assert!(frame(&mut app, false, true, true).is_empty());
+        let waiting = FriendUpdate::UnreadLetters { count: 2 };
+        assert!(frame(&mut app, false, true, Some(waiting)).is_empty());
         let history = app.world().resource::<ChatHistory>();
         let lines: Vec<_> = history.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(lines, ["You have a new message."]);
-        assert_eq!(frame(&mut app, true, false, false), request);
     }
 
     /// Through the whole HUD, so that the page and both windows are drawn.
@@ -365,5 +355,29 @@ mod tests {
         let senders: Vec<_> = letters.list.iter().map(|letter| &letter.sender).collect();
         assert_eq!(senders, ["Arun"]);
         assert_eq!(app.world().resource::<PickedLetter>().0, None);
+    }
+
+    /// The answer to a sent letter stands over the world, and a refusal has the
+    /// original's words for it.
+    #[test]
+    fn the_answer_to_a_letter_is_a_notice() {
+        let mut app = hud_app();
+        for answer in [
+            LetterSendResponse::Sent,
+            LetterSendResponse::Refused { code: 0x6414 },
+        ] {
+            app.world_mut().write_message(answer);
+        }
+        app.update();
+        app.update();
+        let mut notices = app.world_mut().resource_mut::<Messages<ShowToast>>();
+        let notices: Vec<String> = notices.drain().map(|notice| notice.text).collect();
+        assert_eq!(
+            notices,
+            [
+                "The note has been sent successfully.",
+                "You cannot receive a note anymore because your box is full.",
+            ]
+        );
     }
 }
