@@ -2,6 +2,7 @@
 //! long a buff runs, and which one bars another.
 
 use bytes::Bytes;
+use packets::agent::character_data::ActiveBuff;
 use packets::agent::prelude::{
     ActionCommand, ActionKind, ActionTarget, BuffAdd, BuffRemove, CharacterStatsUpdate,
     EntityBarsUpdate, EntitySpeedUpdate, HitEffect, MovementRequest, ObjectActionRequest,
@@ -10,7 +11,9 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use crate::features::testing::fight::{against, arena, armed, attack, lair, over, MANGNYANG};
-use crate::features::testing::{character, frames, opcodes, row, send, shard, steps, REGION};
+use crate::features::testing::{
+    character, frames, opcodes, record, row, send, shard, steps, teleport, REGION,
+};
 use crate::features::travel::api::start_teleport;
 use crate::refdata::RefData;
 use crate::store::Character;
@@ -537,6 +540,23 @@ fn an_imbue_takes_the_place_of_a_running_one_of_its_group_and_level() {
     let told = [&buffed(hero, 124, instance)[..], &[old][..]].concat();
     assert_eq!(sent, encoded(&told));
     assert_eq!(removals(&mut world, b, 200), [(151, removed(instance + 1))]);
+}
+
+/// Who comes into sight of the hero is shown the buffs that run on it, each with
+/// the instance its end (0xB072) will name [V capture, peer vSRO].
+#[test]
+fn who_comes_later_is_shown_the_buffs() {
+    let (mut world, [a, b], hero, _) = versed(239);
+    let running = [124, 9834].map(|skill| {
+        send(&mut world, a, cast(skill));
+        ActiveBuff {
+            ref_skill_id: skill,
+            buff_instance_id: instance_of(&frames(&mut world, a)) + 1,
+        }
+    });
+    teleport(&mut world, b, 989.0, 1419.0);
+    let shown = record(&mut world, b, hero).state.unwrap();
+    assert_eq!(shown.buffs, running);
 }
 
 /// A teleport takes the buffs from the character. Its client is not told of

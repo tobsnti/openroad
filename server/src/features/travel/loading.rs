@@ -160,7 +160,7 @@ fn record(
         walk_speed: speeds.walk_speed,
         run_speed: speeds.run_speed,
         hwan_speed: 100.0, // 243 of 243; no characterdata column is known for it
-        buffs: Vec::new(),
+        buffs: Vec::new(), // a teleport ends them all
     };
     // No job: 158 of 243.
     let job = JobInfo {
@@ -221,7 +221,7 @@ fn record(
         ),
         mastery_skill_unknown: Some([0, 0]), // 243 of 243
         completed_quests: Some(Vec::new()),
-        // Active quests and buffs stay out until their layout is read [U].
+        // Active quests stay out until their layout is read [U].
         active_quests: Some(Vec::new()),
         collection: Some(CollectionBook::default()), // 243 of 243 have none started
         spawn: Some(spawn),

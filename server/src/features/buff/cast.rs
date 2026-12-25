@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
+use packets::agent::character_data::ActiveBuff;
 use packets::agent::ingame::{ActionKind, BuffAdd, BuffRemove, ObjectActionUpdate, SkillEnd};
 use packets::Packet;
 
@@ -29,6 +30,15 @@ pub(crate) fn register(r: &mut Registrar) {
     r.state::<Running>();
     r.timer(Stage::Combat, step);
     r.boosts(|world, uid| running(world, uid).iter().map(|b| b.buff.boosts).sum());
+    r.look(|world, uid, shown| {
+        if let Some(state) = &mut shown.state {
+            let shown = |b: &Active| ActiveBuff {
+                ref_skill_id: b.buff.cast.skill,
+                buff_instance_id: b.instance,
+            };
+            state.buffs = running(world, uid).iter().map(shown).collect();
+        }
+    });
     r.on_leave(|world, uid| {
         world.state_mut::<Running>().0.remove(&uid);
     });
