@@ -91,7 +91,7 @@ sitting and walking, brought five, all to the foundation.
 experience, and they do it through one function, `progress::api::grant_exp`. A hook of
 the core for experience alone would be more code for the same.
 
-What everyone uses should not need a feature that few use. Three such uses are left, and
-`cargo xtask features` lets their number only go down: combat -> buff, progress -> party
-and travel -> berserk. The next to go is progress -> party: `party` is to register with
-`progress` how a party shares experience, instead of `progress` asking `party`.
+What everyone uses should not need a feature that few use. `cargo xtask features` lets
+the number of such uses only go down. There were three; progress -> party went the same
+day, since `party` now registers who gains by a kill (`Registrar::gainers`). Left are
+combat -> buff and travel -> berserk.

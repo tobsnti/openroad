@@ -34,7 +34,7 @@ use crate::boosts::Boosts;
 use crate::filter::{Answer, Filter};
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
-use crate::store::{Character, Store};
+use crate::store::{Character, Position, Store};
 use crate::tick::Stage;
 use crate::world::{reason_of, Reason, SessionId, World};
 
@@ -73,6 +73,7 @@ pub struct Registrar {
     records: Vec<Box<Record>>,
     hunters: Option<Together>,
     sharers: Option<Together>,
+    gainers: Option<Gainers>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
 }
@@ -89,6 +90,7 @@ type Look = fn(&World, u32, &mut SpawnedEntity);
 type Boost = fn(&World, u32) -> Boosts;
 type Record = dyn Fn(&World, u32, &mut PlayerExtras) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
+type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
 
 /// What a module has said of the use of an item ([`Registrar::item_use`]).
 #[derive(Clone, Copy)]
@@ -340,6 +342,18 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who shares");
     }
 
+    /// Who gains by a monster's death: `gainers` gives the unique ids of the
+    /// characters that gain for the damage of the character `uid`, the killer
+    /// standing at the position, and each one's factor on what the damage gives
+    /// alone; or `None` where only `uid` gains, by 1. One module says so.
+    pub fn gainers(
+        &mut self,
+        gainers: fn(&World, uid: u32, killer: Position) -> Option<Vec<(u32, f32)>>,
+    ) {
+        let other = self.gainers.replace(gainers);
+        assert!(other.is_none(), "two modules say who gains");
+    }
+
     /// The use of the items with the TypeIDs `kind` (0x704C): `may` says whether
     /// the character `uid` can use the item `ref_id` now, or the code its client
     /// is told while it keeps the item. `used` is called when it has one less
@@ -532,6 +546,15 @@ impl World {
     pub(crate) fn sharers(&self, uid: u32) -> Vec<u32> {
         let together = self.registrar().sharers.and_then(|of| of(self, uid));
         together.unwrap_or_else(|| vec![uid])
+    }
+
+    /// The unique ids of the characters that gain for the damage of the character
+    /// `uid` to a monster whose killer stands at `killer`, each with its factor on
+    /// what the damage gives alone ([`Registrar::gainers`]).
+    pub(crate) fn gainers(&self, uid: u32, killer: Position) -> Vec<(u32, f32)> {
+        let gainers = self.registrar().gainers;
+        let together = gainers.and_then(|of| of(self, uid, killer));
+        together.unwrap_or_else(|| vec![(uid, 1.0)])
     }
 
     /// What a module does with the item `ref_id` when it is used, `None` where no

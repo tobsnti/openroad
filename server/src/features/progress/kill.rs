@@ -1,7 +1,7 @@
 //! What a kill gives. Each player that hurt the monster gains EXP and SP-EXP
 //! for its share of the damage, by the original server's formula (re-team
 //! reading of its GameServer, studio decision 0025 E7) [V original server],
-//! and a party that shares its EXP gains as one ([`party::who_gains`]). The
+//! and a party that shares its EXP gains as one ([`World::gainers`]). The
 //! formula gives 143 of the 147 captured EXP frames exactly, six of them in a
 //! party; of the others, three are death penalties, and one may belong to a
 //! second character in a parallel session, whose kill it fits [V capture, peer
@@ -10,7 +10,6 @@
 
 use super::level::gain;
 use crate::features::combat::api as combat;
-use crate::features::party::api as party;
 use crate::refdata::MonsterRef;
 use crate::registrar::Registrar;
 use crate::world::World;
@@ -37,7 +36,7 @@ fn killed(world: &mut World, uid: u32) {
     let mut gains = Vec::new();
     for group in groups {
         let share = (group.damage.min(data.max_hp) as f32 / data.max_hp as f32).clamp(1e-6, 1.0);
-        let gainers = party::who_gains(world, group.best, at);
+        let gainers = world.gainers(group.best, at);
         let reached = reached(world, &data, &gainers);
         for (gainer, factor) in gainers {
             let Some(c) = world.player(gainer).map(|p| &p.character) else {
@@ -51,7 +50,7 @@ fn killed(world: &mut World, uid: u32) {
     }
     // Only now, for a level-up would change the shares of the others.
     for (gainer, exp, sp_exp) in gains {
-        if party::shares_exp_in(world, gainer).is_some() {
+        if world.hunters(gainer).len() > 1 {
             combat::engage(world, gainer);
         }
         gain(world, gainer, uid, exp, sp_exp);

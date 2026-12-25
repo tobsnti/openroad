@@ -19,11 +19,11 @@ const FOUNDATION: [&str; 5] = ["combat", "inventory", "movement", "progress", "t
 
 /// How many uses there are outside the [`FOUNDATION`]. Who needs a new one takes
 /// a hook of the registrar or a type of the core instead.
-pub const OTHER_USES: usize = 5;
+pub const OTHER_USES: usize = 4;
 
 /// How many of the [`OTHER_USES`] are the foundation's own. All of these are to
 /// go: what everyone uses should not need a feature that few use.
-pub const ITS_OWN: usize = 3;
+pub const ITS_OWN: usize = 2;
 
 pub struct Report {
     pub problems: Vec<String>,
