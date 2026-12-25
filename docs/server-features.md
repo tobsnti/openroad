@@ -254,7 +254,9 @@ the character's unique id while `world.player(uid)` still has the character, and
 What the function changes of the character is stored with it. A session can also end on
 the way into the game, so the function has to take a unique id it does not know. A party
 keeps its member through a teleport and loses it with the session
-(`server/src/features/party/roster.rs`).
+(`server/src/features/party/roster.rs`). The buff of a scroll lasts through both: `on_leave`
+notes how long it still runs, and `on_enter` starts it again for the rest
+(`server/src/features/buff/scroll.rs`).
 
 `on_interrupt` is for a character that stays but has to drop what it is at with others: it
 dies, or its client asks to log out. A trade ends with either, as it does with a leaving

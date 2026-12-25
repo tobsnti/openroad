@@ -240,6 +240,8 @@ pub struct RefData {
     pub nests: Vec<Nest>,
     fortresses: Table<Fortress>,
     skills: SkillData,
+    /// Their ids by their code names.
+    skill_names: HashMap<String, u32>,
     /// Weapon type (TypeID4) → its basic attack's skill id.
     basic_skills: HashMap<u8, i32>,
     shops: ShopTable,
@@ -264,6 +266,7 @@ impl Default for RefData {
             nests: Vec::new(),
             fortresses: Table::default(),
             skills: SkillData(HashMap::new()),
+            skill_names: HashMap::new(),
             basic_skills: HashMap::new(),
             shops: ShopTable::default(),
             teleports: TeleportTable::default(),
@@ -506,6 +509,11 @@ impl RefData {
         self.skills.get(&i32::try_from(id).ok()?)
     }
 
+    /// The skill with the code name `name`: a scroll names the one it casts.
+    pub fn skill_named(&self, name: &str) -> Option<u32> {
+        self.skill_names.get(name).copied()
+    }
+
     pub fn add_levels(&mut self, table: &str) -> Result<(), LoadError> {
         self.levels = LevelData::parse(table)?;
         Ok(())
@@ -541,7 +549,12 @@ impl RefData {
 
     /// The rows of one skilldata table.
     pub fn add_skills(&mut self, table: &str) -> Result<(), LoadError> {
-        self.skills.0.extend(SkillData::parse_shard(table)?.0);
+        let rows = SkillData::parse_shard(table)?.0;
+        let name = |(id, row): (&i32, &SkillDataRow)| {
+            Some((row.code_name().to_owned(), u32::try_from(*id).ok()?))
+        };
+        self.skill_names.extend(rows.iter().filter_map(name));
+        self.skills.0.extend(rows);
         self.basic_skills = basic_skills(&self.skills);
         Ok(())
     }

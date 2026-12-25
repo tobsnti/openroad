@@ -17,6 +17,7 @@ use packets::agent::character_data::ActiveBuff;
 use packets::agent::ingame::{ActionKind, BuffAdd, BuffRemove, ObjectActionUpdate, SkillEnd};
 use packets::Packet;
 
+use super::scroll;
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
@@ -40,7 +41,8 @@ pub(crate) fn register(r: &mut Registrar) {
         }
     });
     r.on_leave(|world, uid| {
-        world.state_mut::<Running>().0.remove(&uid);
+        let running = world.state_mut::<Running>().0.remove(&uid);
+        scroll::note(world, uid, &running.unwrap_or_default());
     });
 }
 
@@ -52,22 +54,30 @@ const CAST_WORD: u16 = 0x3000;
 const HELD: u16 = 0x300C;
 
 /// The buffs running on each character, by its uid. What a character casts does
-/// not outlast a teleport or a logout. In the original only a buff that the
-/// server gives does, as for an item: its time is stored and told again (0x3206)
+/// not outlast a teleport or a logout; what a scroll gives does ([`scroll`])
 /// [F OpenVSRO, e404152d5].
 #[derive(Default)]
 struct Running(BTreeMap<u32, Vec<Active>>);
 
 /// A buff running on a character.
-struct Active {
-    buff: Buff,
+pub(super) struct Active {
+    pub buff: Buff,
     /// The instance its 0xB0BD names, and its 0xB072 again.
-    instance: u32,
+    pub instance: u32,
     /// The step it started.
     since: u64,
 }
 
-fn running(world: &World, uid: u32) -> &[Active] {
+impl Active {
+    /// How long it still runs at the step `now`, in ms.
+    pub fn left_ms(&self, now: u64) -> u32 {
+        let ran = (now - self.since) * 1000 / STEPS_PER_SECOND;
+        let ran = u32::try_from(ran).unwrap_or(u32::MAX);
+        self.buff.dura_ms.saturating_sub(ran)
+    }
+}
+
+pub(super) fn running(world: &World, uid: u32) -> &[Active] {
     let running = world.state::<Running>().0.get(&uid);
     running.map_or(&[], Vec::as_slice)
 }
@@ -210,6 +220,7 @@ fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
     if ended.is_empty() {
         return;
     }
+    scroll::forget(world, uid, &ended);
     let removed = BuffRemove {
         buff_instance_ids: ended.iter().map(|b| b.instance).collect(),
     };

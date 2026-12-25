@@ -22,6 +22,8 @@ use crate::features::travel::api::start_teleport;
 use crate::store::{Character, Item};
 use crate::world::{Event, Reason, SessionId, World};
 
+mod scroll;
+
 /// The skills the hero learned, rows of the user's as [`learn`] takes them: the
 /// imbues SKILL_CH_FIRE_GIGONGTA_A_01 and _A_07 and SKILL_CH_COLD_GIGONGTA_A_01;
 /// the protections SKILL_CH_COLD_GANGGI_A_01 and SKILL_CH_FIRE_GANGGI_A_01, which

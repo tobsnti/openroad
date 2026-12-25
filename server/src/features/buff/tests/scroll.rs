@@ -1,0 +1,184 @@
+//! The scrolls that give a buff: what is told of it, that it runs on after a
+//! teleport, a logout and the end of the server, and when a scroll is refused.
+
+use packets::agent::ingame::BuffRemainTime;
+use packets::agent::prelude::{ItemUseRequest, ItemUseResponse};
+
+use super::*;
+use crate::features::buff::scroll::Lasting;
+use crate::features::testing::{enter, on_store};
+use crate::refdata::RefData;
+use crate::store::AccountId;
+
+/// Rows of the user's skilldata as [`learn`] takes them, the first two with 10 s
+/// in place of one hour and two: SKILL_QNO_CH_EUROPE_1_02_01 makes its user 20 %
+/// faster, and SKILL_QNO_RM_VILLAGECHIEF_2_01_01 has it hit more often. More gold
+/// drops with SKILL_ETC_WARENETWORK_EVENT_01, which is not known here.
+const SKILLS: &str = "\
+    3644 345 1 1 0 0 1000 6 0 cbuf dura 10000 hste 20\n\
+    3681 360 1 1 0 0 1000 14 0 cbuf dura 10000 hr 0 20\n\
+    7122 401 1 1 0 0 1000 72 0 cbuf dura 1800000 gdr 50";
+
+/// The scrolls in the hero's bag, by the slot: two of each of [`SKILLS`], and two
+/// of the first for a character of level 11.
+const FASTER: u8 = 13;
+const SURER: u8 = 14;
+const UNKNOWN: u8 = 15;
+const FOR_LEVEL_11: u8 = 16;
+
+/// The data and the hero, of level 10, with the scrolls.
+fn scrolls() -> (RefData, Character) {
+    let mut refdata = arena("");
+    learn(&mut refdata, SKILLS);
+    let scrolls = [
+        (FASTER, "SKILL_3644", "0"),
+        (SURER, "SKILL_3681", "0"),
+        (UNKNOWN, "SKILL_7122", "0"),
+        (FOR_LEVEL_11, "SKILL_3644", "11"),
+    ];
+    let bag = scrolls.map(|(slot, skill, level)| {
+        let id = (900 + u32::from(slot)).to_string();
+        let named = [(0, "1"), (1, &id), (2, "SCROLL")];
+        let kind = [(9, "3"), (10, "3"), (11, "13"), (12, "1")];
+        let rest = [(32, "1"), (33, level), (119, skill)];
+        let scroll = row(161, &[&named[..], &kind, &rest].concat());
+        refdata.add_items(&scroll).unwrap();
+        Item::new(slot, id.parse().unwrap(), 2)
+    });
+    let hero = Character {
+        bag: bag.to_vec(),
+        ..character("Hero", 969.0, 1419.0)
+    };
+    (refdata, hero)
+}
+
+/// The hero with the scrolls and a second character, who sees it: their sessions
+/// and the hero's uid.
+fn two() -> (World, SessionId, SessionId, u32) {
+    let (refdata, hero) = scrolls();
+    let second = character("Second", 989.0, 1419.0);
+    let (world, cast) = shard(refdata, |_| {}, vec![hero, second]);
+    (world, cast[0].0, cast[1].0, cast[0].1)
+}
+
+/// The hero uses the scroll in `slot`; what it is answered.
+fn read(world: &mut World, session: SessionId, slot: u8) -> Vec<(u16, Vec<u8>)> {
+    let type_id = 0x0EEC;
+    send(world, session, ItemUseRequest::Simple { slot, type_id });
+    frames(world, session)
+}
+
+/// The skills and how long they run, in ms, that `sent` tells the hero of: each
+/// 0xB0BD with the 0x3206 of its instance.
+fn told(sent: &[(u16, Vec<u8>)]) -> Vec<(u32, u32)> {
+    let packet = |(op, body): &(u16, Vec<u8>)| {
+        Packet::deserialize(*op, Bytes::copy_from_slice(body)).unwrap()
+    };
+    let packets: Vec<Packet> = sent.iter().map(packet).collect();
+    let time = |instance: u32| {
+        packets.iter().find_map(|packet| match packet {
+            Packet::BuffRemainTime(BuffRemainTime::Own {
+                buff_instance_id,
+                remaining_play_ms,
+            }) if *buff_instance_id == instance => Some(*remaining_play_ms),
+            _ => None,
+        })
+    };
+    let buff = |packet: &Packet| match packet {
+        Packet::BuffAdd(add) => Some((add.ref_skill_id, time(add.buff_instance_id)?)),
+        _ => None,
+    };
+    packets.iter().filter_map(buff).collect()
+}
+
+/// The buff is told as that of a skill, and the hero alone hears how long it
+/// runs. It runs at 60 in place of 50, and one scroll is left.
+#[test]
+fn a_scroll_puts_its_buff_on_its_user() {
+    let (mut world, a, b, hero) = two();
+    let sent = read(&mut world, a, FASTER);
+    let cast = buffed(hero, 3644, instance_of(&sent));
+    let used = [0xB04C, 0x305C];
+    let cast_and_changes = [0xB070, 0xB071, 0xB0BD, 0x30D0, 0x303D, 0x3206];
+    assert_eq!(opcodes(&sent), [&used[..], &cast_and_changes].concat());
+    assert_eq!(sent[2..5], encoded(&cast));
+    assert_eq!(told(&sent), [(3644, 10_000)]);
+    assert_eq!(world.player(hero).unwrap().run_speed, 60.0);
+    let seen = frames(&mut world, b);
+    assert_eq!(opcodes(&seen), [0x305C, 0xB070, 0xB071, 0xB0BD, 0x30D0]);
+    let bag = &world.player(hero).unwrap().character.bag;
+    assert_eq!(bag[0].count, 1);
+}
+
+/// 3 s in one place, 2 s after a teleport, and a logout: the time stands still
+/// while the hero is away, and the server may end meanwhile. After the rest the
+/// buff is over for good.
+#[test]
+fn the_buff_of_a_scroll_runs_on_when_its_user_is_back() {
+    let (mut world, a, _, _) = two();
+    read(&mut world, a, FASTER);
+    steps(&mut world, 90);
+    frames(&mut world, a);
+    teleport(&mut world, a, 979.0, 1419.0);
+    assert_eq!(told(&frames(&mut world, a)), [(3644, 7000)]);
+    read(&mut world, a, SURER);
+    steps(&mut world, 60);
+    world.disconnect(a);
+    steps(&mut world, 300);
+
+    let mut world = on_store(world.take_store(), scrolls().0, |_| {});
+    let (a, _) = enter(&mut world, "Hero");
+    let sent = told(&frames(&mut world, a));
+    assert_eq!(sent, [(3644, 5000), (3681, 8000)]);
+    let ends = removals(&mut world, a, 250);
+    let ends: Vec<u64> = ends.iter().map(|(step, _)| *step).collect();
+    assert_eq!(ends, [151, 241]);
+    world.disconnect(a);
+    let (a, _) = enter(&mut world, "Hero");
+    assert_eq!(told(&frames(&mut world, a)), []);
+}
+
+/// Its user ends it with 0x7074 `01 05`.
+#[test]
+fn an_ended_buff_does_not_come_back() {
+    let (mut world, a, _, _) = two();
+    read(&mut world, a, FASTER);
+    read(&mut world, a, SURER);
+    let end = ActionCommand::CancelBuff {
+        ref_skill_id: 3644,
+        target: ActionTarget::None,
+    };
+    send(&mut world, a, ObjectActionRequest::Execute(end));
+    frames(&mut world, a);
+    teleport(&mut world, a, 979.0, 1419.0);
+    assert_eq!(told(&frames(&mut world, a)), [(3681, 10_000)]);
+}
+
+/// While its buff runs, for a character of a higher level, and when this server
+/// does not know what it does, a scroll stays in the bag.
+#[test]
+fn a_scroll_that_gives_nothing_is_kept() {
+    let (mut world, a, _, hero) = two();
+    let refused = |code| encoded(&[Packet::ItemUseResponse(ItemUseResponse::Error { code })]);
+    assert_eq!(read(&mut world, a, FOR_LEVEL_11), refused(0x186C));
+    assert_eq!(read(&mut world, a, UNKNOWN), refused(0x183E));
+    read(&mut world, a, FASTER);
+    steps(&mut world, 60);
+    frames(&mut world, a);
+    assert_eq!(read(&mut world, a, FASTER), refused(0x1894));
+    let bag = &world.player(hero).unwrap().character.bag;
+    let counts: Vec<u16> = bag.iter().map(|scroll| scroll.count).collect();
+    assert_eq!(counts, [1, 2, 2, 2]);
+}
+
+/// The store would refuse to erase it with a row left.
+#[test]
+fn an_erased_character_leaves_no_buff() {
+    let (mut world, a, _, hero) = two();
+    read(&mut world, a, FASTER);
+    let character = world.player(hero).unwrap().character.clone();
+    world.disconnect(a);
+    world.act(|world| world.erase_character(AccountId(1), &character));
+    let world = on_store(world.take_store(), scrolls().0, |_| {});
+    assert_eq!(world.state::<Lasting>().0.iter().count(), 0);
+}
