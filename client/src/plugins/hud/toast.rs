@@ -70,9 +70,10 @@ const STACK_GAP: f32 = 4.0;
 pub enum ToastKind {
     /// `GDR_UPDATE_QUEST_INFO`, id 42.
     QuestUpdate,
-    /// `GDR_WARNING_WND`, id 35.
+    /// `GDR_WARNING_WND`, id 35: what the client itself tells, a refusal as well as a new
+    /// level. It makes no sound [F OpenVSRO, e404152d5].
     Warning,
-    /// `GDR_NOTICE`, id 20.
+    /// `GDR_NOTICE`, id 20: what the server announces [F OpenVSRO, e404152d5].
     Notice,
 }
 
