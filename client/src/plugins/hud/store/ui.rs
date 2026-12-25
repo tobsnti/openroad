@@ -215,10 +215,9 @@ pub struct QuantityPrompt {
     pub sell: bool,
     pub ref_id: i32,
     pub name: String,
-    pub unit_price: u64,
-    /// What `unit_price` is denominated in. Selling back to an NPC is always
-    /// gold (itemdata col 31); buying follows the good's price policy.
-    pub currency: ShopCurrency,
+    /// What one costs, all of it due. Selling back to an NPC is always gold
+    /// (itemdata col 31); buying follows the good's price policy.
+    pub prices: Vec<(ShopCurrency, u64)>,
     pub max: u16,
     /// Buy: the store tab/slot; sell: the inventory slot in `slot`.
     pub tab: u8,
@@ -306,13 +305,18 @@ fn good_at<'a>(
     tab.goods.iter().find(|good| good.slot == wanted)
 }
 
-/// An amount with its currency — or bare, while the currency flag is still
-/// UNKNOWN, since printing the wrong unit is worse than printing none.
-fn priced(amount: u64, currency: ShopCurrency) -> String {
-    match currency.label() {
-        Some(unit) => format!("{amount} {unit}"),
-        None => amount.to_string(),
-    }
+/// The prices of `count` pieces, each with its currency — or bare, while the
+/// currency flag is still UNKNOWN, since printing the wrong unit is worse than
+/// printing none.
+fn priced(prices: &[(ShopCurrency, u64)], count: u16) -> String {
+    let amounts = prices.iter().map(|(currency, price)| {
+        let amount = price * u64::from(count);
+        match currency.label() {
+            Some(unit) => format!("{amount} {unit}"),
+            None => amount.to_string(),
+        }
+    });
+    amounts.collect::<Vec<_>>().join(" + ")
 }
 
 /// Tab name keys resolve in either string table depending on the shop: the
@@ -1124,7 +1128,7 @@ pub fn update_store_detail(
                 .and_then(|row| row.name_key())
                 .and_then(|key| names.name(key))
                 .unwrap_or(&good.item_codename);
-            format!("{name}\n{}", priced(good.price, good.currency))
+            format!("{name}\n{}", priced(&good.prices(), 1))
         })
         .unwrap_or_default();
     for mut node in detail.iter_mut() {
@@ -1240,8 +1244,7 @@ fn on_good_press(
         sell: false,
         ref_id,
         name,
-        unit_price: good.price,
-        currency: good.currency,
+        prices: good.prices(),
         max,
         // the wire tab index counts across the store's flattened groups
         tab: session.layout.wire_tab_index(group, session.tab),
@@ -1406,8 +1409,7 @@ pub fn sell_drop_on_store(
         sell: true,
         ref_id: item.ref_id as i32,
         name,
-        unit_price,
-        currency: ShopCurrency::Gold,
+        prices: vec![(ShopCurrency::Gold, unit_price)],
         max,
         tab: 0,
         slot,
@@ -1468,10 +1470,7 @@ pub fn sync_quantity_modal(
     let icon = item_data
         .get(&prompt.ref_id)
         .and_then(|row| row.icon_path());
-    let price_line = format!(
-        "x{initial}   {}",
-        priced(prompt.unit_price * initial as u64, prompt.currency)
-    );
+    let price_line = format!("x{initial}   {}", priced(&prompt.prices, initial));
 
     let mut input_entity = None;
     // Captured out of the button loop so the root can point Enter at Confirm
@@ -1588,7 +1587,7 @@ pub fn sync_quantity_modal(
                         text_font(8.5),
                         TextColor(PRICE_COLOR),
                         TextLayout::justify(Justify::Center),
-                        abs_node((30.0, 52.0, 160.0, 12.0), s),
+                        abs_node((0.0, 52.0, 220.0, 12.0), s),
                         Pickable::IGNORE,
                     ));
                     for (button, key, fallback, x) in [
@@ -1734,10 +1733,7 @@ pub fn sync_modal_amount(
     if amount.0 != parsed {
         amount.0 = parsed;
     }
-    let line = format!(
-        "x{parsed}   {}",
-        priced(prompt.unit_price * parsed as u64, prompt.currency)
-    );
+    let line = format!("x{parsed}   {}", priced(&prompt.prices, parsed));
     for mut text in totals.iter_mut() {
         if text.0 != line {
             line.clone_into(&mut text.0);
@@ -1857,6 +1853,17 @@ mod test {
         );
         // GDR_STORE_ICON_SLOT_* are all y 289.
         assert_eq!(BUYBACK_SLOT_Y, 289.0 - game_window::CONTENT_TOP);
+    }
+
+    /// The honour blade costs both, and nobody buys one knowing only its gold.
+    #[test]
+    fn a_price_names_all_that_is_due() {
+        let prices = [
+            (ShopCurrency::Gold, 2700000),
+            (ShopCurrency::HonorPoints, 1000),
+        ];
+        assert_eq!(priced(&prices, 1), "2700000 Gold + 1000 Honor Points");
+        assert_eq!(priced(&prices, 2), "5400000 Gold + 2000 Honor Points");
     }
 
     /// What a sell ack put in the tray has to reach the strip: art for the

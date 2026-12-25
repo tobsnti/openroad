@@ -74,12 +74,12 @@ the vocabulary per build rather than porting this one:
 | 8 | 11 | `STORE_*_GUILD_TAB*` at `NPC_*_GUILD` | guild points |
 | 32 | 32 | `STORE_{CH,KT,WC}_HONOR_TAB1/2` at the warehouses | honour points |
 | 1024 | 43 | `STORE_BATTLE_ARENA_CH_TAB2` at `NPC_BATTLE_ARENA_EXCHANGER` | arena coins |
-| 256 / 512 | 144 / 72 | `STORE_SD_SET_ARMOR_TAB*` at the two `*_CHANGER` NPCs; 512 only on `_RARE` | tokens in the bag, `ITEM_ETC_SD_TOKEN_03` / `_04` `[F OpenVSRO, e404152d5]` |
-| 64 / 128 | 7 / 3 | both on `STORE_SE_ACCESSORY_TAB3` (socket stones) | tokens in the bag, `ITEM_ETC_SD_TOKEN_01` / `_02` `[F OpenVSRO, e404152d5]` |
+| 256 / 512 | 144 / 72 | `STORE_SD_SET_ARMOR_TAB*` at the two `*_CHANGER` NPCs; 512 only on `_RARE` | Silver and Gold Coins in the bag, `ITEM_ETC_SD_TOKEN_03` / `_04` `[F OpenVSRO, e404152d5]` |
+| 64 / 128 | 7 / 3 | both on `STORE_SE_ACCESSORY_TAB3` (socket stones) | Copper and Iron Coins in the bag, `ITEM_ETC_SD_TOKEN_01` / `_02` `[F OpenVSRO, e404152d5]` |
 
 None of this is spelled out in the data: where the table names no source, the
-reading comes from the tabs and NPCs the flag reaches. The client shows a price
-in tokens as a bare amount.
+reading comes from the tabs and NPCs the flag reaches. The client shows all the
+prices of a good, with a bare amount for a flag it does not know.
 
 184 of the 705 packages at NPC stores cost more than gold. No character has any
 of the other currencies on our server yet, so it refuses these packages with the
