@@ -13,8 +13,8 @@ use bytes::{Bytes, BytesMut};
 use packets::agent::character_data::ItemClass;
 use packets::agent::ingame::{GROUP_DESPAWN, GROUP_SPAWN};
 use packets::agent::prelude::{
-    GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementResponse,
-    SingleEntityDespawn,
+    GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementPositionUpdate,
+    MovementResponse, SingleEntityDespawn,
 };
 use packets::judge::Verdict;
 use packets::region::is_dungeon;
@@ -346,6 +346,28 @@ impl World {
         let observers = self.observers(uid);
         self.broadcast(&observers, Packet::MovementResponse(answer));
         true
+    }
+
+    /// Monster `uid` stops where it is. If it was on its way, whoever sees it is
+    /// told where that is (0xB023), right before its blow (14 of 14)
+    /// [V capture, peer vSRO].
+    pub fn halt_monster(&mut self, uid: u32) {
+        let walking = self.monster_mut(uid).filter(|m| m.walk.is_some());
+        let Some(monster) = walking else {
+            return;
+        };
+        monster.walk = None;
+        let at = monster.position;
+        let stopped = MovementPositionUpdate {
+            unique_id: uid,
+            region: at.region,
+            x: at.x,
+            y: at.y,
+            z: at.z,
+            heading: at.heading,
+        };
+        let observers = self.observers(uid);
+        self.broadcast(&observers, Packet::MovementPositionUpdate(stopped));
     }
 
     /// Moves NPC or monster `uid` from the index of region `from` to that of

@@ -15,9 +15,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::TAU;
 
-use packets::agent::prelude::MovementPositionUpdate;
-use packets::Packet;
-
 use super::{characters_in, set_out};
 use crate::features::combat::api as combat;
 use crate::monster::rest;
@@ -292,7 +289,7 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     let next = fight.next.or_else(|| choose(world, uid, gap - radii));
     let Some(skill) = next else {
         // A monster without an attack stands and takes it.
-        halt(world, uid);
+        world.halt_monster(uid);
         return true;
     };
     let reach = skill.reach + radii;
@@ -305,7 +302,7 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     };
     // On its way to its place, it goes on to it, unless the target walks.
     if gap.trunc() <= reach && (walks || !moving) {
-        halt(world, uid);
+        world.halt_monster(uid);
         combat::strike(world, uid, fight.target.uid, skill);
         let lasts = steps(skill.cast.lasts_ms());
         fight.busy_until = now + lasts + world.chance().u64(0..=lasts);
@@ -387,33 +384,11 @@ fn run(world: &mut World, uid: u32, to: Point) {
     set_out(world, uid, to, true);
 }
 
-/// Monster `uid` stops where it is. If it was on its way, whoever sees it is
-/// told where that is (0xB023), right before its blow (14 of 14)
-/// [V capture, peer vSRO].
-fn halt(world: &mut World, uid: u32) {
-    let walking = world.monster_mut(uid).filter(|m| m.walk.is_some());
-    let Some(monster) = walking else {
-        return;
-    };
-    monster.walk = None;
-    let at = monster.position;
-    let stopped = MovementPositionUpdate {
-        unique_id: uid,
-        region: at.region,
-        x: at.x,
-        y: at.y,
-        z: at.z,
-        heading: at.heading,
-    };
-    let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::MovementPositionUpdate(stopped));
-}
-
 /// Monster `uid` fights no more and stands for a while. Its HP stay as they
 /// are, and so does who hurt it.
 fn let_go(world: &mut World, uid: u32) {
     world.state_mut::<Fights>().set(uid, None);
-    halt(world, uid);
+    world.halt_monster(uid);
     let until = world.steps() + rest(world.chance());
     if let Some(monster) = world.monster_mut(uid) {
         monster.rest_until = until;
