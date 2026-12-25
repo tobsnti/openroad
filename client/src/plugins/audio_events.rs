@@ -32,6 +32,7 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::assets::textdata::effectsound::{EffectSound, SoundAddress};
+use crate::plugins::hud::window_order::WindowToggled;
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::{AudioOptions, GameOptions};
@@ -91,8 +92,8 @@ const WINDOW_OPEN: (&str, &str) = ("UI", "SND_WINDOW_OPEN");
 /// (`…/textdata/effectsound.txt:55`, "윈도우 클로즈"). The handle literal
 /// `0x00d9b18c` has
 /// **30** xrefs in the original, every one an `IFxxx` window class
-/// (`docs/re/ui/ui-motion-and-sound.md` §1.4) — which is why this is hooked
-/// once on the shared shell and not per window.
+/// (`docs/re/ui/ui-motion-and-sound.md` §1.4) — which is why no window plays it
+/// itself ([`play_window_sounds`]).
 const WINDOW_CLOSE: (&str, &str) = ("UI", "SND_WINDOW_CLOSE");
 /// `UI / SND_LEVUP` -> `ui\itlevelup.wav` (80).
 const LEVUP: (&str, &str) = ("UI", "SND_LEVUP");
@@ -114,16 +115,6 @@ const EQUIP: (&str, &str) = ("ITEM", "SND_EQUIP");
 /// lookup rather than silently playing the Chinese row to a European.
 const LEVUP_RACES: [&str; 3] = ["CHINESS", "UROPIAN", "ARABIAN"];
 
-/// How many window sounds may be spawned in one frame, per direction.
-///
-/// **openroad choice, no original source.** Leaving the world despawns every
-/// open window at once — fourteen `OnExit(SceneState::GameWorld)` cleanups do
-/// it today (`hud/action.rs:645`, `hud/game_guide.rs:511`, … ) — and a dozen
-/// copies of the same 100 ms sample in one frame is a crack of noise, not a
-/// window sound. One per frame per direction leaves the single-window case
-/// exact, which is the case a player actually hears.
-const MAX_WINDOW_SOUNDS_PER_FRAME: usize = 1;
-
 pub struct AudioEventsPlugin;
 
 impl Plugin for AudioEventsPlugin {
@@ -137,10 +128,7 @@ impl Plugin for AudioEventsPlugin {
                 // neither the HUD nor combat, and Bevy panics the schedule on
                 // a missing system parameter instead of skipping the system,
                 // so each one is gated on its own message store.
-                // No message store to gate on: this one watches a component.
-                // It needs no HUD resource, so it is safe wherever the plugin
-                // itself is built.
-                play_window_sounds,
+                play_window_sounds.run_if(resource_exists::<Messages<WindowToggled>>),
                 play_level_up_sound.run_if(resource_exists::<Messages<EntityLevelUp>>),
                 play_repair_sound.run_if(resource_exists::<Messages<ItemRepairResponse>>),
                 play_quest_end_sound.run_if(resource_exists::<Messages<QuestNotice>>),
@@ -238,53 +226,33 @@ fn address((object, handle): (&str, &str)) -> SoundAddress {
     SoundAddress::new(object, handle)
 }
 
-/// Window open/close, hooked once on the shared shell.
+/// The sounds of the windows. Several at once are one sound: the original opens the
+/// bag beside a shop without one of its own `[F OpenVSRO, e404152d5]`, and leaving
+/// the world closes every window there is.
 ///
-/// [`WindowAnchor`](crate::plugins::hud::game_window::WindowAnchor) marks the
-/// root of every framed in-game window, and those roots are spawned and
-/// despawned by their own toggles (`hud/inventory/ui.rs:430` spawns,
-/// `:507` despawns), so component add/remove *is* the open/close signal. That
-/// is the original's own shape: one handle referenced from 30 window classes.
-///
-/// `[U]` — two things this deliberately does not cover:
-///
-/// * Windows that hide instead of despawning would be silent. Measured on this
-///   tree: the 24 shells that go through `spawn_game_window*` all despawn their
-///   root (the `Visibility::Hidden` hits in those files are rows, ghosts and
-///   tooltips, not window roots), so the case does not exist today.
-/// * The pregame screens and the Esc/options windows do not use this shell at
-///   all, so they keep whatever they do now — `server_select.rs` plays
-///   `SND_WINDOW_CLOSE` by hand, which the original does at none of its 30
-///   close sites.
+/// The pregame screens and the Esc/options windows do not use the shell of
+/// [`crate::plugins::hud::game_window`] and keep whatever they do now.
 fn play_window_sounds(
-    opened: Query<(), Added<crate::plugins::hud::game_window::WindowAnchor>>,
-    mut closed: RemovedComponents<crate::plugins::hud::game_window::WindowAnchor>,
+    mut toggled: MessageReader<WindowToggled>,
     options: Res<GameOptions>,
     tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
-    let sounds = tables.as_deref().map(|t| &t.effect_sounds);
-    let Some(sounds) = sounds else {
-        closed.clear();
-        return;
-    };
-    for _ in opened.iter().take(MAX_WINDOW_SOUNDS_PER_FRAME) {
+    for toggled in toggled.read() {
+        let Some(tables) = &tables else {
+            continue;
+        };
+        let sound = match toggled {
+            WindowToggled::Opened => WINDOW_OPEN,
+            WindowToggled::Closed => WINDOW_CLOSE,
+        };
         play(
             &mut commands,
             &asset_server,
-            sounds,
+            &tables.effect_sounds,
             &options.audio,
-            &address(WINDOW_OPEN),
-        );
-    }
-    for _ in closed.read().take(MAX_WINDOW_SOUNDS_PER_FRAME) {
-        play(
-            &mut commands,
-            &asset_server,
-            sounds,
-            &options.audio,
-            &address(WINDOW_CLOSE),
+            &address(sound),
         );
     }
 }
@@ -525,15 +493,6 @@ mod test {
         assert_eq!(open[0].volume, Some(80));
         assert_eq!(close[0].volume, Some(80));
         assert_ne!(open[0].asset_path(), close[0].asset_path());
-    }
-
-    /// One sound per frame per direction, and the direction matters: leaving
-    /// the world despawns every open window in the same frame, so the cap is
-    /// what keeps that from being a dozen overlapping copies. Pinned because
-    /// raising it is a one-character edit with an audible result.
-    #[test]
-    fn the_window_sound_cap_is_one_per_frame() {
-        assert_eq!(MAX_WINDOW_SOUNDS_PER_FRAME, 1);
     }
 
     /// The point of the whole module: a handle the table does not answer is

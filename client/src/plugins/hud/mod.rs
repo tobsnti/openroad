@@ -84,6 +84,7 @@ pub mod toast;
 pub mod ui_parking;
 pub mod unavailable;
 pub mod underbar;
+pub mod window_order;
 pub mod window_positions;
 pub mod world_anchor;
 pub mod world_map;
@@ -204,6 +205,8 @@ impl Plugin for HudPlugin {
                 // Not a window: parks closed windows' content out of the UI
                 // tree so Bevy's per-frame UI passes skip it.
                 ui_parking::UiParkingPlugin,
+                // Not a window: which windows are open, and in which order.
+                window_order::WindowOrderPlugin,
                 // Not a window: the one reader that tells the player a control
                 // does nothing in openroad yet.
                 unavailable::UnavailablePlugin,
