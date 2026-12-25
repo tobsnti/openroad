@@ -371,6 +371,13 @@ impl ItemDataRow {
         self.can_drop & 1 != 0
     }
 
+    /// Whether a character may lose the item when it dies: bit 2 of col 20
+    /// `CanDrop`, set on 9,241 of the user's 12,061 items, each of which it may
+    /// throw away too.
+    pub fn falls_at_death(&self) -> bool {
+        self.can_drop & 2 != 0
+    }
+
     /// Whether the item can be picked up from the ground (col 21 `CanPick`):
     /// 11,913 of the user's 12,061 items.
     pub fn can_pick(&self) -> bool {

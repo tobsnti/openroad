@@ -14,9 +14,11 @@ use bevy::prelude::*;
 use packets::agent::prelude::{CharacterPointsUpdate, ReceiveExperience};
 
 use crate::plugins::hud::player_mini_info::PlayerVitals;
+use crate::plugins::hud::system_message::lines;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientSkillData};
+use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientSkillData, ClientUiStrings};
 
 /// Number of quickslot pages and visible slots per page. Vanilla has 4 pages:
 /// `ifunderbar.txt`'s `TMPQS_1..40` occupy exactly 10 distinct rects
@@ -318,14 +320,23 @@ fn apply_exp_loss(level: u8, exp_offset: u64, lost: u64, levels: &ClientLevelDat
 /// completed level's media threshold is consumed best-effort (floors at 0 when
 /// the server's real threshold was lower). SP-exp accumulates toward skill
 /// points (400 per point — 0x304E later overwrites the authoritative total). Any
-/// [`PlayerProgress`] change re-renders the underbar gauges.
+/// [`PlayerProgress`] change re-renders the underbar gauges. Both kinds are told in the
+/// system messages.
 pub fn on_experience_gain(
     mut reader: MessageReader<ReceiveExperience>,
     mut progress: ResMut<PlayerProgress>,
     mut vitals: ResMut<PlayerVitals>,
     level_data: Res<ClientLevelData>,
+    ui: Res<ClientUiStrings>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for msg in reader.read() {
+        if msg.experience != 0 {
+            log.push(lines::exp_changed(msg.experience, &ui));
+        }
+        if msg.sp_exp > 0 {
+            log.push(lines::skill_exp_gained(msg.sp_exp, &ui));
+        }
         let progress = &mut *progress;
         let (level, exp_offset) = if msg.experience < 0 {
             let lost = msg.experience.unsigned_abs();
@@ -502,6 +513,8 @@ mod test {
         let mut app = App::new();
         app.add_message::<ReceiveExperience>()
             .init_resource::<PlayerVitals>()
+            .init_resource::<ClientUiStrings>()
+            .init_resource::<SystemMessageLog>()
             .insert_resource(PlayerProgress {
                 level: 17,
                 exp_offset,
@@ -558,6 +571,30 @@ mod test {
         let progress = app.world().resource::<PlayerProgress>();
         assert_eq!((progress.level, progress.exp_offset), (16, 124_640));
         assert_eq!(app.world().resource::<PlayerVitals>().level, 16);
+    }
+
+    /// A kill tells both kinds of EXP, a death what it took.
+    #[test]
+    fn exp_that_comes_and_goes_is_told() {
+        let mut app = app_at_level_17(89_890);
+        app.world_mut().write_message(ReceiveExperience {
+            experience: 120,
+            sp_exp: 23,
+            ..death()
+        });
+        app.world_mut().write_message(death());
+        app.update();
+
+        let log = app.world().resource::<SystemMessageLog>();
+        let told: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(
+            told,
+            [
+                "[120]Experience Points gained.",
+                "[23]skill experience point gained.",
+                "[3235]Experience Points lost.",
+            ]
+        );
     }
 
     /// Without the leveldata of the level below nothing says how far the

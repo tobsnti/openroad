@@ -1,7 +1,7 @@
 //! Friends: the question to become one (0x7302, both ways) and its answer
 //! (0x3303), parting with one (0x7304), and what a character hears of its
 //! friends: all of them when it enters the world (0x3305), then what changes
-//! (0x3B07).
+//! (0x3B07). The last one tells of letters too.
 //!
 //! 0x3305 is captured, 239 times, and every one was empty `[V capture, peer
 //! vSRO]`. Its entries are as the original client's parser reads them
@@ -12,6 +12,7 @@
 //! A character goes by its id in the server's database, not by its unique id:
 //! a friend need not be in the game.
 
+use crate::agent::ingame::ServerTime;
 use crate::Message;
 
 use sro_macro::ByteSize;
@@ -102,7 +103,8 @@ pub enum FriendRemoveResponse {
     Refused { code: u16 },
 }
 
-/// 0x3B07 — server → client: something changed about the friends.
+/// 0x3B07 — server → client: something changed about the friends or the letters
+/// ([`super::letter`]).
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub enum FriendUpdate {
     /// One more. It is in the game.
@@ -119,8 +121,19 @@ pub enum FriendUpdate {
     /// One came into the game or left it.
     #[sro_packet(value = 4)]
     Presence { char_id: u32, is_offline: bool },
-    /// 8 and 9 are about letters. The original's client takes any other kind for
-    /// a mistake of the server's.
+    /// A letter has come. The client puts it behind the ones it knows of.
+    #[sro_packet(value = 8)]
+    Letter {
+        sender: String,
+        /// [`FriendEntry::char_model`].
+        char_model: u32,
+        sent: ServerTime,
+    },
+    /// So many letters are not read yet. It comes once at the login, and not
+    /// without such a letter.
+    #[sro_packet(value = 9)]
+    UnreadLetters { count: u8 },
+    /// The original's client takes any other kind for a mistake of the server's.
     #[sro_packet(other)]
     Other { kind: u8 },
 }
@@ -128,17 +141,7 @@ pub enum FriendUpdate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bytes::Bytes;
-
-    fn both_ways<P>(packet: P, body: &'static [u8])
-    where
-        P: TryFrom<Bytes, Error = SerializationError> + Into<Bytes>,
-        P: Clone + PartialEq + std::fmt::Debug,
-    {
-        let body = Bytes::from_static(body);
-        assert_eq!(P::try_from(body.clone()).unwrap(), packet);
-        assert_eq!(Into::<Bytes>::into(packet), body);
-    }
+    use crate::agent::both_ways;
 
     /// The captured body, and two friends made up: with a field too many, only
     /// the second one shows it (#546).
@@ -202,5 +205,12 @@ mod tests {
             is_offline: true,
         };
         both_ways(left, &[4, 5, 0, 0, 0, 1]);
+        let letter = FriendUpdate::Letter {
+            sender: "ab".into(),
+            char_model: 7,
+            sent: ServerTime { packed: 9 },
+        };
+        both_ways(letter, &[8, 2, 0, b'a', b'b', 7, 0, 0, 0, 9, 0, 0, 0]);
+        both_ways(FriendUpdate::UnreadLetters { count: 3 }, &[9, 3]);
     }
 }

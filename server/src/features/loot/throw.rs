@@ -51,7 +51,7 @@ fn throw_away(
     }
     let player = world.player(uid);
     let player = player.expect("a character in the game has a player");
-    let (bag, here) = (&player.character.bag, player.character.position);
+    let bag = &player.character.bag;
     if slot >= player.character.inventory_size {
         return Err(NO_SUCH_SLOT);
     }
@@ -61,11 +61,19 @@ fn throw_away(
     if !row.is_some_and(ItemDataRow::can_drop) {
         return Err(NOT_TO_DROP);
     }
-    let player = world.player_mut(uid).expect("found above");
+    Ok(let_go(world, uid, at))
+}
+
+/// Item `at` of the bag of the character `uid` lands beside it, and nobody owns
+/// it.
+pub(super) fn let_go(world: &mut World, uid: u32, at: usize) -> InventoryOperationResult {
+    let player = world.player_mut(uid).expect("whose bag it is, is there");
+    let here = player.character.position;
     let mut item = player.character.bag.remove(at);
+    let slot = item.slot;
     world.log_item(THROWN_AWAY, (uid, None), &mut item);
     lay(world, Dropped::Item(item), uid, here, None);
-    Ok(InventoryOperationResult::Drop { slot })
+    InventoryOperationResult::Drop { slot }
 }
 
 /// The character `uid` throws gold away, which lands as a pile. Its client is

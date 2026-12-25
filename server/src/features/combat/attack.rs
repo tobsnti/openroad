@@ -173,11 +173,8 @@ pub(crate) fn break_off(world: &mut World, uid: u32) {
 /// The pause after a swing's duration (100 ms, see the module).
 const SWING_PAUSE: u64 = 3;
 
-/// What reach adds for the two bodies: itemdata's reach is measured past them
-/// (a sword reaches 6), positions are their centres [U]. vSRO attackers with a
-/// sword stopped 16 to 19 units from where their target was last told to be
-/// (p10 to p25 of 48 approaches).
-const BODIES: f32 = 10.0;
+/// The radius of a character's body, 4 in the row of every player model.
+pub(crate) const CHARACTER_RADIUS: f32 = 4.0;
 
 /// The `unknown` word of every captured basic-attack swing [V capture, peer
 /// vSRO: 4754 of 4754]; its meaning is open [U]. The captured casts of SMASH
@@ -430,8 +427,9 @@ fn attack(world: &mut World, uid: u32) {
         }
         return;
     }
-    let target = living(world, attack).map(|(target, m)| (target, m.position));
-    let (Some((target, at)), Some(skill)) = (target, resolve(world, uid, attack.skill)) else {
+    let target = living(world, attack).map(|(target, m)| (target, m.position, m.data.radius));
+    let skill = resolve(world, uid, attack.skill);
+    let (Some((target, at, body)), Some(skill)) = (target, skill) else {
         end(world, uid);
         return;
     };
@@ -442,7 +440,8 @@ fn attack(world: &mut World, uid: u32) {
         end(world, uid);
         return;
     }
-    let reach = skill.reach + BODIES;
+    // Between the centres, so past both bodies [F OpenVSRO, e404152d5].
+    let reach = skill.reach + CHARACTER_RADIUS + body;
     if distance(here, at) <= reach {
         if starts {
             halt(world, uid);
@@ -636,8 +635,7 @@ fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (Damag
     let boosts = world.boosts(uid);
     let hitter = damage::hitter(&player.character, &boosts, berserk, skill, world.refdata());
     let monster = world.monster(target).expect("it is there to be hit");
-    let row = world.refdata().monster(monster.ref_id);
-    let guard = row.expect("a placed monster has its row").into();
+    let guard = monster.data.into();
     let mut hp = monster.hp;
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
     let mut dice = dice.unwrap_or_default();

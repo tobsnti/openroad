@@ -56,6 +56,7 @@ pub struct Registrar {
     interrupts: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
+    deaths: Vec<Hook>,
     keeps: Vec<fn(&World, u32) -> bool>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
@@ -315,6 +316,13 @@ impl Registrar {
         self.kills.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that a blow killed; the
+    /// admin's `kill` is none. It is still in the world, and who sees it was
+    /// told that it died. No order is promised between the hooks.
+    pub fn on_death(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.deaths.push(hook);
+    }
+
     /// Who hunts as one: `hunters` gives the unique ids of the characters in the
     /// game that hunt together with the character `uid`, itself among them, or
     /// `None` where it hunts alone. One module says so.
@@ -501,6 +509,14 @@ impl World {
     pub(crate) fn boosts(&self, uid: u32) -> Boosts {
         let boosts = &self.registrar().boosts;
         boosts.iter().map(|of| of(self, uid)).sum()
+    }
+
+    /// Tells the modules that a blow killed the character `uid`
+    /// ([`Registrar::on_death`]).
+    pub(crate) fn died(&mut self, uid: u32) {
+        for hook in &self.registrar().deaths {
+            hook(self, uid);
+        }
     }
 
     /// The unique ids of the characters that hunt together with the character
