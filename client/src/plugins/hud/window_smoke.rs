@@ -32,9 +32,7 @@ use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::death::PlayerDeath;
 use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
-use super::system_message::model::{
-    SystemMessageClass, SystemMessageLine, SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP,
-};
+use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, Lines, SystemMessageWindow};
 use super::toast::{ShowToast, Toast, ToastKind};
 use super::HudPlugin;
@@ -377,10 +375,7 @@ Rect=RECT,"10,15,316,252"
     let push = |app: &mut App, text: &str| {
         app.world_mut()
             .resource_mut::<SystemMessageLog>()
-            .push(SystemMessageLine {
-                class: SystemMessageClass::Acquisition,
-                text: text.to_string(),
-            });
+            .tell(text);
     };
     push(&mut app, "[250]gold gained.");
     app.update();
