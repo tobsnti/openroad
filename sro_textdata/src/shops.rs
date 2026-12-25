@@ -28,6 +28,8 @@
 
 use std::collections::HashMap;
 
+use packets::agent::character_data::ItemClass;
+
 use crate::{LoadError, Row, Table};
 
 #[derive(Debug, Clone, Default)]
@@ -166,6 +168,16 @@ pub struct ShopGood {
 }
 
 impl ShopGood {
+    /// The most that one buy gives of a good that lands piece by piece
+    /// ([`Self::per_piece`]) [F OpenVSRO, e404152d5].
+    pub const MOST_PIECES: u16 = 5;
+
+    /// Whether a buy lands piece by piece, one slot each. That is anything but a
+    /// stack whose [`Self::data`] is 0. `class` is that of the good's item.
+    pub fn per_piece(&self, class: ItemClass) -> bool {
+        !matches!(class, ItemClass::Expendable { .. }) || self.data != 0
+    }
+
     /// All that a buyer pays for one, [`Self::price`] first.
     pub fn prices(&self) -> Vec<(ShopCurrency, u64)> {
         let mut prices = vec![(self.currency, self.price)];
