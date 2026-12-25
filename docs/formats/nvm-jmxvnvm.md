@@ -244,15 +244,17 @@ So the wiki's "passthrough from outside, blocked from inside" is literally
 right: the edge is the railing of an elevated walkable surface. Standing on the
 surface, you are *inside* its outline (the whole walkable area is), and the edge
 stops you stepping off into the drop; approaching from *outside* (below/beside)
-you may still pass onto it.
+you pass through underneath.
 
 The client honours this **directionally, by construction**: an Underpass outline
 crossing is blocked only in `object_crossing` (`sro_nav/src/lib.rs`), which runs
 solely for the object the mover is standing on — where every outline crossing is
 outward, i.e. "from inside". The terrain/entry path (`blocked_edge_crossed`)
-tests only `is_blocked()` edges and so never blocks entry, preserving
-"passthrough from outside". Unmarked (`0`) and `Global` (`8`) outline edges
-still let a mover walk off at the bridge and stair *ends*.
+tests only `is_blocked()` edges and so never blocks the way through, preserving
+"passthrough from outside", and `passable_outline_crossed` does not take such an
+edge for an entrance: a mover on the terrain walks on under the bridge instead of
+coming out on its deck. Unmarked (`0`) and `Global` (`8`) outline edges still let
+a mover walk off at the bridge and stair *ends*, and on there.
 
 The old "trapped inside" regression came from blocking `Underpass` in *both*
 directions (which also kills the outside→in passthrough), bundled with acting on

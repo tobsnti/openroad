@@ -606,6 +606,18 @@ mod tests {
         }
     }
 
+    /// Who walks on the land goes through under a bridge and does not come out on
+    /// it.
+    #[test]
+    fn a_way_leads_under_a_bridge() {
+        let land = Ground::flat(REGION, 40.0, Vec::new());
+        let ground = land.with_floor(at(500.0, 900.0), 100.0, 16);
+        for x in [500.0, 600.0] {
+            let end = ground.way(at(400.0, 900.0), in_world(at(x, 900.0)));
+            assert_eq!(end, Ok(40.0));
+        }
+    }
+
     /// The world ends where no region is known, but where there never was one,
     /// as in a dungeon or without the user's archive, every way is free and
     /// flat.

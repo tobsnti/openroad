@@ -87,7 +87,8 @@ the relation `LinkEdge` encodes), not a restored height comparison.
 
 What keeps an overpass out is the storey filter on the outline edge
 (`OBJECT_BLOCK_Y_BAND`), not a height comparison: a deck a full level up is not
-a door you can walk through in XZ. That filter is a *disambiguator* for stacked
+a door you can walk through in XZ. A lower one has an `Underpass` outline, which
+is no door either. That filter is a *disambiguator* for stacked
 geometry, which is the one job height legitimately has here — telling two floors
 apart when there is no history to say which one you are on.
 
@@ -173,8 +174,8 @@ profile.
   (see `docs/formats/nvm-jmxvnvm.md`). The flag is directional —
   "passthrough from outside, blocked from inside" — and is applied only in
   `object_crossing`, which runs for the object the mover stands *on*, where every
-  outline crossing is outward; entry (the terrain path) tests only `is_blocked()`
-  and so is never affected. The old "trapped indoors" regression came from
+  outline crossing is outward; who comes from outside (the terrain path) passes
+  through underneath. The old "trapped indoors" regression came from
   blocking `Underpass` both ways (killing the outside→in passthrough), bundled
   with the directional-bit change — not from these edges being doorways. Lesson
   unchanged: measure a flag's distribution *and its carriers' geometry* before

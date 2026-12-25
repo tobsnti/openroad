@@ -463,11 +463,12 @@ impl<M: NavMeshes> Walk<'_, M> {
                         // Measured across the corpus: all 626 Underpass outline
                         // edges are one-sided boundaries (dst_cell = NO_CELL),
                         // and every carrier is a bridge / stair / wall / balcony
-                        // — none is a doorway. Entry is unaffected (the terrain
-                        // path blocks only `is_blocked()` edges, preserving
-                        // "passthrough from outside"), and unmarked and Global
-                        // outline edges still let the mover walk off at the
-                        // bridge and stair *ends*, so this cannot trap anyone.
+                        // — none is a doorway. The way through from outside is
+                        // unaffected (the terrain path blocks only
+                        // `is_blocked()` edges, preserving "passthrough from
+                        // outside"), and unmarked and Global outline edges still
+                        // let the mover walk off at the bridge and stair *ends*,
+                        // so this cannot trap anyone.
                         if edge.flag.is_underpass() {
                             return Some(ObjectCrossing::Blocked);
                         }
@@ -560,9 +561,10 @@ impl<M: NavMeshes> Walk<'_, M> {
             // height here is what made a bridge deck authored a few units under
             // its own abutment unenterable.
             //
-            // What keeps an overpass out is the storey filter on the outline
-            // edge itself (see `passable_outline_crossed`): a deck a full level
-            // up is not a door you can walk through in XZ.
+            // What keeps an overpass out is its `Underpass` outline and, for a
+            // deck a full level up, the storey filter on the edge (see
+            // `passable_outline_crossed`): neither is a door you can walk
+            // through in XZ.
             let gap = (height - from.y).abs();
             let better =
                 best.is_none_or(
@@ -587,7 +589,9 @@ impl<M: NavMeshes> Walk<'_, M> {
     /// space.
     ///
     /// Inline edges are deliberately not scanned: they sit *inside* the
-    /// walkable area and say nothing about entering it.
+    /// walkable area and say nothing about entering it. Nor are `Underpass`
+    /// edges: who crosses one from outside walks through underneath, as in the
+    /// original [F OpenVSRO, e404152d5].
     fn passable_outline_crossed(&self, object: M::Object, from: Vec3, to_xz: Vec2) -> bool {
         let Some((transform, meshes)) = self.0.object(object) else {
             return false;
@@ -609,7 +613,7 @@ impl<M: NavMeshes> Walk<'_, M> {
             }
 
             for (edge, is_outline) in nav.edges_near(a, b) {
-                if !is_outline {
+                if !is_outline || edge.flag.is_underpass() {
                     continue;
                 }
                 let v0 = nav.vertices[edge.src_vertex as usize].position;

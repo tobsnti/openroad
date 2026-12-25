@@ -592,9 +592,10 @@ pub fn dump_nav_snapshot(
                         mid_y,
                         mid_y - player.y,
                         a2.distance(b2),
-                        // Same storey filter `passable_outline_crossed` applies:
-                        // an edge outside the band is not a door from here.
-                        if (mid_y - player.y).abs() <= OBJECT_BLOCK_Y_BAND { "TESTED " } else { "skipped" },
+                        // Same filter `passable_outline_crossed` applies: an
+                        // edge outside the band is not a door from here, and an
+                        // `Underpass` one never is.
+                        if !edge.flag.is_underpass() && (mid_y - player.y).abs() <= OBJECT_BLOCK_Y_BAND { "TESTED " } else { "skipped" },
                         if edge.flag.is_global() { "GLOBAL" } else { "      " },
                         name.map_or_else(String::new, |n| n.to_string()),
                     ),
