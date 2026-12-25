@@ -1,16 +1,10 @@
-use bevy::asset::Asset;
+//! `navmesh/object.ifo`: the number a map object is placed by, and its file.
+
 use std::collections::HashMap;
 use std::path::{PathBuf, MAIN_SEPARATOR_STR};
-use std::str::FromStr;
 
-use bevy::reflect::TypePath;
-use lazy_static::lazy_static;
-use regex::Regex;
-
-#[derive(TypePath, Asset)]
 pub struct ObjectInfoIndex(pub HashMap<u32, ObjectInfo>);
 
-#[allow(dead_code)]
 pub struct ObjectInfo {
     pub id: u32,
     /// The row's `0x`-prefixed flag word. Kept as the full `u32`: the corpus
@@ -20,29 +14,20 @@ pub struct ObjectInfo {
     pub path: PathBuf,
 }
 
-lazy_static! {
-    // The flag is HEX (`tile.rs` gets this right); a decimal-only class made
-    // any hex letter fail the match, and the value was then parsed base-10.
-    static ref OBJECT_INFO_REGEX: Regex =
-        Regex::new(r#"^(?P<id>\d{05})\s0x(?P<flag>[0-9a-fA-F]{8})\s"(?P<path>.*)"$"#)
-            .expect("invalid object info regex");
-}
-
 impl ObjectInfo {
     /// Parse one `object.ifo` row, or `None` if it does not match — a
     /// malformed row is skipped by the caller rather than aborting the load.
     pub fn parse(line: &str) -> Option<Self> {
-        let m = OBJECT_INFO_REGEX.captures(line)?;
-        let id = u32::from_str(m.name("id")?.as_str()).ok()?;
-        let flag = u32::from_str_radix(m.name("flag")?.as_str(), 16).ok()?;
-        let path = m
-            .name("path")?
-            .as_str()
+        let (id, rest) = line.split_once(' ')?;
+        let (flag, path) = rest.split_once(' ')?;
+        let path = path
+            .strip_prefix('"')?
+            .strip_suffix('"')?
             .replace(r"\\", r"\")
             .replace(r"\", MAIN_SEPARATOR_STR);
         Some(Self {
-            id,
-            flag,
+            id: id.parse().ok()?,
+            flag: u32::from_str_radix(flag.strip_prefix("0x")?, 16).ok()?,
             path: PathBuf::from(path),
         })
     }

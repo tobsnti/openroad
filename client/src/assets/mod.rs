@@ -13,7 +13,7 @@ use crate::assets::bsk::{BskAsset, BskLoader};
 use crate::assets::bsr::loader::BsrLoaderV2;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::char_select_scene::CharSelectScene;
-use crate::assets::cpd::{CpdLoader, JMXVCPD};
+use crate::assets::cpd::{CpdAsset, CpdLoader};
 use crate::assets::ddj::JMXVDDJ;
 use crate::assets::dof::{DofAsset, DofLoader};
 use crate::assets::efp::loader::EfpLoader;
@@ -128,7 +128,7 @@ impl Plugin for SroAssetStructsPlugin {
             .init_asset_loader::<BsrLoaderV2>()
             .init_asset::<BmsAsset>()
             .init_asset_loader::<BmsLoader>()
-            .init_asset::<JMXVCPD>()
+            .init_asset::<CpdAsset>()
             .init_asset_loader::<CpdLoader>()
             // resinfo (#477)
             .init_asset::<InterfaceTextAsset>()

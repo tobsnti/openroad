@@ -11,7 +11,7 @@ use bevy::prelude::{warn, TypePath};
 use thiserror::Error;
 
 pub mod environment;
-pub mod object;
+pub use sro_formats::object_ifo as object;
 pub mod tile;
 
 #[derive(Default, bevy::reflect::TypePath)]

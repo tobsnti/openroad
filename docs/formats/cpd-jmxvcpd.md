@@ -3,7 +3,7 @@
 Groups several `.bsr` resources into one logical object, optionally with a
 collision mesh.
 
-Layout derived from openroad's parser (`client/src/assets/cpd.rs`) and verified
+Layout derived from openroad's parser (`sro_formats/src/cpd.rs`) and verified
 against all 377 corpus files below. Upstream reference:
 `SilkroadDoc.wiki/JMXVCPD` —
 https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVCPD
@@ -75,7 +75,7 @@ offsets match their computed positions in 377/377, **EOF-exact 377/377**.
 - 41 of 2,506 referenced paths are dangling (all dev-showroom compounds), so
   missing sub-resources must be tolerated.
 
-**Loader state (#290).** `client/src/assets/cpd.rs` now models `Type` and
+**Loader state (#290).** `sro_formats/src/cpd.rs` now models `Type` and
 `Category` as the two `i16`s they are, validates the 12-byte signature, and has
 a real error type: the file's own offsets and its resource count are checked
 against the file length before they are followed, and every length-prefixed
