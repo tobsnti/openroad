@@ -235,7 +235,7 @@ fn change(
 
 /// Kiro blocks Hero, who is told that its whisper was heard all the same
 /// [F OpenVSRO, e404152d5]. Nothing else changes: Kiro hears what Hero says
-/// nearby, and Hero what Kiro whispers.
+/// nearby, and Hero what Kiro whispers. A name with other capitals is not Hero's.
 #[test]
 fn a_blocked_character_whispers_to_nobody() {
     let cast = vec![standing("Hero"), standing("Kiro")];
@@ -259,6 +259,7 @@ fn a_blocked_character_whispers_to_nobody() {
     frames(&mut world, a);
 
     assert_eq!(change(&mut world, b, Unblock, "Hero"), done);
+    change(&mut world, b, Block, "hero");
     whisper(&mut world, a, "Kiro");
     assert_eq!(frames(&mut world, b).len(), 1);
 }
@@ -286,6 +287,7 @@ fn what_cannot_be_blocked_or_unblocked() {
     }
     assert_eq!(told(Block, "Kiro"), 1);
     assert_eq!(told(Block, "Hero"), 3);
+    assert_eq!(told(Block, &"x".repeat(128)), 3);
     assert_eq!(told(Unblock, "kiro"), 0);
     assert_eq!(told(Unblock, "kiro"), 2);
     assert_eq!(told(Block, "Abel"), 0);
