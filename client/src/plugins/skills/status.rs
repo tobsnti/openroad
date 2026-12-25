@@ -68,6 +68,9 @@ pub struct BuffInstance {
     /// The server's buff-instance id (0xB0BD), what the assumed 0xB072
     /// removal references; `None` for purely local applications.
     pub instance_id: Option<u32>,
+    /// The skill it was cast from, which a request to end it names. The
+    /// codename does not tell: all levels of a skill share it.
+    pub skill_id: Option<u32>,
 }
 
 /// An entity's active buffs: the local player's and, online, every networked
@@ -277,6 +280,7 @@ pub fn apply_self_buffs(
             loop_effects,
             icon: row.and_then(|r| r.icon_path()),
             instance_id: None,
+            skill_id: swing.skill_id,
         };
         push_buff_instance(&mut buffs, &mut commands, swing.owner, instance);
     }
@@ -302,6 +306,7 @@ pub(crate) fn push_buff_instance(
             existing.timer = instance.timer;
             if instance.instance_id.is_some() {
                 existing.instance_id = instance.instance_id;
+                existing.skill_id = instance.skill_id;
             }
             for effect in instance.loop_effects {
                 if let Ok(mut e) = commands.get_entity(effect) {
@@ -459,6 +464,7 @@ pub fn apply_network_buffs(
                 loop_effects,
                 icon: row.icon_path(),
                 instance_id: Some(instance_id),
+                skill_id: Some(skill_id),
             },
         );
     };
@@ -534,10 +540,9 @@ pub fn apply_network_buffs(
 }
 
 /// Cancel an active buff by codename: despawn its aura wrappers and drop
-/// the instance (the magic state board's right-click path). Returns whether
-/// a buff was removed. Nothing goes to the server — SilkroadDoc documents
-/// buff add/remove only as server→client (0xB0BD/0xB072); the client's
-/// cancel-request opcode needs a vanilla capture before it can be wired.
+/// the instance (the magic state board's right-click path where combat is
+/// simulated here; online the server's 0xB072 does it). Returns whether a buff
+/// was removed.
 pub fn cancel_buff(active: &mut ActiveBuffs, codename: &str, commands: &mut Commands) -> bool {
     let Some(pos) = active.0.iter().position(|buff| buff.codename == codename) else {
         return false;
@@ -699,6 +704,7 @@ pub fn sync_ailment_effects(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::textdata::test_row;
     use crate::plugins::net::entities::{NetworkEntities, RemoteBuffs};
     use packets::agent::character_data::ActiveBuff;
     use packets::agent::prelude::{BuffAdd, BuffRemove};
@@ -730,6 +736,7 @@ mod tests {
             loop_effects: Vec::new(),
             icon: None,
             instance_id,
+            skill_id: None,
         }]));
         app
     }
@@ -803,18 +810,39 @@ mod tests {
         );
     }
 
+    /// The levels of one skill, by their ids.
+    fn levels<const N: usize>(ids: [i32; N]) -> ClientSkillData {
+        ClientSkillData::from_rows(ids.map(|id| {
+            let mut columns = vec!["0".to_string(); 119];
+            columns[1] = id.to_string();
+            (id, test_row(columns))
+        }))
+    }
+
+    /// The levels of a skill are one buff to the board: it is the one the server
+    /// named last, by its instance and its skill.
+    #[test]
+    fn a_buff_is_the_level_cast_last() {
+        let mut app = app_holding(None);
+        app.insert_resource(levels([5, 6]));
+        let casts = [(5, 100), (6, 101)].map(|(ref_skill_id, buff_instance_id)| ActiveBuff {
+            ref_skill_id,
+            buff_instance_id,
+        });
+        let holder = (ActiveBuffs::default(), RemoteBuffs(casts.to_vec()));
+        let holder = app.world_mut().spawn(holder).id();
+        app.update();
+        let buffs = app.world().get::<ActiveBuffs>(holder).unwrap().0.iter();
+        let known: Vec<_> = buffs.map(|b| (b.instance_id, b.skill_id)).collect();
+        assert_eq!(known, [(Some(101), Some(6))]);
+    }
+
     /// Who comes into view with a buff running loses it by the instance its
     /// spawn record named.
     #[test]
     fn a_buff_of_the_spawn_record_ends_by_its_instance() {
-        let mut columns = vec!["0"; 119];
-        columns[1] = "5";
-        let table = sro_textdata::Table::<SkillDataRow>::parse(&columns.join("\t")).unwrap();
         let mut app = app_holding(None);
-        app.insert_resource(ClientSkillData::from_rows([(
-            5,
-            table.into_rows().remove(0),
-        )]));
+        app.insert_resource(levels([5]));
         let buff = ActiveBuff {
             ref_skill_id: 5,
             buff_instance_id: CAPTURED_INSTANCE,
