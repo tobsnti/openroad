@@ -41,7 +41,7 @@ use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 // --- Layout constants (resinfo/ifgrantmagicattributewnd.txt, window units) --
 
@@ -191,7 +191,6 @@ pub fn sync_grant_window(
     state: Res<GrantState>,
     existing: Query<(Entity, &Node), With<GrantWindowRoot>>,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
     tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
@@ -199,6 +198,7 @@ pub fn sync_grant_window(
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     let names = &tables.text_names;
     if !state.is_changed() {
         return;

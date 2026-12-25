@@ -34,7 +34,7 @@ use crate::plugins::net::inventory::{stack_count, Inventory, AMMO_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_INVENTORY;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{item_name, ClientItemData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{item_name, ClientUiStrings, Tables};
 use crate::util::commands_ext::CommandsExt;
 
 #[derive(Resource, Default)]
@@ -261,13 +261,13 @@ pub fn on_item_consumed(
 pub fn on_inventory_operation_response(
     mut reader: MessageReader<InventoryOperationResponse>,
     mut inventories: Query<&mut Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
     tables: Res<Tables>,
     ui: Res<ClientUiStrings>,
     mut state: ResMut<InventoryState>,
     mut refusals: MessageWriter<Refusal>,
     mut log: ResMut<SystemMessageLog>,
 ) {
+    let item_data = &tables.item_data;
     let names = &tables.text_names;
     for msg in reader.read() {
         match (&msg.operation, msg.error) {
@@ -522,11 +522,11 @@ pub fn on_entity_equip(
     children: Query<&Children>,
     wrappers: Query<(), With<SkeletonBinding>>,
     pending: Query<(Entity, &PendingItemAttachment, &ChildOf)>,
-    item_data: Res<ClientItemData>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     let rare_effects = &tables.rare_effects;
     for msg in reader.read() {
         // 0x3038 is broadcast for everyone in range; resolve the local
@@ -639,12 +639,13 @@ pub fn on_entity_unequip(
     children: Query<&Children>,
     wrappers: Query<(), With<SkeletonBinding>>,
     pending: Query<(Entity, &PendingItemAttachment, &ChildOf)>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     pending_shines: Query<(Entity, &PendingWeaponShine)>,
     pending_auras: Query<(Entity, &PendingRareAura)>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     for msg in reader.read() {
         // broadcast like 0x3038: local player or a nearby remote player
         let local = player
@@ -727,6 +728,7 @@ mod test {
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::textdata::items_named;
+    use crate::plugins::textdata::ClientItemData;
     use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
     use bevy::input::ButtonState;
     use bytes::Bytes;
@@ -765,8 +767,10 @@ mod test {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<SroResource>()
-            .insert_resource(ClientItemData::from_data(items))
-            .init_resource::<crate::plugins::textdata::Tables>()
+            .insert_resource(crate::plugins::textdata::Tables {
+                item_data: ClientItemData::from_data(items),
+                ..Default::default()
+            })
             .add_message::<EntityEquip>()
             .add_systems(Update, on_entity_equip);
         let other = app
@@ -981,8 +985,7 @@ mod test {
     /// An empty bag and 100 gold, kept up to date by 0x304E and 0xB034.
     fn bag_app() -> App {
         let mut app = App::new();
-        app.init_resource::<ClientItemData>()
-            .init_resource::<crate::plugins::textdata::Tables>()
+        app.init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<ClientUiStrings>()
             .init_resource::<InventoryState>()
             .init_resource::<SystemMessageLog>()
@@ -1057,11 +1060,11 @@ mod test {
             let operation = InventoryOperationResult::pickup(&item, &items);
             pick_up(&mut app, operation.expect("the data fits the class"));
         }
-        app.insert_resource(items)
-            .insert_resource(crate::plugins::textdata::Tables {
-                text_names: names,
-                ..Default::default()
-            });
+        app.insert_resource(crate::plugins::textdata::Tables {
+            item_data: items,
+            text_names: names,
+            ..Default::default()
+        });
         app.update();
 
         assert_eq!(

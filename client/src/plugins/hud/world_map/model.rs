@@ -25,9 +25,7 @@ use crate::plugins::net::quest::{QuestMarkTarget, QuestMarks};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_WORLD_MAP;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{
-    authored_npc_name, ClientCharacterData, ClientTextNames, ClientWorldMap, Tables,
-};
+use crate::plugins::textdata::{authored_npc_name, ClientTextNames, ClientWorldMap, Tables};
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::game_scene::server_position_to_sro;
 use crate::util::region::RegionIdExt;
@@ -235,9 +233,9 @@ pub fn sync_quest_markers(
     index: Option<Res<NetworkEntities>>,
     named: Query<&DisplayName>,
     tables: Res<Tables>,
-    characters: Res<ClientCharacterData>,
     mut markers: ResMut<MapMarkers>,
 ) {
+    let characters = &tables.character_data;
     let text_names = &tables.text_names;
     let positions = &tables.npc_pos;
     let Some(marks) = marks else {
@@ -342,7 +340,7 @@ pub fn static_location_markers(
 pub fn publish_static_location_markers(tables: Res<Tables>, mut markers: ResMut<MapMarkers>) {
     let names = &tables.text_names;
     let teleport = &tables.teleport;
-    if !tables.is_changed() && !tables.is_changed() {
+    if !tables.is_changed() {
         return;
     }
     let Some(table) = teleport.table() else {
@@ -434,6 +432,7 @@ mod test {
     use crate::plugins::net::entities::NetworkId;
     use crate::plugins::net::party::tests::{core, party_data};
     use crate::plugins::net::quest::{on_quest_mark_add, on_quest_mark_remove};
+    use crate::plugins::textdata::ClientCharacterData;
     use crate::plugins::textdata::ClientNpcPos;
     use packets::agent::quest::{QuestMarkAdd, QuestMarkRemove, QUEST_MARK_NEW};
     use std::collections::HashMap;
@@ -589,7 +588,6 @@ mod test {
             .init_resource::<MapMarkers>()
             .init_resource::<NetworkEntities>()
             .init_resource::<Tables>()
-            .init_resource::<ClientCharacterData>()
             .add_systems(
                 Update,
                 (on_quest_mark_add, on_quest_mark_remove, sync_quest_markers).chain(),
@@ -676,9 +674,9 @@ mod test {
                     .into_iter()
                     .collect(),
                 )),
+                character_data: char_data_for_chain(),
                 ..Default::default()
             })
-            .insert_resource(char_data_for_chain())
             .add_systems(Update, sync_quest_markers);
 
         // mark 1's target is spawned and the server called it something else

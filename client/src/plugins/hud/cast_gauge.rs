@@ -92,7 +92,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::underbar::cast::UseItemRequest;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::ClientItemData;
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// `GDR_DELAY_GAUGE_BOARD` `Rect="416,606,192,112"` on the vanilla 1024x768
@@ -325,9 +325,10 @@ impl Plugin for CastGaugePlugin {
 /// time in its row arms nothing, and the bar falls back to the config value.
 fn arm_cast_duration(
     mut requests: MessageReader<UseItemRequest>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     mut gauge: ResMut<CastGauge>,
 ) {
+    let item_data = &tables.item_data;
     for request in requests.read() {
         gauge.pending_seconds = item_cast_seconds(item_data.get(&(request.ref_id as i32)));
     }

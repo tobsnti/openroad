@@ -19,7 +19,7 @@ use crate::plugins::hud::system_message::model::{format_template, SystemMessageL
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientLevelData, ClientUiStrings, Tables};
 
 /// Number of quickslot pages and visible slots per page. Vanilla has 4 pages:
 /// `ifunderbar.txt`'s `TMPQS_1..40` occupy exactly 10 distinct rects
@@ -182,10 +182,10 @@ pub fn seed_quickslots_from_character_info(
     players: Query<&CharacterInfo, With<Player>>,
     added: Query<(), (With<Player>, Added<CharacterInfo>)>,
     tables: Res<Tables>,
-    item_data: Res<ClientItemData>,
     mut quickslots: ResMut<QuickSlots>,
     mut seeded: Local<bool>,
 ) {
+    let item_data = &tables.item_data;
     let skill_data = &tables.skill_data;
     if !added.is_empty() {
         // a (re)join invalidates everything, including manual assignments

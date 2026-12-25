@@ -31,7 +31,7 @@ use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_wid
 use crate::plugins::hud::player_mini_info::PlayerMiniInfoRoot;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
-use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 // --- Layout constants -------------------------------------------------------
 
@@ -194,7 +194,7 @@ pub fn refresh_pet_mini_info(
     list: Res<ActiveCosList>,
     index: Res<NetworkEntities>,
     vitals: Query<&EntityVitals>,
-    char_data: Res<ClientCharacterData>,
+    tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     mut roots: Query<&mut Visibility, With<PetMiniInfoRoot>>,
     mut names: Query<&mut Text, (With<PetMiniInfoName>, Without<PetMiniInfoLevel>)>,
@@ -202,6 +202,7 @@ pub fn refresh_pet_mini_info(
     mut hgp_fills: Query<&mut Node, (With<PetMiniInfoHgpFill>, Without<PetMiniInfoHpFill>)>,
     mut hp_fills: Query<&mut Node, (With<PetMiniInfoHpFill>, Without<PetMiniInfoHgpFill>)>,
 ) {
+    let char_data = &tables.character_data;
     let summoned = cos.active_pet();
     let track = GAUGE_SIZE.0 * hud_scale();
 

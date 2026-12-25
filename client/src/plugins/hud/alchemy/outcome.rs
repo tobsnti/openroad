@@ -37,7 +37,7 @@ use crate::plugins::hud::alchemy::model::AlchemyState;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
+use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 
 /// `textuisystem.txt:2151`. The single `%d` is filled with the value the string
 /// itself names — the endurability of the item that came back. The alternative
@@ -225,10 +225,11 @@ pub fn apply_fuse_response(
     mut stone: MessageReader<AlchemyStoneResponse>,
     mut state: ResMut<AlchemyState>,
     mut inventories: Query<&mut Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     mut history: ResMut<ChatHistory>,
 ) {
+    let item_data = &tables.item_data;
     // The bag is a component on the player entity, not a resource; before the
     // world scene has one there is nothing to fuse into either.
     let Ok(mut inventory) = inventories.single_mut() else {

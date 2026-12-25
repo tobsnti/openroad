@@ -21,7 +21,7 @@ use packets::agent::ingame::NoticeUpdate;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::{DisplayName, NetworkEntities, NetworkId};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 use super::model::{
     format_restriction, ChatHistory, ChatLine, ChatLineKind, ChatState, CANT_CHATTING_FALLBACK,
@@ -306,12 +306,12 @@ const UNKNOWN_KILLER: &str = "???";
 /// recorded field widths, so they are logged and ignored.
 pub fn on_notice_update(
     mut reader: MessageReader<NoticeUpdate>,
-    char_data: Res<ClientCharacterData>,
     tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     mut history: ResMut<ChatHistory>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
+    let char_data = &tables.character_data;
     let names = &tables.text_names;
     for msg in reader.read() {
         let (ref_id, killer) = match msg {
@@ -568,8 +568,7 @@ mod tests {
     #[test]
     fn a_unique_monster_without_a_row_goes_by_its_number() {
         let mut app = App::new();
-        app.init_resource::<ClientCharacterData>()
-            .init_resource::<crate::plugins::textdata::Tables>()
+        app.init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<ClientUiStrings>()
             .init_resource::<ChatHistory>()
             .add_message::<NoticeUpdate>()

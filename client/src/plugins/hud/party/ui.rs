@@ -54,7 +54,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::DisplayName;
 use crate::plugins::net::party::{PartyAction, PartyCreateSetup, PartyRoster};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout (vanilla page space, used verbatim; see the module doc) ----------
@@ -782,11 +782,11 @@ pub fn compute_party_views(
     // schedule on a missing `Res` rather than skipping the system.
     pending: Option<Res<PartyCreateSetup>>,
     config: Res<ClientConfig>,
-    char_data: Res<ClientCharacterData>,
     tables: Res<Tables>,
     local: Query<&DisplayName, With<Player>>,
     mut views: ResMut<PartyRowViews>,
 ) {
+    let char_data = &tables.character_data;
     let mastery_data = &tables.mastery_data;
     let Some(roster) = roster else {
         views.rows.clear();

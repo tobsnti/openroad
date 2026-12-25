@@ -22,7 +22,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
-use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings};
+use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ButtonSound;
 use crate::plugins::ui_v2::widgets::{image_button, label};
 use crate::scenes::intro_v2::character_create::{
@@ -126,10 +126,11 @@ pub fn enter_region_select(
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
     ui_strings: Res<ClientUiStrings>,
-    char_data: Res<ClientCharacterData>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let char_data = &tables.character_data;
     commands.remove_resource::<super::character_create::EnteringCharacterCreate>();
 
     let Some(camera) = cam_query.iter().next() else {
@@ -337,7 +338,7 @@ fn spawn_plate(
 fn on_plate_clicked(
     activate: On<Activate>,
     plates: Query<&RegionPlate>,
-    char_data: Res<ClientCharacterData>,
+    tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
@@ -345,6 +346,7 @@ fn on_plate_clicked(
     mut next_state: ResMut<NextState<IntroV2State>>,
     mut commands: Commands,
 ) {
+    let char_data = &tables.character_data;
     let Ok(&RegionPlate(race)) = plates.get(activate.entity) else {
         return;
     };

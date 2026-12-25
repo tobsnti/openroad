@@ -46,7 +46,7 @@ use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// "At the moment guild member %s is using guild storage, so it cannot be
 /// opened." — the original formats exactly this key with the name the 0xB250
@@ -271,10 +271,11 @@ pub fn on_guild_storage_chunk(
 /// 0x3254 — the accumulated chunks are complete: parse the item section.
 pub fn on_guild_storage_end(
     mut reader: MessageReader<GuildStorageDataEnd>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     mut state: ResMut<GuildStorageState>,
     mut buffer: ResMut<GuildStorageDataBuffer>,
 ) {
+    let item_data = &tables.item_data;
     for _ in reader.read() {
         let raw = std::mem::take(&mut buffer.0);
         if raw.is_empty() {
@@ -398,7 +399,7 @@ mod tests {
             .add_message::<GuildStorageDataEnd>()
             .init_resource::<GuildStorageState>()
             .init_resource::<GuildStorageDataBuffer>()
-            .init_resource::<ClientItemData>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .add_systems(
                 Update,
                 (
@@ -458,8 +459,9 @@ pub fn on_guild_storage_operation(
     mut reader: MessageReader<InventoryOperationResponse>,
     mut state: ResMut<GuildStorageState>,
     mut inventories: Query<&mut Inventory, With<Player>>,
-    item_data: Res<crate::plugins::textdata::ClientItemData>,
+    tables: Res<Tables>,
 ) {
+    let item_data = &tables.item_data;
     for msg in reader.read() {
         let Some(operation) = &msg.operation else {
             continue;

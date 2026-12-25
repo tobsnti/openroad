@@ -40,7 +40,7 @@ use crate::plugins::hud::window_positions::PersistedWindow;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// `GDR_STORAGEROOM` (`ginterface.txt:569`, id 19), the vanilla outer window.
@@ -204,13 +204,14 @@ fn wire_slot(state: &StorageState, cell: usize) -> u8 {
 pub fn sync_storage_window(
     state: Res<StorageState>,
     existing: Query<(Entity, &Node), With<StorageWindowRoot>>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     if !state.is_changed() {
         return;
     }
@@ -585,12 +586,13 @@ fn on_storage_slot_press(
     cells: Query<&StorageSlotCell>,
     state: Res<StorageState>,
     inv_state: Res<InventoryState>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut carry: ResMut<StorageCarry>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     if press.button != PointerButton::Primary {
         return;
     }

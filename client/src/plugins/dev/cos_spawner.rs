@@ -71,8 +71,6 @@ fn cos_spawner_window(
     mut state: ResMut<CosSpawnerState>,
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    char_data: Option<Res<ClientCharacterData>>,
-    item_data: Option<Res<ClientItemData>>,
     tables: Option<Res<Tables>>,
     config: Option<Res<ClientConfig>>,
     mut list: ResMut<ActiveCosList>,
@@ -84,6 +82,8 @@ fn cos_spawner_window(
     mut cos_commands: MessageWriter<CosCommand>,
     mut item_uses: MessageWriter<UseItemRequest>,
 ) {
+    let item_data = tables.as_deref().map(|t| &t.item_data);
+    let char_data = tables.as_deref().map(|t| &t.character_data);
     let names = tables.as_deref().map(|t| &t.text_names);
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let Some(char_data) = char_data.as_deref() else {

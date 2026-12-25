@@ -34,7 +34,7 @@ use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStorage};
 use crate::plugins::net::entities::{DisplayName, NetworkId};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::ClientItemData;
+use crate::plugins::textdata::Tables;
 
 /// Storage pages are the vanilla 6x5 grid.
 pub const STORAGE_SLOTS_PER_PAGE: u8 = 30;
@@ -213,10 +213,11 @@ pub fn on_storage_chunk(
 /// 0x3048 — the accumulated chunks are complete: parse the item section.
 pub fn on_storage_end(
     mut reader: MessageReader<StorageDataEnd>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     mut state: ResMut<StorageState>,
     mut buffer: ResMut<StorageDataBuffer>,
 ) {
+    let item_data = &tables.item_data;
     for _ in reader.read() {
         let raw = std::mem::take(&mut buffer.0);
         if raw.is_empty() {
@@ -285,8 +286,9 @@ pub fn on_storage_response(
     mut inventories: Query<&mut Inventory, With<Player>>,
     // Needed by `apply_move`, which merges same-item stacks and has to read
     // `max_stack` to know where a stack tops out.
-    item_data: Res<crate::plugins::textdata::ClientItemData>,
+    tables: Res<Tables>,
 ) {
+    let item_data = &tables.item_data;
     for msg in reader.read() {
         let Some(operation) = &msg.operation else {
             // rejections drop the pending op (the raw error code is logged by

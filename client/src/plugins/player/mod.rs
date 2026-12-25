@@ -2498,7 +2498,7 @@ fn play_knockdowns(
     mut popups: MessageReader<DamagePopup>,
     mut pending: ResMut<PendingKnockdowns>,
     char_refs: Query<&crate::plugins::net::entities::CharacterRef>,
-    char_data: Res<crate::plugins::textdata::ClientCharacterData>,
+    tables: Res<Tables>,
     children_query: Query<&Children>,
     mut wrapper_query: CharacterWrapperQuery,
     mut libraries: Query<&mut crate::commands::AnimationLibrary>,
@@ -2508,6 +2508,7 @@ fn play_knockdowns(
     mut animation_clips: SharedClips,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
 ) {
+    let char_data = &tables.character_data;
     for popup in popups.read() {
         if popup.knockdown.is_some() {
             pending.0.push((popup.anchor, popup.delay.max(0.0)));

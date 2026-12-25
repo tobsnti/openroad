@@ -51,7 +51,7 @@ use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::scenes::SceneState;
 
 const DESCRIPTOR: &str = "media://res_ui/nifenchantwnd.2dt";
@@ -362,7 +362,7 @@ fn rebuild_enchant_window(
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     ui_strings: Res<ClientUiStrings>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     descriptors: Res<Assets<TwoDtAsset>>,
     handle: Option<Res<EnchantDescriptor>>,
     state: Res<EnchantState>,
@@ -370,6 +370,7 @@ fn rebuild_enchant_window(
     windows: Query<Entity, With<EnchantWindow>>,
     cameras: Query<Entity, With<Camera2d>>,
 ) {
+    let item_data = &tables.item_data;
     if !state.is_changed() && !descriptors.is_changed() {
         return;
     }

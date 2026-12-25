@@ -35,7 +35,7 @@ use crate::plugins::net::entities::{
     CharacterRef, DisplayName, EntityAilments, EntityVitals, MonsterRarity, RemoteEntity,
 };
 use crate::plugins::skills::status::ActiveBuffs;
-use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::label;
 
@@ -420,7 +420,7 @@ pub fn update_target_window(
     selected: Res<SelectedEntity>,
     assets: Option<Res<TargetWindowAssets>>,
     player_vitals: Res<PlayerVitals>,
-    char_data: Option<Res<ClientCharacterData>>,
+    tables: Option<Res<Tables>>,
     ui_strings: Res<ClientUiStrings>,
     targets: Query<(
         &DisplayName,
@@ -482,6 +482,7 @@ pub fn update_target_window(
     >,
     mut rarity_texts: Query<&mut Text, With<TwRarityText>>,
 ) {
+    let char_data = tables.as_deref().map(|t| &t.character_data);
     let Ok((mut root_node, mut frame, mut visibility)) = root.single_mut() else {
         return;
     };

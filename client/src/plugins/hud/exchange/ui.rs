@@ -54,7 +54,7 @@ use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::ui::format_thousands;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
+use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// `ginterface.txt:525` — `Rect="200,200,254,361"`, read as (x, y, w, h).
@@ -228,13 +228,14 @@ fn slot_rect(side: ExchangeSide, index: usize) -> (f32, f32, f32, f32) {
 pub fn sync_exchange_window(
     state: Res<ExchangeState>,
     existing: Query<(Entity, &Node), With<ExchangeWindowRoot>>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     if !state.is_changed() {
         return;
     }

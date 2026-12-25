@@ -37,7 +37,7 @@ use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::skills::cast::CastRequest;
 use crate::plugins::system_window::{spawn_system_window, SystemWindow};
-use crate::plugins::textdata::{ClientItemData, Tables};
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (resinfo/ifunderbar.txt, window space) ----------------
@@ -932,14 +932,9 @@ pub fn underbar_needs_refresh(
     quickslots: Res<QuickSlots>,
     progress: Res<PlayerProgress>,
     tables: Res<Tables>,
-    item_data: Res<ClientItemData>,
     fresh: Query<(), Added<UnderbarRoot>>,
 ) -> bool {
-    quickslots.is_changed()
-        || progress.is_changed()
-        || tables.is_changed()
-        || item_data.is_changed()
-        || !fresh.is_empty()
+    quickslots.is_changed() || progress.is_changed() || tables.is_changed() || !fresh.is_empty()
 }
 
 /// Push [`QuickSlots`] + [`PlayerProgress`] into the bar: slot icons, the
@@ -949,7 +944,6 @@ pub fn refresh_underbar(
     quickslots: Res<QuickSlots>,
     progress: Res<PlayerProgress>,
     tables: Res<Tables>,
-    item_data: Res<ClientItemData>,
     asset_server: Res<AssetServer>,
     cells: Query<(&UbSlotCell, &Children)>,
     special_cells: Query<&Children, With<UbSpecialSlotCell>>,
@@ -981,6 +975,7 @@ pub fn refresh_underbar(
         ),
     >,
 ) {
+    let item_data = &tables.item_data;
     let level_data = &tables.level_data;
     let skill_data = &tables.skill_data;
     let icon_of = |action: &SlotAction| match action {

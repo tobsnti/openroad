@@ -23,9 +23,7 @@ use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{
-    ClientCharacterData, ClientItemData, ClientItemIndex, ClientUiStrings,
-};
+use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
 use crate::plugins::world_origin::WorldOrigin;
@@ -855,11 +853,12 @@ fn slider_row_state(
 pub fn on_slider_step(
     activate: On<Activate>,
     steps: Query<&SliderStep>,
-    char_data: Res<ClientCharacterData>,
-    item_index: Res<ClientItemIndex>,
+    tables: Res<Tables>,
     mut focus: ResMut<CharCreateFocus>,
     mut selection: ResMut<CharCreateSelection>,
 ) {
+    let item_index = &tables.item_index;
+    let char_data = &tables.character_data;
     let Ok(SliderStep(row, step)) = steps.get(activate.entity) else {
         return;
     };
@@ -888,10 +887,11 @@ pub fn on_slider_step(
 /// Moves each thumb to its row's current index.
 pub fn update_slider_thumbs(
     selection: Res<CharCreateSelection>,
-    char_data: Res<ClientCharacterData>,
-    item_index: Res<ClientItemIndex>,
+    tables: Res<Tables>,
     mut thumbs: Query<(&SliderThumb, &mut Node)>,
 ) {
+    let item_index = &tables.item_index;
+    let char_data = &tables.character_data;
     for (thumb, mut node) in thumbs.iter_mut() {
         let (index, count) = slider_row_state(thumb.0, &selection, &char_data, &item_index);
         node.left = Val::Px(slider_thumb_left(index, count));
@@ -1275,15 +1275,16 @@ pub fn update_preview(
     selection: Res<CharCreateSelection>,
     view: Res<CharCreatePreviewView>,
     scene: Res<ActiveCharSelectSceneV2>,
-    char_data: Res<ClientCharacterData>,
-    item_data: Res<ClientItemData>,
-    item_index: Res<ClientItemIndex>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     origin: Res<WorldOrigin>,
     existing: Query<Entity, With<CharCreatePreview>>,
     mut feedback: Query<&mut Text, With<NameFeedback>>,
     mut commands: Commands,
 ) {
+    let item_index = &tables.item_index;
+    let item_data = &tables.item_data;
+    let char_data = &tables.character_data;
     // Resolve before despawning: an unresolvable selection (e.g. European on
     // a corpus without EU rows) keeps the previous preview on stage and
     // reports the gap in-UI instead of silently emptying the podium.
@@ -1368,14 +1369,15 @@ pub fn highlight_selection_buttons(
 pub fn update_explain_panel(
     selection: Res<CharCreateSelection>,
     focus: Res<CharCreateFocus>,
-    char_data: Res<ClientCharacterData>,
-    item_index: Res<ClientItemIndex>,
+    tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     mut texts: ParamSet<(
         Query<&mut Text, With<FigureStoryTitle>>,
         Query<&mut Text, With<FigureStoryText>>,
     )>,
 ) {
+    let item_index = &tables.item_index;
+    let char_data = &tables.character_data;
     // Two inputs, so the change check is in the body rather than a run
     // condition: either a new value or a new focused row re-reads the box.
     if !selection.is_changed() && !focus.is_changed() {
@@ -1603,8 +1605,7 @@ pub fn on_create_activate(
     _activate: On<Activate>,
     selection: Res<CharCreateSelection>,
     name_query: Query<&EditableText, With<NameInput>>,
-    char_data: Res<ClientCharacterData>,
-    item_index: Res<ClientItemIndex>,
+    tables: Res<Tables>,
     existing_modal: Query<(), With<CreateConfirmModal>>,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
@@ -1613,6 +1614,8 @@ pub fn on_create_activate(
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut commands: Commands,
 ) {
+    let item_index = &tables.item_index;
+    let char_data = &tables.character_data;
     if !existing_modal.is_empty() {
         return;
     }
@@ -1642,11 +1645,12 @@ pub fn on_create_confirm_activate(
     activate: On<Activate>,
     selection: Res<CharCreateSelection>,
     name_query: Query<&EditableText, With<NameInput>>,
-    char_data: Res<ClientCharacterData>,
-    item_index: Res<ClientItemIndex>,
+    tables: Res<Tables>,
     out: NetOut,
     mut commands: Commands,
 ) {
+    let item_index = &tables.item_index;
+    let char_data = &tables.character_data;
     let name = current_name(&name_query);
     let Some(refs) = resolve_starter(&selection, &char_data, &item_index) else {
         return;

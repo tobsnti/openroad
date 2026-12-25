@@ -43,7 +43,7 @@ use crate::plugins::hud::stall::ui::{StallSlot, STALL_SLOTS};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{item_name, ClientItemData, Tables};
+use crate::plugins::textdata::{item_name, Tables};
 
 /// Tell the player of a refused stall request. The original has no text for some
 /// codes; the log keeps every one.
@@ -144,12 +144,12 @@ pub fn rows_to_slots(
 /// `0x30B7` — a viewer entered or left, or a purchase went through.
 pub fn on_stall_entity_action(
     mut reader: MessageReader<StallEntityAction>,
-    item_data: Res<ClientItemData>,
     tables: Res<Tables>,
     own: Query<&NetworkId, With<Player>>,
     mut state: ResMut<StallState>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
+    let item_data = &tables.item_data;
     let names = &tables.text_names;
     let own_unique_id = own.iter().next().map(|id| id.0);
     for action in reader.read() {
@@ -255,12 +255,13 @@ pub fn on_stall_slot_press(
     state: Res<StallState>,
     out: NetOut,
     inv_state: Res<InventoryState>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut carry: ResMut<StallCarry>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     if press.button != PointerButton::Primary {
         return;
     }

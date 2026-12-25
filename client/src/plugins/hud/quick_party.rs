@@ -62,7 +62,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{DisplayName, EntityVitals, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout (vanilla screen/row space) --------------------------------------
@@ -389,11 +389,12 @@ pub fn cleanup_quick_party_board(
 pub fn compute_quick_party_views(
     roster: Option<Res<PartyRoster>>,
     config: Res<ClientConfig>,
-    char_data: Res<ClientCharacterData>,
+    tables: Res<Tables>,
     local: Query<&DisplayName, With<Player>>,
     nearby: Query<(&DisplayName, Option<&EntityVitals>), (With<RemoteEntity>, Without<Player>)>,
     mut views: ResMut<QuickPartyViews>,
 ) {
+    let char_data = &tables.character_data;
     let Some(roster) = roster else {
         views.0.clear();
         return;

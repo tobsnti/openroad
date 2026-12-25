@@ -38,7 +38,7 @@ use crate::plugins::hud::modal_dialog::{
 };
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{ClientItemData, ClientItemIndex, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// Root rect `568,293,379,250` — only the size is ours to use, since the
 /// dialog is centred on the scrim rather than placed at the authored origin
@@ -123,8 +123,6 @@ pub fn sync_quest_reward_confirm(
     confirm: Res<QuestRewardConfirmState>,
     picker: Res<QuestRewardState>,
     tables: Res<Tables>,
-    item_index: Res<ClientItemIndex>,
-    item_data: Res<ClientItemData>,
     ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -132,6 +130,8 @@ pub fn sync_quest_reward_confirm(
     open: Query<Entity, With<QuestRewardConfirmDialog>>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
+    let item_index = &tables.item_index;
     let rewards = &tables.quest_rewards;
     if !confirm.is_changed() && !picker.is_changed() {
         return;

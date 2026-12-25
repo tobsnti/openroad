@@ -28,7 +28,7 @@ use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId};
 use crate::plugins::net::inventory::{max_durability, set_stack, Inventory};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientItemData, Tables};
+use crate::plugins::textdata::{ClientItemData, Tables};
 
 #[derive(Resource, Default)]
 pub struct StoreState {
@@ -215,11 +215,11 @@ pub fn clear_repair_mode_with_store(
 pub fn open_store(
     mut requests: MessageReader<OpenStore>,
     npcs: Query<(&CharacterRef, &NetworkId, Option<&DisplayName>)>,
-    char_data: Res<ClientCharacterData>,
     tables: Res<Tables>,
     mut state: ResMut<StoreState>,
     mut inventory: ResMut<crate::plugins::hud::inventory::model::InventoryState>,
 ) {
+    let char_data = &tables.character_data;
     let shops = &tables.shops;
     for OpenStore { npc } in requests.read() {
         let Ok((char_ref, network_id, display_name)) = npcs.get(*npc) else {
@@ -270,8 +270,9 @@ pub fn on_store_response(
     mut pending: ResMut<PendingStoreOp>,
     mut store: ResMut<StoreState>,
     mut inventories: Query<&mut Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
 ) {
+    let item_data = &tables.item_data;
     for msg in reader.read() {
         let Some(operation) = &msg.operation else {
             // rejections drop the pending op (the error itself is logged by
@@ -451,7 +452,10 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<StoreState>()
             .init_resource::<PendingStoreOp>()
-            .insert_resource(item_data())
+            .insert_resource(crate::plugins::textdata::Tables {
+                item_data: item_data(),
+                ..Default::default()
+            })
             .add_message::<InventoryOperationResponse>()
             .add_systems(Update, on_store_response);
         let mut slots = vec![None; 13];

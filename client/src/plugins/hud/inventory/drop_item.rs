@@ -39,7 +39,7 @@ use crate::plugins::hud::modal_dialog::{
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 use super::model::InventoryState;
 
@@ -159,12 +159,12 @@ pub fn on_ground_drop_release(
     mut releases: MessageReader<DroppedOnNothing>,
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
     tables: Res<Tables>,
     ghosts: Query<Entity, With<super::ui::DragGhost>>,
     mut confirm: ResMut<DropConfirm>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     let names = &tables.text_names;
     // One question at a time; the scrim swallows clicks anyway, but the
     // message could still be queued from the frame the dialog went up.
@@ -422,10 +422,12 @@ mod test {
                 drag: carry,
                 ..default()
             })
-            .insert_resource(crate::plugins::textdata::ClientItemData::from_data(
-                ItemData(HashMap::new()),
-            ))
-            .init_resource::<crate::plugins::textdata::Tables>()
+            .insert_resource(crate::plugins::textdata::Tables {
+                item_data: crate::plugins::textdata::ClientItemData::from_data(ItemData(
+                    HashMap::new(),
+                )),
+                ..Default::default()
+            })
             .init_resource::<DropConfirm>()
             .add_systems(Update, on_ground_drop_release);
         app.world_mut().spawn((

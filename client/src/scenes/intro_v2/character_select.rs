@@ -27,9 +27,7 @@ use crate::plugins::dynamic_resource_loader::{
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{
-    ClientCharacterData, ClientItemData, ClientLevelData, ClientUiStrings, Tables,
-};
+use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 use crate::plugins::ui_v2::widgets::{image_button, label};
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
@@ -379,14 +377,15 @@ pub fn start_camera_animation(
 /// old `on_char_selection_action_response`.
 pub fn on_char_selection_action_response(
     char_select_scene: Res<ActiveCharSelectSceneV2>,
-    char_data: Res<ClientCharacterData>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut reader: MessageReader<CharacterSelectionActionResponse>,
     mut commands: Commands,
     origin: Res<WorldOrigin>,
     existing_characters: Query<Entity, With<SelectableCharacterV2>>,
 ) {
+    let item_data = &tables.item_data;
+    let char_data = &tables.character_data;
     for res in reader.read() {
         if let Some(err) = res.error_code {
             error!("[CharacterSelectionAction] Error : {}", err);

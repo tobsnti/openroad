@@ -1,12 +1,8 @@
 use bevy::asset::io::Reader;
 use bevy::asset::{Asset, AssetLoader, LoadContext};
-use bevy::log::warn;
 use bevy::prelude::TypePath;
-use std::collections::HashMap;
 use thiserror::Error;
 
-use crate::assets::textdata::characterdata::CharacterData;
-use crate::assets::textdata::itemdata::ItemData;
 use crate::assets::textdata::uisystem::UiSystemText;
 
 pub use sro_textdata::actionwnddata;
@@ -73,8 +69,6 @@ async fn read_sibling(
 
 #[derive(Asset, TypePath, Debug, Clone)]
 pub enum Textdata {
-    CharacterData(CharacterData),
-    ItemData(ItemData),
     UiSystem(UiSystemText),
 }
 
@@ -107,10 +101,7 @@ impl AssetLoader for TextdataLoader {
             .to_str()
             .unwrap()
             .to_string();
-        if !file_stem.starts_with("characterdata")
-            && !file_stem.starts_with("itemdata")
-            && !file_stem.starts_with("textuisystem")
-        {
+        if !file_stem.starts_with("textuisystem") {
             return Err(TextdataError::UnknownTextdata(format!(
                 "{}",
                 load_context.path().path().display()
@@ -125,80 +116,8 @@ impl AssetLoader for TextdataLoader {
         // Shared decoder: BOM-sniff UTF-16 with CP949 fallback (EP-09.1).
         let content = decode::decode_textdata(&buf);
 
-        if file_stem.starts_with("characterdata") {
-            if file_stem.ends_with("characterdata") {
-                // master file listing the actual data files
-                let files = content
-                    .lines()
-                    .map(|l| l.to_lowercase())
-                    .collect::<Vec<_>>();
-
-                let mut data = HashMap::new();
-                for file in files {
-                    let loaded = match load_context
-                        .load_builder()
-                        .load_untyped_value(format!(
-                            "media://server_dep/silkroad/textdata/{}",
-                            file
-                        ))
-                        .await
-                    {
-                        Ok(loaded) => loaded,
-                        Err(e) => {
-                            warn!("characterdata: shard {file} missing or unreadable ({e}); skipping — entries from this file will be absent");
-                            continue;
-                        }
-                    };
-                    let Some(Textdata::CharacterData(char_data)) = loaded.take::<Textdata>() else {
-                        warn!("characterdata: shard {file} did not decode as character data; skipping");
-                        continue;
-                    };
-                    data.extend(char_data.0);
-                }
-                Ok(Textdata::CharacterData(CharacterData(data)))
-            } else {
-                Ok(Textdata::CharacterData(CharacterData::parse_shard(
-                    &content,
-                )?))
-            }
-        } else if file_stem.starts_with("textuisystem") {
-            // single file: UIIT_* UI strings
-            Ok(Textdata::UiSystem(UiSystemText::parse(&content)?))
-        } else {
-            if file_stem.ends_with("itemdata") {
-                // master file listing the actual data files
-                let files = content
-                    .lines()
-                    .map(|l| l.to_lowercase())
-                    .collect::<Vec<_>>();
-
-                let mut data = HashMap::new();
-                for file in files {
-                    let loaded = match load_context
-                        .load_builder()
-                        .load_untyped_value(format!(
-                            "media://server_dep/silkroad/textdata/{}",
-                            file
-                        ))
-                        .await
-                    {
-                        Ok(loaded) => loaded,
-                        Err(e) => {
-                            warn!("itemdata: shard {file} missing or unreadable ({e}); skipping — entries from this file will be absent");
-                            continue;
-                        }
-                    };
-                    let Some(Textdata::ItemData(item_data)) = loaded.take::<Textdata>() else {
-                        warn!("itemdata: shard {file} did not decode as item data; skipping");
-                        continue;
-                    };
-                    data.extend(item_data.0);
-                }
-                Ok(Textdata::ItemData(ItemData(data)))
-            } else {
-                Ok(Textdata::ItemData(ItemData::parse_shard(&content)?))
-            }
-        }
+        // single file: UIIT_* UI strings
+        Ok(Textdata::UiSystem(UiSystemText::parse(&content)?))
     }
 
     fn extensions(&self) -> &[&str] {

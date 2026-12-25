@@ -30,7 +30,7 @@ use packets::agent::pet::{
 
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientLevelData, Tables};
+use crate::plugins::textdata::{ClientCharacterData, ClientLevelData, Tables};
 
 /// HGP is stored per-10,000. Re-exported from `packets` rather than declared
 /// here: this used to be a second copy of the same 10,000 that the packet crate
@@ -143,10 +143,11 @@ pub fn cos_kind(char_data: &ClientCharacterData, ref_obj_id: u32) -> Option<CosK
 /// Apply `0x30C8`: a COS was summoned (or re-sent).
 pub fn on_pet_data(
     mut reader: MessageReader<PetData>,
-    char_data: Res<ClientCharacterData>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     mut state: ResMut<CosState>,
 ) {
+    let item_data = &tables.item_data;
+    let char_data = &tables.character_data;
     for msg in reader.read() {
         let Some(kind) = cos_kind(&char_data, msg.ref_obj_id) else {
             warn!(
@@ -303,9 +304,10 @@ pub fn on_pet_update(
 /// against the loaded itemdata, the same split `0x30C8`'s body uses.
 pub fn apply_cos_bag_refresh(
     mut reader: MessageReader<PetUpdate>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     mut state: ResMut<CosState>,
 ) {
+    let item_data = &tables.item_data;
     for msg in reader.read() {
         let PetUpdatePayload::Bag { slot_capacity, .. } = &msg.payload else {
             continue;
@@ -382,10 +384,11 @@ impl Cos {
 /// not ours to apply.
 pub fn apply_cos_bag_ops(
     mut reader: MessageReader<InventoryOperationResponse>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     mut state: ResMut<CosState>,
     mut inventories: Query<&mut Inventory, With<Player>>,
 ) {
+    let item_data = &tables.item_data;
     for msg in reader.read() {
         let Some(op) = msg.operation.as_ref() else {
             continue;

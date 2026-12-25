@@ -29,7 +29,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{Inventory, EQUIP_SLOT_COUNT};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientItemData};
+use crate::plugins::textdata::Tables;
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 
 /// Render-target resolution (2x the ~102x300 UI slot, aspect preserved).
@@ -92,11 +92,12 @@ pub fn maintain_paperdoll_clone(
     target: Option<Res<PaperDollTarget>>,
     players: Query<(&CharacterInfo, &Inventory, &Transform), With<Player>>,
     clones: Query<(Entity, &PaperDollClone)>,
-    char_data: Res<ClientCharacterData>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
+    let char_data = &tables.character_data;
     if target.is_none() {
         return;
     }

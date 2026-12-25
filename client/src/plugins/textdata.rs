@@ -55,7 +55,7 @@ pub struct TextdataPlugin;
 #[allow(dead_code)]
 struct TextdataHandles(Vec<Handle<Textdata>>);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientCharacterData(Option<CharacterData>);
 
 impl ClientCharacterData {
@@ -101,7 +101,7 @@ impl ClientCharacterData {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientItemData(Option<ItemData>);
 
 impl ClientItemData {
@@ -665,7 +665,7 @@ impl ClientShops {
 /// Itemdata codename → ref id, built once when the item table arrives (the
 /// shop chain references items by codename; scanning 40k rows per lookup
 /// would be silly).
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientItemIndex(std::collections::HashMap<String, i32>);
 
 impl ClientItemIndex {
@@ -687,7 +687,7 @@ impl ClientItemIndex {
 /// (`/loadmonster`, `/zoe2`), and without an index that is a linear scan of
 /// ~14k rows per lookup — which is what `ClientCharacterData::model_path`
 /// still does for its one-off resolve.
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientCharacterIndex(std::collections::HashMap<String, i32>);
 
 impl ClientCharacterIndex {
@@ -998,10 +998,14 @@ impl ClientZoneNames {
 #[derive(Resource, Default)]
 pub struct Tables {
     pub action_commands: ClientActionCommands,
+    pub character_data: ClientCharacterData,
+    pub character_index: ClientCharacterIndex,
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
     pub game_guide: ClientGameGuide,
+    pub item_data: ClientItemData,
+    pub item_index: ClientItemIndex,
     pub level_data: ClientLevelData,
     // Read by `alchemy_fusion_allowed` once the alchemy window asks it.
     #[allow(dead_code)]
@@ -1078,6 +1082,13 @@ impl Tables {
         let action_commands = table("actionwnddata", || {
             Ok(ActionWndData::parse(&textdata("actionwnddata.txt")?)?)
         });
+        let character_data = table("characterdata", || {
+            Ok(CharacterData(sharded(
+                &textdata,
+                "characterdata.txt",
+                |content| Ok(CharacterData::parse_shard(content)?.0),
+            )?))
+        });
         // The theme file and its item sibling are one table, as the original reads them.
         let collection_book = table("collectionbook", || {
             Ok(CollectionBookTable::parse(
@@ -1096,6 +1107,11 @@ impl Tables {
         });
         let guide_bodies = table("texthelp", || {
             Ok(UiSystemText::parse(&textdata("texthelp.txt")?)?)
+        });
+        let item_data = table("itemdata", || {
+            Ok(ItemData(sharded(&textdata, "itemdata.txt", |content| {
+                Ok(ItemData::parse_shard(content)?.0)
+            })?))
         });
         let level_data = table("leveldata", || {
             Ok(LevelData::parse(&textdata("leveldata.txt")?)?)
@@ -1212,9 +1228,26 @@ impl Tables {
                 &textdata("effectenvsnd.txt")?,
             )?)
         });
+        // Codename -> ref id, so a lookup by codename is no scan of the table.
+        let character_index = ClientCharacterIndex(
+            character_data
+                .iter()
+                .flat_map(|data| &data.0)
+                .map(|(id, row)| (row.code_name().clone(), *id))
+                .collect(),
+        );
+        let item_index = ClientItemIndex(
+            item_data
+                .iter()
+                .flat_map(|data| &data.0)
+                .map(|(id, row)| (row.code_name().clone(), *id))
+                .collect(),
+        );
 
         let tables = Tables {
             action_commands: ClientActionCommands(action_commands),
+            character_data: ClientCharacterData(character_data),
+            character_index,
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
@@ -1222,6 +1255,8 @@ impl Tables {
                 index: guide_index,
                 bodies: guide_bodies,
             },
+            item_data: ClientItemData(item_data),
+            item_index,
             level_data: ClientLevelData(level_data),
             magic_option_assign: ClientMagicOptionAssign(magic_option_assign),
             magic_options: ClientMagicOptions(magic_options),
@@ -1288,6 +1323,9 @@ impl Tables {
         }
         if let Some(magic_options) = &self.magic_options.0 {
             info!("loaded {} magic-option rows", magic_options.len());
+        }
+        if let Some(item_data) = &self.item_data.0 {
+            info!("loaded {} itemdata rows", item_data.len());
         }
         if let Some(table) = &self.mall_menu.0 {
             info!(
@@ -1399,22 +1437,14 @@ impl Plugin for TextdataPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TextdataHandles>()
             .init_resource::<Tables>()
-            .init_resource::<ClientCharacterData>()
-            .init_resource::<ClientItemData>()
             .init_resource::<ClientUiStrings>()
-            .init_resource::<ClientItemIndex>()
-            .init_resource::<ClientCharacterIndex>()
             .add_systems(OnEnter(SceneState::Loading), (load_tables, load_textdata))
             .add_systems(Update, add_resource_when_textdata_loaded);
     }
 }
 
 fn load_textdata(asset_server: Res<AssetServer>, mut commands: Commands) {
-    let handles = vec![
-        asset_server.load("media://server_dep/silkroad/textdata/characterdata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/itemdata.txt"),
-        asset_server.load("media://server_dep/silkroad/textdata/textuisystem.txt"),
-    ];
+    let handles = vec![asset_server.load("media://server_dep/silkroad/textdata/textuisystem.txt")];
     commands.insert_resource(TextdataHandles(handles));
 }
 
@@ -1437,25 +1467,6 @@ fn add_resource_when_textdata_loaded(
         if let Some(textdata) = textdata {
             info!("updated textdata");
             match textdata {
-                Textdata::CharacterData(char_data) => {
-                    let index = char_data
-                        .0
-                        .iter()
-                        .map(|(id, row)| (row.code_name().clone(), *id))
-                        .collect();
-                    commands.insert_resource(ClientCharacterIndex(index));
-                    commands.insert_resource(ClientCharacterData(Some(char_data)))
-                }
-                Textdata::ItemData(item_data) => {
-                    info!("loaded {} itemdata rows", item_data.len());
-                    let index = item_data
-                        .0
-                        .iter()
-                        .map(|(id, row)| (row.code_name().clone(), *id))
-                        .collect();
-                    commands.insert_resource(ClientItemIndex(index));
-                    commands.insert_resource(ClientItemData(Some(item_data)))
-                }
                 Textdata::UiSystem(strings) => {
                     info!("loaded {} UI strings", strings.0.len());
                     commands.insert_resource(ClientUiStrings(Some(strings)))

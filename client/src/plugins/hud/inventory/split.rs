@@ -54,7 +54,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// The open split prompt, or `None`. One at a time, like every other msgbox.
@@ -137,8 +137,8 @@ pub fn open_split_prompt(world: &mut World, slot: u8) -> bool {
     };
     let ref_id = item.ref_id;
     let name = world
-        .get_resource::<ClientItemData>()
-        .and_then(|data| data.get(&(ref_id as i32)))
+        .get_resource::<Tables>()
+        .and_then(|tables| tables.item_data.get(&(ref_id as i32)))
         .and_then(|row| row.name_key())
         .and_then(|key| {
             world
@@ -268,13 +268,14 @@ pub fn sync_split_modal(
     existing: Query<Entity, With<SplitModalRoot>>,
     ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut focus: ResMut<InputFocus>,
     mut amount: ResMut<SplitAmount>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     if !split.is_changed() {
         return;
     }
@@ -799,7 +800,7 @@ mod tests {
         .init_resource::<InputFocus>()
         .init_resource::<bevy::input_focus::InputFocusVisible>()
         .init_resource::<ClientUiStrings>()
-        .init_resource::<ClientItemData>()
+        .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<SplitAmount>()
         .insert_resource(FontAssets {
             one: Handle::default(),

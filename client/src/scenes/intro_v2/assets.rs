@@ -1,8 +1,6 @@
 use bevy::prelude::*;
 use bevy_asset_loader::prelude::AssetCollection;
 
-use crate::assets::textdata::Textdata;
-
 /// Assets for the intro v2 scene. Uses the same asset paths as the old
 /// intro's collection, so the underlying assets are shared via the
 /// asset server; only the collection resource is duplicated because the
@@ -64,10 +62,6 @@ pub struct IntroV2Assets {
     pub redbar_up: Handle<Image>,
     #[asset(path = "media://interface/outer/redbar_down_europe.ddj")]
     pub redbar_down: Handle<Image>,
-
-    // character_data
-    #[asset(path = "media://server_dep/silkroad/textdata/characterdata.txt")]
-    pub character_data: Handle<Textdata>,
 
     // Server List
     #[asset(path = "media://interface/outer/server_window.ddj")]

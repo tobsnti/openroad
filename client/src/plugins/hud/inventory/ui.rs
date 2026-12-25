@@ -48,9 +48,7 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{
-    ClientCharacterData, ClientItemData, ClientMagicOptions, ClientUiStrings, Tables,
-};
+use crate::plugins::textdata::{ClientItemData, ClientMagicOptions, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (resinfo window space, scaled by hud_scale()) -----
@@ -1285,13 +1283,13 @@ pub fn apply_avatar_view(
 pub fn inventory_needs_refresh(
     changed: Query<(), (With<Player>, Changed<Inventory>)>,
     state: Res<InventoryState>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     progress: Res<PlayerProgress>,
     fresh: Query<(), Added<InventoryRoot>>,
 ) -> bool {
     !changed.is_empty()
         || state.is_changed()
-        || item_data.is_changed()
+        || tables.is_changed()
         || progress.is_changed()
         || !fresh.is_empty()
 }
@@ -1332,7 +1330,7 @@ pub fn refresh_inventory(
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
     wearer: Wearer,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     grid_cells: Query<(&InventoryGridCell, &Children)>,
     equip_cells: Query<(&EquipSlotCell, &Children)>,
@@ -1355,6 +1353,7 @@ pub fn refresh_inventory(
     mut tab_labels: Query<(&InventoryTabLabel, &mut TextColor)>,
     mut gold: Query<&mut Text, (With<GoldText>, Without<SlotCount>)>,
 ) {
+    let item_data = &tables.item_data;
     let empty = Inventory::default();
     let inventory = inventories.single().unwrap_or(&empty);
 
@@ -1654,7 +1653,7 @@ fn armor_family(tid3: u32) -> Option<u8> {
 pub struct Wearer<'w, 's> {
     progress: Res<'w, PlayerProgress>,
     players: Query<'w, 's, &'static CharacterInfo, With<Player>>,
-    char_data: Res<'w, ClientCharacterData>,
+    tables: Res<'w, Tables>,
 }
 
 impl Wearer<'_, '_> {
@@ -1663,7 +1662,7 @@ impl Wearer<'_, '_> {
     pub(super) fn level_and_sex(&self) -> (u32, Option<&'static str>) {
         let info = self.players.single().ok();
         let stats = info.and_then(|info| info.stats.as_ref());
-        let row = stats.and_then(|stats| self.char_data.get(&(stats.ref_id as i32)));
+        let row = stats.and_then(|stats| self.tables.character_data.get(&(stats.ref_id as i32)));
         (self.progress.level as u32, row.and_then(|row| row.gender()))
     }
 }
@@ -1966,7 +1965,6 @@ pub fn on_slot_press(
     equip: Query<&EquipSlotCell>,
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     ghosts: Query<Entity, With<DragGhost>>,
@@ -1977,6 +1975,7 @@ pub fn on_slot_press(
     mut item_uses: MessageWriter<crate::plugins::hud::underbar::cast::UseItemRequest>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     let names = &tables.text_names;
     press.propagate(false);
     let Some(slot) = wire_slot_of(press.entity, &grid, &equip, &state) else {
@@ -2122,11 +2121,12 @@ pub fn on_slot_release(
     equip: Query<&EquipSlotCell>,
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     ghosts: Query<Entity, With<DragGhost>>,
     out: NetOut,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     release.propagate(false);
     if release.button != PointerButton::Primary {
         return;
@@ -2188,11 +2188,12 @@ pub fn on_equip_panel_press(
     press: On<PointerPress>,
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     ghosts: Query<Entity, With<DragGhost>>,
     out: NetOut,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     equip_panel_drop(
         press.button,
         &mut state,
@@ -2208,11 +2209,12 @@ pub fn on_equip_panel_release(
     release: On<PointerRelease>,
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     ghosts: Query<Entity, With<DragGhost>>,
     out: NetOut,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     equip_panel_drop(
         release.button,
         &mut state,

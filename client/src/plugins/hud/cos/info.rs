@@ -499,7 +499,6 @@ pub fn build_info_page(
 #[allow(clippy::type_complexity)]
 pub fn apply_cos_info(
     state: Res<CosState>,
-    char_data: Res<ClientCharacterData>,
     tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     list: Res<ActiveCosList>,
@@ -543,6 +542,7 @@ pub fn apply_cos_info(
         ),
     >,
 ) {
+    let char_data = &tables.character_data;
     let level_data = &tables.level_data;
     let cos = state.active_pet();
     // Live HP over the growth stage's own characterdata maximum, with the

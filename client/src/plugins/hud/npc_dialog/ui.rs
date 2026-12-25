@@ -34,7 +34,7 @@ use crate::plugins::hud::npc_dialog::model::{
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
-use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// Both of vanilla's frames, as authored. The `mframe_wnd_` shell
@@ -114,7 +114,6 @@ pub fn sync_dialog_window(
         Option<&CharacterRef>,
         Option<&NpcTalkOptions>,
     )>,
-    char_data: Res<ClientCharacterData>,
     tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
@@ -123,6 +122,7 @@ pub fn sync_dialog_window(
     primary_window: Query<&Window, With<PrimaryWindow>>,
     mut commands: Commands,
 ) {
+    let char_data = &tables.character_data;
     let teleport = &tables.teleport;
     let shops = &tables.shops;
     let speech = &tables.speech_text;

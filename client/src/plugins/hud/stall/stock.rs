@@ -192,13 +192,13 @@ pub fn stock_drop_on_stall(
     stall: Res<StallState>,
     stall_roots: Query<&Hovered, With<StallWindowRoot>>,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
     tables: Res<Tables>,
     ghosts: Query<Entity, With<crate::plugins::hud::inventory::ui::DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
     mut modal: ResMut<StockModal>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     let names = &tables.text_names;
     if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
         return;
@@ -283,13 +283,14 @@ pub fn sync_stock_modal(
     modal: Res<StockModal>,
     existing: Query<Entity, With<StockModalRoot>>,
     ui_strings: Res<ClientUiStrings>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut focus: ResMut<InputFocus>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     if !modal.is_changed() {
         return;
     }

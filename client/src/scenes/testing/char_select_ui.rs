@@ -10,7 +10,7 @@ use packets::agent::prelude::LobbyCharacter;
 
 use crate::assets::FontAssets;
 use crate::plugins::camera::{spawn_player_camera, DebugCamera, PlayerCamera};
-use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::scenes::intro_v2::assets::IntroV2Assets;
 use crate::scenes::intro_v2::character_select::spawn_lobby_character;
 use crate::scenes::intro_v2::{character_select, chrome, fade};
@@ -123,9 +123,10 @@ fn spawn_preview(
 /// only in a session against a server.
 fn spawn_preview_figure(
     asset_server: Res<AssetServer>,
-    char_data: Res<ClientCharacterData>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let char_data = &tables.character_data;
     let character = dummy_character();
     // 1907 is the first playable row in `characterdata_5000.txt`
     // (`char\china\chinaman_adventurer.bsr`); every shipped corpus has it.

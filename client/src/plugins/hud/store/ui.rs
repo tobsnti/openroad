@@ -48,9 +48,7 @@ use crate::plugins::hud::window_positions::PersistedWindow;
 use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{
-    ClientItemData, ClientItemIndex, ClientTextNames, ClientUiStrings, Tables,
-};
+use crate::plugins::textdata::{ClientItemData, ClientTextNames, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// The live `GDR_STORE` block: `ginterface.txt:590`, id 15,
@@ -360,8 +358,6 @@ fn buyback_strip(list: &[InventoryItem], item_data: &ClientItemData) -> Vec<(u8,
 pub fn sync_store_window(
     state: Res<StoreState>,
     existing: Query<(Entity, &Node), With<StoreWindowRoot>>,
-    item_data: Res<ClientItemData>,
-    item_index: Res<ClientItemIndex>,
     tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     inventories: Query<&Inventory, With<Player>>,
@@ -370,6 +366,8 @@ pub fn sync_store_window(
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let item_index = &tables.item_index;
+    let item_data = &tables.item_data;
     let names = &tables.text_names;
     let magic_options = &tables.magic_options;
     if !state.is_changed() {
@@ -777,12 +775,12 @@ fn on_repair_button(
     buttons: Query<&RepairButton>,
     state: Res<crate::plugins::hud::store::model::StoreState>,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
     tables: Res<Tables>,
     ui_strings: Res<ClientUiStrings>,
     mut repair_mode: ResMut<crate::plugins::hud::store::model::RepairMode>,
     mut confirm: ResMut<crate::plugins::hud::store::model::RepairConfirm>,
 ) {
+    let item_data = &tables.item_data;
     let magic_options = &tables.magic_options;
     use crate::plugins::hud::store::model::{repair_cost_estimate, RepairOp, RepairPrompt};
     let Ok(button) = buttons.get(activate.entity) else {
@@ -1073,9 +1071,10 @@ pub fn track_store_hover(
     sold: Query<(&BuybackSlot, &Hovered)>,
     carry: Res<StoreCarry>,
     inv_state: Res<InventoryState>,
-    item_index: Res<ClientItemIndex>,
+    tables: Res<Tables>,
     mut hover: ResMut<StoreHover>,
 ) {
+    let item_index = &tables.item_index;
     if carry.0.is_some() || inv_state.drag.is_some() {
         hover.set_if_neq(StoreHover::Nothing);
         return;
@@ -1101,14 +1100,14 @@ fn on_good_press(
     press: On<PointerPress>,
     cells: Query<&StoreSlotCell>,
     state: Res<StoreState>,
-    item_data: Res<ClientItemData>,
-    item_index: Res<ClientItemIndex>,
     tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut carry: ResMut<StoreCarry>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let item_index = &tables.item_index;
+    let item_data = &tables.item_data;
     let names = &tables.text_names;
     if press.button != PointerButton::Primary {
         return;
@@ -1261,13 +1260,13 @@ pub fn sell_drop_on_store(
     store: Res<StoreState>,
     store_roots: Query<&Hovered, With<StoreWindowRoot>>,
     inventories: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
     tables: Res<Tables>,
     ghosts: Query<Entity, With<crate::plugins::hud::inventory::ui::DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
     mut modal: ResMut<QuantityModal>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     let names = &tables.text_names;
     if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
         return;
@@ -1329,10 +1328,10 @@ fn on_buyback_slot(
     activate: On<Activate>,
     slots: Query<&BuybackSlot>,
     store: Res<StoreState>,
-    item_data: Res<ClientItemData>,
     tables: Res<Tables>,
     mut modal: ResMut<QuantityModal>,
 ) {
+    let item_data = &tables.item_data;
     let names = &tables.text_names;
     let (Ok(&BuybackSlot(index)), Some(session)) = (slots.get(activate.entity), &store.session)
     else {
@@ -1352,13 +1351,14 @@ pub fn sync_quantity_modal(
     existing: Query<Entity, With<ModalRoot>>,
     ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut focus: ResMut<InputFocus>,
     mut amount: ResMut<ModalAmount>,
     mut commands: Commands,
 ) {
+    let item_data = &tables.item_data;
     if !modal.is_changed() {
         return;
     }

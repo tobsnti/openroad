@@ -33,7 +33,7 @@ use packets::agent::exchange::{
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::ClientItemData;
+use crate::plugins::textdata::Tables;
 
 /// Slots per side. `ifexchange.txt` declares 12 per pane (ids 100-111 and
 /// 200-211); the 0x308C capacity-12 assumption in `docs/re/systems/exchange.md`
@@ -143,9 +143,10 @@ pub fn on_exchange_started(
 /// 0x308C — the partner's staged list, replaced wholesale.
 pub fn on_partner_items(
     mut reader: MessageReader<ExchangeItemsUpdate>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     mut state: ResMut<ExchangeState>,
 ) {
+    let item_data = &tables.item_data;
     for msg in reader.read() {
         let Some(session) = state.session.as_mut() else {
             warn!("exchange: 0x308C with no open trade — ignored");

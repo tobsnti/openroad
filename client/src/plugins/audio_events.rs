@@ -35,7 +35,7 @@ use crate::assets::textdata::effectsound::{EffectSound, SoundAddress};
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::{AudioOptions, GameOptions};
-use crate::plugins::textdata::{ClientEffectSounds, ClientItemData, Tables};
+use crate::plugins::textdata::{ClientEffectSounds, Tables};
 
 use packets::agent::prelude::{EntityEquip, EntityLevelUp, ItemRepairResponse};
 
@@ -394,12 +394,12 @@ fn play_equip_sound(
     mut reader: MessageReader<EntityEquip>,
     net: Res<NetworkEntities>,
     players: Query<(), With<Player>>,
-    items: Option<Res<ClientItemData>>,
     options: Res<GameOptions>,
     tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
+    let items = tables.as_deref().map(|t| &t.item_data);
     let sounds = tables.as_deref().map(|t| &t.effect_sounds);
     let (Some(sounds), Some(items)) = (sounds, items) else {
         reader.clear();

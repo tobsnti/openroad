@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use crate::assets::bsr::resource::SroResource;
 use crate::plugins::net::inventory::{Inventory, WEAPON_SLOT};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, Tables};
+use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
 pub mod book;
@@ -120,9 +120,10 @@ impl EquippedWeapon {
 /// and one map lookup, and it self-heals the moment the table lands.
 fn track_equipped_weapon(
     players: Query<&Inventory, With<Player>>,
-    item_data: Res<ClientItemData>,
+    tables: Res<Tables>,
     mut equipped: ResMut<EquippedWeapon>,
 ) {
+    let item_data = &tables.item_data;
     let Ok(inventory) = players.single() else {
         return;
     };
@@ -232,6 +233,7 @@ mod tests {
     use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
     use crate::plugins::combat::ATTACK_GAP_STOP;
     use crate::plugins::net::inventory::EQUIP_SLOT_COUNT;
+    use crate::plugins::textdata::ClientItemData;
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
     use std::collections::HashMap;
 
@@ -277,7 +279,10 @@ mod tests {
     fn app_wearing(inventory: Inventory, data: ClientItemData) -> App {
         let mut app = App::new();
         app.init_resource::<EquippedWeapon>()
-            .insert_resource(data)
+            .insert_resource(crate::plugins::textdata::Tables {
+                item_data: data,
+                ..Default::default()
+            })
             .add_systems(Update, track_equipped_weapon);
         app.world_mut().spawn((Player, inventory));
         app
@@ -372,7 +377,9 @@ mod tests {
             "nothing to resolve it against yet"
         );
 
-        app.insert_resource(item_data());
+        app.world_mut()
+            .resource_mut::<crate::plugins::textdata::Tables>()
+            .item_data = item_data();
         app.update();
 
         assert_eq!(
