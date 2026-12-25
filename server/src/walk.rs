@@ -17,6 +17,9 @@ pub struct Walk {
     pub to: Point,
     pub speed: f32,
     pub steps: u32,
+    /// It ends at a wall, before the place it was said to go to: who sees the
+    /// walker is told where it stands then.
+    pub wall: bool,
 }
 
 /// A point in world units: in world coordinates, or in those of a region

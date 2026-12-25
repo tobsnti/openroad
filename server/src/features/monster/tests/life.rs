@@ -3,24 +3,32 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
+use glam::Vec2;
 use packets::agent::party::PartySetup;
 
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{arena, MANGNYANG};
 use crate::features::testing::{character, empty_shard, found_party, row, shard, teleport};
+use crate::ground::Ground;
 use crate::nest::{Nest, Tactics};
+use crate::refdata::RefData;
 use crate::world::{SessionId, World};
 
 /// The steps from one monster of a nest to its next: its 8 to 12 s and up to a
 /// second more.
 const DELAY: RangeInclusive<u64> = 8 * 30 + 1..=13 * 30;
 
-/// A world with `n` nests of Mangnyangs, each as `tell` leaves it.
-fn nests(n: u32, tell: fn(&mut Nest)) -> World {
+/// `n` nests of Mangnyangs, each as `tell` leaves it.
+fn field(n: u32, tell: fn(&mut Nest)) -> RefData {
     let rows = (1..=n).map(|x| format!("1933\t25000\t{x}00.0\t0.0\t100.0\r\n"));
     let mut refdata = arena(&rows.collect::<String>());
     refdata.nests.iter_mut().for_each(tell);
-    empty_shard(refdata, |_| {}, vec![])
+    refdata
+}
+
+/// A world with the nests of [`field`].
+fn nests(n: u32, tell: fn(&mut Nest)) -> World {
+    empty_shard(field(n, tell), |_| {}, vec![])
 }
 
 pub(super) fn die(world: &mut World, uid: u32) {
@@ -64,6 +72,27 @@ fn a_nest_fills_up_one_by_one_and_so_replaces_its_dead() {
     for wait in [first - 150, second - first, third - second] {
         assert!(DELAY.contains(&wait), "{wait}");
     }
+}
+
+/// Nests next to a wall, on ground 40 units above their rows: every monster
+/// comes up in front of it and on the ground. A nest whose place fell behind it
+/// has no monster at first, but tries again long before the 8 s are over that
+/// it waits for another.
+#[test]
+fn no_monster_comes_up_behind_a_wall() {
+    let mut refdata = field(19, |nest| nest.spread = 50.0);
+    let wall = (Vec2::new(0.0, 110.0), Vec2::new(1920.0, 110.0));
+    refdata.ground = Ground::flat(25000, 40.0, vec![wall]);
+    let mut world = empty_shard(refdata, |_| {}, vec![]);
+    let first = world.monsters().count();
+    assert!((5..15).contains(&first), "{first}");
+    counts(&mut world, 7 * 30);
+    let up: Vec<(f32, f32)> = world
+        .monsters()
+        .map(|(_, monster)| (monster.position.y, monster.position.z))
+        .collect();
+    assert_eq!(up.len(), 19);
+    assert!(up.iter().all(|(y, z)| *y == 40.0 && *z < 110.0), "{up:?}");
 }
 
 /// Four nests of a hive that has one monster at most: it comes back, but not

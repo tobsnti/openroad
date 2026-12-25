@@ -1,0 +1,472 @@
+//! The ground that monsters walk on: the height of the land, the walls in it
+//! and what stands on it, from the user's `Data.pk2`. Which way is free is for
+//! `sro_nav` to say, by the rules the client walks by; this module reads the
+//! data and answers its questions.
+//!
+//! Of a region it keeps only what they are about, a third of the file. Where it
+//! has no region, as in a dungeon, the world is flat and has no walls.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+
+use glam::{Affine3A, Quat, Vec2, Vec3, Vec3A, Vec3Swizzles};
+use packets::region::{is_dungeon, region_id, sector};
+use sro_formats::bms::navmesh::BmsNavMesh;
+use sro_formats::bms::parse_bms;
+use sro_formats::bsr::parse_bsr;
+use sro_formats::cpd;
+use sro_formats::nvm::height_map::HeightMap;
+use sro_formats::nvm::map_object::MapObject;
+use sro_formats::nvm::{JMXVNVM, REGION_SIZE};
+use sro_formats::object_ifo::ObjectInfo;
+use sro_formats::pk2::{Archive, Pk2Key};
+use sro_formats::xz_buckets::XzBuckets;
+use sro_nav::{Location, NavMeshes, Step, Walk};
+use sro_textdata::decode::decode_textdata;
+
+use crate::sight;
+use crate::store::Position;
+use crate::walk::{in_world, Point};
+
+/// The tiles of a region, on both axes, and the side of one.
+const TILES: usize = 96;
+const TILE: f32 = REGION_SIZE / TILES as f32;
+/// The same of the planes of water and ice.
+const PLANES: usize = 6;
+const PLANE: f32 = REGION_SIZE / PLANES as f32;
+
+/// How long the pieces of a way are that are tried one by one. A mover changes
+/// from the land to a bridge only at the end of one. Of 39,330 calm steps of
+/// monsters, 870 end at a wall with these, and as many with pieces of 1.
+const PIECE: f32 = 10.0;
+
+/// How far from a wall ahead a way ends or stops: 3,553 of 6,250 halts of the
+/// vSRO server are so far from the edge of closed ground [V capture, peer vSRO].
+const GAP: f32 = 0.2;
+
+#[derive(Default)]
+pub struct Ground {
+    /// By region id.
+    regions: Vec<Option<Box<Region>>>,
+    objects: Vec<Object>,
+    /// The mesh of each object file that is in the world.
+    meshes: Vec<BmsNavMesh>,
+}
+
+struct Region {
+    heights: HeightMap,
+    /// The height of the ice on each plane, if there is any in the region.
+    ice: Option<[f32; PLANES * PLANES]>,
+    /// The tiles nobody may stand on: a bit for each x, by z.
+    closed: [u128; TILES],
+    walls: Walls,
+    /// The objects that reach into the region.
+    objects: Vec<u32>,
+}
+
+struct Walls {
+    lines: Vec<(Vec2, Vec2)>,
+    /// Which of them are near a place.
+    near: XzBuckets,
+}
+
+/// A building, a bridge or whatever else can be walked on or into.
+struct Object {
+    region: u16,
+    /// From the mesh to the region, as [`View`] sees it.
+    transform: Affine3A,
+    footprint: (Vec2, Vec2),
+    mesh: u32,
+}
+
+impl Ground {
+    /// The ground of `regions` and of those next to them, from the `Data.pk2` in
+    /// `folder` with the user's key.
+    pub fn read(folder: &Path, regions: impl Iterator<Item = u16>) -> Result<Ground, String> {
+        let key = Pk2Key::resolve().map_err(|e| e.to_string())?;
+        let archive = Archive::open(folder.join("Data.pk2"), &key);
+        let archive = archive.map_err(|e| format!("Data.pk2: {e:?}"))?;
+        let files = archive.read_file_bytes(Path::new("navmesh/object.ifo"));
+        let files = decode_textdata(&files.ok_or("navmesh/object.ifo is missing")?);
+        let files = files.lines().filter_map(ObjectInfo::parse);
+        let files: HashMap<u32, ObjectInfo> = files.map(|file| (file.id, file)).collect();
+
+        let mut ground = Ground::default();
+        ground.regions.resize_with(1 << 15, || None);
+        // Of each object file its mesh, and of each object its place in
+        // `ground.objects`: it is in the list of every region it reaches into.
+        let mut meshes = HashMap::<u32, Option<u32>>::new();
+        let mut placed = HashMap::<(u16, i16), Option<u32>>::new();
+        let land = regions.filter(|region| !is_dungeon(*region));
+        let wanted: BTreeSet<u16> = land.flat_map(|region| sight::within(region, 1)).collect();
+        for id in wanted {
+            let name = format!("navmesh/nv_{id:04x}.nvm");
+            let Some(bytes) = archive.read_file_bytes(Path::new(&name)) else {
+                continue;
+            };
+            let nvm = JMXVNVM::try_from(&bytes[..]).map_err(|e| format!("{name}: {e}"))?;
+            let mut region = Region::of(&nvm);
+            for object in nvm.object_list.0.iter().map(|listed| &listed.object) {
+                let file = object.asset_id as u32;
+                let known = placed.entry((object.region_id, object.local_uid));
+                let at = *known.or_insert_with(|| {
+                    let mesh = *meshes.entry(file).or_insert_with(|| {
+                        ground.meshes.push(mesh_of(&archive, files.get(&file)?)?);
+                        Some(ground.meshes.len() as u32 - 1)
+                    });
+                    let object = Object::of(object, id, mesh?, &ground.meshes);
+                    ground.objects.push(object);
+                    Some(ground.objects.len() as u32 - 1)
+                });
+                region.objects.extend(at);
+            }
+            ground.regions[usize::from(id)] = Some(Box::new(region));
+        }
+        Ok(ground)
+    }
+
+    /// How many regions there are, and how many objects in them.
+    pub fn size(&self) -> (usize, usize) {
+        (self.regions.iter().flatten().count(), self.objects.len())
+    }
+
+    fn region(&self, id: u16) -> Option<&Region> {
+        self.regions.get(usize::from(id))?.as_deref()
+    }
+
+    /// The height at which a straight way from `from` to `to` ends, or where it
+    /// stops before the first wall in it. Where no ground is known, as in a
+    /// dungeon, a way is free and flat.
+    pub(crate) fn way(&self, from: Position, to: Point) -> Result<f32, Point> {
+        let view = View::from(self, from.region);
+        let walk = Walk(&view);
+        let start = view.point(in_world(from));
+        let land = self.region(from.region);
+        let ground = land.and_then(|_| walk.ground(start.xz(), start.y, Location::Unresolved));
+        let Some((height, mut on)) = ground else {
+            return Ok(to.y);
+        };
+        let mut at = start.with_y(height);
+        // It does not end at a wall either: from the wall itself, the next way
+        // would be free to the other side.
+        let end = view.point(to).xz();
+        let way = end - start.xz();
+        let way = way + way.normalize_or_zero() * GAP;
+        let pieces = (way.length() / PIECE).ceil();
+        for piece in 1..=pieces as u32 {
+            let next = start.xz() + way * (piece as f32 / pieces);
+            match walk.step(at, next, on) {
+                Step::Moved { position, location } => (at, on) = (position, location),
+                Step::Blocked | Step::Unknown => {
+                    return Err(view.world(before_wall(&walk, at, next, on)));
+                }
+            }
+        }
+        let ground = walk.ground(end, at.y, on);
+        Ok(ground.map_or(at.y, |(height, _)| height))
+    }
+}
+
+impl Region {
+    fn of(nvm: &JMXVNVM) -> Region {
+        let middle = |at: usize, side: f32| (at as f32 + 0.5) * side;
+        let mut ice = [f32::NEG_INFINITY; PLANES * PLANES];
+        for (plane, ice) in ice.iter_mut().enumerate() {
+            let (x, z) = (plane % PLANES, plane / PLANES);
+            if nvm.is_ice_at(middle(x, PLANE), middle(z, PLANE)) {
+                *ice = nvm.plane_height_map.0[plane];
+            }
+        }
+        let mut closed = [0; TILES];
+        for (z, row) in closed.iter_mut().enumerate() {
+            for x in 0..TILES {
+                let (at_x, at_z) = (middle(x, TILE), middle(z, TILE));
+                let open = nvm.is_walkable_at(Vec2::new(at_x, at_z)) || nvm.is_ice_at(at_x, at_z);
+                *row |= u128::from(!open) << x;
+            }
+        }
+        let edges = &nvm.global_edge_list.0;
+        let global = edges.iter().map(|edge| (&edge.flag, edge.line));
+        let edges = &nvm.internal_edge_list.0;
+        let internal = edges.iter().map(|edge| (&edge.flag, edge.line));
+        let blocked = global.chain(internal).filter(|(flag, _)| flag.is_blocked());
+        Region {
+            heights: nvm.height_map.clone(),
+            ice: ice.iter().any(|height| height.is_finite()).then_some(ice),
+            closed,
+            walls: Walls::new(blocked.map(|(_, line)| line).collect()),
+            objects: Vec::new(),
+        }
+    }
+}
+
+impl Walls {
+    fn new(lines: Vec<(Vec2, Vec2)>) -> Walls {
+        let boxes = lines.iter().map(|(a, b)| (a.min(*b), a.max(*b)));
+        let near = XzBuckets::build(&boxes.collect::<Vec<_>>(), 4.0 * TILE, 64);
+        Walls { lines, near }
+    }
+}
+
+impl Object {
+    /// `object` as the file of region `listed` has it: its place there counts
+    /// from the corner of that region, whichever it belongs to.
+    fn of(object: &MapObject, listed: u16, mesh: u32, meshes: &[BmsNavMesh]) -> Object {
+        let at = object.local_position;
+        let transform = Affine3A::from_scale_rotation_translation(
+            Vec3::new(-1.0, 1.0, 1.0),
+            Quat::from_rotation_y(object.local_yaw),
+            Vec3::new(-at.x, at.y, at.z),
+        );
+        let (lo, hi) = meshes[mesh as usize].bounds;
+        let corners = [lo.x, hi.x].into_iter().flat_map(|x| {
+            let ys = [lo.y, hi.y].into_iter();
+            ys.flat_map(move |y| [lo.z, hi.z].map(|z| Vec3::new(x, y, z)))
+        });
+        let corners = corners.map(|corner| transform.transform_point3(corner).xz());
+        let (min, max) = corners.fold((Vec2::MAX, Vec2::MIN), |(min, max), corner| {
+            (min.min(corner), max.max(corner))
+        });
+        Object {
+            region: listed,
+            transform,
+            footprint: (min, max),
+            mesh,
+        }
+    }
+}
+
+/// Where a way stops that a wall crosses between `at` and `next`.
+fn before_wall(walk: &Walk<View>, at: Vec3, next: Vec2, on: Location<u32>) -> Vec3 {
+    let way = next - at.xz();
+    let (mut free, mut shut) = (0.0, way.length());
+    let step = |to: f32| match walk.step(at, at.xz() + way.normalize_or_zero() * to, on) {
+        Step::Moved { position, .. } => Some(position),
+        Step::Blocked | Step::Unknown => None,
+    };
+    while shut - free > GAP / 4.0 {
+        let half = (free + shut) / 2.0;
+        if step(half).is_some() {
+            free = half;
+        } else {
+            shut = half;
+        }
+    }
+    step((free - GAP).max(0.0)).unwrap_or(at)
+}
+
+/// The mesh that says where the object of `file` can be walked, if it has one.
+fn mesh_of(archive: &Archive, file: &ObjectInfo) -> Option<BmsNavMesh> {
+    let bytes = archive.read_file_bytes(&file.path)?;
+    let mesh = if file.is_compound() {
+        cpd::parse(&bytes).ok()?.collision_mesh
+    } else {
+        parse_bsr(&bytes).ok()?.collision_mesh.mesh_file
+    };
+    parse_bms(&archive.read_file_bytes(&mesh)?).ok()?.navmesh
+}
+
+/// The ground as `sro_nav` walks on it: from the corner of a region, and x runs
+/// against the world's. World coordinates themselves are too coarse for it, an
+/// `f32` near 490,000 has steps of 0.03.
+struct View<'a> {
+    ground: &'a Ground,
+    /// The sector of the region it is seen from.
+    home: (i32, i32),
+}
+
+impl View<'_> {
+    fn from(ground: &Ground, region: u16) -> View<'_> {
+        let (x, z) = sector(region);
+        let home = (i32::from(x), i32::from(z));
+        View { ground, home }
+    }
+
+    fn point(&self, world: Point) -> Vec3 {
+        let (x, z) = (self.home.0 as f32, self.home.1 as f32);
+        Vec3::new(
+            x * REGION_SIZE - world.x,
+            world.y,
+            world.z - z * REGION_SIZE,
+        )
+    }
+
+    fn world(&self, point: Vec3) -> Point {
+        let (x, z) = (self.home.0 as f32, self.home.1 as f32);
+        Point {
+            x: x * REGION_SIZE - point.x,
+            y: point.y,
+            z: z * REGION_SIZE + point.z,
+        }
+    }
+
+    fn corner(&self, region: u16) -> Vec3 {
+        let (x, z) = sector(region);
+        let (x, z) = (i32::from(x) - self.home.0, i32::from(z) - self.home.1);
+        Vec3::new(-x as f32, 0.0, z as f32) * REGION_SIZE
+    }
+
+    /// The region `x` and `z` regions away from home.
+    fn region(&self, x: i32, z: i32) -> Option<(Vec3, &Region)> {
+        let (x, z) = (self.home.0 + x, self.home.1 + z);
+        let id = region_id(u8::try_from(x).ok()?, u8::try_from(z).ok()?);
+        Some((self.corner(id), self.ground.region(id)?))
+    }
+}
+
+impl NavMeshes for View<'_> {
+    type Region = Region;
+    type Object = u32;
+
+    fn regions(&self, min: Vec2, max: Vec2) -> impl Iterator<Item = (Vec3, &Region)> {
+        let sectors = |from: f32, to: f32| {
+            let sector = |v: f32| (v / REGION_SIZE).floor() as i32;
+            sector(from)..=sector(to)
+        };
+        let (rows, columns) = (sectors(min.y, max.y), sectors(-max.x, -min.x));
+        rows.flat_map(move |z| columns.clone().filter_map(move |x| self.region(x, z)))
+    }
+
+    fn height(region: &Region, local: Vec2) -> f32 {
+        let land = region.heights.height_at(local.x, local.y);
+        let plane = |v: f32| ((v / PLANE) as usize).min(PLANES - 1);
+        let ice = region.ice.as_ref();
+        ice.map_or(land, |ice| {
+            land.max(ice[plane(local.y) * PLANES + plane(local.x)])
+        })
+    }
+
+    fn is_open(region: &Region, local: Vec2) -> bool {
+        let tile = |v: f32| ((v / TILE) as usize).min(TILES - 1);
+        region.closed[tile(local.y)] >> tile(local.x) & 1 == 0
+    }
+
+    fn walls(region: &Region, min: Vec2, max: Vec2) -> impl Iterator<Item = (Vec2, Vec2)> {
+        let near = region.walls.near.overlapping(min, max);
+        near.map(|wall| region.walls.lines[wall as usize])
+    }
+
+    fn objects(&self, min: Vec2, max: Vec2) -> impl Iterator<Item = u32> {
+        let listed = self
+            .regions(min, max)
+            .flat_map(|(_, region)| &region.objects);
+        listed.copied().filter(move |at| {
+            let object = &self.ground.objects[*at as usize];
+            let corner = self.corner(object.region).xz();
+            let (lo, hi) = (corner + object.footprint.0, corner + object.footprint.1);
+            lo.cmple(max).all() && hi.cmpge(min).all()
+        })
+    }
+
+    fn object(&self, object: u32) -> Option<(Affine3A, impl Iterator<Item = &BmsNavMesh>)> {
+        let object = &self.ground.objects[object as usize];
+        let mut transform = object.transform;
+        transform.translation += Vec3A::from(self.corner(object.region));
+        let mesh = &self.ground.meshes[object.mesh as usize];
+        Some((transform, std::iter::once(mesh)))
+    }
+}
+
+#[cfg(test)]
+impl Ground {
+    /// `region` alone, flat at `height`, with `walls` in its own coordinates.
+    pub(crate) fn flat(region: u16, height: f32, walls: Vec<(Vec2, Vec2)>) -> Ground {
+        let mut ground = Ground::default();
+        ground.regions.resize_with(1 << 15, || None);
+        ground.regions[usize::from(region)] = Some(Box::new(Region {
+            heights: HeightMap::flat(height),
+            ice: None,
+            closed: [0; TILES],
+            walls: Walls::new(walls),
+            objects: Vec::new(),
+        }));
+        ground
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::walk::in_region;
+
+    const REGION: u16 = 25000;
+
+    fn at(x: f32, z: f32) -> Position {
+        Position {
+            region: REGION,
+            x,
+            y: 0.0,
+            z,
+            heading: 0,
+        }
+    }
+
+    /// A region 40 units high with a wall along x = 500, up to z = 1000.
+    fn walled() -> Ground {
+        let wall = (Vec2::new(500.0, 0.0), Vec2::new(500.0, 1000.0));
+        Ground::flat(REGION, 40.0, vec![wall])
+    }
+
+    /// A way ends on the ground, but one through the wall stops just before it,
+    /// from either side. Past the end of the wall and beside it the way is free;
+    /// one of no length ends where it starts.
+    #[test]
+    fn a_way_stops_before_a_wall() {
+        let ground = walled();
+        let way = |from, to| ground.way(from, in_world(to));
+        assert_eq!(way(at(400.0, 1100.0), at(600.0, 1100.0)), Ok(40.0));
+        assert_eq!(way(at(400.0, 100.0), at(400.0, 900.0)), Ok(40.0));
+        assert_eq!(way(at(400.0, 900.0), at(400.0, 900.0)), Ok(40.0));
+        for (from, to) in [(400.0, 600.0), (600.0, 400.0)] {
+            let stop = way(at(from, 900.0), at(to, 900.0)).unwrap_err();
+            let short = (stop.x - in_world(at(500.0, 900.0)).x).abs();
+            assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{stop:?}");
+            assert_eq!(stop.y, 40.0);
+        }
+    }
+
+    /// The world ends where no region is known, but where there never was one,
+    /// as in a dungeon or without the user's archive, every way is free and
+    /// flat.
+    #[test]
+    fn a_way_ends_with_the_ground() {
+        let west = |x| Position {
+            region: REGION - 1,
+            ..at(x, 100.0)
+        };
+        let ground = walled();
+        let stop = ground.way(at(9.0, 100.0), in_world(west(1900.0)));
+        assert_eq!(in_region(stop.unwrap_err()).0, REGION);
+        assert_eq!(ground.way(west(1900.0), in_world(west(1800.0))), Ok(0.0));
+        let none = Ground::default();
+        let through = none.way(at(400.0, 900.0), in_world(at(600.0, 900.0)));
+        assert_eq!(through, Ok(0.0));
+    }
+
+    /// Where characters and Mangnyangs of the vSRO server stood on the stairs
+    /// and squares of Jangan [V capture, peer vSRO], 7 to 34 units above the
+    /// land.
+    #[test]
+    #[ignore = "needs SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
+    fn jangan_has_its_stairs_and_squares() {
+        let folder = std::env::var("SRO_PK2_PATH").unwrap();
+        let ground = Ground::read(Path::new(&folder), [REGION].into_iter()).unwrap();
+        for (region, x, y, z) in [
+            (25000, 1235.05, -23.490, 1363.43),
+            (25000, 1228.66, -25.763, 1361.58),
+            (25000, 1055.53, -32.609, 1023.96),
+            (25000, 990.20, -32.609, 757.18),
+            (25000, 915.22, 1.409, 317.78),
+            (24999, 1782.32, -0.292, 1403.23),
+        ] {
+            let there = Position {
+                region,
+                y,
+                ..at(x, z)
+            };
+            let height = ground.way(there, in_world(there));
+            let is_there = height.is_ok_and(|height| (height - y).abs() < 0.05);
+            assert!(is_there, "{there:?} {height:?}");
+        }
+    }
+}

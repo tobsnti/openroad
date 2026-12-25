@@ -26,6 +26,9 @@
 //!   file that is missing or changed ends the server, naming the file, and an
 //!   unlisted one is a warning; without a manifest the server starts with a
 //!   warning that the data are unchecked.
+//! - `SRO_PK2_PATH`: the folder of the user's `Data.pk2`, with the key in
+//!   `SRO_PK2_KEY` and `SRO_PK2_SALT` as for the client: the ground and the
+//!   walls of the regions with monsters. Unset, the monsters know neither.
 //! - `BENCH_GATEWAY`, `BENCH_AGENT`: where to listen; the bench's ports
 //!   127.0.0.1:4011 and 4012 unless set.
 //! - `BENCH_AGENT_ADVERTISE`: the agent address the gateway tells clients
@@ -55,6 +58,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
+use server::ground::Ground;
+use server::nest::Nest;
 use server::pg_store::{self, PgStore};
 use server::refdata::RefData;
 use server::runtime::{
@@ -116,6 +121,21 @@ fn check_manifest(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The ground of the regions with `nests`, from the user's archive if there is
+/// one.
+fn ground(nests: &[Nest]) -> Result<Ground, String> {
+    let Ok(folder) = var("SRO_PK2_PATH") else {
+        eprintln!("SRO_PK2_PATH is not set: the monsters know no ground and no walls");
+        return Ok(Ground::default());
+    };
+    let regions = nests.iter().map(|nest| nest.position.region);
+    let ground = Ground::read(Path::new(&folder), regions)
+        .map_err(|e| format!("SRO_PK2_PATH {folder}: {e}"))?;
+    let (regions, objects) = ground.size();
+    eprintln!("ground: {regions} regions with {objects} objects from {folder}/Data.pk2");
+    Ok(ground)
+}
+
 fn run() -> Result<(), String> {
     let path = var("BENCH_FIXTURE")?;
     let fixture = fs::read_to_string(&path).map_err(|e| format!("BENCH_FIXTURE {path}: {e}"))?;
@@ -129,6 +149,7 @@ fn run() -> Result<(), String> {
         let chosen = refdata.switches.choose_original(&ids);
         chosen.map_err(|e| format!("OPENROAD_ORIGINAL: {e}"))?;
     }
+    refdata.ground = ground(&refdata.nests)?;
     let start = start_position(&var("BENCH_START_POS")?)?;
     let store = store()?;
     add_accounts(&*store, &fixture, start, &refdata)?;

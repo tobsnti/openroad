@@ -3,6 +3,7 @@ mod life;
 mod recovery;
 mod seek;
 mod unique;
+mod walls;
 
 use std::collections::BTreeMap;
 

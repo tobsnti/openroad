@@ -7,15 +7,19 @@ use std::io::Cursor;
 #[derive(Clone)]
 #[allow(dead_code)]
 pub struct MapObject {
-    asset_id: i32,
-    local_position: Vec3,
+    /// Its number in `object.ifo`.
+    pub asset_id: i32,
+    /// Counted from the corner of the region whose file lists it.
+    pub local_position: Vec3,
     object_type: i16,
-    local_yaw: f32,
-    local_uid: i16,
+    pub local_yaw: f32,
+    /// Its number within `region_id`; the same object is listed by every
+    /// region it reaches into.
+    pub local_uid: i16,
     short_0: i16,
     is_big: bool,
     is_struct: bool,
-    region_id: u16, // rid
+    pub region_id: u16, // rid
 }
 
 #[derive(Default, Clone)]
