@@ -486,6 +486,8 @@ packets! {
     0xB025 => ChatResponse { s2c },
     0x3026 => ChatUpdate { s2c },
     0x302D => ChatRestriction { s2c },
+    0x730D => WhisperBlockRequest { c2s, rate: Rare },
+    0xB30D => WhisperBlockResponse { s2c },
 
     // Quest marks (see agent/quest.rs, docs/net-quest.md). The only two
     // opcodes of the quest family with evidence on this machine: both are

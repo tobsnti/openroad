@@ -2,15 +2,15 @@
 
 use bytes::Bytes;
 use packets::agent::character_data::{
-    parse_character_info, EquipmentData, InventoryItem, ItemTypeData, KnownSkill,
-    ParsedCharacterInfo, RentInfo, COS_STATE_NEVER_SUMMONED,
+    EquipmentData, InventoryItem, ItemTypeData, KnownSkill, RentInfo, COS_STATE_NEVER_SUMMONED,
 };
 use packets::agent::friend::FriendListInfo;
 use packets::agent::ingame::CharacterStatsUpdate;
 use packets::agent::prelude::LobbyItem;
 
 use crate::features::testing::{
-    character, choosing, empty_shard, frames, listed, loading, opcodes, unnumbered, wire,
+    character, choosing, empty_shard, frames, listed, loading, opcodes, own_record, unnumbered,
+    wire,
 };
 use crate::refdata::RefData;
 use crate::store::{Character, Item, BAG_START};
@@ -77,14 +77,6 @@ fn sent(refdata: RefData, hero: Character) -> (World, SessionId, Vec<(u16, Vec<u
     (world, s, sent)
 }
 
-/// The record (0x3013) in `sent` as the client reads it, whole.
-fn record(world: &World, sent: &[(u16, Vec<u8>)]) -> ParsedCharacterInfo {
-    let (_, body) = sent.iter().find(|f| f.0 == 0x3013).expect("a record");
-    let info = parse_character_info(body, None, world.refdata().items());
-    assert!(info.fully_parsed, "failed at {:?}", info.failed_stage);
-    info
-}
-
 /// The record parses as the client reads it, carries the stored level the
 /// lobby shows too, and nothing follows it until the client's 0x3012: a chat
 /// frame in that window crashes the original client. Then the character's
@@ -100,7 +92,7 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
         panic!("the session is joining");
     };
     assert_eq!(out[6].1[..4], uid.to_le_bytes());
-    let info = record(&world, &out);
+    let info = own_record(&world, &out);
     assert_eq!(info.spawn.map(|spawn| spawn.unique_id), Some(uid));
     assert_eq!(info.name.as_deref(), Some("Hero"));
     let levels = info.stats.map(|stats| (stats.level, stats.max_level));
@@ -155,7 +147,7 @@ fn a_character_wears_its_items_in_the_lobby_and_in_its_record() {
     let shown = (shown(&lobby.char_items), shown(&lobby.avatar_items));
     assert_eq!(shown, (vec![(ARMOUR, 0), (SWORD, 0)], vec![(FLAG, 0)]));
 
-    let info = record(&world, &out);
+    let info = own_record(&world, &out);
     let new = |slot, ref_id, durability| InventoryItem {
         slot,
         rent: RentInfo::default(),
@@ -187,7 +179,7 @@ fn a_character_carries_its_bag_in_its_record() {
         ..hero()
     };
     let (world, _, out) = sent(items(), carrying);
-    let held = record(&world, &out).inventory.expect("an inventory");
+    let held = own_record(&world, &out).inventory.expect("an inventory");
     assert_eq!((held.len(), held[0].ref_id), (2, SWORD));
     let stack = InventoryItem {
         slot: BAG_START,
@@ -250,7 +242,7 @@ fn every_class_of_item_goes_into_the_record() {
     };
     let (mut world, s, out) = sent(refdata, carrying.clone());
 
-    let info = record(&world, &out);
+    let info = own_record(&world, &out);
     let avatar = info.avatar_items.expect("the avatar's items").into_iter();
     assert_eq!(avatar.map(|item| item.ref_id).collect::<Vec<_>>(), [FLAG]);
     let mut inventory = info.inventory.expect("an inventory").into_iter();

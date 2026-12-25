@@ -21,6 +21,7 @@ mod tests;
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
+use packets::agent::character_data::PlayerExtras;
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
@@ -66,6 +67,7 @@ pub struct Registrar {
     /// By the channel's number on the wire.
     channels: BTreeMap<u8, Channel>,
     looks: Vec<Look>,
+    records: Vec<Box<Record>>,
     hunters: Option<Together>,
     sharers: Option<Together>,
     /// What becomes of a used item, by its TypeIDs.
@@ -81,6 +83,7 @@ type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
 type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
 type Look = fn(&World, u32, &mut SpawnedEntity);
+type Record = dyn Fn(&World, u32, &mut PlayerExtras) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 
 /// What a module has said of the use of an item ([`Registrar::item_use`]).
@@ -232,6 +235,21 @@ impl Registrar {
     /// the character already hears of a change from the module's packets.
     pub fn look(&mut self, look: fn(&World, uid: u32, &mut SpawnedEntity)) {
         self.looks.push(look);
+    }
+
+    /// Puts what the module keeps of a character into the record that its own
+    /// client is sent on the way into the world (0x3013), at the login and after
+    /// every teleport: `part` gives it for the character with this id in the
+    /// store, and `place` names the one field where it goes.
+    pub fn record<T: 'static>(
+        &mut self,
+        place: fn(&mut PlayerExtras) -> &mut T,
+        part: fn(&World, character: u32) -> T,
+    ) {
+        let put = move |world: &World, character: u32, extras: &mut PlayerExtras| {
+            *place(extras) = part(world, character);
+        };
+        self.records.push(Box::new(put));
     }
 
     /// Calls `hook` once, when the world has its NPCs and gate buildings and
@@ -558,6 +576,15 @@ impl World {
     pub(crate) fn complete_look(&self, uid: u32, shown: &mut SpawnedEntity) {
         for look in &self.registrar().looks {
             look(self, uid, shown);
+        }
+    }
+
+    /// Lets the modules put what they keep of the character with the id
+    /// `character` in the store into the record its own client is sent
+    /// ([`Registrar::record`]). For the way into the world.
+    pub(crate) fn complete_record(&self, character: u32, extras: &mut PlayerExtras) {
+        for put in &self.registrar().records {
+            put(self, character, extras);
         }
     }
 }

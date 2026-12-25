@@ -304,6 +304,8 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0xB025` | ChatResponse | S→C | wired | the refusals [F OpenVSRO, e404152d5]: 3 no character of that very name is in the game, `0x2007` an empty whisper, 5 no stall, `0x200A` no party, `0x200B` no guild, `0x200D` silenced (`0x302D`) |
 | `0x3026` | ChatUpdate | S→C | wired |  |
 | `0x302D` | ChatRestriction | S→C | wired | `{10}` in place of the `0xB025` for the fourth line within 4 s or the sixth within 10 s in the local channel; nothing more is heard there for these 10 s [F OpenVSRO, e404152d5]. In no capture |
+| `0x730D` | WhisperBlockRequest | C→S | wired | `1` and a name to hear no more whispers from that character, `2` to hear them again. The original client's `{1, "Testmate"}` is captured (2026-09-29) |
+| `0xB30D` | WhisperBlockResponse | S→C | wired | the action, then `0` and the name, or why not [F OpenVSRO, e404152d5]: 1 the name is on the list, 2 it is the character's own or, to unblock, not on the list, 3 the list is full (20 names), 4 anything else. The whole list comes in `0x3013` alone |
 
 ## Inventory & equipment
 
@@ -697,7 +699,6 @@ Major subsystems with **no** opcodes wired yet. These are the coverage frontier:
 - **Storage** — EP-17 (player exchange is wired above; own-side staging still missing)
 - **Quest** — EP-21
 - **Alchemy** (elixir/stone fusion) — P4/P5
-- **Block list** — whom a character hears no whisper from
 - **Item cooldown replay** — `0x3077` CharacterFinished is wired (experimental,
   empty-capture only); its entry shape needs a capture with active cooldowns.
   (Item use `0x704C`/`0xB04C` itself is now wired — see Inventory & equipment.)

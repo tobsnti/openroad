@@ -1,5 +1,5 @@
 //! Chat packet consumers: 0x3026 lines into the history, 0xB025 acks moving
-//! pending own-messages in, 0x302D restriction notices.
+//! pending own-messages in, 0x302D restriction notices, 0xB30D blocked whispers.
 //!
 //! Sender resolution: proximity channels (All/AllGM/NPC) only carry a unique
 //! id — resolved through [`NetworkEntities`] to the spawned entity's `Name`.
@@ -13,7 +13,9 @@ use std::collections::HashSet;
 
 use bevy::prelude::*;
 
-use packets::agent::chat::{ChatResponse, ChatRestriction, ChatUpdate};
+use packets::agent::chat::{
+    ChatResponse, ChatRestriction, ChatUpdate, WhisperBlockAction, WhisperBlockResponse,
+};
 use packets::agent::ingame::NoticeUpdate;
 
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
@@ -240,6 +242,49 @@ pub fn on_chat_restriction(
     }
 }
 
+/// Apply 0xB30D: a system line says whose whispers are blocked now, or why
+/// nothing came of it.
+pub fn on_whisper_block_response(
+    mut reader: MessageReader<WhisperBlockResponse>,
+    ui_strings: Res<ClientUiStrings>,
+    mut history: ResMut<ChatHistory>,
+) {
+    for msg in reader.read() {
+        let Some((key, fallback)) = block_result(msg) else {
+            warn!("chat: 0xB30D result {} has no text", msg.result);
+            continue;
+        };
+        let name = msg.name.as_deref().unwrap_or_default();
+        let text = ui_strings.get_or(key, fallback).replace("%s", name);
+        history.push(ChatLine::system(text));
+    }
+}
+
+/// The textuisystem key and the English text (L2724, L2934, L3121, L4281-4282)
+/// for a result of 0xB30D [F OpenVSRO, e404152d5]. The `%s` is the name. The
+/// original has none for 4, which is every other reason.
+fn block_result(msg: &WhisperBlockResponse) -> Option<(&'static str, &'static str)> {
+    Some(match (msg.result, msg.action) {
+        (0, WhisperBlockAction::Block) => {
+            ("UIIT_MSG_CHAT_WHISPER_BLOCK", "Blocked whisper from [%s].")
+        }
+        (0, WhisperBlockAction::Unblock) => (
+            "UIIT_MSG_CHAT_WHISPER_ADMISSION",
+            "Removed whisper block from [%s].",
+        ),
+        (1, _) => (
+            "UIIT_MSG_COSPETERR_PETNAME_SUMENESS",
+            "Name already exists.",
+        ),
+        (2, _) => ("UIIT_MSG_ALIAS_ACTION_ERR_NOTALLOW", "User does not exist."),
+        (3, _) => (
+            "UIIT_STT_BLOCKMAN_DELETE_LISTFULL",
+            "Cannot register any more users to block list.",
+        ),
+        _ => return None,
+    })
+}
+
 /// Apply 0x300C: the unique-monster notices become a system line and a notice
 /// toast.
 ///
@@ -430,6 +475,44 @@ mod tests {
         let history = app.world().resource::<ChatHistory>();
         let lines: Vec<_> = history.iter().map(|l| (l.kind, l.text.as_str())).collect();
         assert_eq!(lines, [(ChatLineKind::System, "Cannot find [Devi].")]);
+    }
+
+    #[test]
+    fn the_player_reads_whose_whispers_are_blocked() {
+        use WhisperBlockAction::{Block, Unblock};
+
+        let mut app = App::new();
+        app.init_resource::<ClientUiStrings>()
+            .init_resource::<ChatHistory>()
+            .add_message::<WhisperBlockResponse>()
+            .add_systems(Update, on_whisper_block_response);
+        let answers = [
+            (Block, 0, Some("Devi")),
+            (Unblock, 0, Some("Devi")),
+            (Block, 1, None),
+            (Unblock, 2, None),
+            (Block, 3, None),
+            (Block, 4, None),
+        ];
+        for (action, result, name) in answers {
+            app.world_mut().write_message(WhisperBlockResponse {
+                action,
+                result,
+                name: name.map(str::to_string),
+            });
+        }
+        app.update();
+
+        let history = app.world().resource::<ChatHistory>();
+        let lines: Vec<_> = history.iter().map(|line| line.text.as_str()).collect();
+        let read = [
+            "Blocked whisper from [Devi].",
+            "Removed whisper block from [Devi].",
+            "Name already exists.",
+            "User does not exist.",
+            "Cannot register any more users to block list.",
+        ];
+        assert_eq!(lines, read);
     }
 
     /// The two captured spawn lines name the monster, not the raw ref id.

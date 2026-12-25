@@ -301,6 +301,21 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
 - It is called for whoever comes near later. A client that sees the character already hears
   of a change from the module's own packets.
 
+## What a character's own client is told of it
+
+On its way into the world, at the login and after every teleport, the client of a character is
+sent its record (0x3013). `server/src/features/travel/loading.rs` writes what is stored with the
+character. A module that keeps more of it, such as whose whispers it does not hear, puts that in.
+`server/src/features/chat/blocked.rs`:
+
+```rust
+r.record(|extras| &mut extras.blocked_whispers, names); // fn(&World, character: u32) -> Vec<String>
+```
+
+- The first function names the field, the second gives what goes there. So each module fills in
+  its own field and no other.
+- `character` is the character's `id`. Its uid is not in the world yet.
+
 ## What a character rides
 
 `world.mount(uid)` is what a character sits on (`server/src/mount.rs`): an entity of its own
