@@ -8,12 +8,14 @@
 use std::collections::BTreeMap;
 
 use packets::agent::prelude::{CloseTalkResponse, TALK_OPTION_WITH_EXTRA};
+use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 use packets::Packet;
 
-use crate::placed::{options, Npc};
-use crate::registrar::Registrar;
+use crate::placed::{self, options, Npc};
+use crate::registrar::{Phases, Registrar};
+use crate::tick::Stage;
 use crate::walk::distance;
-use crate::world::World;
+use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Visits>();
@@ -22,6 +24,8 @@ pub(crate) fn register(r: &mut Registrar) {
     });
     r.on_interrupt(interrupted);
     r.dimension("occupation", occupation);
+    r.handle(answer, Phases::GAME);
+    r.timer(Stage::Timers, speak);
 }
 
 /// The value the original gives a character's occupation when an NPC agrees to
@@ -35,10 +39,13 @@ pub(crate) fn occupation(world: &World, uid: u32) -> u8 {
     let visit = world.state::<Visits>().0.get(&uid);
     match visit.and_then(|visit| visit.talk) {
         None | Some((_, TALK_OPTION_WITH_EXTRA)) => 0,
-        Some((_, 0x02 | 0x0A)) => 5,
+        Some((_, 0x02 | 0x0A)) => TALK,
         Some(_) => MENU,
     }
 }
+
+/// The occupation while an NPC talks.
+const TALK: u8 = 5;
 
 /// The occupation while an NPC's menu is open.
 pub(crate) const MENU: u8 = 6;
@@ -54,11 +61,90 @@ struct Visit {
     talk: Option<(u32, u8)>,
     /// It selected an NPC, and no close has ended that yet.
     greeted: bool,
+    /// The NPC agreed to talk and has yet to say what about.
+    silent: bool,
+    /// What the character can say to what the NPC said last.
+    entries: Vec<Entry>,
+}
+
+/// Something a character can say to an NPC that talks to it.
+pub struct Entry {
+    /// The key of its text.
+    text: String,
+    then: fn(&mut World, u32, u32),
+    about: u32,
+}
+
+impl Entry {
+    /// `then` is what comes of it: it gets the character's uid and `about`, such
+    /// as the number of a quest.
+    pub(crate) fn new(
+        text: impl Into<String>,
+        then: fn(&mut World, uid: u32, about: u32),
+        about: u32,
+    ) -> Self {
+        let text = text.into();
+        Self { text, then, about }
+    }
 }
 
 /// The character `uid` talks to the NPC `npc` from now on, about `option`.
 pub(crate) fn begin(world: &mut World, uid: u32, npc: u32, option: u8) {
-    visit(world, uid).talk = Some((npc, option));
+    let visit = visit(world, uid);
+    visit.talk = Some((npc, option));
+    visit.silent = option == placed::TALK;
+    visit.entries.clear();
+}
+
+/// An NPC that agreed to talk names what there is to talk about
+/// ([`Registrar::topics`]). It does so a step later, as the client has to get the
+/// answer to its request (0xB046) first.
+fn speak(world: &mut World) {
+    let visits = world.state_mut::<Visits>().0.iter_mut();
+    let silent = visits.filter_map(|(&uid, visit)| {
+        std::mem::take(&mut visit.silent).then_some((uid, visit.talk?.0))
+    });
+    let talks: Vec<(u32, u32)> = silent.collect();
+    for (uid, npc) in talks {
+        let entries = world.topics(uid, npc);
+        let name = world
+            .npc(npc)
+            .and_then(|npc| world.refdata().code_name(npc.ref_id));
+        if let Some(name) = name.filter(|_| !entries.is_empty()) {
+            let text = format!("SN_{name}_QS");
+            say(world, uid, text, entries);
+        }
+    }
+}
+
+/// The NPC that talks to the character `uid` says the text with the key `text`
+/// and gives it the choice of `entries`.
+pub(crate) fn say(world: &mut World, uid: u32, text: String, entries: Vec<Entry>) {
+    let keys = entries.iter().map(|entry| entry.text.clone()).collect();
+    visit(world, uid).entries = entries;
+    if let Some(session) = world.session_of(uid) {
+        let menu = TalkMenu::List {
+            text,
+            entries: keys,
+        };
+        world.send(session, Packet::TalkMenu(menu));
+    }
+}
+
+/// 0x30D4: which entry of the last menu ([`say`]) the character chose. A number
+/// that is none of them ends the talk [F OpenVSRO, e404152d5].
+fn answer(world: &mut World, session: SessionId, request: TalkMenuAnswer) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
+    let entries = std::mem::take(&mut visit(world, uid).entries);
+    if entries.is_empty() {
+        return Err(Reason::NotHandled);
+    }
+    let number = request.answer.checked_sub(TALK_FIRST_ENTRY);
+    match number.and_then(|number| entries.get(usize::from(number))) {
+        Some(entry) => (entry.then)(world, uid, entry.about),
+        None => dismiss(world, uid),
+    }
+    Ok(())
 }
 
 /// The character `uid` selected an NPC.
@@ -74,6 +160,8 @@ pub(crate) fn end(world: &mut World, uid: u32) -> bool {
     let visit = visit(world, uid);
     let ended = occupation != 0 || visit.greeted;
     visit.talk = None;
+    visit.silent = false;
+    visit.entries.clear();
     visit.greeted &= occupation == MENU;
     ended
 }
@@ -90,6 +178,12 @@ fn interrupted(world: &mut World, uid: u32) {
     if !died || occupation(world, uid) == 0 {
         return;
     }
+    dismiss(world, uid);
+}
+
+/// Ends the talk of the character `uid` from the NPC's side: its client is told
+/// as if that had closed it.
+pub(crate) fn dismiss(world: &mut World, uid: u32) {
     end(world, uid);
     if let Some(session) = world.session_of(uid) {
         let closed = Packet::CloseTalkResponse(CloseTalkResponse::Success);

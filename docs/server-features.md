@@ -329,6 +329,25 @@ r.record(
   its own field and no other. The field may be anywhere in the record.
 - `character` is the character's `id`. Its uid is not in the world yet.
 
+## What a character can talk about with an NPC
+
+An NPC that has something to say to a character offers it a talk, option 02 of its selection
+(0xB045), and lists its topics in one menu (0x30D4). A module gives the topics it has:
+
+```rust
+r.topics(topics); // fn(&World, uid: u32, npc: u32) -> Vec<Entry>, with crate::talk::Entry
+```
+
+- `Entry::new(text, then, about)` is a line of the menu: the key of its text, and the function
+  that is called when the character chooses it, `then(world, uid, about)`. `about` is a number
+  for the module, such as that of a quest.
+- `then` goes on with `talk::say(world, uid, text, entries)`, the next text with its own
+  entries, or ends the talk with `talk::dismiss(world, uid)`.
+- `server/src/talk.rs` sends the menus, keeps what can be chosen and forgets it when the talk
+  ends. A module keeps nothing for that.
+- The topics of all modules stand in the same menu. A shop, a warehouse or a guild is no topic:
+  it has an option of its own.
+
 ## What a character rides
 
 `world.mount(uid)` is what a character sits on (`server/src/mount.rs`): an entity of its own

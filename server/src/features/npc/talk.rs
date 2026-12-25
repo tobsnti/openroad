@@ -10,7 +10,7 @@ use packets::Packet;
 
 use super::gate;
 use crate::monster;
-use crate::placed::options;
+use crate::placed::{self, options};
 use crate::registrar::{Phases, Registrar};
 use crate::talk::{self, near, NO_NPC, UNKNOWN};
 use crate::world::{Reason, SessionId, World};
@@ -51,7 +51,7 @@ fn select(
     let ref_id = shown(world, session, uid).ok_or(Reason::NotHandled)?;
     world.select(session, uid);
     talk::greet(world, character);
-    let options = options(world.refdata(), ref_id);
+    let options = offered(world, character, uid, ref_id);
     let mut tail = BytesMut::new();
     tail.put_u8(0);
     tail.put_u8(u8::try_from(options.len()).expect("a handful of options"));
@@ -69,6 +69,16 @@ fn select(
     Ok(())
 }
 
+/// What the NPC `npc`, of the model `ref_id`, offers the character `uid`: a talk
+/// only if there is something to talk about [F OpenVSRO, e404152d5].
+fn offered(world: &World, uid: u32, npc: u32, ref_id: u32) -> Vec<u8> {
+    let mut options = options(world.refdata(), ref_id);
+    if world.topics(uid, npc).is_empty() {
+        options.retain(|option| *option != placed::TALK);
+    }
+    options
+}
+
 /// 0x7046. Talking to an NPC about an option it offers is answered `01` and the
 /// option; option 0x0C carries one byte more (A3). The refusals 0, 3, 4 and 5
 /// are the vSRO server's too, 3 for a gate building [V capture, peer vSRO].
@@ -81,7 +91,7 @@ fn talk(world: &mut World, session: SessionId, request: TalkRequest) -> TalkResp
         Ok(npc) => npc.ref_id,
         Err(code) => return TalkResponse::Failure(code),
     };
-    if !options(world.refdata(), ref_id).contains(&option) {
+    if !offered(world, uid, request.unique_id, ref_id).contains(&option) {
         return TalkResponse::Failure(NOT_OFFERED);
     }
     talk::begin(world, uid, request.unique_id, option);

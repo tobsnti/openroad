@@ -35,6 +35,7 @@ use crate::filter::{Answer, Filter};
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
 use crate::store::{Character, Position, Store};
+use crate::talk::Entry;
 use crate::tick::Stage;
 use crate::world::{reason_of, Reason, SessionId, World};
 
@@ -57,6 +58,7 @@ pub struct Registrar {
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<Hook>,
+    topics: Vec<fn(&World, u32, u32) -> Vec<Entry>>,
     keeps: Vec<fn(&World, u32) -> bool>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
@@ -343,6 +345,15 @@ impl Registrar {
         self.deaths.push(hook);
     }
 
+    /// What there is to talk about with an NPC: `topics` gives what the module has
+    /// for the character `uid` at the NPC `npc`, by their unique ids. The NPC lists
+    /// the topics of all modules in one menu, and offers to talk only if there is
+    /// one. In the original its quests and its events share that menu
+    /// [F OpenVSRO, e404152d5].
+    pub fn topics(&mut self, topics: fn(&World, uid: u32, npc: u32) -> Vec<Entry>) {
+        self.topics.push(topics);
+    }
+
     /// Who hunts as one: `hunters` gives the unique ids of the characters in the
     /// game that hunt together with the character `uid`, itself among them, or
     /// `None` where it hunts alone. One module says so.
@@ -549,6 +560,14 @@ impl World {
         for hook in &self.registrar().deaths {
             hook(self, uid);
         }
+    }
+
+    /// What the character `uid` can talk about with the NPC `npc`
+    /// ([`Registrar::topics`]).
+    pub(crate) fn topics(&self, uid: u32, npc: u32) -> Vec<Entry> {
+        let registrar = self.registrar();
+        let modules = registrar.topics.iter();
+        modules.flat_map(|topics| topics(self, uid, npc)).collect()
     }
 
     /// The unique ids of the characters that hunt together with the character

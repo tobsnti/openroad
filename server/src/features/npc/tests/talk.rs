@@ -2,13 +2,16 @@
 
 use packets::agent::ingame::{LogoutRequest, LOGOUT_MODE_EXIT};
 use packets::agent::prelude::{CloseTalkRequest, SelectEntityRequest, TalkRequest};
+use packets::agent::quest::{TalkMenu, TalkMenuAnswer};
 use packets::Packet;
 
 use super::{npc, npc_row, FORTRESS};
 use crate::features::combat::api::kill;
-use crate::features::testing::{character, frames, opcodes, send, shard, teleport};
+use crate::features::testing::{character, frames, opcodes, send, shard, steps, teleport, wire};
 use crate::refdata::RefData;
-use crate::talk::talks_to;
+use crate::registrar::Registrar;
+use crate::talk::{say, talks_to, Entry};
+use crate::world::World;
 
 /// The smith of Jangan by the hero, a warehouse one region east, and an NPC
 /// two regions east, out of its sight (`npcpos.txt`).
@@ -18,7 +21,8 @@ const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
 
 /// The smith (a Jangan fortress NPC) and the warehouse, selected, talked to
 /// and closed: the selection carries the options and, for the smith only,
-/// the fortress's two bytes. A talk is refused with the vSRO server's codes: 5
+/// the fortress's two bytes. There is nothing to talk about with the smith, so 02
+/// is not among his. A talk is refused with the vSRO server's codes: 5
 /// about an option the NPC does not offer, 4 with one too far away, and 0 with
 /// one the client was not shown.
 #[test]
@@ -48,7 +52,7 @@ fn an_npc_is_selected_talked_to_and_closed() {
     let selected = |uid: u32, tail: &[u8]| (0xB045, [&[1], &uid.to_le_bytes()[..], tail].concat());
     assert_eq!(
         ask(select(smith)),
-        [selected(smith, &[0, 4, 1, 2, 4, 0x20, 0, 0, 0])]
+        [selected(smith, &[0, 3, 1, 4, 0x20, 0, 0, 0])]
     );
     assert_eq!(
         ask(select(warehouse)),
@@ -61,6 +65,66 @@ fn an_npc_is_selected_talked_to_and_closed() {
     assert_eq!(ask(talk(smith, 1)), [(0xB046, vec![0x01, 0x01])]);
     let close = CloseTalkRequest { unique_id: smith };
     assert_eq!(ask(close.into()), [(0xB04B, vec![0x01])]);
+}
+
+/// An NPC offers to talk, with 02, to a character that some module has a topic
+/// for, and to no other. It lists the topics in the step after its answer. The
+/// chosen one goes to its module, and a number that is no entry ends the talk.
+#[test]
+fn an_npc_talks_about_the_topics_of_the_modules() {
+    fn tell(world: &mut World, uid: u32, about: u32) {
+        say(world, uid, format!("TOLD_{about}"), Vec::new());
+    }
+    let topics = |r: &mut Registrar| {
+        r.topics(
+            |world, uid, _| match world.player(uid).unwrap().character.id {
+                1 => vec![Entry::new("A", tell, 7), Entry::new("B", tell, 8)],
+                _ => Vec::new(),
+            },
+        );
+    };
+    let mut refdata = RefData::default();
+    let smith = npc_row(2003, "NPC_CH_SMITH", "xxx");
+    refdata.add_characters(&smith).unwrap();
+    refdata.add_npcs(NPCPOS.lines().next().unwrap()).unwrap();
+    let heroes = ["Ada", "Bela"].map(|name| character(name, 350.0, 1419.0));
+    let (mut world, cast) = shard(refdata, topics, heroes.to_vec());
+    let [(ada, _), (bela, _)] = cast[..] else {
+        panic!("two came into the game");
+    };
+    let smith = npc(&world, 2003);
+    let mut ask = |session, packet: Packet| {
+        send(&mut world, session, packet);
+        let answer = frames(&mut world, session);
+        steps(&mut world, 1);
+        (answer, frames(&mut world, session))
+    };
+    let select = || Packet::from(SelectEntityRequest { unique_id: smith });
+    let talk = || {
+        Packet::from(TalkRequest {
+            unique_id: smith,
+            talk_flag: 2,
+        })
+    };
+    let answer = |answer| Packet::from(TalkMenuAnswer { answer });
+    let menu = |text: &str, entries: &[&str]| {
+        wire(TalkMenu::List {
+            text: text.to_owned(),
+            entries: entries.iter().map(|&key| key.to_owned()).collect(),
+        })
+    };
+    let options = |frames: &[(u16, Vec<u8>)]| frames[0].1[6..].to_vec();
+
+    assert_eq!(options(&ask(bela, select()).0), [3, 1, 4, 0x20, 0]);
+    assert_eq!(ask(bela, talk()), (vec![(0xB046, vec![2, 5, 0])], vec![]));
+
+    assert_eq!(options(&ask(ada, select()).0), [4, 1, 2, 4, 0x20, 0]);
+    let topics = menu("SN_NPC_CH_SMITH_QS", &["A", "B"]);
+    let agreed = (vec![(0xB046, vec![1, 2])], vec![topics]);
+    assert_eq!(ask(ada, talk()), agreed);
+    assert_eq!(ask(ada, answer(4)), (vec![(0xB04B, vec![1])], vec![]));
+    assert_eq!(ask(ada, talk()), agreed);
+    assert_eq!(ask(ada, answer(6)), (vec![menu("TOLD_8", &[])], vec![]));
 }
 
 /// A talk lasts until its client closes it, or until the character leaves for

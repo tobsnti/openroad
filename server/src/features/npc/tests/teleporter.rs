@@ -215,19 +215,14 @@ fn a_teleporter_needs_a_teleport_service() {
 /// Selecting an NPC answers with its services as the original writes them
 /// [V original server]: the soldier EM1 offers 8 for its links and 0x1E as a
 /// guide, the ferry 8; the smith, who owns no teleport point, what the vSRO
-/// server sent for him. The ferry's and the smith's fortresses are listed, so
+/// server sent for him but the talk (02), as he has nothing to say here. The ferry's and the smith's fortresses are listed, so
 /// the two bytes the client reads for them follow.
 #[test]
 fn a_teleporters_selection_offers_its_services() {
     for (at, model, offered, fortress) in [
         (by_the_soldier(), SOLDIER, &[0x08, 0x1E][..], &[][..]),
         (by_the_ferry(), FERRY, &[0x08][..], &[0, 0][..]),
-        (
-            by_the_smith(),
-            SMITH,
-            &[0x01, 0x02, 0x04, 0x20][..],
-            &[0, 0][..],
-        ),
+        (by_the_smith(), SMITH, &[0x01, 0x04, 0x20][..], &[0, 0][..]),
     ] {
         let (mut world, s, _) = entered(hero(30, 100, at));
         let uid = npc(&world, model);
