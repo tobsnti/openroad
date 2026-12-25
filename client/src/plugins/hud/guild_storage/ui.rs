@@ -52,6 +52,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
 use crate::plugins::hud::storage::ui::{stack_at, GoldModal, GoldTarget};
+use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -78,14 +79,6 @@ const CONTENT_H: f32 = VANILLA_OUTER.1
     - game_window::CONTENT_TOP
     - game_window::CHROME_PAD
     - game_window::FRAME_VIS_BOTTOM;
-
-/// Both warehouses are offered by the *same* NPC as two dialog lines, so both
-/// sessions can be open at once and an identical anchor would hide one under
-/// the other. Cascaded by 24 px from `storage/ui.rs`'s `(560, 60)` — a
-/// placement choice, not a transcribed number: `wndpos.dat` has no slot for
-/// this window (see the module note), so the original has nothing to copy here.
-const WINDOW_RIGHT: f32 = 536.0;
-const WINDOW_TOP: f32 = 84.0;
 
 const GRID_COLS: usize = 6;
 const GRID_ROWS: usize = 5;
@@ -165,11 +158,9 @@ pub fn sync_guild_storage_window(
     if !state.is_changed() {
         return;
     }
-    let mut anchor = (WINDOW_RIGHT, WINDOW_TOP);
+    let mut anchor = None;
     for (entity, node) in existing.iter() {
-        if let (Val::Px(right), Val::Px(top)) = (node.right, node.top) {
-            anchor = (right, top);
-        }
+        anchor = game_window::anchor_of(node);
         commands.entity(entity).insert(GuildStorageClosing);
     }
     if state.session.is_none() {
@@ -190,7 +181,7 @@ pub fn sync_guild_storage_window(
         // `textuisystem.txt:1426` "Guild storage".
         ui_strings.get_or("UIIT_STT_GUILD_WAREHOUSE", "Guild storage"),
         (CONTENT_W, CONTENT_H),
-        anchor,
+        anchor.unwrap_or_default(),
         s,
     );
     commands.entity(window.root).insert((
@@ -198,6 +189,9 @@ pub fn sync_guild_storage_window(
         layer::FRONT_WINDOW,
         Hovered::default(),
     ));
+    if anchor.is_none() {
+        commands.entity(window.root).insert(Stand::LeftMiddle);
+    }
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);

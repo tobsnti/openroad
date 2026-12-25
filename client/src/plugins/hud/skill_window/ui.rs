@@ -289,7 +289,7 @@ pub fn spawn_skill_window(
         camera,
         ui_strings.get_or("UIIT_STT_SKILL", "Skills"),
         (CONTENT_W, CONTENT_H),
-        (460.0, 60.0),
+        default(),
         s,
     );
     commands
@@ -304,6 +304,7 @@ pub fn spawn_skill_window(
             crate::plugins::hud::window_positions::PersistedWindow(
                 crate::plugins::settings::window_positions::WndPosSlot::MainPopup,
             ),
+            crate::plugins::hud::window_positions::Stand::Right,
         ));
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>, mut state: ResMut<SkillWindowState>| {

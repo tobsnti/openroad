@@ -44,7 +44,7 @@ use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::underbar::model::PlayerProgress;
-use crate::plugins::hud::window_positions::PersistedWindow;
+use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
@@ -150,9 +150,6 @@ const ICON_EFFECT_NASRUN: IconEffectSheet = IconEffectSheet {
 /// the same field and must not be confusable at a glance.
 const PET_SUMMONED_TINT: Color = Color::srgb(0.36, 0.9, 0.45);
 
-/// Screen anchoring of the whole window (right edge, like the vanilla client).
-const WINDOW_RIGHT: f32 = 24.0;
-const WINDOW_TOP: f32 = 60.0;
 /// Gap between the inventory and equipment panels: `GDR_EQUIPMENT` starts at
 /// x 198, 9 after `GDR_INVENTORY`'s 13 + 176 (`ifmainpopup.txt:131,150`).
 const PANEL_GAP: f32 = 9.0;
@@ -440,7 +437,7 @@ pub fn spawn_inventory_window(
         camera,
         ui_strings.get_or("UIIT_STT_INVENTORY", "Inventory"),
         (CONTENT_W, CONTENT_H),
-        (WINDOW_RIGHT, WINDOW_TOP),
+        default(),
         s,
     );
     commands
@@ -457,6 +454,7 @@ pub fn spawn_inventory_window(
             // exclusive (`hud::main_popup`), so dragging any page moves "the
             // popup" and the group reopens where the player last put it (#302).
             PersistedWindow(WndPosSlot::MainPopup),
+            Stand::Right,
         ))
         .entry::<Node>()
         .and_modify(|mut node| node.display = Display::None);
