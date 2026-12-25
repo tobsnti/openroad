@@ -1,6 +1,9 @@
 //! Letters in-process: who gets one, what the clients are told, and what a later
 //! server has of them.
 
+use std::sync::Arc;
+
+use packets::agent::chat::{WhisperBlockAction, WhisperBlockRequest};
 use packets::agent::friend::FriendUpdate;
 use packets::agent::letter::{
     LetterDeleteRequest, LetterDeleteResponse, LetterEntry, LetterListRequest, LetterListResponse,
@@ -11,19 +14,23 @@ use packets::Packet;
 use super::mailbox::{deliver, Letter, Letters};
 use crate::clock::{server_time, unix_now};
 use crate::features::testing::{
-    arrive, character, depart, empty_shard, enter, frames, on_store, send, teleport, wire, MODEL,
+    arrive, character, depart, enter, frames, on_store, send, teleport, wire, MODEL,
 };
 use crate::refdata::RefData;
-use crate::store::AccountId;
+use crate::store::{AccountId, MemoryStore};
 use crate::world::{SessionId, World};
 
 type Frame = (u16, Vec<u8>);
 
-/// Hero and Kiro are in the game, and Rin is not. Their ids in the store and
-/// their accounts are 1 to 3.
+/// Hero and Kiro are in the game, and Rin is not. Their ids in the store are 1
+/// to 3 and their JIDs 2 to 4.
 fn town() -> (World, SessionId, SessionId) {
-    let cast = ["Hero", "Kiro", "Rin"].map(|name| character(name, 969.0, 1419.0));
-    let mut world = empty_shard(RefData::default(), |_| {}, cast.to_vec());
+    let mut store = MemoryStore::default();
+    store.add_account("nobody", "", vec![]);
+    for name in ["Hero", "Kiro", "Rin"] {
+        store.add_account(name, "", vec![character(name, 969.0, 1419.0)]);
+    }
+    let mut world = on_store(Arc::new(store), RefData::default(), |_| {});
     let [hero, kiro] = ["Hero", "Kiro"].map(|name| enter(&mut world, name).0);
     for session in [hero, kiro] {
         world.take_frames(session);
@@ -186,7 +193,7 @@ fn a_letter_is_read_once_its_text_was_asked_for() {
 #[test]
 fn a_letter_is_deleted() {
     let (mut world, _, kiro) = town();
-    letters(&mut world, 0..3);
+    letters(&mut world, 0..4);
     told(&mut world, kiro);
     let deleted = wire(LetterDeleteResponse::Deleted { index: 1 });
     let request = LetterDeleteRequest { index: 1 };
@@ -195,9 +202,9 @@ fn a_letter_is_deleted() {
     assert_eq!(answer(&mut world, kiro, request), text(1, 2));
     let mut world = restart(world);
     let (kiro, _) = enter(&mut world, "Kiro");
-    letters(&mut world, 3..4);
+    letters(&mut world, 4..5);
     told(&mut world, kiro);
-    let expected = list(&[(0, false), (2, true), (3, false)]);
+    let expected = list(&[(0, false), (2, true), (3, false), (4, false)]);
     assert_eq!(answer(&mut world, kiro, LetterListRequest), expected);
 }
 
@@ -245,6 +252,17 @@ fn a_letter_that_cannot_be_sent() {
     assert_eq!(write(&mut world, hero, "Kiro", "Hi"), sent());
 }
 
+/// Kiro keeps Hero from whispering to it, and from nothing else
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_blocked_character_can_still_write() {
+    let (mut world, hero, kiro) = town();
+    let (action, name) = (WhisperBlockAction::Block, "Hero".into());
+    send(&mut world, kiro, WhisperBlockRequest { action, name });
+    assert_eq!(write(&mut world, hero, "Kiro", "Sorry!"), sent());
+    assert_eq!(told(&mut world, kiro).len(), 1);
+}
+
 /// A client that loads a place takes no frame, and has asked for its list
 /// before. It is told afterwards of what came, and only once.
 #[test]
@@ -285,7 +303,7 @@ fn an_erased_character() {
     let uid = world.uid(kiro).unwrap();
     let character = world.player(uid).unwrap().character.clone();
     world.disconnect(kiro);
-    world.act(|world| world.erase_character(AccountId(2), &character));
+    world.act(|world| world.erase_character(AccountId(3), &character));
     told(&mut world, hero);
     assert_eq!(write(&mut world, hero, "Kiro", "Hi"), not_sent(0x640D));
     let mut world = restart(world);
