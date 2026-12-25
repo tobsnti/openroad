@@ -2266,24 +2266,21 @@ pub fn update_skill_tooltip(
             // the buff's stat lines; debuffs show their state name
             let (title, remaining, row) = match &icon.0 {
                 crate::plugins::hud::magic_state_board::GaugeSource::Buff(codename) => {
-                    let remaining = player_status
-                        .single()
-                        .ok()
-                        .and_then(|(buffs, _, _)| {
-                            buffs?.0.iter().find(|buff| &buff.codename == codename)
-                        })
-                        .map(|buff| buff.timer.remaining_secs())
-                        .unwrap_or(0.0);
-                    let row = skill_data.data().and_then(|data| {
-                        data.values()
-                            .find(|r| r.basic_group() == Some(codename.as_str()))
+                    let buff = player_status.single().ok().and_then(|(buffs, _, _)| {
+                        buffs?.0.iter().find(|buff| &buff.codename == codename)
                     });
+                    let remaining = buff.map_or(0.0, |buff| buff.timer.remaining_secs());
+                    // the level cast: all levels of a skill share the codename
+                    let row = buff
+                        .and_then(|buff| buff.skill_id)
+                        .and_then(|id| skill_data.get(&(id as i32)));
                     let title = row
                         .map(|r| {
-                            r.name_key()
+                            let name = r
+                                .name_key()
                                 .and_then(|key| names.name(key))
-                                .unwrap_or(r.code_name())
-                                .to_string()
+                                .unwrap_or(r.code_name());
+                            format!("{name}  {lv} {}", r.basic_level())
                         })
                         .unwrap_or_else(|| codename.clone());
                     (title, remaining, row)
