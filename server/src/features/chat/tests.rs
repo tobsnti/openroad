@@ -2,14 +2,18 @@
 //! told that nobody does.
 
 use bytes::Bytes;
+use packets::agent::chat::WhisperBlockAction::{self, Block, Unblock};
+use packets::agent::chat::{WhisperBlockRequest, WhisperBlockResponse};
 use packets::agent::prelude::ChatRequest;
 
+use super::blocked::Blocked;
 use super::flood::Spoken;
 use crate::features::testing::{
-    character, empty_shard, enter, frames, loading, send, shard, steps, teleport,
+    character, empty_shard, enter, frames, loading, on_store, own_record, send, shard, steps,
+    teleport,
 };
 use crate::refdata::RefData;
-use crate::store::{Character, Position};
+use crate::store::{AccountId, Character, Position};
 use crate::tick::STEPS_PER_SECOND;
 use crate::transport::MAX_BODY;
 use crate::world::{SessionId, World};
@@ -208,4 +212,118 @@ fn a_client_loading_the_world_does_not_hear_a_line() {
     let sent = frames(&mut world, b);
     assert!(sent.iter().any(|(opcode, _)| *opcode == 0x3015), "Hero");
     assert!(sent.iter().all(|(opcode, _)| *opcode != 0x3026), "no chat");
+}
+
+/// The client of `session` blocks or unblocks `name`: the result it is told, and
+/// the name.
+fn change(
+    world: &mut World,
+    session: SessionId,
+    action: WhisperBlockAction,
+    name: &str,
+) -> (u8, Option<String>) {
+    let name = name.to_owned();
+    send(world, session, WhisperBlockRequest { action, name });
+    let sent = frames(world, session);
+    let [(0xB30D, body)] = &sent[..] else {
+        panic!("one answer, not {sent:?}");
+    };
+    let answer = WhisperBlockResponse::try_from(Bytes::copy_from_slice(body)).unwrap();
+    assert_eq!(answer.action, action);
+    (answer.result, answer.name)
+}
+
+/// Kiro blocks Hero, who is told that its whisper was heard all the same
+/// [F OpenVSRO, e404152d5]. Nothing else changes: Kiro hears what Hero says
+/// nearby, and Hero what Kiro whispers.
+#[test]
+fn a_blocked_character_whispers_to_nobody() {
+    let cast = vec![standing("Hero"), standing("Kiro")];
+    let (mut world, cast) = shard(RefData::default(), |_| {}, cast);
+    let [(a, hero), (b, _)] = cast[..] else {
+        panic!("two characters");
+    };
+    let whisper = |world: &mut World, speaker, hearer| {
+        send(world, speaker, line(2, 6, Some(hearer), "psst"));
+        let heard = (0xB025, vec![0x01, 0x02, 0x06]);
+        assert_eq!(frames(world, speaker), [heard]);
+    };
+    let done = (0, Some("Hero".to_owned()));
+    assert_eq!(change(&mut world, b, Block, "Hero"), done);
+    whisper(&mut world, a, "Kiro");
+    assert!(frames(&mut world, b).is_empty());
+    whisper(&mut world, b, "Hero");
+    assert_eq!(frames(&mut world, a).len(), 1);
+    send(&mut world, a, line(1, 5, None, "Hallo"));
+    assert_eq!(frames(&mut world, b), [heard(hero, "Hallo")]);
+    frames(&mut world, a);
+
+    assert_eq!(change(&mut world, b, Unblock, "Hero"), done);
+    whisper(&mut world, a, "Kiro");
+    assert_eq!(frames(&mut world, b).len(), 1);
+}
+
+/// The codes and their order are the original's [F OpenVSRO, e404152d5]. A name
+/// with other capitals is another name, and one with a NUL would be the same in
+/// the store.
+#[test]
+fn what_cannot_be_blocked_or_unblocked() {
+    let (mut world, cast) = shard(RefData::default(), |_| {}, vec![standing("Hero")]);
+    let (a, _) = cast[0];
+    let mut told = |action, name: &str| change(&mut world, a, action, name).0;
+    assert_eq!(told(Unblock, "Kiro"), 2);
+    assert_eq!(told(Block, "Kiro"), 0);
+    assert_eq!(told(Block, "Kiro"), 1);
+    assert_eq!(told(Block, "kiro"), 0);
+    assert_eq!(told(Block, "Hero"), 2);
+    assert_eq!(told(Block, "hero"), 0);
+    for name in ["", "Kiro\0", &"x".repeat(128)] {
+        assert_eq!(told(Block, name), 4, "{name:?}");
+    }
+    assert_eq!(told(Block, &"x".repeat(127)), 0);
+    for more in 4..20 {
+        assert_eq!(told(Block, &format!("Nobody{more}")), 0);
+    }
+    assert_eq!(told(Block, "Kiro"), 1);
+    assert_eq!(told(Block, "Hero"), 3);
+    assert_eq!(told(Unblock, "kiro"), 0);
+    assert_eq!(told(Unblock, "kiro"), 2);
+    assert_eq!(told(Block, "Abel"), 0);
+}
+
+/// By name, each character its own, and whatever became of the server.
+#[test]
+fn the_blocked_names_come_with_the_record() {
+    let cast = vec![standing("Hero"), standing("Kiro")];
+    let (mut world, cast) = shard(RefData::default(), |_| {}, cast);
+    let (a, _) = cast[0];
+    let blocked = |world: &mut World, session| {
+        let sent = frames(world, session);
+        let extras = own_record(world, &sent).extras;
+        extras.unwrap().blocked_whispers
+    };
+    for name in ["Zed", "Kiro", "Abel"] {
+        change(&mut world, a, Block, name);
+    }
+    change(&mut world, a, Unblock, "Zed");
+    teleport(&mut world, a, 969.0, 1419.0);
+    assert_eq!(blocked(&mut world, a), ["Abel", "Kiro"]);
+
+    let mut world = on_store(world.take_store(), RefData::default(), |_| {});
+    let (a, b) = (loading(&mut world, "Hero"), loading(&mut world, "Kiro"));
+    assert_eq!(blocked(&mut world, a), ["Abel", "Kiro"]);
+    assert!(blocked(&mut world, b).is_empty());
+}
+
+/// The store would refuse to erase Hero with a row left.
+#[test]
+fn an_erased_character_blocks_nobody() {
+    let (mut world, cast) = shard(RefData::default(), |_| {}, vec![standing("Hero")]);
+    let (a, uid) = cast[0];
+    change(&mut world, a, Block, "Kiro");
+    let character = world.player(uid).unwrap().character.clone();
+    world.disconnect(a);
+    world.act(|world| world.erase_character(AccountId(1), &character));
+    let world = on_store(world.take_store(), RefData::default(), |_| {});
+    assert_eq!(world.state::<Blocked>().0.iter().count(), 0);
 }

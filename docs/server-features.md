@@ -303,7 +303,8 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
 
 On its way into the world, at the login and after every teleport, the client of a character is
 sent its record (0x3013). `server/src/features/travel/loading.rs` writes what is stored with the
-character. A module that keeps more of it, such as whose whispers it does not hear, puts that in:
+character. A module that keeps more of it, such as whose whispers it does not hear, puts that in.
+`server/src/features/chat/blocked.rs`:
 
 ```rust
 r.record(|extras| &mut extras.blocked_whispers, names); // fn(&World, character: u32) -> Vec<String>
