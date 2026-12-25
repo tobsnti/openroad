@@ -25,23 +25,13 @@
 
 use bevy::prelude::Vec3;
 pub use packets::region::{region_id, REGION_SIZE};
-
-/// World units per *display unit* — the client's coordinate readouts and the
-/// `worldmap_mapinfo.txt` offsets count in tenths of a world unit, which puts
-/// one region at [`REGION_SIZE`] / 10 = 192 du.
-pub const WORLD_UNITS_PER_DU: f32 = 10.0;
+pub use sro_textdata::worldmap::{world_to_du, WORLD_UNITS_PER_DU};
 
 /// Sector the displayed X/Y readout counts from. The one number here that no
 /// file in the player's data carries — it rests on `coord.ts` alone (see the
 /// module doc). With it a captured Jangan position (`0x61A8`, region-local
 /// 867/925) reads 6422.7 / 1052.5, the magnitude the original shows there.
 pub const COORD_ORIGIN_SECTOR: (f32, f32) = (135.0, 92.0);
-
-/// Server-global world units to display units (the axis `worldmap_mapinfo.txt`
-/// and the coordinate readouts share).
-pub fn world_to_du(gx: f32, gz: f32) -> (f32, f32) {
-    (gx / WORLD_UNITS_PER_DU, gz / WORLD_UNITS_PER_DU)
-}
 
 /// The overworld X/Y readout for a server-global position (the minimap's
 /// mirrored-X convention, world units): display units counted from

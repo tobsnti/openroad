@@ -18,12 +18,12 @@ use bevy::math::{Mat4, Quat, Vec3};
 use bevy_pk2::prelude::Archive;
 use clap::{App, Arg};
 
-use client::assets::ainav;
-use client::assets::bms::parse_bms;
-use client::assets::bsr::bsr::parse_bsr;
-use client::assets::dof::format as dof;
-use client::assets::textdata::decode::decode_textdata;
-use client::assets::textdata::dungeoninfo::DungeonInfo;
+use sro_formats::ainav;
+use sro_formats::bms::parse_bms;
+use sro_formats::bsr::parse_bsr;
+use sro_formats::dof;
+use sro_textdata::decode_textdata;
+use sro_textdata::dungeoninfo::DungeonInfo;
 
 fn main() {
     let matches = App::new("dungeon_scan")

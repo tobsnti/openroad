@@ -16,6 +16,8 @@ bevy = ["dep:bevy"]
 [dependencies]
 bevy = { workspace = true, optional = true }
 encoding_rs = "0.8"
+# The minor bevy_math 0.20 uses, so the world map's `Vec2` is the client's.
+glam = "0.33"
 packets = { path = "../packets" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

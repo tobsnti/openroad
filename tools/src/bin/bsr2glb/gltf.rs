@@ -22,9 +22,9 @@ use gltf_json as json;
 use json::validation::Checked::Valid;
 use json::validation::USize64;
 
-use client::assets::ban::AnimationType;
-use client::assets::bms::skeleton::BoneData;
-use client::assets::bsk::JMXVBSK;
+use sro_formats::ban::AnimationType;
+use sro_formats::bms::skeleton::BoneData;
+use sro_formats::bsk::JMXVBSK;
 
 use crate::bundle::ResourceBundle;
 
