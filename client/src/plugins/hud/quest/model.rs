@@ -31,7 +31,7 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_QUEST;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{ClientQuestTable, Tables};
+use crate::plugins::textdata::Tables;
 use crate::scenes::intro_v2::fill_placeholders;
 use packets::agent::character_data::{ActiveQuest, QuestObjective, QUEST_NO_TIME_LIMIT};
 use packets::agent::quest::{QuestJournalUpdate, QUEST_UPDATE_CHANGE};
@@ -328,6 +328,7 @@ pub(crate) fn objective_line<'a>(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::textdata::ClientQuestTable;
     use crate::plugins::hud::window_smoke::hud_app;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::log::tracing_subscriber::fmt;
