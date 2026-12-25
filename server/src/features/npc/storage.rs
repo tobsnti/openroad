@@ -26,7 +26,7 @@ use packets::Packet;
 
 use super::character;
 use super::shop::NOT_ENOUGH_GOLD;
-use super::talk::{counter, near, occupation, MENU};
+use super::talk::counter;
 use crate::features::inventory::api::{
     operation, shift, tell_gold, NOTHING_THERE, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
 };
@@ -34,6 +34,7 @@ use crate::held::{held_item, report_unknown, report_unwritable};
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, Storage, BAG_START, STORAGE_SIZE};
+use crate::talk::{near, occupation, MENU};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {

@@ -10,7 +10,7 @@ file for each subject, and `tests.rs`. `features/login/` is the example. The mod
 still lie in `server/src/` move there one by one.
 
 The folder's files are private. What another module may use is named in `api.rs`
-(`features/npc/api.rs`), and the world, the sight and the other parts of the server that
+(`features/combat/api.rs`), and the world, the sight and the other parts of the server that
 are no feature use nothing of a feature.
 
 One feature uses another only through that one's `api`, and the uses do not go round in a

@@ -6,9 +6,9 @@ use packets::Packet;
 
 use super::{npc, npc_row, FORTRESS};
 use crate::features::combat::api::kill;
-use crate::features::npc::api::talks_to;
 use crate::features::testing::{character, frames, opcodes, send, shard, teleport};
 use crate::refdata::RefData;
+use crate::talk::talks_to;
 
 /// The smith of Jangan by the hero, a warehouse one region east, and an NPC
 /// two regions east, out of its sight (`npcpos.txt`).

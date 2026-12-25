@@ -1,7 +1,6 @@
 //! What an NPC and a gate building do for a character: they answer a click, buy
 //! and sell, repair, keep its storage, and send it to another place.
 
-pub(crate) mod api;
 mod gate;
 mod price;
 mod repair;

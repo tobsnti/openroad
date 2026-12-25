@@ -35,6 +35,7 @@ pub mod runtime;
 mod shown;
 mod sight;
 pub mod store;
+mod talk;
 pub mod tick;
 pub mod transport;
 mod values;
