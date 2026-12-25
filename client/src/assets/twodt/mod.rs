@@ -9,7 +9,7 @@ use bevy::prelude::{Deref, DerefMut};
 use bevy::reflect::TypePath;
 use thiserror::Error;
 
-pub use sro_layout::twodt::{Jmxv2dtEntry, Jmxv2dtStyle, Jmxv2dtType, SroNewInterface, JMXV2DT};
+pub use sro_layout::twodt::{Jmxv2dtEntry, Jmxv2dtType, JMXV2DT};
 
 /// A `.2dt` file as a Bevy asset.
 #[derive(Debug, Asset, TypePath, Deref, DerefMut)]
