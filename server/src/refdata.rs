@@ -512,7 +512,7 @@ impl RefData {
         Some(Buff {
             cast: cast(id, row),
             at_once,
-            dura_ms: u32::try_from(row.param_after("dura")?).ok()?,
+            dura_ms: row.duration_ms()?,
             kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),
             level: row.basic_level(),

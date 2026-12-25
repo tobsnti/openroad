@@ -245,9 +245,8 @@ pub fn apply_self_buffs(
             continue;
         }
         let duration = row
-            .and_then(|r| r.param_after("dura"))
-            .map(|ms| ms as f32 / 1000.0)
-            .unwrap_or(BUFF_FALLBACK_SECS);
+            .and_then(|r| r.duration_ms())
+            .map_or(BUFF_FALLBACK_SECS, buff_timer_secs);
 
         // re-cast of an active buff just refreshes its timer (only the
         // timer: an adopted 0xB0BD instance_id must survive the refresh)
@@ -342,7 +341,7 @@ pub(crate) fn push_buff_instance(
 /// arrives.
 const PERMANENT_BUFF_SECS: f32 = 24.0 * 3600.0;
 
-/// A 0x3206 remaining time as Timer seconds.
+/// A buff's time, from its 0x3206 or its row, as Timer seconds.
 ///
 /// No conversion of the time base is needed and that is the point: the wire
 /// value counts down with time spent in the game, not with the clock
@@ -430,9 +429,8 @@ pub fn apply_network_buffs(
         // silently expire real permanent buffs.
         let duration = wire_remaining
             .remove(&instance_id)
-            .map(buff_timer_secs)
-            .or_else(|| row.param_after("dura").map(|ms| ms as f32 / 1000.0))
-            .unwrap_or(PERMANENT_BUFF_SECS);
+            .or_else(|| row.duration_ms())
+            .map_or(PERMANENT_BUFF_SECS, buff_timer_secs);
         let codename = row.basic_group().unwrap_or(row.code_name()).to_string();
         let already_shown = buffs
             .get(owner)

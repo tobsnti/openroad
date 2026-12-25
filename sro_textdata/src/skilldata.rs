@@ -387,8 +387,7 @@ impl SkillDataRow {
         own.last().map(|(_, args)| args)
     }
 
-    /// The first argument of a parameter, e.g. `param_after("dura")` = effect
-    /// duration in ms.
+    /// The first argument of a parameter.
     pub fn param_after(&self, tag: &str) -> Option<i64> {
         self.param_arg(tag, 0)
     }
@@ -450,6 +449,13 @@ impl SkillDataRow {
     /// [`Self::stat_lines`] reads it).
     pub fn attack_percent(&self) -> Option<i64> {
         self.param_arg("att", 1)
+    }
+
+    /// How long the skill's effect lasts, in ms (`'dura'`). The table writes the
+    /// number signed: 142 rows of the user's skilldata have -1,875,767,296, the
+    /// 28 days `SKILL_MALL_PRE_APRU_4W_01` has in its name.
+    pub fn duration_ms(&self) -> Option<u32> {
+        Some(self.param_after("dura")? as u32)
     }
 
     /// Human-readable stat lines from the parameter stream — the damage /
@@ -1025,7 +1031,9 @@ mod test {
             ("er", &[32, 0]),
         ];
         assert_eq!(params, read_out);
-        assert_eq!(buff.param_after("dura"), Some(1814400000));
+        assert_eq!(buff.duration_ms(), Some(21 * 24 * 3_600_000));
+        let four_weeks = read(&[1667396966, 1685418593, -1875767296]);
+        assert_eq!(four_weeks.duration_ms(), Some(28 * 24 * 3_600_000));
 
         let summons = read(&[1936945013, 38165, 0, 1, 1, 0, 28003, 2, 1]);
         assert_eq!(summons.param("mc"), None);
