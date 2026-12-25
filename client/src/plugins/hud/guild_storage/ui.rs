@@ -43,6 +43,7 @@ use packets::agent::prelude::{CloseTalkRequest, InventoryOperationRequest};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::cursor::Carried;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::guild_storage::model::GuildStorageState;
 use crate::plugins::hud::inventory::model::InventoryState;
@@ -544,6 +545,7 @@ pub struct GuildStorageCarryData {
 
 /// The carry's cursor-following icon.
 #[derive(Component)]
+#[require(Carried)]
 pub struct GuildStorageGhost;
 
 /// Press on a guild cell: begin the guild carry (a ghost sticks to the cursor;

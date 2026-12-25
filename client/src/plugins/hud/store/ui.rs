@@ -40,6 +40,7 @@ use packets::agent::prelude::{
 use crate::assets::textdata::shops::{ShopCurrency, ShopGood};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::cursor::Carried;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::layer;
@@ -233,6 +234,7 @@ pub struct StoreCarryData {
 
 /// The buy-carry's cursor-following icon.
 #[derive(Component)]
+#[require(Carried)]
 pub struct StoreGhost;
 
 #[derive(Component)]

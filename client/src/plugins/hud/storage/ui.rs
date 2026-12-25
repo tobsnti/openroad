@@ -29,6 +29,7 @@ use packets::agent::prelude::{
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::cursor::Carried;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
@@ -143,6 +144,7 @@ pub struct StorageCarryData {
 
 /// The carry's cursor-following icon.
 #[derive(Component)]
+#[require(Carried)]
 pub struct StorageGhost;
 
 /// Which warehouse the gold popup is acting on.

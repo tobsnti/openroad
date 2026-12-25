@@ -35,6 +35,7 @@ use packets::agent::prelude::{InventoryMoveRequest, InventoryOperationRequest};
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::cursor::Carried;
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::game_window::abs_node;
@@ -334,6 +335,7 @@ pub struct GoldText;
 
 /// The icon following the cursor while an item is carried.
 #[derive(Component)]
+#[require(Carried)]
 pub struct DragGhost;
 
 /// The original client registers exactly **one** drag ghost for the whole UI:
