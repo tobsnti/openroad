@@ -435,7 +435,7 @@ impl Inventory {
 /// Split out because "is this stackable" and "how many are there" are the same
 /// question asked of two `ItemTypeData` variants, and the merge path has to ask
 /// it of both slots before touching either.
-fn stack_count(item: &InventoryItem) -> Option<u16> {
+pub fn stack_count(item: &InventoryItem) -> Option<u16> {
     match &item.data {
         ItemTypeData::Expendable { stack_count, .. } => Some(*stack_count),
         _ => None,
@@ -443,7 +443,7 @@ fn stack_count(item: &InventoryItem) -> Option<u16> {
 }
 
 /// Write a new stack size, ignoring an item that has no stack.
-fn set_stack(item: Option<&mut InventoryItem>, count: u16) {
+pub fn set_stack(item: Option<&mut InventoryItem>, count: u16) {
     if let Some(ItemTypeData::Expendable { stack_count, .. }) = item.map(|item| &mut item.data) {
         *stack_count = count;
     }

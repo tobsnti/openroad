@@ -28,6 +28,7 @@ impl Plugin for StorePlugin {
                     model::close_store_with_dialog,
                     model::on_store_response,
                     model::on_repair_response,
+                    model::on_buyback_refused,
                     model::clear_repair_mode_with_store,
                     ui::sync_store_window,
                     ui::update_store_detail,

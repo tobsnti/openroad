@@ -18,6 +18,33 @@ pub struct ErrorRow {
     pub fallback: &'static str,
 }
 
+/// Category 1 — an item operation refused, among them the buy-back, whose
+/// refusal has its own opcode (0xB168). The rows are the codes with a text that
+/// our server refuses a buy-back with; those without (`0x1C0D`, `0x1842`) stay
+/// silent [F OpenVSRO, e404152d5].
+pub const ITEM_OPERATION: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0003,
+        key: "UIIT_MSG_STRGERR_INVALID_TARGET",
+        fallback: "Cannot find target",
+    },
+    ErrorRow {
+        code: 0x1807,
+        key: "UIIT_MSG_STRGERR_INVENTORY_FULL",
+        fallback: "The inventory is full.",
+    },
+    ErrorRow {
+        code: 0x180F,
+        key: "UIIT_MSG_STRGERR_NOT_ENOUGH_GOLD",
+        fallback: "Not enough gold",
+    },
+    ErrorRow {
+        code: 0x18D3,
+        key: "UIIT_MSG_ERROR_RE_BUY_OBJECT_CANT",
+        fallback: "This item cannot be repurchased.",
+    },
+];
+
 /// Category 13 — an NPC interaction refused: a teleport (0x705A), a repair
 /// (0x703E) and their kin. The rows are the codes with a text that the original
 /// server answers these two with; their other codes (1, 2, 3, 5, `0x1C09`,
