@@ -526,19 +526,24 @@ column below says per opcode which of the two it is.
 | `0xB06D` | PartyMatchJoinAck | S→C | wired | branches on `result == 1`, not `== 2` — both tails are `u16` |
 | `0xB067` | PartyJoinResponse | S→C | wired | the join ack, 11 frames captured; same shape as `0xB060`, and its success tail is **our own JID** — the id every `0x3864` delta names us by |
 
-## Quest marks (wire only — the quest system itself is #37)
+## Quests
 
-The only two opcodes of the quest family with evidence on this machine, and the
-only **capture-verified** rows in this section of the ledger. Everything else the
-family has is listed unwired, with its handler VA and its reason, in
- — including the correction that `0x30D0`,
-`0x30D2`, `0x30D3` and `0x30DF` are not quest opcodes at all.
+Only the two rows of the marks are **capture-verified**. The talk (`0x30D4`), the notice
+(`0x30EC`) and the reward (`0x3514`, `0x7515`, `0xB515`) are as the original client reads and
+builds them [F OpenVSRO, e404152d5]; no frame of them is captured. `0x30D0`, `0x30D2`, `0x30D3`
+and `0x30DF` are not quest opcodes at all.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
+| `0x30D4` | TalkMenu | S→C | wired | what an NPC says and the answers to it: `u8 kind` + the key of a text. Kind 4 goes on with a `u8` count and the keys of the answers, kind 5 with an item's code name and an unused `u32` behind them |
+| `0x30D4` | TalkMenuAnswer | C→S | wired | the chosen answer, one byte: 1 confirms, 2 is yes, 3 is no, and 5 is the first of a list. C→S in the 0x3xxx range: the original client builds this opcode and never `0x70D4`, which the original server would read the same (its table goes by `opcode & 0x7FF`) but whose filter does not let it through while an NPC talks |
 | `0x30D5` | QuestJournalUpdate | S→C | wired | `u8 kind` + `u32 quest`, then for kinds 1 and 2 the quest's record, the one an active quest in `0x3013` has behind its id: two `u8`, a type byte, and behind it `0x04` → `u32` time left, packed like the clock of `0x34BE`: its day, hour and minute say how many are left (`0xFFFFFFFF` = no limit) `[F OpenVSRO, e404152d5]`, `0x08` → `u8` state, `0x10` → counted objectives (`u8` id, `u8` enabled, key string, `u8` counter count and that many `u32`, none at `0xFF`), `0x40` → counted `u32` NPC ref ids. Kind 1 adds, 2 changes (the quest must be active; only the blocks that changed are sent, and the rest of the quest stays `[F OpenVSRO, e404152d5]`), 3 and 4 take the quest out and put its id on the completed list; any other kind carries nothing. `[V original handler]`; **no captured frame exists** in any dump tree, the record's layout stands on the `0x3013` captures (765 records). The quest journal applies it (`QuestJournal::apply_update`) |
 | `0x30D6` | QuestMarkAdd | S→C | wired | 24 bytes; `mark_id` is a server pool handle, and the four trailing `u32`s are the target's spawn record — `x`/`y`/`z` truncated plus its `unique_id`, joined against `0x3019` over 294 captured bodies (2026-10-23). A **quest id** is not in the body, and [U] by measurement rather than by omission: no quest table in the player's data names an NPC, CHARACTER_DATA's `quest_type`-`0x40` NPC list covers 1 of the 8 captured targets and maps it to two quests, and `0x30D5` has no captured frame. Resolve by decompiling `008811e0` — see `packets/src/agent/quest.rs` |
 | `0x30D7` | QuestMarkRemove | S→C | wired | whole body is a `mark_id` an earlier `0x30D6` introduced — the capture proves the pairing |
+| `0x30EC` | QuestNotice | S→C | wired | the key of a text; at `SN_TALK_COMMON_END` the original client also plays the sound of a finished quest |
+| `0x3514` | QuestRewardOffer | S→C | wired | opens the reward of a finished quest: `u32` quest, a `u8` the client does not use (4), the key of what the NPC says. The reward itself is in the client's `refqusetreward.txt` |
+| `0x7515` | QuestRewardRequest | C→S | wired | take it: `u32` quest, `u8` count and as many `u32` item ids, the ones chosen |
+| `0xB515` | QuestRewardResponse | S→C | wired | `01`, or `02` and a `u8`: 1 for a quest there is not, 2 for a wrong number of items, the only one the original client shows |
 
 ## Player stall / private shop
 

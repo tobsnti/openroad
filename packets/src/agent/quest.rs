@@ -1,17 +1,11 @@
-//! Quest wire opcodes — the **mark** pair (0x30D6 / 0x30D7) and the journal
-//! delta (0x30D5).
+//! Quest wire opcodes: the talk in which an NPC gives a quest (0x30D4), its
+//! notices (0x30EC) and its reward (0x3514, 0x7515, 0xB515), the journal delta
+//! (0x30D5) and the marks on the map (0x30D6 / 0x30D7).
 //!
-//! Idea, and the reason this module is three structs rather than seventeen:
-//! the quest family is the one family in the round-2 ledger (#451, #758) whose
-//! layouts are recorded **nowhere**. SilkroadDoc-wiki indexes eleven quest
-//! opcodes and every one of its body pages is an empty stub; go-sro has no
-//! quest handler at all; xBot declares the opcodes and dispatches none. So the
-//! only usable evidence on this machine is our own `packet_dump/`, and it
-//! covers exactly two of them — which is what is modelled here. The whole
-//! family's ledger, per opcode with its handler VA and the reason it is not
-//! wired, is `docs/net-quest.md`.
+//! No frame of the talk, the notices and the reward is captured. They are read
+//! as the original client reads and builds them `[F OpenVSRO, e404152d5]`.
 //!
-//! **Capture-verified, not spec-derived** — the opposite of most of this crate.
+//! The marks are **capture-verified, not spec-derived**.
 //! The 12 `packet_dump/` trees on this machine hold 294 distinct `0x30D6`
 //! bodies and 47 `0x30D7` bodies (2026-08-10 … 2026-09-01) of real v1.188
 //! server traffic, and the tests below decode literal lines from them. That
@@ -230,9 +224,153 @@ impl From<QuestJournalUpdate> for Bytes {
     }
 }
 
+/// 0x30D4 — server → client: what an NPC says, as the key of a text, and the
+/// answers the player has. The chosen one comes back in a [`TalkMenuAnswer`],
+/// by the number given here.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum TalkMenu {
+    /// "Confirm" is 1.
+    #[sro_packet(value = 1)]
+    Confirm { text: String },
+    /// "Yes" is 2 and "No" is 3.
+    #[sro_packet(value = 3)]
+    YesNo { text: String },
+    /// Each entry is the key of a text, and the first one
+    /// [`TALK_FIRST_ENTRY`]. The original client colours the name of a quest by
+    /// its level, and ends the list at `SN_TALK_COMMON_MAXQUEST`, which cannot
+    /// be chosen.
+    #[sro_packet(value = 4)]
+    List {
+        text: String,
+        #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+        entries: Vec<String>,
+    },
+    /// A list whose text names an item, here by its code name.
+    #[sro_packet(value = 5)]
+    ListForItem {
+        text: String,
+        #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+        entries: Vec<String>,
+        item: String,
+        /// Read and not used by the original client.
+        unused: u32,
+    },
+    /// For kind 2 the original client has an answer 4 that its makers left as a
+    /// placeholder, for any other kind none.
+    #[sro_packet(other)]
+    Other { kind: u8, text: String },
+}
+
+/// The number of the first entry of a [`TalkMenu`]'s list.
+pub const TALK_FIRST_ENTRY: u8 = 5;
+
+/// 0x30D4 — client → server: the player's answer to a [`TalkMenu`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct TalkMenuAnswer {
+    pub answer: u8,
+}
+
+/// 0x30EC — server → client: a notice of a quest, as the key of its text. At
+/// `SN_TALK_COMMON_END` the original client plays the sound of a finished quest
+/// too.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct QuestNotice {
+    pub text: String,
+}
+
+/// 0x3514 — server → client: the NPC has the reward of a finished quest ready,
+/// and says `text`, the key of one. What the reward is the client knows from
+/// `refqusetreward.txt`.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct QuestRewardOffer {
+    pub quest: u32,
+    /// 4 from the original server; its client reads it and does not use it.
+    pub unused: u8,
+    pub text: String,
+}
+
+/// The most items a quest of the user's data has to choose from.
+pub const QUEST_REWARD_MAX_ITEMS: usize = 14;
+
+/// 0x7515 — client → server: the player takes the reward of `quest`, with the
+/// items it chose if the quest lets it choose.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct QuestRewardRequest {
+    pub quest: u32,
+    #[sro_packet(max = QUEST_REWARD_MAX_ITEMS)]
+    pub chosen: Vec<u32>,
+}
+
+/// 0xB515 — server → client: the answer to a [`QuestRewardRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum QuestRewardResponse {
+    #[sro_packet(value = 1)]
+    Given,
+    /// 1 for a quest there is not, 2 for more or fewer items than there are to
+    /// choose. The original client only tells the player of the second.
+    #[sro_packet(value = 2)]
+    Refused { code: u8 },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has a menu.
+    #[test]
+    fn a_talk_menu_has_what_its_kind_says() {
+        let text = || "SN_A".to_owned();
+        let entries = || vec!["SN_B".to_owned(), "C".to_owned()];
+        let menus: [(TalkMenu, &[u8]); 5] = [
+            (TalkMenu::Confirm { text: text() }, b"\x01\x04\0SN_A"),
+            (TalkMenu::YesNo { text: text() }, b"\x03\x04\0SN_A"),
+            (
+                TalkMenu::List {
+                    text: text(),
+                    entries: entries(),
+                },
+                b"\x04\x04\0SN_A\x02\x04\0SN_B\x01\0C",
+            ),
+            (
+                TalkMenu::ListForItem {
+                    text: text(),
+                    entries: entries(),
+                    item: "I".to_owned(),
+                    unused: 7,
+                },
+                b"\x05\x04\0SN_A\x02\x04\0SN_B\x01\0C\x01\0I\x07\0\0\0",
+            ),
+            (
+                TalkMenu::Other {
+                    kind: 2,
+                    text: text(),
+                },
+                b"\x02\x04\0SN_A",
+            ),
+        ];
+        for (menu, wire) in menus {
+            let wire = Bytes::from_static(wire);
+            assert_eq!(TalkMenu::try_from(wire.clone()).unwrap(), menu);
+            assert_eq!(Bytes::from(menu), wire);
+        }
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has a reward.
+    #[test]
+    fn a_reward_is_offered_taken_and_given() {
+        let offer = QuestRewardOffer {
+            quest: 5,
+            unused: 4,
+            text: "SN_A".to_owned(),
+        };
+        assert_eq!(&Bytes::from(offer)[..], b"\x05\0\0\0\x04\x04\0SN_A");
+        let chosen = Bytes::from_static(b"\x05\0\0\0\x01\x09\0\0\0");
+        let request = QuestRewardRequest::try_from(chosen).unwrap();
+        assert_eq!((request.quest, request.chosen), (5, vec![9]));
+        assert_eq!(&Bytes::from(QuestRewardResponse::Given)[..], [1]);
+        let refused = QuestRewardResponse::Refused { code: 2 };
+        assert_eq!(&Bytes::from(refused)[..], [2, 2]);
+    }
 
     /// A literal line from `packet_dump/0x30d6.log` (2026-08-11T09:43:45Z),
     /// decoded field by field and re-encoded byte-identically.
