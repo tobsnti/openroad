@@ -8,6 +8,7 @@
 // rim traces its edge. Everything else (skinning, shadows, prepass, light
 // probes) stays the stock PBR pipeline via `pbr_input_from_standard_material`.
 import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
+import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};
 
@@ -27,6 +28,14 @@ struct RimSettings {
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var<uniform> rim_settings: RimSettings;
+
+// The colour an ailment gives this body (`ailment_tint` in
+// `plugins/skills/status.rs`): sRGB bytes in the tag of its mesh, 0 for none.
+fn ailment_tint(instance_index: u32) -> vec4<f32> {
+    let tag = get_tag(instance_index);
+    let color = pow(unpack4x8unorm(tag).rgb, vec3<f32>(2.2));
+    return vec4<f32>(select(color, vec3<f32>(1.0), tag == 0u), 1.0);
+}
 
 @fragment
 fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -57,6 +66,7 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         pbr_input.material.alpha_cutoff,
         pbr_input.material.base_color,
     );
+    pbr_input.material.base_color *= ailment_tint(in.instance_index);
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
