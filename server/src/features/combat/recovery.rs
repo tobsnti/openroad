@@ -8,11 +8,13 @@
 //! by how fast it is taken to run [V capture, peer vSRO]. Sitting it regains
 //! ten times as much [F OpenVSRO, e404152d5].
 //!
-//! A potion heals a fifth of its whole with its use and a fifth on each of the
-//! next four beats (`packet_dump/0x3057.log:724-729`) [V capture, peer vSRO].
-//! There the potion's beats ran 15 to 64 ms ahead of the regeneration; one
-//! timer for both is our simplification. Whoever sees the character is told
-//! each change (0x3057); a beat that changes nothing sends nothing.
+//! A potion of a flat amount heals a fifth of it with its use and a fifth on each
+//! of the next four beats (`packet_dump/0x3057.log:724-729`) [V capture, peer
+//! vSRO], one potion after another; one of a percentage heals at once
+//! [F OpenVSRO, e404152d5]. In the capture the potion's beats ran 15 to 64 ms
+//! ahead of the regeneration; one timer for both is our simplification. Whoever
+//! sees the character is told each change (0x3057); a beat that changes nothing
+//! sends nothing.
 
 use std::collections::BTreeMap;
 
@@ -57,7 +59,7 @@ const REGEN_STEPS: u64 = 4 * STEPS_PER_SECOND;
 /// none for it yet.
 const SOURCE_POTION: u16 = 0x20;
 
-/// The parts a potion heals in.
+/// The parts a potion of a flat amount heals in.
 const PARTS: u32 = 5;
 
 /// The kinds of potions, as they stand in [`Drunk::reuse_at`]. The vigor potions
@@ -67,10 +69,21 @@ const HP: usize = 0;
 const MP: usize = 1;
 const VIGOR: usize = 2;
 
-/// How long the next potion of a kind waits. The vSRO server refused one
-/// 0.42 s after the last and took one after 1.65 s (`0xb04c.log:22-24`);
-/// 1 s within that is our choice [U].
-const REUSE_STEPS: u64 = STEPS_PER_SECOND;
+/// The country of the European models (`RefData::country`).
+const EUROPE: u8 = 1;
+
+/// How many steps the next potion of a kind waits: 4.1 s after one of a
+/// percentage, 1.1 s after one of a flat amount, and 15.1 s if a European drank
+/// that [F OpenVSRO, e404152d5]. The vSRO server refused one 0.42 s after the
+/// last and took one after 1.65 s (`0xb04c.log:22-24`) [V capture, peer vSRO].
+fn reuse_steps(at_once: bool, european: bool) -> u64 {
+    let ms = match (at_once, european) {
+        (true, _) => 4_100,
+        (false, true) => 15_100,
+        (false, false) => 1_100,
+    };
+    ms * STEPS_PER_SECOND / 1000
+}
 
 /// What each character drank, by its uid.
 #[derive(Default)]
@@ -78,30 +91,54 @@ struct Potions(BTreeMap<u32, Drunk>);
 
 #[derive(Default)]
 struct Drunk {
-    /// The potions at work.
-    cures: Vec<Cure>,
+    /// The potions at work, on HP and on MP.
+    cures: [Cures; 2],
     /// The step from which the next potion of each kind may be drunk.
     reuse_at: [u64; 3],
 }
 
-/// A potion at work: what each of its parts heals, and the parts to come.
-#[derive(Clone, Copy)]
-struct Cure {
-    hp: u32,
-    mp: u32,
-    left: u32,
-}
+/// The potions at work on HP or on MP, of which only the first heals: what each of
+/// its parts gives, and the parts to come [F OpenVSRO, e404152d5].
+#[derive(Default)]
+struct Cures(Vec<(u32, u32)>);
 
-impl Drunk {
-    /// The next part of each potion at work: its HP and MP together.
-    fn part(&mut self) -> (u32, u32) {
-        let add = |(hp, mp), c: &Cure| (hp + c.hp, mp + c.mp);
-        let part = self.cures.iter().fold((0, 0), add);
-        self.cures.retain_mut(|c| {
-            c.left -= 1;
-            c.left > 0
-        });
+impl Cures {
+    /// What the first potion gives on a beat.
+    fn part(&mut self) -> u32 {
+        let Some((part, left)) = self.0.first_mut() else {
+            return 0;
+        };
+        let part = *part;
+        *left -= 1;
+        if *left == 0 {
+            self.0.remove(0);
+        }
         part
+    }
+
+    /// Someone who lacks `lacking` drinks a potion of `whole`; what that gives with
+    /// its use. One of a flat amount works behind the others, unless they fill
+    /// what is lacking. One that heals `at_once` ends those that are not needed
+    /// any more.
+    fn add(&mut self, whole: u32, at_once: bool, lacking: u32) -> u32 {
+        if whole == 0 {
+            return 0;
+        }
+        if at_once {
+            let mut healed = whole;
+            self.0.retain(|(part, left)| {
+                let needed = healed <= lacking;
+                healed += part * left;
+                needed
+            });
+            return whole;
+        }
+        let coming: u32 = self.0.iter().map(|(part, left)| part * left).sum();
+        if coming >= lacking {
+            return 0;
+        }
+        self.0.push((whole / PARTS, PARTS - 1));
+        whole / PARTS
     }
 }
 
@@ -113,31 +150,33 @@ fn may_drink(world: &World, uid: u32, kind: usize) -> Result<(), u16> {
     }
 }
 
-/// Player `uid` drank the potion `ref_id` of `kind`: its first part heals at
-/// once, the next of its kind waits [`REUSE_STEPS`]. A potion working does
-/// not hold up another [U].
+/// Player `uid` drank the potion `ref_id` of `kind`: it heals, and the next of its
+/// kind waits ([`reuse_steps`]).
 fn drink(world: &mut World, uid: u32, ref_id: u32, kind: usize) {
-    let row = world.refdata().item(ref_id);
+    let refdata = world.refdata();
+    let row = refdata.item(ref_id);
     let param = |n| row.and_then(|row| row.param(n)).unwrap_or(0);
     let c = &world.player(uid).expect("a user is a player").character;
     let params = [param(1), param(2), param(3), param(4)];
-    let (hp, mp) = whole(c, &world.boosts(uid), params);
-    let cure = Cure {
-        hp: hp / PARTS,
-        mp: mp / PARTS,
-        left: PARTS - 1,
-    };
+    let boosts = world.boosts(uid);
+    let (hp, mp) = whole(c, &boosts, params);
+    let (max_hp, max_mp) = maxima(c, &boosts);
+    let lacking = (max_hp.saturating_sub(c.hp), max_mp.saturating_sub(c.mp));
+    let at_once = params[0] == 0 && params[2] == 0;
+    let european = refdata.country(c.ref_id) == Some(EUROPE);
     let now = world.steps();
     let drunk = world.state_mut::<Potions>().0.entry(uid).or_default();
-    drunk.reuse_at[kind] = now + REUSE_STEPS;
-    drunk.cures.push(cure);
-    heal(world, uid, (cure.hp, cure.mp), SOURCE_POTION);
+    drunk.reuse_at[kind] = now + reuse_steps(at_once, european);
+    let [on_hp, on_mp] = &mut drunk.cures;
+    let hp = on_hp.add(hp, at_once, lacking.0);
+    let mp = on_mp.add(mp, at_once, lacking.1);
+    heal(world, uid, (hp, mp), SOURCE_POTION);
 }
 
 /// The potions at work on `uid` stop.
 pub(super) fn stop(world: &mut World, uid: u32) {
     if let Some(drunk) = world.state_mut::<Potions>().0.get_mut(&uid) {
-        drunk.cures.clear();
+        drunk.cures = Default::default();
     }
 }
 
@@ -171,8 +210,8 @@ fn tend(world: &mut World) {
         .collect();
     for (uid, age) in beating {
         let drunk = world.state_mut::<Potions>().0.get_mut(&uid);
-        let part = drunk.map_or((0, 0), Drunk::part);
-        heal(world, uid, part, SOURCE_POTION);
+        let [hp, mp] = drunk.map_or([0; 2], |drunk| drunk.cures.each_mut().map(Cures::part));
+        heal(world, uid, (hp, mp), SOURCE_POTION);
         if fires(age, REGEN_STEPS) {
             let thousandths = match motion(world, uid) {
                 Motion::Stands => 8.0,

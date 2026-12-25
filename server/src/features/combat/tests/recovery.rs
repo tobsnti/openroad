@@ -1,40 +1,55 @@
-//! Recovery in-process (studio slice 11): a character regenerates every 4 s,
-//! a potion heals in five parts, and the next potion of a kind waits a second.
+//! Recovery in-process (studio slice 11): a character regenerates every 4 s, a
+//! potion heals in five parts or at once, and the next of its kind waits.
 
 use packets::agent::ingame::CharacterActionRequest;
 use packets::agent::prelude::{ItemUseRequest, MovementRequest};
 
-use crate::features::testing::{character, empty_shard, enter, frames, row, send, steps, REGION};
+use crate::features::testing::{
+    character, empty_shard, enter, frames, model_row, row, send, steps, MODEL, REGION,
+};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
-/// `ITEM_ETC_HP_POTION_01`, `ITEM_ETC_MP_POTION_01` and `ITEM_ETC_ALL_POTION_01`
-/// of the user's itemdata, five of each in the bag, and the type words their uses
-/// carry (`0xb04c.log:22`).
+/// `ITEM_ETC_HP_POTION_01`, `ITEM_ETC_MP_POTION_01`, `ITEM_ETC_ALL_POTION_01` and
+/// `ITEM_ETC_HP_SPOTION_01`, which heals 25 percent, of the user's itemdata, five of
+/// each in the bag, and the type words their uses carry (`0xb04c.log:22`).
 const HP_POTION: (u32, u8, u16) = (4, 13, 0x08EC);
 const MP_POTION: (u32, u8, u16) = (11, 14, 0x10EC);
 const VIGOR_POTION: (u32, u8, u16) = (18, 15, 0x18EC);
+const HP_GRAIN: (u32, u8, u16) = (9, 16, 0x08EC);
 
-/// A potion's itemdata row as far as the server reads it: TypeID
-/// 3/3/1/`kind` and 120 in each `Param` of `params`, as in the user's data.
-fn potion_row(ref_id: u32, kind: &str, params: &[usize]) -> String {
+/// A model from Europe, of which the user's characterdata has none.
+const EUROPEAN: u32 = 14717;
+
+/// A potion's itemdata row as far as the server reads it: TypeID 3/3/1/`kind` and
+/// its `params`, `Param1` to `Param4`.
+fn potion_row(ref_id: u32, kind: &str, params: [&str; 4]) -> String {
     let id = ref_id.to_string();
     let named = [(0, "1"), (1, &id), (2, "POTION")];
     let kind = [(9, "3"), (10, "3"), (11, "1"), (12, kind)];
-    let heal = params.iter().map(|param| (118 + 2 * (param - 1), "120"));
-    let heal: Vec<(usize, &str)> = heal.collect();
+    let heal: Vec<_> = [118, 120, 122, 124].into_iter().zip(params).collect();
     row(161, &[&named[..], &kind[..], &heal].concat())
 }
 
 /// Hero, level 10 with STR 100 and INT 50 (maxima 1195 and 597), in the
 /// game at step 7 with `hp` and `mp`; what its client was sent is dropped.
 fn entered(hp: u32, mp: u32) -> (World, SessionId, u32) {
+    entered_as(MODEL, hp, mp)
+}
+
+/// Hero of the model `ref_id`, as [`entered`] else.
+fn entered_as(ref_id: u32, hp: u32, mp: u32) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
+    let european = model_row(EUROPEAN, [1, 1, 0], [16, 50]);
+    let mut european: Vec<&str> = european.split('\t').collect();
+    european[14] = "1";
+    refdata.add_characters(&european.join("\t")).unwrap();
     let potions = [
-        (HP_POTION, "1", &[1][..]),
-        (MP_POTION, "2", &[3]),
-        (VIGOR_POTION, "3", &[1, 3]),
+        (HP_POTION, "1", ["120", "0", "0", "0"]),
+        (MP_POTION, "2", ["0", "0", "120", "0"]),
+        (VIGOR_POTION, "3", ["120", "0", "120", "0"]),
+        (HP_GRAIN, "1", ["0", "25", "0", "0"]),
     ];
     let potions = potions.map(|((ref_id, slot, _), kind, params)| {
         refdata
@@ -43,6 +58,7 @@ fn entered(hp: u32, mp: u32) -> (World, SessionId, u32) {
         Item::new(slot, ref_id, 5)
     });
     let hero = Character {
+        ref_id,
         strength: 100,
         intellect: 50,
         hp,
@@ -153,11 +169,11 @@ fn a_potion_heals_a_fifth_with_its_use_and_a_fifth_each_second() {
     assert_eq!(later, [&healed[..], &[regen]].concat());
 }
 
-/// A second HP potion within the second is refused with 0x185B, as at the
+/// A second HP potion right after the first is refused with 0x185B, as at the
 /// vSRO server (`0xb04c.log:24`), and stays in the bag; an MP potion is not
-/// held up. A second on, the HP potion is taken.
+/// held up.
 #[test]
-fn the_next_potion_of_a_kind_waits_a_second() {
+fn the_next_potion_of_a_kind_waits() {
     let (mut world, s, uid) = entered(100, 100);
     drink(&mut world, s, HP_POTION);
     drink(&mut world, s, HP_POTION);
@@ -177,15 +193,65 @@ fn the_next_potion_of_a_kind_waits_a_second() {
         bars(uid, 0x20, None, Some(132)),
     ];
     assert_eq!(healed, first);
-    steps(&mut world, 29);
+}
+
+/// The next one is taken after 1.1 s, but a European's after 15.1 s, and after 4.1 s
+/// if the first healed a percentage.
+#[test]
+fn how_long_the_next_potion_waits() {
+    let cases = [
+        (MODEL, HP_POTION, 33),
+        (EUROPEAN, HP_POTION, 453),
+        (MODEL, HP_GRAIN, 123),
+        (EUROPEAN, HP_GRAIN, 123),
+    ];
+    for (model, potion, wait) in cases {
+        let (mut world, s, _) = entered_as(model, 100, 100);
+        drink(&mut world, s, potion);
+        steps(&mut world, wait - 1);
+        drink(&mut world, s, potion);
+        world.step();
+        drink(&mut world, s, potion);
+        let answers = bodies(&mut world, s, 0xB04C).into_iter();
+        let taken: Vec<bool> = answers.map(|body| body[0] == 1).collect();
+        assert_eq!(taken, [true, false, true], "{model} {potion:?}");
+    }
+}
+
+/// The first part of a second HP potion heals at once, the others after those of
+/// the first potion.
+#[test]
+fn potions_heal_one_after_another() {
+    let (mut world, s, _) = entered(100, 597);
+    let mut healed = Vec::new();
+    for step in 0..300 {
+        if [0, 33].contains(&step) {
+            drink(&mut world, s, HP_POTION);
+        }
+        let bars = bodies(&mut world, s, 0x3057).into_iter();
+        healed.extend(bars.filter(|body| body[4] == 0x20).map(|_| step));
+        world.step();
+    }
+    assert_eq!(healed, [0, 30, 33, 60, 90, 120, 150, 180, 210, 240]);
+}
+
+/// A grain of 25 percent heals its 298 HP at once. If that is more than Hero lacks,
+/// the potion at work ends.
+#[test]
+fn a_potion_of_a_percentage_heals_at_once() {
+    let (mut world, s, uid) = entered(100, 597);
+    drink(&mut world, s, HP_GRAIN);
+    let healed = bars(uid, 0x20, Some(398), None);
+    assert_eq!(bodies(&mut world, s, 0x3057), [healed]);
+
+    let (mut world, s, uid) = entered(1095, 597);
     drink(&mut world, s, HP_POTION);
-    assert_eq!(bodies(&mut world, s, 0xB04C), [vec![2, 0x5B, 0x18]]);
-    world.step();
-    drink(&mut world, s, HP_POTION);
-    assert_eq!(
-        bodies(&mut world, s, 0xB04C),
-        [vec![1, 13, 3, 0, 0xEC, 0x08]]
-    );
+    steps(&mut world, 33);
+    drink(&mut world, s, HP_GRAIN);
+    frames(&mut world, s);
+    world.player_mut(uid).unwrap().character.hp = 100;
+    steps(&mut world, 80);
+    assert!(bodies(&mut world, s, 0x3057).is_empty());
 }
 
 /// A vigor potion heals HP and MP together. The next one waits, an HP potion does
