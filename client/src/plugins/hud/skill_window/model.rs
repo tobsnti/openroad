@@ -4,6 +4,7 @@
 
 use bevy::prelude::*;
 
+use crate::plugins::hud::character_info::model::PlayerStats;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotAction};
 use crate::plugins::settings::keymap::KEY_SKILL;
@@ -142,13 +143,14 @@ pub fn toggle_skill_window(
     }
 }
 
-/// Repaint when the book/SP/tab state feeding the window changes.
+/// Repaint when the book/SP/stat/tab state feeding the window changes.
 pub fn skill_window_needs_refresh(
     state: Res<SkillWindowState>,
     race: Res<SkillTreeRace>,
     book: Res<SkillBook>,
     index: Res<SkillGroupIndex>,
     progress: Res<PlayerProgress>,
+    stats: Res<PlayerStats>,
     fresh: Query<(), Added<super::ui::SkillWindowRoot>>,
     // the board is laid out from resinfo after the window, once the files load
     fresh_layout: Query<(), Added<super::ui::SkillBoardArea>>,
@@ -158,6 +160,7 @@ pub fn skill_window_needs_refresh(
         || book.is_changed()
         || index.is_changed()
         || progress.is_changed()
+        || stats.is_changed()
         || !fresh.is_empty()
         || !fresh_layout.is_empty()
 }

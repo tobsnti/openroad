@@ -32,12 +32,13 @@ use bevy::prelude::*;
 use bevy::ui::{ComputedNode, Overflow, ScrollPosition, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::ingame::{MasteryLearnRequest, SkillLearnRequest};
+use packets::agent::ingame::{CharacterStatsUpdate, MasteryLearnRequest, SkillLearnRequest};
 
 use crate::assets::resinfo::interface_text::{InterfaceTextAsset, Value};
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::character_info::model::PlayerStats;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::game_window::spawn_game_window;
 use crate::plugins::hud::inventory::ui::{drag_ghost_bundle, DragGhost};
@@ -1083,7 +1084,7 @@ pub fn refresh_skill_window(
     (names, ui_strings): (Res<ClientTextNames>, Res<ClientUiStrings>),
     index: Res<SkillGroupIndex>,
     book: Res<SkillBook>,
-    progress: Res<PlayerProgress>,
+    (progress, stats): (Res<PlayerProgress>, Res<PlayerStats>),
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     config: Res<crate::plugins::config::ClientConfig>,
@@ -1355,6 +1356,7 @@ pub fn refresh_skill_window(
                         &index,
                         &book,
                         &progress,
+                        stats.sheet.as_ref(),
                         &asset_server,
                         &text_font,
                     );
@@ -1506,6 +1508,7 @@ fn spawn_branch_row(
     index: &SkillGroupIndex,
     book: &SkillBook,
     progress: &PlayerProgress,
+    sheet: Option<&CharacterStatsUpdate>,
     asset_server: &AssetServer,
     text_font: &dyn Fn(f32) -> TextFont,
 ) {
@@ -1617,6 +1620,7 @@ fn spawn_branch_row(
                                 index,
                                 book,
                                 progress,
+                                sheet,
                                 asset_server,
                                 text_font,
                             );
@@ -1656,6 +1660,7 @@ fn spawn_skill_cell(
     index: &SkillGroupIndex,
     book: &SkillBook,
     progress: &PlayerProgress,
+    sheet: Option<&CharacterStatsUpdate>,
     asset_server: &AssetServer,
     text_font: &dyn Fn(f32) -> TextFont,
 ) -> Option<()> {
@@ -1676,10 +1681,10 @@ fn spawn_skill_cell(
         .and_then(|id| data.get(&id));
     let block = next
         .as_ref()
-        .map(|next| book::can_learn(next, book, progress.skill_points));
+        .map(|next| book::can_learn(next, book, sheet, progress.skill_points));
     // only an unmet mastery level hides the icon behind the closed-book art
     let locked = matches!(block, Some(Err(LearnBlock::MasteryTooLow { .. }))) && level == 0;
-    // any unmet condition (mastery, prereq skill, SP) hides the + button;
+    // any unmet condition (mastery, STR, INT, prereq skill, SP) hides the + button;
     // the icon itself stays visible once the mastery level is met
     let gated = matches!(block, Some(Err(_)));
 
@@ -2075,7 +2080,7 @@ pub fn update_skill_tooltip(
     names: Res<ClientTextNames>,
     index: Res<SkillGroupIndex>,
     book: Res<SkillBook>,
-    progress: Res<PlayerProgress>,
+    (progress, stats): (Res<PlayerProgress>, Res<PlayerStats>),
     fonts: Res<FontAssets>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut roots: Query<(&mut Node, &ComputedNode), With<SkillTooltipRoot>>,
@@ -2177,7 +2182,7 @@ pub fn update_skill_tooltip(
             };
             req_lines.extend(next.map(|_| (heading.to_string(), true)));
             req_lines.extend(next.into_iter().flat_map(|next| {
-                book::learn_requirements(next, &book)
+                book::learn_requirements(next, &book, stats.sheet.as_ref())
                     .into_iter()
                     .map(|(req, met)| {
                         let line = match req {
@@ -2186,6 +2191,12 @@ pub fn update_skill_tooltip(
                                 text("PARAM_MASTERY_LEVEL", "Mastery level"),
                                 mastery_name(mastery, &masteries, &ui_strings)
                             ),
+                            LearnReq::Strength { required } => {
+                                format!("{} : {required}", text("PARAM_STR", "Str"))
+                            }
+                            LearnReq::Intelligence { required } => {
+                                format!("{} : {required}", text("PARAM_INT", "Int"))
+                            }
                             LearnReq::Skill { group_id, level } => format!(
                                 "{} : {} {lv} {level}",
                                 text("PARAM_REQ_PREV_SKILL", "Required skill"),
