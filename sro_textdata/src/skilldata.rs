@@ -460,13 +460,17 @@ impl SkillDataRow {
 
     /// The lines the original's tooltip has for the parameters read here (attack
     /// power, critical, duration, ...) [F OpenVSRO, e404152d5]; a number that is
-    /// 0 has none. `text` looks a name up in `textuisystem.txt`, with the word
-    /// for it if the file lacks it. A space parts every number from the word
-    /// behind it, which the original has in some lines only ("28Day").
+    /// 0 has none. A chain, whose steps `skill` looks up, has the mean of their
+    /// attacks and all their hits. `text` looks a name up in `textuisystem.txt`,
+    /// with the word for it if the file lacks it. A space parts every number from
+    /// the word behind it, which the original has in some lines only ("28Day").
     pub fn stat_lines<'a>(
-        &self,
+        &'a self,
+        skill: impl Fn(i32) -> Option<&'a Self>,
         text: impl Fn(&'static str, &'static str) -> &'a str,
     ) -> Vec<String> {
+        let steps = std::iter::successors(Some(self), |step| skill(step.chain_code()?));
+        let steps: Vec<_> = steps.collect();
         let line = |name: &str, number: i64, unit: &str, what: &str| {
             (number != 0).then(|| format!("{name} {number}{unit} {what}"))
         };
@@ -485,16 +489,22 @@ impl SkillDataRow {
                 flat.into_iter().chain(pct)
             };
             match key {
-                // 'att' <kind> <pct> <min> <max> <x>
-                "att" if arg(3) != 0 && arg(4) != 0 => {
-                    let (name, pct, min, max) = (power(arg(1)), arg(2), arg(3), arg(4));
-                    lines.push(format!("{name} {min}~{max} ({pct}%)"));
-                }
-                // 'mc' 2 <hits>, read where the server reads it (`hit_count`)
-                "mc" if self.hit_count() > 1 => {
-                    let name = text("PARAM_MC_COUNT", "Consecutive hits");
-                    let times = text("UIIT_STT_COUNT", "times");
-                    lines.push(format!("{name} {} {times}", self.hit_count()));
+                // 'att' <kind> <pct> <min> <max> <x>, which no row with 'mc' lacks
+                "att" => {
+                    let mean = |n| {
+                        let all = steps.iter().filter_map(|step| step.param_arg("att", n));
+                        all.sum::<i64>() / steps.len() as i64
+                    };
+                    let (name, pct, min, max) = (power(arg(1)), mean(1), mean(2), mean(3));
+                    if min != 0 && max != 0 {
+                        lines.push(format!("{name} {min}~{max} ({pct}%)"));
+                    }
+                    let hits: u32 = steps.iter().map(|step| u32::from(step.hit_count())).sum();
+                    if hits > 1 {
+                        let name = text("PARAM_MC_COUNT", "Consecutive hits");
+                        let times = text("UIIT_STT_COUNT", "times");
+                        lines.push(format!("{name} {hits} {times}"));
+                    }
                 }
                 // of two the last counts (`param`)
                 "dura" if self.param(key) == Some(args) => {
@@ -799,7 +809,7 @@ mod test {
     fn lines(stream: &[i64]) -> Vec<String> {
         let mut r = row();
         r.params[..stream.len()].copy_from_slice(stream);
-        r.stat_lines(|name, _| name)
+        r.stat_lines(|_| None, |name, _| name)
     }
 
     #[test]
@@ -853,6 +863,30 @@ mod test {
         );
     }
 
+    /// SKILL_CH_BOW_CHAIN_D_01 (7845) and the two steps after it: a hit deals 42 %
+    /// on average, and there are five.
+    #[test]
+    fn a_chain_has_the_mean_of_its_attacks_and_all_their_hits() {
+        let step = |(id, next, percent, hits)| {
+            let mut step = row();
+            (step.id, step.chain_code) = (id, next);
+            let stream = [6386804, 6, percent, 338, 458, percent, 28003, 2, hits];
+            step.params[..stream.len()].copy_from_slice(&stream);
+            step
+        };
+        let steps = [
+            (7845, 20469, 54, 2),
+            (20469, 29676, 27, 2),
+            (29676, 0, 45, 1),
+        ];
+        let steps = steps.map(step);
+        let skill = |id| steps.iter().find(|step| step.id as i32 == id);
+        assert_eq!(
+            steps[0].stat_lines(skill, |name, _| name),
+            ["PARAM_PA 338~458 (42%)", "PARAM_MC_COUNT 5 UIIT_STT_COUNT"]
+        );
+    }
+
     /// SKILL_CH_FIRE_GIGONGTA_A_01 ('dura' 5000, 'att' 8 100 16 26 100), where the
     /// file has no names.
     #[test]
@@ -861,7 +895,7 @@ mod test {
         let stream = [1685418593, 5000, 6386804, 8, 100, 16, 26, 100];
         r.params[..stream.len()].copy_from_slice(&stream);
         assert_eq!(
-            r.stat_lines(|_, word| word),
+            r.stat_lines(|_| None, |_, word| word),
             ["Duration 5.0 seconds", "Magical attack power 16~26 (100%)"]
         );
     }
