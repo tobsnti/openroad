@@ -22,8 +22,11 @@
 //!   severity, so a red warning would be invention. Our distinct warning tint is
 //!   a stated deviation behind [`HudSettings::toast_original_warning_color`].
 //! * There is no timer field anywhere in the corpus — the dwell time is
-//!   code-side in the original too, so it is a config knob
-//!   (`hud.toast_seconds`), not a baked constant.
+//!   code-side in the original too (7 s, the last two fading
+//!   [F OpenVSRO, e404152d5]), so it is a config knob (`hud.toast_seconds`),
+//!   not a baked constant. Ours does not fade.
+//! * An instance shows one text at a time: the next takes its place, so refusals
+//!   in quick succession do not pile up [F OpenVSRO, e404152d5].
 //! * Lane fact 8 (resinfo stores `\n` as a literal two-character escape) does
 //!   **not** apply here: `Text=""` on all three blocks, so our toast strings come
 //!   from the wire or from code, never from a resinfo string.
@@ -55,15 +58,14 @@ const FONT_SIZE: f32 = font_index_px(0);
 /// `GDR_NOTICE`'s `ClientRect="0,6,0,6"` — the family's only authored geometry.
 const NOTICE_PADDING: f32 = 6.0;
 
-/// Where the stack hangs. **openroad choice**: the three parents are
-/// `Rect=0,0,0,0`, so the original's screen anchor is not in the data. Below the
-/// region banner (`region_banner::BANNER_TOP` 96 + its 104px plate) so a zone
-/// change and a toast do not overlap.
-const STACK_TOP: f32 = 208.0;
+/// Where the topmost instance hangs. **openroad choice**: the original's is at
+/// 100 px [F OpenVSRO, e404152d5]. Ours is below the region banner
+/// (`region_banner::BANNER_TOP` 96 + its 104px plate) so a zone change and a
+/// toast do not overlap.
+const TOP: f32 = 208.0;
 
-/// Vertical gap between stacked toasts. **openroad choice** — the original
-/// declares no stack at all.
-const STACK_GAP: f32 = 4.0;
+/// From one instance down to the next [F OpenVSRO, e404152d5].
+const STEP: f32 = 30.0;
 
 /// Which of the three `CIFNotify` instances a toast is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +111,16 @@ impl ToastKind {
         }
     }
 
+    /// Where the instance hangs, in the original's order [F OpenVSRO, e404152d5].
+    fn top(self) -> f32 {
+        let row = match self {
+            ToastKind::Notice => 0.0,
+            ToastKind::Warning => 1.0,
+            ToastKind::QuestUpdate => 2.0,
+        };
+        TOP + row * STEP
+    }
+
     /// Vertical `ClientRect` padding: 6 px on `GDR_NOTICE`, zero on the other
     /// two. Why only the notice has it is UNKNOWN (§9-U5).
     pub fn vertical_padding(self) -> f32 {
@@ -142,13 +154,13 @@ pub struct Toast {
     pub remaining: f32,
 }
 
-/// Spawn a node per [`ShowToast`]. The stack is laid out top-down in spawn
-/// order; nothing here is data, see [`STACK_TOP`].
+/// Show each [`ShowToast`] in place of what its instance showed before.
 pub fn spawn_toasts(
     mut reader: MessageReader<ShowToast>,
     config: Res<ClientConfig>,
     fonts: Res<FontAssets>,
     cameras: Query<Entity, With<Camera2d>>,
+    toasts: Query<(Entity, &Toast)>,
     mut commands: Commands,
 ) {
     let dwell = config.hud.toast_seconds;
@@ -161,6 +173,10 @@ pub fn spawn_toasts(
         return;
     };
 
+    let mut shown: Vec<(ToastKind, Entity)> = toasts
+        .iter()
+        .map(|(entity, toast)| (toast.kind, entity))
+        .collect();
     for msg in reader.read() {
         if msg.text.is_empty() {
             continue;
@@ -168,7 +184,7 @@ pub fn spawn_toasts(
         // WCAG: the overlay is transient, so the log carries it too.
         info!("toast[{:?}]: {}", msg.kind, msg.text);
         let padding = msg.kind.vertical_padding();
-        commands.spawn((
+        let toast = commands.spawn((
             Toast {
                 kind: msg.kind,
                 remaining: dwell,
@@ -189,7 +205,7 @@ pub fn spawn_toasts(
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(50.0),
-                top: Val::Px(STACK_TOP),
+                top: Val::Px(msg.kind.top()),
                 margin: UiRect::left(Val::Px(-BODY_MAX_WIDTH / 2.0)),
                 width: Val::Px(BODY_MAX_WIDTH),
                 min_height: Val::Px(BODY_MIN_HEIGHT),
@@ -200,37 +216,26 @@ pub fn spawn_toasts(
             Pickable::IGNORE,
             UiTargetCamera(camera),
         ));
+        let toast = toast.id();
+        match shown.iter_mut().find(|(kind, _)| *kind == msg.kind) {
+            Some((_, before)) => commands.entity(std::mem::replace(before, toast)).despawn(),
+            None => shown.push((msg.kind, toast)),
+        }
     }
 }
 
-/// Tick the dwell timers, expire finished toasts, and keep the stack packed.
+/// Tick the dwell timers and take finished toasts away.
 pub fn update_toasts(
     time: Res<Time>,
-    mut toasts: Query<(Entity, &mut Toast, &mut Node)>,
+    mut toasts: Query<(Entity, &mut Toast)>,
     mut commands: Commands,
 ) {
-    let delta = time.delta_secs();
-    // Oldest first, so the stack order is stable as entries expire.
-    let mut live: Vec<(Entity, f32)> = Vec::new();
-    for (entity, mut toast, _) in toasts.iter_mut() {
-        toast.remaining -= delta;
+    for (entity, mut toast) in &mut toasts {
+        toast.remaining -= time.delta_secs();
         if toast.remaining <= 0.0 {
             commands.entity(entity).despawn();
-        } else {
-            live.push((entity, toast.remaining));
         }
     }
-    live.sort_by(|a, b| a.1.total_cmp(&b.1));
-    for (row, (entity, _)) in live.iter().enumerate() {
-        if let Ok((_, _, mut node)) = toasts.get_mut(*entity) {
-            node.top = Val::Px(stack_offset(row));
-        }
-    }
-}
-
-/// Top offset of the `row`-th live toast.
-fn stack_offset(row: usize) -> f32 {
-    STACK_TOP + row as f32 * (BODY_MIN_HEIGHT + STACK_GAP)
 }
 
 pub fn cleanup_toasts(mut commands: Commands, toasts: Query<Entity, With<Toast>>) {
@@ -298,16 +303,6 @@ mod test {
     fn the_body_size_is_the_converted_slot_not_the_legends_point_value() {
         assert_eq!(FONT_SIZE, 12.0);
         assert_ne!(FONT_SIZE, 9.0, "9 is the point value of slot 0, not px");
-    }
-
-    /// The stack is an openroad choice, so pin only its invariants: the first
-    /// row sits at the anchor and rows never overlap the 60px body.
-    #[test]
-    fn stacked_toasts_do_not_overlap() {
-        assert_eq!(stack_offset(0), STACK_TOP);
-        for row in 0..4 {
-            assert!(stack_offset(row + 1) - stack_offset(row) >= BODY_MIN_HEIGHT);
-        }
     }
 }
 
