@@ -202,3 +202,13 @@ fn a_death_stops_the_scroll() {
     steps(&mut world, 900);
     assert!(!opcodes(&frames(&mut world, s)).contains(&0x34B5));
 }
+
+/// Who is dead uses nothing from its bag [F OpenVSRO, 3fd41c714].
+#[test]
+fn the_dead_use_no_scroll() {
+    let (mut world, s, uid) = entered();
+    assert!(kill(&mut world, uid));
+    frames(&mut world, s);
+    use_scroll(&mut world, s);
+    assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x89, 0x18])]);
+}

@@ -301,6 +301,38 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
 - It is called for whoever comes near later. A client that sees the character already hears
   of a change from the module's own packets.
 
+## What a character rides
+
+`world.mount(uid)` is what a character sits on (`server/src/mount.rs`): an entity of its own
+for the clients, with a unique id, a model and HP. It has no place, because it is always
+where its rider is.
+
+- Whoever is shown the rider is shown the mount first, and both are taken back together.
+- In the saddle the mount walks. A frame about a character's way or its speed names
+  `world.mover(uid)`: the mount, or the character itself.
+- `movement::api::mount` puts a character into the saddle of a new mount, and `dismount` out
+  of it: the mount is gone then. `go` and `face` move the mount for its rider. When all this
+  happens is up to a feature, for the horse `server/src/features/cos/`.
+- A monster's blow at a rider hits the mount (`server/src/features/combat/blow.rs`). A mount
+  without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
+
+## Using an item
+
+`server/src/features/inventory/use_item.rs` answers 0x704C and takes one from the stack. What
+the item does is up to the module that has items of its TypeIDs:
+
+```rust
+r.item_use((3, 3, 1, 1), may, used);
+// may:  fn(&World, uid: u32, ref_id: u32) -> Result<(), u16>
+// used: fn(&mut World, uid: u32, ref_id: u32)
+```
+
+- `may` says whether the character can use it now. Otherwise its client is told the code, and
+  the item stays.
+- `used` is called after the answers, when the character has one less.
+- Every kind has one module. An item of a kind that no module has cannot be used. Only return
+  scrolls are used by the inventory itself, because they start working before the answer.
+
 ## Asking another player
 
 Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer

@@ -171,7 +171,8 @@ const NO_TARGET: u16 = 0x3006;
 /// (115 of 115) [V capture, peer vSRO], and run by who asks for the
 /// [`pickers`]; a learned imbue is cast by [`buff::cast`]. A cancel ends either
 /// with `02 00`, twice while a swing runs (4 of 4 cancels during a swing, 3 of
-/// 3 outside one) [V capture, peer vSRO]. Other actions are not handled yet.
+/// 3 outside one) [V capture, peer vSRO]. In the saddle an attack and any skill
+/// are refused [F OpenVSRO, 3fd41c714]. Other actions are not handled yet.
 fn request(
     world: &mut World,
     session: SessionId,
@@ -179,6 +180,11 @@ fn request(
 ) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let answers = match request {
+        ObjectActionRequest::Execute(
+            ActionCommand::Attack(_) | ActionCommand::CastSkill { .. },
+        ) if world.rides(uid) => {
+            vec![casting::failed(actions(world, uid))]
+        }
         ObjectActionRequest::Execute(ActionCommand::Attack(ActionTarget::Entity {
             unique_id: target,
         })) => start(world, session, uid, target, None)?,

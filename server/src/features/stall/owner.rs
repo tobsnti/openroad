@@ -23,6 +23,8 @@ pub(super) fn register(r: &mut Registrar) {
     r.handle(shut, Phases::GAME);
 }
 
+/// Who rides opens no stall. It may enter another's [F OpenVSRO, 3fd41c714].
+const IN_THE_SADDLE: u16 = 0x3C34;
 /// The character has no stall.
 const NO_STALL: u16 = 0x3C2A;
 /// Why a stall closes: its owner closed it.
@@ -32,9 +34,12 @@ const CLOSED: u16 = 0x3C17;
 /// and then its owner is answered. The stall is empty and not on sale yet.
 fn open(world: &mut World, session: SessionId, request: StallCreateRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let stall = match is_busy(world, uid) {
-        true => Err(BUSY),
-        false => Stall::new(request.title),
+    let stall = if is_busy(world, uid) {
+        Err(BUSY)
+    } else if world.rides(uid) {
+        Err(IN_THE_SADDLE)
+    } else {
+        Stall::new(request.title)
     };
     let opened = stall.map(|stall| {
         rise(world, uid);

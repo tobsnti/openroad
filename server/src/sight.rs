@@ -8,18 +8,25 @@
 //! other frame about an id it does not [V original handler], so the world
 //! keeps, per session, the ids its client was shown ([`World::show`]), and
 //! takes them back with 0x3016 when the character leaves its sight.
+//!
+//! What a character rides comes and goes with it: a client that knows the
+//! rider knows the mount, and the rider's own client knows it too.
 
 use std::collections::BTreeSet;
 
 use bytes::Bytes;
 use packets::agent::character_data::{EntityMovement, EntityState};
-use packets::agent::entity_spawn::{PlayerBytes, SingleTail, SpawnKind, SpawnedEntity};
+use packets::agent::entity_spawn::{
+    Interaction, PlayerBytes, SingleTail, SpawnKind, SpawnedEntity,
+};
 use packets::agent::ingame::{LIFE_STATE_ALIVE, LIFE_STATE_DEAD};
+use packets::agent::pet::CosKind;
 use packets::agent::prelude::SingleEntitySpawn;
 use packets::agent::spawn_writer::{write_group_spawn, write_single_spawn};
 use packets::region::{is_dungeon, region_id, sector};
 use packets::Packet;
 
+use crate::mount::Mount;
 use crate::walk::in_region;
 use crate::world::{Phase, Player, SessionId, World};
 use crate::{monster, placed};
@@ -46,12 +53,11 @@ pub(crate) fn update(world: &mut World, uid: u32) {
             continue;
         };
         if near {
-            let (theirs, mine) = (spawn(world, other, &player), spawn(world, uid, &me));
-            world.show(me.session, other, theirs);
-            world.show(player.session, uid, mine);
+            show(world, me.session, other, &player);
+            show(world, player.session, uid, &me);
         } else {
-            world.hide(me.session, other);
-            world.hide(player.session, uid);
+            hide(world, me.session, other);
+            hide(world, player.session, uid);
         }
     }
     // NPCs and monsters are only seen, and come and go in groups, as the vSRO
@@ -72,6 +78,38 @@ pub(crate) fn update(world: &mut World, uid: u32) {
         .map(|uid| (uid, placed_record(world, uid)))
         .collect();
     world.show_group(me.session, new);
+}
+
+/// Shows the character `uid` to `session`, after what it rides: its record
+/// names that one.
+fn show(world: &mut World, session: SessionId, uid: u32, player: &Player) {
+    let mut character = character(world, uid, player);
+    if let Some(mount) = world.mount(uid) {
+        let spawn = single(world, &under(world, &mut character, mount));
+        world.show(session, mount.uid, spawn);
+    }
+    let spawn = single(world, &character);
+    world.show(session, uid, spawn);
+}
+
+/// Takes the character `uid` back from `session`, and what it rides.
+fn hide(world: &mut World, session: SessionId, uid: u32) {
+    world.hide(session, uid);
+    if let Some(mount) = world.mount(uid) {
+        world.hide(session, mount.uid);
+    }
+}
+
+/// The character `uid` has a new mount: whoever sees the character is shown that
+/// one too, its own client among them.
+pub(crate) fn mount_came(world: &mut World, uid: u32) {
+    let player = world.player(uid).cloned().expect("who rides is a player");
+    let mount = world.mount(uid).expect("it was just given one");
+    let mut rider = character(world, uid, &player);
+    let spawn = single(world, &under(world, &mut rider, mount));
+    for observer in world.observers(uid) {
+        world.show(observer, mount.uid, spawn.clone());
+    }
 }
 
 /// Monster `uid` walked from region `from` into another: the clients in the
@@ -230,16 +268,15 @@ pub(crate) fn standing(heading: u16) -> EntityMovement {
     }
 }
 
-/// The single spawn (0x3015) of a character, with the items it wears as
+/// The record of a character, with the items it wears as
 /// [`crate::store::Character::shown_equipment`] lists them, and with what the
 /// modules know of it ([`crate::registrar::Registrar::look`]). The interact
 /// mode is its occupation [F OpenVSRO, 3fd41c714]. What the server holds no
-/// state for yet is empty (mask, mount) or carries what the vSRO server sends
-/// for an ordinary player (0x3015 player records) [V capture, peer vSRO]:
-/// Hwan speed 100, 5 avatar slots; before the equipment the model's scale, three
-/// bytes 0 and the inventory size; behind the name 0, 1 and 0; PK flag 0xFF;
-/// last byte 1.
-fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
+/// state for yet is empty (mask) or carries what the vSRO server sends for an
+/// ordinary player (0x3015 player records) [V capture, peer vSRO]: Hwan speed
+/// 100, 5 avatar slots; before the equipment the model's scale, three bytes 0
+/// and the inventory size; behind the name 0, 1 and 0; PK flag 0xFF.
+fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
     let c = &p.character;
     let movement = match p.walk.map(|walk| in_region(walk.to)) {
         Some((region, to)) => EntityMovement {
@@ -280,8 +317,8 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
         kind: SpawnKind::Player {
             equipment: c.shown_equipment(),
             avatar: c.shown_avatar(),
-            riding: 0,
-            riding_uid: None,
+            riding: u8::from(world.rides(uid)),
+            riding_uid: world.mount(uid).map(|mount| mount.uid),
             mask: None,
             interact_mode: world.occupation(uid),
             stall: None,
@@ -298,11 +335,56 @@ fn spawn(world: &World, uid: u32, p: &Player) -> Packet {
         },
     };
     world.complete_look(uid, &mut entity);
-    let raw = write_single_spawn(
-        &entity,
-        &SingleTail::Figure(1),
-        &world.refdata().spawn_tables(),
-    )
-    .expect("a player's model (join), and a stall where the interact mode is 4");
+    entity
+}
+
+/// The record of the `mount` under a character, out of the `rider`'s own: it is
+/// where that one is and has its way and gait, while the rider stands
+/// [F OpenVSRO, 3fd41c714]. The rest is as in the record of the captured horse:
+/// alive, Hwan speed 100, no interaction [V capture, peer vSRO].
+fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntity {
+    let model = world.refdata().mount(mount.ref_id);
+    let model = model.expect("what is ridden has a mount's model");
+    let state = rider.state.as_mut().expect("a character has a state");
+    let movement = rider.movement.as_mut().expect("a character has a way");
+    let stands = EntityMovement {
+        move_type: movement.move_type,
+        ..standing(rider.position.heading)
+    };
+    SpawnedEntity {
+        ref_id: mount.ref_id,
+        unique_id: mount.uid,
+        position: rider.position,
+        name: None,
+        guild: None,
+        movement: Some(std::mem::replace(movement, stands)),
+        state: Some(EntityState {
+            life_state: LIFE_STATE_ALIVE,
+            motion_state: std::mem::take(&mut state.motion_state),
+            body_state: 0,
+            walk_speed: model.walk_speed,
+            run_speed: model.run_speed,
+            buffs: Vec::new(),
+            ..*state
+        }),
+        spawn_rarity: None,
+        talk_options: Vec::new(),
+        interaction: Some(Interaction::default()),
+        kind: SpawnKind::Cos {
+            kind: CosKind::Vehicle,
+            pet_name: None,
+            owner_name: None,
+            owner_bytes: None,
+            owner_uid: None,
+        },
+    }
+}
+
+/// The single spawn (0x3015) of a character or a mount: the last byte is 1, as
+/// the vSRO server sent it for both [V capture, peer vSRO].
+fn single(world: &World, entity: &SpawnedEntity) -> Packet {
+    let tables = world.refdata().spawn_tables();
+    let raw = write_single_spawn(entity, &SingleTail::Figure(1), &tables);
+    let raw = raw.expect("a player's model (join) or a mount's, and a stall where it has one");
     Packet::SingleEntitySpawn(SingleEntitySpawn { raw: raw.into() })
 }
