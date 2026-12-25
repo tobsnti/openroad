@@ -130,8 +130,10 @@ pub struct RepairPrompt {
     pub cost: u64,
 }
 
-/// Client-side repair cost estimate: itemdata's authored full-repair cost
-/// (col 27) prorated by lost durability, summed over the op's slots.
+/// What the repair costs if the gold goes far enough, as the original shows it
+/// and its server takes it [F OpenVSRO, e404152d5]: each lost point its share of
+/// the item's CostRepair (col 27), and at least 1 gold. A broken item pays its
+/// CostRevive (col 28) on top and gets one point for that.
 pub fn repair_cost_estimate(
     inventory: &Inventory,
     item_data: &ClientItemData,
@@ -154,11 +156,17 @@ pub fn repair_cost_estimate(
         ) else {
             return 0;
         };
-        if max == 0 || eq.durability >= max {
+        if eq.durability >= max {
             return 0;
         }
-        let lost = (max - eq.durability) as u64;
-        (cost * lost).div_ceil(max as u64)
+        let (left, revive) = match eq.durability {
+            0 => (1, row.revive_cost()),
+            left => (left, Some(0)),
+        };
+        let per_point = (cost as f64 / f64::from(max)).max(1.0);
+        revive.map_or(0, |revive| {
+            revive + (per_point * f64::from(max - left)) as u64
+        })
     };
     match op {
         RepairOp::One(slot) => slot_cost(slot),
@@ -375,6 +383,46 @@ fn record_buyback(tray: &mut Vec<BuybackEntry>, number: u8, sold: BuybackEntry) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::textdata::itemdata::ItemData;
+
+    /// A blade of 42 durability that costs 198 gold to repair, and 297 on top
+    /// once it is broken: the server takes the same (`npc/repair.rs`).
+    #[test]
+    fn a_repair_costs_what_the_server_takes() {
+        let mut columns = vec![String::from("0"); 161];
+        let of_the_blade = [(9, 3), (10, 1), (11, 6), (23, 1), (27, 198), (28, 297)];
+        for (column, value) in [(63, 42), (64, 42)].into_iter().chain(of_the_blade) {
+            columns[column] = value.to_string();
+        }
+        let rows = [(107, crate::assets::textdata::test_row(columns))];
+        let item_data = ClientItemData::from_data(ItemData(rows.into()));
+        let blade = |slot, durability| {
+            let blade = EquipmentData {
+                opt_level: 0,
+                variance: 0,
+                durability,
+                mag_params: Vec::new(),
+                socket_tag: 1,
+                sockets: Vec::new(),
+                elixir_tag: 2,
+                adv_elixirs: Vec::new(),
+            };
+            Some(InventoryItem {
+                slot,
+                rent: RentInfo::default(),
+                ref_id: 107,
+                data: ItemTypeData::Equipment(blade),
+            })
+        };
+        let inventory = Inventory {
+            slots: vec![blade(0, 32), blade(1, 0), blade(2, 42)],
+            ..default()
+        };
+        let cost = |op| repair_cost_estimate(&inventory, &item_data, &default(), op);
+        let each = [0, 1, 2].map(|slot| cost(RepairOp::One(slot)));
+        assert_eq!(each, [47, 490, 0]);
+        assert_eq!(cost(RepairOp::All), 537);
+    }
 
     /// 0xB03E after a repair that went through says nothing, and what was
     /// refused is said in the original's words. A code without a text stays
