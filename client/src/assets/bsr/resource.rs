@@ -2,14 +2,23 @@ use bevy::math::{Vec2, Vec3};
 use bevy::prelude::{AlphaMode, Asset, Handle};
 use bevy::reflect::TypePath;
 
+use crate::assets::ban::BanAsset;
 use crate::assets::bms::BmsAsset;
 use crate::assets::bmt::material::JMXVBMT;
-use crate::assets::bsk::JMXVBSK;
+use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::bsr::{
-    AnimationData, ModSet, ObjectInfo, PrimitiveAnimationGroupData, PrimitiveAnimationTypeData,
+    ModSet, ObjectInfo, PrimitiveAnimationGroupData, PrimitiveAnimationTypeData,
     PrimitiveGroupData, ResAttachInfo, ResourceHeader,
 };
 use crate::assets::bsr::collision_mesh::CollisionMesh;
+
+#[derive(Default)]
+#[allow(dead_code)]
+pub struct AnimationData {
+    pub(crate) type_version: u32,
+    pub(crate) type_user_define: u32,
+    pub(crate) animations: Vec<Handle<BanAsset>>,
+}
 
 /// A particle effect the resource spawns (Particle ModData entry).
 ///
@@ -130,7 +139,7 @@ pub struct SroResource {
     pub materials: Vec<Handle<JMXVBMT>>,
     pub mesh: Vec<Handle<BmsAsset>>,
     pub animation: AnimationData,
-    pub skeleton: Option<Handle<JMXVBSK>>,
+    pub skeleton: Option<Handle<BskAsset>>,
     /// Bone name of the *target* skeleton this resource gets attached to
     /// (set for attachable items like weapons, e.g. "Bip01 R HandMid").
     pub attachment_bone: Option<String>,

@@ -14,12 +14,10 @@
 //! corpus probe (`tools/src/bin/dungeon_scan`) can report violations instead
 //! of panicking.
 
-use bevy::asset::Asset;
-use bevy::math::Vec3;
-use bevy::reflect::TypePath;
+use glam::Vec3;
 use thiserror::Error;
 
-use crate::util::binread::{BinReadError, Cur};
+use crate::binread::{BinReadError, Cur};
 
 pub const DOF_SIGNATURE: &[u8; 12] = b"JMXVDOF 0101";
 
@@ -202,7 +200,7 @@ pub struct DofGroup {
     pub block_indices: Vec<u32>,
 }
 
-#[derive(Debug, Clone, TypePath, Asset)]
+#[derive(Debug, Clone)]
 pub struct JMXVDOF {
     pub info: ObjGeneralInfo,
     /// `0x8000 | dungeonInfoId` for live dungeons, 0 for unwired files. IDs

@@ -2,7 +2,7 @@ use bevy::asset::Handle;
 use bevy::math::{Quat, Vec3};
 use bevy::prelude::{Component, Entity};
 
-use crate::assets::ban::JMXVBAN;
+use crate::assets::ban::BanAsset;
 use crate::assets::efp::format::{
     EeParameter, EeSourceData, EfController, EfStoredObject, EffectCommand, ViewMode,
 };
@@ -289,7 +289,7 @@ pub struct EffectProgramCache {
     pub random_scale: Option<RandomScaleBinding>,
     /// Resolved BAN controller animation — replaces a per-frame controller
     /// scan + path-normalize String allocation + HashMap lookup.
-    pub ban: Option<Handle<JMXVBAN>>,
+    pub ban: Option<Handle<BanAsset>>,
 }
 
 /// See [`EffectProgramCache::random_scale`].

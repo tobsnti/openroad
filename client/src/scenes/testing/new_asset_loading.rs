@@ -11,8 +11,8 @@ use bevy_asset_loader::prelude::{
     AssetCollection, ConfigureLoadingState, LoadingStateAppExt, LoadingStateConfig,
 };
 
-use crate::assets::ban::JMXVBAN;
-use crate::assets::bsk::JMXVBSK;
+use crate::assets::ban::BanAsset;
+use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
 use crate::commands::SilkroadEntity;
 use crate::plugins::camera::spawn_player_camera;
@@ -33,7 +33,7 @@ pub struct AssetsToLoad {
     // #[asset(path = "data://prim/ani/mob/oasis/blackrobber/blackrobber_attack02.ban")]
     // #[asset(path = "data://prim/ani/nature/common/tree/tre_maple03_big.ban")]
     #[asset(path = "data://prim/ani/nature/common/tree/tre_maple03.ban")]
-    pub animation: Handle<JMXVBAN>,
+    pub animation: Handle<BanAsset>,
 }
 
 impl Plugin for NewAssetLoadingScenePlugin {
@@ -74,9 +74,9 @@ fn add_animation(
     mut commands: Commands,
     query: Query<(Entity, &Name), (Without<AnimationPlayer>, With<SilkroadEntity>)>,
     assets: Res<AssetsToLoad>,
-    skeleton_assets: Res<Assets<JMXVBSK>>,
+    skeleton_assets: Res<Assets<BskAsset>>,
     resource_assets: Res<Assets<SroResource>>,
-    animation_assets: Res<Assets<JMXVBAN>>,
+    animation_assets: Res<Assets<BanAsset>>,
     mut animation_clips: ResMut<Assets<AnimationClip>>,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
     input: Res<ButtonInput<KeyCode>>,

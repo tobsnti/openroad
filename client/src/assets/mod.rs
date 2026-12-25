@@ -6,16 +6,16 @@ use bevy::prelude::{
 use bevy_asset_loader::prelude::AssetCollection;
 
 use crate::assets::ainav::{AinavAsset, AinavLoader};
-use crate::assets::ban::{BanLoader, JMXVBAN};
+use crate::assets::ban::{BanAsset, BanLoader};
 use crate::assets::bms::{BmsAsset, BmsLoader};
 use crate::assets::bmt::material::{BmtLoader, SroMaterial, JMXVBMT};
-use crate::assets::bsk::{BskLoader, JMXVBSK};
+use crate::assets::bsk::{BskAsset, BskLoader};
 use crate::assets::bsr::loader::BsrLoaderV2;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::char_select_scene::CharSelectScene;
 use crate::assets::cpd::{CpdLoader, JMXVCPD};
 use crate::assets::ddj::JMXVDDJ;
-use crate::assets::dof::{DofLoader, JMXVDOF};
+use crate::assets::dof::{DofAsset, DofLoader};
 use crate::assets::efp::loader::EfpLoader;
 use crate::assets::efp::JMXVEFF;
 use crate::assets::ifo::IFOAsset;
@@ -126,8 +126,6 @@ impl Plugin for SroAssetStructsPlugin {
             .init_asset_loader::<o::OLoader>()
             .init_asset::<JMXVMAPT>()
             .init_asset_loader::<TLoader>()
-            // .init_asset::<JMXVRES>()
-            // .init_asset_loader::<bsr::BsrLoader>()
             .init_asset::<SroResource>()
             .init_asset_loader::<BsrLoaderV2>()
             .init_asset::<BmsAsset>()
@@ -148,13 +146,13 @@ impl Plugin for SroAssetStructsPlugin {
             .init_asset::<SroMaterial>()
             .init_asset_loader::<BmtLoader>();
         app.init_asset::<TerrainBlockSplatMaterial>();
-        app.init_asset::<JMXVBAN>()
+        app.init_asset::<BanAsset>()
             .init_asset_loader::<BanLoader>()
-            .init_asset::<JMXVBSK>()
+            .init_asset::<BskAsset>()
             .init_asset_loader::<BskLoader>()
             .init_asset::<NvmAsset>()
             .init_asset_loader::<NvmLoader>()
-            .init_asset::<JMXVDOF>()
+            .init_asset::<DofAsset>()
             .init_asset_loader::<DofLoader>()
             .init_asset::<AinavAsset>()
             .init_asset_loader::<AinavLoader>()

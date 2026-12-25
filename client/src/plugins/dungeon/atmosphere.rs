@@ -16,7 +16,7 @@ use bevy::prelude::*;
 
 use super::spawn::DungeonLight;
 use super::{ActiveDungeon, DungeonBlock};
-use crate::assets::dof::JMXVDOF;
+use crate::assets::dof::DofAsset;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::nav::dungeon::ActiveDungeonNav;
 use crate::plugins::nav::NavLocation;
@@ -35,7 +35,7 @@ const DUNGEON_AMBIENT_BRIGHTNESS: f32 = 250.0;
 pub fn resolve_current_block(
     active: Option<ResMut<ActiveDungeon>>,
     dungeon_nav: Option<Res<ActiveDungeonNav>>,
-    dofs: Res<Assets<JMXVDOF>>,
+    dofs: Res<Assets<DofAsset>>,
     player: Query<(&Transform, &NavLocation), With<Player>>,
     parents: Query<&ChildOf>,
     blocks: Query<&super::DungeonBlock>,
@@ -141,7 +141,7 @@ fn fog_far(block: &crate::assets::dof::format::DofBlock) -> f32 {
 
 /// The active dungeon's current fog reach — the shared culling radius for
 /// blocks and effect simulation (nothing past it is visible through the fog).
-pub fn current_fog_far(active: &ActiveDungeon, dofs: &Assets<JMXVDOF>) -> f32 {
+pub fn current_fog_far(active: &ActiveDungeon, dofs: &Assets<DofAsset>) -> f32 {
     active
         .current_block
         .and_then(|index| dofs.get(&active.dof).and_then(|dof| dof.blocks.get(index)))
@@ -160,7 +160,7 @@ pub fn current_fog_far(active: &ActiveDungeon, dofs: &Assets<JMXVDOF>) -> f32 {
 pub fn portal_culling(
     active: Option<Res<ActiveDungeon>>,
     dungeon_nav: Option<Res<ActiveDungeonNav>>,
-    dofs: Res<Assets<JMXVDOF>>,
+    dofs: Res<Assets<DofAsset>>,
     player: Query<&Transform, With<Player>>,
     origin: Res<WorldOrigin>,
     mut blocks: Query<(&DungeonBlock, &mut Visibility)>,
@@ -278,7 +278,7 @@ pub fn light_budget(
 /// only fog writer.
 pub fn apply_dungeon_atmosphere(
     active: Option<Res<ActiveDungeon>>,
-    dofs: Res<Assets<JMXVDOF>>,
+    dofs: Res<Assets<DofAsset>>,
     mut cameras: Query<(Entity, Option<&mut DistanceFog>), With<Camera3d>>,
     mut clear_color: ResMut<ClearColor>,
     mut ambient: ResMut<GlobalAmbientLight>,
@@ -329,7 +329,7 @@ pub fn log_dungeon_perf(
     time: Res<Time>,
     mut last: Local<f32>,
     active: Option<Res<ActiveDungeon>>,
-    dofs: Res<Assets<JMXVDOF>>,
+    dofs: Res<Assets<DofAsset>>,
     diagnostics: Option<Res<bevy::diagnostic::DiagnosticsStore>>,
     blocks: Query<&Visibility, With<DungeonBlock>>,
     lights: Query<&ViewVisibility, With<DungeonLight>>,
