@@ -1,6 +1,6 @@
 //! A character takes a quest from its NPC in-process.
 
-use packets::agent::character_data::{ActiveQuest, QuestObjective};
+use packets::agent::character_data::{ActiveQuest, QuestObjective, OBJECTIVE_OPEN};
 use packets::agent::prelude::TalkRequest;
 use packets::agent::quest::{
     QuestJournalUpdate, TalkMenu, TalkMenuAnswer, QUEST_UPDATE_ADD, TALK_FIRST_ENTRY,
@@ -93,7 +93,7 @@ fn hunt() -> ActiveQuest {
         state: Some(1),
         objectives: vec![QuestObjective {
             id: 1,
-            enabled: true,
+            state: OBJECTIVE_OPEN,
             name: "SN_CON_QNO_CH_SOLDIER_EA1_1".to_owned(),
             counted: true,
             tasks: vec![0],

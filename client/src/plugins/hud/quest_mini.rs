@@ -280,7 +280,7 @@ impl Plugin for QuestStripPlugin {
 mod test {
     use super::*;
     use crate::plugins::hud::window_smoke::hud_app;
-    use packets::agent::character_data::QuestObjective;
+    use packets::agent::character_data::{QuestObjective, OBJECTIVE_DONE, OBJECTIVE_OPEN};
 
     /// A record with nothing but its id: `shown_quests` keys on `ref_id` alone,
     /// and `quest_type` 0 sets none of the block bits
@@ -323,10 +323,10 @@ mod test {
     }
 
     /// One objective of a record, `tasks` being its counters.
-    fn objective(enabled: bool, tasks: &[u32]) -> QuestObjective {
+    fn objective(state: u8, tasks: &[u32]) -> QuestObjective {
         QuestObjective {
             id: 1,
-            enabled,
+            state,
             name: "SN_CON_QNO_CH_GENARAL_1_01".to_string(),
             counted: true,
             tasks: tasks.to_vec(),
@@ -339,18 +339,21 @@ mod test {
     fn the_strip_shows_the_first_objective_with_a_line() {
         let speech = |_: &str| Some("Hunt 10 wolves (%d)");
         let two_counters_first = ActiveQuest {
-            objectives: vec![objective(true, &[3, 4]), objective(true, &[5])],
+            objectives: vec![
+                objective(OBJECTIVE_OPEN, &[3, 4]),
+                objective(OBJECTIVE_OPEN, &[5]),
+            ],
             ..quest(57)
         };
         assert_eq!(
             condition_line(&two_counters_first, speech).as_deref(),
             Some("Hunt 10 wolves (5)")
         );
-        let disabled_only = ActiveQuest {
-            objectives: vec![objective(false, &[5])],
+        let done_only = ActiveQuest {
+            objectives: vec![objective(OBJECTIVE_DONE, &[5])],
             ..quest(57)
         };
-        assert_eq!(condition_line(&disabled_only, speech), None);
+        assert_eq!(condition_line(&done_only, speech), None);
     }
 
     /// The strip follows the journal, not the character record: a change to

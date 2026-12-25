@@ -33,7 +33,9 @@ use crate::plugins::settings::keymap::KEY_QUEST;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 use crate::scenes::intro_v2::fill_placeholders;
-use packets::agent::character_data::{ActiveQuest, QuestObjective, QUEST_NO_TIME_LIMIT};
+use packets::agent::character_data::{
+    ActiveQuest, QuestObjective, OBJECTIVE_DONE, QUEST_NO_TIME_LIMIT,
+};
 use packets::agent::quest::{QuestJournalUpdate, QUEST_UPDATE_CHANGE};
 
 /// Which list the window shows.
@@ -307,7 +309,7 @@ pub fn quest_detail<'a>(
 }
 
 /// One objective of an in-progress quest, `None` when the original gives it
-/// no text: only an enabled objective with exactly one counter has a line
+/// no text: only an objective that is not done, with exactly one counter, has a line
 /// [V original handler]. (The original's one exception, a tutorial key
 /// prefix, matches no key in the player's data.) The line is the objective's
 /// `SN_CON_*` sentence from the player's speech strings with that counter in
@@ -316,7 +318,7 @@ pub(crate) fn objective_line<'a>(
     objective: &QuestObjective,
     speech: impl Fn(&str) -> Option<&'a str>,
 ) -> Option<String> {
-    if !objective.enabled || objective.tasks.len() != 1 {
+    if objective.state == OBJECTIVE_DONE || objective.tasks.len() != 1 {
         return None;
     }
     Some(match speech(&objective.name) {
@@ -333,7 +335,7 @@ mod test {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::log::tracing_subscriber::fmt;
     use bytes::Bytes;
-    use packets::agent::character_data::{QUEST_HAS_STATE, QUEST_HAS_TIME};
+    use packets::agent::character_data::{OBJECTIVE_OPEN, QUEST_HAS_STATE, QUEST_HAS_TIME};
     use packets::agent::ingame::ServerTime;
     use packets::agent::quest::QUEST_UPDATE_ADD;
     use std::collections::HashMap;
@@ -415,7 +417,7 @@ mod test {
                 .zip(1..)
                 .map(|((name, tasks), id)| QuestObjective {
                     id,
-                    enabled: true,
+                    state: OBJECTIVE_OPEN,
                     name: name.to_string(),
                     counted: true,
                     tasks: tasks.to_vec(),
@@ -449,11 +451,11 @@ mod test {
     }
 
     /// The line of an objective worded "Hunt 10 wolves (%d)". The original
-    /// words it only when it is enabled and has exactly one counter.
-    fn wolves_line(enabled: bool, tasks: &[u32]) -> Option<String> {
+    /// words it only when it is not done and has exactly one counter.
+    fn wolves_line(state: u8, tasks: &[u32]) -> Option<String> {
         let objective = QuestObjective {
             id: 1,
-            enabled,
+            state,
             name: "SN_CON_QNO_CH_GENARAL_1_01".to_string(),
             counted: true,
             tasks: tasks.to_vec(),
@@ -462,14 +464,14 @@ mod test {
     }
 
     #[test]
-    fn a_disabled_objective_has_no_line() {
-        assert_eq!(wolves_line(false, &[3]), None);
+    fn an_objective_that_is_done_has_no_line() {
+        assert_eq!(wolves_line(OBJECTIVE_DONE, &[3]), None);
     }
 
     #[test]
     fn an_objective_without_exactly_one_counter_has_no_line() {
-        assert_eq!(wolves_line(true, &[]), None);
-        assert_eq!(wolves_line(true, &[3, 4]), None);
+        assert_eq!(wolves_line(OBJECTIVE_OPEN, &[]), None);
+        assert_eq!(wolves_line(OBJECTIVE_OPEN, &[3, 4]), None);
     }
 
     #[test]
@@ -632,7 +634,7 @@ mod test {
         assert_eq!(state.time_remain, Some(left));
         assert!(state.target_npcs.is_empty(), "no time in it, no list in it");
 
-        // type byte 0x10, one objective: id 2, enabled, its key, one counter
+        // type byte 0x10, one objective: id 2, open, its key, one counter
         let count = change(b"\x10\x01\x02\x01\x04\x00SN_B\x01\x03\x00\x00\x00");
         assert_eq!(count.state, Some(7));
         assert_eq!(count.objectives[0], before.objectives[0]);

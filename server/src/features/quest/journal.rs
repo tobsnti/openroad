@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::character_data::{
-    ActiveQuest, QuestObjective, QUEST_HAS_OBJECTIVES, QUEST_HAS_STATE,
+    ActiveQuest, QuestObjective, OBJECTIVE_OPEN, QUEST_HAS_OBJECTIVES, QUEST_HAS_STATE,
 };
 use packets::agent::quest::{QuestJournalUpdate, QUEST_UPDATE_ADD};
 use packets::Packet;
@@ -73,7 +73,7 @@ fn taken(world: &World, character: u32) -> Vec<ActiveQuest> {
 fn record(quest: &Quest, kills: &BTreeMap<u8, u32>) -> ActiveQuest {
     let objectives = goals(quest).map(|(number, goal)| QuestObjective {
         id: number,
-        enabled: true,
+        state: OBJECTIVE_OPEN,
         name: goal.line.clone(),
         counted: true,
         tasks: vec![kills.get(&number).copied().unwrap_or(0)],

@@ -458,11 +458,18 @@ pub const QUEST_HAS_NPCS: u8 = 0x40;
 /// reads none `[V original handler]`, unlike every smaller count.
 const NO_COUNTERS: u8 = 0xFF;
 
+// The states of an objective [F OpenVSRO, e404152d5].
+pub const OBJECTIVE_DONE: u8 = 0;
+pub const OBJECTIVE_OPEN: u8 = 1;
+/// Done by what the record tells of. The original shows it as done from then on.
+pub const OBJECTIVE_COMPLETED: u8 = 2;
+
 /// One objective line of an active quest.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuestObjective {
     pub id: u8,
-    pub enabled: bool,
+    /// [`OBJECTIVE_OPEN`] or one of its siblings.
+    pub state: u8,
     /// Text key the client resolves through textdata, e.g.
     /// `SN_CON_QNO_CH_SMITH_1`.
     pub name: String,
@@ -1327,7 +1334,7 @@ impl ActiveQuest {
             objectives.reserve(objective_count as usize);
             for _ in 0..objective_count {
                 let id = u8::read_from(reader)?;
-                let enabled = bool::read_from(reader)?;
+                let state = u8::read_from(reader)?;
                 let name = read_string(reader)?;
                 let task_count = u8::read_from(reader)?;
                 let counted = task_count != NO_COUNTERS;
@@ -1340,7 +1347,7 @@ impl ActiveQuest {
                 }
                 objectives.push(QuestObjective {
                     id,
-                    enabled,
+                    state,
                     name,
                     counted,
                     tasks,
@@ -1715,7 +1722,7 @@ impl ActiveQuest {
             buf.put_u8(count(self.objectives.len()));
             for objective in &self.objectives {
                 buf.put_u8(objective.id);
-                buf.put_u8(u8::from(objective.enabled));
+                buf.put_u8(objective.state);
                 write_string(buf, &objective.name);
                 if objective.counted {
                     buf.put_u8(count(objective.tasks.len()));
@@ -3051,7 +3058,7 @@ mod test {
         let mut raw = Vec::new();
         raw.extend(5u32.to_le_bytes());
         raw.extend([16, 0, QUEST_HAS_OBJECTIVES]);
-        raw.extend([1, 1, 1]); // one objective: id 1, enabled
+        raw.extend([1, 1, OBJECTIVE_COMPLETED]); // one objective: id 1
         raw.extend(4u16.to_le_bytes());
         raw.extend(b"SN_X");
         raw.push(1); // one task
@@ -3063,6 +3070,7 @@ mod test {
         assert_eq!(quests[0].state, None);
         assert_eq!(quests[0].objectives.len(), 1);
         assert_eq!(quests[0].objectives[0].name, "SN_X");
+        assert_eq!(quests[0].objectives[0].state, OBJECTIVE_COMPLETED);
         assert_eq!(quests[1].ref_id, 6);
         assert_eq!(quests[1].state, Some(7));
         assert!(quests[1].objectives.is_empty());
@@ -3076,7 +3084,7 @@ mod test {
         let mut raw = Vec::new();
         raw.extend(5u32.to_le_bytes());
         raw.extend([16, 0, QUEST_HAS_OBJECTIVES, 2]); // two objectives
-        raw.extend([1, 1, 4, 0]); // id 1, enabled, a 4-byte key
+        raw.extend([1, OBJECTIVE_OPEN, 4, 0]); // id 1, a 4-byte key
         raw.extend(b"SN_X");
         raw.push(NO_COUNTERS);
         raw.extend([2, 1, 4, 0]);
@@ -3129,7 +3137,7 @@ mod test {
                 state: Some(1),
                 objectives: vec![QuestObjective {
                     id: 1,
-                    enabled: true,
+                    state: OBJECTIVE_OPEN,
                     name: "SN_CON_QNO_CH_SMITH_1".to_string(),
                     counted: true,
                     tasks: vec![0],
@@ -3187,7 +3195,7 @@ mod test {
         assert_eq!(quests[0].time_remain, None);
         assert_eq!(quests[0].objectives.len(), 3);
         assert_eq!(quests[0].objectives[1].id, 2);
-        assert!(!quests[0].objectives[1].enabled);
+        assert_eq!(quests[0].objectives[1].state, OBJECTIVE_DONE);
         assert_eq!(quests[0].objectives[1].name, "SN_CON_QNO_CH_GENARAL_1_02");
         assert_eq!(quests[0].objectives[1].tasks, vec![1]);
         assert!(
