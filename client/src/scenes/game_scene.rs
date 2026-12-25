@@ -1174,13 +1174,13 @@ fn on_group_spawn(
     origin: Res<WorldOrigin>,
     local: Res<LocalPlayer>,
     entities: Res<NetworkEntities>,
-    ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     let char_data = &tables.character_data;
     let names = &tables.text_names;
@@ -1246,13 +1246,13 @@ fn on_single_spawn(
     origin: Res<WorldOrigin>,
     local: Res<LocalPlayer>,
     entities: Res<NetworkEntities>,
-    ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     death_check: Query<(Has<Slain>, Option<&EntityVitals>, Has<Dying>)>,
     mut died: MessageWriter<EntityDied>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     let char_data = &tables.character_data;
     let names = &tables.text_names;

@@ -125,11 +125,11 @@ pub fn enter_region_select(
     mut commands: Commands,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let char_data = &tables.character_data;
     commands.remove_resource::<super::character_create::EnteringCharacterCreate>();
 
@@ -339,13 +339,13 @@ fn on_plate_clicked(
     activate: On<Activate>,
     plates: Query<&RegionPlate>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut next_state: ResMut<NextState<IntroV2State>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let char_data = &tables.character_data;
     let Ok(&RegionPlate(race)) = plates.get(activate.entity) else {
         return;

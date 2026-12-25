@@ -59,7 +59,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{self, abs_node, spawn_game_window_with};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::stall::model::{StallState, StallTradingState};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// `ginterface.txt:830` `Rect="0,0,467,490"`.
@@ -253,9 +253,10 @@ pub fn spawn_stall_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cameras: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cameras.single() else {
         warn!("stall window: no 2d camera to attach to");
         return;
@@ -302,10 +303,11 @@ pub fn refresh_stall_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     state: Res<StallState>,
     boards: Query<Entity, With<StallBoard>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !state.is_changed() {
         return;
     }

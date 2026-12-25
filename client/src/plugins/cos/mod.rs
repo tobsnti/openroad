@@ -28,7 +28,7 @@ use crate::plugins::net::entities::{
     DisplayName, EntityVitals, NetworkEntities, RemoteEntity, RemoteMovement,
 };
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 use crate::scenes::{in_playable_world, SceneState};
 use packets::agent::pet::{CosKind, PetUpdatePayload};
 
@@ -385,10 +385,11 @@ fn on_pet_update(
 fn apply_cos_rename(
     mut reader: MessageReader<PetUpdate>,
     index: Res<NetworkEntities>,
-    ui_strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
     mut list: ResMut<ActiveCosList>,
     mut names: Query<&mut DisplayName>,
 ) {
+    let ui_strings = tables.as_deref().map(|t| &t.ui_strings);
     for update in reader.read() {
         let PetUpdatePayload::Renamed { name } = &update.payload else {
             continue;
@@ -434,7 +435,6 @@ fn respawn_grown_cos(
     tables: Res<Tables>,
     index: Res<NetworkEntities>,
     list: Res<ActiveCosList>,
-    ui_strings: Option<Res<ClientUiStrings>>,
     existing: Query<(
         &CosEntity,
         &Transform,
@@ -447,6 +447,7 @@ fn respawn_grown_cos(
 ) {
     let char_data = &tables.character_data;
     let names = Some(&tables.text_names);
+    let ui_strings = Some(&tables.ui_strings);
     for update in reader.read() {
         let PetUpdatePayload::ModelChanged { new_ref_obj_id } = &update.payload else {
             continue;
@@ -481,7 +482,7 @@ fn respawn_grown_cos(
             &asset_server,
             &char_data,
             names.as_deref(),
-            ui_strings.as_deref(),
+            ui_strings,
             params,
         ) else {
             warn!("cos: grown ref {new_ref_obj_id} has no characterdata row");
@@ -1218,7 +1219,7 @@ mod test {
         let mut app = App::new();
         app.init_resource::<NetworkEntities>()
             .init_resource::<ActiveCosList>()
-            .init_resource::<ClientUiStrings>()
+            .init_resource::<crate::plugins::textdata::Tables>()
             .add_message::<PetUpdate>()
             .add_systems(Update, apply_cos_rename);
         app.world_mut()

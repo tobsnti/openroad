@@ -20,7 +20,7 @@ use bevy::prelude::*;
 use packets::agent::ingame::SilkUpdate;
 
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// The account's silk counters as last pushed, `None` before the first
 /// `0x3153`. `None` rather than zeroes because zero is a real balance (40 of
@@ -70,8 +70,9 @@ pub fn on_silk_update(
     mut reader: MessageReader<SilkUpdate>,
     mut balance: ResMut<SilkBalance>,
     mut history: Option<ResMut<ChatHistory>>,
-    strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     for msg in reader.read() {
         let counters = SilkCounters {
             own: msg.own,
@@ -124,7 +125,10 @@ mod tests {
     fn a_changed_balance_is_kept_and_said_in_the_players_own_words() {
         let mut app = App::new();
         app.init_resource::<ChatHistory>()
-            .insert_resource(ClientUiStrings::from_tsv(REAL_ROWS))
+            .insert_resource(crate::plugins::textdata::Tables {
+                ui_strings: ClientUiStrings::from_tsv(REAL_ROWS),
+                ..Default::default()
+            })
             .add_message::<SilkUpdate>()
             .add_plugins(SilkPlugin);
 

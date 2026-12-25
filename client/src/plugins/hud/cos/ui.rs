@@ -33,7 +33,7 @@ use crate::plugins::hud::cos::model::{CosPage, CosWindowState};
 use crate::plugins::hud::cos::setup;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 
 // --- Layout constants (resinfo, window units) -------------------------------
 
@@ -97,10 +97,11 @@ pub fn spawn_cos_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     state: Res<CosWindowState>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
         warn!("cos window: no 2d camera to attach to");
         return;

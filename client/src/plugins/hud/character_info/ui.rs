@@ -198,10 +198,11 @@ pub fn spawn_character_info_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     vitals: Res<PlayerVitals>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
         warn!("character info: no 2d camera to attach to");
         return;
@@ -769,7 +770,6 @@ pub fn refresh_character_info(
     vitals: Res<PlayerVitals>,
     progress: Res<PlayerProgress>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     asset_server: Res<AssetServer>,
     player: Query<&CharacterInfo, With<Player>>,
     mut values: Query<(&CiValue, &mut Text)>,
@@ -781,6 +781,7 @@ pub fn refresh_character_info(
     >,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let level_data = &tables.level_data;
     let sheet = stats.sheet.as_ref();
     let job = player.single().ok().and_then(|info| info.job.as_ref());

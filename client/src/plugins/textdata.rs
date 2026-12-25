@@ -4,11 +4,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use bevy::app::App;
-use bevy::asset::{AssetServer, Assets};
 use bevy::log::{debug, error, info, warn};
-use bevy::prelude::{
-    AssetEvent, Commands, Handle, MessageReader, OnEnter, Plugin, Res, ResMut, Resource, Update,
-};
+use bevy::prelude::{OnEnter, Plugin, Res, ResMut, Resource};
 
 use crate::assets::resinfo::item_rare::{parse_table as parse_rare_effects, RareEffect};
 use crate::assets::textdata::actionwnddata::{ActionCommand, ActionWndData};
@@ -40,7 +37,6 @@ use crate::assets::textdata::uisystem::UiSystemText;
 use crate::assets::textdata::worldmap::WorldMapTable;
 use crate::assets::textdata::zonenames::ZoneNames;
 use crate::assets::textdata::zonesound::{ZoneSound, ZoneSoundTable};
-use crate::assets::textdata::Textdata;
 use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
@@ -50,10 +46,6 @@ use sro_textdata::spawn::SpawnTables;
 
 #[derive(Default)]
 pub struct TextdataPlugin;
-
-#[derive(Resource, Default)]
-#[allow(dead_code)]
-struct TextdataHandles(Vec<Handle<Textdata>>);
 
 #[derive(Default)]
 pub struct ClientCharacterData(Option<CharacterData>);
@@ -503,7 +495,7 @@ impl ClientCollectionBook {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientUiStrings(Option<UiSystemText>);
 
 impl sro_ui::strings::UiStrings for ClientUiStrings {
@@ -993,8 +985,6 @@ impl ClientZoneNames {
 /// player's PK2 archives when the app enters its loading scene. A field is the
 /// table's access type with the lookups its callers use. A table whose files
 /// do not read stays empty and says why in the log, as a failed asset did.
-/// The tables not yet moved here (M1.13) still arrive as `Textdata` assets,
-/// each into its own resource.
 #[derive(Resource, Default)]
 pub struct Tables {
     pub action_commands: ClientActionCommands,
@@ -1026,6 +1016,7 @@ pub struct Tables {
     pub speech_text: ClientSpeechText,
     pub teleport: ClientTeleport,
     pub text_names: ClientTextNames,
+    pub ui_strings: ClientUiStrings,
     pub world_map: ClientWorldMap,
     pub zone_names: ClientZoneNames,
     pub zone_sounds: ClientZoneSounds,
@@ -1211,6 +1202,9 @@ impl Tables {
                 |content| Ok(TextdataNames::parse(content)?.0),
             )?))
         });
+        let ui_strings = table("textuisystem", || {
+            Ok(UiSystemText::parse(&textdata("textuisystem.txt")?)?)
+        });
         let world_map = table("worldmap_mapinfo", || {
             Ok(WorldMapTable::parse(
                 &textdata("worldmap_mapinfo.txt")?,
@@ -1275,6 +1269,7 @@ impl Tables {
             speech_text: ClientSpeechText(speech_text),
             teleport: ClientTeleport(teleport),
             text_names: ClientTextNames(text_names),
+            ui_strings: ClientUiStrings(ui_strings),
             world_map: ClientWorldMap(world_map),
             zone_names: ClientZoneNames(zone_names),
             zone_sounds: ClientZoneSounds(zone_sounds),
@@ -1391,6 +1386,9 @@ impl Tables {
         if let Some(names) = &self.text_names.0 {
             info!("loaded {} display names", names.0.len());
         }
+        if let Some(strings) = &self.ui_strings.0 {
+            info!("loaded {} UI strings", strings.0.len());
+        }
         if let Some(worldmap) = &self.world_map.0 {
             info!(
                 "loaded {} world maps, {} POIs",
@@ -1435,44 +1433,8 @@ fn load_tables(
 
 impl Plugin for TextdataPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TextdataHandles>()
-            .init_resource::<Tables>()
-            .init_resource::<ClientUiStrings>()
-            .add_systems(OnEnter(SceneState::Loading), (load_tables, load_textdata))
-            .add_systems(Update, add_resource_when_textdata_loaded);
-    }
-}
-
-fn load_textdata(asset_server: Res<AssetServer>, mut commands: Commands) {
-    let handles = vec![asset_server.load("media://server_dep/silkroad/textdata/textuisystem.txt")];
-    commands.insert_resource(TextdataHandles(handles));
-}
-
-/// Moves each loaded table out of `Assets<Textdata>` into its `Client*`
-/// resource. Taking ownership (rather than cloning) matters: itemdata,
-/// skilldata and characterdata are tens of thousands of rows, and deep-cloning
-/// them on the main thread was a ~0.3 s frame at login. Nothing reads
-/// `Assets<Textdata>` afterwards — the resources are the only consumers.
-fn add_resource_when_textdata_loaded(
-    mut reader: MessageReader<AssetEvent<Textdata>>,
-    mut commands: Commands,
-    mut textdata_assets: ResMut<Assets<Textdata>>,
-) {
-    for event in reader.read() {
-        let textdata = match event {
-            AssetEvent::Added { id } => textdata_assets.remove(*id),
-            _ => None,
-        };
-
-        if let Some(textdata) = textdata {
-            info!("updated textdata");
-            match textdata {
-                Textdata::UiSystem(strings) => {
-                    info!("loaded {} UI strings", strings.0.len());
-                    commands.insert_resource(ClientUiStrings(Some(strings)))
-                }
-            }
-        }
+        app.init_resource::<Tables>()
+            .add_systems(OnEnter(SceneState::Loading), load_tables);
     }
 }
 

@@ -48,7 +48,7 @@ use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::skills::book::{withdraw_to, SkillBook, SkillGroupIndex};
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 
 /// `ginterface.txt:1007` — the host rect's extent (its origin is the vanilla
 /// screen position, which our shell anchors itself).
@@ -152,7 +152,6 @@ pub fn apply_skill_withdrawal(
     book: Res<SkillBook>,
     index: Res<SkillGroupIndex>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     inventories: Query<&Inventory, With<Player>>,
     existing: Query<Entity, With<SkillWithdrawalRoot>>,
     fonts: Res<FontAssets>,
@@ -160,6 +159,7 @@ pub fn apply_skill_withdrawal(
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let names = &tables.text_names;
     let skill_data = &tables.skill_data;
     if !state.is_changed() && !book.is_changed() {

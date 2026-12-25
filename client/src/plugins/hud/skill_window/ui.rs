@@ -265,11 +265,12 @@ pub fn spawn_skill_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut state: ResMut<SkillWindowState>,
     mut layouts: ResMut<HudLayouts>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
         warn!("skill window: no 2d camera to attach to");
         return;
@@ -424,12 +425,13 @@ pub fn spawn_skill_layout(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     layouts: Res<HudLayouts>,
     texts: Res<Assets<InterfaceTextAsset>>,
     pending: Query<Entity, With<SkillLayoutPending>>,
     boards: Query<Entity, With<SkillBoardNode>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(page) = pending.single() else {
         return;
     };
@@ -465,7 +467,7 @@ pub fn spawn_skill_layout(
     spawn_controls(
         &mut commands,
         &asset_server,
-        &ui_strings,
+        ui_strings,
         &font(8.0),
         create.structs.iter(),
         page,
@@ -485,7 +487,7 @@ pub fn spawn_skill_layout(
         let spawned = spawn_controls(
             &mut commands,
             &asset_server,
-            &ui_strings,
+            ui_strings,
             &font(8.0),
             controls.collect::<Vec<_>>().into_iter(),
             page,
@@ -530,7 +532,7 @@ pub fn spawn_skill_layout(
     let spawned = spawn_controls(
         &mut commands,
         &asset_server,
-        &ui_strings,
+        ui_strings,
         &font(9.0),
         header.collect::<Vec<_>>().into_iter(),
         board,
@@ -1080,7 +1082,6 @@ pub fn refresh_skill_window(
     mut state: ResMut<SkillWindowState>,
     race: Res<SkillTreeRace>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     index: Res<SkillGroupIndex>,
     book: Res<SkillBook>,
     (progress, stats): (Res<PlayerProgress>, Res<PlayerStats>),
@@ -1091,6 +1092,7 @@ pub fn refresh_skill_window(
     mut header: SkillHeader,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let names = &tables.text_names;
     let skill_data = &tables.skill_data;
     let masteries = &tables.mastery_data;
@@ -2102,7 +2104,7 @@ pub fn update_skill_tooltip(
             Without<SkillTooltipDesc>,
         ),
     >,
-    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status, ui_strings): (
+    (reqs, ub_cells, ub_special, quickslots, buff_icons, player_status): (
         Query<Entity, With<SkillTooltipReqs>>,
         Query<(&UbSlotCell, &Hovered)>,
         Query<&Hovered, With<UbSpecialSlotCell>>,
@@ -2112,10 +2114,10 @@ pub fn update_skill_tooltip(
             (Option<&ActiveBuffs>, Option<&Stunned>, Option<&Frozen>),
             With<crate::plugins::player::Player>,
         >,
-        Res<ClientUiStrings>,
     ),
     mut req_cache: Local<Vec<(String, bool)>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let names = &tables.text_names;
     let skill_data = &tables.skill_data;
     let masteries = &tables.mastery_data;
@@ -2502,7 +2504,6 @@ pub fn apply_practice_prompt(
     state: Res<SkillWindowState>,
     existing: Query<Entity, With<PracticeBoxRoot>>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     book: Res<SkillBook>,
     progress: Res<PlayerProgress>,
     fonts: Res<FontAssets>,
@@ -2510,6 +2511,7 @@ pub fn apply_practice_prompt(
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let level_data = &tables.level_data;
     let names = &tables.text_names;
     let skill_data = &tables.skill_data;

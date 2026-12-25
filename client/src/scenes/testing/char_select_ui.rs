@@ -10,7 +10,7 @@ use packets::agent::prelude::LobbyCharacter;
 
 use crate::assets::FontAssets;
 use crate::plugins::camera::{spawn_player_camera, DebugCamera, PlayerCamera};
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 use crate::scenes::intro_v2::assets::IntroV2Assets;
 use crate::scenes::intro_v2::character_select::spawn_lobby_character;
 use crate::scenes::intro_v2::{character_select, chrome, fade};
@@ -60,10 +60,10 @@ fn spawn_preview(
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let level_data = &tables.level_data;
     let Some(camera) = cam_query.iter().next() else {
         warn!("no 2d camera found");

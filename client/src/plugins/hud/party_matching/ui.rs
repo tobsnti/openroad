@@ -57,7 +57,7 @@ use crate::plugins::hud::party_matching::model::{
     MatchDialog, MatchSort, PartyMatchState, ReloadMatchList, MATCH_ROWS,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout (content space = host space - (12, 42)) -------------------------
@@ -272,9 +272,10 @@ pub fn spawn_match_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
         warn!("party match: no 2d camera to attach to");
         return;
@@ -838,7 +839,7 @@ pub fn match_needs_refresh(state: Res<PartyMatchState>) -> bool {
 
 pub fn refresh_match_board(
     state: Res<PartyMatchState>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     config: Res<ClientConfig>,
     asset_server: Res<AssetServer>,
     mut rows: Query<(&MatchRow, &mut Visibility)>,
@@ -850,6 +851,7 @@ pub fn refresh_match_board(
         (Without<MatchRow>, Without<MatchRowBar>),
     >,
 ) {
+    let ui_strings = &tables.ui_strings;
     let sorted = state.sorted();
     let own_tint = own_party_tint(&config.hud.party.own_party_color);
     for (row, mut visibility) in rows.iter_mut() {
@@ -1171,10 +1173,11 @@ pub fn tick_join_progress(
     // schedule (the same trap `net/party.rs` records for `ChatHistory`). The
     // timeout has to keep firing whether or not the string table is loaded, so
     // a `run_if` gate would be wrong here too.
-    ui_strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
     mut state: ResMut<PartyMatchState>,
     mut history: Option<ResMut<ChatHistory>>,
 ) {
+    let ui_strings = tables.as_deref().map(|t| &t.ui_strings);
     // The check has to go through the IMMUTABLE deref first. `&mut state.dialog`
     // calls `ResMut::deref_mut`, which sets the changed tick *before* the
     // pattern is even tested — so writing this as a bare `if let` marks

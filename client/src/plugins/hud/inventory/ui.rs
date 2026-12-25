@@ -48,7 +48,7 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{ClientItemData, ClientMagicOptions, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientItemData, ClientMagicOptions, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (resinfo window space, scaled by hud_scale()) -----
@@ -410,11 +410,12 @@ pub fn spawn_inventory_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut images: ResMut<Assets<Image>>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut state: ResMut<InventoryState>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
         warn!("inventory: no 2d camera to attach to");
         return;
@@ -2538,7 +2539,7 @@ mod test {
         ))
         .init_asset::<Image>()
         .init_resource::<InventoryState>()
-        .init_resource::<ClientUiStrings>()
+        .init_resource::<crate::plugins::textdata::Tables>()
         .insert_resource(FontAssets {
             one: Handle::default(),
             two: Handle::default(),
@@ -2616,7 +2617,7 @@ mod test {
         .init_asset::<Mesh>()
         .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
         .init_resource::<InventoryState>()
-        .init_resource::<ClientUiStrings>()
+        .init_resource::<crate::plugins::textdata::Tables>()
         .insert_resource(FontAssets {
             one: Handle::default(),
             two: Handle::default(),

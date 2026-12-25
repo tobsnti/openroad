@@ -36,7 +36,7 @@ use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
 /// `ginterface.txt:1883` — `GDR_APPRENTICESHIP_JUDGE` is `0,0,420,174`. Only
@@ -111,13 +111,14 @@ pub struct AppraisalOption(pub usize);
 /// Spawn/despawn the dialog to match [`AcademyAppraisalState`].
 pub fn sync_academy_appraisal(
     state: Res<AcademyAppraisalState>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cameras: Query<Entity, With<Camera2d>>,
     open: Query<Entity, With<AcademyAppraisalDialog>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !state.is_changed() {
         return;
     }

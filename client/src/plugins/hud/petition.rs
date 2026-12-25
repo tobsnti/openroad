@@ -88,7 +88,7 @@ use crate::plugins::hud::unavailable::Unavailable;
 use crate::plugins::net::entities::{DisplayName, NetworkEntities};
 use crate::plugins::options_game::toggle_on;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// `Section = Create` authors the family's interior as `16,40,284,122`; the
 /// shared plate insets are 16/40/16, so the plate is 316x178. Derived rather
@@ -382,7 +382,7 @@ fn plate_node((x, y, w, h): (f32, f32, f32, f32)) -> Node {
 #[allow(clippy::too_many_arguments)]
 pub fn sync_petition_dialog(
     pending: Res<PendingPetition>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     entities: Res<NetworkEntities>,
@@ -391,6 +391,7 @@ pub fn sync_petition_dialog(
     open: Query<Entity, With<PetitionDialog>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !pending.is_changed() {
         return;
     }
@@ -985,7 +986,7 @@ mod test {
         .init_resource::<PendingPetition>()
         .init_resource::<PickedLetter>()
         .init_resource::<ChatHistory>()
-        .init_resource::<ClientUiStrings>()
+        .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<NetworkEntities>()
         .insert_resource(PlayerVitals {
             name: "Me".into(),

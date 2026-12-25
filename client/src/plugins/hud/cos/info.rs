@@ -500,7 +500,6 @@ pub fn build_info_page(
 pub fn apply_cos_info(
     state: Res<CosState>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     list: Res<ActiveCosList>,
     index: Res<NetworkEntities>,
     vitals: Query<&EntityVitals>,
@@ -542,6 +541,7 @@ pub fn apply_cos_info(
         ),
     >,
 ) {
+    let ui_strings = &tables.ui_strings;
     let char_data = &tables.character_data;
     let level_data = &tables.level_data;
     let cos = state.active_pet();

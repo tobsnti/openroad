@@ -18,7 +18,7 @@ use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::net::party::{party_error_key, resolve_error_text, PartyRoster};
 use crate::plugins::settings::keymap::KEY_PARTY_MATCH;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// Rows the board draws at once — twelve `CIFPartyMatchSlot` blocks, fixed, no
 /// scrollbar behaviour behind them. Paging is the server's, via the spinner.
@@ -278,8 +278,9 @@ pub fn on_join_ack(
     mut reader: MessageReader<PartyMatchJoinAck>,
     mut state: ResMut<PartyMatchState>,
     mut history: Option<ResMut<ChatHistory>>,
-    strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     for message in reader.read() {
         info!(
             "party match: 0xB06D result={} join_result={:?} error={:?}",
@@ -348,8 +349,9 @@ pub fn on_form_acks(
     mut state: ResMut<PartyMatchState>,
     mut history: Option<ResMut<ChatHistory>>,
     mut reload: MessageWriter<ReloadMatchList>,
-    strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     for message in created.read() {
         if message.result == 1 {
             state.dialog = MatchDialog::None;
@@ -389,8 +391,9 @@ pub fn on_delete_ack(
     mut reader: MessageReader<PartyMatchDeleteResponse>,
     mut state: ResMut<PartyMatchState>,
     mut history: Option<ResMut<ChatHistory>>,
-    strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     for message in reader.read() {
         if message.result == 1 {
             if let Some(number) = message.number {

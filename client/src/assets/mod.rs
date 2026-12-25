@@ -30,8 +30,6 @@ use crate::assets::o2::JMXVMAPO2;
 use crate::assets::resinfo::interface_text::loader::InterfaceTextLoader;
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::t::{TLoader, JMXVMAPT};
-use crate::assets::textdata::characterdata::CharacterData;
-use crate::assets::textdata::{Textdata, TextdataLoader};
 use crate::assets::twodt::TwoDtAsset;
 use crate::plugins::config::ClientConfig;
 
@@ -132,14 +130,7 @@ impl Plugin for SroAssetStructsPlugin {
             .init_asset_loader::<BmsLoader>()
             .init_asset::<JMXVCPD>()
             .init_asset_loader::<CpdLoader>()
-            // resinfo (#477). Registered *before* `Textdata` on purpose: both
-            // loaders claim `txt`, and `AssetLoaders::find` only falls back to
-            // the extension when the requested asset type is ambiguous, taking
-            // the **last** registered loader for that extension
-            // (`bevy_asset-0.19.1/src/server/loaders.rs:154-236`). Each of these
-            // two types has exactly one loader, so typed loads resolve by type
-            // and never reach that fallback; keeping `Textdata` last leaves the
-            // untyped `.txt` fallback pointing where it pointed before.
+            // resinfo (#477)
             .init_asset::<InterfaceTextAsset>()
             .init_asset_loader::<InterfaceTextLoader>()
             .init_asset::<JMXVBMT>()
@@ -162,9 +153,6 @@ impl Plugin for SroAssetStructsPlugin {
             .init_asset_loader::<IntroScene>()
             .init_asset::<CharSelectScene>()
             .init_asset_loader::<CharSelectScene>()
-            .init_asset::<CharacterData>()
-            .init_asset::<Textdata>()
-            .init_asset_loader::<TextdataLoader>()
             .add_systems(Update, apply_pk2_face);
     }
 }
@@ -385,10 +373,9 @@ mod tests {
 
     /// #477: `InterfaceText` and its loader were registered but commented out,
     /// so the resinfo loader was dead code no `AssetServer::load` could reach.
-    /// This asserts the wire is live — and, in the same breath, that turning it
-    /// on did not displace `Textdata`, which claims the same `txt` extension.
+    /// This asserts the wire is live.
     #[test]
-    fn resinfo_and_textdata_asset_types_are_both_registered() {
+    fn the_resinfo_asset_type_is_registered() {
         let mut app = App::new();
         // #665: `TaskPoolPlugin` first, then `AssetPlugin` — the order
         // `MinimalPlugins`/`DefaultPlugins` use. `AssetPlugin` reaches the
@@ -407,12 +394,6 @@ mod tests {
                 .get_resource::<bevy::asset::Assets<InterfaceTextAsset>>()
                 .is_some(),
             "InterfaceText is not registered — the resinfo loader is dead again"
-        );
-        assert!(
-            app.world()
-                .get_resource::<bevy::asset::Assets<Textdata>>()
-                .is_some(),
-            "Textdata registration was displaced by the resinfo loader"
         );
     }
 
@@ -438,7 +419,7 @@ mod tests {
 
         // The file need not exist: a missing asset resolves to a failed load,
         // whereas a missing IoTaskPool panics inside `load` itself.
-        let _handle: Handle<Textdata> = app
+        let _handle: Handle<InterfaceTextAsset> = app
             .world()
             .resource::<bevy::asset::AssetServer>()
             .load("665-does-not-exist.txt");

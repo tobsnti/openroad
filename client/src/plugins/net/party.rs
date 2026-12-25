@@ -43,7 +43,7 @@ use crate::net::out::NetOut;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::net::entities::DisplayName;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// The party the local player is in. Empty when there is no party.
 #[derive(Resource, Default, Debug)]
@@ -479,8 +479,9 @@ pub fn on_party_create_response(
     mut history: Option<ResMut<ChatHistory>>,
     // The wording lives in the player's own textdata, which is a HUD-side
     // resource — optional here for the same reason the chat log is.
-    strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     for msg in reader.read() {
         info!(
             "party: 0xB060 create ack result={} value={:?} error={:?}",
@@ -501,8 +502,9 @@ pub fn on_party_join_response(
     mut reader: MessageReader<PartyJoinResponse>,
     mut roster: ResMut<PartyRoster>,
     mut history: Option<ResMut<ChatHistory>>,
-    strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     for msg in reader.read() {
         info!(
             "party: 0xB067 join ack result={} own_join_id={:?} error={:?}",
@@ -522,8 +524,9 @@ pub fn on_party_join_response(
 pub fn on_party_invite_response(
     mut reader: MessageReader<PartyInviteResponse>,
     mut history: Option<ResMut<ChatHistory>>,
-    strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     for msg in reader.read() {
         info!(
             "party: 0xB062 invite ack result={} error={:?}",

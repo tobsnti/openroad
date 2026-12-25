@@ -40,7 +40,7 @@ use crate::plugins::hud::window_positions::PersistedWindow;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// `GDR_STORAGEROOM` (`ginterface.txt:569`, id 19), the vanilla outer window.
@@ -205,12 +205,12 @@ pub fn sync_storage_window(
     state: Res<StorageState>,
     existing: Query<(Entity, &Node), With<StorageWindowRoot>>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     if !state.is_changed() {
         return;
@@ -852,7 +852,7 @@ pub fn sync_gold_modal(
     guild: Res<crate::plugins::hud::guild_storage::model::GuildStorageState>,
     existing: Query<Entity, With<GoldModalRoot>>,
     inventories: Query<&Inventory, With<Player>>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
@@ -860,6 +860,7 @@ pub fn sync_gold_modal(
     mut amount: ResMut<GoldAmount>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !modal.is_changed() {
         return;
     }

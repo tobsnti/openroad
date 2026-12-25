@@ -948,10 +948,10 @@ pub fn spawn_selection_ui(
     tables: Res<Tables>,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let level_data = &tables.level_data;
     let Ok(info) = info_query.get(selected.0) else {
         return;
@@ -1161,10 +1161,11 @@ pub fn on_delete_activate(
     existing_modal: Query<(), With<DeleteConfirmModal>>,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !existing_modal.is_empty() {
         return;
     }
@@ -1254,9 +1255,10 @@ pub fn on_character_delete_response(
     assets: Res<IntroV2Assets>,
     origin: Res<WorldOrigin>,
     options: Res<GameOptions>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     for res in reader.read() {
         let action = match res.action {
             CharacterSelectionAction::Delete => "deletion",
@@ -1378,9 +1380,10 @@ pub fn on_character_join_response(
     start_buttons: Query<Entity, (With<StartButton>, With<InteractionDisabled>)>,
     assets: Res<IntroV2Assets>,
     options: Res<GameOptions>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     for res in reader.read() {
         if res.result == 1 {
             // Enter the dedicated in-game scene, which assembles the selected

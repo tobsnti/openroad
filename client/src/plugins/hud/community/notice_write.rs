@@ -46,7 +46,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 
 // --- Layout (ginterface.txt §GuildNotifyWrite + ifguildnotifywrite.txt) ------
 
@@ -139,10 +139,11 @@ pub fn on_notice_edit(
     _: On<Activate>,
     roster: Res<GuildRoster>,
     players: Query<&CharacterInfo, With<Player>>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut history: ResMut<ChatHistory>,
     mut write: ResMut<GuildNoticeWrite>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let name = players.single().ok().and_then(|info| info.name.clone());
     let permitted = name
         .as_deref()
@@ -167,10 +168,11 @@ pub fn apply_guild_notice_write(
     existing: Query<Entity, With<GuildNoticeWriteRoot>>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !write.is_changed() && !state.is_changed() {
         return;
     }

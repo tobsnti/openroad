@@ -76,7 +76,7 @@ use crate::plugins::hud::stall::model::StallState;
 use crate::plugins::hud::stall::ui::{StallSlot, StallWindowRoot};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientItemData, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// What the box is about: a bag slot going up for sale (`0x70BA` type 2) or a
@@ -282,7 +282,6 @@ pub fn clear_stock_with_stall(stall: Res<StallState>, mut modal: ResMut<StockMod
 pub fn sync_stock_modal(
     modal: Res<StockModal>,
     existing: Query<Entity, With<StockModalRoot>>,
-    ui_strings: Res<ClientUiStrings>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -290,6 +289,7 @@ pub fn sync_stock_modal(
     mut focus: ResMut<InputFocus>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     if !modal.is_changed() {
         return;

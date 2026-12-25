@@ -39,7 +39,7 @@ use crate::assets::textdata::collectionbook::CollectionTheme;
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{ClientTextNames, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientTextNames, Tables};
 
 /// The `int_window_` board (`255,179,663,344`) is our content area; every rect
 /// below is board-local.
@@ -127,10 +127,11 @@ pub fn spawn_collection_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cameras: Query<Entity, With<Camera2d>>,
     mut state: ResMut<CollectionWindowState>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cameras.single() else {
         warn!("collection book: no 2d camera to attach to");
         return;
@@ -167,11 +168,11 @@ pub fn refresh_collection_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
     tables: Res<Tables>,
     state: Res<CollectionWindowState>,
     boards: Query<Entity, With<CollectionBoard>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let names = &tables.text_names;
     let book = &tables.collection_book;
     if !state.is_changed() && !tables.is_changed() {

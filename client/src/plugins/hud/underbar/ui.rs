@@ -889,9 +889,10 @@ fn on_menu_button(
     popups: Query<Entity, With<menu_popup::MenuPopupRoot>>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(bar) = bars.single() else {
         warn!("underbar: no bar body for the menu popup");
         return;
@@ -912,9 +913,10 @@ fn on_option_button(
     window: Query<Entity, With<SystemWindow>>,
     cameras: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
-    ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if let Ok(open) = window.single() {
         commands.entity(open).despawn();
     } else if let Some(camera) = cameras.iter().next() {

@@ -24,7 +24,7 @@ use crate::plugins::hud::scale::text_px;
 use crate::plugins::hud::underbar::cast::UseItemRequest;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientTextNames};
+use crate::plugins::textdata::{ClientItemData, ClientTextNames, Tables};
 
 /// An item is armed and waiting for its target slot.
 ///
@@ -159,12 +159,13 @@ enum UseOnItemButton {
 pub fn sync_use_on_item_confirm(
     confirm: Res<UseOnItemConfirm>,
     existing: Query<Entity, With<UseOnItemConfirmRoot>>,
-    ui_strings: Res<crate::plugins::textdata::ClientUiStrings>,
+    tables: Res<Tables>,
     fonts: Res<crate::assets::FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !confirm.is_changed() {
         return;
     }

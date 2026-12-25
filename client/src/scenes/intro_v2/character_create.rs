@@ -1083,11 +1083,12 @@ pub fn enter_character_create(
     mut commands: Commands,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     selection: Option<Res<CharCreateSelection>>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     commands.remove_resource::<EnteringCharacterCreate>();
     // The race is picked on the region-select board, which inserts the
     // resource before the state switch; `init_resource` keeps that choice and
@@ -1370,12 +1371,12 @@ pub fn update_explain_panel(
     selection: Res<CharCreateSelection>,
     focus: Res<CharCreateFocus>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     mut texts: ParamSet<(
         Query<&mut Text, With<FigureStoryTitle>>,
         Query<&mut Text, With<FigureStoryText>>,
     )>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_index = &tables.item_index;
     let char_data = &tables.character_data;
     // Two inputs, so the change check is in the body rather than a run
@@ -1466,9 +1467,10 @@ pub fn on_check_name_activate(
     _activate: On<Activate>,
     name_query: Query<&EditableText, With<NameInput>>,
     out: NetOut,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut feedback: Query<&mut Text, With<NameFeedback>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let name = current_name(&name_query);
     let Ok(mut text) = feedback.single_mut() else {
         return;
@@ -1491,9 +1493,10 @@ pub fn on_check_name_activate(
 /// "This ID already exists.").
 pub fn on_check_name_response(
     mut reader: MessageReader<CharacterSelectionActionResponse>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut feedback: Query<&mut Text, With<NameFeedback>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for res in reader.read() {
         if res.action != CharacterSelectionAction::CheckName {
             continue;
@@ -1609,11 +1612,11 @@ pub fn on_create_activate(
     existing_modal: Query<(), With<CreateConfirmModal>>,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_index = &tables.item_index;
     let char_data = &tables.character_data;
     if !existing_modal.is_empty() {
@@ -1690,10 +1693,11 @@ pub fn on_character_create_response(
     create_buttons: Query<Entity, (With<CreateButton>, With<InteractionDisabled>)>,
     modal_query: Query<Entity, With<CreateConfirmModal>>,
     assets: Res<IntroV2Assets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     options: Res<GameOptions>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     for res in reader.read() {
         if res.action != CharacterSelectionAction::Create {
             continue;

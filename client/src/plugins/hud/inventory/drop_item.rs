@@ -39,7 +39,7 @@ use crate::plugins::hud::modal_dialog::{
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 
 use super::model::InventoryState;
 
@@ -202,12 +202,13 @@ pub fn on_ground_drop_release(
 pub fn sync_drop_confirm(
     confirm: Res<DropConfirm>,
     existing: Query<Entity, With<DropConfirmRoot>>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !confirm.is_changed() {
         return;
     }

@@ -19,7 +19,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
 
@@ -373,10 +373,11 @@ pub fn spawn_captcha(
     captcha: Res<CaptchaImageV2>,
     assets: Res<IntroV2Assets>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut commands: Commands,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Some(camera) = cam_query.iter().next() else {
         warn!("no 2d camera found");
         return;
@@ -422,11 +423,12 @@ pub fn on_captcha_confirm_response(
     mut commands: Commands,
     assets: Res<IntroV2Assets>,
     options: Res<GameOptions>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     modal_query: Query<Entity, With<CaptchaModal>>,
     mut input_query: Query<(Entity, &mut EditableText), With<CaptchaInput>>,
     mut focus: ResMut<InputFocus>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for event in events.read() {
         match &event.wrong_attempt {
             None => {

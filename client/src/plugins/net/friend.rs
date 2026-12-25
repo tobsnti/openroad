@@ -17,7 +17,7 @@ use packets::agent::friend::{
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::system_message::model::format_template;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// A row of the player's `textuisystem.txt`: its key, and the English text for
 /// where no textdata is loaded.
@@ -113,8 +113,9 @@ pub fn on_friend_update(
     mut reader: MessageReader<FriendUpdate>,
     mut roster: ResMut<FriendRoster>,
     mut history: Option<ResMut<ChatHistory>>,
-    strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     for update in reader.read() {
         roster.apply_update(update);
         let (row, name) = match update {
@@ -150,8 +151,9 @@ pub fn on_friend_add_response(
     mut reader: MessageReader<FriendAddResponse>,
     vitals: Option<Res<PlayerVitals>>,
     mut history: Option<ResMut<ChatHistory>>,
-    strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     for response in reader.read() {
         let own_name = vitals.as_ref().map(|vitals| &vitals.name);
         if response.asked.is_some() && response.asked.as_ref() == own_name {

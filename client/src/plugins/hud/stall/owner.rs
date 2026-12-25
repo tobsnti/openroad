@@ -45,7 +45,7 @@ use crate::plugins::hud::stall::ui::STALL_SLOTS;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{item_name, ClientUiStrings, Tables};
+use crate::plugins::textdata::{item_name, Tables};
 
 /// `/Stall [title]` was typed. Carried as a message so the chat module keeps
 /// knowing nothing about the stall wire.
@@ -78,11 +78,12 @@ pub fn on_open_stall_command(
     mut reader: MessageReader<OpenStallCommand>,
     out: NetOut,
     vitals: Res<PlayerVitals>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     state: Res<StallState>,
     mut requested: ResMut<RequestedStallTitle>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for command in reader.read() {
         if state.owner {
             warn!("stall: /Stall while a stall is already open — ignored");

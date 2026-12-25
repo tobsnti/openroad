@@ -44,7 +44,7 @@ use crate::assets::textdata::gameguide::{GuideKind, GuideNode};
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{ClientGameGuide, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientGameGuide, Tables};
 use crate::scenes::SceneState;
 
 /// `GDR_GUIDE_MENU` is `213` wide; docked instead of hung (module note).
@@ -179,10 +179,11 @@ pub fn spawn_game_guide_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cameras: Query<Entity, With<Camera2d>>,
     mut state: ResMut<GameGuideWindowState>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cameras.single() else {
         warn!("game guide: no 2d camera to attach to");
         return;
@@ -220,11 +221,11 @@ pub fn refresh_game_guide_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
     tables: Res<Tables>,
     state: Res<GameGuideWindowState>,
     boards: Query<Entity, With<GameGuideBoard>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let guide = &tables.game_guide;
     if !state.is_changed() && !tables.is_changed() {
         return;

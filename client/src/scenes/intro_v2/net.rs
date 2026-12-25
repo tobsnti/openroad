@@ -18,7 +18,7 @@ use crate::plugins::net::gateway::systems::init_gateway_service;
 use crate::plugins::net::gateway::GatewayConnectionStatus;
 use crate::plugins::net::plugin::{networking_enabled, NetworkState};
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 
 use super::assets::IntroV2Assets;
 use super::chrome::InfoTextV2Update;
@@ -87,10 +87,11 @@ pub fn on_connect_activate(
     assets: Res<IntroV2Assets>,
     division: Res<DivisionInfo>,
     options: Res<GameOptions>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     config: Option<Res<ClientConfig>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(id_input) = id_query.single() else {
         return;
     };
@@ -173,8 +174,9 @@ pub fn on_gateway_login_response(
     gateway_query: Query<Entity, With<GatewayConnection>>,
     connect_button_query: Query<Entity, With<ConnectButton>>,
     division: Res<DivisionInfo>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Some(credentials) = credentials else {
         return;
     };
@@ -425,6 +427,8 @@ mod login_deadend_test {
 mod connect_click_test {
     use std::net::TcpStream;
 
+    use crate::plugins::textdata::ClientUiStrings;
+
     use bevy::ecs::message::Messages;
     use packets::login::CustomError;
 
@@ -457,7 +461,10 @@ mod connect_click_test {
             .init_resource::<GameOptions>()
             .init_resource::<DivisionInfo>()
             .init_resource::<GatewayConnectionStatus>()
-            .insert_resource(ClientUiStrings::from_tsv(GATEWAY_ROW))
+            .insert_resource(crate::plugins::textdata::Tables {
+                ui_strings: ClientUiStrings::from_tsv(GATEWAY_ROW),
+                ..Default::default()
+            })
             .insert_resource(SelectedShardV2(shard))
             .insert_resource(config);
         app.world_mut()

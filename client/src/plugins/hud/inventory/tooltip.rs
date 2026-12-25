@@ -162,13 +162,13 @@ pub fn refresh_tooltip(
     changed: Query<(), (With<Player>, Changed<Inventory>)>,
     wearer: Wearer,
     cos_state: Res<CosState>,
-    ui_strings: Res<ClientUiStrings>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
     roots: Query<Entity, With<InventoryTooltipRoot>>,
     mut visibilities: Query<&mut Visibility, With<InventoryTooltipRoot>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     let char_data = &tables.character_data;
     let names = &tables.text_names;
@@ -1065,7 +1065,6 @@ mod test {
         .init_resource::<StorageHoveredItem>()
         .init_resource::<StoreHover>()
         .init_resource::<CosState>()
-        .init_resource::<ClientUiStrings>()
         .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<PlayerProgress>()
         .insert_resource(FontAssets {

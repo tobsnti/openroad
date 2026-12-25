@@ -166,10 +166,11 @@ fn named(kind: ChatLineKind, sender: &str, message: &str) -> ChatLine {
 /// puts a system line there that says why.
 pub fn on_chat_response(
     mut reader: MessageReader<ChatResponse>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut state: ResMut<ChatState>,
     mut history: ResMut<ChatHistory>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for msg in reader.read() {
         let pending = state.pending.remove(&msg.chat_index);
         if msg.result == 1 {
@@ -226,10 +227,11 @@ fn refusal(code: u16) -> Option<(&'static str, &'static str)> {
 pub fn on_chat_restriction(
     mut reader: MessageReader<ChatRestriction>,
     time: Res<Time>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut state: ResMut<ChatState>,
     mut history: ResMut<ChatHistory>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for msg in reader.read() {
         state.restricted_until = Some(time.elapsed_secs_f64() + msg.seconds as f64);
         // vanilla's own wording, `UIIT_STT_CANT_CHATTING` (textuisystem
@@ -246,9 +248,10 @@ pub fn on_chat_restriction(
 /// nothing came of it.
 pub fn on_whisper_block_response(
     mut reader: MessageReader<WhisperBlockResponse>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut history: ResMut<ChatHistory>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for msg in reader.read() {
         let Some((key, fallback)) = block_result(msg) else {
             warn!("chat: 0xB30D result {} has no text", msg.result);
@@ -307,10 +310,10 @@ const UNKNOWN_KILLER: &str = "???";
 pub fn on_notice_update(
     mut reader: MessageReader<NoticeUpdate>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     mut history: ResMut<ChatHistory>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let char_data = &tables.character_data;
     let names = &tables.text_names;
     for msg in reader.read() {
@@ -459,7 +462,7 @@ mod tests {
         use crate::plugins::hud::chat::model::ChatLineKind;
 
         let mut app = App::new();
-        app.init_resource::<ClientUiStrings>()
+        app.init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<ChatHistory>()
             .init_resource::<ChatState>()
             .add_message::<ChatResponse>()
@@ -489,7 +492,7 @@ mod tests {
         use WhisperBlockAction::{Block, Unblock};
 
         let mut app = App::new();
-        app.init_resource::<ClientUiStrings>()
+        app.init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<ChatHistory>()
             .add_message::<WhisperBlockResponse>()
             .add_systems(Update, on_whisper_block_response);
@@ -569,7 +572,6 @@ mod tests {
     fn a_unique_monster_without_a_row_goes_by_its_number() {
         let mut app = App::new();
         app.init_resource::<crate::plugins::textdata::Tables>()
-            .init_resource::<ClientUiStrings>()
             .init_resource::<ChatHistory>()
             .add_message::<NoticeUpdate>()
             .add_message::<ShowToast>()

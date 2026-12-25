@@ -32,7 +32,7 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 
 /// `GDR_APPRENTICESHIP_FRAMEL` (`ifapprenticeship.txt:422`) is 364x303; the
 /// notice strip and the footer buttons extend the page to the button row at
@@ -153,10 +153,11 @@ pub fn spawn_academy_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cameras: Query<Entity, With<Camera2d>>,
     mut state: ResMut<AcademyWindowState>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok(camera) = cameras.single() else {
         warn!("academy panel: no 2d camera to attach to");
         return;
@@ -191,10 +192,11 @@ pub fn refresh_academy_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     state: Res<AcademyWindowState>,
     boards: Query<Entity, With<AcademyBoard>>,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !state.is_changed() {
         return;
     }

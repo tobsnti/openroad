@@ -34,7 +34,7 @@ use crate::plugins::net::inventory::{stack_count, Inventory, AMMO_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_INVENTORY;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{item_name, ClientUiStrings, Tables};
+use crate::plugins::textdata::{item_name, Tables};
 use crate::util::commands_ext::CommandsExt;
 
 #[derive(Resource, Default)]
@@ -192,9 +192,10 @@ pub fn predict_ammo_consumption(
 pub fn on_gold_update(
     mut reader: MessageReader<CharacterPointsUpdate>,
     mut inventories: Query<&mut Inventory, With<Player>>,
-    ui: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut log: ResMut<SystemMessageLog>,
 ) {
+    let ui = &tables.ui_strings;
     for msg in reader.read() {
         if let CharacterPointsUpdate::Gold { amount, display } = msg {
             for mut inventory in inventories.iter_mut() {
@@ -262,11 +263,11 @@ pub fn on_inventory_operation_response(
     mut reader: MessageReader<InventoryOperationResponse>,
     mut inventories: Query<&mut Inventory, With<Player>>,
     tables: Res<Tables>,
-    ui: Res<ClientUiStrings>,
     mut state: ResMut<InventoryState>,
     mut refusals: MessageWriter<Refusal>,
     mut log: ResMut<SystemMessageLog>,
 ) {
+    let ui = &tables.ui_strings;
     let item_data = &tables.item_data;
     let names = &tables.text_names;
     for msg in reader.read() {
@@ -986,7 +987,6 @@ mod test {
     fn bag_app() -> App {
         let mut app = App::new();
         app.init_resource::<crate::plugins::textdata::Tables>()
-            .init_resource::<ClientUiStrings>()
             .init_resource::<InventoryState>()
             .init_resource::<SystemMessageLog>()
             .add_message::<CharacterPointsUpdate>()

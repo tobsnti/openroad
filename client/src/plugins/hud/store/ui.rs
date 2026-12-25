@@ -359,13 +359,13 @@ pub fn sync_store_window(
     state: Res<StoreState>,
     existing: Query<(Entity, &Node), With<StoreWindowRoot>>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     inventories: Query<&Inventory, With<Player>>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_index = &tables.item_index;
     let item_data = &tables.item_data;
     let names = &tables.text_names;
@@ -776,10 +776,10 @@ fn on_repair_button(
     state: Res<crate::plugins::hud::store::model::StoreState>,
     inventories: Query<&Inventory, With<Player>>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     mut repair_mode: ResMut<crate::plugins::hud::store::model::RepairMode>,
     mut confirm: ResMut<crate::plugins::hud::store::model::RepairConfirm>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     let magic_options = &tables.magic_options;
     use crate::plugins::hud::store::model::{repair_cost_estimate, RepairOp, RepairPrompt};
@@ -834,12 +834,13 @@ enum RepairConfirmButton {
 pub fn sync_repair_confirm(
     confirm: Res<crate::plugins::hud::store::model::RepairConfirm>,
     existing: Query<Entity, With<RepairConfirmRoot>>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !confirm.is_changed() {
         return;
     }
@@ -1349,7 +1350,6 @@ fn on_buyback_slot(
 pub fn sync_quantity_modal(
     modal: Res<QuantityModal>,
     existing: Query<Entity, With<ModalRoot>>,
-    ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
@@ -1358,6 +1358,7 @@ pub fn sync_quantity_modal(
     mut amount: ResMut<ModalAmount>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     if !modal.is_changed() {
         return;

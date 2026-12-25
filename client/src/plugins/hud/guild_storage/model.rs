@@ -46,7 +46,7 @@ use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 
 /// "At the moment guild member %s is using guild storage, so it cannot be
 /// opened." — the original formats exactly this key with the name the 0xB250
@@ -150,12 +150,13 @@ pub fn open_guild_storage(
     npcs: Query<&NetworkId>,
     players: Query<&CharacterInfo, With<Player>>,
     roster: Res<GuildRoster>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     out: NetOut,
     mut state: ResMut<GuildStorageState>,
     mut buffer: ResMut<GuildStorageDataBuffer>,
     mut history: ResMut<ChatHistory>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for OpenGuildStorage { npc } in requests.read() {
         let Ok(network_id) = npcs.get(*npc) else {
             warn!("guild storage: OpenGuildStorage for an entity without a network id");
@@ -198,11 +199,12 @@ pub fn open_guild_storage(
 /// guild-wide lock.
 pub fn on_guild_storage_response(
     mut reader: MessageReader<GuildStorageResponse>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     out: NetOut,
     state: Res<GuildStorageState>,
     mut history: ResMut<ChatHistory>,
 ) {
+    let ui_strings = &tables.ui_strings;
     for msg in reader.read() {
         if !msg.is_success() {
             match msg.lock_holder() {

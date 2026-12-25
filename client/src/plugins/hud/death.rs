@@ -61,7 +61,7 @@ use crate::plugins::cursor::GameCursorCamera;
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// Content area inside the mframe chrome (window units).
@@ -203,11 +203,12 @@ pub fn sync_death_window(
     existing: Query<Entity, Or<(With<DeathWindowRoot>, With<DeathScrim>)>>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
     primary_window: Query<&Window, With<PrimaryWindow>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !death.is_changed() {
         return;
     }
@@ -532,6 +533,7 @@ pub fn cleanup_death_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::textdata::ClientUiStrings;
 
     /// The ids the buttons render must stay the ones that actually exist in the
     /// v1.188 `textuisystem.txt`. The bug this replaces shipped two invented

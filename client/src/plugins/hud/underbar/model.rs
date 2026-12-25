@@ -19,7 +19,7 @@ use crate::plugins::hud::system_message::model::{format_template, SystemMessageL
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientLevelData, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientLevelData, Tables};
 
 /// Number of quickslot pages and visible slots per page. Vanilla has 4 pages:
 /// `ifunderbar.txt`'s `TMPQS_1..40` occupy exactly 10 distinct rects
@@ -329,10 +329,10 @@ pub fn on_experience_gain(
     mut progress: ResMut<PlayerProgress>,
     mut vitals: ResMut<PlayerVitals>,
     tables: Res<Tables>,
-    ui: Res<ClientUiStrings>,
     mut log: ResMut<SystemMessageLog>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
+    let ui = &tables.ui_strings;
     let level_data = &tables.level_data;
     for msg in reader.read() {
         if msg.experience != 0 {
@@ -523,7 +523,6 @@ mod test {
         app.add_message::<ReceiveExperience>()
             .add_message::<ShowToast>()
             .init_resource::<PlayerVitals>()
-            .init_resource::<ClientUiStrings>()
             .init_resource::<SystemMessageLog>()
             .insert_resource(PlayerProgress {
                 level: 17,

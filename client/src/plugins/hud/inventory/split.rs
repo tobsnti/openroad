@@ -54,7 +54,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// The open split prompt, or `None`. One at a time, like every other msgbox.
@@ -266,7 +266,6 @@ pub struct SplitClosing;
 pub fn sync_split_modal(
     split: Res<SplitPrompt>,
     existing: Query<Entity, With<SplitModalRoot>>,
-    ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
@@ -275,6 +274,7 @@ pub fn sync_split_modal(
     mut amount: ResMut<SplitAmount>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     if !split.is_changed() {
         return;
@@ -799,7 +799,6 @@ mod tests {
         .init_asset::<Image>()
         .init_resource::<InputFocus>()
         .init_resource::<bevy::input_focus::InputFocusVisible>()
-        .init_resource::<ClientUiStrings>()
         .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<SplitAmount>()
         .insert_resource(FontAssets {

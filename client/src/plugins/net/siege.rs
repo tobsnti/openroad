@@ -39,7 +39,7 @@ use bevy::prelude::*;
 use packets::agent::siege::SiegeUpdate;
 
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// `SiegePeriodFlag` bits. `Default=0, War=1, Application=2, Tax=4`; three of
 /// the four are confirmed by live pushes and the handler tests them as flags.
@@ -122,8 +122,9 @@ fn report(history: &mut Option<ResMut<ChatHistory>>, text: String) {
 pub fn on_siege_update(
     mut reader: MessageReader<SiegeUpdate>,
     mut history: Option<ResMut<ChatHistory>>,
-    strings: Option<Res<ClientUiStrings>>,
+    tables: Option<Res<Tables>>,
 ) {
+    let strings = tables.as_deref().map(|t| &t.ui_strings);
     let default_strings = ClientUiStrings::default();
     for msg in reader.read() {
         match msg {

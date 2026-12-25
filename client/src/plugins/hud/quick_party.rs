@@ -62,7 +62,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{DisplayName, EntityVitals, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout (vanilla screen/row space) --------------------------------------
@@ -617,7 +617,7 @@ fn on_slot_click(
     slots: Query<&QuickPartySlot>,
     views: Res<QuickPartyViews>,
     roster: Option<Res<PartyRoster>>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     cameras: Query<Entity, With<Camera2d>>,
@@ -627,6 +627,7 @@ fn on_slot_click(
     mut state: ResMut<QuickPartyState>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if click.button != PointerButton::Secondary {
         return;
     }

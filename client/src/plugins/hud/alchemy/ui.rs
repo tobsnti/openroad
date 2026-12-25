@@ -454,12 +454,12 @@ pub fn sync_alchemy_window(
     existing: Query<(Entity, &Node), With<AlchemyWindowRoot>>,
     inventories: Query<&Inventory, With<Player>>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     if !state.is_changed() {
         return;
@@ -863,10 +863,10 @@ fn on_fuse_button(
     out: NetOut,
     inventories: Query<&Inventory, With<Player>>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     mut state: ResMut<AlchemyState>,
     mut history: ResMut<ChatHistory>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     if press.button != PointerButton::Primary || state.pending {
         return;

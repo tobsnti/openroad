@@ -40,7 +40,7 @@ use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 
 /// Registry rect `0,0,226,190` — the two-option size. Taller requests keep the
 /// width and grow by [`ROW_PITCH`] per extra row (deviation 2).
@@ -178,13 +178,14 @@ fn toggle_art(selected: bool) -> String {
 /// Spawn/despawn the dialog to match [`ChoiceConfirmState`].
 pub fn sync_choice_confirm(
     state: Res<ChoiceConfirmState>,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cameras: Query<Entity, With<Camera2d>>,
     open: Query<Entity, With<ChoiceConfirmDialog>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     if !state.is_changed() {
         return;
     }

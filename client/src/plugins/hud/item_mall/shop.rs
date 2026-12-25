@@ -63,7 +63,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::art::art_path;
 use crate::plugins::hud::game_window::{self, abs_node, GameWindowStyle};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::{ClientShops, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientShops, Tables};
 
 /// Authored screen origin of this window's content: the menu column's corner
 /// (`ifitemmall.txt:158`). Every rect below is an authored screen rect minus
@@ -201,12 +201,12 @@ pub fn sync_mall_shop_window(
     state: Res<MallShopState>,
     existing: Query<Entity, With<MallShopRoot>>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     let item_index = &tables.item_index;
     let names = &tables.text_names;

@@ -57,7 +57,7 @@ use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_ACTION_PANEL;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 
 /// The page extent the four sub-frames tile: `0,240,364,117` is the last row,
 /// so the page is 364 x (240+117) = 364x357.
@@ -229,11 +229,11 @@ pub fn spawn_action_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    ui_strings: Res<ClientUiStrings>,
     tables: Res<Tables>,
     cameras: Query<Entity, With<Camera2d>>,
     mut state: ResMut<ActionWindowState>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let actions = &tables.action_commands;
     let Ok(camera) = cameras.single() else {
         warn!("action window: no 2d camera to attach to");

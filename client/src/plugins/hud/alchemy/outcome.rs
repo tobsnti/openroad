@@ -226,9 +226,9 @@ pub fn apply_fuse_response(
     mut state: ResMut<AlchemyState>,
     mut inventories: Query<&mut Inventory, With<Player>>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     mut history: ResMut<ChatHistory>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     // The bag is a component on the player entity, not a resource; before the
     // world scene has one there is nothing to fuse into either.

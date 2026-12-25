@@ -19,7 +19,7 @@ use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::settings::keymap::KEY_PARTY;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{item_name, ClientUiStrings, Tables};
+use crate::plugins::textdata::{item_name, Tables};
 
 /// Rows the board draws: one pinned leader row plus seven slots. Eight is also
 /// the party's own maximum, confirmed three independent ways — the EXP-shared
@@ -101,9 +101,9 @@ pub fn on_party_distribution(
     mut reader: MessageReader<PartyDistribution>,
     roster: Res<PartyRoster>,
     tables: Res<Tables>,
-    ui: Res<ClientUiStrings>,
     mut log: ResMut<SystemMessageLog>,
 ) {
+    let ui = &tables.ui_strings;
     let item_data = &tables.item_data;
     let names = &tables.text_names;
     for msg in reader.read() {
@@ -341,7 +341,6 @@ mod tests {
                 text_names: names,
                 ..Default::default()
             })
-            .init_resource::<ClientUiStrings>()
             .init_resource::<SystemMessageLog>()
             .add_message::<PartyDistribution>()
             .add_systems(Update, on_party_distribution);

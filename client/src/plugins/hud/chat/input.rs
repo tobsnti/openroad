@@ -22,7 +22,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::stall::owner::OpenStallCommand;
 use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::Tables;
 
 use super::model::{ChatHistory, ChatLine, ChatLineKind, ChatState, ChatTab};
 use super::ui::{ChatInputBox, ChatWhisperEntries};
@@ -328,7 +328,7 @@ pub fn handle_chat_enter(
     mut input: Query<(Entity, &mut EditableText), With<ChatInputBox>>,
     vitals: Res<PlayerVitals>,
     out: NetOut,
-    ui_strings: Res<ClientUiStrings>,
+    tables: Res<Tables>,
     mut history: ResMut<ChatHistory>,
     mut slash_commands: MessageWriter<SlashCommand>,
     nearby: Query<(&DisplayName, &NetworkId, &RemoteEntity)>,
@@ -336,6 +336,7 @@ pub fn handle_chat_enter(
     mut party: MessageWriter<PartyAction>,
     mut open_stall: MessageWriter<OpenStallCommand>,
 ) {
+    let ui_strings = &tables.ui_strings;
     let Ok((entity, mut editable)) = input.single_mut() else {
         return;
     };

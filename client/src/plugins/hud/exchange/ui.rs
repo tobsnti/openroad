@@ -229,12 +229,12 @@ pub fn sync_exchange_window(
     state: Res<ExchangeState>,
     existing: Query<(Entity, &Node), With<ExchangeWindowRoot>>,
     tables: Res<Tables>,
-    ui_strings: Res<ClientUiStrings>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
+    let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     if !state.is_changed() {
         return;
