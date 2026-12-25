@@ -96,12 +96,7 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
         return Err(Reason::NotHandled);
     };
     world.enter(session, Phase::Game { account, uid });
-    if let Some(values) = world
-        .player(uid)
-        .map(|p| values::packet(&p.character, world.refdata()))
-    {
-        world.send(session, Packet::CharacterStatsUpdate(values));
-    }
+    values::tell(world, uid);
     sight::update(world, uid);
     world.entered(uid);
     world.report(Event::Joined { session, uid });

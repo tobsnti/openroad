@@ -151,15 +151,18 @@ pub(crate) fn maxima(c: &Character) -> (u32, u32) {
     (max(c.strength), max(c.intellect))
 }
 
-/// The character's values (0x303D), which the vSRO server sends after the
-/// entry (388 frames) [V capture, peer vSRO]; without them the original client
-/// shows its HP and MP as 0/0. Attack, defence, hit and parry come from its
-/// level, stats, masteries and items ([`of`]).
-pub(crate) fn packet(c: &Character, refdata: &RefData) -> CharacterStatsUpdate {
+/// The client of the character `uid`, which is in the game, is told its values
+/// (0x303D). The vSRO server sends them after the entry (388 frames)
+/// [V capture, peer vSRO]; without them the original client shows its HP and MP
+/// as 0/0. Attack, defence, hit and parry come from its level, stats, masteries
+/// and items ([`of`]).
+pub(crate) fn tell(world: &mut World, uid: u32) {
+    let player = world.player(uid).expect("it is in the game");
+    let (session, c) = (player.session, &player.character);
     let (max_hp, max_mp) = maxima(c);
     let stats = (c.strength, c.intellect);
-    let v = of(c.level, stats, &c.masteries, &c.equipment, refdata);
-    CharacterStatsUpdate {
+    let v = of(c.level, stats, &c.masteries, &c.equipment, world.refdata());
+    let values = CharacterStatsUpdate {
         phys_attack_min: v.phy_attack.0 as u32,
         phys_attack_max: v.phy_attack.1 as u32,
         mag_attack_min: v.mag_attack.0,
@@ -172,7 +175,8 @@ pub(crate) fn packet(c: &Character, refdata: &RefData) -> CharacterStatsUpdate {
         max_mp,
         strength: c.strength,
         intelligence: c.intellect,
-    }
+    };
+    world.send(session, Packet::CharacterStatsUpdate(values));
 }
 
 /// The weapon `c` holds, `None` for bare hands.
@@ -180,13 +184,6 @@ pub(crate) fn weapon(c: &Character) -> Option<u32> {
     let mut worn = c.equipment.iter();
     worn.find(|item| item.slot == WEAPON_SLOT)
         .map(|item| item.ref_id)
-}
-
-/// The client of the character `uid`, which is in the game, is told its values.
-pub(crate) fn tell(world: &mut World, uid: u32) {
-    let player = world.player(uid).expect("it is in the game");
-    let (session, values) = (player.session, packet(&player.character, world.refdata()));
-    world.send(session, Packet::CharacterStatsUpdate(values));
 }
 
 /// The sums over the items of `equipment`; the one in the weapon's slot is

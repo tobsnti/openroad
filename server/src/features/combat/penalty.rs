@@ -59,9 +59,7 @@ pub(super) fn lose(world: &mut World, uid: u32) {
     };
     world.send(session, Packet::ReceiveExperience(lost));
     if level < before {
-        let c = &world.player(uid).expect("looked up above").character;
-        let values = values::packet(c, world.refdata());
-        world.send(session, Packet::CharacterStatsUpdate(values));
+        values::tell(world, uid);
     }
 }
 

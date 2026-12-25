@@ -109,9 +109,7 @@ fn raise_mastery(
     let ok = matches!(answer, MasteryLearnResponse::Success { .. });
     world.send(session, Packet::MasteryLearnResponse(answer));
     if ok {
-        let c = &world.player(uid).expect("still in the game").character;
-        let values = values::packet(c, world.refdata());
-        world.send(session, Packet::CharacterStatsUpdate(values));
+        values::tell(world, uid);
     }
     Ok(())
 }
