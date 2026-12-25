@@ -197,6 +197,11 @@ const NO_TARGET: u16 = 0x3006;
 /// (115 of 115) [V capture, peer vSRO], and run by who asks for the
 /// [`pickers`]; a buff is cast by [`start_buff`]. What a cancel does is
 /// [`cancel`]'s. Other actions are not handled yet.
+///
+/// A buff ends as soon as its caster asks for that, and an attack goes on. In
+/// the original that is an action of its own, which waits behind a swing, ends
+/// the attack and is answered `02` when done [F OpenVSRO, e404152d5]; but who
+/// drops a buff does not mean to stop fighting (ADR-0009).
 fn request(
     world: &mut World,
     session: SessionId,
@@ -215,6 +220,13 @@ fn request(
             ref_skill_id,
             target: ActionTarget::None,
         }) => start_buff(world, session, uid, ref_skill_id)?,
+        ObjectActionRequest::Execute(ActionCommand::CancelBuff { ref_skill_id, .. }) => {
+            let queue_len = actions(world, uid);
+            let started = ObjectActionResponse::Started { queue_len };
+            world.send(session, Packet::ObjectActionResponse(started));
+            buff::cancel(world, uid, ref_skill_id);
+            Vec::new()
+        }
         ObjectActionRequest::Execute(ActionCommand::Pickup(ActionTarget::Entity {
             unique_id: item,
         })) => {

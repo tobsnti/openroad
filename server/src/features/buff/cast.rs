@@ -186,6 +186,11 @@ fn step(world: &mut World) {
     }
 }
 
+/// `uid` asks to end its buff of the skill `id` (0x7074 `01 05`).
+pub(crate) fn cancel(world: &mut World, uid: u32, id: u32) {
+    end(world, uid, |b| b.buff.cast.skill == id);
+}
+
 /// `uid` dies, and its buffs end but for those that are [`Buff::kept`]
 /// [F OpenVSRO, e404152d5].
 pub(crate) fn died(world: &mut World, uid: u32) {

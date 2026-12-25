@@ -472,6 +472,36 @@ fn an_imbue_ends_once_its_duration_has_passed() {
     assert!(frames(&mut world, a).contains(&removed[0]));
 }
 
+/// FIRE A_01 ends as soon as the hero asks for it (0x7074 `01 05`), answered
+/// `01 01` as it attacks. SPEAR SPIN runs on, and the hero swings on (ADR-0009).
+#[test]
+fn a_buff_ends_when_its_caster_asks_while_the_attack_goes_on() {
+    let (mut world, [a, b], hero, tiger) = versed(239);
+    let [_, imbue] = [44, 124].map(|skill| {
+        send(&mut world, a, cast(skill));
+        instance_of(&frames(&mut world, a)) + 1
+    });
+    send(&mut world, a, attack(tiger));
+    steps(&mut world, 10);
+    frames(&mut world, a);
+    frames(&mut world, b);
+    let end = ActionCommand::CancelBuff {
+        ref_skill_id: 124,
+        target: ActionTarget::None,
+    };
+    send(&mut world, a, ObjectActionRequest::Execute(end));
+    let started = ObjectActionResponse::Started { queue_len: 1 };
+    let started = Packet::ObjectActionResponse(started);
+    let removed = Packet::BuffRemove(BuffRemove {
+        buff_instance_ids: vec![imbue],
+    });
+    assert_eq!(frames(&mut world, b), encoded(&[removed.clone()]));
+    assert_eq!(frames(&mut world, a), encoded(&[started, removed]));
+    let (answers, casts) = actions(&mut world, a, hero, 80);
+    assert!(answers.is_empty(), "{answers:?}");
+    assert!(casts.iter().any(|c| c.1 == SWING), "{casts:?}");
+}
+
 /// The hero's death ends its buffs, all in one 0xB072 and before it is shown
 /// dead (0x30BF), but not COLD protection, which is kept (`'cbuf'`)
 /// [F OpenVSRO, e404152d5].
