@@ -33,6 +33,7 @@ impl Plugin for PartyWindowPlugin {
                     model::toggle_party
                         .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
                     model::send_party_invite_request,
+                    model::on_party_distribution,
                     ui::apply_party_visibility,
                     ui::spawn_party_layout.run_if(any_with_component::<ui::PartyLayoutPending>),
                     ui::pick_party_row_menu,
