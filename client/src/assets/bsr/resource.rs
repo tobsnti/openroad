@@ -212,6 +212,10 @@ pub const ANIM_TYPE_DIE: u32 = 4;
 /// default group maps 38 → `chinaman_pickup.ban`).
 pub const ANIM_TYPE_PICKUP: u32 = 38;
 
+/// The first of the emotes; the one with the code n of 0x3091 is `50 + n`
+/// `[F OpenVSRO, e404152d5]`. The playable bodies carry all of them in "default".
+pub const ANIM_TYPE_EMOTE: u32 = 50;
+
 /// Animation type id of the stun/dizzy reaction loop. Ships in 181 of the
 /// corpus's AniGroup tables (`docs/re/formats/anim-state-coverage.md` §2),
 /// so like WALK it is optional — groups without it keep standing.
