@@ -311,6 +311,11 @@ impl ItemDataRow {
         self.stat(93) == 1.0
     }
 
+    /// The ItemClass column: three classes of equipment are a degree.
+    pub fn class(&self) -> u32 {
+        self.item_class
+    }
+
     /// The item's degree (1-based tier shown in tooltips), from the ItemClass
     /// column. Only meaningful for equipment.
     pub fn degree(&self) -> Option<u32> {
