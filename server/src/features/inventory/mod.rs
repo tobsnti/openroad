@@ -3,6 +3,7 @@
 
 pub(crate) mod api;
 mod deal;
+mod giving;
 mod gold;
 mod moving;
 mod operation;

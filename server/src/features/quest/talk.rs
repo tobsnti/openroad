@@ -47,7 +47,8 @@ fn open(world: &mut World, uid: u32, id: u32) {
             ];
             say(world, uid, id, Text::Offer, entries);
         }
-        Some(DONE) => reward::show(world, uid, id),
+        Some(DONE) if reward::has_room(world, uid, id) => reward::show(world, uid, id),
+        Some(DONE) => last_word(world, uid, id, Text::NoRoom),
         Some(_) => last_word(world, uid, id, Text::Running),
     }
 }

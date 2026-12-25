@@ -4,22 +4,23 @@
 //! of the journal says how many, the description which monsters, and a text of
 //! its own who gives it. NPCs and items may also go by the quest's code name.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::names::TextdataNames;
 use sro_textdata::quest::{QuestRow, QuestTable};
-use sro_textdata::questreward::QuestRewardRow;
+use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 /// The files the quests are read from: the quests, their lines, their rewards,
-/// and the texts with the lines, what the NPCs say, the descriptions and the
-/// names.
-pub const QUEST_FILES: [&str; 7] = [
+/// the items among these, and the texts with the lines, what the NPCs say, the
+/// descriptions and the names.
+pub const QUEST_FILES: [&str; 8] = [
     "questdata.txt",
     "questcontentsdata.txt",
     "refqusetreward.txt",
+    "refquestrewarditems.txt",
     "textquest_speech&name.txt",
     "textquest_queststring.txt",
     "textquest_otherstring.txt",
@@ -27,12 +28,16 @@ pub const QUEST_FILES: [&str; 7] = [
 ];
 
 /// The quests that are given. Each asks for kills or for what monsters drop,
-/// pays in gold, experience and skill points, and follows only quests that are
-/// given, too: the user's files say so of every one.
-const GIVEN: [&str; 76] = [
+/// pays in gold, experience, skill points and items, none of them to choose from,
+/// and follows only quests that are given, too: the user's files say so of every
+/// one.
+const GIVEN: [&str; 85] = [
     "QNO_CH_CHEF_1",
+    "QNO_CH_EUROPE_1",
     "QNO_CH_FERRY2_1",
     "QNO_CH_GENARAL_SW_1",
+    "QNO_CH_POTION_1",
+    "QNO_CH_POTION_3",
     "QNO_CH_SOLDIER_EA1_1",
     "QNO_CH_SPECIAL_1",
     "QNO_CH_SPECIAL_2",
@@ -40,20 +45,26 @@ const GIVEN: [&str; 76] = [
     "QNO_EU_CONS_5",
     "QNO_EU_CONS_9",
     "QNO_EU_CONS_10",
+    "QNO_EU_CONS_12",
+    "QNO_EU_EASTEU_6",
     "QNO_EU_EASTEU_7",
     "QNO_EU_GENERAL_4",
     "QNO_EU_SOLDIER_EA2_1",
     "QNO_EU_WAREHOUSE_1",
     "QNO_WC_ACCESSORY_1",
     "QNO_WC_ACCESSORY_2",
+    "QNO_WC_DOCTOR_2",
+    "QNO_WC_FERRY2_1",
     "QNO_WC_HORSE_2",
     "QNO_WC_HORSE_3",
     "QNO_WC_POTION_1",
     "QNO_WC_SOLDIER_EA1_1",
     "QNO_WC_SOLDIER_EA2_1",
     "QNO_WC_SOLDIER_EA2_2",
+    "QNO_WC_SPECIAL_1",
     "QNO_WC_SPECIAL_2",
     "QNO_WC_WAREHOUSE_W_1",
+    "QNO_RM_VILLAGECHIEF_2",
     "QNO_KT_PLUS_002",
     "QNO_KT_PLUS_005",
     "QNO_KT_PLUS_006",
@@ -120,7 +131,7 @@ const GIVERS: [(&str, &str); 2] = [
 const PREY: [(&str, &str); 1] = [("QNO_WC_ACCESSORY_1", "Meek Gun Powder/ Gun Powder")];
 
 /// A quest that asks for kills or for what monsters drop, and gives gold,
-/// experience and skill points.
+/// experience, skill points and items.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quest {
     pub id: u32,
@@ -135,14 +146,18 @@ pub struct Quest {
     /// The NPC that gives it and takes it back.
     pub npc: u32,
     /// The numbers of what its NPC says: that there is this quest, that it is
-    /// taken, denied, not done yet and paid, and at last what the player reads
-    /// when it is done.
-    pub texts: [u8; 6],
+    /// taken, denied and not done yet, that the bag is too full for the items (0
+    /// where it gives none and has no such text), that it is paid, and at last
+    /// what the player reads when it is done.
+    pub texts: [u8; 7],
     pub goals: Vec<Goal>,
     pub gold: u64,
     pub exp: u32,
     pub skill_exp: u32,
     pub skill_points: u32,
+    /// The items it gives, by the slots of the bag they take: which item, and how
+    /// many pieces.
+    pub items: Vec<(u32, u16)>,
 }
 
 /// A line of a quest: `count` kills of any of `monsters`, or as many pieces of
@@ -159,15 +174,16 @@ pub struct Goal {
 /// The quests of [`GIVEN`] that the tables have, by their numbers. A quest whose
 /// texts leave something open is an error, like a row that does not read.
 pub(crate) fn read(
-    tables: [&str; 7],
+    tables: [&str; 8],
     characters: &CharacterData,
     items: &ItemData,
 ) -> Result<Vec<Quest>, String> {
     let failed = |error: LoadError| error.to_string();
-    let [quests, lines, rewards, texts @ ..] = tables;
+    let [quests, lines, rewards, reward_items, texts @ ..] = tables;
     let mut tables = Tables {
         quests: QuestTable::parse(quests, lines).map_err(failed)?,
         rewards: Table::parse(rewards).map_err(failed)?,
+        reward_items: QuestRewardItems::parse(reward_items).map_err(failed)?,
         texts: TextdataNames::default(),
         characters,
         items,
@@ -190,6 +206,7 @@ pub(crate) fn read(
 struct Tables<'a> {
     quests: QuestTable,
     rewards: Table<QuestRewardRow>,
+    reward_items: QuestRewardItems,
     texts: TextdataNames,
     characters: &'a CharacterData,
     items: &'a ItemData,
@@ -201,20 +218,55 @@ impl Tables<'_> {
         let often = self.text(row.times_key.as_deref())?;
         let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
         let after = self.before(&row.codename);
+        let texts @ [_, _, _, _, no_room, _, _] = self.talk(&row.codename)?;
+        let items = self.gifts(id)?;
+        if reward.selection > 0 {
+            return Err("it has items to choose from".to_owned());
+        }
+        if no_room == 0 && !items.is_empty() {
+            return Err("its NPC never says that the bag is full".to_owned());
+        }
         Ok(Quest {
             id,
             code: row.codename.clone(),
             level: row.required_level,
             times: times(often).ok_or_else(|| format!("how often is {often:?}"))?,
             npc: self.giver(row)?,
-            texts: self.talk(&row.codename)?,
+            texts,
             goals: self.goals(row, &after)?,
             after,
             gold: reward.gold,
             exp: exp(reward.exp)?,
             skill_exp: exp(reward.skill_exp)?,
             skill_points: reward.skill_points,
+            items,
         })
+    }
+
+    /// [`Quest::items`] of the quest `id`. The pieces of an item count together,
+    /// wherever the rows have them, and fill as few slots as they can
+    /// [F OpenVSRO, e404152d5].
+    fn gifts(&self, id: u32) -> Result<Vec<(u32, u16)>, String> {
+        let mut pieces = BTreeMap::new();
+        for row in self.reward_items.items(id) {
+            *pieces.entry(row.codename.as_str()).or_insert(0) += row.count;
+        }
+        let mut gifts = Vec::new();
+        for (name, mut left) in pieces {
+            let mut rows = self.items.0.iter();
+            let row = rows.find(|(_, row)| row.code_name() == name);
+            let (item, most) = row
+                .and_then(|(id, row)| Some((u32::try_from(*id).ok()?, row.max_stack()?)))
+                .and_then(|(item, most)| Some((item, u16::try_from(most).ok()?)))
+                .filter(|(_, most)| *most > 0)
+                .ok_or_else(|| format!("no slot holds the item {name}"))?;
+            while left > 0 {
+                let stack = u16::try_from(left).map_or(most, |left| left.min(most));
+                gifts.push((item, stack));
+                left -= u32::from(stack);
+            }
+        }
+        Ok(gifts)
     }
 
     /// The quests that lead to the quest `code`.
@@ -301,10 +353,10 @@ impl Tables<'_> {
         ids.filter_map(Result::ok).collect()
     }
 
-    /// [`Quest::texts`] of the quest `code`. The first may have the number 2. Of
-    /// seven or nine the fifth says that the bag has no room for the reward. Of
-    /// eight or nine two more offer the quest again, for which we have the first.
-    fn talk(&self, code: &str) -> Result<[u8; 6], String> {
+    /// [`Quest::texts`] of the quest `code`. The first may have the number 2. Only
+    /// where there are seven or nine is one for the full bag, the fifth. Of eight
+    /// or nine two offer the quest again, for which we have the first.
+    fn talk(&self, code: &str) -> Result<[u8; 7], String> {
         let text = |number: &u8| {
             let key = format!("SN_TALK_{code}_{number:02}");
             self.texts.get(&key).is_some()
@@ -312,10 +364,12 @@ impl Tables<'_> {
         let numbers: Vec<u8> = (1..=9).filter(text).collect();
         match numbers[..] {
             [offer, taken, denied, running, paid, done]
-            | [offer, taken, denied, running, _, paid, done]
-            | [offer, taken, denied, running, paid, _, _, done]
-            | [offer, taken, denied, running, _, paid, _, _, done] => {
-                Ok([offer, taken, denied, running, paid, done])
+            | [offer, taken, denied, running, paid, _, _, done] => {
+                Ok([offer, taken, denied, running, 0, paid, done])
+            }
+            [offer, taken, denied, running, full, paid, done]
+            | [offer, taken, denied, running, full, paid, _, _, done] => {
+                Ok([offer, taken, denied, running, full, paid, done])
             }
             _ => Err(format!("its NPC has the texts {numbers:?}")),
         }
@@ -414,9 +468,6 @@ pub(crate) mod tests {
     use std::ops::RangeInclusive;
     use std::path::PathBuf;
 
-    use sro_textdata::decode_textdata;
-    use sro_textdata::questreward::QuestRewardItems;
-
     use super::*;
     use crate::features::testing::row;
     use crate::refdata::RefData;
@@ -437,7 +488,7 @@ pub(crate) mod tests {
 
     /// The tables of [`QUEST_FILES`] with three of the quests that are given, as the
     /// user's data has them, and one that is not and has no texts here.
-    fn tables() -> [String; 7] {
+    fn tables() -> [String; 8] {
         let quest = |id: u32, code: &str, level: u8| {
             let keys = format!("SN_{code}\tSN_PAY_{code}\txxx\tSN_PAYCON_{code}\tSN_NN_{code}");
             format!("1\t{id}\t{code}\t{level}\t<KOR>\t{keys}\tSN_NC_{code}\t\n")
@@ -468,6 +519,7 @@ pub(crate) mod tests {
                 reward(154, wolves, "950\t4160\t1500"),
             ]
             .concat(),
+            String::new(),
             [
                 text(&format!("SN_CON_{weasels}"), "Hunt 14 Weasel (%d)"),
                 text(&format!("SN_CON_{tigers}"), "Collect 7 Tiger's Molar (%d)"),
@@ -521,9 +573,27 @@ pub(crate) mod tests {
         ]
     }
 
+    /// [`tables`] where the hunt for weasels gives 330 potions, too, in two rows, and
+    /// its NPC can say that the bag is full.
+    fn tables_with_potions() -> [String; 8] {
+        let mut tables = tables();
+        for count in [200, 130] {
+            let item = "ITEM_ETC_HP_POTION_01\txxx\txxx";
+            let row = format!("5\t{WEASELS}\t0\t{item}\t0\t{count}\t0\txxx\t0\txxx\t\n");
+            tables[3] += &row;
+        }
+        tables[5] += &talk(WEASELS, 7..=7);
+        tables
+    }
+
     /// The quests that are given, with their NPCs and monsters.
     pub(crate) fn given() -> RefData {
         refdata(tables()).unwrap()
+    }
+
+    /// The same where the hunt for weasels gives 330 potions, too.
+    pub(crate) fn given_with_potions() -> RefData {
+        refdata(tables_with_potions()).unwrap()
     }
 
     /// The same where the tables have `instead` for `said`.
@@ -531,7 +601,7 @@ pub(crate) mod tests {
         refdata(tables().map(|table| table.replace(said, instead))).unwrap()
     }
 
-    /// The row of an item for a quest, of which a slot holds 250.
+    /// The row of an item of which a slot holds 250.
     fn item(id: &str, code: &str) -> String {
         let kind = [(9, "3"), (10, "3"), (11, "9")];
         let more = [(1, id), (2, code), (13, "180000"), (21, "1"), (57, "250")];
@@ -540,10 +610,14 @@ pub(crate) mod tests {
 
     /// The quests of `tables`, over the monsters, NPCs and items that they name.
     /// The wolf of an event has the name of the ordinary one.
-    fn refdata(tables: [String; 7]) -> Result<RefData, String> {
+    fn refdata(tables: [String; 8]) -> Result<RefData, String> {
         let mut data = RefData::default();
-        data.add_items(&item("3955", "ITEM_QNO_CH_SPECIAL_1_01"))
-            .unwrap();
+        for (id, code) in [
+            ("4", "ITEM_ETC_HP_POTION_01"),
+            ("3955", "ITEM_QNO_CH_SPECIAL_1_01"),
+        ] {
+            data.add_items(&item(id, code)).unwrap();
+        }
         for (id, code, kind) in [
             ("2010", "NPC_CH_SPECIAL", "2"),
             ("2033", "NPC_CH_SOLDIER_EA1", "2"),
@@ -589,12 +663,13 @@ pub(crate) mod tests {
                 times: 1,
                 after: BTreeSet::new(),
                 npc: 2033,
-                texts: [1, 2, 3, 4, 5, 6],
+                texts: [1, 2, 3, 4, 0, 5, 6],
                 goals: vec![goal("SN_CON_QNO_CH_SOLDIER_EA1_1", &[1936, 1937], 14)],
                 gold: 1000,
                 exp: 2752,
                 skill_exp: 0,
                 skill_points: 0,
+                items: vec![],
             },
             Quest {
                 id: 48,
@@ -603,7 +678,7 @@ pub(crate) mod tests {
                 times: 1,
                 after: BTreeSet::new(),
                 npc: 2010,
-                texts: [2, 3, 4, 5, 6, 7],
+                texts: [2, 3, 4, 5, 0, 6, 7],
                 goals: vec![Goal {
                     item: Some(3955),
                     ..goal("SN_CON_QNO_CH_SPECIAL_1", &[1946, 1947], 7)
@@ -612,6 +687,7 @@ pub(crate) mod tests {
                 exp: 33660,
                 skill_exp: 5000,
                 skill_points: 0,
+                items: vec![],
             },
             Quest {
                 id: 154,
@@ -620,12 +696,13 @@ pub(crate) mod tests {
                 times: 1,
                 after: BTreeSet::new(),
                 npc: 7500,
-                texts: [1, 2, 3, 4, 5, 6],
+                texts: [1, 2, 3, 4, 0, 5, 6],
                 goals: vec![goal("SN_CON_QNO_EU_CONS_5", &[5854], 20)],
                 gold: 950,
                 exp: 4160,
                 skill_exp: 1500,
                 skill_points: 0,
+                items: vec![],
             },
         ]
     }
@@ -635,23 +712,19 @@ pub(crate) mod tests {
         assert_eq!(given().quests(), the_three());
     }
 
-    /// The whole list against the user's own files: none of its quests gives an item
-    /// or follows one that is not in it, and each has its NPC and its monsters in the
-    /// world.
+    /// The whole list against the user's own files: none of its quests follows one
+    /// that is not in it, and each has its NPC and its monsters in the world.
     #[test]
     #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
     fn the_users_quests_can_be_given() {
         let dir = PathBuf::from(std::env::var("OPENROAD_TEXTDATA_DIR").unwrap());
-        let file = |name: &str| decode_textdata(&std::fs::read(dir.join(name)).unwrap());
         let data = RefData::load(&dir).unwrap();
-        let items = QuestRewardItems::parse(&file("refquestrewarditems.txt")).unwrap();
         let placed = |model: &u32| data.nests.iter().any(|nest| nest.ref_id == *model);
 
         let quests = data.quests();
         assert_eq!(quests.len(), GIVEN.len());
         for quest in quests {
             let code = quest.code.as_str();
-            assert!(items.items(quest.id).is_empty(), "{code} gives an item");
             let given = |id: &u32| quests.iter().any(|quest| quest.id == *id);
             assert!(quest.after.iter().all(given), "{code} follows another");
             assert!(placed(&quest.npc), "{code} has no NPC");
@@ -671,8 +744,8 @@ pub(crate) mod tests {
             "SN_CON_QNO_EU_CONS_5\txxx",
             "SN_CON_QNO_EU_CONS_5\tSN_CON_QNO_EU_CONS_5_2",
         );
-        tables[3] += &text("SN_CON_QNO_EU_CONS_5_2", "Hunt 7 Weasels (%d)");
-        tables[5] = tables[5].replace("Baroi Wolves", "Baroi Wolves / Weasel");
+        tables[4] += &text("SN_CON_QNO_EU_CONS_5_2", "Hunt 7 Weasels (%d)");
+        tables[6] = tables[6].replace("Baroi Wolves", "Baroi Wolves / Weasel");
         let goals = [
             goal("SN_CON_QNO_EU_CONS_5", &[5854], 20),
             goal("SN_CON_QNO_EU_CONS_5_2", &[1937], 7),
@@ -689,8 +762,8 @@ pub(crate) mod tests {
             "SN_CON_QNO_CH_SPECIAL_1\txxx",
             "SN_CON_QNO_CH_SPECIAL_1\tSN_CON_QNO_CH_SPECIAL_1_2",
         );
-        tables[3] += &text("SN_CON_QNO_CH_SPECIAL_1_2", "2 Tiger's Claw (%d)");
-        tables[5] = tables[5].replace("Young Tiger/ Tiger", "Tiger");
+        tables[4] += &text("SN_CON_QNO_CH_SPECIAL_1_2", "2 Tiger's Claw (%d)");
+        tables[6] = tables[6].replace("Young Tiger/ Tiger", "Tiger");
         assert!(refdata(tables.clone()).is_err());
 
         let mut data = given();
@@ -709,11 +782,22 @@ pub(crate) mod tests {
         assert_eq!(data.quests()[1].goals, goals);
     }
 
+    /// The pieces of both rows count together, and fill a slot and a part of another.
+    #[test]
+    fn a_quest_can_give_items() {
+        let data = given_with_potions();
+        let items = data.quests().iter().map(|quest| quest.items.as_slice());
+        let potions: &[(u32, u16)] = &[(4, 250), (4, 80)];
+        assert_eq!(items.collect::<Vec<_>>(), [potions, &[], &[]]);
+    }
+
     /// Without a number, with a monster nobody is called or an item there is not,
     /// with one monster for two lines, with an NPC that is not there or does not say
-    /// all, or for more times than the client can be told.
+    /// all, or for more times than the client can be told. A quest that gives items
+    /// needs a text for the full bag, too, and they must not be to choose from.
     #[test]
     fn a_quest_whose_texts_leave_something_open_is_an_error() {
+        let chosen = |of| format!("5\t{WEASELS}\t1\t1\t0\t0\t0\t{of}\t0\t0\t1000");
         for (said, instead) in [
             ("Hunt 14 Weasel (%d)", "Hunt Weasels (%d)"),
             ("Old Weasel/ Weasel", "Old Weasel/ Marten"),
@@ -728,8 +812,16 @@ pub(crate) mod tests {
             ),
             ("SN_TALK_QNO_EU_CONS_5_04", "SN_TALK_QNO_EU_CONS_6_04"),
             ("Available 1 Time Only", "Available 16 Times"),
+            ("ITEM_ETC_HP_POTION_01", "ITEM_ETC_HP_POTION_02"),
+            (
+                "SN_TALK_QNO_CH_SOLDIER_EA1_1_07",
+                "SN_TALK_QNO_CH_SOLDIER_EA1_2_07",
+            ),
+            (&chosen(0), &chosen(1)),
         ] {
-            let tables = tables().map(|table| table.replace(said, instead));
+            let tables = tables_with_potions();
+            assert!(tables.concat().contains(said), "{said}");
+            let tables = tables.map(|table| table.replace(said, instead));
             assert!(refdata(tables).is_err(), "{instead}");
         }
     }
@@ -737,11 +829,11 @@ pub(crate) mod tests {
     /// That the bag is full, or that the quest is there again.
     #[test]
     fn an_npc_can_say_more() {
-        for (last, paid) in [(7, 6), (8, 5), (9, 6)] {
+        for (last, full, paid) in [(7, 5, 6), (8, 0, 5), (9, 5, 6)] {
             let mut tables = tables();
-            tables[4] += &talk(WEASELS, 7..=last);
+            tables[5] += &talk(WEASELS, 7..=last);
             let texts = refdata(tables).unwrap().quests()[0].texts;
-            assert_eq!(texts, [1, 2, 3, 4, paid, last]);
+            assert_eq!(texts, [1, 2, 3, 4, full, paid, last]);
         }
     }
 
@@ -751,7 +843,7 @@ pub(crate) mod tests {
         let mut tables = tables();
         let row = |next: &str| format!("{TIGERS}\t<KOR>\t0\t{next}\t");
         tables[1] = tables[1].replace(&row("xxx"), &row(WOLVES));
-        tables[3] = tables[3].replace("Hunt 20", "Collect 20");
+        tables[4] = tables[4].replace("Hunt 20", "Collect 20");
         let data = refdata(tables).unwrap();
         let wolves = &data.quests()[2];
         assert_eq!(wolves.after, BTreeSet::from([48]));

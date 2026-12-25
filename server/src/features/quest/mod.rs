@@ -36,6 +36,7 @@ enum Text {
     Taken,
     Denied,
     Running,
+    NoRoom,
     Reward,
     Done,
 }

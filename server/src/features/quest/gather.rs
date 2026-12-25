@@ -78,6 +78,9 @@ fn count(world: &mut World, uid: u32, ref_id: u32, more: i32) {
     }
 }
 
+/// The item log's number for an item that the server takes [F OpenVSRO, e404152d5].
+const TAKEN: u8 = 41;
+
 /// Takes every piece of `items` out of the bag of the character `uid`, which gives
 /// them to an NPC.
 pub(super) fn hand_in(world: &mut World, uid: u32, items: &[u32]) {
@@ -87,9 +90,11 @@ pub(super) fn hand_in(world: &mut World, uid: u32, items: &[u32]) {
     let session = player.session;
     let bag = &mut player.character.bag;
     let given = bag.extract_if(.., |held| items.contains(&held.ref_id));
-    let mut slots: Vec<u8> = given.map(|held| held.slot).collect();
-    slots.sort_unstable();
-    for slot in slots {
+    let mut given: Vec<Item> = given.collect();
+    given.sort_unstable_by_key(|item| item.slot);
+    for mut item in given {
+        world.log_item(TAKEN, (uid, None), &mut item);
+        let slot = item.slot;
         let gone = InventoryOperationResult::Removed { slot, kind: 0 };
         world.send(session, answer(Ok(gone)));
     }

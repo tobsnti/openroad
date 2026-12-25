@@ -172,6 +172,8 @@ all its timers, or the end of one session with what `on_leave` does.
   `is_broken` there first.
 - Whoever changes a character's gold tells its client (0x304E) with `tell_gold` of
   `server/src/features/inventory/api.rs`.
+- An item that the server gives, such as the reward of a quest, goes into the first free slot of
+  the bag with `give` of the same file. It tells the client and writes the item log.
 - An item that nobody has when an action ends is not in the store, and a crash loses it. So what
   is only offered stays with its owner until the action that hands it over.
 - The storage of the account that plays a character is `world.storage(uid)`, and it is changed
@@ -378,9 +380,9 @@ To give another quest that asks for kills or for what monsters drop:
    If the NPC has neither that nor its own name in the text, add it to `GIVERS`. If the description
    names no monster, add its monsters to `PREY`.
 2. Run the test `the_users_quests_can_be_given` with the user's files (`OPENROAD_TEXTDATA_DIR`,
-   `--ignored`). It fails if the quest gives an item, if it follows one that is not in `GIVEN`, or
-   if its NPC or its monsters are not in the world. The server does not start if the texts of a
-   quest in `GIVEN` leave something open, such as which monsters count.
+   `--ignored`). It fails if the quest follows one that is not in `GIVEN`, or if its NPC or its
+   monsters are not in the world. The server does not start if the texts of a quest in `GIVEN`
+   leave something open, such as which monsters count.
 3. Play the quest from its offer to its reward.
 
 Only the kills of a quest are stored. How far it is follows from them and from the items in the
@@ -392,8 +394,10 @@ What a quest asks for falls from its monsters (`gather.rs`), for the character w
 only as long as it needs more. How often is our own choice (`CHANCE`). The NPC takes every piece of
 it before it pays.
 
-The NPC that gave a quest pays for it, once each time it is done (`reward.rs`). A quest that also
-gives items cannot be given yet.
+The NPC that gave a quest pays for it, once each time it is done (`reward.rs`). Items take slots of
+their own in the bag. If it has too few free slots for all of them, the NPC says so and pays
+nothing, and the character can come back later. A quest that lets the character choose between
+items cannot be given yet.
 
 How often a character can do a quest stands in its texts (`Quest::times`). The server keeps how often
 it was done and sends both with every record of the quest.
