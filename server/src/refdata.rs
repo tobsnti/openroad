@@ -515,15 +515,21 @@ impl RefData {
         attack(i32::try_from(id).ok()?, row, reach)
     }
 
-    /// What the monster model `ref_id` attacks with: its own skills that are
-    /// attacks, but for those it casts when it appears or dies, in the order
-    /// of its row.
-    pub fn monster_attacks(&self, ref_id: u32) -> Vec<AttackSkill> {
+    /// What a monster of model `ref_id` and of `class`, the low four bits of its
+    /// rarity, attacks with: its own skills that are attacks, in the order of its
+    /// row, but for those it casts when it appears or dies and those for other
+    /// classes. `'mscc'` has a bit for each class that may use the skill
+    /// [F OpenVSRO, e404152d5].
+    pub fn monster_attacks(&self, ref_id: u32, class: u8) -> Vec<AttackSkill> {
         let own = self.row(ref_id).into_iter();
         let own = own.flat_map(|row| row.default_skills());
         let chosen = |id: &u32| {
             let row = self.skill(*id);
-            row.is_some_and(|row| !matches!(row.ai_type(), b'S' | b'D'))
+            row.is_some_and(|row| {
+                let classes = row.param_after("mscc");
+                !matches!(row.ai_type(), b'S' | b'D')
+                    && classes.is_none_or(|classes| (classes >> class) & 1 == 1)
+            })
         };
         let own = own.filter(chosen);
         own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()))

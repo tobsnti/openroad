@@ -274,7 +274,7 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     let Some(monster) = world.monster(uid) else {
         return true;
     };
-    let (ref_id, moving) = (monster.ref_id, monster.walk.is_some());
+    let moving = monster.walk.is_some();
     let radii = monster.data.radius + combat::CHARACTER_RADIUS;
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let leash = leash(here, home, monster.tactics);
@@ -289,7 +289,7 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
         return true;
     }
     let gap = span(here, there);
-    let next = fight.next.or_else(|| choose(world, ref_id, gap - radii));
+    let next = fight.next.or_else(|| choose(world, uid, gap - radii));
     let Some(skill) = next else {
         // A monster without an attack stands and takes it.
         halt(world, uid);
@@ -349,11 +349,13 @@ fn stands(world: &World, uid: u32) -> Option<(Point, bool)> {
     Some((in_world(player.character.position), player.walk.is_some()))
 }
 
-/// What a monster of model `ref_id` strikes with next, `gap` from its target's
-/// body: drawn by the weights of its attacks, to which one that reaches further
-/// adds half of what it reaches beyond.
-fn choose(world: &mut World, ref_id: u32, gap: f32) -> Option<AttackSkill> {
-    let mut attacks = world.refdata().monster_attacks(ref_id);
+/// What monster `uid` strikes with next, `gap` from its target's body: drawn by
+/// the weights of its attacks, to which one that reaches further adds half of
+/// what it reaches beyond.
+fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkill> {
+    let monster = world.monster(uid)?;
+    let class = monster.data.rarity & 0xf;
+    let mut attacks = world.refdata().monster_attacks(monster.ref_id, class);
     for attack in &mut attacks {
         attack.weight += ((attack.reach - gap).max(0.0) / 2.0) as u32;
     }
@@ -415,5 +417,35 @@ fn let_go(world: &mut World, uid: u32) {
     let until = world.steps() + rest(world.chance());
     if let Some(monster) = world.monster_mut(uid) {
         monster.rest_until = until;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::testing::fight::{lair, MANGNYANG};
+    use crate::features::testing::{empty_shard, row};
+
+    /// An attack with `'mscc'` 18, as five monsters of the user's data have one,
+    /// is for champions and giants alone.
+    #[test]
+    fn some_attacks_are_for_champions_and_giants_alone() {
+        let mut refdata = lair(MANGNYANG, "0");
+        let kind = [(1, "161"), (8, "2"), (21, "10"), (66, "100")];
+        let params = ["6386804", "5", "100", "17", "19", "100", "1836278627", "18"];
+        let params: Vec<_> = (69..).zip(params).collect();
+        let second = row(119, &[&kind[..], &params[..]].concat());
+        refdata.add_skills(&second).unwrap();
+        let mut world = empty_shard(refdata, |_| {}, vec![]);
+        let mob = world.monsters().next().unwrap().0;
+        let mut strikes = |rarity| {
+            world.monster_mut(mob).unwrap().data.rarity = rarity;
+            let drawn = (0..100).filter_map(|_| choose(&mut world, mob, 0.0));
+            BTreeSet::from_iter(drawn.map(|attack| attack.cast.skill))
+        };
+        assert_eq!(strikes(0), BTreeSet::from([160]));
+        for special in [1, 4, 0x11] {
+            assert_eq!(strikes(special), BTreeSet::from([160, 161]));
+        }
     }
 }
