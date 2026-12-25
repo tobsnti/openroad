@@ -2593,55 +2593,18 @@ mod test {
     /// the pixel rounding at a fractional scale.
     #[test]
     fn the_panes_sit_where_mainpopup_puts_them() {
-        use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
+        use crate::plugins::hud::window_smoke::layout_app;
         use bevy::ui::{ComputedNode, UiGlobalTransform};
 
-        let mut app = App::new();
-        app.add_plugins((
-            MinimalPlugins,
-            bevy::asset::AssetPlugin::default(),
-            bevy::image::ImagePlugin::default(),
-            bevy::transform::TransformPlugin,
-            bevy::camera::visibility::VisibilityPlugin,
-            bevy::text::TextPlugin,
-            bevy::window::WindowPlugin {
-                primary_window: None,
-                exit_condition: bevy::window::ExitCondition::DontExit,
-                ..default()
-            },
-            bevy::input::InputPlugin,
-            bevy::picking::DefaultPickingPlugins,
-            bevy::ui::UiPlugin,
-        ))
-        .init_asset::<bevy::image::TextureAtlasLayout>()
-        .init_asset::<Mesh>()
-        .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
-        .init_resource::<InventoryState>()
-        .init_resource::<crate::plugins::textdata::Tables>()
-        .insert_resource(FontAssets {
-            one: Handle::default(),
-            two: Handle::default(),
-            three: Handle::default(),
-            nine: Handle::default(),
-        });
-        let target = UVec2::new(2048, 2048);
-        app.world_mut().spawn((
-            Camera2d,
-            Camera {
-                computed: ComputedCameraValues {
-                    target_info: Some(RenderTargetInfo {
-                        physical_size: target,
-                        scale_factor: 1.0,
-                    }),
-                    ..default()
-                },
-                viewport: Some(Viewport {
-                    physical_size: target,
-                    ..default()
-                }),
-                ..default()
-            },
-        ));
+        let (mut app, _) = layout_app(UVec2::new(2048, 2048));
+        app.init_resource::<InventoryState>()
+            .init_resource::<crate::plugins::textdata::Tables>()
+            .insert_resource(FontAssets {
+                one: Handle::default(),
+                two: Handle::default(),
+                three: Handle::default(),
+                nine: Handle::default(),
+            });
         app.world_mut()
             .run_system_cached(spawn_inventory_window)
             .expect("spawn_inventory_window failed");

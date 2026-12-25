@@ -76,6 +76,54 @@ pub(crate) fn panic_naming_the_system(mut error: BevyError, ctx: ErrorContext) {
     panic!("{ctx}: {error}{}", inner.unwrap_or_default());
 }
 
+/// An app that lays its UI out, on a screen of `size` pixels, with the camera of
+/// that screen. [`hud_app`] runs the HUD's systems but has no layout.
+pub(crate) fn layout_app(size: UVec2) -> (App, Entity) {
+    use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
+
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin::default(),
+        bevy::image::ImagePlugin::default(),
+        bevy::transform::TransformPlugin,
+        bevy::camera::visibility::VisibilityPlugin,
+        bevy::text::TextPlugin,
+        bevy::window::WindowPlugin {
+            primary_window: None,
+            exit_condition: bevy::window::ExitCondition::DontExit,
+            ..default()
+        },
+        InputPlugin,
+        bevy::picking::DefaultPickingPlugins,
+        bevy::ui::UiPlugin,
+    ))
+    .init_asset::<bevy::image::TextureAtlasLayout>()
+    .init_asset::<Mesh>()
+    .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
+    let camera = app
+        .world_mut()
+        .spawn((
+            Camera2d,
+            Camera {
+                computed: ComputedCameraValues {
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: size,
+                        scale_factor: 1.0,
+                    }),
+                    ..default()
+                },
+                viewport: Some(Viewport {
+                    physical_size: size,
+                    ..default()
+                }),
+                ..default()
+            },
+        ))
+        .id();
+    (app, camera)
+}
+
 /// The HUD as the game runs it, one frame into `GameWorld`.
 pub(super) fn hud_app() -> App {
     let mut config = ClientConfig::from_file(
