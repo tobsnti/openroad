@@ -27,7 +27,7 @@ use sro_nav::{Location, NavMeshes, Step, Walk};
 use sro_textdata::decode::decode_textdata;
 
 use crate::store::Position;
-use crate::walk::{in_world, Point};
+use crate::walk::{self, in_region, in_world, Point};
 
 /// The tiles of a region, on both axes, and the side of one.
 const TILES: usize = 96;
@@ -163,6 +163,32 @@ impl Ground {
         }
         let ground = walk.ground(end, at.y, on);
         Ok(ground.map_or(at.y, |(height, _)| height))
+    }
+
+    /// Where who is `at` a place on its `walk` stands on the ground, for a frame:
+    /// all 3,596 monsters that the vSRO server showed on a way stood on it
+    /// [V capture, peer vSRO].
+    ///
+    /// On a walk, a position has the height of the straight line between its
+    /// ends, though a hill may be in between. The ground there is looked up only
+    /// here, as few of those that walk are told of at any one step.
+    pub(crate) fn place(&self, walk: Option<walk::Walk>, at: Position) -> Position {
+        let Some(walk) = walk else {
+            return at;
+        };
+        let (region, from) = in_region(walk.from);
+        let from = Position {
+            region,
+            x: from.x,
+            y: from.y,
+            z: from.z,
+            heading: 0,
+        };
+        let height = self.way(from, in_world(at));
+        Position {
+            y: height.unwrap_or_else(|stop| stop.y),
+            ..at
+        }
     }
 }
 
@@ -399,7 +425,6 @@ impl Ground {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::walk::in_region;
 
     const REGION: u16 = 25000;
 

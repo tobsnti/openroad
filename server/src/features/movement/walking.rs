@@ -68,9 +68,9 @@ pub(crate) fn go(world: &mut World, uid: u32, request: MovementRequest) {
             player.walk = Some(Walk {
                 from: in_world(at),
                 to: in_world(there),
+                goal: in_world(there),
                 speed,
                 steps: 0,
-                wall: false,
             });
             MovementResponse {
                 unique_id: mover,
@@ -202,9 +202,9 @@ pub(crate) fn approach(world: &mut World, uid: u32, there: Position, short: f32)
     player.walk = Some(Walk {
         from: here,
         to,
+        goal: to,
         speed,
         steps: 0,
-        wall: false,
     });
     let (region, local) = in_region(to);
     let told = MovementResponse {

@@ -27,7 +27,7 @@ use packets::region::{is_dungeon, region_id, sector};
 use packets::Packet;
 
 use crate::mount::Mount;
-use crate::walk::in_region;
+use crate::walk::{in_region, Walk};
 use crate::world::{Phase, Player, SessionId, World};
 use crate::{monster, placed};
 
@@ -258,6 +258,20 @@ pub(crate) fn standing(heading: u16) -> EntityMovement {
     }
 }
 
+/// The movement block of a character or a monster on its `walk`.
+pub(crate) fn walking(walk: Walk, move_type: u8) -> EntityMovement {
+    let (region, to) = in_region(walk.to);
+    EntityMovement {
+        has_destination: true,
+        move_type,
+        dest_region: Some(region),
+        dest_x: Some(to.x as i32),
+        dest_y: Some(to.y as i32),
+        dest_z: Some(to.z as i32),
+        ..Default::default()
+    }
+}
+
 /// The record of a character, with the items it wears as
 /// [`crate::store::Character::shown_equipment`] lists them, and with what the
 /// modules know of it ([`crate::registrar::Registrar::look`]). The interact
@@ -268,16 +282,8 @@ pub(crate) fn standing(heading: u16) -> EntityMovement {
 /// and the inventory size; behind the name 0, 1 and 0; PK flag 0xFF.
 fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
     let c = &p.character;
-    let movement = match p.walk.map(|walk| in_region(walk.to)) {
-        Some((region, to)) => EntityMovement {
-            has_destination: true,
-            move_type: 1,
-            dest_region: Some(region),
-            dest_x: Some(to.x as i32),
-            dest_y: Some(to.y as i32),
-            dest_z: Some(to.z as i32),
-            ..Default::default()
-        },
+    let movement = match p.walk {
+        Some(walk) => walking(walk, 1),
         None => standing(c.position.heading),
     };
     let mut entity = SpawnedEntity {

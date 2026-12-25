@@ -331,9 +331,9 @@ impl World {
         monster.walk = Some(Walk {
             from,
             to,
+            goal: to,
             speed,
             steps: 0,
-            wall: false,
         });
         self.walking.insert(uid);
         let (region, local) = walk::in_region(to);
@@ -357,7 +357,7 @@ impl World {
     pub fn halt_monster(&mut self, uid: u32) {
         let monster = self.monsters.get_mut(&uid);
         if let Some(monster) = monster.filter(|m| m.walk.is_some()) {
-            monster.position = monster.place(&self.refdata.ground);
+            monster.position = self.refdata.ground.place(monster.walk, monster.position);
             monster.walk = None;
             self.tell_stop(uid);
         }
@@ -816,13 +816,11 @@ impl World {
                 return false;
             };
             let from = monster.position.region;
-            let wall = monster.walk.is_some_and(|walk| walk.wall);
-            walk::advance(&mut monster.walk, &mut monster.position);
+            if walk::advance(&mut monster.walk, &mut monster.position) {
+                stopped.push(*uid);
+            }
             if monster.position.region != from {
                 crossed.push((*uid, from));
-            }
-            if wall && monster.walk.is_none() {
-                stopped.push(*uid);
             }
             monster.walk.is_some()
         });

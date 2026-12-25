@@ -191,7 +191,7 @@ fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
     world.walk_monster(uid, Point { y: ends.y, ..to }, speed);
     let monster = world.monster_mut(uid);
     if let Some(walk) = monster.and_then(|m| m.walk.as_mut()) {
-        (walk.to, walk.wall) = (ends, wall);
+        walk.to = ends;
     }
     (way / speed * STEPS_PER_SECOND as f32).ceil() as u64
 }
