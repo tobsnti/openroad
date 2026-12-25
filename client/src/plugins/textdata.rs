@@ -502,6 +502,12 @@ impl ClientCollectionBook {
 #[derive(Resource, Default)]
 pub struct ClientUiStrings(Option<UiSystemText>);
 
+impl sro_ui::strings::UiStrings for ClientUiStrings {
+    fn get(&self, key: &str) -> Option<&str> {
+        ClientUiStrings::get(self, key)
+    }
+}
+
 impl ClientUiStrings {
     /// Test-only table built from explicit rows. Exists so a caller's key logic
     /// can be pinned against **transcribed** keys instead of against its own

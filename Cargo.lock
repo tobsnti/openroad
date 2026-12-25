@@ -2864,6 +2864,7 @@ dependencies = [
  "sro_layout",
  "sro_net",
  "sro_textdata",
+ "sro_ui",
  "sysinfo",
  "thiserror 1.0.69",
  "uuid",
@@ -8840,6 +8841,16 @@ dependencies = [
  "sha2",
  "sro_macro_derive",
  "trybuild",
+]
+
+[[package]]
+name = "sro_ui"
+version = "0.2.0"
+dependencies = [
+ "bevy",
+ "sro_layout",
+ "sro_textdata",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
