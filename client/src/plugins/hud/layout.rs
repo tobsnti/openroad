@@ -47,7 +47,9 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use crate::assets::resinfo::interface_text::{Element, InterfaceText, Properties, Section, Value};
+use crate::assets::resinfo::interface_text::{
+    Element, InterfaceText, InterfaceTextAsset, Properties, Section, Value,
+};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::textdata::ClientUiStrings;
@@ -70,7 +72,7 @@ impl Plugin for HudLayoutPlugin {
 /// frame [`HudLayouts::get`] answers.
 #[derive(Resource, Default)]
 pub struct HudLayouts {
-    files: HashMap<String, Handle<InterfaceText>>,
+    files: HashMap<String, Handle<InterfaceTextAsset>>,
 }
 
 impl HudLayouts {
@@ -85,9 +87,9 @@ impl HudLayouts {
     pub fn get<'a>(
         &self,
         file: &str,
-        assets: &'a Assets<InterfaceText>,
+        assets: &'a Assets<InterfaceTextAsset>,
     ) -> Option<&'a InterfaceText> {
-        assets.get(self.files.get(file)?)
+        assets.get(self.files.get(file)?).map(|asset| &asset.0)
     }
 
     /// Whether `file` was requested and its load failed (missing from the

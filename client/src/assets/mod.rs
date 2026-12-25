@@ -28,11 +28,11 @@ use crate::assets::nvm::{NvmAsset, NvmLoader};
 use crate::assets::o::JMXVMAPO;
 use crate::assets::o2::JMXVMAPO2;
 use crate::assets::resinfo::interface_text::loader::InterfaceTextLoader;
-use crate::assets::resinfo::interface_text::InterfaceText;
+use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::t::{TLoader, JMXVMAPT};
 use crate::assets::textdata::characterdata::CharacterData;
 use crate::assets::textdata::{Textdata, TextdataLoader};
-use crate::assets::twodt::JMXV2DT;
+use crate::assets::twodt::TwoDtAsset;
 use crate::plugins::config::ClientConfig;
 
 // Credits to DaxterSoul
@@ -97,7 +97,7 @@ fn apply_cutout_alpha_mode(
 pub struct SroAssetStructsPlugin;
 impl Plugin for SroAssetStructsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_asset::<JMXV2DT>()
+        app.init_asset::<TwoDtAsset>()
             .init_asset_loader::<twodt::TwoDtLoader>()
             .init_asset::<JMXVDDJ>()
             .init_asset_loader::<ddj::DDJLoader>()
@@ -140,7 +140,7 @@ impl Plugin for SroAssetStructsPlugin {
             // two types has exactly one loader, so typed loads resolve by type
             // and never reach that fallback; keeping `Textdata` last leaves the
             // untyped `.txt` fallback pointing where it pointed before.
-            .init_asset::<InterfaceText>()
+            .init_asset::<InterfaceTextAsset>()
             .init_asset_loader::<InterfaceTextLoader>()
             .init_asset::<JMXVBMT>()
             .init_asset::<SroMaterial>()
@@ -406,7 +406,7 @@ mod tests {
 
         assert!(
             app.world()
-                .get_resource::<bevy::asset::Assets<InterfaceText>>()
+                .get_resource::<bevy::asset::Assets<InterfaceTextAsset>>()
                 .is_some(),
             "InterfaceText is not registered — the resinfo loader is dead again"
         );

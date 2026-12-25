@@ -179,7 +179,7 @@ pflanze = { datei = "sro_textdata/src/x.rs", zeile = "pub fn parse(line: &str) {
 [[ratsche]]
 name = "dekoder_ausserhalb_sro_textdata"
 gruppe = "daten"
-glob = ["client/**/*.rs", "server/**/*.rs", "tools/**/*.rs"]
+glob = ["client/**/*.rs", "server/**/*.rs", "tools/**/*.rs", "sro_layout/**/*.rs"]
 regex = 'String::from_utf16_lossy'
 bis_testmodul = true
 grenze = 2
