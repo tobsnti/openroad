@@ -56,7 +56,7 @@ pub struct DroppedOnNothing;
 
 /// Both edges, like every catcher: a hold-drag ends on release, and the vanilla click-carry
 /// ends on the next press.
-fn let_go(buttons: &ButtonInput<MouseButton>) -> bool {
+pub fn let_go(buttons: &ButtonInput<MouseButton>) -> bool {
     buttons.just_released(MouseButton::Left) || buttons.just_pressed(MouseButton::Left)
 }
 

@@ -40,12 +40,13 @@ use packets::agent::prelude::{
 use crate::assets::textdata::shops::{ShopCurrency, ShopGood};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::cursor::Carried;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
-use crate::plugins::hud::window_positions::PersistedWindow;
+use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
@@ -81,8 +82,6 @@ const CONTENT_H: f32 = VANILLA_OUTER.1
     - game_window::CONTENT_TOP
     - game_window::CHROME_PAD
     - game_window::FRAME_VIS_BOTTOM;
-const WINDOW_RIGHT: f32 = 300.0;
-const WINDOW_TOP: f32 = 60.0;
 
 const GRID_COLS: usize = 6;
 const GRID_ROWS: usize = 5;
@@ -235,6 +234,7 @@ pub struct StoreCarryData {
 
 /// The buy-carry's cursor-following icon.
 #[derive(Component)]
+#[require(Carried)]
 pub struct StoreGhost;
 
 #[derive(Component)]
@@ -375,11 +375,9 @@ pub fn sync_store_window(
         return;
     }
     // tab/page switches rebuild the window — keep a dragged position
-    let mut anchor = (WINDOW_RIGHT, WINDOW_TOP);
+    let mut anchor = None;
     for (entity, node) in existing.iter() {
-        if let (Val::Px(right), Val::Px(top)) = (node.right, node.top) {
-            anchor = (right, top);
-        }
+        anchor = game_window::anchor_of(node);
         commands.entity(entity).insert(StoreClosing);
     }
     let Some(session) = &state.session else {
@@ -398,7 +396,7 @@ pub fn sync_store_window(
         camera,
         &session.title,
         (CONTENT_W, CONTENT_H),
-        anchor,
+        anchor.unwrap_or_default(),
         s,
     );
     commands
@@ -410,6 +408,9 @@ pub fn sync_store_window(
             Hovered::default(),
             PersistedWindow(WndPosSlot::Store),
         ));
+    if anchor.is_none() {
+        commands.entity(window.root).insert(Stand::LeftMiddle);
+    }
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);
@@ -1682,7 +1683,7 @@ pub fn sync_modal_amount(
 }
 
 /// The quantity modal and buy-carry are bound to the store session (parity
-/// with the storage window's `clear_modal_with_storage`): when the session
+/// with the storage window's `end_carry_with_storage`): when the session
 /// ends with them open (walk-away, deselect, another NPC's dialog), the
 /// prompt reset lets `sync_quantity_modal` despawn the click-swallowing
 /// scrim and clear the input focus, and the carry ghost is despawned.

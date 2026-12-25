@@ -23,7 +23,6 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, Overflow, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
-use bevy::window::PrimaryWindow;
 
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 
@@ -37,6 +36,7 @@ use crate::plugins::hud::npc_dialog::model::{
 };
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -67,9 +67,6 @@ const TALKBOX: (f32, f32, f32, f32) = (23.0, 23.0, 302.0, 343.0);
 const SCROLL_RECT: (f32, f32, f32, f32) = (336.0, 27.0, 16.0, 320.0);
 /// One arrow click scrolls two option lines' worth.
 const SCROLL_ARROW_STEP: f32 = 40.0;
-/// First-open screen placement (physical px; vanilla sits at the left edge).
-const WINDOW_LEFT_PX: f32 = 16.0;
-const WINDOW_TOP_PX: f32 = 72.0;
 
 const SPEECH_COLOR: Color = Color::srgb(0.92, 0.92, 0.88);
 const OPTION_COLOR: Color = Color::srgb_u8(150, 220, 120);
@@ -123,7 +120,6 @@ pub fn sync_dialog_window(
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
-    primary_window: Query<&Window, With<PrimaryWindow>>,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -135,8 +131,7 @@ pub fn sync_dialog_window(
     if !state.is_changed() {
         return;
     }
-    // page switches rebuild the window — keep a dragged position; the first
-    // open sits at vanilla's left-side spot (right-anchor math)
+    // page switches rebuild the window — keep a dragged position
     let mut anchor = None;
     for (entity, node) in existing.iter() {
         anchor = game_window::anchor_of(node).or(anchor);
@@ -151,14 +146,6 @@ pub fn sync_dialog_window(
         return;
     };
     let s = hud_scale();
-    let anchor = anchor.unwrap_or_else(|| {
-        let outer_w = OUTER_SIZE.0;
-        let screen_w = primary_window.single().map(|w| w.width()).unwrap_or(1280.0);
-        (
-            (screen_w - outer_w * s - WINDOW_LEFT_PX).max(0.0),
-            WINDOW_TOP_PX,
-        )
-    });
 
     let (display_name, char_ref, talk_options) = npcs.get(npc).unwrap_or((None, None, None));
     let name = display_name.map(|n| n.0.clone()).unwrap_or_default();
@@ -228,11 +215,14 @@ pub fn sync_dialog_window(
             rect: INNER_FRAME_RECT,
             corner: INNER_FRAME_CORNER,
         }),
-        anchor,
+        anchor.unwrap_or_default(),
         s,
         game_window::GameWindowStyle::default(),
     );
     commands.entity(window.root).insert(NpcDialogRoot);
+    if anchor.is_none() {
+        commands.entity(window.root).insert(Stand::LeftMiddle);
+    }
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);
@@ -625,13 +615,14 @@ pub fn despawn_closing_dialogs(
     }
 }
 
-/// Vanilla: the shop/storage/reward window swaps IN PLACE OF the dialog. The dialog
+/// Vanilla: a shop, a storage or the reward window swaps IN PLACE OF the dialog. The dialog
 /// window is only hidden, never state-closed — those sessions live inside the
 /// talk session and `close_*_with_dialog` would end them — so the dialog
 /// reappears when the shop/storage closes back into the conversation.
 pub fn hide_dialog_while_store_open(
     store: Res<crate::plugins::hud::store::model::StoreState>,
     storage: Res<crate::plugins::hud::storage::model::StorageState>,
+    guild_storage: Res<crate::plugins::hud::guild_storage::model::GuildStorageState>,
     reward: Res<QuestRewardState>,
     dialog: Res<NpcDialogState>,
     mut dialogs: Query<&mut Visibility, With<NpcDialogRoot>>,
@@ -645,6 +636,10 @@ pub fn hide_dialog_while_store_open(
         .as_ref()
         .is_some_and(|s| open_npc == Some(s.npc))
         || storage
+            .session
+            .as_ref()
+            .is_some_and(|s| open_npc == Some(s.npc))
+        || guild_storage
             .session
             .as_ref()
             .is_some_and(|s| open_npc == Some(s.npc))

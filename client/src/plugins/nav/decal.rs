@@ -5,9 +5,8 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::plugins::cursor::interactions::entity_select::HoveredEntity;
-use crate::plugins::cursor::{pointer_over_ui, GameCursorCamera};
+use crate::plugins::cursor::{pointer_over_ui, Carried, GameCursorCamera};
 use crate::plugins::hud::death::player_is_dead;
-use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::nav::NavMeshRaycast;
 use crate::plugins::player::motion_lock::{player_mid_cast, HeldMoveOrder};
 use crate::plugins::player::{CastingWrappers, Player, PlayerMoveOrder};
@@ -103,12 +102,11 @@ fn place_decal_on_click(
     cursor_cameras: Query<&GameCursorCamera>,
     hovered: Res<HoveredEntity>,
     nav_raycast: NavMeshRaycast,
-    // Optional: the offline scenes that build the nav plugin without the HUD
-    // have no inventory, and "no inventory" means "nothing can be carried".
-    carry: Option<Res<InventoryState>>,
+    carried: Query<(), With<Carried>>,
+    mut put_down: RemovedComponents<Carried>,
     mut move_orders: MessageWriter<PlayerMoveOrder>,
     mut decals: Query<(&mut Transform, &mut Visibility), With<CursorDecal>>,
-    mut pressed_on_entity: Local<bool>,
+    mut began_taken: Local<bool>,
     // The motion lock: absent in scenes built without the player plugin,
     // where nothing ever casts.
     (time, held, players, children, casting): (
@@ -119,20 +117,10 @@ fn place_decal_on_click(
         CastingWrappers,
     ),
 ) {
-    // Selection/attack reacts on *press* while movement reacts on *release*
-    // (same edge as cursor/interactions/terrain.rs) — so a press that began
-    // on an entity must never turn into a move order just because the cursor
-    // slipped off the hitbox before release (that used to cancel a
-    // freshly-ordered attack with an unwanted walk).
-    if buttons.just_pressed(MouseButton::Left) {
-        *pressed_on_entity = hovered.0.is_some();
-    }
-    if !buttons.just_released(MouseButton::Left) {
-        return;
-    }
-    // A click on a hoverable entity is a select/interact, not a move order.
-    if hovered.0.is_some() || *pressed_on_entity {
-        *pressed_on_entity = false;
+    // The window it came from may have put it down before this system ran.
+    let carrying = put_down.read().count() > 0 || !carried.is_empty();
+    let taken = carrying || hovered.0.is_some();
+    if !clicked_ground(&buttons, taken, &mut began_taken) {
         return;
     }
 
@@ -143,18 +131,6 @@ fn place_decal_on_click(
     else {
         return;
     };
-
-    // A click that releases a carried item must not also walk the character.
-    //
-    // Six systems read `PlayerMoveOrder`, so suppressing it at the one emitter
-    // is far cheaper than guarding all of them — the same shape as the mounted
-    // guard in `player::apply_local_move_order`. What *is* a drop is decided by
-    // `hud::inventory::drop_item::detect_drop_on_nothing`, not here: this path
-    // only ever sees walkable ground, which turned out to be far narrower than
-    // "the player released on nothing".
-    if carry.is_some_and(|state| state.drag.is_some()) {
-        return;
-    }
 
     // Mid-cast the original only stores the click and walks once the skill's
     // action ends (`player::motion_lock`). The decal still moves, so the
@@ -174,6 +150,19 @@ fn place_decal_on_click(
         transform.translation = hit.point;
         *visibility = Visibility::Visible;
     }
+}
+
+/// Whether a left click on the ground ends this frame. `taken` says that the cursor is on an
+/// entity, which the click selects or attacks, or carries something, which it puts down.
+///
+/// Those react to the press and walking to the release (same edge as
+/// cursor/interactions/terrain.rs), so what the press was taken for counts as well: a cursor
+/// that slipped off the monster must not walk away from the attack.
+fn clicked_ground(buttons: &ButtonInput<MouseButton>, taken: bool, began_taken: &mut bool) -> bool {
+    if buttons.just_pressed(MouseButton::Left) {
+        *began_taken = taken;
+    }
+    buttons.just_released(MouseButton::Left) && !std::mem::take(began_taken) && !taken
 }
 
 /// Re-drapes a decal's grid onto the walkable surface around it whenever the
@@ -268,4 +257,32 @@ pub fn decal_mesh() -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_indices(Indices::U32(indices));
     mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_on_an_entity_or_with_something_carried_is_no_step() {
+        for (pressed, released, step) in [
+            (false, false, true),
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+        ] {
+            let mut buttons = ButtonInput::default();
+            let mut began_taken = false;
+            buttons.press(MouseButton::Left);
+            assert!(!clicked_ground(&buttons, pressed, &mut began_taken));
+            buttons.clear();
+            buttons.release(MouseButton::Left);
+            assert_eq!(
+                clicked_ground(&buttons, released, &mut began_taken),
+                step,
+                "pressed on something: {pressed}, released on something: {released}"
+            );
+            assert!(!began_taken, "the next click starts afresh");
+        }
+    }
 }

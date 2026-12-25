@@ -65,6 +65,7 @@ use packets::agent::stall::StallUpdateRequest;
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::cursor::Carried;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::InventoryRoot;
@@ -593,6 +594,7 @@ pub struct StallCarryData {
 
 /// The take-down carry's cursor-following icon.
 #[derive(Component)]
+#[require(Carried)]
 pub struct StallCarryGhost;
 
 /// Lift row `index` off our own stall: spawns the ghost and describes the

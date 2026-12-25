@@ -11,10 +11,9 @@
 //! window is a protocol act (0x7084) rather than a UI hide.
 //!
 //! Staging our own items and gold is not an exchange opcode at all: it rides
-//! 0x7034/0xB034 sub-ops 4/5/13, which nothing here sends yet (#36). Until
-//! then [`ExchangeSession::own_items`] stays empty and the own pane renders as
-//! empty vanilla slots — the partner mirror, the lock and the exit path are
-//! unaffected.
+//! 0x7034/0xB034 sub-ops 4/5/13 (`super::offer`). The server answers an item
+//! put in or taken back with the whole list of our side in 0x308C, and gold in
+//! 0xB034.
 //!
 //! Wire layouts: `packets::agent::exchange`. Lifecycle + xBot citations:
 //! `docs/re/systems/exchange.md`. Window layout: `docs/re/ui/exchange-window.md`.
@@ -27,8 +26,9 @@ use packets::agent::ingame::ExchangeInviteResponse;
 use packets::agent::exchange::{
     ExchangeApproveResponse, ExchangeCanceled, ExchangeCompleted, ExchangeConfirmResponse,
     ExchangeExitResponse, ExchangeGoldUpdate, ExchangeItemsUpdate, ExchangePlayerConfirmed,
-    ExchangeStarted,
+    ExchangeStarted, StagedItem,
 };
+use packets::agent::inventory::{InventoryOperationResponse, InventoryOperationResult};
 
 use crate::plugins::error_text::Refusal;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
@@ -61,8 +61,8 @@ pub struct ExchangeSession {
     /// pane rather than diffing it.
     pub partner_items: Vec<InventoryItem>,
     pub partner_gold: u64,
-    /// Our staged offer. Stays empty until we send 0x7034 sub-ops 4/5/13 (#36).
-    pub own_items: Vec<InventoryItem>,
+    /// Our own offer, replaced wholesale like the partner's.
+    pub own_items: Vec<StagedItem>,
     pub own_gold: u64,
     /// We sent 0x7082 and the server acked it: our offer is locked.
     pub own_confirmed: bool,
@@ -100,10 +100,15 @@ impl ExchangeSession {
         self.own_confirmed
     }
 
-    /// Gold is editable only before our own lock — same source line as the
-    /// button relabel.
-    pub fn gold_editable(&self) -> bool {
+    /// Items and gold go in and out only before our own lock.
+    pub fn offer_open(&self) -> bool {
         !self.own_confirmed
+    }
+
+    /// Whether the item in the bag's `slot` lies in our offer. It leaves the
+    /// bag when the trade completes, and is out of reach until then.
+    pub fn offers(&self, slot: u8) -> bool {
+        self.own_items.iter().any(|own| own.bag_slot == slot)
     }
 }
 
@@ -130,8 +135,9 @@ pub fn on_exchange_started(
     }
 }
 
-/// 0x308C — the partner's staged list, replaced wholesale.
-pub fn on_partner_items(
+/// 0x308C — the offer of one side, replaced wholesale. The list of our own side
+/// also says where each item lies in our bag.
+pub fn on_items(
     mut reader: MessageReader<ExchangeItemsUpdate>,
     tables: Res<Tables>,
     mut state: ResMut<ExchangeState>,
@@ -142,13 +148,11 @@ pub fn on_partner_items(
             warn!("exchange: 0x308C with no open trade — ignored");
             continue;
         };
-        // The server also sends us the list of our own side, in the form
-        // `ExchangeItemsUpdate::own_items` reads; the original skips it.
         if msg.player_unique_id != session.partner_unique_id {
-            debug!(
-                "exchange: 0x308C for {}, not for the partner {}",
-                msg.player_unique_id, session.partner_unique_id
-            );
+            match msg.own_items(&*item_data) {
+                Some(items) => session.own_items = items,
+                None => warn!("exchange: could not decode our own offer — pane left unchanged"),
+            }
             continue;
         }
         let Some(items) = msg.items(&*item_data) else {
@@ -192,6 +196,23 @@ pub fn on_partner_gold(
                 session.partner_gold = *gold;
             }
             other => debug!("exchange: 0x3089 {other:?} — no gold"),
+        }
+    }
+}
+
+/// 0xB034 op 13 — our own staged gold. A refusal is told by
+/// `inventory::model::on_inventory_operation_response`.
+pub fn on_own_gold(
+    mut reader: MessageReader<InventoryOperationResponse>,
+    mut state: ResMut<ExchangeState>,
+) {
+    for msg in reader.read() {
+        let Some(InventoryOperationResult::InventoryGoldToExchange { amount }) = msg.operation
+        else {
+            continue;
+        };
+        if let Some(session) = state.session.as_mut() {
+            session.own_gold = amount;
         }
     }
 }
@@ -296,8 +317,8 @@ fn settle(inventory: &mut Inventory, session: &ExchangeSession) -> bool {
     let free: Vec<u8> = (BAG_FIRST_SLOT..inventory.size())
         .filter(|slot| inventory.get(*slot).is_none())
         .collect();
-    for item in &session.own_items {
-        inventory.take_slot(item.slot);
+    for own in &session.own_items {
+        inventory.take_slot(own.bag_slot);
     }
     for (item, slot) in session.partner_items.iter().zip(&free) {
         let mut item = item.clone();
@@ -372,12 +393,16 @@ pub fn on_invite_response(
 }
 
 #[cfg(test)]
-mod test {
+pub(super) mod test {
+    use std::collections::HashMap;
+
     use super::*;
+    use crate::assets::textdata::itemdata::ItemData;
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::textdata::ClientItemData;
     use packets::agent::character_data::{ItemTypeData, RentInfo};
 
-    fn item(slot: u8, ref_id: u32) -> InventoryItem {
+    pub fn item(slot: u8, ref_id: u32) -> InventoryItem {
         InventoryItem {
             slot,
             rent: RentInfo::default(),
@@ -475,13 +500,68 @@ mod test {
         );
         assert!(!session.can_confirm(), "confirm is spent once locked");
         assert!(session.awaiting_approve());
-        assert!(!session.gold_editable(), "gold locks with the offer");
+        assert!(!session.offer_open(), "the offer is locked");
 
         session.partner_confirmed = true;
         assert!(session.can_approve());
 
         session.own_approved = true;
         assert!(!session.can_approve(), "approve is sent once");
+    }
+
+    /// A list replaces the side it names and leaves the other. Gold of our own comes in the
+    /// answer to the request.
+    #[test]
+    fn each_side_shows_what_the_server_says_it_offers() {
+        let mut columns = vec![String::from("0"); 161];
+        // a potion, 3/3/1/1
+        for (column, type_id) in [(9, "3"), (10, "3"), (11, "1"), (12, "1")] {
+            columns[column] = String::from(type_id);
+        }
+        let row = crate::assets::textdata::test_row(columns);
+        let items = ClientItemData::from_data(ItemData(HashMap::from([(42, row)])));
+        let offered = |bag_slot, number| StagedItem {
+            bag_slot,
+            item: item(number, 42),
+        };
+        let ours = |offer: &[StagedItem]| ExchangeItemsUpdate::for_owner(1, offer, &items);
+        let both = ours(&[offered(20, 0), offered(21, 1)]).expect("potions");
+        let one_back = ours(&[offered(21, 0)]).expect("a potion");
+        let theirs = ExchangeItemsUpdate::for_partner(7, &[offered(13, 0)], &items);
+
+        let mut app = App::new();
+        app.insert_resource(ExchangeState {
+            session: Some(ExchangeSession::new(7)),
+        })
+        .insert_resource(Tables {
+            item_data: items,
+            ..default()
+        })
+        .add_message::<ExchangeItemsUpdate>()
+        .add_message::<InventoryOperationResponse>()
+        .add_systems(Update, (on_items, on_own_gold));
+
+        app.world_mut().write_message(both);
+        app.world_mut().write_message(theirs.expect("a potion"));
+        app.update();
+        let session = app.world().resource::<ExchangeState>().session.clone();
+        let mut want = ExchangeSession {
+            own_items: vec![offered(20, 0), offered(21, 1)],
+            partner_items: vec![item(0, 42)],
+            ..ExchangeSession::new(7)
+        };
+        assert_eq!(session.as_ref(), Some(&want));
+
+        app.world_mut().write_message(one_back);
+        app.world_mut().write_message(InventoryOperationResponse {
+            result: 1,
+            operation: Some(InventoryOperationResult::InventoryGoldToExchange { amount: 100 }),
+            error: None,
+        });
+        app.update();
+        want.own_items = vec![offered(21, 0)];
+        want.own_gold = 100;
+        assert_eq!(app.world().resource::<ExchangeState>().session, Some(want));
     }
 
     /// 0x3087 moves the partner's records into the BAG slots that were free
@@ -499,7 +579,10 @@ mod test {
         let session = ExchangeSession {
             partner_unique_id: 7,
             partner_items: vec![item(4, 222), item(9, 333)],
-            own_items: vec![item(BAG_FIRST_SLOT, 111)],
+            own_items: vec![StagedItem {
+                bag_slot: BAG_FIRST_SLOT,
+                item: item(0, 111),
+            }],
             ..default()
         };
 

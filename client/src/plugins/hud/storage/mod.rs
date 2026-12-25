@@ -43,7 +43,8 @@ impl Plugin for StoragePlugin {
                     ui::update_storage_ghost,
                     ui::sync_gold_modal,
                     ui::sync_gold_amount,
-                    ui::clear_modal_with_storage,
+                    ui::close_gold_modal_with_its_window,
+                    ui::end_carry_with_storage,
                     ui::track_storage_hover,
                 )
                     .run_if(super::hud_scenes),
