@@ -14,7 +14,7 @@ pub mod index;
 pub mod location;
 
 use dungeon::ActiveDungeonNav;
-use edges::{classify_crossing, edge_param, EdgeCross, EdgeProbe};
+use edges::{classify_crossing, edge_param, segments_intersect, EdgeCross, EdgeProbe};
 pub use index::NavObjectGrid;
 pub use location::{NavLocation, NavStep};
 
@@ -27,10 +27,10 @@ const MARCH_STEP: f32 = 10.0;
 /// a `MARCH_STEP` bracket → sub-centimeter precision).
 const REFINE_ITERATIONS: u32 = 10;
 /// How far above the reference height the downward probe for object nav mesh
-/// surfaces starts (see [`NavMeshRaycast::object_surface_height`]).
+/// surfaces starts (see [`Walk::object_surface_height`]).
 const HEIGHT_PROBE_RANGE: f32 = 500.0;
 /// Max world-Y difference between an object edge and the mover for that edge to
-/// apply (see [`NavMeshRaycast::object_crossing`]). Keeps a wall on one floor
+/// apply (see [`Walk::object_crossing`]). Keeps a wall on one floor
 /// from blocking movement on a different stacked level of the same object
 /// (character bodies are ~18 units tall, so 100 clears a storey).
 pub(crate) const OBJECT_BLOCK_Y_BAND: f32 = 100.0;
@@ -42,7 +42,7 @@ pub(crate) const OBJECT_BLOCK_Y_BAND: f32 = 100.0;
 const MAX_STEP_UP: f32 = 30.0;
 /// How close a walkable object surface must be to the mover's feet for the
 /// mover to count as *standing on* that object (see
-/// [`NavMeshRaycast::standing_on_object`]). Tighter than [`MAX_STEP_UP`]: this
+/// [`Walk::best_object_surface`]). Tighter than [`MAX_STEP_UP`]: this
 /// answers "what am I on right now", not "what could I step onto".
 const STAND_TOLERANCE: f32 = 20.0;
 
@@ -198,6 +198,173 @@ impl NavMeshRaycast<'_, '_> {
         self.cast(ray).filter(NavMeshHit::is_walkable)
     }
 
+    /// [`Walk::step`] through the loaded world.
+    pub fn step(&self, from: Vec3, to_xz: Vec2, location: NavLocation) -> NavStep {
+        // DOF collision circles (`Flag & 2` props) are invisible obstacles
+        // with no mesh — an extra wall test on top of whatever surface the
+        // mover is on.
+        if let Some(dungeon) = &self.dungeon {
+            if dungeon.data.step_blocked_by_circle(from, to_xz) {
+                return NavStep::Blocked;
+            }
+        }
+
+        match Walk(self).step(from, to_xz, location.into()) {
+            Step::Blocked => NavStep::Blocked,
+            Step::Unknown => NavStep::Unknown,
+            Step::Moved { position, location } => NavStep::Moved {
+                position,
+                location: location.into(),
+            },
+        }
+    }
+
+    /// [`Walk::resolve_location`] in the loaded world.
+    pub fn resolve_location(&self, position: Vec3) -> NavLocation {
+        Walk(self).resolve_location(position).into()
+    }
+
+    /// [`Walk::ground`] in the loaded world.
+    pub fn ground(
+        &self,
+        xz: Vec2,
+        reference_y: f32,
+        location: NavLocation,
+    ) -> Option<(f32, NavLocation)> {
+        let (height, location) = Walk(self).ground(xz, reference_y, location.into())?;
+        Some((height, location.into()))
+    }
+
+    /// [`Walk::surface_height`] in the loaded world.
+    pub fn surface_height(&self, world_xz: Vec2) -> Option<f32> {
+        Walk(self).surface_height(world_xz)
+    }
+}
+
+impl NavMeshes for NavMeshRaycast<'_, '_> {
+    type Region = JMXVNVM;
+    type Object = Entity;
+
+    // Every loaded region: there are a few dozen at most.
+    fn regions(&self, _min: Vec2, _max: Vec2) -> impl Iterator<Item = (Vec3, &JMXVNVM)> {
+        self.regions
+            .iter()
+            .filter_map(|(_, nav_mesh_data, transform)| {
+                let nav_mesh = self.nav_meshes.get(&nav_mesh_data.0)?;
+                Some((transform.translation(), &**nav_mesh))
+            })
+    }
+
+    fn height(region: &JMXVNVM, local: Vec2) -> f32 {
+        // Not the raw terrain height: over a frozen lake the surface is
+        // the ice sheet, so a mover stands on it rather than on the bed
+        // underneath (see `JMXVNVM::walkable_height_at`).
+        region.walkable_height_at(local.x, local.y)
+    }
+
+    fn is_open(region: &JMXVNVM, local: Vec2) -> bool {
+        // A frozen plane is walkable regardless of the terrain cell
+        // openness beneath it: you can cross a lake's ice even where its
+        // bed is deep, closed water.
+        if region.is_ice_at(local.x, local.y) {
+            return true;
+        }
+        // Under open water the cell map says nothing useful: a lake
+        // bed is open *ground*, it is just submerged (measured on
+        // the user's `nv_64a8.nvm`: 5906 of 9216 tiles below the
+        // 50.0 water plane, exactly one of them flagged blocked).
+        // Without this the mover walked that bed and the camera
+        // came up underneath the rendered water surface, which is
+        // the "grey box" of the §7 sighting report.
+        !region.is_submerged_at(local.x, local.y) && region.is_walkable_at(local)
+    }
+
+    fn walls(region: &JMXVNVM, min: Vec2, max: Vec2) -> impl Iterator<Item = (Vec2, Vec2)> {
+        region
+            .blocked_edges_near(min, max)
+            .filter(|(flag, _)| flag.is_blocked())
+            .map(|(_, line)| line)
+    }
+
+    // Via [`NavObjectGrid`] when it is available and the full set otherwise.
+    fn objects(&self, min: Vec2, max: Vec2) -> impl Iterator<Item = Entity> {
+        let near: Box<dyn Iterator<Item = Entity> + '_> = match &self.object_grid {
+            Some(grid) => Box::new(grid.candidates_in_bounds(min, max)),
+            None => Box::new(self.objects.iter().map(|(entity, _, _)| entity)),
+        };
+        near
+    }
+
+    fn object(&self, object: Entity) -> Option<(Affine3A, impl Iterator<Item = &BmsNavMesh>)> {
+        let (_, object_nav, transform) = self.objects.get(object).ok()?;
+        let meshes = object_nav
+            .0
+            .iter()
+            .filter_map(|handle| self.bms_meshes.get(handle)?.navmesh.as_ref());
+        Some((transform.affine(), meshes))
+    }
+}
+
+/// The loaded nav meshes, as the walking rules ask for them: the terrain of
+/// each region and the meshes of the objects placed on it.
+pub trait NavMeshes {
+    /// The terrain of one region. The questions about it take region-local
+    /// positions, `0..=REGION_SIZE` on both axes.
+    type Region;
+    /// Names one placed object.
+    type Object: Copy + PartialEq;
+
+    /// The regions that may touch the world XZ box `min..max`, each with the
+    /// world position of its corner.
+    fn regions(&self, min: Vec2, max: Vec2) -> impl Iterator<Item = (Vec3, &Self::Region)>;
+
+    /// The height a mover stands at.
+    fn height(region: &Self::Region, local: Vec2) -> f32;
+
+    /// Whether a mover may stand there.
+    fn is_open(region: &Self::Region, local: Vec2) -> bool;
+
+    /// The blocked edges that may reach into the region-local box `min..max`.
+    fn walls(region: &Self::Region, min: Vec2, max: Vec2) -> impl Iterator<Item = (Vec2, Vec2)>;
+
+    /// The objects whose footprint may reach into the world XZ box
+    /// `min..max`. May name an object more than once.
+    fn objects(&self, min: Vec2, max: Vec2) -> impl Iterator<Item = Self::Object>;
+
+    /// Where an object stands and the meshes it is walked on, or `None` once
+    /// it is gone.
+    fn object(&self, object: Self::Object)
+        -> Option<(Affine3A, impl Iterator<Item = &BmsNavMesh>)>;
+}
+
+/// The surface a mover is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Location<O> {
+    /// Not known: the next query resolves it from the position.
+    Unresolved,
+    Terrain,
+    OnObject {
+        object: O,
+    },
+}
+
+/// Outcome of [`Walk::step`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step<O> {
+    /// The step crossed a blocked edge. Never returned for missing data.
+    Blocked,
+    /// Nothing loaded covers the destination.
+    Unknown,
+    Moved {
+        position: Vec3,
+        location: Location<O>,
+    },
+}
+
+/// The walking rules over [`NavMeshes`].
+pub struct Walk<'a, M>(pub &'a M);
+
+impl<M: NavMeshes> Walk<'_, M> {
     /// Move a mover from `from` towards `to_xz`, resolved against the surface
     /// it is standing on rather than against everything loaded.
     ///
@@ -209,32 +376,21 @@ impl NavMeshRaycast<'_, '_> {
     ///
     /// A stale `location` (the object despawned with its region) is silently
     /// re-resolved, so callers can keep handing back whatever they last stored.
-    pub fn step(&self, from: Vec3, to_xz: Vec2, location: NavLocation) -> NavStep {
-        let location = self.validated(from, location);
-
-        // DOF collision circles (`Flag & 2` props) are invisible obstacles
-        // with no mesh — an extra wall test on top of whatever surface the
-        // mover is on.
-        if let Some(dungeon) = &self.dungeon {
-            if dungeon.data.step_blocked_by_circle(from, to_xz) {
-                return NavStep::Blocked;
-            }
-        }
-
-        match location {
-            NavLocation::OnObject { object } => self.step_on_object(object, from, to_xz),
-            NavLocation::Terrain => self.step_on_terrain(from, to_xz),
+    pub fn step(&self, from: Vec3, to_xz: Vec2, location: Location<M::Object>) -> Step<M::Object> {
+        match self.validated(from, location) {
+            Location::OnObject { object } => self.step_on_object(object, from, to_xz),
+            Location::Terrain => self.step_on_terrain(from, to_xz),
             // Nothing loaded covers the mover: hold position and retry.
-            NavLocation::Unresolved => NavStep::Unknown,
+            Location::Unresolved => Step::Unknown,
         }
     }
 
     /// Which surface `position` sits on, decided purely geometrically. Used for
     /// spawn, teleport, and recovery from a stale location. Prefers an object
     /// surface within [`STAND_TOLERANCE`] of the position, else terrain.
-    pub fn resolve_location(&self, position: Vec3) -> NavLocation {
+    pub fn resolve_location(&self, position: Vec3) -> Location<M::Object> {
         self.surface_at(position.xz(), position.y, None)
-            .map_or(NavLocation::Unresolved, |(_, location)| location)
+            .map_or(Location::Unresolved, |(_, location)| location)
     }
 
     /// Surface height at `xz` on a known surface, with the location corrected
@@ -260,13 +416,13 @@ impl NavMeshRaycast<'_, '_> {
         &self,
         xz: Vec2,
         reference_y: f32,
-        location: NavLocation,
-    ) -> Option<(f32, NavLocation)> {
+        location: Location<M::Object>,
+    ) -> Option<(f32, Location<M::Object>)> {
         let probe = Vec3::new(xz.x, reference_y, xz.y);
         let location = self.validated(probe, location);
 
         match location {
-            NavLocation::OnObject { object } => self
+            Location::OnObject { object } => self
                 .object_surface_height(object, xz, reference_y)
                 .map(|height| (height, location))
                 // Walked off the object (or into a gap in its mesh): re-resolve
@@ -274,85 +430,43 @@ impl NavMeshRaycast<'_, '_> {
                 // same staircase, another object, or the terrain below.
                 .or_else(|| self.surface_at(xz, reference_y, None)),
             // Terrain movers re-resolve too, so they can board an object.
-            NavLocation::Terrain => self.surface_at(xz, reference_y, None),
-            NavLocation::Unresolved => None,
-        }
-    }
-
-    /// The nav objects whose footprint may overlap the step `from_xz`→`to_xz`,
-    /// via [`NavObjectGrid`] when it is available and the full set otherwise.
-    fn objects_over_segment(
-        &self,
-        from_xz: Vec2,
-        to_xz: Vec2,
-    ) -> Box<dyn Iterator<Item = (Entity, &ObjectNavMesh, &GlobalTransform)> + '_> {
-        match &self.object_grid {
-            Some(grid) => Box::new(
-                grid.candidates_in_bounds(from_xz.min(to_xz), from_xz.max(to_xz))
-                    .filter_map(|entity| self.objects.get(entity).ok()),
-            ),
-            None => Box::new(self.objects.iter()),
-        }
-    }
-
-    /// The nav objects whose footprint may cover `world_xz`, via
-    /// [`NavObjectGrid`] when it is available and the full set otherwise.
-    ///
-    /// Both arms yield the same tuples, so callers are identical; the grid only
-    /// changes how many of them there are.
-    fn objects_near(
-        &self,
-        world_xz: Vec2,
-    ) -> Box<dyn Iterator<Item = (Entity, &ObjectNavMesh, &GlobalTransform)> + '_> {
-        match &self.object_grid {
-            Some(grid) => Box::new(
-                grid.candidates(world_xz)
-                    .iter()
-                    .filter_map(|entity| self.objects.get(*entity).ok()),
-            ),
-            None => Box::new(self.objects.iter()),
+            Location::Terrain => self.surface_at(xz, reference_y, None),
+            Location::Unresolved => None,
         }
     }
 
     /// Drops a location that no longer refers to a live object and re-resolves
-    /// it. `Query::get` failing *is* the invalidation mechanism — regions
-    /// despawn their object children on unload, so no separate bookkeeping is
-    /// needed to notice.
-    fn validated(&self, position: Vec3, location: NavLocation) -> NavLocation {
-        let location = match location {
-            NavLocation::OnObject { object } if self.objects.get(object).is_err() => {
-                NavLocation::Unresolved
-            }
-            other => other,
-        };
-        if location.is_resolved() {
-            location
-        } else {
-            self.resolve_location(position)
+    /// it. [`NavMeshes::object`] failing *is* the invalidation mechanism, so no
+    /// separate bookkeeping is needed to notice.
+    fn validated(&self, position: Vec3, location: Location<M::Object>) -> Location<M::Object> {
+        match location {
+            Location::OnObject { object } if self.0.object(object).is_some() => location,
+            Location::Terrain => location,
+            _ => self.resolve_location(position),
         }
     }
 
     /// A step taken while standing on `object`: only that object's own edges
     /// and triangles apply.
-    fn step_on_object(&self, object: Entity, from: Vec3, to_xz: Vec2) -> NavStep {
+    fn step_on_object(&self, object: M::Object, from: Vec3, to_xz: Vec2) -> Step<M::Object> {
         let Some(crossing) = self.object_crossing(object, from, to_xz) else {
             // The object's meshes aren't loaded (yet). Not a wall.
-            return NavStep::Unknown;
+            return Step::Unknown;
         };
 
         // Other objects' walls still apply — only the *terrain* is ignored while
         // standing on an object, which is what makes bridges work. A building
         // next to the bridge is still a building.
         if self.objects_block(from, to_xz, Some(object)) {
-            return NavStep::Blocked;
+            return Step::Blocked;
         }
 
         match crossing {
-            ObjectCrossing::Blocked => NavStep::Blocked,
+            ObjectCrossing::Blocked => Step::Blocked,
             ObjectCrossing::Stays => match self.object_surface_height(object, to_xz, from.y) {
-                Some(height) => NavStep::Moved {
+                Some(height) => Step::Moved {
                     position: Vec3::new(to_xz.x, height, to_xz.y),
-                    location: NavLocation::OnObject { object },
+                    location: Location::OnObject { object },
                 },
                 // No triangle under the destination even though no outline edge
                 // was crossed — a gap in the object's nav mesh. Re-resolve
@@ -373,9 +487,9 @@ impl NavMeshRaycast<'_, '_> {
     /// wall: once inside, they were resolved onto the building's nav mesh, and
     /// its outline — correctly a wall from within — blocked every direction out
     /// again. Objects have to keep you out, or their insides become traps.
-    fn step_on_terrain(&self, from: Vec3, to_xz: Vec2) -> NavStep {
+    fn step_on_terrain(&self, from: Vec3, to_xz: Vec2) -> Step<M::Object> {
         if self.terrain_blocked(from.xz(), to_xz) || self.objects_block(from, to_xz, None) {
-            return NavStep::Blocked;
+            return Step::Blocked;
         }
 
         let step = self.step_after_transfer(from, to_xz, None);
@@ -389,13 +503,13 @@ impl NavMeshRaycast<'_, '_> {
         // Only checked when landing on the terrain: stepping onto a building
         // floor or bridge ramp is legitimate even where the ground beneath it
         // is solid, and that case resolves to `OnObject`.
-        if let NavStep::Moved {
-            location: NavLocation::Terrain,
+        if let Step::Moved {
+            location: Location::Terrain,
             ..
         } = step
         {
             if !self.terrain_walkable_at(to_xz) {
-                return NavStep::Blocked;
+                return Step::Blocked;
             }
         }
 
@@ -406,31 +520,12 @@ impl NavMeshRaycast<'_, '_> {
     /// region's open/closed cells. Positions outside every loaded region count
     /// as walkable — missing data must never be a wall.
     fn terrain_walkable_at(&self, world_xz: Vec2) -> bool {
-        for (_, nav_mesh_data, transform) in self.regions.iter() {
-            let origin = transform.translation();
+        for (origin, region) in self.0.regions(world_xz, world_xz) {
             let local = to_local(origin, Vec3::new(world_xz.x, 0.0, world_xz.y));
             if !(0.0..=REGION_SIZE).contains(&local.x) || !(0.0..=REGION_SIZE).contains(&local.y) {
                 continue;
             }
-            return self
-                .nav_meshes
-                .get(&nav_mesh_data.0)
-                .is_none_or(|nav_mesh| {
-                    // A frozen plane is walkable regardless of the terrain cell
-                    // openness beneath it: you can cross a lake's ice even where its
-                    // bed is deep, closed water.
-                    if nav_mesh.is_ice_at(local.x, local.y) {
-                        return true;
-                    }
-                    // Under open water the cell map says nothing useful: a lake
-                    // bed is open *ground*, it is just submerged (measured on
-                    // the user's `nv_64a8.nvm`: 5906 of 9216 tiles below the
-                    // 50.0 water plane, exactly one of them flagged blocked).
-                    // Without this the mover walked that bed and the camera
-                    // came up underneath the rendered water surface, which is
-                    // the "grey box" of the §7 sighting report.
-                    !nav_mesh.is_submerged_at(local.x, local.y) && nav_mesh.is_walkable_at(local)
-                });
+            return M::is_open(region, local);
         }
         true
     }
@@ -439,44 +534,30 @@ impl NavMeshRaycast<'_, '_> {
     /// than `standing_on` — that one is the mover's own surface and is handled
     /// by [`object_crossing`](Self::object_crossing), which also has to
     /// recognise the passable outline edges it leaves through.
-    fn objects_block(&self, from: Vec3, to_xz: Vec2, standing_on: Option<Entity>) -> bool {
+    fn objects_block(&self, from: Vec3, to_xz: Vec2, standing_on: Option<M::Object>) -> bool {
         // The whole swept step, not just its endpoints: a long step (high move
         // speed, or a long frame) crosses cells that contain neither end, and a
         // wall living only in those would be missed.
         let from_xz = from.xz();
-        let near = self
-            .objects_over_segment(from_xz, to_xz)
-            .filter(|(entity, _, _)| standing_on != Some(*entity));
-
-        for (_, object_nav, transform) in near {
-            if self.blocked_edge_crossed(object_nav, transform, from, to_xz) {
-                return true;
-            }
-        }
-        false
+        self.0
+            .objects(from_xz.min(to_xz), from_xz.max(to_xz))
+            .filter(|object| standing_on != Some(*object))
+            .any(|object| self.blocked_edge_crossed(object, from, to_xz))
     }
 
     /// Does the step cross one of this object's *blocked* edges? Object-local
     /// throughout: the instance transform's X mirror would invert side tests
     /// done in world space.
-    fn blocked_edge_crossed(
-        &self,
-        object_nav: &ObjectNavMesh,
-        transform: &GlobalTransform,
-        from: Vec3,
-        to_xz: Vec2,
-    ) -> bool {
-        let inverse = transform.affine().inverse();
+    fn blocked_edge_crossed(&self, object: M::Object, from: Vec3, to_xz: Vec2) -> bool {
+        let Some((transform, meshes)) = self.0.object(object) else {
+            return false;
+        };
+        let inverse = transform.inverse();
         let a = inverse.transform_point3(from);
         let b = inverse.transform_point3(Vec3::new(to_xz.x, from.y, to_xz.y));
         let (a, b) = (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
 
-        for handle in &object_nav.0 {
-            let Some(bms) = self.bms_meshes.get(handle) else {
-                continue;
-            };
-            let Some(nav) = &bms.navmesh else { continue };
-
+        for nav in meshes {
             let pad = 5.0;
             let (seg_min, seg_max) = (a.min(b), a.max(b));
             if seg_max.x < nav.bounds.0.x - pad
@@ -502,7 +583,7 @@ impl NavMeshRaycast<'_, '_> {
                 // Only walls on the mover's own storey apply, so an overhead
                 // bridge deck doesn't block the ground running beneath it.
                 if classify_crossing(a, b, &probe) == Some(EdgeCross::Blocked)
-                    && on_movers_storey(transform, v0, v1, a, b, from.y)
+                    && on_movers_storey(&transform, v0, v1, a, b, from.y)
                 {
                     return true;
                 }
@@ -524,8 +605,8 @@ impl NavMeshRaycast<'_, '_> {
         &self,
         from: Vec3,
         to_xz: Vec2,
-        exited: Option<(Entity, (Vec3, Vec3))>,
-    ) -> NavStep {
+        exited: Option<(M::Object, (Vec3, Vec3))>,
+    ) -> Step<M::Object> {
         // Walking *into* an object's walkable area is what puts a mover on it,
         // and it settles the question outright — the terrain does not get to
         // compete. Height proximity alone can't decide this: a bridge deck
@@ -533,18 +614,18 @@ impl NavMeshRaycast<'_, '_> {
         // forever, so the mover walks down the terrain underneath instead of
         // boarding. The crossing already said which surface it is on.
         if let Some((object, height)) = self.object_entered(from, to_xz, exited) {
-            return NavStep::Moved {
+            return Step::Moved {
                 position: Vec3::new(to_xz.x, height, to_xz.y),
-                location: NavLocation::OnObject { object },
+                location: Location::OnObject { object },
             };
         }
 
         match self.surface_at(to_xz, from.y, exited) {
-            Some((height, location)) => NavStep::Moved {
+            Some((height, location)) => Step::Moved {
                 position: Vec3::new(to_xz.x, height, to_xz.y),
                 location,
             },
-            None => NavStep::Unknown,
+            None => Step::Unknown,
         }
     }
 
@@ -569,16 +650,16 @@ impl NavMeshRaycast<'_, '_> {
         &self,
         world_xz: Vec2,
         reference_y: f32,
-        exited: Option<(Entity, (Vec3, Vec3))>,
-    ) -> Option<(f32, NavLocation)> {
+        exited: Option<(M::Object, (Vec3, Vec3))>,
+    ) -> Option<(f32, Location<M::Object>)> {
         if let Some(object) = self.best_object_surface(world_xz, reference_y, exited) {
             if let Some(height) = self.object_surface_height(object, world_xz, reference_y) {
-                return Some((height, NavLocation::OnObject { object }));
+                return Some((height, Location::OnObject { object }));
             }
         }
 
         self.surface_height(world_xz)
-            .map(|height| (height, NavLocation::Terrain))
+            .map(|height| (height, Location::Terrain))
     }
 
     /// What a movement segment does to one object's nav mesh: hits a wall,
@@ -587,10 +668,15 @@ impl NavMeshRaycast<'_, '_> {
     ///
     /// Everything is computed in object-local space: the instance transform's
     /// X mirror would invert the side tests in world space.
-    fn object_crossing(&self, object: Entity, from: Vec3, to_xz: Vec2) -> Option<ObjectCrossing> {
-        let (_, object_nav, transform) = self.objects.get(object).ok()?;
+    fn object_crossing(
+        &self,
+        object: M::Object,
+        from: Vec3,
+        to_xz: Vec2,
+    ) -> Option<ObjectCrossing> {
+        let (transform, meshes) = self.0.object(object)?;
 
-        let inverse = transform.affine().inverse();
+        let inverse = transform.inverse();
         let a = inverse.transform_point3(from);
         let b = inverse.transform_point3(Vec3::new(to_xz.x, from.y, to_xz.y));
         let a = Vec2::new(a.x, a.z);
@@ -599,11 +685,7 @@ impl NavMeshRaycast<'_, '_> {
         let mut loaded = false;
         let mut exits: Option<(Vec3, Vec3)> = None;
 
-        for handle in &object_nav.0 {
-            let Some(bms) = self.bms_meshes.get(handle) else {
-                continue;
-            };
-            let Some(nav) = &bms.navmesh else { continue };
+        for nav in meshes {
             loaded = true;
 
             for (edge, is_outline) in nav.edges_near(a, b) {
@@ -618,7 +700,7 @@ impl NavMeshRaycast<'_, '_> {
                 let crossing = classify_crossing(a, b, &probe);
                 // An object's mesh can span several storeys in the same XZ
                 // area; only edges on the mover's own level apply.
-                if crossing.is_none() || !on_movers_storey(transform, v0, v1, a, b, from.y) {
+                if crossing.is_none() || !on_movers_storey(&transform, v0, v1, a, b, from.y) {
                     continue;
                 }
                 match crossing {
@@ -646,8 +728,10 @@ impl NavMeshRaycast<'_, '_> {
                         if edge.flag.is_underpass() {
                             return Some(ObjectCrossing::Blocked);
                         }
-                        let world_edge =
-                            (transform.transform_point(v0), transform.transform_point(v1));
+                        let world_edge = (
+                            transform.transform_point3(v0),
+                            transform.transform_point3(v1),
+                        );
                         // A Global outline edge is a portal to *another object*
                         // (the `.nvm` LinkEdge table links Global edges to
                         // Global edges; dungeon blocks meet the same way). It
@@ -703,26 +787,27 @@ impl NavMeshRaycast<'_, '_> {
         &self,
         from: Vec3,
         to_xz: Vec2,
-        exited: Option<(Entity, (Vec3, Vec3))>,
-    ) -> Option<(Entity, f32)> {
-        // (meets the exited seam, vertical distance from the feet, entity, height)
-        let mut best: Option<(bool, f32, Entity, f32)> = None;
+        exited: Option<(M::Object, (Vec3, Vec3))>,
+    ) -> Option<(M::Object, f32)> {
+        // (meets the exited seam, vertical distance from the feet, object, height)
+        let mut best: Option<(bool, f32, M::Object, f32)> = None;
 
-        for (entity, object_nav, transform) in self.objects_over_segment(from.xz(), to_xz) {
+        let from_xz = from.xz();
+        for object in self.0.objects(from_xz.min(to_xz), from_xz.max(to_xz)) {
             // Leaving an object must not immediately re-enter it through the
             // very edge just crossed.
-            if exited.is_some_and(|(exited_entity, _)| exited_entity == entity) {
+            if exited.is_some_and(|(exited_object, _)| exited_object == object) {
                 continue;
             }
-            if !self.passable_outline_crossed(object_nav, transform, from, to_xz) {
+            if !self.passable_outline_crossed(object, from, to_xz) {
                 continue;
             }
-            let Some(height) = self.object_surface_height(entity, to_xz, from.y) else {
+            let Some(height) = self.object_surface_height(object, to_xz, from.y) else {
                 continue;
             };
 
-            let meets_seam = exited
-                .is_some_and(|(_, edge)| self.object_has_outline_edge(object_nav, transform, edge));
+            let meets_seam =
+                exited.is_some_and(|(_, edge)| self.object_has_outline_edge(object, edge));
 
             // Height ranks candidates but does not gate them. Crossing the
             // outline *is* the membership test — the nav data says so: terrain
@@ -745,11 +830,11 @@ impl NavMeshRaycast<'_, '_> {
                     },
                 );
             if better {
-                best = Some((meets_seam, gap, entity, height));
+                best = Some((meets_seam, gap, object, height));
             }
         }
 
-        best.map(|(_, _, entity, height)| (entity, height))
+        best.map(|(_, _, object, height)| (object, height))
     }
 
     /// Does the step cross one of this object's *passable* outline edges — the
@@ -760,24 +845,16 @@ impl NavMeshRaycast<'_, '_> {
     ///
     /// Inline edges are deliberately not scanned: they sit *inside* the
     /// walkable area and say nothing about entering it.
-    fn passable_outline_crossed(
-        &self,
-        object_nav: &ObjectNavMesh,
-        transform: &GlobalTransform,
-        from: Vec3,
-        to_xz: Vec2,
-    ) -> bool {
-        let inverse = transform.affine().inverse();
+    fn passable_outline_crossed(&self, object: M::Object, from: Vec3, to_xz: Vec2) -> bool {
+        let Some((transform, meshes)) = self.0.object(object) else {
+            return false;
+        };
+        let inverse = transform.inverse();
         let a = inverse.transform_point3(from);
         let b = inverse.transform_point3(Vec3::new(to_xz.x, from.y, to_xz.y));
         let (a, b) = (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
 
-        for handle in &object_nav.0 {
-            let Some(bms) = self.bms_meshes.get(handle) else {
-                continue;
-            };
-            let Some(nav) = &bms.navmesh else { continue };
-
+        for nav in meshes {
             let pad = 5.0;
             let (seg_min, seg_max) = (a.min(b), a.max(b));
             if seg_max.x < nav.bounds.0.x - pad
@@ -803,7 +880,7 @@ impl NavMeshRaycast<'_, '_> {
                 // Only borders on the mover's own storey are entrances; an
                 // overhead deck's outline is not a door from the ground.
                 if classify_crossing(a, b, &probe) == Some(EdgeCross::Passable)
-                    && on_movers_storey(transform, v0, v1, a, b, from.y)
+                    && on_movers_storey(&transform, v0, v1, a, b, from.y)
                 {
                     return true;
                 }
@@ -815,24 +892,19 @@ impl NavMeshRaycast<'_, '_> {
     /// Height of one specific object's walkable surface under `world_xz`.
     fn object_surface_height(
         &self,
-        object: Entity,
+        object: M::Object,
         world_xz: Vec2,
         reference_y: f32,
     ) -> Option<f32> {
-        let (_, object_nav, transform) = self.objects.get(object).ok()?;
+        let (transform, meshes) = self.0.object(object)?;
 
         let probe_origin = Vec3::new(world_xz.x, reference_y + HEIGHT_PROBE_RANGE, world_xz.y);
-        let inverse = transform.affine().inverse();
+        let inverse = transform.inverse();
         let local_origin = inverse.transform_point3(probe_origin);
         let local_dir = inverse.transform_vector3(Vec3::NEG_Y);
 
         let mut best: Option<f32> = None;
-        for handle in &object_nav.0 {
-            let Some(bms) = self.bms_meshes.get(handle) else {
-                continue;
-            };
-            let Some(nav) = &bms.navmesh else { continue };
-
+        for nav in meshes {
             let pad = Vec3::splat(5.0);
             if !ray_hits_aabb(
                 local_origin,
@@ -848,7 +920,7 @@ impl NavMeshRaycast<'_, '_> {
                 let Some(t) = ray_triangle_intersection(local_origin, local_dir, a, b, c) else {
                     continue;
                 };
-                let height = transform.transform_point(local_origin + local_dir * t).y;
+                let height = transform.transform_point3(local_origin + local_dir * t).y;
                 best = Some(pick_step_height(best, height, reference_y));
             }
         }
@@ -860,12 +932,7 @@ impl NavMeshRaycast<'_, '_> {
         let seg_min = from_xz.min(to_xz);
         let seg_max = from_xz.max(to_xz);
 
-        for (_, nav_mesh_data, transform) in self.regions.iter() {
-            let Some(nav_mesh) = self.nav_meshes.get(&nav_mesh_data.0) else {
-                continue;
-            };
-            let origin = transform.translation();
-
+        for (origin, region) in self.0.regions(seg_min, seg_max) {
             if seg_max.x < origin.x - REGION_SIZE
                 || seg_min.x > origin.x
                 || seg_max.y < origin.z
@@ -879,10 +946,7 @@ impl NavMeshRaycast<'_, '_> {
             let local_min = a.min(b);
             let local_max = a.max(b);
 
-            for (flag, line) in nav_mesh.blocked_edges_near(local_min, local_max) {
-                if !flag.is_blocked() {
-                    continue;
-                }
+            for line in M::walls(region, local_min, local_max) {
                 if local_max.x < line.0.x.min(line.1.x)
                     || local_min.x > line.0.x.max(line.1.x)
                     || local_max.y < line.0.y.min(line.1.y)
@@ -890,30 +954,12 @@ impl NavMeshRaycast<'_, '_> {
                 {
                     continue;
                 }
-                let probe = EdgeProbe {
-                    src: line.0,
-                    dst: line.1,
-                    flag,
-                };
-                if classify_crossing(a, b, &probe) == Some(EdgeCross::Blocked) {
+                if segments_intersect(a, b, line.0, line.1) {
                     return true;
                 }
             }
         }
         false
-    }
-
-    /// The object nav mesh the mover is currently standing on, if any: the
-    /// object whose walkable surface under `world_xz` sits closest to the
-    /// mover's feet, within [`STAND_TOLERANCE`].
-    ///
-    /// This is the (stateless) stand-in for tracking a mover's surface: it
-    /// answers "am I on a bridge deck right now" so the terrain underneath can
-    /// be ignored. It resolves per call, so it costs a downward probe against
-    /// every loaded nav object — acceptable while movement queries are the only
-    /// caller, and superseded by a tracked `NavLocation`.
-    fn standing_on_object(&self, world_xz: Vec2, reference_y: f32) -> Option<Entity> {
-        self.best_object_surface(world_xz, reference_y, None)
     }
 
     /// The object whose walkable surface under `world_xz` the mover belongs on.
@@ -930,24 +976,22 @@ impl NavMeshRaycast<'_, '_> {
         &self,
         world_xz: Vec2,
         reference_y: f32,
-        exited: Option<(Entity, (Vec3, Vec3))>,
-    ) -> Option<Entity> {
+        exited: Option<(M::Object, (Vec3, Vec3))>,
+    ) -> Option<M::Object> {
         let probe_origin = Vec3::new(world_xz.x, reference_y + STAND_TOLERANCE, world_xz.y);
-        // (meets the exited seam, vertical distance from the feet, entity)
-        let mut best: Option<(bool, f32, Entity)> = None;
+        // (meets the exited seam, vertical distance from the feet, object)
+        let mut best: Option<(bool, f32, M::Object)> = None;
 
-        for (entity, object_nav, transform) in self.objects_near(world_xz) {
-            let inverse = transform.affine().inverse();
+        for object in self.0.objects(world_xz, world_xz) {
+            let Some((transform, meshes)) = self.0.object(object) else {
+                continue;
+            };
+            let inverse = transform.inverse();
             let local_origin = inverse.transform_point3(probe_origin);
             let local_dir = inverse.transform_vector3(Vec3::NEG_Y);
 
             let mut gap: Option<f32> = None;
-            for handle in &object_nav.0 {
-                let Some(bms) = self.bms_meshes.get(handle) else {
-                    continue;
-                };
-                let Some(nav) = &bms.navmesh else { continue };
-
+            for nav in meshes {
                 let pad = Vec3::splat(5.0);
                 if !ray_hits_aabb(
                     local_origin,
@@ -964,7 +1008,7 @@ impl NavMeshRaycast<'_, '_> {
                     else {
                         continue;
                     };
-                    let surface_y = transform.transform_point(local_origin + local_dir * t).y;
+                    let surface_y = transform.transform_point3(local_origin + local_dir * t).y;
                     let candidate = (surface_y - reference_y).abs();
                     if candidate <= STAND_TOLERANCE && gap.is_none_or(|g| candidate < g) {
                         gap = Some(candidate);
@@ -976,8 +1020,8 @@ impl NavMeshRaycast<'_, '_> {
 
             // Only worth asking once the object is a candidate at all, and
             // never of the object the mover is leaving.
-            let meets_seam = exited.is_some_and(|(exited_entity, edge)| {
-                exited_entity != entity && self.object_has_outline_edge(object_nav, transform, edge)
+            let meets_seam = exited.is_some_and(|(exited_object, edge)| {
+                exited_object != object && self.object_has_outline_edge(object, edge)
             });
 
             let better =
@@ -987,32 +1031,24 @@ impl NavMeshRaycast<'_, '_> {
                     _ => gap < best_gap,
                 });
             if better {
-                best = Some((meets_seam, gap, entity));
+                best = Some((meets_seam, gap, object));
             }
         }
 
-        best.map(|(_, _, entity)| entity)
+        best.map(|(_, _, object)| object)
     }
 
     /// Whether any of this object's outline edges coincides with `edge` in
     /// world space — i.e. the two objects meet at that seam.
-    fn object_has_outline_edge(
-        &self,
-        object_nav: &ObjectNavMesh,
-        transform: &GlobalTransform,
-        edge: (Vec3, Vec3),
-    ) -> bool {
-        let inverse = transform.affine().inverse();
+    fn object_has_outline_edge(&self, object: M::Object, edge: (Vec3, Vec3)) -> bool {
+        let Some((transform, mut meshes)) = self.0.object(object) else {
+            return false;
+        };
+        let inverse = transform.inverse();
         let local = |p: Vec3| inverse.transform_point3(p).xz();
         let pad = Vec2::splat(SEAM_EPSILON);
         let (a, b) = (local(edge.0), local(edge.1));
-        object_nav.0.iter().any(|handle| {
-            let Some(bms) = self.bms_meshes.get(handle) else {
-                return false;
-            };
-            let Some(nav) = &bms.navmesh else {
-                return false;
-            };
+        meshes.any(|nav| {
             // Any coinciding edge lies within the padded box of the seam.
             let near = nav.edges_near(a.min(b) - pad, a.max(b) + pad);
             near.filter(|(_, is_outline)| *is_outline)
@@ -1020,7 +1056,10 @@ impl NavMeshRaycast<'_, '_> {
                     let v0 = nav.vertices[candidate.src_vertex as usize].position;
                     let v1 = nav.vertices[candidate.dst_vertex as usize].position;
                     edges_coincide(
-                        (transform.transform_point(v0), transform.transform_point(v1)),
+                        (
+                            transform.transform_point3(v0),
+                            transform.transform_point3(v1),
+                        ),
                         edge,
                     )
                 })
@@ -1030,33 +1069,25 @@ impl NavMeshRaycast<'_, '_> {
     /// Whether another loaded object has an outline edge meeting the world
     /// space seam `edge` — i.e. there is something on the far side of
     /// `object`'s Global edge to walk onto.
-    fn seam_has_neighbour(&self, object: Entity, edge: (Vec3, Vec3)) -> bool {
+    fn seam_has_neighbour(&self, object: M::Object, edge: (Vec3, Vec3)) -> bool {
         let pad = Vec2::splat(SEAM_EPSILON);
         let (a, b) = (edge.0.xz(), edge.1.xz());
-        self.objects_over_segment(a.min(b) - pad, a.max(b) + pad)
-            .filter(|(entity, _, _)| *entity != object)
-            .any(|(_, object_nav, transform)| {
-                self.object_has_outline_edge(object_nav, transform, edge)
-            })
+        self.0
+            .objects(a.min(b) - pad, a.max(b) + pad)
+            .filter(|other| *other != object)
+            .any(|other| self.object_has_outline_edge(other, edge))
     }
 
     /// Nav mesh surface height (world Y) at a world-space XZ position, from
     /// the loaded region containing it. `None` if no loaded region covers the
     /// position (or its nav mesh asset hasn't finished loading).
     pub fn surface_height(&self, world_xz: Vec2) -> Option<f32> {
-        for (_, nav_mesh_data, transform) in self.regions.iter() {
-            let origin = transform.translation();
+        for (origin, region) in self.0.regions(world_xz, world_xz) {
             let local = Vec2::new(origin.x - world_xz.x, world_xz.y - origin.z);
             if !(0.0..=REGION_SIZE).contains(&local.x) || !(0.0..=REGION_SIZE).contains(&local.y) {
                 continue;
             }
-            return self
-                .nav_meshes
-                .get(&nav_mesh_data.0)
-                // Not the raw terrain height: over a frozen lake the surface is
-                // the ice sheet, so a mover stands on it rather than on the bed
-                // underneath (see `JMXVNVM::walkable_height_at`).
-                .map(|nav_mesh| origin.y + nav_mesh.walkable_height_at(local.x, local.y));
+            return Some(origin.y + M::height(region, local));
         }
         None
     }
@@ -1089,7 +1120,7 @@ const SEAM_EPSILON: f32 = 5.0;
 /// ramp's side, a wall run thousands of units long) can sit a storey away
 /// from its own midpoint height at the place the mover actually meets it.
 fn on_movers_storey(
-    transform: &GlobalTransform,
+    transform: &Affine3A,
     v0: Vec3,
     v1: Vec3,
     a: Vec2,
@@ -1097,7 +1128,7 @@ fn on_movers_storey(
     mover_y: f32,
 ) -> bool {
     let u = edge_param(a, b, v0.xz(), v1.xz());
-    let edge_y = transform.transform_point(v0.lerp(v1, u)).y;
+    let edge_y = transform.transform_point3(v0.lerp(v1, u)).y;
     (edge_y - mover_y).abs() <= OBJECT_BLOCK_Y_BAND
 }
 
