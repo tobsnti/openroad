@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnedEntity};
+use packets::agent::ingame::PartyInviteRequest;
+use packets::agent::party::PartyCreationRequest;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyCharacter};
 use packets::Packet;
 
@@ -177,6 +179,19 @@ pub(crate) fn log_in(world: &mut World, token: u32, name: &str) -> SessionId {
     };
     send(world, session, login);
     session
+}
+
+/// The characters of `members` are in a party with `setup`, which the first
+/// leads: its client asks the others, and theirs say yes.
+pub(crate) fn found_party(world: &mut World, members: &[(SessionId, u32)], setup: u8) {
+    let (leader, _) = members[0];
+    for (at, &(member, unique_id)) in members[1..].iter().enumerate() {
+        match at {
+            0 => send(world, leader, PartyCreationRequest { unique_id, setup }),
+            _ => send(world, leader, PartyInviteRequest { unique_id }),
+        }
+        world.receive(member, 0x3080, Bytes::from_static(&[1, 1]));
+    }
 }
 
 /// The unique id of the NPC of model `ref_id`.

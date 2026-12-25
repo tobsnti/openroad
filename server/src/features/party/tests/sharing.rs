@@ -2,11 +2,11 @@
 
 use packets::Packet;
 
-use super::{answer, ask_with, five_with, invite};
+use super::five_with;
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::over;
 use crate::features::testing::gold::add_piles;
-use crate::features::testing::{row, teleport};
+use crate::features::testing::{found_party, row, teleport};
 use crate::refdata::RefData;
 use crate::world::{SessionId, World};
 
@@ -33,16 +33,10 @@ fn prey() -> RefData {
 /// and the prey beside Hero.
 fn hunt(setup: u8, others: &[usize]) -> (World, [(SessionId, u32); 5], u32) {
     let (mut world, cast) = five_with(prey());
-    let (hero, hero_uid) = cast[0];
-    for (at, &other) in others.iter().enumerate() {
-        let (session, uid) = cast[other];
-        match at {
-            0 => ask_with(&mut world, hero, uid, setup),
-            _ => invite(&mut world, hero, uid),
-        }
-        answer(&mut world, session, &[1, 1]);
-    }
-    let beside = world.player(hero_uid).unwrap().character.position;
+    let mut members = vec![cast[0]];
+    members.extend(others.iter().map(|&other| cast[other]));
+    found_party(&mut world, &members, setup);
+    let beside = world.player(cast[0].1).unwrap().character.position;
     let prey = world.place_monster(PREY, beside).unwrap();
     (world, cast, prey)
 }

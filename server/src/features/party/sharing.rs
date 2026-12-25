@@ -1,4 +1,5 @@
-//! What the members of a party gain by a monster's death.
+//! What the members of a party share: what they gain by a monster's death, and
+//! who shares what one of them picks up.
 
 use super::roster::{party, party_of};
 use crate::store::Position;
@@ -12,9 +13,26 @@ const REACH: f32 = 1000.0;
 /// Who shares its EXP with the character `uid` hunts together with it
 /// ([`Registrar::hunters`](crate::registrar::Registrar::hunters)).
 pub(super) fn hunters(world: &World, uid: u32) -> Option<Vec<u32>> {
-    let party = party(world, shares_exp_in(world, uid)?);
+    Some(members(world, shares_exp_in(world, uid)?))
+}
+
+/// The members of a party that shares its items share what the character `uid`,
+/// one of them, picks up. The leader has the first turn
+/// ([`Registrar::sharers`](crate::registrar::Registrar::sharers)).
+pub(super) fn sharers(world: &World, uid: u32) -> Option<Vec<u32>> {
+    let (number, _) = party_of(world, uid)?;
+    let shared = party(world, number).setup.is_item_shared();
+    shared.then(|| members(world, number))
+}
+
+/// The members of the party `number` that are in the game, by their places in
+/// it: the leader first.
+fn members(world: &World, number: u32) -> Vec<u32> {
+    let party = party(world, number);
     let members = world.players().filter(|(_, p)| party.has(p.character.id));
-    Some(members.map(|(uid, _)| uid).collect())
+    let mut members: Vec<u32> = members.map(|(uid, _)| uid).collect();
+    members.sort_by_key(|&member| party_of(world, member));
+    members
 }
 
 /// The number of the party the character `uid` shares its EXP with.

@@ -89,7 +89,7 @@ fn throw_gold(
     let ref_id = world.refdata().gold_pile(amount).ok_or(NOT_TO_DROP)?;
     lay(world, Dropped::Gold { ref_id, amount }, uid, here, None);
     world.player_mut(uid).expect("found above").character.gold = left;
-    tell_gold(world, uid);
+    tell_gold(world, uid, 0);
     log_gold(world, GOLD_THROWN_AWAY, uid, amount);
     Ok(InventoryOperationResult::DropGold {
         amount: request.amount,

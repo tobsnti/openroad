@@ -1,6 +1,7 @@
 mod drop;
 mod ground;
 mod item;
+mod party;
 mod throw;
 
 use crate::features::testing::fight::{arena, MANGNYANG};

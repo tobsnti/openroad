@@ -45,6 +45,8 @@ def main() -> int:
     docker(
         "run", "-d", "--rm", "--pull=never", "--name", NAME,
         "-p", "127.0.0.1::5432",
+        # In memory: on disk the image leaves a volume without a name behind.
+        "--tmpfs", "/var/lib/postgresql/data",
         "-e", f"POSTGRES_PASSWORD={PASSWORD}",
         IMAGE,
     )
@@ -65,8 +67,7 @@ def main() -> int:
             return 1
         return run.returncode
     finally:
-        # The image keeps its data in a volume without a name, which stays behind without `-v`.
-        docker("rm", "-f", "-v", NAME, check=False)
+        docker("rm", "-f", NAME, check=False)
 
 
 if __name__ == "__main__":

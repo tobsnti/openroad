@@ -281,7 +281,9 @@ A module that has something to do then registers a function.
 Who hunts together counts as one there. The party says who that is, with
 `r.hunters(hunters); // fn(&World, uid: u32) -> Option<Vec<u32>>`, and any module asks the world:
 `world.hunters(uid)` gives the unique ids of the characters in the game that hunt together with
-`uid`, itself among them, and only its own where it hunts alone.
+`uid`, itself among them, and only its own where it hunts alone. Who shares what it picks up is
+asked in the same way: `r.sharers(sharers)` and `world.sharers(uid)`
+(`server/src/features/loot/pickup.rs`).
 
 ## How others see a character
 
