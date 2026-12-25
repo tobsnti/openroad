@@ -885,6 +885,11 @@ pub enum InventoryOperationResult {
     /// (`01 0f 19 02`, packet_dump/0xb034.log, 2026-08-17)
     /// `[V capture, peer vSRO]`. What `kind` tells is `[U]`.
     Removed { slot: u8, kind: u8 },
+    /// Op 14 — the server gave an item, such as the reward of a quest, and it is
+    /// in `slot` now. Behind `kind` comes what a pickup has there; `kind` is 0 for
+    /// such a reward `[F OpenVSRO, e404152d5]`. What it tells is `[U]`. No capture
+    /// holds one.
+    Given { slot: u8, kind: u8, tail: Bytes },
     /// Op 11 — gold moved storage → inventory; `amount` is subtracted from
     /// the storage total.
     StorageGoldToInventory { amount: u64 },
@@ -970,17 +975,22 @@ pub enum InventoryOperationResult {
 }
 
 impl InventoryOperationResult {
+    /// The slot and the payload of what came into the bag, from the ground or
+    /// from the server.
+    fn gained(&self) -> Option<(u8, &Bytes)> {
+        match self {
+            InventoryOperationResult::Pickup { slot, tail }
+            | InventoryOperationResult::Given { slot, tail, .. } => Some((*slot, tail)),
+            _ => None,
+        }
+    }
+
     /// Pickup of a gold pile: the amount (slot is the gold pseudo-slot,
     /// payload leads with the u32 amount).
     pub fn pickup_gold(&self) -> Option<u32> {
-        match self {
-            InventoryOperationResult::Pickup { slot, tail }
-                if *slot == INVENTORY_SLOT_GOLD && tail.len() >= 4 =>
-            {
-                Some(u32::from_le_bytes(tail[0..4].try_into().unwrap()))
-            }
-            _ => None,
-        }
+        let (slot, tail) = self.gained()?;
+        let amount = tail.get(0..4)?.try_into().unwrap();
+        (slot == INVENTORY_SLOT_GOLD).then(|| u32::from_le_bytes(amount))
     }
 
     /// A store buy's destination slots + stack size. Tail shape
@@ -1097,14 +1107,19 @@ impl InventoryOperationResult {
     /// reads; its slot is where the item is now. `None` when its data does not
     /// fit its class.
     pub fn pickup(item: &InventoryItem, resolver: &impl ItemClassResolver) -> Option<Self> {
-        let mut record = BytesMut::new();
-        item.write_with(&mut record, resolver)?;
-        let slot = record.get_u8();
-        let tail = record.freeze();
+        let (slot, tail) = record(item, resolver)?;
         Some(InventoryOperationResult::Pickup { slot, tail })
     }
 
-    /// Pickup of a (non-gold) item, parsed into a full [`InventoryItem`].
+    /// [`Self::pickup`] for an item that nobody picked up: the server gives it.
+    pub fn given(item: &InventoryItem, resolver: &impl ItemClassResolver) -> Option<Self> {
+        let (slot, tail) = record(item, resolver)?;
+        let kind = 0;
+        Some(InventoryOperationResult::Given { slot, kind, tail })
+    }
+
+    /// Pickup of a (non-gold) item, parsed into a full [`InventoryItem`], or
+    /// an item that the server gave.
     ///
     /// The payload after the slot is `rent, ref_id, content` — the exact tail
     /// of an item record (skrillax `ItemPickupData::Item`), where `content` is
@@ -1114,17 +1129,24 @@ impl InventoryOperationResult {
     /// the same resolver-driven [`InventoryItem`] parser as CHARACTER_DATA by
     /// prepending the slot byte.
     pub fn pickup_item(&self, resolver: &impl ItemClassResolver) -> Option<InventoryItem> {
-        let InventoryOperationResult::Pickup { slot, tail } = self else {
-            return None;
-        };
-        if *slot == INVENTORY_SLOT_GOLD {
+        let (slot, tail) = self.gained()?;
+        if slot == INVENTORY_SLOT_GOLD {
             return None;
         }
         let mut buf = Vec::with_capacity(tail.len() + 1);
-        buf.push(*slot);
+        buf.push(slot);
         buf.extend_from_slice(tail);
         InventoryItem::read_with(&mut std::io::Cursor::new(buf.as_slice()), resolver).ok()
     }
+}
+
+/// The slot of `item` and the rest of its record. `None` when its data does not
+/// fit its class.
+fn record(item: &InventoryItem, resolver: &impl ItemClassResolver) -> Option<(u8, Bytes)> {
+    let mut record = BytesMut::new();
+    item.write_with(&mut record, resolver)?;
+    let slot = record.get_u8();
+    Some((slot, record.freeze()))
 }
 
 /// 0xB034 — server → client result of an inventory operation (a 0x7034 move
@@ -1230,6 +1252,11 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
             15 if value.len() >= 4 => InventoryOperationResult::Removed {
                 slot: value[2],
                 kind: value[3],
+            },
+            14 if value.len() >= 4 => InventoryOperationResult::Given {
+                slot: value[2],
+                kind: value[3],
+                tail: value.slice(4..),
             },
             11 if value.len() >= 10 => InventoryOperationResult::StorageGoldToInventory {
                 amount: u64::from_le_bytes(value[2..10].try_into().unwrap()),
@@ -1405,6 +1432,12 @@ impl From<InventoryOperationResponse> for Bytes {
                 buf.put_u8(15);
                 buf.put_u8(slot);
                 buf.put_u8(kind);
+            }
+            Some(InventoryOperationResult::Given { slot, kind, tail }) => {
+                buf.put_u8(14);
+                buf.put_u8(slot);
+                buf.put_u8(kind);
+                buf.extend_from_slice(&tail);
             }
             Some(InventoryOperationResult::StorageGoldToInventory { amount }) => {
                 buf.put_u8(11);
@@ -1794,7 +1827,7 @@ mod tests {
     use bytes::Bytes;
 
     use super::*;
-    use crate::agent::character_data::{ItemClass, ItemTypeData};
+    use crate::agent::character_data::{ItemClass, ItemTypeData, RentInfo};
 
     /// The last byte is the item's level, read only when it is there: the
     /// original reads it for equipment alone. Witness: capture
@@ -2753,6 +2786,30 @@ mod tests {
                 kind: 2
             })
         );
+        assert_eq!(Bytes::from(answer), wire);
+    }
+
+    /// An item that the server gives is read like one from the ground. Here it
+    /// gives 50 pieces of item 4, which are in slot 13 now.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
+    #[test]
+    fn a_given_item_is_read_like_a_pickup() {
+        let resolver = MockResolver(ItemClass::Expendable { tid3: 0, tid4: 0 });
+        let potions = InventoryItem {
+            slot: 13,
+            rent: RentInfo::default(),
+            ref_id: 4,
+            data: ItemTypeData::Expendable {
+                stack_count: 50,
+                assimilation_prob: None,
+                mag_params: Vec::new(),
+            },
+        };
+        let wire = Bytes::from_static(&[1, 14, 13, 0, 0, 0, 0, 0, 4, 0, 0, 0, 50, 0]);
+        let answer = InventoryOperationResponse::try_from(wire.clone()).unwrap();
+        let given = InventoryOperationResult::given(&potions, &resolver).unwrap();
+        assert_eq!(given.pickup_item(&resolver), Some(potions));
+        assert_eq!(answer.operation, Some(given));
         assert_eq!(Bytes::from(answer), wire);
     }
 

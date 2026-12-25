@@ -355,7 +355,13 @@ pub fn on_inventory_operation_response(
             }
             // The gold left arrives via 0x304E right before this.
             (Some(InventoryOperationResult::DropGold { .. }), _) => {}
-            (Some(op @ InventoryOperationResult::Pickup { .. }), _) => {
+            (
+                Some(
+                    op @ (InventoryOperationResult::Pickup { .. }
+                    | InventoryOperationResult::Given { .. }),
+                ),
+                _,
+            ) => {
                 if let Some(amount) = op.pickup_gold() {
                     // Gold is NOT applied here: the server sends the
                     // authoritative running total in a 0x304E right before
@@ -1020,7 +1026,8 @@ mod test {
         log.iter().map(|line| line.text.as_str()).collect()
     }
 
-    /// The wire has what the slot holds now, the line tells what came in.
+    /// The wire has what the slot holds now, the line tells what came in, from
+    /// the ground or as a gift of the server.
     #[test]
     fn a_pickup_is_told_by_name_and_pieces() {
         const POTION: u32 = 4;
@@ -1060,6 +1067,12 @@ mod test {
             let operation = InventoryOperationResult::pickup(&item, &items);
             pick_up(&mut app, operation.expect("the data fits the class"));
         }
+        let gift = InventoryItem {
+            slot: 15,
+            ..potions(5)
+        };
+        let operation = InventoryOperationResult::given(&gift, &items);
+        pick_up(&mut app, operation.expect("the data fits the class"));
         app.insert_resource(crate::plugins::textdata::Tables {
             item_data: items,
             text_names: names,
@@ -1073,6 +1086,7 @@ mod test {
                 "item [HP Potion 20 pieces]gained.",
                 "item [HP Potion 30 pieces]gained.",
                 "item [Blade]gained.",
+                "item [HP Potion 5 pieces]gained.",
             ]
         );
     }
