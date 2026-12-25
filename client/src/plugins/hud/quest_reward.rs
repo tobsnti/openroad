@@ -5,7 +5,9 @@
 //! scroll with a PML body and an Abandon button, no slots at all
 //! (`docs/re/ui/quest-reward-window.md` §3, which corrects
 //! `docs/re/systems/quest.md:127,205`). So everything here comes from
-//! `res_ui/quest_re.2dt` (48 entries, `4 + 48*976 = 46852` B).
+//! `res_ui/quest_re.2dt` (48 entries, `4 + 48*976 = 46852` B): the shared
+//! renderer places and paints its parts, and this file gives those it knows by
+//! their ids something to say or to do.
 //!
 //! The finding that shapes the code is that **choose-one vs receive-all is a
 //! DATA mode, not a UI variant**: `refqusetreward.txt` column 7 `SelectionCnt`
@@ -14,27 +16,38 @@
 //! (`assets/textdata/questreward.rs` now does), and a window that assumed one
 //! mode would be wrong for the other set.
 //!
-//! Two things the authored data says that a tidy implementation would erase:
+//! The grid **over-provisions**: 20 slots for a candidate pool that maxes out
+//! at 14 rows in this corpus, which is why nothing here scrolls.
 //!
-//! * the 20 slot x positions are **hand-nudged, not a pitch** — row 1 runs
-//!   579/617/652/688/723/760/796/833/868/903 (deltas 38,35,36,35,37,36,37,35,35
-//!   around a nominal 36) and row 2 differs from it by a pixel in six columns.
-//!   Both rows are transcribed verbatim rather than generated from a pitch.
-//! * the grid **over-provisions**: 20 slots for a candidate pool that maxes out
-//!   at 14 rows in this corpus, which is why nothing here scrolls.
+//! Above the slots the NPC says its last word on the quest, and below that stand
+//! the four `CNIFGoldSlot` rows: experience, gold and skill experience, whatever
+//! of it there is [F OpenVSRO, e404152d5].
 //!
-//! Not built, deliberately: the four `CNIFGoldSlot` currency rows (what they
-//! enumerate is UNKNOWN — §9 — so they would be four invented labels) and the
-//! id-40 scroll (nothing to scroll past 20 slots). The confirm step belongs to
-//! `corfim.2dt`, a separate root and a separate ticket.
+//! The server opens the window (0x3514). Only a quest that lets the player choose
+//! goes on to the confirm step, `corfim.2dt`, a separate root.
+//!
+//! Not built, deliberately: the id-40 scroll (nothing to scroll past 20 slots).
+//! The words of the NPC are cut where they do not fit. Not drawn yet: the trim of
+//! the black squares and the lattice under the slots.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui::Overflow;
 use bevy::ui_widgets::{Activate, Button};
+use packets::agent::quest::{QuestRewardOffer, QuestRewardRequest, QuestRewardResponse};
+use sro_layout::tree::{Art, LayoutDoc};
 
+use crate::assets::textdata::questreward::QuestRewardValue;
+use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::net::out::NetOut;
+use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::game_window::spawn_game_window;
+use crate::plugins::hud::layout::spawn_node;
+use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
+use crate::plugins::hud::quest_reward_confirm::QuestRewardConfirmState;
+use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::net::entities::NetworkId;
 use crate::plugins::textdata::Tables;
 
 /// Authored root rect `554,195,425,456`. The chrome shell derives its outer
@@ -43,38 +56,28 @@ use crate::plugins::textdata::Tables;
 /// size is that interior, and the derived outer height lands 2px under the
 /// authored 456.
 const CONTENT_SIZE: (f32, f32) = (401.0, 402.0);
-/// Authored root origin, used to carry the absolute 2dt rects into
-/// content-local space (`abs - root - chrome inset`, see [`content_x`]).
-const ROOT: (f32, f32) = (554.0, 195.0);
 /// Where the window sits on screen: right/top anchored like the other HUD
 /// windows. Authored x 554 on a 1024-wide canvas leaves 45px to the right
 /// edge (1024 - 554 - 425); the top is the authored 195.
 const ANCHOR_RIGHT_TOP: (f32, f32) = (45.0, 195.0);
 
-/// Slot size, authored on every one of the 20 `CIFSlotWithHelpEx` entries.
-const SLOT: f32 = 32.0;
-/// Authored slot x positions, verbatim (see the module note — this is a
-/// hand-nudged grid, not a pitch).
-const ROW1_XS: [f32; 10] = [
-    579.0, 617.0, 652.0, 688.0, 723.0, 760.0, 796.0, 833.0, 868.0, 903.0,
-];
-const ROW2_XS: [f32; 10] = [
-    579.0, 616.0, 652.0, 687.0, 724.0, 760.0, 795.0, 831.0, 868.0, 903.0,
-];
-const ROW1_Y: f32 = 514.0;
-const ROW2_Y: f32 = 550.0;
-
-/// `GDR`-less 4th-gen button entry: `711,601,112,24` on `com_mid_button02.ddj`,
-/// `Text=UIIT_STT_QUEST_REWARD` ("Reward").
-const BUTTON_RECT: (f32, f32, f32, f32) = (711.0, 601.0, 112.0, 24.0);
-const BUTTON_DDJ: &str = "media://interface/ifcommon/com_mid_button02.ddj";
+const LAYOUT: &str = "media://res_ui/quest_re.2dt";
+/// The words of the NPC.
+const SPEECH: i32 = 96;
+/// The first of the four `CNIFGoldSlot` rows, and the name and the amount in it.
+const FIRST_PAY_ROW: i32 = 99;
+const PAY_NAME: i32 = 44;
+const PAY_AMOUNT: i32 = 50;
+const FIRST_SLOT: i32 = 301;
+const LAST_SLOT: i32 = 320;
+const REWARD_BUTTON: i32 = 38;
 
 /// Slot backdrop + selection ring: the 2dt authors no slot art and has no
 /// colour key, so both are openroad conventions (the picker needs the chosen
 /// slot to be distinguishable, and per the doc's WCAG note not by colour
-/// alone — hence a border, not just a tint).
+/// alone — hence a ring, not just a tint).
 const SLOT_BG: Color = Color::srgba(0.0, 0.0, 0.0, 0.55);
-const SELECTED_BORDER: Color = Color::srgb_u8(255, 226, 123);
+const SELECTED_RING: Color = Color::srgb_u8(255, 226, 123);
 
 #[derive(Component)]
 pub struct QuestRewardWindow;
@@ -86,18 +89,90 @@ pub struct QuestRewardSlot(pub usize);
 #[derive(Resource, Default)]
 pub struct QuestRewardState {
     pub quest: Option<u32>,
+    /// The key of what the NPC says.
+    pub text: String,
     pub selected: Option<usize>,
 }
 
-/// Convert an authored absolute 2dt x/y into content-local space: the content
-/// container sits at the chrome inset inside the root.
-fn content_x(abs: f32) -> f32 {
-    abs - ROOT.0
-        - (crate::plugins::hud::game_window::FRAME_VIS_SIDE
-            + crate::plugins::hud::game_window::CHROME_PAD)
+/// What a quest pays, in the order of the original: the key of each name, its
+/// English and the amount. The original has rows for skill points and AP too,
+/// which no quest of our server gives [F OpenVSRO, e404152d5].
+pub fn pay(value: QuestRewardValue) -> Vec<(&'static str, &'static str, u64)> {
+    let mut rows = vec![
+        ("UIIT_STT_QUESTREWARD_EXP", "EXP", value.exp),
+        ("UIIT_STT_QUESTREWARD_GOLD", "Gold", value.gold),
+        ("UIIT_STT_QUESTREWARD_SPEXP", "SP EXP", value.skill_exp),
+    ];
+    rows.retain(|(_, _, amount)| *amount > 0);
+    rows
 }
-fn content_y(abs: f32) -> f32 {
-    abs - ROOT.1 - crate::plugins::hud::game_window::CONTENT_TOP
+
+/// 0x3514: the NPC has the reward of a quest ready.
+fn on_reward_offer(
+    mut offers: MessageReader<QuestRewardOffer>,
+    dialog: Res<NpcDialogState>,
+    mut state: ResMut<QuestRewardState>,
+) {
+    for offer in offers.read() {
+        if dialog.npc().is_some() {
+            *state = QuestRewardState {
+                quest: Some(offer.quest),
+                text: offer.text.clone(),
+                selected: None,
+            };
+        }
+    }
+}
+
+/// 0xB515: the server did not give the reward.
+fn on_reward_answer(
+    mut answers: MessageReader<QuestRewardResponse>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    for answer in answers.read() {
+        if let QuestRewardResponse::Refused { code } = answer {
+            refusals.write(Refusal::QuestReward(u16::from(*code)));
+        }
+    }
+}
+
+/// The reward is offered in a talk, and gone when that ends.
+fn close_reward_with_dialog(
+    dialog: Res<NpcDialogState>,
+    mut state: ResMut<QuestRewardState>,
+    mut confirm: ResMut<QuestRewardConfirmState>,
+) {
+    if dialog.is_changed() && dialog.npc().is_none() && state.quest.is_some() {
+        *state = QuestRewardState::default();
+        confirm.open = false;
+    }
+}
+
+/// Asks the server for the reward, with the item the player chose where there are
+/// some to choose from, and ends the talk like the original
+/// [F OpenVSRO, e404152d5].
+pub fn accept(
+    out: &NetOut,
+    ids: &Query<&NetworkId>,
+    tables: &Tables,
+    state: &mut QuestRewardState,
+    dialog: &mut NpcDialogState,
+) {
+    let QuestRewardState {
+        quest, selected, ..
+    } = std::mem::take(state);
+    let Some(quest) = quest else {
+        return;
+    };
+    let item = selected.and_then(|index| tables.quest_rewards.items(quest).get(index));
+    let chosen = item
+        .and_then(|item| tables.item_index.id(&item.codename))
+        .and_then(|id| u32::try_from(id).ok());
+    out.send(QuestRewardRequest {
+        quest,
+        chosen: chosen.into_iter().collect(),
+    });
+    end_talk(out, ids, dialog);
 }
 
 /// Spawn/despawn the window to match [`QuestRewardState`].
@@ -107,31 +182,23 @@ pub fn sync_quest_reward_window(
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
+    files: Res<Assets<TwoDtAsset>>,
+    mut file: Local<Option<Handle<TwoDtAsset>>>,
     cameras: Query<Entity, With<Camera2d>>,
     windows: Query<Entity, With<QuestRewardWindow>>,
     mut commands: Commands,
 ) {
-    let ui_strings = &tables.ui_strings;
-    let item_data = &tables.item_data;
-    let item_index = &tables.item_index;
-    let rewards = &tables.quest_rewards;
-    if !state.is_changed() {
+    if !state.is_changed() && !files.is_changed() {
         return;
     }
-    let open = windows.iter().next();
-    let Some(quest) = state.quest else {
-        if let Some(window) = open {
-            commands.entity(window).despawn();
-        }
-        return;
-    };
-    if let Some(window) = open {
+    for window in &windows {
         commands.entity(window).despawn();
     }
-    let Some(camera) = cameras.iter().next() else {
+    let (Some(quest), Some(camera)) = (state.quest, cameras.iter().next()) else {
         return;
     };
-
+    let ui_strings = &tables.ui_strings;
+    let s = hud_scale();
     let window = spawn_game_window(
         &mut commands,
         &asset_server,
@@ -140,103 +207,119 @@ pub fn sync_quest_reward_window(
         ui_strings.get_or("UIIT_STT_QUEST", "Quest"),
         CONTENT_SIZE,
         ANCHOR_RIGHT_TOP,
-        hud_scale(),
+        s,
     );
     commands.entity(window.root).insert(QuestRewardWindow);
     commands.entity(window.expect_close_button()).observe(
-        |_: On<Activate>, mut state: ResMut<QuestRewardState>| {
-            state.quest = None;
-            state.selected = None;
+        |_: On<Activate>,
+         out: NetOut,
+         ids: Query<&NetworkId>,
+         mut dialog: ResMut<NpcDialogState>,
+         mut state: ResMut<QuestRewardState>| {
+            *state = QuestRewardState::default();
+            end_talk(&out, &ids, &mut dialog);
         },
     );
 
-    let choose_one = rewards.choose_one(quest);
-    let items = rewards.items(quest);
-    let slots: Vec<(f32, f32)> = ROW1_XS
-        .iter()
-        .map(|x| (*x, ROW1_Y))
-        .chain(ROW2_XS.iter().map(|x| (*x, ROW2_Y)))
-        .collect();
+    let file = file.get_or_insert_with(|| asset_server.load(LAYOUT));
+    let Some(file) = files.get(&*file) else {
+        return;
+    };
+    let layout = match LayoutDoc::from_2dt(LAYOUT, file) {
+        Ok(layout) => layout,
+        Err(error) => {
+            error!("{LAYOUT}: {error}");
+            return;
+        }
+    };
 
-    commands.entity(window.content).with_children(|content| {
-        for (index, (x, y)) in slots.into_iter().enumerate() {
-            let item = items.get(index);
-            let mut slot = content.spawn((
-                QuestRewardSlot(index),
-                Button,
-                Hovered::default(),
-                Node {
-                    // a 2px ring so the pick is not signalled by colour alone
-                    border: UiRect::all(Val::Px(2.0)),
-                    ..abs_node((content_x(x), content_y(y), SLOT, SLOT), hud_scale())
-                },
-                BackgroundColor(SLOT_BG),
-                BorderColor::all(if choose_one && state.selected == Some(index) {
-                    SELECTED_BORDER
-                } else {
-                    Color::NONE
-                }),
-            ));
-            slot.observe(on_slot_activate);
-            if let Some(item) = item {
-                if let Some(icon) = item_index
-                    .id(&item.codename)
-                    .and_then(|id| item_data.get(&id))
-                    .and_then(|row| row.icon_path())
-                {
-                    slot.insert(ImageNode {
-                        image: asset_server.load(icon),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    });
+    let rewards = &tables.quest_rewards;
+    let items = rewards.items(quest);
+    let paid = rewards.values(quest).map(pay).unwrap_or_default();
+    let speech = tables.speech_text.get(&state.text).unwrap_or(&state.text);
+    let picked = state.selected.filter(|_| rewards.choose_one(quest));
+    let font = TextFont {
+        font: fonts.nine.clone().into(),
+        font_size: FontSize::Px(9.0),
+        ..default()
+    };
+
+    // The file counts from the corner of the window, not from its content.
+    let mut open = vec![(window.root, &layout.windows[0].root[0])];
+    while let Some((parent, outer)) = open.pop() {
+        let row = usize::try_from(outer.id - FIRST_PAY_ROW).ok();
+        let row = row.and_then(|row| paid.get(row));
+        for part in &outer.children {
+            // The renderer draws whole frames, which these two families are not.
+            if matches!(part.art, Art::Frame { .. }) && part.class != "CNIFFrame" {
+                continue;
+            }
+            let (entity, text) = spawn_node(
+                &mut commands,
+                &asset_server,
+                ui_strings,
+                &font,
+                part,
+                parent,
+                s,
+            );
+            open.push((entity, part));
+
+            let words = match part.id {
+                SPEECH => Some(speech.replace("\\n", "\n")),
+                PAY_NAME => {
+                    row.map(|(key, fallback, _)| ui_strings.get_or(key, fallback).to_string())
                 }
+                PAY_AMOUNT => row.map(|(_, _, amount)| amount.to_string()),
+                _ => None,
+            };
+            if let (Some(text), Some(words)) = (text, words) {
+                commands.entity(text).insert(Text::new(words));
+            }
+
+            let mut entity = commands.entity(entity);
+            match part.id {
+                SPEECH => {
+                    entity
+                        .entry::<Node>()
+                        .and_modify(|mut node| node.overflow = Overflow::clip());
+                }
+                REWARD_BUTTON => {
+                    entity
+                        .insert((Button, Hovered::default(), Pickable::default()))
+                        .observe(on_reward_activate);
+                }
+                FIRST_SLOT..=LAST_SLOT => {
+                    let index = (part.id - FIRST_SLOT) as usize;
+                    entity
+                        .insert((
+                            QuestRewardSlot(index),
+                            Button,
+                            Hovered::default(),
+                            Pickable::default(),
+                            BackgroundColor(SLOT_BG),
+                        ))
+                        .observe(on_slot_activate);
+                    if picked == Some(index) {
+                        entity.insert(Outline::new(Val::Px(2.0), Val::ZERO, SELECTED_RING));
+                    }
+                    let icon = items
+                        .get(index)
+                        .and_then(|item| tables.item_index.id(&item.codename))
+                        .and_then(|id| tables.item_data.get(&id))
+                        .and_then(|row| row.icon_path());
+                    if let Some(icon) = icon {
+                        entity.insert(ImageNode {
+                            image: asset_server.load(icon),
+                            image_mode: NodeImageMode::Stretch,
+                            ..default()
+                        });
+                    }
+                }
+                _ => {}
             }
         }
-
-        // the Reward button: enabled only once a pick-one quest has a pick
-        content
-            .spawn((
-                Button,
-                Hovered::default(),
-                abs_node(
-                    (
-                        content_x(BUTTON_RECT.0),
-                        content_y(BUTTON_RECT.1),
-                        BUTTON_RECT.2,
-                        BUTTON_RECT.3,
-                    ),
-                    hud_scale(),
-                ),
-                ImageNode {
-                    image: asset_server.load(BUTTON_DDJ),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-            ))
-            .observe(on_reward_activate)
-            .with_children(|button| {
-                button.spawn((
-                    Text::new(
-                        ui_strings
-                            .get_or("UIIT_STT_QUEST_REWARD", "Reward")
-                            .to_string(),
-                    ),
-                    TextFont {
-                        font: fonts.nine.clone().into(),
-                        font_size: FontSize::Px(text_px(9.0, hud_scale())),
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                    TextLayout::justify(Justify::Center),
-                    Node {
-                        width: Val::Percent(100.0),
-                        align_self: AlignSelf::Center,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            });
-    });
+    }
 }
 
 /// Clicking a slot picks it — but only in pick-one mode. In receive-all mode
@@ -260,27 +343,27 @@ fn on_slot_activate(
     state.selected = Some(*index);
 }
 
-/// Accept the reward — which in the original does **not** complete the flow:
-/// it raises the confirm dialog (`corfim.2dt`, its own root id 189 and its own
-/// module, #663), which is what actually asks "Will you take this reward?".
+/// Accept the reward. After a choice the original asks "Will you take this
+/// reward?" first (`corfim.2dt`, its own root id 189 and its own module, #663).
 /// The picker's state is left untouched so Cancel can come back to it with the
-/// selection intact; nothing is sent either way, because the opcode that
-/// carries the choice back is UNKNOWN (doc §9).
+/// selection intact.
 fn on_reward_activate(
     _: On<Activate>,
+    out: NetOut,
+    ids: Query<&NetworkId>,
     tables: Res<Tables>,
-    state: Res<QuestRewardState>,
-    mut confirm: ResMut<super::quest_reward_confirm::QuestRewardConfirmState>,
+    mut state: ResMut<QuestRewardState>,
+    mut dialog: ResMut<NpcDialogState>,
+    mut confirm: ResMut<QuestRewardConfirmState>,
 ) {
-    let rewards = &tables.quest_rewards;
-    let Some(quest) = state.quest else {
-        return;
-    };
-    if rewards.choose_one(quest) && state.selected.is_none() {
-        debug!("quest reward: quest {quest} needs a pick before accepting");
-        return;
+    let choice = state
+        .quest
+        .is_some_and(|q| tables.quest_rewards.choose_one(q));
+    if !choice {
+        accept(&out, &ids, &tables, &mut state, &mut dialog);
+    } else if state.selected.is_some() {
+        confirm.open = true;
     }
-    confirm.open = true;
 }
 
 pub fn cleanup_quest_reward_window(
@@ -297,47 +380,52 @@ pub fn cleanup_quest_reward_window(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::hud::npc_dialog::model::DialogPage;
 
-    /// The slot x lists are the authored numbers, not a generated pitch: the
-    /// deltas are hand-nudged (38,35,36,35,37,36,37,35,35 in row 1) and the
-    /// two rows disagree by a pixel in six columns. Generating them from 36
-    /// would silently "correct" the data.
     #[test]
-    fn the_slot_grid_is_hand_nudged_not_a_pitch() {
-        assert_eq!(ROW1_XS.len() + ROW2_XS.len(), 20, "ids 301-320");
-        let deltas: Vec<f32> = ROW1_XS.windows(2).map(|w| w[1] - w[0]).collect();
-        assert_eq!(
-            deltas,
-            [38.0, 35.0, 36.0, 35.0, 37.0, 36.0, 37.0, 35.0, 35.0]
-        );
-        assert!(
-            deltas.iter().any(|d| *d != 36.0),
-            "a uniform 36 pitch would not reproduce the authored row"
-        );
-        let differing = ROW1_XS
-            .iter()
-            .zip(ROW2_XS.iter())
-            .filter(|(a, b)| a != b)
-            .count();
-        assert_eq!(differing, 5, "the two rows are not the same numbers");
-        // both rows start and end at the same x, which is what makes the
-        // middle jitter visible as authoring noise rather than a shift
-        assert_eq!((ROW1_XS[0], ROW1_XS[9]), (ROW2_XS[0], ROW2_XS[9]));
+    fn a_quest_names_only_what_it_pays() {
+        let value = QuestRewardValue {
+            gold: 1000,
+            exp: 2752,
+            skill_exp: 0,
+        };
+        let rows = [
+            ("UIIT_STT_QUESTREWARD_EXP", "EXP", 2752),
+            ("UIIT_STT_QUESTREWARD_GOLD", "Gold", 1000),
+        ];
+        assert_eq!(pay(value), rows);
     }
 
-    /// The authored absolutes have to land inside the content box once the
-    /// root origin and the chrome inset are removed.
     #[test]
-    fn authored_absolutes_map_into_the_content_box() {
-        // first slot 579,514 -> 13,283 relative to the content origin
-        assert_eq!((content_x(579.0), content_y(514.0)), (13.0, 283.0));
-        assert_eq!(content_y(ROW2_Y) - content_y(ROW1_Y), 36.0, "row pitch");
-        for x in ROW1_XS.iter().chain(ROW2_XS.iter()) {
-            assert!(content_x(*x) >= 0.0 && content_x(*x) + SLOT <= CONTENT_SIZE.0);
-        }
-        let (bx, by, bw, bh) = BUTTON_RECT;
-        assert!(content_x(bx) + bw <= CONTENT_SIZE.0);
-        assert!(content_y(by) + bh <= CONTENT_SIZE.1);
+    fn taking_a_reward_asks_for_it_and_ends_the_talk() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut app = App::new();
+        app.init_resource::<Tables>()
+            .init_resource::<QuestRewardConfirmState>();
+        let world = app.world_mut();
+        let agent = world.spawn((connection, AgentConnection)).id();
+        let npc = world.spawn(NetworkId(7)).id();
+        world.insert_resource(NpcDialogState::Open {
+            npc,
+            page: DialogPage::Options,
+            talks: true,
+        });
+        world.insert_resource(QuestRewardState {
+            quest: Some(5),
+            ..default()
+        });
+        let button = world.spawn_empty().observe(on_reward_activate).id();
+        world.trigger(Activate { entity: button });
+
+        let connection = world.get::<SilkroadConnection>(agent).unwrap();
+        let sent = [
+            (0x7515_u16, vec![5_u8, 0, 0, 0, 0]),
+            (0x704B, vec![7, 0, 0, 0]),
+        ];
+        assert_eq!(connection.queued(), sent);
+        assert_eq!(*world.resource::<NpcDialogState>(), NpcDialogState::Closed);
+        assert_eq!(world.resource::<QuestRewardState>().quest, None);
     }
 
     /// The content width is the authored `int_window_` interior, which is how
@@ -350,14 +438,6 @@ mod test {
         // the height lands 2px under the authored 456 — stated, not hidden
         assert_eq!(outer_size(CONTENT_SIZE).1, 454.0);
     }
-
-    /// 20 slots for a pool that never exceeds 14 rows: the grid over-provisions
-    /// and nothing has to scroll, which is why the id-40 scroll is not built.
-    #[test]
-    fn the_grid_over_provisions_the_largest_pool() {
-        const MAX_OBSERVED_POOL: usize = 14;
-        assert!(ROW1_XS.len() + ROW2_XS.len() > MAX_OBSERVED_POOL);
-    }
 }
 
 /// Self-registration for the quest reward picker (#345) (#558). The HUD registry holds one line per
@@ -369,7 +449,7 @@ impl Plugin for QuestRewardPlugin {
         use crate::scenes::SceneState;
 
         use super::quest_reward_confirm::{
-            cleanup_quest_reward_confirm, sync_quest_reward_confirm, QuestRewardConfirmState,
+            cleanup_quest_reward_confirm, sync_quest_reward_confirm,
         };
 
         app.init_resource::<QuestRewardState>()
@@ -378,8 +458,12 @@ impl Plugin for QuestRewardPlugin {
                 OnExit(SceneState::GameWorld),
                 (cleanup_quest_reward_window, cleanup_quest_reward_confirm),
             )
-            // the live world plus the offline preview scene (there is no
-            // reward opcode yet — doc §9)
+            .add_systems(
+                Update,
+                (on_reward_offer, on_reward_answer, close_reward_with_dialog)
+                    .run_if(in_state(SceneState::GameWorld)),
+            )
+            // the live world plus the offline preview scene
             .add_systems(
                 Update,
                 (sync_quest_reward_window, sync_quest_reward_confirm).run_if(

@@ -16,7 +16,10 @@ pub(super) fn register(r: &mut Registrar) {
     let steps = &[include_str!("migrations/0001_blocked_whispers.sql")];
     r.persist::<Blocked>("chat", steps);
     r.handle(change, Phases::GAME);
-    r.record(|extras| &mut extras.blocked_whispers, names);
+    r.record(
+        |record| Some(&mut record.extras.as_mut()?.blocked_whispers),
+        names,
+    );
     r.on_erase(|world, character| {
         world.state_mut::<Blocked>().0.remove(character.id);
     });

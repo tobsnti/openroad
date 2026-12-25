@@ -191,20 +191,22 @@ fn approach_talk_target(
     }
 
     pending.0 = None;
-    // Three packets back-to-back on the ordered stream (capture-informed):
-    // a close first — the server answers `02 0b1c` ("session already open")
-    // when a previous talk was never properly closed — then a re-select so
-    // the talk never races an unprocessed selection (`02 0500`), then the
-    // talk itself.
-    let unique_id = network_id.0;
-    info!("npc talk: requesting talk with uid {unique_id} (0x7046)");
-    out.send(CloseTalkRequest { unique_id });
-    out.send(SelectEntityRequest { unique_id });
-    let talk = TalkRequest {
-        unique_id,
-        talk_flag: 1,
-    };
-    if out.send(talk) {
+    if request_talk(&out, network_id.0, 1) {
         started.write(TalkStarted { npc });
     }
+}
+
+/// Asks the NPC `unique_id` for its option `talk_flag`. Three packets
+/// back-to-back on the ordered stream (capture-informed): a close first — the
+/// server answers `02 0b1c` ("session already open") when a previous talk was
+/// never properly closed — then a re-select so the talk never races an
+/// unprocessed selection (`02 0500`), then the talk itself.
+pub fn request_talk(out: &NetOut, unique_id: u32, talk_flag: u8) -> bool {
+    info!("npc talk: asking uid {unique_id} for option {talk_flag} (0x7046)");
+    out.send(CloseTalkRequest { unique_id });
+    out.send(SelectEntityRequest { unique_id });
+    out.send(TalkRequest {
+        unique_id,
+        talk_flag,
+    })
 }

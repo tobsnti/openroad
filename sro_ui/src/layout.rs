@@ -182,7 +182,7 @@ fn node_art(node: &LayoutNode) -> Art {
         },
         tree::Art::Image(path) => Art::Image {
             path: media_path(path),
-            tiled: node.class == "CIFNormalTile",
+            tiled: matches!(node.class.as_str(), "CIFNormalTile" | "CNIFNormalTile"),
         },
     }
 }
@@ -277,8 +277,8 @@ pub fn spawn_controls<'a>(
     let mut out = LayoutEntities::default();
     // first listed = topmost, and Bevy draws later siblings on top
     for element in controls.rev() {
-        let (entity, text) =
-            spawn_control(commands, asset_server, strings, font, element, parent, s);
+        let node = LayoutNode::from_element(element);
+        let (entity, text) = spawn_node(commands, asset_server, strings, font, &node, parent, s);
         out.by_name.insert(element.name.clone(), entity);
         if let Some(Value::Integer(id)) = element.entries.get("ID") {
             out.by_id.insert(*id, entity);
@@ -290,26 +290,28 @@ pub fn spawn_controls<'a>(
     out
 }
 
-fn spawn_control(
+/// Spawn one control of a layout tree, without the controls in it, and its
+/// `Text` child if it has one. The rect of a `.2dt` control counts from its
+/// parent, so `parent` is the control it lies in.
+pub fn spawn_node(
     commands: &mut Commands,
     asset_server: &AssetServer,
     strings: &dyn UiStrings,
     font: &TextFont,
-    element: &Element,
+    node: &LayoutNode,
     parent: Entity,
     s: f32,
 ) -> (Entity, Option<Entity>) {
-    let node = LayoutNode::from_element(element);
-    let rect = rect_of(&node);
+    let rect = rect_of(node);
     let art_sized = rect.2 == 0.0 || rect.3 == 0.0;
     let mut entity = commands.spawn((
-        Name::new(element.name.clone()),
+        Name::new(node.name.clone()),
         abs_node(rect, s),
         Pickable::IGNORE,
         ChildOf(parent),
     ));
 
-    let art = node_art(&node);
+    let art = node_art(node);
     // An art-less control is a label: it gets its text node even when the
     // data leaves `Text` empty, because that is the control a window fills
     // with a live value (a counter, a name).

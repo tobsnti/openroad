@@ -491,13 +491,15 @@ packets! {
     0x730D => WhisperBlockRequest { c2s, rate: Rare },
     0xB30D => WhisperBlockResponse { s2c },
 
-    // Quest marks (see agent/quest.rs, docs/net-quest.md). The only two
-    // opcodes of the quest family with evidence on this machine: both are
-    // capture-verified from packet_dump/, and the family's other 15 are
-    // listed unwired with their reasons in that doc (#758).
+    // Quests (agent/quest.rs). The talk with the NPC, 0x30D4, travels both ways
+    // and is in the sections below.
     0x30D5 => QuestJournalUpdate { s2c },
     0x30D6 => QuestMarkAdd { s2c },
     0x30D7 => QuestMarkRemove { s2c },
+    0x30EC => QuestNotice { s2c },
+    0x3514 => QuestRewardOffer { s2c },
+    0x7515 => QuestRewardRequest { c2s, rate: Action },
+    0xB515 => QuestRewardResponse { s2c },
 
     // Party wire family (see agent/party.rs, docs/net-party-0x3065.md).
     // Spec-derived: no packet_dump exists for any of these yet.
@@ -838,6 +840,7 @@ packets! {
     // 0x3080 is the invite popup one way and its answer the other.
     // 0x3091 is an emote. We send the bare code; what arrives names the
     // character first. EmoteRequest/EmoteUpdate say which half is measured.
+    // 0x30D4 is what an NPC says in the talk of a quest, and the answer to it.
     // 0x706D is the request to join an advertised party, and the applicant's
     // record for that party's master.
     // 0x7302 asks a character to become a friend, by its name. What arrives is
@@ -846,12 +849,14 @@ packets! {
     inbound {
         0x3080 => InvitePetition { s2c },
         0x3091 => EmoteUpdate { s2c },
+        0x30D4 => TalkMenu { s2c },
         0x706D => PartyMatchJoinNotify { s2c, evidence: "read by the original client" },
         0x7302 => FriendQuestion { s2c, evidence: "read by the original client" },
     }
     outbound {
         0x3080 => InviteResponse { c2s, evidence: "built by the original client", rate: Action },
         0x3091 => EmoteRequest { c2s, evidence: "built by the original client", rate: Action },
+        0x30D4 => TalkMenuAnswer { c2s, evidence: "built by the original client", rate: Action },
         0x706D => PartyMatchJoinRequest { c2s, rate: Action },
         0x7302 => FriendAddRequest { c2s, rate: Rare },
     }

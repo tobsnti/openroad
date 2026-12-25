@@ -13,9 +13,9 @@ use packets::Packet;
 use super::codes::*;
 use super::found::GUILD_OPTION;
 use super::roster::{guild, guild_mut, guild_of, part_in_siege, player, tell, tell_one};
-use crate::features::npc::api as npc;
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
+use crate::talk;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -106,7 +106,7 @@ fn replace_master(
     uid: u32,
     request: GuildMasterTransferRequest,
 ) -> Result<(), u16> {
-    let npc = npc::near(world, uid, request.npc_unique_id);
+    let npc = talk::near(world, uid, request.npc_unique_id);
     let offers = npc.is_ok_and(|npc| options(world.refdata(), npc.ref_id).contains(&GUILD_OPTION));
     if !offers {
         return Err(WRONG_NPC);

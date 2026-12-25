@@ -5,13 +5,15 @@
 use crate::Row;
 
 /// A row of a string table. `columns = 18`: the widest row
-/// (`textuisystem.txt:2791`); the others end after column 9.
+/// (`textuisystem.txt:2791`); the others hold nothing after column 9.
 #[derive(Debug, Clone, PartialEq, Row)]
 #[row(
     files = [
         "textuisystem.txt",
         "texthelp.txt",
         "textquest_speech&name.txt",
+        "textquest_otherstring.txt",
+        "textquest_queststring.txt",
         "textzonename.txt",
         "textdata_object.txt",
         "textdata_equip&skill.txt",

@@ -86,9 +86,8 @@ pub struct GroundItem {
 
 /// What a click on these NPCs offers besides their teleport services, as the
 /// vSRO server sends it in the NPC's spawn and in its selection (0xB045)
-/// [V capture, peer vSRO]. Where the original takes it from is open [U]: the
-/// shop groups of `refshopgroup.txt` fit option 02 for five of these but also
-/// name the warehouse, which has none.
+/// [V capture, peer vSRO]. The original gives them by the NPC's code name, except
+/// for 02, the talk, which its quests and events add [F OpenVSRO, e404152d5].
 const OPTIONS: [(u32, &[u8]); 10] = [
     (2003, &[0x01, 0x02, 0x04, 0x20]), // NPC_CH_SMITH
     (2004, &[0x01, 0x02, 0x04]),       // NPC_CH_ARMOR
@@ -107,10 +106,14 @@ const OPTIONS: [(u32, &[u8]); 10] = [
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 const GUIDE_SERVICE: u8 = 0x1E;
 
+/// The option of a talk.
+pub(crate) const TALK: u8 = 0x02;
+
 /// What NPC model `ref_id` offers, ascending, as the original writes an NPC's
 /// services [V original server]: the options of [`OPTIONS`], the services of
 /// the teleport point the model owns ([`services`]) and 0x1E for a
-/// guide. An NPC with none of these offers nothing.
+/// guide. An NPC that gives a quest talks [F OpenVSRO, e404152d5]. One with none
+/// of these offers nothing.
 pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let captured = OPTIONS.iter().find(|(id, _)| *id == ref_id);
     let mut options = captured.map_or(Vec::new(), |(_, options)| options.to_vec());
@@ -118,6 +121,9 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let name = refdata.code_name(ref_id).unwrap_or_default();
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE_SERVICE);
+    }
+    if refdata.quests().iter().any(|quest| quest.npc == ref_id) {
+        options.push(TALK);
     }
     options.sort_unstable();
     options.dedup();

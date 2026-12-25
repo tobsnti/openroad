@@ -5,12 +5,8 @@
 //! Idea: the picker (`quest_reward.rs`, `quest_re.2dt` root 188) is only the
 //! first half of the flow. `corfim.2dt` is its own root — no entry in either
 //! file references the other — and it is the step that asks
-//! *"Will you take this reward?"* before anything is granted. It needs **no
-//! packet**, which is why it can be built while the reward opcodes are still
-//! UNKNOWN (`docs/re/ui/quest-reward-window.md` §9): this dialog completes the
-//! flow *up to* the wire and stops there. Confirm does exactly what
-//! `on_reward_activate` used to do on its own — log the decision and close —
-//! and Cancel returns to the picker with the selection intact.
+//! *"Will you take this reward?"* once the player has chosen one. Confirm asks
+//! the server for it, and Cancel returns to the picker with the selection intact.
 //!
 //! Geometry is transcribed from `docs/re/ui/corfim-quest-reward-confirm.md`
 //! §4.1, which reads the file's 19 entries (`4 + 19*976 = 18548` B). 2DT rects
@@ -33,11 +29,14 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
+use crate::net::out::NetOut;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
 };
-use crate::plugins::hud::quest_reward::QuestRewardState;
+use crate::plugins::hud::npc_dialog::model::NpcDialogState;
+use crate::plugins::hud::quest_reward::{accept, QuestRewardState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::net::entities::NetworkId;
 use crate::plugins::textdata::Tables;
 
 /// Root rect `568,293,379,250` — only the size is ours to use, since the
@@ -320,31 +319,17 @@ pub fn sync_quest_reward_confirm(
     }
 }
 
-/// Confirm: the decision the picker used to take on its own. Still no packet —
-/// which opcode carries the choice back is UNKNOWN (doc §9), and inventing one
-/// would be worse than not sending it.
 fn on_confirm(
     _: On<Activate>,
+    out: NetOut,
+    ids: Query<&NetworkId>,
     tables: Res<Tables>,
     mut confirm: ResMut<QuestRewardConfirmState>,
     mut picker: ResMut<QuestRewardState>,
+    mut dialog: ResMut<NpcDialogState>,
 ) {
-    let rewards = &tables.quest_rewards;
-    let Some(quest) = picker.quest else {
-        confirm.open = false;
-        return;
-    };
-    if rewards.choose_one(quest) {
-        info!(
-            "quest reward: quest {quest} confirmed candidate {:?} (no send opcode known)",
-            picker.selected
-        );
-    } else {
-        info!("quest reward: quest {quest} confirmed, grants every listed item");
-    }
     confirm.open = false;
-    picker.quest = None;
-    picker.selected = None;
+    accept(&out, &ids, &tables, &mut picker, &mut dialog);
 }
 
 /// Cancel: back to the picker, selection intact (acceptance 2).

@@ -9,10 +9,9 @@
 //! candidate pool (at most 14 in this corpus), for a `SelectionCnt=0` quest
 //! they are all granted.
 //!
-//! Only the three columns the doc pins are consumed: quest id, item codename
-//! and the count. Neither file has a header row, the other columns of
-//! `refqusetreward.txt` (gold/exp-looking numbers, `xxx` placeholders) are
-//! unlabelled in the data, so they are deliberately not interpreted here.
+//! Neither file has a header row, so only the columns are read that a second
+//! source names: the client's own reward texts do for gold and experience
+//! ([`QuestRewardRow`]).
 //! `refquestrewarditems.txt` also carries the literal comment line
 //! `//DBtoMedia`, which is why a line count of that file is one more than its
 //! row count (`docs/re/ui/quest-reward-window.md` §3).
@@ -28,6 +27,9 @@ use crate::{LoadError, Row, Table};
 /// it is non-zero, `[11]` in 502 of 610, and every miss inspected is the
 /// text's thousands separator (`186,120` for `186120`), not a disagreement.
 /// `QNO_CH_SMITH_1`: `[10]=205 [11]=270` vs "Exp 270 / GOLD 205".
+/// Column 12 **[V]** is skill experience by the same texts: 244 of the 252
+/// rows where it is non-zero say so, 3 have no text and 5 say it otherwise.
+/// `QNO_EU_CONS_5`: `[12]=1500` vs "Skill Exp 1500".
 #[derive(Debug, Clone, PartialEq, Row)]
 #[row(files = ["refqusetreward.txt"], columns = 25)]
 pub struct QuestRewardRow {
@@ -38,6 +40,7 @@ pub struct QuestRewardRow {
     #[row(skip = 2)]
     pub gold: u64,
     pub exp: u64,
+    pub skill_exp: u64,
 }
 
 /// A row of `refquestrewarditems.txt`: quest id, item codename, count.
@@ -55,7 +58,7 @@ pub struct QuestRewardItemRow {
 #[derive(Debug, Clone, Default)]
 pub struct QuestRewardModes(pub HashMap<u32, bool>);
 
-/// Per-quest gold/experience reward (columns 10 and 11).
+/// What a quest pays (columns 10 to 12).
 #[derive(Debug, Clone, Default)]
 pub struct QuestRewardValues(pub HashMap<u32, QuestRewardValue>);
 
@@ -63,6 +66,7 @@ pub struct QuestRewardValues(pub HashMap<u32, QuestRewardValue>);
 pub struct QuestRewardValue {
     pub gold: u64,
     pub exp: u64,
+    pub skill_exp: u64,
 }
 
 impl QuestRewardValues {
@@ -72,13 +76,14 @@ impl QuestRewardValues {
             let value = QuestRewardValue {
                 gold: row.gold,
                 exp: row.exp,
+                skill_exp: row.skill_exp,
             };
             (row.quest, value)
         });
         Ok(QuestRewardValues(values.collect()))
     }
 
-    /// Gold/exp for a quest, `None` for an id the table does not carry (ids
+    /// What a quest pays, `None` for an id the table does not carry (ids
     /// 220 and 399 have no row here either).
     pub fn get(&self, quest: u32) -> Option<QuestRewardValue> {
         self.0.get(&quest).copied()
@@ -143,8 +148,8 @@ mod test {
     /// pick-one quests — the two shapes the mode switch has to separate.
     #[test]
     fn selection_cnt_decides_the_mode() {
-        let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\r\n\
-                       9\tQNO_CH_SHAMAN_1\t1\t0\t1\t1\t1\t1\t0\t0\t0\t0\r\n\
+        let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\t0\r\n\
+                       9\tQNO_CH_SHAMAN_1\t1\t0\t1\t1\t1\t1\t0\t0\t0\t0\t0\r\n\
                        //comment";
         let modes = QuestRewardModes::parse(content).unwrap();
         assert_eq!(modes.0.len(), 2);
@@ -154,19 +159,21 @@ mod test {
         assert!(!modes.choose_one(12345));
     }
 
-    /// The gold/exp columns, on the two rows §11.4 cross-checked against the
-    /// client's own reward text.
+    /// The columns of what a quest pays, on three rows that the client's own
+    /// reward text agrees with.
     #[test]
-    fn gold_and_exp_come_from_columns_ten_and_eleven() {
-        let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\r\n\
-                       11\tQNO_CH_GENARAL_SP_1\t1\t1\t0\t0\t0\t0\t0\t0\t0\t14500\r\n\
+    fn what_a_quest_pays_comes_from_columns_ten_to_twelve() {
+        let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\t0\r\n\
+                       11\tQNO_CH_GENARAL_SP_1\t1\t1\t0\t0\t0\t0\t0\t0\t0\t14500\t0\r\n\
+                       154\tQNO_EU_CONS_5\t1\t1\t0\t0\t0\t0\t0\t0\t950\t4160\t1500\r\n\
                        //comment";
         let values = QuestRewardValues::parse(content).unwrap();
         assert_eq!(
             values.get(3),
             Some(QuestRewardValue {
                 gold: 205,
-                exp: 270
+                exp: 270,
+                skill_exp: 0
             }),
             "\"Exp 270 / GOLD 205\" in the quest's own SN_PAYCON text"
         );
@@ -174,9 +181,15 @@ mod test {
             values.get(11),
             Some(QuestRewardValue {
                 gold: 0,
-                exp: 14500
+                exp: 14500,
+                skill_exp: 0
             }),
             "\"Experience 14500 / 50 Vigor recovery herbs\" — no gold"
+        );
+        assert_eq!(
+            values.get(154).unwrap().skill_exp,
+            1500,
+            "\"Skill Exp 1500\""
         );
         // an id the table has no row for stays absent instead of reading 0/0
         assert_eq!(values.get(220), None);

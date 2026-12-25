@@ -10,9 +10,9 @@ use packets::Packet;
 use super::codes::*;
 use super::penalty;
 use super::roster::{self, guild, guild_of, place_of};
-use crate::features::npc::api as npc;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Character;
+use crate::talk;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -27,7 +27,7 @@ pub(super) fn register(r: &mut Registrar) {
 fn leave(world: &mut World, session: SessionId, request: GuildLeaveRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let (number, place) = guild_of(world, uid).ok_or(Reason::NotHandled)?;
-    let outcome = if npc::near(world, uid, request.npc_unique_id).is_err() {
+    let outcome = if talk::near(world, uid, request.npc_unique_id).is_err() {
         Err(WRONG_NPC)
     } else if guild(world, number).is_master(place) {
         return Err(Reason::NotHandled);
