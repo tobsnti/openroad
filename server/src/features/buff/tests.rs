@@ -11,6 +11,7 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
+use crate::boosts::Boosts;
 use crate::durability::set_wear;
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{
@@ -260,7 +261,7 @@ fn a_heal_gives_its_caster_hp_and_does_not_run() {
     for (lost, healed) in [(100, 89), (50, 50), (0, 0)] {
         let (mut world, [a, b], hero, _) = versed(239);
         let c = &mut world.player_mut(hero).unwrap().character;
-        c.hp = maxima(c).0 - lost;
+        c.hp = maxima(c, &Boosts::default()).0 - lost;
         let (hp, mp) = (c.hp, c.mp);
         send(&mut world, a, cast(143));
         steps(&mut world, 3);
