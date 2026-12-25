@@ -222,7 +222,7 @@ fn record(
         guide_flag: 0,  // no guide seen yet [U]
         jid: account.0, // the account; the captures carry 1 to 8 [U]
         gm: false,
-        activation_flag: 7, // 234 of 243, meaning unknown
+        settings_mark: 0, // with the next five, what the client left (`features/settings`)
         hotkeys: Vec::new(),
         auto_hp: 0,
         auto_mp: 0,
