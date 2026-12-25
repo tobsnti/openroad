@@ -457,16 +457,16 @@ fn the_modules_complete_the_look_of_a_character() {
     assert_eq!(guild_after_name, bela);
 }
 
-/// The record a character's own client is sent has what each module keeps of it,
-/// by its id in the store.
+/// The record a character's own client is sent has what each module keeps of it.
 #[test]
 fn the_modules_complete_a_characters_own_record() {
     let parts = |r: &mut Registrar| {
         r.record(
             |record| Some(&mut record.extras.as_mut()?.auto_hp),
-            |_, id| 100 + id as u16,
+            |_, character| 100 + character.id as u16,
         );
-        r.record(|record| record.completed_quests.as_mut(), |_, id| vec![id]);
+        let finished = |_: &World, character: &Character| vec![character.id];
+        r.record(|record| record.completed_quests.as_mut(), finished);
     };
     let cast = ["Ada", "Bela"].map(|name| testing::character(name, 100.0, 100.0));
     let mut world = testing::empty_shard(RefData::default(), parts, cast.to_vec());

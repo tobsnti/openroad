@@ -180,6 +180,7 @@ fn put(
     let storage = world.storage_mut(uid).expect("opened above");
     storage.items.push(Item { slot, ..item });
     tell_gold(world, uid, 0);
+    world.items_changed(uid, item.ref_id, -i32::from(item.count));
     Ok(InventoryOperationResult::InventoryToStorage {
         source,
         target: slot,
@@ -209,6 +210,7 @@ fn take(
     storage.items.retain(|held| held.slot != source);
     let c = &mut world.player_mut(uid).expect("found above").character;
     c.bag.push(Item { slot, ..item });
+    world.items_changed(uid, item.ref_id, item.count.into());
     Ok(InventoryOperationResult::StorageToInventory {
         source,
         target: slot,

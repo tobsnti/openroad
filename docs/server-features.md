@@ -297,6 +297,25 @@ asked in the same way: `r.sharers(sharers)` and `world.sharers(uid)`
 factor: `r.gainers(gainers)` and `world.gainers(uid, killer)`
 (`server/src/features/progress/kill.rs`).
 
+## Items for a quest or an event
+
+An item with the TypeIDs 3, 3, 9 is for one character. A party does not share it, and nobody can
+pick it up unless a module says so. A module that asks for such items registers three functions:
+
+```rust
+r.drops(drops);       // fn(&mut World, killer: u32, monster: u32) -> Vec<(u32, Item)>
+r.wants(wants);       // fn(&World, uid: u32, ref_id: u32) -> bool
+r.on_items(on_items); // fn(&mut World, uid: u32, ref_id: u32, more: i32)
+```
+
+- `drops` gives what falls from a killed monster besides its loot, each item with the unique id of
+  the character it is kept for (`server/src/features/loot/drop.rs`).
+- `wants` says whether the character needs one more of an item. Otherwise its client is told so
+  (0x1874) when it clicks the item, and the item stays (`server/src/features/loot/pickup.rs`).
+- `on_items` is called when the character has more or fewer of an item in its bag, before its
+  client is told of the item: it picked it up, sold it, bought it back, or moved it into its
+  storage or out of it. So a quest can count what the bag holds and need not keep a number.
+
 ## How others see a character
 
 When a character comes into the sight of a client, the client is sent its record (0x3015).
@@ -321,13 +340,13 @@ character. A module that keeps more of it, such as whose whispers it does not he
 ```rust
 r.record(
     |record| Some(&mut record.extras.as_mut()?.blocked_whispers),
-    names, // fn(&World, character: u32) -> Vec<String>
+    names, // fn(&World, &Character) -> Vec<String>
 );
 ```
 
 - The first function names the field, the second gives what goes there. So each module fills in
   its own field and no other. The field may be anywhere in the record.
-- `character` is the character's `id`. Its uid is not in the world yet.
+- The character is not in the world yet, so it has no unique id.
 
 ## What a character can talk about with an NPC
 

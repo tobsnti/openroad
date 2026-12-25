@@ -5,7 +5,9 @@ use packets::agent::prelude::{
 };
 
 use super::{npc, npc_row};
-use crate::features::testing::{character, frames, send, shard, teleport, unnumbered};
+use crate::features::testing::{
+    character, frames, note_items, send, shard, teleport, unnumbered, NotedItems,
+};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -48,7 +50,7 @@ impl Scene {
             inventory_size: 18,
             ..character("Hero", 969.0, 1419.0)
         };
-        let (world, cast) = shard(refdata, |_| {}, vec![hero]);
+        let (world, cast) = shard(refdata, note_items, vec![hero]);
         let mut scene = Scene {
             merchant: npc(&world, 2005),
             world,
@@ -112,7 +114,7 @@ fn refused(opcode: u16, code: u16) -> [(u16, Vec<u8>); 1] {
 /// Ten of forty herbs bring ten times their price: the new gold, then the
 /// answer, as the vSRO server's sale (2026-08-11, `0xb034.log:5`). They come
 /// back for the same gold to the first free slot, and not to the stack, as an
-/// item with a number of its own.
+/// item with a number of its own. The modules hear of both.
 #[test]
 fn what_is_sold_can_be_bought_back() {
     let mut hero = Scene::new(vec![herbs(13, 40)]);
@@ -125,6 +127,8 @@ fn what_is_sold_can_be_bought_back() {
     assert_eq!(unnumbered(hero.bag()), [herbs(13, 30), herbs(14, 10)]);
     assert_eq!([0, 1].map(|n| hero.bag()[n].serial), [1, 2]);
     assert_eq!(hero.buy_back(0), refused(0xB168, 0x18D3));
+    let noted = &hero.world.state::<NotedItems>().0;
+    assert_eq!(noted, &[(HERB, -10), (HERB, 10)]);
 }
 
 /// The list keeps the last five, and a teleport does not end it. The first of

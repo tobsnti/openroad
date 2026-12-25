@@ -102,6 +102,7 @@ fn sell(
     sold.push((item, paid));
     let number = sold.len() as u8;
     tell_gold(world, uid, 0);
+    world.items_changed(uid, item.ref_id, -i32::from(quantity));
     Ok(InventoryOperationResult::sell(slot, quantity, npc, number))
 }
 
@@ -154,6 +155,7 @@ fn bring_back(
     c.gold -= price;
     c.bag.push(Item { slot, ..item });
     tell_gold(world, uid, 0);
+    world.items_changed(uid, item.ref_id, item.count.into());
     Ok(InventoryOperationResult::BuyBack {
         slot,
         slot_buyback: request.index,

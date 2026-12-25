@@ -70,9 +70,8 @@ const NO_SUCH_ITEM: u16 = 3;
 const KEPT_FOR_ANOTHER: u16 = 0x1812;
 /// Nobody picks such an item up.
 const NOT_TO_PICK_UP: u16 = 0x1839;
-/// It is an event item that no quest of the character asks for. There are no
-/// quests here yet.
-const NO_QUEST: u16 = 0x1874;
+/// It is for a quest or an event, and the character needs no more of it.
+const NOT_NEEDED: u16 = 0x1874;
 /// The one of those that share it whose turn it is has no room for it.
 const NO_ROOM_AT_RECEIVER: u16 = 0x18DA;
 
@@ -89,10 +88,18 @@ fn pickable(world: &World, uid: u32, item: u32) -> Result<GroundItem, u16> {
     if !row.is_some_and(ItemDataRow::can_pick) {
         return Err(NOT_TO_PICK_UP);
     }
-    if row.is_some_and(|row| matches!(row.type_ids(), Some((3, 3, 9, _)))) {
-        return Err(NO_QUEST);
+    let ref_id = find.what.ref_id();
+    if is_for_one(world, ref_id) && !world.wants(uid, ref_id) {
+        return Err(NOT_NEEDED);
     }
     Ok(*find)
+}
+
+/// Whether the item `ref_id` is for a quest or an event. Such an item nobody
+/// shares: it is for the one that it is kept for.
+fn is_for_one(world: &World, ref_id: u32) -> bool {
+    let row = world.refdata().item(ref_id);
+    row.is_some_and(|row| matches!(row.type_ids(), Some((3, 3, 9, _))))
 }
 
 /// Whether the character `uid` still has to walk to an item at `there`. It sets
@@ -112,11 +119,14 @@ fn walks_to(world: &mut World, uid: u32, there: Position) -> bool {
 }
 
 /// Whether an item of `owner` is kept from the character `uid`: the player it
-/// is kept for is in the game and does not share with `uid`
+/// is kept for is in the game and does not share it with `uid`
 /// [F OpenVSRO, 3fd41c714].
-fn is_kept_from(world: &World, uid: u32, owner: Option<Owner>) -> bool {
+fn is_kept_from(world: &World, uid: u32, owner: Option<Owner>, shared: bool) -> bool {
     let owns = |uid| owner.is_some_and(|owner| world.jid(uid) == Some(owner.jid));
-    let sharers = world.sharers(uid);
+    let sharers = match shared {
+        true => world.sharers(uid),
+        false => vec![uid],
+    };
     let mut players = world.players().map(|(player, _)| player);
     players.any(|player| owns(player) && !sharers.contains(&player))
 }
@@ -131,10 +141,14 @@ fn is_kept_from(world: &World, uid: u32, owner: Option<Owner>) -> bool {
 /// client is told so then. If it has no room, both are told that
 /// [F OpenVSRO, e404152d5].
 fn pick_up(world: &mut World, uid: u32, item: u32, find: GroundItem) -> Result<(), u16> {
-    if is_kept_from(world, uid, find.owner) {
+    let shared = !is_for_one(world, find.what.ref_id());
+    if is_kept_from(world, uid, find.owner, shared) {
         return Err(KEPT_FOR_ANOTHER);
     }
-    let receiver = receiver(world, uid);
+    let receiver = match shared {
+        true => receiver(world, uid),
+        false => uid,
+    };
     let got = match find.what {
         Dropped::Gold { amount, .. } => gain(world, receiver, amount),
         Dropped::Item(found) => match stow(world, receiver, found) {
@@ -215,6 +229,7 @@ fn stow(world: &mut World, uid: u32, mut found: Item) -> Result<InventoryOperati
             item
         }
     };
+    world.items_changed(uid, found.ref_id, found.count.into());
     let refdata = world.refdata();
     let record = held_item(&held, refdata);
     let told = record.and_then(|item| InventoryOperationResult::pickup(&item, refdata.items()));

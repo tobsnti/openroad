@@ -294,6 +294,18 @@ pub(crate) fn unnumbered(items: &[Item]) -> Vec<Item> {
     items.map(|item| Item { serial: 0, ..*item }).collect()
 }
 
+/// What [`note_items`] noted: the item, and how many more of it there were.
+#[derive(Default)]
+pub(crate) struct NotedItems(pub Vec<(u32, i32)>);
+
+/// Notes what the hooks of [`Registrar::on_items`] are told.
+pub(crate) fn note_items(r: &mut Registrar) {
+    r.state::<NotedItems>();
+    r.on_items(|world, _, ref_id, more| {
+        world.state_mut::<NotedItems>().0.push((ref_id, more));
+    });
+}
+
 /// The lines of the item log, each without its change set and its place in it.
 /// The store goes with them, so this is the end of `world`.
 pub(crate) fn item_log(mut world: World) -> Vec<Row> {

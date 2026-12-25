@@ -6,7 +6,9 @@ use packets::agent::prelude::{
 };
 
 use super::{npc, npc_row};
-use crate::features::testing::{character, frames, send, shard, teleport, unnumbered};
+use crate::features::testing::{
+    character, frames, note_items, send, shard, teleport, unnumbered, NotedItems,
+};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -52,7 +54,7 @@ impl Scene {
             inventory_size: 18,
             ..character("Hero", 969.0, 1419.0)
         };
-        let (world, cast) = shard(refdata, |_| {}, vec![hero]);
+        let (world, cast) = shard(refdata, note_items, vec![hero]);
         let mut scene = Scene {
             keeper: npc(&world, 2013),
             world,
@@ -164,7 +166,8 @@ fn refused(code: u16) -> [(u16, Vec<u8>); 1] {
 
 /// Ten herbs go in for 3 gold each and a sword for the least fee, 1. Where the
 /// slot asked for is taken, the first free one is. A teleport keeps the storage
-/// open, and both come out again for nothing, as the items they were.
+/// open, and both come out again for nothing, as the items they were. The
+/// modules hear of each.
 #[test]
 fn an_item_goes_in_for_a_fee_and_comes_out_again() {
     let bag = vec![herbs(13, 10), Item::one(14, SWORD)];
@@ -186,6 +189,8 @@ fn an_item_goes_in_for_a_fee_and_comes_out_again() {
     assert_eq!(hero.take(0, 15), [took(0, 13)]);
     let bag = vec![Item { slot: 13, ..sword }, Item { slot: 15, ..herbs }];
     assert_eq!(hero.items(), (bag, vec![]));
+    let noted = &hero.world.state::<NotedItems>().0;
+    assert_eq!(noted, &[(HERB, -10), (SWORD, -1), (HERB, 10), (SWORD, 1)]);
 }
 
 /// Inside the storage a stack joins another and items change places, but a part

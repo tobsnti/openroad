@@ -5,12 +5,13 @@ use std::sync::Arc;
 use packets::agent::entity_spawn::{parse_single_spawn, SingleTail, SpawnKind};
 
 use super::super::ground::lay;
-use super::{golden, hero};
+use super::{add_goods, golden, hero, POTION};
 use crate::features::testing::fight::{against, arena, armed, until_dead};
 use crate::features::testing::gold::{add_piles, LIES};
 use crate::features::testing::{character, enter, on_store, row, shard};
 use crate::placed::Dropped;
 use crate::store::{Character, Item, MemoryStore};
+use crate::world::World;
 
 /// A killed Mangnyang drops its gold for Hero in the step it dies, after the
 /// EXP (0x3056) and each pile alone (0x3015): an ITEM_ETC_GOLD_01 of 28 to 59
@@ -100,6 +101,32 @@ fn a_killed_monster_drops_items_for_its_killer() {
     };
     assert_eq!(pills.what, Dropped::Item(Item::new(0, 5, 3)));
     assert_eq!(pills.owner.map(|owner| owner.jid), world.jid(uid));
+}
+
+/// What a module lets fall besides the loot lies there for whom it says, here
+/// for Bela, who did nothing.
+#[test]
+fn a_module_lets_an_item_fall_for_whom_it_says() {
+    fn for_another(world: &mut World, killer: u32, _: u32) -> Vec<(u32, Item)> {
+        let mut players = world.players().map(|(uid, _)| uid);
+        let other = players.find(|&uid| uid != killer).expect("Bela is there");
+        vec![(other, Item::one(0, POTION))]
+    }
+    let mut data = golden();
+    add_goods(&mut data);
+    let cast = vec![armed(hero()), character("Bela", 969.0, 1419.0)];
+    let (mut world, cast) = shard(data, |r| r.drops(for_another), cast);
+    world.fix_gold_drop(0);
+    let mob = world.monsters().next().expect("it is placed").0;
+    until_dead(&mut world, cast[0].0, mob);
+    let fallen = world.ground_items().map(|(_, item)| *item);
+    let fallen: Vec<_> = fallen.collect();
+    let [potion] = fallen[..] else {
+        panic!("{fallen:?}");
+    };
+    assert_eq!(potion.what, Dropped::Item(Item::one(0, POTION)));
+    assert_eq!(potion.dropper, mob);
+    assert_eq!(potion.owner.map(|owner| owner.jid), world.jid(cast[1].1));
 }
 
 /// What a unique drops lands 10 to 30 units from it.

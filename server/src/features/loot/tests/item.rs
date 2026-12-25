@@ -5,8 +5,11 @@ use packets::agent::inventory::PlayerPickupAnimation;
 
 use super::{bag, goods, hero, FIREWORK, FOR_A_QUEST, POTION, RARE_BLADE};
 use crate::features::testing::gold::{fall, pickup};
-use crate::features::testing::{frames, send, shard, steps, wire};
+use crate::features::testing::{
+    frames, note_items, send, shard, steps, unnumbered, wire, NotedItems,
+};
 use crate::placed::Dropped;
+use crate::registrar::Registrar;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
@@ -95,6 +98,34 @@ fn a_stack_goes_onto_one_that_takes_all_of_it() {
         assert!(held.iter().any(|i| (i.slot, i.count) == (slot, now)));
     }
     assert_eq!(bag(&world, hero).len(), 3);
+}
+
+/// Of three pieces for a quest that needs two, Hero gets two, and the third is
+/// refused like one that no quest asks for. The modules hear of what she got.
+#[test]
+fn an_item_for_a_quest_goes_to_who_needs_it() {
+    let needs_two = |world: &World, uid, ref_id| {
+        let held = bag(world, uid).iter().map(|item| item.count).sum::<u16>();
+        ref_id == FOR_A_QUEST && held < 2
+    };
+    let quest = |r: &mut Registrar| {
+        r.wants(needs_two);
+        note_items(r);
+    };
+    let (mut world, cast) = shard(goods(), quest, vec![hero()]);
+    let (s, uid) = cast[0];
+    let mut answers = Vec::new();
+    for _ in 0..3 {
+        let (_, told) = finds(&mut world, s, Item::one(0, FOR_A_QUEST), 5.0);
+        let answer = told.into_iter().find(|(opcode, _)| *opcode == 0xB034);
+        answers.push(answer.expect("each is answered").1);
+    }
+    assert_eq!([answers[0][0], answers[1][0]], [1, 1]);
+    assert_eq!(answers[2], [2, 0x74, 0x18]);
+    let held = Item::new(13, FOR_A_QUEST, 2);
+    assert_eq!(unnumbered(&bag(&world, uid)), [held]);
+    let noted = &world.state::<NotedItems>().0;
+    assert_eq!(noted, &[(FOR_A_QUEST, 1), (FOR_A_QUEST, 1)]);
 }
 
 /// The refusals of an item, which stays where it is: one for a quest without that

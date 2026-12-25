@@ -5,26 +5,28 @@ use packets::agent::ingame::{CharacterPointsUpdate, PartyInviteRequest};
 use packets::agent::inventory::PlayerPickupAnimation;
 use packets::agent::party::{PartyLeave, PartySetup};
 
-use super::{bag, goods, hero, POTION, RARE_BLADE};
+use super::{bag, goods, hero, FOR_A_QUEST, POTION, RARE_BLADE};
 use crate::features::combat::api::kill;
 use crate::features::loot::share::receiver;
 use crate::features::testing::gold::{add_piles, drop_pile, fall, pickup};
 use crate::features::testing::{
-    character, found_party, frames, item_log, send, shard, steps, teleport, wire,
+    character, found_party, frames, item_log, send, shard, steps, teleport, unnumbered, wire,
 };
 use crate::persist::rows::Value;
 use crate::placed::{Dropped, Owner};
+use crate::registrar::Registrar;
 use crate::store::Item;
 use crate::world::{SessionId, World};
 
 /// Hero, Kiro and Rin, 6 and 11 units east of her, in a party with `setup` that
-/// Hero leads. They have no gold.
+/// Hero leads. They have no gold, and each needs what is for a quest.
 fn three(setup: u8) -> (World, [(SessionId, u32); 3]) {
     let mut refdata = goods();
     add_piles(&mut refdata);
     let kiro = character("Kiro", 975.0, 1419.0);
     let rin = character("Rin", 980.0, 1419.0);
-    let (mut world, cast) = shard(refdata, |_| {}, vec![hero(), kiro, rin]);
+    let needs = |r: &mut Registrar| r.wants(|_, _, _| true);
+    let (mut world, cast) = shard(refdata, needs, vec![hero(), kiro, rin]);
     found_party(&mut world, &cast, setup);
     (world, cast.try_into().expect("three came in"))
 }
@@ -127,6 +129,23 @@ fn what_is_kept_for_a_member_is_not_kept_from_a_party_that_shares_it() {
     };
     assert_eq!(picked_up(PartySetup::ITEM_SHARED), [17, 15, 15]);
     assert_eq!(picked_up(PartySetup::EXP_SHARED), [0, 0, 0]);
+}
+
+/// What is for a quest is not shared [F OpenVSRO, e404152d5]. Kiro is refused
+/// what is kept for Hero, and gets what is kept for him, though it is her turn.
+#[test]
+fn an_item_for_a_quest_is_only_for_whom_it_is_kept() {
+    let (mut world, cast) = three(PartySetup::ITEM_SHARED);
+    for (jid, held) in [(1, vec![]), (2, vec![Item::one(13, FOR_A_QUEST)])] {
+        let found = Dropped::Item(Item::one(0, FOR_A_QUEST));
+        let item = fall(&mut world, found, 980.0, 1419.0);
+        let until = u64::MAX;
+        world.ground_item_mut(item).unwrap().owner = Some(Owner { jid, until });
+        picks_up(&mut world, cast, 1, item);
+        assert_eq!(world.ground_item(item).is_some(), held.is_empty());
+        assert_eq!(unnumbered(&bag(&world, cast[1].1)), held);
+    }
+    assert!(bag(&world, cast[0].1).is_empty());
 }
 
 /// [`picks_up`] of `found`, which falls 5 units east of Kiro, by him: its uid,

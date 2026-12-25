@@ -16,6 +16,7 @@ use super::quest;
 use crate::persist::Kept;
 use crate::quests::{Goal, Quest};
 use crate::registrar::Registrar;
+use crate::store::Character;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -80,8 +81,8 @@ pub(super) const DONE: u8 = 8;
 
 /// The quests the character finished, as its record has them. One that it does
 /// again is not among them.
-fn finished(world: &World, character: u32) -> Vec<u32> {
-    let Some(journal) = world.state::<Journals>().0.get(character) else {
+fn finished(world: &World, character: &Character) -> Vec<u32> {
+    let Some(journal) = world.state::<Journals>().0.get(character.id) else {
         return Vec::new();
     };
     let over = |id: &u32| !journal.taken.contains_key(id);
@@ -89,8 +90,8 @@ fn finished(world: &World, character: u32) -> Vec<u32> {
 }
 
 /// The quests the character took, as its record has them.
-fn taken(world: &World, character: u32) -> Vec<ActiveQuest> {
-    let Some(journal) = world.state::<Journals>().0.get(character) else {
+fn taken(world: &World, character: &Character) -> Vec<ActiveQuest> {
+    let Some(journal) = world.state::<Journals>().0.get(character.id) else {
         return Vec::new();
     };
     let quests = world.refdata().quests().iter();
