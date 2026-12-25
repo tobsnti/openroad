@@ -2,6 +2,7 @@ pub mod friend;
 pub mod guild;
 pub mod letter;
 pub mod letter_sub;
+pub mod mailbox;
 pub mod model;
 pub mod notice_write;
 pub mod page;
@@ -15,19 +16,36 @@ pub struct CommunityPlugin;
 
 impl Plugin for CommunityPlugin {
     fn build(&self, app: &mut App) {
+        use crate::plugins::hud::focus::confirm_focused_dialog_on_enter;
         use crate::scenes::SceneState;
 
         app.init_resource::<model::CommunityState>()
             .init_resource::<friend::FriendSelection>()
             .init_resource::<guild::GuildNoticeOpen>()
+            .init_resource::<mailbox::Letters>()
+            .init_resource::<mailbox::PickedLetter>()
             .init_resource::<notice_write::GuildNoticeWrite>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_community_window)
             .add_systems(
                 OnExit(SceneState::GameWorld),
                 (
                     ui::cleanup_community_window,
+                    mailbox::cleanup_letters,
                     notice_write::cleanup_guild_notice_write,
                 ),
+            )
+            .add_systems(
+                Update,
+                (
+                    mailbox::on_letter_list,
+                    mailbox::on_letter_news,
+                    mailbox::on_letter_read,
+                    mailbox::on_letter_deleted,
+                    mailbox::on_letter_sent,
+                    mailbox::ask_for_letters,
+                )
+                    .chain()
+                    .run_if(in_state(SceneState::GameWorld)),
             )
             .add_systems(
                 Update,
@@ -37,9 +55,14 @@ impl Plugin for CommunityPlugin {
             )
             .add_systems(
                 Update,
-                letter_sub::apply_letter_sub_window.run_if(
-                    in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
-                ),
+                (
+                    letter_sub::apply_letter_sub_window,
+                    // The dialogs in turn come before the chat.
+                    letter_sub::handle_letter_enter.before(confirm_focused_dialog_on_enter),
+                )
+                    .run_if(
+                        in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
+                    ),
             )
             .add_systems(
                 Update,
@@ -48,6 +71,7 @@ impl Plugin for CommunityPlugin {
                     guild::update_guild_info,
                     guild::update_guild_roster,
                     guild::update_guild_notice,
+                    letter::update_letter_list,
                 )
                     .run_if(
                         in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),

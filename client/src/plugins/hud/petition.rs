@@ -37,7 +37,8 @@
 //! one (0x7302) and whether to part with one (0x7304). The first carries its own
 //! number, so the wire would let it stand beside a petition, and the original
 //! has a box of its own for it; one question at a time is ours. One that a newer
-//! one replaces ends at the server without an answer.
+//! one replaces ends at the server without an answer. Whether to delete a letter
+//! (0x730A) is asked here too, as in the original [F OpenVSRO, e404152d5].
 //!
 //! **Chrome and geometry** come from the user's own PK2, not from this file's
 //! judgement: `resinfo/ifmessagebox.txt` `Section = MsgBoxSimple` authors Yes
@@ -71,10 +72,12 @@ use packets::agent::ingame::{
     PETITION_EXCHANGE, PETITION_GUILD, PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
     PETITION_RESURRECTION, PETITION_UNION,
 };
+use packets::agent::letter::LetterDeleteRequest;
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::hud::community::mailbox::PickedLetter;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP,
 };
@@ -157,6 +160,9 @@ const UNFRIEND_ASK: (&str, &str) = (
     "UIIT_MSG_FRIEND_IDDELET",
     "Will you delete [%s] in the friends list?",
 );
+/// L2749.
+const DELETE_LETTER_ASK: (&str, &str) =
+    ("UIIT_MSG_LETTER_LETTERDELETE", "Will you delete the note?");
 /// The share-mode pairs the petition's `setup` byte selects, L502-L505.
 const EXP_SHARE: (&str, &str) = ("UIIT_STT_PARTY_EXP_SHARE", "Exp Auto Share");
 const EXP_SELF: (&str, &str) = ("UIIT_STT_PARTY_EXP_SELF", "Exp Free-For-All");
@@ -176,6 +182,8 @@ pub enum Question {
     Friend(FriendQuestion),
     /// The player's own wish to part with a friend, before 0x7304 goes out.
     Unfriend { char_id: u32, name: String },
+    /// The player's own wish to delete the picked letter, before 0x730A goes out.
+    DeleteLetter,
 }
 
 /// The one open question. See the module doc for why exactly one.
@@ -418,6 +426,9 @@ pub fn sync_petition_dialog(
             ui_strings.get_or(UNFRIEND_ASK.0, UNFRIEND_ASK.1),
             &[name.as_str()],
         )],
+        Question::DeleteLetter => vec![ui_strings
+            .get_or(DELETE_LETTER_ASK.0, DELETE_LETTER_ASK.1)
+            .to_string()],
     };
 
     let text_font = TextFont {
@@ -562,6 +573,7 @@ fn on_petition_answer(
     answers: Query<&PetitionAnswer>,
     out: NetOut,
     mut pending: ResMut<PendingPetition>,
+    mut picked: ResMut<PickedLetter>,
 ) {
     let Ok(answer) = answers.get(activate.entity) else {
         return;
@@ -585,6 +597,13 @@ fn on_petition_answer(
         Question::Unfriend { char_id, .. } => {
             if yes {
                 out.send(FriendRemoveRequest { char_id });
+            }
+        }
+        Question::DeleteLetter => {
+            if yes {
+                if let Some(index) = picked.0.take() {
+                    out.send(LetterDeleteRequest { index });
+                }
             }
         }
     }
@@ -687,6 +706,7 @@ mod test {
     // Only the plate-size test inverts the interior; importing it at module
     // scope would be an unused import in a non-test build, which `make
     // warnings` rejects.
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::hud::modal_dialog::modal_interior;
     use packets::agent::friend::FRIEND_DECLINED;
     use packets::agent::party::PartySetup;
@@ -963,6 +983,7 @@ mod test {
         ))
         .init_asset::<Image>()
         .init_resource::<PendingPetition>()
+        .init_resource::<PickedLetter>()
         .init_resource::<ChatHistory>()
         .init_resource::<ClientUiStrings>()
         .init_resource::<NetworkEntities>()
@@ -1005,6 +1026,18 @@ mod test {
         query.iter(world).count()
     }
 
+    /// Presses a button of the box, through the event the mouse sends.
+    fn press(app: &mut App, button: PetitionAnswer) {
+        let mut buttons = app.world_mut().query::<(Entity, &PetitionAnswer)>();
+        let entity = buttons
+            .iter(app.world())
+            .find(|(_, answer)| **answer == button)
+            .map(|(entity, _)| entity)
+            .expect("the box has both buttons");
+        app.world_mut().trigger(Activate { entity });
+        app.update();
+    }
+
     /// LUECKEN P1, the whole path: a resurrection petition used to reach the
     /// player as a sentence this repo wrote and nothing else. Now it opens the
     /// one shared box, carrying the original's rows, and clicking Yes answers
@@ -1034,21 +1067,36 @@ mod test {
             );
         }
 
-        // Yes, through the same event the button sends.
-        let mut answers = app.world_mut().query::<(Entity, &PetitionAnswer)>();
-        let yes = answers
-            .iter(app.world())
-            .find(|(_, answer)| **answer == PetitionAnswer::Accept)
-            .map(|(entity, _)| entity)
-            .expect("the box has no Yes button");
-        app.world_mut().trigger(Activate { entity: yes });
-        app.update();
+        press(&mut app, PetitionAnswer::Accept);
 
         assert!(
             app.world().resource::<PendingPetition>().0.is_none(),
             "the answer must clear the pending petition"
         );
         assert_eq!(open_dialogs(&mut app), 0, "the box stayed open after Yes");
+    }
+
+    /// Only a Yes deletes the picked letter, and none is picked afterwards: the
+    /// letters behind it move up.
+    #[test]
+    fn a_yes_deletes_the_picked_letter() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut app = petition_app();
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+        app.insert_resource(PickedLetter(Some(3)));
+
+        for (button, sent, picked) in [
+            (PetitionAnswer::Decline, vec![], Some(3)),
+            (PetitionAnswer::Accept, vec![(0x730A_u16, vec![3_u8])], None),
+            (PetitionAnswer::Accept, vec![], None),
+        ] {
+            app.insert_resource(PendingPetition(Some(Question::DeleteLetter)));
+            app.update();
+            press(&mut app, button);
+            let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+            assert_eq!(connection.queued(), sent);
+            assert_eq!(app.world().resource::<PickedLetter>().0, picked);
+        }
     }
 
     /// A trade called off while its petition still waits takes the box with

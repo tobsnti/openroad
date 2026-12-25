@@ -64,15 +64,16 @@ impl CommunityPage {
 /// mutually exclusive by construction rather than by a rule we added. The
 /// third section, `MultiLetter` (`GDR_GUILD_LETTER`, id 60), is the guild
 /// broadcast composer and is not built here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum LetterSubWindow {
     /// Neither sub-window is up — the list page shows.
     #[default]
     None,
     /// `GDR_LETTER_READ:CIFLetterRead`, id 55.
-    Read,
-    /// `GDR_LETTER_WRITE:CIFLetterWrite`, id 51.
-    Write,
+    Read { sender: String, text: String },
+    /// `GDR_LETTER_WRITE:CIFLetterWrite`, id 51. An answer starts with its
+    /// receiver filled in.
+    Write { receiver: String },
 }
 
 /// Open/closed state and page selection of the community window.
@@ -97,6 +98,13 @@ impl Default for CommunityState {
             page: CommunityPage::Letter,
             letter_sub: LetterSubWindow::None,
         }
+    }
+}
+
+impl CommunityState {
+    /// The window is up, with this page in it.
+    pub fn shows(&self, page: CommunityPage) -> bool {
+        self.open && self.page == page
     }
 }
 

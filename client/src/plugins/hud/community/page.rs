@@ -10,13 +10,15 @@
 //! Rects are page-local: the six community pages share `ifcommunity.txt`'s
 //! `13,61,451,320`, which `community/ui.rs` spawns.
 
+use bevy::picking::events::PointerScroll;
 use bevy::prelude::*;
+use bevy::ui::{ComputedNode, ScrollPosition};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::guild::{blacksquare_ring, BLACKSQUARE_DIR};
 use crate::plugins::hud::game_window::abs_node;
-use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::scale::{hud_scale, text_px};
 
 /// `GDR_FRIEND_FRAME:CIFFrame` (`:83`, Rect `6,6,440,308`) — the `frameg01_wnd_`
 /// skeleton, 16 px pieces.
@@ -53,6 +55,20 @@ pub(super) const HEADER_CAP_RIGHT_DDJ: &str = "media://interface/guild/gil_shape
 /// manager.
 pub(super) const ROW_PITCH: f32 = 23.0;
 pub(super) const ROW_HEIGHT: f32 = 24.0;
+
+/// The wheel moves what is in a box, one row for each notch.
+pub(super) fn scroll_by_wheel(
+    mut scroll: On<PointerScroll>,
+    mut boxes: Query<(&mut ScrollPosition, &ComputedNode)>,
+) {
+    let Ok((mut pos, computed)) = boxes.get_mut(scroll.entity) else {
+        return;
+    };
+    let max = ((computed.content_size().y - computed.size().y) * computed.inverse_scale_factor())
+        .max(0.0);
+    pos.y = (pos.y - scroll.y * ROW_PITCH * hud_scale()).clamp(0.0, max);
+    scroll.propagate(false);
+}
 
 /// The race mark both slot prototypes name, **16x16**.
 pub(super) const RACE_MARK_DDJ: &str = "media://interface/ifcommon/com_kindred_china16.ddj";
