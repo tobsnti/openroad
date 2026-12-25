@@ -9,9 +9,7 @@
 //! list out of date, and the page asks again: whether an answer on its way has
 //! the letter already cannot be told. And the chat tells of the letters that wait
 //! at the login. The original does so in a notice over the world, which here
-//! could run out behind the loading screen. For a letter that comes while the
-//! page does not show, the original lights a mark of its own; here the chat says
-//! the same as at the login.
+//! could run out behind the loading screen.
 
 use bevy::prelude::*;
 
@@ -24,6 +22,7 @@ use packets::agent::letter::{
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::hud::community::letter_alarm::LetterAlarm;
 use crate::plugins::hud::community::letter_sub::LetterSubRoot;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState, LetterSubWindow};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
@@ -37,6 +36,8 @@ pub struct Letters {
     pub list: Vec<LetterEntry>,
     /// `list` is what the server has.
     pub loaded: bool,
+    /// One came while the page did not show, and it has not since.
+    pub unseen: bool,
     by_sender: bool,
     oldest_first: bool,
 }
@@ -103,14 +104,16 @@ pub fn on_letter_news(
 ) {
     for msg in reader.read() {
         match msg {
-            FriendUpdate::Letter { .. } => letters.loaded = false,
-            FriendUpdate::UnreadLetters { .. } => {}
-            _ => continue,
-        }
-        if !state.shows(CommunityPage::Letter) {
-            let key = "UIIT_MSG_LETTERERR_UNKNOWNLETTER";
-            let text = ui_strings.get_or(key, "You have a new message.");
-            history.push(ChatLine::system(text));
+            FriendUpdate::Letter { .. } => {
+                letters.loaded = false;
+                letters.unseen = !state.shows(CommunityPage::Letter);
+            }
+            FriendUpdate::UnreadLetters { .. } => {
+                let key = "UIIT_MSG_LETTERERR_UNKNOWNLETTER";
+                let text = ui_strings.get_or(key, "You have a new message.");
+                history.push(ChatLine::system(text));
+            }
+            _ => {}
         }
     }
 }
@@ -194,7 +197,7 @@ pub fn on_letter_sent(
 /// The next character has letters of its own, and a window that starts closed.
 pub fn cleanup_letters(
     mut commands: Commands,
-    windows: Query<Entity, With<LetterSubRoot>>,
+    windows: Query<Entity, Or<(With<LetterSubRoot>, With<LetterAlarm>)>>,
     mut letters: ResMut<Letters>,
     mut picked: ResMut<PickedLetter>,
     mut state: ResMut<CommunityState>,
@@ -259,7 +262,7 @@ mod tests {
 
         // What one frame sends, with the page shown or not and the list as it
         // was or answered meanwhile.
-        let frame = |app: &mut App, open: bool, answered: bool, news: bool| {
+        let frame = |app: &mut App, open: bool, answered: bool, news: Option<FriendUpdate>| {
             let world = app.world_mut();
             if world.resource::<CommunityState>().open != open {
                 world.resource_mut::<CommunityState>().open = open;
@@ -267,34 +270,37 @@ mod tests {
             if answered {
                 world.resource_mut::<Letters>().loaded = true;
             }
-            if news {
-                world.write_message(FriendUpdate::Letter {
-                    sender: "Devi".into(),
-                    char_model: 1907,
-                    sent: ServerTime { packed: 0 },
-                });
+            if let Some(news) = news {
+                world.write_message(news);
             }
             app.update();
             let mut connections = app.world_mut().query::<&SilkroadConnection>();
             connections.single(app.world()).unwrap().queued()
         };
+        let letter = || FriendUpdate::Letter {
+            sender: "Devi".into(),
+            char_model: 1907,
+            sent: ServerTime { packed: 0 },
+        };
         let request = [(0x730B, vec![])];
-        assert!(frame(&mut app, false, false, false).is_empty());
-        assert_eq!(frame(&mut app, true, false, false), request);
-        assert!(
-            frame(&mut app, true, false, false).is_empty(),
-            "asked twice"
-        );
-        assert!(frame(&mut app, true, true, false).is_empty());
-        assert_eq!(frame(&mut app, true, false, true), request);
+        assert!(frame(&mut app, false, false, None).is_empty());
+        assert_eq!(frame(&mut app, true, false, None), request);
+        assert!(frame(&mut app, true, false, None).is_empty(), "asked twice");
+        assert!(frame(&mut app, true, true, None).is_empty());
+        assert_eq!(frame(&mut app, true, false, Some(letter())), request);
+        assert!(!app.world().resource::<Letters>().unseen);
+
+        // Out of sight, the list only goes out of date.
+        assert!(frame(&mut app, false, true, Some(letter())).is_empty());
+        assert!(app.world().resource::<Letters>().unseen);
+        assert_eq!(frame(&mut app, true, false, None), request);
         assert_eq!(app.world().resource::<ChatHistory>().iter().count(), 0);
 
-        // Out of sight, the player only hears of it.
-        assert!(frame(&mut app, false, true, true).is_empty());
+        let waiting = FriendUpdate::UnreadLetters { count: 2 };
+        assert!(frame(&mut app, false, true, Some(waiting)).is_empty());
         let history = app.world().resource::<ChatHistory>();
         let lines: Vec<_> = history.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(lines, ["You have a new message."]);
-        assert_eq!(frame(&mut app, true, false, false), request);
     }
 
     /// Through the whole HUD, so that the page and both windows are drawn.

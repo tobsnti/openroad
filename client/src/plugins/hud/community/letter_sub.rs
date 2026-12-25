@@ -39,7 +39,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, Shown, LETTER_NOT_SENT};
 use crate::plugins::hud::community::model::{CommunityState, LetterSubWindow};
-use crate::plugins::hud::community::page::{caption, image, scroll_by_wheel};
+use crate::plugins::hud::community::page::{caption, image, scroll_by_wheel, tiles};
 use crate::plugins::hud::focus::{enter_pressed, EnterConsumed, HudWindow};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SCRIM, MODAL_SIDE, MODAL_TOP};
@@ -169,21 +169,6 @@ pub fn apply_letter_sub_window(
         ..default()
     };
     let image = |rect, path: String| image(&asset_server, rect, s, path);
-    let tile = |rect: (f32, f32, f32, f32), path: &'static str| {
-        (
-            abs_node(rect, s),
-            ImageNode {
-                image: asset_server.load(path),
-                image_mode: NodeImageMode::Tiled {
-                    tile_x: true,
-                    tile_y: true,
-                    stretch_value: s,
-                },
-                ..default()
-            },
-            Pickable::IGNORE,
-        )
-    };
     let line = |rect: (f32, f32, f32, f32), text: &str| {
         (
             Text::new(text.to_string()),
@@ -236,7 +221,7 @@ pub fn apply_letter_sub_window(
                         (NAME_BG_RECT, BG_TILE_E),
                         (BODY_BG_RECT, BG_TILE_E),
                     ] {
-                        plate.spawn(tile(rect, art));
+                        plate.spawn(tiles(&asset_server, rect, s, art));
                     }
                     for field in [NAME_PLATE_RECT, BODY_PLATE_RECT] {
                         for (rect, piece) in blacksquare(field) {
