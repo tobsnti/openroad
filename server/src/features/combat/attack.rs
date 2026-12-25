@@ -261,7 +261,7 @@ fn start(
             .expect("a character in the game has a player")
             .character;
         let learned = c.skills.contains(&id);
-        let skill = learned.then(|| world.refdata().attack_skill(id, weapon(c)));
+        let skill = learned.then(|| resolve(world, uid, Some(id)));
         let Some(skill) = skill.flatten() else {
             return Err(Reason::NotHandled);
         };
@@ -504,9 +504,10 @@ fn end(world: &mut World, uid: u32) {
 /// What `uid` attacks with: the skill `skill`, or its weapon's basic attack.
 fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
     let held = weapon(&world.player(uid)?.character);
+    let boosts = world.boosts(uid);
     match skill {
-        Some(id) => world.refdata().attack_skill(id, held),
-        None => world.refdata().basic_attack(held),
+        Some(id) => world.refdata().attack_skill(id, held, &boosts),
+        None => world.refdata().basic_attack(held, &boosts),
     }
 }
 
@@ -614,7 +615,8 @@ pub(super) fn seeing_both(world: &World, uid: u32, monster: u32) -> Vec<SessionI
 fn hits(world: &mut World, uid: u32, target: u32, skill: &AttackSkill) -> (DamageContent, u32) {
     let player = world.player(uid).expect("an attacker is a player");
     let berserk = world.body_state(uid) == BODY_STATE_BERSERK;
-    let hitter = damage::hitter(&player.character, berserk, skill, world.refdata());
+    let boosts = world.boosts(uid);
+    let hitter = damage::hitter(&player.character, &boosts, berserk, skill, world.refdata());
     let monster = world.monster(target).expect("it is there to be hit");
     let row = world.refdata().monster(monster.ref_id);
     let guard = row.expect("a placed monster has its row").into();

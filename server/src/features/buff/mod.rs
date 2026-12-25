@@ -1,5 +1,5 @@
-//! What a skill leaves on a character for a time. Only the imbues are here
-//! yet.
+//! What a skill leaves on a character for a time. Only what a character casts
+//! on itself is here yet.
 
 pub(crate) mod api;
 mod cast;

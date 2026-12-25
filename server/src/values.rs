@@ -28,6 +28,7 @@ use packets::Packet;
 use sro_textdata::itemdata::StatRange;
 use sro_textdata::leveldata::max_hp_or_mp;
 
+use crate::boosts::{Boosts, Value};
 use crate::durability::is_broken;
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
@@ -103,12 +104,14 @@ struct Weapon {
 /// The values of a character of `level` with STR and INT `stats`,
 /// `masteries` (id, level) and the worn `equipment`.
 /// With a weapon, its physical attack, and not its magical one, grows with
-/// the weapon's mastery ([`mastery_factor`]).
+/// the weapon's mastery ([`mastery_factor`]), and with it what `boosts` adds
+/// [F OpenVSRO, e404152d5].
 pub(crate) fn of(
     level: u8,
     stats: (u16, u16),
     masteries: &[(u32, u8)],
     equipment: &[Item],
+    boosts: &Boosts,
     refdata: &RefData,
 ) -> Values {
     let worn = worn(equipment, refdata);
@@ -121,23 +124,25 @@ pub(crate) fn of(
         ),
         None => (BARE_PHY_PERCENT, BARE_MAG_PERCENT, 1.0),
     };
-    let attack = |flat: (f32, f32), stat: f32, percent: (f32, f32)| {
+    let attack = |value, flat: (f32, f32), stat: f32, percent: (f32, f32)| {
         (
-            flat.0 + stat * percent.0 / 100.0,
-            flat.1 + stat * percent.1 / 100.0,
+            boosts.on(value, flat.0 + stat * percent.0 / 100.0),
+            boosts.on(value, flat.1 + stat * percent.1 / 100.0),
         )
     };
-    let phy = attack(worn.phy_attack, strength, phy_percent);
-    let mag = attack(worn.mag_attack, intellect, mag_percent);
+    let phy = attack(Value::PhyAttack, worn.phy_attack, strength, phy_percent);
+    let mag = attack(Value::MagAttack, worn.mag_attack, intellect, mag_percent);
+    let phy_defense = worn.phy_defense + strength * worn.phy_defense_str / THOUSANDTHS;
+    let mag_defense = worn.mag_defense + intellect * worn.mag_defense_int / THOUSANDTHS;
     let base = HIT_AND_PARRY_BASE + f32::from(level);
     Values {
         phy_attack: (grown(phy.0, factor), grown(phy.1, factor)),
         phy_base: phy,
         mag_attack: (mag.0 as u32, mag.1 as u32),
-        phy_defense: worn.phy_defense + strength * worn.phy_defense_str / THOUSANDTHS,
-        mag_defense: worn.mag_defense + intellect * worn.mag_defense_int / THOUSANDTHS,
-        hit: (base + worn.hit) as u16,
-        parry: (base + worn.parry) as u16,
+        phy_defense: boosts.on(Value::PhyDefense, phy_defense),
+        mag_defense: boosts.on(Value::MagDefense, mag_defense),
+        hit: boosts.on(Value::Hit, base + worn.hit) as u16,
+        parry: boosts.on(Value::Parry, base + worn.parry) as u16,
         critical: worn.critical as u16,
         phy_absorption: worn.phy_absorption,
         mag_absorption: worn.mag_absorption,
@@ -154,14 +159,22 @@ pub(crate) fn maxima(c: &Character) -> (u32, u32) {
 /// The client of the character `uid`, which is in the game, is told its values
 /// (0x303D). The vSRO server sends them after the entry (388 frames)
 /// [V capture, peer vSRO]; without them the original client shows its HP and MP
-/// as 0/0. Attack, defence, hit and parry come from its level, stats, masteries
-/// and items ([`of`]).
+/// as 0/0. Attack, defence, hit and parry come from its level, stats, masteries,
+/// items and [`Boosts`] ([`of`]).
 pub(crate) fn tell(world: &mut World, uid: u32) {
     let player = world.player(uid).expect("it is in the game");
     let (session, c) = (player.session, &player.character);
     let (max_hp, max_mp) = maxima(c);
     let stats = (c.strength, c.intellect);
-    let v = of(c.level, stats, &c.masteries, &c.equipment, world.refdata());
+    let boosts = world.boosts(uid);
+    let v = of(
+        c.level,
+        stats,
+        &c.masteries,
+        &c.equipment,
+        &boosts,
+        world.refdata(),
+    );
     let values = CharacterStatsUpdate {
         phys_attack_min: v.phy_attack.0 as u32,
         phys_attack_max: v.phy_attack.1 as u32,
@@ -467,7 +480,14 @@ mod tests {
             (7, 251),
         ];
         assert_eq!(
-            four(of(1, (20, 20), &[], &wearing(&clothes), &refdata)),
+            four(of(
+                1,
+                (20, 20),
+                &[],
+                &wearing(&clothes),
+                &Boosts::default(),
+                &refdata
+            )),
             (35, 34, 15, 32)
         );
         let heavy = [
@@ -481,7 +501,14 @@ mod tests {
         ];
         let masteries = [(257, 5), (275, 5)];
         assert_eq!(
-            four(of(5, (36, 24), &masteries, &wearing(&heavy), &refdata)),
+            four(of(
+                5,
+                (36, 24),
+                &masteries,
+                &wearing(&heavy),
+                &Boosts::default(),
+                &refdata
+            )),
             (39, 38, 19, 21)
         );
     }
@@ -495,7 +522,14 @@ mod tests {
     fn without_a_weapon_the_attack_is_a_share_of_str_and_int() {
         let refdata = refdata();
         let attack = |level, stats, bicheon| {
-            let v = of(level, stats, &[(257, bicheon)], &[], &refdata);
+            let v = of(
+                level,
+                stats,
+                &[(257, bicheon)],
+                &[],
+                &Boosts::default(),
+                &refdata,
+            );
             (whole(v.phy_attack), v.mag_attack)
         };
         assert_eq!(attack(24, (50, 91), 16), ((15, 17), (44, 49)));
@@ -514,7 +548,7 @@ mod tests {
         let refdata = refdata();
         let armed = |masteries: &[(u32, u8)]| {
             let worn = wearing(&[(6, 3632), (7, 251)]);
-            let v = of(10, (20, 20), masteries, &worn, &refdata);
+            let v = of(10, (20, 20), masteries, &worn, &Boosts::default(), &refdata);
             (whole(v.phy_attack), v.mag_attack, v.hit)
         };
         assert_eq!(armed(&[]), ((21, 23), (35, 39), 44));
@@ -532,7 +566,8 @@ mod tests {
     fn a_broken_weapon_counts_as_bare_hands_with_its_mastery() {
         let refdata = refdata();
         let mut worn = wearing(&[(6, 107), (7, 251)]);
-        let values = |worn: &[Item]| of(9, (49, 28), &[(257, 7)], worn, &refdata);
+        let values =
+            |worn: &[Item]| of(9, (49, 28), &[(257, 7)], worn, &Boosts::default(), &refdata);
         let whole_blade = values(&worn);
         worn[0].wear = 1;
         let broken = values(&worn);
@@ -558,7 +593,7 @@ mod tests {
         let refdata = refdata();
         let phy = |weapon, masteries: &[(u32, u8)]| {
             let worn = wearing(&[(6, weapon)]);
-            whole(of(10, (20, 20), masteries, &worn, &refdata).phy_attack)
+            whole(of(10, (20, 20), masteries, &worn, &Boosts::default(), &refdata).phy_attack)
         };
         assert_eq!(phy(9002, &[(257, 5)]), (63, 63));
         assert_eq!(phy(9007, &[(513, 5)]), (60, 60));
@@ -584,7 +619,14 @@ mod tests {
             .iter()
             .map(|&(slot, code)| Item::one(slot, refdata.item_named(code).unwrap()))
             .collect();
-        let v = of(10, (20, 20), &[(257, 5)], &equipment, &refdata);
+        let v = of(
+            10,
+            (20, 20),
+            &[(257, 5)],
+            &equipment,
+            &Boosts::default(),
+            &refdata,
+        );
         let defense = whole((v.phy_defense, v.mag_defense));
         assert_eq!(
             (whole(v.phy_attack), v.mag_attack, defense),

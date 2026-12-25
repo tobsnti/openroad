@@ -21,6 +21,7 @@ use packets::region::{is_dungeon, REGION_SIZE};
 use packets::Packet;
 
 use super::motion::pace;
+use crate::boosts::Value;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::walk::{in_region, in_world, short_of, Walk};
@@ -130,9 +131,9 @@ pub(crate) fn halt(world: &mut World, uid: u32) {
 }
 
 /// The character `uid` goes at the speeds of its model, in berserk at twice
-/// those [F OpenVSRO, e404152d5], and whoever sees it is told them (0x30D0). For
-/// whatever changes them, or its gait. A walk goes on at the new speed from
-/// where it is.
+/// those [F OpenVSRO, e404152d5], with what boosts them on top, and whoever sees
+/// it is told them (0x30D0). For whatever changes them, or its gait. A walk goes
+/// on at the new speed from where it is.
 pub(crate) fn update_speeds(world: &mut World, uid: u32) {
     let factor = match world.body_state(uid) {
         BODY_STATE_BERSERK => 2.0,
@@ -141,10 +142,11 @@ pub(crate) fn update_speeds(world: &mut World, uid: u32) {
     let player = world.player(uid).expect("who has speeds is a player");
     let model = world.refdata().character(player.character.ref_id);
     let model = model.expect("the join found it");
+    let boosts = world.boosts(uid);
     let speeds = EntitySpeedUpdate {
         unique_id: uid,
-        walk_speed: model.walk_speed * factor,
-        run_speed: model.run_speed * factor,
+        walk_speed: boosts.on(Value::Speed, model.walk_speed * factor),
+        run_speed: boosts.on(Value::Speed, model.run_speed * factor),
     };
     let player = world.player_mut(uid).expect("checked above");
     (player.walk_speed, player.run_speed) = (speeds.walk_speed, speeds.run_speed);

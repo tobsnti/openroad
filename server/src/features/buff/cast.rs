@@ -1,6 +1,6 @@
-//! The buffs a character casts on itself with 0x7074 `01 04 <id> 00`, and how
-//! long they run. What they give their caster, an imbue's attack too, comes in
-//! a later change.
+//! The buffs a character casts on itself with 0x7074 `01 04 <id> 00`, how long
+//! they run, and what they add to its values meanwhile. An imbue's attack comes
+//! in a later change.
 //!
 //! Idea: a cast is two steps, [`begin`] and [`finish`], with the casting time
 //! between them. A buff that waits its turn is cast in the queue of the
@@ -16,15 +16,19 @@ use bytes::Bytes;
 use packets::agent::ingame::{ActionKind, BuffAdd, BuffRemove, ObjectActionUpdate, SkillEnd};
 use packets::Packet;
 
+use crate::boosts::{Boosts, Value};
 use crate::casting;
+use crate::features::movement::api::update_speeds;
 use crate::refdata::Buff;
 use crate::registrar::Registrar;
 use crate::tick::{Stage, STEPS_PER_SECOND};
+use crate::values;
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Running>();
     r.timer(Stage::Combat, step);
+    r.boosts(|world, uid| running(world, uid).iter().map(|b| b.buff.boosts).sum());
     r.on_leave(|world, uid| {
         world.state_mut::<Running>().0.remove(&uid);
     });
@@ -131,8 +135,11 @@ pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32) {
     world.broadcast(&observers, Packet::BuffAdd(added));
     let running = world.state_mut::<Running>();
     running.0.entry(uid).or_default().push(active);
-    if let Some(old) = replaced {
-        end(world, uid, old);
+    match replaced {
+        // The buffs of a group add to the same values, so telling them once,
+        // when the old one is gone, tells of both.
+        Some(old) => end(world, uid, old),
+        None => changed(world, uid, &buff.boosts),
     }
     casting::pay(world, uid, &buff.cast);
 }
@@ -173,13 +180,27 @@ fn step(world: &mut World) {
 
 /// `uid`'s buff `instance` ends, and who knows `uid` is told (0xB072).
 fn end(world: &mut World, uid: u32, instance: u32) {
-    let running = world.state_mut::<Running>().0.get_mut(&uid);
-    running
-        .expect("the buff runs on it")
-        .retain(|b| b.instance != instance);
+    let running = world.state_mut::<Running>().0.entry(uid).or_default();
+    let at = running.iter().position(|b| b.instance == instance);
+    let ended = running.remove(at.expect("the buff runs on it"));
     let removed = BuffRemove {
         buff_instance_ids: vec![instance],
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::BuffRemove(removed));
+    changed(world, uid, &ended.buff.boosts);
+}
+
+/// Tells the speeds and the values of `uid` once a buff that adds `boosts` came
+/// or went. The original leaves the 0x303D out for a buff that comes and changes
+/// nothing the packet shows, but not when that buff goes
+/// [F OpenVSRO, e404152d5]; here one rule holds for both (ADR-0009).
+fn changed(world: &mut World, uid: u32, boosts: &Boosts) {
+    if *boosts == Boosts::default() {
+        return;
+    }
+    if boosts.changes(Value::Speed) {
+        update_speeds(world, uid);
+    }
+    values::tell(world, uid);
 }

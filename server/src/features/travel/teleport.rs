@@ -18,7 +18,6 @@ use sro_textdata::teleport::TeleportTable;
 
 use super::loading::load;
 use crate::placed::point;
-use crate::refdata::CharacterRef;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Character, Position};
 use crate::world::{Phase, Reason, SessionId, World};
@@ -78,10 +77,8 @@ fn reset_complete(
     let player = world
         .remove_player(uid)
         .expect("a teleporting character has a player");
-    let speeds = CharacterRef {
-        walk_speed: player.walk_speed,
-        run_speed: player.run_speed,
-    };
+    let model = world.refdata().character(player.character.ref_id);
+    let speeds = model.expect("the join found it");
     load(world, session, account, player.character, speeds);
     Ok(())
 }

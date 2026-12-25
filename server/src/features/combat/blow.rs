@@ -110,7 +110,8 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
     let row = row.expect("a placed monster has its row");
     let hitter = damage::monster_hitter(&row, &skill);
     let player = world.player(target).expect("it is there to be hit");
-    let guard = damage::guard(&player.character, &skill, world.refdata());
+    let boosts = world.boosts(target);
+    let guard = damage::guard(&player.character, &boosts, &skill, world.refdata());
     let mut hp = player.character.hp;
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
