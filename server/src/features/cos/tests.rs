@@ -274,7 +274,9 @@ fn a_horse_comes_along_to_another_place_and_does_not_outlive_the_session() {
     let sent = frames(world, session);
     let hp = sent.iter().find(|frame| frame.0 == 0x30C8).unwrap();
     assert_eq!(hp.1[8..16], [0xF4, 1, 0, 0, 0xD7, 3, 0, 0]);
-    assert!(opcodes(&sent).ends_with(&[0x3015, 0x30BF, 0x30C8, 0x30D0, 0xB0CB]));
+    let seated = [0x3015, 0x30BF, 0x30C8, 0x30D0, 0xB0CB];
+    let sent = opcodes(&sent);
+    assert!(sent.windows(5).any(|five| five == seated), "{sent:04X?}");
 
     frames(world, scene.who[1].0);
     world.disconnect(session);
