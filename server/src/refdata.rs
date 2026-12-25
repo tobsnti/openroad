@@ -1122,6 +1122,8 @@ mod tests {
             hits: 2,
             percent: 60,
             critical: true,
+            dru: true,
+            imbued: 60,
             masteries: Some((257, 0)),
             reach: 6.0,
             ..AttackSkill::default()
@@ -1142,6 +1144,8 @@ mod tests {
             hits: 1,
             percent: 117,
             critical: true,
+            dru: true,
+            imbued: 117,
             masteries: Some((258, 0)),
             reach: 18.0,
             ..AttackSkill::default()
