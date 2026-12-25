@@ -12,6 +12,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use sro_textdata::characterdata::CharacterDataRow;
+use sro_textdata::drops::*;
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::leveldata::Level;
 use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefTactics};
@@ -86,6 +87,28 @@ fn every_textdata_file_reads() {
     if dir.join(RefNest::FILES[0]).exists() {
         tables.extend([check::<RefNest>, check::<RefHive>, check::<RefTactics>]);
         tables.push(check::<RefAiSkill>);
+    }
+    if dir.join(RefDropGold::FILES[0]).exists() {
+        tables.extend([check::<RefDropGold>, check::<RefDropOptLvlSel>]);
+        tables.extend([
+            check::<RefDropClassSelEquip>,
+            check::<RefDropClassSelRareEquip>,
+            check::<RefDropClassSelRecover>,
+            check::<RefDropClassSelCure>,
+            check::<RefDropClassSelAmmo>,
+            check::<RefDropClassSelScroll>,
+            check::<RefDropClassSelReinforce>,
+            check::<RefDropClassSelAlchemyTablet>,
+            check::<RefDropClassSelAlchemyMagicStone>,
+            check::<RefDropClassSelAlchemyAttrStone>,
+        ]);
+        tables.extend([
+            check::<RefDropItemAssign>,
+            check::<RefDropItemGroup>,
+            check::<RefMonsterAssignedItemDrop>,
+            check::<RefMonsterAssignedItemRndDrop>,
+            check::<RefCustomizingReservedItemDropForMonster>,
+        ]);
     }
     for check in &tables {
         check(dir, &mut errors);

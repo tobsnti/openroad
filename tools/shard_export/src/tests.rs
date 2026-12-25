@@ -73,8 +73,9 @@ fn page(object: u32, rows: &[Vec<u8>]) -> Vec<u8> {
     page
 }
 
-/// A backup of the table `name`, object 77, its rows on the given pages.
-fn backup(name: &str, columns: Columns, pages: &[Vec<Vec<u8>>]) -> Backup {
+/// A backup of the table `name`, object 77, its rows on the given pages, of
+/// which the database gave back the last `given_back`.
+fn backup(name: &str, columns: Columns, pages: &[Vec<Vec<u8>>], given_back: usize) -> Backup {
     let mut object = 77u32.to_le_bytes().to_vec();
     object.extend([0; 9]);
     object.extend(b"U ");
@@ -89,14 +90,23 @@ fn backup(name: &str, columns: Columns, pages: &[Vec<Vec<u8>>]) -> Backup {
             record(0, &column, 12, &utf16(name))
         })
         .collect();
+    let mut data = vec![page(34, &objects), page(41, &columns)];
+    data.extend(pages.iter().map(|rows| page(77, rows)));
+    // Page 0 is the file's header, 1 the map of the pages in use.
+    let mut map = vec![0; 4 + 8088];
+    map[4..][..2 + data.len() - given_back].fill(0x44);
+    let mut map = page(99, &[map]);
+    map[1] = 11;
+    data.insert(0, map);
+
     // What a tape header puts before the first page.
     let mut bytes = vec![0xA5; 3 * 512];
-    bytes.extend(page(34, &objects));
-    bytes.extend(page(41, &columns));
-    for rows in pages {
-        bytes.extend(page(77, rows));
+    for (number, mut page) in (1u32..).zip(data) {
+        page[32..36].copy_from_slice(&number.to_le_bytes());
+        page[36..38].copy_from_slice(&1u16.to_le_bytes());
+        bytes.extend(page);
     }
-    Backup::new(bytes)
+    Backup::new(bytes).unwrap()
 }
 
 fn hive(status: u8, id: i32, world: i16, text: &[u8]) -> Vec<u8> {
@@ -112,9 +122,10 @@ fn hive(status: u8, id: i32, world: i16, text: &[u8]) -> Vec<u8> {
     record(status, &fixed, 10, text)
 }
 
-/// Two full pages of rows, one of them deleted, come out as the table the
-/// server reads, by id: every value, also where a sector ends, and the text,
-/// CP949 with a line break in the database, on one line.
+/// Two full pages of rows come out as the table the server reads, by id,
+/// without a deleted one and those on a page given back: every value, also
+/// where a sector ends, and the text, CP949 with a line break in the
+/// database, on one line.
 #[test]
 fn a_table_is_exported_whole() {
     let text = b"\xB3\xD7 A\r\nB";
@@ -122,7 +133,9 @@ fn a_table_is_exported_whole() {
     let first: Vec<_> = (101..=250).map(row).collect();
     let mut second: Vec<_> = (1..=100).map(row).collect();
     second.push(hive(6, 999, 1, text));
-    let backup = backup("Tab_RefHive", HIVE, &[first, second]);
+    // Rows of before, on a page that is free by now.
+    let old = vec![hive(0, 1000, 1, text)];
+    let backup = backup("Tab_RefHive", HIVE, &[first, second, old], 1);
 
     let folder = std::env::temp_dir().join(format!("shard_export_{}", std::process::id()));
     fs::create_dir_all(&folder).unwrap();
@@ -151,18 +164,19 @@ fn a_table_is_exported_whole() {
 
 #[test]
 fn what_cannot_be_read_is_an_error() {
-    let missing = backup("Tab_RefHive", HIVE, &[]).table("Tab_RefNest");
+    let missing = backup("Tab_RefHive", HIVE, &[], 0).table("Tab_RefNest");
     assert_eq!(missing.unwrap_err(), "0 tables are named Tab_RefNest");
 
     // A column more in the catalogue than in the row: nothing is guessed.
     let mut wider = HIVE.to_vec();
     wider.insert(9, ("Added", INT));
     let rows = vec![vec![hive(0, 1, 1, b"x")]];
-    let altered = backup("Tab_RefHive", &wider, &rows).table("Tab_RefHive");
+    let altered = backup("Tab_RefHive", &wider, &rows, 0).table("Tab_RefHive");
     let error = "Tab_RefHive: a row's fixed columns end at 30, not at 34";
     assert_eq!(altered.unwrap_err(), error);
 
-    let none = Backup::new(vec![0; 3 * PAGE]).table("Tab_RefHive");
+    let none = Backup::new(vec![0; 3 * PAGE]).unwrap();
+    let none = none.table("Tab_RefHive");
     let error = "no database pages: compressed, or no SQL Server backup";
     assert_eq!(none.unwrap_err(), error);
 }
