@@ -3,8 +3,9 @@
 //! Idea: transcribed from `resinfo/ifstore.txt` + ginterface's `GDR_STORE`
 //! (a 254x370 mframe window): a 4-tab strip, a 6x5 com_lattice goods grid
 //! (32px slots on a 36px pitch, exactly the inventory's lattice anatomy), a
-//! page spinner and a detail board that shows the hovered good's name and
-//! price (vanilla shows details on hover rather than a floating tooltip).
+//! page spinner and the repurchase strip on a board of its own. What a good is
+//! and what it costs is said by the item tooltip, as in the original's help
+//! bubble `[F OpenVSRO, e404152d5]`.
 //! The window is rebuilt from `StoreState` on every session change (open,
 //! close, tab, page; a dragged position survives the rebuild) — inside the
 //! shared `game_window` chrome. The spinner pages through (tab group,
@@ -17,11 +18,11 @@
 //! mode (op-9), pre-filled with the slot's full stack count. Application of
 //! both is server-confirmed only (model.rs).
 //!
-//! The repurchase ("buy back") strip below the detail board is live in this
-//! media (`RESTORE_SOLDITEM_INSHOP` is defined) and shows what can be bought
-//! back, the last sale on the left. A click on it opens the same modal with the
-//! whole stack, and OK sends the 0x7168. The original wants the item dragged
-//! out of the strip for that `[F OpenVSRO, e404152d5]`.
+//! The repurchase ("buy back") strip is live in this media
+//! (`RESTORE_SOLDITEM_INSHOP` is defined) and shows what can be bought back, the
+//! last sale on the left. A click on it opens the same modal with the whole
+//! stack, and OK sends the 0x7168. The original wants the item dragged out of the
+//! strip for that `[F OpenVSRO, e404152d5]`.
 
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::picking::hover::Hovered;
@@ -42,7 +43,7 @@ use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::store::model::{PendingStoreOp, StoreHoveredGood, StoreOp, StoreState};
+use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
 use crate::plugins::hud::window_positions::PersistedWindow;
 use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
@@ -158,15 +159,6 @@ pub struct StoreSlotCell {
 }
 
 #[derive(Component)]
-pub struct StoreDetailText;
-
-/// The shop's "Gold: N" readout — refreshed every frame from the live
-/// inventory gold (a sale bumps gold via 0x304E, which does not touch
-/// `StoreState`, so the window's own rebuild would otherwise never fire).
-#[derive(Component)]
-pub struct StoreGoldText;
-
-#[derive(Component)]
 enum PageButton {
     Prev,
     Next,
@@ -175,7 +167,7 @@ enum PageButton {
 /// A filled repurchase slot (one of `GDR_STORE_ICON_SLOT_01..05`), with the
 /// place of its item in the buyback list.
 #[derive(Component)]
-struct BuybackSlot(u8);
+pub struct BuybackSlot(u8);
 
 /// The blacksmith repair buttons (GDR_STORE_BTN_REPAIR / _REPAIRALL).
 #[derive(Component, Clone, Copy)]
@@ -310,7 +302,7 @@ fn good_at<'a>(
 /// The prices of `count` pieces, each with its currency — or bare, while the
 /// currency flag is still UNKNOWN, since printing the wrong unit is worse than
 /// printing none.
-fn priced(prices: &[(ShopCurrency, u64)], count: u16) -> String {
+pub fn priced(prices: &[(ShopCurrency, u64)], count: u16) -> String {
     let amounts = prices.iter().map(|(currency, price)| {
         let amount = price * u64::from(count);
         match currency.label() {
@@ -425,7 +417,6 @@ pub fn sync_store_window(
         font_size: FontSize::Px(text_px(size, s)),
         ..default()
     };
-    let gold = inventories.single().map(|inv| inv.gold).unwrap_or(0);
 
     commands.entity(window.content).with_children(|content| {
         // brighter backdrop across the WHOLE content area (first child, so
@@ -616,7 +607,7 @@ pub fn sync_store_window(
             Pickable::IGNORE,
         ));
 
-        // detail board: hovered good name + price, and the player's gold
+        // the board behind the repurchase strip
         content.spawn((
             abs_node(DETAIL_RECT, s),
             ImageNode {
@@ -628,40 +619,6 @@ pub fn sync_store_window(
                 },
                 ..default()
             },
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            StoreDetailText,
-            Text::new(""),
-            text_font(7.5),
-            TextColor(NAME_COLOR),
-            TextLayout::justify(Justify::Center),
-            abs_node(
-                (
-                    DETAIL_RECT.0 + 4.0,
-                    DETAIL_RECT.1 + 6.0,
-                    DETAIL_RECT.2 - 8.0,
-                    26.0,
-                ),
-                s,
-            ),
-            Pickable::IGNORE,
-        ));
-        content.spawn((
-            StoreGoldText,
-            Text::new(format!("Gold: {gold}")),
-            text_font(7.5),
-            TextColor(PRICE_COLOR),
-            TextLayout::justify(Justify::Center),
-            abs_node(
-                (
-                    DETAIL_RECT.0 + 4.0,
-                    DETAIL_RECT.1 + 36.0,
-                    DETAIL_RECT.2 - 8.0,
-                    14.0,
-                ),
-                s,
-            ),
             Pickable::IGNORE,
         ));
 
@@ -1100,96 +1057,37 @@ fn on_page_press(
     }
 }
 
-/// Show the hovered good in the detail board.
-pub fn update_store_detail(
-    state: Res<StoreState>,
-    cells: Query<(&StoreSlotCell, &Hovered)>,
-    item_data: Res<ClientItemData>,
-    item_index: Res<ClientItemIndex>,
-    names: Res<ClientTextNames>,
-    mut detail: Query<&mut Text, With<StoreDetailText>>,
-) {
-    let Some(session) = &state.session else {
-        return;
-    };
-    let hovered = cells
-        .iter()
-        .find(|(_, hovered)| hovered.get())
-        .and_then(|(cell, _)| good_at(session, cell.cell));
-    let text = hovered
-        .map(|good| {
-            let name = item_index
-                .id(&good.item_codename)
-                .and_then(|id| item_data.get(&id))
-                .and_then(|row| row.name_key())
-                .and_then(|key| names.name(key))
-                .unwrap_or(&good.item_codename);
-            format!("{name}\n{}", priced(&good.prices(), 1))
-        })
-        .unwrap_or_default();
-    for mut node in detail.iter_mut() {
-        if node.0 != text {
-            text.clone_into(&mut node.0);
-        }
-    }
-}
-
-/// Publish the hovered good's itemdata ref for the shared item tooltip
+/// Publish what is under the cursor for the shared item tooltip
 /// (`inventory::tooltip`), the way the storage window publishes its hovered
-/// item — polled from the cells' `Hovered` components, since the goods grid
-/// carries no Over/Out observers.
-///
-/// The original shows the help bubble over these slots too: the store's 30
-/// goods cells are `CIFSlotWithHelpForPackage` (`docs/re/ui/hud-store-window.md`
-/// §4), and the help bubble IS the item tooltip
-/// (`docs/re/ui/help-tooltip-widget.md`). The detail board stays — vanilla
-/// draws both.
+/// item — polled from the cells' `Hovered` components, since neither the goods
+/// grid nor the repurchase strip carries Over/Out observers.
 ///
 /// Suppressed mid-carry, matching the inventory and storage tooltips.
 pub fn track_store_hover(
     state: Res<StoreState>,
-    cells: Query<(&StoreSlotCell, &Hovered)>,
+    goods: Query<(&StoreSlotCell, &Hovered)>,
+    sold: Query<(&BuybackSlot, &Hovered)>,
     carry: Res<StoreCarry>,
     inv_state: Res<InventoryState>,
     item_index: Res<ClientItemIndex>,
-    mut hovered: ResMut<StoreHoveredGood>,
+    mut hover: ResMut<StoreHover>,
 ) {
-    let carrying = carry.0.is_some() || inv_state.drag.is_some();
-    let ref_id = state
-        .session
-        .as_ref()
-        .filter(|_| !carrying)
-        .and_then(|session| {
-            cells
-                .iter()
-                .find(|(_, hovered)| hovered.get())
-                .and_then(|(cell, _)| good_at(session, cell.cell))
-        })
-        .and_then(|good| item_index.id(&good.item_codename))
-        .map(|id| id as u32);
-    if hovered.0 != ref_id {
-        hovered.0 = ref_id;
-    }
-}
-
-/// Keep the shop's "Gold: N" readout current. A sale raises gold via 0x304E,
-/// which does not change `StoreState`, so `sync_store_window`'s change-gated
-/// rebuild never fires — without this the displayed gold only updates on a
-/// tab/page switch. Separate system (not folded into `update_store_detail`) to
-/// avoid two `&mut Text` queries conflicting in one system.
-pub fn refresh_store_gold(
-    inventories: Query<&Inventory, With<Player>>,
-    mut gold_q: Query<&mut Text, With<StoreGoldText>>,
-) {
-    let Ok(inv) = inventories.single() else {
+    if carry.0.is_some() || inv_state.drag.is_some() {
+        hover.set_if_neq(StoreHover::Nothing);
         return;
-    };
-    let text = format!("Gold: {}", inv.gold);
-    for mut node in gold_q.iter_mut() {
-        if node.0 != text {
-            text.clone_into(&mut node.0);
-        }
     }
+    let good = goods.iter().find(|(_, hovered)| hovered.get());
+    let good = good.and_then(|(cell, _)| {
+        let good = good_at(state.session.as_ref()?, cell.cell)?;
+        Some(StoreHover::Good {
+            ref_id: item_index.id(&good.item_codename)? as u32,
+            prices: good.prices(),
+        })
+    });
+    let sold = sold.iter().find(|(_, hovered)| hovered.get());
+    let sold = sold.and_then(|(slot, _)| state.buyback.get(usize::from(slot.0)));
+    let sold = sold.map(|item| StoreHover::Sold(item.clone()));
+    hover.set_if_neq(good.or(sold).unwrap_or_default());
 }
 
 /// Press on a good: start the vanilla buy carry — a ghost icon sticks to the

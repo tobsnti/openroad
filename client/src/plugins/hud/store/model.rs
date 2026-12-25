@@ -22,7 +22,7 @@ use packets::agent::inventory::{
     BUYBACK_SLOT_NONE,
 };
 
-use crate::assets::textdata::shops::ShopLayout;
+use crate::assets::textdata::shops::{ShopCurrency, ShopLayout};
 use crate::plugins::error_text::{self, error_line};
 use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
@@ -39,20 +39,28 @@ pub struct StoreState {
     pub buyback: Vec<InventoryItem>,
 }
 
-/// The itemdata ref id of the shop good under the cursor, for the shared item
-/// tooltip (`inventory::tooltip`).
-///
-/// A ref id and not an [`InventoryItem`] because a shop good is a CATALOG row,
-/// not an instance: it has no opt level, no variance roll, no durability and
-/// no magic options yet — those are rolled by the server at purchase. The
-/// tooltip renders the type-level block for it (see `catalog_tooltip_lines`).
+/// What the store window has under the cursor, for the shared item tooltip
+/// (`inventory::tooltip`).
 ///
 /// Deliberately its own resource rather than a field of [`StoreState`], for
 /// the same reason [`super::super::storage::model::StorageHoveredItem`] is:
 /// `sync_store_window` rebuilds the whole window when `StoreState` changes,
 /// so hover state living there would respawn the grid on every mouse move.
-#[derive(Resource, Default)]
-pub struct StoreHoveredGood(pub Option<u32>);
+#[derive(Resource, Default, PartialEq)]
+pub enum StoreHover {
+    #[default]
+    Nothing,
+    /// A good: its itemdata ref id and all that one costs. Not an
+    /// [`InventoryItem`], because it is a CATALOG row and no instance: it has no
+    /// opt level, no variance roll, no durability and no magic options yet —
+    /// those are rolled by the server at purchase.
+    Good {
+        ref_id: u32,
+        prices: Vec<(ShopCurrency, u64)>,
+    },
+    /// An item that can be bought back.
+    Sold(InventoryItem),
+}
 
 #[derive(Clone, Debug)]
 pub struct StoreSession {
