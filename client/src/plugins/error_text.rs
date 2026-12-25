@@ -322,6 +322,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot the use selected item while dead.",
     },
     ErrorRow {
+        code: 0x1894,
+        shown: Shown::Line,
+        key: "UIIT_SKILL_USE_FAIL_OVERLAP",
+        fallback: "The selected item cannot be used together or the skill is already in use.",
+    },
+    ErrorRow {
         code: 0x18A4,
         shown: Shown::Both,
         key: "UIIT_MSG_COS_STATE_IS_NOT_SUMMONABLE",
