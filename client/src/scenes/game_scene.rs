@@ -806,21 +806,25 @@ fn on_speed_update(
             "network: EntitySpeedUpdate uid={} walk={:.1} run={:.1}",
             msg.unique_id, msg.walk_speed, msg.run_speed
         );
-        let run = match speeds.get_mut(entity) {
+        let speed = match speeds.get_mut(entity) {
             Ok(Some(mut speed)) => {
                 speed.apply_update(msg.walk_speed, msg.run_speed);
-                speed.run
+                *speed
             }
             Ok(None) => {
                 let mut speed = MovementSpeed::DEFAULT;
                 speed.apply_update(msg.walk_speed, msg.run_speed);
                 commands.entity(entity).insert(speed);
-                speed.run
+                speed
             }
             Err(_) => continue,
         };
         if let Ok(mut movement) = remote_movement.get_mut(entity) {
-            movement.speed = run;
+            movement.speed = if movement.walking {
+                speed.walk
+            } else {
+                speed.run
+            };
         }
     }
 }

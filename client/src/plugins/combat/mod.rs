@@ -14,8 +14,9 @@ use bevy::prelude::*;
 pub mod action_slot;
 
 use packets::agent::prelude::{
-    ActionKind, CharacterDied, DamageContent, EntityLevelUp, EntityStateUpdate, HitEffect,
-    HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, SkillEnd,
+    ActionKind, AilmentDamage, CharacterDied, DamageContent, EntityLevelUp, EntityStateUpdate,
+    HitEffect, HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
+    SkillEnd,
 };
 
 use crate::commands::SpawnedFromResource;
@@ -98,6 +99,8 @@ pub enum HitcountSet {
     Received,
     /// Damage between third parties (gray `_player` digits).
     Other,
+    /// What an ailment took off a monster (the neutral digits, tinted).
+    Ailment,
 }
 
 /// One damage number to float above `anchor`, `delay` seconds from now.
@@ -319,6 +322,7 @@ impl Plugin for CombatPlugin {
                     close_attack_gap,
                     finish_dying,
                     on_skill_end.in_set(VitalsSet::Predicted),
+                    on_ailment_damage,
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             )
@@ -1366,6 +1370,33 @@ fn on_skill_end(
     }
 }
 
+/// What an ailment took (0x3058) becomes a number over whom it took it off. The
+/// HP itself comes with 0x3057, to who has that one selected.
+fn on_ailment_damage(
+    mut told: MessageReader<AilmentDamage>,
+    net: Res<NetworkEntities>,
+    transforms: Query<&GlobalTransform>,
+    mut popups: MessageWriter<DamagePopup>,
+) {
+    for told in told.read() {
+        let Some(anchor) = net.get(told.unique_id) else {
+            continue;
+        };
+        let place = transforms.get(anchor).map(|at| at.translation());
+        popups.write(DamagePopup {
+            anchor,
+            world: place.unwrap_or_default(),
+            delay: 0.0,
+            amount: told.damage,
+            critical: false,
+            blocked: false,
+            killing_blow: false,
+            set: HitcountSet::Ailment,
+            knockdown: None,
+        });
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -1679,6 +1710,25 @@ mod tests {
             .drain()
             .map(|popup| (popup.amount, popup.anchor))
             .collect()
+    }
+
+    /// A burning monster's number is one of the ailments' own, so that it gets
+    /// their colour and no flinch.
+    #[test]
+    fn what_an_ailment_takes_pops_as_a_number_of_its_own() {
+        let mut app = damage_app(true);
+        app.add_message::<AilmentDamage>()
+            .add_systems(Update, on_ailment_damage);
+        let monster = app.world_mut().spawn(NetworkId(MONSTER)).id();
+        app.world_mut().write_message(AilmentDamage {
+            unique_id: MONSTER,
+            damage: 24,
+        });
+        app.update();
+        let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
+        let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
+        let raised: Vec<_> = raised.collect();
+        assert_eq!(raised, [(24, monster, HitcountSet::Ailment)]);
     }
 
     /// The defect: a monster comes into view and is hit in the same read. Its

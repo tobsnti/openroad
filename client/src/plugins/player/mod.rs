@@ -14,7 +14,7 @@ use crate::assets::bsr::resource::{
     ANIM_TYPE_WALK,
 };
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
-use crate::plugins::combat::{AttackSwing, DamagePopup, EntityDied};
+use crate::plugins::combat::{AttackSwing, DamagePopup, EntityDied, HitcountSet};
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dynamic_resource_loader::MirroredResource;
 use crate::plugins::dynamic_resource_loader::{
@@ -2276,7 +2276,7 @@ fn play_pickup_animations(
 struct PendingHitReactions(Vec<(Entity, f32)>);
 
 /// How long a popup's hit reaction waits, or `None` when this hit gets no
-/// flinch. Three hits get none:
+/// flinch. Four hits get none:
 ///
 /// - a **killing blow**, answered by the die clip ([`play_death_animations`]);
 ///   playing a reaction first would cut the death animation into a twitch.
@@ -2289,12 +2289,15 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 ///   DAMAGE flinch instead would be wrong twice over: wrong clip, and a body
 ///   twitching through its own combo on every blocked hit, which is exactly
 ///   the interruption this pass is here to remove.
+/// - what an **ailment** takes, which is no blow: the original only shows the
+///   number [F OpenVSRO, e404152d5].
 ///
 /// Deciding it here is what keeps them in step: the knockdown rides the very
 /// popup this reads, so both are queued from one place with one delay and
 /// cannot drift apart.
 fn reaction_delay(popup: &DamagePopup) -> Option<f32> {
-    (!popup.killing_blow && !popup.blocked && popup.knockdown.is_none())
+    let blow = popup.set != HitcountSet::Ailment;
+    (blow && !popup.killing_blow && !popup.blocked && popup.knockdown.is_none())
         .then(|| popup.delay.max(0.0))
 }
 
@@ -3071,9 +3074,15 @@ mod test {
         let blocked = DamagePopup {
             blocked: true,
             amount: 0,
-            ..hit
+            ..hit.clone()
         };
         assert_eq!(reaction_delay(&blocked), None);
+        // ...nor does what an ailment takes.
+        let burnt = DamagePopup {
+            set: HitcountSet::Ailment,
+            ..hit
+        };
+        assert_eq!(reaction_delay(&burnt), None);
     }
 }
 

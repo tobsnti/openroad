@@ -487,6 +487,15 @@ pub struct EntitySpeedUpdate {
     pub run_speed: f32,
 }
 
+/// 0x3200 — server → client: how long the actions of `unique_id` last from now
+/// on, in percent of what their rows say, as the third speed of its spawn record
+/// has it: 200 under a frostbite [F OpenVSRO, e404152d5]. No capture has one.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct EntityHwanSpeedUpdate {
+    pub unique_id: u32,
+    pub hwan_speed: f32,
+}
+
 // --- Vitals / points / stats updates (0x3057 / 0x304E / 0x303D) -------------
 //
 // These three feed the player mini-info HUD: 0x3057 moves the HP/MP bars,
@@ -496,8 +505,12 @@ pub struct EntitySpeedUpdate {
 
 /// [`EntityBarsUpdate::source`] display hints.
 pub const BARS_SOURCE_DAMAGE: u16 = 0x01;
+/// What an ailment took off [V capture, peer vSRO].
+pub const BARS_SOURCE_AILMENT: u16 = 0x02;
 pub const BARS_SOURCE_REGEN: u16 = 0x10;
 pub const BARS_SOURCE_LEVEL_UP: u16 = 0x80;
+/// The ailments changed: a burn began or ended [V capture, peer vSRO].
+pub const BARS_SOURCE_BAD_STATUS: u16 = 0x100;
 
 /// [`EntityBarsUpdate::flag`] bits — the body carries one block per set bit.
 pub const BARS_FLAG_HP: u8 = 0x01;
@@ -554,7 +567,8 @@ pub const BAD_STATUS_LEVELED: u32 = 0x017F_EFC0;
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct EntityBarsUpdate {
     pub unique_id: u32,
-    /// [`BARS_SOURCE_DAMAGE`] / [`BARS_SOURCE_REGEN`] / [`BARS_SOURCE_LEVEL_UP`].
+    /// What changed since the last one, a bit each ([`BARS_SOURCE_DAMAGE`] and
+    /// the others): `0x12` is a burn and a recovery in one [V capture, peer vSRO].
     pub source: u16,
     pub flag: u8,
     pub hp: Option<u32>,
@@ -652,6 +666,17 @@ impl ByteSize for EntityBarsUpdate {
             + self.bad_status.map_or(0, |_| 4)
             + self.bad_status_levels.len()
     }
+}
+
+/// 0x3058 — server → client: what an ailment took off `unique_id`, for the
+/// number over its head. It goes to the character that brought the ailment,
+/// whatever it has selected, and to a character that suffers one
+/// [F OpenVSRO, e404152d5]. 34 bodies of a burn: 24, 26 and 6 [V capture, peer
+/// vSRO].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct AilmentDamage {
+    pub unique_id: u32,
+    pub damage: u32,
 }
 
 /// The 0x3057 abnormal-state bitmask.
@@ -5744,6 +5769,17 @@ mod test {
         assert_eq!(bytes.len(), 4 + 8);
         let decoded: EntitySpeedUpdate = bytes.try_into().unwrap();
         assert_eq!(decoded, p);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_frostbite_makes_actions_last_twice_as_long() {
+        let update = EntityHwanSpeedUpdate {
+            unique_id: 352808,
+            hwan_speed: 200.0,
+        };
+        let bytes: Bytes = update.into();
+        assert_eq!(bytes[..], [0x28, 0x62, 0x05, 0, 0, 0, 0x48, 0x43]);
     }
 
     #[test]

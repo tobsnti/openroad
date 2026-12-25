@@ -9,7 +9,7 @@ members = [
     "tools",
     "tools/shard_export",
     "bevy_pk2"
-, "launcher", "server", "sro_formats", "sro_layout", "sro_net", "sro_ui", "sro_textdata", "xtask"]
+, "launcher", "server", "sro_formats", "sro_layout", "sro_nav", "sro_net", "sro_ui", "sro_textdata", "xtask"]
 
 [workspace.package]
 version = "0.2.0"

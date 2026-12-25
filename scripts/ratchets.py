@@ -11,7 +11,8 @@ it and expects green.
 
 Fields: name, gruppe, glob (one pattern or a list), regex, ohne (exclude globs), bis_testmodul (count
 only the text before the first `#[cfg(test)] mod`), je_datei (one count per file
-whose whole text matches, instead of one per match), grenze, ziel, herkunft,
+whose whole text matches, instead of one per match), je_test with marke (one count
+per `#[test]` whose unit matches and does not contain the text `marke`), grenze, ziel, herkunft,
 pflanze = { datei, zeile } (a file that matches the glob and a line that
 matches the regex; used by the self-test).
 
@@ -130,6 +131,24 @@ def tracked(root: Path) -> list[str]:
     return [p for p in listed.split("\0") if p]
 
 
+def test_units(text: str) -> list[tuple[int, str]]:
+    """Each `#[test]` with its doc comment and body, as (line of `#[test]`, text).
+
+    A unit runs from the doc comment and attributes above its `#[test]` to the
+    next unit, so a helper between two tests counts with the one before it.
+    """
+    lines = text.splitlines()
+    tests = [i for i, line in enumerate(lines) if line.strip() == "#[test]"]
+    starts = []
+    for t in tests:
+        d = t
+        while d > 0 and lines[d - 1].strip().startswith(("///", "#[")):
+            d -= 1
+        starts.append(d)
+    ends = starts[1:] + [len(lines)]
+    return [(t + 1, "\n".join(lines[d:e])) for t, d, e in zip(tests, starts, ends)]
+
+
 def count(root: Path, ratchet: dict, files: list[str]) -> list[tuple[str, int]]:
     """Every match as (path, line); one entry per match, not per line."""
     pattern = re.compile(ratchet["regex"])
@@ -146,6 +165,13 @@ def count(root: Path, ratchet: dict, files: list[str]) -> list[tuple[str, int]]:
         text = data.decode(errors="replace")
         if ratchet.get("bis_testmodul"):
             text = TEST_MODULE.split(text, 1)[0]
+        if ratchet.get("je_test"):
+            hits += [
+                (path, line)
+                for line, unit in test_units(text)
+                if pattern.search(unit) and ratchet["marke"] not in unit
+            ]
+            continue
         if ratchet.get("je_datei"):
             if pattern.search(text):
                 hits.append((path, 1))

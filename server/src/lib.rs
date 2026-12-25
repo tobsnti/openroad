@@ -17,6 +17,7 @@ mod durability;
 mod features;
 mod filter;
 pub mod gateway;
+pub mod ground;
 mod held;
 pub mod monster;
 mod mount;

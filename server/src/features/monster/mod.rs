@@ -14,6 +14,8 @@ mod tests;
 mod unique;
 mod wander;
 
+use std::f32::consts::TAU;
+
 use packets::agent::ingame::{
     EntitySpeedUpdate, EntityStateUpdate, MOTION_STATE_RUN, MOTION_STATE_WALK, STATE_KIND_MOTION,
 };
@@ -33,6 +35,12 @@ pub(crate) fn register(r: &mut Registrar) {
     life::register(r);
     recovery::register(r);
 }
+
+/// A monster with less than this between it and a wall stands at it.
+const AT_A_WALL: f32 = 1.0;
+
+/// How far a monster goes aside when there is a wall in its way.
+const ASIDE: f32 = 20.0;
 
 /// Who is awake, as of the last [`AI_STEPS`].
 #[derive(Default)]
@@ -57,7 +65,11 @@ fn think(world: &mut World) {
     let characters = std::mem::take(&mut awake.characters);
     let monsters = awake.monsters.iter();
     let deciding: Vec<u32> = monsters.skip(turn).step_by(every).copied().collect();
+    let now = world.steps();
     for uid in deciding {
+        if world.monster(uid).is_some_and(|m| now < m.still_until) {
+            continue;
+        }
         if !fight::decide(world, uid) && !fight::seek(world, uid, &characters) {
             wander::decide(world, uid);
         }
@@ -97,32 +109,73 @@ fn characters_in(characters: &[(u16, u32)], region: u16) -> impl Iterator<Item =
     here.map(|(_, uid)| *uid)
 }
 
+/// Where monster `uid` goes to get to `to`: straight there, or if there is a wall
+/// in the way, [`ASIDE`] units in the first direction that is free for so long.
+/// It turns by 10 degrees each time, one monster left and the next one right, so
+/// that a pack parts at a wall.
+///
+/// The original has the same 36 directions, but when it is bound for a greater z
+/// it begins with the way back, and so hardly gets around anything
+/// [F OpenVSRO, e404152d5]. Here it begins ahead.
+fn detour(world: &World, uid: u32, to: Point) -> Point {
+    let Some(monster) = world.monster(uid) else {
+        return to;
+    };
+    let (ground, at) = (&world.refdata().ground, monster.position);
+    if ground.way(at, to).is_ok() {
+        return to;
+    }
+    let here = in_world(at);
+    let ahead = (to.z - here.z).atan2(to.x - here.x);
+    let turn = if uid.is_multiple_of(2) { TAU } else { -TAU } / 36.0;
+    let mut asides = (1..36u8).map(|turns| {
+        let (sin, cos) = (ahead + f32::from(turns) * turn).sin_cos();
+        Point {
+            x: here.x + ASIDE * cos,
+            y: here.y,
+            z: here.z + ASIDE * sin,
+        }
+    });
+    let free = asides.find(|aside| ground.way(at, *aside).is_ok());
+    free.unwrap_or(to)
+}
+
 /// Monster `uid` sets out for `to`, running or walking, if its row has a speed
-/// for it and it does not stand in a dungeon. When that is not how it went
-/// last, who sees it is told its speeds (0x30D0) and then its gait (0x30BF)
+/// for it and it does not stand in a dungeon. A wall in the way stops it; it
+/// does not set out if it stands at one. When running or walking is not how it
+/// went last, who sees it is told its speeds (0x30D0) and then its gait (0x30BF)
 /// (240 runs) [V capture, peer vSRO]. Returns how many steps the way takes, 0 if
 /// it does not go.
 fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
-    let monster = world.monster_mut(uid);
+    let monster = world.monster(uid);
     let Some(monster) = monster.filter(|m| !is_dungeon(m.position.region)) else {
         return 0;
     };
-    let data = monster.data;
+    let from = in_world(monster.position);
+    let (ends, wall) = match world.refdata().ground.way(monster.position, to) {
+        Ok(height) => (Point { y: height, ..to }, false),
+        Err(stop) => (stop, true),
+    };
+    let way = span(from, ends);
+    if wall && way < AT_A_WALL {
+        return 0;
+    }
+    let monster = world.monster_mut(uid).expect("it was just there");
+    let (walk_speed, run_speed) = monster.speeds();
     let (speed, gait) = if running {
-        (data.run_speed, MOTION_STATE_RUN)
+        (run_speed, MOTION_STATE_RUN)
     } else {
-        (data.walk_speed, MOTION_STATE_WALK)
+        (walk_speed, MOTION_STATE_WALK)
     };
     if speed <= 0.0 {
         return 0;
     }
-    let way = span(in_world(monster.position), to);
     if monster.running != running {
         monster.running = running;
         let speeds = EntitySpeedUpdate {
             unique_id: uid,
-            walk_speed: data.walk_speed,
-            run_speed: data.run_speed,
+            walk_speed,
+            run_speed,
         };
         let gait = EntityStateUpdate {
             unique_id: uid,
@@ -134,6 +187,11 @@ fn set_out(world: &mut World, uid: u32, to: Point, running: bool) -> u64 {
         world.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
         world.broadcast(&observers, Packet::EntityStateUpdate(gait));
     }
-    world.walk_monster(uid, to, speed);
+    // Who sees it is told the whole way; that a wall ends it, once it is there.
+    world.walk_monster(uid, Point { y: ends.y, ..to }, speed);
+    let monster = world.monster_mut(uid);
+    if let Some(walk) = monster.and_then(|m| m.walk.as_mut()) {
+        (walk.to, walk.wall) = (ends, wall);
+    }
     (way / speed * STEPS_PER_SECOND as f32).ceil() as u64
 }

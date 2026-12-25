@@ -17,13 +17,13 @@ use std::io::Cursor;
 
 use bevy::math::Quat;
 
-use client::assets::ban::JMXVBAN;
-use client::assets::bms::mesh::JMXVBMS;
-use client::assets::bms::parse_bms;
 use client::assets::bmt::material::{SroMaterial, JMXVBMT};
-use client::assets::bsk::JMXVBSK;
-use client::assets::bsr::bsr::{parse_bsr, ParsedBsr};
-use client::util::buf_ext::BufExt;
+use sro_formats::ban::JMXVBAN;
+use sro_formats::bms::mesh::JMXVBMS;
+use sro_formats::bms::parse_bms;
+use sro_formats::bsk::JMXVBSK;
+use sro_formats::bsr::{parse_bsr, ParsedBsr};
+use sro_formats::buf_ext::BufExt;
 
 use crate::source::{normalize, Source};
 use crate::texture::ddj_to_png;

@@ -185,6 +185,7 @@ dispatcher.
 | `0x7024` | MovementAngleRequest | C→S | wired | the heading the client reports **while** turning; bare `u16`, no tail. 80 original-client frames in two sessions, all 2 bytes, 49 distinct values; each of the 24 `0x7021` turn frames there is followed 6-20 ms later by a `0x7024` with the same heading (22 of 24 within two units). Earlier "no builder, no capture" was xBot's `PacketBuilder.cs`, not the original |
 | `0x7158` | ClientSettingsSave | C→S | wired | the client's own settings sent back after GameReady, kind-discriminated: **0** = cleared quickslot (`u8 slot`; 81 original frames, every one `00 07`), **1** = quickslot binding (`u8 slot, u8 content_kind, u32 data` — the same triple as the `hotkeys` record in `0x3013`, echoed back; 29 original frames), **2** = the three auto-potion words + delay, carried **raw**: the one original frame (`02 11b2 4a01 4a00 05`) contradicts the documented bit packing on its own HP word, so nothing is decoded past the widths. Measured over every `0x7158.log` in the workspace (39 files): 118 frames, 112 independent, 118 of 118 c2s. Nothing answers it in any session |
 | `0x30D0` | EntitySpeedUpdate | S→C | wired |  |
+| `0x3200` | EntityHwanSpeedUpdate | S→C | wired | how long an entity's actions last, in percent; from OpenVSRO, no capture |
 | `0x30BF` | EntityStateUpdate | S→C | wired |  |
 | `0x3054` | EntityLevelUp | S→C | wired |  |
 | `0x300C` | NoticeUpdate | S→C | wired | unique spawned/killed; subtype 5 capture-verified, others kept raw |
@@ -201,6 +202,7 @@ dispatcher.
 | `0x3091` | EmoteUpdate | S→C | wired | another character's emote: `u32` entity id + the same code byte. One opcode, two bodies — the registry binds one type per direction. **No frame exists in any dump tree**; what is measured is that the original registers a handler for it (`@008A7950`, `NetProcessInObject.cpp`), so the field order is `[S]` |
 | `0x3056` | ReceiveExperience | S→C | wired |  |
 | `0x3057` | EntityBarsUpdate | S→C | wired |  |
+| `0x3058` | AilmentDamage | S→C | wired | `{u32 entity, u32 damage}`: what a burn took off, to the character that lit it |
 | `0x304E` | CharacterPointsUpdate | S→C | wired |  |
 | `0x303D` | CharacterStatsUpdate | S→C | wired |  |
 | `0x70A7` | HwanActionRequest | C→S | wired | jahwan/berserk activation; action byte [U] |

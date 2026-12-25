@@ -68,7 +68,12 @@ fn dealt(damage: &DamageContent) -> u32 {
 
 /// The blows of `mob` that a client is sent over `steps` steps: the step, whom
 /// they hit and how hard.
-fn blows(world: &mut World, session: SessionId, mob: u32, steps: u64) -> Vec<(u64, u32, u32)> {
+pub(super) fn blows(
+    world: &mut World,
+    session: SessionId,
+    mob: u32,
+    steps: u64,
+) -> Vec<(u64, u32, u32)> {
     let blow = |(step, packet)| match packet {
         Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
             source,
@@ -119,6 +124,18 @@ fn a_hurt_monster_strikes_back() {
         "{steps:?}"
     );
     assert!(hp < 239);
+}
+
+/// Under a frostbite its blows are two to four times their duration apart.
+#[test]
+fn a_frostbitten_monster_strikes_half_as_often() {
+    let (mut world, cast, mob) = beside(vec![hero()], "0");
+    world.monster_mut(mob).unwrap().pace = 0.5;
+    hurt(&mut world, cast[0], mob, 0);
+    let blows = blows(&mut world, cast[0].0, mob, 900);
+    let mut apart = blows.windows(2).map(|two| two[1].0 - two[0].0);
+    assert!(blows.len() >= 3, "{blows:?}");
+    assert!(apart.all(|gap| (144..=318).contains(&gap)), "{blows:?}");
 }
 
 /// A blow of a skill with a casting time comes without its hits (0xB070), which

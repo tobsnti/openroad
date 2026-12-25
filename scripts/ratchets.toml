@@ -38,7 +38,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/plugins/options_*.rs", "cl
 regex = '(?:const|static)\s+[A-Z_0-9]+:\s*\(f32,\s*f32,\s*f32,\s*f32\)'
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 619
+grenze = 618
 ziel = 0
 herkunft = "A3 §3 (628); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "const RECT: (f32, f32, f32, f32) = (1.0, 2.0, 3.0, 4.0);" }
@@ -62,7 +62,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/plugins/options_*.rs", "cl
 regex = 'abs_node\('
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 373
+grenze = 371
 ziel = 0
 herkunft = "A3 §3 (380); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "abs_node(1.0, 2.0, 3.0, 4.0)," }
@@ -214,3 +214,18 @@ grenze = 4
 ziel = 0
 herkunft = "A3 §3 (D2: free_pvp, quest_mini, arena/scoreboard, alchemy/enchant); KONZEPT/06 6.2.10"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn rows(descriptor: &JMXV2DT) {}" }
+
+# Packet tests with fixed bytes that do not name where the bytes come from
+# (ADR-0017 no. 5): a `Witness:` line in the test's doc comment, form as in
+# packets/src/agent/guild.rs. Counted per test; existing tests are not marked in bulk.
+[[ratsche]]
+name = "bytes_ohne_zeuge"
+gruppe = "draht"
+glob = "packets/src/**/*.rs"
+regex = '(?:&|vec!)\[\s*(?:0x[0-9A-Fa-f]+|\d+|b\x27(?:[^\x27\\]|\\.)+\x27)(?:u8)?\s*[,\]]|\[\s*(?:0x[0-9A-Fa-f]+|\d+|b\x27(?:[^\x27\\]|\\.)+\x27)(?:u8)?\s*,\s*(?:0x[0-9A-Fa-f]+|\d+|b\x27(?:[^\x27\\]|\\.)+\x27)|b\x22[^\x22]*\\x|\(\x22(?:[0-9a-fA-F]{2} ?){2,}\x22\)'
+je_test = true
+marke = "Witness:"
+grenze = 366
+ziel = 0
+herkunft = "ADR-0017 Nr. 5; PLAN M1.17 (Zeugenart-Ratsche); 366 von 509 Tests am Stand c4e27b48"
+pflanze = { datei = "packets/src/x.rs", zeile = "#[test]\nfn reads() { decode(&[1, 2]); }" }

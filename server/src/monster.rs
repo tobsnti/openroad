@@ -34,6 +34,11 @@ pub struct Monster {
     pub tactics: Tactics,
     /// Whether it runs where it goes, as it does in a fight.
     pub running: bool,
+    /// How fast it goes and acts: 1, or less under a frostbite.
+    pub pace: f32,
+    /// The step until which it is frozen or thaws: it neither goes, strikes nor
+    /// recovers.
+    pub still_until: u64,
     /// The step until which it is new: it neither goes nor attacks of itself.
     pub new_until: u64,
     /// The step until which it rests, if it is calm.
@@ -50,6 +55,12 @@ impl Monster {
             Some((_, sum)) => *sum += damage,
             None => self.hurt_by.push((uid, damage)),
         }
+    }
+
+    /// How fast it goes now, walking and running.
+    pub(crate) fn speeds(&self) -> (f32, f32) {
+        let speeds = [self.data.walk_speed, self.data.run_speed];
+        speeds.map(|speed| speed * self.pace).into()
     }
 }
 
@@ -78,8 +89,10 @@ const OPTIONS: [u8; 1] = [0x05];
 /// time), Hwan speed 100, no buffs, no name, and interaction flag 2 with its
 /// option. Standing, it faces its heading. On its way, it carries its
 /// destination, with movement type 0 and motion state 2 when it walks and 1 and
-/// 3 when it runs (438 of 438 and 18 of 18 in 0x3015).
+/// 3 when it runs (438 of 438 and 18 of 18 in 0x3015). Under a frostbite it
+/// goes at half its speeds, with Hwan speed 200 [F OpenVSRO, e404152d5].
 pub(crate) fn entity(uid: u32, monster: &Monster) -> SpawnedEntity {
+    let (walk_speed, run_speed) = monster.speeds();
     let motion_state = match monster.walk {
         None => 0,
         Some(_) if monster.running => MOTION_STATE_RUN,
@@ -109,9 +122,9 @@ pub(crate) fn entity(uid: u32, monster: &Monster) -> SpawnedEntity {
             unk: 0,
             motion_state,
             body_state: 0,
-            walk_speed: monster.data.walk_speed,
-            run_speed: monster.data.run_speed,
-            hwan_speed: 100.0,
+            walk_speed,
+            run_speed,
+            hwan_speed: 100.0 / monster.pace,
             buffs: Vec::new(),
         }),
         spawn_rarity: Some(monster.data.rarity),

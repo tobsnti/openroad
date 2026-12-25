@@ -20,6 +20,7 @@ use bytes::Bytes;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, MovementRequest};
 use packets::region::is_dungeon;
 use packets::Packet;
+use server::ground::Ground;
 use server::refdata::RefData;
 use server::store::{login, Character, MemoryStore, Position};
 use server::world::{Phase, SessionId, World};
@@ -306,13 +307,18 @@ fn the_step_of_the_whole_world_stays_within_its_budget() {
 
 /// The same characters among the monsters of the user's data
 /// (OPENROAD_TEXTDATA_DIR), five minutes after the start, when its nests are
-/// full. Up to six monsters are after each of them.
+/// full. Up to six monsters are after each of them. With the user's archive as
+/// well (SRO_PK2_PATH and its key) they walk on its ground.
 #[test]
 #[ignore = "needs the user's data: OPENROAD_TEXTDATA_DIR=<textdata> cargo test -p server --test step_budget -- --ignored"]
 fn the_step_among_the_users_monsters_stays_within_its_budget() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let textdata = std::env::var("OPENROAD_TEXTDATA_DIR").expect("OPENROAD_TEXTDATA_DIR");
-    let refdata = RefData::load(Path::new(&textdata)).expect("the textdata loads");
+    let mut refdata = RefData::load(Path::new(&textdata)).expect("the textdata loads");
+    if let Ok(folder) = std::env::var("SRO_PK2_PATH") {
+        let regions = refdata.nests.iter().map(|nest| nest.position.region);
+        refdata.ground = Ground::read(Path::new(&folder), regions).expect("the ground loads");
+    }
     let regions = refdata.nests.iter().map(|nest| nest.position.region);
     let regions: BTreeSet<u16> = regions.filter(|region| !is_dungeon(*region)).collect();
     let regions = regions.into_iter().collect();

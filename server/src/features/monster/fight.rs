@@ -15,10 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::TAU;
 
-use packets::agent::prelude::MovementPositionUpdate;
-use packets::Packet;
-
-use super::{characters_in, set_out};
+use super::{characters_in, detour, set_out, ASIDE};
 use crate::features::combat::api as combat;
 use crate::monster::rest;
 use crate::nest::Tactics;
@@ -274,7 +271,7 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     let Some(monster) = world.monster(uid) else {
         return true;
     };
-    let moving = monster.walk.is_some();
+    let (moving, pace) = (monster.walk.is_some(), monster.pace);
     let radii = monster.data.radius + combat::CHARACTER_RADIUS;
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let leash = leash(here, home, monster.tactics);
@@ -292,7 +289,7 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     let next = fight.next.or_else(|| choose(world, uid, gap - radii));
     let Some(skill) = next else {
         // A monster without an attack stands and takes it.
-        halt(world, uid);
+        world.halt_monster(uid);
         return true;
     };
     let reach = skill.reach + radii;
@@ -305,9 +302,9 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     };
     // On its way to its place, it goes on to it, unless the target walks.
     if gap.trunc() <= reach && (walks || !moving) {
-        halt(world, uid);
+        world.halt_monster(uid);
         combat::strike(world, uid, fight.target.uid, skill);
-        let lasts = steps(skill.cast.lasts_ms());
+        let lasts = (steps(skill.cast.lasts_ms()) as f32 / pace) as u64;
         fight.busy_until = now + lasts + world.chance().u64(0..=lasts);
         fight.next = None;
     } else {
@@ -372,48 +369,33 @@ fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkill> {
 
 /// Monster `uid` runs to `to`, its place or, behind a target that walks, as far
 /// in that direction as the target is away. On its way there it goes on as it
-/// goes, unless it is nearly there or `to` lies elsewhere by now.
+/// goes, unless it is nearly there or `to` lies elsewhere by now. If a wall is
+/// in the way it goes aside ([`detour`]), in one go unless the way gets free.
 fn run(world: &mut World, uid: u32, to: Point) {
+    let next = detour(world, uid, to);
     let monster = world.monster(uid).expect("a monster that fights is there");
     let here = in_world(monster.position);
     if let Some(walk) = monster.walk {
         let left = span(here, walk.to);
         let ways = (walk.to.x - here.x) * (to.x - here.x) + (walk.to.z - here.z) * (to.z - here.z);
         let straight = ways >= TURNED * left * span(here, to);
-        if span(walk.to, to) < 1.0 || left > NEARLY_THERE && straight {
+        let goes_on = if next == to {
+            left > NEARLY_THERE && straight
+        } else {
+            left <= ASIDE
+        };
+        if span(walk.to, next) < 1.0 || goes_on {
             return;
         }
     }
-    set_out(world, uid, to, true);
-}
-
-/// Monster `uid` stops where it is. If it was on its way, whoever sees it is
-/// told where that is (0xB023), right before its blow (14 of 14)
-/// [V capture, peer vSRO].
-fn halt(world: &mut World, uid: u32) {
-    let walking = world.monster_mut(uid).filter(|m| m.walk.is_some());
-    let Some(monster) = walking else {
-        return;
-    };
-    monster.walk = None;
-    let at = monster.position;
-    let stopped = MovementPositionUpdate {
-        unique_id: uid,
-        region: at.region,
-        x: at.x,
-        y: at.y,
-        z: at.z,
-        heading: at.heading,
-    };
-    let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::MovementPositionUpdate(stopped));
+    set_out(world, uid, next, true);
 }
 
 /// Monster `uid` fights no more and stands for a while. Its HP stay as they
 /// are, and so does who hurt it.
 fn let_go(world: &mut World, uid: u32) {
     world.state_mut::<Fights>().set(uid, None);
-    halt(world, uid);
+    world.halt_monster(uid);
     let until = world.steps() + rest(world.chance());
     if let Some(monster) = world.monster_mut(uid) {
         monster.rest_until = until;

@@ -507,7 +507,12 @@ mod tests {
             ..AttackSkill::default()
         };
         let adds = (40.0, 66.0);
-        let imbue = imbued(&spear, Imbue { percent: 100, adds });
+        let imbue = Imbue {
+            skill: 1375,
+            percent: 100,
+            adds,
+        };
+        let imbue = imbued(&spear, imbue);
         for g in &IMBUED {
             let mut rng = Rng::with_seed(7);
             let all = [0.0, 0.999].into_iter().flat_map(|fraction| {
@@ -736,8 +741,12 @@ mod tests {
             magical: true,
             ..physical
         };
-        let adds = (16.0, 26.0);
-        let imbue = imbued(&magical, Imbue { percent: 100, adds });
+        let imbue = Imbue {
+            skill: 124,
+            percent: 100,
+            adds: (16.0, 26.0),
+        };
+        let imbue = imbued(&magical, imbue);
         let bonus = |skill| hitter(&c, &buff, false, &skill, &refdata).bonus;
         assert_eq!([physical, magical, imbue].map(bonus), [8.0, 7.0, 0.0]);
     }

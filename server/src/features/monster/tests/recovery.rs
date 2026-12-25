@@ -11,8 +11,9 @@ use crate::world::World;
 
 /// Hero leaves a Mangnyang 40 of its 54 HP at most, and his death ends its
 /// fight, in which it would not walk away. It regains 3 HP every 120 steps until
-/// it is whole, but misses the two beats while it walks. Hero, who has it
-/// selected, is told each time (0x3057), and Bystander is not.
+/// it is whole, but misses the two beats while it walks and two while it is
+/// frozen. Hero, who has it selected, is told each time (0x3057), and Bystander
+/// is not.
 #[test]
 fn a_hurt_monster_regains_hp_every_4_seconds_when_it_stands() {
     let mut refdata = arena(MANGNYANG);
@@ -50,11 +51,15 @@ fn a_hurt_monster_regains_hp_every_4_seconds_when_it_stands() {
             // 270 steps.
             assert!(world.walk_monster(mob, to, 5.0));
         }
+        if told.len() == 4 && told[3].0 == step {
+            let thawed = world.steps() + 270;
+            world.monster_mut(mob).unwrap().still_until = thawed;
+        }
     }
     let (at, bars): (Vec<u64>, Vec<_>) = told.into_iter().unzip();
     let gaps: Vec<u64> = at.windows(2).map(|two| two[1] - two[0]).collect();
-    assert_eq!(gaps[..3], [120, 360, 120]);
-    assert!(gaps[3..].iter().all(|gap| *gap == 120), "{gaps:?}");
+    assert_eq!(gaps[..4], [120, 360, 120, 360]);
+    assert!(gaps[4..].iter().all(|gap| *gap == 120), "{gaps:?}");
     let regained = (left..54).step_by(3).map(|hp| (hp + 3).min(54));
     let told = regained.map(|hp| {
         let rest = [&[0x10, 0, 5][..], &hp.to_le_bytes(), &[0; 4]].concat();

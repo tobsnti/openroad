@@ -27,9 +27,9 @@ const RECOVERY_STEPS: u64 = 4 * STEPS_PER_SECOND;
 #[derive(Default)]
 struct Hurt(BTreeSet<u32>);
 
-/// The hurt monsters whose beat this step is regain HP, if they stand. In the
-/// original the beat counts from when a monster came up; here its uid spreads
-/// the beats, so that they do not all fall on one step.
+/// The hurt monsters whose beat this step is regain HP, if they stand and are
+/// not frozen. In the original the beat counts from when a monster came up; here
+/// its uid spreads the beats, so that they do not all fall on one step.
 fn recover(world: &mut World) {
     let now = world.steps();
     let hurt = world.state::<Hurt>().0.iter().copied();
@@ -40,7 +40,8 @@ fn recover(world: &mut World) {
             continue;
         };
         let data = monster.data;
-        if monster.walk.is_some() || data.regeneration == 0 {
+        let stands = monster.walk.is_none() && monster.still_until <= now;
+        if !stands || data.regeneration == 0 {
             continue;
         }
         monster.hp = (monster.hp + data.regeneration).min(data.max_hp);

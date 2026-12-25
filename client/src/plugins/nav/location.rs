@@ -20,6 +20,8 @@
 
 use bevy::prelude::*;
 
+use sro_nav::Location;
+
 /// The nav surface a mover is currently on. Attached to anything that walks.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NavLocation {
@@ -51,6 +53,26 @@ impl NavLocation {
 
     pub fn is_resolved(&self) -> bool {
         !matches!(self, NavLocation::Unresolved)
+    }
+}
+
+impl From<NavLocation> for Location<Entity> {
+    fn from(location: NavLocation) -> Self {
+        match location {
+            NavLocation::Unresolved => Location::Unresolved,
+            NavLocation::Terrain => Location::Terrain,
+            NavLocation::OnObject { object } => Location::OnObject { object },
+        }
+    }
+}
+
+impl From<Location<Entity>> for NavLocation {
+    fn from(location: Location<Entity>) -> Self {
+        match location {
+            Location::Unresolved => NavLocation::Unresolved,
+            Location::Terrain => NavLocation::Terrain,
+            Location::OnObject { object } => NavLocation::OnObject { object },
+        }
     }
 }
 

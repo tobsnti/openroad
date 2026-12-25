@@ -314,6 +314,7 @@ packets! {
     // quickslot bar and auto-potion. Kind-discriminated; kind 2 stays raw.
     0x7158 => ClientSettingsSave { c2s, rate: Action },
     0x30D0 => EntitySpeedUpdate { s2c },
+    0x3200 => EntityHwanSpeedUpdate { s2c },
     0x30BF => EntityStateUpdate { s2c },
     0x3054 => EntityLevelUp { s2c },
 
@@ -352,6 +353,7 @@ packets! {
     // Vitals / points / stats (player mini-info HUD).
     0x3056 => ReceiveExperience { s2c },
     0x3057 => EntityBarsUpdate { s2c },
+    0x3058 => AilmentDamage { s2c },
     0x304E => CharacterPointsUpdate { s2c },
     0x303D => CharacterStatsUpdate { s2c },
 

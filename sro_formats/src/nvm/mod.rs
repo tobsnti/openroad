@@ -146,7 +146,9 @@ pub enum NvmParseError {
 /// blocks. Stored x-fast, z-slow, matching the height map's convention.
 const PLANE_CELLS_PER_SIDE: usize = 6;
 /// World-space side length of one plane cell (a sixth of the region).
-const PLANE_CELL_SIZE: f32 = 1920.0 / PLANE_CELLS_PER_SIDE as f32;
+const PLANE_CELL_SIZE: f32 = REGION_SIZE / PLANE_CELLS_PER_SIDE as f32;
+/// Side of a region, on both axes.
+pub const REGION_SIZE: f32 = 1920.0;
 
 impl JMXVNVM {
     /// Every terrain edge as (flag, region-local line), global edges first —

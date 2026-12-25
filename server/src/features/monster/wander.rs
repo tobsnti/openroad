@@ -13,7 +13,7 @@ use std::ops::RangeInclusive;
 
 use packets::region::is_dungeon;
 
-use super::set_out;
+use super::{detour, set_out};
 use crate::monster::rest;
 use crate::tick::STEPS_PER_SECOND;
 use crate::walk::{in_world, short_of, span, Point};
@@ -29,6 +29,10 @@ const LENGTH: RangeInclusive<f32> = 46.0..=124.0;
 /// How far a step turns from where the monster faces, to either side, in parts
 /// of a full circle: 45 to 135 degrees.
 const TURN: RangeInclusive<f32> = 0.125..=0.375;
+
+/// How far ahead a step looks for a wall. If there is one, it goes the other
+/// way.
+const AHEAD: f32 = 30.0;
 
 /// After this time the next rest begins, even if the step is not at its end:
 /// the monster goes on to it.
@@ -52,21 +56,36 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         return;
     }
     let (here, home) = (in_world(monster.position), in_world(monster.home));
-    let (facing, radius) = (monster.position.heading, monster.tactics.home_radius);
-    let mut lasts = 0;
+    let (at, radius) = (monster.position, monster.tactics.home_radius);
+    let (mut lasts, mut arrives) = (0, true);
     if span(here, home) > radius {
         let ends = radius * draw(HOME, world.chance());
-        lasts = set_out(world, uid, short_of(here, home, ends), true);
+        let to = short_of(here, home, ends);
+        let next = detour(world, uid, to);
+        (lasts, arrives) = (set_out(world, uid, next, true), next == to);
     } else if rests {
         return;
     } else if world.chance().u8(0..100) < WALKS {
-        let to = step(here, facing, world.chance());
+        let to = step(here, at.heading, world.chance());
+        let ahead = short_of(here, to, span(here, to) - AHEAD);
+        let shut = world.refdata().ground.way(at, ahead).is_err();
+        let to = if shut { opposite(here, to) } else { to };
         let most = world.chance().u64(STEP_STEPS);
         lasts = set_out(world, uid, to, false).min(most);
     }
-    let rest = rest(world.chance());
+    // From aside of a wall it runs on home at once.
+    let rest = if arrives { rest(world.chance()) } else { 0 };
     if let Some(monster) = world.monster_mut(uid) {
         monster.rest_until = now + lasts + rest;
+    }
+}
+
+/// As far from `here` as `to`, on the other side.
+fn opposite(here: Point, to: Point) -> Point {
+    Point {
+        x: 2.0 * here.x - to.x,
+        z: 2.0 * here.z - to.z,
+        ..to
     }
 }
 

@@ -85,15 +85,16 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
     }
 }
 
-/// Each step: the hits that are due land, unless the monster has died, the
-/// character cannot be attacked any more, or it got on or off a mount since.
+/// Each step: the hits that are due land, unless the monster has died or froze,
+/// the character cannot be attacked any more, or it got on or off a mount since.
 fn step(world: &mut World) {
     let now = world.steps();
     let due = world.state_mut::<Blows>().landing.remove(&now);
     for blow in due.unwrap_or_default() {
-        let alive = world.monster(blow.by).is_some_and(|m| m.hp > 0);
+        let by = world.monster(blow.by);
+        let strikes = by.is_some_and(|m| m.hp > 0 && m.still_until <= now);
         let there = world.mover(blow.target) == blow.takes;
-        if !alive || !there || !death::attackable(world, blow.target) {
+        if !strikes || !there || !death::attackable(world, blow.target) {
             continue;
         }
         let (kind, dealt, counted) = hits(world, &blow);

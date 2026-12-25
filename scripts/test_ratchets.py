@@ -162,5 +162,28 @@ class TestParse(unittest.TestCase):
                 ratchets.load(path)
 
 
+class TestJeTest(unittest.TestCase):
+    """`je_test`: one count per test with fixed bytes and no witness line."""
+
+    RATCHET = {
+        "name": "bytes", "glob": "src/*.rs", "regex": r"&\[\d", "je_test": True,
+        "marke": "Witness:", "grenze": 1, "ziel": 0, "herkunft": "test", "pflanze": {},
+    }
+    UNMARKED = "/// Reads the body.\n#[test]\nfn a() {\n    read(&[1, 2]);\n}\n"
+    MARKED = "/// Witness: capture, `x.log`.\n#[test]\nfn b() {\n    read(&[3]);\n}\n"
+    NO_BYTES = "#[test]\nfn c() {\n    read(&body());\n}\n"
+
+    def hits(self, text: str) -> list:
+        with tempfile.TemporaryDirectory() as tmp:
+            files = tree(Path(tmp), {"src/a.rs": text})
+            return ratchets.count(Path(tmp), self.RATCHET, files)
+
+    def test_a_byte_test_without_witness_counts_once_at_its_test_line(self):
+        self.assertEqual(self.hits(self.MARKED + self.UNMARKED + self.NO_BYTES), [("src/a.rs", 7)])
+
+    def test_a_witness_line_in_the_doc_comment_takes_the_test_out(self):
+        self.assertEqual(self.hits(self.MARKED), [])
+
+
 if __name__ == "__main__":
     unittest.main()
