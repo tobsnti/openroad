@@ -207,6 +207,8 @@ pub struct AttackSkill {
     pub reach: f32,
     /// The weight a monster chooses it with among its attacks.
     pub weight: u32,
+    /// Whether it is cast at a target. One that is not hits around its caster.
+    pub targeted: bool,
     /// Where it hits others than its target.
     pub area: Option<Area>,
 }
@@ -218,8 +220,8 @@ pub struct Area {
     /// How far the circle reaches past the bodies, or the line to each side, in
     /// world units.
     pub radius: f32,
-    /// How many it takes in at most.
-    pub others: usize,
+    /// How many the attack hits at most, its target among them.
+    pub most: usize,
     /// What each of them takes of the damage of the one before, in percent.
     pub share: u32,
 }
@@ -609,14 +611,16 @@ impl RefData {
     /// does [V original server]. The original adds the attack's own 'ru', and
     /// through 'CBRA' a passive's bonus, to either [V original server]; only
     /// bow skills name them in the user's skilldata [S], so neither is added
-    /// yet.
+    /// yet. A trap (`'trap'`, 25 rows) lies in wait instead of hitting, which
+    /// is not read yet.
     pub fn attack_skill(
         &self,
         id: u32,
         weapon: Option<u32>,
         boosts: &Boosts,
     ) -> Option<AttackSkill> {
-        let row = self.skill(id).filter(|row| row.activity() == 2)?;
+        let hits = |row: &&SkillDataRow| row.activity() == 2 && row.param("trap").is_none();
+        let row = self.skill(id).filter(hits)?;
         let reach = row.action_range().unwrap_or(self.reach(weapon, boosts));
         attack(i32::try_from(id).ok()?, row, reach)
     }
@@ -929,6 +933,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
         weight: row.ai_attack_chance(),
+        targeted: row.target_required(),
         area: area(row),
     })
 }
@@ -949,10 +954,11 @@ fn area(row: &SkillDataRow) -> Option<Area> {
         _ => return None,
     };
     let most = usize::try_from(most).ok()?;
+    let most = if most == 0 { usize::MAX } else { most };
     Some(Area {
         shape,
         radius: radius as f32,
-        others: most.checked_sub(1).unwrap_or(usize::MAX),
+        most,
         share: u32::try_from(100 - less).ok()?,
     })
 }
@@ -1143,7 +1149,7 @@ mod tests {
             (18, "33554432"),
             (34, "257"),
         ];
-        let cast = [(50, "2"), (51, "3"), (53, "19")];
+        let cast = [(22, "1"), (50, "2"), (51, "3"), (53, "19")];
         let params = [
             "6386804",
             "5",
@@ -1177,6 +1183,7 @@ mod tests {
             imbued: 143,
             masteries: Some((257, 0)),
             reach: 6.0,
+            targeted: true,
             ..AttackSkill::default()
         };
         assert_eq!(
