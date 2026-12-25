@@ -243,29 +243,6 @@ impl From<&Value> for Option<PathBuf> {
     }
 }
 
-/// The file's bytes as text, whatever the encoding.
-///
-/// The resinfo layouts are single-byte text, but not guaranteed UTF-8: a
-/// stray CP949 (Korean) byte in a value or comment made the old line reader
-/// stop at that line and silently drop the rest of the file. The keys and
-/// values a layout needs are ASCII, so a lossy decode keeps everything that
-/// matters. A UTF-16LE file (BOM `FF FE`, the encoding of the textdata
-/// tables in the same archive) and a UTF-8 BOM are accepted too, so a
-/// re-saved file still loads.
-pub fn decode_text(bytes: &[u8]) -> String {
-    if let Some(body) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-        let units: Vec<u16> = body
-            .as_chunks()
-            .0
-            .iter()
-            .map(|pair| u16::from_le_bytes(*pair))
-            .collect();
-        return String::from_utf16_lossy(&units);
-    }
-    let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-    String::from_utf8_lossy(body).into_owned()
-}
-
 /// Parse a resinfo body **by key name**, never by line offset.
 ///
 /// Idea: the file is a tiny brace grammar — `Section = Name,"…","…"`, then
@@ -413,6 +390,8 @@ impl InterfaceText {
 
 #[cfg(test)]
 mod test {
+    use sro_textdata::decode_textdata;
+
     use super::*;
     use crate::preprocess::{preprocess, Defines};
 
@@ -430,21 +409,22 @@ mod test {
         assert_eq!(sections.len(), 1);
     }
 
-    /// A non-UTF-8 byte mid-file no longer ends the file there, and the two
-    /// BOM'd encodings decode to the same text.
+    /// The resinfo layouts are single-byte text with stray CP949 (Korean)
+    /// bytes, which once stopped the line reader and dropped the rest of the
+    /// file; the shared decoder reads them, and the two BOM'd encodings.
     #[test]
     fn decode_text_survives_cp949_bytes_and_boms() {
         let mut ansi = b"Interface Text\n// \xB0\xA1 comment\nSection = Create".to_vec();
-        assert!(decode_text(&ansi).ends_with("Section = Create"));
+        assert!(decode_textdata(&ansi).ends_with("Section = Create"));
         ansi.splice(0..0, [0xEF, 0xBB, 0xBF]);
-        assert!(decode_text(&ansi).starts_with("Interface Text\n"));
+        assert!(decode_textdata(&ansi).starts_with("Interface Text\n"));
         let mut utf16 = vec![0xFF, 0xFE];
         utf16.extend(
             "Interface Text\r\n"
                 .encode_utf16()
                 .flat_map(u16::to_le_bytes),
         );
-        assert_eq!(decode_text(&utf16), "Interface Text\r\n");
+        assert_eq!(decode_textdata(&utf16), "Interface Text\r\n");
     }
 
     /// The whole point of #477: a block whose key-set contains `CommandID`
@@ -573,7 +553,7 @@ mod test {
         use std::collections::HashSet;
         use std::path::PathBuf;
         let media = PathBuf::from(std::env::var("SRO_MEDIA_DIR").expect("SRO_MEDIA_DIR"));
-        let read = |path: &std::path::Path| decode_text(&std::fs::read(path).unwrap());
+        let read = |path: &std::path::Path| decode_textdata(&std::fs::read(path).unwrap());
         let defines = Defines::parse(&read(&media.join(DEFINE_FILE)));
         let (mut files, mut blocks, mut duplicates) = (0, 0, Vec::new());
         for entry in std::fs::read_dir(media.join("resinfo")).unwrap() {

@@ -8,11 +8,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+use sro_textdata::decode_textdata;
 use thiserror::Error;
 use tracing::warn;
 
 use crate::preprocess::{preprocess, Defines, PreprocessError};
-use crate::resinfo::{decode_text, Element, InterfaceText, Section, Value};
+use crate::resinfo::{Element, InterfaceText, Section, Value};
 use crate::twodt::{Jmxv2dtEntry, JMXV2DT};
 
 /// A rect in design-space pixels: position and size.
@@ -138,7 +139,7 @@ const NAMED_KEYS: [&str; 15] = [
 /// Read a resinfo file: decode, `#ifdef` pass with the symbols of
 /// `config/define.txt`, key parser, tree.
 pub fn read_resinfo(file: &str, bytes: &[u8], defs: &Defines) -> Result<LayoutDoc, LayoutError> {
-    let text = decode_text(bytes);
+    let text = decode_textdata(bytes);
     if text.lines().next().map(str::trim) != Some("Interface Text") {
         return Err(LayoutError::NotLayout);
     }

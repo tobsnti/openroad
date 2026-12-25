@@ -10,9 +10,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use sro_textdata::decode_textdata;
+
 use crate::preprocess::Defines;
 use crate::register::{read_class_layouts, Register};
-use crate::resinfo::{decode_text, DEFINE_FILE};
+use crate::resinfo::DEFINE_FILE;
 use crate::tree::{read_2dt, read_resinfo, LayoutDoc, LayoutError, LayoutNode};
 
 const TABLE: &str = include_str!("../../assets/ui/class_layouts.tsv");
@@ -49,7 +51,7 @@ fn files_in(dir: &Path) -> HashMap<String, PathBuf> {
 
 fn walk(media: &Path) -> Report {
     let mut report = Report::default();
-    let defs = Defines::parse(&decode_text(
+    let defs = Defines::parse(&decode_textdata(
         &std::fs::read(media.join(DEFINE_FILE)).unwrap(),
     ));
 
