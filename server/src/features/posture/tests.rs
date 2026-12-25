@@ -124,8 +124,8 @@ fn who_goes_stops_to_sit() {
 fn who_sits_down_gives_up_its_attack() {
     let far = "1933\t25000\t1169.0\t0.0\t1419.0\r\n";
     let ways = [
-        (far, [0xB074, 0xB023, 0x30BF]),
-        (MANGNYANG, [0xB074, 0xB074, 0x30BF]),
+        (far, vec![0xB074, 0xB023, 0x30BF]),
+        (MANGNYANG, vec![0xB074, 0x30BF]),
     ];
     for (place, told) in ways {
         let hero = character("Hero", 969.0, 1419.0);

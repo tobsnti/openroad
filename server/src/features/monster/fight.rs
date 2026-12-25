@@ -313,7 +313,7 @@ pub(super) fn decide(world: &mut World, uid: u32) -> bool {
     if gap.trunc() <= reach && (walks || !moving) {
         halt(world, uid);
         combat::strike(world, uid, fight.target.uid, skill);
-        let lasts = steps(skill.casting_ms + skill.duration_ms);
+        let lasts = steps(skill.cast.lasts_ms());
         fight.busy_until = now + lasts + world.chance().u64(0..=lasts);
         fight.next = None;
     } else {
