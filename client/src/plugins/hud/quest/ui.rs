@@ -471,7 +471,7 @@ mod test {
             reward: Some(QuestRewardValue {
                 gold: 1,
                 exp: 2,
-                skill_exp: 0,
+                ..default()
             }),
         };
         let lines = detail_lines(&full, &strings).into_iter();

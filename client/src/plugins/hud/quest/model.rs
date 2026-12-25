@@ -411,7 +411,7 @@ mod test {
         let reward = QuestRewardValue {
             gold: 50,
             exp: 300,
-            skill_exp: 0,
+            ..default()
         };
         let table = table();
         let speech = speech();

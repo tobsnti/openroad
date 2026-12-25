@@ -21,9 +21,10 @@ pub const QUEST_FILES: [&str; 6] = [
     "textdata_object.txt",
 ];
 
-/// The quests that are given. Each asks for kills, pays in gold and experience, can
-/// be done once and follows no other: the user's files say so of every one.
-const GIVEN: [&str; 22] = [
+/// The quests that are given. Each asks for kills, pays in gold, experience and
+/// skill points, can be done once and follows no other: the user's files say so of
+/// every one.
+const GIVEN: [&str; 25] = [
     "QNO_CH_SOLDIER_EA1_1",
     "QNO_EU_CONS_5",
     "QNO_WC_HORSE_3",
@@ -46,6 +47,9 @@ const GIVEN: [&str; 22] = [
     "QNO_KT_PLUS_034",
     "QNO_KT_PLUS_037",
     "QNO_KT_PLUS_040",
+    "QNO_SD_NO_003",
+    "QNO_SD_NO_049",
+    "QNO_SD_NO_054",
 ];
 
 /// The quests whose text does not call the NPC by its name, with that NPC:
@@ -55,7 +59,7 @@ const GIVERS: [(&str, &str); 2] = [
     ("QNO_WC_HORSE_3", "NPC_WC_HORSE"),
 ];
 
-/// A quest that asks for kills and gives gold and experience.
+/// A quest that asks for kills and gives gold, experience and skill points.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quest {
     pub id: u32,
@@ -69,6 +73,7 @@ pub struct Quest {
     pub gold: u64,
     pub exp: u32,
     pub skill_exp: u32,
+    pub skill_points: u32,
 }
 
 /// A line of a quest: `count` kills of any of `monsters`.
@@ -152,6 +157,7 @@ impl Tables<'_> {
             gold: reward.gold,
             exp: exp(reward.exp)?,
             skill_exp: exp(reward.skill_exp)?,
+            skill_points: reward.skill_points,
         })
     }
 
@@ -311,6 +317,13 @@ pub(crate) mod tests {
         refdata(tables()).unwrap()
     }
 
+    /// The same with skill points for the weasels.
+    pub(crate) fn given_for_points(points: u32) -> RefData {
+        let mut tables = tables();
+        tables[2] = tables[2].replace("2752\t0\t0", &format!("2752\t0\t{points}"));
+        refdata(tables).unwrap()
+    }
+
     /// The quests of `tables`, over the monsters and NPCs that they name. The
     /// wolf of an event has the name of the ordinary one.
     fn refdata(tables: [String; 6]) -> Result<RefData, String> {
@@ -358,6 +371,7 @@ pub(crate) mod tests {
                 gold: 1000,
                 exp: 2752,
                 skill_exp: 0,
+                skill_points: 0,
             },
             Quest {
                 id: 154,
@@ -368,6 +382,7 @@ pub(crate) mod tests {
                 gold: 950,
                 exp: 4160,
                 skill_exp: 1500,
+                skill_points: 0,
             },
         ]
     }

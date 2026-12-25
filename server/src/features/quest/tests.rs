@@ -12,9 +12,9 @@ use packets::Packet;
 
 use super::journal::Journals;
 use crate::features::testing::{
-    character, frames, loading, npc, on_store, own_record, send, shard, steps, wire,
+    character, enter, frames, loading, npc, on_store, own_record, send, shard, steps, wire,
 };
-use crate::quests::tests::given;
+use crate::quests::tests::{given, given_for_points};
 use crate::refdata::RefData;
 use crate::store::{AccountId, Character};
 use crate::world::{SessionId, World};
@@ -27,7 +27,10 @@ const HUNTRESS: u32 = 7500;
 
 /// The quests that are given, with the two that give them by the hero.
 fn refdata() -> RefData {
-    let mut refdata = given();
+    with_givers(given())
+}
+
+fn with_givers(mut refdata: RefData) -> RefData {
     for model in [SOLDIER, HUNTRESS] {
         let row = format!("{model}\t25000\t350.0\t0.0\t1400.0");
         refdata.add_npcs(&row).unwrap();
@@ -314,6 +317,25 @@ fn a_quest_that_is_done_is_paid_once() {
     let record = own_record(&world, &sent);
     assert_eq!(record.completed_quests, Some(vec![5]));
     assert_eq!(record.active_quests, Some(vec![]));
+}
+
+/// They come after the gold, and the client is to show them.
+#[test]
+fn a_quest_can_give_skill_points() {
+    let (mut world, s, _) = after(14);
+    world.disconnect(s);
+    let refdata = with_givers(given_for_points(1600));
+    let mut world = on_store(world.take_store(), refdata, |_| {});
+    let (s, uid) = enter(&mut world, "Hero");
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    let paid = claim(&mut world, s, 5, vec![]);
+    let points = CharacterPointsUpdate::Sp {
+        amount: 1600,
+        display: 1,
+    };
+    assert_eq!(paid[2], wire(points));
+    assert_eq!(world.player(uid).unwrap().character.skill_points, 1600);
 }
 
 /// Neither before the quest is done, nor from another NPC, nor for a quest that

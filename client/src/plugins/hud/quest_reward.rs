@@ -20,8 +20,8 @@
 //! at 14 rows in this corpus, which is why nothing here scrolls.
 //!
 //! Above the slots the NPC says its last word on the quest, and below that stand
-//! the four `CNIFGoldSlot` rows: experience, gold and skill experience, whatever
-//! of it there is [F OpenVSRO, e404152d5].
+//! the four `CNIFGoldSlot` rows: experience, gold, skill experience and skill
+//! points, whatever of it there is [F OpenVSRO, e404152d5].
 //!
 //! The server opens the window (0x3514). Only a quest that lets the player choose
 //! goes on to the confirm step, `corfim.2dt`, a separate root.
@@ -106,13 +106,14 @@ pub struct QuestRewardState {
 }
 
 /// What a quest pays, in the order of the original: the key of each name, its
-/// English and the amount. The original has rows for skill points and AP too,
-/// which no quest of our server gives [F OpenVSRO, e404152d5].
+/// English and the amount. The original has a row for AP too, which no quest of
+/// our server gives [F OpenVSRO, e404152d5].
 pub fn pay(value: QuestRewardValue) -> Vec<(&'static str, &'static str, u64)> {
     let mut rows = vec![
         ("UIIT_STT_QUESTREWARD_EXP", "EXP", value.exp),
         ("UIIT_STT_QUESTREWARD_GOLD", "Gold", value.gold),
         ("UIIT_STT_QUESTREWARD_SPEXP", "SP EXP", value.skill_exp),
+        ("UIIT_STT_QUESTREWARD_SP", "SP", value.skill_points.into()),
     ];
     rows.retain(|(_, _, amount)| *amount > 0);
     rows
@@ -432,7 +433,7 @@ mod test {
         let value = QuestRewardValue {
             gold: 1000,
             exp: 2752,
-            skill_exp: 0,
+            ..default()
         };
         let rows = [
             ("UIIT_STT_QUESTREWARD_EXP", "EXP", 2752),

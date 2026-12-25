@@ -387,14 +387,21 @@ pub fn on_experience_gain(
     }
 }
 
-/// Apply 0x304E: the SP amount (the berserk variant feeds the mini info).
+/// Apply 0x304E: the SP amount (the berserk variant feeds the mini info). What came in is
+/// told when the server asks for it, as for the reward of a quest [F OpenVSRO, e404152d5].
 pub fn on_sp_update(
     mut reader: MessageReader<CharacterPointsUpdate>,
     mut progress: ResMut<PlayerProgress>,
+    tables: Res<Tables>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for msg in reader.read() {
-        if let CharacterPointsUpdate::Sp { amount, .. } = msg {
+        if let CharacterPointsUpdate::Sp { amount, display } = msg {
             debug!("underbar: skill points now {}", amount);
+            let gained = amount.saturating_sub(progress.skill_points);
+            if *display != 0 && gained > 0 {
+                log.tell(lines::skill_points_gained(gained, &tables.ui_strings));
+            }
             if progress.skill_points != *amount {
                 progress.skill_points = *amount;
             }
@@ -521,6 +528,7 @@ mod test {
     fn app_at_level_17(exp_offset: u64) -> App {
         let mut app = App::new();
         app.add_message::<ReceiveExperience>()
+            .add_message::<CharacterPointsUpdate>()
             .add_message::<ShowToast>()
             .init_resource::<PlayerVitals>()
             .init_resource::<SystemMessageLog>()
@@ -536,7 +544,7 @@ mod test {
                 }),
                 ..Default::default()
             })
-            .add_systems(Update, on_experience_gain);
+            .add_systems(Update, (on_experience_gain, on_sp_update));
         app
     }
 
@@ -607,6 +615,23 @@ mod test {
                 "[3235]Experience Points lost.",
             ]
         );
+    }
+
+    /// The points that experience made come without a word, the reward of a quest
+    /// with one.
+    #[test]
+    fn given_skill_points_are_told() {
+        let mut app = app_at_level_17(0);
+        for (amount, display) in [(3, 0), (1603, 1)] {
+            let points = CharacterPointsUpdate::Sp { amount, display };
+            app.world_mut().write_message(points);
+        }
+        app.update();
+
+        let log = app.world().resource::<SystemMessageLog>();
+        let told: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(told, ["[1600]skill point(s) gained."]);
+        assert_eq!(app.world().resource::<PlayerProgress>().skill_points, 1603);
     }
 
     /// A new level shows over the world, a lost one shows nothing.
