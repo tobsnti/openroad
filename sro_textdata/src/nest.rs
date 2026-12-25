@@ -130,7 +130,7 @@ mod test {
     /// The row `R` reads from a line whose every column holds its own number,
     /// but for `text`: a field read from the wrong column shows its number.
     fn numbered<R: Row>(text: Option<usize>) -> Table<R> {
-        let column = |at| match text {
+        let column = |at: usize| match text {
             Some(t) if t == at => "SKILL_X".to_owned(),
             _ => at.to_string(),
         };
