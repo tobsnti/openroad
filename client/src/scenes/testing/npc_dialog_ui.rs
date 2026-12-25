@@ -50,5 +50,6 @@ fn seed_mock_npc(
     *dialog = NpcDialogState::Open {
         npc,
         page: DialogPage::Options,
+        talks: true,
     };
 }

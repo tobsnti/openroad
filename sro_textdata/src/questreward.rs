@@ -58,7 +58,7 @@ pub struct QuestRewardItemRow {
 #[derive(Debug, Clone, Default)]
 pub struct QuestRewardModes(pub HashMap<u32, bool>);
 
-/// Per-quest gold/experience reward (columns 10 and 11).
+/// What a quest pays (columns 10 to 12).
 #[derive(Debug, Clone, Default)]
 pub struct QuestRewardValues(pub HashMap<u32, QuestRewardValue>);
 
@@ -66,6 +66,7 @@ pub struct QuestRewardValues(pub HashMap<u32, QuestRewardValue>);
 pub struct QuestRewardValue {
     pub gold: u64,
     pub exp: u64,
+    pub skill_exp: u64,
 }
 
 impl QuestRewardValues {
@@ -75,13 +76,14 @@ impl QuestRewardValues {
             let value = QuestRewardValue {
                 gold: row.gold,
                 exp: row.exp,
+                skill_exp: row.skill_exp,
             };
             (row.quest, value)
         });
         Ok(QuestRewardValues(values.collect()))
     }
 
-    /// Gold/exp for a quest, `None` for an id the table does not carry (ids
+    /// What a quest pays, `None` for an id the table does not carry (ids
     /// 220 and 399 have no row here either).
     pub fn get(&self, quest: u32) -> Option<QuestRewardValue> {
         self.0.get(&quest).copied()
@@ -157,19 +159,21 @@ mod test {
         assert!(!modes.choose_one(12345));
     }
 
-    /// The gold/exp columns, on the two rows §11.4 cross-checked against the
-    /// client's own reward text.
+    /// The columns of what a quest pays, on three rows that the client's own
+    /// reward text agrees with.
     #[test]
-    fn gold_and_exp_come_from_columns_ten_and_eleven() {
+    fn what_a_quest_pays_comes_from_columns_ten_to_twelve() {
         let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\t0\r\n\
                        11\tQNO_CH_GENARAL_SP_1\t1\t1\t0\t0\t0\t0\t0\t0\t0\t14500\t0\r\n\
+                       154\tQNO_EU_CONS_5\t1\t1\t0\t0\t0\t0\t0\t0\t950\t4160\t1500\r\n\
                        //comment";
         let values = QuestRewardValues::parse(content).unwrap();
         assert_eq!(
             values.get(3),
             Some(QuestRewardValue {
                 gold: 205,
-                exp: 270
+                exp: 270,
+                skill_exp: 0
             }),
             "\"Exp 270 / GOLD 205\" in the quest's own SN_PAYCON text"
         );
@@ -177,9 +181,15 @@ mod test {
             values.get(11),
             Some(QuestRewardValue {
                 gold: 0,
-                exp: 14500
+                exp: 14500,
+                skill_exp: 0
             }),
             "\"Experience 14500 / 50 Vigor recovery herbs\" — no gold"
+        );
+        assert_eq!(
+            values.get(154).unwrap().skill_exp,
+            1500,
+            "\"Skill Exp 1500\""
         );
         // an id the table has no row for stays absent instead of reading 0/0
         assert_eq!(values.get(220), None);

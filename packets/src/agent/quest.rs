@@ -273,12 +273,14 @@ pub struct TalkMenuAnswer {
 }
 
 /// 0x30EC — server → client: a notice of a quest, as the key of its text. At
-/// `SN_TALK_COMMON_END` the original client plays the sound of a finished quest
-/// too.
+/// [`QUEST_FINISHED`] the original client plays a sound too.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct QuestNotice {
     pub text: String,
 }
+
+/// The [`QuestNotice`] of a quest that is finished.
+pub const QUEST_FINISHED: &str = "SN_TALK_COMMON_END";
 
 /// 0x3514 — server → client: the NPC has the reward of a finished quest ready,
 /// and says `text`, the key of one. What the reward is the client knows from

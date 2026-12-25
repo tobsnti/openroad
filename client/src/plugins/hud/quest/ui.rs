@@ -24,10 +24,11 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::quest::model::{
-    quest_detail, quest_title, QuestJournal, QuestTab, QuestWindowState,
+    quest_detail, quest_title, ObjectiveLine, QuestJournal, QuestTab, QuestWindowState,
 };
+use crate::plugins::hud::quest_reward::pay;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::Tables;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// Content size whose shell is exactly the MainPopup rect: `outer_size` adds
 /// 24 across and 52 down, so `364 x 356` frames to `388 x 408`.
@@ -56,6 +57,8 @@ const BAR02: &str = "media://interface/ifcommon/com_bar02_left.ddj";
 const SELECTED_BORDER: Color = Color::srgb_u8(255, 226, 123);
 const SELECTED_ROW_BG: Color = Color::srgba(1.0, 0.89, 0.48, 0.18);
 const MUTED_TEXT: Color = Color::srgb(0.7, 0.7, 0.7);
+/// The original's colour of an objective that is done [F OpenVSRO, e404152d5].
+const DONE_TEXT: Color = Color::srgb_u8(255, 156, 104);
 
 #[derive(Component)]
 pub struct QuestWindowRoot;
@@ -337,7 +340,7 @@ pub fn refresh_quest_board(
                 Pickable::IGNORE,
             ))
             .with_children(|pane| {
-                for line in detail_lines(&detail) {
+                for line in detail_lines(&detail, &tables.ui_strings) {
                     pane.spawn(text(line.0, line.1));
                 }
             });
@@ -346,23 +349,36 @@ pub fn refresh_quest_board(
 }
 
 /// The detail pane's body as `(text, colour)` lines, in reading order.
-fn detail_lines(detail: &super::model::QuestDetail) -> Vec<(String, Color)> {
+fn detail_lines(
+    detail: &super::model::QuestDetail,
+    ui_strings: &ClientUiStrings,
+) -> Vec<(String, Color)> {
     let mut lines = Vec::new();
     if let Some(level) = detail.required_level {
         lines.push((format!("Required level: {level}"), MUTED_TEXT));
     }
     if !detail.objectives.is_empty() {
         lines.push(("Objectives".to_string(), SELECTED_BORDER));
-        for objective in &detail.objectives {
-            lines.push((format!("- {objective}"), Color::WHITE));
+        let done = ui_strings.get_or("UIIT_STT_QUEST_END", "Done");
+        for ObjectiveLine {
+            text,
+            done: is_done,
+        } in &detail.objectives
+        {
+            lines.push(match is_done {
+                true => (format!("- {text}: {done}"), DONE_TEXT),
+                false => (format!("- {text}"), Color::WHITE),
+            });
         }
     }
-    if let Some(reward) = detail.reward {
+    let paid = detail.reward.map(pay).unwrap_or_default();
+    if !paid.is_empty() {
         lines.push(("Reward".to_string(), SELECTED_BORDER));
-        lines.push((
-            format!("EXP {}   Gold {}", reward.exp, reward.gold),
-            Color::WHITE,
-        ));
+        let paid = paid.into_iter().map(|(key, fallback, amount)| {
+            let name = ui_strings.get_or(key, fallback);
+            format!("{name} {amount}")
+        });
+        lines.push((paid.collect::<Vec<_>>().join("   "), Color::WHITE));
     }
     if let Some(next) = &detail.follow_up {
         lines.push((format!("Next: {next}"), MUTED_TEXT));
@@ -436,26 +452,37 @@ mod test {
 
     #[test]
     fn detail_lines_skip_what_the_quest_does_not_have() {
+        let line = |text: &str, done| ObjectiveLine {
+            text: text.into(),
+            done,
+        };
         let bare = QuestDetail {
             title: "#220".into(),
             ..default()
         };
-        assert!(detail_lines(&bare).is_empty());
+        let strings = ClientUiStrings::default();
+        assert!(detail_lines(&bare, &strings).is_empty());
 
         let full = QuestDetail {
             title: "t".into(),
             required_level: Some(13),
-            objectives: vec!["a".into()],
+            objectives: vec![line("a", false), line("b", true)],
             follow_up: Some("n".into()),
-            reward: Some(QuestRewardValue { gold: 1, exp: 2 }),
+            reward: Some(QuestRewardValue {
+                gold: 1,
+                exp: 2,
+                skill_exp: 0,
+            }),
         };
-        let lines: Vec<String> = detail_lines(&full).into_iter().map(|l| l.0).collect();
+        let lines = detail_lines(&full, &strings).into_iter();
+        let lines: Vec<String> = lines.map(|line| line.0).collect();
         assert_eq!(
             lines,
             [
                 "Required level: 13",
                 "Objectives",
                 "- a",
+                "- b: Done",
                 "Reward",
                 "EXP 2   Gold 1",
                 "Next: n"

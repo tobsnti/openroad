@@ -1,7 +1,7 @@
 //! The reward of a quest: the NPC that gave the quest pays for it once.
 
 use packets::agent::quest::{
-    QuestNotice, QuestRewardOffer, QuestRewardRequest, QuestRewardResponse,
+    QuestNotice, QuestRewardOffer, QuestRewardRequest, QuestRewardResponse, QUEST_FINISHED,
 };
 
 use super::journal::{self, DONE};
@@ -70,7 +70,7 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     tell_gold(world, uid, 1);
     journal::finish(world, uid, id);
     let over = QuestNotice {
-        text: "SN_TALK_COMMON_END".to_owned(),
+        text: QUEST_FINISHED.to_owned(),
     };
     world.send(session, over.into());
     Ok(())

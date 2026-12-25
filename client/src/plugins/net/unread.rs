@@ -30,9 +30,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB203, "MasteryLevelDownResponse"),
     (0xB059, "TeleportRecallResponse"),
     (0x30D2, "StateBoard"),
-    (0x30EC, "QuestNotice"),
-    (0x3514, "QuestRewardOffer"),
-    (0xB515, "QuestRewardResponse"),
     (0x30FF, "EntityGuild"),
     (0x38F5, "GuildUpdate"),
     (0x3100, "EntityGuildRemove"),
@@ -71,7 +68,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x3091, "EmoteUpdate"),
     // The client slows a body by the mask of its ailments in 0x3057.
     (0x3200, "EntityHwanSpeedUpdate"),
-    (0x30D4, "TalkMenu"),
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame

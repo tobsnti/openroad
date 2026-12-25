@@ -27,6 +27,7 @@ use bevy::prelude::*;
 use crate::assets::textdata::quest::{conventional_title_key, QuestTable};
 use crate::assets::textdata::questreward::QuestRewardValue;
 use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_QUEST;
@@ -34,9 +35,9 @@ use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 use crate::scenes::intro_v2::fill_placeholders;
 use packets::agent::character_data::{
-    ActiveQuest, QuestObjective, OBJECTIVE_DONE, QUEST_NO_TIME_LIMIT,
+    ActiveQuest, QuestObjective, OBJECTIVE_OPEN, QUEST_NO_TIME_LIMIT,
 };
-use packets::agent::quest::{QuestJournalUpdate, QUEST_UPDATE_CHANGE};
+use packets::agent::quest::{QuestJournalUpdate, QuestNotice, QUEST_UPDATE_CHANGE};
 
 /// Which list the window shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -228,10 +229,30 @@ pub fn apply_quest_updates(
     }
 }
 
+/// 0x30EC: what there is to tell of a quest, over the world
+/// [F OpenVSRO, e404152d5].
+pub fn tell_quest_notices(
+    mut notices: MessageReader<QuestNotice>,
+    tables: Res<Tables>,
+    mut toasts: MessageWriter<ShowToast>,
+) {
+    for notice in notices.read() {
+        if let Some(text) = tables.speech_text.get(&notice.text) {
+            toasts.write(ShowToast::new(ToastKind::QuestUpdate, text));
+        }
+    }
+}
+
 /// Forget the character's quests when leaving the world.
 pub fn reset_journal(mut journal: ResMut<QuestJournal>, mut state: ResMut<QuestWindowState>) {
     *journal = QuestJournal::default();
     *state = QuestWindowState::default();
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectiveLine {
+    pub text: String,
+    pub done: bool,
 }
 
 /// Everything the detail pane draws for one quest.
@@ -240,7 +261,7 @@ pub struct QuestDetail {
     pub title: String,
     /// `questdata.txt` column 3; `None` when the table has no row for the id.
     pub required_level: Option<u8>,
-    pub objectives: Vec<String>,
+    pub objectives: Vec<ObjectiveLine>,
     /// Title of the quest this one chains into.
     pub follow_up: Option<String>,
     pub reward: Option<QuestRewardValue>,
@@ -269,7 +290,8 @@ pub fn quest_title<'a>(
 /// An in-progress quest (`active`, the wire's record) shows the wire's
 /// objectives with their live counters, since the server is what the player
 /// is actually doing, and leaves out those the original gives no text
-/// ([`objective_line`]); a completed quest has only the table's objectives. A
+/// ([`objective_line`]); a completed quest has only the table's objectives, and
+/// no count for them. A
 /// key the speech table does not carry is shown raw rather than dropped, so a
 /// missing string is visible.
 pub fn quest_detail<'a>(
@@ -285,12 +307,20 @@ pub fn quest_detail<'a>(
         (Some(quest), _) => quest
             .objectives
             .iter()
-            .filter_map(|objective| objective_line(objective, speech))
+            .filter_map(|objective| {
+                Some(ObjectiveLine {
+                    text: objective_line(objective, speech)?,
+                    done: objective.state != OBJECTIVE_OPEN,
+                })
+            })
             .collect(),
         (None, Some(contents)) => contents
             .objective_keys
             .iter()
-            .map(|key| speech(key).unwrap_or(key).to_string())
+            .map(|key| ObjectiveLine {
+                text: speech(key).unwrap_or(key).replace(" (%d)", ""),
+                done: true,
+            })
             .collect(),
         (None, None) => Vec::new(),
     };
@@ -309,7 +339,7 @@ pub fn quest_detail<'a>(
 }
 
 /// One objective of an in-progress quest, `None` when the original gives it
-/// no text: only an objective that is not done, with exactly one counter, has a line
+/// no text: only an objective with exactly one counter has a line
 /// [V original handler]. (The original's one exception, a tutorial key
 /// prefix, matches no key in the player's data.) The line is the objective's
 /// `SN_CON_*` sentence from the player's speech strings with that counter in
@@ -318,7 +348,7 @@ pub(crate) fn objective_line<'a>(
     objective: &QuestObjective,
     speech: impl Fn(&str) -> Option<&'a str>,
 ) -> Option<String> {
-    if objective.state == OBJECTIVE_DONE || objective.tasks.len() != 1 {
+    if objective.tasks.len() != 1 {
         return None;
     }
     Some(match speech(&objective.name) {
@@ -335,7 +365,7 @@ mod test {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::log::tracing_subscriber::fmt;
     use bytes::Bytes;
-    use packets::agent::character_data::{OBJECTIVE_OPEN, QUEST_HAS_STATE, QUEST_HAS_TIME};
+    use packets::agent::character_data::{OBJECTIVE_DONE, QUEST_HAS_STATE, QUEST_HAS_TIME};
     use packets::agent::ingame::ServerTime;
     use packets::agent::quest::QUEST_UPDATE_ADD;
     use std::collections::HashMap;
@@ -378,12 +408,17 @@ mod test {
 
     #[test]
     fn the_detail_joins_level_objectives_follow_up_and_reward() {
+        let reward = QuestRewardValue {
+            gold: 50,
+            exp: 300,
+            skill_exp: 0,
+        };
         let table = table();
         let speech = speech();
         let detail = quest_detail(
             Some(&table),
             |key: &str| speech.get(key).copied(),
-            |id| (id == 57).then_some(QuestRewardValue { gold: 50, exp: 300 }),
+            |id| (id == 57).then_some(reward),
             None,
             57,
         );
@@ -391,14 +426,24 @@ mod test {
         assert_eq!(detail.required_level, Some(13));
         // a missing objective string stays visible as its key
         assert_eq!(
-            detail.objectives,
-            ["Hunt 10 wolves", "SN_CON_QNO_CH_GENARAL_1_02"]
+            lines(&detail),
+            [
+                ("Hunt 10 wolves", true),
+                ("SN_CON_QNO_CH_GENARAL_1_02", true)
+            ]
         );
         assert_eq!(
             detail.follow_up.as_deref(),
             Some("General's Second Request")
         );
-        assert_eq!(detail.reward, Some(QuestRewardValue { gold: 50, exp: 300 }));
+        assert_eq!(detail.reward, Some(reward));
+    }
+
+    fn lines(detail: &QuestDetail) -> Vec<(&str, bool)> {
+        let objectives = detail.objectives.iter();
+        objectives
+            .map(|line| (line.text.as_str(), line.done))
+            .collect()
     }
 
     /// An in-progress record as the CHARACTER_DATA parser builds one: state,
@@ -432,7 +477,7 @@ mod test {
         let table = table();
         let wire = active(57, &[("SN_CON_QNO_CH_GENARAL_1_01", &[0])], &[]);
         let detail = quest_detail(Some(&table), |_: &str| None, |_| None, Some(&wire), 57);
-        assert_eq!(detail.objectives, ["SN_CON_QNO_CH_GENARAL_1_01"]);
+        assert_eq!(lines(&detail), [("SN_CON_QNO_CH_GENARAL_1_01", false)]);
     }
 
     /// The objective sentence carries the record's live counter in its `%d`;
@@ -447,31 +492,25 @@ mod test {
             Some(&wire),
             57,
         );
-        assert_eq!(detail.objectives, ["Hunt 10 wolves (3)"]);
-    }
-
-    /// The line of an objective worded "Hunt 10 wolves (%d)". The original
-    /// words it only when it is not done and has exactly one counter.
-    fn wolves_line(state: u8, tasks: &[u32]) -> Option<String> {
-        let objective = QuestObjective {
-            id: 1,
-            state,
-            name: "SN_CON_QNO_CH_GENARAL_1_01".to_string(),
-            counted: true,
-            tasks: tasks.to_vec(),
-        };
-        objective_line(&objective, |_: &str| Some("Hunt 10 wolves (%d)"))
+        assert_eq!(lines(&detail), [("Hunt 10 wolves (3)", false)]);
     }
 
     #[test]
-    fn an_objective_that_is_done_has_no_line() {
-        assert_eq!(wolves_line(OBJECTIVE_DONE, &[3]), None);
+    fn an_objective_that_is_done_keeps_its_line() {
+        let mut wire = active(57, &[("SN_CON_QNO_CH_GENARAL_1_01", &[10])], &[]);
+        wire.objectives[0].state = OBJECTIVE_DONE;
+        let speech = |_: &str| Some("Hunt 10 wolves (%d)");
+        let detail = quest_detail(None, speech, |_| None, Some(&wire), 57);
+        assert_eq!(lines(&detail), [("Hunt 10 wolves (10)", true)]);
     }
 
     #[test]
     fn an_objective_without_exactly_one_counter_has_no_line() {
-        assert_eq!(wolves_line(OBJECTIVE_OPEN, &[]), None);
-        assert_eq!(wolves_line(OBJECTIVE_OPEN, &[3, 4]), None);
+        for tasks in [&[][..], &[3, 4]] {
+            let wire = active(57, &[("SN_CON_QNO_CH_GENARAL_1_01", tasks)], &[]);
+            let detail = quest_detail(None, |_: &str| None, |_| None, Some(&wire), 57);
+            assert!(detail.objectives.is_empty());
+        }
     }
 
     #[test]

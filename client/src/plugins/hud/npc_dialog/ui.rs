@@ -7,11 +7,13 @@
 //! 364x391 sits inside it at 11,48, both straight from the data.
 //! Inside it sits vanilla's single scrolling talk box with its matched
 //! 16px scrollbar. The box holds a flex column:
-//! the wrapped speech (npcchat greeting/talk strings out of
-//! textquest_speech&name, with an `SN_<codename>_BS/_PS` fallback for NPCs
+//! the wrapped speech (the npcchat greeting out of
+//! textquest_speech&name, with an `SN_<codename>_BS` fallback for NPCs
 //! without an npcchat row) and the option lines directly beneath it —
-//! derived from DATA (shop table / teleporter table / speech presence), not
+//! derived from DATA (shop table / teleporter table), not
 //! the spawn record's unreliable option bits (those are only debug-logged).
+//! Only whether there is something to talk about comes from the server, and
+//! with it what the NPC then says and the answers to it ([`DialogPage::Menu`]).
 //! The window rebuilds from [`NpcDialogState`] on every state change (a
 //! dragged position survives) and tears down via the deferred
 //! `DialogClosing` PostUpdate despawn so the closing click never falls
@@ -23,15 +25,17 @@ use bevy::ui::{ComputedNode, Overflow, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 use bevy::window::PrimaryWindow;
 
-use packets::agent::prelude::CloseTalkRequest;
+use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::cursor::interactions::npcs::TalkOption;
+use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::model::{
-    DialogPage, NpcDialogState, OpenGuildStorage, OpenStorage, OpenStore, OpenTeleport,
+    end_talk, DialogPage, NpcDialogState, OpenGuildStorage, OpenStorage, OpenStore, OpenTeleport,
+    TALK,
 };
+use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
 use crate::plugins::textdata::Tables;
@@ -94,7 +98,8 @@ pub struct DialogClosing;
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum DialogAction {
     Option(TalkOption),
-    BackToOptions,
+    /// Answers what the NPC says, by the number of the answer.
+    Answer(u8),
     EndConversation,
 }
 
@@ -139,9 +144,10 @@ pub fn sync_dialog_window(
         }
         commands.entity(entity).insert(DialogClosing);
     }
-    let NpcDialogState::Open { npc, page } = *state else {
+    let NpcDialogState::Open { npc, page, talks } = &*state else {
         return;
     };
+    let (npc, talks) = (*npc, *talks);
     let Ok(camera) = cam_query.single() else {
         warn!("npc dialog: no 2d camera to attach to");
         return;
@@ -166,34 +172,20 @@ pub fn sync_dialog_window(
         .map(|row| row.code_name().as_str())
         .or_else(|| char_ref.and_then(|r| teleport.owner_codename(r.0 as i32)));
     let chat_entry = codename.and_then(|code| npc_chat.get(code));
-    // NPCs without an npcchat row usually still have speech strings under
-    // the conventional SN_<codename>_BS/_PS keys
-    let synthesized = |suffix: &str| codename.map(|code| format!("SN_{code}{suffix}"));
+    // NPCs without an npcchat row usually still have a greeting under the
+    // conventional SN_<codename>_BS key
+    let synthesized = codename.map(|code| format!("SN_{code}_BS"));
     let greeting_text = chat_entry
         .and_then(|entry| speech.get(&entry.greeting_key))
-        .or_else(|| {
-            synthesized("_BS")
-                .as_deref()
-                .and_then(|key| speech.get(key))
-        })
+        .or_else(|| synthesized.as_deref().and_then(|key| speech.get(key)))
         .unwrap_or("");
-    // msg2 (the `_PS` half) is declared by all 395 `npcchat.txt` rows but has
-    // **no** row in v1.188 `textquest_speech&name.txt` (453 `_BS` rows, 0
-    // `_PS`), so this lookup is empty for every NPC in this data drop. The
-    // synthesis is kept — the convention is real and a later drop may populate
-    // it — and the Talk page falls back to msg1 instead of rendering blank.
-    let raw_talk_text = chat_entry
-        .and_then(|entry| speech.get(&entry.talk_key))
-        .or_else(|| {
-            synthesized("_PS")
-                .as_deref()
-                .and_then(|key| speech.get(key))
-        })
-        .unwrap_or("");
-    let talk_text = talk_page_text(raw_talk_text, greeting_text);
+    // A key without a text is shown, so that a gap in the data is seen.
     let speech_text = match page {
         DialogPage::Options => greeting_text,
-        DialogPage::Talk => talk_text,
+        DialogPage::Menu(menu) => {
+            let key = said(menu);
+            speech.get(key).unwrap_or(key)
+        }
     }
     .replace("\\n", "\n");
 
@@ -300,9 +292,7 @@ pub fn sync_dialog_window(
                 let mut lines: Vec<(String, DialogAction, bool)> = Vec::new();
                 match page {
                     DialogPage::Options => {
-                        // data-derived options: only offer what the tables
-                        // actually back (label always matches the action)
-                        if !talk_text.is_empty() {
+                        if talks {
                             lines.push((
                                 ui(
                                     "UIIT_STT_NPC_CHATTING_WND_TALKSTART",
@@ -312,6 +302,8 @@ pub fn sync_dialog_window(
                                 true,
                             ));
                         }
+                        // data-derived options: only offer what the tables
+                        // actually back (label always matches the action)
                         if has_shop {
                             lines.push((
                                 ui("UIIT_STT_NPC_CHATTING_WND_SHOP", "Trade in the shop."),
@@ -357,19 +349,21 @@ pub fn sync_dialog_window(
                             ));
                         }
                     }
-                    DialogPage::Talk => {
-                        lines.push((
-                            ui("UIIT_STT_NPC_CHATTING_WND_TALKEND2", "End."),
-                            DialogAction::BackToOptions,
-                            true,
-                        ));
+                    DialogPage::Menu(menu) => {
+                        for (answer, key, fallback) in answers(menu) {
+                            let label = speech.get(key).map(str::to_owned);
+                            let label = label.unwrap_or_else(|| ui(key, fallback));
+                            lines.push((label, DialogAction::Answer(answer), true));
+                        }
                     }
                 }
-                lines.push((
-                    ui("UIIT_STT_NPC_CHATTING_WND_TALKEND", "End conversation."),
-                    DialogAction::EndConversation,
-                    true,
-                ));
+                if *page == DialogPage::Options {
+                    lines.push((
+                        ui("UIIT_STT_NPC_CHATTING_WND_TALKEND", "End conversation."),
+                        DialogAction::EndConversation,
+                        true,
+                    ));
+                }
 
                 for (label, action, enabled) in lines {
                     let color = if enabled {
@@ -520,17 +514,32 @@ pub fn update_npc_dialog_scroll_thumb(
     thumb.top = Val::Px(travel * fraction);
 }
 
-/// The Talk page's text: msg2 when the data has it, msg1 otherwise.
-///
-/// `npcchat.txt` declares both `SN_<codename>_BS` (msg1) and `_PS` (msg2) for
-/// all 395 rows, but v1.188's `textquest_speech&name.txt` carries 453 `_BS`
-/// rows and **zero** `_PS` rows, so msg2 resolves empty for every NPC and the
-/// Talk page used to render nothing at all.
-fn talk_page_text<'a>(talk: &'a str, greeting: &'a str) -> &'a str {
-    if talk.is_empty() {
-        greeting
-    } else {
-        talk
+/// The key of what the NPC says.
+fn said(menu: &TalkMenu) -> &str {
+    match menu {
+        TalkMenu::Confirm { text }
+        | TalkMenu::YesNo { text }
+        | TalkMenu::List { text, .. }
+        | TalkMenu::ListForItem { text, .. }
+        | TalkMenu::Other { text, .. } => text,
+    }
+}
+
+/// The answers to what the NPC says: the number of each, the key of its text and
+/// what to show without one.
+fn answers(menu: &TalkMenu) -> Vec<(u8, &str, &str)> {
+    match menu {
+        TalkMenu::Confirm { .. } => vec![(1, "UIIT_STT_CONFIRM", "Confirm")],
+        TalkMenu::YesNo { .. } => {
+            vec![(2, "UIIT_STT_YES", "Yes"), (3, "UIIT_STT_NO", "No")]
+        }
+        TalkMenu::List { entries, .. } | TalkMenu::ListForItem { entries, .. } => {
+            let numbered = (TALK_FIRST_ENTRY..=u8::MAX).zip(entries);
+            numbered
+                .map(|(answer, key)| (answer, key.as_str(), key.as_str()))
+                .collect()
+        }
+        TalkMenu::Other { .. } => Vec::new(),
     }
 }
 
@@ -541,10 +550,7 @@ fn on_close_button(
     ids: Query<&NetworkId>,
     mut state: ResMut<NpcDialogState>,
 ) {
-    if let Some(id) = state.npc().and_then(|npc| ids.get(npc).ok()) {
-        out.send(CloseTalkRequest { unique_id: id.0 });
-    }
-    *state = NpcDialogState::Closed;
+    end_talk(&out, &ids, &mut state);
 }
 
 /// Hover tint for the interactive lines.
@@ -567,7 +573,7 @@ pub fn tint_dialog_lines(
 #[allow(clippy::too_many_arguments)]
 fn on_dialog_line(
     activate: On<Activate>,
-    actions: Query<&DialogAction>,
+    mut lines: Query<(&DialogAction, &mut DialogLine, &mut TextColor)>,
     out: NetOut,
     ids: Query<&NetworkId>,
     mut state: ResMut<NpcDialogState>,
@@ -576,18 +582,18 @@ fn on_dialog_line(
     mut storage: MessageWriter<OpenStorage>,
     mut guild_storage: MessageWriter<OpenGuildStorage>,
 ) {
-    let Ok(action) = actions.get(activate.entity) else {
+    let Ok((action, DialogLine { enabled: true }, _)) = lines.get(activate.entity) else {
         return;
     };
     let Some(npc) = state.npc() else {
         return;
     };
+    let action = *action;
     match action {
         DialogAction::Option(TalkOption::Talk) => {
-            *state = NpcDialogState::Open {
-                npc,
-                page: DialogPage::Talk,
-            };
+            if let Ok(id) = ids.get(npc) {
+                request_talk(&out, id.0, TALK);
+            }
         }
         DialogAction::Option(TalkOption::Store) => {
             store.write(OpenStore { npc });
@@ -601,18 +607,15 @@ fn on_dialog_line(
         DialogAction::Option(TalkOption::GuildStorage) => {
             guild_storage.write(OpenGuildStorage { npc });
         }
-        DialogAction::BackToOptions => {
-            *state = NpcDialogState::Open {
-                npc,
-                page: DialogPage::Options,
-            };
-        }
-        DialogAction::EndConversation => {
-            if let Ok(id) = ids.get(npc) {
-                out.send(CloseTalkRequest { unique_id: id.0 });
+        // The NPC takes one answer to what it says.
+        DialogAction::Answer(answer) => {
+            out.send(TalkMenuAnswer { answer });
+            for (_, mut line, mut color) in &mut lines {
+                line.enabled = false;
+                color.0 = OPTION_DISABLED_COLOR;
             }
-            *state = NpcDialogState::Closed;
         }
+        DialogAction::EndConversation => end_talk(&out, &ids, &mut state),
     }
 }
 
@@ -626,13 +629,14 @@ pub fn despawn_closing_dialogs(
     }
 }
 
-/// Vanilla: the shop/storage window swaps IN PLACE OF the dialog. The dialog
+/// Vanilla: the shop/storage/reward window swaps IN PLACE OF the dialog. The dialog
 /// window is only hidden, never state-closed — those sessions live inside the
 /// talk session and `close_*_with_dialog` would end them — so the dialog
 /// reappears when the shop/storage closes back into the conversation.
 pub fn hide_dialog_while_store_open(
     store: Res<crate::plugins::hud::store::model::StoreState>,
     storage: Res<crate::plugins::hud::storage::model::StorageState>,
+    reward: Res<QuestRewardState>,
     dialog: Res<NpcDialogState>,
     mut dialogs: Query<&mut Visibility, With<NpcDialogRoot>>,
 ) {
@@ -647,7 +651,8 @@ pub fn hide_dialog_while_store_open(
         || storage
             .session
             .as_ref()
-            .is_some_and(|s| open_npc == Some(s.npc));
+            .is_some_and(|s| open_npc == Some(s.npc))
+        || reward.quest.is_some();
     let wanted = if hide {
         Visibility::Hidden
     } else {
@@ -673,6 +678,7 @@ pub fn cleanup_npc_dialog(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
 
     /// Both frames now come from the data: the shell is `GDR_NPCWINDOW`'s
     /// `386x451` and the nested conversation frame is `GDR_NW_NPCTALK`'s
@@ -720,19 +726,54 @@ mod test {
         assert!(SCROLL_RECT.1 + SCROLL_RECT.3 <= CONTENT_H);
     }
 
-    /// v1.188 declares `SN_*_PS` (msg2) for all 395 `npcchat.txt` rows and
-    /// gives it text in none of them, so the Talk page rendered blank for
-    /// every NPC. Keep the lookup, fall back to msg1.
+    /// The first entry of a list is the answer 5, and "Yes" is 2
+    /// [F OpenVSRO, e404152d5].
     #[test]
-    fn talk_page_falls_back_to_msg1_when_ps_is_empty() {
-        assert_eq!(
-            talk_page_text("", "Welcome, traveller."),
-            "Welcome, traveller."
-        );
-        assert_eq!(
-            talk_page_text("Let me tell you.", "Welcome."),
-            "Let me tell you."
-        );
-        assert_eq!(talk_page_text("", ""), "");
+    fn an_answer_has_the_number_the_server_knows_it_by() {
+        let text = || "SN_TALK".to_owned();
+        let entries = vec!["SN_A".to_owned(), "SN_B".to_owned()];
+        let list = TalkMenu::List {
+            text: text(),
+            entries,
+        };
+        let numbers = |menu: &TalkMenu| answers(menu).iter().map(|a| a.0).collect::<Vec<_>>();
+        assert_eq!(answers(&list), [(5, "SN_A", "SN_A"), (6, "SN_B", "SN_B")]);
+        assert_eq!(numbers(&TalkMenu::YesNo { text: text() }), [2, 3]);
+        assert_eq!(numbers(&TalkMenu::Confirm { text: text() }), [1]);
+    }
+
+    /// The server would take a second click for the answer to what the NPC says
+    /// next.
+    #[test]
+    fn what_the_npc_says_is_answered_once() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut app = App::new();
+        app.add_message::<OpenStore>()
+            .add_message::<OpenTeleport>()
+            .add_message::<OpenStorage>()
+            .add_message::<OpenGuildStorage>();
+        let world = app.world_mut();
+        let agent = world.spawn((connection, AgentConnection)).id();
+        let npc = world.spawn(NetworkId(7)).id();
+        world.insert_resource(NpcDialogState::Open {
+            npc,
+            page: DialogPage::Menu(TalkMenu::Confirm {
+                text: "SN_TALK".to_owned(),
+            }),
+            talks: true,
+        });
+        let line = |answer| {
+            (
+                DialogAction::Answer(answer),
+                DialogLine { enabled: true },
+                TextColor(OPTION_COLOR),
+            )
+        };
+        let [yes, no] = [2, 3].map(|n| world.spawn(line(n)).observe(on_dialog_line).id());
+        for entity in [yes, yes, no] {
+            world.trigger(Activate { entity });
+        }
+        let connection = world.get::<SilkroadConnection>(agent).unwrap();
+        assert_eq!(connection.queued(), [(0x30D4_u16, vec![2_u8])]);
     }
 }

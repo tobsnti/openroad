@@ -13,6 +13,7 @@ use crate::Row;
         "texthelp.txt",
         "textquest_speech&name.txt",
         "textquest_otherstring.txt",
+        "textquest_queststring.txt",
         "textzonename.txt",
         "textdata_object.txt",
         "textdata_equip&skill.txt",
