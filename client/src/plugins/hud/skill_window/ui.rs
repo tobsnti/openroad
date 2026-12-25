@@ -2029,15 +2029,42 @@ fn prereq_skill_name(
 
 /// The Consume_* cost lines (cols 52/53) vanilla lists ahead of the param
 /// stats; empty for free skills.
-fn consume_lines(row: &crate::assets::textdata::skilldata::SkillDataRow) -> Vec<(String, bool)> {
+fn consume_lines(
+    row: &crate::assets::textdata::skilldata::SkillDataRow,
+    ui_strings: &ClientUiStrings,
+) -> Vec<(String, bool)> {
+    let line = |name, word, cost: u32| {
+        let text = ui_strings.get_or(name, word);
+        (text.replacen("%d", &cost.to_string(), 1), true)
+    };
     let mut lines = Vec::new();
     if row.mp_cost() > 0 {
-        lines.push((format!("MP consumed: {}", row.mp_cost()), true));
+        lines.push(line("PARAM_REQ_MP", "MP consumed: %d", row.mp_cost()));
     }
     if row.hp_cost() > 0 {
-        lines.push((format!("HP consumed: {}", row.hp_cost()), true));
+        lines.push(line("PARAM_REQ_HP", "HP consumed: %d", row.hp_cost()));
     }
     lines
+}
+
+/// How long a buff still runs, in the units and the form the original has for
+/// it [F OpenVSRO, e404152d5].
+fn remaining_line(seconds: u32, ui_strings: &ClientUiStrings) -> String {
+    let name = ui_strings.get_or("UIIT_STT_REMAIN_TIME", "Remaining time");
+    let day = ui_strings.get_or("PARAM_DAY", "days");
+    let hour = ui_strings.get_or("PARAM_HOUR", "hours");
+    let minute = ui_strings.get_or("PARAM_MINUTE", "minutes");
+    let second = ui_strings.get_or("PARAM_SECOND", "seconds");
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+    match seconds {
+        0..60 => format!("{name} {seconds} {second}"),
+        60..3600 => format!("{name} {minutes} {minute} {} {second}", seconds % 60),
+        _ => format!(
+            "{name}: {} {day} {} {hour} {minutes} {minute}",
+            hours / 24,
+            hours % 24
+        ),
+    }
 }
 
 pub fn update_skill_tooltip(
@@ -2089,6 +2116,7 @@ pub fn update_skill_tooltip(
     };
 
     let text = |name, word| ui_strings.get_or(name, word);
+    let lv = text("UIIT_STT_LEVEL_LV", "Lv");
 
     // a hovered branch badge shows the series' own title + description; a
     // hovered skill cell adds the next rung's requirements (unmet in red)
@@ -2120,14 +2148,20 @@ pub fn update_skill_tooltip(
                 .unwrap_or("")
                 .to_string();
             let passive = shown.is_some_and(|row| !row.is_castable());
-            let kind = if passive { " (passive)" } else { "" };
+            let kind = if passive {
+                format!(" ({})", text("PARAM_PASSIVE_SKILL", "passive"))
+            } else {
+                String::new()
+            };
             let next = index
                 .next_level_id(&book, group_id)
                 .and_then(|id| skill_data.get(&id));
             // the shown rung's MP/HP cost then its stat lines (damage /
             // crit / duration …) lead the panel, the next rung's
             // requirements follow
-            let mut req_lines: Vec<(String, bool)> = shown.map(consume_lines).unwrap_or_default();
+            let mut req_lines: Vec<(String, bool)> = shown
+                .map(|row| consume_lines(row, &ui_strings))
+                .unwrap_or_default();
             req_lines.extend(
                 shown
                     .map(|row| row.stat_lines(text))
@@ -2135,19 +2169,24 @@ pub fn update_skill_tooltip(
                     .into_iter()
                     .map(|line| (line, true)),
             );
+            let heading = match level {
+                0 => text("PARAM_CONDITION_OF_LEARN", "To learn it"),
+                _ => text("PARAM_CONDITION_OF_NEXT_LEVEL", "For the next level"),
+            };
+            req_lines.extend(next.map(|_| (heading.to_string(), true)));
             req_lines.extend(next.into_iter().flat_map(|next| {
                 book::learn_requirements(next, &book)
                     .into_iter()
                     .map(|(req, met)| {
                         let line = match req {
-                            LearnReq::Mastery { mastery, required } => {
-                                format!(
-                                    "Requires {} Lv. {required}",
-                                    mastery_name(mastery, &masteries, &ui_strings)
-                                )
-                            }
+                            LearnReq::Mastery { mastery, required } => format!(
+                                "{} : {} {lv} {required}",
+                                text("PARAM_MASTERY_LEVEL", "Mastery level"),
+                                mastery_name(mastery, &masteries, &ui_strings)
+                            ),
                             LearnReq::Skill { group_id, level } => format!(
-                                "Requires {} Lv. {level}",
+                                "{} : {} {lv} {level}",
+                                text("PARAM_REQ_PREV_SKILL", "Required skill"),
                                 prereq_skill_name(group_id, &index, &skill_data, &names)
                             ),
                         };
@@ -2156,11 +2195,14 @@ pub fn update_skill_tooltip(
                     .collect::<Vec<_>>()
             }));
             let (cost, affordable) = match next.map(|row| row.sp_cost()) {
-                Some(sp) => (format!("Next level: {sp} SP"), progress.skill_points >= sp),
+                Some(sp) => (
+                    format!("{} : {sp}", text("PARAM_REQ_SP", "Required skill points")),
+                    progress.skill_points >= sp,
+                ),
                 None => ("Maximum level".to_string(), true),
             };
             (
-                format!("{}  Lv {level}{kind}", cell.display_name),
+                format!("{}  {lv} {level}{kind}", cell.display_name),
                 description,
                 req_lines,
                 cost,
@@ -2205,10 +2247,10 @@ pub fn update_skill_tooltip(
                 .and_then(|key| names.name(key))
                 .unwrap_or("")
                 .to_string();
-            let mut stats: Vec<(String, bool)> = consume_lines(shown);
+            let mut stats: Vec<(String, bool)> = consume_lines(shown, &ui_strings);
             stats.extend(shown.stat_lines(text).into_iter().map(|line| (line, true)));
             (
-                format!("{display_name}  Lv {level}"),
+                format!("{display_name}  {lv} {level}"),
                 description,
                 stats,
                 String::new(),
@@ -2281,7 +2323,7 @@ pub fn update_skill_tooltip(
             // 37 h left does not end 37 h from now unless they are all played.
             let mut lines = Vec::new();
             if !remaining.is_nan() {
-                lines.push((format!("Remaining: {}s", remaining.ceil() as u32), true));
+                lines.push((remaining_line(remaining.ceil() as u32, &ui_strings), true));
             }
             lines.extend(
                 row.map(|r| r.stat_lines(text))
@@ -2885,6 +2927,17 @@ pub fn practice_prompt_keys(
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_remaining_time_has_the_units_that_fit_it() {
+        let line = |seconds| remaining_line(seconds, &ClientUiStrings::default());
+        assert_eq!(line(59), "Remaining time 59 seconds");
+        assert_eq!(line(3_599), "Remaining time 59 minutes 59 seconds");
+        assert_eq!(
+            line(37 * 3_600 + 60),
+            "Remaining time: 1 days 13 hours 1 minutes"
+        );
+    }
 
     /// The page is `GDR_SKILL_FRAME`'s `0,0,364,333`, and the content area
     /// adds the 25 units MainPopup leaves above `GDR_SKILL` (`13,63` against
