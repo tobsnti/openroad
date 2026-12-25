@@ -47,7 +47,7 @@ use crate::features::buff::api as buff;
 use crate::features::movement::api::{approach, halt};
 use crate::ground::GAP;
 use crate::monster::Monster;
-use crate::refdata::{Area, AttackSkill, Buff, Cast, Shape};
+use crate::refdata::{self, Area, AttackSkill, Buff, Cast, Shape};
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::{steps, Stage};
@@ -674,27 +674,54 @@ pub(super) fn seeing_both(world: &World, uid: u32, monster: Option<u32>) -> Vec<
     world.observers(uid).into_iter().filter(knows).collect()
 }
 
-/// Whom `skill` of `uid` hits on `target`, and what share of its damage each
-/// takes, in percent: the target, then the living monsters in its area
-/// ([`covers`]), of which the first takes less even without a target. A wall does
-/// not shelter them: the original looks for one only on the way to the target,
-/// before the cast. A chain takes the nearest first. Otherwise the original goes
-/// by the cells of its map [F OpenVSRO, e404152d5], this server by their uids, so
-/// where more stand in the area than the skill hits, it may hit others.
-fn reached(world: &World, uid: u32, target: Option<u32>, skill: &AttackSkill) -> Vec<(u32, u32)> {
-    let mut reached: Vec<_> = target.into_iter().map(|target| (target, 100)).collect();
+/// Whom `skill` of `uid` hits on `target`, what share of its damage each takes,
+/// in percent, and whether the hit only jumped there: the target, then who stands
+/// in the skill's area ([`around`]), of whom the first takes less even without a
+/// target, then who stands in that of `imbue`, which lightning's alone has. A
+/// chain goes on only from one who is hit alone [F OpenVSRO, e404152d5].
+fn reached(
+    world: &World,
+    uid: u32,
+    target: Option<u32>,
+    skill: &AttackSkill,
+    imbue: Option<Imbue>,
+) -> Vec<(u32, u32, bool)> {
+    let mut reached: Vec<_> = target.into_iter().map(|uid| (uid, 100, false)).collect();
+    let jump = imbue.and_then(|imbue| refdata::area(world.refdata().skill(imbue.skill)?));
+    for (area, jumped) in [(skill.area, false), (jump, true)] {
+        let alone = reached.len() == 1;
+        let Some(area) = area.filter(|area| alone || area.shape != Shape::Chain) else {
+            continue;
+        };
+        let first = reached.first().map(|(first, ..)| *first);
+        let others = around(world, uid, first, &area, skill.reach);
+        let left = area.most.saturating_sub(reached.len());
+        let mut share = 100;
+        for other in others.into_iter().take(left) {
+            share = share * area.share / 100;
+            reached.push((other, share, jumped));
+        }
+    }
+    reached
+}
+
+/// The living monsters in `area` ([`covers`]) of a skill that reaches `reach` far
+/// and that `uid` casts on `target`, none once that is dead. A wall does not
+/// shelter them: the original looks for one only on the way to the target, before
+/// the cast. A chain takes the nearest first. Otherwise the original goes by the
+/// cells of its map [F OpenVSRO, e404152d5], this server by their uids, so where
+/// more stand in the area than the skill hits, it may hit others.
+fn around(world: &World, uid: u32, target: Option<u32>, area: &Area, reach: f32) -> Vec<u32> {
     let centre = target.map(|target| world.monster(target).expect("it is there to be hit"));
     let dead = centre.is_some_and(|m| m.hp == 0);
-    let Some(area) = skill.area.filter(|_| !dead) else {
-        return reached;
-    };
     let player = world.player(uid).expect("an attacker is a player");
     let from = player.character.position;
     let way = [from, centre.map_or(from, |m| m.position)].map(in_world);
     let around = world.monsters().filter(|(other, m)| {
         Some(*other) != target
+            && !dead
             && m.hp > 0
-            && covers(&area, skill.reach, way, in_world(m.position), m.data.radius)
+            && covers(area, reach, way, in_world(m.position), m.data.radius)
             && world.knows(player.session, *other)
     });
     let mut around: Vec<_> = around.collect();
@@ -702,12 +729,7 @@ fn reached(world: &World, uid: u32, target: Option<u32>, skill: &AttackSkill) ->
         let far = |m: &Monster| apart(way[1], in_world(m.position));
         around.sort_by(|(_, a), (_, b)| far(a).total_cmp(&far(b)));
     }
-    let mut share = 100;
-    for (other, _) in around.into_iter().take(area.most - reached.len()) {
-        share = share * area.share / 100;
-        reached.push((other, share));
-    }
-    reached
+    around.into_iter().map(|(other, _)| other).collect()
 }
 
 /// How far apart two points are, their heights counted.
@@ -736,7 +758,8 @@ fn covers(area: &Area, reach: f32, [from, to]: [Point; 2], at: Point, radius: f3
 }
 
 /// The hits of `uid` with `skill` on `target` and the others in its area
-/// ([`reached`]), and what each loses by them ([`strike`]).
+/// ([`reached`]), and what each loses by them ([`strike`]), under the imbue that
+/// runs or else `imbue`, the one the cast began under [F OpenVSRO, e404152d5].
 fn hits(
     world: &mut World,
     uid: u32,
@@ -744,9 +767,11 @@ fn hits(
     skill: &AttackSkill,
     imbue: Option<Imbue>,
 ) -> (DamageContent, Vec<(u32, u32)>) {
+    let imbue = world.boosts(uid).imbue.or(imbue);
+    let imbue = imbue.filter(|_| skill.imbued > 0);
     let (mut entities, mut dealt) = (Vec::new(), Vec::new());
-    for (target, share) in reached(world, uid, target, skill) {
-        let (hits, lost) = strike(world, uid, target, share, skill, imbue);
+    for (target, share, jumped) in reached(world, uid, target, skill, imbue) {
+        let (hits, lost) = strike(world, uid, target, share, jumped, skill, imbue);
         entities.push(PerEntityDamage { target, hits });
         dealt.push((target, lost));
     }
@@ -759,14 +784,15 @@ fn hits(
 }
 
 /// The hits of `uid` with `skill` on `target`, which takes `share` percent of
-/// their damage ([`damage::roll`]), and what they deal together, under the imbue
-/// that runs or else `imbue`, the one the cast began under
+/// their damage ([`damage::roll`]), and what they deal together, under `imbue`.
+/// Of a hit that `jumped` there, it takes only what is magical
 /// [F OpenVSRO, e404152d5].
 fn strike(
     world: &mut World,
     uid: u32,
     target: u32,
     share: u32,
+    jumped: bool,
     skill: &AttackSkill,
     imbue: Option<Imbue>,
 ) -> (Vec<SkillPartDamage>, u32) {
@@ -781,8 +807,10 @@ fn strike(
         guard.parry *= parry_left;
         (hitter, guard)
     };
-    let blow = part(skill);
-    let imbue = boosts.imbue.or(imbue).filter(|_| skill.imbued > 0);
+    let mut blow = part(skill);
+    if jumped && !skill.magical {
+        blow.0.class = 0.0;
+    }
     let added = imbue.map(|imbue| part(&damage::imbued(skill, imbue)));
     let mut hp = monster.hp;
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();

@@ -33,23 +33,32 @@ fn versed(refdata: &mut RefData, params: &str, targeted: bool) -> Character {
 }
 
 /// Hero next to the Mangnyangs of `refdata`, who is [`versed`] in a skill and
-/// asks for it at the first of them, the fifth being dead: the world, its session
-/// and the uids of the Mangnyangs.
-fn cast_among(mut refdata: RefData, params: &str, targeted: bool) -> (World, SessionId, Vec<u32>) {
+/// asks for it at the first of them, the fifth being dead, under `imbue` if there
+/// is one: the world, its session and the uids of the Mangnyangs.
+fn cast_among(
+    mut refdata: RefData,
+    params: &str,
+    targeted: bool,
+    imbue: Option<&str>,
+) -> (World, SessionId, Vec<u32>) {
     refdata.add_npcs(AROUND).unwrap();
-    let hero = versed(&mut refdata, params, targeted);
+    let mut hero = versed(&mut refdata, params, targeted);
+    let imbue = imbue.map(|imbue| learn_one(&mut refdata, imbue, false));
+    hero.skills.extend(imbue);
     let (mut world, s, _, target) = against(refdata, hero);
     let all: Vec<u32> = world.monsters().map(|(uid, _)| uid).collect();
     world.monster_mut(all[4]).unwrap().hp = 0;
+    if let Some(imbue) = imbue {
+        send(&mut world, s, fight::cast(imbue));
+    }
     send(&mut world, s, cast(1, target));
     (world, s, all)
 }
 
-/// Whom a cast with the area `efr` hits, with the damage each takes, and for whose
-/// death Hero gains EXP.
-fn dealt(efr: &str, targeted: bool) -> (Vec<(usize, f32)>, Vec<usize>) {
-    let params = format!("att 1 100 10000 10000 0 efr {efr}");
-    let (mut world, s, all) = cast_among(levels(), &params, targeted);
+/// Whom a cast of a skill of `params` hits, with the damage each takes, and for
+/// whose death Hero gains EXP.
+fn dealt(params: &str, targeted: bool, imbue: Option<&str>) -> (Vec<(usize, f32)>, Vec<usize>) {
+    let (mut world, s, all) = cast_among(levels(), params, targeted, imbue);
     let place = |uid| all.iter().position(|other| *other == uid).unwrap();
     let (mut hit, mut gained) = (Vec::new(), Vec::new());
     for (_, packet) in over(&mut world, s, 4) {
@@ -70,10 +79,12 @@ fn dealt(efr: &str, targeted: bool) -> (Vec<(usize, f32)>, Vec<usize>) {
     (hit, gained)
 }
 
-/// [`dealt`], with the share each takes of what a target does, in percent.
+/// [`dealt`] with the area `efr`, and the share each takes of what a target does,
+/// in percent.
 fn struck(efr: &str, targeted: bool) -> (Vec<(usize, u32)>, Vec<usize>) {
-    let whole = dealt(efr, true).0[0].1;
-    let (hit, gained) = dealt(efr, targeted);
+    let params = format!("att 1 100 10000 10000 0 efr {efr}");
+    let whole = dealt(&params, true, None).0[0].1;
+    let (hit, gained) = dealt(&params, targeted, None);
     let hit = hit.into_iter();
     let hit = hit.map(|(place, damage)| (place, (damage * 100.0 / whole).round() as u32));
     (hit.collect(), gained)
@@ -114,11 +125,38 @@ fn the_other_shapes_hit_those_in_them() {
     }
 }
 
+/// Under a lightning imbue, which adds as much here as the magical skill deals, a
+/// hit jumps to the living monster nearest to the target, which takes 20 % of what
+/// is magical in it. It jumps from nobody whom the skill does not hit alone, nor
+/// with a skill that takes no imbue.
+#[test]
+fn lightning_jumps_on_from_who_is_hit_alone() {
+    let lightning = "9 9 1 1 0 0 0 0 1 dura 5000 att 8 100 10000 10000 100 efr 1 6 35 2 80 24";
+    let whole = dealt("att 8 100 10000 10000 0", true, None).0[0].1;
+    for (params, next) in [
+        ("att 1 100 10000 10000 100", Some((6, 20))),
+        ("att 8 100 10000 10000 100", Some((6, 40))),
+        (
+            "att 8 100 10000 10000 100 efr 1 2 10 2 35 24",
+            Some((1, 130)),
+        ),
+        ("att 8 100 10000 10000 0", None),
+    ] {
+        let hit = dealt(params, true, Some(lightning)).0;
+        let share = |damage: f32| (damage * 100.0 / whole).round() as u32;
+        let others: Vec<_> = hit[1..]
+            .iter()
+            .map(|&(place, damage)| (place, share(damage)))
+            .collect();
+        assert_eq!(others, Vec::from_iter(next), "{params}");
+    }
+}
+
 /// Whoever the circle hits fights back, and nobody else.
 #[test]
 fn whoever_a_circle_hits_fights_back() {
     let params = "att 1 1 0 0 0 efr 1 2 10 3 35 24";
-    let (mut world, s, all) = cast_among(lair(MANGNYANG, "0"), params, true);
+    let (mut world, s, all) = cast_among(lair(MANGNYANG, "0"), params, true, None);
     let mut biting = Vec::new();
     for (_, packet) in over(&mut world, s, 300) {
         match packet {
