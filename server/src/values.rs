@@ -23,7 +23,7 @@
 //! with the user's itemdata; why is [U]. This server reckons with the user's
 //! data (ADR 0009).
 
-use packets::agent::ingame::CharacterStatsUpdate;
+use packets::agent::ingame::{CharacterStatsUpdate, EntityBarsUpdate, BARS_FLAG_HP, BARS_FLAG_MP};
 use packets::Packet;
 use sro_textdata::itemdata::StatRange;
 use sro_textdata::leveldata::max_hp_or_mp;
@@ -194,6 +194,46 @@ pub(crate) fn tell(world: &mut World, uid: u32) {
         intelligence: c.intellect,
     };
     world.send(session, Packet::CharacterStatsUpdate(values));
+}
+
+/// Adds `hp` and `mp` to `uid`'s, up to its maxima, and tells whoever sees
+/// it what changed, as 0x3057 from `source`.
+pub(crate) fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {
+    let boosts = world.boosts(uid);
+    let c = &mut world.player_mut(uid).expect("a player").character;
+    let (max_hp, max_mp) = maxima(c, &boosts);
+    let mut flag = 0;
+    if raise(&mut c.hp, hp, max_hp) {
+        flag |= BARS_FLAG_HP;
+    }
+    if raise(&mut c.mp, mp, max_mp) {
+        flag |= BARS_FLAG_MP;
+    }
+    if flag == 0 {
+        return;
+    }
+    let bars = EntityBarsUpdate {
+        unique_id: uid,
+        source,
+        flag,
+        hp: (flag & BARS_FLAG_HP != 0).then_some(c.hp),
+        mp: (flag & BARS_FLAG_MP != 0).then_some(c.mp),
+        unknown16: None,
+        bad_status: None,
+        bad_status_levels: Vec::new(),
+    };
+    let observers = world.observers(uid);
+    world.broadcast(&observers, Packet::EntityBarsUpdate(bars));
+}
+
+/// Raises `value` by `by` up to `max`; true if it changed. If it is above, since a
+/// buff that raised the maximum ended, it falls to it [F OpenVSRO, e404152d5].
+fn raise(value: &mut u32, by: u32, max: u32) -> bool {
+    let old = *value;
+    if by > 0 {
+        *value = max.min(old.saturating_add(by));
+    }
+    *value != old
 }
 
 /// The weapon `c` holds, `None` for bare hands.

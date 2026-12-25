@@ -46,16 +46,18 @@ pub(super) struct Lasting(pub Kept<Times>);
 #[derive(Clone, Default)]
 pub(super) struct Times(pub BTreeMap<u32, u32>);
 
-/// The buff of the scroll `ref_id`, whose skill is named beside its `Param1`.
-fn buff(world: &World, ref_id: u32) -> Option<Buff> {
+/// The buff of the scroll `ref_id`, whose skill is named beside its `Param1`, and
+/// how long it runs, in ms.
+fn buff(world: &World, ref_id: u32) -> Option<(Buff, u32)> {
     let refdata = world.refdata();
     let skill = refdata.item(ref_id)?.param_desc(1)?;
-    refdata.buff(refdata.skill_named(skill)?)
+    let buff = refdata.buff(refdata.skill_named(skill)?)?;
+    Some((buff, buff.dura_ms?))
 }
 
 /// Whether the scroll `ref_id` puts its buff on the character `uid` now.
 fn may_use(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> {
-    let buff = buff(world, ref_id).ok_or(UNKNOWN)?;
+    let (buff, _) = buff(world, ref_id).ok_or(UNKNOWN)?;
     let scroll = world.refdata().item(ref_id);
     let least = scroll.and_then(|scroll| scroll.required_level());
     let player = world.player(uid).expect("who uses an item is a player");
@@ -68,38 +70,42 @@ fn may_use(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> {
 
 /// The character `uid` used the scroll `ref_id`.
 fn used(world: &mut World, uid: u32, ref_id: u32) {
-    let buff = buff(world, ref_id).expect("it was asked whether the scroll has one");
+    let (buff, dura_ms) = buff(world, ref_id).expect("it was asked whether the scroll has one");
     let player = world.player(uid).expect("who uses an item is a player");
     let character = player.character.id;
     let lasting = &mut world.state_mut::<Lasting>().0;
     let mut times = lasting.get(character).cloned().unwrap_or_default();
-    times.0.insert(buff.cast.skill, buff.dura_ms);
+    times.0.insert(buff.cast.skill, dura_ms);
     lasting.insert(character, times);
-    run(world, uid, &buff);
+    run(world, uid, buff, dura_ms);
 }
 
 /// The character `uid` came into the game, and its scrolls' buffs run on.
 fn resume(world: &mut World, uid: u32) {
     let lasting = times(world, uid).cloned().unwrap_or_default();
-    for (skill, dura_ms) in lasting {
+    for (skill, left_ms) in lasting {
         if let Some(buff) = world.refdata().buff(skill) {
-            run(world, uid, &Buff { dura_ms, ..buff });
+            run(world, uid, buff, left_ms);
         }
     }
 }
 
-/// `uid` casts `buff`, and its client is told how long it runs (0x3206), which
-/// no 0xB0BD says [F OpenVSRO, e404152d5].
-fn run(world: &mut World, uid: u32, buff: &Buff) {
-    let cast = cast::begin(world, uid, buff);
-    cast::finish(world, uid, buff, cast);
+/// `uid` casts `buff` for `left_ms`, and its client is told how long it runs
+/// (0x3206), which no 0xB0BD says [F OpenVSRO, e404152d5].
+fn run(world: &mut World, uid: u32, buff: Buff, left_ms: u32) {
+    let buff = Buff {
+        dura_ms: Some(left_ms),
+        ..buff
+    };
+    let cast = cast::begin(world, uid, &buff);
+    cast::finish(world, uid, &buff, cast);
     let mut running = cast::running(world, uid).iter();
     let Some(active) = running.find(|b| b.buff.cast.skill == buff.cast.skill) else {
         return;
     };
     let time = BuffRemainTime::Own {
         buff_instance_id: active.instance,
-        remaining_play_ms: buff.dura_ms,
+        remaining_play_ms: left_ms,
     };
     let session = world
         .player(uid)

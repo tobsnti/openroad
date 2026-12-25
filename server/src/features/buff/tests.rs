@@ -6,7 +6,8 @@ use packets::agent::character_data::ActiveBuff;
 use packets::agent::prelude::{
     ActionCommand, ActionKind, ActionTarget, BuffAdd, BuffRemove, CharacterStatsUpdate,
     DamageContent, EntityBarsUpdate, EntitySpeedUpdate, HitEffect, MovementRequest,
-    ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, SkillEnd, BARS_FLAG_MP,
+    ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, SkillEnd, BARS_FLAG_HP,
+    BARS_FLAG_MP,
 };
 use packets::Packet;
 
@@ -20,6 +21,7 @@ use crate::features::testing::{
 };
 use crate::features::travel::api::start_teleport;
 use crate::store::{Character, Item};
+use crate::values::maxima;
 use crate::world::{Event, Reason, SessionId, World};
 
 mod scroll;
@@ -29,7 +31,8 @@ mod scroll;
 /// the protections SKILL_CH_COLD_GANGGI_A_01 and SKILL_CH_FIRE_GANGGI_A_01, which
 /// run for 21 days; SKILL_CH_SPEAR_SPIN_A_01 and SKILL_EU_ROG_DAGGERA_SPEED_A_01,
 /// which run for 15 s; SKILL_EU_WARLOCK_SOULA_RETURN_A_01, with a parameter
-/// that is not known here (`'dmgr'`); and an attack, SKILL_CH_SWORD_SMASH_A_01.
+/// that is not known here (`'dmgr'`); the heal SKILL_CH_WATER_SELFHEAL_A_01; and
+/// an attack, SKILL_CH_SWORD_SMASH_A_01.
 const SKILLS: &str = "\
     124 271 1 1 0 0 5000 1 52 dura 5000 att 8 100 16 26 100 bu 30 25 1 getv 1296122196\n\
     1375 271 7 1 0 0 5000 1 132 dura 5000 att 8 100 40 66 100 bu 54 25 13 getv 1296122196\n\
@@ -39,6 +42,7 @@ const SKILLS: &str = "\
     44 199 1 2 0 0 60000 335544401 20 dura 15000 defp 0 37 0\n\
     9834 628 1 1 0 0 120000 78 30 dura 15000 hst2 48\n\
     11110 711 1 2 0 1166 120000 91 230 dura 45000 dmgr 35 30 30 150 reqi 6 10\n\
+    143 290 1 2 1 1000 2100 0 16 heal 89 0 0 0\n\
     3 3 1 2 411 1022 3000 33554432 19 att 5 143 15 18 143";
 
 /// The hero, who learned [`SKILLS`] and has `mp`, holds the sword next to the
@@ -127,8 +131,14 @@ fn removals(world: &mut World, session: SessionId, steps: u64) -> Vec<(u64, Buff
 /// What who knows `hero` is told when it casts the buff `skill` as the action
 /// `instance`: the cast, its end and the buff of the next instance.
 fn buffed(hero: u32, skill: u32, instance: u32) -> [Packet; 3] {
+    told(hero, skill, 0x3000, [instance, instance + 1])
+}
+
+/// The cast of `skill` with `word` as the action `instance`, its end and what it
+/// puts on `hero`, of the instance `added`.
+fn told(hero: u32, skill: u32, word: u16, [instance, added]: [u32; 2]) -> [Packet; 3] {
     let cast = ObjectActionUpdate::Success {
-        unknown: 0x3000,
+        unknown: word,
         skill_id: skill,
         source: hero,
         instance,
@@ -143,7 +153,7 @@ fn buffed(hero: u32, skill: u32, instance: u32) -> [Packet; 3] {
     let buff = BuffAdd {
         unique_id: hero,
         ref_skill_id: skill,
-        buff_instance_id: instance + 1,
+        buff_instance_id: added,
         skill_fields: Bytes::new(),
     };
     [
@@ -151,6 +161,21 @@ fn buffed(hero: u32, skill: u32, instance: u32) -> [Packet; 3] {
         Packet::SkillEnd(ended),
         Packet::BuffAdd(buff),
     ]
+}
+
+/// The HP and the MP of `uid`, if told, from `source` (0x3057).
+fn bars(uid: u32, source: u16, hp: Option<u32>, mp: Option<u32>) -> Packet {
+    let hp_told = hp.map_or(0, |_| BARS_FLAG_HP);
+    Packet::EntityBarsUpdate(EntityBarsUpdate {
+        unique_id: uid,
+        source,
+        flag: hp_told | mp.map_or(0, |_| BARS_FLAG_MP),
+        hp,
+        mp,
+        unknown16: None,
+        bad_status: None,
+        bad_status_levels: Vec::new(),
+    })
 }
 
 /// FIRE A_01 without an attack is answered `01 00`. The hero and the second
@@ -166,18 +191,8 @@ fn an_imbue_is_cast_at_once_and_its_mp_told_to_its_caster_alone() {
     let sent = frames(&mut world, a);
     let told = buffed(hero, 124, instance_of(&sent));
     let started = ObjectActionResponse::Started { queue_len: 0 };
-    let paid = EntityBarsUpdate {
-        unique_id: hero,
-        source: 4,
-        flag: BARS_FLAG_MP,
-        hp: None,
-        mp: Some(mp - 52),
-        unknown16: None,
-        bad_status: None,
-        bad_status_levels: Vec::new(),
-    };
     let started = [Packet::ObjectActionResponse(started)];
-    let paid = [Packet::EntityBarsUpdate(paid)];
+    let paid = [bars(hero, 4, None, Some(mp - 52))];
     let all = [&started[..], &told[..], &paid[..]].concat();
     assert_eq!(sent, encoded(&all));
     assert_eq!(frames(&mut world, b), encoded(&told));
@@ -233,6 +248,37 @@ fn a_buff_runs_once_its_casting_time_has_passed() {
     let told = frames(&mut world, b);
     assert_eq!(told[0].0, 0xB023);
     assert_eq!(told[1..], encoded(&buffed(hero, 93, instance_of(&told))));
+}
+
+/// SELFHEAL_A_01 gives the hero 89 HP, but no more than it lacks. It is cast as
+/// an attack is, with the word 0x3002, and told as a buff of the instance 0, which
+/// does not run. Who sees the hero is told of its HP (0x3057 from 0x40), the hero
+/// alone of the 16 MP. Without a wound it is cast and paid as well
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_heal_gives_its_caster_hp_and_does_not_run() {
+    for (lost, healed) in [(100, 89), (50, 50), (0, 0)] {
+        let (mut world, [a, b], hero, _) = versed(239);
+        let c = &mut world.player_mut(hero).unwrap().character;
+        c.hp = maxima(c).0 - lost;
+        let (hp, mp) = (c.hp, c.mp);
+        send(&mut world, a, cast(143));
+        steps(&mut world, 3);
+        let sent = frames(&mut world, a);
+        let mut seen = told(hero, 143, 0x3002, [instance_of(&sent), 0]).to_vec();
+        if healed > 0 {
+            seen.push(bars(hero, 0x40, Some(hp + healed), None));
+        }
+        let started = ObjectActionResponse::Started { queue_len: 1 };
+        let started = [Packet::ObjectActionResponse(started)];
+        let paid = [bars(hero, 4, None, Some(mp - 16))];
+        let all = [&started[..], &seen[..], &paid[..]].concat();
+        assert_eq!(sent, encoded(&all));
+        assert_eq!(frames(&mut world, b), encoded(&seen));
+        teleport(&mut world, b, 989.0, 1419.0);
+        let shown = record(&mut world, b, hero).state.unwrap();
+        assert_eq!(shown.buffs, []);
+    }
 }
 
 /// COLD protection, asked for 10 steps into a swing of 39, waits behind it

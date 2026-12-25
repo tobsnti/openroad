@@ -130,19 +130,21 @@ pub(crate) fn learn(refdata: &mut RefData, skills: &str) -> Vec<u32> {
 
 /// Puts the skill row `line` into `refdata`, for any weapon, cast at a target or
 /// not; its id. It has these columns of the user's: id, GroupID, level, Activity,
-/// casting time, duration, reuse, Action_Overlap, MP and the parameters. The
-/// skill 124 has the code name `SKILL_124`.
+/// casting time, duration, reuse, Action_Overlap, MP and the parameters, of which
+/// column 68 comes first: 0 for a heal, 3 for any other. The skill 124 has the
+/// code name `SKILL_124`.
 pub(crate) fn learn_one(refdata: &mut RefData, line: &str, targeted: bool) -> u32 {
     let words: Vec<String> = line.split(' ').map(number).collect();
     let columns = [1, 2, 7, 8, 12, 13, 14, 18, 53].into_iter().chain(69..);
     let name = format!("SKILL_{}", words[0]);
     let targeted = if targeted { "1" } else { "0" };
+    let kind = if line.contains(" heal ") { "0" } else { "3" };
     let any_weapon = [
         (3, name.as_str()),
         (22, targeted),
         (50, "255"),
         (51, "255"),
-        (68, "3"),
+        (68, kind),
     ];
     let values = columns.zip(words.iter().map(String::as_str));
     let values: Vec<_> = values.chain(any_weapon).collect();
