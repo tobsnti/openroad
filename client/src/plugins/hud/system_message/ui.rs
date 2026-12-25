@@ -17,7 +17,7 @@ use bevy::ui::{Overflow, RelativeCursorPosition, ScrollPosition, UiTargetCamera}
 use bevy::ui_widgets::{Activate, Button};
 
 use super::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
-use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText, Value};
+use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::FontAssets;
 use crate::plugins::hud::layout::{
     control_by_id, control_rect, lower_edge_node, section_with, spawn_controls, stretched_node,
@@ -137,7 +137,7 @@ pub fn build_window(
     asset_server: Res<AssetServer>,
     ui_strings: Res<ClientUiStrings>,
     layouts: Res<HudLayouts>,
-    files: Res<Assets<InterfaceText>>,
+    files: Res<Assets<InterfaceTextAsset>>,
     pending: Query<Entity, With<LayoutPending>>,
 ) {
     let Ok(window) = pending.single() else {
