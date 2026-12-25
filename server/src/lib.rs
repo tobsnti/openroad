@@ -38,6 +38,7 @@ pub mod store;
 mod talk;
 pub mod tick;
 pub mod transport;
+mod tsv;
 mod values;
 pub mod walk;
 pub mod wirelog;

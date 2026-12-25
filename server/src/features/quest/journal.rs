@@ -77,6 +77,14 @@ impl Journal {
 /// How many monsters a character killed for a quest, by the number of the goal.
 pub(super) type Kills = BTreeMap<u8, u32>;
 
+/// How often the character `uid` finished the quest `id`.
+pub(super) fn times(world: &World, uid: u32, id: u32) -> u32 {
+    let journal = world
+        .player(uid)
+        .and_then(|player| world.state::<Journals>().0.get(player.character.id));
+    journal.map_or(0, |journal| journal.times(id))
+}
+
 /// The state of the quest `id`, if the character `uid` took it and has not
 /// finished it.
 pub(super) fn state(world: &World, uid: u32, id: u32) -> Option<u8> {

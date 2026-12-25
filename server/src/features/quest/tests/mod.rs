@@ -17,7 +17,7 @@ use super::journal::Journals;
 use crate::features::testing::{
     character, enter, frames, loading, npc, on_store, own_record, send, shard, steps, wire,
 };
-use crate::quests::tests::{given, given_with};
+use crate::quests::tests::{given, given_again, given_with};
 use crate::refdata::RefData;
 use crate::store::{AccountId, Character};
 use crate::world::{SessionId, World};
@@ -411,6 +411,30 @@ fn a_quest_can_be_done_as_often_as_its_text_says() {
         }
         assert_eq!(talk(&mut world, s) == [nothing()], times == 3, "{text}");
     }
+}
+
+/// To a hero who has done the quest before it says something else.
+#[test]
+fn an_npc_knows_who_did_its_quest() {
+    let (mut world, s, uid) = hero_among(with_givers(given_again()), 3);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [offer()]);
+
+    choose(&mut world, s, 0);
+    choose(&mut world, s, 0);
+    for _ in 0..14 {
+        kill(&mut world, s, uid, 1936);
+    }
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    claim(&mut world, s, 5, vec![]);
+
+    talk(&mut world, s);
+    let again = menu(
+        "SN_TALK_QNO_CH_SOLDIER_EA1_1_07",
+        &["SN_TALK_COMMON_ACCEPT", "SN_TALK_COMMON_DENY"],
+    );
+    assert_eq!(choose(&mut world, s, 0), [again]);
 }
 
 /// The wolves come after the weasels here, for which the hero has to be paid.

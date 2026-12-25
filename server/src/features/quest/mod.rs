@@ -33,6 +33,7 @@ pub(crate) fn register(r: &mut Registrar) {
 #[derive(Clone, Copy)]
 enum Text {
     Offer,
+    Again,
     Taken,
     Denied,
     Running,

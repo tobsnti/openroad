@@ -41,11 +41,16 @@ fn topics(world: &World, uid: u32, npc: u32) -> Vec<Entry> {
 fn open(world: &mut World, uid: u32, id: u32) {
     match journal::state(world, uid, id) {
         None => {
+            let words = if journal::times(world, uid, id) > 0 {
+                Text::Again
+            } else {
+                Text::Offer
+            };
             let entries = vec![
                 Entry::new("SN_TALK_COMMON_ACCEPT", accept, id),
                 Entry::new("SN_TALK_COMMON_DENY", deny, id),
             ];
-            say(world, uid, id, Text::Offer, entries);
+            say(world, uid, id, words, entries);
         }
         Some(DONE) if reward::has_room(world, uid, id) => reward::show(world, uid, id),
         Some(DONE) => last_word(world, uid, id, Text::NoRoom),

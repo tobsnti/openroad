@@ -328,7 +328,7 @@ impl RefData {
             .map_err(std::io::Error::other)?;
         data.add_teleports(teleports.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
-        data.add_quests(quests.each_ref().map(String::as_str))
+        data.add_quests(quests::LIST, quests.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         let exported = |file: &str| exported.get(file).map_or("", String::as_str);
         data.add_nests(NEST_FILES.map(exported))
@@ -350,11 +350,11 @@ impl RefData {
         &self.teleports
     }
 
-    /// The quests, from the eight tables of [`QUEST_FILES`] in that order. The
-    /// rows of the monsters, the NPCs and the items come before
-    /// ([`RefData::add_characters`], [`RefData::add_items`]).
-    pub fn add_quests(&mut self, tables: [&str; 8]) -> Result<(), String> {
-        self.quests = quests::read(tables, &self.characters, &self.items)?;
+    /// The quests of `list`, such as [`quests::LIST`], from the eight tables of
+    /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the
+    /// items come before ([`RefData::add_characters`], [`RefData::add_items`]).
+    pub fn add_quests(&mut self, list: &str, tables: [&str; 8]) -> Result<(), String> {
+        self.quests = quests::read(list, tables, &self.characters, &self.items)?;
         Ok(())
     }
 

@@ -376,14 +376,17 @@ What a quest asks and gives stands in the user's own files. `server/src/quests.r
 
 To give another quest that asks for kills or for what monsters drop:
 
-1. Add its code name to `GIVEN` in `server/src/quests.rs`. Its NPC and its items go by that name.
-   If the NPC has neither that nor its own name in the text, add it to `GIVERS`. If the description
-   names no monster, add its monsters to `PREY`.
+1. Add its code name to `server/data/quests.tsv`, with `-` in the other columns. Its NPC and its
+   items go by that name, or the NPC by its own name in the text. The description names the
+   monsters.
 2. Run the test `the_users_quests_can_be_given` with the user's files (`OPENROAD_TEXTDATA_DIR`,
-   `--ignored`). It fails if the quest follows one that is not in `GIVEN`, or if its NPC or its
-   monsters are not in the world. The server does not start if the texts of a quest in `GIVEN`
-   leave something open, such as which monsters count.
-3. Play the quest from its offer to its reward.
+   `--ignored`). It fails if the texts leave something open, such as which monsters count, or if
+   what they name is not in the world. It also fails if the quest follows one that is not in the
+   list. The server does not start with such a quest, either.
+3. Read what the NPC says in the user's files. The server goes by the number of these texts, so six
+   or seven in another order need an entry.
+4. Fill the column of whatever the texts have wrong. The head of the file says how.
+5. Play the quest from its offer to its reward.
 
 Only the kills of a quest are stored. How far it is follows from them and from the items in the
 bag (`Journal::counts` in `journal.rs`), so there is no second place that could disagree. `news.rs`
@@ -400,7 +403,8 @@ nothing, and the character can come back later. A quest that lets the character 
 items cannot be given yet.
 
 How often a character can do a quest stands in its texts (`Quest::times`). The server keeps how often
-it was done and sends both with every record of the quest.
+it was done and sends both with every record of the quest. Some NPCs offer a quest with other words
+to a character who has done it before.
 
 Some quests come after others (`Quest::after`). An NPC offers one of them as soon as the character
 has done every quest before it. Such a quest can ask for more of what the one before it asked for:

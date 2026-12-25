@@ -17,6 +17,8 @@ use std::collections::HashMap;
 use bytes::Bytes;
 use packets::Packet;
 
+use crate::tsv::{columns, lines};
+
 const RULES: &str = include_str!("../data/msgfilter.tsv");
 const ANSWERS: &str = include_str!("../data/msgfilter_antwort.tsv");
 
@@ -102,17 +104,6 @@ fn failure(opcode: u16, code: u16) -> Packet {
     let [low, high] = code.to_le_bytes();
     let body = Bytes::copy_from_slice(&[2, low, high]);
     Packet::deserialize(opcode, body).expect("an answer that can carry a code")
-}
-
-fn lines(file: &'static str) -> impl Iterator<Item = &'static str> {
-    file.lines().filter(|line| !line.starts_with('#'))
-}
-
-fn columns<const N: usize>(line: &'static str) -> [&'static str; N] {
-    let columns: Vec<&str> = line.split('\t').collect();
-    columns
-        .try_into()
-        .unwrap_or_else(|_| panic!("columns of `{line}`"))
 }
 
 fn hex(opcode: &str) -> u16 {
