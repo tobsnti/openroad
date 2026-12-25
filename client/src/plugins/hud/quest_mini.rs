@@ -5,8 +5,8 @@
 //! the player opening anything. It needs no new wire and no new strings: the
 //! rows are the in-progress quests of the [`QuestJournal`], the list the quest
 //! window reads too, so a change to the journal redraws both. The row title is
-//! the window's own ([`quest_title`]); the objective sentence is
-//! [`condition_line`].
+//! the window's own ([`quest_title`]); so are the sentences of the objectives
+//! ([`objective_line`]).
 //!
 //! **The layout is the descriptor's.** Re-measured in the player's own
 //! `Media/res_ui/questminilist.2dt` (9,764 B = 4 + 10 x 976):
@@ -20,41 +20,41 @@
 //!       CNIFStatic id 57  251x16                              row-local +66,+7
 //! ```
 //!
-//! Three rows, pitch 30 against a 30-unit row — this descriptor is the one with
-//! no overlap to reconcile. **Record order is not row order** (115, 121, 17 by
-//! file against y 267/327/297), so rows are sorted by their own `y`, like
-//! `hud::free_pvp` sorts its.
+//! **A row grows with its quest.** That is the size of a row with its title alone.
+//! Under it stands a line for every objective, with "[On]" or "[Done]" in front,
+//! and the next row follows below. The button folds the lines away and back
+//! [F OpenVSRO, e404152d5]. Record order is not row order (115, 121, 17 by file
+//! against y 267/327/297), so rows are sorted by their own `y`.
 //!
-//! **One deliberate deviation (ADR-0009): the strip is docked to the right
-//! edge.** The authored root spans x 702..1026, two units past a 1024-wide
-//! canvas, so that number cannot be used literally and the original must place
-//! it at runtime. It is not alone: 3 of the 42 descriptors in the player's
-//! `res_ui` overrun 1024 (`worldmapguide.2dt` reaches 1146), which is why this
-//! reads as "authored against a wider canvas" rather than as a typo. The
-//! authored `y` and every row-local offset are kept.
+//! **Two deliberate deviations (ADR-0009).** The strip is docked to the right edge:
+//! the authored root spans x 702..1026, two units past a 1024-wide canvas, so that
+//! number cannot be used literally and the original must place it at runtime. It is
+//! not alone: 3 of the 42 descriptors in the player's `res_ui` overrun 1024
+//! (`worldmapguide.2dt` reaches 1146), which is why this reads as "authored against
+//! a wider canvas" rather than as a typo. And the strip shows the first quests that
+//! the player has. The original shows those with a check mark in the quest window,
+//! which ours does not have.
 //!
 //! The id-121 row authors its static one unit further left than the other two
 //! (+65 against +66) — hand-authoring jitter, carried as authored, named here so
 //! it is not mistaken for a transcription slip.
-//!
-//! Dismissing a row is per session. `qst_list_open_button.ddj` sits beside the
-//! close art in the player's archive but no descriptor entry references it, so
-//! what re-opens a dismissed row in the original is [U].
 
+use std::collections::HashSet;
+
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::FontSize;
-use bevy::ui::widget::NodeImageMode;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::character_data::{ActiveQuest, OBJECTIVE_OPEN};
+use packets::agent::character_data::{ActiveQuest, QuestObjective, OBJECTIVE_OPEN};
+use sro_layout::tree::{Art, LayoutDoc, LayoutNode};
 
-use crate::assets::twodt::{EntryExt, Jmxv2dtType, TwoDtAsset, TwoDtExt, JMXV2DT};
+use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
-use crate::plugins::hud::art::art_path;
+use crate::plugins::hud::layout::spawn_node;
 use crate::plugins::hud::quest::model::{objective_line, quest_title, QuestJournal};
-use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::Tables;
+use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::scenes::SceneState;
 
 /// `media://` + the descriptor's own path, like every other `.2dt` consumer.
@@ -62,16 +62,20 @@ const DESCRIPTOR: &str = "media://res_ui/questminilist.2dt";
 /// The row static is 16 units tall; 9 is the size the other descriptor-driven
 /// rows use for a one-line caption (`hud::free_pvp`).
 const LABEL_FONT: f32 = 9.0;
-/// Between the strip's right edge and the screen's, in screen pixels — an
-/// edge-anchored gap is the same at every HUD scale, so it is not scaled.
-const RIGHT_GAP: f32 = 0.0;
-/// Title and objective in one static, joined: the authored row has one text
-/// control and the objective is the half that moves.
-const LABEL_JOIN: &str = " — ";
+const FOLD_BUTTON: i32 = 56;
+const TITLE: i32 = 57;
+/// The button of a folded row. The descriptor has the other one.
+const UNFOLD_ART: &str = "interface\\quest\\qst_list_open_button.ddj";
+/// Between the title and the first line, and under the last [F OpenVSRO, e404152d5].
+const LINES_GAP: i32 = 6;
+const BOTTOM_GAP: i32 = 10;
+/// An objective on the way and one that is done, ARGB [F OpenVSRO, e404152d5].
+const OPEN_COLOR: u32 = 0xFFEF_DAA4;
+const DONE_COLOR: u32 = 0xFFFF_9C68;
 
-/// The quests the player closed on the strip this session, by `ref_id`.
+/// The quests of which the player folded the lines away, by `ref_id`.
 #[derive(Resource, Default, Debug)]
-pub struct DismissedQuests(pub Vec<u32>);
+pub struct FoldedQuests(pub HashSet<u32>);
 
 #[derive(Component)]
 struct QuestStrip;
@@ -80,57 +84,62 @@ struct QuestStrip;
 #[derive(Resource)]
 struct QuestStripDescriptor(Handle<TwoDtAsset>);
 
-/// Which active quests the strip shows: the first `rows` that are not
-/// dismissed, in the order the server sent them.
-fn shown_quests(active: &[ActiveQuest], dismissed: &[u32], rows: usize) -> Vec<usize> {
-    active
-        .iter()
-        .enumerate()
-        .filter(|(_, quest)| !dismissed.contains(&quest.ref_id))
-        .map(|(index, _)| index)
-        .take(rows)
-        .collect()
+/// The lines under the title of a quest with their colours: one for each objective
+/// that has one in the quest window.
+fn objective_lines<'a>(
+    quest: &ActiveQuest,
+    speech: impl Fn(&str) -> Option<&'a str>,
+    ui_strings: &ClientUiStrings,
+) -> Vec<(String, u32)> {
+    let line = |objective: &QuestObjective| {
+        let (key, fallback, color) = match objective.state {
+            OBJECTIVE_OPEN => ("UIIT_STT_QUEST_ING", "On", OPEN_COLOR),
+            _ => ("UIIT_STT_QUEST_END", "Done", DONE_COLOR),
+        };
+        let text = objective_line(objective, &speech)?;
+        let state = ui_strings.get_or(key, fallback);
+        Some((format!("[{state}] {text}"), color))
+    };
+    quest.objectives.iter().filter_map(line).collect()
 }
 
-/// One row's text. The objective is dropped when it adds nothing — an empty or
-/// repeated line would only eat the row's 251 units.
-fn row_label(title: &str, objective: &str) -> String {
-    if objective.is_empty() || objective == title {
-        return title.to_string();
+/// A row of the descriptor with a quest in it, `top` units down the strip. Without
+/// `lines` it is folded.
+fn filled(
+    row: &LayoutNode,
+    top: i32,
+    title: String,
+    lines: Option<Vec<(String, u32)>>,
+) -> LayoutNode {
+    let mut row = row.clone();
+    row.rect.y = top;
+    let mut under = Vec::new();
+    for part in &mut row.children {
+        match (part.id, &lines) {
+            (FOLD_BUTTON, None) => part.art = Art::Image(UNFOLD_ART.to_owned()),
+            (TITLE, lines) => {
+                for (n, (text, color)) in (1..).zip(lines.iter().flatten()) {
+                    let mut line = part.clone();
+                    line.rect.y += n * part.rect.h + LINES_GAP;
+                    line.font_color = *color;
+                    line.text_key = Some(text.clone());
+                    row.rect.h += part.rect.h;
+                    under.push(line);
+                }
+                part.text_key = Some(title.clone());
+            }
+            _ => {}
+        }
     }
-    format!("{title}{LABEL_JOIN}{objective}")
-}
-
-/// The slot rows, top to bottom, each with its own art and its two children.
-fn rows(descriptor: &JMXV2DT) -> Vec<&crate::assets::twodt::Jmxv2dtEntry> {
-    let mut rows: Vec<_> = descriptor
-        .entries()
-        .iter()
-        .filter(|entry| entry.ni_type() == Some(Jmxv2dtType::CNIFSlot))
-        .collect();
-    rows.sort_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y));
-    rows
+    if lines.is_some() {
+        row.rect.h += BOTTOM_GAP;
+    }
+    row.children.extend(under);
+    row
 }
 
 fn load_descriptor(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.insert_resource(QuestStripDescriptor(asset_server.load(DESCRIPTOR)));
-}
-
-/// The objective sentence for one active quest: the first open objective that has
-/// a line in the quest window ([`objective_line`]), so both follow one rule;
-/// `None` when no objective has one [F OpenVSRO, e404152d5].
-///
-/// Records carry 1 or 3 objectives in our captures and a row has one line, so a
-/// three-objective quest shows the first with a line.
-pub(crate) fn condition_line<'a>(
-    quest: &ActiveQuest,
-    speech: impl Fn(&str) -> Option<&'a str>,
-) -> Option<String> {
-    quest
-        .objectives
-        .iter()
-        .filter(|objective| objective.state == OBJECTIVE_OPEN)
-        .find_map(|objective| objective_line(objective, &speech))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -140,20 +149,22 @@ fn rebuild_quest_strip(
     fonts: Res<FontAssets>,
     descriptors: Res<Assets<TwoDtAsset>>,
     handle: Option<Res<QuestStripDescriptor>>,
-    dismissed: Res<DismissedQuests>,
+    folded: Res<FoldedQuests>,
     journal: Res<QuestJournal>,
     tables: Res<Tables>,
     strips: Query<Entity, With<QuestStrip>>,
     cameras: Query<Entity, With<Camera2d>>,
 ) {
-    let quests = &tables.quest_table;
-    let speech = &tables.speech_text;
-    let changed = journal.is_changed() || dismissed.is_changed() || descriptors.is_changed();
+    let changed = journal.is_changed() || folded.is_changed() || descriptors.is_changed();
     if !changed {
         return;
     }
     for strip in strips.iter() {
         commands.entity(strip).despawn();
+    }
+    let active = journal.active.as_deref().unwrap_or_default();
+    if active.is_empty() {
+        return;
     }
     let (Some(handle), Ok(camera)) = (handle, cameras.single()) else {
         return;
@@ -163,90 +174,65 @@ fn rebuild_quest_strip(
     let Some(descriptor) = descriptors.get(&handle.0) else {
         return;
     };
-    let Some(root) = descriptor.root() else {
-        return;
+    let layout = match LayoutDoc::from_2dt(DESCRIPTOR, descriptor) {
+        Ok(layout) => layout,
+        Err(error) => {
+            error!("{DESCRIPTOR}: {error}");
+            return;
+        }
     };
-    let slots = rows(descriptor);
-    let active = journal.active.as_deref().unwrap_or_default();
-    let shown = shown_quests(active, &dismissed.0, slots.len());
-    if shown.is_empty() {
-        return;
-    }
+    let window = &layout.windows[0];
+    let mut rows: Vec<&LayoutNode> = window.root[0].children.iter().collect();
+    rows.sort_by_key(|row| row.rect.y);
 
     let s = hud_scale();
-    let node = |rect: Rect| Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(rect.min.x * s),
-        top: Val::Px(rect.min.y * s),
-        width: Val::Px(rect.width() * s),
-        height: Val::Px(rect.height() * s),
+    let ui_strings = &tables.ui_strings;
+    let speech = |key: &str| tables.speech_text.get(key);
+    let font = TextFont {
+        font: fonts.nine.clone().into(),
+        font_size: FontSize::Px(LABEL_FONT),
         ..default()
     };
-    let image = |path: &str| ImageNode {
-        image: asset_server.load(path.to_string()),
-        image_mode: NodeImageMode::Stretch,
-        ..default()
-    };
-    let root_size = root.rect().size();
     let strip = commands
         .spawn((
             QuestStrip,
             Name::from("Quest Strip"),
             Node {
                 position_type: PositionType::Absolute,
-                right: Val::Px(RIGHT_GAP),
-                top: Val::Px(root.rect().min.y * s),
-                width: Val::Px(root_size.x * s),
-                height: Val::Px(root_size.y * s),
+                right: Val::ZERO,
+                top: Val::Px(window.rect.y as f32 * s),
+                width: Val::Px(window.rect.w as f32 * s),
                 ..default()
             },
+            Pickable::IGNORE,
             GlobalZIndex(30),
             UiTargetCamera(camera),
         ))
         .id();
 
-    for (slot, index) in slots.iter().zip(shown) {
-        let quest = &active[index];
+    let spawn = |commands: &mut Commands, part: &LayoutNode, parent| {
+        spawn_node(commands, &asset_server, ui_strings, &font, part, parent, s).0
+    };
+    let mut top = 0;
+    for (row, quest) in rows.into_iter().zip(active) {
         let ref_id = quest.ref_id;
-        let title = quest_title(quests.table(), |key| speech.get(key), ref_id);
-        let objective = condition_line(quest, |key| speech.get(key)).unwrap_or_default();
-        commands.entity(strip).with_child((
-            node(descriptor.local_rect(slot)),
-            image(&art_path(slot.background())),
-            Pickable::IGNORE,
-        ));
-        for child in descriptor.children_of(slot.id()) {
-            let rect = descriptor.local_rect(child);
-            match child.ni_type() {
-                Some(Jmxv2dtType::CNIFButton) => {
-                    commands
-                        .entity(strip)
-                        .with_child((Button, node(rect), image(&art_path(child.background()))))
-                        .observe(
-                            move |_: On<Activate>, mut dismissed: ResMut<DismissedQuests>| {
-                                if !dismissed.0.contains(&ref_id) {
-                                    dismissed.0.push(ref_id);
-                                }
-                            },
-                        );
-                }
-                Some(Jmxv2dtType::CNIFStatic) => {
-                    commands.entity(strip).with_child((
-                        node(rect),
-                        Pickable::IGNORE,
-                        children![(
-                            Text::new(row_label(&title, &objective)),
-                            TextFont {
-                                font: fonts.nine.clone().into(),
-                                font_size: FontSize::Px(text_px(LABEL_FONT, s)),
-                                ..default()
-                            },
-                            TextColor(child.color()),
-                            Pickable::IGNORE,
-                        )],
-                    ));
-                }
-                _ => {}
+        let title = quest_title(tables.quest_table.table(), speech, ref_id);
+        let unfolded = !folded.0.contains(&ref_id);
+        let lines = unfolded.then(|| objective_lines(quest, speech, ui_strings));
+        let row = filled(row, top, title, lines);
+        top += row.rect.h;
+        let slot = spawn(&mut commands, &row, strip);
+        for part in &row.children {
+            let entity = spawn(&mut commands, part, slot);
+            if part.id == FOLD_BUTTON {
+                commands
+                    .entity(entity)
+                    .insert((Button, Hovered::default(), Pickable::default()))
+                    .observe(move |_: On<Activate>, mut folded: ResMut<FoldedQuests>| {
+                        if !folded.0.remove(&ref_id) {
+                            folded.0.insert(ref_id);
+                        }
+                    });
             }
         }
     }
@@ -255,19 +241,19 @@ fn rebuild_quest_strip(
 fn cleanup_quest_strip(
     mut commands: Commands,
     strips: Query<Entity, With<QuestStrip>>,
-    mut dismissed: ResMut<DismissedQuests>,
+    mut folded: ResMut<FoldedQuests>,
 ) {
     for strip in strips.iter() {
         commands.entity(strip).despawn();
     }
-    dismissed.0.clear();
+    folded.0.clear();
 }
 
 pub struct QuestStripPlugin;
 
 impl Plugin for QuestStripPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<DismissedQuests>()
+        app.init_resource::<FoldedQuests>()
             .add_systems(OnEnter(SceneState::GameWorld), load_descriptor)
             .add_systems(OnExit(SceneState::GameWorld), cleanup_quest_strip)
             .add_systems(
@@ -281,10 +267,10 @@ impl Plugin for QuestStripPlugin {
 mod test {
     use super::*;
     use crate::plugins::hud::window_smoke::hud_app;
-    use packets::agent::character_data::{QuestObjective, OBJECTIVE_DONE};
+    use packets::agent::character_data::OBJECTIVE_DONE;
+    use sro_layout::tree::{CtlKey, IRect};
 
-    /// A record with nothing but its id: `shown_quests` keys on `ref_id` alone,
-    /// and `quest_type` 0 sets none of the block bits
+    /// A record with nothing but its id: `quest_type` 0 sets none of the block bits
     /// (`character_data::QUEST_HAS_*`).
     fn quest(ref_id: u32) -> ActiveQuest {
         ActiveQuest {
@@ -299,30 +285,6 @@ mod test {
         }
     }
 
-    /// The strip shows the first rows it has slots for, skipping what the player
-    /// closed — so dismissing the top quest promotes the next one instead of
-    /// leaving a hole.
-    #[test]
-    fn dismissed_quests_are_skipped_and_the_rest_moves_up() {
-        let active = [quest(10), quest(11), quest(12), quest(13)];
-        assert_eq!(shown_quests(&active, &[], 3), vec![0, 1, 2]);
-        assert_eq!(shown_quests(&active, &[10], 3), vec![1, 2, 3]);
-        assert_eq!(shown_quests(&active, &[11, 12], 3), vec![0, 3]);
-        assert!(shown_quests(&[], &[], 3).is_empty());
-    }
-
-    /// The row has one text control, so title and objective share it — but only
-    /// when the objective says something the title does not.
-    #[test]
-    fn the_row_label_joins_only_a_useful_objective() {
-        assert_eq!(
-            row_label("Hunt", "Hunt 15 Water Ghost (0)"),
-            "Hunt — Hunt 15 Water Ghost (0)"
-        );
-        assert_eq!(row_label("Hunt", ""), "Hunt");
-        assert_eq!(row_label("Hunt", "Hunt"), "Hunt");
-    }
-
     /// One objective of a record, `tasks` being its counters.
     fn objective(state: u8, tasks: &[u32]) -> QuestObjective {
         QuestObjective {
@@ -334,27 +296,72 @@ mod test {
         }
     }
 
-    /// The row words a quest by the quest window's rule: its first objective
-    /// that has a line, and nothing when none has one.
+    /// The objective with two counters has no line in the quest window either.
     #[test]
-    fn the_strip_shows_the_first_objective_with_a_line() {
-        let speech = |_: &str| Some("Hunt 10 wolves (%d)");
-        let two_counters_first = ActiveQuest {
+    fn an_objective_keeps_its_line_when_it_is_done() {
+        let quest = ActiveQuest {
             objectives: vec![
                 objective(OBJECTIVE_OPEN, &[3, 4]),
                 objective(OBJECTIVE_OPEN, &[5]),
+                objective(OBJECTIVE_DONE, &[10]),
             ],
             ..quest(57)
         };
+        let speech = |_: &str| Some("Hunt 10 wolves (%d)");
         assert_eq!(
-            condition_line(&two_counters_first, speech).as_deref(),
-            Some("Hunt 10 wolves (5)")
+            objective_lines(&quest, speech, &ClientUiStrings::default()),
+            [
+                ("[On] Hunt 10 wolves (5)".to_owned(), OPEN_COLOR),
+                ("[Done] Hunt 10 wolves (10)".to_owned(), DONE_COLOR),
+            ]
         );
-        let done_only = ActiveQuest {
-            objectives: vec![objective(OBJECTIVE_DONE, &[5])],
-            ..quest(57)
-        };
-        assert_eq!(condition_line(&done_only, speech), None);
+    }
+
+    fn part(id: i32, y: i32, h: i32, children: Vec<LayoutNode>) -> LayoutNode {
+        LayoutNode {
+            key: CtlKey(String::new()),
+            name: String::new(),
+            id,
+            class: String::new(),
+            rect: IRect { x: 0, y, w: 0, h },
+            client_rect: IRect::default(),
+            art: Art::None,
+            uv: None,
+            text_key: None,
+            font_index: 0,
+            font_color: 0,
+            halign: 0,
+            valign: 0,
+            style: 0,
+            command_id: None,
+            extra: Vec::new(),
+            children,
+        }
+    }
+
+    /// The sizes are those of the descriptor.
+    #[test]
+    fn a_row_grows_with_its_lines_and_folds_to_its_title() {
+        let button = part(FOLD_BUTTON, 8, 12, Vec::new());
+        let row = part(115, 0, 30, vec![button, part(TITLE, 7, 16, Vec::new())]);
+        let lines = ["[On] Wolves", "[Done] Weasels"].map(|text| (text.to_owned(), OPEN_COLOR));
+
+        let open = filled(&row, 60, "Hunt".to_owned(), Some(lines.to_vec()));
+        let parts = open.children.iter();
+        let parts: Vec<_> = parts.map(|p| (p.rect.y, p.text_key.as_deref())).collect();
+        let expected = [
+            (8, None),
+            (7, Some("Hunt")),
+            (29, Some("[On] Wolves")),
+            (45, Some("[Done] Weasels")),
+        ];
+        assert_eq!(parts, expected);
+        assert_eq!((open.rect.y, open.rect.h), (60, 72));
+
+        let folded = filled(&row, 60, "Hunt".to_owned(), None);
+        assert_eq!(folded.children.len(), 2);
+        assert_eq!(folded.children[0].art, Art::Image(UNFOLD_ART.to_owned()));
+        assert_eq!((folded.rect.y, folded.rect.h), (60, 30));
     }
 
     /// The strip follows the journal, not the character record: a change to

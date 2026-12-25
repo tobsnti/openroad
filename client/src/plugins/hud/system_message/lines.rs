@@ -60,6 +60,15 @@ pub fn skill_exp_gained(amount: u64, ui: &ClientUiStrings) -> SystemMessageLine 
     acquired(template, &[&amount.to_string()])
 }
 
+/// Skill points that were given, not made of experience. The line has no class.
+pub fn skill_points_gained(amount: u32, ui: &ClientUiStrings) -> String {
+    let template = ui.get_or(
+        "UIIT_STT_SKILL_POINT_RECOVER_RESULT",
+        "[%d]skill point(s) gained.",
+    );
+    format_template(template, &[&amount.to_string()])
+}
+
 fn acquired(template: &str, args: &[&str]) -> SystemMessageLine {
     SystemMessageLine {
         class: Some(SystemMessageClass::Acquisition),

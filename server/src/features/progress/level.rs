@@ -88,6 +88,16 @@ fn rise(levels: &LevelData, level: u8, exp: u64, gain: u32) -> Rise {
     }
 }
 
+/// Player `uid` gains `points` skill points. Its client is told how many it has
+/// (0x304E 2), and to show what came in if `display` is 1.
+pub(crate) fn gain_skill_points(world: &mut World, uid: u32, points: u32, display: u8) {
+    let player = world.player_mut(uid).expect("whose points they are");
+    player.character.skill_points += points;
+    let (session, amount) = (player.session, player.character.skill_points);
+    let sp = CharacterPointsUpdate::Sp { amount, display };
+    world.send(session, Packet::CharacterPointsUpdate(sp));
+}
+
 /// Player `uid` gains `exp` EXP and `sp_exp` SP-EXP from `origin`. Its client
 /// is sent the 0x3056 frames of the module. A frame that ends in a level-up
 /// carries the free stat points, which the client takes as its own count
@@ -125,8 +135,7 @@ pub(crate) fn gain(
     let sp_exp_now = c.skill_exp + sp_exp;
     let points = sp_exp_now / SP_EXP_PER_POINT;
     c.skill_exp = sp_exp_now % SP_EXP_PER_POINT;
-    c.skill_points += points;
-    let (skill_points, (hp, mp)) = (c.skill_points, (c.hp, c.mp));
+    let (hp, mp) = (c.hp, c.mp);
     let observers = world.observers(uid);
     for (at, (amount, level_up)) in rise.frames.into_iter().enumerate() {
         if level_up && usize::from(level) + at >= usize::from(highest) {
@@ -148,11 +157,7 @@ pub(crate) fn gain(
         }
     }
     if points > 0 {
-        let sp = CharacterPointsUpdate::Sp {
-            amount: skill_points,
-            display: 0,
-        };
-        world.send(session, Packet::CharacterPointsUpdate(sp));
+        gain_skill_points(world, uid, points, 0);
     }
     if risen > 0 {
         values::tell(world, uid);

@@ -591,6 +591,15 @@ fn close_button_node(s: f32) -> Node {
     }
 }
 
+/// Where the window with this root hangs, as the spawn functions take it. One that
+/// is built anew keeps the place the player gave it.
+pub fn anchor_of(root: &Node) -> Option<(f32, f32)> {
+    match (root.right, root.top) {
+        (Val::Px(right), Val::Px(top)) => Some((right, top)),
+        _ => None,
+    }
+}
+
 /// Start a window drag from the title bar: remember the root's anchor.
 fn on_chrome_drag_start(
     drag: On<PointerDragStart>,
@@ -604,7 +613,7 @@ fn on_chrome_drag_start(
     let Ok(node) = roots.get(target.0) else {
         return;
     };
-    let (Val::Px(right), Val::Px(top)) = (node.right, node.top) else {
+    let Some((right, top)) = anchor_of(node) else {
         return;
     };
     commands

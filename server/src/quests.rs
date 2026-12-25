@@ -21,15 +21,47 @@ pub const QUEST_FILES: [&str; 6] = [
     "textdata_object.txt",
 ];
 
-/// The quests that are given. One comes on the list when it has been played from
-/// its offer to its reward.
-const GIVEN: [&str; 2] = ["QNO_CH_SOLDIER_EA1_1", "QNO_EU_CONS_5"];
+/// The quests that are given. Each asks for kills, pays in gold, experience and
+/// skill points and follows no other: the user's files say so of every one.
+const GIVEN: [&str; 27] = [
+    "QNO_CH_SOLDIER_EA1_1",
+    "QNO_EU_CONS_5",
+    "QNO_WC_SOLDIER_EA2_1",
+    "QNO_WC_HORSE_3",
+    "QNO_KT_PLUS_002",
+    "QNO_KT_PLUS_005",
+    "QNO_KT_PLUS_006",
+    "QNO_KT_PLUS_008",
+    "QNO_KT_PLUS_009",
+    "QNO_KT_PLUS_010",
+    "QNO_KT_PLUS_015",
+    "QNO_KT_PLUS_016",
+    "QNO_KT_PLUS_019",
+    "QNO_KT_PLUS_020",
+    "QNO_KT_PLUS_021",
+    "QNO_KT_PLUS_022",
+    "QNO_KT_PLUS_027",
+    "QNO_KT_PLUS_031",
+    "QNO_KT_PLUS_032",
+    "QNO_KT_PLUS_033",
+    "QNO_KT_PLUS_034",
+    "QNO_KT_PLUS_037",
+    "QNO_KT_PLUS_040",
+    "QNO_SD_NO_003",
+    "QNO_SD_NO_049",
+    "QNO_SD_NO_054",
+    "QNO_SD_SU_001",
+];
 
 /// The quests whose text does not call the NPC by its name, with that NPC:
 /// "Iyang, solider of Jangan's east gate" is the Soldier Iyang.
-const GIVERS: [(&str, &str); 1] = [("QNO_CH_SOLDIER_EA1_1", "NPC_CH_SOLDIER_EA1")];
+const GIVERS: [(&str, &str); 3] = [
+    ("QNO_CH_SOLDIER_EA1_1", "NPC_CH_SOLDIER_EA1"),
+    ("QNO_WC_SOLDIER_EA2_1", "NPC_WC_SOLDIER_EA2"),
+    ("QNO_WC_HORSE_3", "NPC_WC_HORSE"),
+];
 
-/// A quest that asks for kills and gives gold and experience.
+/// A quest that asks for kills and gives gold, experience and skill points.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quest {
     pub id: u32,
@@ -37,12 +69,15 @@ pub struct Quest {
     pub code: String,
     /// The level it is given from.
     pub level: u8,
+    /// How often a character can do it, 0 for as often as it likes.
+    pub times: u8,
     /// The NPC that gives it and takes it back.
     pub npc: u32,
     pub goals: Vec<Goal>,
     pub gold: u64,
     pub exp: u32,
     pub skill_exp: u32,
+    pub skill_points: u32,
 }
 
 /// A line of a quest: `count` kills of any of `monsters`.
@@ -116,16 +151,19 @@ impl Tables<'_> {
                 count: count.ok_or_else(|| format!("{line} says no number"))?,
             });
         }
+        let often = self.text(row.times_key.as_deref())?;
         let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
         Ok(Quest {
             id,
             code: row.codename.clone(),
             level: row.required_level,
+            times: times(often).ok_or_else(|| format!("how often is {often:?}"))?,
             npc: self.giver(row)?,
             goals,
             gold: reward.gold,
             exp: exp(reward.exp)?,
             skill_exp: exp(reward.skill_exp)?,
+            skill_points: reward.skill_points,
         })
     }
 
@@ -190,6 +228,16 @@ fn means(text: &str, name: &str) -> bool {
     text == name || text == format!("{name}s") || Some(text) == wolves
 }
 
+/// How often a quest can be done: "Available Once", "Available 3 Times", or "Can
+/// be repeat" for 0. The client is told in four bits.
+fn times(text: &str) -> Option<u8> {
+    match text {
+        "Can be repeat" => Some(0),
+        "Available Once" => Some(1),
+        _ => count(text)?.try_into().ok().filter(|times| *times < 16),
+    }
+}
+
 /// How many a line asks for: the one number in "Hunt 14 Weasel (%d)".
 fn count(line: &str) -> Option<u32> {
     let numbers = line.split(|c: char| !c.is_ascii_digit());
@@ -200,17 +248,23 @@ fn count(line: &str) -> Option<u32> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::path::Path;
+    use std::path::PathBuf;
+
+    use sro_textdata::decode_textdata;
+    use sro_textdata::questreward::QuestRewardItems;
 
     use super::*;
     use crate::features::testing::row;
     use crate::refdata::RefData;
 
+    const WEASELS: &str = "QNO_CH_SOLDIER_EA1_1";
+    const WOLVES: &str = "QNO_EU_CONS_5";
+
     fn text(key: &str, english: &str) -> String {
         format!("1\t{key}\t\t\t\t\t\t\t\t{english}\n")
     }
 
-    /// The tables of [`QUEST_FILES`] with the two quests that are given, as the
+    /// The tables of [`QUEST_FILES`] with two of the quests that are given, as the
     /// user's data has them, and one that is not and has no texts here.
     fn tables() -> [String; 6] {
         let quest = |id: u32, code: &str, level: u8| {
@@ -227,7 +281,7 @@ pub(crate) mod tests {
         let monster = |names: &str| {
             format!("<strong><font>• Monster</font></strong><br>{names}<br><br><font>")
         };
-        let [weasels, wolves] = GIVEN;
+        let (weasels, wolves) = (WEASELS, WOLVES);
         [
             [
                 quest(3, "QNO_CH_SMITH_1", 0),
@@ -260,6 +314,8 @@ pub(crate) mod tests {
                     &format!("SN_NN_{wolves}"),
                     "Constantinople Specialty Trader Tina",
                 ),
+                text(&format!("SN_NC_{weasels}"), "Available 1 Time Only"),
+                text(&format!("SN_NC_{wolves}"), "Available 1 Time Only"),
             ]
             .concat(),
             [
@@ -277,6 +333,11 @@ pub(crate) mod tests {
     /// The quests that are given, with their NPCs and monsters.
     pub(crate) fn given() -> RefData {
         refdata(tables()).unwrap()
+    }
+
+    /// The same where the tables have `instead` for `said`.
+    pub(crate) fn given_with(said: &str, instead: &str) -> RefData {
+        refdata(tables().map(|table| table.replace(said, instead))).unwrap()
     }
 
     /// The quests of `tables`, over the monsters and NPCs that they name. The
@@ -321,21 +382,25 @@ pub(crate) mod tests {
                 id: 5,
                 code: "QNO_CH_SOLDIER_EA1_1".to_owned(),
                 level: 3,
+                times: 1,
                 npc: 2033,
                 goals: vec![goal("SN_CON_QNO_CH_SOLDIER_EA1_1", &[1936, 1937], 14)],
                 gold: 1000,
                 exp: 2752,
                 skill_exp: 0,
+                skill_points: 0,
             },
             Quest {
                 id: 154,
                 code: "QNO_EU_CONS_5".to_owned(),
                 level: 5,
+                times: 1,
                 npc: 7500,
                 goals: vec![goal("SN_CON_QNO_EU_CONS_5", &[5854], 20)],
                 gold: 950,
                 exp: 4160,
                 skill_exp: 1500,
+                skill_points: 0,
             },
         ]
     }
@@ -345,13 +410,35 @@ pub(crate) mod tests {
         assert_eq!(given().quests(), the_two());
     }
 
-    /// The same from the user's own files.
+    /// The whole list against the user's own files: none of its quests gives an item
+    /// or follows another, and each has its NPC and its monsters in the world.
     #[test]
     #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
-    fn the_users_quests() {
-        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
-        let data = RefData::load(Path::new(&dir)).unwrap();
-        assert_eq!(data.quests(), the_two());
+    fn the_users_quests_can_be_given() {
+        let dir = PathBuf::from(std::env::var("OPENROAD_TEXTDATA_DIR").unwrap());
+        let file = |name: &str| decode_textdata(&std::fs::read(dir.join(name)).unwrap());
+        let data = RefData::load(&dir).unwrap();
+        let table = QuestTable::parse(&file(QUEST_FILES[0]), &file(QUEST_FILES[1])).unwrap();
+        let items = QuestRewardItems::parse(&file("refquestrewarditems.txt")).unwrap();
+
+        let rows = table.by_id.values();
+        let contents = rows.filter_map(|row| table.contents(&row.codename));
+        let next = contents.filter_map(|contents| contents.follow_up.as_deref());
+        let next: Vec<&str> = next.flat_map(|quests| quests.split(',')).collect();
+        let placed = |model: &u32| data.nests.iter().any(|nest| nest.ref_id == *model);
+
+        let quests = data.quests();
+        assert_eq!(quests.len(), GIVEN.len());
+        for quest in quests {
+            let code = quest.code.as_str();
+            assert!(items.items(quest.id).is_empty(), "{code} gives an item");
+            assert!(!next.contains(&code), "{code} follows another quest");
+            assert!(placed(&quest.npc), "{code} has no NPC");
+            for goal in &quest.goals {
+                assert!(goal.monsters.iter().any(placed), "{code} has no monsters");
+            }
+        }
+        assert!(the_two().iter().all(|quest| quests.contains(quest)));
     }
 
     #[test]
@@ -371,7 +458,8 @@ pub(crate) mod tests {
     }
 
     /// Without a number, with a monster nobody is called, with one monster for
-    /// two lines, or with an NPC that is not there.
+    /// two lines, with an NPC that is not there, or for more times than the client
+    /// can be told.
     #[test]
     fn a_quest_whose_texts_leave_something_open_is_an_error() {
         for (said, instead) in [
@@ -385,9 +473,23 @@ pub(crate) mod tests {
                 "Constantinople Specialty Trader Tina",
                 "Specialty Trader Marta",
             ),
+            ("Available 1 Time Only", "Available 16 Times"),
         ] {
             let tables = tables().map(|table| table.replace(said, instead));
             assert!(refdata(tables).is_err(), "{instead}");
+        }
+    }
+
+    #[test]
+    fn a_text_says_how_often_a_quest_can_be_done() {
+        for (text, often) in [
+            ("Available Once", Some(1)),
+            ("Available 1 Time Only", Some(1)),
+            ("Available 3 Times", Some(3)),
+            ("Can be repeat", Some(0)),
+            ("Not available", None),
+        ] {
+            assert_eq!(times(text), often, "{text}");
         }
     }
 

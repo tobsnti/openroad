@@ -256,7 +256,8 @@ pub fn lower_edge_node(x: f32, bottom: f32, (w, h): (f32, f32), s: f32) -> Node 
     }
 }
 
-fn rect_of(node: &LayoutNode) -> (f32, f32, f32, f32) {
+/// The rect of a control, as the node builders take it.
+pub fn rect_of(node: &LayoutNode) -> (f32, f32, f32, f32) {
     let r = node.rect;
     (r.x as f32, r.y as f32, r.w as f32, r.h as f32)
 }

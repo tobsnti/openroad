@@ -30,8 +30,9 @@ fn killed(world: &mut World, killer: u32, monster: u32) {
     let mut journal = journal.clone();
     let mut news = Vec::new();
     for quest in world.refdata().quests() {
+        let times = journal.times(quest.id);
         if let Some(kills) = journal.taken.get_mut(&quest.id) {
-            news.extend(count(quest, kills, monster.ref_id));
+            news.extend(count(quest, times, kills, monster.ref_id));
         }
     }
     if news.is_empty() {
@@ -43,17 +44,18 @@ fn killed(world: &mut World, killer: u32, monster: u32) {
     }
 }
 
-/// Adds a kill of `monster` to the `kills` for `quest`, and says what the client is
-/// told: only what changed, in the order of the original.
-fn count(quest: &Quest, kills: &mut Kills, monster: u32) -> Vec<Packet> {
-    let before = record(quest, kills);
+/// Adds a kill of `monster` to the `kills` for `quest`, which the character finished
+/// `times` before, and says what the client is told: only what changed, in the
+/// order of the original.
+fn count(quest: &Quest, times: u32, kills: &mut Kills, monster: u32) -> Vec<Packet> {
+    let before = record(quest, times, kills);
     for (number, goal) in goals(quest) {
         let kills = kills.entry(number).or_default();
         if goal.monsters.contains(&monster) && *kills < goal.count {
             *kills += 1;
         }
     }
-    let after = record(quest, kills);
+    let after = record(quest, times, kills);
     let mut objectives = after.objectives;
     objectives.retain(|objective| !before.objectives.contains(objective));
     if objectives.is_empty() {
@@ -70,6 +72,7 @@ fn count(quest: &Quest, kills: &mut Kills, monster: u32) -> Vec<Packet> {
             quest_id: quest.id,
             quest: Some(ActiveQuest {
                 ref_id: quest.id,
+                achievements: after.achievements,
                 ..blocks
             }),
         })

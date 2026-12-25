@@ -20,15 +20,18 @@
 //! at 14 rows in this corpus, which is why nothing here scrolls.
 //!
 //! Above the slots the NPC says its last word on the quest, and below that stand
-//! the four `CNIFGoldSlot` rows: experience, gold and skill experience, whatever
-//! of it there is [F OpenVSRO, e404152d5].
+//! the four `CNIFGoldSlot` rows: experience, gold, skill experience and skill
+//! points, whatever of it there is [F OpenVSRO, e404152d5].
 //!
 //! The server opens the window (0x3514). Only a quest that lets the player choose
 //! goes on to the confirm step, `corfim.2dt`, a separate root.
 //!
+//! The window takes the place of the NPC's, and shows no part that has nothing to
+//! show [F OpenVSRO, e404152d5].
+//!
 //! Not built, deliberately: the id-40 scroll (nothing to scroll past 20 slots).
-//! The words of the NPC are cut where they do not fit. Not drawn yet: the trim of
-//! the black squares and the lattice under the slots.
+//! The words of the NPC are cut where they do not fit. Not drawn yet: the lattice
+//! under the slots.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -42,9 +45,12 @@ use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
-use crate::plugins::hud::game_window::spawn_game_window;
-use crate::plugins::hud::layout::spawn_node;
+use crate::plugins::hud::game_window::{
+    anchor_of, outer_size, spawn_blacksquare, spawn_game_window,
+};
+use crate::plugins::hud::layout::{rect_of, spawn_node};
 use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
+use crate::plugins::hud::npc_dialog::ui::{NpcDialogRoot, OUTER_SIZE as DIALOG_SIZE};
 use crate::plugins::hud::quest_reward_confirm::QuestRewardConfirmState;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::NetworkId;
@@ -56,9 +62,9 @@ use crate::plugins::textdata::Tables;
 /// size is that interior, and the derived outer height lands 2px under the
 /// authored 456.
 const CONTENT_SIZE: (f32, f32) = (401.0, 402.0);
-/// Where the window sits on screen: right/top anchored like the other HUD
-/// windows. Authored x 554 on a 1024-wide canvas leaves 45px to the right
-/// edge (1024 - 554 - 425); the top is the authored 195.
+/// Where the window sits without an NPC's to take the place of, as in the preview:
+/// the authored x 554 on a 1024-wide canvas leaves 45px to the right edge
+/// (1024 - 554 - 425); the top is the authored 195.
 const ANCHOR_RIGHT_TOP: (f32, f32) = (45.0, 195.0);
 
 const LAYOUT: &str = "media://res_ui/quest_re.2dt";
@@ -68,6 +74,11 @@ const SPEECH: i32 = 96;
 const FIRST_PAY_ROW: i32 = 99;
 const PAY_NAME: i32 = 44;
 const PAY_AMOUNT: i32 = 50;
+/// The part with the pay rows, and the one with the slots under it.
+const PAY_PART: i32 = 121;
+const ITEM_PART: i32 = 120;
+/// How far the slots move up when no pay rows stand above them.
+const ITEMS_UP: i32 = 61;
 const FIRST_SLOT: i32 = 301;
 const LAST_SLOT: i32 = 320;
 const REWARD_BUTTON: i32 = 38;
@@ -95,13 +106,14 @@ pub struct QuestRewardState {
 }
 
 /// What a quest pays, in the order of the original: the key of each name, its
-/// English and the amount. The original has rows for skill points and AP too,
-/// which no quest of our server gives [F OpenVSRO, e404152d5].
+/// English and the amount. The original has a row for AP too, which no quest of
+/// our server gives [F OpenVSRO, e404152d5].
 pub fn pay(value: QuestRewardValue) -> Vec<(&'static str, &'static str, u64)> {
     let mut rows = vec![
         ("UIIT_STT_QUESTREWARD_EXP", "EXP", value.exp),
         ("UIIT_STT_QUESTREWARD_GOLD", "Gold", value.gold),
         ("UIIT_STT_QUESTREWARD_SPEXP", "SP EXP", value.skill_exp),
+        ("UIIT_STT_QUESTREWARD_SP", "SP", value.skill_points.into()),
     ];
     rows.retain(|(_, _, amount)| *amount > 0);
     rows
@@ -185,13 +197,16 @@ pub fn sync_quest_reward_window(
     files: Res<Assets<TwoDtAsset>>,
     mut file: Local<Option<Handle<TwoDtAsset>>>,
     cameras: Query<Entity, With<Camera2d>>,
-    windows: Query<Entity, With<QuestRewardWindow>>,
+    windows: Query<(Entity, &Node), With<QuestRewardWindow>>,
+    dialogs: Query<&Node, With<NpcDialogRoot>>,
     mut commands: Commands,
 ) {
     if !state.is_changed() && !files.is_changed() {
         return;
     }
-    for window in &windows {
+    let mut anchor = None;
+    for (window, node) in &windows {
+        anchor = anchor_of(node);
         commands.entity(window).despawn();
     }
     let (Some(quest), Some(camera)) = (state.quest, cameras.iter().next()) else {
@@ -199,6 +214,13 @@ pub fn sync_quest_reward_window(
     };
     let ui_strings = &tables.ui_strings;
     let s = hud_scale();
+    // Corner on corner with the NPC's window, and both hang from their right edges.
+    let wider = (outer_size(CONTENT_SIZE).0 - DIALOG_SIZE.0) * s;
+    let npc_window = || {
+        let (right, top) = dialogs.iter().find_map(anchor_of)?;
+        Some((right - wider, top))
+    };
+    let anchor = anchor.or_else(npc_window).unwrap_or(ANCHOR_RIGHT_TOP);
     let window = spawn_game_window(
         &mut commands,
         &asset_server,
@@ -206,10 +228,13 @@ pub fn sync_quest_reward_window(
         camera,
         ui_strings.get_or("UIIT_STT_QUEST", "Quest"),
         CONTENT_SIZE,
-        ANCHOR_RIGHT_TOP,
+        anchor,
         s,
     );
-    commands.entity(window.root).insert(QuestRewardWindow);
+    // As high as the NPC's window.
+    commands
+        .entity(window.root)
+        .insert((QuestRewardWindow, GlobalZIndex(45)));
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>,
          out: NetOut,
@@ -225,7 +250,7 @@ pub fn sync_quest_reward_window(
     let Some(file) = files.get(&*file) else {
         return;
     };
-    let layout = match LayoutDoc::from_2dt(LAYOUT, file) {
+    let mut layout = match LayoutDoc::from_2dt(LAYOUT, file) {
         Ok(layout) => layout,
         Err(error) => {
             error!("{LAYOUT}: {error}");
@@ -236,6 +261,17 @@ pub fn sync_quest_reward_window(
     let rewards = &tables.quest_rewards;
     let items = rewards.items(quest);
     let paid = rewards.values(quest).map(pay).unwrap_or_default();
+    let parts = &mut layout.windows[0].root[0].children;
+    parts.retain(|part| match part.id {
+        PAY_PART => !paid.is_empty(),
+        ITEM_PART => !items.is_empty(),
+        _ => true,
+    });
+    if paid.is_empty() {
+        for part in parts.iter_mut().filter(|part| part.id == ITEM_PART) {
+            part.rect.y -= ITEMS_UP;
+        }
+    }
     let speech = tables.speech_text.get(&state.text).unwrap_or(&state.text);
     let picked = state.selected.filter(|_| rewards.choose_one(quest));
     let font = TextFont {
@@ -251,8 +287,15 @@ pub fn sync_quest_reward_window(
         let row = row.and_then(|row| paid.get(row));
         for part in &outer.children {
             // The renderer draws whole frames, which these two families are not.
-            if matches!(part.art, Art::Frame { .. }) && part.class != "CNIFFrame" {
-                continue;
+            match &part.art {
+                Art::Frame { prefix } if prefix.ends_with("com_blacksquare_") => {
+                    commands.entity(parent).with_children(|parent| {
+                        spawn_blacksquare(parent, &asset_server, rect_of(part), s);
+                    });
+                    continue;
+                }
+                Art::Frame { .. } if part.class != "CNIFFrame" => continue,
+                _ => {}
             }
             let (entity, text) = spawn_node(
                 &mut commands,
@@ -381,14 +424,16 @@ pub fn cleanup_quest_reward_window(
 mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
     use crate::plugins::hud::npc_dialog::model::DialogPage;
+    use crate::plugins::hud::window_smoke::hud_app;
 
     #[test]
     fn a_quest_names_only_what_it_pays() {
         let value = QuestRewardValue {
             gold: 1000,
             exp: 2752,
-            skill_exp: 0,
+            ..default()
         };
         let rows = [
             ("UIIT_STT_QUESTREWARD_EXP", "EXP", 2752),
@@ -426,6 +471,44 @@ mod test {
         assert_eq!(connection.queued(), sent);
         assert_eq!(*world.resource::<NpcDialogState>(), NpcDialogState::Closed);
         assert_eq!(world.resource::<QuestRewardState>().quest, None);
+    }
+
+    /// The left edge of a window, counted from the right of the screen, its upper
+    /// edge and its height among the others.
+    fn place<Root: Component>(app: &mut App) -> (f32, f32, i32) {
+        let world = app.world_mut();
+        let mut roots = world.query_filtered::<(&Node, &GlobalZIndex), With<Root>>();
+        let (node, z) = roots.single(world).unwrap();
+        let (right, top) = anchor_of(node).unwrap();
+        let Val::Px(width) = node.width else {
+            panic!("{:?}", node.width);
+        };
+        (right + width, top, z.0)
+    }
+
+    #[test]
+    fn the_reward_takes_the_place_of_the_npcs_window() {
+        let mut app = hud_app();
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
+        app.insert_resource(SelectedEntity(Some(npc)))
+            .insert_resource(NpcDialogState::Open {
+                npc,
+                page: DialogPage::Options,
+                talks: true,
+            });
+        app.update();
+        app.world_mut().resource_mut::<QuestRewardState>().quest = Some(5);
+        app.update();
+        let npc_window = place::<NpcDialogRoot>(&mut app);
+        assert_eq!(place::<QuestRewardWindow>(&mut app), npc_window);
+
+        // Drawn anew, it stays where the player moved it.
+        let world = app.world_mut();
+        let mut roots = world.query_filtered::<&mut Node, With<QuestRewardWindow>>();
+        roots.single_mut(world).unwrap().top = Val::ZERO;
+        world.resource_mut::<QuestRewardState>().set_changed();
+        app.update();
+        assert_eq!(place::<QuestRewardWindow>(&mut app).1, 0.0);
     }
 
     /// The content width is the authored `int_window_` interior, which is how

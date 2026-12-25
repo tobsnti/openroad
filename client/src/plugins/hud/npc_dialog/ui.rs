@@ -52,7 +52,7 @@ use crate::plugins::ui_v2::style::ImageButtonStyle;
 /// 386x451 with margins `(11,48,11,12)`. The 12 px of top inset that the
 /// derivation could not account for *was* the missing inner frame, so now both
 /// numbers are taken from the data and there is no residual left to publish.
-const OUTER_SIZE: (f32, f32) = (386.0, 451.0);
+pub const OUTER_SIZE: (f32, f32) = (386.0, 451.0);
 const INNER_FRAME_RECT: (f32, f32, f32, f32) = (11.0, 48.0, 364.0, 391.0);
 /// The inner frame's 8 pieces are 20x20 corners with 128-long mids.
 const INNER_FRAME_CORNER: f32 = 20.0;
@@ -137,11 +137,9 @@ pub fn sync_dialog_window(
     }
     // page switches rebuild the window — keep a dragged position; the first
     // open sits at vanilla's left-side spot (right-anchor math)
-    let mut anchor: Option<(f32, f32)> = None;
+    let mut anchor = None;
     for (entity, node) in existing.iter() {
-        if let (Val::Px(right), Val::Px(top)) = (node.right, node.top) {
-            anchor = Some((right, top));
-        }
+        anchor = game_window::anchor_of(node).or(anchor);
         commands.entity(entity).insert(DialogClosing);
     }
     let NpcDialogState::Open { npc, page, talks } = &*state else {
