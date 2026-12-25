@@ -42,6 +42,9 @@ other program and opens no connection, and a ratchet
 as the vSRO ones are. `tools/shard_export/src/backup.rs` explains how the
 tables are found.
 
+A page that the database gave back keeps its old rows in the backup. The tool
+goes by the database's own map of the pages in use and leaves such pages out.
+
 A table that is missing, or whose rows do not match its columns, is an error;
 nothing is guessed. The tool reads every file back before it reports it.
 

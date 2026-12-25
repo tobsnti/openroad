@@ -37,7 +37,7 @@ fn main() -> ExitCode {
 
 fn run(path: &Path, folder: &Path) -> Result<(), String> {
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let backup = Backup::new(bytes);
+    let backup = Backup::new(bytes)?;
     export::<RefNest>(&backup, "Tab_RefNest", folder)?;
     export::<RefHive>(&backup, "Tab_RefHive", folder)?;
     export::<RefTactics>(&backup, "Tab_RefTactics", folder)?;
