@@ -20,6 +20,9 @@
 //! follows that the client did not ask for (7 of 7 casts) [V capture, peer
 //! vSRO].
 //!
+//! A buff that a character casts on itself takes its turn among its attacks and
+//! runs once its casting time has passed; what it does is [`buff`]'s.
+//!
 //! The attacker first walks into reach. What a hit deals is [`damage`]'s, and
 //! what a monster does about it is its own business: it is told of its hurt
 //! ([`Registrar::on_hurt`]).
@@ -40,7 +43,8 @@ use super::wear::{self, Hits};
 use crate::casting;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{approach, halt};
-use crate::refdata::AttackSkill;
+use crate::monster::Monster;
+use crate::refdata::{AttackSkill, Buff, Cast};
 use crate::registrar::{Phases, Registrar};
 use crate::tick::{steps, Stage};
 use crate::values::weapon;
@@ -69,7 +73,7 @@ struct Fighter {
     /// The item on the ground the character is to pick up; while it attacks,
     /// the pickup waits behind the running swing.
     pickup: Option<u32>,
-    /// The step until which its last cast bars the next ([`attack`]).
+    /// The step until which its last cast bars the next ([`locked`]).
     locked_until: u64,
     /// Each skill's counters.
     dice: HashMap<u32, Dice>,
@@ -85,17 +89,19 @@ impl Fighter {
     }
 }
 
-/// A character's attack on a monster.
+/// A character's attack on a monster, or its cast of a buff on itself.
 #[derive(Clone, Copy)]
 struct Attack {
-    target: u32,
+    /// The monster, `None` for a buff.
+    target: Option<u32>,
     /// The skill it casts, `None` for the weapon's basic attack.
     skill: Option<u32>,
     /// Whether it passed the checks of its start ([`refusal_at_start`]).
     started: bool,
     /// The step its running swing or cast ends; `None` before the first.
     swing_ends: Option<u64>,
-    /// A cast's hits still to land: its instance and the step they land.
+    /// A cast's hits still to land, or its buff still to run: its instance and
+    /// the step they do.
     hits_at: Option<(u32, u64)>,
 }
 
@@ -179,9 +185,9 @@ const NO_TARGET: u16 = 0x3006;
 /// ([`casting::refusal`]), and either when it starts ([`refusal_at_start`]).
 /// Picking up an item is answered the same way, even one that is not there
 /// (115 of 115) [V capture, peer vSRO], and run by who asks for the
-/// [`pickers`]; a learned imbue is cast by [`buff::cast`]. A cancel ends either
-/// with `02 00`, twice while a swing runs (4 of 4 cancels during a swing, 3 of
-/// 3 outside one) [V capture, peer vSRO]. Other actions are not handled yet.
+/// [`pickers`]; a buff is cast by [`start_buff`]. A cancel ends either with
+/// `02 00`, twice while a swing runs (4 of 4 cancels during a swing, 3 of 3
+/// outside one) [V capture, peer vSRO]. Other actions are not handled yet.
 fn request(
     world: &mut World,
     session: SessionId,
@@ -199,10 +205,7 @@ fn request(
         ObjectActionRequest::Execute(ActionCommand::CastSkill {
             ref_skill_id,
             target: ActionTarget::None,
-        }) => {
-            let queue_len = actions(world, uid);
-            return buff::cast(world, session, uid, ref_skill_id, queue_len);
-        }
+        }) => start_buff(world, session, uid, ref_skill_id)?,
         ObjectActionRequest::Execute(ActionCommand::Pickup(ActionTarget::Entity {
             unique_id: item,
         })) => {
@@ -257,6 +260,39 @@ fn start(
             return Ok(casting::refused(error, actions(world, uid)).into());
         }
     }
+    Ok(vec![queue(world, uid, Some(target), skill)])
+}
+
+/// The answers to `uid`'s request to cast the buff `id` it learned on itself,
+/// which may be refused first ([`buff::refusal`]). One that runs at once is
+/// cast here, and `uid` goes on with what it does: the answer counts the
+/// attack running and the request waiting (`01 00` 12 times, `01 01` 5 times,
+/// `01 02` once) [V capture, peer vSRO]. Any other takes its turn
+/// ([`queue`]).
+fn start_buff(
+    world: &mut World,
+    session: SessionId,
+    uid: u32,
+    id: u32,
+) -> Result<Vec<Packet>, Reason> {
+    let buff = buff::learned(world, uid, id).ok_or(Reason::NotHandled)?;
+    let queue_len = actions(world, uid);
+    if let Some(error) = buff::refusal(world, uid, &buff) {
+        return Ok(casting::refused(error, queue_len).into());
+    }
+    if !buff.at_once {
+        return Ok(vec![queue(world, uid, None, Some(id))]);
+    }
+    let started = ObjectActionResponse::Started { queue_len };
+    world.send(session, Packet::ObjectActionResponse(started));
+    let instance = buff::begin(world, uid, &buff);
+    buff::finish(world, uid, &buff, instance);
+    Ok(Vec::new())
+}
+
+/// `uid` is to attack `target` with `skill`, or to cast the buff `skill`, now
+/// or once its running swing or cast ends; what its client is told.
+fn queue(world: &mut World, uid: u32, target: Option<u32>, skill: Option<u32>) -> Packet {
     let f = fighter(world, uid);
     f.pickup = None;
     let attack = Attack {
@@ -273,9 +309,7 @@ fn start(
         f.attack = Some(attack);
         1
     };
-    Ok(vec![Packet::ObjectActionResponse(
-        ObjectActionResponse::Started { queue_len },
-    )])
+    Packet::ObjectActionResponse(ObjectActionResponse::Started { queue_len })
 }
 
 /// Each step: every attack whose swing has ended swings again, walks on into
@@ -330,8 +364,8 @@ fn attack(world: &mut World, uid: u32) {
         return;
     }
     let ended = attack.swing_ends.is_some();
-    let alive = world.monster(attack.target).is_some_and(|m| m.hp > 0);
-    let chain = attack.skill.filter(|_| ended && alive);
+    let chain = attack.skill;
+    let chain = chain.filter(|_| ended && living(world, attack).is_some());
     let chain = chain.and_then(|id| resolve(world, uid, Some(id))?.chain);
     let f = fighter(world, uid);
     if let Some(next) = chain {
@@ -361,22 +395,22 @@ fn attack(world: &mut World, uid: u32) {
     }
     attack.swing_ends = None;
     fighter(world, uid).attack = Some(attack);
-    let at = world
-        .monster(attack.target)
-        .filter(|m| m.hp > 0)
-        .map(|m| m.position);
-    let (Some(at), Some(skill)) = (at, resolve(world, uid, attack.skill)) else {
+    if let Some(buff) = buff_of(world, uid, attack) {
+        if locked(world, uid, &buff.cast) {
+            end(world, uid);
+        } else {
+            cast_buff(world, uid, attack, &buff);
+        }
+        return;
+    }
+    let target = living(world, attack).map(|(target, m)| (target, m.position));
+    let (Some((target, at)), Some(skill)) = (target, resolve(world, uid, attack.skill)) else {
         end(world, uid);
         return;
     };
     let player = world.player(uid).expect("an attacker is a player");
     let (here, walking) = (player.character.position, player.walk.is_some());
-    // The last cast bars an attack with a duration, a reuse and no chain for
-    // its casting time and duration: a skill ends without a word (`02 n`)
-    // [V original server], a swing waits in reach [F OpenVSRO, 3fd41c714].
-    // A swing or cast lasts at least that long, so only a cancel lets it bite.
-    let locked = skill.cast.duration_ms > 0 && skill.cast.reuse_ms > 0 && skill.chain.is_none();
-    let locked = locked && now < fighter(world, uid).locked_until;
+    let locked = skill.chain.is_none() && locked(world, uid, &skill.cast);
     if locked && attack.skill.is_some() {
         end(world, uid);
         return;
@@ -387,12 +421,35 @@ fn attack(world: &mut World, uid: u32) {
             halt(world, uid);
         }
         if !locked {
-            cast(world, uid, attack, skill);
+            cast(world, uid, attack, target, skill);
         }
     } else if starts || !walking {
         // A unit inside reach, wherever it was going before.
         approach(world, uid, at, reach - 1.0);
     }
+}
+
+/// Whether the last cast of `uid` bars `cast`, which has no chain: one with a
+/// duration bars the next that has one, and a reuse, for its casting time and
+/// duration. A skill then ends without a word (`02 n`) [V original server], a
+/// swing waits in reach [F OpenVSRO, 3fd41c714]. A swing or cast lasts at least
+/// that long, so only a cancel lets it bite.
+fn locked(world: &World, uid: u32, cast: &Cast) -> bool {
+    let fighter = world.state::<Fighters>().0.get(&uid);
+    let until = fighter.map_or(0, |f| f.locked_until);
+    cast.duration_ms > 0 && cast.reuse_ms > 0 && world.steps() < until
+}
+
+/// The monster `attack` is on, with its uid, if it is there and alive.
+fn living(world: &World, attack: Attack) -> Option<(u32, &Monster)> {
+    let target = attack.target?;
+    Some((target, world.monster(target).filter(|m| m.hp > 0)?))
+}
+
+/// The buff that `attack` is the cast of, if it is one.
+fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
+    let id = attack.skill.filter(|_| attack.target.is_none())?;
+    buff::learned(world, uid, id)
 }
 
 /// Why `uid`'s attack may not start, if it may not. The original checks an
@@ -404,12 +461,15 @@ fn attack(world: &mut World, uid: u32) {
 /// after the request's `01 01`, or the `02 01` of one that waited; 33 of the
 /// targets were gone before the request [V capture, peer vSRO].
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
+    if let Some(buff) = buff_of(world, uid, attack) {
+        return buff::refusal(world, uid, &buff);
+    }
     let skill = resolve(world, uid, attack.skill);
     if let Some(error) = skill.and_then(|skill| casting::refusal(world, uid, &skill.cast)) {
         return Some(error);
     }
-    let alive = world.monster(attack.target).is_some_and(|m| m.hp > 0);
-    (!alive || !world.knows(session, attack.target)).then_some(NO_TARGET)
+    let known = living(world, attack).filter(|(target, _)| world.knows(session, *target));
+    known.is_none().then_some(NO_TARGET)
 }
 
 /// `uid`'s attack ends for `error` (0xB070 `02 <code>`).
@@ -445,12 +505,10 @@ fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
 /// told (0xB070). Without a casting time its hits come along; with one they
 /// land that long after ([`land`]). A swing ends after its duration and the
 /// pause, a cast after its casting time and duration, and a skill cools down
-/// from here ([`casting::cool`]); either bars the next for its casting time and
-/// duration ([`attack`]).
-fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
+/// from here ([`casting::cool`]).
+fn cast(world: &mut World, uid: u32, mut attack: Attack, target: u32, skill: AttackSkill) {
     let now = world.steps();
     let instance = world.next_action();
-    let target = attack.target;
     let (mut dealt, mut counted) = (0, Hits::default());
     let kind = if skill.cast.casting_ms == 0 {
         let damage;
@@ -482,22 +540,43 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
         Some(_) => steps(skill.cast.lasts_ms()),
     };
     attack.swing_ends = Some(now + lasts);
-    let f = fighter(world, uid);
-    if skill.cast.duration_ms > 0 {
-        f.locked_until = now + steps(skill.cast.lasts_ms());
-    }
-    f.attack = Some(attack);
+    occupy(world, uid, attack, &skill.cast);
     if attack.skill.is_some() {
         casting::cool(world, uid, &skill.cast);
     }
 }
 
+/// `uid` is busy with `attack`, which casts `cast` from here and so bars the
+/// next ([`locked`]).
+fn occupy(world: &mut World, uid: u32, attack: Attack, cast: &Cast) {
+    let now = world.steps();
+    let f = fighter(world, uid);
+    if cast.duration_ms > 0 {
+        f.locked_until = now + steps(cast.lasts_ms());
+    }
+    f.attack = Some(attack);
+}
+
+/// `uid` stops and casts `buff` on itself, which runs once its casting time
+/// has passed ([`land`]); its duration later the cast ends.
+fn cast_buff(world: &mut World, uid: u32, mut attack: Attack, buff: &Buff) {
+    halt(world, uid);
+    let now = world.steps();
+    let instance = buff::begin(world, uid, buff);
+    attack.hits_at = Some((instance, now + steps(buff.cast.casting_ms)));
+    attack.swing_ends = Some(now + steps(buff.cast.lasts_ms()));
+    occupy(world, uid, attack, &buff.cast);
+}
+
 /// The hits of a cast with a casting time land (0xB071 to who sees both), if
-/// its target is still there.
+/// its target is still there, or its buff runs ([`buff::finish`]).
 fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
-    let target = attack.target;
-    let skill = resolve(world, uid, attack.skill);
-    let Some(skill) = skill.filter(|_| world.monster(target).is_some()) else {
+    if let Some(buff) = buff_of(world, uid, attack) {
+        buff::finish(world, uid, &buff, instance);
+        return;
+    }
+    let target = attack.target.filter(|t| world.monster(*t).is_some());
+    let (Some(target), Some(skill)) = (target, resolve(world, uid, attack.skill)) else {
         return;
     };
     let (damage, dealt) = hits(world, uid, target, &skill);

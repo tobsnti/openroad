@@ -152,16 +152,22 @@ pub struct AttackSkill {
     pub weight: u32,
 }
 
-/// An imbue: a cast skill that sits on its caster for its `'dura'`.
+/// A buff that sits on its caster for its `'dura'` ([`RefData::buff`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Imbue {
+pub struct Buff {
     pub cast: Cast,
+    /// Whether it runs at once, whatever its caster does (Basic_Activity 1);
+    /// any other waits its turn and is cast over its casting time.
+    pub at_once: bool,
     pub dura_ms: u32,
+    /// Whether no other of its group takes its place (`'cbuf'`).
+    pub kept: bool,
     /// Basic_GroupID and Basic_Level (columns 2 and 7).
     pub group_id: i32,
     pub level: u8,
-    /// The bits of Action_Overlap below its highest byte, the cooldown group.
-    pub overlap: u32,
+    /// The places it holds, 0 for none: the numbers in the three lower bytes
+    /// of Action_Overlap; the fourth is the cooldown group.
+    pub places: [u8; 3],
 }
 
 pub struct RefData {
@@ -478,20 +484,29 @@ impl RefData {
         own.filter_map(|id| self.attack_skill(id, None)).collect()
     }
 
-    /// The imbue `id`: a cast skill of Activity 1 with `'att'` whose column
-    /// 68 is 3 [V original server]. The
-    /// user's skilldata has 553 of them.
-    pub fn imbue(&self, id: u32) -> Option<Imbue> {
-        let row = self.skill(id).filter(|row| row.activity() == 1)?;
-        if row.column_68() != 3 || row.param_after("att").is_none() {
+    /// The buff the skill `id` puts on its caster: a cast skill that asks for
+    /// no target and whose column 68 is 3 [V original server]. Of these it is
+    /// an imbue (Activity 1 with `'att'`; the user's skilldata has 553 rows),
+    /// or one of [`KNOWN`] parameters alone (416 rows, 314 of them skills of
+    /// a character), so that nobody pays for a buff that does less than its
+    /// row says.
+    pub fn buff(&self, id: u32) -> Option<Buff> {
+        let row = self.skill(id).filter(|row| row.column_68() == 3)?;
+        let at_once = row.activity() == 1;
+        let imbue = at_once && row.param("att").is_some();
+        let known = imbue || row.params().all(|(key, _)| KNOWN.contains(&key));
+        if !row.is_castable() || row.target_required() || !known {
             return None;
         }
-        Some(Imbue {
+        let [places @ .., _] = row.action_overlap().to_le_bytes();
+        Some(Buff {
             cast: cast(id, row),
+            at_once,
             dura_ms: u32::try_from(row.param_after("dura")?).ok()?,
+            kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),
             level: row.basic_level(),
-            overlap: row.action_overlap() & 0x00FF_FFFF,
+            places,
         })
     }
 
@@ -675,6 +690,13 @@ fn basic_skills(skills: &SkillData) -> HashMap<u8, i32> {
     }
     index
 }
+
+/// The parameters a buff may have to be cast at all ([`RefData::buff`]): its
+/// time and gear, and what it adds to its caster, which joins the caster's
+/// values in a later change.
+const KNOWN: [&str; 12] = [
+    "dura", "cbuf", "reqi", "defp", "br", "hr", "ru", "dru", "hste", "er", "apau", "hst2",
+];
 
 /// What casting `skill`, the skill of `row`, takes.
 fn cast(skill: u32, row: &SkillDataRow) -> Cast {

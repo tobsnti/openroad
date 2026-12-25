@@ -1,7 +1,7 @@
 //! What casting a skill takes of a character: the right weapon, the MP, and
 //! the time until it casts the skill again.
 //!
-//! Idea: attacks and imbues are modules of their own, and both cast. What the
+//! Idea: attacks and buffs are modules of their own, and both cast. What the
 //! original checks and takes at every cast is here, so neither needs the other
 //! for it.
 
@@ -65,23 +65,25 @@ pub(crate) fn failed(queue_len: u8) -> Packet {
 
 /// Why `uid` may not cast `skill` now, if it may not, in the order the
 /// original checks [V original server]: the skill or its group cools down
-/// ([`Cooling`]), unless its Action_ReuseDelay is 0; what it wears does not do
-/// ([`unfit`]); or the MP falls short of its cost ([`cost`]). Between the
-/// cooldown and the gear the original checks the states that bar a cast; none
-/// of them exists here yet.
+/// ([`Cooling`]), unless its Action_ReuseDelay is 0; or `uid` is [`unable`]
+/// to. In between the original checks the states that bar a cast; none of them
+/// exists here yet.
 pub(crate) fn refusal(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
-    let c = &world.player(uid)?.character;
     let cooldowns = world.state::<Cooldowns>().0.get(&uid);
     let cooling = cooldowns.and_then(|c| c.get(&Cooling::of(skill)));
     if skill.reuse_ms > 0 && cooling.is_some_and(|&from| world.steps() < from) {
-        Some(COOLING)
-    } else if let Some(error) = unfit(world, uid, skill) {
-        Some(error)
-    } else if c.mp < cost(c, skill, world.refdata()) {
-        Some(NO_MP)
-    } else {
-        None
+        return Some(COOLING);
     }
+    unable(world, uid, skill)
+}
+
+/// Why `uid` is not able to cast `skill`, or to end its cast, if it is not:
+/// what it wears does not do ([`unfit`]), or its MP falls short of the cost
+/// ([`cost`]).
+pub(crate) fn unable(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
+    let c = &world.player(uid)?.character;
+    let short = c.mp < cost(c, skill, world.refdata());
+    unfit(world, uid, skill).or(short.then_some(NO_MP))
 }
 
 /// Why what `uid` wears does not do for `skill`, if it does not
@@ -170,7 +172,7 @@ pub(crate) fn cool(world: &mut World, uid: u32, skill: &Cast) {
     cooldowns.or_default().insert(Cooling::of(skill), from);
 }
 
-/// `uid` pays the MP of `skill` ([`cost`]) as its hits land, and its client
+/// `uid` pays the MP of `skill` ([`cost`]) as it takes effect, and its client
 /// alone is told what is left (0x3057): a client that saw 7 imbues of
 /// another character was told nothing of their MP [V capture, peer vSRO].
 pub(crate) fn pay(world: &mut World, uid: u32, skill: &Cast) {
