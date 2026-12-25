@@ -1683,7 +1683,7 @@ pub fn sync_modal_amount(
 }
 
 /// The quantity modal and buy-carry are bound to the store session (parity
-/// with the storage window's `clear_modal_with_storage`): when the session
+/// with the storage window's `end_carry_with_storage`): when the session
 /// ends with them open (walk-away, deselect, another NPC's dialog), the
 /// prompt reset lets `sync_quantity_modal` despawn the click-swallowing
 /// scrim and clear the input focus, and the carry ghost is despawned.

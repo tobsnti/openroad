@@ -31,6 +31,7 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
 use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::guild_storage::model::GuildStorageState;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
@@ -850,7 +851,7 @@ pub fn stack_at(items: &Inventory, slot: u8) -> u16 {
 pub fn sync_gold_modal(
     modal: Res<GoldModal>,
     state: Res<StorageState>,
-    guild: Res<crate::plugins::hud::guild_storage::model::GuildStorageState>,
+    guild: Res<GuildStorageState>,
     existing: Query<Entity, With<GoldModalRoot>>,
     inventories: Query<&Inventory, With<Player>>,
     tables: Res<Tables>,
@@ -1053,7 +1054,7 @@ fn on_gold_modal_button(
     activate: On<Activate>,
     buttons: Query<&GoldModalButton>,
     state: Res<StorageState>,
-    guild: Res<crate::plugins::hud::guild_storage::model::GuildStorageState>,
+    guild: Res<GuildStorageState>,
     inventories: Query<&Inventory, With<Player>>,
     out: NetOut,
     amount: Res<GoldAmount>,
@@ -1134,17 +1135,28 @@ fn on_gold_modal_button(
     }
 }
 
-/// The gold popup and carry are bound to the storage session.
-pub fn clear_modal_with_storage(
+/// The gold popup goes with the window that asked for it.
+pub fn close_gold_modal_with_its_window(
     state: Res<StorageState>,
+    guild: Res<GuildStorageState>,
     mut modal: ResMut<GoldModal>,
+) {
+    let asked = match modal.target {
+        GoldTarget::Storage => state.session.is_some(),
+        GoldTarget::GuildStorage => guild.session.is_some(),
+    };
+    if modal.open && !asked {
+        modal.open = false;
+    }
+}
+
+/// The carry is bound to the storage session.
+pub fn end_carry_with_storage(
+    state: Res<StorageState>,
     mut carry: ResMut<StorageCarry>,
     mut commands: Commands,
 ) {
     if state.session.is_none() {
-        if modal.open {
-            modal.open = false;
-        }
         if let Some(data) = carry.0.take() {
             commands.entity(data.ghost).despawn();
         }
@@ -1189,7 +1201,11 @@ pub fn cleanup_storage(
 
 #[cfg(test)]
 mod test {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+    use crate::plugins::hud::guild_storage::model::GuildStorageSession;
+    use crate::plugins::hud::storage::model::StorageSession;
 
     /// Three windows independently hand-derived the content origin and all
     /// three landed on the same wrong `y = 26`, so the guard is not "is 36
@@ -1200,6 +1216,39 @@ mod test {
             game_window::outer_size((CONTENT_W, CONTENT_H)),
             VANILLA_OUTER
         );
+    }
+
+    /// Whether some other window is open says nothing about the popup.
+    #[test]
+    fn the_gold_popup_closes_with_the_window_that_asked_for_it() {
+        let (npc, npc_id) = (Entity::PLACEHOLDER, 1);
+        let storage = StorageSession {
+            npc,
+            npc_id,
+            title: String::new(),
+        };
+        let guild = GuildStorageSession { npc, npc_id };
+        for (target, storage, guild, stays) in [
+            (GoldTarget::Storage, Some(storage.clone()), None, true),
+            (GoldTarget::Storage, None, Some(guild.clone()), false),
+            (GoldTarget::GuildStorage, None, Some(guild), true),
+            (GoldTarget::GuildStorage, Some(storage), None, false),
+        ] {
+            let mut world = World::new();
+            world.insert_resource(StorageState {
+                session: storage,
+                ..default()
+            });
+            world.insert_resource(GuildStorageState {
+                session: guild,
+                ..default()
+            });
+            world.insert_resource(GoldModal { open: true, target });
+            world
+                .run_system_once(close_gold_modal_with_its_window)
+                .expect("the system runs");
+            assert_eq!(world.resource::<GoldModal>().open, stays, "{target:?}");
+        }
     }
 
     /// Every interior rect must be its `ifstorageroom.txt` rect minus the
