@@ -258,9 +258,11 @@ pub(crate) fn standing(heading: u16) -> EntityMovement {
     }
 }
 
-/// The movement block of a character or a monster on its `walk`.
+/// The movement block of a character or a monster on its `walk`. It names the
+/// goal, though a wall may be in the way, as for 32 of 3,508 monsters
+/// [V capture, peer vSRO].
 pub(crate) fn walking(walk: Walk, move_type: u8) -> EntityMovement {
-    let (region, to) = in_region(walk.to);
+    let (region, to) = in_region(walk.goal);
     EntityMovement {
         has_destination: true,
         move_type,
@@ -289,7 +291,7 @@ fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
     let mut entity = SpawnedEntity {
         ref_id: c.ref_id,
         unique_id: uid,
-        position: c.position.into(),
+        position: world.refdata().ground.place(p.walk, c.position).into(),
         name: Some(c.name.clone()),
         guild: None,
         movement: Some(movement),

@@ -216,8 +216,8 @@ fn a_gate_building_stands_where_its_row_places_it() {
     assert!(shows_jangan(&entry, jangan), "{entry:02x?}");
 }
 
-/// Two regions east the Jangan gate goes out of sight with the smith; back
-/// home it comes into sight again.
+/// Two regions east the Jangan gate goes out of sight with the smith; one
+/// region back it comes into sight again.
 #[test]
 fn a_gate_building_goes_out_of_sight_and_comes_back() {
     let (mut world, s, hero, _) = entered(hero(1000.0, 1300.0));
@@ -236,8 +236,9 @@ fn a_gate_building_goes_out_of_sight_and_comes_back() {
         }
         frames(&mut world, s)
     };
+    walk(25001, 1000);
     assert_eq!(hidden(&walk(25002, 100)), [smith, jangan]);
-    assert!(shows_jangan(&walk(25000, 1000), jangan));
+    assert!(shows_jangan(&walk(25001, 1000), jangan));
 }
 
 /// Selecting the Jangan gate answers `01 <uid> 02 07 08 0000`, as the vSRO

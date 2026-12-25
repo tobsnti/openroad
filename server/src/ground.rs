@@ -1,5 +1,5 @@
-//! The ground that monsters walk on: the height of the land, the walls in it
-//! and what stands on it, from the user's `Data.pk2`. Which way is free is for
+//! The ground to walk on: the height of the land, the walls in it and what
+//! stands on it, from the user's `Data.pk2`. Which way is free is for
 //! `sro_nav` to say, by the rules the client walks by; this module reads the
 //! data and answers its questions.
 //!

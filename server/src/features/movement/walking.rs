@@ -1,5 +1,7 @@
 //! Walking: a client asks to go somewhere (0x7021), and the world moves its
-//! character there, a step at a time, at the speed of its gait ([`pace`]).
+//! character there, a step at a time, at the speed of its gait ([`pace`]). It
+//! goes straight, and a wall in the way stops it. Every client that sees it is
+//! told so then (0xB023), its own too (2,796 halts) [V capture, peer vSRO].
 //!
 //! An accepted request gets exactly one 0xB021, to the client and to every
 //! client the character is shown to; a refused one gets none: the
@@ -19,21 +21,27 @@
 use packets::agent::ingame::{
     EntitySpeedUpdate, MovementAngleRequest, MovementAngleResponse, BODY_STATE_BERSERK,
 };
-use packets::agent::prelude::{MovementPositionUpdate, MovementRequest, MovementResponse};
-use packets::region::{is_dungeon, REGION_SIZE};
+use packets::agent::prelude::{MovementRequest, MovementResponse};
+use packets::region::is_dungeon;
 use packets::Packet;
 
 use super::motion::pace;
 use crate::boosts::Value;
 use crate::registrar::{Phases, Registrar};
+use crate::sight;
 use crate::store::Position;
-use crate::walk::{in_region, in_world, short_of, Walk};
+use crate::walk::{heading, in_region, in_world, short_of, span, Point, Walk};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.handle(request, Phases::GAME);
     r.handle(turn, Phases::GAME);
 }
+
+/// A place at most so far from where a character is bound for already is the
+/// same to it: it gets no answer and goes on as it goes [F OpenVSRO, e404152d5]
+/// (157 requests) [V capture, peer vSRO].
+const SAME_GOAL: f32 = 5.0;
 
 /// 0x7021. In the saddle the vSRO server left it unanswered, 2 of 2
 /// [V capture, peer vSRO].
@@ -45,59 +53,97 @@ fn request(world: &mut World, session: SessionId, request: MovementRequest) -> R
     Ok(())
 }
 
-/// The character `uid`, or the mount under it, goes where its client asks.
+/// The character `uid`, or the mount under it, goes where its client asks. It
+/// gets no answer for a place more than one region away (61 of 61). One outside
+/// the region it is said to be in lies in another one (11 of 11)
+/// [V capture, peer vSRO].
 pub(crate) fn go(world: &mut World, uid: u32, request: MovementRequest) {
-    let (mover, speed) = (world.mover(uid), pace(world, uid));
     let player = world
-        .player_mut(uid)
+        .player(uid)
         .expect("a character in the game has a player");
-    let answer = match request {
+    let (here, walk) = (player.character.position.region, player.walk);
+    match request {
         MovementRequest::ToLocation { region, x, y, z } => {
-            let at = player.character.position;
-            let inside = |v: i32| (0..=REGION_SIZE as i32).contains(&v);
-            if is_dungeon(region) || is_dungeon(at.region) || !inside(x) || !inside(z) {
+            if is_dungeon(here) || is_dungeon(region) {
                 return;
             }
-            let there = Position {
+            let goal = in_world(Position {
                 region,
                 x: x as f32,
                 y: y as f32,
                 z: z as f32,
                 heading: 0,
-            };
-            player.walk = Some(Walk {
-                from: in_world(at),
-                to: in_world(there),
-                goal: in_world(there),
-                speed,
-                steps: 0,
             });
-            MovementResponse {
-                unique_id: mover,
-                has_destination: true,
-                region,
-                x,
-                y,
-                z,
-                angle: 0,
+            let near = sight::within(here, 1).any(|near| near == in_region(goal).0);
+            let goes_there = walk.is_some_and(|walk| span(walk.goal, goal) <= SAME_GOAL);
+            if near && !goes_there {
+                let walk = way(world, uid, goal);
+                set_out(world, uid, walk);
             }
         }
         MovementRequest::ToAngle { angle } => {
-            player.walk = None;
+            stand(world, uid);
+            let player = world.player_mut(uid).expect("found above");
             player.character.position.heading = angle;
-            MovementResponse {
-                unique_id: mover,
+            let turned = MovementResponse {
+                unique_id: world.mover(uid),
                 has_destination: false,
                 region: 0,
                 x: 0,
                 y: 0,
                 z: 0,
                 angle,
-            }
+            };
+            let observers = world.observers(uid);
+            world.broadcast(&observers, Packet::MovementResponse(turned));
         }
+    }
+}
+
+/// Where the character `uid` is on the ground, also on its way.
+fn place(world: &World, uid: u32) -> Position {
+    let player = world.player(uid).expect("who gets about is a player");
+    let ground = &world.refdata().ground;
+    ground.place(player.walk, player.character.position)
+}
+
+/// The straight way of the character `uid`, or of the mount under it, to `goal`
+/// or to the first wall before it.
+fn way(world: &World, uid: u32, goal: Point) -> Walk {
+    let here = place(world, uid);
+    let to = match world.refdata().ground.way(here, goal) {
+        Ok(height) => Point { y: height, ..goal },
+        Err(stop) => stop,
+    };
+    Walk {
+        from: in_world(here),
+        to,
+        goal,
+        speed: pace(world, uid),
+        steps: 0,
+    }
+}
+
+/// The character `uid`, or the mount under it, sets out on `walk`, and whoever
+/// sees it is told its goal (0xB021), though a wall may end the walk before: the
+/// vSRO server named the place that was asked for in 3,254 of 3,290 answers
+/// [V capture, peer vSRO].
+fn set_out(world: &mut World, uid: u32, walk: Walk) {
+    let player = world.player_mut(uid).expect("who sets out is a player");
+    player.character.position.heading = heading(walk.from, walk.goal);
+    player.walk = Some(walk);
+    let (region, local) = in_region(walk.goal);
+    let told = MovementResponse {
+        unique_id: world.mover(uid),
+        has_destination: true,
+        region,
+        x: local.x.round() as i32,
+        y: local.y.round() as i32,
+        z: local.z.round() as i32,
+        angle: 0,
     };
     let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::MovementResponse(answer));
+    world.broadcast(&observers, Packet::MovementResponse(told));
 }
 
 /// 0x7024: the character turned on the spot. In the saddle nothing happens
@@ -130,23 +176,17 @@ pub(crate) fn face(world: &mut World, uid: u32, angle: u16) {
 /// The character `uid` stops where it is. If it walked, whoever sees it is told
 /// where that is (0xB023) [F OpenVSRO, e404152d5].
 pub(crate) fn halt(world: &mut World, uid: u32) {
-    let unique_id = world.mover(uid);
-    let walking = world.player_mut(uid).filter(|p| p.walk.is_some());
-    let Some(player) = walking else {
-        return;
-    };
-    player.walk = None;
-    let at = player.character.position;
-    let stopped = MovementPositionUpdate {
-        unique_id,
-        region: at.region,
-        x: at.x,
-        y: at.y,
-        z: at.z,
-        heading: at.heading,
-    };
-    let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::MovementPositionUpdate(stopped));
+    if stand(world, uid) {
+        world.tell_stop(uid);
+    }
+}
+
+/// The character `uid` goes no further. Whether it was on its way.
+fn stand(world: &mut World, uid: u32) -> bool {
+    let here = place(world, uid);
+    let player = world.player_mut(uid).expect("who stands is a player");
+    player.character.position = here;
+    player.walk.take().is_some()
 }
 
 /// The character `uid` goes at the speeds of its model, in berserk at twice
@@ -181,10 +221,10 @@ pub(crate) fn update_speeds(world: &mut World, uid: u32) {
     };
     let player = world.player_mut(uid).expect("checked above");
     (player.walk_speed, player.run_speed) = (speeds.walk_speed, speeds.run_speed);
-    let speed = pace(world, uid);
+    let (speed, here) = (pace(world, uid), place(world, uid));
     let player = world.player_mut(uid).expect("checked above");
     if let Some(walk) = player.walk.as_mut().filter(|w| w.speed != speed) {
-        walk.from = in_world(player.character.position);
+        walk.from = in_world(here);
         walk.speed = speed;
         walk.steps = 0;
     }
@@ -195,27 +235,14 @@ pub(crate) fn update_speeds(world: &mut World, uid: u32) {
 /// Walks character `uid` straight toward `there` until it is `short` units
 /// from it; the clients that know it are told where, as for a requested walk.
 pub(crate) fn approach(world: &mut World, uid: u32, there: Position, short: f32) {
-    let (unique_id, speed) = (world.mover(uid), pace(world, uid));
-    let player = world.player_mut(uid).expect("who approaches is a player");
-    let here = in_world(player.character.position);
-    let to = short_of(here, in_world(there), short);
-    player.walk = Some(Walk {
-        from: here,
-        to,
-        goal: to,
-        speed,
+    let from = in_world(place(world, uid));
+    let goal = short_of(from, in_world(there), short);
+    let walk = Walk {
+        from,
+        to: goal,
+        goal,
+        speed: pace(world, uid),
         steps: 0,
-    });
-    let (region, local) = in_region(to);
-    let told = MovementResponse {
-        unique_id,
-        has_destination: true,
-        region,
-        x: local.x.round() as i32,
-        y: local.y.round() as i32,
-        z: local.z.round() as i32,
-        angle: 0,
     };
-    let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::MovementResponse(told));
+    set_out(world, uid, walk);
 }

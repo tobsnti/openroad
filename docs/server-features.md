@@ -388,8 +388,10 @@ where its rider is.
 `world.refdata().ground` is the land with its walls and the objects on it
 (`server/src/ground.rs`). The rules are those the client walks by, the crate `sro_nav`.
 `ground.way(from, to)` says how high the end of a straight way is, or where the way stops
-before a wall. A monster asks once, when it sets out: who sees it is told where it wants to go
-(0xB021) and, if a wall stops it, where it stands then (0xB023).
+before a wall. A monster or a character asks once, when it sets out: who sees it is told where
+it wants to go (0xB021) and, if a wall stops it, where it stands then (0xB023). On its way, its
+position has the height of a straight line. `ground.place(walk, at)` puts it on the ground, for
+a frame or before it takes another way.
 
 The server reads the ground at its start from the user's `Data.pk2`, for the regions in
 `refregion.txt`: nobody gets into another one. It finds the archive and its key as the client
