@@ -671,9 +671,11 @@ fn reached(world: &World, uid: u32, target: u32, skill: &AttackSkill) -> Vec<(u3
 /// [F OpenVSRO, e404152d5].
 fn covers(area: &Area, reach: f32, [from, to]: [Point; 2], at: Point, radius: f32) -> bool {
     let bodies = CHARACTER_RADIUS + radius;
+    let circle = |centre: Point| span(centre, at).hypot(at.y - centre.y) <= area.radius + bodies;
     let length = span(from, to);
     let (length, reach) = match area.shape {
-        Shape::Circle => return span(to, at).hypot(at.y - to.y) <= area.radius + bodies,
+        Shape::Circle => return circle(to),
+        Shape::CircleAroundCaster => return circle(from),
         Shape::Line => (length, reach),
         Shape::LineToTarget => {
             let length = length.hypot(to.y - from.y);

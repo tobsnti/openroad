@@ -229,6 +229,8 @@ pub struct Area {
 pub enum Shape {
     /// In a circle around the target.
     Circle,
+    /// In a circle around the caster.
+    CircleAroundCaster,
     /// On the line through the caster and the target, as far as the skill
     /// reaches.
     Line,
@@ -925,6 +927,7 @@ fn area(row: &SkillDataRow) -> Option<Area> {
         return None;
     };
     let shape = match shape {
+        1 => Shape::CircleAroundCaster,
         2 => Shape::Circle,
         3 => Shape::Line,
         4 => Shape::LineToTarget,
