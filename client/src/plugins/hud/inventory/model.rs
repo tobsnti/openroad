@@ -25,8 +25,8 @@ use crate::plugins::dynamic_resource_loader::{
     AttachmentRareAura, AttachmentShine, PendingItemAttachment, PendingRareAura,
     PendingWeaponShine, PreferredAnimationGroup,
 };
-use crate::plugins::error_text::{self, error_line};
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine, ChatState};
+use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
@@ -267,7 +267,7 @@ pub fn on_inventory_operation_response(
     names: Res<ClientTextNames>,
     ui: Res<ClientUiStrings>,
     mut state: ResMut<InventoryState>,
-    mut history: ResMut<ChatHistory>,
+    mut refusals: MessageWriter<Refusal>,
     mut log: ResMut<SystemMessageLog>,
 ) {
     for msg in reader.read() {
@@ -452,9 +452,8 @@ pub fn on_inventory_operation_response(
             }
             (None, error) => {
                 warn!("inventory: operation rejected (error {:?})", error);
-                let line = error.and_then(|code| error_line(error_text::ITEM_OPERATION, code, &ui));
-                if let Some(line) = line {
-                    history.push(ChatLine::system(line));
+                if let Some(code) = error {
+                    refusals.write(Refusal::ItemOperation(code));
                 }
             }
         }
@@ -725,6 +724,7 @@ mod test {
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
+    use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::textdata::items_named;
     use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
@@ -985,10 +985,10 @@ mod test {
             .init_resource::<ClientTextNames>()
             .init_resource::<ClientUiStrings>()
             .init_resource::<InventoryState>()
-            .init_resource::<ChatHistory>()
             .init_resource::<SystemMessageLog>()
             .add_message::<CharacterPointsUpdate>()
             .add_message::<InventoryOperationResponse>()
+            .add_message::<Refusal>()
             .add_systems(
                 Update,
                 (on_gold_update, on_inventory_operation_response).chain(),
@@ -1092,23 +1092,16 @@ mod test {
         assert_eq!(told, ["[250]gold gained.", "[50]gold gained."]);
     }
 
-    /// Whatever window asked, a refusal is told in the words of its code, and one
-    /// without words (0x1809, the slot was empty) stays silent.
+    /// Whatever window asked, a refusal is told by its code.
     #[test]
-    fn an_operation_that_is_refused_says_why() {
+    fn an_operation_that_is_refused_is_told_by_its_code() {
         let mut app = bag_app();
-        for code in [0x186C, 0x1809, 0x180F] {
-            app.world_mut().write_message(InventoryOperationResponse {
-                result: 2,
-                operation: None,
-                error: Some(code),
-            });
-        }
+        app.world_mut().write_message(InventoryOperationResponse {
+            result: 2,
+            operation: None,
+            error: Some(0x186C),
+        });
         app.update();
-
-        let history = app.world().resource::<ChatHistory>();
-        let lines: Vec<&str> = history.iter().map(|line| line.text.as_str()).collect();
-        let level = "The selected item is unusable because your character's level is too low.";
-        assert_eq!(lines, [level, "Not enough gold"]);
+        assert_eq!(refusals_told(&mut app), [Refusal::ItemOperation(0x186C)]);
     }
 }

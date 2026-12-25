@@ -347,7 +347,7 @@ mod tests {
         app.update();
 
         let log = app.world().resource::<SystemMessageLog>();
-        let party = SystemMessageClass::Party;
+        let party = Some(SystemMessageClass::Party);
         assert!(log.iter().all(|line| line.class == party));
         let told: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(

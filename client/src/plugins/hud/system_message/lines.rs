@@ -34,7 +34,7 @@ pub fn item_distributed(
         "Item [%s %d pieces]is distributed to [%s].",
     );
     SystemMessageLine {
-        class: SystemMessageClass::Party,
+        class: Some(SystemMessageClass::Party),
         text: format_template(template, &[name, &pieces.to_string(), member]),
     }
 }
@@ -62,7 +62,7 @@ pub fn skill_exp_gained(amount: u64, ui: &ClientUiStrings) -> SystemMessageLine 
 
 fn acquired(template: &str, args: &[&str]) -> SystemMessageLine {
     SystemMessageLine {
-        class: SystemMessageClass::Acquisition,
+        class: Some(SystemMessageClass::Acquisition),
         text: format_template(template, args),
     }
 }

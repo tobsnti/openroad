@@ -23,13 +23,12 @@ use packets::agent::inventory::{
 };
 
 use crate::assets::textdata::shops::{ShopCurrency, ShopLayout};
-use crate::plugins::error_text::{self, error_line};
-use crate::plugins::hud::chat::model::{ChatHistory, ChatLine};
+use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId};
 use crate::plugins::net::inventory::{max_durability, set_stack, Inventory};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientShops, ClientUiStrings};
+use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientShops};
 
 #[derive(Resource, Default)]
 pub struct StoreState {
@@ -180,18 +179,15 @@ pub fn repair_cost_estimate(
 
 /// 0xB03E ends a repair. What it changed was told before, the durability with
 /// 0x3052 and the gold with 0x304E: the gold may have paid for a part only. So a
-/// success changes nothing here, and a refusal shows its text, as in the original
+/// success changes nothing here, and a refusal is told, as in the original
 /// [F OpenVSRO, e404152d5].
 pub fn on_repair_response(
     mut reader: MessageReader<ItemRepairResponse>,
-    ui: Res<ClientUiStrings>,
-    mut history: ResMut<ChatHistory>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for code in reader.read().filter_map(|msg| msg.error) {
         info!("store: repair refused, code {code:#06X}");
-        if let Some(line) = error_line(error_text::INTERACTION, code, &ui) {
-            history.push(ChatLine::system(line));
-        }
+        refusals.write(Refusal::Interaction(code));
     }
 }
 
@@ -383,18 +379,14 @@ fn record_buyback(list: &mut Vec<InventoryItem>, number: u8, sold: InventoryItem
     list.push(sold);
 }
 
-/// 0xB168 refuses a buy-back, and the player reads why. One that went through is
-/// answered with 0xB034 alone.
+/// 0xB168 refuses a buy-back. One that went through is answered with 0xB034 alone.
 pub fn on_buyback_refused(
     mut reader: MessageReader<StoreBuyBackResponse>,
-    ui: Res<ClientUiStrings>,
-    mut history: ResMut<ChatHistory>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for code in reader.read().filter_map(|msg| msg.error) {
         info!("store: buy-back refused, code {code:#06X}");
-        if let Some(line) = error_line(error_text::ITEM_OPERATION, code, &ui) {
-            history.push(ChatLine::system(line));
-        }
+        refusals.write(Refusal::ItemOperation(code));
     }
 }
 
@@ -402,6 +394,7 @@ pub fn on_buyback_refused(
 mod tests {
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
+    use crate::plugins::error_text::refusals_told;
 
     const BLADE: u32 = 107;
     const POTION: u32 = 4;
@@ -500,27 +493,20 @@ mod tests {
         assert_eq!(cost(RepairOp::All), 537);
     }
 
-    /// 0xB03E after a repair that went through says nothing, and what was
-    /// refused is said in the original's words. A code without a text stays
-    /// silent.
+    /// 0xB03E after a repair that went through says nothing, and one that was
+    /// refused is told by its code.
     #[test]
-    fn a_repair_that_is_refused_says_why() {
+    fn a_repair_that_is_refused_is_told_by_its_code() {
         let mut app = App::new();
-        app.init_resource::<ClientUiStrings>()
-            .init_resource::<ChatHistory>()
-            .add_message::<ItemRepairResponse>()
+        app.add_message::<ItemRepairResponse>()
+            .add_message::<Refusal>()
             .add_systems(Update, on_repair_response);
-        for error in [None, Some(0x1C07), Some(0x1C09), Some(0x1C12)] {
-            let result = if error.is_none() { 1 } else { 2 };
+        for (result, error) in [(1, None), (2, Some(0x1C07))] {
             let answer = ItemRepairResponse { result, error };
             app.world_mut().write_message(answer);
         }
         app.update();
-
-        let history = app.world().resource::<ChatHistory>();
-        let lines: Vec<&str> = history.iter().map(|line| line.text.as_str()).collect();
-        let not_revived = "The selected item is unreproducable.";
-        assert_eq!(lines, ["Not enough gold", not_revived]);
+        assert_eq!(refusals_told(&mut app), [Refusal::Interaction(0x1C07)]);
     }
 
     /// Seven sales, the second of which cannot be bought back: the list keeps the
@@ -594,23 +580,16 @@ mod tests {
 
     /// A refused buy-back is told like a refused repair, out of another category.
     #[test]
-    fn a_buy_back_that_is_refused_says_why() {
+    fn a_buy_back_that_is_refused_is_told_by_its_code() {
         let mut app = App::new();
-        app.init_resource::<ClientUiStrings>()
-            .init_resource::<ChatHistory>()
-            .add_message::<StoreBuyBackResponse>()
+        app.add_message::<StoreBuyBackResponse>()
+            .add_message::<Refusal>()
             .add_systems(Update, on_buyback_refused);
-        for error in [0x18D3, 0x1C0D, 0x180F].map(Some) {
-            let answer = StoreBuyBackResponse { result: 2, error };
-            app.world_mut().write_message(answer);
-        }
+        app.world_mut().write_message(StoreBuyBackResponse {
+            result: 2,
+            error: Some(0x18D3),
+        });
         app.update();
-
-        let history = app.world().resource::<ChatHistory>();
-        let lines: Vec<&str> = history.iter().map(|line| line.text.as_str()).collect();
-        assert_eq!(
-            lines,
-            ["This item cannot be repurchased.", "Not enough gold"]
-        );
+        assert_eq!(refusals_told(&mut app), [Refusal::ItemOperation(0x18D3)]);
     }
 }
