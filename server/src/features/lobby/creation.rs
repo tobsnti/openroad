@@ -5,7 +5,6 @@
 use packets::agent::prelude::CharacterCreate;
 use sro_textdata::itemdata::ItemDataRow;
 
-use super::tables::Lobby;
 use crate::features::inventory::api as inventory;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, Position};
@@ -57,10 +56,9 @@ pub(super) fn check_name(world: &World, name: &str) -> Result<(), u16> {
     if !name.bytes().all(allowed) {
         return Err(NAME_NOT_ALLOWED);
     }
-    let names = &world.state::<Lobby>().names;
-    match names.contains(&name.to_ascii_lowercase()) {
-        true => Err(NAME_TAKEN),
-        false => Ok(()),
+    match world.character_named(name) {
+        Some(_) => Err(NAME_TAKEN),
+        None => Ok(()),
     }
 }
 
@@ -90,8 +88,6 @@ pub(super) fn create(
     });
     character.equipment.extend(off_hand);
     character.masteries = MASTERIES.map(|id| (id, 0)).to_vec();
-    let name = wish.name.to_ascii_lowercase();
-    world.state_mut::<Lobby>().names.insert(name);
     world.add_character(session, character);
     Ok(())
 }

@@ -178,6 +178,8 @@ pub(crate) struct Saving {
     /// once the orders are done.
     counters: Counters,
     counted: Counters,
+    /// Every character there is, by its name in small letters.
+    names: BTreeMap<String, u32>,
     /// The accounts that are logged in, by their session.
     held: BTreeMap<SessionId, Held>,
     /// The characters the running action may have changed, by uid, and whether
@@ -206,9 +208,12 @@ struct Held {
 impl Saving {
     pub fn new(store: Arc<dyn Store + Send + Sync>) -> Result<Saving, String> {
         let counters = Counters::read(&*store)?;
+        let known = tables::read_known(&*store)?.into_iter();
+        let names = known.map(|(id, known)| (known.name.to_ascii_lowercase(), id));
         Ok(Saving {
             counted: counters.clone(),
             counters,
+            names: names.collect(),
             store: Some(store),
             orders: Vec::new(),
             held: BTreeMap::new(),
@@ -371,6 +376,8 @@ impl Saving {
         let held = self.held.get_mut(&session);
         let held = held.expect("the account of a session in the lobby is held");
         character.id = self.counters.next_character();
+        let name = character.name.to_ascii_lowercase();
+        self.names.insert(name, character.id);
         self.counters.number(character.items_mut());
         tables::add_character(&mut self.rows.1, held.account, &character);
         held.characters.insert(character.id, character);
@@ -379,7 +386,12 @@ impl Saving {
     /// Takes `character` from `account`, which no session has, for good.
     pub fn erase_character(&mut self, account: AccountId, character: &Character) {
         assert!(!self.holds(account), "a session has {account:?}");
+        self.names.remove(&character.name.to_ascii_lowercase());
         tables::add_character(&mut self.rows.0, account, character);
+    }
+
+    pub fn character_named(&self, name: &str) -> Option<u32> {
+        self.names.get(&name.to_ascii_lowercase()).copied()
     }
 
     /// The characters of `session`'s account as the store has them, in the
