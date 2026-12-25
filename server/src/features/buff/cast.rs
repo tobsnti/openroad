@@ -1,6 +1,7 @@
-//! The buffs a character casts on itself with 0x7074 `01 04 <id> 00`, how long
-//! they run, and what they add to its values and its hits meanwhile. What heals it
-//! is cast the same way, but works once and does not run.
+//! The buffs a character casts with 0x7074 `01 04 <id> 00`, or `01 <uid>` at the
+//! end for one on another, how long they run, and what they add to the values and
+//! the hits of whom they are on meanwhile. What heals is cast the same way, but
+//! works once and does not run.
 //!
 //! Idea: a cast is two steps, [`begin`] and [`finish`], with the casting time
 //! between them. A buff that waits its turn is cast in the queue of the
@@ -95,16 +96,18 @@ pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
 
 /// Why `uid` may not cast `buff` now, if it may not: as an attack skill
 /// ([`casting::refusal`]), and then for the buffs that run ([`place`]), as the
-/// original checks [V original server].
+/// original checks [V original server]. It does not ask whether someone else has
+/// a place for it [F OpenVSRO, e404152d5].
 pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
     let refusal = casting::refusal(world, uid, &buff.cast);
-    refusal.or_else(|| place(running(world, uid), buff).err())
+    let held = || place(running(world, uid), buff).err();
+    refusal.or_else(|| held().filter(|_| !buff.targeted))
 }
 
-/// `uid` starts to cast `buff`, which cools down from here
-/// ([`casting::cool`]), and who knows `uid` is told (0xB070, no target). The
+/// `uid` starts to cast `buff`, on `target` if it is [`Buff::targeted`]. It cools
+/// down from here ([`casting::cool`]), and who knows `uid` is told (0xB070). The
 /// instance of the cast, for [`finish`].
-pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff) -> u32 {
+pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32>) -> u32 {
     let instance = world.next_action();
     let runs = buff.dura_ms.is_some();
     let update = ObjectActionUpdate::Success {
@@ -112,7 +115,7 @@ pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff) -> u32 {
         skill_id: buff.cast.skill,
         source: uid,
         instance,
-        target: 0,
+        target: target.unwrap_or(0),
         kind: ActionKind::None,
     };
     let observers = world.observers(uid);
@@ -121,33 +124,48 @@ pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff) -> u32 {
     instance
 }
 
-/// The cast `instance` of `buff` ends, and `buff` runs on `uid` from here. Who
-/// knows `uid` is told of the end (0xB071), the buff of the next instance
-/// (0xB0BD, with nothing behind it: the rows cast here name none of the fields
-/// that would add some) and then the end of the one it takes the place of
-/// (0xB072 0 to 2 ms after the 0xB0BD of an imbue, 12 of 12) [V capture, peer
-/// vSRO]; `uid` pays the MP ([`casting::pay`]).
+/// The cast `instance` of `buff` ends, and `on` gets what it does ([`give`]).
+/// Who knows `uid` is told of the end (0xB071; a heal's names whom it is on
+/// [F OpenVSRO, e404152d5]), and `uid` pays the MP ([`casting::pay`]).
 ///
-/// It fails if `uid` is no longer able to cast it ([`casting::unable`]) or
-/// another buff holds its place, which who knows `uid` is told (0xB071 `02`
-/// without a code), and `uid` pays nothing [F OpenVSRO, e404152d5]. The
-/// original checks the first in every round of the cast, and ends the buff
-/// that gives way when the cast begins. Of the buffs cast here only
-/// FRENZYA_DAMAGE has both a casting time, 500 ms, and one that gives way.
-pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32) {
+/// It fails if `on` is nobody, because who it was for is gone, if `uid` is no
+/// longer able to cast it ([`casting::unable`]) or if another buff holds its
+/// place on `uid`, which who knows `uid` is told (0xB071 `02` without a code),
+/// and `uid` pays nothing. On someone else it is lost if that place is held, and
+/// paid for [F OpenVSRO, e404152d5]. The original checks the first two in every
+/// round of the cast, and ends the buff that gives way when the cast begins. Of
+/// the buffs cast here only FRENZYA_DAMAGE has both a casting time, 500 ms, and
+/// one that gives way.
+pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32, on: Option<u32>) {
     let observers = world.observers(uid);
-    let unable = casting::unable(world, uid, &buff.cast);
-    let replaced = unable.map_or_else(|| place(running(world, uid), buff), Err);
-    let Ok(replaced) = replaced else {
+    let able = casting::unable(world, uid, &buff.cast).is_none();
+    let able = able && (buff.targeted || place(running(world, uid), buff).is_ok());
+    let Some(on) = on.filter(|_| able) else {
         let failed = SkillEnd::Failure { error: 0, instance };
         world.broadcast(&observers, Packet::SkillEnd(failed));
         return;
     };
+    let named = buff.targeted && buff.dura_ms.is_none();
     let ended = SkillEnd::Success {
         instance,
-        target: 0,
+        target: if named { on } else { 0 },
         kind: ActionKind::None,
     };
+    world.broadcast(&observers, Packet::SkillEnd(ended));
+    give(world, on, buff);
+    casting::pay(world, uid, &buff.cast);
+}
+
+/// `buff` runs on `uid` from here, or heals it, if `uid` has a place for it. Who
+/// knows `uid` is told of the buff of the next instance (0xB0BD, with nothing
+/// behind it: the rows cast here name none of the fields that would add some)
+/// and then of the end of the one it takes the place of (0xB072 0 to 2 ms after
+/// the 0xB0BD of an imbue, 12 of 12) [V capture, peer vSRO].
+fn give(world: &mut World, uid: u32, buff: &Buff) {
+    let Ok(replaced) = place(running(world, uid), buff) else {
+        return;
+    };
+    let observers = world.observers(uid);
     let runs = buff.dura_ms.is_some();
     let instance = if runs { world.next_action() } else { 0 };
     let added = BuffAdd {
@@ -156,7 +174,6 @@ pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32) {
         buff_instance_id: instance,
         skill_fields: Bytes::new(),
     };
-    world.broadcast(&observers, Packet::SkillEnd(ended));
     world.broadcast(&observers, Packet::BuffAdd(added));
     if runs {
         let active = Active {
@@ -174,7 +191,6 @@ pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32) {
         None => changed(world, uid, &buff.boosts),
     }
     values::heal(world, uid, (buff.heal, 0), SOURCE_HEAL);
-    casting::pay(world, uid, &buff.cast);
 }
 
 /// Whether `buff` may join the buffs `running` [V original server]: one of its
@@ -194,12 +210,14 @@ fn place(running: &[Active], buff: &Buff) -> Result<Option<u32>, u16> {
 
 /// Each step: a buff ends once more than its `'dura'` has passed since its
 /// 0xB0BD [V original server], or when its caster no longer wears a whole piece
-/// of the gear it names ([`casting::lost_gear`]) [F OpenVSRO, e404152d5].
+/// of the gear it names ([`casting::lost_gear`]), but not one that is
+/// [`Buff::targeted`] [F OpenVSRO, e404152d5].
 fn step(world: &mut World) {
     let now = world.steps();
     let past = |b: &Active, ms| (now - b.since) * 1000 > u64::from(ms) * STEPS_PER_SECOND;
     let over = |b: &Active| b.buff.dura_ms.is_some_and(|ms| past(b, ms));
-    let ends = |uid, b: &Active| over(b) || casting::lost_gear(world, uid, &b.buff.cast);
+    let lost = |uid, b: &Buff| !b.targeted && casting::lost_gear(world, uid, &b.cast);
+    let ends = |uid, b: &Active| over(b) || lost(uid, &b.buff);
     let ending = |(&uid, buffs): (&u32, &Vec<Active>)| {
         let ending = buffs.iter().filter(|b| ends(uid, b));
         (uid, ending.map(|b| b.instance).collect())

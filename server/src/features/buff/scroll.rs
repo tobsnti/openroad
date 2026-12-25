@@ -97,8 +97,8 @@ fn run(world: &mut World, uid: u32, buff: Buff, left_ms: u32) {
         dura_ms: Some(left_ms),
         ..buff
     };
-    let cast = cast::begin(world, uid, &buff);
-    cast::finish(world, uid, &buff, cast);
+    let cast = cast::begin(world, uid, &buff, None);
+    cast::finish(world, uid, &buff, cast, Some(uid));
     let mut running = cast::running(world, uid).iter();
     let Some(active) = running.find(|b| b.buff.cast.skill == buff.cast.skill) else {
         return;

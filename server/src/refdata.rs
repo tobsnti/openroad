@@ -242,7 +242,7 @@ pub enum Shape {
     Chain,
 }
 
-/// What a skill does to its caster's good ([`RefData::buff`]): a buff that sits on
+/// What a skill does to a character's good ([`RefData::buff`]): a buff that sits on
 /// it for its `'dura'`, or a heal.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Buff {
@@ -250,6 +250,13 @@ pub struct Buff {
     /// Whether it runs at once, whatever its caster does (Basic_Activity 1);
     /// any other waits its turn and is cast over its casting time.
     pub at_once: bool,
+    /// Whether it is on a character it is asked for with (Target_Required), who
+    /// may be the caster if `on_caster` (TargetGroup_Self); any other is on its
+    /// caster.
+    pub targeted: bool,
+    pub on_caster: bool,
+    /// How far it reaches past both bodies.
+    pub reach: f32,
     /// `None` for a heal, which works once.
     pub dura_ms: Option<u32>,
     /// The HP it gives.
@@ -262,7 +269,7 @@ pub struct Buff {
     /// The places it holds, 0 for none: the numbers in the three lower bytes
     /// of Action_Overlap; the fourth is the cooldown group.
     pub places: [u8; 3],
-    /// What it adds to its caster's values while it runs.
+    /// What it adds to the values of whom it is on while it runs.
     pub boosts: Boosts,
 }
 
@@ -671,14 +678,15 @@ impl RefData {
             .collect()
     }
 
-    /// What the skill `id` does to its caster's good: a cast skill that asks for
-    /// no target. Its column 68 is 3 for a buff [V original server]. Of these it
-    /// is an imbue (Activity 1 with `'att'`; the user's skilldata has 553 rows),
-    /// or one whose parameters are its time, its gear and what [`Boosts`] reads
-    /// alone (488 rows, 314 of them skills of a character), so that nobody pays
-    /// for a buff that does less than its row says. Column 68 is 0 for a heal
-    /// [F OpenVSRO, e404152d5], of which it is one that gives HP and does nothing
-    /// else (40 rows of a character).
+    /// What the skill `id` does to a character's good: a cast skill that asks for
+    /// no target, or for one on its caster's side. Its column 68 is 3 for a buff
+    /// [V original server]. Of these it is an imbue (Activity 1 with `'att'`; the
+    /// user's skilldata has 553 rows), or one whose parameters are its time, its
+    /// gear and what [`Boosts`] reads alone (508 rows, 334 of them skills of a
+    /// character, of which 20 ask for a target), so that nobody pays for a buff
+    /// that does less than its row says. Column 68 is 0 for a heal [F OpenVSRO,
+    /// e404152d5], of which it is one that gives HP and does nothing else (67 rows
+    /// of a character, of which 27 ask for a target).
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
@@ -689,13 +697,17 @@ impl RefData {
             (0, Some(&[hp, 0, 0, 0])) if row.params().count() == 1 => (0, hp),
             _ => return None,
         };
-        if !row.is_castable() || row.target_required() {
+        let others = row.targets_ally() && !row.targets_enemy() && !row.targets_dead();
+        if !row.is_castable() || row.target_required() && !others {
             return None;
         }
         let [places @ .., _] = row.action_overlap().to_le_bytes();
         Some(Buff {
             cast: cast(id, row),
             at_once,
+            targeted: row.target_required(),
+            on_caster: row.targets_self(),
+            reach: row.action_range().unwrap_or(0.0),
             dura_ms: (heal == 0).then_some(dura_ms),
             heal: u32::try_from(heal).ok()?,
             kept: row.param("cbuf").is_some(),
