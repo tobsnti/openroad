@@ -1187,10 +1187,8 @@ pub struct MouseCameraRoles {
 /// changes the view instead. Unswapped is 917
 /// `UIIT_STT_USE_WHEEL_TO_CHANGE_SIGHT`.
 ///
-/// UNKNOWN, deliberately not guessed: openroad has no "use shortcut" mouse
-/// action at all, so in either vanilla state the device that vanilla gives to
-/// shortcuts currently does nothing. Wiring that half needs a mouse-quickslot
-/// feature, which is not in this change.
+/// What is left over uses the mouse's quickslot
+/// (`hud::underbar::keys::mouse_slot_button`).
 pub fn mouse_camera_roles(scheme: MouseScheme, mouse_shortcut_swapped: bool) -> MouseCameraRoles {
     match scheme {
         // Non-original: both devices drive the camera (see `config::input`).

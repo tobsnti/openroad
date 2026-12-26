@@ -48,6 +48,7 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::FontAssets;
 use crate::plugins::config::hud::PartyPortraitSource;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::context_menu::{
     close_context_menus, spawn_context_menu, ContextMenuItem, ContextMenuOwner, ContextMenuRoot,
     ContextMenuRow,
@@ -63,6 +64,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{DisplayName, EntityVitals, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::player::Player;
+use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -727,6 +729,36 @@ pub fn pick_quick_party_menu_row(
     state.context_member = None;
 }
 
+/// Ctrl with `2` to `8` selects the member of that row [F OpenVSRO, e404152d5].
+/// One out of sight has no entity to select. Ctrl with `1` is oneself there,
+/// whom the client cannot select yet.
+pub fn select_member(
+    keys: Res<ButtonInput<KeyCode>>,
+    views: Res<QuickPartyViews>,
+    nearby: Query<(Entity, &DisplayName), (With<RemoteEntity>, Without<Player>)>,
+    mut selected: ResMut<SelectedEntity>,
+) {
+    const ROW_KEYS: [KeyCode; QUICK_PARTY_ROWS] = [
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+    ];
+    if !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+        return;
+    }
+    let row = ROW_KEYS.iter().position(|key| keys.just_pressed(*key));
+    let Some(member) = row.and_then(|row| views.0.get(row)?.as_ref()) else {
+        return;
+    };
+    if let Some((entity, _)) = nearby.iter().find(|(_, name)| name.0 == member.name) {
+        selected.0 = Some(entity);
+    }
+}
+
 // --- Plugin -----------------------------------------------------------------
 
 pub struct QuickPartyPlugin;
@@ -746,6 +778,7 @@ impl Plugin for QuickPartyPlugin {
                     // Chained: the painter reads what the compute pass wrote.
                     (compute_quick_party_views, refresh_quick_party).chain(),
                     pick_quick_party_menu_row,
+                    select_member.run_if(not(text_field_focused)),
                 )
                     .run_if(
                         in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
@@ -776,6 +809,35 @@ mod tests {
         schedule
             .initialize(&mut world)
             .expect("the quick-party painters must build a valid schedule");
+    }
+
+    #[test]
+    fn ctrl_and_a_digit_select_a_member_in_sight() {
+        let mut world = World::new();
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world.init_resource::<SelectedEntity>();
+        let views = ["Anna", "Bert", "Carl"].map(|name| {
+            Some(SlotView {
+                name: name.to_string(),
+                ..default()
+            })
+        });
+        world.insert_resource(QuickPartyViews(views.into()));
+        let [anna, bert] = ["Anna", "Bert"].map(|name| {
+            let there = (RemoteEntity::Player, DisplayName(name.to_string()));
+            world.spawn(there).id()
+        });
+        let mut selected_by = |digit| {
+            let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(KeyCode::ControlLeft);
+            keys.press(digit);
+            world.run_system_cached(select_member).expect("it runs");
+            world.resource::<SelectedEntity>().0
+        };
+        assert_eq!(selected_by(KeyCode::Digit3), Some(bert));
+        assert_eq!(selected_by(KeyCode::Digit4), Some(bert));
+        assert_eq!(selected_by(KeyCode::Digit2), Some(anna));
     }
 
     /// The slot background is an atlas crop, and the UV quad the data ships

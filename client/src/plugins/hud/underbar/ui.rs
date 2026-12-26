@@ -21,7 +21,6 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::community::model::CommunityState;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
@@ -780,51 +779,6 @@ fn drop_assign(
     inv_state.drag = None;
     for ghost in ghosts.iter() {
         commands.entity(ghost).despawn();
-    }
-}
-
-/// Number keys 1-0 arm + activate the matching column of the visible page.
-pub fn handle_slot_keys(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    store_modal: Res<crate::plugins::hud::store::ui::QuantityModal>,
-    mut quickslots: ResMut<QuickSlots>,
-    selected: Res<SelectedEntity>,
-    time: Res<Time>,
-    mut casts: MessageWriter<CastRequest>,
-    mut item_uses: MessageWriter<cast::UseItemRequest>,
-) {
-    // typing digits into the store's amount modal must not fire quickslots
-    if chat.input_open || store_modal.prompt.is_some() {
-        return;
-    }
-    const DIGITS: [KeyCode; 10] = [
-        KeyCode::Digit1,
-        KeyCode::Digit2,
-        KeyCode::Digit3,
-        KeyCode::Digit4,
-        KeyCode::Digit5,
-        KeyCode::Digit6,
-        KeyCode::Digit7,
-        KeyCode::Digit8,
-        KeyCode::Digit9,
-        KeyCode::Digit0,
-    ];
-    for (column, key) in DIGITS.iter().enumerate() {
-        if !keys.just_pressed(*key) {
-            continue;
-        }
-        let index = quickslots.page * SLOTS_PER_PAGE + column as u8;
-        let action = quickslots.visible(column as u8);
-        // Re-arm even when this slot is already the armed one: the stamp is
-        // what keeps the ring lit, so holding down a rotation must refresh it
-        // rather than let it fade under the player's own keypresses.
-        if action.is_some() {
-            quickslots.arm(index, time.elapsed_secs_f64());
-        }
-        if let Some(action) = action {
-            cast::activate_slot(action, &selected, &mut casts, &mut item_uses);
-        }
     }
 }
 
