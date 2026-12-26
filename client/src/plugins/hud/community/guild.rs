@@ -391,7 +391,7 @@ const NOTICE_BG01_RECT: (f32, f32, f32, f32) = (16.0, 140.0, 408.0, 21.0);
 const NOTICE_OK_RECT: (f32, f32, f32, f32) = (182.0, 145.0, 76.0, 24.0);
 const NOTICE_OK_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 /// `FontColor=255,255,245,218` — the read pane's Confirm caption.
-pub(super) const NOTICE_OK_COLOR: Color = Color::srgb(1.0, 1.0, 218.0 / 255.0);
+pub(super) const NOTICE_OK_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 
 // --- §Command — the action column, `ifguild.txt:477-594` (6 in 5 slots) -----
 
@@ -402,7 +402,7 @@ const COMMAND_X: f32 = 353.0;
 const COMMAND_BTN_SIZE: (f32, f32) = (88.0, 24.0);
 const COMMAND_BTN_DDJ: &str = "media://interface/ifcommon/com_mid_button.ddj";
 /// `FontColor=255,255,245,218` (`ifguild.txt:579` and its five siblings).
-const COMMAND_TEXT_COLOR: Color = Color::srgb(1.0, 1.0, 218.0 / 255.0);
+const COMMAND_TEXT_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 
 /// The five slot positions, top to bottom, on a **27** pitch
 /// (`:583,:564,:545,:526,:507`).
