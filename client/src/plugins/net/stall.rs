@@ -5,22 +5,23 @@
 //! being open — `EntityStallCreate` (0x30B8), `EntityStallTitleUpdate`
 //! (0x30BB) and `EntityStallDestroy` (0x30B9). Each names an entity by its
 //! unique id, so this module resolves it through [`NetworkEntities`] and
-//! attaches, edits or removes one [`StallOwner`] component. Rendering is the
+//! attaches, edits or removes one [`StallOwner`] component. An owner that comes
+//! into view later has it from its spawn record (`scenes/game_scene.rs`), and a
+//! click on one visits the stall (`cursor/interactions`). Rendering is the
 //! nameplate pipeline's job (`plugins::hud::nameplates`): the title becomes a
 //! second line over the owner's head, exactly the way the guild tag already
 //! does, rather than a second floating-text system.
 //!
-//! The decoration is **carried, not drawn.** `EntityStallCreate` ships a
-//! `decoration_id: u32` and neither `docs/re/systems/stall.md` nor
-//! `docs/net-stall-0x30B7.md` records what resource that id resolves to — no
-//! table, no path, no census. ADR-0009 names guessing a model path as the
-//! defect, so the id is kept on the component for whoever finds the table and
-//! nothing is spawned for it.
+//! What stands there is the model of the owner's race ([`StallModel`]), as a
+//! child of the owner. `decoration_id` names an item whose model stands there
+//! instead, 0 for none [F OpenVSRO, 3fd41c714]; it is **carried, not drawn**.
 
 use bevy::prelude::*;
 
 use packets::agent::stall::{EntityStallCreate, EntityStallDestroy, EntityStallTitleUpdate};
 
+use crate::assets::textdata::characterdata::CharacterDataRow;
+use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::net::entities::NetworkEntities;
 
 /// Present on an entity that is running a player stall.
@@ -28,9 +29,57 @@ use crate::plugins::net::entities::NetworkEntities;
 pub struct StallOwner {
     /// The stall's title, as the server sent it. Shown over the owner.
     pub title: String,
-    /// `EntityStallCreate::decoration_id` — the stall's avatar/model id.
-    /// Deliberately unresolved: see the module note.
+    /// See the module note.
     pub decoration_id: u32,
+}
+
+/// The model that stands for a stall of this player, by its race
+/// [F OpenVSRO, 3fd41c714]. Every player has one, so that a stall can be shown
+/// whenever it opens.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct StallModel(&'static str);
+
+impl StallModel {
+    pub fn of(character: &CharacterDataRow) -> StallModel {
+        match character.country() {
+            Some(1) => StallModel("data://res/item/europe/item/euro_streetstall01.bsr"),
+            _ => StallModel("data://res/item/china/item/cj_store.bsr"),
+        }
+    }
+}
+
+/// The model of an open stall, a child of its owner.
+#[derive(Component)]
+struct StallStand;
+
+/// The model comes and goes with the stall.
+fn show_stands(
+    opened: Query<(Entity, &StallModel, Has<MirroredResource>), Added<StallOwner>>,
+    mut closed: RemovedComponents<StallOwner>,
+    stands: Query<(Entity, &ChildOf), With<StallStand>>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    for owner in closed.read() {
+        for (stand, at) in stands.iter() {
+            if at.parent() == owner {
+                commands.entity(stand).despawn();
+            }
+        }
+    }
+    for (owner, model, mirrored) in opened.iter() {
+        let mut stand = commands.spawn((
+            Name::from("stall"),
+            StallStand,
+            UnloadedResource(asset_server.load(model.0)),
+            Transform::default(),
+            Visibility::default(),
+            ChildOf(owner),
+        ));
+        if mirrored {
+            stand.insert(MirroredResource);
+        }
+    }
 }
 
 /// 0x30B8 — a stall appeared on an entity.
@@ -50,8 +99,7 @@ fn on_stall_created(
     }
 }
 
-/// 0x30BB — the stall was renamed. Title edits arrive here and not on 0xB0BA
-/// (`packets/src/agent/stall.rs:209-214`), so this is the only writer.
+/// 0x30BB — the stall was renamed. Title edits arrive here and not on 0xB0BA.
 fn on_stall_title_updated(
     mut updates: MessageReader<EntityStallTitleUpdate>,
     index: Res<NetworkEntities>,
@@ -100,7 +148,13 @@ impl Plugin for StallEntitiesPlugin {
             .add_message::<EntityStallTitleUpdate>()
             .add_systems(
                 Update,
-                (on_stall_created, on_stall_title_updated, on_stall_destroyed).chain(),
+                (
+                    on_stall_created,
+                    on_stall_title_updated,
+                    on_stall_destroyed,
+                    show_stands.run_if(resource_exists::<AssetServer>),
+                )
+                    .chain(),
             );
     }
 }
@@ -191,5 +245,42 @@ mod test {
         });
         app.update();
         assert!(app.world().get::<StallOwner>(entity).is_none());
+    }
+
+    /// The model stands with its owner while the stall is open, and only then.
+    #[test]
+    fn the_model_comes_and_goes_with_the_stall() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            NetworkEntitiesPlugin,
+            StallEntitiesPlugin,
+        ))
+        .init_asset::<crate::assets::bsr::resource::SroResource>();
+        let model = StallModel("data://res/item/china/item/cj_store.bsr");
+        let owner = app.world_mut().spawn((NetworkId(4242), model)).id();
+        let stands = |app: &mut App| {
+            let mut stands = app
+                .world_mut()
+                .query_filtered::<&ChildOf, With<StallStand>>();
+            let owners = stands.iter(app.world()).map(ChildOf::parent);
+            owners.collect::<Vec<_>>()
+        };
+
+        app.world_mut().write_message(EntityStallCreate {
+            unique_id: 4242,
+            title: "Shop".to_string(),
+            decoration_id: 0,
+        });
+        app.update();
+        assert_eq!(stands(&mut app), [owner]);
+
+        app.world_mut().write_message(EntityStallDestroy {
+            unique_id: 4242,
+            error_code: 0,
+        });
+        app.update();
+        assert!(stands(&mut app).is_empty());
     }
 }
