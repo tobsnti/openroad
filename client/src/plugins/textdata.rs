@@ -287,11 +287,9 @@ impl ClientLevelData {
         self.0.as_ref().and_then(|data| data.max_exp(level))
     }
 
-    /// SP cost of raising a mastery to `target_level` (leveldata col 2).
-    pub fn mastery_sp_cost(&self, target_level: u8) -> Option<u32> {
-        self.0
-            .as_ref()
-            .and_then(|data| data.mastery_sp_cost(target_level))
+    /// SP cost of raising a mastery from `level` to `level + 1` (leveldata col 2).
+    pub fn mastery_sp_cost(&self, level: u8) -> Option<u32> {
+        self.0.as_ref().and_then(|data| data.mastery_sp_cost(level))
     }
 }
 

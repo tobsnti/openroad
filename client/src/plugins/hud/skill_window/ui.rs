@@ -2552,12 +2552,15 @@ pub fn apply_practice_prompt(
             )
         }
         PracticeAction::RaiseMastery { mastery } => {
-            let target = book.mastery_level(mastery) + 1;
+            let level = book.mastery_level(mastery);
+            let Some(cost) = mastery_raise_cost(&level_data, level) else {
+                return;
+            };
             (
                 None,
                 format!("{} Mastery", mastery_name(mastery, &masteries, &ui_strings)),
                 None,
-                mastery_raise_cost(&level_data, target),
+                cost,
             )
         }
     };
@@ -2818,12 +2821,10 @@ pub fn apply_practice_prompt(
     });
 }
 
-/// SP cost of raising a mastery to `target` (leveldata col 2; 1 SP when the
-/// table is missing the level, matching the low-level rows).
-fn mastery_raise_cost(level_data: &ClientLevelData, target: u32) -> u32 {
-    level_data
-        .mastery_sp_cost(target.min(u8::MAX as u32) as u8)
-        .unwrap_or(1)
+/// SP cost of raising a mastery that is at `level`
+/// [F OpenVSRO, e404152d5: `CIFSkillPracticeBox::SetPracticeData`].
+fn mastery_raise_cost(level_data: &ClientLevelData, level: u32) -> Option<u32> {
+    level_data.mastery_sp_cost(u8::try_from(level).ok()?)
 }
 
 /// Apply the pending practice: learn the rung / raise the mastery (SP
@@ -2877,7 +2878,9 @@ fn confirm_practice(
             if level >= progress.level as u32 {
                 return;
             }
-            let cost = mastery_raise_cost(level_data, level + 1);
+            let Some(cost) = mastery_raise_cost(level_data, level) else {
+                return;
+            };
             if progress.skill_points < cost {
                 info!("skills: not enough SP for the mastery raise ({cost})");
                 return;
@@ -2952,6 +2955,7 @@ pub fn practice_prompt_keys(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::textdata::leveldata::LevelData;
 
     #[test]
     fn a_remaining_time_has_the_units_that_fit_it() {
@@ -3066,17 +3070,19 @@ mod test {
         assert_eq!(pb(PB_BTN_CANCEL), (146.0, 248.0, 76.0, 24.0));
     }
 
-    /// Beside the name of a mastery the level would lie across the frame of its name box.
-    #[test]
-    fn only_a_skill_is_practised_with_its_level() {
+    /// The words of the practice box for `action` while mastery 257 is at `level`. Skill 1 has
+    /// level 7, and leveldata has its rows 1 and 6.
+    fn practised(action: PracticeAction, level: u32) -> Vec<String> {
         let mut columns = vec!["0".to_string(); 119];
         columns[1] = "1".to_string();
         columns[7] = "7".to_string();
         let skill = crate::assets::textdata::test_row(columns);
+        let levels = LevelData::parse("1\t118\t1\r\n6\t5640\t4\r\n").unwrap();
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
             .insert_resource(Tables {
+                level_data: ClientLevelData::from_data(levels),
                 skill_data: ClientSkillData::from_rows([(1, skill)]),
                 ..default()
             })
@@ -3092,22 +3098,37 @@ mod test {
             .add_systems(Update, apply_practice_prompt);
         let world = app.world_mut();
         world.spawn(Camera2d);
-        world.resource_mut::<SkillBook>().masteries.insert(257, 6);
+        world
+            .resource_mut::<SkillBook>()
+            .masteries
+            .insert(257, level);
+        world.resource_mut::<SkillWindowState>().prompt = Some(action);
+        app.update();
+        let mut texts = app.world_mut().query::<&Text>();
+        texts.iter(app.world()).map(|text| text.0.clone()).collect()
+    }
 
-        let mut level_row = |action| {
-            app.world_mut().resource_mut::<SkillWindowState>().prompt = Some(action);
-            app.update();
-            let mut texts = app.world_mut().query::<&Text>();
-            texts
-                .iter(app.world())
-                .filter(|text| ["Lv", "7"].contains(&text.0.as_str()))
-                .count()
-        };
-        let skill = PracticeAction::LearnSkill {
+    const RAISE: PracticeAction = PracticeAction::RaiseMastery { mastery: 257 };
+
+    /// Beside the name of a mastery the level would lie across the frame of its name box.
+    #[test]
+    fn only_a_skill_is_practised_with_its_level() {
+        let learn = PracticeAction::LearnSkill {
             group_id: 0,
             skill_id: 1,
         };
-        assert_eq!(level_row(skill), 2);
-        assert_eq!(level_row(PracticeAction::RaiseMastery { mastery: 257 }), 0);
+        for (action, levels) in [(learn, 1), (RAISE, 0)] {
+            let words = practised(action, 6);
+            let of_level = words.iter().filter(|word| *word == "Lv").count();
+            assert_eq!(of_level, levels, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn a_mastery_costs_what_the_level_it_has_says_and_its_first_level_nothing() {
+        for (level, cost) in [(0, "0"), (1, "1"), (6, "4")] {
+            let words = practised(RAISE, level);
+            assert!(words.iter().any(|word| word == cost), "{level}: {words:?}");
+        }
     }
 }
