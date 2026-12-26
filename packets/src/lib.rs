@@ -552,7 +552,7 @@ packets! {
 
     // Guild lifecycle & membership acks (see agent/guild.rs,
     // docs/net-guild-lifecycle.md). One shared body form for the whole
-    // 00881820-00881e70 handler cluster; 0xB0F6 is the only one with a
+    // 00881820-00881e70 handler cluster; 0xB258 is the only one with a
     // success payload. Still not wired here, deliberately: the union acks
     // 0xB0FB/0xB0FC/0xB0FD (guild union, #809) and the leadership acks
     // 0xB103/0xB105/0xB106/0xB107 (#811) — same cluster, different tickets.
@@ -561,22 +561,24 @@ packets! {
     0xB0F2 => GuildLeaveAck { s2c },
     0xB0F3 => GuildInviteAck { s2c },
     0xB0F4 => GuildKickAck { s2c },
-    0xB0F6 => GuildDonateAck { s2c },
     0xB0F8 => GuildJoinAck { s2c },
     0xB0F9 => GuildNoticeEditAck { s2c },
     0xB0FA => GuildPromoteAck { s2c },
     0xB104 => GuildPermissionUpdateAck { s2c },
+    0xB258 => GuildDonateAck { s2c },
 
     // The C->S half of the same family (builders in
     // docs/re/net/outbound/guild-union.md, all [V]). Deliberately absent:
-    // 0x70F6 (GP donation) — it has a builder but no UI path reaches it in
-    // v1.188, so sending it would be inventing a feature, not cloning one.
+    // 0x70F6 and its answer 0xB0F6. The client can still build the one and read
+    // the other, but no UI path in v1.188 sends it and the server has neither;
+    // points are given with 0x7258 [F OpenVSRO, 3fd41c714].
     0x70F0 => GuildCreateRequest { c2s, rate: Rare },
     0x70F1 => GuildDisbandRequest { c2s, rate: Rare },
     0x70F2 => GuildLeaveRequest { c2s, rate: Rare },
     0x70F4 => GuildKickRequest { c2s, rate: Rare },
     0x70FA => GuildPromoteRequest { c2s, rate: Rare },
     0x7104 => GuildPermissionUpdateRequest { c2s, rate: Rare },
+    0x7258 => GuildDonateRequest { c2s, rate: Rare },
 
     // Guild union / alliance (see agent/guild_union.rs, docs/net-guild-union.md).
     // The acks are the same body form as the guild cluster above. 0x3102

@@ -2,12 +2,6 @@
 
 use super::*;
 
-/// 0x304E: the gold the character has now.
-fn gold(amount: u64) -> (u16, Vec<u8>) {
-    let amount = amount.to_le_bytes();
-    (0x304E, [&[1][..], &amount, &[0]].concat())
-}
-
 /// Hero pays, is the master in the answer's record, where it is not in the game
 /// yet, and then it is; Kiro sees Hero's guild. As captured but for the level,
 /// 5 on that server (`gf_admin5`, 2026-08-24) [V capture, peer vSRO].

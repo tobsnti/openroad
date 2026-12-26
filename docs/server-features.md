@@ -291,6 +291,9 @@ A module that has something to do then registers a function.
 - `on_death`: a blow killed the character whose unique id it gets. The character is still in the
   world, and what it was at is over. That is how it may lose something from its bag
   (`server/src/features/loot/loss.rs`).
+- `on_earn`: the character whose unique id it gets earned that many skill points with its
+  SP-EXP, by a kill or a quest. That is how its guild gets as many
+  (`server/src/features/guild/points.rs`).
 
 Who hunts together counts as one there. The party says who that is, with
 `r.hunters(hunters); // fn(&World, uid: u32) -> Option<Vec<u32>>`, and any module asks the world:
