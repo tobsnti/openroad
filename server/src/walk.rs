@@ -108,6 +108,11 @@ pub(crate) fn span(a: Point, b: Point) -> f32 {
     (b.x - a.x).hypot(b.z - a.z)
 }
 
+/// The distance between two points, their heights counted.
+pub(crate) fn apart(a: Point, b: Point) -> f32 {
+    span(a, b).hypot(b.y - a.y)
+}
+
 /// The heading of a way from `from` to `to`, a full circle being 65,536: 0
 /// looks along x, a quarter along z (326 of 326 halts on a way)
 /// [V capture, peer vSRO].

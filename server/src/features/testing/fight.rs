@@ -153,7 +153,8 @@ fn learn_for(refdata: &mut RefData, line: &str, target: &[(usize, &str)]) -> u32
     let columns = [1, 2, 7, 8, 12, 13, 14, 18, 53].into_iter().chain(69..);
     let name = format!("SKILL_{}", words[0]);
     let kind = if line.contains(" heal ") { "0" } else { "3" };
-    let minded = if line.contains(" mwhh ") { "72" } else { "0" };
+    let of_weapon = [" mwhh ", " mwmh "].iter().any(|key| line.contains(key));
+    let minded = if of_weapon { "72" } else { "0" };
     let any_weapon = [(3, name.as_str()), (50, "255"), (51, "255")];
     let values = columns.zip(words.iter().map(String::as_str));
     let values = values.chain(any_weapon).chain([(67, minded), (68, kind)]);

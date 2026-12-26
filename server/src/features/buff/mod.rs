@@ -7,6 +7,7 @@ mod scroll;
 mod tables;
 #[cfg(test)]
 mod tests;
+mod whom;
 
 use crate::registrar::Registrar;
 

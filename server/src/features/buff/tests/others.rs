@@ -6,8 +6,8 @@ use packets::agent::ingame::{ActionCommand, ActionTarget, ObjectActionRequest};
 
 use super::{bars, encoded, instance_of, removals, told};
 use crate::boosts::{Boosts, Value};
-use crate::features::testing::fight::{armed, lair, learn_aid, MANGNYANG};
-use crate::features::testing::{character, frames, row, send, shard, steps, REGION};
+use crate::features::testing::fight::{self, arena, armed, lair, learn_aid, learn_one, MANGNYANG};
+use crate::features::testing::{character, found_party, frames, row, send, shard, steps, REGION};
 use crate::ground::Ground;
 use crate::store::{Character, Item};
 use crate::values::maxima;
@@ -29,6 +29,22 @@ const CLERIC: [&str; 2] = [
     "11769 782 1 2 0 1166 5000 0 365 heal 821 0 0 0 mwhh 300 getv HLRU getv HLMD",
 ];
 const STAFF: u32 = 11185;
+
+/// Heals for several without a target, each for 0 MP and of 100 HP or MP: in a circle
+/// SKILL_EU_CLERIC_HEALA_GROUP_A_01 and SKILL_EU_BARD_RECOVERA_MANATRANS_B_01, in a
+/// chain SKILL_EU_CLERIC_HEALA_DIVIDE_A_01.
+const AROUND: [&str; 3] = [
+    "11695 775 1 2 500 1166 5000 0 0 efr 1 1 250 8 0 5 heal 100 0 0 0 mwhh 150",
+    "11466 751 1 2 0 2000 7000 0 0 efr 1 1 300 8 0 4 heal 0 0 100 0 mwmh 150",
+    "11712 777 1 2 0 1166 3000 0 0 efr 1 6 300 2 50 5 eshp heal 100 0 0 0 mwhh 150",
+];
+
+/// The same of chains from a target, SKILL_CH_WATER_HEAL_D_01 and
+/// SKILL_EU_BARD_RECOVERA_MANATRANS_A_01.
+const FROM_TARGET: [&str; 2] = [
+    "8353 521 1 2 1000 1000 3000 0 0 efr 1 6 300 2 50 7 eshp heal 100 0 0 0",
+    "11449 750 1 2 0 2000 2000 0 0 efr 1 6 100 3 50 4 heal 0 0 100 0 mwmh 150",
+];
 
 /// Hero, who learned [`HEAL`], [`GUARDS`] and [`CLERIC`], and Second, `away` units east of
 /// him, with a wall across the region `wall` units east of him, if any, and the
@@ -236,5 +252,66 @@ fn a_clerics_heal_draws_the_monster() {
         steps(&mut world, 150);
         let after = uids.map(|uid| of(&mut world, uid).hp);
         assert_eq!([0, 1].map(|n| after[n] < before[n]), struck, "{skill}");
+    }
+}
+
+/// What Hero's cast of `skill`, on the one of `target` if there is one, gives Hero,
+/// Near, Far and Stranger of the HP or MP they have 40, 30, 20 and 10 of, and how many
+/// it is said to be on (0xB0BD). The first three are in one party if `party`, which
+/// shares nothing. Near stands 20 units from Hero, Stranger 30 and Far 255.
+fn helped(skill: u32, target: Option<usize>, party: bool) -> ([u32; 4], usize) {
+    let mut refdata = arena(MANGNYANG);
+    let around = AROUND.map(|line| learn_one(&mut refdata, line, false));
+    let from = FROM_TARGET.map(|line| learn_aid(&mut refdata, line, true));
+    let hero = Character {
+        skills: [&around[..], &from[..]].concat(),
+        ..armed(character("Hero", 969.0, 1419.0))
+    };
+    let others = [("Near", 989.0), ("Far", 1019.0), ("Stranger", 999.0)];
+    let others = others.map(|(name, x)| character(name, x, 1419.0));
+    let all = [hero].into_iter().chain(others).collect();
+    let (mut world, cast_) = shard(refdata, |_| {}, all);
+    if party {
+        found_party(&mut world, &cast_[..3], 0);
+    }
+    of(&mut world, cast_[2].1).position.x = 1224.0;
+    let had = [40, 30, 20, 10];
+    for ((_, uid), had) in cast_.iter().zip(had) {
+        let c = of(&mut world, *uid);
+        (c.hp, c.mp) = (had, had);
+    }
+    let request = match target {
+        Some(target) => cast(skill, cast_[target].1),
+        None => fight::cast(skill),
+    };
+    send(&mut world, cast_[0].0, request);
+    steps(&mut world, 40);
+    let sent = frames(&mut world, cast_[0].0).into_iter();
+    let told = sent.filter(|(opcode, _)| *opcode == 0xB0BD).count();
+    let given = [0, 1, 2, 3].map(|n| {
+        let c = of(&mut world, cast_[n].1);
+        c.hp + c.mp - 2 * had[n]
+    });
+    (given, told)
+}
+
+/// A heal for the party is on its caster and who of it is near, one that leaves its
+/// caster out is on him if nobody else is there. A chain starts from the target, or
+/// from who has the least left, and gives half to the nearest to that one: of the
+/// party, or of all. Nobody is told whom a chain is on [F OpenVSRO, e404152d5].
+#[test]
+fn a_heal_is_on_several() {
+    for (skill, target, party, gives, told) in [
+        (11695, None, true, [100, 100, 0, 0], 2),
+        (11695, None, false, [100, 0, 0, 0], 1),
+        (11466, None, true, [0, 100, 100, 0], 2),
+        (11466, None, false, [100, 0, 0, 0], 1),
+        (11712, None, true, [0, 50, 100, 0], 0),
+        (11712, None, false, [100, 0, 0, 0], 0),
+        (8353, Some(1), true, [0, 100, 0, 50], 0),
+        (11449, Some(1), true, [0, 100, 0, 0], 0),
+    ] {
+        let helps = helped(skill, target, party);
+        assert_eq!(helps, (gives, told), "{skill} {party}");
     }
 }
