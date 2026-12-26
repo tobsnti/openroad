@@ -299,6 +299,11 @@ impl ClientLevelData {
         self.0.as_ref().and_then(|data| data.max_exp(level))
     }
 
+    /// The EXP of a usual monster of `level` (leveldata col 5).
+    pub fn mob_exp(&self, level: u8) -> Option<u32> {
+        self.0.as_ref().and_then(|data| data.mob_exp(level))
+    }
+
     /// SP cost of raising a mastery to `target_level` (leveldata col 2).
     pub fn mastery_sp_cost(&self, target_level: u8) -> Option<u32> {
         self.0
