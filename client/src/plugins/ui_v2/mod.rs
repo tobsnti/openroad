@@ -27,7 +27,6 @@ impl Plugin for UiV2Plugin {
             .add_systems(
                 Update,
                 (
-                    sro_ui::skin::update_image_button_visuals,
                     focus_ring::update_focus_ring,
                     update_password_echo,
                     // The dialog needs the loaded font/string tables, and

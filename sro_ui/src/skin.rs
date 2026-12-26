@@ -192,6 +192,54 @@ mod tests {
         assert_eq!(shown(&app, entity), style.normal);
     }
 
+    /// The one registration: `HudLayoutPlugin` runs the state system in
+    /// every scene, so a layout's button in the game world shows `_press`
+    /// while pressed (Bevy 0.20 has no `Interaction`; the widget sets
+    /// `Pressed`).
+    #[test]
+    fn a_layout_button_shows_its_press_image_under_the_hud_plugin() {
+        use sro_layout::preprocess::Defines;
+        use sro_layout::tree::read_resinfo;
+
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .add_plugins(crate::layout::HudLayoutPlugin);
+        let text = "Interface Text\nSection = Create,\"0,0,100,40\",\"0\"\n{\n\
+                    GDR_OK:CIFButton\n{\nRect=RECT,\"10,10,44,20\"\n\
+                    DDJ=STRING,\"interface\\\\x\\\\b.ddj\"\n}\n}\n";
+        let doc = read_resinfo("ifx.txt", text.as_bytes(), &Defines::default()).unwrap();
+        let world = app.world_mut();
+        let server = world.resource::<AssetServer>().clone();
+        let parent = world.spawn(Node::default()).id();
+        let strings: std::collections::HashMap<String, String> = Default::default();
+        let (button, _) = crate::layout::spawn_node(
+            &mut world.commands(),
+            &server,
+            &strings,
+            &TextFont::default(),
+            &doc.windows[0].root[0],
+            parent,
+            1.0,
+        );
+        world.flush();
+        let style = world.get::<ImageButtonStyle>(button).unwrap().clone();
+        let mut images = world.resource_mut::<Assets<Image>>();
+        for handle in [&style.normal, &style.press] {
+            images.insert(handle, Image::default()).unwrap();
+        }
+        world.entity_mut(button).insert((Hovered(true), Pressed));
+        app.update();
+        assert_eq!(shown(&app, button), style.press);
+        assert_eq!(
+            style.press.path().unwrap().to_string(),
+            "media://interface/x/b_press.ddj"
+        );
+    }
+
     /// KONZEPT/06 §6.2.3 "Knopfzustaende", Daten-Lauf: how many of each
     /// `CIFButton`'s 4 images (base + [`BUTTON_STATES`]) are in Media.
     /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p sro_ui skin -- --ignored --nocapture`.

@@ -1191,7 +1191,7 @@ pub fn refresh_mini_info(
 ///
 /// Bevy 0.20 retired `Interaction` for the pair `Hovered` + `Pressed`, which
 /// are states, not transitions: the art follows them every frame the way
-/// ui_v2's `update_image_button_visuals` does, and the packet hangs off
+/// `sro_ui::skin::update_image_button_visuals` does, and the packet hangs off
 /// `Added<Pressed>`, because a marker insertion happens exactly once per press
 /// where `Changed<Interaction>` used to.
 pub fn update_jahwan_button(

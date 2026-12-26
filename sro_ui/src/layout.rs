@@ -54,17 +54,24 @@ use sro_layout::tree::{self, CtlKey, LayoutNode};
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, text_px};
 use crate::properties::Properties;
-use crate::skin::ImageButtonStyle;
+use crate::skin::{update_image_button_visuals, ImageButtonStyle};
 use crate::strings::UiStrings;
 
-/// Registers the layout cache and the systems that finish art-size-dependent
-/// controls (atlas cut-outs and frames) once their images have loaded.
+/// Registers the layout cache, the systems that finish art-size-dependent
+/// controls (atlas cut-outs and frames) once their images have loaded, and
+/// the one system that shows each button's state image, in every scene.
 pub struct HudLayoutPlugin;
 
 impl Plugin for HudLayoutPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<HudLayouts>()
-            .add_systems(Update, (resolve_layout_art, resolve_layout_frames));
+        app.init_resource::<HudLayouts>().add_systems(
+            Update,
+            (
+                resolve_layout_art,
+                resolve_layout_frames,
+                update_image_button_visuals,
+            ),
+        );
     }
 }
 

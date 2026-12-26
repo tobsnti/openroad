@@ -995,7 +995,7 @@ pub fn apply_chat_scroll(
 /// (or there is nothing to scroll), so the widget button stops emitting
 /// `Activate`. The art swap follows from that: the arrows carry an
 /// `ImageButtonStyle` whose `disable` slot is the `chat_arrow_*_disable.ddj`
-/// frame, and ui_v2's shared `update_image_button_visuals` paints it.
+/// frame, and the shared `sro_ui::skin::update_image_button_visuals` paints it.
 pub fn update_chat_scroll_arrows(
     mut commands: Commands,
     list: Query<&ComputedNode, With<ChatMessageList>>,
