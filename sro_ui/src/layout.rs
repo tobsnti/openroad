@@ -27,7 +27,9 @@
 //!   select a sub-rect of the art; it is converted to pixels once the image's
 //!   size is known.
 //! - **Text.** `Text` is a `textuisystem` key, drawn in the control's
-//!   `FontColor` with its `HAlign`/`VAlign`.
+//!   `FontColor` with its `HAlign`/`VAlign`, inside the margins its
+//!   `ClientRect` gives (left, top, right, bottom)
+//!   [F OpenVSRO, e404152d5: `SetClientMargins`].
 //! - **Art-sized controls.** A `Rect` with a zero width or height (`0,299,0,0`
 //!   for the skill window's SP box, `56,339,0,0` for every party button) means
 //!   "as big as the art": the size is taken from the image (or its UV cut)
@@ -380,6 +382,10 @@ pub fn spawn_node(
                 .id(),
         );
         let mut ui = abs_node(rect, s);
+        let margins = node.client_rect;
+        let [left, top, right, bottom] =
+            [margins.x, margins.y, margins.w, margins.h].map(|margin| Val::Px(margin as f32 * s));
+        ui.padding = UiRect::new(left, right, top, bottom);
         ui.justify_content = match align_arm("HAlign", node.halign) {
             1 => JustifyContent::Center,
             2 => JustifyContent::FlexEnd,
@@ -516,7 +522,7 @@ mod test {
             {
                 GDR_LABEL:CIFStatic
                 {
-                    ClientRect=RECT,"0,0,0,0"
+                    ClientRect=RECT,"1,6,3,2"
                     Color=COLOR,"255,255,255,255"
                     DDJ=STRING,""
                     FontColor=COLOR,"255,255,217,83"
@@ -812,6 +818,8 @@ mod test {
 
         let label_node = world.get::<Node>(label).unwrap();
         assert_eq!(label_node.align_items, AlignItems::Center);
+        let [left, top, right, bottom] = [2.0, 12.0, 6.0, 4.0].map(Val::Px);
+        assert_eq!(label_node.padding, UiRect::new(left, right, top, bottom));
         let child = world.get::<Children>(label).unwrap()[0];
         assert_eq!(world.get::<Text>(child).unwrap().0, "Skill point");
         assert_eq!(
