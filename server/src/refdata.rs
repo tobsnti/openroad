@@ -12,6 +12,7 @@ use std::path::Path;
 use packets::agent::character_data::ItemClassResolver;
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
+use sro_textdata::climate::RefClimate;
 use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::nest::{RefObjChar, RefObjCommon};
@@ -314,6 +315,9 @@ pub struct RefData {
     /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
     /// e404152d5].
     pub regions: Vec<u16>,
+    /// The climates of the regions, by the regions' ids.
+    region_climates: HashMap<u16, u32>,
+    climates: Table<RefClimate>,
     fortresses: Table<Fortress>,
     skills: SkillData,
     /// Their ids by their code names.
@@ -341,6 +345,8 @@ impl Default for RefData {
             levels: LevelData::default(),
             nests: Vec::new(),
             regions: Vec::new(),
+            region_climates: HashMap::new(),
+            climates: Table::default(),
             fortresses: Table::default(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
@@ -361,7 +367,8 @@ impl RefData {
     /// stores ([`SHOP_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the eight of the quests ([`QUEST_FILES`]) and, if
     /// the user exported them, those of the nests ([`NEST_FILES`]), of what
-    /// monsters drop ([`Drops`]) and of what they resist ([`RefObjChar`]).
+    /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]) and of the
+    /// weather ([`RefClimate`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
@@ -418,6 +425,8 @@ impl RefData {
             .map_err(std::io::Error::other)?;
         data.add_drops(exported).map_err(std::io::Error::other)?;
         data.add_resists(exported).map_err(std::io::Error::other)?;
+        data.add_climates(exported(RefClimate::FILES[0]))
+            .map_err(std::io::Error::other)?;
         Ok(data)
     }
 
@@ -562,12 +571,34 @@ impl RefData {
     }
 
     /// The rows of `refregion.txt`: in front the id of a region, signed as in
-    /// `npcpos.txt`. The client does not read the file, so its column is named
-    /// here (decision 0017).
-    fn add_regions(&mut self, table: &str) {
-        let ids = table.lines().map(|row| row.split('\t').next());
-        let ids = ids.flatten().filter_map(|id| id.trim().parse::<i16>().ok());
-        self.regions.extend(ids.map(i16::cast_unsigned));
+    /// `npcpos.txt`, and in the seventh column its climate. The client does not
+    /// read the file, so its columns are named here (decision 0017).
+    pub(crate) fn add_regions(&mut self, table: &str) {
+        for row in table.lines() {
+            let cells: Vec<&str> = row.split('\t').map(str::trim).collect();
+            let Ok(id) = cells[0].parse().map(i16::cast_unsigned) else {
+                continue;
+            };
+            self.regions.push(id);
+            if let Some(climate) = cells.get(6).and_then(|cell| cell.parse().ok()) {
+                self.region_climates.insert(id, climate);
+            }
+        }
+    }
+
+    /// The climates, from the exported table.
+    pub(crate) fn add_climates(&mut self, table: &str) -> Result<(), LoadError> {
+        self.climates = Table::parse(table)?;
+        Ok(())
+    }
+
+    pub(crate) fn climates(&self) -> &[RefClimate] {
+        self.climates.rows()
+    }
+
+    /// The id of the climate that `region` has.
+    pub(crate) fn climate_of(&self, region: u16) -> Option<u32> {
+        self.region_climates.get(&region).copied()
     }
 
     /// The gold a monster of `level` drops, at least and at most. The vSRO
@@ -1403,8 +1434,12 @@ mod tests {
     #[test]
     fn a_region_is_read_by_its_id() {
         let mut data = RefData::default();
-        data.add_regions("-32767\t0\t0\tWest_China\r\n25000\t168\t97\tCHINA\r\n");
+        data.add_regions("-32767\t0\t0\tWest_China\t?\t1\t1005\t-1\r\n25000\t168\t97\tCHINA\r\n");
         assert_eq!(data.regions, [0x8001, 25000]);
+        assert_eq!(
+            (data.climate_of(0x8001), data.climate_of(25000)),
+            (Some(1005), None)
+        );
     }
 
     /// A monster has its row's HP, speed and radius times what its rarity gives:
