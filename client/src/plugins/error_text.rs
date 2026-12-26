@@ -729,6 +729,12 @@ const GUILD: &[ErrorRow] = &[
         fallback: "You are the leader of the guild and you cannot be banned",
     },
     ErrorRow {
+        code: GUILD_HIGHEST_LEVEL,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_FULL",
+        fallback: "Cannot promote the guild anymore",
+    },
+    ErrorRow {
         code: 0x4C22,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT_TITLE",
@@ -739,6 +745,18 @@ const GUILD: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT",
         fallback: "The title has no entry.",
+    },
+    ErrorRow {
+        code: 0x4C31,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_GOLD_DEFICIT",
+        fallback: "Cannot promote the guild due to insufficient gold.",
+    },
+    ErrorRow {
+        code: 0x4C32,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_GP_DEFICIT",
+        fallback: "Cannot promote the guild due to insufficient GP.",
     },
     ErrorRow {
         code: 0x4C36,
@@ -773,6 +791,7 @@ pub const GUILD_JOIN_REFUSED: u16 = 0x4C16;
 pub const GUILD_NAME_LENGTH: u16 = 0x4C18;
 pub const GUILD_NAME_NOT_ALLOWED: u16 = 0x4C19;
 pub const GUILD_NOT_PERMITTED: u16 = 0x4C1E;
+pub const GUILD_HIGHEST_LEVEL: u16 = 0x4C21;
 pub const GUILD_LEVEL_TOO_LOW: u16 = 0x4C4A;
 
 /// Category 25 — an object action refused by a failed 0xB074. The original's

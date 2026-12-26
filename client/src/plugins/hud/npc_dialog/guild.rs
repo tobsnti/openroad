@@ -121,8 +121,10 @@ pub fn question(action: &GuildAction, ui: &ClientUiStrings) -> Vec<String> {
             "UIIT_MSG_GUILD_SECESSION_CONFIRM",
             "Sure about leaving guild?",
         )],
-        GuildAction::Invite(_) | GuildAction::Kick(_) | GuildAction::EditNotice { .. } => {
-            Vec::new()
-        }
+        GuildAction::Invite(_)
+        | GuildAction::Kick(_)
+        | GuildAction::EditNotice { .. }
+        | GuildAction::Promote { .. }
+        | GuildAction::Donate(_) => Vec::new(),
     }
 }
