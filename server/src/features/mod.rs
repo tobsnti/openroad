@@ -39,7 +39,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, mount, question, talk};
+use crate::{casting, companion, mount, question, talk};
 
 fn register(r: &mut Registrar) {
     alchemy::register(r);
@@ -48,6 +48,7 @@ fn register(r: &mut Registrar) {
     casting::register(r);
     chat::register(r);
     combat::register(r);
+    companion::register(r);
     consignment::register(r);
     cos::register(r);
     exchange::register(r);

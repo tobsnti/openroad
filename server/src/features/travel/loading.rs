@@ -152,7 +152,6 @@ fn record(
     speeds: CharacterRef,
     account: AccountId,
 ) -> ParsedCharacterInfo {
-    let refdata = world.refdata();
     let at = c.position;
     let stats = CharacterStats {
         server_time: server_time(unix_now()),
@@ -236,7 +235,7 @@ fn record(
     let shown = |mut items: Vec<Item>| -> Vec<InventoryItem> {
         items.sort_unstable_by_key(|item| item.slot);
         let items = items.iter();
-        items.filter_map(|item| held_item(item, refdata)).collect()
+        items.filter_map(|item| held_item(item, world)).collect()
     };
     let mut record = ParsedCharacterInfo {
         stats: Some(stats),
@@ -244,7 +243,7 @@ fn record(
         inventory: Some(
             shown(c.equipment.clone())
                 .into_iter()
-                .chain(c.bag.iter().filter_map(|item| held_item(item, refdata)))
+                .chain(c.bag.iter().filter_map(|item| held_item(item, world)))
                 .collect(),
         ),
         avatar_inventory_size: Some(5), // 243 of 243

@@ -1,23 +1,56 @@
-//! What a character calls to its side: a COS, as the original has it. So far the
-//! horse. A scroll calls it (0x704C), and its user sits in the saddle at once.
+//! What a character calls to its side: a COS, as the original has it. An item calls
+//! it (0x704C): a horse, in whose saddle its user sits at once, or a pet.
 //!
 //! A horse is there only under its rider ([`Mount`]): who gets off sends it
 //! away, as in the capture of the vSRO server, and nothing of it is stored. It
 //! comes along to another place, but a client that leaves loses it
-//! [F OpenVSRO, 3fd41c714].
+//! [F OpenVSRO, 3fd41c714]. A pet is on its own legs ([`Companion`]), and belongs to
+//! the item that calls it (`pets`).
 //!
-//! Transporters and pets are missing.
+//! Transporters are missing.
 //!
+//! [`Companion`]: crate::companion::Companion
 //! [`Mount`]: crate::mount::Mount
 
+mod follow;
+mod name;
+mod pets;
 mod riding;
 mod scroll;
+mod tables;
 #[cfg(test)]
 mod tests;
 
-use crate::registrar::Registrar;
+use packets::agent::pet::PetActionRequest;
+
+use crate::registrar::{Phases, Registrar};
+use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
+    follow::register(r);
+    name::register(r);
+    pets::register(r);
     riding::register(r);
     scroll::register(r);
+    r.handle(command, Phases::GAME);
+}
+
+/// 0x70C5: a character has its horse or its pet do something. There is no answer,
+/// also not for one that is not its own [F OpenVSRO, 3fd41c714].
+fn command(world: &mut World, session: SessionId, request: PetActionRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
+    match request {
+        PetActionRequest::Movement { .. } | PetActionRequest::Turn { .. } => {
+            riding::ride(world, uid, request);
+        }
+        PetActionRequest::Follow { pet_unique_id } => follow::call_back(world, uid, pet_unique_id),
+        _ => return Err(Reason::NotHandled),
+    }
+    Ok(())
+}
+
+/// The code of the first of `refusals` that applies.
+fn first_of<const N: usize>(refusals: [(bool, u16); N]) -> Result<(), u16> {
+    let refusal = refusals.into_iter().find(|(applies, _)| *applies);
+    refusal.map_or(Ok(()), |(_, code)| Err(code))
 }

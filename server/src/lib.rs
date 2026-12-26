@@ -12,6 +12,7 @@
 mod boosts;
 mod casting;
 pub mod clock;
+mod companion;
 pub mod drops;
 mod durability;
 mod features;
@@ -21,6 +22,7 @@ pub mod ground;
 mod held;
 pub mod monster;
 mod mount;
+mod names;
 pub mod nest;
 pub mod original;
 pub mod outbox;

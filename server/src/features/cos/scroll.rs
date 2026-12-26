@@ -2,6 +2,7 @@
 
 use packets::region::is_dungeon;
 
+use super::first_of;
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{motion, mount, Motion};
 use crate::registrar::Registrar;
@@ -33,7 +34,7 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
     let least = scroll.and_then(|scroll| scroll.required_level());
     let too_low = least.is_some_and(|least| u32::from(level) < least);
     let sits = matches!(motion(world, uid), Motion::Sits | Motion::Changes);
-    let refusals = [
+    first_of([
         (too_low, LEVEL_TOO_LOW),
         (world.scroll_works(uid), TELEPORTS),
         (sits, NOT_NOW),
@@ -42,9 +43,7 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
         (world.rides(uid), RIDES),
         (called(world, uid, ref_id).is_none(), WITHOUT_A_JOB),
         (combat::fights(world, uid), FIGHTS),
-    ];
-    let refusal = refusals.into_iter().find(|(applies, _)| *applies);
-    refusal.map_or(Ok(()), |(_, code)| Err(code))
+    ])
 }
 
 /// The character `uid` used the scroll `ref_id`: it is in the saddle of what that

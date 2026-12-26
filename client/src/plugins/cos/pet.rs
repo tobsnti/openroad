@@ -3,26 +3,23 @@
 //!
 //! Idea: `riding.rs` owns everything a transport does (board, slave, tilt); a
 //! pet does none of that and instead takes orders — attack, pick, follow,
-//! rename, and the offensive/defensive AI switch. Both halves talk
+//! and the offensive/defensive AI switch. Both halves talk
 //! to the same 0x70C5 command envelope, so the split is by *subject*, not by
 //! opcode: this module holds the pet-shaped commands plus every COS ack the
-//! server answers them with.
-//!
-//! What the acks are for: 0xB0C5 echoes the action byte we sent, so it is the
-//! only way to learn whether an action code we inferred rather than recovered
-//! (`PET_ACTION_FOLLOW`, `[S]`) is real. Logging its verdict is the point —
-//! `docs/re/CAPTURE_LIST.md` group F closes on these lines.
+//! server answers them with. What it refuses is told in the original's words
+//! (`error_text`).
 
 use bevy::prelude::*;
 
 use packets::agent::pet::{
-    AttackPetSettings, CosKind, PetActionRequest, PetActionResponse, PetRenameRequest,
-    PetRenameResponse, PetSettingsChangeRequest, PetSettingsChangeResponse, PetTerminateResponse,
-    PetUnsummonResponse, StuckDistanceWarning, PET_ACTION_ATTACK, PET_ACTION_ITEM_PICKUP,
-    PET_SETTINGS_TYPE_GOLD, STUCK_REASON_QUEST_MONSTER, STUCK_REASON_TRADE_CART,
+    AttackPetSettings, CosKind, PetActionRequest, PetActionResponse, PetRenameResponse,
+    PetSettingsChangeRequest, PetSettingsChangeResponse, PetTerminateResponse, PetUnsummonResponse,
+    StuckDistanceWarning, PET_ACTION_ATTACK, PET_ACTION_ITEM_PICKUP, PET_SETTINGS_TYPE_GOLD,
+    STUCK_REASON_QUEST_MONSTER, STUCK_REASON_TRADE_CART,
 };
 
 use crate::net::out::NetOut;
+use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::cos::state::CosState;
 
 /// UI → network pet orders. Kept separate from
@@ -40,9 +37,6 @@ pub enum PetCommand {
     },
     /// Send a pick pet at a ground item (0x70C5 action 8).
     Pick { unique_id: u32, item_unique_id: u32 },
-    /// Rename (0x7117). The new name comes back on 0x30C9 arm 5, never from
-    /// the ack, so nothing is applied optimistically.
-    Rename { unique_id: u32, name: String },
 }
 
 /// Turn [`PetCommand`]s into wire packets.
@@ -87,10 +81,6 @@ pub fn handle_pet_commands(
                 pet_unique_id: *unique_id,
                 item_unique_id: *item_unique_id,
             }),
-            PetCommand::Rename { unique_id, name } => out.send(PetRenameRequest {
-                unique_id: *unique_id,
-                name: name.clone(),
-            }),
         };
     }
 }
@@ -128,56 +118,42 @@ pub fn send_pet_attack_with_player(
     }
 }
 
-/// 0xB0C5 — the verdict on a 0x70C5 command.
+/// 0xB0C5 — the verdict on a 0x70C5 command. A refused attack is told as a
+/// skill of the player's would be, and any other command as a pet's
+/// [F OpenVSRO, e404152d5].
 ///
-/// The action byte is echoed, which is what makes this the probe that settles
-/// the `[S]` action codes. On the pick-up action the ack also names the
-/// grabbed item; the bag change itself arrives on 0xB034, so nothing is
-/// applied here.
-pub fn on_pet_action_response(mut reader: MessageReader<PetActionResponse>) {
+/// On the pick-up action the ack also names the grabbed item; the bag change
+/// itself arrives on 0xB034, so nothing is applied here.
+pub fn on_pet_action_response(
+    mut reader: MessageReader<PetActionResponse>,
+    mut refusals: MessageWriter<Refusal>,
+) {
     for msg in reader.read() {
-        if msg.result == 1 {
-            debug!(
-                "cos: 0x70C5 action {} accepted for uid {} (item {:?})",
-                msg.action, msg.unique_id, msg.item_gid
-            );
-        } else {
-            warn!(
-                "cos: 0x70C5 action {} rejected for uid {} — error {:#06x}",
-                msg.action,
-                msg.unique_id,
-                msg.error_code.unwrap_or(0)
-            );
-        }
+        let Some(code) = msg.error_code else {
+            continue;
+        };
+        refusals.write(match msg.action {
+            PET_ACTION_ATTACK => Refusal::SkillUse(code),
+            _ => Refusal::Pet(code),
+        });
     }
 }
 
 /// The three COS acks whose success body is empty (0xB0C6 / 0xB116 / 0xB117).
 ///
 /// Nothing to apply on success by construction — the state change arrives as
-/// its own push (0x30C9 arm 1 for the teardown, arm 5 for the new name). Only
-/// the failures carry information, and they carry it as a code in the COS
-/// error category `0x0C`, whose table is [U].
+/// its own push (0x30C9 arm 1 for the teardown, arm 5 for the new name).
 pub fn on_pet_acks(
     mut terminate: MessageReader<PetTerminateResponse>,
     mut unsummon: MessageReader<PetUnsummonResponse>,
     mut rename: MessageReader<PetRenameResponse>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
-    for msg in terminate.read() {
-        if msg.result != 1 {
-            warn!("cos: terminate refused — error {:?}", msg.error_code);
-        }
-    }
-    for msg in unsummon.read() {
-        if msg.result != 1 {
-            warn!("cos: unsummon refused — error {:?}", msg.error_code);
-        }
-    }
-    for msg in rename.read() {
-        if msg.result != 1 {
-            warn!("cos: rename refused — error {:?}", msg.error_code);
-        }
-    }
+    let terminate = terminate.read().map(|msg| msg.error_code);
+    let unsummon = unsummon.read().map(|msg| msg.error_code);
+    let rename = rename.read().map(|msg| msg.error_code);
+    let codes = terminate.chain(unsummon).chain(rename).flatten();
+    refusals.write_batch(codes.map(Refusal::Pet));
 }
 
 /// 0xB420 — the authoritative settings word, overwriting the optimistic one
@@ -185,10 +161,11 @@ pub fn on_pet_acks(
 pub fn on_pet_settings_response(
     mut reader: MessageReader<PetSettingsChangeResponse>,
     mut state: ResMut<CosState>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for msg in reader.read() {
-        if msg.result != 1 {
-            warn!("cos: settings change refused — error {:?}", msg.error_code);
+        if let Some(code) = msg.error_code {
+            refusals.write(Refusal::Pet(code));
             continue;
         }
         let (Some(unique_id), Some(settings)) = (msg.unique_id, msg.settings) else {
@@ -224,6 +201,7 @@ mod test {
     use packets::agent::character_data::InventoryItem;
     use packets::agent::pet::CosBody;
 
+    use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::cos::state::Cos;
 
     fn pet(kind: CosKind, settings: u32) -> Cos {
@@ -287,12 +265,51 @@ mod test {
         assert!(case(CosKind::GrabPet, AttackPetSettings::OFFENSIVE).is_empty());
     }
 
+    /// A refused attack is told as a skill's refusal, and any other command, a pet
+    /// that is not put away and a name that is not taken as a pet's.
+    #[test]
+    fn what_a_pet_is_refused_is_told() {
+        let mut app = App::new();
+        app.add_message::<PetActionResponse>()
+            .add_message::<PetTerminateResponse>()
+            .add_message::<PetUnsummonResponse>()
+            .add_message::<PetRenameResponse>()
+            .add_message::<Refusal>()
+            .add_systems(Update, (on_pet_action_response, on_pet_acks).chain());
+        let (result, unique_id, item_gid) = (2, 11, None);
+        for (action, code) in [(PET_ACTION_ATTACK, 0x3006), (PET_ACTION_ITEM_PICKUP, 5)] {
+            app.world_mut().write_message(PetActionResponse {
+                result,
+                action,
+                error_code: Some(code),
+                unique_id,
+                item_gid,
+            });
+        }
+        app.world_mut().write_message(PetUnsummonResponse {
+            result,
+            error_code: Some(0x440D),
+        });
+        app.world_mut().write_message(PetRenameResponse {
+            result: 1,
+            error_code: None,
+        });
+        app.update();
+        let told = [
+            Refusal::SkillUse(0x3006),
+            Refusal::Pet(5),
+            Refusal::Pet(0x440D),
+        ];
+        assert_eq!(refusals_told(&mut app), told);
+    }
+
     /// 0xB420 is authoritative: a refused change must not leave the optimistic
     /// flag the command wrote, and an accepted one overwrites it.
     #[test]
     fn the_settings_ack_overrides_the_optimistic_flag() {
         let mut app = App::new();
         app.add_message::<PetSettingsChangeResponse>()
+            .add_message::<Refusal>()
             .init_resource::<CosState>()
             .add_systems(Update, on_pet_settings_response);
         app.world_mut().resource_mut::<CosState>().cos =

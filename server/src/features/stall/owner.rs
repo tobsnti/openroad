@@ -8,7 +8,7 @@ use packets::agent::stall::{
 };
 use packets::Packet;
 
-use super::state::{NewWare, Stall, Stalls};
+use super::state::{NewWare, Stall, Stalls, NOT_TRADABLE};
 use super::{is_busy, listing, tell_everyone_at, BUSY, DECORATION};
 use crate::features::combat::api::break_off;
 use crate::features::movement::api::rise;
@@ -27,6 +27,8 @@ pub(super) fn register(r: &mut Registrar) {
 const IN_THE_SADDLE: u16 = 0x3C34;
 /// The character has no stall.
 const NO_STALL: u16 = 0x3C2A;
+/// The original's client has no text for it [F OpenVSRO, 3fd41c714].
+const ITS_PET_IS_OUT: u16 = 0x3C3A;
 /// Why a stall closes: its owner closed it.
 const CLOSED: u16 = 0x3C17;
 
@@ -123,7 +125,7 @@ fn changed(
         StallUpdateRequest::ItemAdded { inventory_slot, .. } => in_bag(world, uid, inventory_slot),
         _ => None,
     };
-    let tradable = held.is_some_and(|item| sells(world, item));
+    let sells = held.map_or(Ok(()), |item| sells(world, item));
     let stall = world.state_mut::<Stalls>().of_mut(uid).ok_or(NO_STALL)?;
     Ok(match request {
         StallUpdateRequest::ItemUpdate {
@@ -150,7 +152,7 @@ fn changed(
             stall.put(NewWare {
                 slot: stall_slot,
                 item: held,
-                tradable,
+                sells,
                 quantity,
                 price,
                 group,
@@ -204,8 +206,12 @@ fn in_bag(world: &World, uid: u32, slot: u8) -> Option<Item> {
     item.filter(|item| item.slot >= BAG_START)
 }
 
-/// Whether `item` can go on sale: players may trade it, and it can be written.
-fn sells(world: &World, item: Item) -> bool {
-    let refdata = world.refdata();
-    refdata.can_trade(item.ref_id) && held_item(&item, refdata).is_some()
+/// Whether `item` can go on sale: its pet is not out, players may trade it, and it
+/// can be written.
+fn sells(world: &World, item: Item) -> Result<(), u16> {
+    if world.is_out(&item) {
+        return Err(ITS_PET_IS_OUT);
+    }
+    let tradable = world.refdata().can_trade(item.ref_id) && held_item(&item, world).is_some();
+    tradable.then_some(()).ok_or(NOT_TRADABLE)
 }

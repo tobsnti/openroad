@@ -305,6 +305,8 @@ pub struct RefData {
     monsters: HashMap<u32, MonsterRef>,
     /// The same of the mounts.
     mounts: BTreeMap<u32, MonsterRef>,
+    /// The same of the companions.
+    companions: BTreeMap<u32, MonsterRef>,
     items: ItemData,
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
@@ -339,6 +341,7 @@ impl Default for RefData {
             characters: CharacterData(HashMap::new()),
             monsters: HashMap::new(),
             mounts: BTreeMap::new(),
+            companions: BTreeMap::new(),
             items: ItemData(HashMap::new()),
             level_gold: HashMap::new(),
             drops: Drops::default(),
@@ -521,6 +524,10 @@ impl RefData {
         self.monsters.extend(read(CharacterDataRow::is_monster));
         self.mounts
             .extend(read(|row| row.cos_kind() == Some(CosKind::Vehicle)));
+        let pets = |row: &CharacterDataRow| {
+            matches!(row.cos_kind(), Some(CosKind::GrowthPet | CosKind::GrabPet))
+        };
+        self.companions.extend(read(pets));
         self.characters.0.extend(rows);
         Ok(())
     }
@@ -947,6 +954,20 @@ impl RefData {
         models.find(|model| self.code_name(*model) == Some(name))
     }
 
+    /// The companion `ref_id` and its kind: a growth pet or a grab pet
+    /// (characterdata type ids 1/2/3/3 and 1/2/3/4). `None` for any other model
+    /// and for a row without HP.
+    pub fn companion(&self, ref_id: u32) -> Option<(CosKind, MonsterRef)> {
+        let data = *self.companions.get(&ref_id)?;
+        Some((self.row(ref_id)?.cos_kind()?, data))
+    }
+
+    /// The companion with the code name `name`.
+    pub fn companion_named(&self, name: &str) -> Option<u32> {
+        let mut models = self.companions.keys().copied();
+        models.find(|model| self.code_name(*model) == Some(name))
+    }
+
     /// The `'dru'` of the passive skills among `skills` added up: the percent
     /// a physical hit grows by (re-team reading, 2026-12-16).
     pub fn passive_bonus(&self, skills: &[u32]) -> f32 {
@@ -993,7 +1014,7 @@ impl RefData {
     }
 }
 
-/// What the server takes of `row`, a monster's or a mount's.
+/// What the server takes of `row`, a monster's, a mount's or a companion's.
 fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
     Some(ordinary(row)?.of_rarity(row.rarity()))
 }
