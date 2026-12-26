@@ -82,7 +82,7 @@ pub struct Registrar {
     records: Vec<Box<Record>>,
     hunters: Option<Together>,
     sharers: Option<Together>,
-    companions: Option<Together>,
+    comrades: Option<Together>,
     gainers: Option<Gainers>,
     gm_level: Option<GmLevel>,
     /// What becomes of a used item, by its TypeIDs.
@@ -411,11 +411,11 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who hunts together");
     }
 
-    /// Who is in one party: `companions` gives the unique ids of the characters in
+    /// Who is in one party: `comrades` gives the unique ids of the characters in
     /// the game that are in that of the character `uid`, itself among them, or
     /// `None` where it is in none. One module says so.
-    pub fn companions(&mut self, companions: fn(&World, uid: u32) -> Option<Vec<u32>>) {
-        let other = self.companions.replace(companions);
+    pub fn comrades(&mut self, comrades: fn(&World, uid: u32) -> Option<Vec<u32>>) {
+        let other = self.comrades.replace(comrades);
         assert!(other.is_none(), "two modules say who is in a party");
     }
 
@@ -658,9 +658,9 @@ impl World {
     }
 
     /// The unique ids of the characters in the party of the character `uid`, itself
-    /// among them ([`Registrar::companions`]).
-    pub(crate) fn companions(&self, uid: u32) -> Vec<u32> {
-        let together = self.registrar().companions.and_then(|of| of(self, uid));
+    /// among them ([`Registrar::comrades`]).
+    pub(crate) fn comrades(&self, uid: u32) -> Vec<u32> {
+        let together = self.registrar().comrades.and_then(|of| of(self, uid));
         together.unwrap_or_else(|| vec![uid])
     }
 
