@@ -95,6 +95,9 @@ pub struct Item {
     pub wear: u32,
     /// What elixirs strengthened it to, the +3 behind its name.
     pub plus: u8,
+    /// How many percent of the durability of its kind it lost for good to elixirs
+    /// that failed, 99 at most.
+    pub max_durability_cut: u8,
 }
 
 /// The storage of an account: its gold and its items. The vSRO database keeps
@@ -119,6 +122,7 @@ impl Item {
             count,
             wear: 0,
             plus: 0,
+            max_durability_cut: 0,
         }
     }
 

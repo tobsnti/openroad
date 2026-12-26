@@ -1,9 +1,8 @@
 //! Alchemy: an elixir strengthens equipment (0x7150). The checks, their order and
 //! their codes, the chance, the price of a failure and the order of the packets
 //! are the original's [F OpenVSRO, 3fd41c714], as far as this server has what they
-//! read: its items have no magic options (the stones that help a fuse or soften
-//! its failure) and are not rented, and an advanced elixir is refused as no stuff
-//! for a fuse.
+//! read: its items carry no stones that help a fuse or soften its failure and are
+//! not rented, and an advanced elixir is refused as no stuff for a fuse.
 //!
 //! Idea: the request only names the items. The fuse runs on the fourth beat of
 //! the character's own one-second timer, and until then the `alchemy` dimension

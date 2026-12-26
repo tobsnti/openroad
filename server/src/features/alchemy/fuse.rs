@@ -1,5 +1,7 @@
 //! What comes of a fuse when it runs.
 
+use std::ops::RangeInclusive;
+
 use packets::agent::alchemy::AlchemyReinforceResponse;
 use packets::agent::inventory::{
     InventoryItemUpdate, InventoryOperationResponse, InventoryOperationResult,
@@ -10,13 +12,19 @@ use sro_textdata::itemdata::ItemDataRow;
 use super::answer;
 use super::codes::{DEGREE_MISMATCH, ELIXIR_MISMATCH, ELIXIR_NOT_LOADED, EQUIPMENT_NOT_LOADED};
 use super::stuff::Stuff;
+use crate::durability::weaken;
 use crate::held::held_item;
 use crate::refdata::RefData;
 use crate::store::Item;
 use crate::world::{SessionId, World};
 
-/// From this plus on, half of the failures destroy the item.
+/// From this plus on, half of the failures destroy the item, and the other half
+/// take [`WEAKER`] of its durability for good.
 const RISKY: u8 = 5;
+
+/// In percent. The original's upper end is 50 (MATTR_DEC_MAXDUR,
+/// `magicoption.txt:3`), but it draws that once in 32768 times.
+const WEAKER: RangeInclusive<u8> = 36..=49;
 
 /// The kind of 0xB034 for what alchemy used up or destroyed.
 const BY_ALCHEMY: u8 = 4;
@@ -35,7 +43,9 @@ pub(super) fn run(world: &mut World, session: SessionId, uid: u32, stuff: Stuff)
     };
     let dice = world.chance();
     let succeeded = dice.u8(..100) < fuse.chance;
-    let breaks = !succeeded && fuse.may_break && dice.u8(..100) < 50;
+    let risky = !succeeded && fuse.equipment.plus >= RISKY;
+    let weaker = (risky && dice.bool()).then(|| dice.u8(WEAKER));
+    let breaks = risky && weaker.is_none() && !fuse.spared;
 
     let mut gone = Vec::new();
     let broken = stuff.equipment.filter(|_| breaks);
@@ -56,10 +66,14 @@ pub(super) fn run(world: &mut World, session: SessionId, uid: u32, stuff: Stuff)
     let ack = if breaks {
         AlchemyReinforceResponse::broken(fuse.equipment.slot)
     } else {
+        let mut equipment = fuse.equipment;
+        equipment.plus = if succeeded { equipment.plus + 1 } else { 0 };
+        if let Some(percent) = weaker {
+            weaken(&mut equipment, percent, world.refdata());
+        }
         let bag = &mut world.player_mut(uid).expect("in the game").character.bag;
-        let at = place_of(bag, fuse.equipment.serial);
-        bag[at].plus = if succeeded { bag[at].plus + 1 } else { 0 };
-        let equipment = bag[at];
+        let at = place_of(bag, equipment.serial);
+        bag[at] = equipment;
         let shown = held_item(&equipment, world.refdata()).expect("it has a row");
         let ack = AlchemyReinforceResponse::fused(succeeded, &shown, world.refdata().items());
         ack.expect("its record is that of its class")
@@ -83,9 +97,8 @@ struct Fuse {
     equipment: Item,
     /// In a hundred.
     chance: u8,
-    /// Whether a failure can destroy the equipment. An item of the item mall
-    /// is spared.
-    may_break: bool,
+    /// No failure destroys an item of the item mall.
+    spared: bool,
 }
 
 impl Fuse {
@@ -109,7 +122,7 @@ impl Fuse {
         Ok(Fuse {
             equipment,
             chance: chance(elixir, powder, equipment.plus),
-            may_break: equipment.plus >= RISKY && !row.is_cash(),
+            spared: row.is_cash(),
         })
     }
 }

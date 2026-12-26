@@ -78,7 +78,15 @@ pub static ITEMS: Table = Table {
     name: "items",
     key: 1,
     columns: &[
-        "serial", "place", "owner", "slot", "ref_id", "count", "wear", "plus",
+        "serial",
+        "place",
+        "owner",
+        "slot",
+        "ref_id",
+        "count",
+        "wear",
+        "plus",
+        "max_durability_cut",
     ],
     unique: &["place", "owner", "slot"],
 };
@@ -347,6 +355,7 @@ fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
             item.count.into(),
             item.wear.into(),
             item.plus.into(),
+            item.max_durability_cut.into(),
         ];
         rows.add(&ITEMS, row);
     }
@@ -371,6 +380,7 @@ fn read_items(
             count: row.take()?,
             wear: row.take()?,
             plus: row.take()?,
+            max_durability_cut: row.take()?,
         });
     }
     items.sort_unstable_by_key(|item| item.slot);

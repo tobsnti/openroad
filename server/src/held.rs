@@ -5,7 +5,8 @@ use std::slice;
 
 use bytes::BytesMut;
 use packets::agent::character_data::{
-    write_item_section, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, RentInfo,
+    write_item_section, InventoryItem, ItemClass, ItemClassResolver, ItemTypeData, MagicParam,
+    RentInfo,
 };
 
 use crate::durability;
@@ -13,9 +14,14 @@ use crate::refdata::RefData;
 use crate::store::Item;
 use crate::world::{Event, SessionId, World};
 
+/// The magic option of an item that lost some of its durability for good, by how
+/// many percent: the id of the row that the original draws the loss from
+/// (MATTR_DEC_MAXDUR, `magicoption.txt:3`) [F OpenVSRO, 3fd41c714].
+const LESS_DURABILITY: u32 = 3;
+
 /// An item worn, in the bag or in the storage: no rent, then what a client
-/// reads for its class. The store keeps its ref, its count, its wear and its
-/// plus, so the rest is that of a new item of its kind
+/// reads for its class. What the store keeps of it besides its ref and its count
+/// is put into the record of a new item of its kind
 /// ([`ItemTypeData::new_item`]).
 ///
 /// `None` for an item the user's itemdata lacks ([`report_unknown`]): the
@@ -25,6 +31,12 @@ pub(crate) fn held_item(item: &Item, refdata: &RefData) -> Option<InventoryItem>
     let mut data = ItemTypeData::new_item(class, item.count, durability::left(item, refdata))?;
     if let ItemTypeData::Equipment(equipment) = &mut data {
         equipment.opt_level = item.plus;
+        if item.max_durability_cut > 0 {
+            equipment.mag_params.push(MagicParam {
+                kind: LESS_DURABILITY,
+                value: item.max_durability_cut.into(),
+            });
+        }
     }
     Some(InventoryItem {
         slot: item.slot,

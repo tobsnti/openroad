@@ -2,7 +2,7 @@
 //! captured; no capture has a fuse that ran, so the rest of what is expected here
 //! is the original's [F OpenVSRO, 3fd41c714].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::alchemy::{AlchemyReinforceRequest, ALCHEMY_TYPE_ELIXIR};
 
@@ -34,31 +34,30 @@ const NASRUN_ELIXIR: u32 = 24417;
 const MAGIC_CUBE: u32 = 24663;
 const ADVANCED_ELIXIR: u32 = 25873;
 
-/// These items in the user's itemdata: ref, type ids, `CashItem` and `Param1` to
-/// `Param5`.
+/// These items in the user's itemdata: ref, type ids, `CashItem`, `Dur_L` and
+/// `Param1` to `Param5`.
 const ITEMS: &str = "
-    4      3 3 1 1   0  0 0 0 0 0
-    107    3 1 6 3   0  -1 -1 -1 -1 -1
-    3675   3 3 10 1  0  100663296 420744970 168430090 168101125 0
-    3679   3 3 10 1  0  100663296 841489939 286331153 286002188 0
-    3681   3 3 10 1  0  16909056 841489939 286331153 286002188 151653120
-    3683   3 3 10 2  0  1 840832008 134678022 101057538 -1
-    3684   3 3 10 2  0  2 840832008 134678022 101057538 -1
-    8986   3 1 7 1   0  0 1 -1 -1 -1
-    11623  3 1 9 3   0  -1 -1 -1 -1 -1
-    24405  3 1 14 1  1  2419200 1 -1 -1 -1
-    24413  3 1 14 1  0  604800 0 -1 -1 -1
-    24417  3 3 10 1  0  234881024 1346780210 673061145 421075225 0
-    24663  3 2 3 1   1  100663296 -1 -1 -1 0
-    25873  3 3 10 4  0  100663296 -1 -1 -1 0
+    4      3 3 1 1   0 0   0 0 0 0 0
+    107    3 1 6 3   0 69  -1 -1 -1 -1 -1
+    3675   3 3 10 1  0 0   100663296 420744970 168430090 168101125 0
+    3679   3 3 10 1  0 0   100663296 841489939 286331153 286002188 0
+    3681   3 3 10 1  0 0   16909056 841489939 286331153 286002188 151653120
+    3683   3 3 10 2  0 0   1 840832008 134678022 101057538 -1
+    3684   3 3 10 2  0 0   2 840832008 134678022 101057538 -1
+    8986   3 1 7 1   0 0   0 1 -1 -1 -1
+    11623  3 1 9 3   0 32  -1 -1 -1 -1 -1
+    24405  3 1 14 1  1 0   2419200 1 -1 -1 -1
+    24413  3 1 14 1  0 0   604800 0 -1 -1 -1
+    24417  3 3 10 1  0 0   234881024 1346780210 673061145 421075225 0
+    24663  3 2 3 1   1 0   100663296 -1 -1 -1 0
+    25873  3 3 10 4  0 0   100663296 -1 -1 -1 0
 ";
 
 fn refdata() -> RefData {
     let rows = ITEMS.trim().lines().map(|line| {
-        let columns = [1, 9, 10, 11, 12, 7, 118, 120, 122, 124, 126];
+        let columns = [1, 9, 10, 11, 12, 7, 63, 118, 120, 122, 124, 126];
         let values = columns.into_iter().zip(line.split_whitespace());
-        let class_and_durability = [(61, "1"), (63, "69")];
-        row(161, &values.chain(class_and_durability).collect::<Vec<_>>())
+        row(161, &values.chain([(61, "1")]).collect::<Vec<_>>())
     });
     let mut refdata = RefData::default();
     let rows: Vec<String> = rows.collect();
@@ -83,8 +82,8 @@ fn sure() -> Scene {
 /// The request to fuse what [`sure`] has.
 const FUSE: &str = "A> 7150 02 03 03 0D 14 0E";
 
-/// Ada has `bag` now and fuses all of it. What her client is sent.
-fn fuse(scene: &mut Scene, bag: &[Item]) -> Vec<(u16, Vec<u8>)> {
+/// Ada has `bag` now, and a fuse of all of it runs.
+fn run(scene: &mut Scene, bag: &[Item]) {
     let (session, uid) = scene.who[A];
     let world = &mut scene.world;
     world.act(|world| world.player_mut(uid).unwrap().character.bag = bag.to_vec());
@@ -94,16 +93,21 @@ fn fuse(scene: &mut Scene, bag: &[Item]) -> Vec<(u16, Vec<u8>)> {
     };
     send(world, session, request);
     steps(world, 120);
-    frames(world, session)
+}
+
+/// The same, and what her client is sent.
+fn fuse(scene: &mut Scene, bag: &[Item]) -> Vec<(u16, Vec<u8>)> {
+    run(scene, bag);
+    frames(&mut scene.world, scene.who[A].0)
 }
 
 /// A fuse of `equipment` and `elixir` ran, and the client was told what came of
-/// it: the plus the equipment has now, or `None` if it is gone.
-fn fused(scene: &mut Scene, equipment: Item, elixir: u32) -> Option<u8> {
+/// it: the equipment as it is now, or `None` if it is gone.
+fn fused(scene: &mut Scene, equipment: Item, elixir: u32) -> Option<Item> {
     let mut told = fuse(scene, &[equipment, item(14, elixir, 1)]).into_iter();
-    let left = scene.character(A).bag.first().map(|item| item.plus);
+    let left = scene.character(A).bag.first().copied();
     let ack: &[u8] = match left {
-        Some(plus) if plus > equipment.plus => &[1, 2, 1, 13],
+        Some(left) if left.plus > equipment.plus => &[1, 2, 1, 13],
         Some(_) => &[1, 2, 0, 13, 0],
         None => &[1, 2, 0, 13, 1],
     };
@@ -170,7 +174,7 @@ fn the_chance_falls_with_the_plus() {
 }
 
 /// A failure takes all of the plus. From +5 on half of the failures take the item
-/// with it, but never one of the item mall.
+/// with it, but never one of the item mall, and all others some of its durability.
 #[test]
 fn what_a_failure_costs() {
     let mut scene = scene(&[]);
@@ -182,22 +186,63 @@ fn what_a_failure_costs() {
         let mut outcomes = BTreeMap::new();
         for _ in 0..200 {
             let left = fused(&mut scene, equipment, elixir);
+            let left = left.map(|left| (left.plus, left.max_durability_cut > 0));
             *outcomes.entry(left).or_insert(0) += 1;
         }
         outcomes.into_iter().unzip::<_, _, Vec<_>, Vec<_>>()
     };
     let (left, _) = outcomes(BLADE, ELIXIR, 4);
-    assert_eq!(left, [Some(0), Some(5)]);
+    assert_eq!(left, [Some((0, false)), Some((5, false))]);
     let (left, times) = outcomes(NASRUN, NASRUN_ELIXIR, 5);
-    assert_eq!(left, [Some(0), Some(6)], "{times:?}");
+    assert_eq!(left, [Some((0, false)), Some((6, false))], "{times:?}");
     let (left, times) = outcomes(BLADE, ELIXIR, 5);
-    assert_eq!(left, [None, Some(0), Some(6)]);
+    assert_eq!(left, [None, Some((0, true)), Some((6, false))]);
     // 17 in a hundred succeed.
     let near = |times: i32, expected: i32| (times - expected).abs() < 25;
     assert!(
         near(times[0], 83) && near(times[1], 83) && near(times[2], 34),
         "{times:?}"
     );
+}
+
+/// The blade that a failure on +5 spares loses 36 to 49 percent of its 69 points
+/// for good. Its record names the loss and has the points that are left.
+#[test]
+fn a_spared_blade_lost_durability_for_good() {
+    let mut scene = scene(&[]);
+    let blade = Item {
+        plus: 5,
+        ..item(13, BLADE, 1)
+    };
+    let mut losses = BTreeSet::new();
+    for _ in 0..1000 {
+        run(&mut scene, &[blade, item(14, ELIXIR, 1)]);
+        let left = scene.character(A).bag.first();
+        let percent = left.map_or(0, |left| left.max_durability_cut);
+        if percent == 0 {
+            frames(&mut scene.world, scene.who[A].0);
+            continue;
+        }
+        let points = 69 - 69 * u32::from(percent) / 100;
+        let told = format!(
+            "
+            A< B150 01 02 00 0D 00 00000000 6B000000 00 0000000000000000 {points:02X}000000 01 03000000 {percent:02X}000000 0100 0200
+            A< B034 01 0F 0E 04
+            "
+        );
+        scene.told(&told, "a failure");
+        losses.insert(percent);
+        if losses.len() == 14 {
+            break;
+        }
+    }
+    assert!(losses.into_iter().eq(36..=49));
+
+    // The store has the loss of the last one too.
+    let left = scene.held();
+    let mut world = on_store(scene.world.take_store(), refdata(), |_| {});
+    let who = vec![enter(&mut world, "Ada")];
+    assert_eq!(Scene { world, who }.held(), left);
 }
 
 /// The first three refusals and the silence at the end were captured
