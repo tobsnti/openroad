@@ -13,10 +13,10 @@
 //! `PartyInvitation`, the two the assembly doc sequences first —
 //! `docs/re/systems/gameinvite-0x3080-assembly.md` §8.3), the **exchange arm**
 //! (`type` 1), whose continuation now exists: accepting it makes the server
-//! send 0x3085 and `hud::exchange` takes over from there (#99/#36), and the
-//! **resurrection arm** (`type` 4). All three answer with the family default
-//! `01 01` / `01 00`, both `[V]` (§2); only the party arms need the
-//! arm-specific decline.
+//! send 0x3085 and `hud::exchange` takes over from there (#99/#36), the
+//! **resurrection arm** (`type` 4) and the **guild arm** (`type` 5). All answer
+//! yes with `01 01`, and no with `01 00`, both `[V]` (§2), but for the party arms
+//! and the guild arm, which decline with a code of their own.
 //!
 //! The resurrection arm hosted itself as soon as its *text* was found, which
 //! is also the correction of an earlier reading here ("resurrection belongs to
@@ -28,7 +28,7 @@
 //! asking whether to accept somebody's resurrection — three lines, no `%s`,
 //! named for the box this file builds (`MSGBOX_ASK`). That is this petition.
 //!
-//! Guild/union/academy stay decoded, logged and named to the player as a
+//! Union/academy stay decoded, logged and named to the player as a
 //! system message without a box: their response encodings are [U] and xBot never
 //! builds one, so sending an unverified decline would be the guess this file
 //! is built to avoid (§9.1/9.2).
@@ -69,15 +69,18 @@ use packets::agent::friend::{
     FriendAddResponse, FriendAnswerRequest, FriendQuestion, FriendRemoveRequest, FRIEND_ACCEPTED,
     FRIEND_EXPIRED, FRIEND_REFUSED,
 };
+use packets::agent::guild::GuildJoinAck;
 use packets::agent::ingame::{
     InvitePetition, InviteResponse, PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED, PETITION_ACADEMY,
     PETITION_EXCHANGE, PETITION_GUILD, PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
     PETITION_RESURRECTION, PETITION_UNION,
 };
 use packets::agent::letter::LetterDeleteRequest;
+use packets::agent::spawn_reader::GuildTag;
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::error_text::{GUILD_JOIN_REFUSED, GUILD_QUESTION_EXPIRED};
 use crate::plugins::hud::community::mailbox::PickedLetter;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
@@ -154,6 +157,15 @@ const RESURRECTION_LINES: [(&str, &str); 3] = [
         "Will you resurrect yourself to continue the adventure?",
     ),
 ];
+/// The question into a guild: who asks, and into which [F OpenVSRO, e404152d5].
+const GUILD_WHO: (&str, &str) = (
+    "UIIT_MSG_GUILD_JOIN_REQUEST",
+    "[%s]has applied for your guild.",
+);
+const GUILD_ASK: (&str, &str) = (
+    "UIIT_MSG_GUILD_QUESTION_JOIN",
+    "Do you want to join [%s]guild?",
+);
 /// The question to become a friend, L2709/L2710. The original puts the asker's
 /// name in front of the first row, in these quotes `[F OpenVSRO, e404152d5]`.
 const FRIEND_WHO: (&str, &str) = (
@@ -228,6 +240,7 @@ fn opens_a_box(petition: u8) -> bool {
             | PETITION_PARTY_INVITATION
             | PETITION_EXCHANGE
             | PETITION_RESURRECTION
+            | PETITION_GUILD
     )
 }
 
@@ -236,7 +249,6 @@ fn opens_a_box(petition: u8) -> bool {
 /// party arm alone (`UIIT_STT_INVITE_PARTY_SIGN`), none for these.
 fn unhosted_arm_label(petition: u8) -> &'static str {
     match petition {
-        PETITION_GUILD => "Guild invitation",
         PETITION_UNION => "Alliance invitation",
         PETITION_ACADEMY => "Academy invitation",
         _ => "Invitation",
@@ -291,10 +303,16 @@ fn auto_refused_notice(petition: u8) -> &'static str {
 /// the answer correlates by session, so the box must
 /// describe whatever the server currently considers pending — and the newest
 /// arrival is the only candidate for that. Never two boxes.
+///
+/// Who asks into a guild has to be in sight with it: without its name the
+/// original opens no box either [F OpenVSRO, e404152d5].
+#[allow(clippy::too_many_arguments)]
 pub fn on_petition(
     mut reader: MessageReader<InvitePetition>,
     mut pending: ResMut<PendingPetition>,
     mut log: ResMut<SystemMessageLog>,
+    entities: Res<NetworkEntities>,
+    guilds: Query<(), With<GuildTag>>,
     options: Res<GameOptions>,
     out: NetOut,
     mut unavailable: MessageWriter<Unavailable>,
@@ -317,6 +335,12 @@ pub fn on_petition(
         }
         if !opens_a_box(petition.petition) {
             unavailable.write(Unavailable(unhosted_arm_label(petition.petition).into()));
+            continue;
+        }
+        let asker = entities.get(petition.unique_id);
+        if petition.petition == PETITION_GUILD && !asker.is_some_and(|asker| guilds.contains(asker))
+        {
+            warn!("petition: who asks into a guild shows none");
             continue;
         }
         if pending.0.is_some() {
@@ -378,6 +402,13 @@ fn party_body(petition: &InvitePetition, inviter: &str, ui: &ClientUiStrings) ->
     lines
 }
 
+fn guild_body(asker: &str, guild: &str, ui: &ClientUiStrings) -> Vec<String> {
+    vec![
+        format_template(ui.get_or(GUILD_WHO.0, GUILD_WHO.1), &[asker]),
+        format_template(ui.get_or(GUILD_ASK.0, GUILD_ASK.1), &[guild]),
+    ]
+}
+
 /// Who wants to become a friend, and the question.
 fn friend_body(asker: &str, ui: &ClientUiStrings) -> Vec<String> {
     vec![
@@ -394,7 +425,7 @@ pub fn sync_petition_dialog(
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     entities: Res<NetworkEntities>,
-    names: Query<&DisplayName>,
+    names: Query<(&DisplayName, Option<&GuildTag>)>,
     cameras: Query<Entity, With<Camera2d>>,
     open: Query<Entity, With<PetitionDialog>>,
     mut commands: Commands,
@@ -422,12 +453,15 @@ pub fn sync_petition_dialog(
                 // same way (entity lookup on uniqueID). A stranger off-screen
                 // is possible, so the lookup degrades to a neutral word instead
                 // of printing a number.
-                let inviter = entities
-                    .get(petition.unique_id)
-                    .and_then(|entity| names.get(entity).ok())
-                    .map(|name| name.0.clone())
-                    .unwrap_or_else(|| UNKNOWN_INVITER.to_string());
-                party_body(petition, &inviter, &ui_strings)
+                let entity = entities.get(petition.unique_id);
+                let shown = entity.and_then(|entity| names.get(entity).ok());
+                let inviter = shown.map_or(UNKNOWN_INVITER, |(name, _)| name.0.as_str());
+                match shown {
+                    Some((_, Some(guild))) if petition.petition == PETITION_GUILD => {
+                        guild_body(inviter, &guild.name, ui_strings)
+                    }
+                    _ => party_body(petition, inviter, ui_strings),
+                }
             }
         },
         Question::Friend(question) => friend_body(&question.name, &ui_strings),
@@ -620,12 +654,16 @@ fn friend_answer(question: &FriendQuestion, yes: bool) -> FriendAnswerRequest {
 }
 
 /// Accept is `01 01` for every arm; decline branches on the arm, and each
-/// party arm declines with its own code.
+/// party arm and the guild arm [F OpenVSRO, e404152d5] has its own code.
 pub fn petition_response(petition: u8, accept: bool) -> InviteResponse {
     match (accept, petition) {
         (true, _) => InviteResponse::ACCEPT,
         (false, PETITION_PARTY_CREATION) => InviteResponse::decline_party(PARTY_CREATION_REFUSED),
         (false, PETITION_PARTY_INVITATION) => InviteResponse::decline_party(PARTY_JOIN_REFUSED),
+        (false, PETITION_GUILD) => InviteResponse::Refusal {
+            result: 2,
+            code: GUILD_JOIN_REFUSED,
+        },
         (false, _) => InviteResponse::DECLINE,
     }
 }
@@ -643,6 +681,20 @@ pub fn close_exchange_petition(
         return;
     }
     if matches!(&pending.0, Some(Question::Invite(p)) if p.petition == PETITION_EXCHANGE) {
+        pending.0 = None;
+    }
+}
+
+/// 0xB0F8 says that the question into a guild ran out: its box goes without a
+/// word [F OpenVSRO, e404152d5].
+pub fn close_guild_petition(
+    mut acks: MessageReader<GuildJoinAck>,
+    mut pending: ResMut<PendingPetition>,
+) {
+    let mut codes = acks.read().map(|ack| ack.error_code);
+    let ran_out = codes.any(|code| code == Some(GUILD_QUESTION_EXPIRED));
+    let asked = |p: &InvitePetition| p.petition == PETITION_GUILD;
+    if ran_out && matches!(&pending.0, Some(Question::Invite(p)) if asked(p)) {
         pending.0 = None;
     }
 }
@@ -691,6 +743,7 @@ impl Plugin for PetitionPlugin {
                 (
                     on_petition,
                     close_exchange_petition,
+                    close_guild_petition,
                     close_friend_question,
                     on_friend_question,
                     sync_petition_dialog,
@@ -709,6 +762,7 @@ mod test {
     // warnings` rejects.
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::hud::modal_dialog::{modal_interior, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP};
+    use crate::plugins::net::entities::NetworkId;
     use packets::agent::friend::FRIEND_DECLINED;
     use packets::agent::party::PartySetup;
     use packets::Packet;
@@ -784,11 +838,16 @@ mod test {
             (0x3080, vec![0x01, 0x00]),
             "the resurrection arm declines with the family default, not party's"
         );
+        assert_eq!(
+            bytes(petition_response(PETITION_GUILD, false)),
+            (0x3080, vec![0x02, 0x16, 0x4C])
+        );
         for arm in [
             PETITION_PARTY_CREATION,
             PETITION_PARTY_INVITATION,
             PETITION_EXCHANGE,
             PETITION_RESURRECTION,
+            PETITION_GUILD,
         ] {
             assert_eq!(
                 bytes(petition_response(arm, true)),
@@ -810,6 +869,7 @@ mod test {
                 options.gameplay.toggles.insert(*id, *on);
             }
             app.insert_resource(options)
+                .init_resource::<NetworkEntities>()
                 .init_resource::<PendingPetition>()
                 .init_resource::<SystemMessageLog>()
                 .add_message::<InvitePetition>()
@@ -926,7 +986,8 @@ mod test {
             opens_a_box(PETITION_RESURRECTION),
             "resurrection has both its text (L2100-L2102) and a [V] encoding"
         );
-        for arm in [PETITION_GUILD, PETITION_UNION, PETITION_ACADEMY, 0x7F] {
+        assert!(opens_a_box(PETITION_GUILD));
+        for arm in [PETITION_UNION, PETITION_ACADEMY, 0x7F] {
             assert!(!opens_a_box(arm), "arm {arm} must not open a box yet");
             assert!(!unhosted_arm_label(arm).is_empty());
         }
@@ -1005,6 +1066,7 @@ mod test {
         .add_message::<ExchangeCanceled>()
         .add_message::<FriendQuestion>()
         .add_message::<FriendAddResponse>()
+        .add_message::<GuildJoinAck>()
         .add_message::<Unavailable>()
         .add_message::<GuildAction>()
         .add_systems(
@@ -1012,6 +1074,7 @@ mod test {
             (
                 on_petition,
                 close_exchange_petition,
+                close_guild_petition,
                 close_friend_question,
                 on_friend_question,
                 sync_petition_dialog,
@@ -1128,6 +1191,42 @@ mod test {
 
     /// A trade called off while its petition still waits takes the box with
     /// it; a party petition is not the trade's to close.
+    #[test]
+    fn a_question_into_a_guild_names_it_and_closes_when_it_ran_out() {
+        assert_eq!(
+            guild_body("Ann", "Dawn", &ClientUiStrings::default()),
+            [
+                "[Ann]has applied for your guild.",
+                "Do you want to join [Dawn]guild?"
+            ]
+        );
+
+        let mut app = petition_app();
+        let ann = (NetworkId(0x1234), DisplayName("Ann".into()));
+        let ann = app.world_mut().spawn(ann).id();
+        app.world_mut()
+            .write_message(petition(PETITION_GUILD, None));
+        app.update();
+        assert_eq!(open_dialogs(&mut app), 0, "a question into no guild");
+
+        app.world_mut().entity_mut(ann).insert(GuildTag {
+            name: "Dawn".into(),
+            granted_nick: String::new(),
+        });
+        app.world_mut()
+            .write_message(petition(PETITION_GUILD, None));
+        app.update();
+        assert_eq!(open_dialogs(&mut app), 1, "no box opened");
+
+        app.world_mut().write_message(GuildJoinAck {
+            result: 2,
+            data: None,
+            error_code: Some(GUILD_QUESTION_EXPIRED),
+        });
+        app.update();
+        assert_eq!(open_dialogs(&mut app), 0, "the box outlived its question");
+    }
+
     #[test]
     fn a_called_off_trade_closes_its_waiting_petition() {
         let mut app = petition_app();

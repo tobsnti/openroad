@@ -6,39 +6,51 @@
 //! and only then decodes ([`GuildData::parse`]). This module is the one place
 //! that does the accumulation, exactly like `net::party` does for 0x3065.
 //!
-//! What the player reads of the guild is told from here too, where the original
-//! tells it `[F OpenVSRO, e404152d5]`: a line, a notice over the world, or both.
-//!
-//! The 0x38F5 incremental update (`GuildUpdate`) is **not** applied yet, so
-//! what changes in the guild only lands on the next full push.
+//! What changes between two pushes comes in 0x38F5 ([`update`]), and [`news`] has
+//! what the player reads of it all.
 
-use bevy::ecs::system::SystemParam;
+mod news;
+mod update;
+
+use std::collections::HashSet;
+
 use bevy::prelude::*;
 
 use packets::agent::guild::{
     EntityGuild, EntityGuildRemove, GuildCreateRequest, GuildCreatedData, GuildData,
     GuildDataBegin, GuildDataBody, GuildDataEnd, GuildDisbandAck, GuildDisbandRequest,
-    GuildInviteAck, GuildKickAck, GuildKickRequest, GuildLeaveAck, GuildLeaveRequest, GuildMember,
-    GuildNoticeEditRequest, GuildPermissions,
+    GuildInviteAck, GuildJoinAck, GuildKickAck, GuildKickRequest, GuildLeaveAck, GuildLeaveRequest,
+    GuildMember, GuildNoticeEditAck, GuildNoticeEditRequest, GuildPermissionUpdateAck,
+    GuildPermissions,
 };
+use packets::agent::guild_leadership::GuildMasterTransferAck;
 use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::spawn_reader::GuildTag;
 
+use self::news::{GuildNews, News, FOUNDED, HANDED_OVER, NOT_YET};
 use crate::net::out::NetOut;
-use crate::plugins::error_text::{Refusal, Shown};
-use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
-use crate::plugins::hud::toast::{ShowToast, ToastKind};
+use crate::plugins::error_text::{Refusal, GUILD_QUESTION_EXPIRED};
 use crate::plugins::net::entities::NetworkEntities;
-use crate::plugins::textdata::Tables;
 
 /// The local player's guild, as the server last pushed it.
 #[derive(Resource, Default, Debug)]
 pub struct GuildRoster {
     /// The assembled record; `None` while the player is guildless (no push).
     pub data: Option<GuildData>,
+    /// Who joined and was not in the game since.
+    newcomer: Option<u32>,
+    /// Of whose login the player was told. Who logs off is struck out.
+    greeted: HashSet<u32>,
 }
 
 impl GuildRoster {
+    fn of(data: GuildData) -> Self {
+        Self {
+            data: Some(data),
+            ..Self::default()
+        }
+    }
+
     /// Guild level — the gate `UIIT_MSG_GUILD_WAREHOUSE_LIMIT` ("Guild level
     /// must be 2 or higher to use guild storage.") talks about.
     pub fn level(&self) -> Option<u8> {
@@ -68,45 +80,6 @@ impl GuildRoster {
             name: self.data.as_ref()?.name.clone(),
             granted_nick: nickname,
         })
-    }
-}
-
-/// A row of the player's `textuisystem.txt`: its key, and the English text for
-/// where no textdata is loaded.
-type Row = (&'static str, &'static str);
-
-const FOUNDED: Row = (
-    "UIIT_MSG_GUILD_CREATE_RESULT",
-    "[%s]guild has been created.",
-);
-const NOT_YET: Row = (
-    "UIIT_MSG_GUILD_SECESSION_PENALTY",
-    "Due to guild leave penalty, guild can be set after [%d]day [%d]hour [%d]minute later.",
-);
-
-/// Tells the player what happened in the guild. A client without a window has
-/// nowhere to, and logs it.
-#[derive(SystemParam)]
-pub struct GuildNews<'w> {
-    log: Option<ResMut<'w, SystemMessageLog>>,
-    toasts: Option<MessageWriter<'w, ShowToast>>,
-    tables: Option<Res<'w, Tables>>,
-}
-
-impl GuildNews<'_> {
-    fn tell(&mut self, shown: Shown, row: Row, values: &[&str]) {
-        let template = match &self.tables {
-            Some(tables) => tables.ui_strings.get_or(row.0, row.1),
-            None => row.1,
-        };
-        let text = format_template(template, values);
-        info!("guild: {text}");
-        if let (Shown::Notice | Shown::Both, Some(toasts)) = (shown, &mut self.toasts) {
-            toasts.write(ShowToast::new(ToastKind::Warning, text.clone()));
-        }
-        if let (Shown::Line | Shown::Both, Some(log)) = (shown, &mut self.log) {
-            log.tell(text);
-        }
     }
 }
 
@@ -155,7 +128,7 @@ pub fn on_guild_end(
                     data.level,
                     data.members.len()
                 );
-                roster.data = Some(data);
+                *roster = GuildRoster::of(data);
             }
             Err(e) => warn!(
                 "guild: record parse failed ({e:?}) — {} bytes: {} — capture for decode",
@@ -177,13 +150,13 @@ pub fn on_guild_created(
 ) {
     for msg in reader.read() {
         if let Some(data) = &msg.data {
-            news.tell(Shown::Both, FOUNDED, &[&data.name]);
-            roster.data = Some(data.clone());
+            news.tell(News(FOUNDED, vec![data.name.clone()]));
+            *roster = GuildRoster::of(data.clone());
         } else if let Some(seconds) = msg.penalty_time {
             let minutes = seconds / 60;
             let wait = [minutes / 1440, minutes / 60 % 24, minutes % 60];
             let wait = wait.map(|number| number.to_string());
-            news.tell(Shown::Line, NOT_YET, &[&wait[0], &wait[1], &wait[2]]);
+            news.tell(News(NOT_YET, wait.to_vec()));
         } else if let Some(code) = msg.error_code {
             refuse("found a guild", code, &mut refusals);
         }
@@ -282,6 +255,50 @@ pub fn on_guild_command_acks(
     }
 }
 
+/// 0xB0F8 — nothing came of the question into a guild. One that ran out only
+/// closes (`hud::petition`). The original also reads the record of the guild
+/// here, though who joins gets it in 0x3101 `[F OpenVSRO, e404152d5]`.
+pub fn on_guild_join_ack(
+    mut reader: MessageReader<GuildJoinAck>,
+    mut roster: ResMut<GuildRoster>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    for ack in reader.read() {
+        if let Some(data) = &ack.data {
+            *roster = GuildRoster::of(data.clone());
+        }
+        let refused = ack.error_code;
+        if let Some(code) = refused.filter(|code| *code != GUILD_QUESTION_EXPIRED) {
+            refuse("join", code, &mut refusals);
+        }
+    }
+}
+
+/// 0xB0F9, 0xB103 and 0xB104 — the answers to what the master does. That a
+/// notice is new comes in 0x38F5, for the master too, and is told there.
+pub fn on_guild_master_acks(
+    mut notices: MessageReader<GuildNoticeEditAck>,
+    mut transfers: MessageReader<GuildMasterTransferAck>,
+    mut rights: MessageReader<GuildPermissionUpdateAck>,
+    mut refusals: MessageWriter<Refusal>,
+    mut news: GuildNews,
+) {
+    for code in notices.read().filter_map(|ack| ack.error_code) {
+        refuse("change the notice", code, &mut refusals);
+    }
+    for ack in transfers.read() {
+        if ack.is_success() {
+            news.tell(News(HANDED_OVER, Vec::new()));
+        }
+        if let Some(code) = ack.error_code {
+            refuse("hand over", code, &mut refusals);
+        }
+    }
+    for code in rights.read().filter_map(|ack| ack.error_code) {
+        refuse("set rights", code, &mut refusals);
+    }
+}
+
 /// 0x30FF and 0x3100 — what stands over the head of a player in sight. The own
 /// character's comes from the [`GuildRoster`].
 pub fn on_entity_guild(
@@ -318,11 +335,20 @@ impl Plugin for GuildPlugin {
                 (
                     // chained for the same reason the storage push is
                     // (`hud::storage::mod`): begin/chunk/end land in ONE frame
-                    // and an unordered tuple lets `end` decode an empty buffer
-                    (on_guild_begin, on_guild_chunk, on_guild_end).chain(),
-                    on_guild_created,
+                    // and an unordered tuple lets `end` decode an empty buffer.
+                    // What changes comes after the record it changes.
+                    (
+                        on_guild_begin,
+                        on_guild_chunk,
+                        on_guild_end,
+                        on_guild_created,
+                        on_guild_join_ack,
+                        update::on_guild_update,
+                    )
+                        .chain(),
                     send_guild_actions,
                     on_guild_command_acks,
+                    on_guild_master_acks,
                     on_entity_guild,
                 ),
             )
@@ -337,11 +363,11 @@ mod tests {
     use super::*;
     use crate::net::out::sent_by;
     use bytes::Bytes;
-    use packets::agent::guild::GUILD_CLASS_MEMBER;
+    use packets::agent::guild::{GuildUpdate, GUILD_CLASS_MEMBER};
 
     use crate::plugins::net::entities::NetworkId;
 
-    fn member(name: &str, permissions: u32) -> GuildMember {
+    pub(super) fn member(name: &str, permissions: u32) -> GuildMember {
         GuildMember {
             member_id: 7,
             name: name.to_string(),
@@ -359,7 +385,7 @@ mod tests {
         }
     }
 
-    fn record(level: u8, members: Vec<GuildMember>) -> GuildData {
+    pub(super) fn record(level: u8, members: Vec<GuildMember>) -> GuildData {
         GuildData {
             guild_id: 42,
             name: "Wanderers".into(),
@@ -375,7 +401,7 @@ mod tests {
         }
     }
 
-    fn app() -> App {
+    pub(super) fn app() -> App {
         let mut app = App::new();
         app.add_plugins(GuildPlugin)
             .init_resource::<NetworkEntities>();
@@ -389,6 +415,11 @@ mod tests {
             .add_message::<GuildLeaveAck>()
             .add_message::<GuildInviteAck>()
             .add_message::<GuildKickAck>()
+            .add_message::<GuildJoinAck>()
+            .add_message::<GuildNoticeEditAck>()
+            .add_message::<GuildMasterTransferAck>()
+            .add_message::<GuildPermissionUpdateAck>()
+            .add_message::<GuildUpdate>()
             .add_message::<EntityGuild>()
             .add_message::<EntityGuildRemove>();
         app

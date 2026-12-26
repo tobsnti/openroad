@@ -667,7 +667,7 @@ const GUILD: &[ErrorRow] = &[
         fallback: "Cannot join the guild due to the maximum member limit.",
     },
     ErrorRow {
-        code: 0x4C16,
+        code: GUILD_JOIN_REFUSED,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_JOIN_GUILD_REFUSED",
         fallback: "Canceled the application for the guild.",
@@ -752,6 +752,9 @@ const GUILD: &[ErrorRow] = &[
     },
 ];
 
+/// Nobody answered the question into a guild in time.
+pub const GUILD_QUESTION_EXPIRED: u16 = 0x4C10;
+pub const GUILD_JOIN_REFUSED: u16 = 0x4C16;
 /// The name of a guild has fewer than 2 letters or more than 12.
 pub const GUILD_NAME_LENGTH: u16 = 0x4C18;
 pub const GUILD_NAME_NOT_ALLOWED: u16 = 0x4C19;
