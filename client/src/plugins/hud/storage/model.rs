@@ -307,7 +307,7 @@ pub fn on_storage_response(
             } => {
                 pending.0.take();
                 debug!("storage: moved {source} -> {target} (x{amount})");
-                state.items.apply_move(source, target, amount, &item_data);
+                state.items.shift(source, target, amount, item_data);
             }
             InventoryOperationResult::InventoryToStorage { source, target } => {
                 pending.0.take();
@@ -324,7 +324,7 @@ pub fn on_storage_response(
                 };
                 debug!("storage: deposited slot {source} -> storage {target}");
                 item.slot = target;
-                state.items.gain_item(item);
+                state.items.place(item);
             }
             InventoryOperationResult::StorageToInventory { source, target } => {
                 pending.0.take();
@@ -383,6 +383,9 @@ pub fn on_storage_response(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::guild_storage::model::{
+        on_guild_storage_operation, GuildStorageState,
+    };
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
 
     fn item(slot: u8, ref_id: u32) -> InventoryItem {
@@ -408,5 +411,51 @@ mod test {
         assert_eq!(state.first_free_slot(), Some(1));
         state.items.slots = vec![Some(item(0, 5))];
         assert_eq!(state.first_free_slot(), None);
+    }
+
+    /// The first thirteen slots of a bag are what the character wears. Those of a
+    /// chest are not, and two items trade places there like anywhere else.
+    #[test]
+    fn two_items_trade_places_in_the_first_slots_of_a_chest() {
+        let mut app = App::new();
+        app.add_message::<InventoryOperationResponse>()
+            .init_resource::<PendingStorageOp>()
+            .init_resource::<StorageState>()
+            .init_resource::<GuildStorageState>()
+            .init_resource::<Tables>()
+            .add_systems(Update, (on_storage_response, on_guild_storage_operation));
+        let world = app.world_mut();
+        let slots = vec![Some(item(0, 5)), Some(item(1, 9))];
+        world.resource_mut::<StorageState>().items.slots = slots.clone();
+        world.resource_mut::<GuildStorageState>().items.slots = slots;
+        let (source, target, amount) = (0, 1, 1);
+        for operation in [
+            InventoryOperationResult::StorageToStorage {
+                source,
+                target,
+                amount,
+            },
+            InventoryOperationResult::GuildStorageToGuildStorage {
+                source,
+                target,
+                amount,
+            },
+        ] {
+            world.write_message(InventoryOperationResponse {
+                result: 1,
+                operation: Some(operation),
+                error: None,
+            });
+        }
+        app.update();
+
+        let world = app.world();
+        let own = &world.resource::<StorageState>().items;
+        let guild = &world.resource::<GuildStorageState>().items;
+        for chest in [own, guild] {
+            let items = chest.slots.iter().flatten();
+            let lie: Vec<_> = items.map(|item| (item.slot, item.ref_id)).collect();
+            assert_eq!(lie, [(0, 9), (1, 5)]);
+        }
     }
 }

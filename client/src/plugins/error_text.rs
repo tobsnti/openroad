@@ -413,6 +413,18 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Cannot choose another teleport method because you are now being teleported.",
     },
     ErrorRow {
+        code: 0x1C15,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_OUT_OF_REQUIRED_LEVEL_FOR_TELEPORT",
+        fallback: "Cannot transport because your level is too low.",
+    },
+    ErrorRow {
+        code: 0x1C20,
+        shown: Shown::Both,
+        key: "UIIT_MSG_NEWBIE_RETURN_LV20_OVER",
+        fallback: "Cannot use because your level is over 20.",
+    },
+    ErrorRow {
         code: 0x1C21,
         shown: Shown::Both,
         key: "UIIT_MSG_NEWBIE_RETURN_ERROR",

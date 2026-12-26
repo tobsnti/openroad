@@ -593,14 +593,30 @@ fn minimap(asset_server: &AssetServer, fonts: &FontAssets) -> impl Scene {
             }
             Pickable::IGNORE
         --
-            @label("", area_font, text_size)
-            // `GDR_MINIMAP_TEXT_AREANAME` is `104x12` — one line, so the line
-            // box is the *same* rounded value as the size (see `font_index_px`'s
-            // "One-line boxes" and `scale::text_px`).
-            LineHeight::Px(text_size)
-            MinimapAreaText
-            TextColor({AREA_NAME_COLOR})
-            Node { position_type: PositionType::Absolute, left: px(an_l), top: px(an_t), width: px(an_w), height: px(an_h) }
+            // `GDR_MINIMAP_TEXT_AREANAME` is a `CIFStatic`: its text keeps to one
+            // line, and a name wider than the field sticks out as far on the left
+            // as on the right [F OpenVSRO, e404152d5: `CIFStatic::OnContentChanged`]. A line
+            // that is too wide starts at the left edge of its own node, so this
+            // one centers it.
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(an_l),
+                top: px(an_t),
+                width: px(an_w),
+                height: px(an_h),
+                justify_content: JustifyContent::Center,
+            }
+            Pickable::IGNORE
+            Children [
+                @label("", area_font, text_size)
+                TextLayout::no_wrap()
+                // The field is `104x12` — one line, so the line box is the
+                // *same* rounded value as the size (see `font_index_px`'s
+                // "One-line boxes" and `scale::text_px`).
+                LineHeight::Px(text_size)
+                MinimapAreaText
+                TextColor({AREA_NAME_COLOR})
+            ]
         --
             @label("", x_font, text_size)
             // `56x11`: a pixel under its own line even pinned, which is the
@@ -1282,7 +1298,11 @@ pub fn update_minimap_marker_signs(
 
 #[cfg(test)]
 mod tests {
+    use bevy::scene::ScenePlugin;
+    use bevy::ui::{ComputedNode, UiGlobalTransform};
+
     use super::*;
+    use crate::plugins::hud::window_smoke::layout_app;
 
     /// EP-14.4: a member inside the hole is a dot at their true offset; one
     /// outside is the arrow, clamped to the rim on the same bearing. The
@@ -1443,6 +1463,43 @@ mod tests {
             // the coordinate boxes stay a pixel under their line, pinned or not
             assert!(size > scaled(POS_X_RECT, s).3);
         }
+    }
+
+    #[test]
+    fn a_name_wider_than_its_field_keeps_to_one_line_over_the_middle_of_it() {
+        let (mut app, _) = layout_app(UVec2::new(800, 600));
+        app.add_plugins(ScenePlugin)
+            .init_resource::<MinimapState>()
+            .insert_resource(FontAssets {
+                one: Handle::default(),
+                two: Handle::default(),
+                three: Handle::default(),
+                nine: Handle::default(),
+            });
+        let world = app.world_mut();
+        world
+            .run_system_cached(spawn_minimap)
+            .expect("spawn_minimap failed");
+        let mut names = world.query_filtered::<(Entity, &mut Text), With<MinimapAreaText>>();
+        let (name, mut text) = names.single_mut(world).expect("one name");
+        text.0 = "Entrance-Western China Donwhang".to_string();
+        app.update();
+
+        let world = app.world();
+        let rect = |entity: Entity| {
+            Rect::from_center_size(
+                world.get::<UiGlobalTransform>(entity).unwrap().translation,
+                world.get::<ComputedNode>(entity).unwrap().size(),
+            )
+        };
+        let field = rect(world.get::<ChildOf>(name).unwrap().parent());
+        let name = rect(name);
+        assert!(name.width() > field.width(), "{name:?} in {field:?}");
+        assert!(
+            name.height() < 1.5 * field.height(),
+            "{name:?} in {field:?}"
+        );
+        assert!((name.center().x - field.center().x).abs() <= 1.0);
     }
 
     /// The second readout is `GDR_MINIMAP_TEXT_POS_Y` (ifminimap.txt:44), so it
