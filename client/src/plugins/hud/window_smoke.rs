@@ -16,6 +16,7 @@
 use bevy::camera::{NormalizedRenderTarget, RenderTarget};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::error::{BevyError, ErrorContext, FallbackErrorHandler, Severity};
+use bevy::ecs::observer::ObservedBy;
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::MouseButtonInput;
 use bevy::input::{ButtonState, InputPlugin};
@@ -28,6 +29,7 @@ use bevy::prelude::*;
 use bevy::scene::ScenePlugin;
 use bevy::state::app::StatesPlugin;
 use bevy::ui::{RelativeCursorPosition, UiGlobalTransform};
+use bevy::ui_widgets::{Activate, Button};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
@@ -307,9 +309,40 @@ const STANDING: [&str; 5] = [
     "Underbar",
 ];
 
+/// What waits for a press and never gets it, since only a [`Button`] reports one:
+/// the window it is in, and its picture.
+fn deaf(app: &mut App) -> Vec<(String, String)> {
+    let mut waiting = app
+        .world_mut()
+        .query_filtered::<(Entity, &ObservedBy), Without<Button>>();
+    let world = app.world();
+    let press = world.event_key::<Activate>();
+    let waits = |observer: &Entity| {
+        let observer = world.get::<Observer>(*observer);
+        let watched = observer.map_or(&[][..], |observer| observer.descriptor().event_keys());
+        press.is_some_and(|press| watched.contains(&press))
+    };
+    let deaf = waiting.iter(world);
+    let deaf = deaf.filter(|(_, observers)| observers.get().iter().any(waits));
+    deaf.map(|(entity, _)| {
+        let ways_up = std::iter::successors(Some(entity), |at| {
+            world.get::<ChildOf>(*at).map(ChildOf::parent)
+        });
+        let window = ways_up.last().and_then(|root| world.get::<Name>(root));
+        let picture = world.get::<ImageNode>(entity);
+        let picture = picture.and_then(|picture| picture.image.path());
+        (
+            window.map(Name::to_string).unwrap_or_default(),
+            picture.map(ToString::to_string).unwrap_or_default(),
+        )
+    })
+    .collect()
+}
+
 /// Open a window, give it three frames, close it, give it one more. It must
 /// show something while open, or the test opened nothing. All it shows must lie
-/// over what stands on the screen all the time, or that takes its clicks.
+/// over what stands on the screen all the time, or that takes its clicks. And
+/// whatever waits for a press in it must be a button.
 fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let mut app = hud_app();
     app.update();
@@ -333,6 +366,8 @@ fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
             );
         }
     }
+    let deaf = deaf(&mut app);
+    assert!(deaf.is_empty(), "`{window}` has no buttons there: {deaf:?}");
     set_open(app.world_mut(), false);
     app.update();
 }
@@ -375,6 +410,19 @@ open_flag! {
     skill_window: super::skill_window::model::SkillWindowState,
     stall: super::stall::model::StallState,
     stall_network: super::stall_network::StallNetworkState,
+}
+
+/// One's own stall has buttons that a visitor's does not.
+#[test]
+fn own_stall() {
+    open_and_close("own_stall", |world, open| {
+        *world.resource_mut::<StallState>() = StallState {
+            open,
+            owner: true,
+            trading: StallTradingState::Modifying,
+            ..default()
+        };
+    });
 }
 
 /// The death box, through the calls the death packets make.
