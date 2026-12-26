@@ -113,12 +113,17 @@ pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
 
 /// Why `uid` may not cast `buff` now, if it may not: as an attack skill
 /// ([`casting::refusal`]), and then for the buffs that run ([`place`]), as the
-/// original checks [V original server]. It does not ask whether someone else has
-/// a place for it [F OpenVSRO, e404152d5].
+/// original checks [V original server]. One for a target is [`barred`] later.
 pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
     let refusal = casting::refusal(world, uid, &buff.cast);
     let held = || place(running(world, uid), buff).err();
     refusal.or_else(|| held().filter(|_| !buff.targeted))
+}
+
+/// Why the cast of `buff` on `target` may not start, if it may not: the buffs that run
+/// there leave it no place ([`place`]) [F OpenVSRO, e404152d5].
+pub(crate) fn barred(world: &World, buff: &Buff, target: u32) -> Option<u16> {
+    place(running(world, target), buff).err()
 }
 
 /// `uid` starts to cast `buff`, on `target` if it is [`Buff::targeted`]. It cools
@@ -149,8 +154,8 @@ pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32
 /// It fails if `on` is nobody, because who it was for is gone, if `uid` is no
 /// longer able to cast it ([`casting::unable`]) or if another buff holds its
 /// place on `uid`, which who knows `uid` is told (0xB071 `02` without a code),
-/// and `uid` pays nothing. On someone else it is lost if that place is held, and
-/// paid for [F OpenVSRO, e404152d5]. The original checks the first two in every
+/// and `uid` pays nothing. On someone else it is lost if that place is held by now,
+/// and paid for [F OpenVSRO, e404152d5]. The original checks the first two in every
 /// round of the cast, and ends the buff that gives way when the cast begins. Of
 /// the buffs cast here only FRENZYA_DAMAGE has both a casting time, 500 ms, and
 /// one that gives way.

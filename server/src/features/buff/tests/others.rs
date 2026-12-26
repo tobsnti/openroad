@@ -9,7 +9,7 @@ use packets::Packet;
 
 use super::{bars, encoded, instance_of, removals, told};
 use crate::boosts::{Boosts, Value};
-use crate::features::buff::cast::running;
+use crate::features::buff::cast::{finish, running};
 use crate::features::testing::fight::{
     self, arena, armed, lair, learn_aid, learn_one, over, MANGNYANG,
 };
@@ -143,7 +143,7 @@ fn a_heal_goes_to_whom_it_is_cast_on() {
 
 /// The buff runs on Second: its end (0xB071) names nobody. It adds to the values of
 /// Second alone and goes on without the sword it names. A lower one of its group is
-/// lost on Second, though the hero pays for it [F OpenVSRO, e404152d5].
+/// refused then (0x300C), and costs nothing [F OpenVSRO, e404152d5].
 #[test]
 fn a_buff_for_another_runs_on_them() {
     let (mut world, [a, b], [hero, second]) = pair(20.0, None);
@@ -162,10 +162,33 @@ fn a_buff_for_another_runs_on_them() {
         mp: 239,
         ..c.clone()
     });
+    frames(&mut world, a);
     send(&mut world, a, cast(8575, second));
     steps(&mut world, 3);
+    let refused = [
+        (0xB074, vec![1, 1]),
+        (0xB070, vec![2, 0x0C, 0x30]),
+        (0xB074, vec![2, 0]),
+    ];
+    assert_eq!(frames(&mut world, a), refused);
     assert_eq!(adds(&world, second), 573.0);
-    assert_eq!(of(&mut world, hero).mp, 239 - 154);
+    assert_eq!(of(&mut world, hero).mp, 239);
+}
+
+/// A higher one comes to Second while the hero casts: his is lost, though he pays
+/// for it [F OpenVSRO, e404152d5].
+#[test]
+fn a_buff_is_lost_where_a_higher_one_came_first() {
+    let (mut world, [a, _], [hero, second]) = pair(20.0, None);
+    of(&mut world, hero).mp = 1000;
+    send(&mut world, a, cast(8575, second));
+    steps(&mut world, 1);
+    let higher = world.refdata().buff(8576).unwrap();
+    finish(&mut world, hero, &higher, 0, Some(second));
+    let left = of(&mut world, hero).mp;
+    steps(&mut world, 1);
+    assert_eq!(world.boosts(second).on(Value::PhyDefense, 0.0), 573.0);
+    assert_eq!(of(&mut world, hero).mp, left - 154);
 }
 
 /// Nobody dead, no monster, nobody the client does not know, and with a buff for
