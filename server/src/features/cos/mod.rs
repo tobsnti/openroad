@@ -13,6 +13,7 @@
 //! [`Mount`]: crate::mount::Mount
 
 mod follow;
+mod name;
 mod pets;
 mod riding;
 mod scroll;
@@ -27,6 +28,7 @@ use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     follow::register(r);
+    name::register(r);
     pets::register(r);
     riding::register(r);
     scroll::register(r);
