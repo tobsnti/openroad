@@ -245,6 +245,41 @@ pub(super) fn hud_app() -> App {
     app
 }
 
+/// A click of the left button on `entity`, as picking reports it: a frame with
+/// the button down, then one with the click.
+pub(crate) fn click(app: &mut App, entity: Entity) {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::events::{Pointer, PointerClick, PointerPress};
+    use bevy::picking::pointer::Location;
+
+    let somewhere = Location {
+        target: NormalizedRenderTarget::None {
+            width: 1,
+            height: 1,
+        },
+        position: Vec2::ZERO,
+    };
+    let pointer = Pointer::new(PointerId::Mouse, somewhere);
+    let hit = HitData::new(entity, 0.0, None, None);
+    app.world_mut().trigger(PointerPress {
+        entity,
+        pointer: pointer.clone(),
+        button: PointerButton::Primary,
+        hit: hit.clone(),
+        count: 1,
+    });
+    app.update();
+    app.world_mut().trigger(PointerClick {
+        entity,
+        pointer,
+        button: PointerButton::Primary,
+        hit,
+        duration: std::time::Duration::ZERO,
+        count: 1,
+    });
+    app.update();
+}
+
 /// UI roots that are laid out, what a player sees as open surfaces: the name and
 /// the layer of each.
 fn shown_roots(app: &mut App) -> Vec<(String, i32)> {

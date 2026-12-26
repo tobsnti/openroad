@@ -641,6 +641,58 @@ mod test {
         assert!(MODIFY_BUTTON.1 + MODIFY_BUTTON.3 <= ROW_PLATE_H);
     }
 
+    /// The owner's click puts the stall on sale. A visitor sees the same button,
+    /// and it asks for nothing.
+    #[test]
+    fn only_the_owners_click_puts_the_stall_on_sale() {
+        use crate::net::connection::{AgentConnection, SilkroadConnection};
+        use crate::plugins::hud::window_smoke::click;
+
+        for owner in [true, false] {
+            let (connection, _peer) = SilkroadConnection::loopback();
+            let mut app = App::new();
+            app.add_plugins((
+                bevy::app::TaskPoolPlugin::default(),
+                bevy::asset::AssetPlugin::default(),
+                bevy::ui_widgets::ButtonPlugin,
+            ))
+            .init_asset::<Image>()
+            .init_resource::<Tables>()
+            .insert_resource(FontAssets {
+                one: Handle::default(),
+                two: Handle::default(),
+                three: Handle::default(),
+                nine: Handle::default(),
+            })
+            .insert_resource(StallState {
+                open: true,
+                owner,
+                trading: StallTradingState::Modifying,
+                ..default()
+            });
+            let world = app.world_mut();
+            world.spawn((connection, AgentConnection));
+            world.spawn((StallBoard, Node::default()));
+            world
+                .run_system_cached(refresh_stall_window)
+                .expect("refresh_stall_window failed");
+            let mut nodes = world.query::<(Entity, &Node)>();
+            let place = abs_node(TRADING_BUTTON, hud_scale());
+            let (button, _) = nodes
+                .iter(world)
+                .find(|(_, node)| **node == place)
+                .expect("the trading button");
+
+            click(&mut app, button);
+
+            let world = app.world_mut();
+            let mut connections = world.query::<&SilkroadConnection>();
+            let sent = connections.single(world).expect("one").queued();
+            let on_sale = (0x70BA, vec![5, 1, 0, 0]);
+            assert_eq!(sent, Vec::from_iter(owner.then_some(on_sale)));
+        }
+    }
+
     /// The grid arithmetic of §3f, re-derived from the transcribed numbers so
     /// a future edit cannot quietly break the three closures that identify it.
     #[test]
