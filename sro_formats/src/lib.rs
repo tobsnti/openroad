@@ -6,6 +6,7 @@ pub mod ainav;
 pub mod ban;
 pub mod binread;
 pub mod bms;
+pub mod bmt;
 pub mod bsk;
 pub mod bsr;
 pub mod buf_ext;

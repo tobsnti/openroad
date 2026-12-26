@@ -8,7 +8,7 @@ use bevy_asset_loader::prelude::AssetCollection;
 use crate::assets::ainav::{AinavAsset, AinavLoader};
 use crate::assets::ban::{BanAsset, BanLoader};
 use crate::assets::bms::{BmsAsset, BmsLoader};
-use crate::assets::bmt::material::{BmtLoader, SroMaterial, JMXVBMT};
+use crate::assets::bmt::material::{BmtLoader, JMXVBMT};
 use crate::assets::bsk::{BskAsset, BskLoader};
 use crate::assets::bsr::loader::BsrLoaderV2;
 use crate::assets::bsr::resource::SroResource;
@@ -134,7 +134,6 @@ impl Plugin for SroAssetStructsPlugin {
             .init_asset::<InterfaceTextAsset>()
             .init_asset_loader::<InterfaceTextLoader>()
             .init_asset::<JMXVBMT>()
-            .init_asset::<SroMaterial>()
             .init_asset_loader::<BmtLoader>();
         app.init_asset::<TerrainBlockSplatMaterial>();
         app.init_asset::<BanAsset>()
