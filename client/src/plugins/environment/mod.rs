@@ -86,7 +86,9 @@ impl Default for TimeOfDay {
     fn default() -> Self {
         Self {
             t: 0.5,
-            day_length_secs: 900.0,
+            // 1440 game minutes of 1.2 s, the server's rate [V capture, peer
+            // vSRO]: at another one the sky drifts away from what others see.
+            day_length_secs: 1728.0,
             paused: false,
         }
     }
