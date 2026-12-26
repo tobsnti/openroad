@@ -18,15 +18,8 @@
 //! `UIIT_CHATERR_INVALID_COMMAND` — that is the rule that file states for
 //! itself.
 //!
-//! **Not here, and named rather than guessed:** stocking (add / re-price /
-//! remove, `0x70BA` types 2/1/3) and the note/title *edit* buttons. All four
-//! need a text-or-price entry box, and the only candidate in the data is
-//! `MsgBoxStoreMoney` (`docs/re/ui/hud-stall-window.md` §3h), whose binding to
-//! this window is explicitly `[S]` and refuted as a uniqueness argument in
-//! §9-U6/U7. Wiring an invented dialog into the *money* path is the one place
-//! in this window where a guess would cost the player gold. The acks for all
-//! of them are implemented, so a stall stocked from anywhere else still
-//! renders correctly here.
+//! What the owner asks for elsewhere is answered here too: the stock (`stock.rs`),
+//! the title and the greeting (`wording.rs`).
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
