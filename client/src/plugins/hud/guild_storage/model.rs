@@ -463,7 +463,7 @@ pub fn on_guild_storage_operation(
                 amount,
             } => {
                 debug!("guild storage: moved {source} -> {target} (x{amount})");
-                state.items.apply_move(source, target, amount, &item_data);
+                state.items.shift(source, target, amount, item_data);
             }
             InventoryOperationResult::InventoryToGuildStorage { source, target } => {
                 let Ok(mut inventory) = inventories.single_mut() else {
@@ -479,7 +479,7 @@ pub fn on_guild_storage_operation(
                 };
                 debug!("guild storage: deposited slot {source} -> guild {target}");
                 item.slot = target;
-                state.items.gain_item(item);
+                state.items.place(item);
             }
             InventoryOperationResult::GuildStorageToInventory { source, target } => {
                 let Some(mut item) = state

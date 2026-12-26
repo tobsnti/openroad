@@ -125,6 +125,12 @@ impl Inventory {
                 item.ref_id, item.slot
             );
         }
+        self.place(item);
+    }
+
+    /// Puts the item into the slot it names, in place of what lies there. The
+    /// slots of a chest start at 0, and none of them is worn.
+    pub fn place(&mut self, item: InventoryItem) {
         let index = item.slot as usize;
         if index >= self.slots.len() {
             self.slots.resize(index + 1, None);
@@ -159,7 +165,8 @@ impl Inventory {
         amount: u16,
         item_data: &crate::plugins::textdata::ClientItemData,
     ) {
-        if self.try_merge(source, target, amount, item_data) {
+        if source.min(target) >= BAG_FIRST_SLOT {
+            self.shift(source, target, amount, item_data);
             return;
         }
         // An UNEQUIP never swaps. The server accepts an equip→bag move only
@@ -169,7 +176,27 @@ impl Inventory {
         // pushed the bag slot's occupant back into the equipment band, which
         // is how a potion ended up drawn in the weapon hole after unequipping
         // a sword: `refresh_inventory` reads nothing but this model.
-        let unequip = source < BAG_FIRST_SLOT;
+        self.relocate(source, target, source >= BAG_FIRST_SLOT);
+    }
+
+    /// Applies a server-confirmed move between two slots that are alike, as all
+    /// those of a chest are: merges two stacks of one item, else relocates or
+    /// swaps.
+    pub fn shift(
+        &mut self,
+        source: u8,
+        target: u8,
+        amount: u16,
+        item_data: &crate::plugins::textdata::ClientItemData,
+    ) {
+        if !self.try_merge(source, target, amount, item_data) {
+            self.relocate(source, target, true);
+        }
+    }
+
+    /// Moves what lies in `source` to `target`, and what lies there back if it
+    /// `swaps`.
+    fn relocate(&mut self, source: u8, target: u8, swaps: bool) {
         let (source, target) = (source as usize, target as usize);
         if source == target || source >= self.slots.len() {
             return;
@@ -182,7 +209,10 @@ impl Inventory {
         };
         moved.slot = target as u8;
         if let Some(mut swapped) = self.slots[target].take() {
-            if unequip {
+            if swaps {
+                swapped.slot = source as u8;
+                self.slots[source] = Some(swapped);
+            } else {
                 // Our model already disagrees with the server's: it acked a
                 // move into a slot we believe is occupied. Keep the occupant
                 // where the server put it rather than inventing an equip.
@@ -191,9 +221,6 @@ impl Inventory {
                      (ref {}) — local state had drifted; not swapping into the equipment band",
                     swapped.ref_id
                 );
-            } else {
-                swapped.slot = source as u8;
-                self.slots[source] = Some(swapped);
             }
         }
         self.slots[target] = Some(moved);
@@ -250,13 +277,12 @@ impl Inventory {
 
     /// Combine two stacks of the same item, if that is what this move is.
     ///
-    /// Returns `true` when it handled the move, so [`apply_move`] falls through
+    /// Returns `true` when it handled the move, so [`shift`] falls through
     /// to its relocate/swap for everything else. A move is a merge only when
     /// both slots hold the same `ref_id` **and** the item is stackable
-    /// (`max_stack > 1`) — an equipment swap between two identical swords is
-    /// not a merge, and neither is anything involving the equipment band.
+    /// (`max_stack > 1`) — a swap between two identical swords is not a merge.
     ///
-    /// [`apply_move`]: Self::apply_move
+    /// [`shift`]: Self::shift
     fn try_merge(
         &mut self,
         source: u8,
@@ -264,7 +290,7 @@ impl Inventory {
         amount: u16,
         item_data: &crate::plugins::textdata::ClientItemData,
     ) -> bool {
-        if source == target || source < BAG_FIRST_SLOT || target < BAG_FIRST_SLOT {
+        if source == target {
             return false;
         }
         let (Some(from), Some(into)) = (self.get(source), self.get(target)) else {
@@ -711,6 +737,17 @@ mod test {
 
         assert_eq!(inv.get(6), None, "unequip relocates, as before");
         assert_eq!(stack_at(&inv, 20), Some(1), "no absorption happened");
+    }
+
+    #[test]
+    fn stacks_merge_in_the_first_slots_of_a_chest_too() {
+        let data = stackable(5, 100);
+        let mut chest = inventory(45, vec![item(2, 5, Some(50)), item(6, 5, Some(10))]);
+
+        chest.shift(2, 6, 50, &data);
+
+        assert_eq!(stack_at(&chest, 6), Some(60));
+        assert_eq!(chest.get(2), None);
     }
 
     /// A missing itemdata row means `max_stack` is unknown, and an unknown cap
