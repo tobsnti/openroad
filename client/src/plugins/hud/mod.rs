@@ -336,7 +336,8 @@ mod test {
         // path to our asset id. Three windows carried a copy of it and all
         // three were wrong for 955 of the 957 shipped paths; one function with
         // corpus-fed tests replaces them. Pure, no systems, no state.
-        const HELPERS: [&str; 9] = [
+        // `layer` names what lies above what: constants.
+        const HELPERS: [&str; 10] = [
             "art",
             "game_window",
             "modal_dialog",
@@ -346,6 +347,7 @@ mod test {
             "pet_mini_info",
             "quest_reward_confirm",
             "context_menu",
+            "layer",
         ];
 
         let registry = registry();
