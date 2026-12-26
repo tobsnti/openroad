@@ -30,7 +30,7 @@ const NO_WARE: u16 = 0x3C10;
 const ALREADY_IN: u16 = 0x3C13;
 /// The stall is on sale; a mode there is not gets the same code.
 const ON_SALE: u16 = 0x3C2B;
-const NOT_TRADABLE: u16 = 0x3C2D;
+pub(super) const NOT_TRADABLE: u16 = 0x3C2D;
 const NO_FREE_SLOT: u16 = 0x3C30;
 const NEITHER_ON_NOR_OFF: u16 = 0x3C31;
 const NO_GROUP: u16 = 0x3C3C;
@@ -49,7 +49,8 @@ pub(super) struct NewWare {
     pub slot: u8,
     /// The item in the bag slot it names.
     pub item: Option<Item>,
-    pub tradable: bool,
+    /// Whether that can go on sale, or why it cannot.
+    pub sells: Result<(), u16>,
     pub quantity: u16,
     pub price: u64,
     /// The group of the market search. The original takes any but 0.
@@ -136,9 +137,7 @@ impl Stall {
         if self.wares().any(|(_, ware)| ware.item.slot == item.slot) {
             return Err(ALREADY_IN);
         }
-        if !new.tradable {
-            return Err(NOT_TRADABLE);
-        }
+        new.sells?;
         let price = checked(item, new.quantity, new.price)?;
         if new.group == 0 {
             return Err(NO_GROUP);

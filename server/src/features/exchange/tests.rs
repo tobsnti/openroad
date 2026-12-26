@@ -11,7 +11,8 @@ use crate::features::testing::scene::{
     item, itemdata, with_bag, Scene, BLADE, BOLTS, POTION, RARE_BLADE, TRADE_GOOD,
 };
 use crate::features::testing::{
-    character, enter, frames, opcodes, send, shard, steps, teleport, unnumbered,
+    character, enter, frames, opcodes, pet_is_out, pet_rows, send, shard, steps, teleport,
+    unnumbered,
 };
 use crate::store::{Character, Item};
 
@@ -36,7 +37,9 @@ fn rare_blade(slot: u8) -> Item {
 }
 
 fn scene() -> Scene {
-    let (world, who) = shard(itemdata(), |_| {}, cast());
+    let mut refdata = itemdata();
+    refdata.add_characters(&pet_rows()).unwrap();
+    let (world, who) = shard(refdata, |_| {}, cast());
     Scene { world, who }
 }
 
@@ -267,6 +270,7 @@ fn an_offer_takes_only_what_the_original_takes() {
     let mut scene = scene();
     scene.character_mut(A).bag[3] = item(16, TRADE_GOOD, 1);
     scene.character_mut(B).inventory_size = 67;
+    pet_is_out(&mut scene.world, scene.who[A].1, 17);
     scene.play(ASK);
     scene.play(
         "
@@ -276,6 +280,8 @@ fn an_offer_takes_only_what_the_original_takes() {
         A< B034 02 0918
         A> 7034 04 10
         A< B034 02 3a18
+        A> 7034 04 11
+        A< B034 02 b618
         A> 7034 05 00
         A< B034 02 2418
         A> 7034 04 29

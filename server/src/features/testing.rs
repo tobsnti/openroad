@@ -15,6 +15,7 @@ use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyChar
 use packets::Packet;
 
 use super::travel::api::start_teleport;
+use crate::companion::Companion;
 use crate::persist::ask_account;
 use crate::persist::rows::Row;
 use crate::persist::tables::ITEM_LOG;
@@ -96,6 +97,27 @@ pub(crate) fn pet_rows() -> String {
         row(105, &[&type_ids[..], &speeds[..], &rest[..]].concat())
     });
     rows.join("\n")
+}
+
+/// Has a wolf be out that the item in `slot` of `owner`'s bag called, in a world that
+/// knows [`pet_rows`]. It stands where nobody sees it, so that nobody is sent anything.
+pub(crate) fn pet_is_out(world: &mut World, owner: u32, slot: u8) {
+    let (kind, data) = world.refdata().companion(WOLF).unwrap();
+    let mut bag = world.player(owner).unwrap().character.bag.iter();
+    let summoner = bag.find(|item| item.slot == slot).unwrap().serial;
+    let mut position = character("", 0.0, 0.0).position;
+    position.region = 1;
+    world.add_companion(Companion {
+        owner,
+        summoner,
+        ref_id: WOLF,
+        kind,
+        data,
+        name: String::new(),
+        position,
+        walk: None,
+        speed: 0.0,
+    });
 }
 
 /// A level 10 character at (`x`, `z`) of [`REGION`]. Its 20 STR and INT make

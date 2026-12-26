@@ -7,7 +7,8 @@ use packets::agent::prelude::{
 
 use super::{npc, npc_row};
 use crate::features::testing::{
-    character, frames, note_items, send, shard, teleport, unnumbered, NotedItems,
+    character, frames, note_items, pet_is_out, pet_rows, send, shard, teleport, unnumbered,
+    NotedItems,
 };
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
@@ -32,6 +33,7 @@ impl Scene {
     /// too.
     fn new(bag: Vec<Item>) -> Scene {
         let mut refdata = RefData::default();
+        refdata.add_characters(&pet_rows()).unwrap();
         for (id, name) in [(2005, "NPC_CH_POTION"), (2013, "NPC_CH_WAREHOUSE_M")] {
             refdata.add_characters(&npc_row(id, name, "xxx")).unwrap();
             let place = format!("{id}\t25000\t990.0\t0.0\t1419.0\r\n");
@@ -248,17 +250,19 @@ fn what_cannot_be_stored_is_refused_with_its_code() {
     assert_eq!(hero.put(13, 0), refused(3), "the storage is not open");
     assert_eq!(hero.put_gold(1), refused(3));
 
-    let keepsake = Item::one(14, KEEPSAKE);
-    let mut hero = Scene::new(vec![herbs(13, 40), keepsake]).opened();
+    let (keepsake, caller) = (Item::one(14, KEEPSAKE), Item::one(16, SWORD));
+    let mut hero = Scene::new(vec![herbs(13, 40), keepsake, caller]).opened();
+    pet_is_out(&mut hero.world, hero.uid, 16);
     assert_eq!(hero.put(6, 0), refused(5), "worn");
     assert_eq!(hero.put(15, 0), refused(0x1809));
     assert_eq!(hero.put(14, 0), refused(0x1843));
+    assert_eq!(hero.put(16, 0), refused(0x18B2), "its pet is out");
     assert_eq!(hero.put(13, 150), refused(3));
     hero.world.player_mut(hero.uid).unwrap().character.gold = 119;
     assert_eq!(hero.put(13, 0), refused(0x180F), "the fee is 120");
     assert_eq!(hero.take(0, 13), refused(0x1809));
     let (bag, stored) = hero.items();
-    assert_eq!(unnumbered(&bag), [herbs(13, 40), keepsake]);
+    assert_eq!(unnumbered(&bag), [herbs(13, 40), keepsake, caller]);
     assert_eq!(stored, []);
 
     let mut hero = Scene::new((13..18).map(|slot| herbs(slot, 1)).collect()).opened();
