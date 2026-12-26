@@ -1,5 +1,7 @@
 //! The commands in-process: who may give which, and what each does.
 
+mod body;
+
 use bytes::Bytes;
 use packets::agent::ingame::{gm_error, GmCommand, GmPlace, GmReport, GmResponse};
 

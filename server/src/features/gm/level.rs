@@ -1,6 +1,9 @@
 //! How far each account may go, and how far a command wants one to be
 //! [F OpenVSRO, e404152d5].
 
+use packets::agent::ingame::BODY_STATE_NONE;
+
+use super::body;
 use crate::persist::Kept;
 use crate::registrar::Registrar;
 use crate::world::World;
@@ -23,11 +26,17 @@ pub(super) struct Level(pub u8);
 const HIGHEST: u8 = 6;
 
 /// The account of the character `uid`, which is in the game, gets `level`, 0
-/// for a player's. Whether there is such a character and such a level.
+/// for a player's. Its body is a game master's from the next world on, and a
+/// player's at once. Whether there is such a character and such a level.
 pub fn set(world: &mut World, uid: u32, level: u8) -> bool {
     let (Some(account), 0..=HIGHEST) = (world.jid(uid), level) else {
         return false;
     };
+    let state = match level {
+        0 => BODY_STATE_NONE,
+        _ => body::of(world, uid),
+    };
+    body::put(world, uid, state);
     let levels = &mut world.state_mut::<Levels>().0;
     match level {
         0 => {

@@ -8,6 +8,7 @@
 //! this server says what went wrong.
 
 pub(crate) mod api;
+mod body;
 mod level;
 mod look;
 mod places;
@@ -16,7 +17,8 @@ mod tables;
 mod tests;
 
 use packets::agent::ingame::{
-    gm_error, GmCommand, GmReport, GmResponse, GM_RESULT_FAIL, GM_RESULT_OK,
+    gm_error, GmCommand, GmReport, GmResponse, BODY_STATE_GM_INVINCIBLE, BODY_STATE_GM_INVISIBLE,
+    GM_RESULT_FAIL, GM_RESULT_OK,
 };
 use packets::Packet;
 
@@ -26,6 +28,7 @@ use crate::store::{AccountId, Position};
 use crate::world::{Player, Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
+    body::register(r);
     level::register(r);
     r.handle(request, Phases::GAME);
 }
@@ -81,6 +84,8 @@ fn carry_out(world: &mut World, uid: u32, command: GmCommand) -> Outcome {
         GmCommand::Stat { name } => look::values(world, &name),
         GmCommand::MoveToUser { name } => places::join(world, uid, &name),
         GmCommand::Ban { name } => look::cut_off(world, &name),
+        GmCommand::Invisible => body::toggle(world, uid, BODY_STATE_GM_INVISIBLE),
+        GmCommand::Invincible => body::toggle(world, uid, BODY_STATE_GM_INVINCIBLE),
         GmCommand::PosTo { to } => places::go(world, uid, to),
         GmCommand::RecallUser { name, to } => places::fetch(world, uid, &name, to),
         _ => Err(gm_error::NO_COMMAND),

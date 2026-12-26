@@ -672,6 +672,12 @@ impl World {
         level.map_or(0, |of| of(self, account))
     }
 
+    /// Whether the character `uid` is a game master's ([`World::gm_level`]).
+    pub(crate) fn is_gm(&self, uid: u32) -> bool {
+        let account = self.jid(uid).map(AccountId);
+        account.is_some_and(|account| self.gm_level(account) > 0)
+    }
+
     /// What falls from `monster`, which the character `killer` killed, besides its
     /// loot, and for whom ([`Registrar::drops`]). For the loot.
     pub(crate) fn more_drops(&mut self, killer: u32, monster: u32) -> Vec<(u32, Item)> {

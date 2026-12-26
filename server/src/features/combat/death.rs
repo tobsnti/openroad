@@ -19,8 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::ingame::{
     CharacterDied, EntityBarsUpdate, EntityStateUpdate, GetUpRequest, ObjectActionResponse,
-    StateBoard, BARS_FLAG_HP, BARS_SOURCE_DAMAGE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE,
-    LIFE_STATE_ALIVE, LIFE_STATE_DEAD, STATE_KIND_BODY, STATE_KIND_LIFE,
+    StateBoard, BARS_FLAG_HP, BARS_SOURCE_DAMAGE, BODY_STATE_GM_INVINCIBLE,
+    BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE, LIFE_STATE_ALIVE,
+    LIFE_STATE_DEAD, STATE_KIND_BODY, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
@@ -81,12 +82,16 @@ pub(super) fn state(uid: u32, kind: u8, value: u8) -> Packet {
 }
 
 /// Whether a monster may attack character `uid`: it is in the game, alive and
-/// not untouchable [F OpenVSRO, e404152d5].
+/// neither untouchable nor an invincible or invisible game master [F OpenVSRO,
+/// e404152d5].
 pub(crate) fn attackable(world: &World, uid: u32) -> bool {
     let player = world.player(uid).filter(|p| !p.dead);
     let phase = player.and_then(|p| world.phase(p.session));
-    let untouchable = &world.state::<Risen>().untouchable;
-    matches!(phase, Some(Phase::Game { .. })) && !untouchable.contains_key(&uid)
+    let spared = matches!(
+        world.body_state(uid),
+        BODY_STATE_UNTOUCHABLE | BODY_STATE_GM_INVINCIBLE | BODY_STATE_GM_INVISIBLE
+    );
+    matches!(phase, Some(Phase::Game { .. })) && !spared
 }
 
 /// Player `uid`, in the game and alive, dies. It keeps where it died
@@ -164,17 +169,21 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
 
 /// The client of a risen character has loaded the world (0x3012): whoever
 /// sees the character is told it lives (life state 1) and is untouchable
-/// (body state 2).
+/// (body state 2). A game master's body has a state of its own by then and
+/// keeps it.
 fn arrived(world: &mut World, uid: u32) {
     let id = world.player(uid).expect("it has come").character.id;
-    let until = world.steps() + UNTOUCHABLE_STEPS;
-    let risen = world.state_mut::<Risen>();
-    if !risen.under_way.remove(&id) {
+    if !world.state_mut::<Risen>().under_way.remove(&id) {
         return;
     }
-    risen.untouchable.insert(uid, until);
     let observers = world.observers(uid);
     world.broadcast(&observers, state(uid, STATE_KIND_LIFE, LIFE_STATE_ALIVE));
+    if world.body_state(uid) != BODY_STATE_NONE {
+        return;
+    }
+    let until = world.steps() + UNTOUCHABLE_STEPS;
+    let untouchable = &mut world.state_mut::<Risen>().untouchable;
+    untouchable.insert(uid, until);
     world.broadcast(
         &observers,
         state(uid, STATE_KIND_BODY, BODY_STATE_UNTOUCHABLE),

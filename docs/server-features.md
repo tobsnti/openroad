@@ -547,11 +547,16 @@ a line in the log, a refused one too: `gm: account 1 (level 2) as 17: GoTown: 1 
 | 5 Stat | 2 | tells the level, STR, INT, HP and MP of a character |
 | 8 MoveToUser | 1 | takes the game master to a character |
 | 13 Ban | 2 | ends the connection of a character; its account may come back at once |
+| 14 Invisible | 1 | makes the game master invisible, or visible again |
+| 15 Invincible | 1 | makes the game master invincible, or vulnerable again |
 | 16 PosTo | 1 | takes the game master to a place in a region of `refregion.txt` |
 | 17 RecallUser | 2 | takes a character to the game master or to a place |
 
 - An account whose level is too low is told 0x1403, and so is every account for a number that is
   no command. For a command that this server does not carry out it is 5.
+- A game master comes into every world invisible. Invisible and invincible are states of the body
+  (`world.body_state`), as berserk is: no monster attacks who is in one. The clients are shown an
+  invisible character as ever, and theirs is not to draw it.
 - A command is a function that returns an `Outcome`, with its line in `carry_out`: what it found
   out and who leaves for another place, or the code of the refusal (`gm_error`).
 

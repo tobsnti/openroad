@@ -19,7 +19,10 @@ use packets::agent::character_data::{EntityMovement, EntityState};
 use packets::agent::entity_spawn::{
     Interaction, PlayerBytes, SingleTail, SpawnKind, SpawnedEntity,
 };
-use packets::agent::ingame::{LIFE_STATE_ALIVE, LIFE_STATE_DEAD};
+use packets::agent::ingame::{
+    BODY_STATE_GM_INVINCIBLE, BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, LIFE_STATE_ALIVE,
+    LIFE_STATE_DEAD,
+};
 use packets::agent::pet::CosKind;
 use packets::agent::prelude::SingleEntitySpawn;
 use packets::agent::spawn_writer::{write_group_spawn, write_single_spawn};
@@ -353,12 +356,17 @@ fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
 
 /// The record of the `mount` under a character, out of the `rider`'s own: it is
 /// where that one is and has its way and gait, while the rider stands
-/// [F OpenVSRO, 3fd41c714]. The rest is as in the record of the captured horse:
+/// [F OpenVSRO, 3fd41c714]. With an invincible or invisible game master on it, it
+/// is so too [F OpenVSRO, e404152d5]. The rest is as in the record of the captured horse:
 /// alive, Hwan speed 100, no interaction [V capture, peer vSRO].
 fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntity {
     let model = world.refdata().mount(mount.ref_id);
     let model = model.expect("what is ridden has a mount's model");
     let state = rider.state.as_mut().expect("a character has a state");
+    let body_state = match state.body_state {
+        own @ (BODY_STATE_GM_INVINCIBLE | BODY_STATE_GM_INVISIBLE) => own,
+        _ => BODY_STATE_NONE,
+    };
     let movement = rider.movement.as_mut().expect("a character has a way");
     let stands = EntityMovement {
         move_type: movement.move_type,
@@ -374,7 +382,7 @@ fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntit
         state: Some(EntityState {
             life_state: LIFE_STATE_ALIVE,
             motion_state: std::mem::take(&mut state.motion_state),
-            body_state: 0,
+            body_state,
             walk_speed: model.walk_speed,
             run_speed: model.run_speed,
             buffs: Vec::new(),
