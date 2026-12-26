@@ -532,6 +532,39 @@ r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<Sess
 The local channel and the whisper are the chat's own. Who says too much in the local
 channel is not heard there for 10 s (`server/src/features/chat/flood.rs`).
 
+## Game masters
+
+An account has a level: 0 is a player's, 1 to 6 are a game master's. It lies in the table
+`gm_levels`, and whoever has to know it asks `world.gm_level(account)`. The admin command
+`gm <uid> <level>` gives one to the account of a character in the game. It counts at once; the
+client learns of it (0x3013) when the character enters a world the next time.
+
+`server/src/features/gm/` carries out the commands (0x7010). `level.rs` says how high the level
+has to be for each `[F OpenVSRO, e404152d5]`. Every command is answered (0xB010), and each leaves
+a line in the log, a refused one too: `gm: account 1 (level 2) as 17: GoTown: 1 0x0002`.
+
+| Command | Level | What it does |
+|---|---|---|
+| 1 FindUser | 2 | tells the region and the place of a character |
+| 2 GoTown | 1 | takes the game master to its return point |
+| 3 ToTown | 2 | takes a character to its own return point |
+| 4 WorldStatus | 2 | counts the characters, the monsters and NPCs, and the items on the ground |
+| 5 Stat | 2 | tells the level, STR, INT, HP and MP of a character |
+| 8 MoveToUser | 1 | takes the game master to a character |
+| 13 Ban | 2 | ends the connection of a character; its account may come back at once |
+| 14 Invisible | 1 | makes the game master invisible, or visible again |
+| 15 Invincible | 1 | makes the game master invincible, or vulnerable again |
+| 16 PosTo | 1 | takes the game master to a place in a region of `refregion.txt` |
+| 17 RecallUser | 2 | takes a character to the game master or to a place |
+
+- An account whose level is too low is told 0x1403, and so is every account for a number that is
+  no command. For a command that this server does not carry out it is 5.
+- A game master comes into every world invisible. Invisible and invincible are states of the body
+  (`world.body_state`), as berserk is: no monster attacks who is in one. The clients are shown an
+  invisible character as ever, and theirs is not to draw it.
+- A command is a function that returns an `Outcome`, with its line in `carry_out`: what it found
+  out and who leaves for another place, or the code of the refusal (`gm_error`).
+
 ## Tests
 
 A test needs no socket: it gives the world a frame with `World::receive`, lets time pass

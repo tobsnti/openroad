@@ -34,7 +34,7 @@ use crate::boosts::Boosts;
 use crate::filter::{Answer, Filter};
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
-use crate::store::{Character, Item, Position, Store};
+use crate::store::{AccountId, Character, Item, Position, Store};
 use crate::talk::Entry;
 use crate::tick::Stage;
 use crate::world::{reason_of, Reason, SessionId, World};
@@ -84,6 +84,7 @@ pub struct Registrar {
     sharers: Option<Together>,
     companions: Option<Together>,
     gainers: Option<Gainers>,
+    gm_level: Option<GmLevel>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
 }
@@ -105,6 +106,7 @@ type Boost = fn(&World, u32) -> Boosts;
 type Record = dyn Fn(&World, &Character, &mut ParsedCharacterInfo) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
+type GmLevel = fn(&World, AccountId) -> u8;
 
 /// What a module has said of the use of an item ([`Registrar::item_use`]).
 #[derive(Clone, Copy)]
@@ -438,6 +440,13 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who gains");
     }
 
+    /// How far an account may go as a game master: `level` gives 0 for a
+    /// player's and 1 to 6 for a game master's. One module says so.
+    pub fn gm_level(&mut self, level: fn(&World, AccountId) -> u8) {
+        let other = self.gm_level.replace(level);
+        assert!(other.is_none(), "two modules give the GM levels");
+    }
+
     /// The use of the items with the TypeIDs `kind` (0x704C): `may` says whether
     /// the character `uid` can use the item `ref_id` now, or the code its client
     /// is told while it keeps the item. `used` is called when it has one less
@@ -670,6 +679,19 @@ impl World {
         let gainers = self.registrar().gainers;
         let together = gainers.and_then(|of| of(self, uid, killer));
         together.unwrap_or_else(|| vec![(uid, 1.0)])
+    }
+
+    /// How far `account` may go as a game master, 0 for a player's
+    /// ([`Registrar::gm_level`]).
+    pub(crate) fn gm_level(&self, account: AccountId) -> u8 {
+        let level = self.registrar().gm_level;
+        level.map_or(0, |of| of(self, account))
+    }
+
+    /// Whether the character `uid` is a game master's ([`World::gm_level`]).
+    pub(crate) fn is_gm(&self, uid: u32) -> bool {
+        let account = self.jid(uid).map(AccountId);
+        account.is_some_and(|account| self.gm_level(account) > 0)
     }
 
     /// What falls from `monster`, which the character `killer` killed, besides its
