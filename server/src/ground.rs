@@ -23,7 +23,7 @@ use sro_formats::nvm::{JMXVNVM, REGION_SIZE};
 use sro_formats::object_ifo::ObjectInfo;
 use sro_formats::pk2::{Archive, Pk2Key};
 use sro_formats::xz_buckets::XzBuckets;
-use sro_nav::{ray_triangle_intersection, Location, NavMeshes, Step, Walk};
+use sro_nav::{ray_triangle_intersection, Circle, Location, NavMeshes, Step, Walk};
 use sro_textdata::decode::decode_textdata;
 
 use crate::store::Position;
@@ -461,6 +461,10 @@ impl NavMeshes for View<'_> {
         transform.translation += Vec3A::from(self.corner(object.region));
         let mesh = &self.ground.meshes[object.mesh as usize];
         Some((transform, std::iter::once(mesh)))
+    }
+
+    fn circles(&self) -> impl Iterator<Item = Circle> {
+        std::iter::empty()
     }
 }
 

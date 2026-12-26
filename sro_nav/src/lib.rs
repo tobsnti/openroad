@@ -5,8 +5,10 @@ use glam::{Affine3A, Vec2, Vec3, Vec3Swizzles};
 use sro_formats::bms::navmesh::{BmsNavMesh, NavCell};
 use sro_formats::nvm::REGION_SIZE;
 
+mod circle;
 pub mod edges;
 
+pub use circle::Circle;
 use edges::{classify_crossing, edge_param, segments_intersect, EdgeCross, EdgeProbe};
 
 /// How far above the reference height the downward probe for object nav mesh
@@ -61,6 +63,10 @@ pub trait NavMeshes {
     /// it is gone.
     fn object(&self, object: Self::Object)
         -> Option<(Affine3A, impl Iterator<Item = &BmsNavMesh>)>;
+
+    /// The circles nobody walks into. Only dungeons have them, none more than
+    /// 14.
+    fn circles(&self) -> impl Iterator<Item = Circle>;
 }
 
 /// The surface a mover is on.
@@ -103,6 +109,10 @@ impl<M: NavMeshes> Walk<'_, M> {
     /// A stale `location` (the object despawned with its region) is silently
     /// re-resolved, so callers can keep handing back whatever they last stored.
     pub fn step(&self, from: Vec3, to_xz: Vec2, location: Location<M::Object>) -> Step<M::Object> {
+        // Whatever the mover is on, a circle is in its way.
+        if self.0.circles().any(|circle| circle.stops(from, to_xz)) {
+            return Step::Blocked;
+        }
         match self.validated(from, location) {
             Location::OnObject { object } => self.step_on_object(object, from, to_xz),
             Location::Terrain => self.step_on_terrain(from, to_xz),
