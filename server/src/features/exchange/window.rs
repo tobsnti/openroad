@@ -228,7 +228,7 @@ fn listed(world: &World, side: &Side) -> Option<Vec<StagedItem>> {
                     slot: number,
                     ..*item
                 },
-                world.refdata(),
+                world,
             )?,
         })
     });

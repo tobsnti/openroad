@@ -206,6 +206,5 @@ fn in_bag(world: &World, uid: u32, slot: u8) -> Option<Item> {
 
 /// Whether `item` can go on sale: players may trade it, and it can be written.
 fn sells(world: &World, item: Item) -> bool {
-    let refdata = world.refdata();
-    refdata.can_trade(item.ref_id) && held_item(&item, refdata).is_some()
+    world.refdata().can_trade(item.ref_id) && held_item(&item, world).is_some()
 }

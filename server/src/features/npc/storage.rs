@@ -96,7 +96,7 @@ fn open(world: &mut World, session: SessionId, request: StorageDataRequest) -> R
     let items: Vec<_> = storage
         .items
         .iter()
-        .filter_map(|item| held_item(item, refdata))
+        .filter_map(|item| held_item(item, world))
         .collect();
     let Some(raw) = write_storage_items(STORAGE_SIZE, &items, refdata.items()) else {
         report_unwritable(world, session, "storage", items.iter());

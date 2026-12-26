@@ -21,7 +21,7 @@ mod tests;
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
-use packets::agent::character_data::ParsedCharacterInfo;
+use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
@@ -78,6 +78,7 @@ pub struct Registrar {
     /// By the group's number on the wire.
     letter_groups: BTreeMap<u8, LetterGroup>,
     looks: Vec<Look>,
+    item_looks: Vec<ItemLook>,
     boosts: Vec<Boost>,
     records: Vec<Box<Record>>,
     hunters: Option<Together>,
@@ -102,6 +103,7 @@ type Refusal = fn(&World, u32) -> Packet;
 type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
 type LetterGroup = fn(&World, u32, Vec<String>) -> Result<Vec<String>, u16>;
 type Look = fn(&World, u32, &mut SpawnedEntity);
+type ItemLook = fn(&World, &Item, &mut InventoryItem);
 type Boost = fn(&World, u32) -> Boosts;
 type Record = dyn Fn(&World, &Character, &mut ParsedCharacterInfo) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
@@ -278,6 +280,14 @@ impl Registrar {
     /// the character already hears of a change from the module's packets.
     pub fn look(&mut self, look: fn(&World, uid: u32, &mut SpawnedEntity)) {
         self.looks.push(look);
+    }
+
+    /// Calls `look` when a client is sent the record of an item that somebody
+    /// holds, to fill in what the module keeps of it, such as the companion behind
+    /// a summoner. The record has by then what every new item of its kind has. No
+    /// order is promised, so each module fills in items of its own.
+    pub fn item_look(&mut self, look: fn(&World, &Item, &mut InventoryItem)) {
+        self.item_looks.push(look);
     }
 
     /// Adds to the values of characters: `boosts` gives what the module adds to
@@ -831,6 +841,14 @@ impl World {
     pub(crate) fn complete_look(&self, uid: u32, shown: &mut SpawnedEntity) {
         for look in &self.registrar().looks {
             look(self, uid, shown);
+        }
+    }
+
+    /// Lets the modules fill in what they keep of `item` in its record
+    /// ([`Registrar::item_look`]). For [`crate::held`].
+    pub(crate) fn complete_item(&self, item: &Item, record: &mut InventoryItem) {
+        for look in &self.registrar().item_looks {
+            look(self, item, record);
         }
     }
 

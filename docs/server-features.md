@@ -337,6 +337,17 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
 - It is called for whoever comes near later. A client that sees the character already hears
   of a change from the module's own packets.
 
+An item has such a record too, wherever a client is shown it: in the bag, the storage, an
+exchange, a stall or the hand of who picks it up. `server/src/held.rs` writes what the store
+keeps of every item. A module that keeps more of one, such as the companion behind a summoner,
+fills that in:
+
+```rust
+r.item_look(look); // fn(&World, &Item, &mut InventoryItem)
+```
+
+- The item's `serial` tells it from every other one, also when it changes hands.
+
 ## What a character's own client is told of it
 
 On its way into the world, at the login and after every teleport, the client of a character is
