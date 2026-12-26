@@ -561,7 +561,7 @@ impl Ground {
 
     /// With a floor of 40 by 40 units around `at`, `height` high, whose outline
     /// has the flags `outline`. In a dungeon it is a room.
-    fn with_floor(mut self, at: Position, height: f32, outline: u8) -> Ground {
+    pub(crate) fn with_floor(mut self, at: Position, height: f32, outline: u8) -> Ground {
         use sro_formats::bms::navmesh::{NavCell, NavEdge, NavVertex, OutlineLookupGrid};
         use sro_formats::nav_mesh_edge_flag::NavMeshEdgeFlag;
 
