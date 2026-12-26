@@ -52,10 +52,9 @@ pub enum SlotAction {
 pub struct QuickSlots {
     /// Absolute slot index = page * 10 + column.
     pub slots: [Option<SlotAction>; (PAGES * SLOTS_PER_PAGE) as usize],
-    /// The special slot left of the bar. Not unknown: `UIIT_STT_MOUSE_RIGHT_BUTTON`
-    /// (textuisystem L916) reads "Mouse quickslot", i.e. this is the
-    /// right-mouse-button slot. Only click-to-cast is wired — binding it to RMB
-    /// needs a video check of the original's behaviour first (#281).
+    /// The special slot left of the bar, the mouse's own: `UIIT_STT_MOUSE_RIGHT_BUTTON`
+    /// (textuisystem L916) reads "Mouse quickslot". What uses it is in
+    /// `super::keys`.
     pub special: Option<SlotAction>,
     /// Visible page, 0-based.
     pub page: u8,

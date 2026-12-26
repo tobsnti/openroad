@@ -319,6 +319,10 @@ pub const KEY_ACTIONS: [KeyAction; 32] = [
 pub const KEY_CHARACTER: u16 = 3001;
 /// Opens the COS/companion window (`docs/re/ui/cos-pet-window.md`).
 pub const KEY_COS_INFO: u16 = 3016;
+/// Uses the mouse's quickslot, the one left of the bar (`hud::underbar::keys`).
+pub const KEY_MOUSE_QUICK_SLOT: u16 = 3013;
+/// Selects the last target again (`hud::shortcuts`). Ships unbound.
+pub const KEY_TARGET_RECENT: u16 = 3030;
 /// Opens the action/emote panel (`hud::action`). `A` by default, and the
 /// panel's own caption says so ("Action ( A )", `textuisystem.txt:2254`).
 pub const KEY_ACTION_PANEL: u16 = 3004;
@@ -558,14 +562,11 @@ pub(crate) mod tests {
     fn every_bound_key_is_either_consumed_or_declared_unwired() {
         /// Ids whose consumer does not exist yet. Every entry is a row the
         /// pane draws without effect; removing one means wiring it.
-        const NOT_YET_WIRED: [(u16, &str); 2] = [
-            (3013, "KeyMouseQuickSlot — no mouse quick-slot mode yet"),
-            (
-                3025,
-                "KeyCOSSelection — bound (0x57) since the .dat was read; \
+        const NOT_YET_WIRED: [(u16, &str); 1] = [(
+            3025,
+            "KeyCOSSelection — bound (0x57) since the .dat was read; \
                     there is no COS cycling/selection action yet",
-            ),
-        ];
+        )];
 
         let sources = client_sources();
         let consts = key_consts();

@@ -16,6 +16,7 @@
 use bevy::camera::{NormalizedRenderTarget, RenderTarget};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::error::{BevyError, ErrorContext, FallbackErrorHandler, Severity};
+use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::MouseButtonInput;
 use bevy::input::{ButtonState, InputPlugin};
 use bevy::input_focus::InputFocus;
@@ -144,6 +145,19 @@ pub(crate) fn layout_app(size: UVec2) -> (App, Entity) {
         ))
         .id();
     (app, camera)
+}
+
+/// One frame with `key_code` going down or up, as the window reports it.
+pub(super) fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
+    app.world_mut().write_message(KeyboardInput {
+        key_code,
+        logical_key: Key::Unidentified(NativeKey::Unidentified),
+        state,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.update();
 }
 
 /// The HUD as the game runs it, one frame into `GameWorld`.

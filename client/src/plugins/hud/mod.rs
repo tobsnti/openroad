@@ -48,6 +48,7 @@ pub mod game_guide;
 pub mod game_window;
 pub mod gauge;
 pub mod guild_storage;
+pub mod hide_all;
 pub mod hitcount;
 pub mod inventory;
 pub mod item_mall;
@@ -212,6 +213,8 @@ impl Plugin for HudPlugin {
                 unavailable::UnavailablePlugin,
                 // Not a window: the Key Map keys whose targets other modules own.
                 shortcuts::ShortcutsPlugin,
+                // Not a window: takes them all away and brings them back.
+                hide_all::HideAllPlugin,
                 // Not a window: loads resinfo Interface Text layouts and
                 // resolves the art of controls spawned from them.
                 layout::HudLayoutPlugin,

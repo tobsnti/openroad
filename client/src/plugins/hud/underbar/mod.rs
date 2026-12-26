@@ -4,17 +4,19 @@
 //!
 //! Split like the inventory window: `model.rs` holds the state resources and
 //! packet/seeding systems, `kept.rs` what the server keeps of the slots, `ui.rs`
-//! the layout + interactions + refresh, and `cast.rs` the experimental skill-cast
-//! send path.
+//! the layout + interactions + refresh, `keys.rs` the keys and mouse buttons of
+//! the slots, and `cast.rs` the experimental skill-cast send path.
 
 pub mod cast;
 pub mod kept;
+pub mod keys;
 pub mod menu_popup;
 pub mod model;
 pub mod ui;
 
 use bevy::prelude::*;
 
+use crate::plugins::cursor::pointer_over_ui;
 use crate::plugins::settings::keymap::text_field_focused;
 
 /// Self-registration for the underbar (#558). The HUD registry holds one line per
@@ -47,7 +49,12 @@ impl Plugin for UnderbarPlugin {
                         .chain(),
                     model::on_experience_gain,
                     model::on_sp_update,
-                    ui::handle_slot_keys.run_if(not(text_field_focused)),
+                    (keys::handle_slot_keys, keys::turn_page).run_if(not(text_field_focused)),
+                    keys::use_mouse_slot.run_if(
+                        keys::mouse_slot_key
+                            .and_then(not(text_field_focused))
+                            .or_else(keys::mouse_slot_button.and_then(not(pointer_over_ui))),
+                    ),
                     cast::dispatch_item_use,
                     cast::log_item_use_response,
                     cast::play_item_use_effect,
