@@ -595,6 +595,32 @@ pub fn spawn_blacksquare(
     }
 }
 
+/// A ring of eight pieces over `rect`, with square corners of `corner` units.
+pub(super) fn spawn_nine_slice(
+    parent: &mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    dir: &str,
+    (x, y, w, h): (f32, f32, f32, f32),
+    corner: f32,
+    s: f32,
+) {
+    let c = corner;
+    let (inner_w, inner_h) = ((w - 2.0 * c).max(0.0), (h - 2.0 * c).max(0.0));
+    for (name, rect) in [
+        ("left_up", (x, y, c, c)),
+        ("mid_up", (x + c, y, inner_w, c)),
+        ("right_up", (x + w - c, y, c, c)),
+        ("left_side", (x, y + c, c, inner_h)),
+        ("right_side", (x + w - c, y + c, c, inner_h)),
+        ("left_down", (x, y + h - c, c, c)),
+        ("mid_down", (x + c, y + h - c, inner_w, c)),
+        ("right_down", (x + w - c, y + h - c, c, c)),
+    ] {
+        let art = asset_server.load(format!("{dir}{name}.ddj"));
+        parent.spawn(art_piece(art, NodeImageMode::Stretch, rect, s));
+    }
+}
+
 /// How many pieces a slot holds, in its upper left corner.
 pub fn slot_count(text: impl Into<String>, fonts: &FontAssets, s: f32) -> impl Bundle {
     (

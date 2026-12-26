@@ -13,8 +13,9 @@
 //! derived from DATA (shop table / teleporter table), not
 //! the spawn record's unreliable option bits (those are only debug-logged).
 //! The places a teleporter leads to are such lines too ([`DialogPage::Teleport`]).
-//! Only whether there is something to talk about comes from the server, and
-//! with it what the NPC then says and the answers to it ([`DialogPage::Menu`]).
+//! Only whether there is something to talk about and whether the NPC is one for
+//! guilds comes from the server, and with it what the NPC then says and the
+//! answers to it ([`DialogPage::Menu`]).
 //! The window rebuilds from [`NpcDialogState`] on every state change (a
 //! dragged position survives) and tears down via the deferred
 //! `DialogClosing` PostUpdate despawn so the closing click never falls
@@ -33,14 +34,17 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
+use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::model::{
-    end_talk, DialogPage, NpcDialogState, OpenGuildStorage, OpenStorage, OpenStore, TALK,
+    end_talk, DialogPage, NpcDialogState, OpenGuildStorage, OpenStorage, OpenStore, GUILD, TALK,
 };
+use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
+use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -100,6 +104,7 @@ enum DialogAction {
     Option(TalkOption),
     /// Takes the character to the teleporter with this id.
     Teleport(u32),
+    Guild(GuildLine),
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
     EndConversation,
@@ -111,7 +116,8 @@ pub struct DialogLine {
     enabled: bool,
 }
 
-/// Rebuild the dialog window whenever the session state changes.
+/// Rebuild the dialog window whenever the session state changes, or the guild an NPC's menu is
+/// about.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_dialog_window(
     state: Res<NpcDialogState>,
@@ -121,6 +127,8 @@ pub fn sync_dialog_window(
         Option<&CharacterRef>,
         Option<&NpcTalkOptions>,
     )>,
+    roster: Res<GuildRoster>,
+    vitals: Res<PlayerVitals>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -133,7 +141,7 @@ pub fn sync_dialog_window(
     let shops = &tables.shops;
     let speech = &tables.speech_text;
     let npc_chat = &tables.npc_chat;
-    if !state.is_changed() {
+    if !state.is_changed() && !(roster.is_changed() && state.shows_a_guild_line()) {
         return;
     }
     // page switches rebuild the window — keep a dragged position
@@ -142,10 +150,13 @@ pub fn sync_dialog_window(
         anchor = game_window::anchor_of(node).or(anchor);
         commands.entity(entity).insert(DialogClosing);
     }
-    let NpcDialogState::Open { npc, page, talks } = &*state else {
+    let NpcDialogState::Open { npc, page, offers } = &*state else {
         return;
     };
-    let (npc, talks) = (*npc, *talks);
+    let npc = *npc;
+    let guild_line = offers
+        .contains(&GUILD)
+        .then(|| GuildLine::of(&roster, &vitals.name));
     let Ok(camera) = cam_query.single() else {
         warn!("npc dialog: no 2d camera to attach to");
         return;
@@ -239,17 +250,11 @@ pub fn sync_dialog_window(
         // live in the same text box (shared class with the chat viewers).
         // The name lives in the shell's title band. Scrolls, with the matched
         // GDR_NPCTALK_SCROLL gutter to its right.
-        let (box_x, box_y, box_w, box_h) = TALKBOX;
         let content_node = Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(box_x * s),
-            top: Val::Px(box_y * s),
-            width: Val::Px(box_w * s),
-            height: Val::Px(box_h * s),
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(6.0 * s),
             overflow: Overflow::scroll_y(),
-            ..default()
+            ..game_window::abs_node(TALKBOX, s)
         };
         window
             .spawn((NpcSpeechScroll, Hovered::default(), content_node))
@@ -283,7 +288,7 @@ pub fn sync_dialog_window(
                 let mut lines: Vec<(String, DialogAction, bool)> = Vec::new();
                 match page {
                     DialogPage::Options => {
-                        if talks {
+                        if offers.contains(&TALK) {
                             lines.push((
                                 ui(
                                     "UIIT_STT_NPC_CHATTING_WND_TALKSTART",
@@ -295,7 +300,9 @@ pub fn sync_dialog_window(
                         }
                         // data-derived options: only offer what the tables
                         // actually back (label always matches the action)
-                        if has_shop {
+                        // The store of an NPC for guilds is for their members
+                        // [F OpenVSRO, e404152d5].
+                        if has_shop && guild_line != Some(GuildLine::Found) {
                             lines.push((
                                 ui("UIIT_STT_NPC_CHATTING_WND_SHOP", "Trade in the shop."),
                                 DialogAction::Option(TalkOption::Store),
@@ -338,6 +345,10 @@ pub fn sync_dialog_window(
                                 DialogAction::Option(TalkOption::GuildStorage),
                                 true,
                             ));
+                        }
+                        if let Some(line) = guild_line {
+                            let (key, fallback) = line.label();
+                            lines.push((ui(key, fallback), DialogAction::Guild(line), true));
                         }
                     }
                     DialogPage::Teleport => {
@@ -598,6 +609,7 @@ fn on_dialog_line(
     mut store: MessageWriter<OpenStore>,
     mut storage: MessageWriter<OpenStorage>,
     mut guild_storage: MessageWriter<OpenGuildStorage>,
+    mut guild: MessageWriter<GuildLine>,
 ) {
     let Ok((action, DialogLine { enabled: true }, _)) = lines.get(activate.entity) else {
         return;
@@ -635,6 +647,9 @@ fn on_dialog_line(
         }
         DialogAction::Option(TalkOption::GuildStorage) => {
             guild_storage.write(OpenGuildStorage { npc });
+        }
+        DialogAction::Guild(line) => {
+            guild.write(line);
         }
         // The NPC takes one answer to what it says.
         DialogAction::Answer(answer) => {
@@ -788,7 +803,8 @@ mod test {
         let mut app = App::new();
         app.add_message::<OpenStore>()
             .add_message::<OpenStorage>()
-            .add_message::<OpenGuildStorage>();
+            .add_message::<OpenGuildStorage>()
+            .add_message::<GuildLine>();
         let world = app.world_mut();
         let agent = world.spawn((connection, AgentConnection)).id();
         let npc = world.spawn(NetworkId(7)).id();
@@ -797,7 +813,7 @@ mod test {
             page: DialogPage::Menu(TalkMenu::Confirm {
                 text: "SN_TALK".to_owned(),
             }),
-            talks: true,
+            offers: Vec::new(),
         });
         let line = |answer| {
             (
@@ -849,7 +865,7 @@ mod test {
         world.insert_resource(NpcDialogState::Open {
             npc,
             page: DialogPage::Options,
-            talks: false,
+            offers: Vec::new(),
         });
         app.update();
         let (options, texts) = lines(&mut app);

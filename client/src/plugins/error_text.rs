@@ -646,9 +646,76 @@ const LOGOUT: &[ErrorRow] = &[
     },
 ];
 
-/// Category 16 — a guild action refused, with [`GUILD_NOT_PERMITTED`] and
-/// [`GUILD_LEVEL_TOO_LOW`]: checks of ours turn these down before a request goes out.
+/// Category 16 — a guild action refused, by the codes our server sends and those a check
+/// of ours refuses with before a request goes out. The original has more, and is silent
+/// about a wrong NPC [F OpenVSRO, e404152d5].
 const GUILD: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x4C06,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_TARGET_BUSY",
+        fallback: "The current player is busy",
+    },
+    ErrorRow {
+        code: 0x4C0A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_TOO_LOW_CREATOR_LEVEL",
+        fallback: "Cannot create a new guild because your level is too low.",
+    },
+    ErrorRow {
+        code: 0x4C0C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_NOT_ENOUGH_GOLD",
+        fallback: "Cannot create a new guild due to insufficient gold.",
+    },
+    ErrorRow {
+        code: 0x4C12,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_EXISTING_MEMBER",
+        fallback: "The current player belongs to the same guild.",
+    },
+    ErrorRow {
+        code: 0x4C13,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_MEMBER_FULL",
+        fallback: "Cannot join the guild due to the maximum member limit.",
+    },
+    ErrorRow {
+        code: GUILD_JOIN_REFUSED,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_JOIN_GUILD_REFUSED",
+        fallback: "Canceled the application for the guild.",
+    },
+    ErrorRow {
+        code: 0x4C17,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_MEMBER_OF_ANOTHER_GUILD",
+        fallback: "The current player belongs to another guild.",
+    },
+    ErrorRow {
+        code: GUILD_NAME_LENGTH,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_INVALID_GUILDNAME_LEN",
+        fallback: "Guild name must consist of 2~12 English letters.",
+    },
+    ErrorRow {
+        code: GUILD_NAME_NOT_ALLOWED,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_NOT_ALLOWED_GUILDNAME",
+        fallback: "Cannot create a new guild due to an invalid name.",
+    },
+    ErrorRow {
+        code: 0x4C1A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_SAME_GUILDNAME_EXIST",
+        fallback: "The selected guild name already exsists.",
+    },
+    ErrorRow {
+        code: 0x4C1D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_CANT_FIND_MEMBER",
+        fallback: "The guild task has not been carried out.\nPlease try again.",
+    },
     ErrorRow {
         code: GUILD_NOT_PERMITTED,
         shown: Shown::Line,
@@ -656,13 +723,55 @@ const GUILD: &[ErrorRow] = &[
         fallback: "You are not authorized.",
     },
     ErrorRow {
+        code: 0x4C1F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_EXPULSION_NOTEXP",
+        fallback: "You are the leader of the guild and you cannot be banned",
+    },
+    ErrorRow {
+        code: 0x4C22,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT_TITLE",
+        fallback: "The title has no entry.",
+    },
+    ErrorRow {
+        code: 0x4C23,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT",
+        fallback: "The title has no entry.",
+    },
+    ErrorRow {
+        code: 0x4C36,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_EXPULSION_NOTEXP",
+        fallback: "You are the leader of the guild and you cannot be banned",
+    },
+    ErrorRow {
+        code: 0x4C3D,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_PENALTY",
+        fallback: "Currently, this user is not allowed to join a guild.",
+    },
+    ErrorRow {
         code: GUILD_LEVEL_TOO_LOW,
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_WAREHOUSE_LIMIT",
         fallback: "Guild level must be 2 or higher to use guild storage.",
     },
+    ErrorRow {
+        code: 0x4C4B,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_UNION_CHAT_FULL",
+        fallback: "Max allowed number of union chatting privileges is full.",
+    },
 ];
 
+/// Nobody answered the question into a guild in time.
+pub const GUILD_QUESTION_EXPIRED: u16 = 0x4C10;
+pub const GUILD_JOIN_REFUSED: u16 = 0x4C16;
+/// The name of a guild has fewer than 2 letters or more than 12.
+pub const GUILD_NAME_LENGTH: u16 = 0x4C18;
+pub const GUILD_NAME_NOT_ALLOWED: u16 = 0x4C19;
 pub const GUILD_NOT_PERMITTED: u16 = 0x4C1E;
 pub const GUILD_LEVEL_TOO_LOW: u16 = 0x4C4A;
 

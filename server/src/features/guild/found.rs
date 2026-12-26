@@ -1,7 +1,6 @@
-//! Founding a guild (0x70F0) and disbanding it (0x70F1), both in a talk with an
-//! NPC that is there for guilds. The checks, their order and their codes are
-//! the original's, as far as this server has the states they read
-//! [F OpenVSRO, 3fd41c714].
+//! Founding a guild (0x70F0) and disbanding it (0x70F1), both at an NPC that is
+//! there for guilds. The checks, their order and their codes are the original's,
+//! as far as this server has the states they read [F OpenVSRO, 3fd41c714].
 
 use packets::agent::guild::{
     GuildCreateRequest, GuildCreatedData, GuildDisbandAck, GuildDisbandRequest,
@@ -14,7 +13,7 @@ use super::roster::{self, guild, guild_of, player};
 use super::{penalty, presence};
 use crate::features::inventory::api::tell_gold;
 use crate::registrar::{Phases, Registrar};
-use crate::talk;
+use crate::talk::counter;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -75,7 +74,7 @@ fn may_found(world: &World, uid: u32, request: &GuildCreateRequest) -> Result<()
     if guild_of(world, uid).is_some() {
         return Err(MEMBER_OF_ANOTHER_GUILD);
     }
-    if !talk::talks_to(world, uid, request.npc_unique_id, GUILD_OPTION) {
+    if counter(world, uid, request.npc_unique_id, GUILD_OPTION).is_err() {
         return Err(WRONG_NPC);
     }
     if !(2..=12).contains(&request.name.len()) {
@@ -110,7 +109,7 @@ fn disband(
     let (number, place) = guild_of(world, uid).ok_or(Reason::NotHandled)?;
     let outcome = if !guild(world, number).is_master(place) {
         Err(PERMISSION_DENIED)
-    } else if !talk::talks_to(world, uid, request.npc_unique_id, GUILD_OPTION) {
+    } else if counter(world, uid, request.npc_unique_id, GUILD_OPTION).is_err() {
         Err(WRONG_NPC)
     } else {
         let master = player(world, uid).character.id;

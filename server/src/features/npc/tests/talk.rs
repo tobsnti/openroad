@@ -11,7 +11,7 @@ use crate::features::testing::{character, frames, opcodes, send, shard, steps, t
 use crate::placed::options;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
-use crate::talk::{say, talks_to, Entry};
+use crate::talk::{partner, say, Entry};
 use crate::world::World;
 
 /// The smith of Jangan by the hero, a warehouse one region east, and an NPC
@@ -172,13 +172,13 @@ fn a_talk_ends_with_its_close_or_a_teleport() {
         talk_flag: 1,
     };
     send(&mut world, s, talk.clone());
-    assert!(talks_to(&world, uid, smith, 1));
+    assert_eq!(partner(&world, uid), Some(smith));
     send(&mut world, s, CloseTalkRequest { unique_id: smith });
-    assert!(!talks_to(&world, uid, smith, 1));
+    assert_eq!(partner(&world, uid), None);
     send(&mut world, s, talk);
     let again = teleport(&mut world, s, 969.0, 1419.0);
-    assert!(!talks_to(&world, uid, smith, 1));
-    assert!(!talks_to(&world, again, smith, 1));
+    assert_eq!(partner(&world, uid), None);
+    assert_eq!(partner(&world, again), None);
 }
 
 /// A death ends an open menu, and the client is told (0xB04B `01`)
@@ -197,10 +197,10 @@ fn a_death_ends_a_menu_and_a_wish_to_log_out_does_not() {
     let mode = LOGOUT_MODE_EXIT;
     send(&mut world, s, LogoutRequest { mode });
     assert_eq!(opcodes(&frames(&mut world, s)), [0xB046, 0xB005]);
-    assert!(talks_to(&world, uid, smith, 1));
+    assert_eq!(partner(&world, uid), Some(smith));
     assert!(kill(&mut world, uid));
     assert!(frames(&mut world, s).contains(&(0xB04B, vec![1])));
-    assert!(!talks_to(&world, uid, smith, 1));
+    assert_eq!(partner(&world, uid), None);
 }
 
 /// An open menu refuses every other talk with 0x1C0B until its close. A client

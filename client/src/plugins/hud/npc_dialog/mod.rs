@@ -1,3 +1,5 @@
+pub mod guild;
+pub mod guild_name;
 pub mod model;
 pub mod ui;
 
@@ -11,10 +13,15 @@ impl Plugin for NpcDialogPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<model::NpcDialogState>()
+            .init_resource::<guild_name::GuildNameBox>()
             .add_message::<model::OpenStore>()
             .add_message::<model::OpenStorage>()
             .add_message::<model::OpenGuildStorage>()
-            .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_npc_dialog)
+            .add_message::<guild::GuildLine>()
+            .add_systems(
+                OnExit(SceneState::GameWorld),
+                (ui::cleanup_npc_dialog, guild_name::cleanup_guild_name),
+            )
             .add_systems(PostUpdate, ui::despawn_closing_dialogs)
             .add_systems(
                 Update,
@@ -35,6 +42,12 @@ impl Plugin for NpcDialogPlugin {
                     ui::hide_dialog_while_store_open,
                     ui::tint_dialog_lines,
                     ui::update_npc_dialog_scroll_thumb,
+                    (
+                        guild::on_guild_line,
+                        guild::close_guild_questions,
+                        guild_name::sync_guild_name_box,
+                    )
+                        .chain(),
                 )
                     .run_if(super::hud_scenes),
             );

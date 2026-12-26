@@ -11,8 +11,7 @@ use crate::agent::character_data::{ActiveBuff, EntityMovement, EntityState, Spaw
 use bevy::prelude::Component;
 
 /// A player's guild affiliation, from the spawn record's guild block. Attached
-/// to the spawned entity so the nameplate can draw the guild line under the
-/// name.
+/// to the spawned entity so the nameplate can draw the guild over the name.
 ///
 /// Only constructed for a **non-empty** guild name: guildless players are on
 /// the wire as an empty string, not as an absent block.
@@ -20,8 +19,7 @@ use bevy::prelude::Component;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuildTag {
     pub name: String,
-    /// The guild-granted nickname. Parsed and carried because the record
-    /// provides it; no consumer yet.
+    /// The name the guild gave the player, shown with the guild's.
     pub granted_nick: String,
 }
 
