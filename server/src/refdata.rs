@@ -43,7 +43,7 @@ pub const SHOP_FILES: [&str; 7] = [
     "refpricepolicyofitem.txt",
 ];
 
-/// The tables of the teleporters, as the client's teleport board reads them:
+/// The tables of the teleporters, as the client reads them:
 /// the teleporters with their owners and places, the links between them, and
 /// the gate buildings (`sro_textdata::teleport`).
 pub const TELEPORT_FILES: [&str; 3] = [

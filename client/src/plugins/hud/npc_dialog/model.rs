@@ -7,10 +7,9 @@
 //! `02 0b1c` when it thinks a session is already open, while a stale session
 //! it never closed would otherwise lock the dialog shut). The ack is
 //! logging-only. Deselecting the NPC (Esc, clicking another target) or
-//! walking away ends the session with a 0x704B close. The Store/Teleport
-//! dialog options only emit [`OpenStore`] / [`OpenTeleport`] messages — the
-//! store and teleport windows consume them, keeping the dialog decoupled
-//! from what the options open.
+//! walking away ends the session with a 0x704B close. The options for the store
+//! and the storages only emit messages like [`OpenStore`] — their windows consume
+//! them, keeping the dialog decoupled from what the options open.
 //!
 //! What an NPC has to talk about only the server knows: whether there is
 //! something, it says when the NPC is selected (0xB045), and each thing the NPC
@@ -42,6 +41,8 @@ pub const TALK: u8 = 2;
 pub enum DialogPage {
     /// Greeting + option list.
     Options,
+    /// Greeting + the places the teleporter leads to.
+    Teleport,
     /// What the NPC says, which waits for an answer.
     Menu(TalkMenu),
 }
@@ -70,12 +71,6 @@ impl NpcDialogState {
 /// "Open this NPC's store window" — consumed by `hud::store`.
 #[derive(Message)]
 pub struct OpenStore {
-    pub npc: Entity,
-}
-
-/// "Open this NPC's teleport window" — consumed by the teleport dialog.
-#[derive(Message)]
-pub struct OpenTeleport {
     pub npc: Entity,
 }
 

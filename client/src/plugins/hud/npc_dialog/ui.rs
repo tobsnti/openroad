@@ -12,6 +12,7 @@
 //! without an npcchat row) and the option lines directly beneath it —
 //! derived from DATA (shop table / teleporter table), not
 //! the spawn record's unreliable option bits (those are only debug-logged).
+//! The places a teleporter leads to are such lines too ([`DialogPage::Teleport`]).
 //! Only whether there is something to talk about comes from the server, and
 //! with it what the NPC then says and the answers to it ([`DialogPage::Menu`]).
 //! The window rebuilds from [`NpcDialogState`] on every state change (a
@@ -24,18 +25,20 @@ use bevy::prelude::*;
 use bevy::ui::{ComputedNode, Overflow, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 
+use packets::agent::ingame::TeleportRequest;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 
+use crate::assets::textdata::teleport::TeleportLink;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::model::{
-    end_talk, DialogPage, NpcDialogState, OpenGuildStorage, OpenStorage, OpenStore, OpenTeleport,
-    TALK,
+    end_talk, DialogPage, NpcDialogState, OpenGuildStorage, OpenStorage, OpenStore, TALK,
 };
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
 use crate::plugins::textdata::Tables;
@@ -95,6 +98,8 @@ pub struct DialogClosing;
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum DialogAction {
     Option(TalkOption),
+    /// Takes the character to the teleporter with this id.
+    Teleport(u32),
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
     EndConversation,
@@ -166,7 +171,7 @@ pub fn sync_dialog_window(
         .unwrap_or("");
     // A key without a text is shown, so that a gap in the data is seen.
     let speech_text = match page {
-        DialogPage::Options => greeting_text,
+        DialogPage::Options | DialogPage::Teleport => greeting_text,
         DialogPage::Menu(menu) => {
             let key = said(menu);
             speech.get(key).unwrap_or(key)
@@ -335,6 +340,10 @@ pub fn sync_dialog_window(
                             ));
                         }
                     }
+                    DialogPage::Teleport => {
+                        let links = teleporter.map(|(_, links)| links).unwrap_or_default();
+                        lines.extend(destinations(links, &tables));
+                    }
                     DialogPage::Menu(menu) => {
                         for (answer, key, fallback) in answers(menu) {
                             let label = speech.get(key).map(str::to_owned);
@@ -343,7 +352,7 @@ pub fn sync_dialog_window(
                         }
                     }
                 }
-                if *page == DialogPage::Options {
+                if !matches!(page, DialogPage::Menu(_)) {
                     lines.push((
                         ui("UIIT_STT_NPC_CHATTING_WND_TALKEND", "End conversation."),
                         DialogAction::EndConversation,
@@ -351,7 +360,7 @@ pub fn sync_dialog_window(
                     ));
                 }
 
-                for (label, action, enabled) in lines {
+                for (at, (label, action, enabled)) in lines.into_iter().enumerate() {
                     let color = if enabled {
                         OPTION_COLOR
                     } else {
@@ -362,7 +371,7 @@ pub fn sync_dialog_window(
                         action,
                         Button,
                         Hovered::default(),
-                        Text::new(label),
+                        Text::new(format!("{}. {label}", at + 1)),
                         text_font(9.5),
                         TextColor(color),
                         Node::default(),
@@ -500,6 +509,29 @@ pub fn update_npc_dialog_scroll_thumb(
     thumb.top = Val::Px(travel * fraction);
 }
 
+/// The places a teleporter leads to, and what that costs if it costs anything
+/// [F OpenVSRO, e404152d5: `CIF_NPCTalk::ShowTeleportList`].
+fn destinations(links: &[TeleportLink], tables: &Tables) -> Vec<(String, DialogAction, bool)> {
+    let line = |link: &TeleportLink| {
+        let place = tables.teleport.info(link.destination).map_or_else(
+            || format!("Teleporter {}", link.destination),
+            |info| {
+                let name = tables.text_names.name(&info.name_key);
+                name.unwrap_or(&info.codename).to_owned()
+            },
+        );
+        let (key, fallback) = if link.fee > 0 {
+            ("UIIT_CTL_TELEPORT_RESULT", "Teleport to [%s]area. [%d]Gold")
+        } else {
+            ("UIIT_CTL_TELEPORT_FREE_RESULT", "Teleport to [%s]area.")
+        };
+        let sentence = tables.ui_strings.get_or(key, fallback);
+        let label = format_template(sentence, &[&place, &link.fee.to_string()]);
+        (label, DialogAction::Teleport(link.destination), true)
+    };
+    links.iter().map(line).collect()
+}
+
 /// The key of what the NPC says.
 fn said(menu: &TalkMenu) -> &str {
     match menu {
@@ -564,7 +596,6 @@ fn on_dialog_line(
     ids: Query<&NetworkId>,
     mut state: ResMut<NpcDialogState>,
     mut store: MessageWriter<OpenStore>,
-    mut teleport: MessageWriter<OpenTeleport>,
     mut storage: MessageWriter<OpenStorage>,
     mut guild_storage: MessageWriter<OpenGuildStorage>,
 ) {
@@ -585,7 +616,19 @@ fn on_dialog_line(
             store.write(OpenStore { npc });
         }
         DialogAction::Option(TalkOption::Teleport) => {
-            teleport.write(OpenTeleport { npc });
+            if let NpcDialogState::Open { page, .. } = &mut *state {
+                *page = DialogPage::Teleport;
+            }
+        }
+        DialogAction::Teleport(destination) => {
+            if let Ok(id) = ids.get(npc) {
+                out.send(TeleportRequest {
+                    npc_unique_id: id.0,
+                    kind: 2,
+                    destination_id: Some(destination),
+                    extra: None,
+                });
+            }
         }
         DialogAction::Option(TalkOption::Storage) => {
             storage.write(OpenStorage { npc });
@@ -669,7 +712,11 @@ pub fn cleanup_npc_dialog(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::textdata::teleport::TeleportTable;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+    use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::textdata::ClientTeleport;
 
     /// Both frames now come from the data: the shell is `GDR_NPCWINDOW`'s
     /// `386x451` and the nested conversation frame is `GDR_NW_NPCTALK`'s
@@ -740,7 +787,6 @@ mod test {
         let (connection, _peer) = SilkroadConnection::loopback();
         let mut app = App::new();
         app.add_message::<OpenStore>()
-            .add_message::<OpenTeleport>()
             .add_message::<OpenStorage>()
             .add_message::<OpenGuildStorage>();
         let world = app.world_mut();
@@ -766,5 +812,62 @@ mod test {
         }
         let connection = world.get::<SilkroadConnection>(agent).unwrap();
         assert_eq!(connection.queued(), [(0x30D4_u16, vec![2_u8])]);
+    }
+
+    /// The places are lines of the window the NPC talks in, and one of them asks the
+    /// server for the way there.
+    #[test]
+    fn a_teleporter_lists_where_it_leads() {
+        fn lines(app: &mut App) -> (Vec<Entity>, Vec<String>) {
+            let world = app.world_mut();
+            let mut boxes = world.query_filtered::<&Children, With<NpcSpeechScroll>>();
+            let mut texts = world.query_filtered::<&Text, With<DialogLine>>();
+            let children = boxes.single(world).expect("one window").iter();
+            let lines =
+                children.filter_map(|line| Some((line, texts.get(world, line).ok()?.0.clone())));
+            lines.unzip()
+        }
+        let teleporter = |id, name, owner| {
+            format!("1\t{id}\t{name}\t{owner}\tSN_ZONE\t25000\t0\t0\t0\t0\t0\t0\t1\n")
+        };
+        let teleporters = [
+            teleporter(1, "GATE_CH", 2094),
+            teleporter(3, "GATE_WC", 2095),
+            teleporter(8, "GATE_TD", 2197),
+        ];
+        let link = |to, fee| format!("1\t1\t{to}\t{fee}\t0\t0\t0\t2{}\n", "\t0".repeat(15));
+        let links = [link(3, 5000), link(8, 0)].concat();
+        let table = TeleportTable::parse(&teleporters.concat(), &links, "").expect("rows");
+
+        let mut app = hud_app();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let world = app.world_mut();
+        world.resource_mut::<Tables>().teleport = ClientTeleport::from_table(table);
+        let agent = world.spawn((connection, AgentConnection)).id();
+        let npc = world.spawn((NetworkId(7), CharacterRef(2094))).id();
+        world.insert_resource(SelectedEntity(Some(npc)));
+        world.insert_resource(NpcDialogState::Open {
+            npc,
+            page: DialogPage::Options,
+            talks: false,
+        });
+        app.update();
+        let (options, texts) = lines(&mut app);
+        assert_eq!(texts, ["1. Select teleport area", "2. End conversation."]);
+
+        app.world_mut().trigger(Activate { entity: options[0] });
+        app.update();
+        let (places, texts) = lines(&mut app);
+        let expected = [
+            "1. Teleport to [GATE_WC]area. [5000]Gold",
+            "2. Teleport to [GATE_TD]area.",
+            "3. End conversation.",
+        ];
+        assert_eq!(texts, expected);
+
+        app.world_mut().trigger(Activate { entity: places[1] });
+        let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+        let there = (0x705A_u16, vec![7_u8, 0, 0, 0, 2, 8, 0, 0, 0]);
+        assert!(connection.queued().contains(&there));
     }
 }
