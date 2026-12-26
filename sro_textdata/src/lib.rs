@@ -10,6 +10,7 @@ extern crate self as sro_textdata;
 
 pub mod actionwnddata;
 pub mod characterdata;
+pub mod climate;
 pub mod collectionbook;
 pub mod decode;
 pub mod drops;

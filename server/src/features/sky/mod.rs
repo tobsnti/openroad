@@ -1,0 +1,99 @@
+//! What a client shows of the sky over its character: the weather (0x3809) and
+//! the time of day (0x3027).
+//!
+//! Idea: a climate has one weather, which changes by itself ([`climate`]), and a
+//! client is told whenever the weather over its character is not what it was
+//! told last. That is when the character comes into the game, when it walks into
+//! another climate and when the weather changes. The original also repeats it in
+//! every region a character walks into [F OpenVSRO, e404152d5]. Without the
+//! user's `refclimate.tsv` there is no weather, and the clients' sky is clear.
+
+mod climate;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+
+use packets::agent::ingame::{CelestialUpdate, WeatherUpdate};
+use packets::Packet;
+
+use crate::clock::game_time;
+use crate::registrar::Registrar;
+use crate::tick::{fires, Stage, STEPS_PER_SECOND};
+use crate::world::World;
+use climate::Climate;
+
+/// How often the climates change [F OpenVSRO, e404152d5], and how often the
+/// characters are looked at.
+const CHANGES: u64 = 10 * STEPS_PER_SECOND;
+const LOOKS: u64 = STEPS_PER_SECOND;
+
+/// How often a client is told the time, which it counts on by itself. A captured
+/// one was told every 23:52 min [V capture, peer vSRO].
+const TIMES: u64 = 24 * 60 * STEPS_PER_SECOND;
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Weather>();
+    r.on_start(begin);
+    r.timer(Stage::World, pass);
+    r.on_leave(|world, uid| {
+        world.state_mut::<Weather>().told.remove(&uid);
+    });
+}
+
+#[derive(Default)]
+struct Weather {
+    /// By the climates' ids.
+    climates: BTreeMap<u32, Climate>,
+    /// What the client of each character was told last, by its uid.
+    told: BTreeMap<u32, WeatherUpdate>,
+    /// Its own, so that no draw of the others changes with the weather.
+    chance: fastrand::Rng,
+}
+
+fn begin(world: &mut World) {
+    let mut chance = world.chance().clone();
+    let now = world.steps();
+    let rows = world.refdata().climates().iter();
+    let climates = rows.map(|row| (row.id, Climate::new(*row, now, &mut chance)));
+    let climates = climates.collect();
+    let weather = world.state_mut::<Weather>();
+    (weather.climates, weather.chance) = (climates, chance);
+}
+
+fn pass(world: &mut World) {
+    let now = world.steps();
+    if fires(now, CHANGES) {
+        let Weather {
+            climates, chance, ..
+        } = world.state_mut();
+        for climate in climates.values_mut() {
+            climate.pass(now, chance);
+        }
+    }
+    if fires(now, LOOKS) {
+        tell(world);
+    }
+    if fires(now, TIMES) {
+        let (day, hour, minute) = game_time(now);
+        let time = CelestialUpdate { day, hour, minute };
+        let everybody: Vec<_> = world.players().map(|(_, player)| player.session).collect();
+        world.broadcast(&everybody, Packet::CelestialUpdate(time));
+    }
+}
+
+/// Whoever is under another weather than its client knows is told.
+fn tell(world: &mut World) {
+    let Weather { climates, told, .. } = world.state();
+    let news = world.players().filter_map(|(uid, player)| {
+        let region = player.character.position.region;
+        let climate = climates.get(&world.refdata().climate_of(region)?)?;
+        let over = climate.weather();
+        (told.get(&uid) != Some(&over)).then_some((uid, player.session, over))
+    });
+    let news: Vec<_> = news.collect();
+    for (uid, session, over) in news {
+        world.send(session, Packet::WeatherUpdate(over));
+        world.state_mut::<Weather>().told.insert(uid, over);
+    }
+}
