@@ -548,12 +548,16 @@ a line in the log, a refused one too: `gm: account 1 (level 2) as 17: GoTown: 1 
 | 3 ToTown | 2 | takes a character to its own return point |
 | 4 WorldStatus | 2 | counts the characters, the monsters and NPCs, and the items on the ground |
 | 5 Stat | 2 | tells the level, STR, INT, HP and MP of a character |
+| 6 LoadMonster | 2 | calls up to 250 monsters to the game master, of the rarity asked for |
+| 7 MakeItem | 5 | lays an item at its feet: equipment up to +12, of anything else at most a stack |
 | 8 MoveToUser | 1 | takes the game master to a character |
+| 12 Zoe | 5 | calls monsters and kills them, with their loot and EXP |
 | 13 Ban | 2 | ends the connection of a character; its account may come back at once |
 | 14 Invisible | 1 | makes the game master invisible, or visible again |
 | 15 Invincible | 1 | makes the game master invincible, or vulnerable again |
 | 16 PosTo | 1 | takes the game master to a place in a region of `refregion.txt` |
 | 17 RecallUser | 2 | takes a character to the game master or to a place |
+| 20 MobKill | 2 | kills a monster, for the game master or for nobody |
 
 - An account whose level is too low is told 0x1403, and so is every account for a number that is
   no command. For a command that this server does not carry out it is 5.

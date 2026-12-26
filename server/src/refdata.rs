@@ -887,6 +887,16 @@ impl RefData {
         self.monsters.get(&ref_id).copied()
     }
 
+    /// The monster model `ref_id` with `rarity` in place of its row's.
+    pub(crate) fn monster_as(&self, ref_id: u32, rarity: u8) -> Option<MonsterRef> {
+        let resists = self.monster(ref_id)?.resists;
+        let ordinary = ordinary(self.row(ref_id)?)?;
+        Some(MonsterRef {
+            resists,
+            ..ordinary.of_rarity(rarity)
+        })
+    }
+
     /// The mount `ref_id` (characterdata type ids 1/2/3/1): a horse or what is
     /// ridden like one. `None` for any other model and for a row without HP.
     pub fn mount(&self, ref_id: u32) -> Option<MonsterRef> {
@@ -947,7 +957,12 @@ impl RefData {
 
 /// What the server takes of `row`, a monster's or a mount's.
 fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
-    let ordinary = MonsterRef {
+    Some(ordinary(row)?.of_rarity(row.rarity()))
+}
+
+/// [`figure`] without what the row's rarity makes of it.
+fn ordinary(row: &CharacterDataRow) -> Option<MonsterRef> {
+    Some(MonsterRef {
         max_hp: row.max_hp()?,
         rarity: 0,
         level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
@@ -968,8 +983,7 @@ fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
         hit: row.hit_ratio() as f32,
         critical: i32::try_from(row.critical_ratio()).unwrap_or(0),
         resists: RefObjChar::default(),
-    };
-    Some(ordinary.of_rarity(row.rarity()))
+    })
 }
 
 /// The basic attack of each weapon type (TypeID4; bare hands are type 1,

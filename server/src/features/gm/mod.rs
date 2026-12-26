@@ -11,6 +11,7 @@ pub(crate) mod api;
 mod body;
 mod level;
 mod look;
+mod monsters;
 mod places;
 mod tables;
 #[cfg(test)]
@@ -22,6 +23,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use crate::features::combat::api::slay;
 use crate::features::travel::api::start_teleport;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{AccountId, Position};
@@ -76,18 +78,44 @@ fn request(world: &mut World, session: SessionId, command: GmCommand) -> Result<
 }
 
 fn carry_out(world: &mut World, uid: u32, command: GmCommand) -> Outcome {
+    // These fail with their own number, for the original has no other for them.
+    let own = command.code();
     match command {
         GmCommand::FindUser { name } => look::find(world, &name),
         GmCommand::GoTown => places::home(world, uid),
         GmCommand::ToTown { name } => places::home(world, named(world, &name)?.0),
         GmCommand::WorldStatus => Ok(look::count(world)),
         GmCommand::Stat { name } => look::values(world, &name),
+        GmCommand::LoadMonster {
+            ref_id,
+            count,
+            rarity,
+        } => {
+            let called = monsters::call(world, uid, (ref_id, rarity), count);
+            called.map(|_| Done::default()).ok_or(own)
+        }
+        GmCommand::MakeItem { ref_id, value } => {
+            let made = monsters::make(world, uid, ref_id, value);
+            made.map(|()| Done::default()).ok_or(own)
+        }
         GmCommand::MoveToUser { name } => places::join(world, uid, &name),
+        GmCommand::Zoe { ref_id, count } => {
+            let called = monsters::call(world, uid, (ref_id, 0), count).ok_or(own)?;
+            for monster in called {
+                slay(world, Some(uid), monster);
+            }
+            Ok(Done::default())
+        }
         GmCommand::Ban { name } => look::cut_off(world, &name),
         GmCommand::Invisible => body::toggle(world, uid, BODY_STATE_GM_INVISIBLE),
         GmCommand::Invincible => body::toggle(world, uid, BODY_STATE_GM_INVINCIBLE),
         GmCommand::PosTo { to } => places::go(world, uid, to),
         GmCommand::RecallUser { name, to } => places::fetch(world, uid, &name, to),
+        GmCommand::MobKill { unique_id, silent } => {
+            let by = (silent == 0).then_some(uid);
+            let slain = slay(world, by, unique_id);
+            slain.then(Done::default).ok_or(own)
+        }
         _ => Err(gm_error::NO_COMMAND),
     }
 }

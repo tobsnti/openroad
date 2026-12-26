@@ -922,3 +922,20 @@ pub(super) fn lost(world: &mut World, by: u32, uid: u32, damage: u32, source: u1
     world.broadcast(&observers, Packet::EntityStateUpdate(dead));
     world.killed(by, uid);
 }
+
+/// Monster `uid` dies at once. With `by` it is of a hit of that character with
+/// the damage of the monster's full HP, so the kill is its own besides whoever
+/// hurt it before. Without, nobody gains by it. Whether it was there and alive.
+pub(crate) fn slay(world: &mut World, by: Option<u32>, uid: u32) -> bool {
+    let monster = world.monster_mut(uid);
+    let Some(monster) = monster.filter(|monster| monster.hp > 0) else {
+        return false;
+    };
+    monster.hp = 0;
+    if by.is_none() {
+        monster.hurt_by.clear();
+    }
+    let damage = monster.data.max_hp;
+    lost(world, by.unwrap_or(0), uid, damage, BARS_SOURCE_DAMAGE);
+    true
+}
