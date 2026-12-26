@@ -12,6 +12,7 @@
 //! [`Companion`]: crate::companion::Companion
 //! [`Mount`]: crate::mount::Mount
 
+mod follow;
 mod pets;
 mod riding;
 mod scroll;
@@ -19,12 +20,31 @@ mod tables;
 #[cfg(test)]
 mod tests;
 
-use crate::registrar::Registrar;
+use packets::agent::pet::PetActionRequest;
+
+use crate::registrar::{Phases, Registrar};
+use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
+    follow::register(r);
     pets::register(r);
     riding::register(r);
     scroll::register(r);
+    r.handle(command, Phases::GAME);
+}
+
+/// 0x70C5: a character has its horse or its pet do something. There is no answer,
+/// also not for one that is not its own [F OpenVSRO, 3fd41c714].
+fn command(world: &mut World, session: SessionId, request: PetActionRequest) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
+    match request {
+        PetActionRequest::Movement { .. } | PetActionRequest::Turn { .. } => {
+            riding::ride(world, uid, request);
+        }
+        PetActionRequest::Follow { pet_unique_id } => follow::call_back(world, uid, pet_unique_id),
+        _ => return Err(Reason::NotHandled),
+    }
+    Ok(())
 }
 
 /// The code of the first of `refusals` that applies.

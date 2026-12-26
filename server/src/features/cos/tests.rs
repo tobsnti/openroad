@@ -1,3 +1,4 @@
+mod follow;
 mod pets;
 
 use std::collections::BTreeSet;
