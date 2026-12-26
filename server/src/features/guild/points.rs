@@ -1,6 +1,8 @@
 //! The guild's points, which it pays for levels with. A member gives it skill
-//! points for them (0x7258). The checks, their order and their codes are the
-//! original's [F OpenVSRO, 3fd41c714].
+//! points for them (0x7258), and what a member earns comes on top. The checks,
+//! their order and their codes are the original's [F OpenVSRO, 3fd41c714].
+
+use std::collections::HashMap;
 
 use packets::agent::guild::{
     GuildChange, GuildDonateAck, GuildDonateRequest, GuildMemberChange, GuildUpdate,
@@ -16,8 +18,19 @@ use crate::world::{Reason, SessionId, World};
 /// A guild has fewer points than this, and so has a member given.
 const TOO_MANY: u32 = i32::MAX as u32;
 
+/// The guild has what a member earned as soon as it is this much.
+const ENOUGH: u32 = 10;
+
+/// What members earned and their guilds do not have yet, by unique id. It is
+/// not stored.
+#[derive(Default)]
+struct Gathered(HashMap<u32, u32>);
+
 pub(super) fn register(r: &mut Registrar) {
+    r.state::<Gathered>();
     r.handle(donate, Phases::GAME);
+    r.on_earn(earned);
+    r.on_leave(leaves);
 }
 
 /// 0x7258, wherever the character is.
@@ -51,6 +64,30 @@ fn give(world: &mut World, uid: u32, amount: u32) -> Result<(), u16> {
     };
     world.send(session, Packet::CharacterPointsUpdate(sp));
     Ok(())
+}
+
+/// The character `uid` earned `points` skill points. It keeps them, and its
+/// guild gets as many.
+fn earned(world: &mut World, uid: u32, points: u32) {
+    if guild_of(world, uid).is_none() {
+        return;
+    }
+    let gathered = world.state_mut::<Gathered>().0.entry(uid).or_default();
+    *gathered += points;
+    if *gathered >= ENOUGH {
+        let points = std::mem::take(gathered);
+        // A guild that has too many gets none, and nobody is told.
+        let _ = add(world, uid, points);
+    }
+}
+
+/// A character leaves the world, and its guild has the rest of what it earned.
+/// The rest of a dead one is lost.
+fn leaves(world: &mut World, uid: u32) {
+    let rest = world.state_mut::<Gathered>().0.remove(&uid).unwrap_or(0);
+    if rest > 0 && player(world, uid).character.hp > 0 {
+        let _ = add(world, uid, rest);
+    }
 }
 
 /// The guild of the character `uid` has `amount` points more. What a member has

@@ -3,7 +3,8 @@
 use packets::agent::guild::{GuildDonateRequest, GuildPromoteRequest};
 
 use super::*;
-use crate::features::testing::enter;
+use crate::features::progress::api::gain;
+use crate::features::testing::{arrive, depart, enter};
 
 /// 0x7258 from `session`: `amount` of its skill points are for the guild.
 fn give(world: &mut World, session: SessionId, amount: u32) {
@@ -62,6 +63,34 @@ fn a_gift_that_does_not_go_costs_nothing() {
         u32::MAX
     );
     assert_eq!(roster::guild(&world, 1).points, 0);
+}
+
+/// The character `uid` earns `points` skill points in a fight.
+fn fight(world: &mut World, uid: u32, points: u32) {
+    gain(world, uid, uid, 0, 400 * points).unwrap();
+}
+
+/// Kiro keeps all it earns. The guild has ten of it at once, the rest when Kiro
+/// leaves the world, and nothing of a rest it was dead with.
+#[test]
+fn what_a_member_earns_its_guild_has_too() {
+    let (mut world, [(hero, _), (kiro, kiro_uid), (_, rin_uid)], _) = two();
+    fight(&mut world, rin_uid, 10);
+    fight(&mut world, kiro_uid, 9);
+    assert_eq!(told(&mut world, hero), []);
+    fight(&mut world, kiro_uid, 1);
+    assert_eq!(told(&mut world, hero), points(2, 10));
+    fight(&mut world, kiro_uid, 3);
+    assert_eq!(world.player(kiro_uid).unwrap().character.skill_points, 13);
+    depart(&mut world, kiro_uid);
+    assert_eq!(told(&mut world, hero), points(2, 13));
+
+    let kiro_uid = arrive(&mut world, kiro);
+    told(&mut world, hero);
+    fight(&mut world, kiro_uid, 3);
+    world.player_mut(kiro_uid).unwrap().character.hp = 0;
+    world.disconnect(kiro);
+    assert_eq!(told(&mut world, hero), [there(2, false)]);
 }
 
 /// The second level costs 3,000,000 gold and 5,400 points, and there is one more

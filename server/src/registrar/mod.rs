@@ -59,6 +59,7 @@ pub struct Registrar {
     heals: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<Hook>,
+    earns: Vec<fn(&mut World, u32, u32)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
@@ -359,6 +360,13 @@ impl Registrar {
         self.deaths.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that earned skill points
+    /// with its SP-EXP, and how many. It has them, and its client was told. Those
+    /// a quest gives as they are do not count.
+    pub fn on_earn(&mut self, hook: fn(&mut World, uid: u32, points: u32)) {
+        self.earns.push(hook);
+    }
+
     /// What falls from a monster besides its loot: `drops` gives it for the
     /// `monster` that the last hit of the character `killer` killed, each item
     /// with the unique id of the character it is kept for. The quests do so;
@@ -614,6 +622,14 @@ impl World {
     pub(crate) fn died(&mut self, uid: u32) {
         for hook in &self.registrar().deaths {
             hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` earned `points` skill points
+    /// ([`Registrar::on_earn`]).
+    pub(crate) fn earned(&mut self, uid: u32, points: u32) {
+        for hook in &self.registrar().earns {
+            hook(self, uid, points);
         }
     }
 
