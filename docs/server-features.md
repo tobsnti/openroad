@@ -276,10 +276,13 @@ A character need not be in the game to be found by its name: `World::character_n
 `id` until it is erased. The lobby goes by it, so that no name is given twice
 (`server/src/features/lobby/creation.rs`).
 
-## When a monster is hurt or killed, or a character dies
+## When a monster comes up, is hurt or killed, or a character dies
 
 A module that has something to do then registers a function.
 
+- `on_appear`: it gets the unique id of the monster. Whoever sees it was shown it. Who brings one up
+  calls `world.appeared(uid)`. That is how everyone hears of a unique monster
+  (`server/src/features/monster/unique.rs`).
 - `on_kill`: it gets the unique ids of the character whose hit killed it and of the monster.
   The monster is still in the world, and its `hurt_by` says who took how much of its HP. That
   is how EXP is given (`server/src/features/progress/kill.rs`), how the monster drops its loot

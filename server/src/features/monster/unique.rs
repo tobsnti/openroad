@@ -6,10 +6,15 @@ use packets::Packet;
 
 use crate::features::combat::api as combat;
 use crate::monster::Monster;
+use crate::registrar::Registrar;
 use crate::world::{SessionId, World};
 
+pub(super) fn register(r: &mut Registrar) {
+    r.on_appear(appeared);
+}
+
 /// Monster `uid` came up.
-pub(super) fn appeared(world: &mut World, uid: u32) {
+fn appeared(world: &mut World, uid: u32) {
     if let Some(monster) = unique(world, uid) {
         let ref_id = monster.ref_id;
         tell(world, NoticeUpdate::UniqueAppeared { ref_id });
