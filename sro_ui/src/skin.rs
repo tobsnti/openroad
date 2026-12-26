@@ -1,0 +1,246 @@
+//! A button's image per state (KONZEPT/06 §6.2.3 "Knopfzustaende").
+//!
+//! Idea: the data names only a button's base image; its other states lie
+//! next to it by name ending (`com_button.ddj`, `com_button_focus.ddj`,
+//! `com_button_press.ddj`, `com_button_disable.ddj`). There is no `_hover`
+//! art: hover shows `_focus`. A state whose image is not loaded (the file
+//! is missing, as `_disable` is for about 200 buttons) shows the base image.
+
+use bevy::asset::HandleTemplate;
+use bevy::log::warn_once;
+use bevy::picking::hover::Hovered;
+use bevy::prelude::*;
+use bevy::ui::{InteractionDisabled, Pressed};
+
+/// Image handles for the four visual states of an image button.
+///
+/// `disable` may be left unset (`Handle::default()`) for call sites whose art
+/// has no `_disable` frame: [`update_image_button_visuals`] then falls back
+/// to `normal` and says so once in the log, rather than silently.
+#[derive(Component, Default, Clone, FromTemplate)]
+pub struct ImageButtonStyle {
+    #[template(HandleTemplate<Image>)]
+    pub normal: Handle<Image>,
+    #[template(HandleTemplate<Image>)]
+    pub hover: Handle<Image>,
+    #[template(HandleTemplate<Image>)]
+    pub press: Handle<Image>,
+    #[template(HandleTemplate<Image>)]
+    pub disable: Handle<Image>,
+}
+
+/// The name endings of a button's states, next to its base image.
+pub const BUTTON_STATES: [&str; 3] = ["_focus", "_press", "_disable"];
+
+impl ImageButtonStyle {
+    /// The states of the button whose base image is `path` (`….ddj`), already
+    /// loading as `normal`; `None` for a path that is no `.ddj`.
+    pub fn from_base(
+        asset_server: &AssetServer,
+        path: &str,
+        normal: Handle<Image>,
+    ) -> Option<Self> {
+        let stem = path.strip_suffix(".ddj")?;
+        let [hover, press, disable] =
+            BUTTON_STATES.map(|state| asset_server.load(format!("{stem}{state}.ddj")));
+        Some(Self {
+            normal,
+            hover,
+            press,
+            disable,
+        })
+    }
+}
+
+pub fn update_image_button_visuals(
+    images: Res<Assets<Image>>,
+    mut query: Query<(
+        &Hovered,
+        Has<Pressed>,
+        Has<InteractionDisabled>,
+        &ImageButtonStyle,
+        &mut ImageNode,
+    )>,
+) {
+    for (hovered, pressed, disabled, style, mut image) in query.iter_mut() {
+        let mut target = match (disabled, pressed, hovered.get()) {
+            (true, _, _) => disabled_art(style),
+            (_, true, _) => &style.press,
+            (_, _, true) => &style.hover,
+            _ => &style.normal,
+        };
+        if !images.contains(target) {
+            target = &style.normal;
+        }
+        if image.image != *target {
+            image.image = target.clone();
+        }
+    }
+}
+
+/// The `disable` slot, or `normal` when the call site has no `_disable` art.
+/// The fallback is legitimate (not every button in the archive ships a
+/// disabled frame), but it is reported once so an unset slot on art that
+/// *does* have one cannot hide as "looks normal".
+fn disabled_art(style: &ImageButtonStyle) -> &Handle<Image> {
+    if style.disable == Handle::default() {
+        warn_once!(
+            "ui_v2: disabled button has no `disable` art, falling back to `normal` ({:?})",
+            style.normal.path()
+        );
+        &style.normal
+    } else {
+        &style.disable
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Drive the real system in an `App`: the disabled arm used to resolve to
+    /// `normal`, which is exactly the defect (#640) — a button that cannot be
+    /// pressed looked like one that can.
+    fn app_with_button(loaded: &[&str], state: impl Bundle) -> (App, Entity, ImageButtonStyle) {
+        let mut app = App::new();
+        // TaskPoolPlugin BEFORE AssetPlugin: `asset_server.load()` touches the
+        // IoTaskPool, so the order decides green/red, not the test itself.
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        // `Image` alone: `ImagePlugin` would drag in the whole render stack.
+        .init_asset::<Image>()
+        .add_systems(Update, update_image_button_visuals);
+        let assets = app.world().resource::<AssetServer>().clone();
+        let normal: Handle<Image> = assets.load("x/b.ddj");
+        let style = ImageButtonStyle::from_base(&assets, "x/b.ddj", normal.clone()).unwrap();
+        // what has loaded, in place of a loader
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        for handle in [&style.normal, &style.hover, &style.press, &style.disable] {
+            let path = handle.path().unwrap().to_string();
+            if loaded.contains(&path.as_str()) {
+                images.insert(handle, Image::default()).unwrap();
+            }
+        }
+        let entity = app
+            .world_mut()
+            .spawn((
+                state,
+                style.clone(),
+                ImageNode {
+                    image: normal,
+                    ..Default::default()
+                },
+            ))
+            .id();
+        app.update();
+        (app, entity, style)
+    }
+
+    fn shown(app: &App, entity: Entity) -> Handle<Image> {
+        app.world().get::<ImageNode>(entity).unwrap().image.clone()
+    }
+
+    #[test]
+    fn the_states_lie_next_to_the_base_image() {
+        let paths = |style: &ImageButtonStyle| {
+            [&style.hover, &style.press, &style.disable].map(|h| h.path().unwrap().to_string())
+        };
+        let (_, _, style) = app_with_button(&[], Hovered::default());
+        assert_eq!(
+            paths(&style),
+            ["x/b_focus.ddj", "x/b_press.ddj", "x/b_disable.ddj"]
+        );
+    }
+
+    #[test]
+    fn a_disabled_button_shows_the_disable_art() {
+        let all = [
+            "x/b.ddj",
+            "x/b_focus.ddj",
+            "x/b_press.ddj",
+            "x/b_disable.ddj",
+        ];
+        let (app, entity, style) = app_with_button(&all, (Hovered(true), InteractionDisabled));
+        assert_eq!(shown(&app, entity), style.disable);
+        let (app, entity, style) = app_with_button(&all, (Hovered(true), Pressed));
+        assert_eq!(shown(&app, entity), style.press);
+        let (app, entity, style) = app_with_button(&all, Hovered(true));
+        assert_eq!(shown(&app, entity), style.hover);
+    }
+
+    /// 218 buttons of the data have no `_disable` image: disabled, they show
+    /// their base image instead of nothing.
+    #[test]
+    fn a_state_without_its_image_shows_the_base_image() {
+        let (app, entity, style) = app_with_button(
+            &["x/b.ddj", "x/b_focus.ddj"],
+            (Hovered(true), InteractionDisabled),
+        );
+        assert_eq!(shown(&app, entity), style.normal);
+    }
+
+    #[test]
+    fn a_disabled_button_without_disable_art_falls_back_to_normal() {
+        let (mut app, entity, mut style) = app_with_button(&["x/b.ddj"], Hovered::default());
+        style.disable = Handle::default();
+        app.world_mut()
+            .entity_mut(entity)
+            .insert((style.clone(), InteractionDisabled));
+        app.update();
+        assert_eq!(shown(&app, entity), style.normal);
+    }
+
+    /// KONZEPT/06 §6.2.3 "Knopfzustaende", Daten-Lauf: how many of each
+    /// `CIFButton`'s 4 images (base + [`BUTTON_STATES`]) are in Media.
+    /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p sro_ui skin -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
+    fn every_button_counts_its_state_images() {
+        use std::collections::BTreeMap;
+        use std::path::{Path, PathBuf};
+
+        use sro_layout::preprocess::Defines;
+        use sro_layout::resinfo::DEFINE_FILE;
+        use sro_layout::tree::{read_resinfo, Art, LayoutNode};
+        use sro_textdata::decode_textdata;
+
+        fn buttons(nodes: &[LayoutNode], media: &Path, out: &mut BTreeMap<usize, usize>) {
+            for node in nodes {
+                if let (Art::Image(path), "CIFButton") = (&node.art, node.class.as_str()) {
+                    let path = crate::layout::media_path(path);
+                    let path = path.strip_prefix("media://").unwrap();
+                    if let Some(stem) = path.strip_suffix(".ddj") {
+                        let images = [""]
+                            .iter()
+                            .chain(&BUTTON_STATES)
+                            .filter(|state| media.join(format!("{stem}{state}.ddj")).exists())
+                            .count();
+                        let base = media.join(path).exists();
+                        *out.entry(if base { images } else { 0 }).or_default() += 1;
+                    }
+                }
+                buttons(&node.children, media, out);
+            }
+        }
+        let media = PathBuf::from(std::env::var("SRO_MEDIA_DIR").expect("SRO_MEDIA_DIR"));
+        let defines = Defines::parse(&decode_textdata(
+            &std::fs::read(media.join(DEFINE_FILE)).unwrap(),
+        ));
+        let mut counts = BTreeMap::new();
+        for entry in std::fs::read_dir(media.join("resinfo")).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if let Ok(doc) = read_resinfo(&name, &std::fs::read(&path).unwrap(), &defines) {
+                for window in &doc.windows {
+                    buttons(&window.root, &media, &mut counts);
+                }
+            }
+        }
+        // images in Media -> buttons; 0 = the base image is missing
+        println!("buttons by state images: {counts:?}");
+        let counts: Vec<_> = counts.into_iter().collect();
+        assert_eq!(counts, [(0, 4), (2, 2), (3, 208), (4, 286)]);
+    }
+}

@@ -1,9 +1,6 @@
 use bevy::input_focus::tab_navigation::TabNavigationPlugin;
-use bevy::log::warn_once;
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::EditableText;
-use bevy::ui::{InteractionDisabled, Pressed};
 use bevy::ui_widgets::Activate;
 
 use crate::assets::textdata::effectsound::SoundAddress;
@@ -11,7 +8,7 @@ use crate::assets::FontAssets;
 use crate::plugins::audio_events;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
-use style::{ButtonSound, ImageButtonStyle, PasswordEcho};
+use style::{ButtonSound, PasswordEcho};
 
 pub mod choice_confirm;
 pub mod focus_ring;
@@ -30,7 +27,7 @@ impl Plugin for UiV2Plugin {
             .add_systems(
                 Update,
                 (
-                    update_image_button_visuals,
+                    sro_ui::skin::update_image_button_visuals,
                     focus_ring::update_focus_ring,
                     update_password_echo,
                     // The dialog needs the loaded font/string tables, and
@@ -49,44 +46,6 @@ impl Plugin for UiV2Plugin {
             // pregame and HUD alike — instead of a marker per call site.
             // See `play_button_click_sound`.
             .add_observer(play_button_click_sound);
-    }
-}
-
-fn update_image_button_visuals(
-    mut query: Query<(
-        &Hovered,
-        Has<Pressed>,
-        Has<InteractionDisabled>,
-        &ImageButtonStyle,
-        &mut ImageNode,
-    )>,
-) {
-    for (hovered, pressed, disabled, style, mut image) in query.iter_mut() {
-        let target = match (disabled, pressed, hovered.get()) {
-            (true, _, _) => disabled_art(style),
-            (_, true, _) => &style.press,
-            (_, _, true) => &style.hover,
-            _ => &style.normal,
-        };
-        if image.image != *target {
-            image.image = target.clone();
-        }
-    }
-}
-
-/// The `disable` slot, or `normal` when the call site has no `_disable` art.
-/// The fallback is legitimate (not every button in the archive ships a
-/// disabled frame), but it is reported once so an unset slot on art that
-/// *does* have one cannot hide as "looks normal".
-fn disabled_art(style: &ImageButtonStyle) -> &Handle<Image> {
-    if style.disable == Handle::default() {
-        warn_once!(
-            "ui_v2: disabled button has no `disable` art, falling back to `normal` ({:?})",
-            style.normal.path()
-        );
-        &style.normal
-    } else {
-        &style.disable
     }
 }
 
@@ -181,68 +140,10 @@ fn update_password_echo(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ui::InteractionDisabled;
+
     use super::*;
     use crate::plugins::textdata::ClientEffectSounds;
-
-    /// Drive the real system in an `App`: the disabled arm used to resolve to
-    /// `normal`, which is exactly the defect (#640) — a button that cannot be
-    /// pressed looked like one that can.
-    fn app_with_button(disable: Option<&str>) -> (App, Entity, Handle<Image>, Handle<Image>) {
-        let mut app = App::new();
-        // TaskPoolPlugin BEFORE AssetPlugin: `asset_server.load()` touches the
-        // IoTaskPool, so the order decides green/red, not the test itself.
-        app.add_plugins((
-            bevy::app::TaskPoolPlugin::default(),
-            bevy::asset::AssetPlugin::default(),
-        ))
-        // `AssetPlugin` installs the asset *server*, not any asset *type*:
-        // `Image` is registered by `ImagePlugin`, which drags in the whole
-        // render stack. So register just the one type this test loads, or
-        // `assets.load::<Image>` panics "asset type has not been initialized".
-        .init_asset::<Image>()
-        .add_systems(Update, update_image_button_visuals);
-        let assets = app.world().resource::<AssetServer>().clone();
-        let normal: Handle<Image> = assets.load("normal.png");
-        let disable_handle: Handle<Image> = match disable {
-            Some(path) => assets.load(path.to_string()),
-            None => Handle::default(),
-        };
-        let style = ImageButtonStyle {
-            normal: normal.clone(),
-            hover: assets.load("hover.png"),
-            press: assets.load("press.png"),
-            disable: disable_handle.clone(),
-        };
-        let entity = app
-            .world_mut()
-            .spawn((
-                Hovered::default(),
-                style,
-                ImageNode {
-                    image: normal.clone(),
-                    ..Default::default()
-                },
-                InteractionDisabled,
-            ))
-            .id();
-        (app, entity, normal, disable_handle)
-    }
-
-    #[test]
-    fn a_disabled_button_shows_the_disable_art() {
-        let (mut app, entity, _normal, disable) = app_with_button(Some("disable.png"));
-        app.update();
-        let image = app.world().entity(entity).get::<ImageNode>().unwrap();
-        assert_eq!(image.image, disable);
-    }
-
-    #[test]
-    fn a_disabled_button_without_disable_art_falls_back_to_normal() {
-        let (mut app, entity, normal, _) = app_with_button(None);
-        app.update();
-        let image = app.world().entity(entity).get::<ImageNode>().unwrap();
-        assert_eq!(image.image, normal);
-    }
 
     /// The click sound, driven through bevy's real button widget rather than
     /// by triggering `Activate` by hand — the question these tests answer is
