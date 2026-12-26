@@ -33,6 +33,7 @@ impl Plugin for CommunityPlugin {
                 OnExit(SceneState::GameWorld),
                 (
                     ui::cleanup_community_window,
+                    guild::forget_guild,
                     mailbox::cleanup_letters,
                     notice_write::cleanup_guild_notice_write,
                 ),

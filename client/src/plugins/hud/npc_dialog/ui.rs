@@ -250,17 +250,11 @@ pub fn sync_dialog_window(
         // live in the same text box (shared class with the chat viewers).
         // The name lives in the shell's title band. Scrolls, with the matched
         // GDR_NPCTALK_SCROLL gutter to its right.
-        let (box_x, box_y, box_w, box_h) = TALKBOX;
         let content_node = Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(box_x * s),
-            top: Val::Px(box_y * s),
-            width: Val::Px(box_w * s),
-            height: Val::Px(box_h * s),
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(6.0 * s),
             overflow: Overflow::scroll_y(),
-            ..default()
+            ..game_window::abs_node(TALKBOX, s)
         };
         window
             .spawn((NpcSpeechScroll, Hovered::default(), content_node))

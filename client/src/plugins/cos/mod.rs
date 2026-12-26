@@ -62,8 +62,7 @@ pub fn interacts_as_character(kind: &RemoteEntity, is_cos: bool) -> bool {
 
 /// The summoner's character name, drawn under the COS's own name on its
 /// nameplate. A component rather than a field on [`CosEntity`], matching how
-/// `GuildTag` and `StallOwner` — the other two nameplate sub-lines — are
-/// carried.
+/// `GuildTag` and `StallOwner`, the other lines of a nameplate, are carried.
 #[derive(Component, Debug, Clone)]
 pub struct CosOwner(pub String);
 

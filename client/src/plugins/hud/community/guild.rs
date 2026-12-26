@@ -973,6 +973,11 @@ pub fn spawn_guild_page(
     }
 }
 
+/// Forget the character's guild when leaving the world.
+pub fn forget_guild(mut roster: ResMut<GuildRoster>) {
+    *roster = GuildRoster::default();
+}
+
 /// Push `GuildRoster`'s members onto the six visible rows.
 ///
 /// No scrolling: the `CIFScrollManager` row pool is the shared widget of #56

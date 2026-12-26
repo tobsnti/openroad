@@ -16,16 +16,19 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::guild::{
-    GuildCreateRequest, GuildCreatedData, GuildData, GuildDataBegin, GuildDataBody, GuildDataEnd,
-    GuildDisbandAck, GuildDisbandRequest, GuildInviteAck, GuildKickAck, GuildKickRequest,
-    GuildLeaveAck, GuildLeaveRequest, GuildMember, GuildNoticeEditRequest, GuildPermissions,
+    EntityGuild, EntityGuildRemove, GuildCreateRequest, GuildCreatedData, GuildData,
+    GuildDataBegin, GuildDataBody, GuildDataEnd, GuildDisbandAck, GuildDisbandRequest,
+    GuildInviteAck, GuildKickAck, GuildKickRequest, GuildLeaveAck, GuildLeaveRequest, GuildMember,
+    GuildNoticeEditRequest, GuildPermissions,
 };
 use packets::agent::ingame::GuildInviteRequest;
+use packets::agent::spawn_reader::GuildTag;
 
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, Shown};
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
+use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::textdata::Tables;
 
 /// The local player's guild, as the server last pushed it.
@@ -56,6 +59,15 @@ impl GuildRoster {
     /// The permission bits the server gave this member.
     pub fn permissions_for(&self, name: &str) -> Option<GuildPermissions> {
         self.member(name).map(GuildMember::permissions)
+    }
+
+    /// What stands over the head of the member of this name.
+    pub fn tag(&self, name: &str) -> Option<GuildTag> {
+        let nickname = self.member(name)?.nickname.clone();
+        Some(GuildTag {
+            name: self.data.as_ref()?.name.clone(),
+            granted_nick: nickname,
+        })
     }
 }
 
@@ -270,6 +282,29 @@ pub fn on_guild_command_acks(
     }
 }
 
+/// 0x30FF and 0x3100 — what stands over the head of a player in sight. The own
+/// character's comes from the [`GuildRoster`].
+pub fn on_entity_guild(
+    mut left: MessageReader<EntityGuildRemove>,
+    mut joined: MessageReader<EntityGuild>,
+    entities: Res<NetworkEntities>,
+    mut commands: Commands,
+) {
+    for player in left.read() {
+        if let Some(entity) = entities.get(player.entity_id) {
+            commands.entity(entity).try_remove::<GuildTag>();
+        }
+    }
+    for player in joined.read() {
+        if let Some(entity) = entities.get(player.entity_id) {
+            commands.entity(entity).try_insert(GuildTag {
+                name: player.name.clone(),
+                granted_nick: player.nickname.clone(),
+            });
+        }
+    }
+}
+
 /// The guild record consumer. Registered next to [`crate::plugins::net::party`]
 /// because it is wire-state, not a window.
 pub struct GuildPlugin;
@@ -288,6 +323,7 @@ impl Plugin for GuildPlugin {
                     on_guild_created,
                     send_guild_actions,
                     on_guild_command_acks,
+                    on_entity_guild,
                 ),
             )
             .add_message::<GuildAction>()
@@ -301,7 +337,9 @@ mod tests {
     use super::*;
     use crate::net::out::sent_by;
     use bytes::Bytes;
-    use packets::agent::guild::{GuildMember, GUILD_CLASS_MEMBER};
+    use packets::agent::guild::GUILD_CLASS_MEMBER;
+
+    use crate::plugins::net::entities::NetworkId;
 
     fn member(name: &str, permissions: u32) -> GuildMember {
         GuildMember {
@@ -339,7 +377,8 @@ mod tests {
 
     fn app() -> App {
         let mut app = App::new();
-        app.add_plugins(GuildPlugin);
+        app.add_plugins(GuildPlugin)
+            .init_resource::<NetworkEntities>();
         app.add_message::<GuildDataBegin>()
             .add_message::<GuildDataBody>()
             .add_message::<GuildDataEnd>()
@@ -349,8 +388,36 @@ mod tests {
             .add_message::<GuildDisbandAck>()
             .add_message::<GuildLeaveAck>()
             .add_message::<GuildInviteAck>()
-            .add_message::<GuildKickAck>();
+            .add_message::<GuildKickAck>()
+            .add_message::<EntityGuild>()
+            .add_message::<EntityGuildRemove>();
         app
+    }
+
+    #[test]
+    fn a_player_in_sight_joins_and_leaves_a_guild() {
+        let mut app = app();
+        let player = app.world_mut().spawn(NetworkId(7)).id();
+        app.world_mut().write_message(EntityGuild {
+            entity_id: 7,
+            guild_id: 42,
+            name: "Wanderers".into(),
+            nickname: "Smith".into(),
+            crest: 0,
+            union_id: 0,
+            union_crest: 0,
+            fortress_position: 0,
+            at_peace: 0,
+        });
+        app.update();
+        let tag = app.world().get::<GuildTag>(player);
+        let shown = tag.map(|tag| (tag.name.as_str(), tag.granted_nick.as_str()));
+        assert_eq!(shown, Some(("Wanderers", "Smith")));
+
+        app.world_mut()
+            .write_message(EntityGuildRemove { entity_id: 7 });
+        app.update();
+        assert_eq!(app.world().get::<GuildTag>(player), None);
     }
 
     /// The intent-to-opcode mapping, pinned by the encoded bytes rather than by

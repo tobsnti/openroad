@@ -727,6 +727,8 @@ nameplates:
   colors:
     local_player: "FFFFFFFF"    # your own character
     player: "FFB2D9FF"          # other players
+    own_guild: "FFFEAD2E"       # the guild over a member of yours
+    guild: "FF66B9FF"           # any other guild
     npc: "FFB2D9FF"
     monster: "FFFFFFFF"
     unique_monster: "FFFF8C1A"  # unique / world-boss monsters
