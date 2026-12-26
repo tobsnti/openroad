@@ -30,10 +30,7 @@ pub(super) fn whom(world: &World, uid: u32, buff: &Buff, target: u32) -> Vec<(u3
         around.sort_by(|a, b| far(a).total_cmp(&far(b)));
         around
     };
-    let left = |of: &u32| {
-        let (max_hp, _) = maxima(character(*of), &world.boosts(*of));
-        character(*of).hp as f32 / max_hp as f32
-    };
+    let left = |of: &u32| hp_left(world, *of);
     let first = match area.shape {
         Shape::Chain if buff.targeted => target,
         Shape::Chain => {
@@ -55,4 +52,11 @@ pub(super) fn whom(world: &World, uid: u32, buff: &Buff, target: u32) -> Vec<(u3
         whom.push((other, share));
     }
     whom
+}
+
+/// What part of its HP the character `uid` has left.
+pub(super) fn hp_left(world: &World, uid: u32) -> f32 {
+    let c = &world.player(uid).expect("it is in the game").character;
+    let (max_hp, _) = maxima(c, &world.boosts(uid));
+    c.hp as f32 / max_hp as f32
 }

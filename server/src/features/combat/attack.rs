@@ -712,7 +712,7 @@ fn reached(
     imbue: Option<Imbue>,
 ) -> Vec<(u32, u32, bool)> {
     let mut reached: Vec<_> = target.into_iter().map(|uid| (uid, 100, false)).collect();
-    let jump = imbue.and_then(|imbue| refdata::area(world.refdata().skill(imbue.skill)?));
+    let jump = imbue.and_then(|imbue| refdata::area(world.refdata().skill(imbue.skill)?, 1));
     for (area, jumped) in [(skill.area, false), (jump, true)] {
         let alone = reached.len() == 1;
         let Some(area) = area.filter(|area| alone || area.shape != Shape::Chain) else {
