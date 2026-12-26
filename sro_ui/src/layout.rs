@@ -47,7 +47,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
-use sro_layout::tree::{self, LayoutNode};
+use sro_layout::tree::{self, CtlKey, LayoutNode};
 
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, text_px};
@@ -130,6 +130,8 @@ pub fn control_by_id(section: &Section, id: i32) -> Option<&Element> {
 #[derive(Debug, Default)]
 pub struct LayoutEntities {
     pub by_name: HashMap<String, Entity>,
+    /// Unique within a window, also for `.2dt`, whose `ID`s repeat.
+    pub by_key: HashMap<CtlKey, Entity>,
     pub by_id: HashMap<i32, Entity>,
     /// The `Text` child of each control that has one, by control `ID` — what
     /// a window writes its live values into.
@@ -281,6 +283,7 @@ pub fn spawn_controls<'a>(
         let node = LayoutNode::from_element(element);
         let (entity, text) = spawn_node(commands, asset_server, strings, font, &node, parent, s);
         out.by_name.insert(element.name.clone(), entity);
+        out.by_key.insert(node.key, entity);
         if let Some(Value::Integer(id)) = element.entries.get("ID") {
             out.by_id.insert(*id, entity);
             if let Some(text) = text {
