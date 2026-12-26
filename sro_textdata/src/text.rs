@@ -33,9 +33,13 @@ pub struct TextRow {
 
 impl TextRow {
     /// The key and its English text, both trimmed, for a live row that has
-    /// both.
+    /// both. Quotes around the text are the table's; those inside it stay
+    /// doubled [F OpenVSRO, e404152d5].
     pub fn entry(&self) -> Option<(&str, &str)> {
         let (key, text) = (self.key.trim(), self.english.trim());
+        let text = text
+            .strip_prefix('"')
+            .map_or(text, |quoted| quoted.strip_suffix('"').unwrap_or(quoted));
         (self.live && !key.is_empty() && !text.is_empty()).then_some((key, text))
     }
 }
