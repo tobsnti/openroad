@@ -6,7 +6,8 @@
 //! 0x7074 packet (or the local simulation offline) by
 //! `skills::cast::dispatch_casts`. An item slot emits a [`UseItemRequest`];
 //! [`dispatch_item_use`] resolves it against the live inventory + itemdata and
-//! sends the 0x704C ItemUseRequest. Fire-and-forget either way: the server's
+//! sends the 0x704C ItemUseRequest. An action slot orders what the action window
+//! does as well ([`ActionOrder`]). Fire-and-forget either way: the server's
 //! ack (0xB074.. for skills, 0xB04C for items) is logged/handled elsewhere,
 //! never used to gate UI state. What it does start is the wait before the next
 //! potion of the same kind ([`Wait`]).
@@ -14,6 +15,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::prelude::{BadStatus, ItemUseRequest, ItemUseResponse};
@@ -25,6 +27,7 @@ use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::action::ActionOrder;
 use crate::plugins::hud::skill_window::model::SkillTreeRace;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
@@ -62,28 +65,35 @@ pub struct UseItemRequest {
     pub target_slot: Option<u8>,
 }
 
-/// Fire a quickslot action: skills emit a [`CastRequest`], items a
-/// [`UseItemRequest`] — both fire-and-forget intents resolved by their
-/// dispatch systems.
-pub fn activate_slot(
-    action: SlotAction,
-    selected: &SelectedEntity,
-    casts: &mut MessageWriter<CastRequest>,
-    item_uses: &mut MessageWriter<UseItemRequest>,
-) {
-    match action {
-        SlotAction::Skill { ref_id } => {
-            casts.write(CastRequest {
-                skill_id: ref_id,
-                target: selected.0,
-            });
-        }
-        SlotAction::Item { ref_id } => {
-            item_uses.write(UseItemRequest {
-                ref_id,
-                slot: None,
-                target_slot: None,
-            });
+/// Does what lies on a quickslot, each by the plugin it belongs to: a skill goes
+/// at the selected entity, an item is used, an action carried out.
+#[derive(SystemParam)]
+pub struct SlotUse<'w> {
+    selected: Res<'w, SelectedEntity>,
+    casts: MessageWriter<'w, CastRequest>,
+    item_uses: MessageWriter<'w, UseItemRequest>,
+    actions: MessageWriter<'w, ActionOrder>,
+}
+
+impl SlotUse<'_> {
+    pub fn activate(&mut self, action: SlotAction) {
+        match action {
+            SlotAction::Skill { ref_id } => {
+                self.casts.write(CastRequest {
+                    skill_id: ref_id,
+                    target: self.selected.0,
+                });
+            }
+            SlotAction::Item { ref_id } => {
+                self.item_uses.write(UseItemRequest {
+                    ref_id,
+                    slot: None,
+                    target_slot: None,
+                });
+            }
+            SlotAction::Action { command } => {
+                self.actions.write(ActionOrder(command));
+            }
         }
     }
 }

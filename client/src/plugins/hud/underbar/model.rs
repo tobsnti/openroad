@@ -11,13 +11,17 @@ use packets::agent::prelude::{CharacterPointsUpdate, ClientSettingsSave, Receive
 
 use super::kept::{Kept, MARK};
 use crate::net::out::NetOut;
+use crate::plugins::hud::action::{
+    ACTION_COMMAND_AUTO_ATTACK, ACTION_COMMAND_AUTO_GET, ACTION_COMMAND_EXCHANGE,
+    ACTION_COMMAND_PARTY_MATCHING,
+};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientLevelData, ClientSkillData, Tables};
+use crate::plugins::textdata::{ClientLevelData, Tables};
 
 /// Number of quickslot pages and visible slots per page. Vanilla has 4 pages:
 /// `ifunderbar.txt`'s `TMPQS_1..40` occupy exactly 10 distinct rects
@@ -43,8 +47,16 @@ pub const SLOTS_PER_PAGE: u8 = 10;
 /// What a quickslot triggers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SlotAction {
-    Skill { ref_id: u32 },
-    Item { ref_id: u32 },
+    Skill {
+        ref_id: u32,
+    },
+    Item {
+        ref_id: u32,
+    },
+    /// What a slot of the action window does, by its command id.
+    Action {
+        command: u32,
+    },
 }
 
 /// The quickslot bar: 4 pages x 10 slots plus the special leftmost "M" slot.
@@ -195,11 +207,10 @@ pub fn seed_quickslots_from_character_info(
     mut kept: ResMut<Kept>,
     mut seeded: Local<bool>,
 ) {
-    let skill_data = &tables.skill_data;
     if !added.is_empty() {
         *seeded = false;
     }
-    if *seeded || !skill_data.is_loaded() {
+    if *seeded || !tables.skill_data.is_loaded() {
         return;
     }
     let Ok((player, info)) = players.single() else {
@@ -209,7 +220,7 @@ pub fn seed_quickslots_from_character_info(
     match &info.extras {
         Some(extras) if extras.settings_mark == MARK => {
             let (of_server, actions) =
-                Kept::hotkeys(player, &extras.hotkeys, &info.inventory, skill_data);
+                Kept::hotkeys(player, &extras.hotkeys, &info.inventory, &tables);
             *kept = of_server;
             quickslots.special = actions[0];
             quickslots.slots.copy_from_slice(&actions[1..]);
@@ -217,12 +228,12 @@ pub fn seed_quickslots_from_character_info(
         Some(_) => {
             out.send(ClientSettingsSave::Reset { mark: MARK });
             *kept = Kept::nothing(player);
-            quickslots.slots = known_skills(info, skill_data);
+            quickslots.slots = first_bar();
         }
         // Without the end of the record nobody knows what the server has.
         None => {
             *kept = Kept::default();
-            quickslots.slots = known_skills(info, skill_data);
+            quickslots.slots = first_bar();
         }
     }
     *seeded = true;
@@ -232,22 +243,18 @@ pub fn seed_quickslots_from_character_info(
     );
 }
 
-/// The bar of a character the server has none of: the active skills it knows on
-/// the first page. The original puts four actions there, which a slot here cannot
-/// hold yet.
-fn known_skills(
-    info: &CharacterInfo,
-    skill_data: &ClientSkillData,
-) -> [Option<SlotAction>; (PAGES * SLOTS_PER_PAGE) as usize] {
-    let castable = |id: u32| {
-        let row = skill_data.get(&(id as i32));
-        row.is_some_and(|row| row.is_castable() && row.icon_path().is_some())
-    };
-    let known = info.skills.iter().filter(|skill| skill.enabled == 1);
-    let known = known.map(|skill| skill.id).filter(|id| castable(*id));
+/// The bar of a character the server has none of, as the original lays it out:
+/// attack, pick up, exchange and party matching [F OpenVSRO, e404152d5].
+fn first_bar() -> [Option<SlotAction>; (PAGES * SLOTS_PER_PAGE) as usize] {
     let mut slots = [None; (PAGES * SLOTS_PER_PAGE) as usize];
-    for (slot, ref_id) in slots[..SLOTS_PER_PAGE as usize].iter_mut().zip(known) {
-        *slot = Some(SlotAction::Skill { ref_id });
+    let commands = [
+        ACTION_COMMAND_AUTO_ATTACK,
+        ACTION_COMMAND_AUTO_GET,
+        ACTION_COMMAND_EXCHANGE,
+        ACTION_COMMAND_PARTY_MATCHING,
+    ];
+    for (slot, command) in slots.iter_mut().zip(commands) {
+        *slot = Some(SlotAction::Action { command });
     }
     slots
 }

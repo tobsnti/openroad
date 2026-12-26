@@ -16,10 +16,9 @@
 //! not already underneath while the body folds down.
 //!
 //! Only the state lives here: the three ids, the phase, and the toggle as a
-//! total function of it. The two seams it is built for already exist on their
-//! own side — the action window's command 1000 and the key map's
-//! `KeySitStand` (3014) both raise [`SitStandToggle`], which `hud::action`
-//! sends as `CharacterActionRequest::sit_stand()` — and the driver that turns
+//! total function of it. What asks for it — the action window's command 1000,
+//! which the key map's `KeySitStand` (3014) orders as well — is `hud::action`,
+//! which sends `CharacterActionRequest::sit_stand()`; the driver that turns
 //! a phase into a played clip belongs in `plugins::player`, next to
 //! `advance_knockdowns`, which is this tree's existing multi-phase chain
 //! (fall -> prone -> get up, driven by `AnimationPlayer::all_finished()` over
@@ -48,16 +47,6 @@ pub enum SitPhase {
     /// `STAND_UP` is playing once; the component is removed when it ends.
     StandingUp,
 }
-
-/// "Toggle sit/stand" — the original's `UIIT_CTL_TOG_SIT_STAND`.
-///
-/// A message rather than a keypress read here on purpose: the action window
-/// already owns the wire side of command 1000
-/// (`hud::action` sends `CharacterActionRequest::sit_stand()`), and the key
-/// binding `KeySitStand` (3014) lives in the settings key map. Both are owned
-/// by other files; this is the seam they raise.
-#[derive(Message)]
-pub struct SitStandToggle;
 
 /// What a toggle does, given the phase the body is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

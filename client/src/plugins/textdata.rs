@@ -439,6 +439,16 @@ impl ClientRareEffects {
 pub struct ClientActionCommands(Option<ActionWndData>);
 
 impl ClientActionCommands {
+    #[cfg(test)]
+    pub(crate) fn from_table(table: ActionWndData) -> Self {
+        Self(Some(table))
+    }
+
+    /// The live command with this id.
+    pub fn get(&self, command_id: u32) -> Option<&ActionCommand> {
+        self.0.as_ref().and_then(|table| table.get(command_id))
+    }
+
     /// The live command in `index` of `group`, or `None` for an unassigned slot.
     pub fn slot(&self, group: u8, index: u8) -> Option<&ActionCommand> {
         self.0.as_ref().and_then(|table| table.slot(group, index))

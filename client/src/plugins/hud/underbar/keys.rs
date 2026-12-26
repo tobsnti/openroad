@@ -7,16 +7,14 @@
 
 use bevy::prelude::*;
 
-use super::cast::{self, UseItemRequest};
+use super::cast::SlotUse;
 use super::model::{QuickSlots, PAGES, SLOTS_PER_PAGE};
 use crate::plugins::camera::mouse_camera_roles;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::store::ui::QuantityModal;
 use crate::plugins::settings::keymap::KEY_MOUSE_QUICK_SLOT;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::skills::cast::CastRequest;
 
 /// Number keys 1-0 arm + activate the matching column of the visible page. With
 /// Ctrl held they select a member of the party instead (`hud::quick_party`).
@@ -25,10 +23,8 @@ pub fn handle_slot_keys(
     chat: Res<ChatState>,
     store_modal: Res<QuantityModal>,
     mut quickslots: ResMut<QuickSlots>,
-    selected: Res<SelectedEntity>,
     time: Res<Time>,
-    mut casts: MessageWriter<CastRequest>,
-    mut item_uses: MessageWriter<UseItemRequest>,
+    mut slot_use: SlotUse,
 ) {
     // typing digits into the store's amount modal must not fire quickslots
     if chat.input_open || store_modal.prompt.is_some() {
@@ -62,7 +58,7 @@ pub fn handle_slot_keys(
             quickslots.arm(index, time.elapsed_secs_f64());
         }
         if let Some(action) = action {
-            cast::activate_slot(action, &selected, &mut casts, &mut item_uses);
+            slot_use.activate(action);
         }
     }
 }
@@ -102,14 +98,9 @@ pub fn mouse_slot_button(
 }
 
 /// Use what lies in the slot left of the bar.
-pub fn use_mouse_slot(
-    quickslots: Res<QuickSlots>,
-    selected: Res<SelectedEntity>,
-    mut casts: MessageWriter<CastRequest>,
-    mut item_uses: MessageWriter<UseItemRequest>,
-) {
+pub fn use_mouse_slot(quickslots: Res<QuickSlots>, mut slot_use: SlotUse) {
     if let Some(action) = quickslots.special {
-        cast::activate_slot(action, &selected, &mut casts, &mut item_uses);
+        slot_use.activate(action);
     }
 }
 
@@ -120,6 +111,9 @@ mod tests {
 
     use super::*;
     use crate::plugins::config::input::MouseScheme;
+    use crate::plugins::hud::action::ACTION_COMMAND_ALCHEMY;
+    use crate::plugins::hud::alchemy::model::AlchemyState;
+    use crate::plugins::hud::underbar::cast::UseItemRequest;
     use crate::plugins::hud::underbar::model::SlotAction;
     use crate::plugins::hud::window_smoke::{hud_app, key};
 
@@ -175,5 +169,16 @@ mod tests {
             assert_eq!(clicked(button), [99]);
             assert!(clicked(other).is_empty());
         }
+    }
+    #[test]
+    fn an_action_on_a_slot_is_carried_out() {
+        let mut app = hud_app();
+        let mut slots = app.world_mut().resource_mut::<QuickSlots>();
+        slots.slots[1] = Some(SlotAction::Action {
+            command: ACTION_COMMAND_ALCHEMY,
+        });
+        key(&mut app, KeyCode::Digit2, ButtonState::Pressed);
+        key(&mut app, KeyCode::Digit2, ButtonState::Released);
+        assert!(app.world().resource::<AlchemyState>().open);
     }
 }
