@@ -13,7 +13,6 @@
 
 use std::collections::BTreeMap;
 
-use bytes::Bytes;
 use packets::agent::character_data::ActiveBuff;
 use packets::agent::ingame::{ActionKind, BuffAdd, BuffRemove, ObjectActionUpdate, SkillEnd};
 use packets::Packet;
@@ -38,6 +37,7 @@ pub(crate) fn register(r: &mut Registrar) {
             let shown = |b: &Active| ActiveBuff {
                 ref_skill_id: b.buff.cast.skill,
                 buff_instance_id: b.instance,
+                holder: holder(&b.buff, b.of),
             };
             state.buffs = running(world, uid).iter().map(shown).collect();
         }
@@ -185,26 +185,22 @@ pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32, on
 /// `buff` of the character `by` runs on `uid` from here, or heals it, with `share`
 /// percent of its fixed HP and MP, if `uid` has a place for it. What goes on from the
 /// instance `aura` of `by` heals nobody by itself ([`spread`]). Who knows `uid` is told
-/// of the buff of the next instance (0xB0BD, with nothing behind it but for an aura: 1
-/// on its caster, 2 on the others; not of a chain [F OpenVSRO, e404152d5]) and then of
-/// the end of the one it takes the place of (0xB072 0 to 2 ms after the 0xB0BD of an
-/// imbue, 12 of 12) [V capture, peer vSRO].
+/// of the buff of the next instance (0xB0BD with its [`holder`]; not of a chain
+/// [F OpenVSRO, e404152d5]) and then of the end of the one it takes the place of (0xB072
+/// 0 to 2 ms after the 0xB0BD of an imbue, 12 of 12) [V capture, peer vSRO].
 fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura: Option<u32>) {
     let Ok(replaced) = place(running(world, uid), buff) else {
         return;
     };
     let observers = world.observers(uid);
+    let of = aura.map(|instance| (by, instance));
     let runs = buff.dura_ms.is_some();
     let instance = if runs { world.next_action() } else { 0 };
     let added = BuffAdd {
         unique_id: uid,
         ref_skill_id: buff.cast.skill,
         buff_instance_id: instance,
-        skill_fields: match (buff.aura, aura) {
-            (false, _) => Bytes::new(),
-            (true, None) => Bytes::from_static(&[1]),
-            (true, Some(_)) => Bytes::from_static(&[2]),
-        },
+        skill_fields: holder(buff, of).into_iter().collect(),
     };
     if buff.area.is_none_or(|area| area.shape != Shape::Chain) {
         world.broadcast(&observers, Packet::BuffAdd(added));
@@ -224,7 +220,7 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura:
             instance,
             since: world.steps(),
             gives: gives.filter(|_| !buff.aura),
-            of: aura.map(|instance| (by, instance)),
+            of,
         };
         let running = world.state_mut::<Running>();
         running.0.entry(uid).or_default().push(active);
@@ -234,8 +230,8 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura:
         // when the old one is gone, tells of both.
         Some(old) => {
             // An aura that gives way ends for all, or two would take turns.
-            let of = running(world, uid).iter().find(|b| b.instance == old);
-            if let Some((by, aura)) = of.and_then(|b| b.of) {
+            let gone = running(world, uid).iter().find(|b| b.instance == old);
+            if let Some((by, aura)) = gone.and_then(|b| b.of) {
                 end(world, by, |b| b.instance == aura);
             }
             end(world, uid, |b| b.instance == old);
@@ -245,6 +241,12 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura:
     if let (Some(heal), Some(gives)) = (heal, gives) {
         restore(world, by, &heal, uid, gives);
     }
+}
+
+/// What tells of an aura whether it runs on its caster (1) or is `of` another (2), behind
+/// its 0xB0BD and in what shows who carries it [F OpenVSRO, e404152d5].
+fn holder(buff: &Buff, of: Option<(u32, u32)>) -> Option<u8> {
+    buff.aura.then_some(if of.is_none() { 1 } else { 2 })
 }
 
 /// The HP and MP that `heal` of the character `by` gives, `share` percent of what is

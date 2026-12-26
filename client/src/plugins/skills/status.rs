@@ -977,6 +977,7 @@ mod tests {
         let casts = [(5, 100), (6, 101)].map(|(ref_skill_id, buff_instance_id)| ActiveBuff {
             ref_skill_id,
             buff_instance_id,
+            holder: None,
         });
         let holder = (ActiveBuffs::default(), RemoteBuffs(casts.to_vec()));
         let holder = app.world_mut().spawn(holder).id();
@@ -1017,6 +1018,7 @@ mod tests {
         let buff = ActiveBuff {
             ref_skill_id: 5,
             buff_instance_id: CAPTURED_INSTANCE,
+            holder: None,
         };
         let holder = app.world_mut().spawn(RemoteBuffs(vec![buff])).id();
         app.update();

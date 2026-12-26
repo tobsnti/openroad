@@ -50,6 +50,7 @@ use packets::agent::prelude::{
 use crate::assets::textdata::characterdata::CharacterData;
 use crate::assets::textdata::decode::decode_textdata;
 use crate::assets::textdata::itemdata::ItemData;
+use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::textdata::teleport::TeleportTable;
 use crate::net::{log_spawn_notes, read_single_spawn, GroupSpawnBuffer};
 use crate::plugins::textdata::TextdataResolver;
@@ -76,7 +77,9 @@ use crate::plugins::net::gateway::shard_list::{
 };
 use crate::plugins::net::gateway::systems::{init_gateway_service, poll_gateway_connection};
 use crate::plugins::net::plugin::{ArrivedOpcodes, NetworkCorePlugin, NetworkState};
-use crate::plugins::textdata::{ClientCharacterData, ClientItemData, ClientTeleport};
+use crate::plugins::textdata::{
+    ClientCharacterData, ClientItemData, ClientSkillData, ClientTeleport,
+};
 use packets::hexdump;
 use packets::region::{is_dungeon, sector, REGION_SIZE};
 
@@ -444,7 +447,7 @@ struct ActionDriver {
     pending_body: Option<Bytes>,
 }
 
-/// The user's own characterdata, itemdata and teleport tables, read straight
+/// The user's own characterdata, itemdata, skilldata and teleport tables, read straight
 /// out of their Media.pk2 when there is one (decision 0007): spawn records then
 /// resolve through the same [`TextdataResolver`] the game uses, so NPCs,
 /// players and every drop read as they do on screen. Without data the harness
@@ -456,6 +459,7 @@ struct Tables {
     characters: ClientCharacterData,
     items: ClientItemData,
     teleport: ClientTeleport,
+    skills: ClientSkillData,
 }
 
 impl GameData {
@@ -480,13 +484,14 @@ impl GameData {
                 char_data: &t.characters,
                 item_data: &t.items,
                 teleport: &t.teleport,
+                skill_data: &t.skills,
             }),
             None => SpawnResolver::Headless(HeadlessResolver),
         }
     }
 }
 
-/// The three tables as the asset loader assembles them: each master list names
+/// The four tables as the asset loader assembles them: each master list names
 /// its shards, and a missing file fails the whole read rather than leaving a
 /// table that silently misclassifies.
 fn read_tables() -> Result<(Tables, String), String> {
@@ -524,6 +529,14 @@ fn read_tables() -> Result<(Tables, String), String> {
                 .0,
         );
     }
+    let mut skills = SkillData(Default::default());
+    for shard in shards("skilldata.txt")? {
+        skills.0.extend(
+            SkillData::parse_shard(&text(&shard)?)
+                .map_err(|e| e.to_string())?
+                .0,
+        );
+    }
     let teleport = TeleportTable::parse(
         &text("teleportdata.txt")?,
         &text("teleportlink.txt")?,
@@ -531,10 +544,11 @@ fn read_tables() -> Result<(Tables, String), String> {
     )
     .map_err(|error| error.to_string())?;
     let report = format!(
-        "from {}: characterdata {} rows, itemdata {} rows, {} bytes of textdata",
+        "from {}: characterdata {} rows, itemdata {} rows, skilldata {} rows, {} bytes of textdata",
         path.display(),
         characters.0.len(),
         items.0.len(),
+        skills.0.len(),
         read.get()
     );
     Ok((
@@ -542,6 +556,7 @@ fn read_tables() -> Result<(Tables, String), String> {
             characters: ClientCharacterData::from_table(characters),
             items: ClientItemData::from_data(items),
             teleport: ClientTeleport::from_table(teleport),
+            skills: ClientSkillData::from_data(skills),
         },
         report,
     ))
@@ -564,6 +579,12 @@ impl RefResolver for SpawnResolver<'_> {
         match self {
             Self::Data(r) => r.item_is_equipment(ref_id),
             Self::Headless(r) => r.item_is_equipment(ref_id),
+        }
+    }
+    fn skill_is_aura(&self, skill_id: u32) -> bool {
+        match self {
+            Self::Data(r) => r.skill_is_aura(skill_id),
+            Self::Headless(r) => r.skill_is_aura(skill_id),
         }
     }
 }
@@ -594,6 +615,9 @@ impl RefResolver for HeadlessResolver {
         RefType::Character
     }
     fn item_is_equipment(&self, _ref_id: u32) -> bool {
+        false
+    }
+    fn skill_is_aura(&self, _skill_id: u32) -> bool {
         false
     }
 }
