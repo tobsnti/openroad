@@ -6,10 +6,10 @@ use packets::agent::ingame::{ActionCommand, ActionTarget, ObjectActionRequest};
 
 use super::{bars, encoded, instance_of, removals, told};
 use crate::boosts::{Boosts, Value};
-use crate::features::testing::fight::{arena, armed, learn_aid, MANGNYANG};
-use crate::features::testing::{character, frames, send, shard, steps, REGION};
+use crate::features::testing::fight::{armed, lair, learn_aid, MANGNYANG};
+use crate::features::testing::{character, frames, row, send, shard, steps, REGION};
 use crate::ground::Ground;
-use crate::store::Character;
+use crate::store::{Character, Item};
 use crate::values::maxima;
 use crate::world::{SessionId, World};
 
@@ -22,13 +22,32 @@ const GUARDS: [&str; 2] = [
     "8576 547 2 2 0 500 180000 0 164 dura 60000 defp 573 0 0 reqi 6 2",
 ];
 
-/// Hero, who learned [`HEAL`] and [`GUARDS`], and Second, `away` units east of
+/// The heals SKILL_EU_CLERIC_HEALA_TARGET_A_01 and
+/// SKILL_EU_CLERIC_RECOVERYA_TARGET_A_01, and the staff ITEM_EU_STAFF_01_A.
+const CLERIC: [&str; 2] = [
+    "11603 766 1 2 500 1166 1832 0 29 heal 73 0 0 0 mwhh 150 getv HLRU getv HLMD",
+    "11769 782 1 2 0 1166 5000 0 365 heal 821 0 0 0 mwhh 300 getv HLRU getv HLMD",
+];
+const STAFF: u32 = 11185;
+
+/// Hero, who learned [`HEAL`], [`GUARDS`] and [`CLERIC`], and Second, `away` units east of
 /// him, with a wall across the region `wall` units east of him, if any, and the
 /// Mangnyang: the world and the sessions and uids of the two.
 fn pair(away: f32, wall: Option<f32>) -> (World, [SessionId; 2], [u32; 2]) {
-    let mut refdata = arena(MANGNYANG);
+    let mut refdata = lair(MANGNYANG, "0");
     let guards = GUARDS.map(|guard| learn_aid(&mut refdata, guard, false));
-    let skills = [&[learn_aid(&mut refdata, HEAL, true)], &guards[..]].concat();
+    let heals = [HEAL, CLERIC[0], CLERIC[1]].map(|heal| learn_aid(&mut refdata, heal, true));
+    let skills = [&heals[..], &guards[..]].concat();
+    let kind = [(1, "11185"), (9, "3"), (10, "1"), (11, "6"), (12, "15")];
+    let attack = [
+        (94, "6"),
+        (100, "28"),
+        (101, "37"),
+        (102, "35"),
+        (103, "45"),
+    ];
+    let staff = row(160, &[kind, attack].concat());
+    refdata.add_items(&staff).unwrap();
     let wall = wall.map(|wall| [0.0, 1920.0].map(|z| Vec2::new(969.0 + wall, z)));
     let walls = wall.into_iter().map(Into::into).collect();
     refdata.ground = Ground::flat(REGION, 0.0, walls);
@@ -165,4 +184,57 @@ fn a_heal_wants_to_see_whom_it_is_for() {
     send(&mut world, a, cast(8575, second));
     steps(&mut world, 3);
     assert_eq!(world.boosts(second).on(Value::PhyDefense, 0.0), 541.0);
+}
+
+/// A Cleric's heal adds a part of the weapon: 150 % of the middle of its 28 and 35,
+/// at an INT balance of 1. The sword, which has no magical attack, adds nothing
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_clerics_heal_counts_the_weapon() {
+    for (staff, heals) in [(true, 73 + 47), (false, 73)] {
+        let (mut world, [a, _], [hero, second]) = pair(20.0, None);
+        let c = of(&mut world, hero);
+        c.intellect = 68;
+        if staff {
+            c.equipment = vec![Item::one(6, STAFF)];
+        }
+        of(&mut world, second).hp = 50;
+        send(&mut world, a, cast(11603, second));
+        steps(&mut world, 17);
+        assert_eq!(of(&mut world, second).hp, 50 + heals);
+    }
+}
+
+/// A heal without a casting time has no end (0xB071) [F OpenVSRO, e404152d5].
+#[test]
+fn a_heal_without_a_casting_time_has_no_end() {
+    let (mut world, [a, b], [hero, second]) = pair(20.0, None);
+    let c = of(&mut world, hero);
+    (c.intellect, c.mp) = (68, 365);
+    let full = maxima(of(&mut world, second), &Boosts::default()).0;
+    of(&mut world, second).hp = 1;
+    send(&mut world, a, cast(11769, second));
+    steps(&mut world, 4);
+    let instances = [instance_of(&frames(&mut world, a)), 0];
+    let [begun, _, added] = told(hero, 11769, 0x3002, instances, [second; 3]);
+    let healed = bars(second, 0x40, Some(full), None);
+    assert_eq!(frames(&mut world, b), encoded(&[begun, added, healed]));
+}
+
+/// The monster that hunts Second goes for the hero who heals them, for half of a
+/// Cleric's heal threatens it more than the hit before. It does not mind [`HEAL`]
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_clerics_heal_draws_the_monster() {
+    for (skill, struck) in [(11603, [true, false]), (149, [false, true])] {
+        let (mut world, [a, _], uids) = pair(20.0, None);
+        let monster = world.monsters().next().unwrap().0;
+        world.hurt(uids[1], monster, 10);
+        send(&mut world, a, cast(skill, uids[1]));
+        steps(&mut world, 32);
+        let before = uids.map(|uid| of(&mut world, uid).hp);
+        steps(&mut world, 150);
+        let after = uids.map(|uid| of(&mut world, uid).hp);
+        assert_eq!([0, 1].map(|n| after[n] < before[n]), struck, "{skill}");
+    }
 }

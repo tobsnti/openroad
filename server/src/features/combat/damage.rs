@@ -31,7 +31,7 @@ use packets::agent::ingame::{DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AV
 use crate::boosts::{Boosts, Imbue, Value};
 use crate::refdata::{AttackSkill, MonsterRef, RefData};
 use crate::store::Character;
-use crate::values;
+use crate::values::{self, int_balance};
 
 /// The original's draws are `rand()`, 0 to 32767.
 const RAND_MAX: u32 = 32767;
@@ -356,14 +356,6 @@ fn balance(strength: f32, max_level: u8) -> f32 {
     let past = f32::from(max_level) - 1.0;
     let due = (past * 7.0 + 56.0) * (6.0 / 7.0);
     ((strength + 16.0 + 2.0 * past) / due).clamp(0.0, 1.2)
-}
-
-/// The INT balance of a character with `intellect` whose highest level is
-/// `max_level`: INT over 4/5 of 40 plus 5 a level past the first, 1.2 at most
-/// [F OpenVSRO, e404152d5].
-fn int_balance(intellect: f32, max_level: u8) -> f32 {
-    let due = ((f32::from(max_level) - 1.0) * 5.0 + 40.0) * 0.8;
-    (intellect / due).clamp(0.0, 1.2)
 }
 
 #[cfg(test)]

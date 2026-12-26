@@ -196,6 +196,24 @@ pub(crate) fn tell(world: &mut World, uid: u32) {
     world.send(session, Packet::CharacterStatsUpdate(values));
 }
 
+/// The INT balance of a character with `intellect` whose highest level is
+/// `max_level`: INT over 4/5 of 40 plus 5 a level past the first, 1.2 at most
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn int_balance(intellect: f32, max_level: u8) -> f32 {
+    let due = ((f32::from(max_level) - 1.0) * 5.0 + 40.0) * 0.8;
+    (intellect / due).clamp(0.0, 1.2)
+}
+
+/// The HP that `percent` of the weapon of the character `uid` heals: of the
+/// middle of the magical attack it has without the INT of who holds it, times
+/// their INT balance. Bare hands heal nothing [F OpenVSRO, e404152d5].
+pub(crate) fn weapon_heal(world: &World, uid: u32, percent: u32) -> u32 {
+    let c = &world.player(uid).expect("a player").character;
+    let (least, most) = worn(&c.equipment, world.refdata()).mag_attack;
+    let balance = int_balance(f32::from(c.intellect), c.max_level);
+    ((least + most) / 2.0 * balance * percent as f32 / 100.0) as u32
+}
+
 /// Adds `hp` and `mp` to `uid`'s, up to its maxima, and tells whoever sees
 /// it what changed, as 0x3057 from `source`.
 pub(crate) fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {

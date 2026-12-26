@@ -259,8 +259,13 @@ pub struct Buff {
     pub reach: f32,
     /// `None` for a heal, which works once.
     pub dura_ms: Option<u32>,
-    /// The HP it gives.
+    /// The HP it gives, and the percent of its caster's weapon it gives with them
+    /// ([`crate::values::weapon_heal`], `'mwhh'`).
     pub heal: u32,
+    pub weapon_heal: u32,
+    /// Whether the monsters that hunt whom it heals mind (AI_SkillType `H`,
+    /// [`Registrar::on_heal`](crate::registrar::Registrar::on_heal)).
+    pub minded: bool,
     /// Whether no other of its group takes its place (`'cbuf'`).
     pub kept: bool,
     /// Basic_GroupID and Basic_Level (columns 2 and 7).
@@ -685,16 +690,18 @@ impl RefData {
     /// gear and what [`Boosts`] reads alone (508 rows, 334 of them skills of a
     /// character, of which 20 ask for a target), so that nobody pays for a buff
     /// that does less than its row says. Column 68 is 0 for a heal [F OpenVSRO,
-    /// e404152d5], of which it is one that gives HP and does nothing else (67 rows
-    /// of a character, of which 27 ask for a target).
+    /// e404152d5], of which it is one that gives HP and does nothing else (99 rows
+    /// of a character, of which 59 ask for a target). Those with `'getv'` (32) would
+    /// heal more and cost less MP by passive skills, which is not built.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
         let imbue = at_once && row.param("att").is_some();
         let read = |key| matches!(key, "dura" | "cbuf" | "reqi") || Boosts::reads(key);
+        let heals = |key| matches!(key, "heal" | "mwhh" | "getv");
         let (dura_ms, heal) = match (row.column_68(), row.param("heal")) {
             (3, _) if imbue || row.params().all(|(key, _)| read(key)) => (row.duration_ms()?, 0),
-            (0, Some(&[hp, 0, 0, 0])) if row.params().count() == 1 => (0, hp),
+            (0, Some(&[hp, 0, 0, 0])) if row.params().all(|(key, _)| heals(key)) => (0, hp),
             _ => return None,
         };
         let others = row.targets_ally() && !row.targets_enemy() && !row.targets_dead();
@@ -710,6 +717,8 @@ impl RefData {
             reach: row.action_range().unwrap_or(0.0),
             dura_ms: (heal == 0).then_some(dura_ms),
             heal: u32::try_from(heal).ok()?,
+            weapon_heal: u32::try_from(row.param_after("mwhh").unwrap_or(0)).ok()?,
+            minded: row.ai_type() == b'H',
             kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),
             level: row.basic_level(),
