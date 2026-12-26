@@ -1068,11 +1068,7 @@ pub struct SkillHeader<'w, 's> {
     level_up: Query<
         'w,
         's,
-        (
-            &'static mut MasteryPlusButton,
-            &'static mut ImageNode,
-            &'static mut Visibility,
-        ),
+        (&'static mut MasteryPlusButton, &'static mut Visibility),
         Without<SkillHeaderIcon>,
     >,
 }
@@ -1179,17 +1175,11 @@ pub fn refresh_skill_window(
             None => *visibility = Visibility::Hidden,
         }
     }
-    // offline rule: capped by character level; the practice box confirms
-    let can_raise = level < progress.level as u32;
-    for (mut button, mut image, mut visibility) in header.level_up.iter_mut() {
-        match selected_mastery {
+    let raised = selected_mastery.filter(|_| can_raise(level, &tables.level_data, &progress));
+    for (mut button, mut visibility) in header.level_up.iter_mut() {
+        match raised {
             Some(id) => {
                 button.mastery = id;
-                image.color = if can_raise {
-                    Color::WHITE
-                } else {
-                    Color::srgb(0.45, 0.45, 0.45)
-                };
                 *visibility = Visibility::Inherited;
             }
             None => *visibility = Visibility::Hidden,
@@ -1882,20 +1872,11 @@ fn on_skill_plus(
 fn on_mastery_plus(
     activate: On<Activate>,
     buttons: Query<&MasteryPlusButton>,
-    book: Res<SkillBook>,
-    progress: Res<PlayerProgress>,
     mut state: ResMut<SkillWindowState>,
 ) {
     let Ok(button) = buttons.get(activate.entity) else {
         return;
     };
-    if book.mastery_level(button.mastery) >= progress.level as u32 {
-        info!(
-            "skills: mastery {} capped by character level",
-            button.mastery
-        );
-        return;
-    }
     state.prompt = Some(PracticeAction::RaiseMastery {
         mastery: button.mastery,
     });
@@ -2827,6 +2808,13 @@ fn mastery_raise_cost(level_data: &ClientLevelData, level: u32) -> Option<u32> {
     level_data.mastery_sp_cost(u8::try_from(level).ok()?)
 }
 
+/// Whether the character's level and SP let it raise a mastery that is at `level`: only then is
+/// its button there [F OpenVSRO, e404152d5: `CIFSkillBoard::RefreshMasteryControls`].
+fn can_raise(level: u32, level_data: &ClientLevelData, progress: &PlayerProgress) -> bool {
+    let cost = mastery_raise_cost(level_data, level);
+    level < u32::from(progress.level) && cost.is_some_and(|cost| cost <= progress.skill_points)
+}
+
 /// Apply the pending practice: learn the rung / raise the mastery (SP
 /// checked and deducted here for masteries; `learn_next` does it for
 /// skills). Shared by the Confirm button and the Enter key. Online (an
@@ -3121,6 +3109,29 @@ mod test {
             let words = practised(action, 6);
             let of_level = words.iter().filter(|word| *word == "Lv").count();
             assert_eq!(of_level, levels, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn a_mastery_is_raised_up_to_the_level_and_the_sp_of_the_character() {
+        let levels = LevelData::parse("5\t2938\t2\r\n6\t5640\t4\r\n").unwrap();
+        let levels = ClientLevelData::from_data(levels);
+        for (at, level, skill_points, raised) in [
+            (5, 6, 2, true),
+            (5, 6, 1, false),
+            (5, 5, 2, false),
+            (0, 1, 0, true),
+        ] {
+            let progress = PlayerProgress {
+                level,
+                skill_points,
+                ..default()
+            };
+            let can = can_raise(at, &levels, &progress);
+            assert_eq!(
+                can, raised,
+                "from {at} at level {level} with {skill_points} SP"
+            );
         }
     }
 
