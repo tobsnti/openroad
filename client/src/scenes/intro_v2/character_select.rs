@@ -27,13 +27,14 @@ use crate::plugins::dynamic_resource_loader::{
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::map::terrain::Terrain;
+use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientItemData, ClientLevelData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 use crate::plugins::ui_v2::widgets::{image_button, label};
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::scenes::SceneState;
-use crate::util::mesh::needs_winding_reversal;
+use crate::util::mesh::mirrored;
 use crate::util::tweening_ext::keyframe_tween;
 
 use super::assets::IntroV2Assets;
@@ -414,10 +415,7 @@ pub fn on_char_selection_action_response(
             }
             for (i, char) in characters.characters.iter().enumerate() {
                 // Passive RE evidence (EP-RE #239): log every lobby char's
-                // server-sent scale byte + stats. Growing the scale corpus is
-                // what pins the still-UNKNOWN height/volume nibble packing
-                // (docs/net-char-select-0x7007.md); the hex byte matters, the
-                // decimal is for quick reading.
+                // server-sent scale byte + stats.
                 info!(
                     "lobby char '{}': ref {}, scale 0x{:02X} ({}), level {}, str {}, int {}, hp {}, mp {}",
                     char.name,
@@ -683,22 +681,6 @@ pub fn on_character_clicked(
             CAMERA_ZOOM_DURATION,
         )));
     commands.insert_resource(SelectedCharacterV2(root));
-}
-
-/// Body scale from the lobby's two-nibble byte.
-///
-/// IDEA. `LobbyCharacter::scale` packs Height in the low nibble and Volume in
-/// the high one, each `0..4` with `2` as the factory middle. There is no
-/// measured curve for the two steps, so this keeps the one thing the data does
-/// state — the middle is unscaled — and spreads the remaining steps evenly
-/// either side. Volume has no separate axis in our renderer yet, so both
-/// nibbles feed the uniform scale and Height carries the weight; a per-axis
-/// split is a later slice, not a guess made here.
-fn lobby_body_scale(byte: u8) -> f32 {
-    const STEP: f32 = 0.05;
-    let height = (byte & 0x0F).min(4) as f32 - 2.0;
-    let volume = (byte >> 4).min(4) as f32 - 2.0;
-    1.0 + (height + volume * 0.5) * STEP
 }
 
 fn zoom_out_camera(
@@ -1482,16 +1464,12 @@ pub fn spawn_lobby_character(
     resource_path: Option<String>,
     translation: Vec3,
 ) -> Entity {
-    // The scale byte is two nibbles, not one number: low = Height, high =
-    // Volume, each 0..4 with 2 as the factory middle (`LobbyCharacter::scale`,
-    // pinned by its own tests). Reading it as `1.0 + byte/255` made the
-    // factory 0x22 a 1.133 giant and left Volume with no effect at all.
-    let scale = lobby_body_scale(character.scale);
-    let transform = Transform::from_translation(translation)
-        .with_scale(Vec3::new(-scale, scale, scale))
-        .with_rotation(Quat::from_rotation_y(PI));
+    let transform =
+        Transform::from_translation(translation).with_rotation(Quat::from_rotation_y(PI));
     let mut char_commands = commands.spawn((
-        transform,
+        mirrored(transform),
+        MirroredResource,
+        BodyShape(character.scale),
         Visibility::default(),
         SelectableCharacterV2,
         Hovered::default(),
@@ -1500,9 +1478,6 @@ pub fn spawn_lobby_character(
     ));
     if let Some(path) = resource_path {
         char_commands.insert(UnloadedResource(asset_server.load(path)));
-    }
-    if needs_winding_reversal(&transform.to_matrix()) {
-        char_commands.insert(MirroredResource);
     }
     // picking events on the (asynchronously spawned) leaf meshes bubble up the
     // hierarchy to this root
@@ -1575,10 +1550,6 @@ mod tests {
 mod lineup_test {
     use super::*;
 
-    /// The byte is two nibbles (`LobbyCharacter::scale`), and the factory
-    /// frame `0x22` is the middle of both. Reading it as one number made that
-    /// middle a 1.133 giant and gave Volume no effect at all — this pins the
-    /// three facts the packet model states, not a curve we invented.
     /// `deletion_time` is minutes, and a fresh delete carries 10080 of them
     /// (`60 27 00 00` on the wire = 7 days). Nothing read it before: the only
     /// cue a pending character gave was that its button row had changed.
@@ -1590,20 +1561,5 @@ mod lineup_test {
         assert_eq!(deletion_countdown(125), "2h 5m");
         assert_eq!(deletion_countdown(45), "45m");
         assert_eq!(deletion_countdown(0), "0m");
-    }
-
-    #[test]
-    fn body_scale_reads_the_byte_as_two_nibbles() {
-        // factory middle: unscaled
-        assert!((lobby_body_scale(0x22) - 1.0).abs() < 1e-6);
-        // Height one step up and one step down move in opposite directions
-        assert!(lobby_body_scale(0x23) > lobby_body_scale(0x22));
-        assert!(lobby_body_scale(0x21) < lobby_body_scale(0x22));
-        // Volume moves at all — the old formula could not see it
-        assert_ne!(lobby_body_scale(0x32), lobby_body_scale(0x22));
-        // the stops stay inside a sane range
-        assert!(lobby_body_scale(0x20) > 0.5 && lobby_body_scale(0x44) < 1.5);
-        // the old reading made the factory byte a 13 % giant
-        assert!((1.0 + 0x22 as f32 / 255.0) > 1.13);
     }
 }

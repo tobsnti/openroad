@@ -58,6 +58,7 @@ use crate::plugins::net::entities::{
     NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop, UniqueMonster,
 };
 use crate::plugins::net::inventory::Inventory;
+use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::{
     spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
@@ -265,6 +266,7 @@ fn spawn_selected_player(
         // equipped weapon overrides it below.
         PreferredAnimationGroup("sword".to_string()),
         transform,
+        BodyShape(char.scale),
         Visibility::default(),
     ));
     if needs_winding_reversal(&transform.to_matrix()) {
@@ -1434,6 +1436,7 @@ fn spawn_remote_entity(
             equipment,
             avatar,
             riding_uid,
+            bytes,
             ..
         } => {
             let Some(row) = char_data.get(&(entity.ref_id as i32)) else {
@@ -1460,6 +1463,7 @@ fn spawn_remote_entity(
                 // default stance; a weapon in the equipment overrides it
                 PreferredAnimationGroup("sword".to_string()),
                 transform,
+                BodyShape(bytes.scale),
                 Visibility::default(),
             ));
             if mirror_winding {

@@ -34,6 +34,7 @@ use crate::scenes::world_scene::SpawnPoints;
 use crate::scenes::{in_playable_world, SceneState};
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 
+pub mod body_shape;
 pub mod collisions;
 pub mod motion_lock;
 
@@ -378,6 +379,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<SroAnimationClips>()
             .add_message::<PlayerMoveOrder>()
             .init_resource::<motion_lock::HeldMoveOrder>()
+            .add_plugins(body_shape::plugin)
             .add_systems(OnEnter(SceneState::WorldSandbox), setup_player)
             .add_systems(
                 Update,
