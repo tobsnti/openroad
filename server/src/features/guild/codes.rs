@@ -10,6 +10,10 @@ pub(super) const WRONG_NPC: u16 = 3;
 pub(super) const INVALID_TARGET: u16 = 3;
 /// Who shall be the master is it already.
 pub(super) const MASTER_ALREADY: u16 = 3;
+/// A gift of no points.
+pub(super) const NOTHING_GIVEN: u16 = 2;
+/// The guild, or who gives, would have more points than the original counts.
+pub(super) const TOO_MANY_POINTS: u16 = 2;
 /// The target has an occupation: a trade, a stall, an NPC.
 pub(super) const TARGET_BUSY: u16 = 0x4C06;
 pub(super) const TOO_LOW_CREATOR_LEVEL: u16 = 0x4C0A;
@@ -31,8 +35,12 @@ pub(super) const NO_SUCH_MEMBER: u16 = 0x4C1D;
 /// Only the master may, or who has the right for it.
 pub(super) const PERMISSION_DENIED: u16 = 0x4C1E;
 pub(super) const CANT_EXPEL_MASTER: u16 = 0x4C1F;
+pub(super) const HIGHEST_LEVEL: u16 = 0x4C21;
 pub(super) const INVALID_NOTICE_TITLE: u16 = 0x4C22;
 pub(super) const INVALID_NOTICE_TEXT: u16 = 0x4C23;
+pub(super) const NOT_ENOUGH_GOLD_TO_RISE: u16 = 0x4C31;
+/// The guild has too few for the next level, or a member for its gift.
+pub(super) const NOT_ENOUGH_POINTS: u16 = 0x4C32;
 pub(super) const CANT_EXPEL_ONESELF: u16 = 0x4C36;
 /// The target left a guild less than three days ago.
 pub(super) const PENALTY: u16 = 0x4C3D;
