@@ -162,25 +162,24 @@ pub(crate) fn maxima(c: &Character, boosts: &Boosts) -> (u32, u32) {
     )
 }
 
+/// The values of the character `uid`, which is in the game, now: by its level, stats,
+/// masteries, items and [`Boosts`] ([`of`]).
+pub(crate) fn now(world: &World, uid: u32) -> Values {
+    let c = &world.player(uid).expect("it is in the game").character;
+    let (stats, boosts) = ((c.strength, c.intellect), world.boosts(uid));
+    let refdata = world.refdata();
+    of(c.level, stats, &c.masteries, &c.equipment, &boosts, refdata)
+}
+
 /// The client of the character `uid`, which is in the game, is told its values
 /// (0x303D). The vSRO server sends them after the entry (388 frames)
 /// [V capture, peer vSRO]; without them the original client shows its HP and MP
-/// as 0/0. Attack, defence, hit and parry come from its level, stats, masteries,
-/// items and [`Boosts`] ([`of`]).
+/// as 0/0. Attack, defence, hit and parry are those it has [`now`].
 pub(crate) fn tell(world: &mut World, uid: u32) {
     let player = world.player(uid).expect("it is in the game");
     let (session, c) = (player.session, &player.character);
-    let stats = (c.strength, c.intellect);
-    let boosts = world.boosts(uid);
-    let (max_hp, max_mp) = maxima(c, &boosts);
-    let v = of(
-        c.level,
-        stats,
-        &c.masteries,
-        &c.equipment,
-        &boosts,
-        world.refdata(),
-    );
+    let (max_hp, max_mp) = maxima(c, &world.boosts(uid));
+    let v = now(world, uid);
     let values = CharacterStatsUpdate {
         phys_attack_min: v.phy_attack.0 as u32,
         phys_attack_max: v.phy_attack.1 as u32,
