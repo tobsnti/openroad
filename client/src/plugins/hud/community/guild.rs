@@ -552,7 +552,7 @@ pub fn spawn_guild_page(
         font_size: FontSize::Px(text_px(size, s)),
         ..default()
     };
-    let image = |rect: (f32, f32, f32, f32), path: String| {
+    let art = |rect: (f32, f32, f32, f32), path: String| {
         (
             abs_node(rect, s),
             ImageNode {
@@ -560,9 +560,9 @@ pub fn spawn_guild_page(
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             },
-            Pickable::IGNORE,
         )
     };
+    let image = |rect, path| (art(rect, path), Pickable::IGNORE);
 
     // --- §Create -----------------------------------------------------------
 
@@ -863,7 +863,7 @@ pub fn spawn_guild_page(
     // The edit button now leads somewhere: the write modal is its own child of
     // #97 (`ifguildnotifywrite.txt`), opened by `notice_write::on_notice_edit`.
     page.spawn((
-        image(NOTICE_EDIT_BTN, NOTICE_EDIT_BTN_DDJ.to_string()),
+        art(NOTICE_EDIT_BTN, NOTICE_EDIT_BTN_DDJ.to_string()),
         Button,
         Hovered::default(),
     ))

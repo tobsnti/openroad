@@ -13,9 +13,8 @@
 //!
 //! Unlike mail's Send, this one **is** wired: `0x70F9 GuildNoticeEditRequest`
 //! carries `{title, message}` with both fields named — no unknown slot. So the
-//! way out is complete: strip → modal → `GuildAction::EditNotice` → 0x70F9. Its
-//! ack `0xB0F9`, whose success the original reports, is decoded and not read
-//! yet (`net::unread`).
+//! way is complete: strip → modal → `GuildAction::EditNotice` → 0x70F9, and
+//! `net::guild` says what its ack 0xB0F9 answers.
 //!
 //! Two deliberate gaps, stated rather than invented:
 //!
