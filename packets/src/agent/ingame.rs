@@ -931,19 +931,21 @@ pub struct SilkUpdate {
     pub point: u32,
 }
 
-/// 0x3809 — SERVER_AGENT_ENVIRONMENT_WEATHER_UPDATE: the zone weather sent on
-/// world-enter. Captured body was exactly 2 bytes (`01 B4` → type 1 = clear,
-/// intensity 180 in the Jangan start zone). The `weather_type` enum and the
-/// `intensity` scale need weather-change captures to confirm; relevant to
-/// EP-27 (environment / weather). Confidence: HIGH on name/direction, field
-/// semantics SPEC-derived.
-#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+/// 0x3809 — SERVER_AGENT_ENVIRONMENT_WEATHER_UPDATE: the weather where the
+/// character is, on world-enter and whenever it changes. All 4722 captured
+/// bodies were 2 bytes, of the types 1 and 2 [V capture, peer vSRO].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
 pub struct WeatherUpdate {
-    /// 1 = clear/fine (only value observed).
+    /// One of [`WEATHER_CLEAR`], [`WEATHER_RAIN`] and [`WEATHER_SNOW`].
     pub weather_type: u8,
-    /// Severity / particle amount (only 180 observed).
+    /// How much of it there is; at most 200 in the captures.
     pub intensity: u8,
 }
+
+/// What the types of [`WeatherUpdate`] mean [F OpenVSRO, e404152d5].
+pub const WEATHER_CLEAR: u8 = 1;
+pub const WEATHER_RAIN: u8 = 2;
+pub const WEATHER_SNOW: u8 = 3;
 
 /// 0x3077 — CharacterFinished: the join-time cooldown replay. Two
 /// count-prefixed lists — item cooldowns then skill cooldowns, keyed by ref-id

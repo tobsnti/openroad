@@ -26,6 +26,7 @@ mod posture;
 pub(crate) mod progress;
 mod quest;
 mod settings;
+mod sky;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -68,6 +69,7 @@ fn register(r: &mut Registrar) {
     quest::register(r);
     question::register(r);
     settings::register(r);
+    sky::register(r);
     stall::register(r);
     talk::register(r);
     travel::register(r);
