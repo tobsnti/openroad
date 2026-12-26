@@ -240,7 +240,8 @@ pub fn spawn_nameplate_pool(
                     ..default()
                 },
                 TextColor(Color::WHITE),
-                TextLayout::justify(Justify::Center),
+                // the root is 0 wide, so a line that may break does at every space
+                TextLayout::new(Justify::Center, LineBreak::NoWrap),
                 // a 1px dark drop shadow keeps light text legible over the 3d scene
                 TextShadow {
                     offset: Vec2::splat(1.0),
