@@ -207,7 +207,8 @@ impl Ground {
         let Some((height, mut on)) = ground.flatten() else {
             return view.dungeon.map_or(Ok(to.y), |_| Err(in_world(from)));
         };
-        let mut at = start.with_y(height);
+        let start = start.with_y(height);
+        let mut at = start;
         // It does not end at a wall either: from the wall itself, the next way
         // would be free to the other side.
         let end = view.point(to).xz();
@@ -219,7 +220,7 @@ impl Ground {
             match walk.step(at, next, on) {
                 Step::Moved { position, location } => (at, on) = (position, location),
                 Step::Blocked | Step::Unknown => {
-                    return Err(view.world(before_wall(&walk, at, next, on)));
+                    return Err(view.world(before_wall(&view, start, at, next, on)));
                 }
             }
         }
@@ -366,23 +367,35 @@ impl Object {
     }
 }
 
-/// Where a way stops that a wall crosses between `at` and `next`.
-fn before_wall(walk: &Walk<View>, at: Vec3, next: Vec2, on: Location<u32>) -> Vec3 {
+/// Where a way from `start` stops that a wall crosses between `at` and `next`.
+fn before_wall(view: &View, start: Vec3, at: Vec3, next: Vec2, on: Location<u32>) -> Vec3 {
+    let walk = Walk(view);
     let way = next - at.xz();
     let (mut free, mut shut) = (0.0, way.length());
-    let step = |to: f32| match walk.step(at, at.xz() + way.normalize_or_zero() * to, on) {
-        Step::Moved { position, .. } => Some(position),
+    let along = |to: f32| at.xz() + way.normalize_or_zero() * to;
+    let step = |from: Vec3, to: Vec2, on| match walk.step(from, to, on) {
+        Step::Moved { position, location } => Some((position, location)),
         Step::Blocked | Step::Unknown => None,
     };
     while shut - free > GAP / 4.0 {
         let half = (free + shut) / 2.0;
-        if step(half).is_some() {
+        if step(at, along(half), on).is_some() {
             free = half;
         } else {
             shut = half;
         }
     }
-    step((free - GAP).max(0.0)).unwrap_or(at)
+    // A way that meets the wall at a flat angle is closer to it there than world
+    // coordinates are exact. So it is the place they give that has to be on this
+    // side, and it is farther back if need be, even before `at`.
+    let behind = at.xz().distance(start.xz());
+    let gaps = std::iter::successors(Some(GAP), |gap| Some(gap * 2.0));
+    let mut places = gaps.map(|gap| free - gap).take_while(|to| -to < behind);
+    let stop = places.find_map(|to| {
+        let (place, on) = step(at, view.told(along(to)), on)?;
+        step(place, along(shut), on).is_none().then_some(place)
+    });
+    stop.unwrap_or(start)
 }
 
 /// The mesh that says where the object in the file `path` can be walked, if it
@@ -433,6 +446,12 @@ impl View<'_> {
             y: point.y,
             z: z * REGION_SIZE + point.z,
         }
+    }
+
+    /// `at` as exact as world coordinates give it.
+    fn told(&self, at: Vec2) -> Vec2 {
+        let at = Vec3::new(at.x, 0.0, at.y);
+        self.point(self.world(at)).xz()
     }
 
     fn corner(&self, region: u16) -> Vec3 {
@@ -628,6 +647,8 @@ impl Ground {
 
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::FRAC_PI_2;
+
     use super::*;
     use crate::refdata::RefData;
 
@@ -650,8 +671,10 @@ mod tests {
     }
 
     /// A way ends on the ground, but one through the wall stops just before it,
-    /// from either side. Past the end of the wall and beside it the way is free;
-    /// one of no length ends where it starts.
+    /// from either side, and also if a piece of it ends still closer, as the
+    /// fifth does in the last two. Who is so close already stays there. Past the
+    /// end of the wall and beside it the way is free; one of no length ends where
+    /// it starts.
     #[test]
     fn a_way_stops_before_a_wall() {
         let ground = walled();
@@ -659,11 +682,36 @@ mod tests {
         assert_eq!(way(at(400.0, 1100.0), at(600.0, 1100.0)), Ok(40.0));
         assert_eq!(way(at(400.0, 100.0), at(400.0, 900.0)), Ok(40.0));
         assert_eq!(way(at(400.0, 900.0), at(400.0, 900.0)), Ok(40.0));
-        for (from, to) in [(400.0, 600.0), (600.0, 400.0)] {
+        let close = at(499.9, 900.0);
+        let there = Point {
+            y: 40.0,
+            ..in_world(close)
+        };
+        assert_eq!(way(close, at(600.0, 900.0)), Err(there));
+        let ways = [
+            (400.0, 600.0),
+            (600.0, 400.0),
+            (449.9, 549.6),
+            (550.1, 450.4),
+        ];
+        for (from, to) in ways {
             let stop = way(at(from, 900.0), at(to, 900.0)).unwrap_err();
             let short = (stop.x - in_world(at(500.0, 900.0)).x).abs();
             assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{stop:?}");
             assert_eq!(stop.y, 40.0);
+        }
+    }
+
+    /// One along the wall that meets it at a flat angle stops on its side of it as
+    /// well, though world coordinates are only exact to 0.02 there: the way across
+    /// is still shut.
+    #[test]
+    fn a_way_along_a_wall_stops_on_its_side() {
+        let ground = walled();
+        for step in 2..=200 {
+            let angle = FRAC_PI_2 - step as f32 * 0.001;
+            let stop = ground.beside(at(499.0, 100.0), angle, 890.0).unwrap_err();
+            assert!(ground.beside(stop, 0.0, 10.0).is_err(), "{stop:?}");
         }
     }
 
