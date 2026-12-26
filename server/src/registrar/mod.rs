@@ -108,11 +108,19 @@ type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
 type GmLevel = fn(&World, AccountId) -> u8;
 
-/// What a module has said of the use of an item ([`Registrar::item_use`]).
+/// What a module has said of the use of an item.
 #[derive(Clone, Copy)]
-pub(crate) struct ItemUse {
-    pub may: fn(&World, u32, u32) -> Result<(), u16>,
-    pub used: fn(&mut World, u32, u32),
+pub(crate) enum ItemUse {
+    /// One of the item is used up ([`Registrar::item_use`]).
+    Up {
+        may: fn(&World, u32, u32) -> Result<(), u16>,
+        used: fn(&mut World, u32, u32),
+    },
+    /// The item stays in the bag ([`Registrar::item_stays`]).
+    Stays {
+        may: fn(&World, u32, Item) -> Result<(), u16>,
+        used: fn(&mut World, u32, Item),
+    },
 }
 
 /// What is left to do for a frame once its handler ran.
@@ -457,7 +465,23 @@ impl Registrar {
         may: fn(&World, uid: u32, ref_id: u32) -> Result<(), u16>,
         used: fn(&mut World, uid: u32, ref_id: u32),
     ) {
-        let other = self.item_uses.insert(kind, ItemUse { may, used });
+        self.add_item_use(kind, ItemUse::Up { may, used });
+    }
+
+    /// As [`Registrar::item_use`], for an item that is not used up, such as what
+    /// calls a companion: `may` and `used` are told which one it is, for each of
+    /// them may stand for something else.
+    pub fn item_stays(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&World, uid: u32, item: Item) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, item: Item),
+    ) {
+        self.add_item_use(kind, ItemUse::Stays { may, used });
+    }
+
+    fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {
+        let other = self.item_uses.insert(kind, item_use);
         assert!(other.is_none(), "two modules use the items {kind:?}");
     }
 

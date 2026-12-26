@@ -482,6 +482,9 @@ r.item_use((3, 3, 1, 1), may, used);
 - `may` says whether the character can use it now. Otherwise its client is told the code, and
   the item stays.
 - `used` is called after the answers, when the character has one less.
+- An item that is not used up is registered with `r.item_stays` instead. Both functions get
+  the `Item` then, with its slot and its serial number: what calls a companion stands for that
+  one companion.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 
