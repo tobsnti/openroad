@@ -122,19 +122,11 @@ profile-tracy = ["bevy/trace_tracy"]
 # Opt-in and inert unless selected at runtime: Windows defaults to Vulkan/DX12,
 # `WGPU_BACKEND=gl` picks GL.
 gles = ["dep:bevy_render_gles", "bevy_render_gles/gles"]
-# Opts in to the GPU integration test below. Not a runtime feature: it exists
-# so that a plain `cargo test -p client` does not select that test target.
-# Cargo builds a package's binaries whenever an integration test is selected
-# (so the test could run them), and this client *is* its binary — selecting
-# the test meant compiling and linking the whole client a second time, once
-# as `client.exe` and once as the unit-test harness, for a test that is
-# `#[ignore]`d in ordinary runs anyway. Run it per graphics backend with
-# `cargo test -p client --features gpu-tests --test bc1_gpu -- --ignored --nocapture`.
+# Compiles the GPU test `assets::bmt::bc1_gpu` into the unit tests. Not a
+# runtime feature: the test needs a graphics adapter and is `#[ignore]`d, so a
+# plain `cargo test -p client` leaves it out. Run it per graphics backend with
+# `cargo test -p client --features gpu-tests --bin client bc1_gpu -- --ignored --nocapture`.
 gpu-tests = []
-
-[[test]]
-name = "bc1_gpu"
-required-features = ["gpu-tests"]
 
 [dev-dependencies]
 # The server role in the handshake test draws its values from it.

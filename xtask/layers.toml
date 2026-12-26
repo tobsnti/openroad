@@ -83,8 +83,3 @@ ebene = 3
 name = "xtask"
 ebene = 3
 bevy_frei = true
-
-[[erlaubt]]
-von = "tools"
-nach = "client"
-grund = "the tools reuse the client's format readers until they move to sro_formats (M1)"
