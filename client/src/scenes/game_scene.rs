@@ -42,6 +42,8 @@ use crate::plugins::camera::{
 };
 use crate::plugins::combat::{ActiveAttack, Dying, EntityDied, Slain};
 use crate::plugins::cursor::interactions::GameCursorTarget;
+use crate::plugins::dungeon::spawn::PendingArrivalSnap;
+use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
     AttachmentRareAura, AttachmentShine, MirroredResource, PendingItemAttachment,
     PreferredAnimationGroup, UnloadedResource,
@@ -459,6 +461,8 @@ fn dismiss_loading_overlay_when_ready(
     player: Query<&Children, With<Player>>,
     body_wrappers: Query<(), With<SpawnedFromResource>>,
     terrain: Query<Option<&TerrainLoadState>, With<Terrain>>,
+    dungeon: Option<Res<ActiveDungeon>>,
+    arriving: Option<Res<PendingArrivalSnap>>,
     // The overlay owns the only gauge in this scene: the boot screen's is
     // despawned by `teardown_loading_screen` on `OnExit(SceneState::Loading)`,
     // and the board->creation cut spawns its chrome gaugeless.
@@ -482,7 +486,11 @@ fn dismiss_loading_overlay_when_ready(
     }
     // `total == 0` is not readiness but its opposite: no region has been spawned
     // yet (or `preload_starting_area` bailed on an unresolved `.mfo`).
-    let terrain_ready = total > 0 && done == total;
+    // A dungeon has no regions: there the floor under the player counts.
+    let terrain_ready = match dungeon {
+        Some(_) => arriving.is_none(),
+        None => total > 0 && done == total,
+    };
 
     // Only wait for the server's self-spawn stream when actually connected;
     // the standalone `SCENE=game` dev path (no agent) lifts without it.
@@ -566,10 +574,8 @@ fn heading_to_render_rotation(heading: u16) -> Quat {
 /// + region-local x/y/z. Used to build a movement request from a click target.
 ///
 /// Overworld only: this can never produce a dungeon region id (the sector
-/// derivation assumes 1920-unit tiling). Movement requests from inside a
-/// dungeon must instead pass the dungeon's own region id with dungeon-local
-/// coordinates (`-sro.x, y, z` — the inverse of the dungeon branch in
-/// [`server_position_to_sro`]); wired up with the dungeon nav runtime.
+/// derivation assumes 1920-unit tiling). In a dungeon it is
+/// [`dungeon_to_server_position`].
 pub(crate) fn render_to_server_position(
     render: Vec3,
     origin: &WorldOrigin,
@@ -584,6 +590,17 @@ pub(crate) fn render_to_server_position(
     (region, local_x, sro.y, local_z)
 }
 
+/// The same in the dungeon `region`: its coordinates count from its own middle,
+/// only mirrored.
+fn dungeon_to_server_position(
+    region: u16,
+    render: Vec3,
+    origin: &WorldOrigin,
+) -> (u16, f32, f32, f32) {
+    let sro = origin.to_sro(render);
+    (region, -sro.x, sro.y, sro.z)
+}
+
 /// Send a movement request for a click-to-move order (authoritative: the player
 /// only walks when the server answers with a `MovementResponse`). Coordinates go
 /// out as raw region-local units (×10 scaling made the server wrap the
@@ -591,12 +608,16 @@ pub(crate) fn render_to_server_position(
 fn send_movement_request(
     mut orders: MessageReader<PlayerMoveOrder>,
     origin: Res<WorldOrigin>,
+    dungeon: Option<Res<ActiveDungeon>>,
     out: NetOut,
     rider: Res<crate::plugins::cos::RiderState>,
     cos_list: Res<crate::plugins::cos::ActiveCosList>,
 ) {
     for order in orders.read() {
-        let (region, x, y, z) = render_to_server_position(order.0, &origin);
+        let (region, x, y, z) = match &dungeon {
+            Some(dungeon) => dungeon_to_server_position(dungeon.region_id, order.0, &origin),
+            None => render_to_server_position(order.0, &origin),
+        };
         // Coordinates are raw region-local units (verified against a capture:
         // ×10 scaling made the server wrap the destination several regions over).
         let (x, y, z) = (x.round() as i32, y.round() as i32, z.round() as i32);
@@ -1029,8 +1050,13 @@ fn apply_pending_character_data(
     let sro = server_position_to_sro(spawn.region, spawn.x, spawn.y, spawn.z);
     if spawn.region.is_dungeon() {
         set_dungeon_origin(sro, &mut origin, &mut terrain);
+        commands.write_message(EnterDungeon {
+            region_id: spawn.region,
+            arrival: Some(Vec3::new(spawn.x, spawn.y, spawn.z)),
+        });
     } else {
         set_world_origin(sro, &mut origin, &mut terrain);
+        commands.write_message(LeaveDungeon { arrival_sro: sro });
     }
     if let Ok((entity, mut transform, mut nav_location)) = player.single_mut() {
         transform.translation = origin.to_render(sro);
@@ -1943,6 +1969,40 @@ mod test {
 
         run_one_frame(&mut app, Duration::from_secs_f32(MAX_WAIT_SECS));
         assert!(!overlay_is_up(&mut app), "the safety net did not fire");
+    }
+
+    /// In a dungeon no terrain is spawned: the overlay waits for the floor under
+    /// the player.
+    #[test]
+    fn a_dungeon_is_ready_once_the_player_has_a_floor() {
+        let mut app = overlay_app();
+        satisfy_player_and_stream(&mut app);
+        let root = app.world_mut().spawn_empty().id();
+        app.insert_resource(ActiveDungeon {
+            region_id: 0x8001,
+            root,
+            dof: Handle::default(),
+            current_block: None,
+        });
+        app.insert_resource(PendingArrivalSnap {
+            center: Vec3::ZERO,
+            attempts: 0,
+        });
+        run_one_frame(&mut app, Duration::from_millis(16));
+        assert!(overlay_is_up(&mut app), "the overlay lifted onto no floor");
+
+        app.world_mut().remove_resource::<PendingArrivalSnap>();
+        run_one_frame(&mut app, Duration::from_millis(16));
+        assert!(!overlay_is_up(&mut app), "the overlay waits for terrain");
+    }
+
+    /// A place in a dungeon goes out to the server as one comes in.
+    #[test]
+    fn a_place_in_a_dungeon_is_told_in_its_own_coordinates() {
+        let (origin, place) = (WorldOrigin::default(), (0x8001, -20_000.5, 140.0, 1419.0));
+        let (region, x, y, z) = place;
+        let render = server_position_to_render(region, x, y, z, &origin);
+        assert_eq!(dungeon_to_server_position(region, render, &origin), place);
     }
 
     /// The timer used to be a `Local<f32>`, which survives the scene exit. Once

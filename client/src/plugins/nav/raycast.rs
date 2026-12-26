@@ -11,7 +11,7 @@ use crate::assets::bms::navmesh::BmsNavMesh;
 use crate::assets::bms::BmsAsset;
 use crate::assets::nvm::{NvmAsset, JMXVNVM};
 use crate::plugins::map::terrain::{TerrainNavMeshData, REGION_SIZE};
-use sro_nav::{ray_hits_aabb, ray_triangle_intersection, to_local, NavMeshes, Step, Walk};
+use sro_nav::{ray_hits_aabb, ray_triangle_intersection, to_local, Circle, NavMeshes, Step, Walk};
 
 /// How far along the ray (in world units) a nav mesh hit is searched for.
 const MAX_CAST_DISTANCE: f32 = 100_000.0;
@@ -176,15 +176,6 @@ impl NavMeshRaycast<'_, '_> {
 
     /// [`Walk::step`] through the loaded world.
     pub fn step(&self, from: Vec3, to_xz: Vec2, location: NavLocation) -> NavStep {
-        // DOF collision circles (`Flag & 2` props) are invisible obstacles
-        // with no mesh — an extra wall test on top of whatever surface the
-        // mover is on.
-        if let Some(dungeon) = &self.dungeon {
-            if dungeon.data.step_blocked_by_circle(from, to_xz) {
-                return NavStep::Blocked;
-            }
-        }
-
         match Walk(self).step(from, to_xz, location.into()) {
             Step::Blocked => NavStep::Blocked,
             Step::Unknown => NavStep::Unknown,
@@ -278,6 +269,11 @@ impl NavMeshes for NavMeshRaycast<'_, '_> {
             .iter()
             .filter_map(|handle| self.bms_meshes.get(handle)?.navmesh.as_ref());
         Some((transform.affine(), meshes))
+    }
+
+    fn circles(&self) -> impl Iterator<Item = Circle> {
+        let dungeon = self.dungeon.iter();
+        dungeon.flat_map(|it| it.data.circles()).copied()
     }
 }
 
@@ -896,12 +892,12 @@ mod tests {
     /// walking into or through one blocks, skirting past it doesn't.
     #[test]
     fn dungeon_collision_circles_block_steps() {
-        use dungeon::{ActiveDungeonNav, CollisionCircle, DungeonNavData};
+        use dungeon::{ActiveDungeonNav, DungeonNavData};
 
         let (mut app, object) = app_with_deck(0.0, 0.0, false);
         app.insert_resource(ActiveDungeonNav {
             region_id: 0x8001,
-            data: DungeonNavData::from_circles(vec![CollisionCircle {
+            data: DungeonNavData::from_circles(vec![Circle {
                 center: Vec2::new(0.0, 8.0),
                 y: 0.0,
                 radius: 3.0,

@@ -10,8 +10,7 @@
 //! vSRO server leaves it out in a quarter of its frames (1,543 of 6,180)
 //! [V capture, peer vSRO], and the client walks from where it is.
 //!
-//! Dungeons are refused: their coordinates are outside the region grid
-//! ([`crate::walk`]).
+//! In a dungeon it is the same, but a walk leads nowhere outside it.
 //!
 //! It also turns on the spot (0x7024), as its client reports.
 //!
@@ -22,7 +21,6 @@ use packets::agent::ingame::{
     EntitySpeedUpdate, MovementAngleRequest, MovementAngleResponse, BODY_STATE_BERSERK,
 };
 use packets::agent::prelude::{MovementRequest, MovementResponse};
-use packets::region::is_dungeon;
 use packets::Packet;
 
 use super::motion::pace;
@@ -64,9 +62,6 @@ pub(crate) fn go(world: &mut World, uid: u32, request: MovementRequest) {
     let (here, walk) = (player.character.position.region, player.walk);
     match request {
         MovementRequest::ToLocation { region, x, y, z } => {
-            if is_dungeon(here) || is_dungeon(region) {
-                return;
-            }
             let goal = in_world(Position {
                 region,
                 x: x as f32,
