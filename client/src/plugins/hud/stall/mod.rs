@@ -17,8 +17,6 @@ impl Plugin for StallPlugin {
         app.init_resource::<model::StallState>()
             .init_resource::<owner::RequestedStallTitle>()
             .init_resource::<stock::StockModal>()
-            .init_resource::<stock::StockAmount>()
-            .init_resource::<stock::StockPrice>()
             .init_resource::<stock::StallCarry>()
             .init_resource::<wording::StallWording>()
             .add_message::<owner::OpenStallCommand>()
@@ -47,16 +45,17 @@ impl Plugin for StallPlugin {
                     ui::refresh_stall_window,
                     // after the window, so a drop sees this frame's hover and
                     // the box is rebuilt in the same frame it is raised
-                    stock::stock_drop_on_stall,
-                    // the take-down carry, mirror of the drop above: the
-                    // ghost follows the cursor and the release routes it
-                    stock::update_stall_ghost,
-                    stock::finish_stall_carry,
-                    stock::clear_stock_with_stall,
-                    stock::sync_stock_modal,
-                    // after the box exists, so the first frame already has
-                    // the prefilled amount in `StockAmount`
-                    stock::sync_stock_fields,
+                    (
+                        stock::stock_drop_on_stall,
+                        // the take-down carry, mirror of the drop above: the
+                        // ghost follows the cursor and the release routes it
+                        stock::update_stall_ghost,
+                        stock::finish_stall_carry,
+                        stock::clear_stock_with_stall,
+                        stock::sync_stock_modal,
+                        stock::watch_price,
+                    )
+                        .chain(),
                     wording::sync_wording_box,
                 )
                     .chain()

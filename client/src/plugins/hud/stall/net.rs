@@ -16,9 +16,8 @@
 //! [F OpenVSRO, e404152d5]. The gold comes ahead of both, on `0x304E`.
 //!
 //! **Buy carries no quantity.** `StallBuyRequest` is `{stall_slot: u8}` and
-//! nothing else — the whole row is what is bought. The price/quantity message
-//! box of `docs/re/ui/hud-stall-window.md` §3h is therefore **not** wired here:
-//! its binding is `[S]` (§9-U6/U7) and it has no field to fill on the wire.
+//! nothing else — the whole row is what is bought. The question before it shows
+//! the count and the price and has nothing to type (`stock.rs`).
 //!
 //! Error feedback: a refused request is told by its code, as [`Refusal::Stall`].
 
@@ -26,15 +25,15 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 
 use packets::agent::stall::{
-    StallBuyRequest, StallBuyResponse, StallDestroyRequest, StallEntityAction, StallItemRow,
-    StallLeaveRequest, StallLeaveResponse, StallTalkResponse,
+    StallBuyResponse, StallDestroyRequest, StallEntityAction, StallItemRow, StallLeaveRequest,
+    StallLeaveResponse, StallTalkResponse,
 };
 
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::stall::model::{StallRow, StallState, StallTradingState};
-use crate::plugins::hud::stall::stock::StallCarry;
+use crate::plugins::hud::stall::stock::{row_prompt, StallCarry, StockModal};
 use crate::plugins::hud::stall::ui::{StallSlot, STALL_SLOTS};
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::net::inventory::Inventory;
@@ -272,19 +271,14 @@ pub fn on_stall_leave_response(
     }
 }
 
-/// A click on a listed row buys it. There is no confirm dialog: the price /
-/// quantity message box of `docs/re/ui/hud-stall-window.md` §3h is `[S]` and
-/// `0x70B4` has no field it could fill (see the module note), so inventing one
-/// would put a guessed dialog between the player and a modelled request.
-///
-/// Deviation, stated: the original's buy path goes through that dialog. Ours
-/// sends the row directly and reports the server's verdict.
+/// A press on a listed row asks a visitor whether to buy it, and lifts it off
+/// the owner's own stall.
 #[allow(clippy::too_many_arguments)]
 pub fn on_stall_slot_press(
     press: On<PointerPress>,
     cells: Query<&StallSlot>,
     state: Res<StallState>,
-    out: NetOut,
+    mut modal: ResMut<StockModal>,
     inv_state: Res<InventoryState>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
@@ -324,8 +318,7 @@ pub fn on_stall_slot_press(
     let Ok(slot) = u8::try_from(cell.0) else {
         return;
     };
-    info!("stall: buying slot {slot} (0x70B4)");
-    out.send(StallBuyRequest { stall_slot: slot });
+    modal.prompt = row_prompt(&state, slot);
 }
 
 /// The close button is a **protocol act**, not a UI hide: leaving a stall is
@@ -356,7 +349,7 @@ mod test {
     use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
     use bytes::Bytes;
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
-    use packets::agent::stall::StallSnapshot;
+    use packets::agent::stall::{StallBuyRequest, StallSnapshot};
     use packets::Packet;
 
     fn row(stall_slot: u8, ref_id: u32, quantity: u16, price: u64) -> StallItemRow {

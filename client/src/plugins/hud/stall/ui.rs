@@ -41,8 +41,8 @@
 //! content). The embedded chat module (`GDR_STALL_CHAT`, chat channel 9) and
 //! the wire are their own tickets. The buyer half of the wire lives in
 //! `net.rs` (#780); the shell itself still renders purely from
-//! [`StallState`], and the only thing it sends is the buy that a click on a
-//! listed row asks for.
+//! [`StallState`], and a click on a listed row asks whether to buy it
+//! (`stock.rs`).
 //!
 //! Accessibility (§8 step 8): the state badge is an icon *and* a text plate
 //! whose string is runtime-swapped between `UIIT_STT_TRADING_NOW` and
@@ -60,7 +60,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{self, abs_node, spawn_game_window_with};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::stall::model::{StallState, StallTradingState};
-use crate::plugins::hud::stall::stock::{StockModal, StockModalRoot};
+use crate::plugins::hud::stall::stock::{row_prompt, StockModal, StockModalRoot};
 use crate::plugins::hud::stall::wording::{on_text_button, StallText, StallWording, WordingBox};
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -214,15 +214,8 @@ pub struct StallSlot(pub usize);
 #[derive(Component)]
 pub struct StallModifyButton(pub usize);
 
-/// The row's edit button opens the stocking box on that row's own numbers —
-/// `0x70BA` type 1 once the player confirms (`stock::on_stock_button`).
-///
-/// This is the entry the stall was missing: `net::on_stall_slot_press`
-/// answered the owner's click with "belongs to the stocking path, not wired
-/// yet", and the path it meant is this one. The click on the row itself stays
-/// what it is (a buy, and nothing at all on your own stall), because the data
-/// puts the edit on a button and inventing a second meaning for the same
-/// click would be our gesture, not the original's.
+/// The row's edit button asks for a new price (`stock.rs`). The data puts it on
+/// a button; the row itself is what the owner drags out of the stall.
 fn on_stall_modify_button(
     activate: On<Activate>,
     buttons: Query<&StallModifyButton>,
@@ -235,11 +228,7 @@ fn on_stall_modify_button(
     let Ok(slot) = u8::try_from(button.0) else {
         return;
     };
-    let Some(prompt) = super::stock::reprice_prompt(&state, slot) else {
-        return;
-    };
-    info!("stall: re-pricing slot {slot} (0x70BA type 1)");
-    modal.prompt = Some(prompt);
+    modal.prompt = row_prompt(&state, slot);
 }
 
 /// Window-space rect of grid cell `index`, row-major: `(0,0)` is the top-left
@@ -620,7 +609,9 @@ mod test {
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
-    use crate::plugins::hud::stall::model::StallRow;
+    use crate::plugins::hud::inventory::model::InventoryState;
+    use crate::plugins::hud::stall::model::{self, StallRow};
+    use crate::plugins::hud::stall::stock::{StallCarry, StockTarget};
     use crate::plugins::hud::window_smoke::click;
     use crate::plugins::textdata::ClientItemData;
 
@@ -668,6 +659,32 @@ mod test {
             .run_system_cached(refresh_stall_window)
             .expect("refresh_stall_window failed");
         (app, peer)
+    }
+
+    #[test]
+    fn a_visitor_is_asked_before_it_buys() {
+        let (mut app, _peer) = board(false);
+        app.init_resource::<StockModal>()
+            .init_resource::<StallCarry>()
+            .init_resource::<InventoryState>();
+        let world = app.world_mut();
+        world.resource_mut::<StallState>().slots[2] = Some(model::test_row("Potion", 5, 70));
+        world
+            .run_system_cached(refresh_stall_window)
+            .expect("refresh_stall_window failed");
+        let mut cells = world.query::<(Entity, &StallSlot)>();
+        let cell = cells.iter(world).find(|(_, slot)| slot.0 == 2);
+        let (cell, _) = cell.expect("the row is there");
+
+        click(&mut app, cell);
+
+        let world = app.world_mut();
+        let asked = world.resource::<StockModal>().prompt.as_ref();
+        let asked = asked.map(|prompt| prompt.target);
+        assert_eq!(asked, Some(StockTarget::Purchase(2)));
+        let mut servers = world.query::<&SilkroadConnection>();
+        let sent = servers.single(world).expect("one server").queued();
+        assert!(sent.is_empty(), "{sent:?}");
     }
 
     /// The owner's click puts the stall on sale. A visitor sees the same button,
