@@ -141,6 +141,9 @@ pub struct ParsedBsr {
     pub collision_mesh: CollisionMesh,
     /// .bms paths, index-aligned with the indices in [`Self::primitive_group`].
     pub mesh_paths: Vec<PathBuf>,
+    /// Whether a ray stops at the mesh, one per [`Self::mesh_paths`]. The leaves of
+    /// a tree let the camera's pass [F OpenVSRO, e404152d5].
+    pub mesh_stops_rays: Vec<bool>,
     /// .bmt material sets `{id, path}`.
     pub material_sets: Vec<MaterialData>,
     /// .bsk path + attachment bone name. The bone names the *target*
@@ -207,11 +210,13 @@ pub fn parse_bsr(data: &[u8]) -> Result<ParsedBsr, BsrLoaderError> {
         .map_err(|e| BsrLoaderError::Seek("mesh", e))?;
     let mesh_count = cursor.get_u32_le();
     let mut mesh_paths = Vec::with_capacity(mesh_count as usize);
+    let mut mesh_stops_rays = Vec::with_capacity(mesh_count as usize);
     for _ in 0..mesh_count {
         mesh_paths.push(cursor.get_path_buf_double_len());
-        if header.prim_mesh_flag & 1 != 0 {
-            let _unknown = cursor.get_u32_le();
-        }
+        mesh_stops_rays.push(match header.prim_mesh_flag & 1 {
+            0 => true,
+            _ => cursor.get_u32_le() != 0,
+        });
     }
 
     cursor
@@ -315,6 +320,7 @@ pub fn parse_bsr(data: &[u8]) -> Result<ParsedBsr, BsrLoaderError> {
         object_info,
         collision_mesh,
         mesh_paths,
+        mesh_stops_rays,
         material_sets,
         skeleton,
         animation_type_version,
@@ -1385,6 +1391,37 @@ mod test {
                 slots: vec![(9, 0)],
             })
         );
+    }
+
+    /// A .bsr with the meshes `mesh_list` and nothing else.
+    fn with_meshes(prim_mesh_flag: u32, mesh_list: &[u8]) -> Vec<u8> {
+        const EMPTY: u32 = 80;
+        const MESHES: u32 = 280;
+        let mut offsets = [EMPTY; 8];
+        offsets[1] = MESHES;
+        let mut data = b"JMXVRES 0109".to_vec();
+        for word in offsets.into_iter().chain([prim_mesh_flag, 0, 0, 0, 0]) {
+            data.extend(word.to_le_bytes());
+        }
+        data.resize(MESHES as usize, 0);
+        data.extend(mesh_list);
+        data
+    }
+
+    #[test]
+    fn a_mesh_stops_rays_unless_its_file_says_no() {
+        let leaves_and_trunk = [
+            &2u32.to_le_bytes()[..],
+            &[1, 0, 0, 0, b'a', 0, 0, 0, 0],
+            &[1, 0, 0, 0, b'b', 1, 0, 0, 0],
+        ];
+        let parsed = parse_bsr(&with_meshes(1, &leaves_and_trunk.concat())).unwrap();
+        assert_eq!(parsed.mesh_paths, [PathBuf::from("a"), PathBuf::from("b")]);
+        assert_eq!(parsed.mesh_stops_rays, [false, true]);
+
+        let without_the_field = [1, 0, 0, 0, 1, 0, 0, 0, b'a'];
+        let parsed = parse_bsr(&with_meshes(0, &without_the_field)).unwrap();
+        assert_eq!(parsed.mesh_stops_rays, [true]);
     }
 
     /// #602: object type 1 is **NPC**, and NPCs carry the character form. The old

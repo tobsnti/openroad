@@ -138,6 +138,8 @@ pub struct SroResource {
     pub collision_mesh: CollisionMesh,
     pub materials: Vec<Handle<JMXVBMT>>,
     pub mesh: Vec<Handle<BmsAsset>>,
+    /// `ParsedBsr::mesh_stops_rays`, one per [`Self::mesh`].
+    pub mesh_stops_rays: Vec<bool>,
     pub animation: AnimationData,
     pub skeleton: Option<Handle<BskAsset>>,
     /// Bone name of the *target* skeleton this resource gets attached to

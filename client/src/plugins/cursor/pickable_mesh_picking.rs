@@ -136,7 +136,7 @@ fn update_hits(
 /// `bevy_picking`'s crate-private `ray_intersection_over_mesh`: the nearest
 /// triangle hit of a triangle-list mesh, through the public
 /// `ray_mesh_intersection`.
-fn intersect_mesh(
+pub fn intersect_mesh(
     mesh: &Mesh,
     transform: &Affine3A,
     ray: Ray3d,
