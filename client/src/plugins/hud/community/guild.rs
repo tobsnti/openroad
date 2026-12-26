@@ -453,8 +453,8 @@ fn command_keys(position_grant: bool) -> [(&'static str, &'static str); 5] {
 ///
 /// The other four stay presentational. Three are about one member and need a
 /// roster row selection this page does not have yet. A member leaves at an NPC,
-/// as the master disbands the guild there (`hud::npc_dialog::guild`): each of
-/// these requests names the NPC.
+/// as the master disbands and promotes the guild there
+/// (`hud::npc_dialog::guild`): each of these requests names the NPC.
 fn on_guild_invite(
     _: On<Activate>,
     selected: Res<SelectedEntity>,
@@ -1063,7 +1063,7 @@ fn ring(w: f32, h: f32, p: f32) -> [((f32, f32, f32, f32), &'static str); 8] {
 }
 
 #[cfg(test)]
-pub(super) mod test {
+pub(crate) mod test {
     use super::*;
     use packets::agent::guild::{GuildData, GuildMember, GUILD_CLASS_MASTER, GUILD_CLASS_MEMBER};
 

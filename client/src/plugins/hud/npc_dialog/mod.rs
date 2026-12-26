@@ -1,4 +1,5 @@
 pub mod guild;
+pub mod guild_level;
 pub mod guild_name;
 pub mod model;
 pub mod ui;
