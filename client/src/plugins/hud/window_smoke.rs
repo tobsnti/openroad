@@ -282,6 +282,72 @@ pub(crate) fn click(app: &mut App, entity: Entity) {
     app.update();
 }
 
+/// An app that runs bevy's text fields: what [`type_text`] types goes into the one
+/// with the focus.
+///
+/// The plugin list is the minimum that makes bevy's own text-input observers
+/// runnable headless: Bevy fails parameter validation rather than skipping a
+/// system, so every `Res` and message they take has to be here.
+pub(crate) fn typing_app() -> App {
+    use bevy::app::TaskPoolPlugin;
+    use bevy::clipboard::ClipboardPlugin;
+    use bevy::input_focus::InputDispatchPlugin;
+    use bevy::picking::events::{PointerRelease, PointerState};
+    use bevy::text::{apply_text_edits, FontCx, LayoutCx};
+    use bevy::time::TimePlugin;
+    use bevy::ui::UiScale;
+    use bevy::ui_widgets::TextInputPlugin;
+    use bevy::window::Ime;
+
+    let mut app = App::new();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        TimePlugin,
+        AssetPlugin::default(),
+        ScenePlugin,
+        InputPlugin,
+        InputDispatchPlugin,
+        ClipboardPlugin,
+        TextInputPlugin,
+    ))
+    .add_message::<Ime>()
+    .add_message::<PointerRelease>()
+    .init_resource::<InputFocus>()
+    .init_resource::<PointerState>()
+    .init_resource::<UiScale>()
+    .init_resource::<FontCx>()
+    .init_resource::<LayoutCx>()
+    .add_systems(PostUpdate, apply_text_edits);
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    app
+}
+
+/// `text` typed on the keyboard, a key a frame.
+pub(crate) fn type_text(app: &mut App, text: &str) {
+    use bevy::input::keyboard::NativeKeyCode;
+
+    for typed in text.chars().map(String::from) {
+        let (key_code, logical_key) = match typed.as_str() {
+            "\n" => (KeyCode::Enter, Key::Enter),
+            typed => (
+                KeyCode::Unidentified(NativeKeyCode::Unidentified),
+                Key::Character(typed.into()),
+            ),
+        };
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key: logical_key.clone(),
+                state,
+                text: Some(typed.as_str().into()),
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        app.update();
+    }
+}
+
 /// UI roots that are laid out, what a player sees as open surfaces: the name and
 /// the layer of each.
 fn shown_roots(app: &mut App) -> Vec<(String, i32)> {

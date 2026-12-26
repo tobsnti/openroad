@@ -29,16 +29,18 @@
 //!   and refusing locally is cheaper than a round trip that comes back as
 //!   `UIIT_MSG_GUILDERR_PERMISSION_DENIED` anyway.
 
+use bevy::input_focus::InputFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, LineHeight, TextCursorStyle};
 use bevy::ui::UiTargetCamera;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use crate::assets::FontAssets;
 use crate::plugins::error_text::{Refusal, GUILD_NOT_PERMITTED};
 use crate::plugins::hud::community::guild::NOTICE_OK_COLOR;
 use crate::plugins::hud::community::model::CommunityState;
+use crate::plugins::hud::focus::{enter_pressed, EnterConsumed};
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
@@ -374,6 +376,7 @@ fn spawn_field(
     editable.allow_newlines = !single_line;
     let mut cell = plate.spawn((
         marker,
+        TextInput,
         editable,
         node,
         font,
@@ -388,6 +391,19 @@ fn spawn_field(
     // line spacing we cannot source would be a layout decision in disguise.
     if single_line {
         cell.insert(line);
+    }
+}
+
+/// Enter in one of the fields is typed: the contents break the line on it. It
+/// may reach neither the chat nor a question that came up meanwhile.
+pub fn keep_enter_in_the_notice(
+    keys: Res<ButtonInput<KeyCode>>,
+    fields: Query<(), With<GuildNoticeWriteField>>,
+    focus: Res<InputFocus>,
+    mut consumed: ResMut<EnterConsumed>,
+) {
+    if enter_pressed(&keys) && focus.get().is_some_and(|field| fields.contains(field)) {
+        consumed.claim();
     }
 }
 
@@ -442,6 +458,56 @@ pub fn cleanup_guild_notice_write(
 #[cfg(test)]
 mod test {
     use super::*;
+
+    use bevy::input_focus::FocusCause;
+
+    use crate::plugins::hud::window_smoke::{type_text, typing_app};
+
+    /// Both fields take the keys, and Enter stays with them: it breaks the line
+    /// where there is more than one, and is used up for the chat.
+    #[test]
+    fn what_is_typed_stays_in_its_field() {
+        let mut app = typing_app();
+        app.init_asset::<Image>()
+            .init_resource::<CommunityState>()
+            .init_resource::<EnterConsumed>()
+            .init_resource::<GuildRoster>()
+            .init_resource::<Tables>()
+            .insert_resource(GuildNoticeWrite(true))
+            .insert_resource(FontAssets {
+                one: default(),
+                two: default(),
+                three: default(),
+                nine: default(),
+            })
+            .add_systems(Update, keep_enter_in_the_notice);
+        let world = app.world_mut();
+        world.resource_mut::<CommunityState>().open = true;
+        world.spawn(Camera2d);
+        world
+            .run_system_cached(apply_guild_notice_write)
+            .expect("the modal is built");
+        let mut fields = world.query::<(Entity, &GuildNoticeWriteField)>();
+        let fields: Vec<_> = fields.iter(world).map(|(e, field)| (e, *field)).collect();
+        assert_eq!(fields.len(), 2);
+
+        for (entity, field) in fields {
+            let world = app.world_mut();
+            world.resource_mut::<EnterConsumed>().0 = false;
+            world
+                .resource_mut::<InputFocus>()
+                .set(entity, FocusCause::Navigated);
+            type_text(&mut app, "8pm\n");
+
+            let expected = match field {
+                GuildNoticeWriteField::Subject => "8pm",
+                GuildNoticeWriteField::Contents => "8pm\n",
+            };
+            let text = app.world().get::<EditableText>(entity).unwrap().value();
+            assert_eq!(text.to_string(), expected, "{field:?}");
+            assert!(app.world().resource::<EnterConsumed>().0, "{field:?}");
+        }
+    }
 
     /// Every transcribed rect stays inside the `0,0,439,307` host
     /// `ginterface.txt` declares — a rect past it means a bad transcription.

@@ -56,9 +56,13 @@ impl Plugin for CommunityPlugin {
             )
             .add_systems(
                 Update,
-                notice_write::apply_guild_notice_write.run_if(
-                    in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
-                ),
+                (
+                    notice_write::apply_guild_notice_write,
+                    notice_write::keep_enter_in_the_notice.before(confirm_focused_dialog_on_enter),
+                )
+                    .run_if(
+                        in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
+                    ),
             )
             .add_systems(
                 Update,
