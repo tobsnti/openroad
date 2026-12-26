@@ -9,6 +9,7 @@
 //! What changes between two pushes comes in 0x38F5 ([`update`]), and [`news`] has
 //! what the player reads of it all.
 
+pub mod level;
 mod news;
 mod update;
 

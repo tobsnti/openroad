@@ -8,18 +8,14 @@
 //! the `ifguild.txt:NNN` line it came from, so no number here was chosen.
 //!
 //! What is still missing is inside those sections rather than a section of its
-//! own, and each piece is missing for a stated reason: the **GP gauge fill**
-//! stays at zero (the required-GP threshold is server-authoritative — see
-//! below), and **four of the five command verbs** have no wire (only Join
-//! sends `0x70F3`; the rest would each need an invented value, per §Command's
-//! own note).
+//! own: **four of the five commands** do nothing (`on_guild_invite` says why).
 //!
 //! Rects are page-local: the six community pages all share
 //! `ifcommunity.txt`'s `13,61,451,320`, and `community/ui.rs` already spawns
 //! that container — exactly the frame `letter.rs` draws into.
 //!
-//! Two things the original leaves us to decide, both stated rather than
-//! silently done (`docs/re/ui/hud-guild-window.md` §3.10 / §9-U4):
+//! One thing the original leaves us to decide, stated rather than silently done
+//! (`docs/re/ui/hud-guild-window.md` §3.10 / §9-U4):
 //!
 //! * **The two art overflows.** `gil_windo01.ddj` is 588x108 at x=6 (right
 //!   edge 594) and `gil_bar01.ddj` is 376x28 at x=120 (right edge 496), both
@@ -29,12 +25,6 @@
 //!   screenshot), so we **clip at the page's right edge**: the art is drawn at
 //!   its native size inside a clipping node, which keeps the bitmap 1:1 (no
 //!   squash) and keeps the page from painting over the Community frame.
-//! * **The GP gauge fill.** The record carries `guild_points`, but nothing in
-//!   the client's data carries the GP a level *requires* — that threshold is
-//!   server-authoritative and arrives only with the `ifguildlevelup` flow. So
-//!   the gauge track is drawn and the fill stays at zero, and the percent
-//!   readout shows the empty marker, rather than us inventing a maximum.
-//!   [`GuildGpFill`] is the one node a later ticket writes to.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -46,8 +36,9 @@ use crate::plugins::hud::community::page::label_static;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::inventory::ui::format_thousands;
-use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::NetworkId;
+use crate::plugins::net::guild::level::GuildLevel;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
@@ -172,12 +163,27 @@ fn field_text(field: GuildInfoField, data: Option<&packets::agent::guild::GuildD
             .find(|m| m.is_master())
             .map(|m| m.name.clone())
             .unwrap_or_else(|| EMPTY.to_string()),
-        // Count only — the per-level member *cap* is server-side (it never
-        // reaches the client), so no "n/max" is rendered.
-        GuildInfoField::MemberCount => data.member_count.to_string(),
-        // See the module doc: no GP threshold exists client-side.
-        GuildInfoField::GpPercent => EMPTY.to_string(),
-        GuildInfoField::GpValue => format_thousands(u64::from(data.guild_points)),
+        GuildInfoField::MemberCount => {
+            let room = GuildLevel::of(data.level).map_or(0, |level| level.members);
+            format!("{} / {room}", data.members.len())
+        }
+        GuildInfoField::GpPercent => format!("{}%", (gp_ratio(data) * 100.0) as u32),
+        GuildInfoField::GpValue => format!("{} / {}", data.guild_points, gp_needed(data)),
+    }
+}
+
+/// The points the guild's next level costs. Where there is none, the original
+/// shows 0 as well [F OpenVSRO, e404152d5].
+fn gp_needed(data: &packets::agent::guild::GuildData) -> u32 {
+    let next = GuildLevel::of(data.level).and_then(|level| level.next.as_ref());
+    next.map_or(0, |price| price.points)
+}
+
+/// The points the guild has, of those its next level costs. It can have more.
+fn gp_ratio(data: &packets::agent::guild::GuildData) -> f32 {
+    match gp_needed(data) {
+        0 => 0.0,
+        needed => data.guild_points as f32 / needed as f32,
     }
 }
 
@@ -441,16 +447,14 @@ fn command_keys(position_grant: bool) -> [(&'static str, &'static str); 5] {
     ]
 }
 
-/// The one command with a fully sourced request *and* an addressable target:
-/// invite (0x70F3). It sends the click-selected entity's spawn id, which is how
-/// the original addresses it too — the guild window has no target picker of its
-/// own, the world selection is the target.
+/// The one command that works here: invite (0x70F3). It sends the click-selected
+/// entity's spawn id, which is how the original addresses it too — the guild
+/// window has no target picker of its own, the world selection is the target.
 ///
-/// The other four stay presentational. Not for lack of an opcode: expel
-/// (0x70F4) is addressed **by name** and needs a roster row selection this page
-/// does not have yet, and leave/disband/promote each carry one `u32` whose
-/// meaning the decompile does not give (`docs/net-guild-lifecycle.md`), so
-/// sending one would mean inventing its value.
+/// The other four stay presentational. Three are about one member and need a
+/// roster row selection this page does not have yet. A member leaves at an NPC,
+/// as the master disbands the guild there (`hud::npc_dialog::guild`): each of
+/// these requests names the NPC.
 fn on_guild_invite(
     _: On<Activate>,
     selected: Res<SelectedEntity>,
@@ -935,13 +939,8 @@ pub fn spawn_guild_page(
 
     // --- §Command — the action column ---------------------------------------
     //
-    // Slot 1 ("Join") is live: it invites the click-selected player via
-    // 0x70F3. The other four stay presentational, and not for lack of an
-    // opcode — expel is name-addressed and needs a roster-row selection this
-    // page does not have, and leave/disband/promote each carry one `u32` whose
-    // meaning the decompile does not give. `letter.rs` set the precedent: draw
-    // the plate and its caption rather than attach an observer that would send
-    // an invented value.
+    // Slot 1 ("Join") is live, the other four are plates with a caption: see
+    // `on_guild_invite`.
     for (slot, (y, (key, fallback))) in COMMAND_YS
         .iter()
         .zip(command_keys(position_grant))
@@ -1027,10 +1026,12 @@ fn clipped_width(x: f32, art_w: f32) -> f32 {
     (PAGE_SIZE.0 - x).min(art_w).max(0.0)
 }
 
-/// Push `GuildRoster` onto the six runtime statics whenever the record moves.
+/// Push `GuildRoster` onto the six runtime statics and the gauge whenever the
+/// record moves.
 pub fn update_guild_info(
     roster: Res<GuildRoster>,
     mut fields: Query<(&GuildInfoField, &mut Text)>,
+    mut gauge: Query<&mut Node, With<GuildGpFill>>,
 ) {
     if !roster.is_changed() {
         return;
@@ -1040,6 +1041,10 @@ pub fn update_guild_info(
         if text.0 != next {
             text.0 = next;
         }
+    }
+    let filled = roster.data.as_ref().map_or(0.0, gp_ratio);
+    for mut fill in &mut gauge {
+        fill.width = gauge_fill_width(filled, GP_GAUGE_ART.0 * hud_scale());
     }
 }
 
@@ -1430,16 +1435,23 @@ pub(super) mod test {
         }
     }
 
-    /// The header binds `GuildRoster`: name, level, the master's name and the
-    /// member count all come from the record, GP is thousands-grouped.
+    /// Name, level and the master's name come from the record, and the members
+    /// and the points stand beside what the level has room for and the next costs.
     #[test]
     fn guild_header_binds_the_guild_record() {
         let data = record();
         assert_eq!(field_text(GuildInfoField::Name, Some(&data)), "Roadmen");
         assert_eq!(field_text(GuildInfoField::Level, Some(&data)), "3");
         assert_eq!(field_text(GuildInfoField::Leader, Some(&data)), "Master");
-        assert_eq!(field_text(GuildInfoField::MemberCount, Some(&data)), "2");
-        assert_eq!(field_text(GuildInfoField::GpValue, Some(&data)), "12,345");
+        assert_eq!(
+            field_text(GuildInfoField::MemberCount, Some(&data)),
+            "2 / 25"
+        );
+        assert_eq!(
+            field_text(GuildInfoField::GpValue, Some(&data)),
+            "12345 / 135000"
+        );
+        assert_eq!(field_text(GuildInfoField::GpPercent, Some(&data)), "9%");
     }
 
     /// A record without a master must not invent one.
@@ -1452,13 +1464,17 @@ pub(super) mod test {
         assert_eq!(field_text(GuildInfoField::Leader, Some(&data)), EMPTY);
     }
 
-    /// No GP threshold exists client-side, so the percent readout stays empty
-    /// and the gauge fill stays at zero even for a guild with points — the
-    /// alternative is inventing a maximum (module doc).
+    /// A guild can have more points than its next level costs, and the highest
+    /// level has no next.
     #[test]
-    fn gp_gauge_stays_empty_until_a_threshold_exists() {
-        let data = record();
-        assert_eq!(field_text(GuildInfoField::GpPercent, Some(&data)), EMPTY);
-        assert_eq!(gauge_fill_width(0.0, GP_GAUGE_ART.0), Val::Px(0.0));
+    fn the_gauge_is_full_at_the_price_and_empty_at_the_highest_level() {
+        let mut data = record();
+        data.guild_points = 202_500;
+        assert_eq!(field_text(GuildInfoField::GpPercent, Some(&data)), "150%");
+        assert_eq!(gauge_fill_width(gp_ratio(&data), 144.0), Val::Px(144.0));
+
+        data.level = 5;
+        assert_eq!(field_text(GuildInfoField::GpPercent, Some(&data)), "0%");
+        assert_eq!(gauge_fill_width(gp_ratio(&data), 144.0), Val::Px(0.0));
     }
 }
