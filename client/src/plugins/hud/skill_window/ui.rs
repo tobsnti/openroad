@@ -24,7 +24,7 @@
 //! red). Level-ups go through the practice box (confirm/cancel + SP cost)
 //! instead of applying immediately. Left-press on a learned skill starts a
 //! vanilla click-carry toward the underbar (shared `DragGhost` + the
-//! `SkillDrag` resource, cancelled by Escape/right-click or a click that
+//! `SlotDrag` resource, cancelled by Escape/right-click or a click that
 //! misses every slot); right-press opens the withdrawal box.
 
 use bevy::picking::hover::Hovered;
@@ -49,8 +49,8 @@ use crate::plugins::hud::layout::{
 use crate::plugins::hud::magic_state_board::BuffIcon;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::skill_window::model::{
-    mastery_group_abbrev, mastery_name, top_tab_labels, PracticeAction, SkillDrag, SkillTreeRace,
-    SkillWindowState,
+    mastery_group_abbrev, mastery_name, top_tab_labels, PracticeAction, SkillTreeRace,
+    SkillWindowState, SlotDrag,
 };
 use crate::plugins::hud::skill_window::withdrawal::SkillWithdrawalState;
 use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotAction};
@@ -641,11 +641,10 @@ pub fn cleanup_skill_window(
             With<SkillTooltipRoot>,
         )>,
     >,
-    mut drag: ResMut<SkillDrag>,
+    mut drag: ResMut<SlotDrag>,
     mut commands: Commands,
 ) {
-    drag.skill = None;
-    drag.from_underbar = false;
+    *drag = SlotDrag::default();
     for entity in roots.iter() {
         commands.entity(entity).despawn();
     }
@@ -1912,7 +1911,7 @@ pub fn on_skill_cell_press(
     tables: Res<Tables>,
     book: Res<SkillBook>,
     mut withdrawal: ResMut<SkillWithdrawalState>,
-    mut drag: ResMut<SkillDrag>,
+    mut drag: ResMut<SlotDrag>,
     ghosts: Query<Entity, With<DragGhost>>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
@@ -1955,8 +1954,12 @@ pub fn on_skill_cell_press(
             for ghost in ghosts.iter() {
                 commands.entity(ghost).despawn();
             }
-            drag.skill = Some(learned_id as u32);
-            drag.from_underbar = false;
+            *drag = SlotDrag {
+                action: Some(SlotAction::Skill {
+                    ref_id: learned_id as u32,
+                }),
+                from: None,
+            };
             let size = ICON_SIZE * hud_scale();
             let cursor = press.pointer.position;
             commands.spawn(drag_ghost_bundle(
@@ -1971,18 +1974,18 @@ pub fn on_skill_cell_press(
     }
 }
 
-/// End a skill carry on Escape, right-click, or a left press that missed
+/// End a carry to the underbar on Escape, right-click, or a left press that missed
 /// every slot (dropping on terrain / other UI discards, like vanilla) — a
 /// click-carry otherwise survives until an underbar slot consumes it.
-pub fn cancel_skill_drag(
+pub fn cancel_slot_drag(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut drag: ResMut<SkillDrag>,
+    mut drag: ResMut<SlotDrag>,
     ghosts: Query<Entity, With<DragGhost>>,
     mut pending_discard: Local<bool>,
     mut commands: Commands,
 ) {
-    if drag.skill.is_none() {
+    if drag.action.is_none() {
         *pending_discard = false;
         return;
     }
@@ -1998,15 +2001,14 @@ pub fn cancel_skill_drag(
         || keys.just_pressed(KeyCode::Escape)
         || (mouse.just_pressed(MouseButton::Left) && !drag.is_changed());
     if discard {
-        drag.skill = None;
-        drag.from_underbar = false;
+        *drag = SlotDrag::default();
         *pending_discard = false;
         for ghost in ghosts.iter() {
             commands.entity(ghost).despawn();
         }
         return;
     }
-    if drag.from_underbar && mouse.just_released(MouseButton::Left) {
+    if drag.from.is_some() && mouse.just_released(MouseButton::Left) {
         *pending_discard = true;
     }
 }

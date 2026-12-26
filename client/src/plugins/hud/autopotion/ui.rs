@@ -1,4 +1,4 @@
-//! Auto-potion window (`GDR_AUTO_POTION`) layout + refresh — **read-only**.
+//! Auto-potion window (`GDR_AUTO_POTION`): layout, controls and refresh.
 //!
 //! Idea: every rect below is transcribed from the vanilla
 //! `resinfo/ifautopotion.txt` (17 controls in three sections, window space
@@ -13,34 +13,28 @@
 //! container at its own `347x73` box with its children carrying the template's
 //! own coordinates verbatim.
 //!
-//! The panel only ever *displays* server state: the C→S "set auto potion"
-//! opcode is UNKNOWN (no doc, zero outbound samples), so OK is spawned
-//! permanently disabled, the sliders render a thumb at the current percentage
-//! with no drag observers, and the combo boxes render as empty boxes — what they
-//! enumerate is UNKNOWN too, and this repo has no combo widget to fill them
-//! with. Cancel (and the shell's X) closes the window.
+//! A control only changes the [`AutoPotionDraft`], and [`refresh_autopotion`]
+//! paints everything from it. OK makes the draft the settings and sends them;
+//! Cancel, the shell's X and the key just close. What the data files leave to the
+//! code of the original, the art and the behaviour of its lists, sliders and its
+//! spin control, is [F OpenVSRO, e404152d5].
 //!
-//! What it displays is also empty in practice, which is worth knowing before
-//! anyone calls that a bug: of **322** `0x3013` frames in the tree's dumps that
-//! parse completely (measured 2026-10-26 over every `packet_dump/**` log),
-//! **282** carry `auto_hp = auto_mp = auto_universal = 0`, including all 13
-//! frames of the original-client proxy capture. The only non-zero ones are
-//! **40** frames from the skrillax test server (`or-client-skrillax`,
-//! `or-meas-ours`), which writes `0x0001` — a value the vanilla client's own
-//! packing cannot produce. So an empty panel is the servers' doing, not the
-//! panel's, and the skrillax frames are not a sample to calibrate against.
+//! One deliberate deviation, per ADR 0009: a list does not drop down. Its arrow
+//! steps to the next entry, like the resolution row of the options window
+//! (`options_video.rs`), and for the same reason.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::FontAssets;
+use crate::net::out::NetOut;
 use crate::plugins::hud::autopotion::model::{
-    AutoPotionRow, AutoPotionSettings, AutoPotionState, MAX_PERCENT,
+    AutoPotionDraft, AutoPotionSettings, AutoPotionState, Potion, OWN_DELAY,
 };
-use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::game_window::{self, abs_node, spawn_blacksquare};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::underbar::model::SLOTS_PER_PAGE;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -85,6 +79,12 @@ const DATA_BOX_W: f32 = 36.0;
 const DATA_BOX_H: f32 = 20.0;
 /// `interface/ifcommon/com_scroll_button.ddj`, the slider thumb.
 const THUMB: f32 = 16.0;
+/// `interface/ifcommon/com_qst_{down,leftt,right}arrow_button.ddj`, on the lists
+/// and on both ends of a slider.
+const ARROW: f32 = 20.0;
+/// `interface/underbar/ub_{up,down}_arrow.ddj`, on the spin control.
+const SPIN_ARROW_W: f32 = 20.0;
+const SPIN_ARROW_H: f32 = 12.0;
 
 // --- Section `Create` (ifautopotion.txt), drawn back to front = ascending ID -
 
@@ -96,21 +96,14 @@ const BG_RECT: (f32, f32, f32, f32) = content_rect((29.0, 58.0, 336.0, 433.0));
 const FRAME_2_RECT: (f32, f32, f32, f32) = content_rect((24.0, 55.0, 346.0, 126.0));
 /// `GDR_AUTO_POTION_DESC_PML:CIFPML` id 7, `43,76,309,83`.
 const DESC_RECT: (f32, f32, f32, f32) = content_rect((43.0, 76.0, 309.0, 83.0));
-/// `GDR_AUTO_POTION_SLOT_HP:CIFAutoPotionSlot` id 10, `23,197,347,73`, ADDID 100.
+/// `GDR_AUTO_POTION_SLOT_HP:CIFAutoPotionSlot` id 10, `23,197,347,73`.
 const SLOT_HP_RECT: (f32, f32, f32, f32) = content_rect((23.0, 197.0, 347.0, 73.0));
-/// `GDR_AUTO_POTION_SLOT_MP:CIFAutoPotionSlot` id 11, `23,283,347,73`, ADDID 200.
+/// `GDR_AUTO_POTION_SLOT_MP:CIFAutoPotionSlot` id 11, `23,283,347,73`.
 const SLOT_MP_RECT: (f32, f32, f32, f32) = content_rect((23.0, 283.0, 347.0, 73.0));
 /// `GDR_AUTO_POTION_OK_BTN:CIFButton` id 30, `117,462,0,0`.
 const OK_RECT: (f32, f32, f32, f32) = content_rect((117.0, 462.0, BUTTON_W, BUTTON_H));
 /// `GDR_AUTO_POTION_CANCEL_BTN:CIFButton` id 31, `205,462,0,0`.
 const CANCEL_RECT: (f32, f32, f32, f32) = content_rect((205.0, 462.0, BUTTON_W, BUTTON_H));
-
-/// The `ADDID` values on the two `CIFAutoPotionSlot` controls (HP 100, MP 200)
-/// — a grammar key that appears nowhere else in the whole resinfo corpus. Kept
-/// as the slot's opaque id offset and deliberately **not** reinterpreted as an
-/// item or potion-category id; its semantics are UNKNOWN.
-const SLOT_HP_ADDID: u16 = 100;
-const SLOT_MP_ADDID: u16 = 200;
 
 // --- Section `AbnormalSlot` -------------------------------------------------
 
@@ -161,8 +154,8 @@ const L_QUICK_COMBO: (f32, f32, f32, f32) = (282.0, 6.0, 57.0, 20.0);
 /// id 15, `6,32,334,21` — `CIFSliderCtrl` on `interface\recovery\re_selectbar.ddj`.
 const L_SLIDER: (f32, f32, f32, f32) = (6.0, 32.0, 334.0, 21.0);
 /// ids 17/18/19, `10,55,26,12` / `164,56,26,12` / `317,55,26,12` — all with an
-/// empty `Text` in the data (runtime-filled), so the three label *strings* are
-/// ours; the range they mark is grounded (see [`MAX_PERCENT`]).
+/// empty `Text` in the data; the original fills in the ends and the middle of
+/// the slider's range.
 const L_MIN: (f32, f32, f32, f32) = (10.0, 55.0, 26.0, 12.0);
 const L_CENTER: (f32, f32, f32, f32) = (164.0, 56.0, 26.0, 12.0);
 const L_MAX: (f32, f32, f32, f32) = (317.0, 55.0, 26.0, 12.0);
@@ -176,19 +169,15 @@ const L_MAX: (f32, f32, f32, f32) = (317.0, 55.0, 26.0, 12.0);
 /// vertically.
 const SLIDER_ART_W: f32 = 336.0;
 const SLIDER_ART_H: f32 = 24.0;
-/// The groove inside that art, measured off the decoded texture: black rails at
-/// x 20 and x 313 bound an interior of x 21..312 with tick marks at
-/// 77/122/167/212/257 — 167 being the midpoint the CENTER label sits under.
-const GROOVE_X0: f32 = 20.0;
-const GROOVE_X1: f32 = 313.0;
-/// Thumb offset inside the slider box, from the `CIFSliderCtrl` prototype:
-/// `ifsliderctrl.txt:6` `GDR_SLIDER_CTRL_BTN_THUMB:CIFButton` `Rect="24,4,0,0"`
-/// on `com_scroll_button.ddj`. Only the `y` is layout — the prototype's `x` is
-/// editor scratch, since the runtime derives it from the value (which is what
-/// [`thumb_left`] does). The prototype's prev/next arrow buttons
-/// (`com_{left,right}_bigarrow.ddj`) are omitted: they are 24x24 and cannot fit
-/// this 21px-tall control, so their placement here is UNKNOWN.
-const THUMB_Y: f32 = 4.0;
+/// The slider goes from 1 to 100 %. The thumb starts beside the left arrow and
+/// ends beside the right one [F OpenVSRO, e404152d5].
+const PERCENT: (u8, u8) = (1, 100);
+const THUMB_X: f32 = 20.0;
+const THUMB_Y: f32 = 2.0;
+const THUMB_TRAVEL: f32 = 276.0;
+const NEXT_X: f32 = 312.0;
+/// What an arrow of the spin control adds or takes, in 100 ms.
+const DELAY_STEP: i8 = 5;
 
 // --- Art paths --------------------------------------------------------------
 
@@ -199,11 +188,15 @@ const CHECK_OFF_DDJ: &str = "media://interface/ifcommon/com_checkbutton_off.ddj"
 const CHECK_ON_DDJ: &str = "media://interface/ifcommon/com_checkbutton_on.ddj";
 const DATA_BOX_DDJ: &str = "media://interface/pet/pt_figure.ddj";
 const SLIDER_DDJ: &str = "media://interface/recovery/re_selectbar.ddj";
-const THUMB_DDJ: &str = "media://interface/ifcommon/com_scroll_button.ddj";
-const BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
-const BUTTON_FOCUS_DDJ: &str = "media://interface/ifcommon/com_button_focus.ddj";
-const BUTTON_PRESS_DDJ: &str = "media://interface/ifcommon/com_button_press.ddj";
-const BUTTON_DISABLE_DDJ: &str = "media://interface/ifcommon/com_button_disable.ddj";
+const SLIDER_OFF_DDJ: &str = "media://interface/recovery/re_selectbar_disable.ddj";
+/// The buttons, without the ending of their state (see [`spawn_button`]).
+const BUTTON: &str = "media://interface/ifcommon/com_button";
+const THUMB_BUTTON: &str = "media://interface/ifcommon/com_scroll_button";
+const PREVIOUS_BUTTON: &str = "media://interface/ifcommon/com_qst_lefttarrow_button";
+const NEXT_BUTTON: &str = "media://interface/ifcommon/com_qst_rightarrow_button";
+const LIST_BUTTON: &str = "media://interface/ifcommon/com_qst_downarrow_button";
+const UP_BUTTON: &str = "media://interface/underbar/ub_up_arrow";
+const DOWN_BUTTON: &str = "media://interface/underbar/ub_down_arrow";
 
 // --- Colours (resinfo `COLOR` is A,R,G,B) -----------------------------------
 
@@ -215,34 +208,67 @@ const TEXT_COLOR: Color = Color::WHITE;
 /// `FontColor="255,255,247,202"` on the OK / Cancel buttons
 /// (`ifautopotion.txt:11,30`).
 const BUTTON_TEXT_COLOR: Color = Color::srgb_u8(255, 247, 202);
-/// `CIFComboBox` and `CIFVerticalSpinCtrl` carry an **empty** `DDJ` and have no
-/// prototype file anywhere in the resinfo corpus, so their art is code-side in
-/// the original and UNKNOWN to us. They are drawn as the house inset the
-/// store/storage modals already use (`storage/ui.rs:837-841`) so the boxes are
-/// visible without inventing an ornament.
-const INSET_BG: Color = Color::srgb(0.09, 0.08, 0.06);
-const INSET_BORDER: Color = Color::srgb(0.55, 0.45, 0.25);
 
-// --- Markers ----------------------------------------------------------------
+// --- What shows the draft ---------------------------------------------------
 
 #[derive(Component)]
 pub struct ApWindowRoot;
 
-/// A row's numeric readout (`GDR_AUTOPOTION_SLOT_DATA`, or the delay spin).
-#[derive(Component)]
-pub struct ApValue(AutoPotionRow);
+/// A text that is a value of the draft.
+#[derive(Component, Clone, Copy)]
+pub enum ApText {
+    Percent(Potion),
+    /// The page of the bar, by the key that brings it up.
+    Page(Potion),
+    /// The slot on that page, by its key.
+    Slot(Potion),
+    /// In seconds.
+    Delay,
+}
 
-/// A row's on/off checkbox.
-#[derive(Component)]
-pub struct ApCheck(AutoPotionRow);
+impl ApText {
+    fn of(self, draft: &AutoPotionSettings) -> String {
+        let potion = |potion: Potion| draft.potions[potion as usize];
+        match self {
+            ApText::Percent(of) => potion(of).percent.to_string(),
+            ApText::Page(of) => format!("F{}", potion(of).slot / SLOTS_PER_PAGE + 1),
+            ApText::Slot(of) => ((potion(of).slot + 1) % SLOTS_PER_PAGE).to_string(),
+            ApText::Delay => format!("{:.1}", f32::from(draft.delay) / 10.0),
+        }
+    }
+}
 
-/// A slider thumb, positioned from its row's percentage.
-#[derive(Component)]
-pub struct ApThumb(AutoPotionRow);
+/// A picture that is whether something is on in the draft.
+#[derive(Component, Clone, Copy)]
+pub enum ApImage {
+    Check(Potion),
+    DelayCheck,
+    Track(Potion),
+}
 
-/// The slot's opaque `ADDID` (see [`SLOT_HP_ADDID`]).
+impl ApImage {
+    fn of(self, draft: &AutoPotionSettings) -> &'static str {
+        let on = |potion: Potion| draft.potions[potion as usize].on;
+        let (is_on, art) = match self {
+            ApImage::Check(potion) => (on(potion), [CHECK_OFF_DDJ, CHECK_ON_DDJ]),
+            ApImage::DelayCheck => (draft.own_delay, [CHECK_OFF_DDJ, CHECK_ON_DDJ]),
+            ApImage::Track(potion) => (on(potion), [SLIDER_OFF_DDJ, SLIDER_DDJ]),
+        };
+        art[usize::from(is_on)]
+    }
+}
+
+/// The thumb and the arrows of a slider, there only while its potion is on.
 #[derive(Component)]
-struct ApSlotAddId(#[allow(dead_code)] u16);
+pub struct ApKnobs(Potion);
+
+/// A slider's thumb.
+#[derive(Component)]
+pub struct ApThumb {
+    potion: Potion,
+    /// The percentage at which the player took hold of it.
+    from: u8,
+}
 
 // --- Spawning ---------------------------------------------------------------
 
@@ -332,46 +358,28 @@ pub fn spawn_autopotion_window(
             Pickable::IGNORE,
         ));
 
+        let belt = ui("UIIT_STT_MACROPOTION_BELT", "Belt");
+        let quickslot = ui("UIIT_STT_MACROPOTION_QUICKSLOT", "Quick slot");
+
         // --- the two CIFAutoPotionSlot instantiations
-        for (row, rect, addid, name_key, name_fallback) in [
+        for (potion, rect, name) in [
             (
-                AutoPotionRow::Hp,
+                Potion::Hp,
                 SLOT_HP_RECT,
-                SLOT_HP_ADDID,
-                "PARAM_HP",
-                "HP",
+                ui("UIIT_STT_MACROPOTION_HP", "HP"),
             ),
             (
-                AutoPotionRow::Mp,
+                Potion::Mp,
                 SLOT_MP_RECT,
-                SLOT_MP_ADDID,
-                "PARAM_MP",
-                "MP",
+                ui("UIIT_STT_MACROPOTION_MP", "MP"),
             ),
         ] {
-            spawn_slot(
-                content,
-                &asset_server,
-                &fonts,
-                row,
-                rect,
-                addid,
-                &ui(name_key, name_fallback),
-                &ui("UIIT_STT_MACROPOTION_BELT", "Belt"),
-                &ui("UIIT_STT_MACROPOTION_QUICKSLOT", "Quick slot"),
-                s,
-            );
+            let labels = [name.as_str(), &belt, &quickslot];
+            spawn_slot(content, &asset_server, &fonts, potion, rect, labels, s);
         }
 
-        // --- Section AbnormalSlot: a checkbox, a name and the two source
-        // pickers. No threshold control exists in the data for this row, so
-        // `auto_universal` only drives the checkbox.
-        content.spawn(check_box(
-            &asset_server,
-            AutoPotionRow::Universal,
-            ABNORMAL_CHECK_RECT,
-            s,
-        ));
+        // --- Section AbnormalSlot: a potion without a percentage
+        spawn_check(content, &asset_server, Potion::Cure, ABNORMAL_CHECK_RECT, s);
         content.spawn(static_text(
             &fonts,
             ABNORMAL_NAME_RECT,
@@ -380,33 +388,39 @@ pub fn spawn_autopotion_window(
             Justify::Left,
             s,
         ));
-        content.spawn(static_text(
-            &fonts,
-            ABNORMAL_BELT_LABEL_RECT,
-            ui("UIIT_STT_MACROPOTION_BELT", "Belt"),
-            LABEL_COLOR,
-            Justify::Right,
-            s,
-        ));
-        content.spawn(inset_box(ABNORMAL_BELT_COMBO_RECT, s));
-        content.spawn(static_text(
-            &fonts,
-            ABNORMAL_QUICK_LABEL_RECT,
-            ui("UIIT_STT_MACROPOTION_QUICKSLOT", "Quick slot"),
-            LABEL_COLOR,
-            Justify::Right,
-            s,
-        ));
-        content.spawn(inset_box(ABNORMAL_QUICK_COMBO_RECT, s));
-
-        // --- Section PotionDelaySlot: the spin control shows the raw number
-        // (the row has no unit static, so the delay's unit is UNKNOWN).
-        content.spawn(check_box(
+        for (rect, label) in [
+            (ABNORMAL_BELT_LABEL_RECT, belt),
+            (ABNORMAL_QUICK_LABEL_RECT, quickslot),
+        ] {
+            content.spawn(static_text(
+                &fonts,
+                rect,
+                label,
+                LABEL_COLOR,
+                Justify::Right,
+                s,
+            ));
+        }
+        spawn_lists(
+            content,
             &asset_server,
-            AutoPotionRow::Delay,
-            DELAY_CHECK_RECT,
+            &fonts,
+            Potion::Cure,
+            [ABNORMAL_BELT_COMBO_RECT, ABNORMAL_QUICK_COMBO_RECT],
             s,
-        ));
+        );
+
+        // --- Section PotionDelaySlot
+        content
+            .spawn(check_box(
+                &asset_server,
+                ApImage::DelayCheck,
+                DELAY_CHECK_RECT,
+                s,
+            ))
+            .observe(|_: On<Activate>, mut draft: ResMut<AutoPotionDraft>| {
+                draft.0.own_delay = !draft.0.own_delay;
+            });
         content.spawn(static_text(
             &fonts,
             DELAY_NAME_RECT,
@@ -415,81 +429,48 @@ pub fn spawn_autopotion_window(
             Justify::Left,
             s,
         ));
-        content
-            .spawn(inset_box(DELAY_SPIN_RECT, s))
-            .with_children(|spin| {
-                spin.spawn((
-                    ApValue(AutoPotionRow::Delay),
-                    Text::new("0"),
-                    text_font(&fonts, 8.0, s),
-                    TextColor(TEXT_COLOR),
-                    TextLayout::justify(Justify::Center),
-                    abs_node((0.0, 6.0, DELAY_SPIN_RECT.2, 12.0), s),
-                    Pickable::IGNORE,
-                ));
-            });
+        spawn_delay_spin(content, &asset_server, &fonts, s);
 
-        // --- OK is permanently disabled: the C→S set opcode is UNKNOWN, so
-        // there is nothing an accepted edit could be sent to. Same disabled-art
-        // pattern as the character window's + buttons: `update_button_visuals`
-        // repaints the ImageNode from the style, so all three handles must be
-        // the _disable art, and `InteractionDisabled` blocks `Activate`.
-        let disabled = asset_server.load::<Image>(BUTTON_DISABLE_DDJ);
-        let ok = spawn_text_button(
+        spawn_text_button(
             content,
+            &asset_server,
             &fonts,
             OK_RECT,
             ui("UIIT_CTL_CONFIRM", "Confirm"),
-            ImageButtonStyle {
-                normal: disabled.clone(),
-                hover: disabled.clone(),
-                press: disabled,
-                ..Default::default()
-            },
             s,
-        );
-        content.commands().entity(ok).insert(InteractionDisabled);
-        let cancel = spawn_text_button(
+        )
+        .observe(on_confirm);
+        spawn_text_button(
             content,
+            &asset_server,
             &fonts,
             CANCEL_RECT,
             ui("UIIT_CTL_CANCEL", "Cancel"),
-            ImageButtonStyle {
-                normal: asset_server.load(BUTTON_DDJ),
-                hover: asset_server.load(BUTTON_FOCUS_DDJ),
-                press: asset_server.load(BUTTON_PRESS_DDJ),
-                ..Default::default()
-            },
             s,
-        );
-        content.commands().entity(cancel).observe(on_close);
+        )
+        .observe(on_close);
     });
 }
 
 /// One `CIFAutoPotionSlot` instance: a container at the slot's own `347x73` box
 /// whose children carry `ifautopotionslot.txt`'s slot-local rects verbatim.
-#[allow(clippy::too_many_arguments)]
 fn spawn_slot(
     content: &mut ChildSpawnerCommands,
     asset_server: &AssetServer,
     fonts: &FontAssets,
-    row: AutoPotionRow,
+    potion: Potion,
     rect: (f32, f32, f32, f32),
-    addid: u16,
-    name: &str,
-    belt: &str,
-    quickslot: &str,
+    [name, belt, quickslot]: [&str; 3],
     s: f32,
 ) {
     content
         .spawn((
-            Name::from(format!("AutoPotion Slot {addid}")),
-            ApSlotAddId(addid),
+            Name::from(format!("AutoPotion Slot {potion:?}")),
             abs_node(rect, s),
             Pickable::IGNORE,
         ))
         .with_children(|slot| {
-            slot.spawn(check_box(asset_server, row, L_CHECK, s));
+            spawn_check(slot, asset_server, potion, L_CHECK, s);
             slot.spawn(static_text(
                 fonts,
                 L_NAME,
@@ -508,13 +489,8 @@ fn spawn_slot(
                 Pickable::IGNORE,
             ));
             slot.spawn((
-                ApValue(row),
-                Text::new("0"),
-                text_font(fonts, 8.0, s),
-                TextColor(TEXT_COLOR),
-                TextLayout::justify(Justify::Right),
-                abs_node(L_DATA, s),
-                Pickable::IGNORE,
+                ApText::Percent(potion),
+                static_text(fonts, L_DATA, String::new(), TEXT_COLOR, Justify::Right, s),
             ));
             slot.spawn(static_text(
                 fonts,
@@ -524,61 +500,154 @@ fn spawn_slot(
                 Justify::Left,
                 s,
             ));
-            slot.spawn(static_text(
-                fonts,
-                L_BELT_LABEL,
-                belt.to_string(),
-                LABEL_COLOR,
-                Justify::Right,
-                s,
-            ));
-            slot.spawn(inset_box(L_BELT_COMBO, s));
-            slot.spawn(static_text(
-                fonts,
-                L_QUICK_LABEL,
-                quickslot.to_string(),
-                LABEL_COLOR,
-                Justify::Right,
-                s,
-            ));
-            slot.spawn(inset_box(L_QUICK_COMBO, s));
-
-            // the slider: track art at its native extent, plus a static thumb
-            // (no drag observers — the panel is read-only)
-            slot.spawn((
-                abs_node((L_SLIDER.0, L_SLIDER.1, SLIDER_ART_W, SLIDER_ART_H), s),
-                ImageNode {
-                    image: asset_server.load(SLIDER_DDJ),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
-            slot.spawn((
-                ApThumb(row),
-                abs_node((thumb_left(0), L_SLIDER.1 + THUMB_Y, THUMB, THUMB), s),
-                ImageNode {
-                    image: asset_server.load(THUMB_DDJ),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
-            // The three range marks. Their `Text` is empty in the data
-            // (runtime-filled), so these strings are OURS — the 0..=100 range
-            // they mark is what [`MAX_PERCENT`] grounds. `HAlign=0` on all
-            // three, hence left.
-            for (local, text) in [(L_MIN, "0"), (L_CENTER, "50"), (L_MAX, "100")] {
+            for (rect, label) in [(L_BELT_LABEL, belt), (L_QUICK_LABEL, quickslot)] {
                 slot.spawn(static_text(
                     fonts,
-                    local,
-                    text.to_string(),
+                    rect,
+                    label.to_string(),
+                    LABEL_COLOR,
+                    Justify::Right,
+                    s,
+                ));
+            }
+            let lists = [L_BELT_COMBO, L_QUICK_COMBO];
+            spawn_lists(slot, asset_server, fonts, potion, lists, s);
+            spawn_slider(slot, asset_server, potion, s);
+            let (min, max) = PERCENT;
+            for (rect, mark) in [(L_MIN, min), (L_CENTER, max / 2), (L_MAX, max)] {
+                slot.spawn(static_text(
+                    fonts,
+                    rect,
+                    mark.to_string(),
                     LABEL_COLOR,
                     Justify::Left,
                     s,
                 ));
             }
         });
+}
+
+/// A potion's `CIFCheckBox`. Put on, the slider comes back where it was saved, as
+/// in the original.
+fn spawn_check(
+    parent: &mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    potion: Potion,
+    rect: (f32, f32, f32, f32),
+    s: f32,
+) {
+    parent
+        .spawn(check_box(asset_server, ApImage::Check(potion), rect, s))
+        .observe(
+            move |_: On<Activate>,
+                  settings: Res<AutoPotionSettings>,
+                  mut draft: ResMut<AutoPotionDraft>| {
+                let saved = settings.potions[potion as usize];
+                let draft = &mut draft.0.potions[potion as usize];
+                draft.on = !draft.on;
+                if draft.on {
+                    draft.percent = saved.percent;
+                }
+            },
+        );
+}
+
+/// The two lists of the quickslot a potion comes from: its page, and the slot on
+/// that page.
+fn spawn_lists(
+    parent: &mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    fonts: &FontAssets,
+    potion: Potion,
+    [page, slot]: [(f32, f32, f32, f32); 2],
+    s: f32,
+) {
+    spawn_list(parent, asset_server, fonts, page, ApText::Page(potion), s).observe(
+        move |_: On<Activate>, mut draft: ResMut<AutoPotionDraft>| {
+            draft.0.potions[potion as usize].turn_page();
+        },
+    );
+    spawn_list(parent, asset_server, fonts, slot, ApText::Slot(potion), s).observe(
+        move |_: On<Activate>, mut draft: ResMut<AutoPotionDraft>| {
+            draft.0.potions[potion as usize].turn_slot();
+        },
+    );
+}
+
+/// A `CIFComboBox`: what is chosen on a plate, and at its right end the arrow,
+/// which this returns.
+fn spawn_list<'a>(
+    parent: &'a mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    fonts: &FontAssets,
+    (x, y, w, h): (f32, f32, f32, f32),
+    chosen: ApText,
+    s: f32,
+) -> EntityCommands<'a> {
+    let arrow = (x + w - ARROW, y, ARROW, ARROW);
+    spawn_plate(parent, asset_server, fonts, (x, y, w - ARROW, h), chosen, s);
+    spawn_button(parent, asset_server, LIST_BUTTON, arrow, s)
+}
+
+/// The `CIFSliderCtrl` of a slot: the track, and over it what moves the value.
+fn spawn_slider(
+    slot: &mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    potion: Potion,
+    s: f32,
+) {
+    slot.spawn((
+        ApImage::Track(potion),
+        abs_node((L_SLIDER.0, L_SLIDER.1, SLIDER_ART_W, SLIDER_ART_H), s),
+        ImageNode {
+            image: asset_server.load(SLIDER_DDJ),
+            image_mode: NodeImageMode::Stretch,
+            ..default()
+        },
+        Pickable::IGNORE,
+    ));
+    slot.spawn((ApKnobs(potion), abs_node(L_SLIDER, s), Pickable::IGNORE))
+        .with_children(|slider| {
+            for (art, x, step) in [(PREVIOUS_BUTTON, 0.0, -1), (NEXT_BUTTON, NEXT_X, 1)] {
+                spawn_button(slider, asset_server, art, (x, 0.0, ARROW, ARROW), s).observe(
+                    move |_: On<Activate>, mut draft: ResMut<AutoPotionDraft>| {
+                        let percent = &mut draft.0.potions[potion as usize].percent;
+                        let next = percent.saturating_add_signed(step);
+                        *percent = next.clamp(PERCENT.0, PERCENT.1);
+                    },
+                );
+            }
+            let thumb = (thumb_left(PERCENT.0), THUMB_Y, THUMB, THUMB);
+            spawn_button(slider, asset_server, THUMB_BUTTON, thumb, s)
+                .insert(ApThumb { potion, from: 0 })
+                .observe(on_thumb_drag_start)
+                .observe(on_thumb_drag);
+        });
+}
+
+/// The `CIFVerticalSpinCtrl` of the delay. Its upper arrow takes half a second
+/// away and the lower one adds it, as in the original.
+fn spawn_delay_spin(
+    content: &mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    fonts: &FontAssets,
+    s: f32,
+) {
+    let (x, y, w, h) = DELAY_SPIN_RECT;
+    let plate = (x, y, w - SPIN_ARROW_W, h);
+    spawn_plate(content, asset_server, fonts, plate, ApText::Delay, s);
+    for (art, top, step) in [
+        (UP_BUTTON, 1.0, -DELAY_STEP),
+        (DOWN_BUTTON, h - SPIN_ARROW_H, DELAY_STEP),
+    ] {
+        let arrow = (x + plate.2, y + top, SPIN_ARROW_W, SPIN_ARROW_H);
+        spawn_button(content, asset_server, art, arrow, s).observe(
+            move |_: On<Activate>, mut draft: ResMut<AutoPotionDraft>| {
+                let delay = draft.0.delay.saturating_add_signed(step);
+                draft.0.delay = delay.clamp(OWN_DELAY.0, OWN_DELAY.1);
+            },
+        );
+    }
 }
 
 pub fn cleanup_autopotion_window(
@@ -619,78 +688,111 @@ fn static_text(
     )
 }
 
-/// A row's `CIFCheckBox`. Not a `Button`: it reflects server state and toggling
-/// it would need the unknown write path.
+/// A `CIFCheckBox`.
 fn check_box(
     asset_server: &AssetServer,
-    row: AutoPotionRow,
+    checked: ApImage,
     rect: (f32, f32, f32, f32),
     s: f32,
 ) -> impl Bundle {
     (
-        ApCheck(row),
+        checked,
+        Button,
+        Hovered::default(),
         abs_node(rect, s),
         ImageNode {
             image: asset_server.load(CHECK_OFF_DDJ),
             image_mode: NodeImageMode::Stretch,
             ..default()
         },
-        Pickable::IGNORE,
     )
 }
 
-/// The stand-in box for a `CIFComboBox` / `CIFVerticalSpinCtrl` (see
-/// [`INSET_BG`]).
-fn inset_box(rect: (f32, f32, f32, f32), s: f32) -> impl Bundle {
-    (
+/// The black plate a `CIFComboBox` and a `CIFVerticalSpinCtrl` show their value
+/// on.
+fn spawn_plate(
+    parent: &mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    fonts: &FontAssets,
+    rect: (f32, f32, f32, f32),
+    value: ApText,
+    s: f32,
+) {
+    let (x, y, w, h) = rect;
+    let line = 12.0;
+    parent.spawn((
         abs_node(rect, s),
-        BackgroundColor(INSET_BG),
-        Outline {
-            width: Val::Px(1.0),
-            color: INSET_BORDER,
+        BackgroundColor(Color::BLACK),
+        Pickable::IGNORE,
+    ));
+    spawn_blacksquare(parent, asset_server, rect, s);
+    parent.spawn((
+        value,
+        static_text(
+            fonts,
+            (x, y + (h - line) / 2.0, w, line),
+            String::new(),
+            TEXT_COLOR,
+            Justify::Center,
+            s,
+        ),
+    ));
+}
+
+/// A `CIFButton`: `art` names its picture, and `_focus` and `_press` behind it the
+/// ones under the pointer and pressed.
+fn spawn_button<'a>(
+    parent: &'a mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    art: &str,
+    rect: (f32, f32, f32, f32),
+    s: f32,
+) -> EntityCommands<'a> {
+    let style = ImageButtonStyle {
+        normal: asset_server.load(format!("{art}.ddj")),
+        hover: asset_server.load(format!("{art}_focus.ddj")),
+        press: asset_server.load(format!("{art}_press.ddj")),
+        ..Default::default()
+    };
+    parent.spawn((
+        Button,
+        Hovered::default(),
+        abs_node(rect, s),
+        ImageNode {
+            image: style.normal.clone(),
+            image_mode: NodeImageMode::Stretch,
             ..default()
         },
-        Pickable::IGNORE,
-    )
+        style,
+    ))
 }
 
 /// A `com_button.ddj` push button with a centred caption.
-fn spawn_text_button(
-    parent: &mut ChildSpawnerCommands,
+fn spawn_text_button<'a>(
+    parent: &'a mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
     fonts: &FontAssets,
     rect: (f32, f32, f32, f32),
     label: String,
-    style: ImageButtonStyle,
     s: f32,
-) -> Entity {
-    parent
-        .spawn((
-            Button,
-            Hovered::default(),
-            abs_node(rect, s),
-            ImageNode {
-                image: style.normal.clone(),
-                image_mode: NodeImageMode::Stretch,
+) -> EntityCommands<'a> {
+    let mut button = spawn_button(parent, asset_server, BUTTON, rect, s);
+    button.with_children(|button| {
+        button.spawn((
+            Text::new(label),
+            text_font(fonts, 8.5, s),
+            TextColor(BUTTON_TEXT_COLOR),
+            TextLayout::justify(Justify::Center),
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(6.0 * s),
+                width: Val::Percent(100.0),
                 ..default()
             },
-            style,
-        ))
-        .with_children(|button| {
-            button.spawn((
-                Text::new(label),
-                text_font(fonts, 8.5, s),
-                TextColor(BUTTON_TEXT_COLOR),
-                TextLayout::justify(Justify::Center),
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: Val::Px(6.0 * s),
-                    width: Val::Percent(100.0),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
-        })
-        .id()
+            Pickable::IGNORE,
+        ));
+    });
+    button
 }
 
 /// Minimal local copy of the private 9-slice recipe in `inventory::ui`: eight
@@ -787,27 +889,74 @@ fn strip_pml(pml: &str) -> String {
 
 // --- Behaviour --------------------------------------------------------------
 
-/// Cancel and the shell's X share one handler: with no write path there is
-/// nothing OK could have committed, so there is nothing for Cancel to revert.
+/// OK: what the window shows holds from now on, and the server keeps it.
+fn on_confirm(
+    _: On<Activate>,
+    draft: Res<AutoPotionDraft>,
+    mut settings: ResMut<AutoPotionSettings>,
+    mut state: ResMut<AutoPotionState>,
+    out: NetOut,
+) {
+    if settings.set_if_neq(draft.0) {
+        out.send(draft.0.save());
+    }
+    state.open = false;
+}
+
+/// Cancel and the shell's X.
 fn on_close(_: On<Activate>, mut state: ResMut<AutoPotionState>) {
     state.open = false;
 }
 
-/// The thumb's left edge inside the slot, for a 0..=100 percentage: the groove
-/// spans `GROOVE_X0..GROOVE_X1` inside the track art and the thumb travels that
-/// span minus its own width.
+/// The thumb's left edge in its slider.
 fn thumb_left(percent: u8) -> f32 {
-    let travel = GROOVE_X1 - GROOVE_X0 - THUMB;
-    L_SLIDER.0 + GROOVE_X0 + travel * (percent.min(MAX_PERCENT) as f32 / MAX_PERCENT as f32)
+    let (min, max) = PERCENT;
+    let steps = percent.clamp(min, max) - min;
+    THUMB_X + THUMB_TRAVEL * f32::from(steps) / f32::from(max - min)
 }
 
-/// Reflect `AutoPotionState.open` in the window's display.
+/// The percentage of a thumb that was at `from` and is pulled `by` to the right.
+fn dragged(from: u8, by: f32) -> u8 {
+    let (min, max) = PERCENT;
+    let steps = by / THUMB_TRAVEL * f32::from(max - min);
+    let percent = (f32::from(from) + steps).round();
+    percent.clamp(min.into(), max.into()) as u8
+}
+
+fn on_thumb_drag_start(
+    drag: On<PointerDragStart>,
+    draft: Res<AutoPotionDraft>,
+    mut thumbs: Query<&mut ApThumb>,
+) {
+    if let Ok(mut thumb) = thumbs.get_mut(drag.entity) {
+        thumb.from = draft.0.potions[thumb.potion as usize].percent;
+    }
+}
+
+fn on_thumb_drag(
+    drag: On<PointerDrag>,
+    thumbs: Query<&ApThumb>,
+    mut draft: ResMut<AutoPotionDraft>,
+) {
+    if let Ok(thumb) = thumbs.get(drag.entity) {
+        let percent = dragged(thumb.from, drag.distance.x / hud_scale());
+        draft.0.potions[thumb.potion as usize].percent = percent;
+    }
+}
+
+/// Reflect `AutoPotionState.open` in the window's display. It opens with the
+/// settings that hold.
 pub fn apply_autopotion_visibility(
     state: Res<AutoPotionState>,
+    settings: Res<AutoPotionSettings>,
+    mut draft: ResMut<AutoPotionDraft>,
     mut roots: Query<&mut Node, With<ApWindowRoot>>,
 ) {
     if !state.is_changed() {
         return;
+    }
+    if state.open {
+        draft.0 = *settings;
     }
     for mut node in roots.iter_mut() {
         node.display = if state.open {
@@ -818,48 +967,49 @@ pub fn apply_autopotion_visibility(
     }
 }
 
-/// Run condition: the settings changed, or the window was respawned.
+/// Run condition: the draft changed, or the window was respawned.
 pub fn autopotion_needs_refresh(
-    settings: Res<AutoPotionSettings>,
+    draft: Res<AutoPotionDraft>,
     fresh: Query<(), Added<ApWindowRoot>>,
 ) -> bool {
-    settings.is_changed() || !fresh.is_empty()
+    draft.is_changed() || !fresh.is_empty()
 }
 
-/// Repaint the numbers, the checkbox art and the slider thumbs from the
-/// server's settings.
+/// Paints the draft on every control.
 pub fn refresh_autopotion(
-    settings: Res<AutoPotionSettings>,
+    draft: Res<AutoPotionDraft>,
     asset_server: Res<AssetServer>,
-    mut values: Query<(&ApValue, &mut Text)>,
-    mut checks: Query<(&ApCheck, &mut ImageNode)>,
+    mut texts: Query<(&ApText, &mut Text)>,
+    mut images: Query<(&ApImage, &mut ImageNode)>,
+    mut knobs: Query<(&ApKnobs, &mut Visibility)>,
     mut thumbs: Query<(&ApThumb, &mut Node)>,
 ) {
-    for (value, mut text) in values.iter_mut() {
-        let new = settings.value(value.0).to_string();
-        if text.0 != new {
-            text.0 = new;
-        }
+    let draft = &draft.0;
+    for (value, mut text) in &mut texts {
+        text.set_if_neq(Text(value.of(draft)));
     }
-    for (check, mut image) in checks.iter_mut() {
-        let art = if settings.row_enabled(check.0) {
-            CHECK_ON_DDJ
+    for (picture, mut image) in &mut images {
+        image.image = asset_server.load(picture.of(draft));
+    }
+    for (knobs, mut visibility) in &mut knobs {
+        let on = draft.potions[knobs.0 as usize].on;
+        *visibility = if on {
+            Visibility::Inherited
         } else {
-            CHECK_OFF_DDJ
+            Visibility::Hidden
         };
-        let handle = asset_server.load(art);
-        if image.image != handle {
-            image.image = handle;
-        }
     }
-    for (thumb, mut node) in thumbs.iter_mut() {
-        node.left = Val::Px(thumb_left(settings.value(thumb.0)) * hud_scale());
+    for (thumb, mut node) in &mut thumbs {
+        let percent = draft.potions[thumb.potion as usize].percent;
+        node.left = Val::Px(thumb_left(percent) * hud_scale());
     }
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
+
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
 
     /// `ginterface.txt:1500` — `GDR_AUTO_POTION` is `0,0,394,520`, so the shared
     /// shell must wrap our content box in exactly that.
@@ -971,19 +1121,42 @@ mod test {
         }
     }
 
-    /// The thumb travels the groove measured off `re_selectbar.ddj` (x 20..313
-    /// inside the art) minus its own 16px, so 0% parks it on the left rail and
-    /// 100% ends flush with the right one. Out-of-range values are clamped, as
-    /// `AutoPotionSettings` already clamps them.
+    /// The thumb goes from beside the one arrow to beside the other, and pulled to
+    /// where a percentage has it, it gives that percentage.
     #[test]
-    fn thumb_spans_the_measured_groove() {
-        assert_eq!(thumb_left(0), L_SLIDER.0 + GROOVE_X0);
-        assert_eq!(thumb_left(MAX_PERCENT) + THUMB, L_SLIDER.0 + GROOVE_X1);
-        assert_eq!(thumb_left(200), thumb_left(MAX_PERCENT));
-        let mid = thumb_left(50);
-        assert!(mid > thumb_left(0) && mid < thumb_left(MAX_PERCENT));
-        // the whole slider (art + thumb) stays inside the slot's 347 width
-        assert!(L_SLIDER.0 + SLIDER_ART_W <= SLOT_HP_RECT.2);
+    fn the_thumb_is_where_its_percentage_is() {
+        let (min, max) = PERCENT;
+        assert_eq!(thumb_left(min), ARROW);
+        assert_eq!(thumb_left(max) + THUMB, NEXT_X);
+        for percent in min..=max {
+            assert_eq!(dragged(min, thumb_left(percent) - THUMB_X), percent);
+            assert_eq!(dragged(max, thumb_left(percent) - NEXT_X + THUMB), percent);
+        }
+        assert_eq!([dragged(50, -999.0), dragged(50, 999.0)], [min, max]);
+    }
+
+    /// OK sends what the player changed, once, and closes the window.
+    #[test]
+    fn a_confirmed_change_goes_to_the_server() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut world = World::new();
+        world.init_resource::<AutoPotionSettings>();
+        world.init_resource::<AutoPotionDraft>();
+        let server = world.spawn((connection, AgentConnection)).id();
+        let ok = world.spawn_empty().observe(on_confirm).id();
+        let mut confirm = |on| {
+            world.resource_mut::<AutoPotionDraft>().0.potions[Potion::Hp as usize].on = on;
+            world.insert_resource(AutoPotionState { open: true });
+            world.trigger(Activate { entity: ok });
+            assert!(!world.resource::<AutoPotionState>().open);
+            let connection = world.get::<SilkroadConnection>(server);
+            connection.unwrap().queued()
+        };
+
+        assert!(confirm(false).is_empty());
+        let frame = vec![2, 0x11, 0xB2, 0x12, 0x32, 0x13, 0x00, 0x8A];
+        assert_eq!(confirm(true), [(0x7158, frame)]);
+        assert!(confirm(true).is_empty());
     }
 
     /// The `CIFPML` description carries markup; only its authored breaks survive.

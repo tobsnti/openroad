@@ -92,6 +92,19 @@ impl QuickSlots {
         self.slots[(self.page * SLOTS_PER_PAGE + column) as usize]
     }
 
+    /// Puts `action` on a slot, `None` being the mouse slot. What lies there moves to
+    /// the slot `action` was lifted `from`: the two change places, as in the original.
+    pub fn put(&mut self, slot: Option<u8>, action: SlotAction, from: Option<u8>) {
+        let slot = match slot {
+            Some(slot) => &mut self.slots[usize::from(slot)],
+            None => &mut self.special,
+        };
+        let other = slot.replace(action);
+        if let (Some(from), Some(_)) = (from, other) {
+            self.slots[usize::from(from)] = other;
+        }
+    }
+
     /// Arm `index`, stamping the moment so the indicator can expire.
     ///
     /// The single writer for both fields: arming is what the ring draws *and*
@@ -386,6 +399,35 @@ pub fn on_sp_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_slots_change_places() {
+        let skill = SlotAction::Skill { ref_id: 1 };
+        let [herb, pill] = [2, 3].map(|ref_id| SlotAction::Item { ref_id });
+        let mut bar = QuickSlots::default();
+        bar.slots[0] = Some(skill);
+        bar.slots[39] = Some(pill);
+
+        // the herb was lifted from slot 12, which is empty since
+        bar.put(Some(0), herb, Some(12));
+        assert_eq!((bar.slots[0], bar.slots[12]), (Some(herb), Some(skill)));
+
+        // back on its own slot
+        let lifted = bar.slots[39].take().unwrap();
+        bar.put(Some(39), lifted, Some(39));
+        assert_eq!(bar.slots[39], Some(pill));
+
+        // the mouse slot takes part
+        bar.special = Some(skill);
+        let lifted = bar.slots[39].take().unwrap();
+        bar.put(None, lifted, Some(39));
+        assert_eq!((bar.special, bar.slots[39]), (Some(pill), Some(skill)));
+
+        // nothing to change places with: it comes from the skill window
+        bar.put(Some(0), skill, None);
+        assert_eq!(bar.slots[0], Some(skill));
+        assert!(!bar.slots.contains(&Some(herb)));
+    }
 
     /// Nothing armed means nothing to age out — the ring is already hidden.
     #[test]
