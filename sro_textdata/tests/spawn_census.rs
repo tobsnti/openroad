@@ -25,6 +25,7 @@ use packets::agent::entity_spawn::{
 use packets::agent::spawn_writer::{write_group_despawn, write_group_spawn, write_single_spawn};
 use sro_textdata::characterdata::CharacterData;
 use sro_textdata::itemdata::ItemData;
+use sro_textdata::skilldata::SkillData;
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::{decode_textdata, teleportbuilding};
 
@@ -88,6 +89,7 @@ fn every_captured_spawn_reads_to_its_last_byte_and_writes_back() {
         PathBuf::from(std::env::var("OPENROAD_PACKET_DUMP_DIR").expect("OPENROAD_PACKET_DUMP_DIR"));
     let mut characters = CharacterData(HashMap::new());
     let mut items = ItemData(HashMap::new());
+    let mut skills = SkillData(HashMap::new());
     let mut gates = HashMap::new();
     for entry in std::fs::read_dir(&textdata)
         .expect("the textdata folder")
@@ -101,6 +103,8 @@ fn every_captured_spawn_reads_to_its_last_byte_and_writes_back() {
                 .extend(CharacterData::parse_shard(&read()).unwrap().0);
         } else if name.starts_with("itemdata_") && name.ends_with(".txt") {
             items.0.extend(ItemData::parse_shard(&read()).unwrap().0);
+        } else if name.starts_with("skilldata_") && !name.ends_with("enc.txt") {
+            skills.0.extend(SkillData::parse_shard(&read()).unwrap().0);
         } else if name == "teleportbuilding.txt" {
             gates = teleportbuilding::parse(&read()).expect("teleportbuilding.txt reads");
         }
@@ -109,6 +113,7 @@ fn every_captured_spawn_reads_to_its_last_byte_and_writes_back() {
         characters: Some(&characters),
         items: Some(&items),
         gates: Some(&gates),
+        skills: Some(&skills),
     };
     let mut failed = Vec::new();
     let (mut single_players, mut group_players) = (Players::default(), Players::default());

@@ -325,6 +325,9 @@ pub trait RefResolver {
     /// Whether an *item* ref id (inside a player's equipment list) is equipment,
     /// which decides its extra optimization-level byte.
     fn item_is_equipment(&self, ref_id: u32) -> bool;
+    /// Whether a *skill* id (inside a character's buff list) is an aura, whose
+    /// buff has one byte more.
+    fn skill_is_aura(&self, skill_id: u32) -> bool;
 }
 
 /// Decode a group-spawn payload. `spawning` is the `kind` from
@@ -590,11 +593,11 @@ fn parse_spawn_record(r: &mut Reader, resolver: &impl RefResolver) -> Option<Spa
     let ref_id = r.u32()?;
     match resolver.resolve(ref_id) {
         RefType::Player => parse_player(r, ref_id, resolver),
-        RefType::Monster { extra } => parse_character(r, ref_id, Some(extra)),
+        RefType::Monster { extra } => parse_character(r, ref_id, Some(extra), resolver),
         // An undecided record is read as an NPC; whether a monster's rarity
         // byte follows is the batch's call (`settle_character`).
-        RefType::Npc | RefType::Character => parse_character(r, ref_id, None),
-        RefType::Cos { kind } => parse_cos(r, ref_id, kind),
+        RefType::Npc | RefType::Character => parse_character(r, ref_id, None, resolver),
+        RefType::Cos { kind } => parse_cos(r, ref_id, kind, resolver),
         RefType::Item {
             equipment,
             gold,
@@ -649,7 +652,7 @@ fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Opt
     let unique_id = r.u32()?;
     let position = r.position()?;
     let movement = r.movement()?;
-    let state = r.character_state()?;
+    let state = r.character_state(resolver)?;
     let name = r.string()?;
     bytes.after_name = r.array()?;
     // A mounted player inserts its COS's unique id between the riding and
@@ -765,11 +768,16 @@ fn read_interaction(r: &mut Reader, talk_options: &mut Vec<u8>) -> Option<Intera
 
 /// An NPC (`monster` None) or a monster: the NPC record plus the rarity, and
 /// for a thief or hunter monster one byte more.
-fn parse_character(r: &mut Reader, ref_id: u32, monster: Option<bool>) -> Option<SpawnedEntity> {
+fn parse_character(
+    r: &mut Reader,
+    ref_id: u32,
+    monster: Option<bool>,
+    resolver: &impl RefResolver,
+) -> Option<SpawnedEntity> {
     let unique_id = r.u32()?;
     let position = r.position()?;
     let movement = r.movement()?;
-    let state = r.character_state()?;
+    let state = r.character_state(resolver)?;
     let mut talk_options = Vec::new();
     let interaction = read_interaction(r, &mut talk_options)?;
     let (spawn_rarity, kind) = match monster {
@@ -803,11 +811,16 @@ fn parse_character(r: &mut Reader, ref_id: u32, monster: Option<bool>) -> Option
 /// the PVP-state byte and guild guards inserting an `OwnerObjectID`. Routing
 /// these rows through the plain NPC parse (the pre-COS behavior) left the tail
 /// unconsumed and desynced every later record in the batch.
-fn parse_cos(r: &mut Reader, ref_id: u32, kind: CosKind) -> Option<SpawnedEntity> {
+fn parse_cos(
+    r: &mut Reader,
+    ref_id: u32,
+    kind: CosKind,
+    resolver: &impl RefResolver,
+) -> Option<SpawnedEntity> {
     let unique_id = r.u32()?;
     let position = r.position()?;
     let movement = r.movement()?;
-    let state = r.character_state()?;
+    let state = r.character_state(resolver)?;
     // The interaction block is shared with NPCs (a summoned COS sends flag 0).
     let mut talk_options = Vec::new();
     let interaction = read_interaction(r, &mut talk_options)?;
@@ -937,7 +950,13 @@ mod test {
                 })
             )
         }
+        fn skill_is_aura(&self, skill_id: u32) -> bool {
+            skill_id == AURA
+        }
     }
+
+    /// SKILL_EU_CLERIC_RECOVERYA_GROUP_A_01.
+    const AURA: u32 = 11784;
 
     /// A byte builder mirroring the server's little-endian writes.
     #[derive(Default)]
@@ -2383,6 +2402,34 @@ mod test {
         npc.interaction = Some(Interaction::default());
         let unannounced = [&body[..body.len() - 4], &[0]].concat();
         assert_eq!(write_group_spawn(&[npc], &res), Some(unannounced));
+    }
+
+    /// The buff of an aura has one byte more than another's, and is written back
+    /// with it. Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has
+    /// an aura.
+    #[test]
+    fn an_auras_buff_names_its_holder() {
+        const NPC: u32 = 1900;
+        let res = resolver(&[(NPC, RefType::Npc)]);
+        let mut body = Body::default()
+            .u32(NPC)
+            .u32(11)
+            .pos_move_state(0x60A8, 1.0, 2.0, 3.0, 0)
+            .0;
+        *body.last_mut().unwrap() = 2; // buffs
+        let buffs = Body::default()
+            .u32(AURA)
+            .u32(7)
+            .u8(2) // it came from another
+            .u32(9834)
+            .u32(8)
+            .u8(0); // interaction
+        body.extend(buffs.0);
+        let parsed = parse_group_spawn(&body, true, 1, &res);
+        assert!(parsed.notes.is_empty(), "{:?}", parsed.notes);
+        let buffs = parsed.spawns[0].state.as_ref().unwrap().buffs.iter();
+        assert_eq!(Vec::from_iter(buffs.map(|b| b.holder)), [Some(2), None]);
+        assert_eq!(write_group_spawn(&parsed.spawns, &res), Some(body));
     }
 
     /// A single spawn writes back with its tail; an entity whose ref id no

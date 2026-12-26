@@ -199,7 +199,7 @@ fn a_spawn_shows_the_items_the_character_wears() {
     let client = SpawnTables {
         characters: Some(&characters),
         items: Some(&items),
-        gates: None,
+        ..SpawnTables::default()
     };
     let (entity, _) = parse_single_spawn(&to_a[0].1, &client).expect("Kiro's spawn reads");
     let SpawnKind::Player {

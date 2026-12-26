@@ -134,6 +134,7 @@ pub struct TextdataResolver<'a> {
     pub char_data: &'a ClientCharacterData,
     pub item_data: &'a ClientItemData,
     pub teleport: &'a ClientTeleport,
+    pub skill_data: &'a ClientSkillData,
 }
 
 impl TextdataResolver<'_> {
@@ -142,6 +143,7 @@ impl TextdataResolver<'_> {
             characters: self.char_data.data(),
             items: self.item_data.data(),
             gates: self.teleport.buildings(),
+            skills: self.skill_data.data(),
         }
     }
 }
@@ -153,6 +155,10 @@ impl RefResolver for TextdataResolver<'_> {
 
     fn item_is_equipment(&self, ref_id: u32) -> bool {
         self.tables().item_is_equipment(ref_id)
+    }
+
+    fn skill_is_aura(&self, skill_id: u32) -> bool {
+        self.tables().skill_is_aura(skill_id)
     }
 }
 
@@ -167,6 +173,12 @@ impl packets::agent::character_data::ItemClassResolver for TextdataResolver<'_> 
 pub struct ClientSkillData(Option<SkillData>);
 
 impl ClientSkillData {
+    /// Seed the resource directly, bypassing the asset pipeline (the headless
+    /// net check).
+    pub(crate) fn from_data(data: SkillData) -> Self {
+        Self(Some(data))
+    }
+
     pub fn get(&self, id: &i32) -> Option<&SkillDataRow> {
         match &self.0 {
             Some(sd) => sd.get(id),

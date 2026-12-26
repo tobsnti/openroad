@@ -13,7 +13,9 @@ use crate::features::buff::cast::running;
 use crate::features::testing::fight::{
     self, arena, armed, lair, learn_aid, learn_one, over, MANGNYANG,
 };
-use crate::features::testing::{character, found_party, frames, row, send, shard, steps, REGION};
+use crate::features::testing::{
+    character, found_party, frames, record, row, send, shard, steps, teleport, REGION,
+};
 use crate::ground::Ground;
 use crate::store::{Character, Item};
 use crate::values::maxima;
@@ -497,6 +499,22 @@ fn an_aura_is_on_who_is_near() {
     send(&mut world, a, ObjectActionRequest::Execute(end));
     steps(&mut world, 1);
     assert_eq!(on(&world), [0; 4]);
+}
+
+/// Who comes into sight of an aura is shown on whom it runs by itself
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn who_comes_later_is_shown_whose_the_aura_is() {
+    let (mut world, all) = four(true);
+    let [(a, hero), (_, near), _, (stranger, _)] = all;
+    send(&mut world, a, fight::cast(11784));
+    steps(&mut world, 4);
+    let shown = [hero, near].map(|uid| {
+        teleport(&mut world, stranger, 999.0, 1419.0);
+        let buffs = record(&mut world, stranger, uid).state.unwrap().buffs;
+        buffs.iter().map(|b| b.holder).collect::<Vec<_>>()
+    });
+    assert_eq!(shown, [[Some(1)], [Some(2)]]);
 }
 
 /// The aura of who casts it later is on all it reaches, and the one before is over, so the

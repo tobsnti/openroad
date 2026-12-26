@@ -830,6 +830,7 @@ impl RefData {
             characters: Some(&self.characters),
             items: Some(&self.items),
             gates: Some(&self.teleports.buildings),
+            skills: Some(&self.skills),
         }
     }
 

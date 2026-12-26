@@ -152,11 +152,13 @@ movement speeds, and a buff list.
 ```text
 life_state:u8, unk:u8, motion_state:u8, body_state:u8,
 walk_speed:f32, run_speed:f32, hwan_speed:f32,
-buff_count:u8, buff_count × { ref_skill_id:u32, duration:u32 }
+buff_count:u8, buff_count × { ref_skill_id:u32, instance:u32, [holder:u8] }
 ```
 
-A buff entry is read as 8 bytes; its width in the original depends on skilldata
-[U]. All 138 captured buffs are 8 bytes, all of skill 39110.
+`instance` is the one 0xB0BD gave the buff. `holder` is there only if the skill is an
+aura (its skilldata row has `efta`): 1 on its caster, 2 on who has it from them
+[F OpenVSRO, e404152d5]. No capture has one: all 138 captured buffs are 8 bytes, all of
+skill 39110.
 
 ## Spawn records by kind
 
