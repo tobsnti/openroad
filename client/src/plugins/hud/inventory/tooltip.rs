@@ -240,9 +240,7 @@ pub fn refresh_tooltip(
             let title = ui_strings.get_or("UIIT_STT_PRICE", "Price");
             lines.push((String::new(), TEXT_COLOR));
             lines.push((format!("<{title}>"), NAME_COLOR));
-            let price_lines = prices
-                .iter()
-                .map(|price| (priced(&[*price], 1), TEXT_COLOR));
+            let price_lines = prices.iter().map(|price| (priced(price), TEXT_COLOR));
             lines.extend(price_lines);
             lines
         }

@@ -134,6 +134,7 @@ pub struct TextdataResolver<'a> {
     pub char_data: &'a ClientCharacterData,
     pub item_data: &'a ClientItemData,
     pub teleport: &'a ClientTeleport,
+    pub skill_data: &'a ClientSkillData,
 }
 
 impl TextdataResolver<'_> {
@@ -142,6 +143,7 @@ impl TextdataResolver<'_> {
             characters: self.char_data.data(),
             items: self.item_data.data(),
             gates: self.teleport.buildings(),
+            skills: self.skill_data.data(),
         }
     }
 }
@@ -153,6 +155,10 @@ impl RefResolver for TextdataResolver<'_> {
 
     fn item_is_equipment(&self, ref_id: u32) -> bool {
         self.tables().item_is_equipment(ref_id)
+    }
+
+    fn skill_is_aura(&self, skill_id: u32) -> bool {
+        self.tables().skill_is_aura(skill_id)
     }
 }
 
@@ -167,6 +173,12 @@ impl packets::agent::character_data::ItemClassResolver for TextdataResolver<'_> 
 pub struct ClientSkillData(Option<SkillData>);
 
 impl ClientSkillData {
+    /// Seed the resource directly, bypassing the asset pipeline (the headless
+    /// net check).
+    pub(crate) fn from_data(data: SkillData) -> Self {
+        Self(Some(data))
+    }
+
     pub fn get(&self, id: &i32) -> Option<&SkillDataRow> {
         match &self.0 {
             Some(sd) => sd.get(id),
@@ -285,6 +297,11 @@ impl ClientLevelData {
     /// Exp required to complete the given level, from leveldata.txt.
     pub fn max_exp(&self, level: u8) -> Option<u64> {
         self.0.as_ref().and_then(|data| data.max_exp(level))
+    }
+
+    /// The EXP of a usual monster of `level` (leveldata col 5).
+    pub fn mob_exp(&self, level: u8) -> Option<u32> {
+        self.0.as_ref().and_then(|data| data.mob_exp(level))
     }
 
     /// SP cost of raising a mastery to `target_level` (leveldata col 2).
@@ -439,6 +456,16 @@ impl ClientRareEffects {
 pub struct ClientActionCommands(Option<ActionWndData>);
 
 impl ClientActionCommands {
+    #[cfg(test)]
+    pub(crate) fn from_table(table: ActionWndData) -> Self {
+        Self(Some(table))
+    }
+
+    /// The live command with this id.
+    pub fn get(&self, command_id: u32) -> Option<&ActionCommand> {
+        self.0.as_ref().and_then(|table| table.get(command_id))
+    }
+
     /// The live command in `index` of `group`, or `None` for an unassigned slot.
     pub fn slot(&self, group: u8, index: u8) -> Option<&ActionCommand> {
         self.0.as_ref().and_then(|table| table.slot(group, index))

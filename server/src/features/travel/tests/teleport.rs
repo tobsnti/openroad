@@ -187,8 +187,7 @@ fn a_bystander_sees_the_old_uid_go_and_the_new_one_come() {
     let characters = CharacterData::parse_shard(&model_row(1907, [1, 1, 0], [16, 50])).unwrap();
     let tables = SpawnTables {
         characters: Some(&characters),
-        items: None,
-        gates: None,
+        ..SpawnTables::default()
     };
     let (entity, _) = parse_single_spawn(&shown[0].1, &tables).unwrap();
     assert_eq!(entity.unique_id, again);

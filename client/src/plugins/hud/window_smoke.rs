@@ -28,11 +28,15 @@ use bevy::picking::pointer::{Location, PointerId, PointerLocation};
 use bevy::prelude::*;
 use bevy::scene::ScenePlugin;
 use bevy::state::app::StatesPlugin;
+use bevy::text::EditableText;
 use bevy::ui::{RelativeCursorPosition, UiGlobalTransform};
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::{Activate, Button, TextInput};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
+use super::community::letter_sub::LetterSubRoot;
+use super::community::model::{CommunityState, LetterSubWindow, Receivers};
+use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot};
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::death::PlayerDeath;
@@ -41,8 +45,11 @@ use super::exchange::ui::ExchangeWindowRoot;
 use super::game_window::ChromeDragTarget;
 use super::inventory::drop_item::DropConfirm;
 use super::inventory::model::InventoryState;
+use super::inventory::split::{SplitModalRoot, SplitPrompt, SplitRequest};
 use super::inventory::ui::InventoryRoot;
 use super::minimap::{spawn_minimap, MinimapState};
+use super::party_matching::dialogs::MatchDialogRoot;
+use super::party_matching::model::{MatchDialog, PartyMatchState};
 use super::pet_mini_info::spawn_pet_mini_info;
 use super::player_mini_info::{spawn_mini_info, PlayerVitals};
 use super::quest_reward::QuestRewardState;
@@ -282,6 +289,72 @@ pub(crate) fn click(app: &mut App, entity: Entity) {
     app.update();
 }
 
+/// An app that runs bevy's text fields: what [`type_text`] types goes into the one
+/// with the focus.
+///
+/// The plugin list is the minimum that makes bevy's own text-input observers
+/// runnable headless: Bevy fails parameter validation rather than skipping a
+/// system, so every `Res` and message they take has to be here.
+pub(crate) fn typing_app() -> App {
+    use bevy::app::TaskPoolPlugin;
+    use bevy::clipboard::ClipboardPlugin;
+    use bevy::input_focus::InputDispatchPlugin;
+    use bevy::picking::events::{PointerRelease, PointerState};
+    use bevy::text::{apply_text_edits, FontCx, LayoutCx};
+    use bevy::time::TimePlugin;
+    use bevy::ui::UiScale;
+    use bevy::ui_widgets::TextInputPlugin;
+    use bevy::window::Ime;
+
+    let mut app = App::new();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        TimePlugin,
+        AssetPlugin::default(),
+        ScenePlugin,
+        InputPlugin,
+        InputDispatchPlugin,
+        ClipboardPlugin,
+        TextInputPlugin,
+    ))
+    .add_message::<Ime>()
+    .add_message::<PointerRelease>()
+    .init_resource::<InputFocus>()
+    .init_resource::<PointerState>()
+    .init_resource::<UiScale>()
+    .init_resource::<FontCx>()
+    .init_resource::<LayoutCx>()
+    .add_systems(PostUpdate, apply_text_edits);
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    app
+}
+
+/// `text` typed on the keyboard, a key a frame.
+pub(crate) fn type_text(app: &mut App, text: &str) {
+    use bevy::input::keyboard::NativeKeyCode;
+
+    for typed in text.chars().map(String::from) {
+        let (key_code, logical_key) = match typed.as_str() {
+            "\n" => (KeyCode::Enter, Key::Enter),
+            typed => (
+                KeyCode::Unidentified(NativeKeyCode::Unidentified),
+                Key::Character(typed.into()),
+            ),
+        };
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key: logical_key.clone(),
+                state,
+                text: Some(typed.as_str().into()),
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        app.update();
+    }
+}
+
 /// UI roots that are laid out, what a player sees as open surfaces: the name and
 /// the layer of each.
 fn shown_roots(app: &mut App) -> Vec<(String, i32)> {
@@ -309,12 +382,16 @@ const STANDING: [&str; 5] = [
     "Underbar",
 ];
 
-/// What waits for a press and never gets it, since only a [`Button`] reports one:
-/// the window it is in, and its picture.
+/// What a player uses in vain: what waits for a press and is no [`Button`], which
+/// alone reports one, and a field that is no [`TextInput`], which alone takes a
+/// key. The window each is in, and what it is.
 fn deaf(app: &mut App) -> Vec<(String, String)> {
     let mut waiting = app
         .world_mut()
         .query_filtered::<(Entity, &ObservedBy), Without<Button>>();
+    let mut fields = app
+        .world_mut()
+        .query_filtered::<Entity, (With<EditableText>, Without<TextInput>)>();
     let world = app.world();
     let press = world.event_key::<Activate>();
     let waits = |observer: &Entity| {
@@ -322,19 +399,22 @@ fn deaf(app: &mut App) -> Vec<(String, String)> {
         let watched = observer.map_or(&[][..], |observer| observer.descriptor().event_keys());
         press.is_some_and(|press| watched.contains(&press))
     };
-    let deaf = waiting.iter(world);
-    let deaf = deaf.filter(|(_, observers)| observers.get().iter().any(waits));
-    deaf.map(|(entity, _)| {
+    let waiting = waiting.iter(world);
+    let waiting = waiting.filter(|(_, observers)| observers.get().iter().any(waits));
+    let waiting = waiting.map(|(entity, _)| {
+        let picture = world.get::<ImageNode>(entity);
+        let picture = picture.and_then(|picture| picture.image.path());
+        (entity, picture.map(ToString::to_string).unwrap_or_default())
+    });
+    let fields = fields.iter(world);
+    let fields = fields.map(|entity| (entity, "a text field".to_string()));
+    let deaf = waiting.chain(fields);
+    deaf.map(|(entity, what)| {
         let ways_up = std::iter::successors(Some(entity), |at| {
             world.get::<ChildOf>(*at).map(ChildOf::parent)
         });
         let window = ways_up.last().and_then(|root| world.get::<Name>(root));
-        let picture = world.get::<ImageNode>(entity);
-        let picture = picture.and_then(|picture| picture.image.path());
-        (
-            window.map(Name::to_string).unwrap_or_default(),
-            picture.map(ToString::to_string).unwrap_or_default(),
-        )
+        (window.map(Name::to_string).unwrap_or_default(), what)
     })
     .collect()
 }
@@ -342,7 +422,7 @@ fn deaf(app: &mut App) -> Vec<(String, String)> {
 /// Open a window, give it three frames, close it, give it one more. It must
 /// show something while open, or the test opened nothing. All it shows must lie
 /// over what stands on the screen all the time, or that takes its clicks. And
-/// whatever waits for a press in it must be a button.
+/// nothing in it may be [`deaf`].
 fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let mut app = hud_app();
     app.update();
@@ -367,9 +447,22 @@ fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
         }
     }
     let deaf = deaf(&mut app);
-    assert!(deaf.is_empty(), "`{window}` has no buttons there: {deaf:?}");
+    assert!(deaf.is_empty(), "`{window}` is deaf there: {deaf:?}");
     set_open(app.world_mut(), false);
     app.update();
+}
+
+/// The same for a box that belongs to a window and only opens over it.
+fn open_and_close_over<Root: Component>(window: &str, set_open: impl Fn(&mut World, bool)) {
+    open_and_close(window, |world, open| {
+        let boxes = world.query::<&Root>().iter(world).count();
+        assert_eq!(
+            boxes,
+            usize::from(!open),
+            "`{window}` stands from open to close"
+        );
+        set_open(world, open);
+    });
 }
 
 /// One test per window, named after it, opened through its state's `open`.
@@ -479,6 +572,58 @@ fn quest_reward_confirm() {
     open_and_close("quest_reward_confirm", |world, open| {
         world.resource_mut::<QuestRewardState>().quest = open.then_some(1);
         world.resource_mut::<QuestRewardConfirmState>().open = open;
+    });
+}
+
+/// The box that splits a stack.
+#[test]
+fn split() {
+    open_and_close_over::<SplitModalRoot>("split", |world, open| {
+        world.resource_mut::<InventoryState>().open = open;
+        world.resource_mut::<SplitPrompt>().prompt = open.then(|| SplitRequest {
+            source: 13,
+            stack: 50,
+            ref_id: 4,
+            name: "HP Recovery Herb".into(),
+        });
+    });
+}
+
+#[test]
+fn guild_notice() {
+    open_and_close_over::<GuildNoticeWriteRoot>("guild_notice", |world, open| {
+        world.resource_mut::<CommunityState>().open = open;
+        world.resource_mut::<GuildNoticeWrite>().0 = open;
+    });
+}
+
+#[test]
+fn letter() {
+    open_and_close_over::<LetterSubRoot>("letter", |world, open| {
+        let mut community = world.resource_mut::<CommunityState>();
+        community.open = open;
+        community.letter_sub = if open {
+            LetterSubWindow::Write {
+                to: Receivers::One(String::new()),
+                text: String::new(),
+            }
+        } else {
+            LetterSubWindow::None
+        };
+    });
+}
+
+/// The form a party is advertised with.
+#[test]
+fn party_form() {
+    open_and_close_over::<MatchDialogRoot>("party_form", |world, open| {
+        let mut board = world.resource_mut::<PartyMatchState>();
+        board.open = open;
+        board.dialog = if open {
+            MatchDialog::Register { editing: None }
+        } else {
+            MatchDialog::None
+        };
     });
 }
 

@@ -294,6 +294,9 @@ A module that has something to do then registers a function.
 - `on_death`: a blow killed the character whose unique id it gets. The character is still in the
   world, and what it was at is over. That is how it may lose something from its bag
   (`server/src/features/loot/loss.rs`).
+- `on_earn`: the character whose unique id it gets earned that many skill points with its
+  SP-EXP, by a kill or a quest. That is how its guild gets as many
+  (`server/src/features/guild/points.rs`).
 
 Who hunts together counts as one there. The party says who that is, with
 `r.hunters(hunters); // fn(&World, uid: u32) -> Option<Vec<u32>>`, and any module asks the world:
@@ -448,7 +451,9 @@ a frame or before it takes another way.
 A dungeon is a region of its own, 0x8000 and its number, with coordinates from its middle out.
 It has no land, only rooms: objects that one walks on, as on a bridge. A way there leads from
 room to room and stops where none is. In world coordinates (`server/src/walk.rs`) a dungeon lies
-beyond the land, so distances and headings are the same there as anywhere.
+beyond the land, so distances and headings are the same there as anywhere. Who is in one sees
+its square of 320 units and the eight around it, on every floor; on the land it is the region
+and the eight around it (`server/src/sight.rs`).
 
 Whoever comes into the world is put on the ground nearest to its height (`ground.nearest(at)` in
 `server/src/features/travel/loading.rs`): the places of the user's data are not all on it. Where

@@ -20,22 +20,21 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::community::model::CommunityState;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::inventory::model::InventoryState;
-use crate::plugins::hud::inventory::ui::{drag_ghost_bundle, DragGhost, DRAG_GHOST_SIZE};
+use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::skill_window::model::SlotDrag;
+use crate::plugins::hud::underbar::carry::{Carry, SlotDrag};
+use crate::plugins::hud::underbar::cast::SlotUse;
+use crate::plugins::hud::underbar::menu_popup;
 use crate::plugins::hud::underbar::model::{
     PlayerProgress, QuickSlots, SlotAction, PAGES, SKILL_EXP_PER_SP, SLOTS_PER_PAGE,
 };
-use crate::plugins::hud::underbar::{cast, menu_popup};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
-use crate::plugins::skills::cast::CastRequest;
 use crate::plugins::system_window::{spawn_system_window, SystemWindow};
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -210,7 +209,12 @@ pub fn spawn_underbar(
         });
 }
 
-pub fn cleanup_underbar(mut commands: Commands, roots: Query<Entity, With<UnderbarRoot>>) {
+pub fn cleanup_underbar(
+    mut commands: Commands,
+    roots: Query<Entity, With<UnderbarRoot>>,
+    mut drag: ResMut<SlotDrag>,
+) {
+    *drag = SlotDrag::default();
     for entity in roots.iter() {
         commands.entity(entity).despawn();
     }
@@ -561,10 +565,8 @@ pub fn on_slot_press(
     mut slot_drag: ResMut<SlotDrag>,
     inventories: Query<&Inventory, With<Player>>,
     ghosts: Query<Entity, With<DragGhost>>,
-    selected: Res<SelectedEntity>,
     time: Res<Time>,
-    mut casts: MessageWriter<CastRequest>,
-    mut item_uses: MessageWriter<cast::UseItemRequest>,
+    mut slot_use: SlotUse,
     mut commands: Commands,
 ) {
     press.propagate(false);
@@ -599,7 +601,7 @@ pub fn on_slot_press(
         }
     } else if special.contains(press.entity) {
         if let Some(action) = quickslots.special {
-            cast::activate_slot(action, &selected, &mut casts, &mut item_uses);
+            slot_use.activate(action);
         }
     }
 }
@@ -609,9 +611,7 @@ pub fn on_slot_click(
     mut click: On<PointerClick>,
     cells: Query<&UbSlotCell>,
     mut quickslots: ResMut<QuickSlots>,
-    selected: Res<SelectedEntity>,
-    mut casts: MessageWriter<CastRequest>,
-    mut item_uses: MessageWriter<cast::UseItemRequest>,
+    mut slot_use: SlotUse,
 ) {
     click.propagate(false);
     if click.button != PointerButton::Primary {
@@ -625,7 +625,7 @@ pub fn on_slot_click(
         return;
     }
     if let Some(action) = quickslots.visible(cell.0) {
-        cast::activate_slot(action, &selected, &mut casts, &mut item_uses);
+        slot_use.activate(action);
     }
 }
 
@@ -633,56 +633,26 @@ pub fn on_slot_click(
 /// it on another slot and the two change places, release it anywhere else to
 /// discard it (vanilla drag-out removal). It stays while the pointer is on the
 /// slot, so that a click may move a little.
-#[allow(clippy::too_many_arguments)]
 pub fn on_slot_drag(
     mut drag: On<PointerDrag>,
     cells: Query<(&UbSlotCell, &Hovered)>,
     mut quickslots: ResMut<QuickSlots>,
-    mut slot_drag: ResMut<SlotDrag>,
-    tables: Res<Tables>,
-    ghosts: Query<Entity, With<DragGhost>>,
-    cam_query: Query<Entity, With<Camera2d>>,
-    asset_server: Res<AssetServer>,
-    mut commands: Commands,
+    mut carry: Carry,
 ) {
     drag.propagate(false);
-    if drag.button != PointerButton::Primary || slot_drag.action.is_some() {
-        return;
-    }
     let Ok((cell, hovered)) = cells.get(drag.entity) else {
         return;
     };
-    if hovered.get() {
+    if drag.button != PointerButton::Primary || hovered.get() || carry.holds_something() {
         return;
     }
-    let index = quickslots.page * SLOTS_PER_PAGE + cell.0;
     let Some(action) = quickslots.visible(cell.0) else {
         return;
     };
-    let Ok(camera) = cam_query.single() else {
-        return;
-    };
+    let index = quickslots.page * SLOTS_PER_PAGE + cell.0;
     quickslots.slots[usize::from(index)] = None;
     quickslots.pending_activate = None;
-    *slot_drag = SlotDrag {
-        action: Some(action),
-        from: Some(index),
-    };
-    for ghost in ghosts.iter() {
-        commands.entity(ghost).despawn();
-    }
-    let icon = icon_path(action, &tables)
-        .map(|path| asset_server.load(path))
-        .unwrap_or_default();
-    let size = DRAG_GHOST_SIZE * hud_scale();
-    let cursor = drag.pointer.position;
-    commands.spawn(drag_ghost_bundle(
-        "Slot Drag Ghost",
-        icon,
-        cursor,
-        size,
-        camera,
-    ));
+    carry.lift(action, Some(index), drag.pointer.position);
 }
 
 /// Release on a slot cell: completes a classic hold-drag from the inventory
@@ -888,10 +858,14 @@ pub fn underbar_needs_refresh(
     quickslots.is_changed() || progress.is_changed() || tables.is_changed() || !fresh.is_empty()
 }
 
-fn icon_path(action: SlotAction, tables: &Tables) -> Option<String> {
+pub(super) fn icon_path(action: SlotAction, tables: &Tables) -> Option<String> {
     match action {
         SlotAction::Skill { ref_id } => tables.skill_data.get(&(ref_id as i32))?.icon_path(),
         SlotAction::Item { ref_id } => tables.item_data.get(&(ref_id as i32))?.icon_path(),
+        SlotAction::Action { command } => {
+            let command = tables.action_commands.get(command)?;
+            Some(format!("media://{}", command.icon))
+        }
     }
 }
 

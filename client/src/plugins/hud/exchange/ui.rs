@@ -55,7 +55,7 @@ use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::ui::format_thousands;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::storage::ui::{GoldModal, GoldTarget};
+use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -774,7 +774,7 @@ fn on_action_button(_: On<Activate>, state: Res<ExchangeState>, out: NetOut) {
 }
 
 fn on_money_button(_: On<Activate>, mut modal: ResMut<GoldModal>) {
-    modal.open_for(GoldTarget::Exchange);
+    modal.0 = Some(GoldMove::Offer);
 }
 
 /// Cancel and the title bar's X both back out of the trade. Neither clears the

@@ -9,6 +9,7 @@ use packets::agent::guild::{
 use packets::Packet;
 
 use super::codes::MEMBER_FULL;
+use super::level::Level;
 use super::penalty;
 use crate::persist::tables::Known;
 use crate::persist::Kept;
@@ -20,6 +21,7 @@ pub(super) fn register(r: &mut Registrar) {
     let steps = &[
         include_str!("migrations/0001_guilds.sql"),
         include_str!("migrations/0002_notice.sql"),
+        include_str!("migrations/0003_points.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
 }
@@ -44,10 +46,6 @@ pub(super) struct Guild {
     pub message: String,
     pub members: Vec<GuildMember>,
 }
-
-/// How many members a guild has at most at levels 1 to 5, those that are not in
-/// the game too [F OpenVSRO, 3fd41c714].
-const ROOM: [usize; 5] = [15, 20, 25, 35, 50];
 
 /// [`GuildMember::fortress_position`] of the master.
 const COMMANDER: u8 = 1;
@@ -259,7 +257,7 @@ impl Guild {
 
     /// Whether one more may come in, or the code of a full guild.
     pub fn room(&self) -> Result<(), u16> {
-        let room = ROOM[usize::from(self.level) - 1];
+        let room = Level::of(self.level).members;
         (self.members.len() < room).then_some(()).ok_or(MEMBER_FULL)
     }
 

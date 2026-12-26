@@ -3,6 +3,7 @@ pub mod net;
 pub mod owner;
 pub mod stock;
 pub mod ui;
+pub mod wording;
 
 use bevy::prelude::*;
 
@@ -19,6 +20,7 @@ impl Plugin for StallPlugin {
             .init_resource::<stock::StockAmount>()
             .init_resource::<stock::StockPrice>()
             .init_resource::<stock::StallCarry>()
+            .init_resource::<wording::StallWording>()
             .add_message::<owner::OpenStallCommand>()
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_stall)
             .add_systems(PostUpdate, ui::despawn_closing_stall)
@@ -55,6 +57,7 @@ impl Plugin for StallPlugin {
                     // after the box exists, so the first frame already has
                     // the prefilled amount in `StockAmount`
                     stock::sync_stock_fields,
+                    wording::sync_wording_box,
                 )
                     .chain()
                     .run_if(super::hud_scenes),

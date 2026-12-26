@@ -944,6 +944,7 @@ fn apply_pending_character_data(
         char_data: &char_data,
         item_data: &item_data,
         teleport: &teleport,
+        skill_data: &tables.skill_data,
     };
     let parsed = parse_character_info(&raw, known_id, &resolver);
     let Some(spawn) = parsed.spawn else {
@@ -1228,6 +1229,7 @@ fn on_group_spawn(
             char_data: &char_data,
             item_data: &item_data,
             teleport: &teleport,
+            skill_data: &tables.skill_data,
         };
         let parsed = parse_group_spawn(raw, spawning, count, &resolver);
         log_spawn_notes(&parsed);
@@ -1307,6 +1309,7 @@ fn on_single_spawn(
             char_data: &char_data,
             item_data: &item_data,
             teleport: &teleport,
+            skill_data: &tables.skill_data,
         };
         // One record and the tail only a single spawn has; its own reader
         // takes both, so the frame is read to its end.
@@ -2307,6 +2310,9 @@ mod test {
             }
         }
         fn item_is_equipment(&self, _: u32) -> bool {
+            false
+        }
+        fn skill_is_aura(&self, _: u32) -> bool {
             false
         }
     }

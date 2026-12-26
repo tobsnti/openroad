@@ -71,6 +71,12 @@ pub const NEW_LEVEL: Row = Row(
     "UIIT_MSG_GUILD_LEVEL_UP_RESULT",
     "Guild level has been increased to %d.",
 );
+/// The player gave its guild this many points.
+pub const GIVEN: Row = Row(
+    Shown::Line,
+    "UIIT_MSG_GUILD_GP_SUBSCRIPION_RESULT",
+    "Contributed [%d]GP.",
+);
 /// The player made another member the master. The original has a window of its
 /// own for it.
 pub const HANDED_OVER: Row = Row(

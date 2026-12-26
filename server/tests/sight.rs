@@ -18,6 +18,7 @@ mod common;
 use common::{item_row, level_10};
 
 const REGION: u16 = 25000;
+const DUNGEON: u16 = 0x8001;
 
 fn character(name: &str, region: u16) -> Character {
     let new = level_10(name);
@@ -29,14 +30,19 @@ fn character(name: &str, region: u16) -> Character {
 }
 
 /// Accounts a, b, c, d (each with its name as password): Hero and Kiro in
-/// one region, Next in the region east of it and Far two regions east; the
-/// store, for the gateway's login.
+/// one region, Next in the region east of it and Far two regions east. Accounts
+/// e and f: Deep in a dungeon and Low 640 units east of it. The store, for the
+/// gateway's login.
 fn world() -> (World, Arc<MemoryStore>) {
     let mut store = MemoryStore::default();
     store.add_account("a", "a", vec![character("Hero", REGION)]);
     store.add_account("b", "b", vec![character("Kiro", REGION)]);
     store.add_account("c", "c", vec![character("Far", REGION + 2)]);
     store.add_account("d", "d", vec![character("Next", REGION + 1)]);
+    let mut low = character("Low", DUNGEON);
+    low.position.x += 640.0;
+    store.add_account("e", "e", vec![character("Deep", DUNGEON)]);
+    store.add_account("f", "f", vec![low]);
     let store = Arc::new(store);
     (World::new(store.clone(), refdata()), store)
 }
@@ -199,7 +205,7 @@ fn a_spawn_shows_the_items_the_character_wears() {
     let client = SpawnTables {
         characters: Some(&characters),
         items: Some(&items),
-        gates: None,
+        ..SpawnTables::default()
     };
     let (entity, _) = parse_single_spawn(&to_a[0].1, &client).expect("Kiro's spawn reads");
     let SpawnKind::Player {
@@ -274,13 +280,33 @@ fn a_character_in_a_neighbouring_region_is_shown() {
 /// out of it. On the way back Far, who knows Hero by then, also sees the walk.
 #[test]
 fn walking_across_a_border_shows_and_takes_back_both_ways() {
+    there_and_back(
+        ("a", "Hero"),
+        ("c", "Far"),
+        [(REGION + 1, 100), (REGION, 969)],
+    );
+}
+
+/// The same in a dungeon, which is one region, across the 320 units of a square.
+#[test]
+fn walking_across_a_square_of_a_dungeon_does_as_well() {
+    there_and_back(
+        ("e", "Deep"),
+        ("f", "Low"),
+        [(DUNGEON, 1290), (DUNGEON, 969)],
+    );
+}
+
+/// The first, an account and its character, walks into sight of the second and
+/// back out of it: to the region and x of each of `ways`.
+fn there_and_back(first: (&str, &str), second: (&str, &str), ways: [(u16, i32); 2]) {
     let mut shard = world();
-    let (a, hero) = enter(&mut shard, "a", "Hero");
-    let (c, far) = enter(&mut shard, "c", "Far");
+    let (a, hero) = enter(&mut shard, first.0, first.1);
+    let (c, far) = enter(&mut shard, second.0, second.1);
     assert!(opcodes(&mut shard.0, a).is_empty());
-    let east = (REGION + 1, 100, vec![0xB021, 0x3015], vec![0x3015]);
-    let back = (REGION, 969, vec![0xB021, 0x3016], vec![0xB021, 0x3016]);
-    for (region, x, to_hero, to_far) in [east, back] {
+    let there = (ways[0], vec![0xB021, 0x3015], vec![0x3015]);
+    let back = (ways[1], vec![0xB021, 0x3016], vec![0xB021, 0x3016]);
+    for ((region, x), to_hero, to_far) in [there, back] {
         let walk = MovementRequest::ToLocation {
             region,
             x,

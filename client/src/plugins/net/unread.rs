@@ -30,8 +30,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB203, "MasteryLevelDownResponse"),
     (0xB059, "TeleportRecallResponse"),
     (0x30D2, "StateBoard"),
-    (0xB0F6, "GuildDonateAck"),
-    (0xB0FA, "GuildPromoteAck"),
     (0xB0FB, "UnionInviteAck"),
     (0xB0FC, "UnionLeaveAck"),
     (0xB0FD, "UnionExpelAck"),

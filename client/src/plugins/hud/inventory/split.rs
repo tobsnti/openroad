@@ -41,7 +41,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle, TextEdit};
 use bevy::ui::UiTargetCamera;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::prelude::{InventoryMoveRequest, InventoryOperationRequest};
@@ -481,6 +481,7 @@ pub fn sync_split_modal(
                         panel
                             .spawn((
                                 SplitAmountInput,
+                                TextInput,
                                 editable,
                                 EditableTextFilter::new(|c: char| c.is_ascii_digit()),
                                 // A press on any node without a `TabIndex`

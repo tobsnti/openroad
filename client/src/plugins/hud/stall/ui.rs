@@ -52,6 +52,7 @@
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{FontSize, LineHeight};
+use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -59,6 +60,8 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{self, abs_node, spawn_game_window_with};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::stall::model::{StallState, StallTradingState};
+use crate::plugins::hud::stall::stock::{StockModal, StockModalRoot};
+use crate::plugins::hud::stall::wording::{on_text_button, StallText, StallWording, WordingBox};
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -120,12 +123,12 @@ const ROW_PLATE_H: f32 = 41.0;
 /// module itself is a separate ticket (channel 9, §3g).
 const CHAT_HOST: (f32, f32, f32, f32) = (22.0, 357.0, 423.0, 110.0);
 
-const TITLE_BUTTON_DDJ: &str = "media://interface/stall/stl_titlebutton.ddj";
-const WORD_BUTTON_DDJ: &str = "media://interface/stall/stl_wordbutton.ddj";
+const TITLE_BUTTON_ART: &str = "media://interface/stall/stl_titlebutton";
+const WORD_BUTTON_ART: &str = "media://interface/stall/stl_wordbutton";
 const TITLE_PLATE_DDJ: &str = "media://interface/stall/stl_slot_01.ddj";
 const GREETING_PLATE_DDJ: &str = "media://interface/stall/stl_slot_03.ddj";
 const BADGE_DDJ: &str = "media://interface/stall/stl_slot_04.ddj";
-const COM_BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
+const COM_BUTTON_ART: &str = "media://interface/ifcommon/com_button";
 /// `ifstall.txt:10` names `stl_condition_icon_1.ddj`, which **is not on disk**
 /// (only `_01` and `_02` ship) — a dangling reference in the shipped data
 /// (§9-U2). We draw `_01` for open and `_02` for modifying, which is the only
@@ -171,7 +174,7 @@ const SLOT_NAME: (f32, f32, f32, f32) = (46.0, 6.0, 132.0, 14.0);
 /// 86..200 for the price, which is why the two never collide.
 const SLOT_AMOUNT: (f32, f32, f32, f32) = (42.0, 26.0, 41.0, 12.0);
 const SLOT_PRICE: (f32, f32, f32, f32) = (86.0, 26.0, 114.0, 12.0);
-const MODIFY_BUTTON_DDJ: &str = "media://interface/stall/stl_edit_button.ddj";
+const MODIFY_BUTTON_ART: &str = "media://interface/stall/stl_edit_button";
 
 /// `HAlign` and `VAlign` of a text block: 0 is the start, 1 the middle, 2 the
 /// end.
@@ -195,11 +198,6 @@ const FONT: f32 = font_index_px(0);
 /// `GDR_BTN_TRADINGSTATE` is the one cream label in the file
 /// (`FontColor="255,254,251,216"`, ARGB).
 const TRADING_LABEL_COLOR: Color = Color::srgb_u8(254, 251, 216);
-
-/// Expanded hit area for the two 25-px-opaque edit buttons (§8 step 8): the
-/// *art* stays 28x28 as authored, the pickable node is padded out to the WCAG
-/// 2.2 AA 24x24 minimum measured on the opaque bbox. Nothing visible moves.
-const EDIT_HIT_PAD: f32 = 2.0;
 
 #[derive(Component)]
 pub struct StallWindowRoot;
@@ -229,7 +227,7 @@ fn on_stall_modify_button(
     activate: On<Activate>,
     buttons: Query<&StallModifyButton>,
     state: Res<StallState>,
-    mut modal: ResMut<super::stock::StockModal>,
+    mut modal: ResMut<StockModal>,
 ) {
     let Ok(button) = buttons.get(activate.entity) else {
         return;
@@ -346,6 +344,26 @@ pub fn refresh_stall_window(
             Pickable::IGNORE,
         )
     };
+    // Each button has four pictures.
+    let button = |rect: (f32, f32, f32, f32), art: &str| {
+        let picture = |state: &str| asset_server.load(format!("{art}{state}.ddj"));
+        (
+            Button,
+            Hovered::default(),
+            abs_node(rect, s),
+            ImageNode {
+                image: picture(""),
+                image_mode: NodeImageMode::Stretch,
+                ..default()
+            },
+            ImageButtonStyle {
+                normal: picture(""),
+                hover: picture("_focus"),
+                press: picture("_press"),
+                disable: picture("_disable"),
+            },
+        )
+    };
     // Every label in this window is one authored line in a box as tall as the
     // font (the row cells are 12..14 with `FontIndex=0` = 12 px), so the line
     // box is the rounded size itself rather than bevy's 1.2 — the same pairing
@@ -415,25 +433,15 @@ pub fn refresh_stall_window(
                 CENTERED,
                 Color::WHITE,
             ));
-            window.spawn(art(hit_area(TITLE_BUTTON), TITLE_BUTTON_DDJ));
+            let title = window
+                .spawn((StallText::Title, button(TITLE_BUTTON, TITLE_BUTTON_ART)))
+                .observe(on_text_button)
+                .id();
 
-            // The on-sale switch is the owner's control; a visitor sees the
-            // button (one shell serves both roles) but it is not a target for
-            // them (#781).
-            let mut trading = window.spawn((
-                abs_node(TRADING_BUTTON, s),
-                ImageNode {
-                    image: asset_server.load(COM_BUTTON_DDJ),
-                    ..default()
-                },
-            ));
-            if state.owner {
-                trading
-                    .insert(Button)
-                    .observe(super::owner::on_trading_state_button);
-            } else {
-                trading.insert(Pickable::IGNORE);
-            }
+            let trading = window
+                .spawn(button(TRADING_BUTTON, COM_BUTTON_ART))
+                .observe(super::owner::on_trading_state_button)
+                .id();
             window.spawn(label(
                 ui_strings.get_or(toggle_key.0, toggle_key.1).to_string(),
                 inset(TRADING_BUTTON, 4.0),
@@ -515,38 +523,12 @@ pub fn refresh_stall_window(
                         NUMBER_ALIGN,
                         Color::WHITE,
                     ));
-                    // The row's own edit button, owner only: a visitor has
-                    // nothing to modify, and the data gives the control no
-                    // disabled state of its own on this window.
+                    // a visitor has nothing to modify
                     if state.owner {
+                        let (dx, dy, w, h) = MODIFY_BUTTON;
+                        let place = (x + dx, y + dy, w, h);
                         window
-                            .spawn((
-                                StallModifyButton(index),
-                                Button,
-                                Hovered::default(),
-                                abs_node(
-                                    (
-                                        x + MODIFY_BUTTON.0,
-                                        y + MODIFY_BUTTON.1,
-                                        MODIFY_BUTTON.2,
-                                        MODIFY_BUTTON.3,
-                                    ),
-                                    s,
-                                ),
-                                ImageNode {
-                                    image: asset_server.load(MODIFY_BUTTON_DDJ),
-                                    image_mode: NodeImageMode::Stretch,
-                                    ..default()
-                                },
-                                ImageButtonStyle {
-                                    normal: asset_server.load(MODIFY_BUTTON_DDJ),
-                                    hover: asset_server
-                                        .load("media://interface/stall/stl_edit_button_focus.ddj"),
-                                    press: asset_server
-                                        .load("media://interface/stall/stl_edit_button_press.ddj"),
-                                    ..Default::default()
-                                },
-                            ))
+                            .spawn((StallModifyButton(index), button(place, MODIFY_BUTTON_ART)))
                             .observe(on_stall_modify_button);
                     }
                 }
@@ -560,7 +542,20 @@ pub fn refresh_stall_window(
                 CENTERED,
                 Color::WHITE,
             ));
-            window.spawn(art(hit_area(GREETING_BUTTON), WORD_BUTTON_DDJ));
+            let greeting = window
+                .spawn((
+                    StallText::Greeting,
+                    button(GREETING_BUTTON, WORD_BUTTON_ART),
+                ))
+                .observe(on_text_button)
+                .id();
+
+            // A visitor sees the owner's buttons locked.
+            if !state.owner {
+                for button in [trading, title, greeting] {
+                    window.commands().entity(button).insert(InteractionDisabled);
+                }
+            }
         });
     }
 }
@@ -572,18 +567,6 @@ fn inset(rect: (f32, f32, f32, f32), pad: f32) -> (f32, f32, f32, f32) {
         rect.1 + pad,
         rect.2 - 2.0 * pad,
         rect.3 - 2.0 * pad,
-    )
-}
-
-/// The pickable box of an edit button: the art's rect grown by
-/// [`EDIT_HIT_PAD`] on every side. The art is unchanged (§8 step 8 forbids
-/// enlarging it), only the target grows.
-fn hit_area(rect: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
-    (
-        rect.0 - EDIT_HIT_PAD,
-        rect.1 - EDIT_HIT_PAD,
-        rect.2 + 2.0 * EDIT_HIT_PAD,
-        rect.3 + 2.0 * EDIT_HIT_PAD,
     )
 }
 
@@ -610,12 +593,23 @@ pub fn open_pending_stall(state: Res<StallState>, roots: Query<(), With<StallWin
 pub fn cleanup_stall(
     mut commands: Commands,
     mut state: ResMut<StallState>,
-    roots: Query<Entity, With<StallWindowRoot>>,
+    mut wording: ResMut<StallWording>,
+    mut stock: ResMut<StockModal>,
+    roots: Query<
+        Entity,
+        Or<(
+            With<StallWindowRoot>,
+            With<WordingBox>,
+            With<StockModalRoot>,
+        )>,
+    >,
 ) {
     for root in roots.iter() {
         commands.entity(root).despawn();
     }
     *state = StallState::default();
+    wording.0 = None;
+    stock.prompt = None;
 }
 
 #[cfg(test)]
@@ -625,7 +619,9 @@ mod test {
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::hud::stall::model::StallRow;
+    use crate::plugins::hud::window_smoke::click;
     use crate::plugins::textdata::ClientItemData;
 
     /// The edit button sits where the row template puts it, at the size its
@@ -641,41 +637,46 @@ mod test {
         assert!(MODIFY_BUTTON.1 + MODIFY_BUTTON.3 <= ROW_PLATE_H);
     }
 
+    /// The board of a stall that is not on sale, as the owner or a visitor sees it.
+    fn board(owner: bool) -> (App, std::net::TcpStream) {
+        let (connection, peer) = SilkroadConnection::loopback();
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+            bevy::ui_widgets::ButtonPlugin,
+        ))
+        .init_asset::<Image>()
+        .init_resource::<Tables>()
+        .init_resource::<StallWording>()
+        .insert_resource(FontAssets {
+            one: Handle::default(),
+            two: Handle::default(),
+            three: Handle::default(),
+            nine: Handle::default(),
+        })
+        .insert_resource(StallState {
+            open: true,
+            owner,
+            trading: StallTradingState::Modifying,
+            ..default()
+        });
+        let world = app.world_mut();
+        world.spawn((connection, AgentConnection));
+        world.spawn((StallBoard, Node::default()));
+        world
+            .run_system_cached(refresh_stall_window)
+            .expect("refresh_stall_window failed");
+        (app, peer)
+    }
+
     /// The owner's click puts the stall on sale. A visitor sees the same button,
     /// and it asks for nothing.
     #[test]
     fn only_the_owners_click_puts_the_stall_on_sale() {
-        use crate::net::connection::{AgentConnection, SilkroadConnection};
-        use crate::plugins::hud::window_smoke::click;
-
         for owner in [true, false] {
-            let (connection, _peer) = SilkroadConnection::loopback();
-            let mut app = App::new();
-            app.add_plugins((
-                bevy::app::TaskPoolPlugin::default(),
-                bevy::asset::AssetPlugin::default(),
-                bevy::ui_widgets::ButtonPlugin,
-            ))
-            .init_asset::<Image>()
-            .init_resource::<Tables>()
-            .insert_resource(FontAssets {
-                one: Handle::default(),
-                two: Handle::default(),
-                three: Handle::default(),
-                nine: Handle::default(),
-            })
-            .insert_resource(StallState {
-                open: true,
-                owner,
-                trading: StallTradingState::Modifying,
-                ..default()
-            });
+            let (mut app, _peer) = board(owner);
             let world = app.world_mut();
-            world.spawn((connection, AgentConnection));
-            world.spawn((StallBoard, Node::default()));
-            world
-                .run_system_cached(refresh_stall_window)
-                .expect("refresh_stall_window failed");
             let mut nodes = world.query::<(Entity, &Node)>();
             let place = abs_node(TRADING_BUTTON, hud_scale());
             let (button, _) = nodes
@@ -690,6 +691,45 @@ mod test {
             let sent = connections.single(world).expect("one").queued();
             let on_sale = (0x70BA, vec![5, 1, 0, 0]);
             assert_eq!(sent, Vec::from_iter(owner.then_some(on_sale)));
+        }
+    }
+
+    /// A box covers the whole screen: one that outlived the world would keep
+    /// every click from the login window.
+    #[test]
+    fn leaving_the_world_closes_the_boxes() {
+        let mut world = World::new();
+        world.init_resource::<StallState>();
+        world.insert_resource(StallWording(Some(StallText::Title)));
+        world.init_resource::<StockModal>();
+        let boxes = [
+            world.spawn(WordingBox).id(),
+            world.spawn(StockModalRoot).id(),
+        ];
+        world
+            .run_system_cached(cleanup_stall)
+            .expect("cleanup_stall failed");
+        assert!(boxes.iter().all(|left| world.get_entity(*left).is_err()));
+        assert_eq!(world.resource::<StallWording>().0, None);
+    }
+
+    #[test]
+    fn only_the_owners_click_opens_the_box_for_a_text() {
+        for owner in [true, false] {
+            for text in [StallText::Title, StallText::Greeting] {
+                let (mut app, _peer) = board(owner);
+                let world = app.world_mut();
+                let mut buttons = world.query::<(Entity, &StallText)>();
+                let (button, _) = buttons
+                    .iter(world)
+                    .find(|(_, of)| **of == text)
+                    .expect("the text's button");
+
+                click(&mut app, button);
+
+                let asked = app.world().resource::<StallWording>().0;
+                assert_eq!(asked, owner.then_some(text));
+            }
         }
     }
 
@@ -763,22 +803,6 @@ mod test {
         // state badge reaches 1 px below its tile
         assert_eq!(STATE_BADGE.1 + STATE_BADGE.3, 109.0);
         assert_eq!(BGTILE_1.1 + BGTILE_1.3, 108.0);
-    }
-
-    /// The edit buttons keep their authored art and grow only their target
-    /// (§8 step 8) — enlarging the art would be the forbidden change.
-    #[test]
-    fn edit_buttons_grow_their_hit_area_and_not_their_art() {
-        assert_eq!(TITLE_BUTTON.2, 28.0);
-        let hit = hit_area(TITLE_BUTTON);
-        assert_eq!(hit.2, 32.0);
-        assert_eq!(hit.3, 32.0);
-        // It grows into the title plate by 4 px, which is deliberate and
-        // harmless: the plate is a static label with no target of its own, so
-        // the pad steals nothing. What it must not do is reach the *next*
-        // interactive control, the trading toggle at x=369.
-        assert!(hit.0 + hit.2 < TRADING_BUTTON.0);
-        assert!(hit.0 < TITLE_PLATE.0);
     }
 
     /// The reported overlap: the name was drawn at `x + 6`, i.e. straight over

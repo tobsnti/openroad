@@ -2,7 +2,8 @@
 //! [`RefResolver`] the spawn reader in `packets` asks, for the client and the
 //! server alike. An item row comes first (a dropped item), then a
 //! characterdata row (a player, a monster, a COS, or the NPC layout for every
-//! other character), then a gate building, which has no characterdata row.
+//! other character), then a gate building, which has no characterdata row. The
+//! skilldata row of a buff tells an aura, whose entry is longer.
 
 use std::collections::HashMap;
 
@@ -10,6 +11,7 @@ use packets::agent::entity_spawn::{RefResolver, RefType};
 
 use crate::characterdata::CharacterData;
 use crate::itemdata::ItemData;
+use crate::skilldata::SkillData;
 use crate::teleportbuilding::GateBuilding;
 
 /// The tables a spawn record's layout depends on; one not loaded yet is
@@ -19,6 +21,7 @@ pub struct SpawnTables<'a> {
     pub characters: Option<&'a CharacterData>,
     pub items: Option<&'a ItemData>,
     pub gates: Option<&'a HashMap<i32, GateBuilding>>,
+    pub skills: Option<&'a SkillData>,
 }
 
 impl RefResolver for SpawnTables<'_> {
@@ -55,6 +58,13 @@ impl RefResolver for SpawnTables<'_> {
     fn item_is_equipment(&self, ref_id: u32) -> bool {
         let item = self.items.and_then(|items| items.get(&(ref_id as i32)));
         item.is_some_and(|item| item.is_equipment())
+    }
+
+    fn skill_is_aura(&self, skill_id: u32) -> bool {
+        let skill = self
+            .skills
+            .and_then(|skills| skills.get(&(skill_id as i32)));
+        skill.is_some_and(|skill| skill.param("efta").is_some())
     }
 }
 
@@ -122,6 +132,7 @@ mod test {
             characters: Some(&characters),
             items: Some(&items),
             gates: Some(&gates),
+            skills: None,
         };
         let item = |equipment, gold, named| RefType::Item {
             equipment,

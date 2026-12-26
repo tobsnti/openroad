@@ -23,9 +23,9 @@
 //! drop the button, and the tooltip lists every requirement (unmet ones in
 //! red). Level-ups go through the practice box (confirm/cancel + SP cost)
 //! instead of applying immediately. Left-press on a learned skill starts a
-//! vanilla click-carry toward the underbar (shared `DragGhost` + the
-//! `SlotDrag` resource, cancelled by Escape/right-click or a click that
-//! misses every slot); right-press opens the withdrawal box.
+//! vanilla click-carry toward the underbar (`underbar::carry`, cancelled by
+//! Escape/right-click or a click that misses every slot); right-press opens the
+//! withdrawal box.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -41,7 +41,6 @@ use crate::net::out::NetOut;
 use crate::plugins::hud::character_info::model::PlayerStats;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::game_window::spawn_game_window;
-use crate::plugins::hud::inventory::ui::{drag_ghost_bundle, DragGhost};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{
     control, control_by_id, control_rect, section_with, spawn_controls, HudLayouts,
@@ -50,9 +49,10 @@ use crate::plugins::hud::magic_state_board::BuffIcon;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::skill_window::model::{
     mastery_group_abbrev, mastery_name, top_tab_labels, PracticeAction, SkillTreeRace,
-    SkillWindowState, SlotDrag,
+    SkillWindowState,
 };
 use crate::plugins::hud::skill_window::withdrawal::SkillWithdrawalState;
+use crate::plugins::hud::underbar::carry::Carry;
 use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotAction};
 use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
 use crate::plugins::skills::book::{self, LearnBlock, LearnReq, SkillBook, SkillGroupIndex};
@@ -641,10 +641,8 @@ pub fn cleanup_skill_window(
             With<SkillTooltipRoot>,
         )>,
     >,
-    mut drag: ResMut<SlotDrag>,
     mut commands: Commands,
 ) {
-    *drag = SlotDrag::default();
     for entity in roots.iter() {
         commands.entity(entity).despawn();
     }
@@ -1904,18 +1902,13 @@ fn on_mastery_plus(
 /// Press on a skill icon: left starts the click-carry toward the underbar
 /// (learned skills only); right opens the Cyclical Growth removal box on that
 /// ladder (#317).
-#[allow(clippy::too_many_arguments)]
 pub fn on_skill_cell_press(
     mut press: On<PointerPress>,
     cells: Query<&SkillCell>,
     tables: Res<Tables>,
     book: Res<SkillBook>,
     mut withdrawal: ResMut<SkillWithdrawalState>,
-    mut drag: ResMut<SlotDrag>,
-    ghosts: Query<Entity, With<DragGhost>>,
-    asset_server: Res<AssetServer>,
-    cam_query: Query<Entity, With<Camera2d>>,
-    mut commands: Commands,
+    mut carry: Carry,
 ) {
     let skill_data = &tables.skill_data;
     press.propagate(false);
@@ -1944,72 +1937,12 @@ pub fn on_skill_cell_press(
                 info!("skills: {} is passive", row.code_name());
                 return;
             }
-            let Some(icon) = row.icon_path() else {
-                return;
+            let action = SlotAction::Skill {
+                ref_id: learned_id as u32,
             };
-            let Ok(camera) = cam_query.single() else {
-                return;
-            };
-            // picking up another skill replaces a lingering carry ghost
-            for ghost in ghosts.iter() {
-                commands.entity(ghost).despawn();
-            }
-            *drag = SlotDrag {
-                action: Some(SlotAction::Skill {
-                    ref_id: learned_id as u32,
-                }),
-                from: None,
-            };
-            let size = ICON_SIZE * hud_scale();
-            let cursor = press.pointer.position;
-            commands.spawn(drag_ghost_bundle(
-                "Skill Drag Ghost",
-                asset_server.load(icon),
-                cursor,
-                size,
-                camera,
-            ));
+            carry.lift(action, None, press.pointer.position);
         }
         _ => {}
-    }
-}
-
-/// End a carry to the underbar on Escape, right-click, or a left press that missed
-/// every slot (dropping on terrain / other UI discards, like vanilla) — a
-/// click-carry otherwise survives until an underbar slot consumes it.
-pub fn cancel_slot_drag(
-    mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut drag: ResMut<SlotDrag>,
-    ghosts: Query<Entity, With<DragGhost>>,
-    mut pending_discard: Local<bool>,
-    mut commands: Commands,
-) {
-    if drag.action.is_none() {
-        *pending_discard = false;
-        return;
-    }
-    // a carry lifted off an underbar slot is a hold-drag: releasing it
-    // outside a slot discards it (the slot observers consumed the drop in
-    // the frame the release happened, so one frame of grace suffices).
-    // A left press with the carry still live means it missed every slot —
-    // the slot/cell observers run in PreUpdate and would have consumed or
-    // rewritten the drag by now (`is_changed` also skips the frame the
-    // carry itself started).
-    let discard = *pending_discard
-        || mouse.just_pressed(MouseButton::Right)
-        || keys.just_pressed(KeyCode::Escape)
-        || (mouse.just_pressed(MouseButton::Left) && !drag.is_changed());
-    if discard {
-        *drag = SlotDrag::default();
-        *pending_discard = false;
-        for ghost in ghosts.iter() {
-            commands.entity(ghost).despawn();
-        }
-        return;
-    }
-    if drag.from.is_some() && mouse.just_released(MouseButton::Left) {
-        *pending_discard = true;
     }
 }
 

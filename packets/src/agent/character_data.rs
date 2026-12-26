@@ -587,6 +587,11 @@ pub struct ActiveBuff {
     /// The id 0xB0BD gave the buff and 0xB072 ends it by: in all 7 captured
     /// records whose buff was seen to begin [V capture, peer vSRO].
     pub buff_instance_id: u32,
+    /// Of an aura alone: 1 on its caster, 2 on who has it from them. Only the
+    /// skill says that it is there, so a derived reader does not know of it
+    /// [F OpenVSRO, e404152d5].
+    #[sro_packet(when = "false")]
+    pub holder: Option<u8>,
 }
 
 /// The character-state block shared by spawn records and CHARACTER_DATA:

@@ -9,6 +9,7 @@
 //! What changes between two pushes comes in 0x38F5 ([`update`]), and [`news`] has
 //! what the player reads of it all.
 
+pub mod level;
 mod news;
 mod update;
 
@@ -19,15 +20,16 @@ use bevy::prelude::*;
 use packets::agent::guild::{
     EntityGuild, EntityGuildRemove, GuildCreateRequest, GuildCreatedData, GuildData,
     GuildDataBegin, GuildDataBody, GuildDataEnd, GuildDisbandAck, GuildDisbandRequest,
-    GuildInviteAck, GuildJoinAck, GuildKickAck, GuildKickRequest, GuildLeaveAck, GuildLeaveRequest,
-    GuildMember, GuildNoticeEditAck, GuildNoticeEditRequest, GuildPermissionUpdateAck,
-    GuildPermissions,
+    GuildDonateAck, GuildDonateRequest, GuildInviteAck, GuildJoinAck, GuildKickAck,
+    GuildKickRequest, GuildLeaveAck, GuildLeaveRequest, GuildMember, GuildNoticeEditAck,
+    GuildNoticeEditRequest, GuildPermissionUpdateAck, GuildPermissions, GuildPromoteAck,
+    GuildPromoteRequest,
 };
 use packets::agent::guild_leadership::GuildMasterTransferAck;
 use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::spawn_reader::GuildTag;
 
-use self::news::{GuildNews, News, FOUNDED, HANDED_OVER, NOT_YET};
+use self::news::{GuildNews, News, FOUNDED, GIVEN, HANDED_OVER, NOT_YET};
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, GUILD_QUESTION_EXPIRED};
 use crate::plugins::net::entities::NetworkEntities;
@@ -194,6 +196,10 @@ pub enum GuildAction {
     /// so this is the one guild command with no unknown field: `title` is the
     /// strip, `message` is the pane behind it.
     EditNotice { title: String, message: String },
+    /// 0x70FA — buy the guild's next level: the master's alone.
+    Promote { npc: u32 },
+    /// 0x7258 — give the guild this many of the player's own skill points.
+    Donate(u32),
 }
 
 /// Turn [`GuildAction`]s into wire packets.
@@ -228,6 +234,10 @@ fn send_guild_action(out: &NetOut, action: &GuildAction) {
             title: title.clone(),
             message: message.clone(),
         }),
+        GuildAction::Promote { npc } => out.send(GuildPromoteRequest {
+            npc_unique_id: *npc,
+        }),
+        GuildAction::Donate(amount) => out.send(GuildDonateRequest { amount: *amount }),
     };
 }
 
@@ -299,6 +309,27 @@ pub fn on_guild_master_acks(
     }
 }
 
+/// 0xB0FA and 0xB258 — the answers to a bought level and to given points. What the
+/// guild has after them comes in 0x38F5.
+pub fn on_guild_level_acks(
+    mut levels: MessageReader<GuildPromoteAck>,
+    mut gifts: MessageReader<GuildDonateAck>,
+    mut refusals: MessageWriter<Refusal>,
+    mut news: GuildNews,
+) {
+    for code in levels.read().filter_map(|ack| ack.error_code) {
+        refuse("buy the next level", code, &mut refusals);
+    }
+    for ack in gifts.read() {
+        if let Some(points) = ack.donated_gp {
+            news.tell(News(GIVEN, vec![points.to_string()]));
+        }
+        if let Some(code) = ack.error_code {
+            refuse("give points", code, &mut refusals);
+        }
+    }
+}
+
 /// 0x30FF and 0x3100 — what stands over the head of a player in sight. The own
 /// character's comes from the [`GuildRoster`].
 pub fn on_entity_guild(
@@ -349,6 +380,7 @@ impl Plugin for GuildPlugin {
                     send_guild_actions,
                     on_guild_command_acks,
                     on_guild_master_acks,
+                    on_guild_level_acks,
                     on_entity_guild,
                 ),
             )
@@ -419,6 +451,8 @@ mod tests {
             .add_message::<GuildNoticeEditAck>()
             .add_message::<GuildMasterTransferAck>()
             .add_message::<GuildPermissionUpdateAck>()
+            .add_message::<GuildPromoteAck>()
+            .add_message::<GuildDonateAck>()
             .add_message::<GuildUpdate>()
             .add_message::<EntityGuild>()
             .add_message::<EntityGuildRemove>();
@@ -490,6 +524,14 @@ mod tests {
                 message: "8pm".into(),
             }),
             [(0x70F9, b"\x04\x00Raid\x03\x008pm".to_vec())]
+        );
+        assert_eq!(
+            sent(GuildAction::Promote { npc: 7 }),
+            [(0x70FA, vec![7, 0, 0, 0])]
+        );
+        assert_eq!(
+            sent(GuildAction::Donate(300)),
+            [(0x7258, vec![0x2C, 0x01, 0, 0])]
         );
     }
 

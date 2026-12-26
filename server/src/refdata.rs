@@ -277,6 +277,9 @@ pub struct Buff {
     pub reach: f32,
     /// Where those stand that it is on besides its target, or instead of one.
     pub area: Option<Area>,
+    /// Whether it goes on to the party as far as its area reaches while it runs on its
+    /// caster, and ends for who leaves it (`'efta'` and an `'efr'` of kind 2).
+    pub aura: bool,
     /// The percent of the defenses its receiver has that it adds to them at most, if
     /// that is limited (the third value of `'defp'`) [F OpenVSRO, e404152d5].
     pub most_defense: Option<u32>,
@@ -706,8 +709,9 @@ impl RefData {
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
     /// (386 rows of a character: 46 ask for a target, 26 go to the party around the
-    /// caster), or one that heals over its time (41: 31 and 10). It is 0 for a heal that
-    /// works once [F OpenVSRO, e404152d5] (181: 84 and 49). Those with `'getv'` (131)
+    /// caster), or one that heals over its time (41: 31 and 10, and 12 auras). It is 0
+    /// for a heal that works once [F OpenVSRO, e404152d5] (181: 84 and 49). Those with
+    /// `'getv'` (143)
     /// would do more, last longer or cost less MP by passive skills, which is not built.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
@@ -715,11 +719,12 @@ impl RefData {
         let imbue = at_once && row.param("att").is_some();
         let heals = row.param("heal").is_some();
         let read = |key| match key {
-            "dura" | "cbuf" | "reqi" | "getv" | "efr" | "eshp" => true,
+            "dura" | "cbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "heal" | "mwhh" | "mwmh" | "puls" => true,
             _ => Boosts::reads(key),
         };
-        let area = area(row);
+        let aura = row.param("efta").is_some();
+        let area = area(row, if aura { 2 } else { 1 });
         let near = |a: Area| match a.shape {
             Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
             Shape::Chain => matches!(a.whom, 4 | 5 | 7),
@@ -742,7 +747,7 @@ impl RefData {
                 fixed: [whole(hp)?, whole(mp)?],
                 of_weapon: [of_weapon("mwhh")?, of_weapon("mwmh")?],
                 every_ms: row.param_after("puls").and_then(whole),
-                minded: dura_ms.is_none() && row.ai_type() == b'H',
+                minded: (aura || dura_ms.is_none()) && row.ai_type() == b'H',
             }),
             Some(_) => return None,
             None => None,
@@ -759,6 +764,7 @@ impl RefData {
             on_caster: row.targets_self(),
             reach: row.action_range().unwrap_or(0.0),
             area: area.filter(|_| !imbue),
+            aura,
             most_defense: row.param_arg("defp", 2).and_then(whole).filter(|n| *n > 0),
             dura_ms,
             heal,
@@ -824,6 +830,7 @@ impl RefData {
             characters: Some(&self.characters),
             items: Some(&self.items),
             gates: Some(&self.teleports.buildings),
+            skills: Some(&self.skills),
         }
     }
 
@@ -1051,17 +1058,20 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         reach,
         weight: row.ai_attack_chance(),
         targeted: row.target_required(),
-        area: area(row),
+        area: area(row, 1),
     })
 }
 
-/// The area of an attack or an imbue: `'efr'` 1 (whom a hit takes in) with its
-/// shape, its radius, how many it hits with the target, 0 for any number, and how
+/// The area of a skill: its `'efr'` of `kind`, 1 (whom a hit or a cast takes in) or 2
+/// (an aura, whose number the original does not read), with its shape, its radius, how many it hits with the target, 0 for any number, and how
 /// much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
-pub(crate) fn area(row: &SkillDataRow) -> Option<Area> {
-    let &[1, shape, radius, most, less, whom] = row.param("efr")? else {
+pub(crate) fn area(row: &SkillDataRow, kind: i64) -> Option<Area> {
+    let &[of, shape, radius, most, less, whom] = row.param("efr")? else {
         return None;
     };
+    if of != kind {
+        return None;
+    }
     let shape = match shape {
         1 => Shape::CircleAroundCaster,
         2 => Shape::Circle,
@@ -1071,7 +1081,11 @@ pub(crate) fn area(row: &SkillDataRow) -> Option<Area> {
         _ => return None,
     };
     let most = usize::try_from(most).ok()?;
-    let most = if most == 0 { usize::MAX } else { most };
+    let most = if most == 0 || kind == 2 {
+        usize::MAX
+    } else {
+        most
+    };
     Some(Area {
         shape,
         radius: radius as f32,

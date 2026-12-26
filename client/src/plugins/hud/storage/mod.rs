@@ -1,3 +1,4 @@
+pub mod gold;
 pub mod model;
 pub mod ui;
 
@@ -16,8 +17,7 @@ impl Plugin for StoragePlugin {
             .init_resource::<model::StorageHoveredItem>()
             .init_resource::<model::PendingStorageOp>()
             .init_resource::<ui::StorageCarry>()
-            .init_resource::<ui::GoldModal>()
-            .init_resource::<ui::GoldAmount>()
+            .init_resource::<gold::GoldModal>()
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_storage)
             .add_systems(PostUpdate, ui::despawn_closing_storage)
             .add_systems(
@@ -41,9 +41,8 @@ impl Plugin for StoragePlugin {
                     ui::deposit_drop_on_storage,
                     ui::finish_storage_carry,
                     ui::update_storage_ghost,
-                    ui::sync_gold_modal,
-                    ui::sync_gold_amount,
-                    ui::close_gold_modal_with_its_window,
+                    gold::sync_gold_modal,
+                    gold::watch_gold_modal,
                     ui::end_carry_with_storage,
                     ui::track_storage_hover,
                 )

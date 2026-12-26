@@ -50,9 +50,10 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
-use crate::plugins::hud::storage::ui::{stack_at, GoldModal, GoldTarget};
+use crate::plugins::hud::storage::ui::stack_at;
 use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
@@ -470,13 +471,10 @@ pub fn sync_guild_storage_window(
     });
 }
 
-/// The money button names its own warehouse and nothing else: the popup is the
-/// shared one in `storage::gold_modal`-less `storage/ui.rs`, parameterised over
-/// a [`GoldTarget`], which turns Store/Take into ops 32/33 for this side.
-/// Nothing is applied here — the `0xB034` ack moves the gold, and it moves it
-/// on the guild side only (`model::on_guild_storage_operation`).
+/// The box is the one of all gold (`storage::gold`). Nothing is applied here — the `0xB034` ack
+/// moves the gold, and it moves it on the guild side only (`model::on_guild_storage_operation`).
 fn on_money_button(_: On<Activate>, mut modal: ResMut<GoldModal>) {
-    modal.open_for(GoldTarget::GuildStorage);
+    modal.0 = Some(GoldMove::TakeFromGuild);
 }
 
 /// what sends the 0x7251 that releases it — it fires precisely because the

@@ -48,6 +48,7 @@ use crate::plugins::hud::inventory::paperdoll::{
 use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::storage::gold::store_gold;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::character_info::CharacterInfo;
@@ -678,15 +679,25 @@ fn spawn_inventory_panel(
             },
             Pickable::IGNORE,
         ));
+        // no focus or press art exists for it
+        let money_art: Handle<Image> = asset_server.load(MONEY_BTN_DDJ);
         body.spawn((
+            Button,
+            Hovered::default(),
             abs_node(MONEY_BTN_RECT, s),
             ImageNode {
-                image: asset_server.load(MONEY_BTN_DDJ),
+                image: money_art.clone(),
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             },
-            Pickable::IGNORE,
-        ));
+            ImageButtonStyle {
+                normal: money_art.clone(),
+                hover: money_art.clone(),
+                press: money_art,
+                ..default()
+            },
+        ))
+        .observe(store_gold);
         let gold_node = abs_node(GOLD_TEXT_RECT, s);
         body.spawn((
             GoldText,
