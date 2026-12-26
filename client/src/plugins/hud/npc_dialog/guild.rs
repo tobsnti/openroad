@@ -9,13 +9,18 @@
 
 use bevy::prelude::*;
 
-use super::guild_name::GuildNameBox;
+use super::guild_name::open_name_box;
 use super::model::NpcDialogState;
+use crate::plugins::hud::modal_dialog::BoxBuilder;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
 use crate::plugins::textdata::ClientUiStrings;
+
+/// On the root of a box that the player opened at the NPC of this unique id.
+#[derive(Component)]
+pub struct AtNpc(pub u32);
 
 /// The menu's line for guilds, and the message that the player picked it.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,8 +55,9 @@ pub fn on_guild_line(
     mut lines: MessageReader<GuildLine>,
     dialog: Res<NpcDialogState>,
     ids: Query<&NetworkId>,
-    mut name_box: ResMut<GuildNameBox>,
+    boxes: BoxBuilder,
     mut pending: ResMut<PendingPetition>,
+    mut commands: Commands,
 ) {
     for line in lines.read() {
         let Some(id) = dialog.npc().and_then(|npc| ids.get(npc).ok()) else {
@@ -59,7 +65,7 @@ pub fn on_guild_line(
         };
         let npc = id.0;
         match line {
-            GuildLine::Found => name_box.0 = Some(npc),
+            GuildLine::Found => open_name_box(npc, &boxes, &mut commands),
             GuildLine::Disband => pending.0 = Some(Question::Guild(GuildAction::Disband { npc })),
             GuildLine::Leave => pending.0 = Some(Question::Guild(GuildAction::Leave { npc })),
         }
@@ -70,14 +76,15 @@ pub fn on_guild_line(
 /// goes with the NPC's menu.
 pub fn close_guild_questions(
     dialog: Res<NpcDialogState>,
-    mut name_box: ResMut<GuildNameBox>,
+    boxes: Query<Entity, With<AtNpc>>,
     mut pending: ResMut<PendingPetition>,
+    mut commands: Commands,
 ) {
     if dialog.npc().is_some() {
         return;
     }
-    if name_box.0.is_some() {
-        name_box.0 = None;
+    for root in &boxes {
+        commands.entity(root).despawn();
     }
     let asks = matches!(
         pending.0,
