@@ -106,12 +106,18 @@ pub enum SpawnKind {
 }
 
 /// The bytes of a player record that the original client reads
-/// [V original handler] and nothing here interprets. But for [`Self::fighting`]
-/// their meanings are [U], so each is named by its place in the record.
+/// [V original handler]. The first five stand before the equipment, with the
+/// names they have in the original [F OpenVSRO, e404152d5]. But for
+/// [`Self::fighting`] the meanings of the others are [U], so each is named by its
+/// place in the record.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlayerBytes {
-    /// The five bytes before the equipment.
-    pub head: [u8; 5],
+    /// The height and the volume of the body, as in `CharacterCreate::scale`.
+    pub scale: u8,
+    pub berserk_level: u8,
+    pub pvp_cape: u8,
+    pub name_flags: u8,
+    pub inventory_size: u8,
     /// The byte between the equipment and the avatar items.
     pub between_lists: u8,
     /// The three bytes after the name.
@@ -636,7 +642,11 @@ fn parse_structure(r: &mut Reader, ref_id: u32) -> Option<SpawnedEntity> {
 /// client, which is not known [U]; it is read like any other here.
 fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Option<SpawnedEntity> {
     let mut bytes = PlayerBytes {
-        head: r.array()?,
+        scale: r.u8()?,
+        berserk_level: r.u8()?,
+        pvp_cape: r.u8()?,
+        name_flags: r.u8()?,
+        inventory_size: r.u8()?,
         ..PlayerBytes::default()
     };
     let mut equipment = Vec::new();
@@ -2056,7 +2066,11 @@ mod test {
         let parsed = parse_group_spawn(&body, true, 1, &res);
         assert!(parsed.notes.is_empty(), "{:?}", parsed.notes);
         let bytes = PlayerBytes {
-            head: [1, 2, 3, 4, 5],
+            scale: 1,
+            berserk_level: 2,
+            pvp_cape: 3,
+            name_flags: 4,
+            inventory_size: 5,
             between_lists: 6,
             after_name: [7, 8, 9],
             fighting: 10,

@@ -170,7 +170,11 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             },
             RefType::Player,
         ) => {
-            w.bytes(&bytes.head);
+            w.u8(bytes.scale);
+            w.u8(bytes.berserk_level);
+            w.u8(bytes.pvp_cape);
+            w.u8(bytes.name_flags);
+            w.u8(bytes.inventory_size);
             w.items(equipment, resolver);
             w.u8(bytes.between_lists);
             w.items(avatar, resolver);

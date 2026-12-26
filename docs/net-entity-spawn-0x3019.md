@@ -167,7 +167,7 @@ first variable block (marked ► below); everything after runs sequentially.
 
 ```text
 ref_id:u32
-5 × u8   (meanings [U])
+scale:u8, berserk_level:u8, pvp_cape:u8, name_flags:u8, inventory_size:u8
 ► inventory (equipped gear):  count:u8, count × { ref_id:u32, [item is equipment: opt_level:u8] }
 between_lists:u8
 ► avatar items:               count:u8, count × { ref_id:u32, [item is equipment: opt_level:u8] }
