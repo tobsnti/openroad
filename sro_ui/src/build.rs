@@ -79,7 +79,7 @@ impl Spawn<'_, '_, '_> {
 
 #[cfg(test)]
 mod test {
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
     use std::path::PathBuf;
 
     use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
@@ -94,7 +94,9 @@ mod test {
     use sro_layout::tree::Art;
 
     use super::*;
-    use crate::layout::{media_path, uv_pixel_rect, HudLayoutPlugin, LayoutArt, LayoutFrame};
+    use crate::layout::{
+        media_path, uv_pixel_rect, HudLayoutPlugin, LayoutArt, LayoutFrame, FRAME_PIECES,
+    };
 
     /// Image sizes by Media path (`interface/x/box.ddj`), as the loader would
     /// find them.
@@ -386,6 +388,34 @@ mod test {
         );
     }
 
+    /// `com_blacksquare_` has 6 of the 8 pieces (no `mid_up`, no `mid_down`):
+    /// the frame draws those 6 once the other loads have failed.
+    #[test]
+    fn a_frame_draws_the_pieces_the_data_has() {
+        let window = &fixture();
+        let sizes = |path: &str| {
+            let piece = path.strip_prefix("interface/frame/x_")?;
+            (!piece.starts_with("mid_")).then_some(UVec2::splat(4))
+        };
+        let mut app = ui_app();
+        let (_, spawned) = build(&mut app, window);
+        give_art(&mut app, &sizes);
+        let frame = spawned.by_name["GDR_FRAME"];
+        for _ in 0..200 {
+            if app.world().get::<LayoutFrame>(frame).is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.update();
+        }
+        assert!(
+            app.world().get::<LayoutFrame>(frame).is_none(),
+            "the failed loads came in"
+        );
+        let pieces = app.world().get::<Children>(frame).map_or(0, |c| c.len());
+        assert_eq!(pieces, 6);
+    }
+
     /// The image size from a DDJ's head, without decoding it: the DDS header
     /// behind the 20-byte DDJ head holds the height at +12 and the width at
     /// +16, counted from its `DDS ` tag (KONZEPT/06 §6.7.1).
@@ -398,14 +428,107 @@ mod test {
         Some(UVec2::new(word(12)?, word(8)?))
     }
 
-    /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p sro_ui ifexchange -- --ignored --nocapture`.
-    #[test]
-    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
-    fn ifexchange_is_laid_out_from_its_tree() {
+    fn media_and_defines() -> (PathBuf, Defines) {
         let media = PathBuf::from(std::env::var("SRO_MEDIA_DIR").expect("SRO_MEDIA_DIR"));
         let defines = Defines::parse(&decode_textdata(
             &std::fs::read(media.join(DEFINE_FILE)).unwrap(),
         ));
+        (media, defines)
+    }
+
+    /// KONZEPT/06 §6.2.3 "Rahmen": each frame family the layouts use, with
+    /// its pieces' sizes from the DDJ heads. A family has all 8 pieces, or is
+    /// one of the documented cases: 6 without the mids (`com_blacksquare_`),
+    /// the 4 corners of a slot grid (`com_lattice_`, M3.2c) or none, as the
+    /// 3-piece bars `com_bar01_`/`com_bar02_` (`left`/`mid`/`right`, M3.2d).
+    /// "slice" = the borders line up, so one 9-slice image could draw it.
+    #[test]
+    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
+    fn every_frame_family_is_measured() {
+        fn frames(nodes: &[LayoutNode], out: &mut BTreeMap<String, usize>) {
+            for node in nodes {
+                if let Art::Frame { prefix } = &node.art {
+                    *out.entry(asset_path(&media_path(prefix)).to_lowercase())
+                        .or_default() += 1;
+                }
+                frames(&node.children, out);
+            }
+        }
+        let (media, defines) = media_and_defines();
+        let mut families = BTreeMap::new();
+        for entry in std::fs::read_dir(media.join("resinfo")).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if let Ok(doc) = read_resinfo(&name, &std::fs::read(&path).unwrap(), &defines) {
+                for window in &doc.windows {
+                    frames(&window.root, &mut families);
+                }
+            }
+        }
+        let mut kinds = BTreeMap::<&str, usize>::new();
+        for (prefix, blocks) in &families {
+            let sizes = FRAME_PIECES.map(|piece| {
+                ddj_size(&std::fs::read(media.join(format!("{prefix}{piece}.ddj"))).ok()?)
+            });
+            assert!(
+                sizes.iter().flatten().all(|s| s.min_element() >= 1),
+                "{prefix}: a piece under 1 px"
+            );
+            const ALL: [bool; 8] = [true; 8];
+            const NO_MIDS: [bool; 8] = [true, false, true, true, true, true, false, true];
+            const CORNERS: [bool; 8] = [true, false, true, false, false, true, false, true];
+            const NONE: [bool; 8] = [false; 8];
+            let have = sizes.map(|s| s.is_some());
+            let kind = match have {
+                ALL => {
+                    let [lu, mu, ru, ls, rs, ld, md, rd] = sizes.map(Option::unwrap);
+                    let lined_up = lu.x == ls.x
+                        && ls.x == ld.x
+                        && ru.x == rs.x
+                        && rs.x == rd.x
+                        && lu.y == mu.y
+                        && mu.y == ru.y
+                        && ld.y == md.y
+                        && md.y == rd.y;
+                    if lined_up {
+                        "8, slice"
+                    } else {
+                        "8"
+                    }
+                }
+                NO_MIDS => "6, no mids",
+                CORNERS => "4 corners",
+                NONE => "none",
+                _ => panic!("{prefix}: pieces {have:?}"),
+            };
+            *kinds.entry(kind).or_default() += 1;
+            let sizes: Vec<_> = sizes.iter().map(|s| s.map(|s| (s.x, s.y))).collect();
+            println!("frame {prefix}: {blocks} blocks, {kind}, {sizes:?}");
+        }
+        let blocks: usize = families.values().sum();
+        println!(
+            "frame families {} in {blocks} blocks: {kinds:?}",
+            families.len()
+        );
+        assert_eq!((families.len(), blocks), (25, 447));
+        let kinds: Vec<_> = kinds.into_iter().collect();
+        assert_eq!(
+            kinds,
+            [
+                ("4 corners", 1),
+                ("6, no mids", 3),
+                ("8", 2),
+                ("8, slice", 17),
+                ("none", 2)
+            ]
+        );
+    }
+
+    /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p sro_ui ifexchange -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
+    fn ifexchange_is_laid_out_from_its_tree() {
+        let (media, defines) = media_and_defines();
         let bytes = std::fs::read(media.join("resinfo/ifexchange.txt")).unwrap();
         let doc = read_resinfo("ifexchange.txt", &bytes, &defines).unwrap();
         let sizes = |path: &str| ddj_size(&std::fs::read(media.join(path)).ok()?);

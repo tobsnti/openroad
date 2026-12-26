@@ -21,7 +21,7 @@
 //! - **Frames.** A `DDJ` ending in `_` is not a file but the prefix of an
 //!   8-piece frame (`left_up … right_down`, no centre). Pieces are laid out
 //!   from their own art sizes once loaded, with the same 1-unit join overlap
-//!   as `game_window`'s chrome.
+//!   as `game_window`'s chrome. A piece missing from the data is left out.
 //! - **Tiles.** `CIFNormalTile` repeats its art instead of stretching it.
 //! - **Atlas cut-outs.** `UV_LT`/`UV_RB` other than the full `0,0`-`1,1`
 //!   select a sub-rect of the art; it is converted to pixels once the image's
@@ -463,39 +463,55 @@ fn resolve_layout_art(
 
 fn resolve_layout_frames(
     mut commands: Commands,
+    asset_server: Res<AssetServer>,
     images: Res<Assets<Image>>,
     pending: Query<(Entity, &LayoutFrame)>,
 ) {
     for (entity, frame) in &pending {
-        let mut sizes = [Vec2::ZERO; 8];
+        // A piece the data does not have is left out once its load has
+        // failed: `com_blacksquare_` has no `mid_up`/`mid_down`.
+        let mut sizes = [None; 8];
+        let mut waiting = false;
         for (size, piece) in sizes.iter_mut().zip(&frame.pieces) {
             match images.get(piece) {
-                Some(image) => *size = image.size_f32(),
-                None => break,
+                Some(image) => *size = Some(image.size_f32()),
+                None => waiting |= !asset_server.load_state(piece).is_failed(),
             }
         }
-        if sizes.contains(&Vec2::ZERO) {
+        if waiting {
             continue;
         }
-        let rects = frame_piece_rects(frame.size.x, frame.size.y, sizes);
-        commands
-            .entity(entity)
-            .remove::<LayoutFrame>()
-            .with_children(|parent| {
-                for (rect, image) in rects.into_iter().zip(frame.pieces.clone()) {
-                    parent.spawn((
-                        abs_node(rect, frame.scale),
-                        ImageNode {
-                            image,
-                            image_mode: NodeImageMode::Stretch,
-                            ..default()
-                        },
-                        // under any child the window adds to the frame
-                        ZIndex(-1),
-                        Pickable::IGNORE,
-                    ));
+        commands.entity(entity).remove::<LayoutFrame>();
+        if sizes.iter().all(Option::is_none) {
+            warn!(
+                "resinfo: frame {:?} has none of its 8 pieces",
+                frame.pieces[0].path()
+            );
+            continue;
+        }
+        let rects = frame_piece_rects(
+            frame.size.x,
+            frame.size.y,
+            sizes.map(Option::unwrap_or_default),
+        );
+        commands.entity(entity).with_children(|parent| {
+            for ((rect, size), image) in rects.into_iter().zip(sizes).zip(frame.pieces.clone()) {
+                if size.is_none() {
+                    continue;
                 }
-            });
+                parent.spawn((
+                    abs_node(rect, frame.scale),
+                    ImageNode {
+                        image,
+                        image_mode: NodeImageMode::Stretch,
+                        ..default()
+                    },
+                    // under any child the window adds to the frame
+                    ZIndex(-1),
+                    Pickable::IGNORE,
+                ));
+            }
+        });
     }
 }
 
