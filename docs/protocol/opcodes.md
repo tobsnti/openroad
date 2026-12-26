@@ -302,8 +302,8 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7025` | ChatRequest | C→S | wired | channel and a running index; a whisper (type 2) names its receiver before the text |
-| `0xB025` | ChatResponse | S→C | wired | the refusals [F OpenVSRO, e404152d5]: 3 no character of that very name is in the game, `0x2007` an empty whisper, 5 no stall, `0x200A` no party, `0x200B` no guild, `0x200D` silenced (`0x302D`) |
+| `0x7025` | ChatRequest | C→S | wired | channel and a running index; a whisper (type 2) names its receiver before the text. Types 1 and 3 are the same request: the account says which of them the answer and the line are, 3 for a game master's [F OpenVSRO, e404152d5] [V capture, peer vSRO: 3 of 3] |
+| `0xB025` | ChatResponse | S→C | wired | the refusals [F OpenVSRO, e404152d5]: 3 no character of that very name is in the game, `0x2007` an empty whisper, `0x2008` a notice (type 7) of who is no game master, 5 no stall, `0x200A` no party, `0x200B` no guild, `0x200D` silenced (`0x302D`) |
 | `0x3026` | ChatUpdate | S→C | wired |  |
 | `0x302D` | ChatRestriction | S→C | wired | `{10}` in place of the `0xB025` for the fourth line within 4 s or the sixth within 10 s in the local channel; nothing more is heard there for these 10 s [F OpenVSRO, e404152d5]. In no capture |
 | `0x730D` | WhisperBlockRequest | C→S | wired | `1` and a name to hear no more whispers from that character, `2` to hear them again. The original client's `{1, "Testmate"}` is captured (2026-09-29) |

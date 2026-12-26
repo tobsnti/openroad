@@ -527,8 +527,10 @@ r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<Sess
   such as 0x200A without a party.
 - The line itself is the chat's: it cuts what is longer than 128 characters.
 
-The local channel and the whisper are the chat's own. Who says too much in the local
-channel is not heard there for 10 s (`server/src/features/chat/flood.rs`).
+The local channel, the whisper and the notice are the chat's own. Who says too much in the
+local channel is not heard there for 10 s (`server/src/features/chat/flood.rs`), unless it is
+a game master. What a game master says there goes out as type 3, and only a game master may
+give a notice (type 7), which everyone in the game hears.
 
 ## Game masters
 
