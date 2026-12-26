@@ -13,6 +13,7 @@ use crate::features::testing::{
     teleport,
 };
 use crate::refdata::RefData;
+use crate::set_gm_level;
 use crate::store::{AccountId, Character, Position};
 use crate::tick::STEPS_PER_SECOND;
 use crate::transport::MAX_BODY;
@@ -59,6 +60,62 @@ fn a_line_said_is_heard_by_whoever_sees_the_speaker() {
     let ack = (0xB025, vec![0x01, 0x01, 0x05]);
     assert_eq!(frames(&mut world, a), [heard(hero, "Hallo"), ack]);
     assert_eq!(frames(&mut world, b), [heard(hero, "Hallo")]);
+    assert!(frames(&mut world, c).is_empty());
+}
+
+/// The account says which of the two local types a line is, whichever the client
+/// asked for [F OpenVSRO, e404152d5], and the answer names that one: the vSRO
+/// server did so for 3 of 3 lines that a game master's client sent as 1
+/// [V capture, peer vSRO]. A game master is never silenced.
+#[test]
+fn a_game_masters_line_is_marked() {
+    let cast = vec![standing("Op"), standing("Kiro")];
+    let (mut world, cast) = shard(RefData::default(), |_| {}, cast);
+    let [(a, op), (b, kiro)] = cast[..] else {
+        panic!("two characters");
+    };
+    world.act(|world| assert!(set_gm_level(world, op, 1)));
+    let mut marked = heard(op, "Hallo");
+    marked.1[0] = 3;
+    for asked in [1, 3] {
+        send(&mut world, a, line(asked, 5, None, "Hallo"));
+        let ack = (0xB025, vec![0x01, 0x03, 0x05]);
+        assert_eq!(frames(&mut world, a), [marked.clone(), ack]);
+        assert_eq!(frames(&mut world, b), [marked.clone()]);
+
+        send(&mut world, b, line(asked, 5, None, "Hallo"));
+        let ack = (0xB025, vec![0x01, 0x01, 0x05]);
+        assert_eq!(frames(&mut world, b), [heard(kiro, "Hallo"), ack]);
+        frames(&mut world, a);
+    }
+    assert_eq!(chatter(&mut world, a, 1, 20), [true; 20]);
+}
+
+/// A notice reaches everyone in the game, wherever, and names nobody. Who is no
+/// game master may not give one [F OpenVSRO, e404152d5].
+#[test]
+fn a_notice_is_a_game_masters() {
+    let mut far = standing("Far");
+    far.position.region += 2;
+    let cast = vec![standing("Op"), far, standing("Late")];
+    let mut world = empty_shard(RefData::default(), |_| {}, cast);
+    let (a, op) = enter(&mut world, "Op");
+    let (b, _) = enter(&mut world, "Far");
+    let c = loading(&mut world, "Late");
+    for session in [a, b, c] {
+        frames(&mut world, session);
+    }
+    send(&mut world, b, line(7, 4, None, "Hallo"));
+    let refused = (0xB025, vec![0x02, 0x08, 0x20, 0x07, 0x04]);
+    assert_eq!(frames(&mut world, b), [refused]);
+    assert!(frames(&mut world, a).is_empty());
+
+    world.act(|world| assert!(set_gm_level(world, op, 1)));
+    send(&mut world, a, line(7, 5, None, "Hallo"));
+    let notice = (0x3026, b"\x07\x05\x00Hallo".to_vec());
+    let ack = (0xB025, vec![0x01, 0x07, 0x05]);
+    assert_eq!(frames(&mut world, a), [ack, notice.clone()]);
+    assert_eq!(frames(&mut world, b), [notice]);
     assert!(frames(&mut world, c).is_empty());
 }
 

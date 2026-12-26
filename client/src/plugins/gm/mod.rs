@@ -9,6 +9,11 @@
 //! the local character's alpha. A successful 0xB010 also optimistically flips
 //! the toggle, so the effect shows even if the server doesn't echo 0x30BF to
 //! the caller.
+//!
+//! [`console`] has the commands whose arguments need no table, and the line the
+//! player reads for each answer.
+
+mod console;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -19,6 +24,8 @@ use packets::agent::prelude::{
 
 use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::net::out::NetOut;
+use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{NetworkEntities, NetworkId, RemoteBodyState, RemoteEntity};
 use crate::plugins::player::Player;
@@ -79,12 +86,15 @@ impl Plugin for GmPlugin {
     }
 }
 
-/// Route a slash command to its GM packet. Unknown commands only log.
+/// Route a slash command to its GM packet, or tell the player why not.
 fn dispatch_slash_commands(
     mut reader: MessageReader<SlashCommand>,
     out: NetOut,
     tables: Option<Res<Tables>>,
     mut gm: ResMut<GmState>,
+    selected: Res<SelectedEntity>,
+    ids: Query<&NetworkId>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     let char_data = tables.as_deref().map(|t| &t.character_data);
     let char_index = tables.as_deref().map(|t| &t.character_index);
@@ -105,20 +115,24 @@ fn dispatch_slash_commands(
             "invincible" => Ok(vec![GmCommand::Invincible]),
             "makeitem" => parse_make_item(&args, item_index.as_deref(), item_data.as_deref())
                 .map(|request| vec![request]),
-            "loadmonster" => {
-                parse_load_monster(&args, char_index.as_deref()).map(|request| vec![request])
-            }
+            "loadmonster" => parse_load_monster(&args, char_index.as_deref(), char_data.as_deref())
+                .map(|request| vec![request]),
             "zoe" => parse_zoe(&args, false, char_index.as_deref(), char_data.as_deref()),
             "zoe2" => parse_zoe(&args, true, char_index.as_deref(), char_data.as_deref()),
-            other => {
-                warn!("gm: unknown command /{other}");
-                continue;
+            word => {
+                let selected = selected.0.and_then(|entity| ids.get(entity).ok());
+                let selected = selected.map(|NetworkId(uid)| *uid);
+                let Some(request) = console::command(word, &args, selected) else {
+                    log.tell(format!("There is no command /{word}"));
+                    continue;
+                };
+                request.map(|request| vec![request])
             }
         };
         let requests = match requests {
             Ok(requests) => requests,
             Err(reason) => {
-                warn!("gm: /{command} — {reason}");
+                log.tell(format!("/{command}: {reason}"));
                 continue;
             }
         };
@@ -266,27 +280,38 @@ pub fn make_item_command(
     }
 }
 
-/// `/loadmonster <codename|ref_id> <count> [rarity]` →
-/// [`GmCommand::LoadMonster`]. `rarity` defaults to 0 (normal).
+/// `/loadmonster <codename|ref_id> <count> [champ|giant|strong|<rarity>]` →
+/// [`GmCommand::LoadMonster`]. Without the last the monsters are of the model's
+/// own rarity [F OpenVSRO, e404152d5].
 ///
 /// The monster's ref lives in **characterdata**, so this resolves against
 /// [`ClientCharacterIndex`] — the reason that index exists.
 fn parse_load_monster(
     args: &[&str],
     index: Option<&ClientCharacterIndex>,
+    char_data: Option<&ClientCharacterData>,
 ) -> Result<GmCommand, String> {
     let (monster, count, rarity) = match args {
         [monster, count] => (monster, count, None),
-        [monster, count, rarity] => (monster, count, Some(rarity)),
-        _ => return Err("usage: /loadmonster <codename|ref_id> <count> [rarity]".to_string()),
+        [monster, count, rarity] => (monster, count, Some(rarity.to_lowercase())),
+        _ => {
+            return Err(
+                "usage: /loadmonster <codename|ref_id> <count> [champ|giant|strong]".to_string(),
+            )
+        }
+    };
+    let rarity = match rarity.as_deref() {
+        None => None,
+        Some("champ") => Some(1),
+        Some("giant") => Some(4),
+        Some("strong") => Some(7),
+        Some(number) => Some(parse_count_byte(number)?),
     };
     Ok(load_monster_command(
         resolve_monster_ref(monster, index)?,
         parse_count_byte(count)?,
-        rarity
-            .map(|r| parse_count_byte(r))
-            .transpose()?
-            .unwrap_or(0),
+        rarity,
+        char_data,
     ))
 }
 
@@ -301,14 +326,20 @@ fn resolve_monster_ref(arg: &str, index: Option<&ClientCharacterIndex>) -> Resul
 }
 
 /// Build a [`GmCommand::LoadMonster`]. The counterpart to
-/// [`make_item_command`], and the single place the count floor lives — the
-/// chat command and the GM dev window both go through it.
-pub fn load_monster_command(ref_id: u32, count: u8, rarity: u8) -> GmCommand {
+/// [`make_item_command`], and the single place the count floor and the model's
+/// own rarity live — the chat command and the GM dev window both go through it.
+pub fn load_monster_command(
+    ref_id: u32,
+    count: u8,
+    rarity: Option<u8>,
+    char_data: Option<&ClientCharacterData>,
+) -> GmCommand {
+    let own = || Some(char_data?.get(&(ref_id as i32))?.rarity());
     GmCommand::LoadMonster {
         ref_id,
         // A spawn of zero is not a command, it is a typo.
         count: count.max(1),
-        rarity,
+        rarity: rarity.or_else(own).unwrap_or(0),
     }
 }
 
@@ -408,8 +439,13 @@ fn parse_zoe(
 /// toggle (covers servers that don't echo a 0x30BF body update to the caller;
 /// [`invisibility_from_state_update`] overrides with the authoritative value
 /// if one does arrive).
-fn on_gm_response(mut reader: MessageReader<GmResponse>, mut gm: ResMut<GmState>) {
+fn on_gm_response(
+    mut reader: MessageReader<GmResponse>,
+    mut gm: ResMut<GmState>,
+    mut log: ResMut<SystemMessageLog>,
+) {
     for msg in reader.read() {
+        log.tell(console::answer(msg));
         // The echoed sub-command is the whole value of this ack: it names
         // which command the server just judged, so an unprivileged account or
         // a wrong sub-id is legible from one log line instead of a guess.
@@ -900,7 +936,7 @@ mod test {
     #[test]
     fn loadmonster_defaults_rarity_and_needs_at_least_one() {
         assert_eq!(
-            parse_load_monster(&["1907", "0"], None).unwrap(),
+            parse_load_monster(&["1907", "0"], None, None).unwrap(),
             GmCommand::LoadMonster {
                 ref_id: 1907,
                 count: 1,
@@ -908,13 +944,41 @@ mod test {
             }
         );
         assert_eq!(
-            parse_load_monster(&["1907", "3", "1"], None).unwrap(),
+            parse_load_monster(&["1907", "3", "1"], None, None).unwrap(),
             GmCommand::LoadMonster {
                 ref_id: 1907,
                 count: 3,
                 rarity: 1,
             }
         );
-        assert!(parse_load_monster(&["1907"], None).is_err());
+        assert!(parse_load_monster(&["1907"], None, None).is_err());
+    }
+
+    /// The original's words for the rarity; without one it is the model's own
+    /// [F OpenVSRO, e404152d5].
+    #[test]
+    fn loadmonster_takes_a_word_or_the_models_own_rarity() {
+        let mut fields = vec![String::from("0"); 105];
+        fields[15] = String::from("1");
+        let row = crate::assets::textdata::test_row(fields);
+        let champion = CharacterData(HashMap::from([(1907, row)]));
+        let champion = ClientCharacterData::from_table(champion);
+        for (word, rarity) in [
+            (None, 1),
+            (Some("CHAMP"), 1),
+            (Some("giant"), 4),
+            (Some("Strong"), 7),
+            (Some("0"), 0),
+        ] {
+            let args: Vec<&str> = ["1907", "3"].into_iter().chain(word).collect();
+            let command = GmCommand::LoadMonster {
+                ref_id: 1907,
+                count: 3,
+                rarity,
+            };
+            let parsed = parse_load_monster(&args, None, Some(&champion));
+            assert_eq!(parsed.unwrap(), command);
+        }
+        assert!(parse_load_monster(&["1907", "3", "boss"], None, None).is_err());
     }
 }

@@ -276,10 +276,13 @@ A character need not be in the game to be found by its name: `World::character_n
 `id` until it is erased. The lobby goes by it, so that no name is given twice
 (`server/src/features/lobby/creation.rs`).
 
-## When a monster is hurt or killed, or a character dies
+## When a monster comes up, is hurt or killed, or a character dies
 
 A module that has something to do then registers a function.
 
+- `on_appear`: it gets the unique id of the monster. Whoever sees it was shown it. Who brings one up
+  calls `world.appeared(uid)`. That is how everyone hears of a unique monster
+  (`server/src/features/monster/unique.rs`).
 - `on_kill`: it gets the unique ids of the character whose hit killed it and of the monster.
   The monster is still in the world, and its `hurt_by` says who took how much of its HP. That
   is how EXP is given (`server/src/features/progress/kill.rs`), how the monster drops its loot
@@ -529,8 +532,10 @@ r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<Sess
   such as 0x200A without a party.
 - The line itself is the chat's: it cuts what is longer than 128 characters.
 
-The local channel and the whisper are the chat's own. Who says too much in the local
-channel is not heard there for 10 s (`server/src/features/chat/flood.rs`).
+The local channel, the whisper and the notice are the chat's own. Who says too much in the
+local channel is not heard there for 10 s (`server/src/features/chat/flood.rs`), unless it is
+a game master. What a game master says there goes out as type 3, and only a game master may
+give a notice (type 7), which everyone in the game hears.
 
 ## Game masters
 
@@ -550,12 +555,16 @@ a line in the log, a refused one too: `gm: account 1 (level 2) as 17: GoTown: 1 
 | 3 ToTown | 2 | takes a character to its own return point |
 | 4 WorldStatus | 2 | counts the characters, the monsters and NPCs, and the items on the ground |
 | 5 Stat | 2 | tells the level, STR, INT, HP and MP of a character |
+| 6 LoadMonster | 2 | calls up to 250 monsters to the game master, of the rarity asked for |
+| 7 MakeItem | 5 | lays an item at its feet: equipment up to +12, of anything else at most a stack |
 | 8 MoveToUser | 1 | takes the game master to a character |
+| 12 Zoe | 5 | calls monsters and kills them, with their loot and EXP |
 | 13 Ban | 2 | ends the connection of a character; its account may come back at once |
 | 14 Invisible | 1 | makes the game master invisible, or visible again |
 | 15 Invincible | 1 | makes the game master invincible, or vulnerable again |
 | 16 PosTo | 1 | takes the game master to a place in a region of `refregion.txt` |
 | 17 RecallUser | 2 | takes a character to the game master or to a place |
+| 20 MobKill | 2 | kills a monster, for the game master or for nobody |
 
 - An account whose level is too low is told 0x1403, and so is every account for a number that is
   no command. For a command that this server does not carry out it is 5.

@@ -55,6 +55,7 @@ pub struct Registrar {
     enters: Vec<Hook>,
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
+    appears: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
@@ -334,6 +335,12 @@ impl Registrar {
         self.interrupts.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a monster that came up. Who sees it was
+    /// shown it.
+    pub fn on_appear(&mut self, hook: fn(&mut World, monster: u32)) {
+        self.appears.push(hook);
+    }
+
     /// Calls `hook` with the unique ids of a character and of the monster its
     /// attack hurt but did not kill, and the damage. Who sees them was told of
     /// the hits.
@@ -592,6 +599,13 @@ impl World {
     pub(crate) fn interrupt(&mut self, uid: u32) {
         for hook in &self.registrar().interrupts {
             hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that `monster` came up ([`Registrar::on_appear`]).
+    pub(crate) fn appeared(&mut self, monster: u32) {
+        for hook in &self.registrar().appears {
+            hook(self, monster);
         }
     }
 

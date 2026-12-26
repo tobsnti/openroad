@@ -1,4 +1,4 @@
-//! What keeps a character from flooding the local channel: who says a fourth
+//! What keeps a player from flooding the local channel: who says a fourth
 //! line within 4 s, or a sixth within 10 s, is not heard for 10 s
 //! [F OpenVSRO, e404152d5]. No capture has it.
 
