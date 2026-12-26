@@ -19,7 +19,7 @@ use crate::assets::dof::{DofAsset, DofLoader};
 use crate::assets::efp::loader::EfpLoader;
 use crate::assets::efp::JMXVEFF;
 use crate::assets::ifo::IFOAsset;
-use crate::assets::intro_scene::IntroScene;
+use crate::assets::intro_scene::{IntroSceneAsset, IntroSceneLoader};
 use crate::assets::m::block_splat_material::TerrainBlockSplatMaterial;
 use crate::assets::m::loader::MLoader;
 use crate::assets::m::JMXVMAPM;
@@ -148,8 +148,8 @@ impl Plugin for SroAssetStructsPlugin {
             .init_asset_loader::<AinavLoader>()
             .init_asset::<JMXVEFF>()
             .init_asset_loader::<EfpLoader>()
-            .init_asset::<IntroScene>()
-            .init_asset_loader::<IntroScene>()
+            .init_asset::<IntroSceneAsset>()
+            .init_asset_loader::<IntroSceneLoader>()
             .init_asset::<CharSelectScene>()
             .init_asset_loader::<CharSelectScene>()
             .add_systems(Update, apply_pk2_face);

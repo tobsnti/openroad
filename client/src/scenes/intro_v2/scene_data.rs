@@ -2,10 +2,10 @@ use bevy::asset::Handle;
 use bevy::prelude::Resource;
 
 use crate::assets::char_select_scene::CharSelectScene;
-use crate::assets::intro_scene::IntroScene;
+use crate::assets::intro_scene::{IntroScene, IntroSceneAsset};
 
 #[derive(Resource)]
-pub struct DesiredIntroSceneV2(pub Handle<IntroScene>);
+pub struct DesiredIntroSceneV2(pub Handle<IntroSceneAsset>);
 #[derive(Resource)]
 pub struct ActiveIntroSceneV2(pub IntroScene);
 

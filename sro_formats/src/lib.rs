@@ -13,6 +13,7 @@ pub mod buf_ext;
 pub mod cpd;
 pub mod ddj;
 pub mod dof;
+pub mod intro_scene;
 pub mod mfo;
 pub mod nav_mesh_edge_flag;
 pub mod nvm;

@@ -17,7 +17,7 @@ ddsfile = "0.6.0"
 encoding_rs = "0.8"
 # The minor that bevy_math 0.20 uses, so `glam::Vec3` here is the client's
 # `bevy::math::Vec3` and parsed types need no conversion.
-glam = "0.33"
+glam = { version = "0.33", features = ["serde"] }
 # Reading the user-supplied archive key out of their local config.yaml
 # (pk2/key.rs).
 serde = { version = "1", features = ["derive"] }
