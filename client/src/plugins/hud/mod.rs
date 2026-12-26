@@ -57,6 +57,7 @@ pub use sro_ui::layout;
 pub mod layer;
 pub mod magic_state_board;
 pub mod main_popup;
+pub mod message_box;
 pub mod minimap;
 pub mod modal_dialog;
 pub mod nameplates;

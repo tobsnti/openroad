@@ -26,9 +26,9 @@
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::{EditableText, EditableTextFilter, LineHeight, TextCursorStyle, TextEdit};
+use bevy::text::EditableText;
 use bevy::ui::UiTargetCamera;
-use bevy::ui_widgets::{Activate, Button, SelectAllOnFocus, TextInput};
+use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::{InventoryItem, ItemClassResolver};
 use packets::agent::prelude::{
@@ -36,20 +36,14 @@ use packets::agent::prelude::{
     StoreSellRequest,
 };
 
-use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
-use crate::assets::resinfo::interface_text::{font_index_px, Element, InterfaceText, Value};
 use crate::assets::textdata::shops::{ShopCurrency, ShopGood};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
-use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::layer;
-use crate::plugins::hud::layout::{control_by_id, spawn_controls, LayoutEntities};
-use crate::plugins::hud::modal_dialog::{
-    modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
-};
+use crate::plugins::hud::message_box::{read_number, write_number, MessageBoxes};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
@@ -1343,8 +1337,7 @@ fn on_buyback_slot(
     modal.prompt = prompt_at_npc_price(trade, item, session.npc_id, &item_data, &names);
 }
 
-/// The question of a sale is drawn from the player's own copy of the original's box.
-const QUESTION_FILE: &str = "media://resinfo/ifmessagebox.txt";
+/// The section of the original's box for the question of a sale.
 const QUESTION_SECTION: &str = "MsgBoxStoreConfirm";
 /// Its size with one line of price, and how far below it every further line lies
 /// `[F OpenVSRO, e404152d5: CIFMessageBox::SetMessageType, CItemMallConfirmBuy::LayoutPriceRows]`.
@@ -1366,36 +1359,19 @@ const PRICE_UNIT: i32 = 87;
 /// A line of price, with the frame and the ground of its amount.
 const PRICE_LINE: [i32; 5] = [PRICE, PRICE_LABEL, PRICE_UNIT, 88, 1];
 
-/// The controls of the question. A file without one of those the code works with cannot lay it
-/// out.
-fn question_controls(file: &InterfaceText) -> Result<Vec<Element>, MissingRect> {
-    let mut sections = file.0.iter();
-    let section = sections
-        .find(|section| section.name == QUESTION_SECTION)
-        .ok_or_else(|| MissingRect::Section(QUESTION_SECTION.into()))?;
-    let needed = [
-        ICON,
-        NAME,
-        COUNT,
-        UP,
-        DOWN,
-        OK,
-        CANCEL,
-        PRICE,
-        PRICE_LABEL,
-        PRICE_UNIT,
-    ];
-    match needed
-        .iter()
-        .find(|id| control_by_id(section, **id).is_none())
-    {
-        Some(id) => Err(MissingRect::Block(
-            QUESTION_SECTION.into(),
-            format!("with ID {id}"),
-        )),
-        None => Ok(section.structs.clone()),
-    }
-}
+/// Those the code works with.
+const NEEDED: [i32; 10] = [
+    ICON,
+    NAME,
+    COUNT,
+    UP,
+    DOWN,
+    OK,
+    CANCEL,
+    PRICE,
+    PRICE_LABEL,
+    PRICE_UNIT,
+];
 
 /// What stands before and behind the amount of a line of price: the key and its English. `None`
 /// for a currency nobody has named, whose amount stands alone.
@@ -1430,22 +1406,16 @@ fn price_words(currency: ShopCurrency) -> Option<[(&'static str, &'static str); 
 
 /// Draw the question of a sale when there is a new one. On its first opening the file of its
 /// layout may still be loading, so a question that is not drawn yet is tried again each frame.
-#[allow(clippy::too_many_arguments)]
 pub fn sync_quantity_modal(
     modal: Res<QuantityModal>,
     existing: Query<Entity, With<ModalRoot>>,
-    mut resinfo: WindowResinfo,
-    fonts: Res<FontAssets>,
-    tables: Res<Tables>,
-    asset_server: Res<AssetServer>,
-    cam_query: Query<Entity, With<Camera2d>>,
+    mut boxes: MessageBoxes,
     mut focus: ResMut<InputFocus>,
     mut amount: ResMut<ModalAmount>,
-    mut commands: Commands,
 ) {
     if modal.is_changed() {
         for entity in existing.iter() {
-            commands.entity(entity).insert(StoreClosing);
+            boxes.commands.entity(entity).insert(StoreClosing);
         }
         if modal.prompt.is_none() && !existing.is_empty() {
             focus.clear();
@@ -1453,10 +1423,17 @@ pub fn sync_quantity_modal(
     } else if !existing.is_empty() {
         return;
     }
-    let (Some(prompt), Ok(camera)) = (&modal.prompt, cam_query.single()) else {
+    let Some(prompt) = &modal.prompt else {
         return;
     };
-    let Some(controls) = resinfo.read("store question", QUESTION_FILE, question_controls) else {
+    let Some(controls) = boxes.controls(QUESTION_SECTION, &NEEDED) else {
+        return;
+    };
+    let further = PRICE_PITCH * prompt.prices.len().saturating_sub(1) as f32;
+    let size = (QUESTION_SIZE.0, QUESTION_SIZE.1 + further);
+    let root = (ModalRoot, Name::from("Store Quantity Modal"));
+    let title = ("UIIT_STT_CONFIRM_BOX", "Confirmation window");
+    let Some(question) = boxes.open(root, size, title) else {
         return;
     };
     // buying starts at one piece, selling at the whole stack, and buying back always takes the
@@ -1469,107 +1446,33 @@ pub fn sync_quantity_modal(
     let fixed = matches!(prompt.trade, Trade::BuyBack { .. });
     amount.0 = initial;
 
-    let ui_strings = &tables.ui_strings;
-    let word = |(key, english): (&str, &str)| {
-        let name = tables.text_names.name(key).unwrap_or(english);
-        ui_strings.get_or(key, name).to_string()
-    };
-    let s = hud_scale();
-    let px = text_px(font_index_px(0), s);
-    let line_height = LineHeight::Px(px);
-    let font = |size: f32| TextFont {
-        font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(size),
-        ..default()
-    };
-    let further = PRICE_PITCH * prompt.prices.len().saturating_sub(1) as f32;
-    let (width, height) = (QUESTION_SIZE.0, QUESTION_SIZE.1 + further);
-    let root = commands
-        .spawn((
-            ModalRoot,
-            Name::from("Store Quantity Modal"),
-            modal_scrim_node(),
-            layer::QUESTION,
-            UiTargetCamera(camera),
-        ))
-        .id();
-    let plate = commands
-        .spawn((modal_plate_node(width, height, s), ChildOf(root)))
-        .with_children(|plate| {
-            spawn_modal_frame(plate, &asset_server, width, height, s);
-            plate.spawn((
-                abs_node(modal_interior(width, height), s),
-                ImageNode {
-                    image: asset_server.load(DETAIL_TILE),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
-            plate.spawn((
-                Text::new(word(("UIIT_STT_CONFIRM_BOX", "Confirmation window"))),
-                font(px),
-                line_height,
-                TextColor(Color::WHITE),
-                TextLayout::justify(Justify::Center),
-                abs_node((10.0, 11.0, width - 21.0, 12.0), s),
-                Pickable::IGNORE,
-            ));
-        })
-        .id();
-
-    // some of the controls, `down` units lower than the file has them
-    let draw = |commands: &mut Commands, down: f32, wanted: &dyn Fn(&i32) -> bool| {
-        let part = commands
-            .spawn((
-                abs_node((0.0, down, width, height), s),
-                Pickable::IGNORE,
-                ChildOf(plate),
-            ))
-            .id();
-        let shown = controls.iter().filter(
-            |control| matches!(control.entries.get("ID"), Some(Value::Integer(id)) if wanted(id)),
-        );
-        let font = font(font_index_px(0));
-        let drawn = spawn_controls(commands, &asset_server, ui_strings, &font, shown, part, s);
-        for &text in drawn.text_by_id.values() {
-            let one_line = (line_height, TextLayout::no_wrap());
-            commands.entity(text).insert(one_line);
-        }
-        drawn
-    };
-    let write = |commands: &mut Commands, drawn: &LayoutEntities, id: i32, text: String| {
-        if let Some(&entity) = drawn.text_by_id.get(&id) {
-            commands.entity(entity).insert(Text(text));
-        }
-    };
-    let answers = draw(&mut commands, further, &|id| [OK, CANCEL].contains(id));
-    let goods = draw(&mut commands, 0.0, &|id| match *id {
+    let answers = boxes.draw(&question, further, &controls, |id| {
+        [OK, CANCEL].contains(&id)
+    });
+    let goods = boxes.draw(&question, 0.0, &controls, |id| match id {
         GROUND | OK | CANCEL => false,
         UP | DOWN => !fixed,
         id => !PRICE_LINE.contains(&id),
     });
     for (line, &(currency, price)) in prompt.prices.iter().enumerate() {
         let down = PRICE_PITCH * line as f32;
-        let drawn = draw(&mut commands, down, &|id| PRICE_LINE.contains(id));
-        let words = price_words(currency).map(|words| words.map(word));
+        let drawn = boxes.draw(&question, down, &controls, |id| PRICE_LINE.contains(&id));
+        let words = price_words(currency).map(|words| words.map(|word| boxes.word(word)));
         let [label, unit] = words.unwrap_or_default();
-        write(&mut commands, &drawn, PRICE_LABEL, label);
-        write(&mut commands, &drawn, PRICE_UNIT, unit);
+        boxes.write(&drawn, PRICE_LABEL, label);
+        boxes.write(&drawn, PRICE_UNIT, unit);
         if let Some(&total) = drawn.text_by_id.get(&PRICE) {
             let due = Text((price * u64::from(initial)).to_string());
-            commands.entity(total).insert((ModalTotalText(price), due));
+            let line = (ModalTotalText(price), due);
+            boxes.commands.entity(total).insert(line);
         }
     }
-    write(&mut commands, &goods, NAME, prompt.name.clone());
-    write(&mut commands, &answers, OK, word(answer));
-    let item = tables.item_data.get(&prompt.ref_id);
+    boxes.write(&goods, NAME, prompt.name.clone());
+    let answer = boxes.word(answer);
+    boxes.write(&answers, OK, answer);
+    let item = boxes.tables.item_data.get(&prompt.ref_id);
     if let Some(icon) = item.and_then(|row| row.icon_path()) {
-        commands.entity(goods.by_id[&ICON]).insert(ImageNode {
-            image: asset_server.load(icon),
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        });
+        boxes.picture(goods.by_id[&ICON], icon);
     }
     for (button, drawn, id, art) in [
         (ModalButton::Plus, &goods, UP, "outer/server_up"),
@@ -1577,79 +1480,24 @@ pub fn sync_quantity_modal(
         (ModalButton::Ok, &answers, OK, "ifcommon/com_button"),
         (ModalButton::Cancel, &answers, CANCEL, "ifcommon/com_button"),
     ] {
-        let Some(&entity) = drawn.by_id.get(&id) else {
-            continue;
-        };
-        let face = |state: &str| asset_server.load(format!("media://interface/{art}{state}.ddj"));
-        let faces = ImageButtonStyle {
-            normal: face(""),
-            hover: face("_focus"),
-            press: face("_press"),
-            ..default()
-        };
-        commands
-            .entity(entity)
-            .insert((
-                button,
-                Button,
-                Hovered::default(),
-                Pickable::default(),
-                faces,
-            ))
-            .observe(on_modal_button);
+        if let Some(&control) = drawn.by_id.get(&id) {
+            let mut control = boxes.button(control, art);
+            control.insert(button).observe(on_modal_button);
+        }
     }
-    // Enter answers, Escape takes the question back
-    commands.entity(root).insert((
-        HudDialog {
-            confirm_button: answers.by_id[&OK],
-        },
-        HudWindow {
-            close_button: answers.by_id[&CANCEL],
-        },
-    ));
+    boxes.answers(&question, answers.by_id[&OK], answers.by_id[&CANCEL]);
 
+    let count = goods.by_id[&COUNT];
     if fixed {
-        write(&mut commands, &goods, COUNT, initial.to_string());
+        boxes.write(&goods, COUNT, initial.to_string());
         return;
     }
-    let field = commands
-        .spawn((
-            ModalAmountInput,
-            TextInput,
-            SelectAllOnFocus,
-            EditableText {
-                visible_lines: Some(1.0),
-                allow_newlines: false,
-                max_characters: Some(prompt.max.to_string().len()),
-                ..EditableText::new(initial.to_string())
-            },
-            EditableTextFilter::new(|c: char| c.is_ascii_digit()),
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                ..default()
-            },
-            (font(px), line_height, TextColor(Color::WHITE)),
-            TextLayout::justify(Justify::Right),
-            TextCursorStyle {
-                color: Color::WHITE,
-                ..default()
-            },
-            ChildOf(goods.by_id[&COUNT]),
-        ))
-        .id();
+    let mut field = boxes.number_field(count, initial.into(), prompt.max.into());
+    let field = field.insert(ModalAmountInput).id();
     // a single piece leaves nothing to type
     if prompt.max > 1 {
         focus.set(field, FocusCause::Navigated);
     }
-}
-
-/// Put `number` into the field. Selected and inserted, not cleared and inserted: `clear()` empties
-/// the buffer but leaves parley's selection at its old byte index, and an insert queued in the
-/// same frame then panics on it inside `apply_text_edits`.
-fn write_number(field: &mut EditableText, number: u16) {
-    field.queue_edit(TextEdit::SelectAll);
-    field.queue_edit(TextEdit::Insert(number.to_string().into()));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1675,7 +1523,7 @@ fn on_modal_button(
         let Ok((entity, mut field)) = inputs.single_mut() else {
             return;
         };
-        write_number(&mut field, value);
+        write_number(&mut field, value.into());
         focus.set(entity, FocusCause::Navigated);
     };
     match button {
@@ -1729,22 +1577,18 @@ fn on_modal_button(
 }
 
 /// Parse the typed number into [`ModalAmount`] and repaint what is due for it. An empty field
-/// counts as 1; a number above the most there can be becomes that most, in the field too
-/// `[F OpenVSRO, e404152d5: CIFEdit::SetClampToMax]`.
+/// counts as 1.
 pub fn sync_modal_amount(
     modal: Res<QuantityModal>,
     mut inputs: Query<&mut EditableText, With<ModalAmountInput>>,
     mut amount: ResMut<ModalAmount>,
     mut totals: Query<(&ModalTotalText, &mut Text)>,
 ) {
-    let (Some(prompt), Ok(mut field)) = (&modal.prompt, inputs.single_mut()) else {
+    let (Some(prompt), Ok(field)) = (&modal.prompt, inputs.single_mut()) else {
         return;
     };
-    let typed: u32 = field.value().to_string().parse().unwrap_or(1);
-    let count = typed.clamp(1, prompt.max.into()) as u16;
-    if typed > u32::from(count) {
-        write_number(&mut field, count);
-    }
+    let typed = read_number(field, prompt.max.into());
+    let count = typed.unwrap_or(1).max(1) as u16;
     if amount.0 != count {
         amount.0 = count;
     }
@@ -1802,8 +1646,11 @@ pub fn cleanup_store(
 
 #[cfg(test)]
 mod test {
+    use bevy::text::TextEdit;
+
     use super::*;
-    use crate::assets::resinfo::interface_text::InterfaceTextAsset;
+    use crate::plugins::hud::focus::HudDialog;
+    use crate::plugins::hud::message_box::testing::{box_app, file_comes};
 
     /// Four `GDR_STORE` blocks exist at 370 / 317 / 360 / 317; the 370 one is
     /// gated on `RENEWAL_SHOP_SYSTEM` + `RESTORE_SOLDITEM_INSHOP`, both defined
@@ -1877,62 +1724,23 @@ mod test {
         opt_level: 0,
     };
 
-    /// The question of a trade of up to `max` pieces, drawn from a file that holds its controls
-    /// and nothing about them but their `ID`.
+    /// The question of a trade of up to `max` pieces.
     fn asked(trade: Trade, max: u16, prices: &[(ShopCurrency, u64)]) -> App {
-        let mut app = App::new();
-        app.add_plugins((
-            bevy::app::TaskPoolPlugin::default(),
-            bevy::asset::AssetPlugin::default(),
-        ))
-        .init_asset::<Image>()
-        .init_asset::<InterfaceTextAsset>()
-        .init_resource::<Tables>()
-        .init_resource::<InputFocus>()
-        .init_resource::<ModalAmount>()
-        .insert_resource(FontAssets {
-            one: default(),
-            two: default(),
-            three: default(),
-            nine: default(),
-        })
-        .insert_resource(QuantityModal {
-            prompt: Some(QuantityPrompt {
-                trade,
-                ref_id: 4,
-                name: String::from("HP Recovery potion"),
-                prices: prices.to_vec(),
-                max,
-                npc_id: 7,
-            }),
-        })
-        .add_systems(Update, (sync_quantity_modal, sync_modal_amount).chain());
-        app.world_mut().spawn(Camera2d);
+        let mut app = box_app();
+        app.init_resource::<ModalAmount>()
+            .insert_resource(QuantityModal {
+                prompt: Some(QuantityPrompt {
+                    trade,
+                    ref_id: 4,
+                    name: String::from("HP Recovery potion"),
+                    prices: prices.to_vec(),
+                    max,
+                    npc_id: 7,
+                }),
+            })
+            .add_systems(Update, (sync_quantity_modal, sync_modal_amount).chain());
         app.update();
-
-        // the box has asked for its file, which comes a frame later
-        let mut file = vec![format!("Section = {QUESTION_SECTION},\"0,0,0,0\",\"0\"")];
-        file.push(String::from("{"));
-        for id in ICON..=PRICE_UNIT {
-            let control = [
-                format!("CONTROL_{id}:CIFStatic"),
-                String::from("{"),
-                format!("ID=INTEGER,\"{id}\""),
-                String::from("}"),
-            ];
-            file.extend(control);
-        }
-        file.push(String::from("}"));
-        let handle = app
-            .world()
-            .resource::<AssetServer>()
-            .get_handle::<InterfaceTextAsset>(QUESTION_FILE)
-            .expect("the box asks for its file");
-        app.world_mut()
-            .resource_mut::<Assets<InterfaceTextAsset>>()
-            .insert(&handle, InterfaceTextAsset(file.into()))
-            .expect("the file is there");
-        app.update();
+        file_comes(&mut app, QUESTION_SECTION, ICON..=PRICE_UNIT);
         app
     }
 
