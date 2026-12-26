@@ -39,7 +39,7 @@ use packets::agent::party::{
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::hud::game_window::abs_node;
+use crate::plugins::hud::game_window::{abs_node, spawn_nine_slice};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
@@ -1169,41 +1169,6 @@ fn spawn_footer(
         });
     }
     confirm_button
-}
-
-fn spawn_nine_slice(
-    parent: &mut RelatedSpawnerCommands<ChildOf>,
-    asset_server: &AssetServer,
-    dir: &str,
-    rect: (f32, f32, f32, f32),
-    corner: f32,
-    s: f32,
-) {
-    let (x, y, w, h) = rect;
-    let (iw, ih) = ((w - 2.0 * corner).max(0.0), (h - 2.0 * corner).max(0.0));
-    for (piece, piece_rect) in [
-        ("left_up", (x, y, corner, corner)),
-        ("mid_up", (x + corner, y, iw, corner)),
-        ("right_up", (x + w - corner, y, corner, corner)),
-        ("left_side", (x, y + corner, corner, ih)),
-        ("right_side", (x + w - corner, y + corner, corner, ih)),
-        ("left_down", (x, y + h - corner, corner, corner)),
-        ("mid_down", (x + corner, y + h - corner, iw, corner)),
-        (
-            "right_down",
-            (x + w - corner, y + h - corner, corner, corner),
-        ),
-    ] {
-        parent.spawn((
-            abs_node(piece_rect, s),
-            ImageNode {
-                image: asset_server.load(format!("{dir}{piece}.ddj")),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-    }
 }
 
 // --- Observers --------------------------------------------------------------
