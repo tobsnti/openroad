@@ -1,5 +1,6 @@
 pub mod friend;
 pub mod guild;
+pub mod guild_points;
 pub mod letter;
 pub mod letter_alarm;
 pub mod letter_guild;

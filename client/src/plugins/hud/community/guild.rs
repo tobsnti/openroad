@@ -114,9 +114,8 @@ const GP_PERCENT_RECT: (f32, f32, f32, f32) = (168.0, 75.0, 64.0, 14.0);
 /// `GDR_GUILD_INFO_GUILD_POINT_GP` (`:86`, Rect `276,75,129,14`, HAlign 1).
 const GP_VALUE_RECT: (f32, f32, f32, f32) = (276.0, 75.0, 129.0, 14.0);
 /// `GDR_GUILD_INFO_GUILD_POINT_BTN:CIFButton` (`:67`, Rect `410,72,0,0`) —
-/// art-sized `com_donation_button.ddj`, measured 16x16. Drawn as art only: the
-/// GP donation flow is `ifguildpointup.txt`, a separate child of #25, and a
-/// button that opens nothing would be a dead wire.
+/// art-sized `com_donation_button.ddj`, measured 16x16. It opens the box of
+/// `super::guild_points`.
 const GP_BUTTON_POS: (f32, f32) = (410.0, 72.0);
 const GP_BUTTON_SIZE: (f32, f32) = (16.0, 16.0);
 const GP_BUTTON_DDJ: &str = "media://interface/ifcommon/com_donation_button.ddj";
@@ -636,15 +635,16 @@ pub fn spawn_guild_page(
         MARK_DDJ.to_string(),
     ));
     page.spawn(image(LEADER_RACE_RECT, LEADER_RACE_DDJ.to_string()));
-    page.spawn(image(
-        (
-            GP_BUTTON_POS.0,
-            GP_BUTTON_POS.1,
-            GP_BUTTON_SIZE.0,
-            GP_BUTTON_SIZE.1,
+    let (gp_x, gp_y) = GP_BUTTON_POS;
+    page.spawn((
+        art(
+            (gp_x, gp_y, GP_BUTTON_SIZE.0, GP_BUTTON_SIZE.1),
+            GP_BUTTON_DDJ.to_string(),
         ),
-        GP_BUTTON_DDJ.to_string(),
-    ));
+        Button,
+        Hovered::default(),
+    ))
+    .observe(super::guild_points::on_gp_button);
 
     // GDR_GUILD_INFO_GP_GAUGE — the shared three-node gauge recipe
     // (`hud/gauge.rs`): track (authored rect) / crop (the fill) / art (native).
