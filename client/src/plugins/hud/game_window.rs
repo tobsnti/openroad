@@ -38,6 +38,7 @@ pub use sro_ui::node::{abs_node, scaled};
 use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::window_order::raise_by_title_bar;
 use crate::plugins::hud::window_positions::{record_dragged_window, Stand};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -433,6 +434,7 @@ pub fn spawn_game_window_with(
                 Name::from(format!("{title} Title Bar")),
                 ChromeDragTarget(root),
             ))
+            .observe(raise_by_title_bar)
             .observe(on_chrome_drag_start)
             .observe(on_chrome_drag)
             .observe(record_dragged_window)

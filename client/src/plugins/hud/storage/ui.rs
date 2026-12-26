@@ -251,7 +251,6 @@ pub fn sync_storage_window(
         // Hovered so deposit-drops can test "is the pointer over the storage"
         .insert((
             StorageWindowRoot,
-            layer::FRONT_WINDOW,
             Hovered::default(),
             PersistedWindow(WndPosSlot::StorageRoom),
         ));

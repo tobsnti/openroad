@@ -185,11 +185,9 @@ pub fn sync_guild_storage_window(
         anchor.unwrap_or_default(),
         s,
     );
-    commands.entity(window.root).insert((
-        GuildStorageWindowRoot,
-        layer::FRONT_WINDOW,
-        Hovered::default(),
-    ));
+    commands
+        .entity(window.root)
+        .insert((GuildStorageWindowRoot, Hovered::default()));
     if anchor.is_none() {
         commands.entity(window.root).insert(Stand::LeftMiddle);
     }

@@ -1,16 +1,10 @@
 //! Which HUD window Escape closes, and which dialog Enter confirms.
 //!
-//! Idea: the client had **no notion of window focus at all**. The layers of
-//! `hud::layer` never change, and Escape ran a chain in
-//! `plugins::system_window` that closed the Esc menu, dropped the target, or
-//! opened the Esc menu — and never touched a HUD window, so an open inventory
-//! could only be closed by its own (X) or its own hotkey.
-//!
-//! This adds the smallest thing that fixes that: a **recency stamp** per
-//! window. A window is stamped when it opens and re-stamped whenever a click
-//! lands anywhere inside it, so "the focused window" is simply the visible one
-//! with the highest stamp. No z-order is touched — raising a window on focus
-//! would fight the authored ladder, and nothing asked for it.
+//! It is the foremost one that is open, the focused one for short. Which one that is
+//! follows from [`crate::plugins::hud::layer`] and [`crate::plugins::hud::window_order`],
+//! and is read off the stack the interface is drawn by ([`ComputedStackIndex`]). The
+//! original goes through its windows in a fixed order instead
+//! [F OpenVSRO, e404152d5: `CGInterface::HandleEscape`].
 //!
 //! # Escape closes a window by pressing its own (X)
 //!
@@ -50,15 +44,13 @@
 //! [`EnterConsumed`] mirrors [`EscConsumed`] and the dialog stage runs first —
 //! without that, one press would confirm the dialog *and* drop the player into
 //! the chat input, the exact double-consumption `EscConsumed` exists to stop.
-//!
-//! Dialogs share the window recency stamp rather than a z-order scan: a
-//! confirm prompt is almost always the most recently opened thing on screen,
-//! which is precisely what the stamp already measures.
 
 use bevy::prelude::*;
+use bevy::ui::ComputedStackIndex;
 use bevy::ui_widgets::Activate;
 
 use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::hud::window_order::is_open;
 
 /// Marks a window root that Escape may close, and names the control it uses.
 #[derive(Component, Debug, Clone, Copy)]
@@ -79,24 +71,6 @@ pub struct HudDialog {
     /// The dialog's confirm/OK/Yes control. Enter triggers `Activate` here —
     /// see the module docs for why this is a button rather than a callback.
     pub confirm_button: Entity,
-}
-
-/// Recency of a window: higher is more recently opened or clicked.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct FocusStamp(pub u64);
-
-/// The stamp counter. Monotonic for the session; at one stamp per click it
-/// cannot realistically wrap.
-#[derive(Resource, Default)]
-pub struct HudFocus {
-    next: u64,
-}
-
-impl HudFocus {
-    fn stamp(&mut self) -> FocusStamp {
-        self.next += 1;
-        FocusStamp(self.next)
-    }
 }
 
 /// Whether this frame's Escape press has already been used.
@@ -147,11 +121,9 @@ pub struct HudFocusPlugin;
 
 impl Plugin for HudFocusPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<HudFocus>()
-            .init_resource::<EscConsumed>()
+        app.init_resource::<EscConsumed>()
             .init_resource::<EnterConsumed>()
             .add_systems(First, (clear_esc_consumed, clear_enter_consumed))
-            .add_systems(Update, stamp_new_windows)
             // Ahead of the chat box, which owns Enter when no dialog is up.
             .add_systems(
                 Update,
@@ -168,8 +140,7 @@ impl Plugin for HudFocusPlugin {
                     .after(crate::plugins::hud::inventory::use_on_item::cancel_armed_item)
                     .after(crate::plugins::hud::inventory::drop_item::cancel_drop_confirm)
                     .before(crate::plugins::system_window::toggle_system_window),
-            )
-            .add_observer(stamp_clicked_window);
+            );
     }
 }
 
@@ -185,64 +156,12 @@ fn clear_enter_consumed(mut consumed: ResMut<EnterConsumed>) {
     }
 }
 
-/// A window that just appeared is the focused one — opening it is the most
-/// recent thing the player did with a window.
-///
-/// The insert is deferred, and a window can be despawned in the same frame it
-/// was spawned — a scene that opens and closes a dialog while it builds does
-/// exactly that. `commands.entity(..).insert(..)` panics when the command
-/// finally runs against an entity that is gone, which takes the process down
-/// from a HUD bookkeeping step. `try_insert` skips it instead: a window that no
-/// longer exists does not need a focus stamp.
-fn stamp_new_windows(
-    fresh: Query<Entity, (Or<(With<HudWindow>, With<HudDialog>)>, Without<FocusStamp>)>,
-    mut focus: ResMut<HudFocus>,
-    mut commands: Commands,
-) {
-    for entity in fresh.iter() {
-        let stamp = focus.stamp();
-        commands.entity(entity).try_insert(stamp);
-    }
-}
-
-/// Any press inside a window focuses it. The press is observed globally and
-/// walked up the hierarchy, because the thing actually hit is a slot, a button
-/// or a label — never the root itself.
-fn stamp_clicked_window(
-    press: On<PointerPress>,
-    parents: Query<&ChildOf>,
-    windows: Query<(), Or<(With<HudWindow>, With<HudDialog>)>>,
-    mut focus: ResMut<HudFocus>,
-    mut commands: Commands,
-) {
-    let mut entity = press.entity;
-    loop {
-        if windows.contains(entity) {
-            let stamp = focus.stamp();
-            // Same reason as `stamp_new_windows`: the press that focuses a
-            // window can also be the press that closes it, and the insert runs
-            // later.
-            commands.entity(entity).try_insert(stamp);
-            return;
-        }
-        let Ok(parent) = parents.get(entity) else {
-            return;
-        };
-        entity = parent.parent();
-    }
-}
-
 /// Escape closes the focused window, if one is open.
-///
-/// "Open" is read off the root's own `Node.display` and `Visibility`: the two
-/// window lifecycles in this tree are spawn-once-hidden (toggled through
-/// `display`) and rebuild-on-change (the root simply does not exist), and both
-/// are covered by asking the roots that exist whether they are drawn.
 pub fn close_focused_window_on_esc(
     keys: Res<ButtonInput<KeyCode>>,
     chat: Res<ChatState>,
     options: Query<(), With<crate::plugins::options_window::OptionsWindow>>,
-    windows: Query<(Entity, &HudWindow, &FocusStamp, &Node, &Visibility)>,
+    windows: Query<(&HudWindow, &ComputedStackIndex, &Node, &Visibility)>,
     mut consumed: ResMut<EscConsumed>,
     mut commands: Commands,
 ) {
@@ -255,12 +174,10 @@ pub fn close_focused_window_on_esc(
     if chat.input_open || !options.is_empty() {
         return;
     }
-    let Some((_, window, ..)) = windows
+    let Some((window, ..)) = windows
         .iter()
-        .filter(|(_, _, _, node, visibility)| {
-            node.display != Display::None && **visibility != Visibility::Hidden
-        })
-        .max_by_key(|(_, _, stamp, _, _)| **stamp)
+        .filter(|(.., node, visibility)| is_open(node, visibility))
+        .max_by_key(|(_, stack, ..)| stack.0)
     else {
         return;
     };
@@ -274,10 +191,6 @@ pub fn close_focused_window_on_esc(
 
 /// Enter confirms the focused dialog, if one is open.
 ///
-/// The mirror of [`close_focused_window_on_esc`], down to reading "open" off
-/// the root's own `Node.display`/`Visibility` so it covers both window
-/// lifecycles in this tree (spawn-once-hidden and rebuild-on-change).
-///
 /// Claiming [`EnterConsumed`] is what keeps the press from also reaching
 /// `chat::input::handle_chat_enter` and opening the chat box underneath the
 /// dialog the player just dismissed.
@@ -285,7 +198,7 @@ pub fn confirm_focused_dialog_on_enter(
     keys: Res<ButtonInput<KeyCode>>,
     chat: Res<ChatState>,
     options: Query<(), With<crate::plugins::options_window::OptionsWindow>>,
-    dialogs: Query<(&HudDialog, &FocusStamp, &Node, &Visibility)>,
+    dialogs: Query<(&HudDialog, &ComputedStackIndex, &Node, &Visibility)>,
     mut consumed: ResMut<EnterConsumed>,
     mut commands: Commands,
 ) {
@@ -300,10 +213,8 @@ pub fn confirm_focused_dialog_on_enter(
     }
     let Some((dialog, ..)) = dialogs
         .iter()
-        .filter(|(_, _, node, visibility)| {
-            node.display != Display::None && **visibility != Visibility::Hidden
-        })
-        .max_by_key(|(_, stamp, _, _)| **stamp)
+        .filter(|(.., node, visibility)| is_open(node, visibility))
+        .max_by_key(|(_, stack, ..)| stack.0)
     else {
         return;
     };
@@ -319,55 +230,40 @@ pub fn confirm_focused_dialog_on_enter(
 mod test {
     use super::*;
 
-    /// The crash this fix is about, reproduced deterministically: the stamp is
-    /// queued through `Commands`, and the window is despawned before that queue
-    /// is applied. On `main` the apply panics and takes the process down from a
-    /// bookkeeping step — measured by running the `ui_testing` scene:
-    /// `Encountered a panic when applying buffers for system
-    /// client::plugins::hud::focus::stamp_new_windows`.
-    ///
-    /// The ordering is explicit rather than left to the schedule: a sync point
-    /// between the two systems would apply the insert first and reproduce
-    /// nothing, which is exactly how a first attempt at this test passed
-    /// against the broken code.
     #[test]
-    fn a_stamp_queued_for_a_despawned_window_does_not_panic() {
-        use bevy::ecs::system::SystemState;
+    fn escape_closes_the_foremost_window_that_is_open() {
+        #[derive(Resource, Default)]
+        struct Pressed(Vec<Entity>);
 
-        let mut world = World::new();
-        world.init_resource::<HudFocus>();
-        let close_button = world.spawn_empty().id();
-        let window = world.spawn(HudWindow { close_button }).id();
-
-        let mut state: SystemState<(
-            Query<Entity, (Or<(With<HudWindow>, With<HudDialog>)>, Without<FocusStamp>)>,
-            ResMut<HudFocus>,
-            Commands,
-        )> = SystemState::new(&mut world);
-
-        {
-            let (fresh, mut focus, mut commands) =
-                state.get_mut(&mut world).expect("system state builds");
-            for entity in fresh.iter() {
-                let stamp = focus.stamp();
-                commands.entity(entity).try_insert(stamp);
-            }
-        }
-
-        // The window goes away before the queued insert runs.
-        world.despawn(window);
-        state.apply(&mut world);
-
-        assert!(world.get_entity(window).is_err(), "the window stayed gone");
-    }
-
-    /// Stamps are strictly increasing, which is the whole ordering.
-    #[test]
-    fn stamps_increase_so_the_newest_window_wins() {
-        let mut focus = HudFocus::default();
-        let first = focus.stamp();
-        let second = focus.stamp();
-        assert!(second > first);
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ChatState>()
+            .init_resource::<EscConsumed>()
+            .init_resource::<Pressed>()
+            .add_systems(Update, close_focused_window_on_esc)
+            .add_observer(|on: On<Activate>, mut pressed: ResMut<Pressed>| {
+                pressed.0.push(on.entity);
+            });
+        let mut window = |stack, display| {
+            let close_button = app.world_mut().spawn_empty().id();
+            let node = Node {
+                display,
+                ..default()
+            };
+            let place = ComputedStackIndex(stack);
+            app.world_mut()
+                .spawn((HudWindow { close_button }, node, place));
+            close_button
+        };
+        window(1, Display::Flex);
+        let foremost = window(3, Display::Flex);
+        window(2, Display::Flex);
+        window(4, Display::None);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        assert_eq!(app.world().resource::<Pressed>().0, [foremost]);
     }
 
     /// One press, one consumer. Before this, cancelling an armed item with

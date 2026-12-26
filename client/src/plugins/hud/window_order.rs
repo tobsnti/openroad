@@ -1,4 +1,9 @@
-//! Which windows are open, in the order they were opened.
+//! The windows that are open, from the back to the front.
+//!
+//! One that opens comes to lie in front of the others, and so does one that is taken
+//! by its title bar. A press anywhere else in it leaves it where it is
+//! [F OpenVSRO, e404152d5: `CGInterface::OnWndToggled`, `CIFDragableArea`]. A
+//! message box is no window, it lies over all of them ([`crate::plugins::hud::layer`]).
 //!
 //! A window is open for as long as its root is shown. Some roots are built when
 //! their window opens, some once and are hidden after that, and many are built anew
@@ -6,12 +11,14 @@
 //! the same window, by the place in the code that builds it ([`WindowAnchor`]).
 
 use bevy::prelude::*;
+use bevy::ui::UiSystems;
 
-use crate::plugins::hud::game_window::WindowAnchor;
+use crate::plugins::hud::game_window::{ChromeDragTarget, WindowAnchor};
+use crate::plugins::hud::inventory::ui::InventoryRoot;
 
 #[derive(Resource, Default)]
 pub struct WindowOrder {
-    /// The open windows, the one that was opened last at the end.
+    /// The open windows, the foremost at the end.
     open: Vec<WindowAnchor>,
     /// Those that were open when [`WindowToggled`] was told last.
     told: Vec<WindowAnchor>,
@@ -31,22 +38,28 @@ impl Plugin for WindowOrderPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WindowOrder>()
             .add_message::<WindowToggled>()
-            .add_systems(PostUpdate, order_windows);
+            .add_systems(PostUpdate, order_windows.before(UiSystems::Stack));
     }
 }
 
 impl WindowOrder {
-    /// Take over which windows are open now. What changes together may take two frames
-    /// to do so, each window has its own systems: it is told once nothing changes any
-    /// more.
-    fn update(&mut self, now: &[WindowAnchor]) -> Option<WindowToggled> {
+    /// Take over which windows are open now, and which of them is the bag. What changes
+    /// together may take two frames to do so, each window has its own systems: it is told
+    /// once nothing changes any more.
+    fn update(&mut self, now: &[WindowAnchor], bag: Option<WindowAnchor>) -> Option<WindowToggled> {
         let before = self.open.len();
         self.open.retain(|window| now.contains(window));
         let kept = self.open.len();
         for window in now {
-            if !self.open.contains(window) {
-                self.open.push(*window);
+            if self.open.contains(window) {
+                continue;
             }
+            // the bag lies behind the shop, the storage or the exchange it opens with
+            let mut place = self.open.len();
+            if bag == Some(*window) {
+                place -= self.just_opened();
+            }
+            self.open.insert(place, *window);
         }
         if kept < before || kept < self.open.len() {
             return None;
@@ -62,6 +75,20 @@ impl WindowOrder {
             None
         }
     }
+
+    /// How many of the foremost windows have opened since [`WindowToggled`] was told last.
+    fn just_opened(&self) -> usize {
+        let foremost = self.open.iter().rev();
+        foremost
+            .take_while(|window| !self.told.contains(window))
+            .count()
+    }
+
+    fn raise(&mut self, window: WindowAnchor) {
+        if let Some(place) = self.open.iter().position(|open| *open == window) {
+            self.open[place..].rotate_left(1);
+        }
+    }
 }
 
 /// Whether the window with this root is on the screen.
@@ -71,20 +98,85 @@ pub fn is_open(node: &Node, visibility: &Visibility) -> bool {
 
 fn order_windows(
     mut order: ResMut<WindowOrder>,
-    windows: Query<(&WindowAnchor, &Node, &Visibility)>,
+    mut windows: Query<(
+        &WindowAnchor,
+        &Node,
+        &Visibility,
+        &mut ZIndex,
+        Has<InventoryRoot>,
+    )>,
     mut toggled: MessageWriter<WindowToggled>,
 ) {
-    let open: Vec<_> = windows
-        .iter()
-        .filter(|(_, node, visibility)| is_open(node, visibility))
-        .map(|(window, ..)| *window)
-        .collect();
-    toggled.write_batch(order.update(&open));
+    let mut open = Vec::new();
+    let mut bag = None;
+    for (window, node, visibility, _, is_bag) in &windows {
+        if is_open(node, visibility) {
+            open.push(*window);
+            bag = bag.or(is_bag.then_some(*window));
+        }
+    }
+    toggled.write_batch(order.update(&open, bag));
+    for (window, _, _, mut z, _) in &mut windows {
+        if let Some(place) = order.open.iter().position(|open| open == window) {
+            z.set_if_neq(ZIndex(place as i32));
+        }
+    }
+}
+
+/// On the title bar of every window.
+pub(super) fn raise_by_title_bar(
+    press: On<PointerPress>,
+    bars: Query<&ChromeDragTarget>,
+    windows: Query<&WindowAnchor>,
+    mut order: ResMut<WindowOrder>,
+) {
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    let window = bars.get(press.entity).and_then(|bar| windows.get(bar.0));
+    if let Ok(window) = window {
+        order.raise(*window);
+    }
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_window_opens_in_front_but_the_bag_behind_what_it_opens_with() {
+        let [map, bag, shop] = [
+            WindowAnchor::here(),
+            WindowAnchor::here(),
+            WindowAnchor::here(),
+        ];
+        let after = |frames: &[&[WindowAnchor]]| {
+            let mut order = WindowOrder::default();
+            order.update(&[map], None);
+            order.update(&[map], None);
+            for now in frames {
+                order.update(now, now.contains(&bag).then_some(bag));
+            }
+            order
+        };
+        let with_shop = [map, bag, shop];
+        assert_eq!(after(&[&[map, bag]]).open, [map, bag]);
+        assert_eq!(after(&[&[map, shop, bag]]).open, with_shop);
+        assert_eq!(after(&[&[map, shop], &with_shop]).open, with_shop);
+        assert_eq!(after(&[&[map, bag], &with_shop]).open, with_shop);
+
+        // the player takes the bag, and later opens the shop again
+        let mut order = after(&[&with_shop, &with_shop]);
+        order.raise(bag);
+        assert_eq!(order.open, [map, shop, bag]);
+        order.update(&with_shop, Some(bag));
+        assert_eq!(order.open, [map, shop, bag]);
+        order.update(&[map, bag], Some(bag));
+        order.raise(shop);
+        assert_eq!(order.open, [map, bag]);
+        order.update(&with_shop, Some(bag));
+        assert_eq!(order.open, with_shop);
+    }
 
     #[test]
     fn a_window_built_anew_has_not_opened() {

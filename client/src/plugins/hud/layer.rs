@@ -1,6 +1,7 @@
 //! The layers of the interface, from the back to the front. A root takes its
 //! `GlobalZIndex` from here and nowhere else (`scripts/ratchets.toml`, `ebene`).
-//! Within a layer the root that came last lies on top.
+//! Within a layer the root that came last lies on top. Only the windows have an
+//! order of their own ([`crate::plugins::hud::window_order`]).
 //!
 //! The original has no such numbers. Its windows stand in one list, drawn from
 //! the back to the front. One that opens or is picked up goes to the end of it,
@@ -32,12 +33,8 @@ pub const STANDING: GlobalZIndex = above(DAMAGE);
 pub const STANDING_POPUP: GlobalZIndex = above(STANDING);
 /// Every window, by its shell (`game_window`).
 pub const WINDOW: GlobalZIndex = above(STANDING_POPUP);
-/// A window that is used next to another one and must not open behind it.
-pub const FRONT_WINDOW: GlobalZIndex = above(WINDOW);
-/// The bag, over the window it trades with.
-pub const BAG: GlobalZIndex = above(FRONT_WINDOW);
 /// The menu of a right click.
-pub const MENU: GlobalZIndex = above(BAG);
+pub const MENU: GlobalZIndex = above(WINDOW);
 /// A box that blocks what lies under it until it is answered.
 pub const QUESTION: GlobalZIndex = above(MENU);
 /// Notices that come and go. They stay readable over the dark around a question.

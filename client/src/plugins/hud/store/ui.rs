@@ -404,7 +404,6 @@ pub fn sync_store_window(
         // Hovered so sell-drops can test "is the pointer over the store"
         .insert((
             StoreWindowRoot,
-            layer::FRONT_WINDOW,
             Hovered::default(),
             PersistedWindow(WndPosSlot::Store),
         ));

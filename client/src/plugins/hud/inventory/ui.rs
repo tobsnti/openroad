@@ -454,7 +454,6 @@ pub fn spawn_inventory_window(
         // inventory window" for the drop-on-panel path
         .insert((
             InventoryRoot,
-            layer::BAG,
             Hovered::default(),
             // wndpos slot 0: the original persists the whole tabbed MainPopup
             // as one window at one position. We still draw the pages in their

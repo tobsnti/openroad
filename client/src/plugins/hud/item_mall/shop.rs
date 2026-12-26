@@ -62,7 +62,6 @@ use crate::assets::textdata::shops::{ShopCurrency, ShopGood};
 use crate::assets::FontAssets;
 use crate::plugins::hud::art::art_path;
 use crate::plugins::hud::game_window::{self, abs_node, GameWindowStyle};
-use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::textdata::{ClientShops, Tables};
 
@@ -242,9 +241,7 @@ pub fn sync_mall_shop_window(
             ..GameWindowStyle::default()
         },
     );
-    commands
-        .entity(window.root)
-        .insert((MallShopRoot, layer::FRONT_WINDOW));
+    commands.entity(window.root).insert(MallShopRoot);
     commands
         .entity(window.expect_close_button())
         .observe(|_: On<Activate>, mut state: ResMut<MallShopState>| state.open = false);
