@@ -73,7 +73,6 @@ fn the_members_hear_who_goes_out_of_the_game() {
 #[test]
 fn a_party_is_told_the_guild_of_a_member() {
     let (mut world, [(hero, _), (kiro, kiro_uid), _], npc) = guild();
-    close_talk(&mut world, hero, npc);
     let request = PartyCreationRequest {
         unique_id: kiro_uid,
         setup: 0,
@@ -85,7 +84,6 @@ fn a_party_is_told_the_guild_of_a_member() {
     let roster = &roster.expect("Kiro is in a party").1;
     assert!(contains(roster, &text("OpenRoad")));
 
-    talk(&mut world, hero, npc);
     disband(&mut world, hero, npc);
     steps(&mut world, 2);
     let frames = testing::frames(&mut world, kiro);

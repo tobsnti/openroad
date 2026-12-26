@@ -14,7 +14,7 @@ use packets::agent::guild::{
     GuildCreateRequest, GuildDisbandRequest, GuildKickRequest, GuildMember, GUILD_CLASS_MEMBER,
 };
 use packets::agent::ingame::GuildInviteRequest;
-use packets::agent::prelude::{CloseTalkRequest, TalkRequest};
+use packets::agent::prelude::SelectEntityRequest;
 
 use crate::features::guild::roster;
 use crate::features::testing::{self, character, npc_row, on_store, send, shard};
@@ -54,13 +54,10 @@ fn general(world: &World) -> u32 {
     world.npcs().next().unwrap().0
 }
 
-/// 0x7046 from `session`: talk to `npc` about guilds.
-fn talk(world: &mut World, session: SessionId, npc: u32) {
-    let request = TalkRequest {
-        unique_id: npc,
-        talk_flag: 0x0F,
-    };
-    send(world, session, request);
+/// 0x7045 from `session`: select `npc`. The original client asks the NPC for
+/// nothing more before it founds or disbands a guild [F OpenVSRO, e404152d5].
+fn select(world: &mut World, session: SessionId, npc: u32) {
+    send(world, session, SelectEntityRequest { unique_id: npc });
 }
 
 /// 0x70F0 from `session`: found the guild `name` at `npc`.
@@ -79,16 +76,11 @@ fn disband(world: &mut World, session: SessionId, npc: u32) {
     send(world, session, request);
 }
 
-/// 0x704B from `session`: close the talk with `npc`.
-fn close_talk(world: &mut World, session: SessionId, npc: u32) {
-    send(world, session, CloseTalkRequest { unique_id: npc });
-}
-
 /// [`town`], where Hero has founded guild 1, `OpenRoad`. What the clients were
 /// sent of it is dropped.
 fn guild() -> (World, [(SessionId, u32); 3], u32) {
     let (mut world, cast, npc) = town();
-    talk(&mut world, cast[0].0, npc);
+    select(&mut world, cast[0].0, npc);
     found(&mut world, cast[0].0, npc, "OpenRoad");
     for (session, _) in cast {
         world.take_frames(session);

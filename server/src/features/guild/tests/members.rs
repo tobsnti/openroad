@@ -1,6 +1,7 @@
 //! Coming into a guild and going: by the member itself, or thrown out.
 
 use packets::agent::guild::{GuildLeaveRequest, GuildPermissions};
+use packets::agent::prelude::{CloseTalkRequest, TalkRequest};
 
 use super::*;
 use crate::features::guild::roster;
@@ -63,14 +64,17 @@ fn who_cannot_be_asked_is_told_to_the_asker() {
     refuses(&mut world, hero, rin_uid, 2);
     answer(&mut world, rin, &[1, 0]);
 
-    talk(&mut world, rin, npc);
+    let talk = TalkRequest {
+        unique_id: npc,
+        talk_flag: 0x0F,
+    };
+    send(&mut world, rin, talk);
     refuses(&mut world, hero, rin_uid, 0x4C06);
+    send(&mut world, rin, CloseTalkRequest { unique_id: npc });
+    select(&mut world, rin, npc);
     found(&mut world, rin, npc, "Another");
-    close_talk(&mut world, rin, npc);
     refuses(&mut world, hero, rin_uid, 0x4C17);
-    talk(&mut world, rin, npc);
     disband(&mut world, rin, npc);
-    close_talk(&mut world, rin, npc);
     refuses(&mut world, hero, rin_uid, 0x4C3D);
     fill(&mut world);
     refuses(&mut world, hero, rin_uid, 0x4C13);
@@ -94,7 +98,7 @@ fn without_a_yes_both_hear_why() {
             answer(world, kiro, &[1, 1]);
         }),
         (0x4C17, |world, [_, (kiro, _), _], npc| {
-            talk(world, kiro, npc);
+            select(world, kiro, npc);
             found(world, kiro, npc, "Another");
             answer(world, kiro, &[1, 1]);
         }),

@@ -3,7 +3,7 @@
 
 /// Who asked is in no guild any more by the yes.
 pub(super) const NO_GUILD: u16 = 2;
-/// The character does not talk to that NPC, or it is not there for guilds, or
+/// The character has not selected that NPC, or it is not there for guilds, or
 /// not near.
 pub(super) const WRONG_NPC: u16 = 3;
 /// The target is dead.
