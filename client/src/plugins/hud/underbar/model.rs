@@ -275,23 +275,26 @@ fn first_bar() -> [Option<SlotAction>; (PAGES * SLOTS_PER_PAGE) as usize] {
 /// custom-rate server the real requirement was lower, so it floors at 0 rather
 /// than wrapping.
 ///
-/// APPROX: one signal counts as one level. Whether a single gain crossing
-/// several levels sends one 0x3056 or several is UNKNOWN — resolving it needs a
-/// high-rate-server capture (docs/net-object-action-0x7074.md).
+/// One signal may be several levels: the original goes on for as long as what is
+/// left is enough for the next [F OpenVSRO, e404152d5].
 fn apply_exp_gain(
     level: u8,
     exp_offset: u64,
     leveled_up: bool,
-    threshold: Option<u64>,
+    threshold: impl Fn(u8) -> Option<u64>,
 ) -> (u8, u64) {
     if !leveled_up {
         return (level, exp_offset);
     }
-    let exp_offset = match threshold {
-        Some(need) => exp_offset.saturating_sub(need),
-        None => exp_offset,
-    };
-    (level.saturating_add(1), exp_offset)
+    let mut left = exp_offset.saturating_sub(threshold(level).unwrap_or(0));
+    let mut level = level.saturating_add(1);
+    while let Some(need) = threshold(level).filter(|need| (1..=left).contains(need)) {
+        if level == u8::MAX {
+            break;
+        }
+        (level, left) = (level + 1, left - need);
+    }
+    (level, left)
 }
 
 /// The level and its EXP after a death took `lost` of it. With less than that
@@ -350,7 +353,7 @@ pub fn on_experience_gain(
                 progress.level,
                 progress.exp_offset.saturating_add_signed(msg.experience),
                 msg.stat_points.is_some(),
-                level_data.max_exp(progress.level),
+                |level| level_data.max_exp(level),
             )
         };
         if level != progress.level {
@@ -496,7 +499,7 @@ mod tests {
     #[test]
     fn exp_past_the_media_threshold_does_not_level_without_the_server_signal() {
         // 10x the media requirement, no level-up flag on the packet
-        let (level, exp) = apply_exp_gain(5, 1_180, false, Some(118));
+        let (level, exp) = apply_exp_gain(5, 1_180, false, |_| Some(118));
         assert_eq!(level, 5, "level must come from the server, not the curve");
         assert_eq!(exp, 1_180, "exp keeps accumulating within the level");
     }
@@ -505,7 +508,7 @@ mod tests {
     /// less exp than the curve wants. The signal still wins.
     #[test]
     fn level_advances_on_the_signal_even_below_the_media_threshold() {
-        let (level, exp) = apply_exp_gain(5, 10, true, Some(118));
+        let (level, exp) = apply_exp_gain(5, 10, true, |_| Some(118));
         assert_eq!(level, 6);
         // the threshold was higher than what was actually earned -> floor at 0,
         // never wrap around
@@ -516,16 +519,24 @@ mod tests {
     /// remainder carried into the new level.
     #[test]
     fn retail_curve_carries_the_remainder_into_the_new_level() {
-        let (level, exp) = apply_exp_gain(1, 130, true, Some(118));
+        let (level, exp) = apply_exp_gain(1, 130, true, |_| Some(118));
         assert_eq!(level, 2);
         assert_eq!(exp, 12);
+    }
+
+    /// The reward of a quest may be worth three levels at once.
+    #[test]
+    fn one_signal_goes_up_as_far_as_the_exp_does() {
+        let curve = |level| Some(100 * u64::from(level));
+        assert_eq!(apply_exp_gain(1, 650, true, curve), (4, 50));
+        assert_eq!(apply_exp_gain(1, 600, true, curve), (4, 0));
     }
 
     /// Past the end of the leveldata table (max level) there is no threshold to
     /// consume, and the exp offset must survive.
     #[test]
     fn a_missing_threshold_still_levels_and_keeps_the_offset() {
-        let (level, exp) = apply_exp_gain(140, 500, true, None);
+        let (level, exp) = apply_exp_gain(140, 500, true, |_| None);
         assert_eq!(level, 141);
         assert_eq!(exp, 500);
     }
@@ -533,7 +544,7 @@ mod tests {
     /// Bogus server values must never panic the client in debug builds (#218).
     #[test]
     fn saturates_instead_of_overflowing() {
-        let (level, exp) = apply_exp_gain(u8::MAX, u64::MAX, true, Some(1));
+        let (level, exp) = apply_exp_gain(u8::MAX, u64::MAX, true, |_| Some(1));
         assert_eq!(level, u8::MAX);
         assert_eq!(exp, u64::MAX - 1);
     }
