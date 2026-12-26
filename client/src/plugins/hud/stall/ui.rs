@@ -398,7 +398,9 @@ pub fn refresh_stall_window(
                 },
             ));
             if state.owner {
-                trading.observe(super::owner::on_trading_state_button);
+                trading
+                    .insert(Button)
+                    .observe(super::owner::on_trading_state_button);
             } else {
                 trading.insert(Pickable::IGNORE);
             }
