@@ -43,7 +43,8 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::{
-    KEY_COS_AI_TYPE, KEY_COS_ATTACK, KEY_COS_FOLLOW, KEY_COS_RELEASE, KEY_COS_RIDE,
+    text_field_focused, KEY_COS_AI_TYPE, KEY_COS_ATTACK, KEY_COS_FOLLOW, KEY_COS_RELEASE,
+    KEY_COS_RIDE,
 };
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
@@ -1069,7 +1070,7 @@ impl Plugin for CosCommandPlugin {
             (
                 sync_cos_command_bar,
                 update_cos_command_bar,
-                cos_command_hotkeys,
+                cos_command_hotkeys.run_if(not(text_field_focused)),
             )
                 .run_if(crate::scenes::in_playable_world),
         );
