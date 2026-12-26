@@ -60,6 +60,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{self, abs_node, spawn_game_window_with};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::stall::model::{StallState, StallTradingState};
+use crate::plugins::hud::stall::stock::{StockModal, StockModalRoot};
 use crate::plugins::hud::stall::wording::{on_text_button, StallText, StallWording, WordingBox};
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -226,7 +227,7 @@ fn on_stall_modify_button(
     activate: On<Activate>,
     buttons: Query<&StallModifyButton>,
     state: Res<StallState>,
-    mut modal: ResMut<super::stock::StockModal>,
+    mut modal: ResMut<StockModal>,
 ) {
     let Ok(button) = buttons.get(activate.entity) else {
         return;
@@ -593,13 +594,22 @@ pub fn cleanup_stall(
     mut commands: Commands,
     mut state: ResMut<StallState>,
     mut wording: ResMut<StallWording>,
-    roots: Query<Entity, Or<(With<StallWindowRoot>, With<WordingBox>)>>,
+    mut stock: ResMut<StockModal>,
+    roots: Query<
+        Entity,
+        Or<(
+            With<StallWindowRoot>,
+            With<WordingBox>,
+            With<StockModalRoot>,
+        )>,
+    >,
 ) {
     for root in roots.iter() {
         commands.entity(root).despawn();
     }
     *state = StallState::default();
     wording.0 = None;
+    stock.prompt = None;
 }
 
 #[cfg(test)]
@@ -682,6 +692,25 @@ mod test {
             let on_sale = (0x70BA, vec![5, 1, 0, 0]);
             assert_eq!(sent, Vec::from_iter(owner.then_some(on_sale)));
         }
+    }
+
+    /// A box covers the whole screen: one that outlived the world would keep
+    /// every click from the login window.
+    #[test]
+    fn leaving_the_world_closes_the_boxes() {
+        let mut world = World::new();
+        world.init_resource::<StallState>();
+        world.insert_resource(StallWording(Some(StallText::Title)));
+        world.init_resource::<StockModal>();
+        let boxes = [
+            world.spawn(WordingBox).id(),
+            world.spawn(StockModalRoot).id(),
+        ];
+        world
+            .run_system_cached(cleanup_stall)
+            .expect("cleanup_stall failed");
+        assert!(boxes.iter().all(|left| world.get_entity(*left).is_err()));
+        assert_eq!(world.resource::<StallWording>().0, None);
     }
 
     #[test]

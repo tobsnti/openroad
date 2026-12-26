@@ -66,6 +66,7 @@ use packets::agent::stall::StallUpdateRequest;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
+use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::InventoryRoot;
@@ -344,7 +345,8 @@ pub fn sync_stock_modal(
         }
     };
 
-    commands
+    let mut buttons = [Entity::PLACEHOLDER; 2];
+    let root = commands
         .spawn((
             StockModalRoot,
             Name::from("Stall Stock Box"),
@@ -460,11 +462,13 @@ pub fn sync_stock_modal(
                             ))
                             .id(),
                     );
-                    for (button, rect, key, fallback) in [
+                    let answers = [
                         (StockButton::Ok, OK_BTN, "UIIT_CTL_CONFIRM", "Confirm"),
                         (StockButton::Cancel, CANCEL_BTN, "UIIT_CTL_CANCEL", "Cancel"),
-                    ] {
-                        plate
+                    ];
+                    for (spawned, (button, rect, key, fallback)) in buttons.iter_mut().zip(answers)
+                    {
+                        *spawned = plate
                             .spawn((
                                 button,
                                 Button,
@@ -487,10 +491,16 @@ pub fn sync_stock_modal(
                                     abs_node((0.0, 6.0, rect.2, 12.0), s),
                                     Pickable::IGNORE,
                                 ));
-                            });
+                            })
+                            .id();
                     }
                 });
-        });
+        })
+        .id();
+    let [confirm_button, close_button] = buttons;
+    commands
+        .entity(root)
+        .insert((HudDialog { confirm_button }, HudWindow { close_button }));
     // The amount is the field a player edits most often, and the box is modal
     // anyway — the same first-field focus the store's quantity modal takes,
     // with the cause it uses: `Navigated` is what every focus set in this tree
@@ -799,6 +809,44 @@ mod tests {
 
     /// Closing the stall takes the question with it; leaving it up would leave
     /// a scrim over a window that is gone.
+    #[test]
+    fn enter_confirms_the_box_and_escape_cancels_it() {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .init_resource::<Tables>()
+        .init_resource::<InputFocus>()
+        .insert_resource(FontAssets {
+            one: Handle::default(),
+            two: Handle::default(),
+            three: Handle::default(),
+            nine: Handle::default(),
+        })
+        .insert_resource(StockModal {
+            prompt: Some(StockPrompt {
+                target: StockTarget::Stall(0),
+                ref_id: 0,
+                name: "x".into(),
+                amount: 1,
+                price: 0,
+            }),
+        });
+        let world = app.world_mut();
+        world.spawn(Camera2d);
+        world
+            .run_system_cached(sync_stock_modal)
+            .expect("the system runs");
+
+        let mut boxes = world.query_filtered::<(&HudDialog, &HudWindow), With<StockModalRoot>>();
+        let (dialog, window) = boxes.single(world).expect("the box");
+        let on = |button| world.get::<StockButton>(button).copied();
+        assert!(on(dialog.confirm_button) == Some(StockButton::Ok));
+        assert!(on(window.close_button) == Some(StockButton::Cancel));
+    }
+
     #[test]
     fn closing_the_stall_closes_the_box() {
         let mut world = World::new();
