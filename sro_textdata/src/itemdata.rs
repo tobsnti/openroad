@@ -68,7 +68,10 @@ pub struct ItemDataRow {
     code_name: String,
     #[row(skip = 2)]
     name_str_id: String,
-    #[row(skip = 3)]
+    /// 1 = the item is sold in the item mall.
+    #[row(skip = 1)]
+    cash: u8,
+    #[row(skip = 1)]
     type_ids: [u32; 4],
     /// RefObjCommon DecayTime: how long the item lies on the ground, in ms.
     decay_time: u32,
@@ -215,6 +218,22 @@ impl StatRange {
             StatRange::MagAbsorb => (79, 80),
         }
     }
+
+    /// The column of what each plus adds, `None` for a stat no plus raises. The
+    /// least and the most of an attack share theirs.
+    fn growth_column(self) -> Option<usize> {
+        match self {
+            StatRange::Defense => Some(67),
+            StatRange::Evasion => Some(70),
+            StatRange::PhyAbsorb => Some(73),
+            StatRange::MagDefense => Some(78),
+            StatRange::MagAbsorb => Some(81),
+            StatRange::PhyAtkMin | StatRange::PhyAtkMax => Some(99),
+            StatRange::MagAtkMin | StatRange::MagAtkMax => Some(104),
+            StatRange::AttackRate => Some(115),
+            _ => None,
+        }
+    }
 }
 
 impl Deref for ItemData {
@@ -353,6 +372,12 @@ impl ItemDataRow {
         (self.can_revive != 0).then_some(self.cost_revive)
     }
 
+    /// Whether the item is one of the item mall (col 7 `CashItem`): 717 of the
+    /// user's 12,061 items, of the equipment only avatars.
+    pub fn is_cash(&self) -> bool {
+        self.cash == 1
+    }
+
     /// Whether players may trade the item with each other (col 16 `CanTrade`):
     /// 10,170 of the user's 12,061 items, and none of the 55 trade goods.
     pub fn can_trade(&self) -> bool {
@@ -481,6 +506,11 @@ impl ItemDataRow {
         let (lo, hi) = stat.columns();
         let bounds = (self.stat(lo), self.stat(hi));
         (bounds != (0.0, 0.0)).then_some(bounds)
+    }
+
+    /// What each plus of the item adds to `stat` [F OpenVSRO, 3fd41c714].
+    pub fn stat_growth(&self, stat: StatRange) -> f32 {
+        stat.growth_column().map_or(0.0, |column| self.stat(column))
     }
 
     /// The item's SRO type tuple `(TypeID1..4)`; always `Some` since the table
@@ -915,6 +945,31 @@ mod test {
         assert_eq!(r.stat_range(StatRange::PhyAtkMin), Some((15.0, 16.0)));
         // both-zero columns mean "stat not present"
         assert_eq!(r.stat_range(StatRange::Defense), None);
+    }
+
+    /// ITEM_CH_SWORD_01_A_DEF, `itemdata_5000.txt:1683`: 2.4 and 4.1 attack for
+    /// each plus. Its hit rate has the column and nothing in it, its durability
+    /// has none.
+    #[test]
+    fn a_plus_raises_both_ends_of_an_attack_alike() {
+        let mut fields = zeros();
+        for (column, value) in [(63, "62"), (99, "2.4"), (104, "4.1"), (113, "24")] {
+            fields[column] = String::from(value);
+        }
+        let sword = parse_row(fields);
+        let growth = |stats: [StatRange; 2]| stats.map(|stat| sword.stat_growth(stat));
+        assert_eq!(
+            growth([StatRange::PhyAtkMin, StatRange::PhyAtkMax]),
+            [2.4; 2]
+        );
+        assert_eq!(
+            growth([StatRange::MagAtkMin, StatRange::MagAtkMax]),
+            [4.1; 2]
+        );
+        assert_eq!(
+            growth([StatRange::AttackRate, StatRange::Durability]),
+            [0.0; 2]
+        );
     }
 
     #[test]

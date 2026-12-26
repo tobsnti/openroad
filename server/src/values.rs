@@ -8,20 +8,22 @@
 //! that growth is reckoned in double and rounded once, and each field of the
 //! frame is truncated.
 //!
-//! An item gives the lower bound of each of its itemdata columns: the
-//! original adds the item's variance and plus to it, and this server's items
-//! carry neither (`features/travel/loading.rs`). Every column is summed over every worn
-//! item; in the user's itemdata (8650 equipment rows) only armour has ER, only
-//! armour and shields have PD, MD, PDStr and MDInt, and only weapons have HR
-//! and attack.
+//! An item gives the lower bound of each of its itemdata columns and, for each
+//! plus, what [`stat_growth`](sro_textdata::itemdata::ItemDataRow::stat_growth)
+//! says; the original adds the item's variance too, and this server's items
+//! carry none (`held.rs`). Every column is summed over every worn item; in the
+//! user's itemdata (8650 equipment rows) only armour has ER, only armour and
+//! shields have PD, MD, PDStr and MDInt, and only weapons have HR and attack,
+//! and no plus raises ER or HR.
 //!
 //! Against 22 captured pairs of 0x3013 and the 0x303D after it, these rules
 //! give hit, parry and defence (22 of 22) and the attack without a weapon that
 //! counts (5 of 5) [V capture, peer vSRO]; six of the parries also take a blue
-//! option or a passive skill, which this server does not have yet. With a
-//! weapon, the attack the peer server sent differs from what the rules give
-//! with the user's itemdata; why is [U]. This server reckons with the user's
-//! data (ADR 0009).
+//! option or a passive skill, which this server does not have yet. In 12 of the
+//! pairs armour or a shield has a plus, and without what it adds none of their
+//! defences is right. With a weapon, the attack the peer server sent differs
+//! from what the rules give with the user's itemdata; why is [U]. This server
+//! reckons with the user's data (ADR 0009).
 
 use packets::agent::ingame::{CharacterStatsUpdate, EntityBarsUpdate, BARS_FLAG_HP, BARS_FLAG_MP};
 use packets::Packet;
@@ -275,7 +277,7 @@ fn worn(equipment: &[Item], refdata: &RefData) -> Worn {
         let Some(row) = row else { continue };
         let broken = is_broken(item, refdata);
         let low = |stat| match row.stat_range(stat) {
-            Some((lower, _)) if !broken => lower,
+            Some((lower, _)) if !broken => lower + row.stat_growth(stat) * f32::from(item.plus),
             _ => 0.0,
         };
         worn.phy_defense += low(StatRange::Defense);
@@ -573,6 +575,71 @@ mod tests {
             )),
             (39, 38, 19, 21)
         );
+    }
+
+    /// A character the vSRO server sent at level 68 with STR and INT 91 and 134
+    /// (`packet_dump/0x3013.log`, 2026-08-25T08:29:37, and the 0x303D after it):
+    /// women's clothes of the third degree without plus and variance, a shield
+    /// on +7 and a blade on +8. Without the shield's plus the defence would be 90
+    /// and 211. A blade's plus raises both ends of its attack and not its hit.
+    /// The accessories add none of these values, and of the parry of 144 the
+    /// peer sent, 9 come from a passive skill, which this server does not have.
+    #[test]
+    fn a_plus_raises_defence_and_attack() {
+        let mut refdata = RefData::default();
+        let [durability] = DURABILITY;
+        let blade = [
+            durability,
+            (95, "549"),
+            (97, "631"),
+            (99, "20.5"),
+            (100, "825"),
+            (102, "930"),
+            (104, "30.5"),
+            (113, "135"),
+        ];
+        let shield = [
+            durability,
+            (65, "17.4"),
+            (67, "0.9"),
+            (76, "27.9"),
+            (78, "1.5"),
+            (82, "76"),
+            (84, "128"),
+        ];
+        let rows = [
+            // ITEM_CH_W_CLOTHES_03_CA_A to _FA_A, `itemdata_5000.txt:1340`
+            // :1401 :1370 :1463 :1432 :1494
+            armour(1589, 1, ["7.2", "10", "15.3", "46", "98"]),
+            armour(1661, 1, ["10.4", "13", "22.2", "62", "132"]),
+            armour(1625, 1, ["5.3", "7", "11.2", "37", "78"]),
+            armour(1733, 1, ["4.6", "7", "9.8", "33", "71"]),
+            armour(1697, 1, ["8.1", "11", "17.2", "50", "106"]),
+            armour(1769, 1, ["6.4", "9", "13.6", "43", "91"]),
+            // ITEM_CH_BLADE_08_B and ITEM_CH_SHIELD_03_C_RARE, :90 :2138
+            row(129, [3, 1, 6, 3], &blade),
+            row(4202, [3, 1, 4, 1], &shield),
+        ];
+        refdata.add_items(&rows.join("\n")).unwrap();
+        let clothes = [(0, 1589), (1, 1661), (2, 1625), (3, 1733), (4, 1697)];
+        let mut worn = wearing(&[&clothes[..], &[(5, 1769), (6, 129), (7, 4202)]].concat());
+        let values = |worn: &[Item]| of(68, (91, 134), &[], worn, &Boosts::default(), &refdata);
+        let defence = |v: &Values| whole((v.phy_defense, v.mag_defense));
+        let plain = values(&worn);
+        assert_eq!(
+            (defence(&plain), plain.hit, plain.parry),
+            ((90, 211), 213, 135)
+        );
+        worn[6].plus = 8;
+        worn[7].plus = 7;
+        let raised = values(&worn);
+        assert_eq!(
+            (defence(&raised), raised.hit, raised.parry),
+            ((97, 222), 213, 135)
+        );
+        let by = |now: (f32, f32), before: (f32, f32)| whole((now.0 - before.0, now.1 - before.1));
+        assert_eq!(by(raised.phy_base, plain.phy_base), (164, 164));
+        assert_eq!(by(raised.mag_attack, plain.mag_attack), (244, 244));
     }
 
     /// Three characters the vSRO server sent without a weapon, at levels 24, 9

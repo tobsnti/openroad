@@ -579,7 +579,7 @@ fn masteries(c: &Value, key: &str) -> Result<Vec<(u32, u8)>, String> {
 }
 
 /// The bag of the fixture's character `key` (`tasche`): each entry a bag index
-/// (`fach`) and a stack ([`held`]). No list carries nothing. An index past the
+/// (`fach`) and an item ([`held`]). No list carries nothing. An index past the
 /// 109 slots or one taken twice ends the server, naming the entry.
 fn bag(c: &Value, key: &str, refdata: &RefData) -> Result<Vec<Item>, String> {
     let Some(list) = c.get("tasche") else {
@@ -598,15 +598,14 @@ fn bag(c: &Value, key: &str, refdata: &RefData) -> Result<Vec<Item>, String> {
             .ok_or(format!(
                 "BENCH_FIXTURE {at}.fach {index} is no free bag slot"
             ))?;
-        let (ref_id, count) = held(entry, &at, refdata, false)?;
-        bag.push(Item::new(slot, ref_id, count));
+        bag.push(held(entry, &at, refdata, slot)?);
     }
     Ok(bag)
 }
 
 /// The storage of the account `konto<suffix>`: the fixture's `lager<suffix>`
 /// with its `gold` and its `inhalt`, each entry a slot (`fach`) and an item
-/// ([`held`], equipment too). Without such an entry the storage is empty. The
+/// ([`held`]). Without such an entry the storage is empty. The
 /// fixture's `faecher` is the stub's; the size is the vSRO server's
 /// ([`STORAGE_SIZE`]). A slot past it or one taken twice ends the server,
 /// naming the entry.
@@ -635,29 +634,26 @@ fn storage(
                 "BENCH_FIXTURE {at}.fach {slot} is no free storage slot"
             ));
         }
-        let (ref_id, count) = held(item, &at, refdata, true)?;
-        items.push(Item::new(slot, ref_id, count));
+        items.push(held(item, &at, refdata, slot)?);
     }
     let gold = number(entry, &key, "gold")?;
     Ok(Storage { gold, items })
 }
 
-/// The item of the fixture entry `at`: an itemdata ref (`ref`) and, for a
-/// stack, its count (`anzahl`, 1 to the item's MaxStack). Where `equipment` is
-/// allowed, an item with a plus (`plus`, only 0 is kept) counts one. Only
-/// plain stacks are taken, not the stones and cards whose records carry more
-/// than a count (`server/src/held.rs`); anything else ends the server.
-fn held(entry: &Value, at: &str, refdata: &RefData, equipment: bool) -> Result<(u32, u16), String> {
+/// The item of the fixture entry `at`, in `slot`: an itemdata ref (`ref`) and
+/// the count of a stack (`anzahl`, 1 to the item's MaxStack) or the plus of a
+/// piece of equipment (`plus`). Only plain stacks are taken, not the stones and
+/// cards whose records carry more than a count (`server/src/held.rs`); anything
+/// else ends the server.
+fn held(entry: &Value, at: &str, refdata: &RefData, slot: u8) -> Result<Item, String> {
     let ref_id: u32 = number(entry, at, "ref")?;
     match refdata.items().item_class(ref_id) {
-        ItemClass::Equipment if equipment => {
-            let plus: u8 = number(entry, at, "plus")?;
-            return match plus {
-                0 => Ok((ref_id, 1)),
-                _ => Err(format!(
-                    "BENCH_FIXTURE {at}.plus {plus}: only plus 0 is kept"
-                )),
-            };
+        ItemClass::Equipment => {
+            let plus = number(entry, at, "plus")?;
+            return Ok(Item {
+                plus,
+                ..Item::one(slot, ref_id)
+            });
         }
         ItemClass::Expendable { tid3, tid4 } if tid3 != 14 && !(tid3 == 11 && tid4 <= 2) => {}
         _ => {
@@ -673,7 +669,7 @@ fn held(entry: &Value, at: &str, refdata: &RefData, equipment: bool) -> Result<(
             "BENCH_FIXTURE {at}.anzahl {count} is not 1 to its MaxStack {most}"
         ));
     }
-    Ok((ref_id, count))
+    Ok(Item::new(slot, ref_id, count))
 }
 
 /// The items the fixture's character `key` wears under `field`: each a slot
@@ -874,16 +870,17 @@ mod tests {
     }
 
     #[test]
-    fn the_storage_takes_stacks_and_equipment_at_plus_0() {
+    fn the_storage_takes_stacks_and_equipment_with_its_plus() {
         let entries = serde_json::json!({ "lager": { "gold": 1234, "inhalt": [
             { "fach": 0, "ref": 4, "anzahl": 1 },
-            { "fach": 1, "ref": 71, "plus": 0 }
+            { "fach": 1, "ref": 71, "plus": 3 }
         ] } });
         let entries = entries.as_object().unwrap();
-        let item = |slot, ref_id| Item::new(slot, ref_id, 1);
+        let mut sword = Item::one(1, 71);
+        sword.plus = 3;
         let expected = Storage {
             gold: 1234,
-            items: vec![item(0, 4), item(1, 71)],
+            items: vec![Item::one(0, 4), sword],
         };
         assert_eq!(storage(entries, "", &potion_and_sword()), Ok(expected));
     }

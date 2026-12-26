@@ -184,7 +184,7 @@ fn dispatch_packet(
     match Packet::deserialize(opcode, data) {
         Ok(packet) => {
             if !reported.contains(&opcode) {
-                if let Verdict::Short(rest) = judge_decoded(opcode, packet.clone(), &body) {
+                if let Verdict::Short(rest) = judge_decoded(packet.clone(), &body) {
                     reported.insert(opcode);
                     warn!(
                         "network: {opcode:#06X} decoded {} of {len} bytes, {rest} unread — \

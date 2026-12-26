@@ -883,7 +883,8 @@ pub enum InventoryOperationResult {
     /// Op 15 — the item in `slot` is gone. vSRO sends it behind the effect of
     /// an item whose last piece was used, seven of seven times with `kind` 2
     /// (`01 0f 19 02`, packet_dump/0xb034.log, 2026-08-17)
-    /// `[V capture, peer vSRO]`. What `kind` tells is `[U]`.
+    /// `[V capture, peer vSRO]`; `kind` 4 is for what alchemy used up or
+    /// destroyed `[F OpenVSRO, 3fd41c714]`.
     Removed { slot: u8, kind: u8 },
     /// Op 14 — the server gave an item, such as the reward of a quest, and it is
     /// in `slot` now. Behind `kind` comes what a pickup has there; `kind` is 0 for
