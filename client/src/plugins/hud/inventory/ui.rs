@@ -48,7 +48,7 @@ use crate::plugins::hud::inventory::paperdoll::{
 use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::storage::gold::store_gold;
+use crate::plugins::hud::storage::gold::on_bag_gold_button;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::character_info::CharacterInfo;
@@ -697,7 +697,7 @@ fn spawn_inventory_panel(
                 ..default()
             },
         ))
-        .observe(store_gold);
+        .observe(on_bag_gold_button);
         let gold_node = abs_node(GOLD_TEXT_RECT, s);
         body.spawn((
             GoldText,

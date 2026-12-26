@@ -180,11 +180,18 @@ impl MessageBoxes<'_, '_> {
         button
     }
 
-    /// Enter gives the one answer, Escape the other.
-    pub fn answers(&mut self, to: &MessageBox, confirm_button: Entity, close_button: Entity) {
-        self.commands
-            .entity(to.root)
-            .insert((HudDialog { confirm_button }, HudWindow { close_button }));
+    /// Enter gives the one answer, if any, and Escape the other.
+    pub fn answers(
+        &mut self,
+        to: &MessageBox,
+        confirm_button: impl Into<Option<Entity>>,
+        close_button: Entity,
+    ) {
+        let mut root = self.commands.entity(to.root);
+        root.insert(HudWindow { close_button });
+        if let Some(confirm_button) = confirm_button.into() {
+            root.insert(HudDialog { confirm_button });
+        }
     }
 
     /// A field in a control for a number up to `most`, with `number` to type over.
