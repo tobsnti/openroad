@@ -401,12 +401,7 @@ pub fn sync_store_window(
     );
     commands
         .entity(window.root)
-        // Hovered so sell-drops can test "is the pointer over the store"
-        .insert((
-            StoreWindowRoot,
-            Hovered::default(),
-            PersistedWindow(WndPosSlot::Store),
-        ));
+        .insert((StoreWindowRoot, PersistedWindow(WndPosSlot::Store)));
     if anchor.is_none() {
         commands.entity(window.root).insert(Stand::LeftMiddle);
     }
