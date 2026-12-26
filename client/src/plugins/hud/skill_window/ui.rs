@@ -2531,8 +2531,8 @@ pub fn apply_practice_prompt(
     };
     let s = hud_scale();
 
-    // what the box shows, per action
-    let (icon, name, level_value, cost) = match action {
+    // what the box shows, per action; a mastery is raised without a word on its level
+    let (icon, name, level, cost) = match action {
         PracticeAction::LearnSkill { skill_id, .. } => {
             let Some(row) = skill_data.get(&skill_id) else {
                 return;
@@ -2545,7 +2545,7 @@ pub fn apply_practice_prompt(
             (
                 row.icon_path(),
                 name,
-                row.basic_level().to_string(),
+                Some(row.basic_level()),
                 row.sp_cost(),
             )
         }
@@ -2554,7 +2554,7 @@ pub fn apply_practice_prompt(
             (
                 None,
                 format!("{} Mastery", mastery_name(mastery, &masteries, &ui_strings)),
-                target.to_string(),
+                None,
                 mastery_raise_cost(&level_data, target),
             )
         }
@@ -2584,7 +2584,7 @@ pub fn apply_practice_prompt(
     };
     commands.entity(window.content).with_children(|content| {
         // icon + name + level row, on GDR_SKLPB_SLOT
-        let is_skill = icon.is_some();
+        let is_skill = level.is_some();
         if let Some(icon) = icon {
             content.spawn((
                 Node {
@@ -2644,25 +2644,29 @@ pub fn apply_practice_prompt(
         // vanilla splits the level row: a localized "Lv" static
         // (`GDR_SKLPB_SKILLLEV_LV`, `UIIT_STT_LEVEL_LV`) and the number on its
         // own rect (`GDR_SKLPB_SKILLLEV`) — not one baked English string.
-        let level_label = |rect: (f32, f32, f32, f32), text: String| {
-            (
-                Text::new(text),
-                text_font(9.0),
-                TextColor(Color::srgb(0.94, 0.85, 0.64)),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(rect.0 * s),
-                    top: Val::Px(rect.1 * s),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            )
-        };
-        content.spawn(level_label(
-            pb(PB_LEVEL_LV),
-            ui_strings.get_or("UIIT_STT_LEVEL_LV", "Lv").to_string(),
-        ));
-        content.spawn(level_label(pb(PB_LEVEL_NUM), level_value));
+        // For a mastery it hides the number and lays the name box over the
+        // caption [F OpenVSRO, e404152d5: `CIFSkillPracticeBox::SetMode`].
+        if let Some(level) = level {
+            let level_label = |rect: (f32, f32, f32, f32), text: String| {
+                (
+                    Text::new(text),
+                    text_font(9.0),
+                    TextColor(Color::srgb(0.94, 0.85, 0.64)),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(rect.0 * s),
+                        top: Val::Px(rect.1 * s),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                )
+            };
+            content.spawn(level_label(
+                pb(PB_LEVEL_LV),
+                ui_strings.get_or("UIIT_STT_LEVEL_LV", "Lv").to_string(),
+            ));
+            content.spawn(level_label(pb(PB_LEVEL_NUM), level.to_string()));
+        }
         // description square (com_square_ stand-in: dark fill)
         content
             .spawn((
@@ -3058,5 +3062,50 @@ mod test {
     fn pb_shifts_by_the_interior_origin_and_keeps_the_extent() {
         assert_eq!(pb(PB_SLOT), (6.0, 8.0, 32.0, 32.0));
         assert_eq!(pb(PB_BTN_CANCEL), (146.0, 248.0, 76.0, 24.0));
+    }
+
+    /// Beside the name of a mastery the level would lie across the frame of its name box.
+    #[test]
+    fn only_a_skill_is_practised_with_its_level() {
+        let mut columns = vec!["0".to_string(); 119];
+        columns[1] = "1".to_string();
+        columns[7] = "7".to_string();
+        let skill = crate::assets::textdata::test_row(columns);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .insert_resource(Tables {
+                skill_data: ClientSkillData::from_rows([(1, skill)]),
+                ..default()
+            })
+            .insert_resource(FontAssets {
+                one: default(),
+                two: default(),
+                three: default(),
+                nine: default(),
+            })
+            .init_resource::<PlayerProgress>()
+            .init_resource::<SkillBook>()
+            .init_resource::<SkillWindowState>()
+            .add_systems(Update, apply_practice_prompt);
+        let world = app.world_mut();
+        world.spawn(Camera2d);
+        world.resource_mut::<SkillBook>().masteries.insert(257, 6);
+
+        let mut level_row = |action| {
+            app.world_mut().resource_mut::<SkillWindowState>().prompt = Some(action);
+            app.update();
+            let mut texts = app.world_mut().query::<&Text>();
+            texts
+                .iter(app.world())
+                .filter(|text| ["Lv", "7"].contains(&text.0.as_str()))
+                .count()
+        };
+        let skill = PracticeAction::LearnSkill {
+            group_id: 0,
+            skill_id: 1,
+        };
+        assert_eq!(level_row(skill), 2);
+        assert_eq!(level_row(PracticeAction::RaiseMastery { mastery: 257 }), 0);
     }
 }
