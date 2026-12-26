@@ -154,9 +154,11 @@ pub fn sync_dialog_window(
         return;
     };
     let npc = *npc;
-    let guild_line = offers
-        .contains(&GUILD)
-        .then(|| GuildLine::of(&roster, &vitals.name));
+    let guild_lines = if offers.contains(&GUILD) {
+        GuildLine::of(&roster, &vitals.name)
+    } else {
+        &[]
+    };
     let Ok(camera) = cam_query.single() else {
         warn!("npc dialog: no 2d camera to attach to");
         return;
@@ -302,7 +304,7 @@ pub fn sync_dialog_window(
                         // actually back (label always matches the action)
                         // The store of an NPC for guilds is for their members
                         // [F OpenVSRO, e404152d5].
-                        if has_shop && guild_line != Some(GuildLine::Found) {
+                        if has_shop && !guild_lines.contains(&GuildLine::Found) {
                             lines.push((
                                 ui("UIIT_STT_NPC_CHATTING_WND_SHOP", "Trade in the shop."),
                                 DialogAction::Option(TalkOption::Store),
@@ -346,9 +348,9 @@ pub fn sync_dialog_window(
                                 true,
                             ));
                         }
-                        if let Some(line) = guild_line {
+                        for line in guild_lines {
                             let (key, fallback) = line.label();
-                            lines.push((ui(key, fallback), DialogAction::Guild(line), true));
+                            lines.push((ui(key, fallback), DialogAction::Guild(*line), true));
                         }
                     }
                     DialogPage::Teleport => {

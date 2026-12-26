@@ -1,37 +1,46 @@
 //! What the player can do about a guild at an NPC that offers [`GUILD`](super::model::GUILD).
 //!
-//! The NPC's menu has one line for it, by the player's place in the guild. Each is asked about in
-//! the box of `hud::petition` before the request goes out. A founding asks for the name first
-//! ([`super::guild_name`]), then whether it is right, then for the gold [F OpenVSRO, e404152d5].
+//! The NPC's menu has lines for it, by the player's place in the guild. Each is asked about before
+//! the request goes out: the next level in a box of its own ([`super::guild_level`]), the others in
+//! that of `hud::petition`. A founding asks for the name first ([`super::guild_name`]), then
+//! whether it is right, then for the gold [F OpenVSRO, e404152d5].
 //!
-//! The original's menu has more for a member: the guild's next level, a new master, the storage.
-//! They are not here yet.
+//! The original's menu has more for a member: a new master and the storage. They are not here yet.
 
 use bevy::prelude::*;
 
-use super::guild_name::GuildNameBox;
+use super::guild_level::open_level_box;
+use super::guild_name::open_name_box;
 use super::model::NpcDialogState;
+use crate::plugins::error_text::{Refusal, GUILD_HIGHEST_LEVEL};
+use crate::plugins::hud::modal_dialog::BoxBuilder;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::entities::NetworkId;
+use crate::plugins::net::guild::level::GuildLevel;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
 use crate::plugins::textdata::ClientUiStrings;
 
-/// The menu's line for guilds, and the message that the player picked it.
+/// On the root of a box that the player opened at the NPC of this unique id.
+#[derive(Component)]
+pub struct AtNpc(pub u32);
+
+/// A line of the menu for guilds, and the message that the player picked it.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GuildLine {
     Found,
+    Promote,
     Disband,
     Leave,
 }
 
 impl GuildLine {
-    /// The line for the player of this name.
-    pub fn of(roster: &GuildRoster, name: &str) -> Self {
+    /// The lines for the player of this name, from the top.
+    pub fn of(roster: &GuildRoster, name: &str) -> &'static [Self] {
         match roster.member(name) {
-            None => GuildLine::Found,
-            Some(member) if member.is_master() => GuildLine::Disband,
-            Some(_) => GuildLine::Leave,
+            None => &[GuildLine::Found],
+            Some(member) if member.is_master() => &[GuildLine::Promote, GuildLine::Disband],
+            Some(_) => &[GuildLine::Leave],
         }
     }
 
@@ -39,19 +48,25 @@ impl GuildLine {
     pub fn label(self) -> (&'static str, &'static str) {
         match self {
             GuildLine::Found => ("UIIT_CTL_GUILD_CREATE", "Create a new guild"),
+            GuildLine::Promote => ("UIIT_MSG_GUILD_LEVEL_UP", "Promote the guild."),
             GuildLine::Disband => ("UIIT_CTL_GUILD_BREAK", "Disband the guild"),
             GuildLine::Leave => ("UIIT_CTL_GUILD_SECESSION", "Leave guild."),
         }
     }
 }
 
-/// A picked line asks for the name of the guild, or whether to do it.
+/// A picked line asks for the name of the guild, or whether to do it. The highest level has no next
+/// to ask about, so the player gets the server's refusal at once (**ours**).
+#[allow(clippy::too_many_arguments)]
 pub fn on_guild_line(
     mut lines: MessageReader<GuildLine>,
     dialog: Res<NpcDialogState>,
     ids: Query<&NetworkId>,
-    mut name_box: ResMut<GuildNameBox>,
+    roster: Res<GuildRoster>,
+    boxes: BoxBuilder,
     mut pending: ResMut<PendingPetition>,
+    mut refusals: MessageWriter<Refusal>,
+    mut commands: Commands,
 ) {
     for line in lines.read() {
         let Some(id) = dialog.npc().and_then(|npc| ids.get(npc).ok()) else {
@@ -59,7 +74,18 @@ pub fn on_guild_line(
         };
         let npc = id.0;
         match line {
-            GuildLine::Found => name_box.0 = Some(npc),
+            GuildLine::Found => open_name_box(npc, &boxes, &mut commands),
+            GuildLine::Promote => {
+                let Some(guild) = &roster.data else {
+                    continue;
+                };
+                match GuildLevel::of(guild.level).and_then(|level| level.next.as_ref()) {
+                    Some(price) => open_level_box(npc, guild, price, &boxes, &mut commands),
+                    None => {
+                        refusals.write(Refusal::Guild(GUILD_HIGHEST_LEVEL));
+                    }
+                }
+            }
             GuildLine::Disband => pending.0 = Some(Question::Guild(GuildAction::Disband { npc })),
             GuildLine::Leave => pending.0 = Some(Question::Guild(GuildAction::Leave { npc })),
         }
@@ -70,14 +96,15 @@ pub fn on_guild_line(
 /// goes with the NPC's menu.
 pub fn close_guild_questions(
     dialog: Res<NpcDialogState>,
-    mut name_box: ResMut<GuildNameBox>,
+    boxes: Query<Entity, With<AtNpc>>,
     mut pending: ResMut<PendingPetition>,
+    mut commands: Commands,
 ) {
     if dialog.npc().is_some() {
         return;
     }
-    if name_box.0.is_some() {
-        name_box.0 = None;
+    for root in &boxes {
+        commands.entity(root).despawn();
     }
     let asks = matches!(
         pending.0,
@@ -121,8 +148,26 @@ pub fn question(action: &GuildAction, ui: &ClientUiStrings) -> Vec<String> {
             "UIIT_MSG_GUILD_SECESSION_CONFIRM",
             "Sure about leaving guild?",
         )],
-        GuildAction::Invite(_) | GuildAction::Kick(_) | GuildAction::EditNotice { .. } => {
-            Vec::new()
-        }
+        GuildAction::Invite(_)
+        | GuildAction::Kick(_)
+        | GuildAction::EditNotice { .. }
+        | GuildAction::Promote { .. }
+        | GuildAction::Donate(_) => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::hud::community::guild::test::record;
+
+    #[test]
+    fn the_lines_go_by_the_place_in_the_guild() {
+        let mut roster = GuildRoster::default();
+        assert_eq!(GuildLine::of(&roster, "Master"), [GuildLine::Found]);
+        roster.data = Some(record());
+        let of_master = [GuildLine::Promote, GuildLine::Disband];
+        assert_eq!(GuildLine::of(&roster, "Master"), of_master);
+        assert_eq!(GuildLine::of(&roster, "Grunt"), [GuildLine::Leave]);
     }
 }
