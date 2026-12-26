@@ -30,7 +30,7 @@ use crate::placed::{Gate, GroundItem, Npc};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
 use crate::shown::Shown;
-use crate::sight;
+use crate::sight::{self, Square};
 use crate::store::{AccountId, Character, Item, Position, Storage, Store};
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::transport::MAX_BODY;
@@ -184,8 +184,8 @@ pub struct World {
     /// Items on the ground by unique id.
     ground: BTreeMap<u32, GroundItem>,
     /// The NPCs, monsters, gate buildings and items on the ground of each
-    /// region, for sight.
-    placed_in: HashMap<u16, Vec<u32>>,
+    /// square, for sight.
+    placed_in: HashMap<Square, Vec<u32>>,
     /// Rows of `npcpos.txt` that name neither an NPC nor a monster model.
     skipped_npc_rows: usize,
     tickets: HashMap<u32, Ticket>,
@@ -244,7 +244,7 @@ impl World {
             let (ref_id, position) = (nest.ref_id, nest.position);
             if world.refdata.is_npc(ref_id) {
                 let uid = world.next_uid();
-                let placed = world.placed_in.entry(position.region).or_default();
+                let placed = world.placed_in.entry(sight::square(position)).or_default();
                 placed.push(uid);
                 world.npcs.insert(uid, Npc { ref_id, position });
             } else if world.refdata.monster(ref_id).is_none() {
@@ -280,7 +280,10 @@ impl World {
         placed.sort_by_key(|(ref_id, _)| *ref_id);
         for (ref_id, position) in placed {
             let uid = self.next_uid();
-            self.placed_in.entry(position.region).or_default().push(uid);
+            self.placed_in
+                .entry(sight::square(position))
+                .or_default()
+                .push(uid);
             self.gates.insert(uid, Gate { ref_id, position });
         }
     }
@@ -292,7 +295,10 @@ impl World {
         let data = self.refdata.monster(ref_id)?;
         let new_until = self.step + monster::NEW_STEPS;
         let uid = self.next_uid();
-        self.placed_in.entry(position.region).or_default().push(uid);
+        self.placed_in
+            .entry(sight::square(position))
+            .or_default()
+            .push(uid);
         let monster = Monster {
             ref_id,
             data,
@@ -383,9 +389,9 @@ impl World {
         self.broadcast(&observers, Packet::MovementPositionUpdate(stopped));
     }
 
-    /// Moves NPC or monster `uid` from the index of region `from` to that of
-    /// region `to`.
-    pub(crate) fn move_placed(&mut self, uid: u32, from: u16, to: u16) {
+    /// Moves NPC or monster `uid` from the index of square `from` to that of
+    /// square `to`.
+    pub(crate) fn move_placed(&mut self, uid: u32, from: Square, to: Square) {
         if let Some(uids) = self.placed_in.get_mut(&from) {
             uids.retain(|placed| *placed != uid);
         }
@@ -409,7 +415,7 @@ impl World {
     pub(crate) fn place_ground_item(&mut self, item: GroundItem) -> u32 {
         let uid = self.next_uid();
         self.placed_in
-            .entry(item.position.region)
+            .entry(sight::square(item.position))
             .or_default()
             .push(uid);
         self.ground.insert(uid, item);
@@ -418,7 +424,10 @@ impl World {
 
     pub(crate) fn remove_ground_item(&mut self, uid: u32) {
         if let Some(item) = self.ground.remove(&uid) {
-            let placed = self.placed_in.entry(item.position.region).or_default();
+            let placed = self
+                .placed_in
+                .entry(sight::square(item.position))
+                .or_default();
             placed.retain(|placed| *placed != uid);
         }
     }
@@ -438,7 +447,7 @@ impl World {
 
     pub(crate) fn remove_monster(&mut self, uid: u32) {
         if let Some(m) = self.monsters.remove(&uid) {
-            let placed = self.placed_in.entry(m.position.region).or_default();
+            let placed = self.placed_in.entry(sight::square(m.position)).or_default();
             placed.retain(|placed| *placed != uid);
         }
     }
@@ -518,9 +527,9 @@ impl World {
     }
 
     /// The NPCs, monsters, gate buildings and items on the ground standing in
-    /// `region`.
-    pub(crate) fn placed_in(&self, region: u16) -> &[u32] {
-        self.placed_in.get(&region).map_or(&[], Vec::as_slice)
+    /// `square`.
+    pub(crate) fn placed_in(&self, square: Square) -> &[u32] {
+        self.placed_in.get(&square).map_or(&[], Vec::as_slice)
     }
 
     /// Let `account` in after the gateway checked its password: the returned
@@ -803,11 +812,11 @@ impl World {
         self.step += 1;
         let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
         for (uid, player) in &mut self.players {
-            let region = player.character.position.region;
+            let from = sight::square(player.character.position);
             if walk::advance(&mut player.walk, &mut player.character.position) {
                 stopped.push(*uid);
             }
-            if player.character.position.region != region {
+            if sight::square(player.character.position) != from {
                 crossed.push(*uid);
             }
         }
@@ -819,11 +828,11 @@ impl World {
             let Some(monster) = self.monsters.get_mut(uid) else {
                 return false;
             };
-            let from = monster.position.region;
+            let from = sight::square(monster.position);
             if walk::advance(&mut monster.walk, &mut monster.position) {
                 stopped.push(*uid);
             }
-            if monster.position.region != from {
+            if sight::square(monster.position) != from {
                 crossed.push((*uid, from));
             }
             monster.walk.is_some()

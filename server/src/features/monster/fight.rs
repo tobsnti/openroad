@@ -21,7 +21,7 @@ use crate::monster::{rest, Monster};
 use crate::nest::Tactics;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
-use crate::sight;
+use crate::sight::{self, Square};
 use crate::tick::{steps, AI_STEPS};
 use crate::walk::{distance, heading, in_world, short_of, span, Point};
 use crate::world::World;
@@ -171,8 +171,8 @@ fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
     };
     let sight = far * (monster.tactics.sight + data.radius);
     let here = in_world(monster.position);
-    let regions = sight::within(monster.position.region, 1);
-    let others = regions.flat_map(|region| world.placed_in(region));
+    let squares = sight::around(monster.position, sight);
+    let others = squares.flat_map(|square| world.placed_in(square));
     let others = others.filter(|other| **other != uid);
     let gaps = others.filter_map(|other| {
         let other_at = in_world(world.monster(*other).filter(|m| m.hp > 0)?.position);
@@ -238,7 +238,7 @@ pub(super) fn sees(
     world: &World,
     uid: u32,
     monster: &Monster,
-    characters: &[(u16, u32)],
+    characters: &[(Square, u32)],
 ) -> Option<u32> {
     let now = world.steps();
     let looks = (now / AI_STEPS + u64::from(uid)) % LOOKS == 0;
@@ -254,8 +254,8 @@ pub(super) fn sees(
         return None;
     }
     let sight = sight.min(leash(here, home, tactics));
-    let near = sight::within(monster.position.region, 1);
-    let near = near.flat_map(|region| characters_in(characters, region));
+    let near = sight::around(monster.position, sight);
+    let near = near.flat_map(|square| characters_in(characters, square));
     let gaps = near.filter_map(|foe| {
         let there = world.player(foe)?.character.position;
         Some((span(here, in_world(there)), foe))

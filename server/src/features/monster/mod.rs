@@ -23,7 +23,7 @@ use packets::region::is_dungeon;
 use packets::Packet;
 
 use crate::registrar::Registrar;
-use crate::sight;
+use crate::sight::{self, Square};
 use crate::tick::{Stage, AI_STEPS, STEPS_PER_SECOND};
 use crate::walk::{in_world, span, Point, AT_A_WALL};
 use crate::world::World;
@@ -45,9 +45,9 @@ struct Awake {
     /// The monsters near a character, and what else stands among them, which
     /// decides nothing.
     monsters: Vec<u32>,
-    /// The characters in the game, each after its region and in the order of
+    /// The characters in the game, each after its square and in the order of
     /// these ([`characters_in`]).
-    characters: Vec<(u16, u32)>,
+    characters: Vec<(Square, u32)>,
 }
 
 /// The AI timer (A10): each awake monster decides once in [`AI_STEPS`]. They
@@ -79,35 +79,34 @@ fn think(world: &mut World) {
     world.state_mut::<Awake>().characters = characters;
 }
 
-/// The monsters within a region of what a character in the game sees. One
-/// strays less than a region from its place, so one whose place is in sight
+/// The monsters within a square of what a character in the game sees. On the
+/// land one strays less than that from its place, so one whose place is in sight
 /// walks back in after it walked out, instead of standing just beyond. The
 /// others sleep and cost nothing: the AI's cost follows the characters, not
 /// the monsters of the user's data.
 fn awake(world: &World) -> Awake {
     let players = world.players();
-    let at = players.map(|(uid, player)| (player.character.position.region, uid));
-    let mut characters: Vec<(u16, u32)> = at.collect();
+    let at = players.map(|(uid, player)| (sight::square(player.character.position), uid));
+    let mut characters: Vec<(Square, u32)> = at.collect();
     characters.sort_unstable();
-    let mut is_near = vec![false; 1 << u16::BITS];
-    let regions = characters.chunk_by(|a, b| a.0 == b.0).map(|here| here[0].0);
-    for region in regions.flat_map(|region| sight::within(region, 2)) {
-        is_near[usize::from(region)] = true;
-    }
-    let near = (0..=u16::MAX).filter(|region| is_near[usize::from(*region)]);
-    let monsters = near.flat_map(|region| world.placed_in(region)).copied();
+    let squares = characters.chunk_by(|a, b| a.0 == b.0).map(|here| here[0].0);
+    let mut near: Vec<Square> = squares.flat_map(|at| sight::within(at, 2)).collect();
+    near.sort_unstable();
+    near.dedup();
+    let near = near.into_iter();
+    let monsters = near.flat_map(|square| world.placed_in(square)).copied();
     Awake {
         monsters: monsters.collect(),
         characters,
     }
 }
 
-/// Those of `characters` ([`Awake`]) that are in `region`.
-fn characters_in(characters: &[(u16, u32)], region: u16) -> impl Iterator<Item = u32> + '_ {
-    let from = characters.partition_point(|(at, _)| *at < region);
+/// Those of `characters` ([`Awake`]) that are in `square`.
+fn characters_in(characters: &[(Square, u32)], square: Square) -> impl Iterator<Item = u32> + '_ {
+    let from = characters.partition_point(|(at, _)| *at < square);
     let here = characters[from..]
         .iter()
-        .take_while(move |(at, _)| *at == region);
+        .take_while(move |(at, _)| *at == square);
     here.map(|(_, uid)| *uid)
 }
 
