@@ -4,9 +4,11 @@
 //!
 //! Split like the inventory window: `model.rs` holds the state resources and
 //! packet/seeding systems, `kept.rs` what the server keeps of the slots, `ui.rs`
-//! the layout + interactions + refresh, `keys.rs` the keys and mouse buttons of
-//! the slots, and `cast.rs` the experimental skill-cast send path.
+//! the layout + interactions + refresh, `carry.rs` what is carried to a slot,
+//! `keys.rs` the keys and mouse buttons of the slots, and `cast.rs` the
+//! experimental skill-cast send path.
 
+pub mod carry;
 pub mod cast;
 pub mod kept;
 pub mod keys;
@@ -28,6 +30,7 @@ impl Plugin for UnderbarPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<model::QuickSlots>()
+            .init_resource::<carry::SlotDrag>()
             .init_resource::<kept::Kept>()
             .init_resource::<model::PlayerProgress>()
             // Both item-use systems take it as `ResMut`, and in Bevy 0.19 a
@@ -55,6 +58,7 @@ impl Plugin for UnderbarPlugin {
                             .and_then(not(text_field_focused))
                             .or_else(keys::mouse_slot_button.and_then(not(pointer_over_ui))),
                     ),
+                    carry::cancel_slot_drag,
                     cast::dispatch_item_use,
                     cast::log_item_use_response,
                     cast::play_item_use_effect,
