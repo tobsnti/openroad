@@ -3,43 +3,24 @@
 //! Its controls are those of `resinfo/ifmessagebox.txt` `Section = MsgBoxInsertMsg`, which the
 //! original narrows and moves for a guild's name [F OpenVSRO, e404152d5].
 
-use bevy::input_focus::AutoFocus;
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::{EditableText, TextCursorStyle};
-use bevy::ui::UiTargetCamera;
-use bevy::ui_widgets::{Activate, Button, TextInput};
+use bevy::text::EditableText;
+use bevy::ui_widgets::Activate;
 
-use crate::assets::FontAssets;
 use crate::plugins::error_text::{Refusal, GUILD_NAME_LENGTH, GUILD_NAME_NOT_ALLOWED};
-use crate::plugins::hud::focus::{HudDialog, HudWindow};
-use crate::plugins::hud::game_window::spawn_nine_slice;
-use crate::plugins::hud::layer;
-use crate::plugins::hud::modal_dialog::{
-    modal_interior, modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
-};
+use crate::plugins::hud::input_box::{Asked, InputBoxLayout, InputBoxes};
 use crate::plugins::hud::petition::{PendingPetition, Question};
-use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::Tables;
 
-type Area = (f32, f32, f32, f32);
-
-const PLATE: (f32, f32) = (280.0, 144.0);
-/// **Ours**: the place of the title in the plate's top strip, as in the other boxes here.
-const TITLE: Area = (16.0, 11.0, 248.0, 13.0);
-const PROMPT: Area = (27.0, 47.0, 225.0, 14.0);
-const FRAME: Area = (11.0, 68.0, 260.0, 28.0);
-const FRAME_CORNER: f32 = 8.0;
-const FIELD_GROUND: Area = (15.0, 72.0, 252.0, 20.0);
-/// One line of text, in the middle of the original's 18,70,243,20.
-const FIELD: Area = (18.0, 73.0, 243.0, 14.0);
-const CONFIRM: Area = (55.0, 104.0, 76.0, 24.0);
-const CANCEL: Area = (143.0, 104.0, 76.0, 24.0);
-
-const PLATE_GROUND_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
-const FIELD_GROUND_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";
-const FRAME_DIR: &str = "media://interface/frame/frame_msg_";
-const BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
+const LAYOUT: InputBoxLayout = InputBoxLayout {
+    plate: (280.0, 144.0),
+    question: (27.0, 47.0, 225.0, 14.0),
+    frame: (11.0, 68.0, 260.0, 28.0),
+    field_ground: (15.0, 72.0, 252.0, 20.0),
+    // One line of text, in the middle of the original's 18,70,243,20.
+    field: (18.0, 73.0, 243.0, 14.0),
+    confirm: (55.0, 104.0, 76.0, 24.0),
+    cancel: (143.0, 104.0, 76.0, 24.0),
+};
 
 /// In bytes, as the original counts them and our server does.
 const SHORTEST: usize = 2;
@@ -65,10 +46,7 @@ enum NameButton {
 pub fn sync_guild_name_box(
     name_box: Res<GuildNameBox>,
     open: Query<Entity, With<GuildNameRoot>>,
-    tables: Res<Tables>,
-    fonts: Res<FontAssets>,
-    asset_server: Res<AssetServer>,
-    cameras: Query<Entity, With<Camera2d>>,
+    boxes: InputBoxes,
     mut commands: Commands,
 ) {
     if !name_box.is_changed() {
@@ -77,103 +55,26 @@ pub fn sync_guild_name_box(
     for entity in &open {
         commands.entity(entity).despawn();
     }
-    let (Some(_), Some(camera)) = (name_box.0, cameras.iter().next()) else {
+    if name_box.0.is_none() {
+        return;
+    }
+    let asked = Asked {
+        question: ("UIIT_MSG_GUILD_NAME_INPUT", "Enter your guild name"),
+        text: "",
+        longest: LONGEST,
+    };
+    let root = (GuildNameRoot, Name::from("Guild Name"));
+    let Some(buttons) = boxes.spawn(&mut commands, &LAYOUT, asked, root, GuildNameField) else {
         return;
     };
-    let s = hud_scale();
-    let font = TextFont {
-        font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(text_px(9.0, s)),
-        ..default()
-    };
-    let art = |area: Area, path: &'static str| {
-        (
-            plate_node(area),
-            ImageNode {
-                image: asset_server.load(path),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-        )
-    };
-    let label = |area: Area, key: &str, fallback: &str| {
-        (
-            Text::new(tables.ui_strings.get_or(key, fallback).to_string()),
-            font.clone(),
-            TextColor(Color::WHITE),
-            TextLayout::justify(Justify::Center),
-            plate_node(area),
-            Pickable::IGNORE,
-        )
-    };
-
-    let mut buttons = Vec::new();
-    let root = commands
-        .spawn((
-            GuildNameRoot,
-            Name::from("Guild Name"),
-            UiTargetCamera(camera),
-            layer::QUESTION,
-            modal_scrim_node(),
-        ))
-        .with_children(|scrim| {
-            scrim
-                .spawn(modal_plate_node(PLATE.0, PLATE.1, s))
-                .with_children(|plate| {
-                    spawn_modal_frame(plate, &asset_server, PLATE.0, PLATE.1, s);
-                    let interior = modal_interior(PLATE.0, PLATE.1);
-                    plate.spawn((art(interior, PLATE_GROUND_DDJ), Pickable::IGNORE));
-                    plate.spawn((art(FIELD_GROUND, FIELD_GROUND_DDJ), Pickable::IGNORE));
-                    spawn_nine_slice(plate, &asset_server, FRAME_DIR, FRAME, FRAME_CORNER, s);
-                    plate.spawn(label(TITLE, "UIIT_STT_INPUT_BOX", "Input window"));
-                    plate.spawn(label(
-                        PROMPT,
-                        "UIIT_MSG_GUILD_NAME_INPUT",
-                        "Enter your guild name",
-                    ));
-
-                    plate.spawn((
-                        GuildNameField,
-                        TextInput,
-                        AutoFocus,
-                        EditableText {
-                            visible_lines: Some(1.0),
-                            allow_newlines: false,
-                            max_characters: Some(LONGEST),
-                            ..default()
-                        },
-                        plate_node(FIELD),
-                        font.clone(),
-                        TextColor(Color::WHITE),
-                        TextLayout::justify(Justify::Left),
-                        TextCursorStyle {
-                            color: Color::WHITE,
-                            ..default()
-                        },
-                    ));
-
-                    for (button, area, key, fallback) in [
-                        (NameButton::Confirm, CONFIRM, "UIIT_CTL_CONFIRM", "Confirm"),
-                        (NameButton::Cancel, CANCEL, "UIIT_CTL_CANCEL", "Cancel"),
-                    ] {
-                        let mut spawned = plate.spawn((
-                            button,
-                            Button,
-                            Hovered::default(),
-                            art(area, BUTTON_DDJ),
-                        ));
-                        spawned.observe(on_name_button).with_children(|button| {
-                            button.spawn(label((0.0, 6.0, area.2, 12.0), key, fallback));
-                        });
-                        buttons.push(spawned.id());
-                    }
-                });
-        })
-        .id();
-    if let [confirm_button, close_button] = buttons[..] {
+    for (entity, button) in buttons
+        .into_iter()
+        .zip([NameButton::Confirm, NameButton::Cancel])
+    {
         commands
-            .entity(root)
-            .insert((HudDialog { confirm_button }, HudWindow { close_button }));
+            .entity(entity)
+            .insert(button)
+            .observe(on_name_button);
     }
 }
 

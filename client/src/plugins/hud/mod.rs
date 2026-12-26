@@ -50,6 +50,7 @@ pub mod gauge;
 pub mod guild_storage;
 pub mod hide_all;
 pub mod hitcount;
+pub mod input_box;
 pub mod inventory;
 pub mod item_mall;
 pub use sro_ui::layout;
