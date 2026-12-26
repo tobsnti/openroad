@@ -263,6 +263,10 @@ notes how long it still runs, and `on_enter` starts it again for the rest
 dies, or its client asks to log out. A trade ends with either, as it does with a leaving
 (`server/src/features/exchange/mod.rs`).
 
+`on_stir` is for what lasts only while a character keeps still: it sets out, asks for an action
+(0x7074), moves an item (0x7034), or gives or takes a hit. An attack it asks for stirs it at the
+request and again at every hit, so the function has to take that nothing is left to end.
+
 `on_erase` is for a character that is gone for good, 7 days after its player deleted it in the
 lobby. The function gets the character as the store had it; its account is not connected. Rows of
 a module that name the character (`REFERENCES characters`) have to go in the function. With one

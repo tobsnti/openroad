@@ -55,6 +55,7 @@ pub struct Registrar {
     enters: Vec<Hook>,
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
+    stirs: Vec<Hook>,
     appears: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
@@ -353,6 +354,14 @@ impl Registrar {
         self.interrupts.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that stirs: it sets out,
+    /// its client asks for an action (0x7074) or moves an item (0x7034), or it
+    /// gives or takes a hit. What needs a character to keep still ends there
+    /// [F OpenVSRO, e404152d5].
+    pub fn on_stir(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.stirs.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a monster that came up. Who sees it was
     /// shown it.
     pub fn on_appear(&mut self, hook: fn(&mut World, monster: u32)) {
@@ -632,6 +641,14 @@ impl World {
     /// ([`Registrar::on_interrupt`]).
     pub(crate) fn interrupt(&mut self, uid: u32) {
         for hook in &self.registrar().interrupts {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` stirs
+    /// ([`Registrar::on_stir`]).
+    pub(crate) fn stir(&mut self, uid: u32) {
+        for hook in &self.registrar().stirs {
             hook(self, uid);
         }
     }

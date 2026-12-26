@@ -170,6 +170,7 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, u32, Hits) {
 fn hurt(world: &mut World, uid: u32, dealt: u32, counted: Hits) {
     rise(world, uid);
     stance::engage(world, uid);
+    world.stir(uid);
     if let Some(mount) = world.mount(uid) {
         if mount.hp == 0 {
             dismount(world, uid);

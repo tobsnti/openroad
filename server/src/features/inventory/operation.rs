@@ -54,7 +54,7 @@ pub(crate) fn operation<P>(
     let run = move |world: &mut World, session, request| {
         let uid = world.uid(session)?;
         movement::halt(world, uid);
-        let allowed = allowed(world, uid, P::KIND);
+        let allowed = allowed(world, uid, P::KIND).map(|()| world.stir(uid));
         let done = allowed.and_then(|()| handler(world, uid, request));
         world.send(session, answer(done));
         Ok(())
