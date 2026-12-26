@@ -1,19 +1,20 @@
 //! The tables of the guilds and the penalties, the rows that stand for one, and
-//! how both are read when the server starts.
+//! how both are read when the server starts. The items of a guild lie in the
+//! table that all items lie in.
 
 use std::collections::BTreeMap;
 
 use super::penalty::{Penalties, Penalty};
 use super::roster::{member, Guild, Guilds};
 use crate::persist::rows::{Reader, Row, Rows, Table};
-use crate::persist::tables::read_known;
+use crate::persist::tables::{add_items, read_items, read_known, GUILD_STORAGE};
 use crate::persist::{Kept, Persist, Record};
-use crate::store::Store;
+use crate::store::{Storage, Store};
 
 static GUILDS: Table = Table {
     name: "guilds",
     key: 1,
-    columns: &["id", "name", "level", "points", "notice", "message"],
+    columns: &["id", "name", "level", "points", "notice", "message", "gold"],
     unique: &["name"],
 };
 
@@ -40,8 +41,10 @@ impl Record for Guild {
             self.points.into(),
             self.notice.as_str().into(),
             self.message.as_str().into(),
+            self.storage.gold.into(),
         ];
         rows.add(&GUILDS, guild);
+        add_items(rows, (GUILD_STORAGE, id), &self.storage.items);
         for m in &self.members {
             let member = vec![
                 m.member_id.into(),
@@ -56,7 +59,7 @@ impl Record for Guild {
 }
 
 impl Persist for Guilds {
-    /// No member is in the game yet.
+    /// No member is in the game yet, so none has the storage open.
     fn load(store: &dyn Store) -> Result<Self, String> {
         let mut guilds = BTreeMap::new();
         for row in store.read(&GUILDS, &[])? {
@@ -68,6 +71,11 @@ impl Persist for Guilds {
                 points: row.take()?,
                 notice: row.take()?,
                 message: row.take()?,
+                storage: Storage {
+                    gold: row.take()?,
+                    items: read_items(store, (GUILD_STORAGE, number))?,
+                },
+                open_to: None,
                 members: Vec::new(),
             };
             guilds.insert(number, guild);
