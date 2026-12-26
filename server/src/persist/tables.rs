@@ -91,11 +91,12 @@ pub static ITEMS: Table = Table {
     unique: &["place", "owner", "slot"],
 };
 
-/// The places an item can be in: a character's inventory and avatar slots, and
-/// an account's storage.
+/// The places an item can be in: a character's inventory and avatar slots, an
+/// account's storage, and a guild's.
 const INVENTORY: u8 = 0;
 const AVATAR: u8 = 1;
 const STORAGE: u8 = 2;
+pub const GUILD_STORAGE: u8 = 3;
 
 pub static ITEM_LOG: Table = Table {
     name: "item_log",
@@ -344,7 +345,7 @@ pub fn add_passed(rows: &mut Rows, change_set: u64, passed: &[Passed]) {
 }
 
 /// The rows of the items in a place, which is its kind and its owner's id.
-fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
+pub fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
     for item in items {
         let row = vec![
             item.serial.into(),
@@ -362,7 +363,7 @@ fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
 }
 
 /// The items in a place, by their slots.
-fn read_items(
+pub fn read_items(
     store: &(impl Store + ?Sized),
     (place, owner): (u8, u32),
 ) -> Result<Vec<Item>, String> {

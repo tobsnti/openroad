@@ -225,6 +225,10 @@ r.persist::<Guilds>("guild", &[include_str!("migrations/0001_guilds.sql")]);
 - Name, model and level of a character are the core's alone. A module that shows characters which
   are not in the game reads them with `tables::read_known` when it is loaded and keeps them in
   memory.
+- All items lie in one table of the core, so the store sees one that is in two places, whoever has
+  it. A module's record that has items writes them with `tables::add_items` and reads them with
+  `tables::read_items`, under a place of its own and its number. A new place is a constant beside
+  `GUILD_STORAGE` and a migration of the core for the check on `items.place`.
 
 `server/src/persist/tests.rs` has a small module of this kind.
 
