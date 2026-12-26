@@ -19,11 +19,11 @@ use packets::agent::ingame::{ActionKind, BuffAdd, BuffRemove, ObjectActionUpdate
 use packets::Packet;
 
 use super::scroll;
-use super::whom::whom;
+use super::whom::{hp_left, whom};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
-use crate::refdata::{Buff, Shape};
+use crate::refdata::{Buff, Heal, Shape};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
@@ -66,14 +66,17 @@ const HELD: u16 = 0x300C;
 struct Running(BTreeMap<u32, Vec<Active>>);
 
 /// A buff running on a character.
+#[derive(Clone, Copy)]
 pub(super) struct Active {
     pub buff: Buff,
     /// The instance its 0xB0BD names, and its 0xB072 again.
     pub instance: u32,
     /// The step it started.
     since: u64,
-    /// The HP and MP it gives each time, if it heals.
+    /// The HP and MP it gives each time, if it heals and is no aura ([`spread`]).
     gives: Option<(u32, u32)>,
+    /// Whose aura it is, if it came from another, and the instance it has there.
+    of: Option<(u32, u32)>,
 }
 
 impl Active {
@@ -86,9 +89,13 @@ impl Active {
 
     /// What it gives again at the step `now` (`'puls'`), but not when it ends.
     fn gives_again(&self, now: u64) -> Option<(u32, u32)> {
-        let every = steps(self.buff.heal?.every_ms?);
-        let due = now > self.since && (now - self.since).is_multiple_of(every);
-        self.gives.filter(|_| due && self.left_ms(now) > 0)
+        self.gives.filter(|_| self.heals_again(now))
+    }
+
+    fn heals_again(&self, now: u64) -> bool {
+        let every = self.buff.heal.and_then(|heal| heal.every_ms).map(steps);
+        let due = |every| now > self.since && (now - self.since).is_multiple_of(every);
+        every.is_some_and(due) && self.left_ms(now) > 0
     }
 }
 
@@ -165,19 +172,24 @@ pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32, on
         };
         world.broadcast(&observers, Packet::SkillEnd(ended));
     }
-    for on in whom(world, uid, buff, on) {
-        give(world, uid, buff, on);
+    let on = match buff.aura {
+        true => vec![(uid, 100)],
+        false => whom(world, uid, buff, on),
+    };
+    for on in on {
+        give(world, uid, buff, on, None);
     }
     casting::pay(world, uid, &buff.cast);
 }
 
 /// `buff` of the character `by` runs on `uid` from here, or heals it, with `share`
-/// percent of its fixed HP and MP, if `uid` has a place for it. Who knows `uid` is
-/// told of the buff of the next instance (0xB0BD, with nothing behind it: the rows
-/// cast here name none of the fields that would add some; not of a chain [F OpenVSRO,
-/// e404152d5]) and then of the end of the one it takes the place of (0xB072 0 to 2 ms
-/// after the 0xB0BD of an imbue, 12 of 12) [V capture, peer vSRO].
-fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32)) {
+/// percent of its fixed HP and MP, if `uid` has a place for it. What goes on from the
+/// instance `aura` of `by` heals nobody by itself ([`spread`]). Who knows `uid` is told
+/// of the buff of the next instance (0xB0BD, with nothing behind it but for an aura: 1
+/// on its caster, 2 on the others; not of a chain [F OpenVSRO, e404152d5]) and then of
+/// the end of the one it takes the place of (0xB072 0 to 2 ms after the 0xB0BD of an
+/// imbue, 12 of 12) [V capture, peer vSRO].
+fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura: Option<u32>) {
     let Ok(replaced) = place(running(world, uid), buff) else {
         return;
     };
@@ -188,18 +200,17 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32)) {
         unique_id: uid,
         ref_skill_id: buff.cast.skill,
         buff_instance_id: instance,
-        skill_fields: Bytes::new(),
+        skill_fields: match (buff.aura, aura) {
+            (false, _) => Bytes::new(),
+            (true, None) => Bytes::from_static(&[1]),
+            (true, Some(_)) => Bytes::from_static(&[2]),
+        },
     };
     if buff.area.is_none_or(|area| area.shape != Shape::Chain) {
         world.broadcast(&observers, Packet::BuffAdd(added));
     }
-    let gives = buff.heal.map(|heal| {
-        let of_weapon = heal
-            .of_weapon
-            .map(|part| values::weapon_heal(world, by, part));
-        let [hp, mp] = [0, 1].map(|n| heal.fixed[n] * share / 100 + of_weapon[n]);
-        (hp, mp)
-    });
+    let heal = buff.heal.filter(|_| aura.is_none());
+    let gives = heal.map(|heal| amounts(world, by, &heal, share));
     if runs {
         let mut buff = *buff;
         if let Some(percent) = buff.most_defense {
@@ -212,7 +223,8 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32)) {
             buff,
             instance,
             since: world.steps(),
-            gives,
+            gives: gives.filter(|_| !buff.aura),
+            of: aura.map(|instance| (by, instance)),
         };
         let running = world.state_mut::<Running>();
         running.0.entry(uid).or_default().push(active);
@@ -220,14 +232,34 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32)) {
     match replaced {
         // The buffs of a group add to the same values, so telling them once,
         // when the old one is gone, tells of both.
-        Some(old) => end(world, uid, |b| b.instance == old),
+        Some(old) => {
+            // An aura that gives way ends for all, or two would take turns.
+            let of = running(world, uid).iter().find(|b| b.instance == old);
+            if let Some((by, aura)) = of.and_then(|b| b.of) {
+                end(world, by, |b| b.instance == aura);
+            }
+            end(world, uid, |b| b.instance == old);
+        }
         None => changed(world, uid, &buff.boosts),
     }
-    let Some((hp, mp)) = gives else {
-        return;
-    };
+    if let (Some(heal), Some(gives)) = (heal, gives) {
+        restore(world, by, &heal, uid, gives);
+    }
+}
+
+/// The HP and MP that `heal` of the character `by` gives, `share` percent of what is
+/// fixed of it.
+fn amounts(world: &World, by: u32, heal: &Heal, share: u32) -> (u32, u32) {
+    let of_weapon = heal.of_weapon;
+    let of_weapon = of_weapon.map(|part| values::weapon_heal(world, by, part));
+    let [hp, mp] = [0, 1].map(|n| heal.fixed[n] * share / 100 + of_weapon[n]);
+    (hp, mp)
+}
+
+/// `heal` of the character `by` gives `uid` HP and MP.
+fn restore(world: &mut World, by: u32, heal: &Heal, uid: u32, (hp, mp): (u32, u32)) {
     values::heal(world, uid, (hp, mp), SOURCE_HEAL);
-    if buff.heal.is_some_and(|heal| heal.minded) {
+    if heal.minded {
         world.healed(by, uid, hp + mp);
     }
 }
@@ -272,6 +304,49 @@ fn step(world: &mut World) {
     let ending: Vec<(u32, Vec<u32>)> = world.state::<Running>().0.iter().map(ending).collect();
     for (uid, ending) in ending {
         end(world, uid, |b| ending.contains(&b.instance));
+    }
+    spread(world);
+}
+
+/// Each step: an aura goes on to who of the party is in its area, and ends for who is
+/// not, or whose caster lost it. One that heals gives to who of them has the least of
+/// their HP left; it starts on its caster alone, who so gets the first of it
+/// [F OpenVSRO, e404152d5].
+fn spread(world: &mut World) {
+    let now = world.steps();
+    let all = world.state::<Running>().0.iter();
+    let all = all.flat_map(|(uid, buffs)| buffs.iter().map(|b| (*uid, *b)));
+    let auras = all.filter(|(_, b)| b.buff.aura);
+    let (own, others): (Vec<_>, Vec<_>) = auras.partition(|(_, b)| b.of.is_none());
+    let near = |(by, b): (u32, Active)| {
+        let near = whom(world, by, &b.buff, by).into_iter().map(|on| on.0);
+        ((by, b.instance), (b, Vec::from_iter(near)))
+    };
+    let auras: BTreeMap<_, _> = own.into_iter().map(near).collect();
+    for (uid, b) in others {
+        let aura = b.of.and_then(|of| auras.get(&of));
+        if !aura.is_some_and(|(_, near)| near.contains(&uid)) {
+            end(world, uid, |other| other.instance == b.instance);
+        }
+    }
+    for ((by, instance), (aura, near)) in auras {
+        let mut own = running(world, by).iter();
+        if !own.any(|b| b.instance == instance) {
+            // It gave way to one before it here.
+            continue;
+        }
+        let of = Some((by, instance));
+        let has = |uid: &u32| *uid == by || running(world, *uid).iter().any(|b| b.of == of);
+        let (on, new): (Vec<u32>, Vec<u32>) = near.into_iter().partition(has);
+        if let Some(heal) = aura.buff.heal.filter(|_| aura.heals_again(now)) {
+            let left = |uid: &u32| hp_left(world, *uid);
+            let weakest = on.into_iter().min_by(|a, b| left(a).total_cmp(&left(b)));
+            let gives = amounts(world, by, &heal, 100);
+            restore(world, by, &heal, weakest.unwrap_or(by), gives);
+        }
+        for uid in new {
+            give(world, by, &aura.buff, (uid, 100), Some(instance));
+        }
     }
 }
 
