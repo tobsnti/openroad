@@ -19,10 +19,14 @@ use crate::world::{Phase, SessionId, World};
 /// of [`REGION`].
 const GATE: &str = "1\t1\tGATE_CH\t2094\tSN_ZONE_22001\t25000\t969\t0\t1369\t150\t1\t0\t1\n";
 
+/// The dungeon in which `GATE_DUNGEON_DH_OUT` lies, at (1011, -862)
+/// (`teleportdata.txt:10`).
+const DUNGEON: u16 = 0x8001;
+
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
     refdata.add_teleports([GATE, "", ""]).unwrap();
-    refdata.regions.push(REGION);
+    refdata.regions.extend([REGION, DUNGEON]);
     refdata
 }
 
@@ -240,6 +244,9 @@ fn a_game_master_goes_to_a_character_or_a_place() {
     let to = at(REGION, 100.0, 200.0);
     let there = go(GmCommand::PosTo { to });
     assert_eq!(there, Ok((REGION, 100.0, 200.0)));
+    let below = at(DUNGEON, 1011.0, -862.0);
+    let below = go(GmCommand::PosTo { to: below });
+    assert_eq!(below, Ok((DUNGEON, 1011.0, -862.0)));
     for to in [
         at(0, 100.0, 200.0),
         at(REGION + 1, 100.0, 200.0),
