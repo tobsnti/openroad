@@ -13,6 +13,9 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::transform::TransformSystems;
 
+pub mod obstacle;
+use obstacle::Obstacles;
+
 /// Marker for the debug-mode fly camera, driven by Bevy's first-party [`FreeCamera`] controller.
 #[derive(Component, Default)]
 pub struct DebugCamera;
@@ -1286,6 +1289,7 @@ fn follow_player_camera(
         &bevy::ui::RelativeCursorPosition,
         With<crate::plugins::hud::system_message::ui::SystemMessageWindow>,
     >,
+    obstacles: Obstacles,
 ) {
     let roles = mouse_camera_roles(
         config.input.mouse_scheme,
@@ -1347,7 +1351,9 @@ fn follow_player_camera(
     let desired = target + offset * rig.distance;
 
     let t = (CAMERA_FOLLOW_SPEED * time.delta_secs()).min(1.0);
-    camera.translation = camera.translation.lerp(desired, t);
+    let seat = camera.translation.lerp(desired, t);
+    // Closer at once when something comes between, out again at the follow speed.
+    camera.translation = target + obstacles.free(target, seat - target);
     camera.look_at(target, Vec3::Y);
 }
 

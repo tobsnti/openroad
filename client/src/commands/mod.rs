@@ -3,6 +3,7 @@ use bevy::animation::{AnimatedBy, AnimationPlayer, AnimationTargetId};
 use std::collections::HashMap;
 
 use crate::assets::ban::{bone_target_id, BanAsset};
+use crate::plugins::camera::obstacle::SeeThrough;
 use crate::plugins::config::graphics::ObjectLodSettings;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::map::objects::{
@@ -74,8 +75,9 @@ pub struct ReversedWinding(pub bool);
 pub struct MeshIndexMap(pub HashMap<u32, Entity>);
 
 /// One prepared mesh part: mesh index within its group, the mesh + material, the
-/// bone names for skinning (empty if unskinned), the bind poses, and the
-/// per-part LOD cull range (see `mesh_visibility_range`).
+/// bone names for skinning (empty if unskinned), the bind poses, the
+/// per-part LOD cull range (see `mesh_visibility_range`), and whether a ray
+/// stops at it (`SroResource::mesh_stops_rays`).
 type MeshPartBundle<M> = (
     u32,
     Mesh3d,
@@ -83,6 +85,7 @@ type MeshPartBundle<M> = (
     Vec<String>,
     Option<Handle<SkinnedMeshInverseBindposes>>,
     (VisibilityRange, PartLod),
+    bool,
 );
 
 // Object-part distance LOD. Every object mesh part stops drawing past a distance
@@ -1021,6 +1024,7 @@ impl SpawnResource {
                     bone_names,
                     bind_poses_handle,
                     mesh_visibility_range(mesh.bounding_box, lod),
+                    resource.mesh_stops_rays.get(*i as usize) != Some(&false),
                 ));
             }
             group_bundles.push((group_name, bundles));
@@ -1083,19 +1087,21 @@ impl SpawnResource {
                     bones,
                     inverse_bindposes,
                     visibility_range,
+                    stops_rays,
                 ) in children
                 {
                     if bones.is_empty() {
-                        let e = child
-                            .spawn((
-                                mesh_3d,
-                                mesh_material_3d,
-                                Transform::default(),
-                                Visibility::default(),
-                                visibility_range,
-                            ))
-                            .id();
-                        mesh_entities.insert(mesh_idx, e);
+                        let mut part = child.spawn((
+                            mesh_3d,
+                            mesh_material_3d,
+                            Transform::default(),
+                            Visibility::default(),
+                            visibility_range,
+                        ));
+                        if !stops_rays {
+                            part.insert(SeeThrough);
+                        }
+                        mesh_entities.insert(mesh_idx, part.id());
                     } else {
                         // The joint list must stay index-aligned with the
                         // vertices, so keep one entry per mesh bone. A bone the

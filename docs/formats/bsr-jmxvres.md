@@ -19,7 +19,7 @@ https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVRES
 | Header | absolute offsets to each section below, plus flag words |
 | ObjectInfo | type/category pair, name, an unknown word and the gender: 0 a man, 1 a woman, 2 neither. The volume of a body scales other bones, and by other factors, for a woman (`client/src/plugins/player/body_shape/figure.rs`) |
 | Material list | counted list of `.bmt` paths |
-| Mesh list | counted list of `.bms` paths |
+| Mesh list | counted list of `.bms` paths. If bit 0 of the header's `prim_mesh_flag` is set, a word follows each path: 0 means the camera's ray passes the mesh. 450 of 7,715 files in a user's `Data.pk2` have it, with 0 on 731 of 2,716 meshes, nearly all of them leaves |
 | Skeleton | optional `.bsk` path plus an attachment bone |
 | Animation | animation group table — group name, then per entry a `.ban` path and an animation type |
 | Mesh groups | named groups of mesh indices (`PrimitiveGroupData`) |
