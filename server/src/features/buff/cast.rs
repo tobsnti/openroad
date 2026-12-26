@@ -25,7 +25,7 @@ use crate::casting;
 use crate::features::movement::api::update_speeds;
 use crate::refdata::{Buff, Shape};
 use crate::registrar::Registrar;
-use crate::tick::{Stage, STEPS_PER_SECOND};
+use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
 use crate::world::World;
 
@@ -72,6 +72,8 @@ pub(super) struct Active {
     pub instance: u32,
     /// The step it started.
     since: u64,
+    /// The HP and MP it gives each time, if it heals.
+    gives: Option<(u32, u32)>,
 }
 
 impl Active {
@@ -80,6 +82,13 @@ impl Active {
         let ran = (now - self.since) * 1000 / STEPS_PER_SECOND;
         let ran = u32::try_from(ran).unwrap_or(u32::MAX);
         self.buff.dura_ms.map_or(0, |ms| ms.saturating_sub(ran))
+    }
+
+    /// What it gives again at the step `now` (`'puls'`), but not when it ends.
+    fn gives_again(&self, now: u64) -> Option<(u32, u32)> {
+        let every = steps(self.buff.heal?.every_ms?);
+        let due = now > self.since && (now - self.since).is_multiple_of(every);
+        self.gives.filter(|_| due && self.left_ms(now) > 0)
     }
 }
 
@@ -184,11 +193,19 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32)) {
     if buff.area.is_none_or(|area| area.shape != Shape::Chain) {
         world.broadcast(&observers, Packet::BuffAdd(added));
     }
+    let gives = buff.heal.map(|heal| {
+        let of_weapon = heal
+            .of_weapon
+            .map(|part| values::weapon_heal(world, by, part));
+        let [hp, mp] = [0, 1].map(|n| heal.fixed[n] * share / 100 + of_weapon[n]);
+        (hp, mp)
+    });
     if runs {
         let active = Active {
             buff: *buff,
             instance,
             since: world.steps(),
+            gives,
         };
         let running = world.state_mut::<Running>();
         running.0.entry(uid).or_default().push(active);
@@ -199,15 +216,11 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32)) {
         Some(old) => end(world, uid, |b| b.instance == old),
         None => changed(world, uid, &buff.boosts),
     }
-    let Some(heal) = buff.heal else {
+    let Some((hp, mp)) = gives else {
         return;
     };
-    let of_weapon = heal
-        .of_weapon
-        .map(|part| values::weapon_heal(world, by, part));
-    let [hp, mp] = [0, 1].map(|n| heal.fixed[n] * share / 100 + of_weapon[n]);
     values::heal(world, uid, (hp, mp), SOURCE_HEAL);
-    if heal.minded {
+    if buff.heal.is_some_and(|heal| heal.minded) {
         world.healed(by, uid, hp + mp);
     }
 }
@@ -227,12 +240,20 @@ fn place(running: &[Active], buff: &Buff) -> Result<Option<u32>, u16> {
     }
 }
 
-/// Each step: a buff ends once more than its `'dura'` has passed since its
-/// 0xB0BD [V original server], or when its caster no longer wears a whole piece
-/// of the gear it names ([`casting::lost_gear`]), but not one that is
-/// [`Buff::targeted`] [F OpenVSRO, e404152d5].
+/// Each step: a buff that heals does so again when it is time. One ends once more
+/// than its `'dura'` has passed since its 0xB0BD [V original server], or when its
+/// caster no longer wears a whole piece of the gear it names
+/// ([`casting::lost_gear`]), but not one that is [`Buff::targeted`] [F OpenVSRO,
+/// e404152d5].
 fn step(world: &mut World) {
     let now = world.steps();
+    let healing = world.state::<Running>().0.iter().flat_map(|(uid, buffs)| {
+        let gives = buffs.iter().filter_map(|b| b.gives_again(now));
+        gives.map(|gives| (*uid, gives))
+    });
+    for (uid, gives) in healing.collect::<Vec<_>>() {
+        values::heal(world, uid, gives, SOURCE_HEAL);
+    }
     let past = |b: &Active, ms| (now - b.since) * 1000 > u64::from(ms) * STEPS_PER_SECOND;
     let over = |b: &Active| b.buff.dura_ms.is_some_and(|ms| past(b, ms));
     let lost = |uid, b: &Buff| !b.targeted && casting::lost_gear(world, uid, &b.cast);
