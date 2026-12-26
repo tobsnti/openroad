@@ -178,6 +178,10 @@ all its timers, or the end of one session with what `on_leave` does.
   is only offered stays with its owner until the action that hands it over.
 - The storage of the account that plays a character is `world.storage(uid)`, and it is changed
   through `world.storage_mut(uid)`.
+- A storage that an NPC opens is a `Stored` of `server/src/features/inventory/api.rs`, as the
+  account's is (`server/src/features/npc/storage.rs`). Its module says who has it open, how many
+  slots it has and which item goes in for which fee. Putting in, taking out, moving and the gold
+  come with the trait, with the checks and codes of the original.
 - What passes from one character to another goes into the item log too, a line for each side,
   in the change set of the action. `inventory::api::hand_over` does it for a deal between two
   characters: it moves items and gold and writes the lines under the original's numbers, which
