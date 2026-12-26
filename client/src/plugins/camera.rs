@@ -1281,6 +1281,7 @@ fn follow_player_camera(
         Or<(
             With<crate::plugins::hud::chat::ui::ChatMessageList>,
             With<crate::plugins::hud::skill_window::ui::SkillWindowRoot>,
+            With<crate::plugins::hud::stall::ui::StallWindowRoot>,
         )>,
     >,
     system_messages: Query<
@@ -1294,8 +1295,8 @@ fn follow_player_camera(
         options.keymap.mouse_shortcut_swapped,
     );
 
-    // Wheeling over the chat list, the skill window or the system messages
-    // scrolls that UI, not the camera.
+    // Wheeling over the chat list, the skill window, a stall or the system
+    // messages scrolls that UI, not the camera.
     let ui_hovered = ui_hover.iter().any(|hovered| hovered.get())
         || system_messages.iter().any(|cursor| cursor.cursor_over());
     for event in scroll.read() {

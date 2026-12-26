@@ -155,7 +155,7 @@ pub fn on_stall_talk_response(
 }
 
 /// `0x30B7` — a purchase went through, or another visitor came or went, which
-/// the window does not show.
+/// `chat.rs` shows.
 pub fn on_stall_entity_action(
     mut reader: MessageReader<StallEntityAction>,
     tables: Res<Tables>,

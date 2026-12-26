@@ -32,7 +32,6 @@ pub enum ChatLineKind {
     Npc,
     Global,
     Notice,
-    Stall,
     Party,
     Guild,
     Union,
@@ -45,7 +44,7 @@ impl ChatLineKind {
     /// Line color from the user-configurable palette (`config.yaml` `chat.colors`).
     pub fn color(self, colors: &ChatColors) -> Color {
         match self {
-            ChatLineKind::All | ChatLineKind::Npc | ChatLineKind::Stall => colors.normal,
+            ChatLineKind::All | ChatLineKind::Npc => colors.normal,
             ChatLineKind::AllGm | ChatLineKind::Notice => colors.gm_notice,
             ChatLineKind::Global => colors.global,
             ChatLineKind::Party => colors.party,

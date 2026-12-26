@@ -38,10 +38,9 @@
 //! Deliberately **not** here, per the ticket and §8 step 7: no colour picker
 //! (the strings and art ship but no control declares them), and none of the
 //! `stl_purchase_tab_*` / `stl_sale_tab_*` family (dead `FleaMarketMode`
-//! content). The embedded chat module (`GDR_STALL_CHAT`, chat channel 9) and
-//! the wire are their own tickets. The buyer half of the wire lives in
-//! `net.rs` (#780); the shell itself still renders purely from
-//! [`StallState`], and a click on a listed row asks whether to buy it
+//! content). The chat under the grid (`GDR_STALL_CHAT`) is `chat.rs`, the
+//! buyer half of the wire `net.rs` (#780); the shell itself still renders purely
+//! from [`StallState`], and a click on a listed row asks whether to buy it
 //! (`stock.rs`).
 //!
 //! Accessibility (§8 step 8): the state badge is an icon *and* a text plate
@@ -58,7 +57,9 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{self, abs_node, spawn_game_window_with};
+use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::stall::chat::ChatPending;
 use crate::plugins::hud::stall::model::{StallState, StallTradingState};
 use crate::plugins::hud::stall::stock::{row_prompt, StockModal, StockModalRoot};
 use crate::plugins::hud::stall::wording::{on_text_button, StallText, StallWording, WordingBox};
@@ -119,8 +120,7 @@ pub const STALL_SLOTS: usize = GRID_ROWS * GRID_COLS;
 const ROW_PLATE_W: f32 = 205.0;
 const ROW_PLATE_H: f32 = 41.0;
 
-/// `GDR_STALL_CHAT` `22,357,423,110` — drawn as its background only; the chat
-/// module itself is a separate ticket (channel 9, §3g).
+/// `GDR_STALL_CHAT` `22,357,423,110`, the place of the chat (§3g).
 const CHAT_HOST: (f32, f32, f32, f32) = (22.0, 357.0, 423.0, 110.0);
 
 const TITLE_BUTTON_ART: &str = "media://interface/stall/stl_titlebutton";
@@ -286,14 +286,15 @@ pub fn spawn_stall_window(
     commands
         .entity(window.expect_close_button())
         .observe(super::net::on_stall_close_button);
-    commands
-        .entity(window.content)
-        .insert(StallBoard)
-        .despawn_related::<Children>();
+    commands.entity(window.content).with_children(|content| {
+        let whole = plate_node((0.0, 0.0, OUTER.0, OUTER.1));
+        content.spawn((StallBoard, whole, Pickable::IGNORE));
+        content.spawn((ChatPending, plate_node(CHAT_HOST), Pickable::IGNORE));
+    });
 }
 
 /// Rebuilds the board from [`StallState`]: the four tiles, the header band,
-/// the 2x5 grid, the greeting band and the chat host's background.
+/// the 2x5 grid and the greeting band.
 pub fn refresh_stall_window(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -412,7 +413,6 @@ pub fn refresh_stall_window(
                 window.spawn(tile(rect, BG_TILE_B));
             }
             window.spawn(tile(BGTILE_4, BG_TILE_E));
-            window.spawn(tile(CHAT_HOST, BG_TILE_B));
 
             // --- header band ---------------------------------------------
             window.spawn(art(TITLE_PLATE, TITLE_PLATE_DDJ));
