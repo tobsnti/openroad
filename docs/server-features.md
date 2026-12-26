@@ -207,7 +207,8 @@ r.persist::<Guilds>("guild", &[include_str!("migrations/0001_guilds.sql")]);
 - The state says how it is read when the server starts (`Persist::load`) and which rows stand
   for what the running action touched, before and now (`Persist::changed`). `Kept<Guild>`, records
   by their numbers, does the second: its `get_mut`, `insert` and `remove` note what they touch,
-  and `Record::add_rows` names the rows of one guild, those of its members included.
+  and `Record::add_rows` names the rows of one guild, those of its members included. What is
+  kept of an item goes by its serial number: `Kept<Pet, u64>`.
 - That is all. The rows go into the change set of the action, next to those of the characters. So
   a guild is founded exactly if its founder paid for it.
 - The tables, their rows and `Persist` stand in the module's `tables.rs`. It is the only file of a
@@ -445,6 +446,22 @@ where its rider is.
   happens is up to a feature, for the horse `server/src/features/cos/`.
 - A monster's blow at a rider hits the mount (`server/src/features/combat/blow.rs`). A mount
   without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
+
+## What runs beside a character
+
+`server/src/companion.rs` keeps what belongs to a character and gets about on its own legs, such
+as a pet: the original's COS that nobody rides. It has a unique id, a place and a way, and
+clients see it as they see a monster.
+
+- `world.add_companion(Companion { .. })` puts one into the world, and `remove_companion` takes
+  it out. Whoever sees the place is told.
+- `world.send_companion(uid, goal, speed)` lets it run to a place, or up to the first wall on
+  the way. `bring_companion` puts it somewhere at once.
+- Who calls it, where it goes and what it does is up to a feature, for the pets
+  `server/src/features/cos/`. What outlasts it, such as its name, is that feature's as well.
+- `Companion::summoner` is the serial number of the item that called it. As long as it is out,
+  its owner cannot part with that item. So whoever takes an item from a character for good asks
+  `world.is_out(&item)` first, as the exchange, the stall, the storage and the NPC do that buys.
 
 ## The ground and its walls
 
