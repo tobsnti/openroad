@@ -421,7 +421,7 @@ fn argb(color: u32) -> Color {
 /// or both.
 #[derive(Component)]
 pub struct LayoutArt {
-    image: Handle<Image>,
+    pub(crate) image: Handle<Image>,
     cut: Option<(Vec2, Vec2)>,
     art_sized: bool,
     scale: f32,
@@ -430,7 +430,7 @@ pub struct LayoutArt {
 /// A frame control waiting for its 8 pieces' art sizes.
 #[derive(Component)]
 pub struct LayoutFrame {
-    pieces: [Handle<Image>; 8],
+    pub(crate) pieces: [Handle<Image>; 8],
     size: Vec2,
     scale: f32,
 }
