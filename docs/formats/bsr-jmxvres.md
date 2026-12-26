@@ -17,7 +17,7 @@ https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVRES
 |---|---|
 | Signature | `JMXVRES 0109` |
 | Header | absolute offsets to each section below, plus flag words |
-| ObjectInfo | type/category pair, name, and object flags |
+| ObjectInfo | type/category pair, name, an unknown word and the gender: 0 a man, 1 a woman, 2 neither. The volume of a body scales other bones, and by other factors, for a woman (`client/src/plugins/player/body_shape/figure.rs`) |
 | Material list | counted list of `.bmt` paths |
 | Mesh list | counted list of `.bms` paths |
 | Skeleton | optional `.bsk` path plus an attachment bone |

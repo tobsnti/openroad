@@ -56,7 +56,9 @@ pub struct ObjectInfo {
     pub typ: u32,
     pub name: String,
     pub unknown_0: u32,
-    pub unknown_1: u32,
+    /// 0 is a man, 1 a woman and 2 neither, as the names of the files say. The
+    /// original scales the body of a character by it [F OpenVSRO, e404152d5].
+    pub gender: u32,
 }
 
 impl<T: Buf + BufExt> From<&mut T> for ObjectInfo {
@@ -65,7 +67,7 @@ impl<T: Buf + BufExt> From<&mut T> for ObjectInfo {
             typ: value.get_u32_le(),
             name: value.get_double_len_string(),
             unknown_0: value.get_u32_le(),
-            unknown_1: value.get_u32_le(),
+            gender: value.get_u32_le(),
         }
     }
 }
