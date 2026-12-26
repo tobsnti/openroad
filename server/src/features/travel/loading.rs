@@ -221,7 +221,7 @@ fn record(
         pvp_flag: 255,  // 243 of 243
         guide_flag: 0,  // no guide seen yet [U]
         jid: account.0, // the account; the captures carry 1 to 8 [U]
-        gm: false,
+        gm: world.gm_level(account) > 0,
         settings_mark: 0, // with the next five, what the client left (`features/settings`)
         hotkeys: Vec::new(),
         auto_hp: 0,

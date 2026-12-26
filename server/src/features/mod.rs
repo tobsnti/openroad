@@ -11,6 +11,7 @@ mod consignment;
 mod cos;
 mod exchange;
 mod friends;
+pub(crate) mod gm;
 mod guild;
 pub(crate) mod inventory;
 mod letters;
@@ -50,6 +51,7 @@ fn register(r: &mut Registrar) {
     cos::register(r);
     exchange::register(r);
     friends::register(r);
+    gm::register(r);
     guild::register(r);
     inventory::register(r);
     letters::register(r);

@@ -369,6 +369,20 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "no such player"}),
             }
         }
+        Some("gm") => {
+            let mut args = command.split_whitespace().skip(1);
+            let uid = args.next().and_then(|uid| uid.parse::<u32>().ok());
+            let level = args.next().and_then(|level| level.parse::<u8>().ok());
+            let (Some(uid), Some(level), None) = (uid, level, args.next()) else {
+                return json!({"ok": false, "error": "usage: gm <uid> <level>"});
+            };
+            match running.act(move |world| server::set_gm_level(world, uid, level)) {
+                Some(true) => json!({"ok": true}),
+                _ => {
+                    json!({"ok": false, "error": "no such player in the game, or a level above 6"})
+                }
+            }
+        }
         _ => json!({"ok": false, "error": "unknown command"}),
     }
 }
