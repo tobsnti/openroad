@@ -13,14 +13,16 @@
 //! Everything [`hud_app`] adds must be something the game always has. A window
 //! that needs more than that is the finding, not a gap in this fixture.
 
+use bevy::camera::NormalizedRenderTarget;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::error::{BevyError, ErrorContext, FallbackErrorHandler, Severity};
 use bevy::input::mouse::MouseButtonInput;
 use bevy::input::{ButtonState, InputPlugin};
 use bevy::input_focus::InputFocus;
 use bevy::picking::backend::HitData;
+use bevy::picking::events::Pointer;
 use bevy::picking::hover::{update_is_hovered, HoverMap};
-use bevy::picking::pointer::PointerId;
+use bevy::picking::pointer::{Location, PointerId};
 use bevy::prelude::*;
 use bevy::scene::ScenePlugin;
 use bevy::state::app::StatesPlugin;
@@ -32,8 +34,11 @@ use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
 use super::death::PlayerDeath;
 use super::exchange::model::ExchangeState;
+use super::exchange::ui::ExchangeWindowRoot;
+use super::game_window::ChromeDragTarget;
 use super::inventory::drop_item::DropConfirm;
 use super::inventory::model::InventoryState;
+use super::inventory::ui::InventoryRoot;
 use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
 use super::stall::model::{StallState, StallTradingState};
@@ -514,6 +519,53 @@ fn an_item_let_go_goes_to_what_is_under_the_pointer() {
         let carried = world.resource::<InventoryState>().drag;
         assert_eq!(carried, None, "still carried over {under:?}");
     }
+}
+
+/// The bag opens behind the trade window, and its title bar brings it to the front. There it
+/// stays when the trade window is built anew.
+#[test]
+fn a_window_taken_by_its_title_bar_comes_to_the_front() {
+    fn place<R: Component>(app: &mut App) -> (Entity, i32) {
+        let mut roots = app
+            .world_mut()
+            .query_filtered::<(Entity, &ZIndex), With<R>>();
+        let (root, z) = roots.single(app.world()).expect("one root");
+        (root, z.0)
+    }
+    let mut app = hud_app();
+    let world = app.world_mut();
+    world.resource_mut::<ExchangeState>().session = Some(default());
+    world.resource_mut::<InventoryState>().open = true;
+    for _ in 0..3 {
+        app.update();
+    }
+    let (trade, in_front) = place::<ExchangeWindowRoot>(&mut app);
+    let (bag, behind) = place::<InventoryRoot>(&mut app);
+    assert!(behind < in_front);
+
+    let mut bars = app.world_mut().query::<(Entity, &ChromeDragTarget)>();
+    let mut bars = bars.iter(app.world());
+    let (entity, _) = bars.find(|(_, bar)| bar.0 == bag).expect("a title bar");
+    let somewhere = Location {
+        target: NormalizedRenderTarget::None {
+            width: 1,
+            height: 1,
+        },
+        position: Vec2::ZERO,
+    };
+    let world = app.world_mut();
+    world.trigger(PointerPress {
+        entity,
+        pointer: Pointer::new(PointerId::Mouse, somewhere),
+        button: PointerButton::Primary,
+        hit: HitData::new(entity, 0.0, None, None),
+        count: 1,
+    });
+    world.resource_mut::<ExchangeState>().set_changed();
+    app.update();
+    let (built_anew, behind) = place::<ExchangeWindowRoot>(&mut app);
+    assert_ne!(built_anew, trade);
+    assert!(behind < place::<InventoryRoot>(&mut app).1);
 }
 
 /// The system messages draw a line of the log once the window's file has loaded and drop the

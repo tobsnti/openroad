@@ -288,7 +288,7 @@ mod test {
                     destination: dst,
                     min_level: None,
                     // Dungeon gates in this fixture are free; the fee column
-                    // only matters to the teleport board's price line.
+                    // only matters to the line in the NPC's window.
                     fee: 0,
                 }],
             )

@@ -450,12 +450,8 @@ pub fn spawn_inventory_window(
     );
     commands
         .entity(window.root)
-        // Hovered so storage withdraws can test "is the pointer over the
-        // inventory window" for the drop-on-panel path
         .insert((
             InventoryRoot,
-            layer::BAG,
-            Hovered::default(),
             // wndpos slot 0: the original persists the whole tabbed MainPopup
             // as one window at one position. We still draw the pages in their
             // own frames, but they now share this slot and are mutually

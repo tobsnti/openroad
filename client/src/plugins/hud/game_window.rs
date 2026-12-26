@@ -27,6 +27,8 @@
 //! an empty one) and whether there is a close button (the bag and equipment
 //! trees declare none).
 
+use std::panic::Location;
+
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{UiTargetCamera, UiTransform, Val2};
@@ -36,6 +38,7 @@ pub use sro_ui::node::{abs_node, scaled};
 use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::window_order::raise_by_title_bar;
 use crate::plugins::hud::window_positions::{record_dragged_window, Stand};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -243,16 +246,20 @@ impl GameWindow {
 }
 
 /// Marks the root of every shell this module spawns, so a system can watch
-/// windows appear and disappear without knowing any of them.
+/// windows appear and disappear without knowing any of them
+/// ([`crate::plugins::hud::window_order`]).
 ///
-/// The one consumer today is the open/close sound
-/// ([`crate::plugins::audio_events`]): the original raises one handle,
-/// `snd_window_close`, from 30 different window classes, so the matching shape
-/// here is one marker on the shared shell rather than 24 hand-wired call
-/// sites. Our windows are spawned and despawned by their toggles, so
-/// `Added`/`RemovedComponents` on this marker *is* the open/close signal.
-#[derive(Component)]
-pub struct WindowAnchor;
+/// It tells them apart by the place in the code that builds them: a title will not
+/// do, a shop and the person who keeps it carry the same one.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowAnchor(&'static Location<'static>);
+
+impl WindowAnchor {
+    #[track_caller]
+    pub fn here() -> Self {
+        Self(Location::caller())
+    }
+}
 
 /// The window a title-bar drag moves, stored on the title bar.
 #[derive(Component)]
@@ -269,6 +276,7 @@ struct ChromeDragStart {
 /// corner (`anchor_right_top`, physical px) — the drag observers rely on
 /// that anchoring. A window that gets a [`Stand`] passes `default()`.
 #[allow(clippy::too_many_arguments)]
+#[track_caller]
 pub fn spawn_game_window(
     commands: &mut Commands,
     asset_server: &AssetServer,
@@ -295,6 +303,7 @@ pub fn spawn_game_window(
 /// [`spawn_game_window`] with the per-window parts spelled out. See
 /// [`GameWindowStyle`].
 #[allow(clippy::too_many_arguments)]
+#[track_caller]
 pub fn spawn_game_window_styled(
     commands: &mut Commands,
     asset_server: &AssetServer,
@@ -324,6 +333,7 @@ pub fn spawn_game_window_styled(
 /// plus the optional nested frame drawn under the content. This is the full
 /// shell; the other two are the common defaults of it.
 #[allow(clippy::too_many_arguments)]
+#[track_caller]
 pub fn spawn_game_window_with(
     commands: &mut Commands,
     asset_server: &AssetServer,
@@ -343,7 +353,7 @@ pub fn spawn_game_window_with(
     let root = commands
         .spawn((
             Name::from(format!("{title} Window")),
-            WindowAnchor,
+            WindowAnchor::here(),
             layer::WINDOW,
             Node {
                 position_type: PositionType::Absolute,
@@ -424,6 +434,7 @@ pub fn spawn_game_window_with(
                 Name::from(format!("{title} Title Bar")),
                 ChromeDragTarget(root),
             ))
+            .observe(raise_by_title_bar)
             .observe(on_chrome_drag_start)
             .observe(on_chrome_drag)
             .observe(record_dragged_window)

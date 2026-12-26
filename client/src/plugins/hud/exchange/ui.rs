@@ -54,7 +54,6 @@ use crate::plugins::hud::exchange::carry::on_offered_press;
 use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::inventory::ui::format_thousands;
-use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::ui::{GoldModal, GoldTarget};
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
@@ -267,9 +266,7 @@ pub fn sync_exchange_window(
         anchor,
         s,
     );
-    commands
-        .entity(window.root)
-        .insert((ExchangeWindowRoot, layer::FRONT_WINDOW));
+    commands.entity(window.root).insert(ExchangeWindowRoot);
     // The X is a protocol act, not a hide: it sends 0x7084 like Cancel does.
     commands
         .entity(window.expect_close_button())
