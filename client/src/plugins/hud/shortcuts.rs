@@ -141,11 +141,14 @@ impl Plugin for ShortcutsPlugin {
 mod tests {
     use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
     use bevy::input::ButtonState;
+    use bevy::input_focus::FocusCause;
     use bevy::text::TextEdit;
     use bevy::ui_widgets::Activate;
 
     use super::*;
     use crate::plugins::hud::action::{ActionSlot, ACTION_COMMAND_SIT_STAND};
+    use crate::plugins::hud::underbar::cast::UseItemRequest;
+    use crate::plugins::hud::underbar::model::{QuickSlots, SlotAction};
     use crate::plugins::hud::window_smoke::hud_app;
 
     /// One frame with `key_code` going down or up, as the window reports it.
@@ -224,6 +227,26 @@ mod tests {
             Some(&TextEdit::Insert("$Partner ".into()))
         );
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
+    }
+
+    /// A price of 100 typed into a stall drinks nothing from the first slot.
+    #[test]
+    fn a_text_field_keeps_its_digits_from_the_quickslots() {
+        let mut app = hud_app();
+        let mut slots = app.world_mut().resource_mut::<QuickSlots>();
+        slots.slots[0] = Some(SlotAction::Item { ref_id: 4 });
+        let used = |app: &mut App| {
+            key(app, KeyCode::Digit1, ButtonState::Pressed);
+            key(app, KeyCode::Digit1, ButtonState::Released);
+            let mut uses = app.world_mut().resource_mut::<Messages<UseItemRequest>>();
+            uses.drain().count()
+        };
+        let field = app.world_mut().spawn(EditableText::new("")).id();
+        let mut focus = app.world_mut().resource_mut::<InputFocus>();
+        focus.set(field, FocusCause::Navigated);
+        assert_eq!(used(&mut app), 0);
+        app.world_mut().resource_mut::<InputFocus>().clear();
+        assert_eq!(used(&mut app), 1);
     }
 
     /// Not the monster that stands closer, and nothing beyond its reach.

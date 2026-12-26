@@ -15,6 +15,8 @@ pub mod ui;
 
 use bevy::prelude::*;
 
+use crate::plugins::settings::keymap::text_field_focused;
+
 /// Self-registration for the underbar (#558). The HUD registry holds one line per
 /// window, so two windows landing in the same lap no longer collide on it.
 pub struct UnderbarPlugin;
@@ -45,7 +47,7 @@ impl Plugin for UnderbarPlugin {
                         .chain(),
                     model::on_experience_gain,
                     model::on_sp_update,
-                    ui::handle_slot_keys,
+                    ui::handle_slot_keys.run_if(not(text_field_focused)),
                     cast::dispatch_item_use,
                     cast::log_item_use_response,
                     cast::play_item_use_effect,
