@@ -591,7 +591,6 @@ fn minimap(asset_server: &AssetServer, fonts: &FontAssets) -> impl Scene {
                 width: px(FRAME_W * s),
                 height: px(FRAME_H * s),
             }
-            Pickable::IGNORE
         --
             // `GDR_MINIMAP_TEXT_AREANAME` is a `CIFStatic`: its text keeps to one
             // line, and a name wider than the field sticks out as far on the left

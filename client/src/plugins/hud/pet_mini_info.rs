@@ -110,7 +110,6 @@ pub fn spawn_pet_mini_info(
                     },
                     // hidden until a COS is summoned
                     Visibility::Hidden,
-                    Pickable::IGNORE,
                 ))
                 .with_children(|pet| {
                     pet.spawn((

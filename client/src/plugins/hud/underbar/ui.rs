@@ -206,7 +206,6 @@ pub fn spawn_underbar(
                     image_mode: NodeImageMode::Stretch,
                     ..default()
                 },
-                Pickable::IGNORE,
             ))
             .with_children(|bar| spawn_bar_content(bar, &asset_server, &fonts));
         });
@@ -238,7 +237,6 @@ fn spawn_bar_content(
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             },
-            Pickable::IGNORE,
         ));
     }
 

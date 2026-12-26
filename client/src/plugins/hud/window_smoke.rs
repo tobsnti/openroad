@@ -13,7 +13,7 @@
 //! Everything [`hud_app`] adds must be something the game always has. A window
 //! that needs more than that is the finding, not a gap in this fixture.
 
-use bevy::camera::NormalizedRenderTarget;
+use bevy::camera::{NormalizedRenderTarget, RenderTarget};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::error::{BevyError, ErrorContext, FallbackErrorHandler, Severity};
 use bevy::input::mouse::MouseButtonInput;
@@ -22,11 +22,11 @@ use bevy::input_focus::InputFocus;
 use bevy::picking::backend::HitData;
 use bevy::picking::events::Pointer;
 use bevy::picking::hover::{update_is_hovered, HoverMap};
-use bevy::picking::pointer::{Location, PointerId};
+use bevy::picking::pointer::{Location, PointerId, PointerLocation};
 use bevy::prelude::*;
 use bevy::scene::ScenePlugin;
 use bevy::state::app::StatesPlugin;
-use bevy::ui::RelativeCursorPosition;
+use bevy::ui::{RelativeCursorPosition, UiGlobalTransform};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
@@ -39,13 +39,19 @@ use super::game_window::ChromeDragTarget;
 use super::inventory::drop_item::DropConfirm;
 use super::inventory::model::InventoryState;
 use super::inventory::ui::InventoryRoot;
+use super::minimap::{spawn_minimap, MinimapState};
+use super::pet_mini_info::spawn_pet_mini_info;
+use super::player_mini_info::{spawn_mini_info, PlayerVitals};
 use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
 use super::stall::model::{StallState, StallTradingState};
 use super::stall::stock::{StockModal, StockTarget};
 use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
+use super::target_window::{spawn_target_window, update_target_buff_row, TwBuffRow};
 use super::toast::{ShowToast, Toast, ToastKind};
+use super::underbar::model::{PlayerProgress, QuickSlots};
+use super::underbar::ui::spawn_underbar;
 use super::HudPlugin;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::dof::DofAsset;
@@ -58,6 +64,7 @@ use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, CosStatus, RiderState};
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
+use crate::plugins::cursor::pointer_over_ui;
 use crate::plugins::gm::SlashCommand;
 use crate::plugins::net::entities::RemoteEntity;
 use crate::plugins::net::inventory::Inventory;
@@ -66,8 +73,9 @@ use crate::plugins::player::Player;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::skills::book::{SkillBook, SkillGroupIndex};
 use crate::plugins::skills::cast::{CastRequest, SkillCooldowns};
+use crate::plugins::skills::status::{ActiveBuffs, BuffInstance};
 use crate::plugins::skills::EquippedWeapon;
-use crate::plugins::textdata::TextdataPlugin;
+use crate::plugins::textdata::{Tables, TextdataPlugin};
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::SceneState;
 
@@ -686,6 +694,95 @@ fn a_standing_surface_takes_no_click_where_it_draws_nothing() {
         .map(|(name, ..)| name.to_string())
         .collect();
     assert!(catchers.is_empty(), "these take the click: {catchers:?}");
+}
+
+/// The other way round, what a standing surface draws is its own: a click on it must not walk the
+/// character. The pointer goes to the middle of every picture, also of those shown only at times.
+#[test]
+fn a_standing_surface_takes_the_click_where_it_draws() {
+    let size = UVec2::new(1600, 900);
+    let (mut app, camera) = layout_app(size);
+    app.add_plugins(ScenePlugin)
+        .init_resource::<MinimapState>()
+        .init_resource::<PlayerProgress>()
+        .init_resource::<PlayerVitals>()
+        .init_resource::<QuickSlots>()
+        .init_resource::<Tables>()
+        .insert_resource(FontAssets {
+            one: default(),
+            two: default(),
+            three: default(),
+            nine: default(),
+        })
+        .add_systems(
+            Startup,
+            (
+                spawn_mini_info,
+                spawn_minimap,
+                spawn_target_window,
+                spawn_underbar,
+            ),
+        )
+        .add_systems(Update, (spawn_pet_mini_info, update_target_buff_row));
+    let world = app.world_mut();
+    world.entity_mut(camera).insert(RenderTarget::None { size });
+    let buff = BuffInstance {
+        codename: String::new(),
+        timer: Timer::default(),
+        loop_effects: Vec::new(),
+        icon: Some("media://icon/buff.ddj".to_string()),
+        instance_id: None,
+        skill_id: None,
+    };
+    let target = world.spawn(ActiveBuffs(vec![buff])).id();
+    world.insert_resource(SelectedEntity(Some(target)));
+    app.update();
+    app.update();
+
+    let world = app.world_mut();
+    let mut hidden = world.query::<&mut Visibility>();
+    for mut visibility in hidden.iter_mut(world) {
+        *visibility = Visibility::Inherited;
+    }
+    app.update();
+
+    let world = app.world_mut();
+    let mut pictures = world.query::<(&ImageNode, &UiGlobalTransform, &ComputedNode)>();
+    let mut places: Vec<(String, Vec2)> = pictures
+        .iter(world)
+        .filter(|(_, _, node)| node.size() != Vec2::ZERO)
+        .map(|(picture, transform, _)| {
+            (format!("{:?}", picture.image.path()), transform.translation)
+        })
+        .collect();
+    // a buff hangs over the lower edge of the plate
+    let mut rows = world.query_filtered::<&Children, With<TwBuffRow>>();
+    let buff = rows.single(world).expect("one buff row")[0];
+    let middle = world.get::<UiGlobalTransform>(buff).unwrap().translation;
+    let half = world.get::<ComputedNode>(buff).unwrap().size().y / 2.0;
+    places.push(("a buff".to_string(), middle + Vec2::Y * (half - 1.0)));
+
+    let mut taken = |position: Vec2| {
+        let world = app.world_mut();
+        let target = NormalizedRenderTarget::None {
+            width: size.x,
+            height: size.y,
+        };
+        let mut pointers = world.query::<&mut PointerLocation>();
+        *pointers.single_mut(world).expect("one mouse") =
+            PointerLocation::new(Location { target, position });
+        app.update();
+        app.world_mut()
+            .run_system_cached(pointer_over_ui)
+            .expect("pointer_over_ui failed")
+    };
+    assert!(!taken(size.as_vec2() / 2.0), "nothing stands in the middle");
+    let through: Vec<String> = places
+        .into_iter()
+        .filter(|(_, place)| !taken(*place))
+        .map(|(picture, _)| picture)
+        .collect();
+    assert!(through.is_empty(), "a click goes through {through:?}");
 }
 
 /// A toast takes the place of the one its instance showed before, also within a frame, and leaves
