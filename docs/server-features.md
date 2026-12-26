@@ -442,6 +442,11 @@ it wants to go (0xB021) and, if a wall stops it, where it stands then (0xB023). 
 position has the height of a straight line. `ground.place(walk, at)` puts it on the ground, for
 a frame or before it takes another way.
 
+A dungeon is a region of its own, 0x8000 and its number, with coordinates from its middle out.
+It has no land, only rooms: objects that one walks on, as on a bridge. A way there leads from
+room to room and stops where none is. In world coordinates (`server/src/walk.rs`) a dungeon lies
+beyond the land, so distances and headings are the same there as anywhere.
+
 Whoever comes into the world is put on the ground nearest to its height (`ground.nearest(at)` in
 `server/src/features/travel/loading.rs`): the places of the user's data are not all on it. Where
 a teleporter brings everyone, and where a new character starts, it stands up to 30 units away
@@ -453,8 +458,8 @@ a wall, as in the original.
 
 The server reads the ground at its start from the user's `Data.pk2`, for the regions in
 `refregion.txt`: nobody gets into another one. It finds the archive and its key as the client
-does, in `SRO_PK2_PATH`, `SRO_PK2_KEY` and `SRO_PK2_SALT`. Without `SRO_PK2_PATH`, and in a
-dungeon, no ground is known: every way is free then and keeps its height.
+does, in `SRO_PK2_PATH`, `SRO_PK2_KEY` and `SRO_PK2_SALT`. Without `SRO_PK2_PATH` no ground is
+known: every way is free then and keeps its height.
 
 A test lays its own ground with `Ground::flat`.
 

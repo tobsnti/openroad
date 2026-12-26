@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f32::consts::TAU;
 
 use fastrand::Rng;
-use packets::region::is_dungeon;
 
 use super::unique;
 use crate::features::combat::api as combat;
@@ -275,11 +274,6 @@ fn place(nest: &Nest, unique: bool, chance: &mut Rng) -> Position {
     };
     let away = nest.spread * (third + chance.f32()) / 3.0;
     let (sin, cos) = (chance.f32() * TAU).sin_cos();
-    if is_dungeon(up.region) {
-        up.x += away * cos;
-        up.z += away * sin;
-        return up;
-    }
     let there = in_world(up);
     let (region, at) = in_region(Point {
         x: there.x + away * cos,
