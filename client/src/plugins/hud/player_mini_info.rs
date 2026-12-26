@@ -527,7 +527,6 @@ fn mini_info(
             height: px(FRAME_H * s),
         }
         layer::STANDING
-        Pickable::IGNORE
         Children [
             // hwan aura (id 46). Declared first so it sits under the portrait,
             // the name and the gauges: the descriptor states no z-order for it,
@@ -777,7 +776,6 @@ fn stat_drawer(
             height: px(bg_h),
         }
         Visibility::Hidden
-        Pickable::IGNORE
         Children [
             // y=65: the STR/INT pair, the only centre-aligned labels
             @stat_label(f.clone(), ui_strings.get_or("PARAM_STR", "Str"), CINFO_STR_LABEL_RECT, Justify::Center)--
