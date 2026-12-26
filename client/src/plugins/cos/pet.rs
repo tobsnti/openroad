@@ -3,7 +3,7 @@
 //!
 //! Idea: `riding.rs` owns everything a transport does (board, slave, tilt); a
 //! pet does none of that and instead takes orders — attack, pick, follow,
-//! rename, and the offensive/defensive AI switch. Both halves talk
+//! and the offensive/defensive AI switch. Both halves talk
 //! to the same 0x70C5 command envelope, so the split is by *subject*, not by
 //! opcode: this module holds the pet-shaped commands plus every COS ack the
 //! server answers them with. What it refuses is told in the original's words
@@ -12,10 +12,10 @@
 use bevy::prelude::*;
 
 use packets::agent::pet::{
-    AttackPetSettings, CosKind, PetActionRequest, PetActionResponse, PetRenameRequest,
-    PetRenameResponse, PetSettingsChangeRequest, PetSettingsChangeResponse, PetTerminateResponse,
-    PetUnsummonResponse, StuckDistanceWarning, PET_ACTION_ATTACK, PET_ACTION_ITEM_PICKUP,
-    PET_SETTINGS_TYPE_GOLD, STUCK_REASON_QUEST_MONSTER, STUCK_REASON_TRADE_CART,
+    AttackPetSettings, CosKind, PetActionRequest, PetActionResponse, PetRenameResponse,
+    PetSettingsChangeRequest, PetSettingsChangeResponse, PetTerminateResponse, PetUnsummonResponse,
+    StuckDistanceWarning, PET_ACTION_ATTACK, PET_ACTION_ITEM_PICKUP, PET_SETTINGS_TYPE_GOLD,
+    STUCK_REASON_QUEST_MONSTER, STUCK_REASON_TRADE_CART,
 };
 
 use crate::net::out::NetOut;
@@ -37,9 +37,6 @@ pub enum PetCommand {
     },
     /// Send a pick pet at a ground item (0x70C5 action 8).
     Pick { unique_id: u32, item_unique_id: u32 },
-    /// Rename (0x7117). The new name comes back on 0x30C9 arm 5, never from
-    /// the ack, so nothing is applied optimistically.
-    Rename { unique_id: u32, name: String },
 }
 
 /// Turn [`PetCommand`]s into wire packets.
@@ -83,10 +80,6 @@ pub fn handle_pet_commands(
             } => out.send(PetActionRequest::ItemPickUp {
                 pet_unique_id: *unique_id,
                 item_unique_id: *item_unique_id,
-            }),
-            PetCommand::Rename { unique_id, name } => out.send(PetRenameRequest {
-                unique_id: *unique_id,
-                name: name.clone(),
             }),
         };
     }

@@ -40,6 +40,7 @@ use bevy::prelude::*;
 
 use crate::assets::FontAssets;
 use crate::plugins::cos::ActiveCosList;
+use crate::plugins::hud::cos::name::spawn_name_button;
 use crate::plugins::hud::cos::state::{Cos, CosState};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::scale::text_px;
@@ -372,13 +373,10 @@ pub fn build_info_page(
         CosInfoField::Name,
         label(NAME_RECT, String::new(), VALUE_WHITE, Justify::Center),
     ));
-    page.spawn(img(
-        NAME_BTN_RECT,
-        format!("{ART}ifcommon/com_mall_button.ddj"),
-        NodeImageMode::Stretch,
-    ));
+    spawn_name_button(page, asset_server, NAME_BTN_RECT);
+    let (x, y, w, _) = NAME_BTN_RECT;
     page.spawn(label(
-        NAME_BTN_RECT,
+        (x, y + 6.0, w, 12.0),
         ui("UIIT_STT_COSNEWUI_BASICINFO_MAKENAME", "Name"),
         Color::srgb_u8(255, 245, 218),
         Justify::Center,
@@ -646,12 +644,12 @@ fn exp_fraction(cos: &Cos, level: Option<u32>, level_data: &ClientLevelData) -> 
 }
 
 #[cfg(test)]
-mod test {
+pub(super) mod test {
     use super::*;
     use crate::assets::textdata::leveldata::LevelData;
     use packets::agent::pet::{CosBody, CosGrowth, CosKind};
 
-    fn wolf(exp: u64, level: Option<u8>, hgp: Option<u16>) -> Cos {
+    pub fn wolf(exp: u64, level: Option<u8>, hgp: Option<u16>) -> Cos {
         Cos {
             unique_id: 0x0002_6cd1,
             ref_obj_id: 6106,
