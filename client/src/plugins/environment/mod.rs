@@ -53,6 +53,7 @@ pub mod celestial;
 pub mod lens_flare;
 pub mod light_visibility;
 pub mod options;
+mod precipitation;
 pub mod reflections;
 pub mod underwater;
 pub mod weather;
@@ -324,6 +325,27 @@ impl EnvSample {
         }
     }
 
+    /// The same under rain or snow: a grey sky without clouds and stars, less
+    /// light, and fog from half as far away [F OpenVSRO, e404152d5].
+    fn overcast(self) -> Self {
+        let grey = |color: Vec3| Vec3::splat(color.element_sum() / 3.0);
+        let darker = |color: Vec3| (color - 0.2).max(Vec3::ZERO);
+        let fog_color = grey(self.fog_color);
+        Self {
+            sun_color: darker(self.sun_color),
+            terrain_ambient_color: darker(self.terrain_ambient_color),
+            fog_color,
+            // Half of the way from the camera ([`envi_fog_range`]).
+            fog_near: (self.fog_near - 1.0) / 2.0,
+            sky_color: grey(self.sky_color),
+            sky_bottom_color: fog_color,
+            cloud_near_alpha: 0.0,
+            cloud_far_alpha: 0.0,
+            night_intensity: 0.0,
+            ..self
+        }
+    }
+
     fn lerp(&self, target: &EnvSample, s: f32) -> Self {
         Self {
             sun_color: self.sun_color.lerp(target.sun_color, s),
@@ -521,6 +543,7 @@ impl Plugin for EnvironmentPlugin {
                 CelestialPlugin,
                 lens_flare::LensFlarePlugin,
                 light_visibility::ShadowGatedLightVisibilityPlugin,
+                precipitation::PrecipitationPlugin,
             ))
             .add_systems(Startup, seed_environment_settings_from_config)
             // Ungated on purpose: the 0x3809 consumer touches no scene
@@ -603,9 +626,6 @@ impl Plugin for EnvironmentPlugin {
                     .run_if(crate::plugins::dev::dev_windows_visible),
                 ResourceInspectorPlugin::<EnvironmentSettings>::default()
                     .run_if(crate::plugins::dev::dev_windows_visible),
-                // The dev read site for 0x3809: until the rendering side can
-                // name kinds 2 and 3, this window is where the live wire is
-                // visible at all.
                 ResourceInspectorPlugin::<weather::Weather>::default()
                     .run_if(crate::plugins::dev::dev_windows_visible),
             ));
@@ -833,9 +853,9 @@ const MIN_SUN_ELEVATION: f32 = 10.0 * PI / 180.0;
 #[allow(clippy::too_many_arguments)]
 fn apply_environment(
     time: Res<Time>,
-    tod: Res<TimeOfDay>,
-    settings: Res<EnvironmentSettings>,
     // tupled: this system is at Bevy's 16-parameter ceiling
+    (tod, weather): (Res<TimeOfDay>, Res<weather::Weather>),
+    settings: Res<EnvironmentSettings>,
     (config, mut view): (
         Res<crate::plugins::config::ClientConfig>,
         ResMut<crate::plugins::map::view_range::ViewRange>,
@@ -894,7 +914,10 @@ fn apply_environment(
         return;
     };
 
-    let target = EnvSample::from_profile(profile, tod.t);
+    let mut target = EnvSample::from_profile(profile, tod.t);
+    if weather.is_overcast() {
+        target = target.overcast();
+    }
     let sample = match &smoothing.0 {
         Some(current) => {
             let tau = settings.transition_seconds.max(0.001);
@@ -1072,6 +1095,35 @@ fn apply_environment(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rain_makes_the_sky_grey_and_the_fog_start_sooner() {
+        let clear = EnvSample {
+            sun_color: Vec3::new(1.0, 0.8, 0.1),
+            sun_disc_color: Vec3::ONE,
+            ambient_color: Vec3::splat(0.5),
+            terrain_ambient_color: Vec3::splat(0.5),
+            fog_color: Vec3::new(0.3, 0.6, 0.9),
+            fog_near: 0.5,
+            fog_far: 1.0,
+            sky_color: Vec3::new(0.0, 0.3, 0.9),
+            sky_bottom_color: Vec3::ONE,
+            water_color: Vec3::ONE,
+            cloud_color: Vec3::ONE,
+            cloud_near_alpha: 0.5,
+            cloud_far_alpha: 0.9,
+            night_intensity: 1.0,
+        };
+        let rainy = clear.overcast();
+        let close = |a: Vec3, b: Vec3| assert!(a.distance(b) < 1e-5, "{a} is not {b}");
+        close(rainy.sun_color, Vec3::new(0.8, 0.6, 0.0));
+        close(rainy.sky_color, Vec3::splat(0.4));
+        close(rainy.sky_bottom_color, Vec3::splat(0.6));
+        close(rainy.fog_color, Vec3::splat(0.6));
+        let start = |sample: &EnvSample| envi_fog_range(sample.fog_near, 1.0, 1_000.0, 1.0).0;
+        assert!((start(&rainy) - start(&clear) / 2.0).abs() < 1e-2);
+        assert_eq!((rainy.cloud_far_alpha, rainy.night_intensity), (0.0, 0.0));
+    }
 
     #[test]
     fn envi_fog_range_maps_normalized_planes() {
