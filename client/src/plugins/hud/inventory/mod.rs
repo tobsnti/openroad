@@ -92,6 +92,7 @@ impl Plugin for InventoryPlugin {
                     // flag, both of which hold whichever way round they run.
                     (
                         model::predict_ammo_consumption,
+                        paperdoll::turn_paperdoll,
                         split::sync_split_modal,
                         split::sync_split_amount,
                         split::close_split_with_window,

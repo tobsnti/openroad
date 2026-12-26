@@ -42,7 +42,9 @@ use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::game_window::{abs_node, slot_count};
 use crate::plugins::hud::inventory::model::InventoryState;
-use crate::plugins::hud::inventory::paperdoll::{PaperDollTarget, PaperDollView, PaperDollYaw};
+use crate::plugins::hud::inventory::paperdoll::{
+    PaperDollTarget, PaperDollView, PaperDollYaw, TurnsPaperDoll,
+};
 use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -876,10 +878,11 @@ fn spawn_equipment_panel(
             });
 
         // paper-doll rotation buttons
-        for (rect, stem, step) in [
-            (ROTATE_LEFT_RECT, "left", -1.0f32),
-            (ROTATE_RESET_RECT, "reset", 0.0),
-            (ROTATE_RIGHT_RECT, "right", 1.0),
+        let speed = TurnsPaperDoll::SPEED;
+        for (rect, stem, turns) in [
+            (ROTATE_LEFT_RECT, "left", Some(TurnsPaperDoll(-speed))),
+            (ROTATE_RESET_RECT, "reset", None),
+            (ROTATE_RIGHT_RECT, "right", Some(TurnsPaperDoll(speed))),
         ] {
             let style = ImageButtonStyle {
                 normal: asset_server.load(format!("{ROTATE_DIR}{stem}_button.ddj")),
@@ -887,25 +890,23 @@ fn spawn_equipment_panel(
                 press: asset_server.load(format!("{ROTATE_DIR}{stem}_button_press.ddj")),
                 ..Default::default()
             };
-            panel
-                .spawn((
-                    Button,
-                    Hovered::default(),
-                    abs_node(rect, s),
-                    ImageNode {
-                        image: style.normal.clone(),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    },
-                    style,
-                ))
-                .observe(move |_: On<Activate>, mut yaw: ResMut<PaperDollYaw>| {
-                    if step == 0.0 {
-                        yaw.0 = 0.0;
-                    } else {
-                        yaw.0 += step * PaperDollYaw::STEP;
-                    }
-                });
+            let mut button = panel.spawn((
+                Button,
+                Hovered::default(),
+                abs_node(rect, s),
+                ImageNode {
+                    image: style.normal.clone(),
+                    image_mode: NodeImageMode::Stretch,
+                    ..default()
+                },
+                style,
+            ));
+            match turns {
+                Some(turns) => button.insert(turns),
+                None => button.observe(|_: On<Activate>, mut yaw: ResMut<PaperDollYaw>| {
+                    yaw.0 = 0.0;
+                }),
+            };
         }
     });
 }
