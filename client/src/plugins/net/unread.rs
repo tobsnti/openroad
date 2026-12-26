@@ -33,8 +33,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x30FF, "EntityGuild"),
     (0x38F5, "GuildUpdate"),
     (0x3100, "EntityGuildRemove"),
-    (0xB0F1, "GuildDisbandAck"),
-    (0xB0F2, "GuildLeaveAck"),
     (0xB0F6, "GuildDonateAck"),
     (0xB0F8, "GuildJoinAck"),
     (0xB0F9, "GuildNoticeEditAck"),

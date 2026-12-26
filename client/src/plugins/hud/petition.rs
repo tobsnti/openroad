@@ -38,7 +38,9 @@
 //! number, so the wire would let it stand beside a petition, and the original
 //! has a box of its own for it; one question at a time is ours. One that a newer
 //! one replaces ends at the server without an answer. Whether to delete a letter
-//! (0x730A) is asked here too, as in the original [F OpenVSRO, e404152d5].
+//! (0x730A) is asked here too, as in the original [F OpenVSRO, e404152d5], and
+//! what the player wants of an NPC for guilds (`hud::npc_dialog::guild`). The
+//! original's boxes have a title, these have none.
 //!
 //! **Chrome and geometry** come from the user's own PK2, not from this file's
 //! judgement: `resinfo/ifmessagebox.txt` `Section = MsgBoxSimple` authors Yes
@@ -81,11 +83,13 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
     modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
 };
+use crate::plugins::hud::npc_dialog::guild::{name_question, question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::hud::unavailable::Unavailable;
 use crate::plugins::net::entities::{DisplayName, NetworkEntities};
+use crate::plugins::net::guild::GuildAction;
 use crate::plugins::options_game::toggle_on;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -106,6 +110,9 @@ const MESSAGE_LINE_H: f32 = 14.0;
 /// `GDR_SIMPLE_BTN_OK` `72,99,76,24` / `GDR_SIMPLE_BTN_CANCEL` `152,99,76,24`.
 const YES_RECT: (f32, f32, f32, f32) = (72.0, 99.0, 76.0, 24.0);
 const NO_RECT: (f32, f32, f32, f32) = (152.0, 99.0, 76.0, 24.0);
+/// How much wider the box is that asks whether to found a guild
+/// [F OpenVSRO, e404152d5].
+const FOUNDING_WIDER: f32 = 132.0;
 
 /// `UIIT_CTL_YES` / `UIIT_CTL_NO`, textuisystem L434/L435.
 const YES_LABEL: (&str, &str) = ("UIIT_CTL_YES", "Yes");
@@ -183,6 +190,20 @@ pub enum Question {
     Unfriend { char_id: u32, name: String },
     /// The player's own wish to delete the picked letter, before 0x730A goes out.
     DeleteLetter,
+    /// Whether the name for a new guild is right; a yes asks for the founding.
+    GuildName { npc: u32, name: String },
+    /// The player's own wish about a guild, before it goes out.
+    Guild(GuildAction),
+}
+
+impl Question {
+    /// How much wider than the others its box is.
+    fn wider(&self) -> f32 {
+        match self {
+            Question::Guild(GuildAction::Found { .. }) => FOUNDING_WIDER,
+            _ => 0.0,
+        }
+    }
 }
 
 /// The one open question. See the module doc for why exactly one.
@@ -385,14 +406,14 @@ pub fn sync_petition_dialog(
     for entity in open.iter() {
         commands.entity(entity).despawn();
     }
-    let Some(question) = pending.0.as_ref() else {
+    let Some(asked) = pending.0.as_ref() else {
         return;
     };
     let Some(camera) = cameras.iter().next() else {
         return;
     };
 
-    let lines = match question {
+    let lines = match asked {
         Question::Invite(petition) => match petition.petition {
             PETITION_EXCHANGE => vec![ui_strings.get_or(DEAL_ASK.0, DEAL_ASK.1).to_string()],
             PETITION_RESURRECTION => resurrection_body(&ui_strings),
@@ -417,7 +438,12 @@ pub fn sync_petition_dialog(
         Question::DeleteLetter => vec![ui_strings
             .get_or(DELETE_LETTER_ASK.0, DELETE_LETTER_ASK.1)
             .to_string()],
+        Question::GuildName { name, .. } => name_question(name, ui_strings),
+        Question::Guild(action) => question(action, ui_strings),
     };
+    let wider = asked.wider();
+    let width = PLATE.0 + wider;
+    let (bg_x, bg_y, bg_w, bg_h) = BG_RECT;
 
     let text_font = TextFont {
         font: fonts.nine.clone().into(),
@@ -449,11 +475,11 @@ pub fn sync_petition_dialog(
         ))
         .with_children(|scrim| {
             scrim
-                .spawn((modal_plate_node(PLATE.0, PLATE.1, hud_scale()),))
+                .spawn((modal_plate_node(width, PLATE.1, hud_scale()),))
                 .with_children(|plate| {
-                    spawn_modal_frame(plate, &asset_server, PLATE.0, PLATE.1, hud_scale());
+                    spawn_modal_frame(plate, &asset_server, width, PLATE.1, hud_scale());
                     plate.spawn(img(
-                        BG_RECT,
+                        (bg_x, bg_y, bg_w + wider, bg_h),
                         format!("{ART}ifcommon/bg_tile/com_bg_tile_b.ddj"),
                     ));
 
@@ -463,7 +489,7 @@ pub fn sync_petition_dialog(
                             text_font.clone(),
                             TextColor(Color::WHITE),
                             TextLayout::justify(Justify::Center),
-                            plate_node(message_rect(index)),
+                            plate_node(message_rect(index, wider)),
                             Pickable::IGNORE,
                         ));
                     }
@@ -473,11 +499,12 @@ pub fn sync_petition_dialog(
                         (NO_RECT, NO_LABEL, PetitionAnswer::Decline),
                     ] {
                         let is_accept = matches!(answer, PetitionAnswer::Accept);
+                        let (x, y, w, h) = rect;
                         let mut button = plate.spawn((
                             Button,
                             Hovered::default(),
                             answer,
-                            plate_node(rect),
+                            plate_node((x + wider / 2.0, y, w, h)),
                             ImageNode {
                                 image: asset_server.load(format!("{ART}ifcommon/com_button.ddj")),
                                 image_mode: NodeImageMode::Stretch,
@@ -514,12 +541,13 @@ pub fn sync_petition_dialog(
 }
 
 /// Line `index`'s rect: the authored 240-wide box, centred on the plate, one
-/// [`MESSAGE_LINE_H`] step per line (see the module's deviation note).
-fn message_rect(index: usize) -> (f32, f32, f32, f32) {
+/// [`MESSAGE_LINE_H`] step per line (see the module's deviation note). It is
+/// as much `wider` as the plate.
+fn message_rect(index: usize, wider: f32) -> (f32, f32, f32, f32) {
     (
         (PLATE.0 - MESSAGE_W) / 2.0,
         MESSAGE_Y + MESSAGE_LINE_H * index as f32,
-        MESSAGE_W,
+        MESSAGE_W + wider,
         MESSAGE_LINE_H,
     )
 }
@@ -536,6 +564,7 @@ fn on_petition_answer(
     out: NetOut,
     mut pending: ResMut<PendingPetition>,
     mut picked: ResMut<PickedLetter>,
+    mut guild: MessageWriter<GuildAction>,
 ) {
     let Ok(answer) = answers.get(activate.entity) else {
         return;
@@ -566,6 +595,16 @@ fn on_petition_answer(
                 if let Some(index) = picked.0.take() {
                     out.send(LetterDeleteRequest { index });
                 }
+            }
+        }
+        Question::GuildName { npc, name } => {
+            if yes {
+                pending.0 = Some(Question::Guild(GuildAction::Found { npc, name }));
+            }
+        }
+        Question::Guild(action) => {
+            if yes {
+                guild.write(action);
             }
         }
     }
@@ -710,13 +749,13 @@ mod test {
     /// buttons rather than into them.
     #[test]
     fn the_message_box_keeps_its_width_and_is_centred() {
-        let (x, y, w, h) = message_rect(0);
+        let (x, y, w, h) = message_rect(0, 0.0);
         assert_eq!((w, h), (MESSAGE_W, MESSAGE_LINE_H));
         assert_eq!(y, MESSAGE_Y);
         assert_eq!(x + w / 2.0, PLATE.0 / 2.0);
         assert_ne!(x, 0.0);
         // three lines is the party arm's maximum and still clears the buttons
-        let (_, last_y, _, last_h) = message_rect(2);
+        let (_, last_y, _, last_h) = message_rect(2, 0.0);
         assert!(last_y + last_h <= YES_RECT.1);
     }
 
@@ -967,6 +1006,7 @@ mod test {
         .add_message::<FriendQuestion>()
         .add_message::<FriendAddResponse>()
         .add_message::<Unavailable>()
+        .add_message::<GuildAction>()
         .add_systems(
             Update,
             (
@@ -1059,6 +1099,31 @@ mod test {
             assert_eq!(connection.queued(), sent);
             assert_eq!(app.world().resource::<PickedLetter>().0, picked);
         }
+    }
+
+    /// A guild is founded after two yeses, one for the name and one for the gold.
+    #[test]
+    fn a_guild_is_founded_after_two_yeses() {
+        let mut app = petition_app();
+        let named = Question::GuildName {
+            npc: 7,
+            name: "Dawn".into(),
+        };
+        app.insert_resource(PendingPetition(Some(named)));
+        app.update();
+        press(&mut app, PetitionAnswer::Accept);
+        let sent = |app: &mut App| -> Vec<GuildAction> {
+            let mut messages = app.world_mut().resource_mut::<Messages<GuildAction>>();
+            messages.drain().collect()
+        };
+        assert_eq!(sent(&mut app), []);
+        press(&mut app, PetitionAnswer::Accept);
+        let found = GuildAction::Found {
+            npc: 7,
+            name: "Dawn".into(),
+        };
+        assert_eq!(sent(&mut app), [found]);
+        assert_eq!(open_dialogs(&mut app), 0);
     }
 
     /// A trade called off while its petition still waits takes the box with

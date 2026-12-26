@@ -6,24 +6,27 @@
 //! and only then decodes ([`GuildData::parse`]). This module is the one place
 //! that does the accumulation, exactly like `net::party` does for 0x3065.
 //!
-//! Deliberately minimal: it keeps the decoded record and answers two questions
-//! about it (guild level, a member's permission bits). That is what the guild
-//! storage consumer needs to gate itself (#744); the guild *window* — roster,
-//! notice, log — is a separate piece of work (#25, #252) and nothing here
-//! anticipates it.
+//! What the player reads of the guild is told from here too, where the original
+//! tells it `[F OpenVSRO, e404152d5]`: a line, a notice over the world, or both.
 //!
 //! The 0x38F5 incremental update (`GuildUpdate`) is **not** applied yet, so
 //! what changes in the guild only lands on the next full push.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::guild::{
-    GuildCreatedData, GuildData, GuildDataBegin, GuildDataBody, GuildDataEnd, GuildInviteAck,
-    GuildKickAck, GuildKickRequest, GuildNoticeEditRequest, GuildPermissions,
+    GuildCreateRequest, GuildCreatedData, GuildData, GuildDataBegin, GuildDataBody, GuildDataEnd,
+    GuildDisbandAck, GuildDisbandRequest, GuildInviteAck, GuildKickAck, GuildKickRequest,
+    GuildLeaveAck, GuildLeaveRequest, GuildMember, GuildNoticeEditRequest, GuildPermissions,
 };
 use packets::agent::ingame::GuildInviteRequest;
 
 use crate::net::out::NetOut;
+use crate::plugins::error_text::{Refusal, Shown};
+use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
+use crate::plugins::hud::toast::{ShowToast, ToastKind};
+use crate::plugins::textdata::Tables;
 
 /// The local player's guild, as the server last pushed it.
 #[derive(Resource, Default, Debug)]
@@ -39,19 +42,59 @@ impl GuildRoster {
         self.data.as_ref().map(|d| d.level)
     }
 
-    /// The permission bits the server gave this member, matched by name.
+    /// The member of this name.
     ///
     /// Name-matched because the record carries no "this is you" marker: the
     /// roster's `member_id` is a guild-internal id, not the character id the
     /// client knows itself by. Matching is case-sensitive — SRO names are
     /// unique and the server echoes the same spelling in CHARACTER_DATA.
+    pub fn member(&self, name: &str) -> Option<&GuildMember> {
+        let members = &self.data.as_ref()?.members;
+        members.iter().find(|member| member.name == name)
+    }
+
+    /// The permission bits the server gave this member.
     pub fn permissions_for(&self, name: &str) -> Option<GuildPermissions> {
-        self.data
-            .as_ref()?
-            .members
-            .iter()
-            .find(|m| m.name == name)
-            .map(|m| m.permissions())
+        self.member(name).map(GuildMember::permissions)
+    }
+}
+
+/// A row of the player's `textuisystem.txt`: its key, and the English text for
+/// where no textdata is loaded.
+type Row = (&'static str, &'static str);
+
+const FOUNDED: Row = (
+    "UIIT_MSG_GUILD_CREATE_RESULT",
+    "[%s]guild has been created.",
+);
+const NOT_YET: Row = (
+    "UIIT_MSG_GUILD_SECESSION_PENALTY",
+    "Due to guild leave penalty, guild can be set after [%d]day [%d]hour [%d]minute later.",
+);
+
+/// Tells the player what happened in the guild. A client without a window has
+/// nowhere to, and logs it.
+#[derive(SystemParam)]
+pub struct GuildNews<'w> {
+    log: Option<ResMut<'w, SystemMessageLog>>,
+    toasts: Option<MessageWriter<'w, ShowToast>>,
+    tables: Option<Res<'w, Tables>>,
+}
+
+impl GuildNews<'_> {
+    fn tell(&mut self, shown: Shown, row: Row, values: &[&str]) {
+        let template = match &self.tables {
+            Some(tables) => tables.ui_strings.get_or(row.0, row.1),
+            None => row.1,
+        };
+        let text = format_template(template, values);
+        info!("guild: {text}");
+        if let (Shown::Notice | Shown::Both, Some(toasts)) = (shown, &mut self.toasts) {
+            toasts.write(ShowToast::new(ToastKind::Warning, text.clone()));
+        }
+        if let (Shown::Line | Shown::Both, Some(log)) = (shown, &mut self.log) {
+            log.tell(text);
+        }
     }
 }
 
@@ -112,17 +155,33 @@ pub fn on_guild_end(
 }
 
 /// 0xB0F0 — a guild the player just founded carries the same record inline,
-/// so there is no push to wait for.
+/// so there is no push to wait for. Who left a guild a short time ago is told
+/// how long to wait.
 pub fn on_guild_created(
     mut reader: MessageReader<GuildCreatedData>,
     mut roster: ResMut<GuildRoster>,
+    mut refusals: MessageWriter<Refusal>,
+    mut news: GuildNews,
 ) {
     for msg in reader.read() {
-        if let Some(data) = msg.data.clone() {
-            info!("guild: created '{}' (level {})", data.name, data.level);
-            roster.data = Some(data);
+        if let Some(data) = &msg.data {
+            news.tell(Shown::Both, FOUNDED, &[&data.name]);
+            roster.data = Some(data.clone());
+        } else if let Some(seconds) = msg.penalty_time {
+            let minutes = seconds / 60;
+            let wait = [minutes / 1440, minutes / 60 % 24, minutes % 60];
+            let wait = wait.map(|number| number.to_string());
+            news.tell(Shown::Line, NOT_YET, &[&wait[0], &wait[1], &wait[2]]);
+        } else if let Some(code) = msg.error_code {
+            refuse("found a guild", code, &mut refusals);
         }
     }
+}
+
+/// A refusal goes to the player by its code; the log keeps one that has no text.
+fn refuse(what: &str, code: u16, refusals: &mut MessageWriter<Refusal>) {
+    warn!("guild: could not {what} (error {code:#06x})");
+    refusals.write(Refusal::Guild(code));
 }
 
 // --- Commands (C->S) --------------------------------------------------------
@@ -130,17 +189,17 @@ pub fn on_guild_created(
 // Idea: the same seam `net::party` uses — the UI states an *intent* and this
 // module turns it into a packet, so a button never touches the connection and
 // the mapping stays testable without one.
-//
-// Only the two commands whose request body is fully sourced are here. Leave
-// (0x70F2), disband (0x70F1) and promote (0x70FA) each carry one `u32` whose
-// meaning the decompile does not give (`docs/net-guild-lifecycle.md` — the
-// builder shows a width and the window accessor `FUN_00778b70`, not a meaning),
-// so sending one would mean inventing its value. They stay out until a capture
-// resolves the slot.
 
-/// A guild command the UI wants sent.
+/// A guild command the UI wants sent. `npc` is the unique id of the NPC for
+/// guilds the player has selected.
 #[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub enum GuildAction {
+    /// 0x70F0.
+    Found { npc: u32, name: String },
+    /// 0x70F1 — the master's alone.
+    Disband { npc: u32 },
+    /// 0x70F2 — everybody else's.
+    Leave { npc: u32 },
     /// 0x70F3 — invite the selected player's spawn id into the guild.
     Invite(u32),
     /// 0x70F4 — expel a member, addressed **by name**: the only membership op
@@ -164,6 +223,16 @@ pub fn send_guild_actions(mut reader: MessageReader<GuildAction>, out: NetOut) {
 /// same shape `party::send_party_action` has.
 fn send_guild_action(out: &NetOut, action: &GuildAction) {
     match action {
+        GuildAction::Found { npc, name } => out.send(GuildCreateRequest {
+            npc_unique_id: *npc,
+            name: name.clone(),
+        }),
+        GuildAction::Disband { npc } => out.send(GuildDisbandRequest {
+            npc_unique_id: *npc,
+        }),
+        GuildAction::Leave { npc } => out.send(GuildLeaveRequest {
+            npc_unique_id: *npc,
+        }),
         GuildAction::Invite(unique_id) => out.send(GuildInviteRequest {
             unique_id: *unique_id,
         }),
@@ -177,28 +246,27 @@ fn send_guild_action(out: &NetOut, action: &GuildAction) {
     };
 }
 
-/// 0xB0F3 / 0xB0F4 — the answers to the two commands above.
-///
-/// Both success arms are inert in the original (the roster change arrives out of
-/// band via 0x3100/0x38F5), so there is nothing to apply; a refusal is logged
-/// with its raw code because the guild error table (`FUN_00778190` category
-/// 0x10) is not decoded — inventing wording for a code we cannot name would be
-/// worse than the number.
+/// 0xB0F1 to 0xB0F4 — the answers to the commands above. Only a refusal is
+/// news: what a success changes comes in 0x38F5 and 0x3100
+/// `[F OpenVSRO, e404152d5]`.
 pub fn on_guild_command_acks(
+    mut disbands: MessageReader<GuildDisbandAck>,
+    mut leaves: MessageReader<GuildLeaveAck>,
     mut invites: MessageReader<GuildInviteAck>,
     mut kicks: MessageReader<GuildKickAck>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
-    for ack in invites.read() {
-        match ack.error_code {
-            None => info!("guild: invite accepted by the server"),
-            Some(code) => warn!("guild: invite refused (error {code:#06x})"),
-        }
+    for code in disbands.read().filter_map(|ack| ack.error_code) {
+        refuse("disband", code, &mut refusals);
     }
-    for ack in kicks.read() {
-        match ack.error_code {
-            None => info!("guild: expel accepted by the server"),
-            Some(code) => warn!("guild: expel refused (error {code:#06x})"),
-        }
+    for code in leaves.read().filter_map(|ack| ack.error_code) {
+        refuse("leave", code, &mut refusals);
+    }
+    for code in invites.read().filter_map(|ack| ack.error_code) {
+        refuse("invite", code, &mut refusals);
+    }
+    for code in kicks.read().filter_map(|ack| ack.error_code) {
+        refuse("expel", code, &mut refusals);
     }
 }
 
@@ -222,7 +290,9 @@ impl Plugin for GuildPlugin {
                     on_guild_command_acks,
                 ),
             )
-            .add_message::<GuildAction>();
+            .add_message::<GuildAction>()
+            // The window's alone otherwise, and this plugin runs without one too.
+            .add_message::<Refusal>();
     }
 }
 
@@ -276,17 +346,35 @@ mod tests {
             .add_message::<GuildCreatedData>()
             // the ack consumer's inputs: in the real app these come from the
             // `packets!` registration, which a bare test App does not run
+            .add_message::<GuildDisbandAck>()
+            .add_message::<GuildLeaveAck>()
             .add_message::<GuildInviteAck>()
             .add_message::<GuildKickAck>();
         app
     }
 
     /// The intent-to-opcode mapping, pinned by the encoded bytes rather than by
-    /// the type name: invite is the 4-byte id form, expel is the name form.
+    /// the type name: invite is the 4-byte id form, expel is the name form, and
+    /// what is done at an NPC starts with the NPC's id.
     #[test]
-    fn the_two_commands_encode_as_their_sourced_bodies() {
+    fn the_commands_encode_as_their_sourced_bodies() {
         let sent =
             |action: GuildAction| sent_by(move |out: NetOut| send_guild_action(&out, &action));
+        assert_eq!(
+            sent(GuildAction::Found {
+                npc: 7,
+                name: "Dawn".into(),
+            }),
+            [(0x70F0, b"\x07\0\0\0\x04\0Dawn".to_vec())]
+        );
+        assert_eq!(
+            sent(GuildAction::Disband { npc: 7 }),
+            [(0x70F1, vec![7, 0, 0, 0])]
+        );
+        assert_eq!(
+            sent(GuildAction::Leave { npc: 7 }),
+            [(0x70F2, vec![7, 0, 0, 0])]
+        );
         assert_eq!(
             sent(GuildAction::Invite(0x2A)),
             [(0x70F3, vec![0x2A, 0x00, 0x00, 0x00])]

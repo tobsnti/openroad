@@ -35,6 +35,8 @@ const WALK_AWAY_DISTANCE: f32 = 80.0;
 /// The option of an NPC that has something to talk about
 /// [F OpenVSRO, e404152d5].
 pub const TALK: u8 = 2;
+/// The option of an NPC for guilds [F OpenVSRO, e404152d5].
+pub const GUILD: u8 = 0x0F;
 
 /// Which page of the dialog is showing.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,8 +56,8 @@ pub enum NpcDialogState {
     Open {
         npc: Entity,
         page: DialogPage,
-        /// Whether the NPC offers this character to [`TALK`].
-        talks: bool,
+        /// What the NPC offers this character: [`TALK`], [`GUILD`] and others.
+        offers: Vec<u8>,
     },
 }
 
@@ -65,6 +67,14 @@ impl NpcDialogState {
             NpcDialogState::Closed => None,
             NpcDialogState::Open { npc, .. } => Some(*npc),
         }
+    }
+
+    /// Whether what is showing depends on the player's guild.
+    pub fn shows_a_guild_line(&self) -> bool {
+        matches!(
+            self,
+            NpcDialogState::Open { page: DialogPage::Options, offers, .. } if offers.contains(&GUILD)
+        )
     }
 }
 
@@ -96,7 +106,7 @@ pub fn on_talk_started(mut started: MessageReader<TalkStarted>, mut state: ResMu
         *state = NpcDialogState::Open {
             npc: msg.npc,
             page: DialogPage::Options,
-            talks: false,
+            offers: Vec::new(),
         };
     }
 }
@@ -109,9 +119,9 @@ pub fn on_select_answer(
 ) {
     for answer in answers.read() {
         let mut open = state.clone();
-        if let NpcDialogState::Open { npc, talks, .. } = &mut open {
+        if let NpcDialogState::Open { npc, offers, .. } = &mut open {
             if ids.get(*npc).is_ok_and(|id| id.0 == answer.unique_id) {
-                *talks = answer.talk_options().contains(&TALK);
+                *offers = answer.talk_options().to_vec();
             }
         }
         state.set_if_neq(open);
@@ -262,10 +272,10 @@ mod test {
             });
             app.update();
             let state = app.world().resource::<NpcDialogState>();
-            let NpcDialogState::Open { talks, .. } = state else {
+            let NpcDialogState::Open { offers: read, .. } = state else {
                 panic!("the dialog closed");
             };
-            assert_eq!(*talks, offers, "{unique_id} offers {options:?}");
+            assert_eq!(read.contains(&TALK), offers, "{unique_id}: {options:?}");
         }
     }
 
