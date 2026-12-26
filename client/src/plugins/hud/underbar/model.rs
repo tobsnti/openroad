@@ -52,10 +52,9 @@ pub enum SlotAction {
 pub struct QuickSlots {
     /// Absolute slot index = page * 10 + column.
     pub slots: [Option<SlotAction>; (PAGES * SLOTS_PER_PAGE) as usize],
-    /// The special slot left of the bar. Not unknown: `UIIT_STT_MOUSE_RIGHT_BUTTON`
-    /// (textuisystem L916) reads "Mouse quickslot", i.e. this is the
-    /// right-mouse-button slot. Only click-to-cast is wired — binding it to RMB
-    /// needs a video check of the original's behaviour first (#281).
+    /// The special slot left of the bar, the mouse's own: `UIIT_STT_MOUSE_RIGHT_BUTTON`
+    /// (textuisystem L916) reads "Mouse quickslot". What uses it is in
+    /// `super::keys`.
     pub special: Option<SlotAction>,
     /// Visible page, 0-based.
     pub page: u8,
@@ -90,6 +89,19 @@ impl QuickSlots {
     /// The action in the given column of the visible page.
     pub fn visible(&self, column: u8) -> Option<SlotAction> {
         self.slots[(self.page * SLOTS_PER_PAGE + column) as usize]
+    }
+
+    /// Puts `action` on a slot, `None` being the mouse slot. What lies there moves to
+    /// the slot `action` was lifted `from`: the two change places, as in the original.
+    pub fn put(&mut self, slot: Option<u8>, action: SlotAction, from: Option<u8>) {
+        let slot = match slot {
+            Some(slot) => &mut self.slots[usize::from(slot)],
+            None => &mut self.special,
+        };
+        let other = slot.replace(action);
+        if let (Some(from), Some(_)) = (from, other) {
+            self.slots[usize::from(from)] = other;
+        }
     }
 
     /// Arm `index`, stamping the moment so the indicator can expire.
@@ -386,6 +398,35 @@ pub fn on_sp_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_slots_change_places() {
+        let skill = SlotAction::Skill { ref_id: 1 };
+        let [herb, pill] = [2, 3].map(|ref_id| SlotAction::Item { ref_id });
+        let mut bar = QuickSlots::default();
+        bar.slots[0] = Some(skill);
+        bar.slots[39] = Some(pill);
+
+        // the herb was lifted from slot 12, which is empty since
+        bar.put(Some(0), herb, Some(12));
+        assert_eq!((bar.slots[0], bar.slots[12]), (Some(herb), Some(skill)));
+
+        // back on its own slot
+        let lifted = bar.slots[39].take().unwrap();
+        bar.put(Some(39), lifted, Some(39));
+        assert_eq!(bar.slots[39], Some(pill));
+
+        // the mouse slot takes part
+        bar.special = Some(skill);
+        let lifted = bar.slots[39].take().unwrap();
+        bar.put(None, lifted, Some(39));
+        assert_eq!((bar.special, bar.slots[39]), (Some(pill), Some(skill)));
+
+        // nothing to change places with: it comes from the skill window
+        bar.put(Some(0), skill, None);
+        assert_eq!(bar.slots[0], Some(skill));
+        assert!(!bar.slots.contains(&Some(herb)));
+    }
 
     /// Nothing armed means nothing to age out — the ring is already hidden.
     #[test]

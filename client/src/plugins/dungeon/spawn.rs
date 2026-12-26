@@ -314,10 +314,13 @@ fn snap_probe_offsets(attempts: u32) -> Vec<Vec2> {
 
 /// Land the player on the nearest walkable floor around the arrival point.
 /// Runs while [`PendingArrivalSnap`] exists; the room nav meshes stream in
-/// async, so early frames legitimately find nothing.
+/// async, so early frames legitimately find nothing. It looks around the point
+/// only once every room is there: the server puts who arrives on a floor, and
+/// the floor of another room may come first.
 pub fn snap_arrival_to_floor(
     snap: Option<ResMut<PendingArrivalSnap>>,
     nav: crate::plugins::nav::NavMeshRaycast,
+    coming: Query<(), (With<DungeonBlock>, With<UnloadedResource>)>,
     mut player: Query<(&mut Transform, &mut NavLocation), With<Player>>,
     mut commands: Commands,
 ) {
@@ -325,7 +328,9 @@ pub fn snap_arrival_to_floor(
     let Ok((mut transform, mut nav_location)) = player.single_mut() else {
         return;
     };
-    snap.attempts += 1;
+    if coming.is_empty() {
+        snap.attempts += 1;
+    }
     for offset in snap_probe_offsets(snap.attempts) {
         let probe = snap.center + Vec3::new(offset.x, SNAP_PROBE_HEIGHT, offset.y);
         let ray = Ray3d::new(probe, Dir3::NEG_Y);

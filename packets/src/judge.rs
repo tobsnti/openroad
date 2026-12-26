@@ -11,11 +11,6 @@ use bytes::Bytes;
 
 use crate::{Packet, PacketError};
 
-/// Server→client acks whose `From<_> for Bytes` is `unreachable!`: the
-/// registry binds both directions per opcode, and building these is nothing a
-/// client does (`agent::alchemy`). Judged without re-encoding.
-const NO_ENCODER: &[u16] = &[0xB150, 0xB151];
-
 /// What our decoder made of one body.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Verdict {
@@ -33,8 +28,6 @@ pub enum Verdict {
     Differs,
     /// The decoder refused this body.
     Error,
-    /// Decoded, but the type cannot be encoded, so the round trip says nothing.
-    NoEncoder,
     /// No type is bound to this opcode.
     Unwired,
 }
@@ -42,7 +35,7 @@ pub enum Verdict {
 /// Decode `body` and judge it.
 pub fn judge(opcode: u16, body: &[u8]) -> Verdict {
     match Packet::deserialize(opcode, Bytes::copy_from_slice(body)) {
-        Ok(packet) => judge_decoded(opcode, packet, body),
+        Ok(packet) => judge_decoded(packet, body),
         Err(PacketError::UnknownOpcode(_)) => Verdict::Unwired,
         Err(_) => Verdict::Error,
     }
@@ -57,7 +50,7 @@ pub fn decode_exact(opcode: u16, body: &[u8]) -> Result<Packet, Verdict> {
         Err(PacketError::UnknownOpcode(_)) => return Err(Verdict::Unwired),
         Err(_) => return Err(Verdict::Error),
     };
-    match judge_decoded(opcode, packet.clone(), body) {
+    match judge_decoded(packet.clone(), body) {
         Verdict::Exact => Ok(packet),
         other => Err(other),
     }
@@ -78,10 +71,7 @@ where
 }
 
 /// Judge a body that already decoded into `packet`.
-pub fn judge_decoded(opcode: u16, packet: Packet, body: &[u8]) -> Verdict {
-    if NO_ENCODER.contains(&opcode) {
-        return Verdict::NoEncoder;
-    }
+pub fn judge_decoded(packet: Packet, body: &[u8]) -> Verdict {
     let (_, encoded) = packet.into_serialize();
     compare(&encoded, body)
 }

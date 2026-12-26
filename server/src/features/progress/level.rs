@@ -159,6 +159,7 @@ pub(crate) fn gain(
     }
     if points > 0 {
         gain_skill_points(world, uid, points, 0);
+        world.earned(uid, points);
     }
     if risen > 0 {
         values::tell(world, uid);

@@ -10,8 +10,7 @@
 //! vSRO server leaves it out in a quarter of its frames (1,543 of 6,180)
 //! [V capture, peer vSRO], and the client walks from where it is.
 //!
-//! Dungeons are refused: their coordinates are outside the region grid
-//! ([`crate::walk`]).
+//! In a dungeon it is the same, but a walk leads nowhere outside it.
 //!
 //! It also turns on the spot (0x7024), as its client reports.
 //!
@@ -22,13 +21,12 @@ use packets::agent::ingame::{
     EntitySpeedUpdate, MovementAngleRequest, MovementAngleResponse, BODY_STATE_BERSERK,
 };
 use packets::agent::prelude::{MovementRequest, MovementResponse};
-use packets::region::is_dungeon;
+use packets::region::{is_dungeon, sector};
 use packets::Packet;
 
 use super::motion::pace;
 use crate::boosts::Value;
 use crate::registrar::{Phases, Registrar};
-use crate::sight;
 use crate::store::Position;
 use crate::walk::{heading, in_region, in_world, short_of, span, Point, Walk, AT_A_WALL};
 use crate::world::{Reason, SessionId, World};
@@ -64,9 +62,6 @@ pub(crate) fn go(world: &mut World, uid: u32, request: MovementRequest) {
     let (here, walk) = (player.character.position.region, player.walk);
     match request {
         MovementRequest::ToLocation { region, x, y, z } => {
-            if is_dungeon(here) || is_dungeon(region) {
-                return;
-            }
             let goal = in_world(Position {
                 region,
                 x: x as f32,
@@ -74,7 +69,7 @@ pub(crate) fn go(world: &mut World, uid: u32, request: MovementRequest) {
                 z: z as f32,
                 heading: 0,
             });
-            let near = sight::within(here, 1).any(|near| near == in_region(goal).0);
+            let near = in_reach(here, in_region(goal).0);
             let goes_there = walk.is_some_and(|walk| span(walk.goal, goal) <= SAME_GOAL);
             if near && !goes_there {
                 let walk = way(world, uid, goal);
@@ -122,6 +117,16 @@ fn way(world: &World, uid: u32, goal: Point) -> Walk {
         speed: pace(world, uid),
         steps: 0,
     }
+}
+
+/// Whether a character in region `from` can set out for region `to`: for its own
+/// or one of the eight around it, but not into a dungeon or out of it.
+fn in_reach(from: u16, to: u16) -> bool {
+    if is_dungeon(from) || is_dungeon(to) {
+        return from == to;
+    }
+    let ((x, z), (to_x, to_z)) = (sector(from), sector(to));
+    x.abs_diff(to_x) <= 1 && z.abs_diff(to_z) <= 1
 }
 
 /// The character `uid`, or the mount under it, sets out on `walk`, and whoever

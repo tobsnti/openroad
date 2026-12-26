@@ -53,7 +53,7 @@ use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::{steps, Stage};
 use crate::values::weapon;
-use crate::walk::{distance, in_world, short_of, span, Point};
+use crate::walk::{apart, distance, in_world, short_of, span, Point};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -755,11 +755,6 @@ fn around(world: &World, uid: u32, target: Option<u32>, area: &Area, reach: f32)
         around.sort_by(|(_, a), (_, b)| far(a).total_cmp(&far(b)));
     }
     around.into_iter().map(|(other, _)| other).collect()
-}
-
-/// How far apart two points are, their heights counted.
-fn apart(a: Point, b: Point) -> f32 {
-    span(a, b).hypot(b.y - a.y)
 }
 
 /// Whether `area` takes in a body at `at` that measures `radius`, for a skill

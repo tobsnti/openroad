@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use crate::plugins::cursor::interactions::entity_select::HoveredEntity;
 use crate::plugins::cursor::{pointer_over_ui, Carried, GameCursorCamera};
 use crate::plugins::hud::death::player_is_dead;
+use crate::plugins::hud::stall::model::is_at_a_stall;
 use crate::plugins::nav::NavMeshRaycast;
 use crate::plugins::player::motion_lock::{player_mid_cast, HeldMoveOrder};
 use crate::plugins::player::{CastingWrappers, Player, PlayerMoveOrder};
@@ -37,10 +38,12 @@ impl Plugin for NavMeshDecalPlugin {
                 Update,
                 (
                     // Don't move when the click lands on a UI element (e.g. the
-                    // system window) or while the player is dead (#142 input lock).
+                    // system window), while the player is dead (#142 input lock)
+                    // or while it stands at a stall.
                     place_decal_on_click
                         .run_if(not(pointer_over_ui))
-                        .run_if(not(player_is_dead)),
+                        .run_if(not(player_is_dead))
+                        .run_if(not(is_at_a_stall)),
                     drape_decals,
                 )
                     .chain(),

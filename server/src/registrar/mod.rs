@@ -56,8 +56,10 @@ pub struct Registrar {
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
+    heals: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<Hook>,
+    earns: Vec<fn(&mut World, u32, u32)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
@@ -80,6 +82,7 @@ pub struct Registrar {
     records: Vec<Box<Record>>,
     hunters: Option<Together>,
     sharers: Option<Together>,
+    companions: Option<Together>,
     gainers: Option<Gainers>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
@@ -336,6 +339,12 @@ impl Registrar {
         self.hurts.push(hook);
     }
 
+    /// Calls `hook` with the unique ids of a character and of whom it healed,
+    /// maybe itself, by a skill that monsters mind, and the HP it gave.
+    pub fn on_heal(&mut self, hook: fn(&mut World, by: u32, healed: u32, hp: u32)) {
+        self.heals.push(hook);
+    }
+
     /// Calls `hook` with the unique ids of a character and of the monster that
     /// its last hit killed. The monster is still in the world, with whom it was
     /// hurt by, and who sees it was told that it died. No order is promised
@@ -349,6 +358,13 @@ impl Registrar {
     /// told that it died. No order is promised between the hooks.
     pub fn on_death(&mut self, hook: fn(&mut World, uid: u32)) {
         self.deaths.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that earned skill points
+    /// with its SP-EXP, and how many. It has them, and its client was told. Those
+    /// a quest gives as they are do not count.
+    pub fn on_earn(&mut self, hook: fn(&mut World, uid: u32, points: u32)) {
+        self.earns.push(hook);
     }
 
     /// What falls from a monster besides its loot: `drops` gives it for the
@@ -391,6 +407,14 @@ impl Registrar {
     pub fn hunters(&mut self, hunters: fn(&World, uid: u32) -> Option<Vec<u32>>) {
         let other = self.hunters.replace(hunters);
         assert!(other.is_none(), "two modules say who hunts together");
+    }
+
+    /// Who is in one party: `companions` gives the unique ids of the characters in
+    /// the game that are in that of the character `uid`, itself among them, or
+    /// `None` where it is in none. One module says so.
+    pub fn companions(&mut self, companions: fn(&World, uid: u32) -> Option<Vec<u32>>) {
+        let other = self.companions.replace(companions);
+        assert!(other.is_none(), "two modules say who is in a party");
     }
 
     /// Who shares what it picks up: `sharers` gives the unique ids of the
@@ -570,6 +594,14 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `by` healed `uid` by `hp`
+    /// ([`Registrar::on_heal`]).
+    pub(crate) fn healed(&mut self, by: u32, uid: u32, hp: u32) {
+        for hook in &self.registrar().heals {
+            hook(self, by, uid, hp);
+        }
+    }
+
     /// Tells the modules that the last hit of the character `killer` killed
     /// `monster` ([`Registrar::on_kill`]).
     pub(crate) fn killed(&mut self, killer: u32, monster: u32) {
@@ -593,6 +625,14 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `uid` earned `points` skill points
+    /// ([`Registrar::on_earn`]).
+    pub(crate) fn earned(&mut self, uid: u32, points: u32) {
+        for hook in &self.registrar().earns {
+            hook(self, uid, points);
+        }
+    }
+
     /// What the character `uid` can talk about with the NPC `npc`
     /// ([`Registrar::topics`]).
     pub(crate) fn topics(&self, uid: u32, npc: u32) -> Vec<Entry> {
@@ -605,6 +645,13 @@ impl World {
     /// `uid`, itself among them ([`Registrar::hunters`]).
     pub(crate) fn hunters(&self, uid: u32) -> Vec<u32> {
         let together = self.registrar().hunters.and_then(|of| of(self, uid));
+        together.unwrap_or_else(|| vec![uid])
+    }
+
+    /// The unique ids of the characters in the party of the character `uid`, itself
+    /// among them ([`Registrar::companions`]).
+    pub(crate) fn companions(&self, uid: u32) -> Vec<u32> {
+        let together = self.registrar().companions.and_then(|of| of(self, uid));
         together.unwrap_or_else(|| vec![uid])
     }
 

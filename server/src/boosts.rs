@@ -135,6 +135,14 @@ impl Boosts {
         matches!(key, "br" | "odar") || KEYS.iter().any(|(read, ..)| *read == key)
     }
 
+    /// It adds no more than `most` to the physical and the magical defense.
+    pub fn limit_defenses(&mut self, most: [f32; 2]) {
+        for (value, most) in [Value::PhyDefense, Value::MagDefense].into_iter().zip(most) {
+            let fixed = &mut self.fixed[value as usize];
+            *fixed = fixed.min(most);
+        }
+    }
+
     /// `base` with what is added to `value`: first what is fixed, and then the
     /// percents, added up, of all of that. Reckoned in double and rounded once
     /// [F OpenVSRO, e404152d5].

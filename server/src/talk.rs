@@ -201,6 +201,8 @@ pub(crate) const UNKNOWN: u16 = 0;
 /// The one with a text, "Cannot find target".
 pub(crate) const NO_NPC: u16 = 3;
 const TOO_FAR: u16 = 4;
+/// There is nothing between the character and the NPC.
+pub(crate) const NOT_TALKING: u16 = 0x1C0D;
 
 /// The NPC `npc`, if the character `uid` was shown it and stands near it.
 pub(crate) fn near(world: &World, uid: u32, npc: u32) -> Result<&Npc, u16> {
@@ -217,15 +219,21 @@ pub(crate) fn near(world: &World, uid: u32, npc: u32) -> Result<&Npc, u16> {
     Ok(npc)
 }
 
+/// The model of the NPC `npc`, if the character `uid` may use what the NPC
+/// offers as `option`, or the code of the refusal: it stands near it and has it
+/// selected, a talk is not needed [F OpenVSRO, e404152d5].
+pub(crate) fn counter(world: &World, uid: u32, npc: u32, option: u8) -> Result<u32, u16> {
+    let ref_id = near(world, uid, npc)?.ref_id;
+    let session = world.session_of(uid);
+    if session.and_then(|session| world.selected(session)) != Some(npc) {
+        return Err(NOT_TALKING);
+    }
+    let offers = options(world.refdata(), ref_id).contains(&option);
+    offers.then_some(ref_id).ok_or(NO_NPC)
+}
+
 /// The NPC the character `uid` talks to, about whatever.
 pub(crate) fn partner(world: &World, uid: u32) -> Option<u32> {
     let (npc, _) = world.state::<Visits>().0.get(&uid)?.talk?;
     Some(npc)
-}
-
-/// Whether the character `uid` talks to the NPC `npc`, about whatever, and the
-/// NPC offers `option`.
-pub(crate) fn talks_to(world: &World, uid: u32, npc: u32, option: u8) -> bool {
-    let offers = |n: &Npc| options(world.refdata(), n.ref_id).contains(&option);
-    partner(world, uid) == Some(npc) && world.npc(npc).is_some_and(offers)
 }

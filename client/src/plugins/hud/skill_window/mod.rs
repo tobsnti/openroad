@@ -17,7 +17,7 @@ impl Plugin for SkillWindowPlugin {
 
         app.init_resource::<model::SkillWindowState>()
             .init_resource::<withdrawal::SkillWithdrawalState>()
-            .init_resource::<model::SkillDrag>()
+            .init_resource::<model::SlotDrag>()
             .init_resource::<model::SkillTreeRace>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_skill_window)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_skill_window)
@@ -34,7 +34,7 @@ impl Plugin for SkillWindowPlugin {
                     ui::apply_skill_window_visibility,
                     ui::apply_practice_prompt,
                     ui::practice_prompt_keys,
-                    ui::cancel_skill_drag,
+                    ui::cancel_slot_drag,
                     ui::update_skill_tooltip,
                     ui::update_skill_scroll_thumb,
                     // before the refresh, so the frame the layout appears

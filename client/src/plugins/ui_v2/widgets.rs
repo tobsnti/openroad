@@ -147,19 +147,9 @@ pub fn password_input<M: Component + Default + Clone + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::app::TaskPoolPlugin;
-    use bevy::asset::AssetPlugin;
-    use bevy::clipboard::ClipboardPlugin;
-    use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
-    use bevy::input::{ButtonState, InputPlugin};
-    use bevy::input_focus::{FocusCause, InputDispatchPlugin, InputFocus};
-    use bevy::picking::events::{PointerRelease, PointerState};
-    use bevy::scene::{ScenePlugin, WorldSceneExt};
-    use bevy::text::{apply_text_edits, FontCx, LayoutCx};
-    use bevy::time::TimePlugin;
-    use bevy::ui::UiScale;
-    use bevy::ui_widgets::TextInputPlugin;
-    use bevy::window::{Ime, PrimaryWindow, Window};
+    use crate::plugins::hud::window_smoke::{type_text, typing_app};
+    use bevy::input_focus::{FocusCause, InputFocus};
+    use bevy::scene::WorldSceneExt;
 
     /// Bevy 0.20 split the text field in two: `EditableText` holds the buffer,
     /// `TextInput` marks the entity as a text input, and all eight keyboard,
@@ -170,41 +160,12 @@ mod tests {
     /// finds it.
     ///
     /// The gate is therefore a keystroke, not a component check: focus the
-    /// field this module builds, write one `KeyboardInput`, let
-    /// `apply_text_edits` run, read the buffer back. Measured red control:
-    /// with `TextInput` removed from `text_input()` the buffer stays `""`
-    /// where the test wants `"a"`.
-    ///
-    /// The plugin list is the minimum that makes bevy's own text-input
-    /// observers runnable headless — Bevy fails parameter validation rather
-    /// than skipping a system, so every `Res` and message they take has to be
-    /// here or the test panics instead of failing.
+    /// field this module builds, type, read the buffer back. Measured red
+    /// control: with `TextInput` removed from `text_input()` the buffer stays
+    /// `""` where the test wants `"a"`.
     #[test]
     fn a_keystroke_reaches_the_text_input_widget() {
-        let mut app = App::new();
-        app.add_plugins((
-            TaskPoolPlugin::default(),
-            TimePlugin,
-            AssetPlugin::default(),
-            ScenePlugin,
-            InputPlugin,
-            InputDispatchPlugin,
-            ClipboardPlugin,
-            TextInputPlugin,
-        ))
-        .add_message::<Ime>()
-        .add_message::<PointerRelease>()
-        .init_resource::<InputFocus>()
-        .init_resource::<PointerState>()
-        .init_resource::<UiScale>()
-        .init_resource::<FontCx>()
-        .init_resource::<LayoutCx>()
-        .add_systems(PostUpdate, apply_text_edits);
-
-        let window = app
-            .world_mut()
-            .spawn((Window::default(), PrimaryWindow))
-            .id();
+        let mut app = typing_app();
         let field = app
             .world_mut()
             .spawn_scene(text_input(Handle::default(), 0))
@@ -214,15 +175,7 @@ mod tests {
         app.world_mut()
             .resource_mut::<InputFocus>()
             .set(field, FocusCause::Navigated);
-        app.world_mut().write_message(KeyboardInput {
-            key_code: KeyCode::KeyA,
-            logical_key: Key::Character("a".into()),
-            state: ButtonState::Pressed,
-            text: Some("a".into()),
-            repeat: false,
-            window,
-        });
-        app.update();
+        type_text(&mut app, "a");
 
         let typed = app
             .world()

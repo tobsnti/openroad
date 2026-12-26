@@ -9,15 +9,22 @@
 //! capture-informed) and a [`TalkStarted`] message hands over to the dialog
 //! HUD (which opens immediately; the 0xB046 ack is logging-only). A manual
 //! ground click, selecting something else, or Esc cancels the approach.
+//!
+//! A click on a player with a stall is the same approach with another end: from
+//! [`STALL_REACH`] away it asks to enter (0x70B3), and the stall window opens
+//! with the answer (`hud/stall/net.rs`).
 
 use bevy::picking::mesh_picking::ray_cast::RayCastBackfaces;
 use bevy::prelude::*;
 
-use packets::agent::prelude::{CloseTalkRequest, SelectEntityRequest, TalkRequest};
+use packets::agent::prelude::{
+    CloseTalkRequest, SelectEntityRequest, StallTalkRequest, TalkRequest,
+};
 
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::{HitProxyVolume, SelectedEntity};
-use crate::plugins::net::entities::{GateVolumeNeeded, NetworkId};
+use crate::plugins::net::entities::{GateVolumeNeeded, NetworkId, RemoteEntity};
+use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::scenes::SceneState;
 
@@ -26,6 +33,10 @@ use crate::scenes::SceneState;
 const TALK_GAP_STOP: f32 = 24.0;
 /// Hysteresis so a marginally-out-of-range NPC doesn't retrigger walks.
 const TALK_GAP_SLACK: f32 = 4.0;
+/// How far from a stall's owner the original's client stops, and from how far
+/// the server lets a visitor in [F OpenVSRO, 3fd41c714].
+const STALL_GAP_STOP: f32 = 80.0;
+const STALL_REACH: f32 = 100.0;
 
 /// A dialog interaction kind. NOTE: playtests showed the spawn-record
 /// option-bit list is NOT a reliable source for these (city guards advertise
@@ -46,7 +57,8 @@ pub enum TalkOption {
     Teleport,
 }
 
-/// "Walk to this NPC and talk" — written by the selection click handler.
+/// "Walk to this NPC and talk", or to this player and into its stall — written
+/// by the selection click handler.
 #[derive(Message)]
 pub struct TalkOrder(pub Entity);
 
@@ -152,11 +164,11 @@ fn cancel_talk_on_deselect(selected: Res<SelectedEntity>, mut pending: ResMut<Pe
 }
 
 /// Steer toward the pending NPC; within range, send the talk request and hand
-/// over to the dialog HUD.
+/// over to the dialog HUD. At a stall, ask to enter instead.
 fn approach_talk_target(
     mut pending: ResMut<PendingTalk>,
     players: Query<&Transform, With<Player>>,
-    targets: Query<(&Transform, &NetworkId), Without<Player>>,
+    targets: Query<(&Transform, &NetworkId, &RemoteEntity, Has<StallOwner>), Without<Player>>,
     mut player_commands: ResMut<PlayerCommands>,
     out: NetOut,
     mut started: MessageWriter<TalkStarted>,
@@ -167,13 +179,21 @@ fn approach_talk_target(
     let Ok(player) = players.single() else {
         return;
     };
-    let Ok((target_tf, network_id)) = targets.get(npc) else {
+    let Ok((target_tf, network_id, kind, has_stall)) = targets.get(npc) else {
         // the NPC despawned/streamed out mid-approach
         pending.0 = None;
         return;
     };
+    let (gap, trigger) = if has_stall {
+        (STALL_GAP_STOP, STALL_REACH)
+    } else if matches!(kind, RemoteEntity::Player) {
+        // the stall closed mid-approach
+        pending.0 = None;
+        return;
+    } else {
+        (TALK_GAP_STOP, TALK_GAP_STOP + TALK_GAP_SLACK)
+    };
     let target_xz = target_tf.translation.xz();
-    let trigger = TALK_GAP_STOP + TALK_GAP_SLACK;
 
     if target_xz.distance(player.translation.xz()) > trigger {
         // mid-walk: leave a still-valid destination alone (NPCs don't move,
@@ -185,12 +205,18 @@ fn approach_talk_target(
         }
         let delta = target_xz - player.translation.xz();
         let distance = delta.length().max(f32::EPSILON);
-        let stop = target_xz - (delta / distance) * TALK_GAP_STOP;
+        let stop = target_xz - (delta / distance) * gap;
         player_commands.move_to(Vec3::new(stop.x, player.translation.y, stop.y));
         return;
     }
 
     pending.0 = None;
+    if has_stall {
+        let unique_id = network_id.0;
+        info!("stall: asking to enter the stall of {unique_id} (0x70B3)");
+        out.send(StallTalkRequest { unique_id });
+        return;
+    }
     if request_talk(&out, network_id.0, 1) {
         started.write(TalkStarted { npc });
     }
@@ -209,4 +235,56 @@ pub fn request_talk(out: &NetOut, unique_id: u32, talk_flag: u8) -> bool {
         unique_id,
         talk_flag,
     })
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+
+    /// The click on a player with a stall walks up to it and asks to enter once
+    /// it is near enough. A stall that closes on the way ends the approach.
+    #[test]
+    fn a_stall_is_entered_from_within_its_reach() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut app = App::new();
+        app.init_resource::<PendingTalk>()
+            .init_resource::<PlayerCommands>()
+            .add_message::<TalkStarted>()
+            .add_systems(Update, approach_talk_target);
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+        let player = app.world_mut().spawn((Player, Transform::default())).id();
+        let shop = StallOwner {
+            title: "Shop".into(),
+            decoration_id: 0,
+        };
+        let there = Transform::from_xyz(300.0, 0.0, 0.0);
+        let owner = (RemoteEntity::Player, NetworkId(7), there, shop);
+        let owner = app.world_mut().spawn(owner).id();
+        let sent = |app: &App| {
+            let connection = app.world().get::<SilkroadConnection>(agent);
+            connection.expect("connected").queued()
+        };
+
+        app.world_mut().resource_mut::<PendingTalk>().0 = Some(owner);
+        app.update();
+        assert_eq!(sent(&app), []);
+        let commands = app.world().resource::<PlayerCommands>();
+        assert_eq!(
+            commands.move_destination(),
+            Some(Vec3::new(220.0, 0.0, 0.0))
+        );
+
+        let mut at = app.world_mut().get_mut::<Transform>(player).unwrap();
+        at.translation.x = 201.0;
+        app.update();
+        assert_eq!(sent(&app), [(0x70B3, vec![7, 0, 0, 0])]);
+        assert_eq!(app.world().resource::<PendingTalk>().0, None);
+
+        app.world_mut().resource_mut::<PendingTalk>().0 = Some(owner);
+        app.world_mut().entity_mut(owner).remove::<StallOwner>();
+        app.update();
+        assert_eq!(sent(&app), []);
+        assert_eq!(app.world().resource::<PendingTalk>().0, None);
+    }
 }

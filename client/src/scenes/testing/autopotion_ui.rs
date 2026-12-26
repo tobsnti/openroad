@@ -1,14 +1,11 @@
-//! Idea: an offline preview of the auto-potion window with mock non-zero
-//! settings. Both in-tree 0x3013 captures carry all-zero auto-potion fields, so
-//! a live session shows an empty panel — this scene is the only way to see the
-//! sliders, the `%` readouts and the ticked checkboxes. Run with
-//! `SCENE=ui_testing`. The window's own Update systems already run in
-//! `SceneState::UiTesting`, so this only seeds `AutoPotionSettings`, spawns the
-//! window and opens it.
+//! Idea: an offline preview of the auto-potion window with mock settings, to see
+//! and use its controls without a server. Run with `SCENE=ui_testing`. The
+//! window's own Update systems already run in `SceneState::UiTesting`, so this
+//! only seeds `AutoPotionSettings`, spawns the window and opens it.
 
 use bevy::prelude::*;
 
-use crate::plugins::hud::autopotion::model::{AutoPotionSettings, AutoPotionState};
+use crate::plugins::hud::autopotion::model::{AutoPotion, AutoPotionSettings, AutoPotionState};
 use crate::plugins::hud::autopotion::ui::spawn_autopotion_window;
 use crate::scenes::SceneState;
 
@@ -23,19 +20,21 @@ impl Plugin for AutoPotionUiPreviewPlugin {
     }
 }
 
-/// Four distinct rows: HP high, MP lower, abnormal-status on, and a non-zero
-/// delay — so every readout, both slider thumbs and all four checkboxes show a
-/// different state. Ours; the wire values a real server sends are whatever the
-/// player last saved.
+/// No two rows alike: HP on from the first slot, MP off, the cure on from the
+/// last slot, and the player's own delay.
 fn seed_mock_settings(
     mut settings: ResMut<AutoPotionSettings>,
     mut state: ResMut<AutoPotionState>,
 ) {
+    let potion = |on, percent, slot| AutoPotion { on, percent, slot };
     *settings = AutoPotionSettings {
-        hp_percent: 70,
-        mp_percent: 35,
-        universal_percent: 50,
-        delay: 3,
+        potions: [
+            potion(true, 70, 0),
+            potion(false, 35, 11),
+            potion(true, 0, 39),
+        ],
+        own_delay: true,
+        delay: 15,
     };
     state.open = true;
 }

@@ -454,7 +454,7 @@ mod test {
         world.insert_resource(NpcDialogState::Open {
             npc,
             page: DialogPage::Options,
-            talks: true,
+            offers: Vec::new(),
         });
         world.insert_resource(QuestRewardState {
             quest: Some(5),
@@ -494,7 +494,7 @@ mod test {
             .insert_resource(NpcDialogState::Open {
                 npc,
                 page: DialogPage::Options,
-                talks: true,
+                offers: Vec::new(),
             });
         app.update();
         app.world_mut().resource_mut::<QuestRewardState>().quest = Some(5);

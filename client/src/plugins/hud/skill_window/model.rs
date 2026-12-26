@@ -112,16 +112,17 @@ pub struct SkillWindowState {
     pub scroll_y: f32,
 }
 
-/// A skill icon being carried (skilldata id). From the window it's a
-/// vanilla click-carry toward the underbar (survives stray releases;
-/// Escape/right-click cancels); lifted *from* an underbar slot it's a
-/// hold-drag — releasing outside a slot discards it (vanilla drag-out).
+/// What is being carried to an underbar slot. A skill from the window is a
+/// vanilla click-carry (survives stray releases; Escape/right-click
+/// cancels); lifted *from* an underbar slot it's a hold-drag — releasing
+/// outside a slot discards it (vanilla drag-out).
 /// Parallel to the inventory's `InventoryState.drag`, sharing the same
 /// `DragGhost` cursor icon.
 #[derive(Resource, Default)]
-pub struct SkillDrag {
-    pub skill: Option<u32>,
-    pub from_underbar: bool,
+pub struct SlotDrag {
+    pub action: Option<SlotAction>,
+    /// The slot of [`QuickSlots::slots`] it was lifted from.
+    pub from: Option<u8>,
 }
 
 /// The `KeySkill` shortcut toggles the window (unless the chat input is capturing

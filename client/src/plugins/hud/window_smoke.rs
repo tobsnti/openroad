@@ -16,6 +16,8 @@
 use bevy::camera::{NormalizedRenderTarget, RenderTarget};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::error::{BevyError, ErrorContext, FallbackErrorHandler, Severity};
+use bevy::ecs::observer::ObservedBy;
+use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::MouseButtonInput;
 use bevy::input::{ButtonState, InputPlugin};
 use bevy::input_focus::InputFocus;
@@ -27,6 +29,7 @@ use bevy::prelude::*;
 use bevy::scene::ScenePlugin;
 use bevy::state::app::StatesPlugin;
 use bevy::ui::{RelativeCursorPosition, UiGlobalTransform};
+use bevy::ui_widgets::{Activate, Button};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
@@ -146,6 +149,19 @@ pub(crate) fn layout_app(size: UVec2) -> (App, Entity) {
     (app, camera)
 }
 
+/// One frame with `key_code` going down or up, as the window reports it.
+pub(super) fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
+    app.world_mut().write_message(KeyboardInput {
+        key_code,
+        logical_key: Key::Unidentified(NativeKey::Unidentified),
+        state,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.update();
+}
+
 /// The HUD as the game runs it, one frame into `GameWorld`.
 pub(super) fn hud_app() -> App {
     let mut config = ClientConfig::from_file(
@@ -231,6 +247,107 @@ pub(super) fn hud_app() -> App {
     app
 }
 
+/// A click of the left button on `entity`, as picking reports it: a frame with
+/// the button down, then one with the click.
+pub(crate) fn click(app: &mut App, entity: Entity) {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::events::{Pointer, PointerClick, PointerPress};
+    use bevy::picking::pointer::Location;
+
+    let somewhere = Location {
+        target: NormalizedRenderTarget::None {
+            width: 1,
+            height: 1,
+        },
+        position: Vec2::ZERO,
+    };
+    let pointer = Pointer::new(PointerId::Mouse, somewhere);
+    let hit = HitData::new(entity, 0.0, None, None);
+    app.world_mut().trigger(PointerPress {
+        entity,
+        pointer: pointer.clone(),
+        button: PointerButton::Primary,
+        hit: hit.clone(),
+        count: 1,
+    });
+    app.update();
+    app.world_mut().trigger(PointerClick {
+        entity,
+        pointer,
+        button: PointerButton::Primary,
+        hit,
+        duration: std::time::Duration::ZERO,
+        count: 1,
+    });
+    app.update();
+}
+
+/// An app that runs bevy's text fields: what [`type_text`] types goes into the one
+/// with the focus.
+///
+/// The plugin list is the minimum that makes bevy's own text-input observers
+/// runnable headless: Bevy fails parameter validation rather than skipping a
+/// system, so every `Res` and message they take has to be here.
+pub(crate) fn typing_app() -> App {
+    use bevy::app::TaskPoolPlugin;
+    use bevy::clipboard::ClipboardPlugin;
+    use bevy::input_focus::InputDispatchPlugin;
+    use bevy::picking::events::{PointerRelease, PointerState};
+    use bevy::text::{apply_text_edits, FontCx, LayoutCx};
+    use bevy::time::TimePlugin;
+    use bevy::ui::UiScale;
+    use bevy::ui_widgets::TextInputPlugin;
+    use bevy::window::Ime;
+
+    let mut app = App::new();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        TimePlugin,
+        AssetPlugin::default(),
+        ScenePlugin,
+        InputPlugin,
+        InputDispatchPlugin,
+        ClipboardPlugin,
+        TextInputPlugin,
+    ))
+    .add_message::<Ime>()
+    .add_message::<PointerRelease>()
+    .init_resource::<InputFocus>()
+    .init_resource::<PointerState>()
+    .init_resource::<UiScale>()
+    .init_resource::<FontCx>()
+    .init_resource::<LayoutCx>()
+    .add_systems(PostUpdate, apply_text_edits);
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    app
+}
+
+/// `text` typed on the keyboard, a key a frame.
+pub(crate) fn type_text(app: &mut App, text: &str) {
+    use bevy::input::keyboard::NativeKeyCode;
+
+    for typed in text.chars().map(String::from) {
+        let (key_code, logical_key) = match typed.as_str() {
+            "\n" => (KeyCode::Enter, Key::Enter),
+            typed => (
+                KeyCode::Unidentified(NativeKeyCode::Unidentified),
+                Key::Character(typed.into()),
+            ),
+        };
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key: logical_key.clone(),
+                state,
+                text: Some(typed.as_str().into()),
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        app.update();
+    }
+}
+
 /// UI roots that are laid out, what a player sees as open surfaces: the name and
 /// the layer of each.
 fn shown_roots(app: &mut App) -> Vec<(String, i32)> {
@@ -258,9 +375,40 @@ const STANDING: [&str; 5] = [
     "Underbar",
 ];
 
+/// What waits for a press and never gets it, since only a [`Button`] reports one:
+/// the window it is in, and its picture.
+fn deaf(app: &mut App) -> Vec<(String, String)> {
+    let mut waiting = app
+        .world_mut()
+        .query_filtered::<(Entity, &ObservedBy), Without<Button>>();
+    let world = app.world();
+    let press = world.event_key::<Activate>();
+    let waits = |observer: &Entity| {
+        let observer = world.get::<Observer>(*observer);
+        let watched = observer.map_or(&[][..], |observer| observer.descriptor().event_keys());
+        press.is_some_and(|press| watched.contains(&press))
+    };
+    let deaf = waiting.iter(world);
+    let deaf = deaf.filter(|(_, observers)| observers.get().iter().any(waits));
+    deaf.map(|(entity, _)| {
+        let ways_up = std::iter::successors(Some(entity), |at| {
+            world.get::<ChildOf>(*at).map(ChildOf::parent)
+        });
+        let window = ways_up.last().and_then(|root| world.get::<Name>(root));
+        let picture = world.get::<ImageNode>(entity);
+        let picture = picture.and_then(|picture| picture.image.path());
+        (
+            window.map(Name::to_string).unwrap_or_default(),
+            picture.map(ToString::to_string).unwrap_or_default(),
+        )
+    })
+    .collect()
+}
+
 /// Open a window, give it three frames, close it, give it one more. It must
 /// show something while open, or the test opened nothing. All it shows must lie
-/// over what stands on the screen all the time, or that takes its clicks.
+/// over what stands on the screen all the time, or that takes its clicks. And
+/// whatever waits for a press in it must be a button.
 fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
     let mut app = hud_app();
     app.update();
@@ -284,6 +432,8 @@ fn open_and_close(window: &str, set_open: impl Fn(&mut World, bool)) {
             );
         }
     }
+    let deaf = deaf(&mut app);
+    assert!(deaf.is_empty(), "`{window}` has no buttons there: {deaf:?}");
     set_open(app.world_mut(), false);
     app.update();
 }
@@ -326,6 +476,19 @@ open_flag! {
     skill_window: super::skill_window::model::SkillWindowState,
     stall: super::stall::model::StallState,
     stall_network: super::stall_network::StallNetworkState,
+}
+
+/// One's own stall has buttons that a visitor's does not.
+#[test]
+fn own_stall() {
+    open_and_close("own_stall", |world, open| {
+        *world.resource_mut::<StallState>() = StallState {
+            open,
+            owner: true,
+            trading: StallTradingState::Modifying,
+            ..default()
+        };
+    });
 }
 
 /// The death box, through the calls the death packets make.

@@ -1,67 +1,164 @@
-//! Auto-potion window state + the server's persisted threshold settings.
+//! The automatic potions: what the player set, and whether their window is open.
 //!
-//! Idea: CHARACTER_DATA 0x3013's tail already carries this account's
-//! auto-potion configuration — `auto_hp: u16`, `auto_mp: u16`,
-//! `auto_universal: u16`, `auto_potion_delay: u8`
-//! (`packets/src/agent/character_data.rs:481-484`) — and nothing read it, so a
-//! returning player's thresholds were parsed and dropped every login
-//! (`docs/re/ui/autopotion-window.md` §6: a dead wire, not a data-blocked
-//! stub). [`AutoPotionSettings`] is that wire state, seeded once per join the
-//! same way `underbar::model` seeds the quickslots, and logged on arrival so a
-//! live capture surfaces real values (both in-tree captures are all zeros).
-//!
-//! The window renders it **read-only**: the C→S "set auto potion" opcode is
-//! UNKNOWN — it appears in no doc and there are zero outbound samples — so
-//! there is nothing an edit could be sent to.
+//! Idea: each of the three drinks from a quickslot, HP and MP at a share of the
+//! maximum, the cure at any ailment. The settings live on the server. The record
+//! (0x3013) brings them at every entry, and what the player confirms in the
+//! window goes back in the same words (0x7158). What the bits mean, and what
+//! stands without any, is [F OpenVSRO, e404152d5].
+
+use std::time::Duration;
 
 use bevy::prelude::*;
 
-use packets::agent::character_data::PlayerExtras;
+use packets::agent::character_data::{ClientSettingsSave, PlayerExtras};
 
 use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::hud::underbar::model::{PAGES, SLOTS_PER_PAGE};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_AUTO_POTION;
 use crate::plugins::settings::options::GameOptions;
 
-/// The thresholds are percentages of the HP/MP gauge:
-/// `UIIT_STT_MACROPOTION_CONTENTS` reads "Set the % of the HP/MP gage to the
-/// preferred value, then auto potion recovery will be in use." The 14px
-/// one-glyph unit static (`GDR_AUTOPOTION_SLOT_DATA_UNIT_STA`) and the empty
-/// MIN/CENTER/MAX labels around the slider corroborate a 0..=100 range with a
-/// midpoint mark. The wire type is a `u16`, which does not bound it — values
-/// above 100 are UNKNOWN and only clamped for display.
-pub const MAX_PERCENT: u8 = 100;
+/// The slots a potion can come from, all pages of the bar.
+const SLOTS: u8 = PAGES * SLOTS_PER_PAGE;
+
+/// The delay in 100 ms that holds without one of the player's own.
+const DELAY: u8 = 5;
+
+/// The least and the most the player's own can be.
+pub const OWN_DELAY: (u8, u8) = (5, 95);
+
+/// The words of a player who has set nothing: all three off, HP and MP at half
+/// from the first two slots, the cure from the third, one second as the player's
+/// own delay.
+const UNSET: ([u16; 3], u8) = ([0x3211, 0x3212, 0x0013], 0x8A);
+
+/// What is drunk by itself, in the order of the window and of the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Potion {
+    Hp,
+    Mp,
+    /// Against ailments; "Abnormal status" in the window.
+    Cure,
+}
+
+/// The setting of one [`Potion`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AutoPotion {
+    pub on: bool,
+    /// Drunk at this share of the maximum or below it. Not used by the cure.
+    pub percent: u8,
+    /// The slot it comes from, an index into
+    /// [`QuickSlots::slots`](crate::plugins::hud::underbar::model::QuickSlots).
+    pub slot: u8,
+}
+
+impl AutoPotion {
+    /// A slot there is not is the last one, as in the original.
+    fn from_word(word: u16) -> AutoPotion {
+        let [place, percent] = word.to_le_bytes();
+        let nth = (place >> 4) * SLOTS_PER_PAGE + (place & 0x0F);
+        let slot = nth.checked_sub(SLOTS_PER_PAGE + 1);
+        AutoPotion {
+            on: percent & 0x80 != 0,
+            percent: (percent & 0x7F).min(100),
+            slot: slot.filter(|slot| *slot < SLOTS).unwrap_or(SLOTS - 1),
+        }
+    }
+
+    fn word(self) -> u16 {
+        let (page, column) = (self.slot / SLOTS_PER_PAGE, self.slot % SLOTS_PER_PAGE);
+        let place = ((page + 1) << 4) | (column + 1);
+        u16::from_le_bytes([place, (u8::from(self.on) << 7) | self.percent])
+    }
+
+    /// The same slot of the next page, after the last page of the first.
+    pub fn turn_page(&mut self) {
+        self.slot = (self.slot + SLOTS_PER_PAGE) % SLOTS;
+    }
+
+    /// The next slot of the same page, after the last the first.
+    pub fn turn_slot(&mut self) {
+        let (page, column) = (self.slot / SLOTS_PER_PAGE, self.slot % SLOTS_PER_PAGE);
+        self.slot = page * SLOTS_PER_PAGE + (column + 1) % SLOTS_PER_PAGE;
+    }
+}
+
+/// The settings that hold, as the server has them.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AutoPotionSettings {
+    /// By [`Potion`].
+    pub potions: [AutoPotion; 3],
+    /// Whether [`delay`](Self::delay) holds.
+    pub own_delay: bool,
+    /// The time between two potions of the same kind, in 100 ms.
+    pub delay: u8,
+}
+
+impl Default for AutoPotionSettings {
+    fn default() -> Self {
+        let (words, delay) = UNSET;
+        Self::from_words(words, delay)
+    }
+}
+
+impl AutoPotionSettings {
+    pub fn from_extras(extras: &PlayerExtras) -> Self {
+        let mut words = [extras.auto_hp, extras.auto_mp, extras.auto_universal];
+        let mut delay = extras.auto_potion_delay;
+        if delay == 0 {
+            (words, delay) = UNSET;
+        }
+        let [hp_slot, _] = words[0].to_le_bytes();
+        if hp_slot == 0 {
+            words[0] = UNSET.0[0];
+        }
+        Self::from_words(words, delay)
+    }
+
+    fn from_words(words: [u16; 3], delay: u8) -> Self {
+        Self {
+            potions: words.map(AutoPotion::from_word),
+            own_delay: delay & 0x80 != 0,
+            delay: (delay & 0x7F).clamp(OWN_DELAY.0, OWN_DELAY.1),
+        }
+    }
+
+    pub fn save(self) -> ClientSettingsSave {
+        let [hp, mp, universal] = self.potions.map(AutoPotion::word);
+        ClientSettingsSave::AutoPotion {
+            hp,
+            mp,
+            universal,
+            delay: (u8::from(self.own_delay) << 7) | self.delay,
+        }
+    }
+
+    /// How long after a potion the next of the same kind is due.
+    pub fn interval(&self) -> Duration {
+        let tenths = if self.own_delay { self.delay } else { DELAY };
+        Duration::from_millis(100 * u64::from(tenths))
+    }
+}
+
+/// What the open window shows. It becomes the [`AutoPotionSettings`] when the
+/// player confirms it, and is gone when the window closes otherwise.
+#[derive(Resource, Default)]
+pub struct AutoPotionDraft(pub AutoPotionSettings);
 
 /// Open/closed state of the auto-potion window.
 ///
 /// Opened by the `KeyAutoPotion` shortcut ([`toggle_autopotion_window`]), by
 /// vanilla's own opener — the under-bar MENU popup's "Auto Potion (T)" row
-/// (`underbar/menu_popup.rs`) — by the shell's close button, and by the offline
-/// preview scene. The shortcut is a second entry point to the same state, not a
-/// replacement for the menu row.
+/// (`underbar/menu_popup.rs`) — and by the offline preview scene. The shortcut is
+/// a second entry point to the same state, not a replacement for the menu row.
 #[derive(Resource, Default)]
 pub struct AutoPotionState {
     pub open: bool,
 }
 
 /// Toggle with the `KeyAutoPotion` shortcut (unless the chat input is capturing
-/// keys).
-///
-/// **Vanilla's default for this action is known and is `T`** —
-/// `Media/server_dep/silkroad/textdata/textuisystem.txt:2271` (UTF-16LE) reads
-/// `UIIT_STT_TOGGLE_AUTOPOTION … Auto Potion (T)`, one of fourteen defaults
-/// spelled out in `:2250-2274`; the neighbouring `_CONTENTS_MENU_*` family
-/// carries the same labels with `%s` at the key position, which is what makes
-/// the parenthesised letter the binding rather than decoration.
-///
-/// It is deliberately **not** set here anyway. Filling in the documented
-/// defaults is #657's job and covers 28 of the 32 actions at once, including
-/// the four this tree already binds; doing one of them early in a window PR
-/// would land a keymap change under a HUD ticket and pre-empt that review.
-/// Until then the action resolves through `GameOptions::key_for` and is bound
-/// in the options window's Key Map tab, exactly like `KeyAlchemy` (3027) and
-/// `KeyCOSInfo` (3016).
+/// keys). The key is the player's, from the options window's Key Map tab.
 pub fn toggle_autopotion_window(
     keys: Res<ButtonInput<KeyCode>>,
     chat: Res<ChatState>,
@@ -76,101 +173,12 @@ pub fn toggle_autopotion_window(
     }
 }
 
-/// The four vanilla rows of the panel, in layout order. Only HP and MP carry a
-/// slider; the abnormal-status row is a checkbox plus two source pickers and
-/// the delay row is a spin control.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AutoPotionRow {
-    Hp,
-    Mp,
-    /// `auto_universal` — the "Abnormal status" row (universal pills).
-    Universal,
-    /// `auto_potion_delay` — the potion-use delay. Its **unit is UNKNOWN**
-    /// (the row has no unit static), so the raw number is displayed.
-    Delay,
-}
-
-/// The server's auto-potion configuration, as last received in 0x3013.
-///
-/// Percentages are clamped into `0..=MAX_PERCENT`; `delay` is the raw wire
-/// value. A row's checkbox is its on/off switch, so `0` reads as "off".
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AutoPotionSettings {
-    pub hp_percent: u8,
-    pub mp_percent: u8,
-    pub universal_percent: u8,
-    pub delay: u8,
-}
-
-impl AutoPotionSettings {
-    /// Map the 0x3013 tail onto the panel's rows.
-    ///
-    /// The two combo boxes per row pick the potion *source* (Belt / Quick slot)
-    /// rather than what to cure, and the wire carries only one number per row —
-    /// so the source selection is not on the wire at all and stays UNKNOWN.
-    pub fn from_extras(extras: &PlayerExtras) -> Self {
-        Self {
-            hp_percent: clamp_percent(extras.auto_hp),
-            mp_percent: clamp_percent(extras.auto_mp),
-            universal_percent: clamp_percent(extras.auto_universal),
-            delay: extras.auto_potion_delay,
-        }
-    }
-
-    /// The number a row displays.
-    pub fn value(&self, row: AutoPotionRow) -> u8 {
-        match row {
-            AutoPotionRow::Hp => self.hp_percent,
-            AutoPotionRow::Mp => self.mp_percent,
-            AutoPotionRow::Universal => self.universal_percent,
-            AutoPotionRow::Delay => self.delay,
-        }
-    }
-
-    /// Whether a row's checkbox is ticked. The per-row checkbox is the on/off
-    /// switch and the server sends `0` for a disabled row, so zero is off.
-    pub fn row_enabled(&self, row: AutoPotionRow) -> bool {
-        self.value(row) != 0
-    }
-}
-
-/// Clamp a wire threshold into the documented percentage range.
-fn clamp_percent(raw: u16) -> u8 {
-    raw.min(MAX_PERCENT as u16) as u8
-}
-
-/// Whether any percentage row arrived above the documented range.
-fn any_percent_out_of_range(extras: &PlayerExtras) -> bool {
-    [extras.auto_hp, extras.auto_mp, extras.auto_universal]
-        .iter()
-        .any(|raw| *raw > MAX_PERCENT as u16)
-}
-
-/// Seed the settings from the 0x3013 character data — the only source there is,
-/// since the settings live on the server and the client cannot write them back.
-/// Runs on a fresh `CharacterInfo` (a (re)join replaces the whole record), and
-/// logs the raw tail so a live capture can confirm the percentage reading.
+/// Takes the settings out of a fresh record (0x3013).
 pub fn seed_autopotion_from_character_info(
     fresh: Query<&CharacterInfo, (With<Player>, Added<CharacterInfo>)>,
     mut settings: ResMut<AutoPotionSettings>,
 ) {
-    for info in fresh.iter() {
-        let Some(extras) = info.extras.as_ref() else {
-            continue;
-        };
-        info!(
-            "autopotion: server settings (raw) hp {} mp {} universal {} delay {}",
-            extras.auto_hp, extras.auto_mp, extras.auto_universal, extras.auto_potion_delay
-        );
-        // One warning per join, not per frame: this system only sees a fresh
-        // record.
-        if any_percent_out_of_range(extras) {
-            warn!(
-                "autopotion: threshold above {}% on the wire (hp {} mp {} universal {}) — the \
-                 reading of such values is UNKNOWN, clamping for display",
-                MAX_PERCENT, extras.auto_hp, extras.auto_mp, extras.auto_universal
-            );
-        }
+    for extras in fresh.iter().filter_map(|info| info.extras.as_ref()) {
         *settings = AutoPotionSettings::from_extras(extras);
     }
 }
@@ -181,67 +189,70 @@ mod test {
 
     use crate::plugins::settings::keymap::action;
 
-    /// A `PlayerExtras` carrying just the four auto-potion fields; every other
-    /// field is irrelevant here (see `packets/src/agent/character_data.rs:468`).
-    fn extras(hp: u16, mp: u16, universal: u16, delay: u8) -> PlayerExtras {
-        PlayerExtras {
+    fn left(hp: u16, mp: u16, universal: u16, delay: u8) -> AutoPotionSettings {
+        AutoPotionSettings::from_extras(&PlayerExtras {
             auto_hp: hp,
             auto_mp: mp,
             auto_universal: universal,
             auto_potion_delay: delay,
             ..default()
+        })
+    }
+
+    fn potion(on: bool, percent: u8, slot: u8) -> AutoPotion {
+        AutoPotion { on, percent, slot }
+    }
+
+    /// The one captured frame of the original client: the HP on, at half from the
+    /// first slot. The others were never set, and it took no slot for the last.
+    #[test]
+    fn the_settings_are_the_words_of_the_original() {
+        let settings = left(0xB211, 0x014A, 0x004A, 5);
+        let others = [potion(false, 1, 39), potion(false, 0, 39)];
+        assert_eq!(
+            settings.potions,
+            [potion(true, 50, 0), others[0], others[1]]
+        );
+        assert_eq!(settings.interval(), Duration::from_millis(500));
+        let sent = ClientSettingsSave::AutoPotion {
+            hp: 0xB211,
+            mp: 0x014A,
+            universal: 0x004A,
+            delay: 5,
+        };
+        assert_eq!(settings.save(), sent);
+    }
+
+    /// Page and slot count from 1, and the tenth slot is a ten.
+    #[test]
+    fn every_slot_has_its_byte() {
+        for (slot, place) in [(0, 0x11), (9, 0x1A), (10, 0x21), (39, 0x4A)] {
+            let from_there = potion(true, 50, slot);
+            assert_eq!(from_there.word(), 0xB200 | place);
+            assert_eq!(AutoPotion::from_word(0xB200 | place), from_there);
+        }
+        for none in [0x00, 0x51] {
+            assert_eq!(AutoPotion::from_word(none).slot, 39);
         }
     }
 
-    /// The four wire fields map one-to-one onto the four panel rows:
-    /// `auto_hp`/`auto_mp` onto the two `CIFAutoPotionSlot` sliders,
-    /// `auto_universal` onto the abnormal-status row and `auto_potion_delay`
-    /// onto the delay spin (`ifautopotion.txt` sections `AbnormalSlot` /
-    /// `PotionDelaySlot`).
+    /// No delay means no settings, and no slot for the HP no setting for the HP.
     #[test]
-    fn wire_fields_map_onto_the_four_rows() {
-        let settings = AutoPotionSettings::from_extras(&extras(60, 45, 30, 4));
-        assert_eq!(settings.value(AutoPotionRow::Hp), 60);
-        assert_eq!(settings.value(AutoPotionRow::Mp), 45);
-        assert_eq!(settings.value(AutoPotionRow::Universal), 30);
-        assert_eq!(settings.value(AutoPotionRow::Delay), 4);
+    fn what_was_never_set_stands_as_in_the_original() {
+        let unset = left(0, 0, 0, 0);
+        let (hp, mp) = (potion(false, 50, 0), potion(false, 50, 1));
+        assert_eq!(unset.potions, [hp, mp, potion(false, 0, 2)]);
+        assert_eq!(unset.interval(), Duration::from_secs(1));
+        assert_eq!(left(0x9E00, 0xB212, 0x8013, 5).potions[0], hp);
     }
 
-    /// `UIIT_STT_MACROPOTION_CONTENTS` bounds the thresholds at 100%, the wire
-    /// type does not — so out-of-range values are clamped rather than trusted.
-    /// The delay is NOT a percentage (no unit static on that row), so it passes
-    /// through unclamped.
     #[test]
-    fn percentages_clamp_at_a_hundred_but_the_delay_does_not() {
-        let settings = AutoPotionSettings::from_extras(&extras(255, 1000, 101, 200));
-        assert_eq!(settings.hp_percent, MAX_PERCENT);
-        assert_eq!(settings.mp_percent, MAX_PERCENT);
-        assert_eq!(settings.universal_percent, MAX_PERCENT);
-        assert_eq!(settings.delay, 200);
-        assert!(any_percent_out_of_range(&extras(255, 0, 0, 0)));
-        assert!(!any_percent_out_of_range(&extras(100, 100, 100, 255)));
-    }
-
-    /// The per-row checkbox is the on/off switch
-    /// (`UIIT_STT_MACROPOTION_CONTENTS`: "To not use auto recovery for a
-    /// certain category, remove the check from the check box"), so a zero
-    /// threshold reads as a disabled row — which is what both in-tree captures
-    /// contain.
-    #[test]
-    fn zero_reads_as_a_disabled_row() {
-        let off = AutoPotionSettings::from_extras(&extras(0, 0, 0, 0));
-        assert_eq!(off, AutoPotionSettings::default());
-        for row in [
-            AutoPotionRow::Hp,
-            AutoPotionRow::Mp,
-            AutoPotionRow::Universal,
-            AutoPotionRow::Delay,
-        ] {
-            assert!(!off.row_enabled(row), "{row:?} should read as off");
-        }
-        let on = AutoPotionSettings::from_extras(&extras(1, 0, 0, 0));
-        assert!(on.row_enabled(AutoPotionRow::Hp));
-        assert!(!on.row_enabled(AutoPotionRow::Mp));
+    fn the_lists_go_round() {
+        let mut last = potion(true, 50, 39);
+        last.turn_page();
+        assert_eq!(last.slot, 9);
+        last.turn_slot();
+        assert_eq!(last.slot, 0);
     }
 
     /// The window was built, registered and unreachable: `open` was set only by

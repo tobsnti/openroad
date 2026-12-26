@@ -6,52 +6,80 @@
 //! and only then decodes ([`GuildData::parse`]). This module is the one place
 //! that does the accumulation, exactly like `net::party` does for 0x3065.
 //!
-//! Deliberately minimal: it keeps the decoded record and answers two questions
-//! about it (guild level, a member's permission bits). That is what the guild
-//! storage consumer needs to gate itself (#744); the guild *window* — roster,
-//! notice, log — is a separate piece of work (#25, #252) and nothing here
-//! anticipates it.
-//!
-//! The 0x38F5 incremental update (`GuildUpdate`) is **not** applied yet, so
-//! what changes in the guild only lands on the next full push.
+//! What changes between two pushes comes in 0x38F5 ([`update`]), and [`news`] has
+//! what the player reads of it all.
+
+mod news;
+mod update;
+
+use std::collections::HashSet;
 
 use bevy::prelude::*;
 
 use packets::agent::guild::{
-    GuildCreatedData, GuildData, GuildDataBegin, GuildDataBody, GuildDataEnd, GuildInviteAck,
-    GuildKickAck, GuildKickRequest, GuildNoticeEditRequest, GuildPermissions,
+    EntityGuild, EntityGuildRemove, GuildCreateRequest, GuildCreatedData, GuildData,
+    GuildDataBegin, GuildDataBody, GuildDataEnd, GuildDisbandAck, GuildDisbandRequest,
+    GuildInviteAck, GuildJoinAck, GuildKickAck, GuildKickRequest, GuildLeaveAck, GuildLeaveRequest,
+    GuildMember, GuildNoticeEditAck, GuildNoticeEditRequest, GuildPermissionUpdateAck,
+    GuildPermissions,
 };
+use packets::agent::guild_leadership::GuildMasterTransferAck;
 use packets::agent::ingame::GuildInviteRequest;
+use packets::agent::spawn_reader::GuildTag;
 
+use self::news::{GuildNews, News, FOUNDED, HANDED_OVER, NOT_YET};
 use crate::net::out::NetOut;
+use crate::plugins::error_text::{Refusal, GUILD_QUESTION_EXPIRED};
+use crate::plugins::net::entities::NetworkEntities;
 
 /// The local player's guild, as the server last pushed it.
 #[derive(Resource, Default, Debug)]
 pub struct GuildRoster {
     /// The assembled record; `None` while the player is guildless (no push).
     pub data: Option<GuildData>,
+    /// Who joined and was not in the game since.
+    newcomer: Option<u32>,
+    /// Of whose login the player was told. Who logs off is struck out.
+    greeted: HashSet<u32>,
 }
 
 impl GuildRoster {
+    fn of(data: GuildData) -> Self {
+        Self {
+            data: Some(data),
+            ..Self::default()
+        }
+    }
+
     /// Guild level — the gate `UIIT_MSG_GUILD_WAREHOUSE_LIMIT` ("Guild level
     /// must be 2 or higher to use guild storage.") talks about.
     pub fn level(&self) -> Option<u8> {
         self.data.as_ref().map(|d| d.level)
     }
 
-    /// The permission bits the server gave this member, matched by name.
+    /// The member of this name.
     ///
     /// Name-matched because the record carries no "this is you" marker: the
     /// roster's `member_id` is a guild-internal id, not the character id the
     /// client knows itself by. Matching is case-sensitive — SRO names are
     /// unique and the server echoes the same spelling in CHARACTER_DATA.
+    pub fn member(&self, name: &str) -> Option<&GuildMember> {
+        let members = &self.data.as_ref()?.members;
+        members.iter().find(|member| member.name == name)
+    }
+
+    /// The permission bits the server gave this member.
     pub fn permissions_for(&self, name: &str) -> Option<GuildPermissions> {
-        self.data
-            .as_ref()?
-            .members
-            .iter()
-            .find(|m| m.name == name)
-            .map(|m| m.permissions())
+        self.member(name).map(GuildMember::permissions)
+    }
+
+    /// What stands over the head of the member of this name.
+    pub fn tag(&self, name: &str) -> Option<GuildTag> {
+        let nickname = self.member(name)?.nickname.clone();
+        Some(GuildTag {
+            name: self.data.as_ref()?.name.clone(),
+            granted_nick: nickname,
+        })
     }
 }
 
@@ -100,7 +128,7 @@ pub fn on_guild_end(
                     data.level,
                     data.members.len()
                 );
-                roster.data = Some(data);
+                *roster = GuildRoster::of(data);
             }
             Err(e) => warn!(
                 "guild: record parse failed ({e:?}) — {} bytes: {} — capture for decode",
@@ -112,17 +140,33 @@ pub fn on_guild_end(
 }
 
 /// 0xB0F0 — a guild the player just founded carries the same record inline,
-/// so there is no push to wait for.
+/// so there is no push to wait for. Who left a guild a short time ago is told
+/// how long to wait.
 pub fn on_guild_created(
     mut reader: MessageReader<GuildCreatedData>,
     mut roster: ResMut<GuildRoster>,
+    mut refusals: MessageWriter<Refusal>,
+    mut news: GuildNews,
 ) {
     for msg in reader.read() {
-        if let Some(data) = msg.data.clone() {
-            info!("guild: created '{}' (level {})", data.name, data.level);
-            roster.data = Some(data);
+        if let Some(data) = &msg.data {
+            news.tell(News(FOUNDED, vec![data.name.clone()]));
+            *roster = GuildRoster::of(data.clone());
+        } else if let Some(seconds) = msg.penalty_time {
+            let minutes = seconds / 60;
+            let wait = [minutes / 1440, minutes / 60 % 24, minutes % 60];
+            let wait = wait.map(|number| number.to_string());
+            news.tell(News(NOT_YET, wait.to_vec()));
+        } else if let Some(code) = msg.error_code {
+            refuse("found a guild", code, &mut refusals);
         }
     }
+}
+
+/// A refusal goes to the player by its code; the log keeps one that has no text.
+fn refuse(what: &str, code: u16, refusals: &mut MessageWriter<Refusal>) {
+    warn!("guild: could not {what} (error {code:#06x})");
+    refusals.write(Refusal::Guild(code));
 }
 
 // --- Commands (C->S) --------------------------------------------------------
@@ -130,17 +174,17 @@ pub fn on_guild_created(
 // Idea: the same seam `net::party` uses — the UI states an *intent* and this
 // module turns it into a packet, so a button never touches the connection and
 // the mapping stays testable without one.
-//
-// Only the two commands whose request body is fully sourced are here. Leave
-// (0x70F2), disband (0x70F1) and promote (0x70FA) each carry one `u32` whose
-// meaning the decompile does not give (`docs/net-guild-lifecycle.md` — the
-// builder shows a width and the window accessor `FUN_00778b70`, not a meaning),
-// so sending one would mean inventing its value. They stay out until a capture
-// resolves the slot.
 
-/// A guild command the UI wants sent.
+/// A guild command the UI wants sent. `npc` is the unique id of the NPC for
+/// guilds the player has selected.
 #[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub enum GuildAction {
+    /// 0x70F0.
+    Found { npc: u32, name: String },
+    /// 0x70F1 — the master's alone.
+    Disband { npc: u32 },
+    /// 0x70F2 — everybody else's.
+    Leave { npc: u32 },
     /// 0x70F3 — invite the selected player's spawn id into the guild.
     Invite(u32),
     /// 0x70F4 — expel a member, addressed **by name**: the only membership op
@@ -164,6 +208,16 @@ pub fn send_guild_actions(mut reader: MessageReader<GuildAction>, out: NetOut) {
 /// same shape `party::send_party_action` has.
 fn send_guild_action(out: &NetOut, action: &GuildAction) {
     match action {
+        GuildAction::Found { npc, name } => out.send(GuildCreateRequest {
+            npc_unique_id: *npc,
+            name: name.clone(),
+        }),
+        GuildAction::Disband { npc } => out.send(GuildDisbandRequest {
+            npc_unique_id: *npc,
+        }),
+        GuildAction::Leave { npc } => out.send(GuildLeaveRequest {
+            npc_unique_id: *npc,
+        }),
         GuildAction::Invite(unique_id) => out.send(GuildInviteRequest {
             unique_id: *unique_id,
         }),
@@ -177,27 +231,93 @@ fn send_guild_action(out: &NetOut, action: &GuildAction) {
     };
 }
 
-/// 0xB0F3 / 0xB0F4 — the answers to the two commands above.
-///
-/// Both success arms are inert in the original (the roster change arrives out of
-/// band via 0x3100/0x38F5), so there is nothing to apply; a refusal is logged
-/// with its raw code because the guild error table (`FUN_00778190` category
-/// 0x10) is not decoded — inventing wording for a code we cannot name would be
-/// worse than the number.
+/// 0xB0F1 to 0xB0F4 — the answers to the commands above. Only a refusal is
+/// news: what a success changes comes in 0x38F5 and 0x3100
+/// `[F OpenVSRO, e404152d5]`.
 pub fn on_guild_command_acks(
+    mut disbands: MessageReader<GuildDisbandAck>,
+    mut leaves: MessageReader<GuildLeaveAck>,
     mut invites: MessageReader<GuildInviteAck>,
     mut kicks: MessageReader<GuildKickAck>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
-    for ack in invites.read() {
-        match ack.error_code {
-            None => info!("guild: invite accepted by the server"),
-            Some(code) => warn!("guild: invite refused (error {code:#06x})"),
+    for code in disbands.read().filter_map(|ack| ack.error_code) {
+        refuse("disband", code, &mut refusals);
+    }
+    for code in leaves.read().filter_map(|ack| ack.error_code) {
+        refuse("leave", code, &mut refusals);
+    }
+    for code in invites.read().filter_map(|ack| ack.error_code) {
+        refuse("invite", code, &mut refusals);
+    }
+    for code in kicks.read().filter_map(|ack| ack.error_code) {
+        refuse("expel", code, &mut refusals);
+    }
+}
+
+/// 0xB0F8 — nothing came of the question into a guild. One that ran out only
+/// closes (`hud::petition`). The original also reads the record of the guild
+/// here, though who joins gets it in 0x3101 `[F OpenVSRO, e404152d5]`.
+pub fn on_guild_join_ack(
+    mut reader: MessageReader<GuildJoinAck>,
+    mut roster: ResMut<GuildRoster>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    for ack in reader.read() {
+        if let Some(data) = &ack.data {
+            *roster = GuildRoster::of(data.clone());
+        }
+        let refused = ack.error_code;
+        if let Some(code) = refused.filter(|code| *code != GUILD_QUESTION_EXPIRED) {
+            refuse("join", code, &mut refusals);
         }
     }
-    for ack in kicks.read() {
-        match ack.error_code {
-            None => info!("guild: expel accepted by the server"),
-            Some(code) => warn!("guild: expel refused (error {code:#06x})"),
+}
+
+/// 0xB0F9, 0xB103 and 0xB104 — the answers to what the master does. That a
+/// notice is new comes in 0x38F5, for the master too, and is told there.
+pub fn on_guild_master_acks(
+    mut notices: MessageReader<GuildNoticeEditAck>,
+    mut transfers: MessageReader<GuildMasterTransferAck>,
+    mut rights: MessageReader<GuildPermissionUpdateAck>,
+    mut refusals: MessageWriter<Refusal>,
+    mut news: GuildNews,
+) {
+    for code in notices.read().filter_map(|ack| ack.error_code) {
+        refuse("change the notice", code, &mut refusals);
+    }
+    for ack in transfers.read() {
+        if ack.is_success() {
+            news.tell(News(HANDED_OVER, Vec::new()));
+        }
+        if let Some(code) = ack.error_code {
+            refuse("hand over", code, &mut refusals);
+        }
+    }
+    for code in rights.read().filter_map(|ack| ack.error_code) {
+        refuse("set rights", code, &mut refusals);
+    }
+}
+
+/// 0x30FF and 0x3100 — what stands over the head of a player in sight. The own
+/// character's comes from the [`GuildRoster`].
+pub fn on_entity_guild(
+    mut left: MessageReader<EntityGuildRemove>,
+    mut joined: MessageReader<EntityGuild>,
+    entities: Res<NetworkEntities>,
+    mut commands: Commands,
+) {
+    for player in left.read() {
+        if let Some(entity) = entities.get(player.entity_id) {
+            commands.entity(entity).try_remove::<GuildTag>();
+        }
+    }
+    for player in joined.read() {
+        if let Some(entity) = entities.get(player.entity_id) {
+            commands.entity(entity).try_insert(GuildTag {
+                name: player.name.clone(),
+                granted_nick: player.nickname.clone(),
+            });
         }
     }
 }
@@ -215,14 +335,26 @@ impl Plugin for GuildPlugin {
                 (
                     // chained for the same reason the storage push is
                     // (`hud::storage::mod`): begin/chunk/end land in ONE frame
-                    // and an unordered tuple lets `end` decode an empty buffer
-                    (on_guild_begin, on_guild_chunk, on_guild_end).chain(),
-                    on_guild_created,
+                    // and an unordered tuple lets `end` decode an empty buffer.
+                    // What changes comes after the record it changes.
+                    (
+                        on_guild_begin,
+                        on_guild_chunk,
+                        on_guild_end,
+                        on_guild_created,
+                        on_guild_join_ack,
+                        update::on_guild_update,
+                    )
+                        .chain(),
                     send_guild_actions,
                     on_guild_command_acks,
+                    on_guild_master_acks,
+                    on_entity_guild,
                 ),
             )
-            .add_message::<GuildAction>();
+            .add_message::<GuildAction>()
+            // The window's alone otherwise, and this plugin runs without one too.
+            .add_message::<Refusal>();
     }
 }
 
@@ -231,9 +363,11 @@ mod tests {
     use super::*;
     use crate::net::out::sent_by;
     use bytes::Bytes;
-    use packets::agent::guild::{GuildMember, GUILD_CLASS_MEMBER};
+    use packets::agent::guild::{GuildUpdate, GUILD_CLASS_MEMBER};
 
-    fn member(name: &str, permissions: u32) -> GuildMember {
+    use crate::plugins::net::entities::NetworkId;
+
+    pub(super) fn member(name: &str, permissions: u32) -> GuildMember {
         GuildMember {
             member_id: 7,
             name: name.to_string(),
@@ -251,7 +385,7 @@ mod tests {
         }
     }
 
-    fn record(level: u8, members: Vec<GuildMember>) -> GuildData {
+    pub(super) fn record(level: u8, members: Vec<GuildMember>) -> GuildData {
         GuildData {
             guild_id: 42,
             name: "Wanderers".into(),
@@ -267,26 +401,78 @@ mod tests {
         }
     }
 
-    fn app() -> App {
+    pub(super) fn app() -> App {
         let mut app = App::new();
-        app.add_plugins(GuildPlugin);
+        app.add_plugins(GuildPlugin)
+            .init_resource::<NetworkEntities>();
         app.add_message::<GuildDataBegin>()
             .add_message::<GuildDataBody>()
             .add_message::<GuildDataEnd>()
             .add_message::<GuildCreatedData>()
             // the ack consumer's inputs: in the real app these come from the
             // `packets!` registration, which a bare test App does not run
+            .add_message::<GuildDisbandAck>()
+            .add_message::<GuildLeaveAck>()
             .add_message::<GuildInviteAck>()
-            .add_message::<GuildKickAck>();
+            .add_message::<GuildKickAck>()
+            .add_message::<GuildJoinAck>()
+            .add_message::<GuildNoticeEditAck>()
+            .add_message::<GuildMasterTransferAck>()
+            .add_message::<GuildPermissionUpdateAck>()
+            .add_message::<GuildUpdate>()
+            .add_message::<EntityGuild>()
+            .add_message::<EntityGuildRemove>();
         app
     }
 
-    /// The intent-to-opcode mapping, pinned by the encoded bytes rather than by
-    /// the type name: invite is the 4-byte id form, expel is the name form.
     #[test]
-    fn the_two_commands_encode_as_their_sourced_bodies() {
+    fn a_player_in_sight_joins_and_leaves_a_guild() {
+        let mut app = app();
+        let player = app.world_mut().spawn(NetworkId(7)).id();
+        app.world_mut().write_message(EntityGuild {
+            entity_id: 7,
+            guild_id: 42,
+            name: "Wanderers".into(),
+            nickname: "Smith".into(),
+            crest: 0,
+            union_id: 0,
+            union_crest: 0,
+            fortress_position: 0,
+            at_peace: 0,
+        });
+        app.update();
+        let tag = app.world().get::<GuildTag>(player);
+        let shown = tag.map(|tag| (tag.name.as_str(), tag.granted_nick.as_str()));
+        assert_eq!(shown, Some(("Wanderers", "Smith")));
+
+        app.world_mut()
+            .write_message(EntityGuildRemove { entity_id: 7 });
+        app.update();
+        assert_eq!(app.world().get::<GuildTag>(player), None);
+    }
+
+    /// The intent-to-opcode mapping, pinned by the encoded bytes rather than by
+    /// the type name: invite is the 4-byte id form, expel is the name form, and
+    /// what is done at an NPC starts with the NPC's id.
+    #[test]
+    fn the_commands_encode_as_their_sourced_bodies() {
         let sent =
             |action: GuildAction| sent_by(move |out: NetOut| send_guild_action(&out, &action));
+        assert_eq!(
+            sent(GuildAction::Found {
+                npc: 7,
+                name: "Dawn".into(),
+            }),
+            [(0x70F0, b"\x07\0\0\0\x04\0Dawn".to_vec())]
+        );
+        assert_eq!(
+            sent(GuildAction::Disband { npc: 7 }),
+            [(0x70F1, vec![7, 0, 0, 0])]
+        );
+        assert_eq!(
+            sent(GuildAction::Leave { npc: 7 }),
+            [(0x70F2, vec![7, 0, 0, 0])]
+        );
         assert_eq!(
             sent(GuildAction::Invite(0x2A)),
             [(0x70F3, vec![0x2A, 0x00, 0x00, 0x00])]

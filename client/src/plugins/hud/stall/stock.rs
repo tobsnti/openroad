@@ -615,7 +615,7 @@ pub fn begin_take_down(
     let row = state.slots.get(index).and_then(Option::as_ref)?;
     let stall_slot = u8::try_from(index).ok()?;
     let icon = item_data
-        .get(&(row.ref_id as i32))
+        .get(&(row.item.ref_id as i32))
         .and_then(|item| item.icon_path())?;
     let size = super::ui::SLOT_ICON.2 * hud_scale();
     let mut ghost = commands.spawn((
@@ -826,14 +826,9 @@ mod tests {
     /// touches itemdata.
     #[test]
     fn a_reprice_prompt_is_the_rows_own_numbers() {
-        use crate::plugins::hud::stall::model::StallRow;
+        use crate::plugins::hud::stall::model::test_row;
         let mut state = StallState::default();
-        state.slots[2] = Some(StallRow {
-            ref_id: 0,
-            name: "Elixir".into(),
-            quantity: 7,
-            price: 1234,
-        });
+        state.slots[2] = Some(test_row("Elixir", 7, 1234));
         let prompt = reprice_prompt(&state, 2).expect("the row is listed");
         assert_eq!(prompt.target, StockTarget::Stall(2));
         assert_eq!((prompt.amount, prompt.price), (7, 1234));

@@ -16,12 +16,12 @@ use packets::Packet;
 use super::character;
 use super::price;
 use super::shop::{NOT_ENOUGH_GOLD, STORE_OPTION};
-use super::talk::counter;
 use crate::features::inventory::api::{
     operation, tell_gold, NOTHING_THERE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT, TOO_MANY,
 };
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
+use crate::talk::counter;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {

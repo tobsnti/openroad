@@ -6,6 +6,7 @@ mod letters;
 mod master;
 mod members;
 mod notice;
+mod points;
 mod presence;
 mod stored;
 
@@ -14,7 +15,7 @@ use packets::agent::guild::{
     GuildCreateRequest, GuildDisbandRequest, GuildKickRequest, GuildMember, GUILD_CLASS_MEMBER,
 };
 use packets::agent::ingame::GuildInviteRequest;
-use packets::agent::prelude::{CloseTalkRequest, TalkRequest};
+use packets::agent::prelude::SelectEntityRequest;
 
 use crate::features::guild::roster;
 use crate::features::testing::{self, character, npc_row, on_store, send, shard};
@@ -54,13 +55,10 @@ fn general(world: &World) -> u32 {
     world.npcs().next().unwrap().0
 }
 
-/// 0x7046 from `session`: talk to `npc` about guilds.
-fn talk(world: &mut World, session: SessionId, npc: u32) {
-    let request = TalkRequest {
-        unique_id: npc,
-        talk_flag: 0x0F,
-    };
-    send(world, session, request);
+/// 0x7045 from `session`: select `npc`. The original client asks the NPC for
+/// nothing more before it founds or disbands a guild [F OpenVSRO, e404152d5].
+fn select(world: &mut World, session: SessionId, npc: u32) {
+    send(world, session, SelectEntityRequest { unique_id: npc });
 }
 
 /// 0x70F0 from `session`: found the guild `name` at `npc`.
@@ -79,16 +77,11 @@ fn disband(world: &mut World, session: SessionId, npc: u32) {
     send(world, session, request);
 }
 
-/// 0x704B from `session`: close the talk with `npc`.
-fn close_talk(world: &mut World, session: SessionId, npc: u32) {
-    send(world, session, CloseTalkRequest { unique_id: npc });
-}
-
 /// [`town`], where Hero has founded guild 1, `OpenRoad`. What the clients were
 /// sent of it is dropped.
 fn guild() -> (World, [(SessionId, u32); 3], u32) {
     let (mut world, cast, npc) = town();
-    talk(&mut world, cast[0].0, npc);
+    select(&mut world, cast[0].0, npc);
     found(&mut world, cast[0].0, npc, "OpenRoad");
     for (session, _) in cast {
         world.take_frames(session);
@@ -142,15 +135,22 @@ fn restart(mut world: World) -> World {
     on_store(world.take_store(), refdata(), |_| {})
 }
 
-/// The frames about gold and guilds `session` was sent. Others are dropped.
+/// The frames about gold, skill points and guilds `session` was sent. Others are
+/// dropped.
 fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [
         0x304E, 0x3080, 0x30FF, 0x3100, 0x3101, 0x34B3, 0x34B4, 0x38F5, 0xB0F0, 0xB0F1, 0xB0F2,
-        0xB0F3, 0xB0F4, 0xB0F8, 0xB0F9, 0xB103, 0xB104,
+        0xB0F3, 0xB0F4, 0xB0F8, 0xB0F9, 0xB0FA, 0xB103, 0xB104, 0xB258,
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames
+}
+
+/// 0x304E: the gold the character has now.
+fn gold(amount: u64) -> (u16, Vec<u8>) {
+    let amount = amount.to_le_bytes();
+    (0x304E, [&[1][..], &amount, &[0]].concat())
 }
 
 /// The body of an answer that refuses with `code`.

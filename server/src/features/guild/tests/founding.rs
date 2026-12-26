@@ -2,19 +2,13 @@
 
 use super::*;
 
-/// 0x304E: the gold the character has now.
-fn gold(amount: u64) -> (u16, Vec<u8>) {
-    let amount = amount.to_le_bytes();
-    (0x304E, [&[1][..], &amount, &[0]].concat())
-}
-
 /// Hero pays, is the master in the answer's record, where it is not in the game
 /// yet, and then it is; Kiro sees Hero's guild. As captured but for the level,
 /// 5 on that server (`gf_admin5`, 2026-08-24) [V capture, peer vSRO].
 #[test]
 fn a_founder_pays_and_is_the_master() {
     let (mut world, [(hero, hero_uid), (kiro, _), _], npc) = town();
-    talk(&mut world, hero, npc);
+    select(&mut world, hero, npc);
     found(&mut world, hero, npc, "OpenRoad");
     let founded = [vec![1], record(&[as_member(1, "Hero", true)])].concat();
     let shown = tag(hero_uid, true);
@@ -43,7 +37,7 @@ fn who_may_not_found_a_guild_is_told_why() {
     let (hero, kiro) = ((hero, hero_uid), (kiro, kiro_uid));
     refuses(&mut world, hero, "OpenRoad", 3);
     for (session, _) in [hero, kiro] {
-        talk(&mut world, session, npc);
+        select(&mut world, session, npc);
     }
     refuses(&mut world, hero, "A", 0x4C18);
     refuses(&mut world, hero, "ThirteenChars", 0x4C18);
@@ -87,14 +81,15 @@ fn a_disbanded_guild_is_gone_and_its_master_waits() {
     assert!((259_100..=259_200).contains(&seconds), "{seconds}");
 }
 
-/// Hero has closed the talk with the NPC, and Kiro has no guild.
+/// Hero went away from the NPC, and Kiro has no guild.
 #[test]
 fn a_guild_is_disbanded_by_who_has_it_at_the_npc() {
-    let (mut world, [(hero, _), (kiro, _), _], npc) = guild();
-    close_talk(&mut world, hero, npc);
+    let (mut world, [(hero, hero_uid), (kiro, _), _], npc) = guild();
+    let heros = &mut world.player_mut(hero_uid).unwrap().character;
+    heros.position.x += 600.0;
     disband(&mut world, hero, npc);
     assert_eq!(told(&mut world, hero), [(0xB0F1, vec![2, 3, 0])]);
-    talk(&mut world, kiro, npc);
+    select(&mut world, kiro, npc);
     disband(&mut world, kiro, npc);
     assert_eq!(told(&mut world, kiro), []);
 }

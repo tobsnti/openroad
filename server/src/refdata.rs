@@ -213,17 +213,35 @@ pub struct AttackSkill {
     pub area: Option<Area>,
 }
 
-/// The monsters an attack hits besides its target.
+/// The monsters an attack hits besides its target, or the characters a heal is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Area {
     pub shape: Shape,
-    /// How far the circle reaches past the bodies, or the line to each side, in
-    /// world units.
+    /// How far the circle of an attack reaches past the bodies, or the line to each
+    /// side, in world units.
     pub radius: f32,
     /// How many the attack hits at most, its target among them.
     pub most: usize,
-    /// What each of them takes of the damage of the one before, in percent.
+    /// What each of them takes of what the one before does, in percent.
     pub share: u32,
+    /// Whom it takes in, by its bits: 1 the caster, 2 who is on its side, 4 its
+    /// party, 8 and 16 its enemies [F OpenVSRO, e404152d5].
+    pub whom: i64,
+}
+
+/// What a heal gives, each time as HP and as MP.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Heal {
+    pub fixed: [u32; 2],
+    /// The percent of its caster's weapon it gives besides
+    /// ([`crate::values::weapon_heal`], `'mwhh'` and `'mwmh'`).
+    pub of_weapon: [u32; 2],
+    /// How long until it gives them again, while it runs (`'puls'`).
+    pub every_ms: Option<u32>,
+    /// Whether the monsters that hunt whom it heals mind (AI_SkillType `H`, but not
+    /// over a time [F OpenVSRO, e404152d5];
+    /// [`Registrar::on_heal`](crate::registrar::Registrar::on_heal)).
+    pub minded: bool,
 }
 
 /// Where the others stand that an attack hits.
@@ -257,10 +275,14 @@ pub struct Buff {
     pub on_caster: bool,
     /// How far it reaches past both bodies.
     pub reach: f32,
-    /// `None` for a heal, which works once.
+    /// Where those stand that it is on besides its target, or instead of one.
+    pub area: Option<Area>,
+    /// The percent of the defenses its receiver has that it adds to them at most, if
+    /// that is limited (the third value of `'defp'`) [F OpenVSRO, e404152d5].
+    pub most_defense: Option<u32>,
+    /// `None` for a heal that works once.
     pub dura_ms: Option<u32>,
-    /// The HP it gives.
-    pub heal: u32,
+    pub heal: Option<Heal>,
     /// Whether no other of its group takes its place (`'cbuf'`).
     pub kept: bool,
     /// Basic_GroupID and Basic_Level (columns 2 and 7).
@@ -679,23 +701,51 @@ impl RefData {
     }
 
     /// What the skill `id` does to a character's good: a cast skill that asks for
-    /// no target, or for one on its caster's side. Its column 68 is 3 for a buff
-    /// [V original server]. Of these it is an imbue (Activity 1 with `'att'`; the
-    /// user's skilldata has 553 rows), or one whose parameters are its time, its
-    /// gear and what [`Boosts`] reads alone (508 rows, 334 of them skills of a
-    /// character, of which 20 ask for a target), so that nobody pays for a buff
-    /// that does less than its row says. Column 68 is 0 for a heal [F OpenVSRO,
-    /// e404152d5], of which it is one that gives HP and does nothing else (67 rows
-    /// of a character, of which 27 ask for a target).
+    /// no target, or for one on its caster's side. It is an imbue (Activity 1 with
+    /// `'att'`; the user's skilldata has 553 rows), or one whose parameters are all
+    /// read here, so that nobody pays for a skill that does less than its row says.
+    /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
+    /// (386 rows of a character: 46 ask for a target, 26 go to the party around the
+    /// caster), or one that heals over its time (41: 31 and 10). It is 0 for a heal that
+    /// works once [F OpenVSRO, e404152d5] (181: 84 and 49). Those with `'getv'` (131)
+    /// would do more, last longer or cost less MP by passive skills, which is not built.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
         let imbue = at_once && row.param("att").is_some();
-        let read = |key| matches!(key, "dura" | "cbuf" | "reqi") || Boosts::reads(key);
-        let (dura_ms, heal) = match (row.column_68(), row.param("heal")) {
-            (3, _) if imbue || row.params().all(|(key, _)| read(key)) => (row.duration_ms()?, 0),
-            (0, Some(&[hp, 0, 0, 0])) if row.params().count() == 1 => (0, hp),
+        let heals = row.param("heal").is_some();
+        let read = |key| match key {
+            "dura" | "cbuf" | "reqi" | "getv" | "efr" | "eshp" => true,
+            "heal" | "mwhh" | "mwmh" | "puls" => true,
+            _ => Boosts::reads(key),
+        };
+        let area = area(row);
+        let near = |a: Area| match a.shape {
+            Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
+            Shape::Chain => matches!(a.whom, 4 | 5 | 7),
+            _ => false,
+        };
+        let all_read = row.params().all(|(key, _)| read(key));
+        let near = row.param("efr").is_none() || area.is_some_and(near);
+        if !imbue && !(all_read && near) {
+            return None;
+        }
+        let dura_ms = match row.column_68() {
+            3 => Some(row.duration_ms()?),
+            0 if heals => None,
             _ => return None,
+        };
+        let whole = |n: i64| u32::try_from(n).ok();
+        let of_weapon = |key| whole(row.param_after(key).unwrap_or(0));
+        let heal = match row.param("heal") {
+            Some(&[hp, 0, mp, 0]) => Some(Heal {
+                fixed: [whole(hp)?, whole(mp)?],
+                of_weapon: [of_weapon("mwhh")?, of_weapon("mwmh")?],
+                every_ms: row.param_after("puls").and_then(whole),
+                minded: dura_ms.is_none() && row.ai_type() == b'H',
+            }),
+            Some(_) => return None,
+            None => None,
         };
         let others = row.targets_ally() && !row.targets_enemy() && !row.targets_dead();
         if !row.is_castable() || row.target_required() && !others {
@@ -708,8 +758,10 @@ impl RefData {
             targeted: row.target_required(),
             on_caster: row.targets_self(),
             reach: row.action_range().unwrap_or(0.0),
-            dura_ms: (heal == 0).then_some(dura_ms),
-            heal: u32::try_from(heal).ok()?,
+            area: area.filter(|_| !imbue),
+            most_defense: row.param_arg("defp", 2).and_then(whole).filter(|n| *n > 0),
+            dura_ms,
+            heal,
             kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),
             level: row.basic_level(),
@@ -993,7 +1045,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
 /// shape, its radius, how many it hits with the target, 0 for any number, and how
 /// much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
 pub(crate) fn area(row: &SkillDataRow) -> Option<Area> {
-    let &[1, shape, radius, most, less, _] = row.param("efr")? else {
+    let &[1, shape, radius, most, less, whom] = row.param("efr")? else {
         return None;
     };
     let shape = match shape {
@@ -1011,6 +1063,7 @@ pub(crate) fn area(row: &SkillDataRow) -> Option<Area> {
         radius: radius as f32,
         most,
         share: u32::try_from(100 - less).ok()?,
+        whom,
     })
 }
 

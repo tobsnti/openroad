@@ -21,7 +21,7 @@ use crate::monster::{rest, Monster};
 use crate::nest::Tactics;
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
-use crate::sight;
+use crate::sight::{self, Square};
 use crate::tick::{steps, AI_STEPS};
 use crate::walk::{distance, heading, in_world, short_of, span, Point};
 use crate::world::World;
@@ -29,6 +29,7 @@ use crate::world::World;
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Fights>();
     r.on_hurt(hurt);
+    r.on_heal(healed);
     r.on_kill(|world, _, uid| world.state_mut::<Fights>().set(uid, None));
 }
 
@@ -56,13 +57,18 @@ impl Fights {
         }
     }
 
+    /// The monsters whose target is `uid`.
+    fn hunting(&self, uid: u32) -> impl Iterator<Item = u32> + '_ {
+        let all = self.after.range((uid, 0)..=(uid, u32::MAX));
+        all.map(|(_, monster)| *monster)
+    }
+
     /// The place around its target that monster `uid` goes for, standing on
     /// `side` of it: the one on that side, or the nearest that no other monster
     /// has. If all are taken, two share one.
     fn place(&self, uid: u32, target: u32, side: u16) -> u16 {
-        let all = self.after.range((target, 0)..=(target, u32::MAX));
-        let others = all.filter(|(_, other)| *other != uid);
-        let taken: Vec<u16> = others.filter_map(|(_, of)| self.of[of].place).collect();
+        let others = self.hunting(target).filter(|other| *other != uid);
+        let taken: Vec<u16> = others.filter_map(|of| self.of[&of].place).collect();
         let near = [0, 1, 7, 2, 6, 3, 5, 4].map(|turn| (side + turn) % PLACES);
         let free = near.into_iter().find(|place| !taken.contains(place));
         free.unwrap_or(side)
@@ -151,6 +157,16 @@ fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
     threaten(world, by, uid, threat * OPENING);
 }
 
+/// Character `by` healed `uid` by `hp`: every monster that hunts `uid` is
+/// threatened by the healer with half of that, what `uid` lacked or not
+/// [F OpenVSRO, e404152d5].
+fn healed(world: &mut World, by: u32, uid: u32, hp: u32) {
+    let hunting: Vec<u32> = world.state::<Fights>().hunting(uid).collect();
+    for monster in hunting {
+        threaten(world, by, monster, (hp / 2) as f32);
+    }
+}
+
 /// Who joins in when character `by` opens the fight of monster `uid`, passive
 /// ones too: where he does not hunt alone ([`World::hunters`]), as many of the
 /// [`JOINING`] nearest monsters that it sees as living hunters are near it,
@@ -171,8 +187,8 @@ fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
     };
     let sight = far * (monster.tactics.sight + data.radius);
     let here = in_world(monster.position);
-    let regions = sight::within(monster.position.region, 1);
-    let others = regions.flat_map(|region| world.placed_in(region));
+    let squares = sight::around(monster.position, sight);
+    let others = squares.flat_map(|square| world.placed_in(square));
     let others = others.filter(|other| **other != uid);
     let gaps = others.filter_map(|other| {
         let other_at = in_world(world.monster(*other).filter(|m| m.hp > 0)?.position);
@@ -238,7 +254,7 @@ pub(super) fn sees(
     world: &World,
     uid: u32,
     monster: &Monster,
-    characters: &[(u16, u32)],
+    characters: &[(Square, u32)],
 ) -> Option<u32> {
     let now = world.steps();
     let looks = (now / AI_STEPS + u64::from(uid)) % LOOKS == 0;
@@ -254,17 +270,16 @@ pub(super) fn sees(
         return None;
     }
     let sight = sight.min(leash(here, home, tactics));
-    let near = sight::within(monster.position.region, 1);
-    let near = near.flat_map(|region| characters_in(characters, region));
+    let near = sight::around(monster.position, sight);
+    let near = near.flat_map(|square| characters_in(characters, square));
     let gaps = near.filter_map(|foe| {
         let there = world.player(foe)?.character.position;
         Some((span(here, in_world(there)), foe))
     });
     let seen = gaps.filter(|(gap, foe)| *gap <= sight && combat::attackable(world, *foe));
     let (_, foe) = seen.min_by(|a, b| a.0.total_cmp(&b.0))?;
-    let after = &world.state::<Fights>().after;
-    let after = after.range((foe, 0)..=(foe, u32::MAX));
-    (after.count() < MOST).then_some(foe)
+    let hunting = world.state::<Fights>().hunting(foe).count();
+    (hunting < MOST).then_some(foe)
 }
 
 /// Monster `uid` goes for character `foe` of itself.

@@ -43,7 +43,7 @@ fn set_rights(
 
 /// The number of the guild the character `uid` is the master of, and its place
 /// in it.
-fn mastered_by(world: &World, uid: u32) -> Result<(u32, usize), u16> {
+pub(super) fn mastered_by(world: &World, uid: u32) -> Result<(u32, usize), u16> {
     let (number, place) = guild_of(world, uid).ok_or(NOT_IN_A_GUILD)?;
     let is_master = guild(world, number).is_master(place);
     is_master
