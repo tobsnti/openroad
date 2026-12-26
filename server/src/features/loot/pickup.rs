@@ -99,7 +99,7 @@ fn pickable(world: &World, uid: u32, item: u32) -> Result<GroundItem, u16> {
 /// shares: it is for the one that it is kept for.
 fn is_for_one(world: &World, ref_id: u32) -> bool {
     let row = world.refdata().item(ref_id);
-    row.is_some_and(|row| matches!(row.type_ids(), Some((3, 3, 9, _))))
+    row.is_some_and(ItemDataRow::is_quest_item)
 }
 
 /// Whether the character `uid` still has to walk to an item at `there`. It sets
