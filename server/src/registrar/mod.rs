@@ -81,6 +81,7 @@ pub struct Registrar {
     records: Vec<Box<Record>>,
     hunters: Option<Together>,
     sharers: Option<Together>,
+    companions: Option<Together>,
     gainers: Option<Gainers>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
@@ -400,6 +401,14 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who hunts together");
     }
 
+    /// Who is in one party: `companions` gives the unique ids of the characters in
+    /// the game that are in that of the character `uid`, itself among them, or
+    /// `None` where it is in none. One module says so.
+    pub fn companions(&mut self, companions: fn(&World, uid: u32) -> Option<Vec<u32>>) {
+        let other = self.companions.replace(companions);
+        assert!(other.is_none(), "two modules say who is in a party");
+    }
+
     /// Who shares what it picks up: `sharers` gives the unique ids of the
     /// characters in the game that share it with the character `uid`, itself
     /// among them and first who has the first turn, or `None` where it keeps it.
@@ -620,6 +629,13 @@ impl World {
     /// `uid`, itself among them ([`Registrar::hunters`]).
     pub(crate) fn hunters(&self, uid: u32) -> Vec<u32> {
         let together = self.registrar().hunters.and_then(|of| of(self, uid));
+        together.unwrap_or_else(|| vec![uid])
+    }
+
+    /// The unique ids of the characters in the party of the character `uid`, itself
+    /// among them ([`Registrar::companions`]).
+    pub(crate) fn companions(&self, uid: u32) -> Vec<u32> {
+        let together = self.registrar().companions.and_then(|of| of(self, uid));
         together.unwrap_or_else(|| vec![uid])
     }
 

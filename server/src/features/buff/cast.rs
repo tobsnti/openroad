@@ -19,10 +19,11 @@ use packets::agent::ingame::{ActionKind, BuffAdd, BuffRemove, ObjectActionUpdate
 use packets::Packet;
 
 use super::scroll;
+use super::whom::whom;
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
-use crate::refdata::Buff;
+use crate::refdata::{Buff, Shape};
 use crate::registrar::Registrar;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::values;
@@ -155,17 +156,19 @@ pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32, on
         };
         world.broadcast(&observers, Packet::SkillEnd(ended));
     }
-    give(world, uid, buff, on);
+    for on in whom(world, uid, buff, on) {
+        give(world, uid, buff, on);
+    }
     casting::pay(world, uid, &buff.cast);
 }
 
-/// `buff` of the character `by` runs on `uid` from here, or heals it, if `uid` has
-/// a place for it. Who knows `uid` is told of the buff of the next instance
-/// (0xB0BD, with nothing behind it: the rows cast here name none of the fields
-/// that would add some) and then of the end of the one it takes the place of
-/// (0xB072 0 to 2 ms after the 0xB0BD of an imbue, 12 of 12) [V capture, peer
-/// vSRO].
-fn give(world: &mut World, by: u32, buff: &Buff, uid: u32) {
+/// `buff` of the character `by` runs on `uid` from here, or heals it, with `share`
+/// percent of its fixed HP and MP, if `uid` has a place for it. Who knows `uid` is
+/// told of the buff of the next instance (0xB0BD, with nothing behind it: the rows
+/// cast here name none of the fields that would add some; not of a chain [F OpenVSRO,
+/// e404152d5]) and then of the end of the one it takes the place of (0xB072 0 to 2 ms
+/// after the 0xB0BD of an imbue, 12 of 12) [V capture, peer vSRO].
+fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32)) {
     let Ok(replaced) = place(running(world, uid), buff) else {
         return;
     };
@@ -178,7 +181,9 @@ fn give(world: &mut World, by: u32, buff: &Buff, uid: u32) {
         buff_instance_id: instance,
         skill_fields: Bytes::new(),
     };
-    world.broadcast(&observers, Packet::BuffAdd(added));
+    if buff.area.is_none_or(|area| area.shape != Shape::Chain) {
+        world.broadcast(&observers, Packet::BuffAdd(added));
+    }
     if runs {
         let active = Active {
             buff: *buff,
@@ -194,13 +199,16 @@ fn give(world: &mut World, by: u32, buff: &Buff, uid: u32) {
         Some(old) => end(world, uid, |b| b.instance == old),
         None => changed(world, uid, &buff.boosts),
     }
-    if runs {
+    let Some(heal) = buff.heal else {
         return;
-    }
-    let hp = buff.heal + values::weapon_heal(world, by, buff.weapon_heal);
-    values::heal(world, uid, (hp, 0), SOURCE_HEAL);
-    if buff.minded {
-        world.healed(by, uid, hp);
+    };
+    let of_weapon = heal
+        .of_weapon
+        .map(|part| values::weapon_heal(world, by, part));
+    let [hp, mp] = [0, 1].map(|n| heal.fixed[n] * share / 100 + of_weapon[n]);
+    values::heal(world, uid, (hp, mp), SOURCE_HEAL);
+    if heal.minded {
+        world.healed(by, uid, hp + mp);
     }
 }
 
