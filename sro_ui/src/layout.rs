@@ -477,13 +477,14 @@ fn resolve_layout_frames(
             continue;
         }
         let rects = frame_piece_rects(frame.size.x, frame.size.y, sizes);
-        commands
-            .entity(entity)
-            .remove::<LayoutFrame>()
-            .with_children(|parent| {
-                for (rect, image) in rects.into_iter().zip(frame.pieces.clone()) {
+        let (images, scale) = (frame.pieces.clone(), frame.scale);
+        // One command: a window built anew in the same frame has taken its frame
+        // away by then, and pieces without a parent would stay on the screen.
+        let draw = move |mut frame: EntityWorldMut| {
+            frame.remove::<LayoutFrame>().with_children(|parent| {
+                for (rect, image) in rects.into_iter().zip(images) {
                     parent.spawn((
-                        abs_node(rect, frame.scale),
+                        abs_node(rect, scale),
                         ImageNode {
                             image,
                             image_mode: NodeImageMode::Stretch,
@@ -495,6 +496,8 @@ fn resolve_layout_frames(
                     ));
                 }
             });
+        };
+        commands.entity(entity).queue_silenced(draw);
     }
 }
 
@@ -728,6 +731,28 @@ mod test {
             Some(Rect::new(0.0, 0.0, 32.0, 16.0))
         );
         assert!(app.world().get::<LayoutArt>(control).is_none());
+    }
+
+    #[test]
+    fn a_frame_that_is_gone_leaves_no_pieces() {
+        let mut app = App::new();
+        let mut images = Assets::<Image>::default();
+        let piece = images.add(Image::default());
+        app.insert_resource(images);
+        let frame = LayoutFrame {
+            pieces: std::array::from_fn(|_| piece.clone()),
+            size: Vec2::splat(64.0),
+            scale: 1.0,
+        };
+        let frame = app.world_mut().spawn(frame).id();
+        let build_anew = move |mut commands: Commands| commands.entity(frame).despawn();
+        app.add_systems(
+            Update,
+            (build_anew, resolve_layout_frames).chain_ignore_deferred(),
+        );
+        app.update();
+        let mut pieces = app.world_mut().query::<&ImageNode>();
+        assert_eq!(pieces.iter(app.world()).count(), 0);
     }
 
     /// Spawning places every control from its own rect, keys it by name and
