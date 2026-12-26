@@ -10,8 +10,8 @@ use bevy::text::EditableText;
 use bevy::ui_widgets::Activate;
 
 use packets::agent::inventory::{
-    ExchangeGoldRequest, InventoryOperationRequest as Request, StorageGoldPutRequest,
-    StorageGoldTakeRequest,
+    ExchangeGoldRequest, GuildStorageGoldPutRequest, GuildStorageGoldTakeRequest,
+    InventoryOperationRequest as Request, StorageGoldPutRequest, StorageGoldTakeRequest,
 };
 
 use super::model::{PendingStorageOp, StorageOp, StorageState};
@@ -215,8 +215,12 @@ fn on_ok(
     let request = match goes {
         GoldMove::Store => Request::InventoryGoldToStorage(StorageGoldPutRequest { amount }),
         GoldMove::Take => Request::StorageGoldToInventory(StorageGoldTakeRequest { amount }),
-        GoldMove::StoreForGuild => Request::InventoryGoldToGuildStorage { amount },
-        GoldMove::TakeFromGuild => Request::GuildStorageGoldToInventory { amount },
+        GoldMove::StoreForGuild => Request::InventoryGoldToGuildStorage(
+            GuildStorageGoldPutRequest(StorageGoldPutRequest { amount }),
+        ),
+        GoldMove::TakeFromGuild => Request::GuildStorageGoldToInventory(
+            GuildStorageGoldTakeRequest(StorageGoldTakeRequest { amount }),
+        ),
         GoldMove::Offer => Request::InventoryGoldToExchange(ExchangeGoldRequest { amount }),
     };
     info!("storage: sending {request:?}");
@@ -334,8 +338,11 @@ mod test {
         let store = |amount| Request::InventoryGoldToStorage(StorageGoldPutRequest { amount });
         let take = |amount| Request::StorageGoldToInventory(StorageGoldTakeRequest { amount });
         let offer = |amount| Request::InventoryGoldToExchange(ExchangeGoldRequest { amount });
-        let for_guild = Request::InventoryGoldToGuildStorage { amount: 500 };
-        let from_guild = Request::GuildStorageGoldToInventory { amount: 90 };
+        let for_guild = StorageGoldPutRequest { amount: 500 };
+        let for_guild = Request::InventoryGoldToGuildStorage(GuildStorageGoldPutRequest(for_guild));
+        let from_guild = StorageGoldTakeRequest { amount: 90 };
+        let from_guild =
+            Request::GuildStorageGoldToInventory(GuildStorageGoldTakeRequest(from_guild));
         let (stored, taken) = (Some(StorageOp::GoldDeposit), Some(StorageOp::GoldWithdraw));
         for (goes, bag, typed, want, waits) in [
             (GoldMove::Store, 500, "100", Some(store(100)), stored),

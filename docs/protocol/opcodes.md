@@ -350,8 +350,10 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0x3048` | StorageDataEnd | S→C | wired |  |
 | `0x7250` | GuildStorageOpenRequest | C→S | wired | guild warehouse open, `npc_unique_id:u32` |
 | `0x7251` | GuildStorageCloseRequest | C→S | wired | same builder/body as 0x7250 |
-| `0x7252` | GuildStorageListRequest | C→S | wired | echoes the id 0xB250 handed us — the item stream is this request's reply |
-| `0xB250` | GuildStorageResponse | S→C | wired | open ack; `0x4C48` names the member holding the guild-wide lock |
+| `0x7252` | GuildStorageListRequest | C→S | wired | the NPC again, sent as soon as 0xB250 says yes — the item stream is this request's reply |
+| `0xB250` | GuildStorageResponse | S→C | wired | open ack; `0x4C48` names the member holding the guild-wide lock. Also refuses a close of who does not hold it `[F OpenVSRO, 3fd41c714]` |
+| `0xB251` | GuildStorageCloseResponse | S→C | wired | close ack, `u8` and unless it is 1 a `u16` code; no capture |
+| `0xB252` | GuildStorageListResponse | S→C | wired | refusal of 0x7252, same form; no capture |
 | `0x3253` | GuildStorageDataBegin | S→C | wired | guild storage gold `u64` |
 | `0x3255` | GuildStorageDataChunk | S→C | wired | concatenate before parsing |
 | `0x3254` | GuildStorageDataEnd | S→C | wired | empty marker |

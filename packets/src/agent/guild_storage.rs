@@ -1,6 +1,6 @@
 //! Guild storage (guild warehouse) packets: the open/close/list requests
-//! 0x7250 / 0x7251 / 0x7252, the 0xB250 ack, and the three-part server push
-//! 0x3253 begin / 0x3255 data / 0x3254 end.
+//! 0x7250 / 0x7251 / 0x7252, their acks 0xB250 / 0xB251 / 0xB252, and the
+//! three-part server push 0x3253 begin / 0x3255 data / 0x3254 end.
 //!
 //! Idea: this family is the guild analogue of the personal warehouse in
 //! [`crate::agent::storage`] — same begin/chunk/end push, same shared item
@@ -9,14 +9,16 @@
 //! The original's 0xB250 handler (`sro_client.exe@0088f630`) stores the u32 it
 //! is handed and immediately sends 0x7252 with it; the 0x3253/0x3255/0x3254
 //! stream answers *that* request. So a consumer must send the list request on
-//! the success arm rather than waiting for a push.
+//! the success arm rather than waiting for a push. The u32 is the NPC, as in
+//! the other two requests: 0xB250 carries none on success
+//! `[F OpenVSRO, 3fd41c714]`.
 //!
 //! Layouts: `docs/net-guild-storage-0x7250.md`. The three push opcodes are
 //! transcribed from xBot-WinForms (`PacketParser.cs:1504-1528`) and
 //! independently confirmed against the original's handlers; the two the doc
 //! calls xBot-blind (0x7250 body, 0xB250 body) are read out of the original
 //! client's builder and handler (#266). No `packet_dump/*.log`
-//! exists for any of the seven opcodes, so nothing here is capture-verified —
+//! exists for any of the nine opcodes, so nothing here is capture-verified —
 //! which is why every decoder degrades instead of erroring where it can.
 
 use crate::Message;
@@ -24,6 +26,7 @@ use bytes::{BufMut, Bytes, BytesMut};
 use std::io::Cursor;
 
 use crate::agent::character_data::{parse_item_section, ItemClassResolver, ItemSection};
+use crate::agent::guild::guild_op_ack;
 
 use sro_macro::ByteSize;
 use sro_macro::Deserialize;
@@ -58,15 +61,17 @@ pub struct GuildStorageCloseRequest {
     pub npc_unique_id: u32,
 }
 
-/// 0x7252 — client → server "send me the contents". The `u32` is the value the
-/// 0xB250 success arm handed us, echoed back (the builder reads it from the
-/// session object at `+0x7c8`, where the 0xB250 handler had just stored it).
+/// 0x7252 — client → server "send me the contents", which the client sends by
+/// itself once 0xB250 says yes. The NPC is the one the storage was opened at
+/// `[F OpenVSRO, 3fd41c714]`.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct GuildStorageListRequest {
-    pub storage_id: u32,
+    pub npc_unique_id: u32,
 }
 
-/// 0xB250 — server → client ack for [`GuildStorageOpenRequest`].
+/// 0xB250 — server → client ack for [`GuildStorageOpenRequest`], and the
+/// refusal of a [`GuildStorageCloseRequest`] of who does not have the storage
+/// open `[F OpenVSRO, 3fd41c714]`.
 ///
 /// `result == 1` is success and carries nothing further; anything else carries
 /// a `u16` error code, and the in-use code [`GUILD_STORAGE_IN_USE`] adds the
@@ -94,6 +99,19 @@ impl GuildStorageResponse {
             _ => None,
         }
     }
+}
+
+guild_op_ack! {
+    /// 0xB251 — ack for [`GuildStorageCloseRequest`]. The client closes the
+    /// NPC's window on success `[F OpenVSRO, 3fd41c714]`.
+    GuildStorageCloseResponse when "result != 1"
+}
+
+guild_op_ack! {
+    /// 0xB252 — the refusal of a [`GuildStorageListRequest`]; the answer to a
+    /// granted one is the stream. The original's client does nothing with it
+    /// `[F OpenVSRO, 3fd41c714]`.
+    GuildStorageListResponse when "result != 1"
 }
 
 /// 0x3253 — guild-storage push begin; carries the guild account's gold.
@@ -204,10 +222,10 @@ mod tests {
     }
 
     #[test]
-    fn list_request_echoes_the_storage_id() {
-        let list = GuildStorageListRequest { storage_id: 0xDEAD };
+    fn list_request_names_the_npc() {
+        let list = GuildStorageListRequest { npc_unique_id: 185 };
         let bytes: Bytes = list.clone().into();
-        assert_eq!(bytes.as_ref(), &[0xAD, 0xDE, 0x00, 0x00]);
+        assert_eq!(bytes.as_ref(), &[0xB9, 0x00, 0x00, 0x00]);
         assert_eq!(GuildStorageListRequest::try_from(bytes).unwrap(), list);
     }
 

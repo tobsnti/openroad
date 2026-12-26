@@ -39,7 +39,10 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::ItemTypeData;
-use packets::agent::prelude::{CloseTalkRequest, InventoryOperationRequest};
+use packets::agent::prelude::{
+    CloseTalkRequest, GuildStorageMoveRequest, GuildStoragePutRequest, GuildStorageTakeRequest,
+    InventoryOperationRequest, StorageMoveRequest, StoragePutRequest, StorageTakeRequest,
+};
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
@@ -682,22 +685,20 @@ pub fn finish_guild_storage_carry(
         } else {
             // Op 29 is the one guild op that carries a quantity: the source
             // stack, as the personal warehouse names it in op 1.
-            Some(InventoryOperationRequest::GuildStorageToGuildStorage {
-                source,
-                target,
-                amount: stack_at(&state.items, source),
-                npc_unique_id: npc_id,
-            })
+            Some(InventoryOperationRequest::GuildStorageToGuildStorage(
+                GuildStorageMoveRequest(StorageMoveRequest {
+                    source,
+                    target,
+                    amount: stack_at(&state.items, source),
+                    npc_unique_id: npc_id,
+                }),
+            ))
         }
     } else if let Some(target) = inv_state
         .hovered_slot
         .filter(|&slot| slot >= BAG_FIRST_SLOT)
     {
-        Some(InventoryOperationRequest::GuildStorageToInventory {
-            source,
-            target,
-            npc_unique_id: npc_id,
-        })
+        Some(take_request(source, target, npc_id))
     } else if inv_roots.iter().any(|hovered| hovered.get()) {
         // over the inventory window but no slot: first empty bag slot
         let target = inventories
@@ -705,11 +706,7 @@ pub fn finish_guild_storage_carry(
             .ok()
             .and_then(|inv| (BAG_FIRST_SLOT..inv.size()).find(|&slot| inv.get(slot).is_none()));
         match target {
-            Some(target) => Some(InventoryOperationRequest::GuildStorageToInventory {
-                source,
-                target,
-                npc_unique_id: npc_id,
-            }),
+            Some(target) => Some(take_request(source, target, npc_id)),
             None => {
                 info!("guild storage: no free bag slot to withdraw into");
                 None
@@ -775,13 +772,26 @@ pub fn deposit_drop_on_guild_storage(
         info!("guild storage: no free guild slot to deposit into");
         return;
     };
-    let request = InventoryOperationRequest::InventoryToGuildStorage {
-        source,
-        target,
-        npc_unique_id: session.npc_id,
-    };
+    let request = InventoryOperationRequest::InventoryToGuildStorage(GuildStoragePutRequest(
+        StoragePutRequest {
+            source,
+            target,
+            npc_unique_id: session.npc_id,
+        },
+    ));
     info!("guild storage: sending {:?}", request);
     out.send(request);
+}
+
+/// Op 31: what lies in guild `source` comes into the inventory, to `target`.
+fn take_request(source: u8, target: u8, npc_unique_id: u32) -> InventoryOperationRequest {
+    InventoryOperationRequest::GuildStorageToInventory(GuildStorageTakeRequest(
+        StorageTakeRequest {
+            source,
+            target,
+            npc_unique_id,
+        },
+    ))
 }
 
 /// First empty guild slot, for a drop that named no cell.

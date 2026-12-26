@@ -213,18 +213,12 @@ pub fn on_guild_storage_response(
             warn!("guild storage: unsolicited 0xB250 success — no open session, not listing");
             continue;
         };
-        // [U] which value the original echoes: its 0xB250 arm stores a `u32`
-        // read from `FUN_00778b70()` (a client-side getter, NOT a field of the
-        // packet — 0xB250's success arm carries no body) and 0x7252 sends
-        // that. The NPC id we opened with is the only u32 this side of the
-        // exchange has; resolving observation is one `packet_dump/0x7252`
-        // capture from the original client against a live guild warehouse.
         info!(
-            "guild storage: requesting contents (0x7252, storage_id = npc {})",
+            "guild storage: requesting contents (0x7252) at npc {}",
             session.npc_id
         );
         out.send(GuildStorageListRequest {
-            storage_id: session.npc_id,
+            npc_unique_id: session.npc_id,
         });
     }
 }
