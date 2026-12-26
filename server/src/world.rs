@@ -183,8 +183,8 @@ pub struct World {
     walking: BTreeSet<u32>,
     /// Items on the ground by unique id.
     ground: BTreeMap<u32, GroundItem>,
-    /// The NPCs, monsters, gate buildings and items on the ground of each
-    /// square, for sight.
+    /// The NPCs, monsters, companions, gate buildings and items on the ground of
+    /// each square, for sight.
     placed_in: HashMap<Square, Vec<u32>>,
     /// Rows of `npcpos.txt` that name neither an NPC nor a monster model.
     skipped_npc_rows: usize,
@@ -294,11 +294,7 @@ impl World {
     pub fn place_monster(&mut self, ref_id: u32, position: Position) -> Option<u32> {
         let data = self.refdata.monster(ref_id)?;
         let new_until = self.step + monster::NEW_STEPS;
-        let uid = self.next_uid();
-        self.placed_in
-            .entry(sight::square(position))
-            .or_default()
-            .push(uid);
+        let uid = self.place(sight::square(position));
         let monster = Monster {
             ref_id,
             data,
@@ -342,6 +338,12 @@ impl World {
             steps: 0,
         });
         self.walking.insert(uid);
+        self.tell_way(uid, to);
+        true
+    }
+
+    /// Who sees the monster or companion `uid` is told where it walks to (0xB021).
+    pub(crate) fn tell_way(&mut self, uid: u32, to: Point) {
         let (region, local) = walk::in_region(to);
         let answer = MovementResponse {
             unique_id: uid,
@@ -354,7 +356,6 @@ impl World {
         };
         let observers = self.observers(uid);
         self.broadcast(&observers, Packet::MovementResponse(answer));
-        true
     }
 
     /// Monster `uid` stops where it is. If it was on its way, whoever sees it is
@@ -369,12 +370,13 @@ impl World {
         }
     }
 
-    /// Who sees the character or monster `uid` is told where it stopped (0xB023),
-    /// or the mount under it.
+    /// Who sees the character, monster or companion `uid` is told where it stopped
+    /// (0xB023), or the mount under it.
     pub(crate) fn tell_stop(&mut self, uid: u32) {
         let player = self.players.get(&uid).map(|p| p.character.position);
         let monster = self.monsters.get(&uid).map(|m| m.position);
-        let Some(at) = player.or(monster) else {
+        let companion = self.companion(uid).map(|c| c.position);
+        let Some(at) = player.or(monster).or(companion) else {
             return;
         };
         let stopped = MovementPositionUpdate {
@@ -389,12 +391,24 @@ impl World {
         self.broadcast(&observers, Packet::MovementPositionUpdate(stopped));
     }
 
-    /// Moves NPC or monster `uid` from the index of square `from` to that of
-    /// square `to`.
-    pub(crate) fn move_placed(&mut self, uid: u32, from: Square, to: Square) {
-        if let Some(uids) = self.placed_in.get_mut(&from) {
+    /// A unique id for an entity that comes to stand in `square`, for sight.
+    pub(crate) fn place(&mut self, square: Square) -> u32 {
+        let uid = self.next_uid();
+        self.placed_in.entry(square).or_default().push(uid);
+        uid
+    }
+
+    /// The entity `uid` stands in `square` no longer.
+    pub(crate) fn unplace(&mut self, uid: u32, square: Square) {
+        if let Some(uids) = self.placed_in.get_mut(&square) {
             uids.retain(|placed| *placed != uid);
         }
+    }
+
+    /// Moves what walks, `uid`, from the index of square `from` to that of
+    /// square `to`.
+    pub(crate) fn move_placed(&mut self, uid: u32, from: Square, to: Square) {
+        self.unplace(uid, from);
         self.placed_in.entry(to).or_default().push(uid);
     }
 
@@ -413,22 +427,14 @@ impl World {
 
     /// Puts `item` on the ground; its unique id.
     pub(crate) fn place_ground_item(&mut self, item: GroundItem) -> u32 {
-        let uid = self.next_uid();
-        self.placed_in
-            .entry(sight::square(item.position))
-            .or_default()
-            .push(uid);
+        let uid = self.place(sight::square(item.position));
         self.ground.insert(uid, item);
         uid
     }
 
     pub(crate) fn remove_ground_item(&mut self, uid: u32) {
         if let Some(item) = self.ground.remove(&uid) {
-            let placed = self
-                .placed_in
-                .entry(sight::square(item.position))
-                .or_default();
-            placed.retain(|placed| *placed != uid);
+            self.unplace(uid, sight::square(item.position));
         }
     }
 
@@ -447,8 +453,7 @@ impl World {
 
     pub(crate) fn remove_monster(&mut self, uid: u32) {
         if let Some(m) = self.monsters.remove(&uid) {
-            let placed = self.placed_in.entry(sight::square(m.position)).or_default();
-            placed.retain(|placed| *placed != uid);
+            self.unplace(uid, sight::square(m.position));
         }
     }
 
@@ -837,7 +842,7 @@ impl World {
             }
             monster.walk.is_some()
         });
-        sight::monsters_crossed(self, crossed);
+        sight::walkers_crossed(self, crossed);
         for uid in stopped {
             self.tell_stop(uid);
         }

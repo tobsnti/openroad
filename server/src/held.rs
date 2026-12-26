@@ -10,7 +10,6 @@ use packets::agent::character_data::{
 };
 
 use crate::durability;
-use crate::refdata::RefData;
 use crate::store::Item;
 use crate::world::{Event, SessionId, World};
 
@@ -21,12 +20,15 @@ const LESS_DURABILITY: u32 = 3;
 
 /// An item worn, in the bag or in the storage: no rent, then what a client
 /// reads for its class. What the store keeps of it besides its ref and its count
-/// is put into the record of a new item of its kind
-/// ([`ItemTypeData::new_item`]).
+/// is put into the record of a new item of its kind ([`ItemTypeData::new_item`]),
+/// and so is what a module keeps of it ([`Registrar::item_look`]).
 ///
 /// `None` for an item the user's itemdata lacks ([`report_unknown`]): the
 /// client could not tell where its record ends.
-pub(crate) fn held_item(item: &Item, refdata: &RefData) -> Option<InventoryItem> {
+///
+/// [`Registrar::item_look`]: crate::registrar::Registrar::item_look
+pub(crate) fn held_item(item: &Item, world: &World) -> Option<InventoryItem> {
+    let refdata = world.refdata();
     let class = refdata.items().item_class(item.ref_id);
     let mut data = ItemTypeData::new_item(class, item.count, durability::left(item, refdata))?;
     if let ItemTypeData::Equipment(equipment) = &mut data {
@@ -38,12 +40,14 @@ pub(crate) fn held_item(item: &Item, refdata: &RefData) -> Option<InventoryItem>
             });
         }
     }
-    Some(InventoryItem {
+    let mut record = InventoryItem {
         slot: item.slot,
         rent: RentInfo::default(),
         ref_id: item.ref_id,
         data,
-    })
+    };
+    world.complete_item(item, &mut record);
+    Some(record)
 }
 
 /// Reports the items among `held` that [`held_item`] leaves out, so that none
@@ -86,11 +90,40 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
+    use packets::agent::character_data::{COS_STATE_NEVER_SUMMONED, COS_STATE_SUMMONED};
+
     use super::*;
+    use crate::refdata::RefData;
+    use crate::registrar::Registrar;
     use crate::store::MemoryStore;
 
     fn item(ref_id: u32) -> Item {
         Item::new(13, ref_id, 1)
+    }
+
+    /// What a module keeps of one flute is not in the record of another.
+    #[test]
+    fn a_module_fills_in_what_it_keeps_of_an_item() {
+        let mut row = vec!["0"; 161];
+        (row[1], row[9], row[10], row[11], row[12]) = ("7488", "3", "2", "1", "1");
+        let mut refdata = RefData::default();
+        refdata.add_items(&row.join("\t")).unwrap();
+        let mut registrar = Registrar::default();
+        registrar.item_look(|_, item, record| {
+            if let (7, ItemTypeData::CosPet { state, .. }) = (item.serial, &mut record.data) {
+                *state = COS_STATE_SUMMONED;
+            }
+        });
+        let world = World::with(registrar, Arc::new(MemoryStore::default()), refdata, 1);
+        let state = |serial| {
+            let flute = Item {
+                serial,
+                ..item(7488)
+            };
+            held_item(&flute, &world).unwrap().data.cos_state()
+        };
+        let states = [COS_STATE_SUMMONED, COS_STATE_NEVER_SUMMONED].map(Some);
+        assert_eq!([7, 8].map(state), states);
     }
 
     /// A flute written as a stack, as it once was, is named with its class.
@@ -102,12 +135,12 @@ mod tests {
             (row[1], row[9], row[10], row[11], row[12]) = (ref_id, "3", tid2, "1", "1");
             refdata.add_items(&row.join("\t")).unwrap();
         }
-        let potion = held_item(&item(4), &refdata).expect("a known class");
+        let mut world = World::new(Arc::new(MemoryStore::default()), refdata);
+        let potion = held_item(&item(4), &world).expect("a known class");
         let flute = InventoryItem {
             ref_id: 7488,
             ..potion.clone()
         };
-        let mut world = World::new(Arc::new(MemoryStore::default()), refdata);
         let s = world.connect();
         report_unwritable(&mut world, s, "storage", [potion, flute].iter());
         let unwritable = Event::Unwritable {
@@ -125,11 +158,12 @@ mod tests {
     fn every_item_of_the_user_has_a_record() {
         let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
         let refdata = RefData::load(Path::new(&dir)).unwrap();
-        let classes = refdata.items();
+        let world = World::new(Arc::new(MemoryStore::default()), refdata);
+        let classes = world.refdata().items();
         assert!(classes.0.len() > 10_000, "{} items", classes.0.len());
         for id in classes.0.keys() {
             let ref_id = u32::try_from(*id).unwrap();
-            let written = held_item(&item(ref_id), &refdata)
+            let written = held_item(&item(ref_id), &world)
                 .and_then(|item| write_item_section(&mut BytesMut::new(), 109, &[item], classes));
             assert!(
                 written.is_some(),

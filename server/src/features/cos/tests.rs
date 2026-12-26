@@ -1,3 +1,7 @@
+mod follow;
+mod name;
+mod pets;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 

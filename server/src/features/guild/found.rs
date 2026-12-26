@@ -12,6 +12,7 @@ use super::codes::*;
 use super::roster::{self, guild, guild_of, player};
 use super::{penalty, presence};
 use crate::features::inventory::api::tell_gold;
+use crate::names;
 use crate::registrar::{Phases, Registrar};
 use crate::talk::counter;
 use crate::world::{Reason, SessionId, World};
@@ -80,21 +81,13 @@ fn may_found(world: &World, uid: u32, request: &GuildCreateRequest) -> Result<()
     if !(2..=12).contains(&request.name.len()) {
         return Err(INVALID_NAME_LENGTH);
     }
-    if !is_allowed(&request.name) {
+    if !names::is_allowed(&request.name) {
         return Err(NAME_NOT_ALLOWED);
     }
     match roster::name_taken(world, &request.name) {
         true => Err(SAME_NAME_EXISTS),
         false => Ok(()),
     }
-}
-
-/// The original takes no blank, nothing its guard against SQL finds and no word
-/// of its abuse list [F OpenVSRO, 3fd41c714]. This server takes ASCII letters,
-/// digits and `_`; the abuse list is open.
-fn is_allowed(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 /// 0x70F1. The master disbands its guild, however many are in it, and has the

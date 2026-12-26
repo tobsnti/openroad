@@ -33,7 +33,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.dimension("party", standing);
     r.hunters(sharing::hunters);
     r.sharers(sharing::sharers);
-    r.companions(sharing::companions);
+    r.comrades(sharing::comrades);
     r.gainers(sharing::gainers);
     roster::register(r);
     invite::register(r);

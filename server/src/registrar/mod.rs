@@ -21,7 +21,7 @@ mod tests;
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
-use packets::agent::character_data::ParsedCharacterInfo;
+use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
@@ -55,6 +55,7 @@ pub struct Registrar {
     enters: Vec<Hook>,
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
+    appears: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
@@ -78,11 +79,12 @@ pub struct Registrar {
     /// By the group's number on the wire.
     letter_groups: BTreeMap<u8, LetterGroup>,
     looks: Vec<Look>,
+    item_looks: Vec<ItemLook>,
     boosts: Vec<Boost>,
     records: Vec<Box<Record>>,
     hunters: Option<Together>,
     sharers: Option<Together>,
-    companions: Option<Together>,
+    comrades: Option<Together>,
     gainers: Option<Gainers>,
     gm_level: Option<GmLevel>,
     /// What becomes of a used item, by its TypeIDs.
@@ -102,17 +104,26 @@ type Refusal = fn(&World, u32) -> Packet;
 type Channel = fn(&World, u32) -> Result<Vec<SessionId>, u16>;
 type LetterGroup = fn(&World, u32, Vec<String>) -> Result<Vec<String>, u16>;
 type Look = fn(&World, u32, &mut SpawnedEntity);
+type ItemLook = fn(&World, &Item, &mut InventoryItem);
 type Boost = fn(&World, u32) -> Boosts;
 type Record = dyn Fn(&World, &Character, &mut ParsedCharacterInfo) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
 type GmLevel = fn(&World, AccountId) -> u8;
 
-/// What a module has said of the use of an item ([`Registrar::item_use`]).
+/// What a module has said of the use of an item.
 #[derive(Clone, Copy)]
-pub(crate) struct ItemUse {
-    pub may: fn(&World, u32, u32) -> Result<(), u16>,
-    pub used: fn(&mut World, u32, u32),
+pub(crate) enum ItemUse {
+    /// One of the item is used up ([`Registrar::item_use`]).
+    Up {
+        may: fn(&World, u32, u32) -> Result<(), u16>,
+        used: fn(&mut World, u32, u32),
+    },
+    /// The item stays in the bag ([`Registrar::item_stays`]).
+    Stays {
+        may: fn(&World, u32, Item) -> Result<(), u16>,
+        used: fn(&mut World, u32, Item),
+    },
 }
 
 /// What is left to do for a frame once its handler ran.
@@ -272,6 +283,14 @@ impl Registrar {
         self.looks.push(look);
     }
 
+    /// Calls `look` when a client is sent the record of an item that somebody
+    /// holds, to fill in what the module keeps of it, such as the companion behind
+    /// a summoner. The record has by then what every new item of its kind has. No
+    /// order is promised, so each module fills in items of its own.
+    pub fn item_look(&mut self, look: fn(&World, &Item, &mut InventoryItem)) {
+        self.item_looks.push(look);
+    }
+
     /// Adds to the values of characters: `boosts` gives what the module adds to
     /// those of the character `uid`, and is asked whenever one is reckoned with.
     /// The buffs do so; the passive skills are to.
@@ -332,6 +351,12 @@ impl Registrar {
     /// to log out.
     pub fn on_interrupt(&mut self, hook: fn(&mut World, uid: u32)) {
         self.interrupts.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a monster that came up. Who sees it was
+    /// shown it.
+    pub fn on_appear(&mut self, hook: fn(&mut World, monster: u32)) {
+        self.appears.push(hook);
     }
 
     /// Calls `hook` with the unique ids of a character and of the monster its
@@ -411,11 +436,11 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who hunts together");
     }
 
-    /// Who is in one party: `companions` gives the unique ids of the characters in
+    /// Who is in one party: `comrades` gives the unique ids of the characters in
     /// the game that are in that of the character `uid`, itself among them, or
     /// `None` where it is in none. One module says so.
-    pub fn companions(&mut self, companions: fn(&World, uid: u32) -> Option<Vec<u32>>) {
-        let other = self.companions.replace(companions);
+    pub fn comrades(&mut self, comrades: fn(&World, uid: u32) -> Option<Vec<u32>>) {
+        let other = self.comrades.replace(comrades);
         assert!(other.is_none(), "two modules say who is in a party");
     }
 
@@ -457,7 +482,23 @@ impl Registrar {
         may: fn(&World, uid: u32, ref_id: u32) -> Result<(), u16>,
         used: fn(&mut World, uid: u32, ref_id: u32),
     ) {
-        let other = self.item_uses.insert(kind, ItemUse { may, used });
+        self.add_item_use(kind, ItemUse::Up { may, used });
+    }
+
+    /// As [`Registrar::item_use`], for an item that is not used up, such as what
+    /// calls a companion: `may` and `used` are told which one it is, for each of
+    /// them may stand for something else.
+    pub fn item_stays(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&World, uid: u32, item: Item) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, item: Item),
+    ) {
+        self.add_item_use(kind, ItemUse::Stays { may, used });
+    }
+
+    fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {
+        let other = self.item_uses.insert(kind, item_use);
         assert!(other.is_none(), "two modules use the items {kind:?}");
     }
 
@@ -595,6 +636,13 @@ impl World {
         }
     }
 
+    /// Tells the modules that `monster` came up ([`Registrar::on_appear`]).
+    pub(crate) fn appeared(&mut self, monster: u32) {
+        for hook in &self.registrar().appears {
+            hook(self, monster);
+        }
+    }
+
     /// Tells the modules that the character `by` took `damage` off `monster`,
     /// which lives on ([`Registrar::on_hurt`]).
     pub(crate) fn hurt(&mut self, by: u32, monster: u32, damage: u32) {
@@ -658,9 +706,9 @@ impl World {
     }
 
     /// The unique ids of the characters in the party of the character `uid`, itself
-    /// among them ([`Registrar::companions`]).
-    pub(crate) fn companions(&self, uid: u32) -> Vec<u32> {
-        let together = self.registrar().companions.and_then(|of| of(self, uid));
+    /// among them ([`Registrar::comrades`]).
+    pub(crate) fn comrades(&self, uid: u32) -> Vec<u32> {
+        let together = self.registrar().comrades.and_then(|of| of(self, uid));
         together.unwrap_or_else(|| vec![uid])
     }
 
@@ -807,6 +855,14 @@ impl World {
     pub(crate) fn complete_look(&self, uid: u32, shown: &mut SpawnedEntity) {
         for look in &self.registrar().looks {
             look(self, uid, shown);
+        }
+    }
+
+    /// Lets the modules fill in what they keep of `item` in its record
+    /// ([`Registrar::item_look`]). For [`crate::held`].
+    pub(crate) fn complete_item(&self, item: &Item, record: &mut InventoryItem) {
+        for look in &self.registrar().item_looks {
+            look(self, item, record);
         }
     }
 

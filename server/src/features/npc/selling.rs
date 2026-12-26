@@ -40,6 +40,7 @@ pub(super) fn register(r: &mut Registrar) {
 const MORE_THAN_A_STACK: u16 = 0x1815;
 /// CanSell is 0.
 const NOT_FOR_SALE: u16 = 0x183B;
+const ITS_PET_IS_OUT: u16 = 0x18B7;
 const STILL_WORN: u16 = 0x183F;
 const NOT_IN_THE_LIST: u16 = 0x18D3;
 
@@ -77,6 +78,9 @@ fn sell(
     counter(world, uid, npc, STORE_OPTION)?;
     let held = c.bag.iter().find(|item| item.slot == slot).copied();
     let held = held.ok_or(NOTHING_THERE)?;
+    if world.is_out(&held) {
+        return Err(ITS_PET_IS_OUT);
+    }
     let refdata = world.refdata();
     let price = price::paid(refdata, held.ref_id).ok_or(NOT_FOR_SALE)?;
     if u32::from(quantity) > refdata.max_stack(held.ref_id) {

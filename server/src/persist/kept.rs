@@ -3,29 +3,29 @@ use std::collections::btree_map::{BTreeMap, Entry};
 use super::rows::Rows;
 
 /// A record of a module, with the rows that stand for it.
-pub trait Record: Clone {
-    fn add_rows(&self, id: u32, rows: &mut Rows);
+pub trait Record<K = u32>: Clone {
+    fn add_rows(&self, id: K, rows: &mut Rows);
 }
 
 /// Records by their numbers, for a state that outlives the process
 /// ([`super::Persist`]). It notes what the running action touches, as it was
-/// before.
-pub struct Kept<T> {
-    records: BTreeMap<u32, T>,
+/// before. A record of an item has its serial number, a [`u64`].
+pub struct Kept<T, K = u32> {
+    records: BTreeMap<K, T>,
     /// `None` for one that was not there.
-    before: BTreeMap<u32, Option<T>>,
+    before: BTreeMap<K, Option<T>>,
 }
 
-impl<T: Record> Kept<T> {
-    pub fn get(&self, id: u32) -> Option<&T> {
+impl<K: Ord + Copy, T: Record<K>> Kept<T, K> {
+    pub fn get(&self, id: K) -> Option<&T> {
         self.records.get(&id)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (u32, &T)> {
+    pub fn iter(&self) -> impl Iterator<Item = (K, &T)> {
         self.records.iter().map(|(id, record)| (*id, record))
     }
 
-    pub fn get_mut(&mut self, id: u32) -> Option<&mut T> {
+    pub fn get_mut(&mut self, id: K) -> Option<&mut T> {
         let record = self.records.get_mut(&id)?;
         if let Entry::Vacant(first) = self.before.entry(id) {
             first.insert(Some(record.clone()));
@@ -33,12 +33,12 @@ impl<T: Record> Kept<T> {
         Some(record)
     }
 
-    pub fn insert(&mut self, id: u32, record: T) {
+    pub fn insert(&mut self, id: K, record: T) {
         let was = self.records.insert(id, record);
         self.before.entry(id).or_insert(was);
     }
 
-    pub fn remove(&mut self, id: u32) -> Option<T> {
+    pub fn remove(&mut self, id: K) -> Option<T> {
         let was = self.records.remove(&id)?;
         self.before.entry(id).or_insert_with(|| Some(was.clone()));
         Some(was)
@@ -59,8 +59,8 @@ impl<T: Record> Kept<T> {
 }
 
 /// The records as the store has them.
-impl<T> FromIterator<(u32, T)> for Kept<T> {
-    fn from_iter<I: IntoIterator<Item = (u32, T)>>(records: I) -> Kept<T> {
+impl<K: Ord, T> FromIterator<(K, T)> for Kept<T, K> {
+    fn from_iter<I: IntoIterator<Item = (K, T)>>(records: I) -> Kept<T, K> {
         Kept {
             records: records.into_iter().collect(),
             before: BTreeMap::new(),

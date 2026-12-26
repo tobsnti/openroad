@@ -26,6 +26,7 @@ mod posture;
 pub(crate) mod progress;
 mod quest;
 mod settings;
+mod sky;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -38,7 +39,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, mount, question, talk};
+use crate::{casting, companion, mount, question, talk};
 
 fn register(r: &mut Registrar) {
     alchemy::register(r);
@@ -47,6 +48,7 @@ fn register(r: &mut Registrar) {
     casting::register(r);
     chat::register(r);
     combat::register(r);
+    companion::register(r);
     consignment::register(r);
     cos::register(r);
     exchange::register(r);
@@ -68,6 +70,7 @@ fn register(r: &mut Registrar) {
     quest::register(r);
     question::register(r);
     settings::register(r);
+    sky::register(r);
     stall::register(r);
     talk::register(r);
     travel::register(r);

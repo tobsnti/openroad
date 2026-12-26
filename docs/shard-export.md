@@ -23,6 +23,12 @@ repository. A data manifest of the folder has to be written anew afterwards
 | `refobjchar.tsv` | `_RefObjChar` | `RefObjChar` | how much a monster keeps off of each state that a hit brings |
 | `refobjcommon.tsv` | `_RefObjCommon` | `RefObjCommon` | which row of `refobjchar.tsv` a monster has |
 
+The weather:
+
+| File | Table | Row type (`sro_textdata::climate`) | Holds |
+|---|---|---|---|
+| `refclimate.tsv` | `_RefClimate` | `RefClimate` | how often it rains or snows in a climate, how much and how long; `refregion.txt` says which regions have it |
+
 What monsters drop:
 
 | File | Table | Row type (`sro_textdata::drops`) | Holds |
@@ -43,7 +49,7 @@ Only `refobjcommon.tsv` is cut to `ID` and `Link`: `characterdata` and
 A row of `refnest.tsv` is a row of `npcpos.txt`, with the numbers that file
 lacks.
 
-All are optional. With the first three, each nest keeps as many monsters as
+All are optional. With the first three of the first table, each nest keeps as many monsters as
 its row says, and a dead one is replaced after the row's delay
 (`server/src/features/monster/life.rs`). How far its monsters stray, see and
 follow, and whether they attack of themselves, is in the rows too
@@ -65,6 +71,9 @@ With the last two of the first table, a monster keeps its share off of each
 state that a hit brings (`server/src/features/combat/ailment.rs`). Without them
 it keeps nothing off, and on nearly every monster from level 40 up a state lasts
 more than four times as long.
+
+With `refclimate.tsv` the weather changes (`server/src/features/sky`). Without it
+the sky is clear everywhere.
 
 ## What the tool reads
 

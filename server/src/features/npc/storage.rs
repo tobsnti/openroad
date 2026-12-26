@@ -58,6 +58,7 @@ const NO_WAREHOUSE: u16 = 0x1C0F;
 const NO_STORAGE: u16 = 3;
 /// CanBorrow lacks the bit for it.
 const NOT_STORED: u16 = 0x1843;
+const ITS_PET_IS_OUT: u16 = 0x18B2;
 /// Gold goes in and out only while an NPC's menu is open.
 const NO_MENU: u16 = 0x1834;
 
@@ -96,7 +97,7 @@ fn open(world: &mut World, session: SessionId, request: StorageDataRequest) -> R
     let items: Vec<_> = storage
         .items
         .iter()
-        .filter_map(|item| held_item(item, refdata))
+        .filter_map(|item| held_item(item, world))
         .collect();
     let Some(raw) = write_storage_items(STORAGE_SIZE, &items, refdata.items()) else {
         report_unwritable(world, session, "storage", items.iter());
@@ -171,6 +172,9 @@ fn put(
     let fee = fee.clamp(1, 10_000_000);
     if fee > c.gold {
         return Err(NOT_ENOUGH_GOLD);
+    }
+    if world.is_out(&item) {
+        return Err(ITS_PET_IS_OUT);
     }
     let slot = landing(target, stored, 0..STORAGE_SIZE)?;
     let c = &mut world.player_mut(uid).expect("found above").character;

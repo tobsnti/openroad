@@ -74,7 +74,7 @@ pub(super) fn run(world: &mut World, session: SessionId, uid: u32, stuff: Stuff)
         let bag = &mut world.player_mut(uid).expect("in the game").character.bag;
         let at = place_of(bag, equipment.serial);
         bag[at] = equipment;
-        let shown = held_item(&equipment, world.refdata()).expect("it has a row");
+        let shown = held_item(&equipment, world).expect("it has a row");
         let ack = AlchemyReinforceResponse::fused(succeeded, &shown, world.refdata().items());
         ack.expect("its record is that of its class")
     };

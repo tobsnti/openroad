@@ -182,7 +182,7 @@ fn hatch(world: &mut World, at: usize, waited: u64) {
         (monster.home, monster.nest) = (nest.position, Some(at));
         (monster.data, monster.hp, monster.tactics) = (data, data.max_hp, tactics);
         sight::monster_returned(world, uid);
-        unique::appeared(world, uid);
+        world.appeared(uid);
         if more && nest.hive.is_none() {
             wait(world, at);
         }

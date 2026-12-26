@@ -1,0 +1,308 @@
+//! What belongs to a character and gets about on its own legs: a companion, as
+//! the original has it in a COS that nobody rides. It has a place and a way, and
+//! clients see it beside the monsters.
+//!
+//! Idea: who calls a companion and where it goes is up to a feature
+//! (`features/cos`). But the sight shows it, and whoever takes an item from its
+//! owner has to know that it called one, so companions are kept here.
+
+use std::collections::BTreeMap;
+
+use packets::agent::character_data::EntityState;
+use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
+use packets::agent::ingame::{EntitySpeedUpdate, LIFE_STATE_ALIVE, MOTION_STATE_RUN};
+use packets::agent::pet::CosKind;
+use packets::region::is_dungeon;
+use packets::Packet;
+
+use crate::refdata::MonsterRef;
+use crate::registrar::Registrar;
+use crate::sight;
+use crate::store::{Item, Position};
+use crate::tick::Stage;
+use crate::walk::{self, Point, Walk};
+use crate::world::World;
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.state::<Companions>();
+    r.timer(Stage::Movement, walk_on);
+}
+
+/// The companions in the world, by their unique ids.
+#[derive(Default)]
+struct Companions(BTreeMap<u32, Companion>);
+
+#[derive(Clone, Debug)]
+pub(crate) struct Companion {
+    /// The unique id of the character it belongs to.
+    pub owner: u32,
+    /// The serial number of the item that called it.
+    pub summoner: u64,
+    pub ref_id: u32,
+    pub kind: CosKind,
+    pub data: MonsterRef,
+    /// Empty until its owner gives it one.
+    pub name: String,
+    pub position: Position,
+    pub walk: Option<Walk>,
+    /// How fast it runs, in world units per second: it never walks [F OpenVSRO,
+    /// e404152d5].
+    pub speed: f32,
+}
+
+impl World {
+    pub(crate) fn companion(&self, uid: u32) -> Option<&Companion> {
+        self.state::<Companions>().0.get(&uid)
+    }
+
+    pub(crate) fn companion_mut(&mut self, uid: u32) -> Option<&mut Companion> {
+        self.state_mut::<Companions>().0.get_mut(&uid)
+    }
+
+    /// All companions, by their unique ids.
+    pub(crate) fn companions(&self) -> impl Iterator<Item = (u32, &Companion)> {
+        let all = self.state::<Companions>().0.iter();
+        all.map(|(uid, companion)| (*uid, companion))
+    }
+
+    /// Those of the character `owner`.
+    pub(crate) fn companions_of(&self, owner: u32) -> impl Iterator<Item = (u32, &Companion)> {
+        let own = move |(_, companion): &(u32, &Companion)| companion.owner == owner;
+        self.companions().filter(own)
+    }
+
+    /// Whether what `item` calls is in the world: as long as it is, its owner
+    /// cannot part with the item.
+    pub(crate) fn is_out(&self, item: &Item) -> bool {
+        let mut all = self.companions();
+        all.any(|(_, companion)| companion.summoner == item.serial)
+    }
+
+    /// `companion` comes up where it says it is, and whoever sees that place is
+    /// shown it. Its unique id, another one each time [F OpenVSRO, 3fd41c714].
+    pub(crate) fn add_companion(&mut self, companion: Companion) -> u32 {
+        let uid = self.place(sight::square(companion.position));
+        self.state_mut::<Companions>().0.insert(uid, companion);
+        sight::companion_came(self, uid);
+        uid
+    }
+
+    /// The companion `uid` is gone for everyone who saw it.
+    pub(crate) fn remove_companion(&mut self, uid: u32) -> Option<Companion> {
+        let companion = self.state_mut::<Companions>().0.remove(&uid)?;
+        self.unplace(uid, sight::square(companion.position));
+        for session in self.observers(uid) {
+            self.hide(session, uid);
+        }
+        Some(companion)
+    }
+
+    /// The companion `uid` runs to `goal` at `speed`, or up to the first wall on
+    /// the way. Whoever sees it is told a new speed (0x30D0) and the whole way, as
+    /// with a monster. At a wall it stands until there is a way, and nothing walks
+    /// in a dungeon ([`crate::walk`]).
+    pub(crate) fn send_companion(&mut self, uid: u32, goal: Point, speed: f32) {
+        let companion = self.companion(uid).expect("whoever sends one has it");
+        if is_dungeon(companion.position.region) {
+            return;
+        }
+        let ground = &self.refdata().ground;
+        let at = ground.place(companion.walk, companion.position);
+        let from = walk::in_world(at);
+        let (goal, to) = match ground.way(at, goal) {
+            Ok(height) => (Point { y: height, ..goal }, Point { y: height, ..goal }),
+            Err(wall) => (goal, wall),
+        };
+        let walk = Walk {
+            from,
+            to,
+            goal,
+            speed,
+            steps: 0,
+        };
+        let stuck = walk.ends_at_a_wall() && walk::span(from, to) < walk::AT_A_WALL;
+        let companion = self.companion_mut(uid).expect("it was just there");
+        let other_speed = companion.speed != speed;
+        let walked = companion.walk.is_some();
+        companion.position = Position {
+            heading: walk::heading(from, goal),
+            ..at
+        };
+        companion.speed = speed;
+        companion.walk = (!stuck).then_some(walk);
+        if other_speed {
+            let speeds = EntitySpeedUpdate {
+                unique_id: uid,
+                walk_speed: companion.data.walk_speed,
+                run_speed: speed,
+            };
+            let observers = self.observers(uid);
+            self.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
+        }
+        if !stuck {
+            self.tell_way(uid, goal);
+        } else if walked {
+            self.tell_stop(uid);
+        }
+    }
+
+    /// The companion `uid` is at `place` at once. Whoever sees that place is shown
+    /// it, or told where it stands (0xB023).
+    pub(crate) fn bring_companion(&mut self, uid: u32, place: Position) {
+        let companion = self.companion_mut(uid).expect("whoever brings one has it");
+        let from = sight::square(companion.position);
+        (companion.position, companion.walk) = (place, None);
+        sight::walkers_crossed(self, vec![(uid, from)]);
+        self.tell_stop(uid);
+    }
+}
+
+/// Every companion on its way goes on for a step.
+fn walk_on(world: &mut World) {
+    let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
+    for (uid, companion) in &mut world.state_mut::<Companions>().0 {
+        let from = sight::square(companion.position);
+        if walk::advance(&mut companion.walk, &mut companion.position) {
+            stopped.push(*uid);
+        }
+        if sight::square(companion.position) != from {
+            crossed.push((*uid, from));
+        }
+    }
+    sight::walkers_crossed(world, crossed);
+    for uid in stopped {
+        world.tell_stop(uid);
+    }
+}
+
+/// The job of who has none, as a companion's record names it for its owner
+/// [F OpenVSRO, 3fd41c714].
+const NO_JOB: u8 = 4;
+
+/// The record of the companion `uid`: an NPC's without an offer, then its name,
+/// its owner's name, that one's job and unique id, and whether that one is a
+/// murderer, which the record of a grab pet leaves out [F OpenVSRO, 3fd41c714].
+pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedEntity {
+    let (motion_state, movement) = match companion.walk {
+        Some(walk) => (MOTION_STATE_RUN, sight::walking(walk, 1)),
+        None => (0, sight::standing(companion.position.heading)),
+    };
+    let murderer = (companion.kind != CosKind::GrabPet).then_some(0);
+    let ground = &world.refdata().ground;
+    let owner = world.player(companion.owner);
+    SpawnedEntity {
+        ref_id: companion.ref_id,
+        unique_id: uid,
+        position: ground.place(companion.walk, companion.position).into(),
+        name: None,
+        guild: None,
+        movement: Some(movement),
+        state: Some(EntityState {
+            life_state: LIFE_STATE_ALIVE,
+            unk: 0,
+            motion_state,
+            body_state: 0,
+            walk_speed: companion.data.walk_speed,
+            run_speed: companion.speed,
+            hwan_speed: 100.0,
+            buffs: Vec::new(),
+        }),
+        spawn_rarity: None,
+        talk_options: Vec::new(),
+        interaction: Some(Interaction::default()),
+        kind: SpawnKind::Cos {
+            kind: companion.kind,
+            pet_name: Some(companion.name.clone()),
+            owner_name: owner.map(|owner| owner.character.name.clone()),
+            owner_bytes: Some((NO_JOB, murderer, None)),
+            owner_uid: Some(companion.owner),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use packets::region::{region_id, sector};
+
+    use super::*;
+    use crate::features::testing::{
+        character, frames, opcodes, pet_rows, record, shard, steps, REGION, WOLF,
+    };
+    use crate::refdata::RefData;
+    use crate::world::SessionId;
+
+    /// Hero with a wolf at the eastern edge of the region, and Ada two regions
+    /// further east, who sees neither.
+    fn scene() -> (World, [(SessionId, u32); 2], u32) {
+        let mut refdata = RefData::default();
+        refdata.add_characters(&pet_rows()).unwrap();
+        let mut ada = character("Ada", 100.0, 1419.0);
+        let (x, z) = sector(REGION);
+        ada.position.region = region_id(x + 2, z);
+        let cast = vec![character("Hero", 1890.0, 1419.0), ada];
+        let (mut world, who) = shard(refdata, |_| {}, cast);
+        let (kind, data) = world.refdata().companion(WOLF).unwrap();
+        let wolf = world.add_companion(Companion {
+            owner: who[0].1,
+            summoner: 7,
+            ref_id: WOLF,
+            kind,
+            data,
+            name: "Rex".to_owned(),
+            position: character("", 1910.0, 1419.0).position,
+            walk: None,
+            speed: data.run_speed,
+        });
+        (world, [who[0], who[1]], wolf)
+    }
+
+    #[test]
+    fn a_companion_is_shown_as_its_owners_until_it_is_gone() {
+        let (mut world, [(hero, uid), (ada, _)], wolf) = scene();
+        let seen = record(&mut world, hero, wolf);
+        let SpawnKind::Cos {
+            kind,
+            pet_name,
+            owner_name,
+            owner_uid,
+            ..
+        } = seen.kind
+        else {
+            panic!("{seen:?} is no companion");
+        };
+        assert_eq!((kind, owner_uid), (CosKind::GrowthPet, Some(uid)));
+        assert_eq!(pet_name.as_deref(), Some("Rex"));
+        assert_eq!(owner_name.as_deref(), Some("Hero"));
+        assert_eq!(frames(&mut world, ada), []);
+        assert!(world.is_out(&Item {
+            serial: 7,
+            ..Item::one(20, 1)
+        }));
+        world.remove_companion(wolf);
+        let gone = (0x3016, wolf.to_le_bytes().to_vec());
+        assert_eq!(frames(&mut world, hero), [gone]);
+        assert_eq!(world.companions().count(), 0);
+    }
+
+    #[test]
+    fn a_companion_runs_into_sight_and_out_of_it() {
+        let (mut world, [(hero, _), (ada, _)], wolf) = scene();
+        frames(&mut world, hero);
+        let from = walk::in_world(world.companion(wolf).unwrap().position);
+        let east = |x| Point {
+            x: from.x + x,
+            ..from
+        };
+        world.send_companion(wolf, east(40.0), 75.0);
+        steps(&mut world, 30);
+        assert_eq!(opcodes(&frames(&mut world, hero)), [0xB021]);
+        let shown = record(&mut world, ada, wolf);
+        assert_eq!(shown.unique_id, wolf);
+        assert_eq!(world.companion(wolf).unwrap().position.x, 30.0);
+
+        world.send_companion(wolf, east(-40.0), 75.0);
+        steps(&mut world, 60);
+        assert_eq!(opcodes(&frames(&mut world, ada)), [0xB021, 0x3016]);
+        assert_eq!(world.companion(wolf).unwrap().position.x, 1870.0);
+    }
+}

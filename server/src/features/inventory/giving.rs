@@ -23,7 +23,7 @@ pub(crate) fn give(world: &mut World, uid: u32, ref_id: u32, count: u16) -> Resu
     player.character.bag.push(item);
     world.items_changed(uid, ref_id, count.into());
     let refdata = world.refdata();
-    let record = held_item(&item, refdata);
+    let record = held_item(&item, world);
     let told = record.and_then(|item| InventoryOperationResult::given(&item, refdata.items()));
     let told = told.expect("every item of the itemdata has a record");
     world.send(session, answer(Ok(told)));

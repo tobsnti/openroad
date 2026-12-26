@@ -1,7 +1,7 @@
 //! What the other modules may use of this feature (ADR 0016).
 
 pub(crate) use super::attack::{
-    actions, break_off, casts, picked, pickers, tell_hp, CHARACTER_RADIUS,
+    actions, break_off, casts, picked, pickers, slay, tell_hp, CHARACTER_RADIUS,
 };
 pub(crate) use super::blow::strike;
 pub(crate) use super::credit::groups;
