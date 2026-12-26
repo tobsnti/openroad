@@ -693,6 +693,10 @@ fn carrying() -> (World, Arc<MemoryStore>) {
     ] {
         let mut values = vec![(1, id)];
         values.extend(tid.iter().enumerate().map(|(i, t)| (9 + i, *t)));
+        // The potion heals an amount and not a share: `Param1`.
+        if id == "4" {
+            values.push((118, "120"));
+        }
         refdata.add_items(&row(160, &values)).unwrap();
     }
     let stack = |slot, ref_id, count| Item::new(slot, ref_id, count);
@@ -710,7 +714,7 @@ fn carrying() -> (World, Arc<MemoryStore>) {
 /// potion with its slot, what is left and the request's type word, then its
 /// effect on the hero (0x305C); a worn slot and one past the bag with 0x1806,
 /// an empty slot with 0x1809, a return scroll and a quest item with 0x183E
-/// (decision 0023 E4). The last potion, a second after the first, empties its
+/// (decision 0023 E4). The last potion, 1.1 s after the first, empties its
 /// slot, which the user is told behind the effect (`01 0f <slot> 02`).
 #[test]
 fn a_potion_is_used_and_other_uses_are_refused() {
@@ -728,9 +732,10 @@ fn a_potion_is_used_and_other_uses_are_refused() {
         (13, 0x08EC),
     ];
     for (n, (slot, type_id)) in uses.into_iter().enumerate() {
-        // The next potion of a kind waits a second (`tests/recovery.rs`).
+        // The next potion of a kind waits 1.1 s
+        // (`features/combat/tests/recovery.rs`).
         if n == 6 {
-            for _ in 0..STEPS_PER_SECOND {
+            for _ in 0..STEPS_PER_SECOND * 11 / 10 {
                 world.step();
             }
         }
