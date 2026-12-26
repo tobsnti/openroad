@@ -125,8 +125,9 @@ pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32
 }
 
 /// The cast `instance` of `buff` ends, and `on` gets what it does ([`give`]).
-/// Who knows `uid` is told of the end (0xB071; a heal's names whom it is on
-/// [F OpenVSRO, e404152d5]), and `uid` pays the MP ([`casting::pay`]).
+/// Who knows `uid` is told of the end (0xB071; a heal's names whom it is on, and
+/// one without a casting time has none [F OpenVSRO, e404152d5]), and `uid` pays
+/// the MP ([`casting::pay`]).
 ///
 /// It fails if `on` is nobody, because who it was for is gone, if `uid` is no
 /// longer able to cast it ([`casting::unable`]) or if another buff holds its
@@ -145,23 +146,26 @@ pub(crate) fn finish(world: &mut World, uid: u32, buff: &Buff, instance: u32, on
         world.broadcast(&observers, Packet::SkillEnd(failed));
         return;
     };
-    let named = buff.targeted && buff.dura_ms.is_none();
-    let ended = SkillEnd::Success {
-        instance,
-        target: if named { on } else { 0 },
-        kind: ActionKind::None,
-    };
-    world.broadcast(&observers, Packet::SkillEnd(ended));
-    give(world, on, buff);
+    let heals = buff.dura_ms.is_none();
+    if !heals || buff.cast.casting_ms > 0 {
+        let ended = SkillEnd::Success {
+            instance,
+            target: if heals && buff.targeted { on } else { 0 },
+            kind: ActionKind::None,
+        };
+        world.broadcast(&observers, Packet::SkillEnd(ended));
+    }
+    give(world, uid, buff, on);
     casting::pay(world, uid, &buff.cast);
 }
 
-/// `buff` runs on `uid` from here, or heals it, if `uid` has a place for it. Who
-/// knows `uid` is told of the buff of the next instance (0xB0BD, with nothing
-/// behind it: the rows cast here name none of the fields that would add some)
-/// and then of the end of the one it takes the place of (0xB072 0 to 2 ms after
-/// the 0xB0BD of an imbue, 12 of 12) [V capture, peer vSRO].
-fn give(world: &mut World, uid: u32, buff: &Buff) {
+/// `buff` of the character `by` runs on `uid` from here, or heals it, if `uid` has
+/// a place for it. Who knows `uid` is told of the buff of the next instance
+/// (0xB0BD, with nothing behind it: the rows cast here name none of the fields
+/// that would add some) and then of the end of the one it takes the place of
+/// (0xB072 0 to 2 ms after the 0xB0BD of an imbue, 12 of 12) [V capture, peer
+/// vSRO].
+fn give(world: &mut World, by: u32, buff: &Buff, uid: u32) {
     let Ok(replaced) = place(running(world, uid), buff) else {
         return;
     };
@@ -190,7 +194,14 @@ fn give(world: &mut World, uid: u32, buff: &Buff) {
         Some(old) => end(world, uid, |b| b.instance == old),
         None => changed(world, uid, &buff.boosts),
     }
-    values::heal(world, uid, (buff.heal, 0), SOURCE_HEAL);
+    if runs {
+        return;
+    }
+    let hp = buff.heal + values::weapon_heal(world, by, buff.weapon_heal);
+    values::heal(world, uid, (hp, 0), SOURCE_HEAL);
+    if buff.minded {
+        world.healed(by, uid, hp);
+    }
 }
 
 /// Whether `buff` may join the buffs `running` [V original server]: one of its

@@ -146,16 +146,18 @@ pub(crate) fn learn_aid(refdata: &mut RefData, line: &str, own: bool) -> u32 {
 /// Puts the skill row `line` with the target columns `target` into `refdata`; its
 /// id. It has these columns of the user's: id, GroupID, level, Activity, casting
 /// time, duration, reuse, Action_Overlap, MP and the parameters, of which column
-/// 68 comes first: 0 for a heal, 3 for any other. The skill 124 has the code name
-/// `SKILL_124`.
+/// 68 comes first: 0 for a heal, 3 for any other. A heal that counts the weapon is
+/// one that monsters mind (column 67). The skill 124 has the code name `SKILL_124`.
 fn learn_for(refdata: &mut RefData, line: &str, target: &[(usize, &str)]) -> u32 {
     let words: Vec<String> = line.split(' ').map(number).collect();
     let columns = [1, 2, 7, 8, 12, 13, 14, 18, 53].into_iter().chain(69..);
     let name = format!("SKILL_{}", words[0]);
     let kind = if line.contains(" heal ") { "0" } else { "3" };
-    let any_weapon = [(3, name.as_str()), (50, "255"), (51, "255"), (68, kind)];
+    let minded = if line.contains(" mwhh ") { "72" } else { "0" };
+    let any_weapon = [(3, name.as_str()), (50, "255"), (51, "255")];
     let values = columns.zip(words.iter().map(String::as_str));
-    let values = values.chain(any_weapon).chain(target.iter().copied());
+    let values = values.chain(any_weapon).chain([(67, minded), (68, kind)]);
+    let values = values.chain(target.iter().copied());
     refdata
         .add_skills(&row(119, &values.collect::<Vec<_>>()))
         .unwrap();

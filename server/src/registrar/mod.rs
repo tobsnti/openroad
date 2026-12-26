@@ -56,6 +56,7 @@ pub struct Registrar {
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
+    heals: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<Hook>,
     drops: Vec<Drops>,
@@ -336,6 +337,12 @@ impl Registrar {
         self.hurts.push(hook);
     }
 
+    /// Calls `hook` with the unique ids of a character and of whom it healed,
+    /// maybe itself, by a skill that monsters mind, and the HP it gave.
+    pub fn on_heal(&mut self, hook: fn(&mut World, by: u32, healed: u32, hp: u32)) {
+        self.heals.push(hook);
+    }
+
     /// Calls `hook` with the unique ids of a character and of the monster that
     /// its last hit killed. The monster is still in the world, with whom it was
     /// hurt by, and who sees it was told that it died. No order is promised
@@ -567,6 +574,14 @@ impl World {
     pub(crate) fn hurt(&mut self, by: u32, monster: u32, damage: u32) {
         for hook in &self.registrar().hurts {
             hook(self, by, monster, damage);
+        }
+    }
+
+    /// Tells the modules that the character `by` healed `uid` by `hp`
+    /// ([`Registrar::on_heal`]).
+    pub(crate) fn healed(&mut self, by: u32, uid: u32, hp: u32) {
+        for hook in &self.registrar().heals {
+            hook(self, by, uid, hp);
         }
     }
 
