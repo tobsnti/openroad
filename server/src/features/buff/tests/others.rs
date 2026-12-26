@@ -33,6 +33,14 @@ const CLERIC: [&str; 2] = [
 ];
 const STAFF: u32 = 11185;
 
+/// SKILL_EU_CLERIC_BLESSA_PHYSICAL_A_01.
+const BLESSING: &str = "11971 807 1 2 0 500 500 1728053250 146 dura 1800000 defp 23 0 100 \
+    getv HLBP reqi 6 15";
+
+/// SKILL_EU_BARD_SPEEDUPA_MSPEED_A_01, for 0 MP.
+const SPEED: &str = "11290 728 1 2 0 2000 10000 1073741830 0 dura 600000 efr 1 1 300 8 0 5 \
+    hste 20 getv BDMD getv MUER";
+
 /// SKILL_EU_CLERIC_HEALA_CYCLE_A_01, for 0 MP.
 const CYCLE: &str = "11729 779 1 2 0 1166 2000 36 0 dura 16000 puls 2000 heal 287 0 0 0 \
     mwhh 105 getv HLRU getv HLMD";
@@ -54,15 +62,15 @@ const FROM_TARGET: [&str; 2] = [
     "11449 750 1 2 0 2000 2000 0 0 efr 1 6 100 3 50 4 heal 0 0 100 0 mwmh 150",
 ];
 
-/// Hero, who learned [`HEAL`], [`GUARDS`], [`CLERIC`] and [`CYCLE`], and Second, `away`
-/// units east of him, with a wall across the region `wall` units east of him, if any,
-/// and the Mangnyang: the world and the sessions and uids of the two.
+/// Hero, who learned [`HEAL`], [`GUARDS`], [`CLERIC`], [`CYCLE`] and [`BLESSING`], and
+/// Second, `away` units east of him, with a wall across the region `wall` units east of
+/// him, if any, and the Mangnyang: the world and the sessions and uids of the two.
 fn pair(away: f32, wall: Option<f32>) -> (World, [SessionId; 2], [u32; 2]) {
     let mut refdata = lair(MANGNYANG, "0");
     let guards = GUARDS.map(|guard| learn_aid(&mut refdata, guard, false));
-    let heals = [HEAL, CLERIC[0], CLERIC[1], CYCLE];
-    let heals = heals.map(|heal| learn_aid(&mut refdata, heal, true));
-    let skills = [&heals[..], &guards[..]].concat();
+    let others = [HEAL, CLERIC[0], CLERIC[1], CYCLE, BLESSING];
+    let others = others.map(|skill| learn_aid(&mut refdata, skill, true));
+    let skills = [&others[..], &guards[..]].concat();
     let kind = [(1, "11185"), (9, "3"), (10, "1"), (11, "6"), (12, "15")];
     let attack = [
         (94, "6"),
@@ -303,13 +311,13 @@ fn a_clerics_heal_draws_the_monster() {
     }
 }
 
-/// What Hero's cast of `skill`, on the one of `target` if there is one, gives Hero,
-/// Near, Far and Stranger of the HP or MP they have 40, 30, 20 and 10 of, and how many
-/// it is said to be on (0xB0BD). The first three are in one party if `party`, which
-/// shares nothing. Near stands 20 units from Hero, Stranger 30 and Far 255.
-fn helped(skill: u32, target: Option<usize>, party: bool) -> ([u32; 4], usize) {
+/// Hero, who learned [`AROUND`], [`FROM_TARGET`] and [`SPEED`], Near, Far and Stranger:
+/// the world and their sessions and uids. The first three are in one party if `party`,
+/// which shares nothing. Near stands 20 units from Hero, Stranger 30 and Far 255.
+fn four(party: bool) -> (World, [(SessionId, u32); 4]) {
     let mut refdata = arena(MANGNYANG);
-    let around = AROUND.map(|line| learn_one(&mut refdata, line, false));
+    let around = AROUND.iter().chain([&SPEED]);
+    let around = Vec::from_iter(around.map(|line| learn_one(&mut refdata, line, false)));
     let from = FROM_TARGET.map(|line| learn_aid(&mut refdata, line, true));
     let hero = Character {
         skills: [&around[..], &from[..]].concat(),
@@ -318,26 +326,38 @@ fn helped(skill: u32, target: Option<usize>, party: bool) -> ([u32; 4], usize) {
     let others = [("Near", 989.0), ("Far", 1019.0), ("Stranger", 999.0)];
     let others = others.map(|(name, x)| character(name, x, 1419.0));
     let all = [hero].into_iter().chain(others).collect();
-    let (mut world, cast_) = shard(refdata, |_| {}, all);
+    let (mut world, all) = shard(refdata, |_| {}, all);
     if party {
-        found_party(&mut world, &cast_[..3], 0);
+        found_party(&mut world, &all[..3], 0);
     }
-    of(&mut world, cast_[2].1).position.x = 1224.0;
+    of(&mut world, all[2].1).position.x = 1224.0;
+    (world, all.try_into().expect("four characters"))
+}
+
+/// How many characters `session` was told a buff is on (0xB0BD).
+fn told_on(world: &mut World, session: SessionId) -> usize {
+    let sent = frames(world, session).into_iter();
+    sent.filter(|(opcode, _)| *opcode == 0xB0BD).count()
+}
+
+/// What Hero's cast of `skill`, on the one of `target` if there is one, gives [`four`]
+/// of the HP or MP they have 40, 30, 20 and 10 of, and how many it is said to be on.
+fn helped(skill: u32, target: Option<usize>, party: bool) -> ([u32; 4], usize) {
+    let (mut world, all) = four(party);
     let had = [40, 30, 20, 10];
-    for ((_, uid), had) in cast_.iter().zip(had) {
+    for ((_, uid), had) in all.iter().zip(had) {
         let c = of(&mut world, *uid);
         (c.hp, c.mp) = (had, had);
     }
     let request = match target {
-        Some(target) => cast(skill, cast_[target].1),
+        Some(target) => cast(skill, all[target].1),
         None => fight::cast(skill),
     };
-    send(&mut world, cast_[0].0, request);
+    send(&mut world, all[0].0, request);
     steps(&mut world, 40);
-    let sent = frames(&mut world, cast_[0].0).into_iter();
-    let told = sent.filter(|(opcode, _)| *opcode == 0xB0BD).count();
+    let told = told_on(&mut world, all[0].0);
     let given = [0, 1, 2, 3].map(|n| {
-        let c = of(&mut world, cast_[n].1);
+        let c = of(&mut world, all[n].1);
         c.hp + c.mp - 2 * had[n]
     });
     (given, told)
@@ -362,5 +382,38 @@ fn a_heal_is_on_several() {
     ] {
         let helps = helped(skill, target, party);
         assert_eq!(helps, (gives, told), "{skill} {party}");
+    }
+}
+
+/// A buff for the party runs on its caster and who of it is near, and is said to be on
+/// each of them [F OpenVSRO, e404152d5].
+#[test]
+fn a_buff_is_on_the_party() {
+    let (mut world, all) = four(true);
+    send(&mut world, all[0].0, fight::cast(11290));
+    steps(&mut world, 3);
+    let pace = all.map(|(_, uid)| world.boosts(uid).on(Value::Speed, 100.0));
+    assert_eq!(pace, [120.0, 120.0, 120.0, 100.0]);
+    assert_eq!(told_on(&mut world, all[0].0), 3);
+}
+
+/// [`BLESSING`] adds 23 to the physical defense, but no more than there is: nothing
+/// without armor, and all of it to the 573 of [`GUARDS`] [F OpenVSRO, e404152d5].
+#[test]
+fn a_blessing_adds_no_more_than_the_defense() {
+    for (guarded, defense) in [(false, 0.0), (true, 573.0 + 23.0)] {
+        let (mut world, [a, _], [hero, second]) = pair(20.0, None);
+        if guarded {
+            send(&mut world, a, cast(8576, second));
+            steps(&mut world, 60);
+            frames(&mut world, a);
+        }
+        let c = of(&mut world, hero);
+        (c.mp, c.equipment) = (239, vec![Item::one(6, STAFF)]);
+        send(&mut world, a, cast(11971, second));
+        steps(&mut world, 3);
+        assert_eq!(told_on(&mut world, a), 1);
+        let boosts = world.boosts(second);
+        assert_eq!(boosts.on(Value::PhyDefense, 0.0), defense);
     }
 }

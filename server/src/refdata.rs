@@ -277,6 +277,9 @@ pub struct Buff {
     pub reach: f32,
     /// Where those stand that it is on besides its target, or instead of one.
     pub area: Option<Area>,
+    /// The percent of the defenses its receiver has that it adds to them at most, if
+    /// that is limited (the third value of `'defp'`) [F OpenVSRO, e404152d5].
+    pub most_defense: Option<u32>,
     /// `None` for a heal that works once.
     pub dura_ms: Option<u32>,
     pub heal: Option<Heal>,
@@ -702,19 +705,18 @@ impl RefData {
     /// `'att'`; the user's skilldata has 553 rows), or one whose parameters are all
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
-    /// (334 rows of a character, of which 20 ask for a target), or one that heals over
-    /// its time (41: 31 ask for one, the others go to the party around the caster). It
-    /// is 0 for a heal that works once [F OpenVSRO, e404152d5] (181: 84 ask for one, 49
-    /// go to the party). The heals with `'getv'` (94) would give more and cost less MP
-    /// by passive skills, which is not built.
+    /// (386 rows of a character: 46 ask for a target, 26 go to the party around the
+    /// caster), or one that heals over its time (41: 31 and 10). It is 0 for a heal that
+    /// works once [F OpenVSRO, e404152d5] (181: 84 and 49). Those with `'getv'` (131)
+    /// would do more, last longer or cost less MP by passive skills, which is not built.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
         let imbue = at_once && row.param("att").is_some();
         let heals = row.param("heal").is_some();
         let read = |key| match key {
-            "dura" | "cbuf" | "reqi" | "heal" | "mwhh" | "mwmh" | "puls" | "eshp" => true,
-            "getv" | "efr" => heals,
+            "dura" | "cbuf" | "reqi" | "getv" | "efr" | "eshp" => true,
+            "heal" | "mwhh" | "mwmh" | "puls" => true,
             _ => Boosts::reads(key),
         };
         let area = area(row);
@@ -757,6 +759,7 @@ impl RefData {
             on_caster: row.targets_self(),
             reach: row.action_range().unwrap_or(0.0),
             area: area.filter(|_| !imbue),
+            most_defense: row.param_arg("defp", 2).and_then(whole).filter(|n| *n > 0),
             dura_ms,
             heal,
             kept: row.param("cbuf").is_some(),

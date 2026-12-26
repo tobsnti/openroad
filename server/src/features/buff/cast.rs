@@ -201,8 +201,15 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32)) {
         (hp, mp)
     });
     if runs {
+        let mut buff = *buff;
+        if let Some(percent) = buff.most_defense {
+            // With the one it replaces, which ends after this [F OpenVSRO, e404152d5].
+            let v = values::now(world, uid);
+            let most = [v.phy_defense, v.mag_defense].map(|has| has * percent as f32 / 100.0);
+            buff.boosts.limit_defenses(most.map(f32::trunc));
+        }
         let active = Active {
-            buff: *buff,
+            buff,
             instance,
             since: world.steps(),
             gives,
