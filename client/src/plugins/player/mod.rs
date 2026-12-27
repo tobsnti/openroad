@@ -2353,7 +2353,7 @@ fn play_emotes(
 struct PendingHitReactions(Vec<(Entity, f32)>);
 
 /// How long a popup's hit reaction waits, or `None` when this hit gets no
-/// flinch. Four hits get none:
+/// flinch. Five hits get none:
 ///
 /// - a **killing blow**, answered by the die clip ([`play_death_animations`]);
 ///   playing a reaction first would cut the death animation into a twitch.
@@ -2368,12 +2368,13 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 ///   the interruption this pass is here to remove.
 /// - what an **ailment** takes, which is no blow: the original only shows the
 ///   number [F OpenVSRO, e404152d5].
+/// - a **part** of a hit on another, which no blow at this body went with [U].
 ///
 /// Deciding it here is what keeps them in step: the knockdown rides the very
 /// popup this reads, so both are queued from one place with one delay and
 /// cannot drift apart.
 fn reaction_delay(popup: &DamagePopup) -> Option<f32> {
-    let blow = popup.set != HitcountSet::Ailment;
+    let blow = !matches!(popup.set, HitcountSet::Ailment | HitcountSet::Part { .. });
     (blow && !popup.killing_blow && !popup.blocked && popup.knockdown.is_none())
         .then(|| popup.delay.max(0.0))
 }
@@ -3234,12 +3235,11 @@ mod test {
             ..hit.clone()
         };
         assert_eq!(reaction_delay(&blocked), None);
-        // ...nor does what an ailment takes.
-        let burnt = DamagePopup {
-            set: HitcountSet::Ailment,
-            ..hit
-        };
-        assert_eq!(reaction_delay(&burnt), None);
+        // ...nor does what an ailment takes, or a part of a hit on another.
+        for set in [HitcountSet::Ailment, HitcountSet::Part { own: true }] {
+            let taken = DamagePopup { set, ..hit.clone() };
+            assert_eq!(reaction_delay(&taken), None);
+        }
     }
 }
 

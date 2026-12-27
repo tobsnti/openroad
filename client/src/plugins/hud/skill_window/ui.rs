@@ -2212,13 +2212,16 @@ pub fn update_skill_tooltip(
                     let row = buff
                         .and_then(|buff| buff.skill_id)
                         .and_then(|id| skill_data.get(&(id as i32)));
+                    // whom a link of the player holds, for several look the same
+                    let partner = buff.and_then(|buff| buff.partner.as_ref());
+                    let partner = partner.map_or(String::new(), |name| format!(": {name}"));
                     let title = row
                         .map(|r| {
                             let name = r
                                 .name_key()
                                 .and_then(|key| names.name(key))
                                 .unwrap_or(r.code_name());
-                            format!("{name}  {lv} {}", r.basic_level())
+                            format!("{name}  {lv} {}{partner}", r.basic_level())
                         })
                         .unwrap_or_else(|| codename.clone());
                     (title, remaining, row)

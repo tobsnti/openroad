@@ -139,8 +139,8 @@ fn digits_of(amount: u32, blocked: bool) -> Vec<usize> {
 fn set_index(set: HitcountSet) -> usize {
     match set {
         HitcountSet::Dealt | HitcountSet::Ailment => 0,
-        HitcountSet::Received => 1,
-        HitcountSet::Other => 2,
+        HitcountSet::Received | HitcountSet::Part { own: true } => 1,
+        HitcountSet::Other | HitcountSet::Part { own: false } => 2,
     }
 }
 
