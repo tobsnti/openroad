@@ -10,7 +10,6 @@
 //! No frame of these packets is captured. What happens here is as the original
 //! client does it [F OpenVSRO, e404152d5].
 
-use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::cape::{
@@ -22,7 +21,6 @@ use crate::assets::textdata::characterdata::CharacterDataRow;
 use crate::commands::outfit::Worn;
 use crate::commands::SkeletonBinding;
 use crate::net::out::NetOut;
-use crate::plugins::combat::Fallen;
 use crate::plugins::dynamic_resource_loader::{
     MirroredResource, PendingItemAttachment, UnloadedResource,
 };
@@ -38,23 +36,6 @@ use crate::scenes::SceneState;
 /// The cape a character wears. Who wears none has no such component.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WornCape(pub Cape);
-
-/// Whom the player may attack: who lives and wears another cape than it, or yellow like it
-/// [F OpenVSRO, e404152d5]. That a foe is of its party or in a town, the server says.
-#[derive(SystemParam)]
-pub struct Foes<'w, 's> {
-    own: Query<'w, 's, &'static WornCape, With<Player>>,
-    others: Query<'w, 's, &'static WornCape, (Without<Player>, Without<Fallen>)>,
-}
-
-impl Foes<'_, '_> {
-    pub fn contains(&self, who: Entity) -> bool {
-        match (self.own.single(), self.others.get(who)) {
-            (Ok(own), Ok(other)) => own != other || own.0 == Cape::Yellow,
-            _ => false,
-        }
-    }
-}
 
 /// A character is changing its cape or its job suit.
 #[derive(Component, Debug)]

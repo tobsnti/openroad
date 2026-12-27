@@ -29,11 +29,11 @@ use crate::assets::bmt::rim::{rim_settings, RimExtension, SroRimMaterial};
 use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::net::out::NetOut;
 use crate::plugins::camera::PlayerCamera;
-use crate::plugins::capes::Foes;
 use crate::plugins::combat::{AttackOrder, Dying, PickupOrder};
 use crate::plugins::config::selection::{HighlightColors, SelectionDecalColors};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{interacts_as_character, CosEntity};
+use crate::plugins::foes::Foes;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal};
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
@@ -783,6 +783,7 @@ mod tests {
     use crate::plugins::capes::WornCape;
     use crate::plugins::combat::Fallen;
     use crate::plugins::cursor::interactions::npcs::TalkOrder;
+    use crate::plugins::net::entities::NetworkEntities;
     use crate::plugins::player::Player;
     use packets::agent::cape::Cape;
 
@@ -829,6 +830,7 @@ mod tests {
                 .add_message::<TalkOrder>()
                 .init_resource::<ChatState>()
                 .init_resource::<SelectedEntity>()
+                .init_resource::<NetworkEntities>()
                 .add_systems(Update, update_selection);
             let world = app.world_mut();
             world.spawn((Player, WornCape(own)));
