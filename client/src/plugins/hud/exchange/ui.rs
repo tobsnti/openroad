@@ -230,8 +230,6 @@ fn slot_rect(side: ExchangeSide, index: usize) -> (f32, f32, f32, f32) {
     )
 }
 
-/// Rebuild the window whenever the trade state changes.
-#[allow(clippy::too_many_arguments)]
 /// The two who trade.
 #[derive(SystemParam)]
 pub struct Traders<'w, 's> {
@@ -274,12 +272,12 @@ fn owner_line(name: &str, guild: Option<&str>, ui_strings: &ClientUiStrings) -> 
         .replacen("%s", guild.unwrap_or(none), 1)
 }
 
+/// Rebuild the window whenever the trade state changes.
 pub fn sync_exchange_window(
     state: Res<ExchangeState>,
     traders: Traders,
     existing: Query<(Entity, &Node), With<ExchangeWindowRoot>>,
-    tables: Res<Tables>,
-    fonts: Res<FontAssets>,
+    (tables, fonts): (Res<Tables>, Res<FontAssets>),
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
