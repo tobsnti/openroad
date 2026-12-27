@@ -15,7 +15,7 @@ use crate::boosts::{Boosts, Value};
 use crate::features::buff::cast::{barred, finish, running};
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{
-    self, arena, armed, lair, learn_aid, learn_one, over, DIVIDE, MANGNYANG,
+    self, arena, armed, cancel, lair, learn_aid, learn_one, over, DIVIDE, MANGNYANG,
 };
 use crate::features::testing::{
     character, found_party, frames, record, row, send, shard, steps, teleport, REGION,
@@ -520,11 +520,7 @@ fn an_aura_is_on_who_is_near() {
     told.extend(auras(&mut world, a, 4));
     assert_eq!(on(&world), [1, 0, 1, 0]);
     assert_eq!(told, [(hero, vec![1]), (near, vec![2]), (far, vec![2])]);
-    let end = ActionCommand::CancelBuff {
-        ref_skill_id: 11784,
-        target: ActionTarget::None,
-    };
-    send(&mut world, a, ObjectActionRequest::Execute(end));
+    send(&mut world, a, cancel(11784, None));
     steps(&mut world, 1);
     assert_eq!(on(&world), [0; 4]);
 }
@@ -626,6 +622,26 @@ fn a_link_is_for_two_of_the_party() {
     send(&mut world, a, PartyInviteRequest { unique_id });
     world.receive(d, 0x3080, Bytes::from_static(&[1, 1]));
     assert_eq!(cast(&mut world, stranger), Some(0x3029));
+}
+
+/// Who holds an end of a link may end it for both, by the instance that end has
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn either_may_end_a_link() {
+    for (ender, own, other) in [(0, 2, 1), (1, 1, 2)] {
+        let (mut world, all) = four(true);
+        let [(a, hero), (_, near), ..] = all;
+        send(&mut world, a, cast(8527, near));
+        steps(&mut world, 3);
+        let instance = instance_of(&frames(&mut world, a));
+        for (asked, left) in [(other, 1), (own, 0)] {
+            let end = cancel(8527, Some(instance + asked));
+            send(&mut world, all[ender].0, end);
+            steps(&mut world, 2);
+            let run = [hero, near].map(|uid| running(&world, uid).len());
+            assert_eq!(run, [left; 2]);
+        }
+    }
 }
 
 /// A link is over for both of its ends once they are further apart than 1500 units, or its

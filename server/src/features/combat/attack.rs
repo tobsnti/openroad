@@ -234,11 +234,14 @@ fn request(
             ref_skill_id,
             target: ActionTarget::None,
         }) => start(world, session, uid, None, Some(ref_skill_id))?,
-        ObjectActionRequest::Execute(ActionCommand::CancelBuff { ref_skill_id, .. }) => {
+        ObjectActionRequest::Execute(ActionCommand::CancelBuff {
+            ref_skill_id,
+            instance,
+        }) => {
             let queue_len = actions(world, uid);
             let started = ObjectActionResponse::Started { queue_len };
             world.send(session, Packet::ObjectActionResponse(started));
-            buff::cancel(world, uid, ref_skill_id);
+            buff::cancel(world, uid, ref_skill_id, instance.0);
             Vec::new()
         }
         ObjectActionRequest::Execute(ActionCommand::Pickup(ActionTarget::Entity {

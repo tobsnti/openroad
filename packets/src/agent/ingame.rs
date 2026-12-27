@@ -23,9 +23,12 @@
 //! 0x7005/0xB005/0x7006/0xB006/0x300A) driving the Esc system window's
 //! Quit/Restart buttons.
 
+use std::io::Read;
+
 use crate::agent::cursor::{put_string, Cursor};
 use crate::region::is_dungeon;
 use crate::Message;
+use byteorder::ReadBytesExt;
 use bytes::{BufMut, Bytes, BytesMut};
 
 use sro_macro::ByteSize;
@@ -1114,14 +1117,52 @@ pub enum ActionCommand {
         target: ActionTarget,
     },
     /// The buff of this skill that runs on the sender is to end; no target
-    /// [F OpenVSRO, e404152d5; skrillax, 881ab28fd]. That of a link (`'lnks'`)
-    /// carries the buff's instance before the target, one more u32
-    /// [F OpenVSRO, e404152d5], and is not modelled.
+    /// [F OpenVSRO, e404152d5; skrillax, 881ab28fd].
     #[sro_packet(value = 5)]
     CancelBuff {
         ref_skill_id: u32,
-        target: ActionTarget,
+        instance: LinkInstance,
     },
+}
+
+/// Which link (`'lnks'`) of a skill is to end, by the instance it has at the sender, before
+/// the `00` of no target that is all there is for any other buff [F OpenVSRO, e404152d5].
+/// Only the length tells the two apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinkInstance(pub Option<u32>);
+
+impl Deserialize for LinkInstance {
+    fn read_from<T: Read + ReadBytesExt>(reader: &mut T) -> Result<Self, SerializationError> {
+        let mut rest = Vec::new();
+        reader.read_to_end(&mut rest)?;
+        match rest[..] {
+            [0] => Ok(Self(None)),
+            [a, b, c, d, 0] => Ok(Self(Some(u32::from_le_bytes([a, b, c, d])))),
+            _ => Err(SerializationError::UnknownVariation(
+                rest.len(),
+                "LinkInstance",
+            )),
+        }
+    }
+}
+
+impl Serialize for LinkInstance {
+    fn serialize_to(&self, buf: &mut BytesMut) {
+        if let Some(instance) = self.0 {
+            buf.put_u32_le(instance);
+        }
+        buf.put_u8(0);
+    }
+}
+
+impl ByteSize for LinkInstance {
+    fn byte_size(&self) -> usize {
+        if self.0.is_some() {
+            5
+        } else {
+            1
+        }
+    }
 }
 
 /// Target selector: a flag byte, then the unique id when targeting an entity.
@@ -4417,15 +4458,20 @@ mod test {
         let decoded: ObjectActionRequest = bytes.try_into().unwrap();
         assert_eq!(decoded, packet);
 
-        // the end of a buff: 01 05 id LE 00
-        let packet = ObjectActionRequest::Execute(ActionCommand::CancelBuff {
-            ref_skill_id: 3,
-            target: ActionTarget::None,
-        });
-        let bytes: Bytes = packet.clone().into();
-        assert_eq!(&bytes[..], &[1, 5, 3, 0, 0, 0, 0]);
-        let decoded: ObjectActionRequest = bytes.try_into().unwrap();
-        assert_eq!(decoded, packet);
+        // the end of a buff: 01 05 id LE 00, of a link 01 05 id LE instance LE 00
+        for (instance, wire) in [
+            (None, &[1, 5, 3, 0, 0, 0, 0][..]),
+            (Some(7), &[1, 5, 3, 0, 0, 0, 7, 0, 0, 0, 0]),
+        ] {
+            let packet = ObjectActionRequest::Execute(ActionCommand::CancelBuff {
+                ref_skill_id: 3,
+                instance: LinkInstance(instance),
+            });
+            let bytes: Bytes = packet.clone().into();
+            assert_eq!(&bytes[..], wire);
+            let decoded: ObjectActionRequest = bytes.try_into().unwrap();
+            assert_eq!(decoded, packet);
+        }
 
         // cancel: bare 02
         let bytes: Bytes = ObjectActionRequest::Cancel.into();

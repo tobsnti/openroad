@@ -265,7 +265,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7074` | ObjectActionRequest | C→S | wired |  |
+| `0x7074` | ObjectActionRequest | C→S | wired | `01 05 u32 skill, 00` ends a buff; for a link (`'lnks'`) its `u32` instance comes before the `00` |
 | `0xB074` | ObjectActionResponse | S→C | wired |  |
 | `0xB070` | ObjectActionUpdate | S→C | wired |  |
 | `0xB071` | SkillEnd | S→C | wired |  |

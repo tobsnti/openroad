@@ -1,7 +1,7 @@
 //! Monsters and a sword to fight them with, for the tests of the modules: the
 //! rows of the user's data, as far as the server reads them.
 
-use packets::agent::ingame::{ActionCommand, ActionTarget, ObjectActionRequest};
+use packets::agent::ingame::{ActionCommand, ActionTarget, LinkInstance, ObjectActionRequest};
 use packets::Packet;
 
 use super::{frames, of, row, send, shard};
@@ -178,6 +178,14 @@ pub(crate) fn cast(skill: u32) -> ObjectActionRequest {
     ObjectActionRequest::Execute(ActionCommand::CastSkill {
         ref_skill_id: skill,
         target: ActionTarget::None,
+    })
+}
+
+/// The end of the buff of `skill`, of a link that with `instance`.
+pub(crate) fn cancel(skill: u32, instance: Option<u32>) -> ObjectActionRequest {
+    ObjectActionRequest::Execute(ActionCommand::CancelBuff {
+        ref_skill_id: skill,
+        instance: LinkInstance(instance),
     })
 }
 

@@ -152,11 +152,7 @@ fn an_ended_buff_does_not_come_back() {
     let (mut world, a, _, _) = two();
     read(&mut world, a, FASTER);
     read(&mut world, a, SURER);
-    let end = ActionCommand::CancelBuff {
-        ref_skill_id: 3644,
-        target: ActionTarget::None,
-    };
-    send(&mut world, a, ObjectActionRequest::Execute(end));
+    send(&mut world, a, cancel(3644, None));
     frames(&mut world, a);
     teleport(&mut world, a, 979.0, 1419.0);
     assert_eq!(told(&frames(&mut world, a)), [(3681, 10_000)]);

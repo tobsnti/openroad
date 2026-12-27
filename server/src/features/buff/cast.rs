@@ -443,9 +443,11 @@ fn spread(world: &mut World) {
     }
 }
 
-/// `uid` asks to end its buff of the skill `id` (0x7074 `01 05`).
-pub(crate) fn cancel(world: &mut World, uid: u32, id: u32) {
-    end(world, uid, |b| b.buff.cast.skill == id);
+/// `uid` asks to end its buff of the skill `id` (0x7074 `01 05`), of its links that with
+/// `instance`, whichever end of it that is [F OpenVSRO, e404152d5].
+pub(crate) fn cancel(world: &mut World, uid: u32, id: u32, instance: Option<u32>) {
+    let asked = |b: &Active| instance.is_none_or(|instance| instance == b.instance);
+    end(world, uid, |b| b.buff.cast.skill == id && asked(b));
 }
 
 /// `uid` dies, and its buffs end but for those that are [`Buff::kept`]
