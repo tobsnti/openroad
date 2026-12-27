@@ -728,6 +728,7 @@ nameplates:
     local_player: "FFFFFFFF"    # your own character
     player: "FFB2D9FF"          # other players
     own_guild: "FFFEAD2E"       # the guild over a member of yours
+    allied_guild: "FFA0FE68"    # another guild of your union
     guild: "FF66B9FF"           # any other guild
     npc: "FFB2D9FF"
     monster: "FFFFFFFF"
