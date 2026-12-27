@@ -436,7 +436,7 @@ mod test {
             Some(UVec2::new(4, if piece.contains("side") { 64 } else { 4 }))
         };
         let mut app = ui_app();
-        let (_, spawned) = build(&mut app, &window);
+        let (_, spawned) = spawn(&mut app, &window);
         give_art(&mut app, &sizes);
         let world = app.world();
         let pieces = world.get::<Children>(spawned.by_name["GDR_FRAME"]).unwrap();
