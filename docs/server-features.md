@@ -477,6 +477,10 @@ where its rider is.
 - `movement::api::mount` puts a character into the saddle of a new mount, and `dismount` out
   of it: the mount is gone then. `go` and `face` move the mount for its rider. When all this
   happens is up to a feature, for the horse `server/src/features/cos/`.
+- A mount can also stay when its rider gets off, as a transport does
+  (`server/src/features/cos/transport.rs`). `movement::api::get_off` lets the character out of
+  the saddle, and `world.unsaddle(uid, companion)` puts the mount beside it, on its own legs and
+  under the same unique id. `world.saddle(uid)` and `movement::api::get_on` are the way back.
 - A monster's blow at a rider hits the mount (`server/src/features/combat/blow.rs`). A mount
   without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
 
@@ -506,7 +510,12 @@ clients see it as they see a monster.
 - `r.cargo(of, of_mut)` says what a transport pet carries. `world.cargo(uid)` shows the bag of the
   one that the character `uid` has in the game, with how much it holds and whether the pet is near
   enough to its owner. `world.cargo_mut(uid)` gives what lies in it, to change it. That is how the
-  traders buy and sell goods (`server/src/features/npc/trade.rs`) without knowing the pets.
+  traders buy and sell goods (`server/src/features/npc/trade.rs`), how goods get up from the ground
+  (`server/src/features/loot/goods.rs`), and how a gate or a scroll knows that somebody has a
+  transport out, all without knowing the pets.
+- `placed::lay(world, what, dropper, from, jid)` lets something fall to the ground near a place,
+  for the player `jid` first or for anybody. The loot does so with what a monster leaves, and the
+  transports with their goods.
 - `Companion::summoner` is the serial number of the item that called it. As long as it is out,
   its owner cannot part with that item. So whoever takes an item from a character for good asks
   `world.is_out(&item)` first, as the exchange, the stall, the storage and the NPC do that buys.
