@@ -11,7 +11,7 @@ use bytes::{BufMut, BytesMut};
 use sro_macro::Serialize;
 
 use crate::agent::entity_spawn::{
-    Interaction, Mask, RefResolver, RefType, SingleTail, SpawnKind, SpawnedEntity,
+    Interaction, Mask, RefResolver, RefType, SingleTail, SpawnKind, SpawnedEntity, NO_MODEL,
 };
 use crate::agent::pet::CosKind;
 
@@ -243,6 +243,12 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             w.u32(e.unique_id);
             e.position.serialize_to(&mut w.0);
             w.bytes(tail);
+        }
+        (SpawnKind::Skill { unknown, skill_id }, _) if e.ref_id == NO_MODEL => {
+            w.u16(*unknown);
+            w.u32(*skill_id);
+            w.u32(e.unique_id);
+            e.position.serialize_to(&mut w.0);
         }
         _ => return None,
     }

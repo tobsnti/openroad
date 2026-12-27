@@ -66,6 +66,7 @@ use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::{
     spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
+use crate::plugins::skills::ground::SkillObject;
 use crate::plugins::skills::EquippedWeapon;
 use crate::plugins::textdata::{
     ClientCharacterData, ClientItemData, ClientRareEffects, ClientTextNames,
@@ -1171,7 +1172,7 @@ fn on_game_reset(
     mut reader: MessageReader<GameReset>,
     mut local: ResMut<LocalPlayer>,
     out: NetOut,
-    remotes: Query<Entity, With<RemoteEntity>>,
+    remotes: Query<Entity, Spawned>,
     mut commands: Commands,
 ) {
     for msg in reader.read() {
@@ -1196,6 +1197,9 @@ fn on_game_reset(
         }
     }
 }
+
+/// All that spawn packets brought: entities and what skills left on the ground.
+type Spawned = Or<(With<RemoteEntity>, With<SkillObject>)>;
 
 /// Decode the group spawn/despawn batches (0x3017 begin / 0x3019 data / 0x3018
 /// end). Reads the ordered `Packet` stream rather than the fanned-out per-type
@@ -1597,6 +1601,15 @@ fn spawn_remote_entity(
                 Visibility::default(),
             ));
         }
+        SpawnKind::Skill { skill_id, .. } => {
+            commands.spawn((
+                Name::from(format!("skill {skill_id} on the ground")),
+                NetworkId(entity.unique_id),
+                SkillObject(*skill_id),
+                NeedsGroundSnap,
+                transform,
+            ));
+        }
         SpawnKind::Npc | SpawnKind::Monster { .. } => {
             let Some(row) = char_data.get(&(entity.ref_id as i32)) else {
                 warn!(
@@ -1784,7 +1797,7 @@ fn cleanup_game_scene(
     cameras: Query<Entity, With<PlayerCamera>>,
     players: Query<Entity, With<Player>>,
     overlay: Query<Entity, With<GameLoadingOverlay>>,
-    remotes: Query<Entity, With<RemoteEntity>>,
+    remotes: Query<Entity, Spawned>,
 ) {
     for entity in cameras
         .iter()
@@ -2317,6 +2330,58 @@ mod test {
             .single(app.world())
             .expect("one monster with vitals");
         assert_eq!((vitals.hp, vitals.max_hp), (2062, 2062));
+    }
+
+    /// What a skill leaves on the ground has the uid its despawn names, and
+    /// says of which skill it is.
+    #[test]
+    fn what_a_skill_leaves_on_the_ground_spawns() {
+        let circle = SpawnedEntity {
+            ref_id: packets::agent::entity_spawn::NO_MODEL,
+            unique_id: 9,
+            position: packets::agent::character_data::SpawnPosition {
+                region: 0,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                heading: 0,
+            },
+            name: None,
+            guild: None,
+            movement: None,
+            state: None,
+            spawn_rarity: None,
+            talk_options: Vec::new(),
+            interaction: None,
+            kind: SpawnKind::Skill {
+                unknown: 0x54,
+                skill_id: 155,
+            },
+        };
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ));
+        app.world_mut()
+            .run_system_once(move |mut commands: Commands, assets: Res<AssetServer>| {
+                spawn_remote_entity(
+                    &mut commands,
+                    &assets,
+                    &ClientCharacterData::default(),
+                    &ClientItemData::default(),
+                    &ClientRareEffects::default(),
+                    &ClientTextNames::default(),
+                    &crate::plugins::textdata::ClientUiStrings::default(),
+                    &crate::plugins::textdata::ClientTeleport::default(),
+                    &WorldOrigin::default(),
+                    circle.clone(),
+                );
+            })
+            .expect("the spawn runs");
+        let mut objects = app.world_mut().query::<(&NetworkId, &SkillObject)>();
+        let (uid, skill) = objects.single(app.world()).expect("one object");
+        assert_eq!((uid.0, skill.0), (9, 155));
     }
 
     /// The flat 80 this classifier replaced, reproduced exactly for the
