@@ -643,7 +643,7 @@ pub fn sync_store_window(
                 normal: asset_server.load("media://interface/ifcommon/com_button.ddj"),
                 hover: asset_server.load("media://interface/ifcommon/com_button_focus.ddj"),
                 press: asset_server.load("media://interface/ifcommon/com_button_press.ddj"),
-                ..Default::default()
+                disable: asset_server.load("media://interface/ifcommon/com_button_disable.ddj"),
             };
             for (button, rect, key, fallback) in [
                 (RepairButton::One, REPAIR_RECT, "UIIT_CTL_REPAIR", "Repair"),
@@ -670,16 +670,11 @@ pub fn sync_store_window(
                 if nothing_damaged {
                     cmd.insert(bevy::ui::InteractionDisabled);
                 }
-                let label_color = if nothing_damaged {
-                    Color::srgb(0.5, 0.5, 0.5)
-                } else {
-                    Color::srgb_u8(254, 251, 216)
-                };
                 cmd.with_children(|b| {
                     b.spawn((
                         Text::new(ui_strings.get_or(key, fallback).to_string()),
                         text_font(8.0),
-                        TextColor(label_color),
+                        TextColor(Color::srgb_u8(254, 251, 216)),
                         TextLayout::justify(Justify::Center),
                         Node {
                             position_type: PositionType::Absolute,

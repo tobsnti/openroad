@@ -62,7 +62,7 @@ use sro_layout::tree::{self, CtlKey, IRect, LayoutNode};
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, quarter_turned, text_px};
 use crate::properties::Properties;
-use crate::skin::{drawable, update_image_button_visuals, ImageButtonStyle};
+use crate::skin::{drawable, update_button_labels, update_image_button_visuals, ImageButtonStyle};
 use crate::strings::UiStrings;
 
 /// Registers the layout cache, the systems that finish art-size-dependent
@@ -78,6 +78,7 @@ impl Plugin for HudLayoutPlugin {
                 resolve_layout_art,
                 resolve_layout_frames,
                 update_image_button_visuals,
+                update_button_labels,
             ),
         );
     }
