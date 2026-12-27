@@ -30,7 +30,7 @@ use sro_textdata::decode::decode_textdata;
 use sro_textdata::dungeoninfo::DungeonInfo;
 
 use crate::store::Position;
-use crate::walk::{self, in_region, in_world, Point};
+use crate::walk::{self, in_region, in_world, on_one_floor, Point};
 
 mod rooms;
 
@@ -234,6 +234,14 @@ impl Ground {
         }
         let ground = walk.ground(end, at.y, on);
         Ok(ground.map_or(at.y, |(height, _)| height))
+    }
+
+    /// Whether the straight way from `from` to `to` is free and ends there, not on the
+    /// floor above or below it.
+    pub(crate) fn straight(&self, from: Position, to: Point) -> bool {
+        let end = |y| Position { y, ..from };
+        let way = self.way(from, to);
+        way.is_ok_and(|y| on_one_floor(end(y), end(to.y)))
     }
 
     /// The place `distance` units from `at` in the direction `angle`, or the one

@@ -41,7 +41,7 @@ impl Ground {
         view.dungeon?;
         let way = view.way(view.point(in_world(from)), view.point(to))?;
         let mut places = way.into_iter().map(|place| view.world(place));
-        places.find(|place| self.way(from, *place).is_ok())
+        places.find(|place| self.straight(from, *place))
     }
 }
 
@@ -235,7 +235,7 @@ mod tests {
         }
     }
 
-    /// Where a wall is between two nests and a way around it, one gets there.
+    /// Where a wall or a floor is between two nests and a way around it, one gets there.
     #[test]
     #[ignore = "needs OPENROAD_TEXTDATA_DIR, SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
     fn a_monster_gets_from_nest_to_nest() {
@@ -248,7 +248,7 @@ mod tests {
             for goal in nests.iter().filter(|goal| goal.region == start.region) {
                 let goal = in_world(*goal);
                 let near = span(in_world(*start), goal) <= LONGEST / 3.0;
-                if near && ground.way(*start, goal).is_err() {
+                if near && !ground.straight(*start, goal) {
                     let way = ground.through_rooms(*start, goal);
                     ways += way.map_or(0, |_| turns(&ground, *start, goal));
                 }

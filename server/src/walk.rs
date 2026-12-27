@@ -128,6 +128,17 @@ pub(crate) fn distance(a: Position, b: Position) -> f32 {
     span(in_world(a), in_world(b))
 }
 
+/// Two heights this far apart are on two floors: in a dungeon the one lies at least
+/// 110 units above the other.
+const FLOOR: f32 = 100.0;
+
+/// Whether two positions are on one floor, as all of the land is. Nobody sees, hits or
+/// takes what is on another. The original goes further, it looks only around the room
+/// that one is in and those next to it [F OpenVSRO, e404152d5].
+pub(crate) fn on_one_floor(a: Position, b: Position) -> bool {
+    !is_dungeon(a.region) || (a.y - b.y).abs() < FLOOR
+}
+
 /// The distance between two points on the ground.
 pub(crate) fn span(a: Point, b: Point) -> f32 {
     (b.x - a.x).hypot(b.z - a.z)

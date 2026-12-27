@@ -8,7 +8,7 @@ use super::skill::cast;
 use crate::features::testing::fight::{self, against, lair, learn_one, over, MANGNYANG};
 use crate::features::testing::{frames, opcodes, send, steps, REGION};
 use crate::refdata::RefData;
-use crate::store::Character;
+use crate::store::{Character, Position};
 use crate::world::{Event, Reason, SessionId, World};
 
 /// Mangnyangs around the one at (979, 1419), whose bodies measure 6 as Hero's
@@ -182,6 +182,28 @@ fn a_circle_without_a_target_hits_those_around_the_caster() {
     for (efr, hit) in [("1 1 10 5 35 24", &all[..]), ("1 1 10 2 35 24", &all[..2])] {
         assert_eq!(struck(efr, false).0, hit, "{efr}");
     }
+}
+
+/// A circle of 200 around Hero takes in the Mangnyang next to him, but not the one on
+/// the floor above.
+#[test]
+fn a_circle_ends_at_the_floor() {
+    let there = |y: u32| format!("1933\t-32767\t10.0\t{y}.0\t0.0\r\n");
+    let mut refdata = lair(&(there(0) + &there(140)), "0");
+    let hero = versed(&mut refdata, "att 1 1 0 0 0 efr 1 1 200 5 35 24", false);
+    refdata.add_regions("-32767\t0\t0\tx\tx\t1\t1\t-1\n");
+    let position = Position {
+        region: 0x8001,
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+        heading: 0,
+    };
+    let (mut world, s, ..) = against(refdata, Character { position, ..hero });
+    send(&mut world, s, fight::cast(1));
+    steps(&mut world, 4);
+    let hurt = world.monsters().map(|(_, m)| m.hp < m.data.max_hp);
+    assert_eq!(Vec::from_iter(hurt), [true, false]);
 }
 
 /// Hero out of reach of the Mangnyang, who is [`versed`] in a skill and asks for

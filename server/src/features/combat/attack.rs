@@ -56,7 +56,7 @@ use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::Stage;
 use crate::values::weapon;
-use crate::walk::{apart, distance, in_world, short_of, span, Point};
+use crate::walk::{apart, distance, in_world, on_one_floor, short_of, span, Point};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -531,7 +531,8 @@ fn locked(world: &World, uid: u32, cast: &Cast) -> bool {
 }
 
 /// Whether nothing stands between the character `uid` and `there`: it sees what
-/// it could walk straight up to [F OpenVSRO, e404152d5].
+/// it could walk straight up to [F OpenVSRO, e404152d5], and nothing on another
+/// floor.
 fn sees(world: &World, uid: u32, there: Position) -> bool {
     let ground = &world.refdata().ground;
     let player = world.player(uid).expect("an attacker is a player");
@@ -539,7 +540,7 @@ fn sees(world: &World, uid: u32, there: Position) -> bool {
     // A way is tried a GAP further than it goes, and who stands at a wall has
     // one behind it.
     let to = short_of(in_world(here), in_world(there), GAP);
-    ground.way(here, to).is_ok()
+    ground.straight(here, to)
 }
 
 /// The buff that `attack` is the cast of, if it is one.
@@ -773,10 +774,10 @@ fn reached(
 }
 
 /// Whom `uid` may attack ([`target::all`]) in `area` ([`covers`]) of a skill that reaches
-/// `reach` far and that it casts on `target`, nobody once that is dead. A wall does not
-/// shelter them: the original looks for one only on the way to the target, before
-/// the cast. A chain takes the nearest first. Otherwise the original goes by the
-/// cells of its map [F OpenVSRO, e404152d5], this server by their uids, so where
+/// `reach` far and that it casts on `target`, nobody once that is dead. Another floor
+/// shelters them, a wall does not: the original looks for one only on the way to the
+/// target, before the cast. A chain takes the nearest first. Otherwise the original goes
+/// by the cells of its map [F OpenVSRO, e404152d5], this server by their uids, so where
 /// more stand in the area than the skill hits, it may hit others.
 fn around(world: &World, uid: u32, target: Option<u32>, area: &Area, reach: f32) -> Vec<u32> {
     let player = world.player(uid).expect("an attacker is a player");
@@ -788,6 +789,7 @@ fn around(world: &World, uid: u32, target: Option<u32>, area: &Area, reach: f32)
     let way = [from, centre].map(in_world);
     let around = target::all(world, uid).filter(|&(other, at, radius)| {
         Some(other) != target
+            && on_one_floor(from, at)
             && covers(area, reach, way, in_world(at), radius)
             && world.knows(player.session, other)
     });
