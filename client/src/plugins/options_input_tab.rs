@@ -15,10 +15,8 @@
 //! stored and persisted with **no** control and, in `zoom_orbit`, no visible
 //! effect — `camera.rs::mouse_camera_roles` is its reader, and this is its writer.
 //!
-//! Labels: the CSV `Name` column is an identifier (`KeyInventory`), not a caption,
-//! and the original's textuisystem keys for these rows are not established, so the
-//! identifier is shown split into words. That is deliberately a placeholder for a
-//! grounded string, not an invented translation — see the note on `humanize`.
+//! Labels: the CSV `Name` column is an identifier (`KeyInventory`), not a caption.
+//! The rows have the captions of the original (`KeyAction::caption`).
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -28,7 +26,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
-use crate::plugins::settings::keymap::{KeyAction, KEY_ACTIONS};
+use crate::plugins::settings::keymap::KEY_ACTIONS;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::settings::tooltip::{attach_tooltip, spawn_tooltip_line};
 use crate::plugins::textdata::ClientUiStrings;
@@ -196,6 +194,7 @@ pub fn build_input_pane(
     let (x, y, w, h) = KEY_LIST;
     let rows = (x, y, w - BAR, h);
     let bar = (x + w - BAR, y + BAR, BAR, h - 3.0 * BAR);
+    let captioned = KEY_ACTIONS.map(|act| (act.id, ui_strings.get_or(act.caption, act.name)));
     spawn_scroll_list(pane, assets, rows, bar, ROW_H, 1.0).with_children(|list| {
         list.spawn((
             Node {
@@ -206,8 +205,8 @@ pub fn build_input_pane(
             Pickable::IGNORE,
         ))
         .with_children(|list| {
-            for act in KEY_ACTIONS {
-                spawn_key_row(list, &font, &button_style, act);
+            for (id, caption) in captioned {
+                spawn_key_row(list, &font, &button_style, id, caption);
             }
         });
     });
@@ -218,7 +217,8 @@ fn spawn_key_row(
     list: &mut ChildSpawnerCommands,
     font: &Handle<Font>,
     button_style: &ImageButtonStyle,
-    act: KeyAction,
+    id: u16,
+    caption: &str,
 ) {
     list.spawn((
         Node {
@@ -241,7 +241,7 @@ fn spawn_key_row(
         ))
         .with_children(|c| {
             c.spawn((
-                Text::new(humanize(act.name)),
+                Text::new(caption),
                 TextFont {
                     font: font.clone().into(),
                     font_size: FontSize::Px(FONT_SIZE),
@@ -269,10 +269,10 @@ fn spawn_key_row(
             move |_activate: On<Activate>, mut capture: ResMut<KeyCapture>| {
                 // Clicking the armed row disarms it, so a mis-click is
                 // undoable without binding something.
-                capture.0 = if capture.0 == Some(act.id) {
+                capture.0 = if capture.0 == Some(id) {
                     None
                 } else {
-                    Some(act.id)
+                    Some(id)
                 };
             },
         )
@@ -285,7 +285,7 @@ fn spawn_key_row(
                     ..default()
                 },
                 TextColor(ROW_COLOR),
-                KeyBindingLabel(act.id),
+                KeyBindingLabel(id),
                 Pickable::IGNORE,
             ));
         });
@@ -522,23 +522,6 @@ fn key_caption(key: KeyCode) -> String {
         .to_string()
 }
 
-/// `KeyInventory` -> `Key Inventory`.
-///
-/// A stopgap: the CSV column is an identifier, and the original's caption strings
-/// for these rows are not established. It stays mechanical on purpose — the moment
-/// the textuisystem keys are known, this is the one place to replace, and nothing
-/// here pretends to be a translated caption.
-fn humanize(name: &str) -> String {
-    let mut out = String::with_capacity(name.len() + 4);
-    for (i, ch) in name.char_indices() {
-        if i > 0 && ch.is_uppercase() {
-            out.push(' ');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -618,12 +601,6 @@ mod tests {
         assert_eq!(key_caption(KeyCode::Digit4), "4");
         assert_eq!(key_caption(KeyCode::F5), "F5");
         assert_eq!(key_caption(KeyCode::Space), "Space");
-    }
-
-    #[test]
-    fn identifiers_are_split_into_words() {
-        assert_eq!(humanize("KeyInventory"), "Key Inventory");
-        assert_eq!(humanize("KeyCOSRide"), "Key C O S Ride");
     }
 
     /// Every action the tab lists must be resolvable back through the keymap
