@@ -75,6 +75,7 @@ use crate::plugins::skills::ground::SkillObject;
 use crate::plugins::skills::EquippedWeapon;
 use crate::plugins::textdata::{ClientItemData, ClientRareEffects, Tables, TextdataResolver};
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
+use crate::scenes::ground_item;
 use crate::scenes::intro_v2::character_select::{JoiningCharacter, PendingWorldJoin};
 use crate::scenes::loading_screen::{spawn_loading_surface, LoadingProgress};
 use crate::scenes::robber::dress;
@@ -1846,7 +1847,12 @@ fn spawn_remote_entity(
                 warn!("network: no characterdata for COS ref {}", entity.ref_id);
             }
         }
-        SpawnKind::Item { amount, owner, .. } => {
+        SpawnKind::Item {
+            amount,
+            owner,
+            name,
+            ..
+        } => {
             // Items don't move, so no RemoteMovement. Ground drops render the
             // itemdata *drop* model (gold piles / category drop bags) rather
             // than the inventory model, which is "xxx" for etc items; when a
@@ -1854,14 +1860,8 @@ fn spawn_remote_entity(
             let row = item_data.get(&(entity.ref_id as i32));
             let resource =
                 row.and_then(|row| row.drop_resource_path().or_else(|| row.resource_path()));
-            // Hover label: gold piles show their amount, items their name.
             let display = match row {
-                Some(row) if row.is_gold() => format!("{} Gold", amount.unwrap_or(0)),
-                Some(row) => row
-                    .name_key()
-                    .and_then(|key| names.name(key))
-                    .map(str::to_string)
-                    .unwrap_or_else(|| row.code_name().clone()),
+                Some(row) => ground_item::label(row, *amount, name.as_deref(), names),
                 None => format!("item {}", entity.ref_id),
             };
             let mut cmd = commands.spawn((
