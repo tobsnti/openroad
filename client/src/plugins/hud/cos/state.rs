@@ -21,9 +21,7 @@
 use bevy::prelude::*;
 
 use packets::agent::character_data::InventoryItem;
-use packets::agent::inventory::{
-    InventoryOperationResponse, InventoryOperationResult, PET_PICKUP_SLOT_NONE,
-};
+use packets::agent::inventory::{InventoryOperationResponse, InventoryOperationResult};
 use packets::agent::pet::{
     CosBody, CosGrowth, CosKind, PetData, PetUpdate, PetUpdatePayload, PET_UPDATE_UNSUMMONED,
 };
@@ -431,21 +429,6 @@ pub fn apply_cos_bag_ops(
                     }
                 }
             }
-            // The grab passed straight through the pet into the character's
-            // inventory, so the pet bag does not change. On the
-            // [`PET_PICKUP_SLOT_NONE`] sentinel nothing landed anywhere —
-            // that is the "inventory full" case, not an item we lost.
-            InventoryOperationResult::GroundToPetToInventory { slot, .. } => {
-                if *slot == PET_PICKUP_SLOT_NONE {
-                    debug!("cos bag: op 28 sentinel — grabbed item did not fit the inventory");
-                } else if let Some(item) = op.pet_pickup_item(&*item_data) {
-                    for mut inventory in inventories.iter_mut() {
-                        inventory.gain_item(item.clone());
-                    }
-                } else {
-                    warn!("cos bag: op 28 item payload not understood — capture 0xB034");
-                }
-            }
             _ => {}
         }
     }
@@ -457,10 +440,7 @@ fn cos_bag_op_target(op: &InventoryOperationResult) -> Option<u32> {
         InventoryOperationResult::GroundToPet { cos_unique_id, .. }
         | InventoryOperationResult::PetToPet { cos_unique_id, .. }
         | InventoryOperationResult::PetToInventory { cos_unique_id, .. }
-        | InventoryOperationResult::InventoryToPet { cos_unique_id, .. }
-        | InventoryOperationResult::GroundToPetToInventory { cos_unique_id, .. } => {
-            Some(*cos_unique_id)
-        }
+        | InventoryOperationResult::InventoryToPet { cos_unique_id, .. } => Some(*cos_unique_id),
         _ => None,
     }
 }
@@ -716,11 +696,12 @@ mod test {
         assert_eq!(cos.body.items.len(), 1);
     }
 
-    /// Only the five COS ops name a COS; everything else on 0xB034 must fall
-    /// through this system untouched (the storage/store ops have their own
-    /// consumers, and applying them here would double-apply them).
+    /// Everything on 0xB034 that is not about a pet's bag must fall through this
+    /// system untouched: what a pet hands on to the inventory, the storage and
+    /// the stores have their own consumers, and applying them here would
+    /// double-apply them.
     #[test]
-    fn only_the_five_cos_ops_target_a_cos_bag() {
+    fn only_the_ops_of_a_pets_bag_target_it() {
         use bytes::Bytes;
         assert_eq!(
             cos_bag_op_target(&InventoryOperationResult::PetToPet {
@@ -734,10 +715,10 @@ mod test {
         assert_eq!(
             cos_bag_op_target(&InventoryOperationResult::GroundToPetToInventory {
                 cos_unique_id: 7,
-                slot: PET_PICKUP_SLOT_NONE,
+                slot: 13,
                 tail: Bytes::new(),
             }),
-            Some(7)
+            None
         );
         assert_eq!(
             cos_bag_op_target(&InventoryOperationResult::InventoryToStorage {

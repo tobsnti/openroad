@@ -21,7 +21,9 @@
 
 use bevy::prelude::*;
 
-use packets::agent::inventory::{InventoryOperationRequest, PetBagMoveRequest};
+use packets::agent::inventory::{
+    InventoryOperationRequest, PetBagMoveRequest, PetBagPutRequest, PetBagTakeRequest,
+};
 use packets::agent::pet::{CosKind, COS_INVENTORY_PAGE_SLOTS};
 
 use crate::assets::FontAssets;
@@ -294,20 +296,20 @@ pub fn pet_bag_transfer(
                 amount,
             }))
         }
-        ((BagSide::Pet, pet_slot), (BagSide::Inventory, inventory_slot)) => {
-            Some(InventoryOperationRequest::PetToInventory {
+        ((BagSide::Pet, pet_slot), (BagSide::Inventory, inventory_slot)) => Some(
+            InventoryOperationRequest::PetToInventory(PetBagTakeRequest {
                 cos_unique_id,
                 pet_slot,
                 inventory_slot,
-            })
-        }
-        ((BagSide::Inventory, inventory_slot), (BagSide::Pet, pet_slot)) => {
-            Some(InventoryOperationRequest::InventoryToPet {
+            }),
+        ),
+        ((BagSide::Inventory, inventory_slot), (BagSide::Pet, pet_slot)) => Some(
+            InventoryOperationRequest::InventoryToPet(PetBagPutRequest {
                 cos_unique_id,
                 inventory_slot,
                 pet_slot,
-            })
-        }
+            }),
+        ),
         // Inventory to inventory is not a pet op at all.
         ((BagSide::Inventory, _), (BagSide::Inventory, _)) => None,
     }
@@ -355,19 +357,23 @@ mod test {
         );
         assert_eq!(
             pet_bag_transfer(11, (Pet, 1), (Inventory, 13), 5),
-            Some(InventoryOperationRequest::PetToInventory {
-                cos_unique_id: 11,
-                pet_slot: 1,
-                inventory_slot: 13,
-            })
+            Some(InventoryOperationRequest::PetToInventory(
+                PetBagTakeRequest {
+                    cos_unique_id: 11,
+                    pet_slot: 1,
+                    inventory_slot: 13,
+                }
+            ))
         );
         assert_eq!(
             pet_bag_transfer(11, (Inventory, 13), (Pet, 1), 5),
-            Some(InventoryOperationRequest::InventoryToPet {
-                cos_unique_id: 11,
-                inventory_slot: 13,
-                pet_slot: 1,
-            })
+            Some(InventoryOperationRequest::InventoryToPet(
+                PetBagPutRequest {
+                    cos_unique_id: 11,
+                    inventory_slot: 13,
+                    pet_slot: 1,
+                }
+            ))
         );
         // Not pet ops: a plain inventory move, and a no-op onto itself.
         assert_eq!(

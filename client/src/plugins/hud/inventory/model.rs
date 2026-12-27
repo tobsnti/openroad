@@ -358,6 +358,7 @@ pub fn on_inventory_operation_response(
             (
                 Some(
                     op @ (InventoryOperationResult::Pickup { .. }
+                    | InventoryOperationResult::GroundToPetToInventory { .. }
                     | InventoryOperationResult::Given { .. }),
                 ),
                 _,
@@ -448,8 +449,7 @@ pub fn on_inventory_operation_response(
                     InventoryOperationResult::GroundToPet { .. }
                     | InventoryOperationResult::PetToPet { .. }
                     | InventoryOperationResult::PetToInventory { .. }
-                    | InventoryOperationResult::InventoryToPet { .. }
-                    | InventoryOperationResult::GroundToPetToInventory { .. },
+                    | InventoryOperationResult::InventoryToPet { .. },
                 ),
                 _,
             ) => {}
