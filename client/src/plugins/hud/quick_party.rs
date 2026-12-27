@@ -729,12 +729,12 @@ pub fn pick_quick_party_menu_row(
     state.context_member = None;
 }
 
-/// Ctrl with `2` to `8` selects the member of that row [F OpenVSRO, e404152d5].
-/// One out of sight has no entity to select. Ctrl with `1` is oneself there,
-/// whom the client cannot select yet.
+/// Ctrl with `1` selects the player's own character, with `2` to `8` the member of
+/// that row [F OpenVSRO, e404152d5]. One out of sight has no entity to select.
 pub fn select_member(
     keys: Res<ButtonInput<KeyCode>>,
     views: Res<QuickPartyViews>,
+    own: Query<Entity, With<Player>>,
     nearby: Query<(Entity, &DisplayName), (With<RemoteEntity>, Without<Player>)>,
     mut selected: ResMut<SelectedEntity>,
 ) {
@@ -748,6 +748,10 @@ pub fn select_member(
         KeyCode::Digit8,
     ];
     if !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+        return;
+    }
+    if let (true, Ok(own)) = (keys.just_pressed(KeyCode::Digit1), own.single()) {
+        selected.0 = Some(own);
         return;
     }
     let row = ROW_KEYS.iter().position(|key| keys.just_pressed(*key));
@@ -827,6 +831,7 @@ mod tests {
             let there = (RemoteEntity::Player, DisplayName(name.to_string()));
             world.spawn(there).id()
         });
+        let own = world.spawn(Player).id();
         let mut selected_by = |digit| {
             let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
             keys.reset_all();
@@ -838,6 +843,7 @@ mod tests {
         assert_eq!(selected_by(KeyCode::Digit3), Some(bert));
         assert_eq!(selected_by(KeyCode::Digit4), Some(bert));
         assert_eq!(selected_by(KeyCode::Digit2), Some(anna));
+        assert_eq!(selected_by(KeyCode::Digit1), Some(own));
     }
 
     /// The slot background is an atlas crop, and the UV quad the data ships
