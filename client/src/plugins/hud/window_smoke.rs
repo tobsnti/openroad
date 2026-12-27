@@ -48,6 +48,7 @@ use super::inventory::drop_item::{DropConfirm, DropPrompt};
 use super::inventory::model::InventoryState;
 use super::inventory::ui::InventoryRoot;
 use super::minimap::{spawn_minimap, MinimapState};
+use super::npc_dialog::model::{DialogPage, NpcDialogState};
 use super::party_matching::dialogs::MatchDialogRoot;
 use super::party_matching::model::{MatchDialog, PartyMatchState};
 use super::pet_mini_info::spawn_pet_mini_info;
@@ -57,6 +58,8 @@ use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
 use super::stall::model::{StallState, StallTradingState};
 use super::stall::stock::{StockModal, StockTarget};
+use super::store::model::{RepairConfirm, RepairOp, RepairPrompt, StoreSession, StoreState};
+use super::store::ui::RepairConfirmRoot;
 use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
 use super::target_window::{spawn_target_window, update_target_buff_row, TwBuffRow, TwRarityRow};
@@ -77,7 +80,7 @@ use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, Selecte
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::cursor::pointer_over_ui;
 use crate::plugins::gm::SlashCommand;
-use crate::plugins::net::entities::RemoteEntity;
+use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::plugin::NetworkCorePlugin;
 use crate::plugins::player::Player;
@@ -673,6 +676,38 @@ fn drop_confirm() {
         world.resource_mut::<DropConfirm>().prompt = open.then(|| DropPrompt {
             slot: 13,
             name: String::new(),
+        });
+    });
+}
+
+/// Whether to pay for the repair of all that is worn. It takes an open shop, and
+/// a shop takes a talk.
+#[test]
+fn repair_confirm() {
+    open_and_close_over::<RepairConfirmRoot>("repair_confirm", |world, open| {
+        if !open {
+            world.resource_mut::<RepairConfirm>().prompt = None;
+            return;
+        }
+        let npc = world.spawn(NetworkId(7)).id();
+        world.insert_resource(SelectedEntity(Some(npc)));
+        world.insert_resource(NpcDialogState::Open {
+            npc,
+            page: DialogPage::Options,
+            offers: Vec::new(),
+        });
+        world.resource_mut::<StoreState>().session = Some(StoreSession {
+            npc,
+            npc_id: 7,
+            title: String::new(),
+            layout: default(),
+            tab: 0,
+            page: 0,
+        });
+        world.resource_mut::<RepairConfirm>().prompt = Some(RepairPrompt {
+            op: RepairOp::All,
+            message: String::new(),
+            cost: 1,
         });
     });
 }
