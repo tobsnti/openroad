@@ -3,3 +3,4 @@
 pub(crate) use super::cast::{
     barred, begin, cancel, died, divides, finish, learned, refusal, taker, threats,
 };
+pub(crate) use super::music::struck;

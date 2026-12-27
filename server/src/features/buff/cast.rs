@@ -19,8 +19,8 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
-use super::scroll;
 use super::whom::{hp_left, whom};
+use super::{music, scroll};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
@@ -81,11 +81,11 @@ pub(super) struct Active {
     /// The instance its 0xB0BD names, and its 0xB072 again.
     pub instance: u32,
     /// The step it started.
-    since: u64,
+    pub since: u64,
     /// The HP and MP it gives each time, if it heals and is no aura ([`spread`]).
     gives: Option<(u32, u32)>,
     /// Whose aura or link it is, if it came from another, and the instance it has there.
-    of: Option<(u32, u32)>,
+    pub of: Option<(u32, u32)>,
     /// Whom its caster tied to them with it. This end of a link only says that it runs:
     /// it holds no place, adds nothing, and is shown to nobody who comes later
     /// [F OpenVSRO, e404152d5].
@@ -118,8 +118,14 @@ pub(super) fn running(world: &World, uid: u32) -> &[Active] {
 }
 
 /// The buffs that are on `uid`: all that run there but for its ends of links.
-fn on(world: &World, uid: u32) -> impl Iterator<Item = &Active> {
+pub(super) fn on(world: &World, uid: u32) -> impl Iterator<Item = &Active> {
     running(world, uid).iter().filter(|b| b.to.is_none())
+}
+
+/// All that runs, each with whom it runs on.
+pub(super) fn all(world: &World) -> impl Iterator<Item = (u32, &Active)> {
+    let running = world.state::<Running>().0.iter();
+    running.flat_map(|(uid, buffs)| buffs.iter().map(|b| (*uid, b)))
 }
 
 /// The buff `id`, if `uid` learned it.
@@ -130,10 +136,12 @@ pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
 }
 
 /// Why `uid` may not cast `buff` now, if it may not: as an attack skill
-/// ([`casting::refusal`]), and then for the buffs that run ([`place`]), as the
-/// original checks [V original server]. One for a target is [`barred`] later.
+/// ([`casting::refusal`]), a dance without a song ([`music::refusal`]), and then for
+/// the buffs that run ([`place`]), as the original checks [V original server]. One for a
+/// target is [`barred`] later.
 pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
     let refusal = casting::refusal(world, uid, &buff.cast);
+    let refusal = refusal.or_else(|| music::refusal(world, uid, buff));
     let held = || place(world, uid, buff).err();
     refusal.or_else(|| held().filter(|_| !buff.targeted))
 }
@@ -163,10 +171,10 @@ pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Optio
 /// down from here ([`casting::cool`]), and who knows `uid` is told (0xB070). The
 /// instance of the cast, for [`finish`].
 pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32>) -> u32 {
+    music::begins(world, uid, buff);
     let instance = world.next_action();
-    let runs = buff.dura_ms.is_some();
     let update = ObjectActionUpdate::Success {
-        unknown: if runs { BUFF_WORD } else { HEAL_WORD },
+        unknown: if buff.runs() { BUFF_WORD } else { HEAL_WORD },
         skill_id: buff.cast.skill,
         source: uid,
         instance,
@@ -209,7 +217,7 @@ pub(crate) fn finish(
         world.broadcast(&observers, Packet::SkillEnd(failed));
         return Vec::new();
     };
-    let heals = buff.dura_ms.is_none();
+    let heals = !buff.runs();
     if !heals || buff.cast.casting_ms > 0 {
         let ended = SkillEnd::Success {
             instance,
@@ -241,7 +249,7 @@ fn give(world: &mut World, by: u32, buff: &Buff, (uid, share): (u32, u32), aura:
         return;
     };
     let observers = world.observers(uid);
-    let runs = buff.dura_ms.is_some();
+    let runs = buff.runs();
     let instance = if runs { world.next_action() } else { 0 };
     let link = buff.link.map(|_| world.next_action());
     let of = aura.or(link).map(|instance| (by, instance));
@@ -335,12 +343,14 @@ fn holder(buff: &Buff, of: Option<(u32, u32)>) -> Option<u8> {
     buff.aura.then_some(if of.is_none() { 1 } else { 2 })
 }
 
-/// The HP and MP that `heal` of the character `by` gives, `share` percent of what is
-/// fixed of it.
+/// The HP and MP that `heal` of the character `by` gives: `share` percent of what is
+/// fixed of it, and what the buffs on `by` make more of that.
 fn amounts(world: &World, by: u32, heal: &Heal, share: u32) -> (u32, u32) {
     let of_weapon = heal.of_weapon;
     let of_weapon = of_weapon.map(|part| values::weapon_heal(world, by, part));
-    let [hp, mp] = [0, 1].map(|n| heal.fixed[n] * share / 100 + of_weapon[n]);
+    let boosts = world.boosts(by);
+    let grown = [Value::HealHp, Value::HealMp].map(|value| boosts.on(value, 100.0) as u32);
+    let [hp, mp] = [0, 1].map(|n| heal.fixed[n] * share / 100 * grown[n] / 100 + of_weapon[n]);
     (hp, mp)
 }
 
@@ -396,6 +406,7 @@ fn step(world: &mut World) {
     for (uid, ending) in ending {
         end(world, uid, |b| ending.contains(&b.instance));
     }
+    music::step(world);
     spread(world);
     part(world);
 }
@@ -403,8 +414,7 @@ fn step(world: &mut World) {
 /// Each step: an end of a link ends once the other one is gone, that of its caster also
 /// once the two are further apart than it reaches [F OpenVSRO, e404152d5].
 fn part(world: &mut World) {
-    let all = world.state::<Running>().0.iter();
-    let all = all.flat_map(|(uid, buffs)| buffs.iter().map(|b| (*uid, *b)));
+    let all = all(world).map(|(uid, b)| (uid, *b));
     let holds = |(uid, b): &(u32, Active)| {
         let Some(link) = b.buff.link else {
             return true;
@@ -458,8 +468,7 @@ pub(crate) fn threats(world: &World, uid: u32, threat: u32) -> Vec<(u32, u32)> {
 /// [F OpenVSRO, e404152d5].
 fn spread(world: &mut World) {
     let now = world.steps();
-    let all = world.state::<Running>().0.iter();
-    let all = all.flat_map(|(uid, buffs)| buffs.iter().map(|b| (*uid, *b)));
+    let all = all(world).map(|(uid, b)| (uid, *b));
     let auras = all.filter(|(_, b)| b.buff.aura);
     let (own, others): (Vec<_>, Vec<_>) = auras.partition(|(_, b)| b.of.is_none());
     let near = |(by, b): (u32, Active)| {
@@ -509,7 +518,7 @@ pub(crate) fn died(world: &mut World, uid: u32) {
 
 /// The buffs of `uid` that `ends` picks end, if any does, and who knows `uid` is
 /// told of all in one 0xB072 [F OpenVSRO, e404152d5].
-fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
+pub(super) fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
     let Some(running) = world.state_mut::<Running>().0.get_mut(&uid) else {
         return;
     };

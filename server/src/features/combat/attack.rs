@@ -492,7 +492,7 @@ fn attack(world: &mut World, uid: u32) {
     // heal wants to see its target too, a buff that runs does not [F OpenVSRO,
     // e404152d5].
     let looks = starts && attack.skill.is_none() || far.is_none() && !locked;
-    let looks = looks && buff.is_none_or(|buff| buff.dura_ms.is_none());
+    let looks = looks && buff.is_none_or(|buff| !buff.runs());
     if looks && target.is_some_and(|(at, _)| !sees(world, uid, at)) {
         refuse(world, uid, OBSTACLE);
         return;

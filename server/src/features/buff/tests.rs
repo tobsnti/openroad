@@ -25,6 +25,7 @@ use crate::store::{Character, Item};
 use crate::values::maxima;
 use crate::world::{Event, Reason, SessionId, World};
 
+mod music;
 mod others;
 mod scroll;
 
