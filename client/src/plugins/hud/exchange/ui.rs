@@ -55,6 +55,7 @@ use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
 use crate::plugins::hud::game_window::{self, abs_node, tiles};
 use crate::plugins::hud::inventory::ui::format_thousands;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::slot::{over_slot, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -126,7 +127,6 @@ const BTN_CANCEL: (f32, f32, f32, f32) = (130.0, 328.0, 76.0, 24.0);
 /// Slot grid: 12 per pane, 32x32 art on a 36px pitch from x=21.
 const SLOT_COLS: usize = 6;
 const SLOT_ROWS: usize = 2;
-const SLOT_SIZE: f32 = 32.0;
 const SLOT_PITCH: f32 = 36.0;
 const SLOT_X0: f32 = 21.0;
 /// Row origins, straight from the slot blocks. Note the panes are NOT
@@ -486,12 +486,7 @@ fn spawn_pane(
         };
         cell.with_children(|slot| {
             slot.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: Val::Px(SLOT_SIZE * s),
-                    height: Val::Px(SLOT_SIZE * s),
-                    ..default()
-                },
+                over_slot(),
                 ImageNode {
                     image: asset_server.load(icon),
                     image_mode: NodeImageMode::Stretch,

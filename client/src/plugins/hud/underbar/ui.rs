@@ -27,6 +27,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::slot::{over_slot, SLOT_SIZE};
 use crate::plugins::hud::underbar::carry::{Carry, SlotDrag};
 use crate::plugins::hud::underbar::cast::SlotUse;
 use crate::plugins::hud::underbar::menu_popup;
@@ -80,10 +81,6 @@ const SLOT_XS: [f32; 10] = [
     289.0, 325.0, 361.0, 397.0, 433.0, 469.0, 505.0, 541.0, 577.0, 613.0,
 ];
 const SLOT_Y: f32 = 11.0;
-const SLOT_SIZE: f32 = 32.0;
-/// Icon hole inside a slot socket.
-const ICON_INSET: f32 = 2.0;
-const ICON_SIZE: f32 = 28.0;
 // GDR_QS_NUMBER_1..9,0,M — the key badges at the slots' bottom-right.
 const BADGE_XS: [f32; 10] = [
     311.0, 347.0, 383.0, 418.0, 455.0, 490.0, 527.0, 563.0, 599.0, 635.0,
@@ -430,17 +427,9 @@ fn spawn_slot_icon(
     fonts: &FontAssets,
     asset_server: &AssetServer,
 ) {
-    let s = hud_scale();
     cell.spawn((
         UbSlotIcon,
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(ICON_INSET * s),
-            top: Val::Px(ICON_INSET * s),
-            width: Val::Px(ICON_SIZE * s),
-            height: Val::Px(ICON_SIZE * s),
-            ..default()
-        },
+        over_slot(),
         ImageNode {
             image: Handle::default(),
             image_mode: NodeImageMode::Stretch,
@@ -453,14 +442,9 @@ fn spawn_slot_icon(
     cell.spawn((
         crate::plugins::hud::cooldown::CooldownOverlay,
         Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(0.0),
-            top: Val::Px(0.0),
-            width: Val::Px(SLOT_SIZE * s),
-            height: Val::Px(SLOT_SIZE * s),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
-            ..default()
+            ..over_slot()
         },
         // the original's clock sweep; the frame is picked per-frame in
         // hud/cooldown.rs

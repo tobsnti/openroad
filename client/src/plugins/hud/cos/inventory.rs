@@ -29,6 +29,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::game_window::{abs_node, slot_count};
 use crate::plugins::hud::scale::text_px;
+use crate::plugins::hud::slot::over_slot;
 use crate::plugins::textdata::Tables;
 
 /// `CIFLattice com_lattice_` — the 7×4 grid's rect inside the page.
@@ -44,8 +45,6 @@ const GRID_COLS: u8 = 7;
 const GRID_ROWS: u8 = 4;
 /// Shared with the player's inventory — and the reason 252×144 divides evenly.
 const CELL: f32 = 36.0;
-const ICON_INSET: f32 = 2.0;
-const ICON_SIZE: f32 = 28.0;
 
 const LATTICE_DIR: &str = "media://interface/ifcommon/lattice_window/com_lattice_";
 /// The sunken panel is an 8-piece kit under `interface/option/` — the same one
@@ -172,14 +171,7 @@ pub fn build_inventory_page(
             .with_children(|cell| {
                 cell.spawn((
                     CosSlotIcon,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(ICON_INSET * s),
-                        top: Val::Px(ICON_INSET * s),
-                        width: Val::Px(ICON_SIZE * s),
-                        height: Val::Px(ICON_SIZE * s),
-                        ..default()
-                    },
+                    over_slot(),
                     ImageNode {
                         image: Handle::default(),
                         image_mode: NodeImageMode::Stretch,

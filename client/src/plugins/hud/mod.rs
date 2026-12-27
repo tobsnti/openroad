@@ -76,6 +76,7 @@ pub mod region_banner;
 pub mod scale;
 pub mod shortcuts;
 pub mod skill_window;
+pub mod slot;
 pub mod stall;
 pub mod stall_network;
 pub mod storage;

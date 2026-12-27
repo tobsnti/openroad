@@ -45,6 +45,7 @@ use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::slot::{over_slot, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
@@ -83,8 +84,6 @@ const GRID_COLS: usize = 6;
 const GRID_ROWS: usize = 5;
 /// 6x5 = 30 = `STORAGE_SLOTS_PER_PAGE`, asserted below rather than assumed.
 const CELL: f32 = 36.0;
-const ICON_INSET: f32 = 2.0;
-const ICON_SIZE: f32 = 32.0;
 /// `GDR_STORAGE_LAT` (`ifstorageroom.txt:740`).
 const LATTICE_RECT: (f32, f32, f32, f32) = content_rect((21.0, 71.0, 216.0, 180.0));
 /// `GDR_STORAGE_SPIN_PAGE` (`:721`).
@@ -305,14 +304,7 @@ pub fn sync_guild_storage_window(
                     };
                     cell_cmd.with_children(|slot| {
                         slot.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(ICON_INSET * s),
-                                top: Val::Px(ICON_INSET * s),
-                                width: Val::Px(ICON_SIZE * s),
-                                height: Val::Px(ICON_SIZE * s),
-                                ..default()
-                            },
+                            over_slot(),
                             ImageNode {
                                 image: asset_server.load(icon),
                                 image_mode: NodeImageMode::Stretch,
@@ -578,8 +570,8 @@ fn on_guild_slot_press(
             position_type: PositionType::Absolute,
             left: Val::Px(-1000.0),
             top: Val::Px(-1000.0),
-            width: Val::Px(ICON_SIZE * hud_scale()),
-            height: Val::Px(ICON_SIZE * hud_scale()),
+            width: Val::Px(SLOT_SIZE * hud_scale()),
+            height: Val::Px(SLOT_SIZE * hud_scale()),
             ..default()
         },
         ImageNode {
@@ -611,7 +603,7 @@ pub fn update_guild_storage_ghost(
     let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
         return;
     };
-    let size = ICON_SIZE * hud_scale();
+    let size = SLOT_SIZE * hud_scale();
     for mut node in ghosts.iter_mut() {
         node.left = Val::Px(cursor.x - size / 2.0);
         node.top = Val::Px(cursor.y - size / 2.0);

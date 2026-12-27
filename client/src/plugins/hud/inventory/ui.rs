@@ -48,6 +48,7 @@ use crate::plugins::hud::inventory::paperdoll::{
 use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::slot::{over_slot, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::on_bag_gold_button;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
@@ -176,10 +177,6 @@ const LATTICE_RECT: (f32, f32, f32, f32) = (18.0, 13.0, 144.0, 288.0);
 pub const GRID_COLS: u8 = 4;
 const GRID_ROWS: u8 = 8;
 const CELL: f32 = 36.0;
-/// The slot hole inside a lattice tile spans [2, 30) — the tile's right/
-/// bottom edges (from x/y 30) carry the separator art. Icons fill the hole.
-const ICON_INSET: f32 = 2.0;
-const ICON_SIZE: f32 = 28.0;
 /// GDR_INVENTORY_BTN_MONEY Rect "12,310,20,20" (com_moneybutton.ddj).
 const MONEY_BTN_RECT: (f32, f32, f32, f32) = (12.0, 310.0, 20.0, 20.0);
 /// Gold amount: right-aligned ending a little before the vanilla "Gold"
@@ -662,8 +659,8 @@ fn spawn_inventory_panel(
                 .with_children(|cell| {
                     // glow behind, icon on top, count and badge above that
                     // icon, then its animated edge on top, then the count
-                    spawn_slot_icon(cell, ICON_INSET, ICON_SIZE);
-                    spawn_slot_icon_effect(cell, ICON_INSET, ICON_SIZE);
+                    spawn_slot_icon(cell);
+                    spawn_slot_icon_effect(cell);
                     spawn_slot_count(cell, fonts, s);
                 });
             }
@@ -831,8 +828,8 @@ fn spawn_equipment_panel(
                     // placeholder art, then the icon, then its animated edge: a
                     // Seal item you are *wearing* is as rare as one in the bag,
                     // and the bag was the only grid that said so.
-                    spawn_slot_icon(cell, (EQ_SLOT_SIZE - ICON_SIZE) / 2.0, ICON_SIZE);
-                    spawn_slot_icon_effect(cell, (EQ_SLOT_SIZE - ICON_SIZE) / 2.0, ICON_SIZE);
+                    spawn_slot_icon(cell);
+                    spawn_slot_icon_effect(cell);
                     // Equipment stacks: ammunition is the one equippable
                     // expendable, and slot 7 holds a quiver of up to 10000.
                     spawn_slot_count(cell, fonts, s);
@@ -856,8 +853,8 @@ fn spawn_equipment_panel(
                     Visibility::Hidden,
                 ))
                 .with_children(|cell| {
-                    spawn_slot_icon(cell, (EQ_SLOT_SIZE - ICON_SIZE) / 2.0, ICON_SIZE);
-                    spawn_slot_icon_effect(cell, (EQ_SLOT_SIZE - ICON_SIZE) / 2.0, ICON_SIZE);
+                    spawn_slot_icon(cell);
+                    spawn_slot_icon_effect(cell);
                 })
                 .observe(tooltip::on_slot_over)
                 .observe(tooltip::on_slot_out)
@@ -1064,22 +1061,14 @@ impl IconEffects<'_, '_> {
 /// Sized and positioned to the icon rather than the cell: the sheets are 32x32
 /// tiles authored for the icon box, so stretching one across the whole cell
 /// would misalign the art with what it decorates.
-fn spawn_slot_icon_effect(cell: &mut ChildSpawnerCommands, inset: f32, size: f32) {
-    let s = hud_scale();
+fn spawn_slot_icon_effect(cell: &mut ChildSpawnerCommands) {
     cell.spawn((
         SlotIconEffect {
             flipbook: ICON_EFFECT_RARE.flipbook(DEFAULT_ICON_EFFECT_FRAME_MS),
             // No sheet loaded yet; the first `apply` fills it in.
             sheet: "",
         },
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(inset * s),
-            top: Val::Px(inset * s),
-            width: Val::Px(size * s),
-            height: Val::Px(size * s),
-            ..default()
-        },
+        over_slot(),
         ImageNode {
             image: Handle::default(),
             image_mode: NodeImageMode::Stretch,
@@ -1090,18 +1079,10 @@ fn spawn_slot_icon_effect(cell: &mut ChildSpawnerCommands, inset: f32, size: f32
     ));
 }
 
-fn spawn_slot_icon(cell: &mut ChildSpawnerCommands, inset: f32, size: f32) {
-    let s = hud_scale();
+fn spawn_slot_icon(cell: &mut ChildSpawnerCommands) {
     cell.spawn((
         SlotIcon,
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(inset * s),
-            top: Val::Px(inset * s),
-            width: Val::Px(size * s),
-            height: Val::Px(size * s),
-            ..default()
-        },
+        over_slot(),
         ImageNode {
             image: Handle::default(),
             image_mode: NodeImageMode::Stretch,
@@ -1800,7 +1781,7 @@ fn begin_carry(
     let icon: Handle<Image> = asset_server.load(icon);
     state.drag = Some(slot);
 
-    let size = ICON_SIZE * hud_scale();
+    let size = SLOT_SIZE * hud_scale();
     commands.spawn(drag_ghost_bundle(
         "Inventory Drag Ghost",
         icon,
@@ -2325,7 +2306,7 @@ pub fn update_drag_ghost(
     let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
         return;
     };
-    let size = ICON_SIZE * hud_scale();
+    let size = SLOT_SIZE * hud_scale();
     for mut node in ghosts.iter_mut() {
         node.left = Val::Px(cursor.x - size / 2.0);
         node.top = Val::Px(cursor.y - size / 2.0);

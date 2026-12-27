@@ -47,6 +47,7 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::message_box::{read_number, write_number, MessageBoxes};
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::slot::{over_slot, SLOT_SIZE};
 use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::entities::NetworkId;
@@ -90,8 +91,6 @@ const GRID_COLS: usize = 6;
 const GRID_ROWS: usize = 5;
 pub const SLOTS_PER_PAGE: usize = GRID_COLS * GRID_ROWS;
 const CELL: f32 = 36.0;
-const ICON_INSET: f32 = 2.0;
-const ICON_SIZE: f32 = 32.0;
 /// `GDR_STORE_LAT` (`ifstore.txt:1479`).
 const LATTICE_RECT: (f32, f32, f32, f32) = content_rect((21.0, 71.0, 216.0, 180.0));
 // The tab strip is exe-built (no resinfo row). We draw it with the shared
@@ -529,14 +528,7 @@ pub fn sync_store_window(
                         if let Some(icon) = icon {
                             cell_cmd.with_children(|slot| {
                                 slot.spawn((
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        left: Val::Px(ICON_INSET * s),
-                                        top: Val::Px(ICON_INSET * s),
-                                        width: Val::Px(ICON_SIZE * s),
-                                        height: Val::Px(ICON_SIZE * s),
-                                        ..default()
-                                    },
+                                    over_slot(),
                                     ImageNode {
                                         image: asset_server.load(icon),
                                         image_mode: NodeImageMode::Stretch,
@@ -1159,8 +1151,8 @@ fn on_good_press(
             position_type: PositionType::Absolute,
             left: Val::Px(-1000.0),
             top: Val::Px(-1000.0),
-            width: Val::Px(ICON_SIZE * hud_scale()),
-            height: Val::Px(ICON_SIZE * hud_scale()),
+            width: Val::Px(SLOT_SIZE * hud_scale()),
+            height: Val::Px(SLOT_SIZE * hud_scale()),
             ..default()
         },
         layer::DRAGGED,
@@ -1194,7 +1186,7 @@ pub fn update_store_ghost(
     let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
         return;
     };
-    let size = ICON_SIZE * hud_scale();
+    let size = SLOT_SIZE * hud_scale();
     for mut node in ghosts.iter_mut() {
         node.left = Val::Px(cursor.x - size / 2.0);
         node.top = Val::Px(cursor.y - size / 2.0);
