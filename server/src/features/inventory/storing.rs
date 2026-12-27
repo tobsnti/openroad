@@ -77,9 +77,9 @@ pub(crate) trait Stored: Sized {
         shift(&mut storage.items, source, target, amount, most)
     }
 
-    /// An item of the bag goes in, for a fee of 1 to 10,000,000 gold. Returns the
-    /// slot it lands in.
-    fn put(world: &mut World, uid: u32, request: &StoragePutRequest) -> Result<u8, u16> {
+    /// An item of the bag goes in, for a fee of 1 to 10,000,000 gold. Returns it
+    /// as it lies there.
+    fn put(world: &mut World, uid: u32, request: &StoragePutRequest) -> Result<Item, u16> {
         let &StoragePutRequest {
             source,
             target,
@@ -102,18 +102,19 @@ pub(crate) trait Stored: Sized {
             return Err(ITS_PET_IS_OUT);
         }
         let slot = landing(target, stored, 0..Self::size(world, uid))?;
+        let item = Item { slot, ..item };
         let c = &mut world.player_mut(uid).expect("found above").character;
         c.bag.retain(|held| held.slot != source);
         c.gold -= fee;
         let storage = Self::opened_mut(world, uid).expect("opened above");
-        storage.items.push(Item { slot, ..item });
+        storage.items.push(item);
         tell_gold(world, uid, 0);
         world.items_changed(uid, item.ref_id, -i32::from(item.count));
-        Ok(slot)
+        Ok(item)
     }
 
-    /// An item comes out into the bag. Returns the slot it lands in.
-    fn take(world: &mut World, uid: u32, request: &StorageTakeRequest) -> Result<u8, u16> {
+    /// An item comes out into the bag. Returns it as it lies there.
+    fn take(world: &mut World, uid: u32, request: &StorageTakeRequest) -> Result<Item, u16> {
         let &StorageTakeRequest {
             source,
             target,
@@ -127,12 +128,13 @@ pub(crate) trait Stored: Sized {
         let item = in_slot(stored, source).ok_or(NOTHING_THERE)?;
         let c = character(world, uid);
         let slot = landing(target, &c.bag, BAG_START..c.inventory_size)?;
+        let item = Item { slot, ..item };
         let storage = Self::opened_mut(world, uid).expect("opened above");
         storage.items.retain(|held| held.slot != source);
         let c = &mut world.player_mut(uid).expect("found above").character;
-        c.bag.push(Item { slot, ..item });
+        c.bag.push(item);
         world.items_changed(uid, item.ref_id, item.count.into());
-        Ok(slot)
+        Ok(item)
     }
 
     /// Gold of the character goes in, `asked` of it. Returns how much went.

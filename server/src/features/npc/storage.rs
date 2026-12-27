@@ -130,7 +130,7 @@ fn put(
     uid: u32,
     request: StoragePutRequest,
 ) -> Result<InventoryOperationResult, u16> {
-    let target = OfAccount::put(world, uid, &request)?;
+    let target = OfAccount::put(world, uid, &request)?.slot;
     let source = request.source;
     Ok(InventoryOperationResult::InventoryToStorage { source, target })
 }
@@ -140,7 +140,7 @@ fn take(
     uid: u32,
     request: StorageTakeRequest,
 ) -> Result<InventoryOperationResult, u16> {
-    let target = OfAccount::take(world, uid, &request)?;
+    let target = OfAccount::take(world, uid, &request)?.slot;
     let source = request.source;
     Ok(InventoryOperationResult::StorageToInventory { source, target })
 }
