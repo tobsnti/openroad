@@ -10,7 +10,7 @@ use sro_textdata::drops::{
     RefDropClassSelAlchemyMagicStone, RefDropClassSelAlchemyTablet, RefDropClassSelAmmo,
     RefDropClassSelCure, RefDropClassSelEquip, RefDropClassSelRareEquip, RefDropClassSelRecover,
     RefDropClassSelReinforce, RefDropClassSelScroll, RefDropItemAssign, RefDropItemGroup,
-    RefMonsterAssignedItemDrop, RefMonsterAssignedItemRndDrop,
+    RefDropOptLvlSel, RefMonsterAssignedItemDrop, RefMonsterAssignedItemRndDrop,
 };
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::{LoadError, Row, Table};
@@ -64,6 +64,7 @@ pub struct Drops {
     own: HashMap<u32, Vec<RefCustomizingReservedItemDropForMonster>>,
     /// By the group.
     groups: HashMap<u32, Vec<RefDropItemGroup>>,
+    plus: Vec<RefDropOptLvlSel>,
 }
 
 impl Drops {
@@ -81,6 +82,7 @@ impl Drops {
                 row.monster
             })?,
             groups: rows_by(&text, |row: &RefDropItemGroup| row.group)?,
+            plus: rows(&text)?,
             ..Drops::default()
         };
         drops.add_chances::<RefDropClassSelEquip>(Kind::Equip, &text)?;
@@ -150,6 +152,13 @@ impl Drops {
     /// The items of such a group.
     pub fn group(&self, group: u32) -> &[RefDropItemGroup] {
         self.groups.get(&group).map_or(&[], Vec::as_slice)
+    }
+
+    /// The plus that `draw`, from 0 to 1, gives a piece of equipment: 7 at most
+    /// [F OpenVSRO, e404152d5].
+    pub fn plus(&self, draw: f32) -> u8 {
+        let row = self.plus.iter().find(|row| draw <= row.up_to);
+        row.map_or(0, |row| row.plus.min(7))
     }
 
     /// The numbers it has instead of those of its rarity, none for most.

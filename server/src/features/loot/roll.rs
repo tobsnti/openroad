@@ -3,7 +3,7 @@
 //!
 //! The original draws a monster's loot when it spawns, and at its death only
 //! which of it falls. Here both happen at its death, which comes to the same.
-//! Equipment has no blue values yet, and a plus only where a row gives it one.
+//! Equipment has no blue values yet.
 
 use fastrand::Rng;
 use sro_textdata::itemdata::{with_roll, ItemDataRow, HIGHEST_ROLL};
@@ -13,6 +13,9 @@ use crate::placed::Dropped;
 use crate::refdata::{MonsterRef, RefData};
 use crate::store::Item;
 use crate::world::World;
+
+/// The last class of equipment that falls with a plus.
+const LAST_WITH_PLUS: u32 = 23;
 
 /// How much a monster drops. Of a pair of numbers one between them is drawn.
 struct Share {
@@ -194,7 +197,9 @@ impl Draw<'_> {
             // Only a piece with a magic option falls, and 3 of 10 have one.
             if self.chance.f32() < 0.3 {
                 let piece = self.item(Kind::Equip, class, no_jewellery);
-                self.found.extend(piece.map(Dropped::Item));
+                let plus = self.chance.u8(1..=5).min(self.chance.u8(1..=5));
+                self.found
+                    .extend(piece.map(|piece| Dropped::Item(Item { plus, ..piece })));
             }
         }
         for _ in 0..self.between(share.elixirs) {
@@ -279,10 +284,22 @@ impl Draw<'_> {
         for kind in kinds {
             let item = (0..tries).find_map(|_| {
                 let class = self.class(kind)?;
-                self.item(kind, class, |_| true)
+                let item = self.item(kind, class, |_| true)?;
+                self.with_plus(item)
             });
             self.found.extend(item.map(Dropped::Item));
         }
+    }
+
+    /// `item`, with a plus if it is equipment. `None` for a piece that draws one but is
+    /// of too high a class for it.
+    fn with_plus(&mut self, item: Item) -> Option<Item> {
+        let row = self.data.item(item.ref_id)?;
+        if !row.is_equipment() {
+            return Some(item);
+        }
+        let plus = self.data.drops().plus(self.chance.f32());
+        (plus == 0 || row.class() <= LAST_WITH_PLUS).then_some(Item { plus, ..item })
     }
 
     /// The class that is drawn for an item of `kind`, `None` for no item.

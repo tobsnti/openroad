@@ -17,11 +17,12 @@ const MOB: u32 = 7551;
 
 /// The items of [`data`]: the id, the code name, the TypeIDs behind the first,
 /// the level and the class.
-const ITEMS: [[&str; 7]; 7] = [
+const ITEMS: [[&str; 7]; 8] = [
     ["11", "BLADE", "1", "6", "3", "18", "8"],
     ["12", "RING", "1", "5", "3", "18", "8"],
     ["13", "BETTER_BLADE", "1", "6", "3", "21", "9"],
     ["14", "BETTER_SPEAR", "1", "6", "4", "21", "9"],
+    ["15", "BEST_BLADE", "1", "6", "3", "18", "24"],
     ["4", "POTION", "3", "1", "1", "0", "1"],
     ["5", "PILL", "3", "2", "1", "0", "1"],
     ["2198", "ITEM_ETC_SCROLL_RETURN_02", "3", "3", "1", "0", "1"],
@@ -209,6 +210,65 @@ fn the_white_values_of_equipment_are_rolled() {
         let beyond = |variance: &u64| variance >> (5 * values) == 0;
         assert!(variances.iter().all(beyond), "{ref_id}");
     }
+}
+
+/// How many of the ref id `ref_id` fell with each plus.
+fn by_plus(items: &[Item], ref_id: u32) -> BTreeMap<u8, usize> {
+    let mut by_plus = BTreeMap::new();
+    for item in items.iter().filter(|item| item.ref_id == ref_id) {
+        *by_plus.entry(item.plus).or_default() += 1;
+    }
+    by_plus
+}
+
+/// Of the blades half have no plus, a quarter one and a quarter the most there is.
+#[test]
+fn equipment_falls_with_a_plus() {
+    let equip = only(8, "1", 36);
+    let tables = [
+        CLASSES,
+        ("refdropclasssel_equip.tsv", equip.as_str()),
+        (
+            "refdropoptlvlsel.tsv",
+            "0\t0.5\t0\n1\t0.75\t20\n9\t1\t390\n",
+        ),
+    ];
+    let items = items(&data("MOB", "5", &tables), 200);
+    let blades = by_plus(&items, 11);
+    let all: usize = blades.values().sum();
+    assert_eq!(Vec::from_iter(blades.keys()), [&0, &1, &7]);
+    assert!(blades[&0].abs_diff(all / 2) < all / 40, "{blades:?}");
+    assert!(blades[&1].abs_diff(all / 4) < all / 40, "{blades:?}");
+}
+
+/// A blade above class 23 falls without a plus only: the draws that give it one are
+/// lost.
+#[test]
+fn the_highest_classes_have_no_plus() {
+    let equip = only(8, "1", 36);
+    let tables = [
+        ("refdropitemassign.tsv", "1\t15\t1\t100\t8\t1\n"),
+        ("refdropclasssel_equip.tsv", equip.as_str()),
+        ("refdropoptlvlsel.tsv", "0\t0.5\t0\n1\t1\t20\n"),
+    ];
+    let fallen = by_plus(&items(&data("MOB", "0", &tables), 1000), 15);
+    let [(0, blades)] = Vec::from_iter(fallen)[..] else {
+        panic!("some have a plus");
+    };
+    assert!(blades.abs_diff(500) < 50, "{blades}");
+}
+
+/// What a unique drops before its rounds has the lower of two draws of +1 to +5.
+#[test]
+fn the_equipment_of_a_unique_has_a_plus() {
+    let equip = only(8, "0.0000001", 36);
+    let tables = [CLASSES, ("refdropclasssel_equip.tsv", equip.as_str())];
+    let items = items(&data("MOB", "3", &tables), 1000);
+    let blades = by_plus(&items, 11);
+    assert_eq!(Vec::from_iter(blades.keys()), [&1, &2, &3, &4, &5]);
+    let all: usize = blades.values().sum();
+    assert!(blades[&1].abs_diff(all * 9 / 25) < all / 25, "{blades:?}");
+    assert!(blades[&5].abs_diff(all / 25) < all / 50, "{blades:?}");
 }
 
 /// A single item that is given to the monster falls as its row has it, with its plus
