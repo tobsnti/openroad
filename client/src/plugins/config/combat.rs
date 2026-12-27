@@ -18,9 +18,7 @@ pub struct CombatSettings {
     /// packet in the corpus carries how long the body stays there** and the
     /// original's value lives in its code
     /// (`docs/re/formats/anim-state-coverage.md` §9). Both fallbacks are real
-    /// game data, so no number is invented — but the column's unit is still
-    /// `[U]`, hence the clamp documented on
-    /// `CharacterDataRow::knockdown_recover_secs`.
+    /// game data, so no number is invented.
     ///
     /// A model whose animation group ships no DOWN block is unaffected: it
     /// plays no knockdown at all.
