@@ -3,17 +3,10 @@ pub mod ui;
 
 use bevy::prelude::*;
 
-/// Self-registration for the guild warehouse (#558): the session state, the
-/// wire round trip, and the window that shows what they fetch.
+/// The storage of the player's guild: what the server says of it ([`model`]) and its window ([`ui`]).
 ///
-/// The window is `GDR_GUILDSTORAGEROOM` — the same `CIFStorageRoom` class,
-/// geometry and art as the personal warehouse, so every interior rect comes
-/// from `ifstorageroom.txt` (cited per constant in `ui.rs`) and none of it is
-/// a fresh design.
-///
-/// Carry and drop send ops 29/30/31 and apply their acks; the money button
-/// (ops 32/33) is still a later slice, so it is not spawned rather than
-/// spawned inert.
+/// The window is `GDR_GUILDSTORAGEROOM`, which has the class, the geometry and the art of the
+/// account's storage (`ifstorageroom.txt`).
 pub struct GuildStoragePlugin;
 
 impl Plugin for GuildStoragePlugin {
@@ -26,6 +19,8 @@ impl Plugin for GuildStoragePlugin {
                 (
                     model::open_guild_storage,
                     model::on_guild_storage_response,
+                    model::on_guild_storage_closed,
+                    model::on_guild_storage_list_refused,
                     model::close_guild_storage_with_dialog,
                     ui::sync_guild_storage_window,
                     model::on_guild_storage_operation,

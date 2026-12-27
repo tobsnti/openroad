@@ -50,9 +50,6 @@ pub enum TalkOption {
     Store,
     /// Open the storage (bank) — not implemented yet.
     Storage,
-    /// Open the GUILD storage (guild warehouse) — same NPC, different family
-    /// (0x7250, `hud::guild_storage`).
-    GuildStorage,
     /// Open the teleport destination list.
     Teleport,
 }
