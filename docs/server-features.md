@@ -549,6 +549,9 @@ r.item_use((3, 3, 1, 1), may, used);
 - An item that is not used up is registered with `r.item_stays` instead. Both functions get
   the `Item` then, with its slot and its serial number: what calls a companion stands for that
   one companion.
+- An item that is used on another one is registered with `r.item_on`. Both functions get the
+  slot that the client names, whatever lies there: what makes the rent of a pet longer names
+  the item that calls the pet.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 

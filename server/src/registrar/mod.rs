@@ -129,6 +129,11 @@ pub(crate) enum ItemUse {
         may: fn(&World, u32, Item) -> Result<(), u16>,
         used: fn(&mut World, u32, Item),
     },
+    /// The item is used on another one ([`Registrar::item_on`]).
+    On {
+        may: fn(&World, u32, u32, u8) -> Result<(), u16>,
+        used: fn(&mut World, u32, u32, u8),
+    },
 }
 
 /// What is left to do for a frame once its handler ran.
@@ -530,6 +535,18 @@ impl Registrar {
         used: fn(&mut World, uid: u32, item: Item),
     ) {
         self.add_item_use(kind, ItemUse::Stays { may, used });
+    }
+
+    /// As [`Registrar::item_use`], for an item that is used on another one, such as what
+    /// makes the rent of a pet longer: `may` and `used` are told the slot that the client
+    /// names, whatever lies there.
+    pub fn item_on(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&World, uid: u32, ref_id: u32, on: u8) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, ref_id: u32, on: u8),
+    ) {
+        self.add_item_use(kind, ItemUse::On { may, used });
     }
 
     fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {

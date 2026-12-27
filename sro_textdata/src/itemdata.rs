@@ -563,7 +563,7 @@ impl ItemDataRow {
     /// predicate rather than a revive special-case, because the wire shape is
     /// what they have in common.
     ///
-    /// The tail itself is `[U]` — see
+    /// For the tail itself see
     /// [`ItemUseRequest::WithSlot`](packets::agent::inventory::ItemUseRequest).
     pub fn needs_target_slot(&self) -> bool {
         matches!(

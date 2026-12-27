@@ -585,23 +585,11 @@ pub enum ItemUseRequest {
     /// (`3,3,13,{8,11,12,15,16}`). See
     /// [`ItemDataRow::needs_target_slot`](../../../sro_textdata/src/itemdata.rs).
     ///
-    /// ⚠️ **`[U]` — the tail is spec-derived, not recovered.** `u8 targetSlot`
-    /// comes from Hyperbot's TID table (`docs/re/notes/item-use.md:78-92`),
-    /// which is explicitly uncaptured. It has *not* been read off the
-    /// original's own builder, and the precedent for trusting a table like this
-    /// is bad: `0x70CB` was wired the same way and the recovered builder later
-    /// showed it wrong in both width and field order.
-    ///
-    /// A wrong body here does not fail quietly — the server reads past the end
-    /// and drops the connection, which is the behaviour that motivated this
-    /// variant in the first place (we were sending a 3-byte [`Self::Simple`]
-    /// for a class that wants four). Recovering the general builder's tail
-    /// switch is what turns this `[U]` into `[V original builder]`.
-    ///
-    /// `target_slot` is in the **server's own slot numbering**, exactly like
-    /// `slot` — the `+0x0D` equipment bias is already baked into our slot
-    /// numbers, so nothing may re-add it. Whether the *original* biases this
-    /// second byte too is one of the things the RE has to confirm.
+    /// The original's server reads one byte behind the type, but for `3,3,13,11`, which
+    /// it always refuses: the slot of the other item in its own numbering, 13 and up for
+    /// the bag, so nothing may add the `+0x0D` of the equipment to it
+    /// [F OpenVSRO, e404152d5]. One byte too few and it drops the connection. No capture
+    /// shows it.
     WithSlot {
         slot: u8,
         type_id: u16,
@@ -634,6 +622,14 @@ impl ItemUseRequest {
             | ItemUseRequest::WithTarget { type_id, .. }
             | ItemUseRequest::WithSlot { type_id, .. }
             | ItemUseRequest::WithName { type_id, .. } => *type_id,
+        }
+    }
+
+    /// The slot of the item that it is used on.
+    pub fn target_slot(&self) -> Option<u8> {
+        match self {
+            ItemUseRequest::WithSlot { target_slot, .. } => Some(*target_slot),
+            _ => None,
         }
     }
 }
