@@ -5,12 +5,14 @@
 //! what they are now ([`Registrar::boosts`]), and whoever reckons with a value
 //! passes its base through [`Boosts::on`], so nothing has to be taken back when
 //! a buff ends or an item is taken off. One table ([`KEYS`]) tells which parameter of a
-//! skill boosts which value, and one ([`BLUE`]) which blue value.
+//! skill boosts which value, and one ([`BLUE`]) which blue value. A third ([`RESISTS`])
+//! tells which blue value is against which state.
 //!
 //! [`Registrar::boosts`]: crate::registrar::Registrar::boosts
 
 use std::iter::Sum;
 
+use packets::agent::ingame::Ailment;
 use sro_textdata::magicoption::MagicOptionRow;
 use sro_textdata::skilldata::SkillDataRow;
 
@@ -71,9 +73,9 @@ pub struct Boosts {
     /// Which monsters pass the character by ([`Boosts::unseen_by`]): the bits of their
     /// kinds, and the highest level of them (`'pola'`).
     unseen: [i64; 2],
-    /// The percent of its strength that each state loses which comes onto the character, in
-    /// the order of the bits of `'bgra'` ([`Boosts::weakened`]).
-    resists: [u32; 6],
+    /// The percent of its strength that each [`Ailment`] loses which comes onto the
+    /// character, or of its chance ([`Boosts::weakened`]).
+    resists: [u32; Ailment::ALL.len()],
     /// The percent of each hit on the character that costs it MP instead (`'dgmp'`).
     pub by_mp: u32,
     /// The imbue that runs: one at most, since all of them hold one place.
@@ -143,6 +145,17 @@ const BLUE: [(&str, Value, Kind); 11] = [
     ("str", Value::Strength, Kind::Fixed),
 ];
 
+/// The states that a blue value of a worn item is against, by the tag of its row
+/// [F OpenVSRO, e404152d5]. Those of states that nothing brings here are not among them.
+const RESISTS: [(&str, Ailment); 6] = [
+    ("bu", Ailment::Burn),
+    ("es", Ailment::ElectricShock),
+    ("fz", Ailment::Freezing),
+    ("fz", Ailment::Frostbite),
+    ("ps", Ailment::Poison),
+    ("rsti", Ailment::Stun),
+];
+
 /// Physical and magical hits: their bit in the first argument of `'br'` and
 /// `'odar'`, and the block that `'br'` boosts. Two more bits, 1 for near and 2 for
 /// far attacks, are both set in all rows of the user's skilldata that a buff can
@@ -167,8 +180,9 @@ impl Boosts {
         }
         boosts.unseen = [arg("pola", 0), arg("pola", 1)];
         let percent = |key, at| u32::try_from(arg(key, at)).unwrap_or(0).min(100);
-        let resists = |n: i64| ((arg("bgra", 0) >> n) & 1) as u32 * percent("bgra", 1);
-        boosts.resists = [0, 1, 2, 3, 4, 5].map(resists);
+        for (n, resists) in boosts.resists.iter_mut().enumerate().take(6) {
+            *resists = ((arg("bgra", 0) >> n) & 1) as u32 * percent("bgra", 1);
+        }
         boosts.by_mp = percent("dgmp", 0);
         let percent = row.attack_percent().filter(|_| row.activity() == 1);
         boosts.imbue = percent.map(|percent| Imbue {
@@ -184,6 +198,9 @@ impl Boosts {
         let mut boosts = Boosts::default();
         for (_, value, kind) in BLUE.into_iter().filter(|(tag, ..)| row.is(tag)) {
             boosts.add(value, kind, f32::from(amount));
+        }
+        for (_, state) in RESISTS.into_iter().filter(|(tag, _)| row.is(tag)) {
+            boosts.resists[state as usize] = u32::from(amount);
         }
         boosts
     }
@@ -234,10 +251,10 @@ impl Boosts {
         1.0 - self.spared[usize::from(magical)] / 100.0
     }
 
-    /// What is left of the `strength` of the state with the bit `n` of `'bgra'` for the
-    /// character [F OpenVSRO, e404152d5].
-    pub fn weakened(&self, strength: u32, n: usize) -> u32 {
-        strength * 100u32.saturating_sub(self.resists[n]) / 100
+    /// What is left for the character of the strength of `state`, or of the chance of one
+    /// that has a level, which is `amount` [F OpenVSRO, e404152d5].
+    pub fn weakened(&self, amount: u32, state: Ailment) -> u32 {
+        amount * 100u32.saturating_sub(self.resists[state as usize]) / 100
     }
 
     /// Whether anything is added to a value; an imbue adds to none.
@@ -335,9 +352,9 @@ mod tests {
     fn a_resistance_is_for_the_states_its_mask_names() {
         let one = boosts(&["1650946657", "9", "18"]);
         let both: Boosts = [one, one].into_iter().sum();
-        let left = |boosts: Boosts| [0, 1, 2, 3, 4, 5].map(|n| boosts.weakened(100, n));
-        assert_eq!(left(one), [82, 100, 100, 82, 100, 100]);
-        assert_eq!(left(both), [64, 100, 100, 64, 100, 100]);
+        let left = |boosts: Boosts| Ailment::ALL.map(|state| boosts.weakened(100, state));
+        assert_eq!(left(one)[..6], [82, 100, 100, 82, 100, 100]);
+        assert_eq!(left(both)[..6], [64, 100, 100, 64, 100, 100]);
     }
 
     /// `'odar' 7 20` takes a fifth off a physical hit and nothing off a magical
