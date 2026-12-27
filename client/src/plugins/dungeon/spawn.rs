@@ -6,14 +6,14 @@
 //! arrival point (unsnapped — ADR-0006 amendment), spawns one root entity
 //! with a child per block (each block's `.bsr` room resource through the
 //! existing `UnloadedResource` chain, which also attaches `ObjectNavMesh`
-//! from the room's nav sections), fans out props and point lights as raw
-//! local children (see the module doc in `mod.rs` for the mirror math), and
-//! finally places the local player.
+//! from the room's nav sections), fans out props and point lights as its
+//! children (see the module doc in `mod.rs` for the mirror math), and finally
+//! places the local player.
 
 use bevy::prelude::*;
 
 use super::{
-    dof_local_to_sro, mirror_matrix, raw_block_matrix, raw_prop_matrix, ActiveDungeon,
+    dof_local_to_sro, in_block, mirror_matrix, raw_block_matrix, raw_prop_matrix, ActiveDungeon,
     DungeonBlock, EnterDungeon, LeaveDungeon,
 };
 use crate::assets::dof::format::DofBlockLight;
@@ -174,18 +174,16 @@ pub fn spawn_dungeon_when_loaded(
             if obj.is_collision_only() {
                 continue;
             }
-            // Children of the block root carry the *raw* local matrix — the
-            // parent's mirrored matrix lifts them into render space.
             let raw = raw_prop_matrix(obj);
             let mut prop = commands.spawn((
-                Transform::from_matrix(raw),
+                Transform::from_matrix(in_block(block, raw)),
                 Visibility::default(),
                 Name::new(format!("prop {}", obj.name)),
                 UnloadedResource(asset_server.load(data_path(&obj.path))),
                 ChildOf(block_entity),
             ));
             // Winding is decided by the full world-space matrix.
-            if needs_winding_reversal(&(world_mat * raw)) {
+            if needs_winding_reversal(&mirror_matrix(raw)) {
                 prop.insert(MirroredResource);
             }
             // Water props (flag 4) currently render through their authored
@@ -194,8 +192,9 @@ pub fn spawn_dungeon_when_loaded(
         }
 
         for light in &block.lights {
+            let raw = Mat4::from_translation(light.position);
             commands.spawn((
-                Transform::from_translation(light.position),
+                Transform::from_matrix(in_block(block, raw)),
                 Visibility::default(),
                 point_light(light),
                 DungeonLight,

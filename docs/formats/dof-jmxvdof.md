@@ -66,6 +66,9 @@ At `BlockOffset`: a `u32` count, then that many blocks. Each block carries
 - a counted list of **lights**: name, position, diffuse/ambient/specular colours
   and a three-float attenuation
 
+The positions of objects and lights count from the dungeon's middle, like the
+block's own, and an object's rotation is not relative to the block's yaw either.
+
 Two block layouts exist in the corpus; the parser detects the legacy one
 (`legacy_block_layout`) rather than assuming a version.
 
@@ -169,6 +172,14 @@ enabled rows** (vs 24), plain ASCII. New findings this corpus adds:
   (`plugins/nav/dungeon.rs::world_box`). The dungeon-level
   `CollisionBox0`/voxel-grid origin *is* dungeon-frame — only the per-block
   boxes are local.
+- **Objects and lights are dungeon-frame, not block-local [V]** (2026-12-27,
+  33 files): placed as stored, 9,774 of 9,880 objects and 11,960 of 12,446
+  lights lie in the lifted box of their own block (30 units to spare); lifted
+  through the block placement, 1,290 and 1,292 do. Of the 59 objects with
+  flag 2, 49 against 1 stand on their own block's floor. Where two blocks share
+  a resource and differ by a quarter turn, 497 of 625 like objects at the same
+  spot differ by that quarter turn in `rotation.y` (`RotY(+rotation.y)`), 90 not
+  at all.
 - **Stacked-floor probe** (world-lifted box centers): 6,515 voxels hold ≥2
   candidate blocks; min pairwise center-Y separation buckets:
   `<1: 536 · 1-30: 1617 · 30-100: 1128 · 100-300: 2128 · ≥300: 1106` —

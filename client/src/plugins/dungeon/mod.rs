@@ -14,8 +14,9 @@
 //! negative determinant is what `needs_winding_reversal`/`MirroredResource`
 //! already handle on the overworld path. Blocks place at
 //! `Translate(Position) · RotY(-Yaw)` (JMX-File-Editor/RSBot), props at
-//! `Translate · Euler(YXZ) · Scale` within their block, so child entities of
-//! a block root simply carry the *raw* local matrices.
+//! `Translate · Euler(YXZ) · Scale`. The place of a prop and of a light counts
+//! from the dungeon's middle as well, not from the block that lists it, so a
+//! child of a block root carries what [`in_block`] makes of its matrix.
 
 pub mod atmosphere;
 pub mod gates;
@@ -122,7 +123,12 @@ pub fn raw_block_matrix(block: &DofBlock) -> Mat4 {
     Mat4::from_translation(block.position) * Mat4::from_rotation_y(-block.yaw)
 }
 
-/// A prop's placement matrix within its block, raw frame. The Euler order is
+/// A raw dungeon matrix as seen from `block`, for a child of its root.
+pub fn in_block(block: &DofBlock, raw: Mat4) -> Mat4 {
+    raw_block_matrix(block).inverse() * raw
+}
+
+/// A prop's placement matrix in the raw D3D dungeon frame. The Euler order is
 /// the D3D yaw/pitch/roll idiom (rotation.y about Y first) — an [S]
 /// assumption; most props only rotate about Y.
 pub fn raw_prop_matrix(obj: &DofBlockObject) -> Mat4 {
@@ -195,6 +201,15 @@ mod test {
         assert!((p - Vec3::new(-100.0, 5.0, 210.0)).length() < 1e-4);
         // The mirror flips handedness — winding reversal must trigger.
         assert!(world.determinant() < 0.0);
+    }
+
+    #[test]
+    fn a_child_of_a_block_keeps_its_place_in_the_dungeon() {
+        let block = block_at(Vec3::new(100.0, 5.0, 200.0), std::f32::consts::FRAC_PI_2);
+        let lamp = Mat4::from_translation(Vec3::new(90.0, 32.0, 240.0));
+        let world = mirror_matrix(raw_block_matrix(&block)) * in_block(&block, lamp);
+        let at = world.transform_point3(Vec3::ZERO);
+        assert!((at - Vec3::new(-90.0, 32.0, 240.0)).length() < 1e-3);
     }
 
     #[test]
