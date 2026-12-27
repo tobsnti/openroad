@@ -1383,7 +1383,7 @@ pub(super) mod test {
         let sword = fixture::equipment(6, 1);
         let elixir = fixture::elixir_weapon_a();
         let stone = fixture::attack_stone();
-        let percent = |page, equip, material| {
+        let percent = |page, equip: &ItemDataRow, material: &ItemDataRow| {
             page_chance(page, equip, 0, &[material]).map(|chance| chance.percent)
         };
         let (enhance, grant) = (AlchemyPage::EquipEnhance, AlchemyPage::AttGrant);
