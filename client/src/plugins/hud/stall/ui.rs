@@ -56,7 +56,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
-use crate::plugins::hud::game_window::{self, abs_node, spawn_game_window_with};
+use crate::plugins::hud::game_window::{self, abs_node, spawn_game_window_with, tiles};
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::stall::chat::ChatPending;
@@ -309,21 +309,6 @@ pub fn refresh_stall_window(
     }
     let s = hud_scale();
     let font = fonts.nine.clone();
-    let tile = |rect: (f32, f32, f32, f32), path: &'static str| {
-        (
-            abs_node(rect, s),
-            ImageNode {
-                image: asset_server.load(path),
-                image_mode: NodeImageMode::Tiled {
-                    tile_x: true,
-                    tile_y: true,
-                    stretch_value: 1.0,
-                },
-                ..default()
-            },
-            Pickable::IGNORE,
-        )
-    };
     let art = |rect: (f32, f32, f32, f32), path: &str| {
         (
             abs_node(rect, s),
@@ -410,9 +395,9 @@ pub fn refresh_stall_window(
         commands.entity(board).with_children(|window| {
             // --- background tiles (ids 100..103) -------------------------
             for rect in [BGTILE_1, BGTILE_2, BGTILE_3] {
-                window.spawn(tile(rect, BG_TILE_B));
+                window.spawn(tiles(&asset_server, rect, s, BG_TILE_B));
             }
-            window.spawn(tile(BGTILE_4, BG_TILE_E));
+            window.spawn(tiles(&asset_server, BGTILE_4, s, BG_TILE_E));
 
             // --- header band ---------------------------------------------
             window.spawn(art(TITLE_PLATE, TITLE_PLATE_DDJ));
