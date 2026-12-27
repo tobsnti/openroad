@@ -394,9 +394,20 @@ impl ClientOptionalTeleports {
 pub struct ClientMagicOptions(Option<MagicOptionData>);
 
 impl ClientMagicOptions {
+    /// Seed the resource directly, bypassing the asset pipeline (tests only).
+    #[cfg(test)]
+    pub(crate) fn from_data(data: MagicOptionData) -> Self {
+        Self(Some(data))
+    }
+
     /// Definition of an item magic option by its id (a `MagicParam.kind`).
     pub fn get(&self, id: u32) -> Option<&MagicOptionRow> {
         self.0.as_ref().and_then(|data| data.get(&id))
+    }
+
+    /// What `stone`, a magic stone, gives to equipment of its own degree.
+    pub fn given_by(&self, stone: &ItemDataRow) -> Option<&MagicOptionRow> {
+        self.0.as_ref()?.given_by(stone)
     }
 }
 
