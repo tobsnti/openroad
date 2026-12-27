@@ -62,6 +62,7 @@ pub struct Registrar {
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<Hook>,
     earns: Vec<fn(&mut World, u32, u32)>,
+    regains: Vec<fn(&mut World, u32, u32)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
@@ -405,6 +406,12 @@ impl Registrar {
         self.earns.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that stood up where it died, and the
+    /// EXP it gets back of what the death took. Who sees it was told that it lives.
+    pub fn on_regain(&mut self, hook: fn(&mut World, uid: u32, exp: u32)) {
+        self.regains.push(hook);
+    }
+
     /// What falls from a monster besides its loot: `drops` gives it for the
     /// `monster` that the last hit of the character `killer` killed, each item
     /// with the unique id of the character it is kept for. The quests do so;
@@ -713,6 +720,14 @@ impl World {
     pub(crate) fn earned(&mut self, uid: u32, points: u32) {
         for hook in &self.registrar().earns {
             hook(self, uid, points);
+        }
+    }
+
+    /// Tells the modules that the character `uid` gets back `exp` EXP
+    /// ([`Registrar::on_regain`]).
+    pub(crate) fn regained(&mut self, uid: u32, exp: u32) {
+        for hook in &self.registrar().regains {
+            hook(self, uid, exp);
         }
     }
 

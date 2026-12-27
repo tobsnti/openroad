@@ -295,6 +295,7 @@ pub struct Buff {
     /// (`'lkdd'`) [F OpenVSRO, e404152d5].
     pub divides: Option<u32>,
     pub heal: Option<Heal>,
+    pub revives: Option<Revival>,
     /// Whether no other of its group takes its place (`'cbuf'`).
     pub kept: bool,
     /// Basic_GroupID and Basic_Level (columns 2 and 7).
@@ -305,6 +306,19 @@ pub struct Buff {
     pub places: [u8; 3],
     /// What it adds to the values of whom it is on while it runs.
     pub boosts: Boosts,
+}
+
+/// What a skill offers a dead character for standing up where it lies (`'resu'`)
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Revival {
+    /// The highest level of whom it raises.
+    pub most_level: u8,
+    /// The percent of the EXP its death took that it gets back.
+    pub exp: u32,
+    /// The HP and MP it stands up with, and those in percent of its maxima (`'heal'`).
+    pub fixed: [u32; 2],
+    pub of_max: [u32; 2],
 }
 
 /// A buff that its caster holds together with whom it is on: it ends for both once one
@@ -789,7 +803,7 @@ impl RefData {
         let heals = row.param("heal").is_some();
         let read = |key| match key {
             "dura" | "cbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
-            "heal" | "mwhh" | "mwmh" | "puls" | "lnks" | "lkdd" => true,
+            "heal" | "mwhh" | "mwmh" | "puls" | "lnks" | "lkdd" | "resu" => true,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -811,7 +825,16 @@ impl RefData {
         };
         let whole = |n: i64| u32::try_from(n).ok();
         let of_weapon = |key| whole(row.param_after(key).unwrap_or(0));
-        let heal = match row.param("heal") {
+        let revives = match (row.param("resu"), row.param("heal")) {
+            (Some(&[level, exp, ..]), Some(&[hp, of_hp, mp, of_mp])) => Some(Revival {
+                most_level: u8::try_from(level).ok()?,
+                exp: whole(exp)?,
+                fixed: [whole(hp)?, whole(mp)?],
+                of_max: [whole(of_hp)?, whole(of_mp)?],
+            }),
+            _ => None,
+        };
+        let heal = match row.param("heal").filter(|_| revives.is_none()) {
             Some(&[hp, 0, mp, 0]) => Some(Heal {
                 fixed: [whole(hp)?, whole(mp)?],
                 of_weapon: [of_weapon("mwhh")?, of_weapon("mwmh")?],
@@ -828,7 +851,8 @@ impl RefData {
             }),
             _ => None,
         };
-        let others = row.targets_ally() && !row.targets_enemy() && !row.targets_dead();
+        let whose = row.targets_dead() == revives.is_some();
+        let others = row.targets_ally() && !row.targets_enemy() && whose;
         if !row.is_castable() || row.target_required() && !others {
             return None;
         }
@@ -847,6 +871,7 @@ impl RefData {
             link,
             divides: row.param_after("lkdd").and_then(whole),
             heal,
+            revives,
             kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),
             level: row.basic_level(),

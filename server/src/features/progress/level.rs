@@ -29,6 +29,10 @@ use crate::values;
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
+    // Origin 0 [F OpenVSRO, e404152d5].
+    r.on_regain(|world, uid, exp| {
+        gain(world, uid, 0, exp, 0);
+    });
     r.handle(raise_strength, Phases::GAME);
     r.handle(raise_intellect, Phases::GAME);
 }
