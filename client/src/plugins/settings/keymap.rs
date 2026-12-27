@@ -323,6 +323,8 @@ pub const KEY_COS_INFO: u16 = 3016;
 pub const KEY_MOUSE_QUICK_SLOT: u16 = 3013;
 /// Selects the last target again (`hud::shortcuts`). Ships unbound.
 pub const KEY_TARGET_RECENT: u16 = 3030;
+/// Turns the camera to the target (`hud::shortcuts`). Ships unbound.
+pub const KEY_TARGET_SEE: u16 = 3032;
 /// Opens the action/emote panel (`hud::action`). `A` by default, and the
 /// panel's own caption says so ("Action ( A )", `textuisystem.txt:2254`).
 pub const KEY_ACTION_PANEL: u16 = 3004;

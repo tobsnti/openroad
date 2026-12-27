@@ -73,6 +73,7 @@ use crate::assets::resinfo::interface_text::{InterfaceText, InterfaceTextAsset};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::net::connection::{AgentConnection, SilkroadConnection};
+use crate::plugins::camera::CameraRig;
 use crate::plugins::combat::{AttackOrder, DamagePopup, LocalAttackLanded, PickupOrder};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, CosStatus, RiderState};
@@ -227,6 +228,8 @@ pub(super) fn hud_app() -> App {
         .init_resource::<SelectedEntity>()
         .add_message::<TalkStarted>()
         .add_message::<SlashCommand>()
+        // CameraPlugin
+        .init_resource::<CameraRig>()
         // SkillsPlugin and CombatPlugin
         .init_resource::<SkillBook>()
         .init_resource::<SkillGroupIndex>()
