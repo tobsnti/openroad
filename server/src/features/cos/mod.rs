@@ -17,6 +17,7 @@ mod fetch;
 mod follow;
 mod name;
 mod pets;
+mod rent;
 mod riding;
 mod scroll;
 mod settings;
@@ -35,6 +36,7 @@ pub(crate) fn register(r: &mut Registrar) {
     follow::register(r);
     name::register(r);
     pets::register(r);
+    rent::register(r);
     riding::register(r);
     scroll::register(r);
     settings::register(r);

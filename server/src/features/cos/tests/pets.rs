@@ -41,6 +41,16 @@ pub(super) fn refdata() -> RefData {
         row(161, &[&type_ids[..], &rest[..]].concat())
     });
     refdata.add_items(&summoners.join("\n")).unwrap();
+    let extension = [
+        (1, "8985"),
+        (9, "3"),
+        (10, "3"),
+        (11, "13"),
+        (12, "12"),
+        (57, "50"),
+        (118, "40320"),
+    ];
+    refdata.add_items(&row(161, &extension)).unwrap();
     refdata.add_characters(&pet_rows()).unwrap();
     let grown = [
         (1, "6116"),
