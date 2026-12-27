@@ -1699,11 +1699,12 @@ fn spawn_remote_entity(
             // minimap sign); bit 0x10 = party mob. Giants & co. render as the
             // base model scaled up.
             let rarity = MonsterRarity(entity.spawn_rarity.unwrap_or_else(|| row.rarity()));
+            // Multiply rather than assign: the base scale carries the X
+            // mirror, and overwriting it with a positive splat would flip
+            // giants and champions back to the wrong handedness.
             let mut transform = transform;
+            transform.scale *= row.scale_factor();
             if matches!(marker, RemoteEntity::Monster) {
-                // Multiply rather than assign: the base scale carries the X
-                // mirror, and overwriting it with a positive splat would flip
-                // giants and champions back to the wrong handedness.
                 transform.scale *= rarity.scale();
             }
             let mut cmd = commands.spawn((
@@ -2399,12 +2400,14 @@ mod test {
     /// a captured champion's: a rarity-0 row of 1031 `MaxHP`, spawned with
     /// byte 1, whose select answer carried 2062 HP [V capture, peer vSRO].
     /// The row's own column says 0, so only the spawn's byte gives the factor.
+    /// It is half again as big as its row says [F OpenVSRO, e404152d5].
     #[test]
-    fn a_champion_spawns_with_twice_its_rows_hp() {
+    fn a_champion_has_more_hp_and_is_bigger_than_its_row_says() {
         const REF: u32 = 1;
         let mut row = vec![String::from("0"); 105];
         row[2] = "MOB_CH_CHAKJI".to_string();
         (row[4], row[52]) = ("xxx".to_string(), "xxx".to_string()); // no model
+        row[48] = "80".to_string(); // Scale, in percent
         row[59] = "1031".to_string(); // MaxHP
         let char_data = ClientCharacterData::from_table(CharacterData(
             [(REF as i32, crate::assets::textdata::test_row(row))]
@@ -2453,11 +2456,12 @@ mod test {
             })
             .expect("the spawn runs");
 
-        let mut monsters = app.world_mut().query::<&EntityVitals>();
-        let vitals = monsters
+        let mut monsters = app.world_mut().query::<(&EntityVitals, &Transform)>();
+        let (vitals, at) = monsters
             .single(app.world())
             .expect("one monster with vitals");
         assert_eq!((vitals.hp, vitals.max_hp), (2062, 2062));
+        assert!((at.scale.y - 1.2).abs() < 1e-6, "{}", at.scale.y);
     }
 
     /// What a skill leaves on the ground has the uid its despawn names, and
