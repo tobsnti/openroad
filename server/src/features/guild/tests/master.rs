@@ -16,7 +16,7 @@ fn set_rights(world: &mut World, session: SessionId, rights: &[(u32, u32)]) {
 }
 
 /// 0x7103 from `session`: the member `id` is the master, with `npc` near.
-fn hand_over(world: &mut World, session: SessionId, npc: u32, id: u32) {
+pub(super) fn hand_over(world: &mut World, session: SessionId, npc: u32, id: u32) {
     let request = GuildMasterTransferRequest {
         npc_unique_id: npc,
         member_id: id,

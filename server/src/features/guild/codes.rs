@@ -6,7 +6,8 @@ pub(super) const NO_GUILD: u16 = 2;
 /// The character has not selected that NPC, or it is not there for guilds, or
 /// not near.
 pub(super) const WRONG_NPC: u16 = 3;
-/// The target is dead.
+/// The target is dead. For a union too: it is not in the game, or is asked
+/// something already.
 pub(super) const INVALID_TARGET: u16 = 3;
 /// Who shall be the master is it already.
 pub(super) const MASTER_ALREADY: u16 = 3;
@@ -38,6 +39,21 @@ pub(super) const CANT_EXPEL_MASTER: u16 = 0x4C1F;
 pub(super) const HIGHEST_LEVEL: u16 = 0x4C21;
 pub(super) const INVALID_NOTICE_TITLE: u16 = 0x4C22;
 pub(super) const INVALID_NOTICE_TEXT: u16 = 0x4C23;
+/// The target is not the master of its guild.
+pub(super) const TARGET_PERMISSION_DENIED: u16 = 0x4C24;
+pub(super) const CANT_FIND_TARGET_GUILD: u16 = 0x4C25;
+pub(super) const CANT_ALLY_TO_OWN_GUILD: u16 = 0x4C26;
+/// The guild of the target is in a union, whichever that is.
+pub(super) const TARGET_GUILD_HAS_UNION: u16 = 0x4C28;
+pub(super) const UNION_FULL: u16 = 0x4C29;
+pub(super) const TOO_LOW_FOR_UNION: u16 = 0x4C2A;
+pub(super) const TARGET_TOO_LOW_FOR_UNION: u16 = 0x4C2B;
+/// The client has no text for it, nor for the next two.
+pub(super) const JOIN_UNION_REFUSED: u16 = 0x4C2E;
+/// The guild is in no union.
+pub(super) const NO_UNION: u16 = 0x4C2F;
+/// The guild that shall go is not in the union.
+pub(super) const NOT_IN_THE_UNION: u16 = 0x4C30;
 pub(super) const NOT_ENOUGH_GOLD_TO_RISE: u16 = 0x4C31;
 /// The guild has too few for the next level, or a member for its gift.
 pub(super) const NOT_ENOUGH_POINTS: u16 = 0x4C32;

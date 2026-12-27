@@ -11,6 +11,7 @@ use packets::agent::spawn_reader::GuildTag;
 use packets::Packet;
 
 use super::roster::{self, guild, guild_mut, guild_of, player, tell};
+use super::union;
 use crate::registrar::Registrar;
 use crate::tick::Stage;
 use crate::world::{Player, SessionId, World};
@@ -33,9 +34,10 @@ const AT_PEACE: u8 = 1;
 const NO_GUILD_TO_TALK_TO: u16 = 0x200B;
 
 /// A character is in the game, by its login or a teleport, or it has just
-/// joined. The client of a member is sent the whole record each time
-/// [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 16 logins]. It fits one
-/// frame: 50 members and the longest notice are about 5,000 bytes.
+/// joined. The client of a member is sent the whole record each time, and its
+/// union behind it [F OpenVSRO, 3fd41c714] [V capture, peer vSRO: 16 logins
+/// without a union]. The record fits one frame: 50 members and the longest notice
+/// are about 5,000 bytes.
 pub(super) fn enters(world: &mut World, uid: u32) {
     let player = player(world, uid);
     let (session, character) = (player.session, player.character.id);
@@ -49,6 +51,10 @@ pub(super) fn enters(world: &mut World, uid: u32) {
     world.send(session, Packet::GuildDataBegin(GuildDataBegin));
     world.send(session, Packet::GuildDataBody(GuildDataBody { data }));
     world.send(session, Packet::GuildDataEnd(GuildDataEnd));
+    if let Some(union) = guild(world, number).union {
+        let union = union::record(world, union);
+        world.send(session, Packet::UnionData(union));
+    }
     comes_in(world, uid, number, place);
 }
 
@@ -66,7 +72,7 @@ pub(super) fn comes_in(world: &mut World, uid: u32, number: u32, place: usize) {
         name: guild.name.clone(),
         nickname: member.nickname.clone(),
         crest: 0,
-        union_id: 0,
+        union_id: guild.union.unwrap_or(0),
         union_crest: 0,
         fortress_position: member.fortress_position,
         at_peace: AT_PEACE,
@@ -138,7 +144,8 @@ fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
     } = &mut shown.kind
     {
         *guild_after_name = number;
-        // Before them the crest, the union and its crest, all 0.
+        // The crest before the union and the union's own behind it stay 0.
+        guild_tail[4..8].copy_from_slice(&guild.union.unwrap_or(0).to_le_bytes());
         guild_tail[12..].copy_from_slice(&[AT_PEACE, member.fortress_position]);
     }
 }

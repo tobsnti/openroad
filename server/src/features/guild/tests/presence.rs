@@ -38,14 +38,18 @@ fn a_member_that_teleports_is_sent_its_guild_again() {
 }
 
 /// Who comes near a member is shown its guild in the spawn record (0x3015):
-/// the name, the guild's number, no nickname and nothing else but the two flags
-/// of the master, the peace before its part in a siege.
+/// the name, the guild's number, no nickname and no crest, the number of its
+/// union without a crest, and the two flags of the master, the peace before its
+/// part in a siege.
 #[test]
 fn a_member_is_shown_with_its_guild() {
     let (mut world, [_, _, (rin, _)], _) = guild();
+    roster::guild_mut(&mut world, 1).union = Some(9);
     world.disconnect(rin);
     let (rin, _) = enter(&mut world, "Rin");
-    let block = [&text("OpenRoad")[..], &[1, 0, 0, 0], &[0; 14], &[1, 1]].concat();
+    let name = [&text("OpenRoad")[..], &[1, 0, 0, 0]].concat();
+    let union = [0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0];
+    let block = [&name[..], &union, &[1, 1]].concat();
     let frames = testing::frames(&mut world, rin);
     let with_guild = frames.iter().filter(|(_, body)| contains(body, &block));
     assert_eq!(with_guild.map(|f| f.0).collect::<Vec<_>>(), [0x3015]);
