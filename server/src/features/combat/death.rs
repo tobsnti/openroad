@@ -28,7 +28,7 @@ use packets::agent::ingame::{
 use packets::agent::pet::CosKind;
 use packets::Packet;
 
-use super::{attack, penalty, recovery, stance};
+use super::{attack, knockdown, penalty, recovery, stance};
 use crate::features::buff::api as buff;
 use crate::features::travel::api as travel;
 use crate::question::{self, End, Question};
@@ -157,6 +157,7 @@ pub(super) fn die(world: &mut World, uid: u32, cause: u8) -> bool {
     let acting = attack::actions(world, uid) > 0;
     attack::stop(world, uid);
     recovery::stop(world, uid);
+    knockdown::rise(world, uid);
     world.interrupt(uid);
     world.state_mut::<Risen>().died_of.insert(uid, cause);
     let died = CharacterDied { death_cause: cause };

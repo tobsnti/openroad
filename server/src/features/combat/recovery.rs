@@ -23,6 +23,7 @@ use packets::agent::ingame::BARS_SOURCE_REGEN;
 use packets::agent::prelude::ITEM_USE_ERROR_REUSE_DELAY;
 
 use super::ailment;
+use super::attack::held;
 use crate::boosts::{Boosts, Value};
 use crate::features::movement::api::{motion, Motion};
 use crate::registrar::Registrar;
@@ -244,6 +245,7 @@ fn tend(world: &mut World) {
         heal(world, uid, (hp, mp), SOURCE_POTION);
         if fires(age, REGEN_STEPS) {
             let thousandths = match motion(world, uid) {
+                _ if held(world, uid) => 0.0,
                 Motion::Stands => 8.0,
                 Motion::Sits => 80.0,
                 Motion::Walks | Motion::Runs | Motion::Changes => 0.0,

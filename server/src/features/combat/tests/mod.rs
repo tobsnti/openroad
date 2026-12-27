@@ -6,6 +6,7 @@ mod blow;
 mod death;
 mod foes;
 mod kill;
+mod knockdown;
 mod recovery;
 mod revive;
 mod sight;

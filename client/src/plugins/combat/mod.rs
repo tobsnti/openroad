@@ -153,15 +153,12 @@ pub struct DamagePopup {
     pub knockdown: Option<KnockdownHit>,
 }
 
-/// The displacement payload of a hit that knocked its target down.
-///
-/// Both fields are carried uninterpreted — see [`queue_damage_popups`] for why
-/// `arm` is not resolved into knockback-vs-pull and why `position` is not
-/// applied to the victim's transform.
+/// What a hit that threw its target carries: the arm, of which only
+/// [`packets::agent::ingame::HIT_ARM_DOWN`] is known to be sent, and where the body slides
+/// to.
 #[derive(Clone, Copy, Debug)]
 pub struct KnockdownHit {
     pub arm: u8,
-    #[allow(dead_code, reason = "awaits a capture confirming the tail's scaling")]
     pub position: HitPosition,
 }
 

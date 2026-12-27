@@ -1713,11 +1713,9 @@ impl DamageValue {
     }
 }
 
-/// The 14-byte position tail carried by hit arms 4 and 5
-/// [V original handler]: a region id plus three `i32`
-/// coordinates the original converts to floats at read time. Kept as the
-/// wire's integers — no capture of these arms exists yet, so any scaling
-/// would be a guess.
+/// Where a hit of arm 4 or 5 throws its target [V original handler]: a region id
+/// and the whole units of the place in it [F OpenVSRO, e404152d5]. No capture has
+/// one yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HitPosition {
     pub region: u16,
@@ -1740,10 +1738,9 @@ pub enum HitEffect {
     /// (zero in all 145 captured `0xb070` lines, kept so a non-zero value
     /// survives a round trip).
     Damage { value: DamageValue, unknown: u32 },
-    /// Arms 4 and 5 — arm 0 plus a position tail (knockback / knockdown).
-    /// The original stores the two arms in *different* record slots
-    /// [V original handler], so which arm it was is preserved; what
-    /// distinguishes them is UNKNOWN.
+    /// Arms 4 and 5 — arm 0 plus where the target slides to
+    /// [V original handler]: [`HIT_ARM_DOWN`] knocks it down, 5 only pushes it back
+    /// [F OpenVSRO, e404152d5].
     Displaced {
         arm: u8,
         value: DamageValue,
@@ -1832,7 +1829,12 @@ impl SkillPartDamage {
 /// presents it as BLOCK (`docs/combat-math-server-spec.md` §5).
 pub const HIT_ARM_AVOIDED: u8 = 2;
 
-/// Hit arm 8 — **no hit: the target was already dead**. Also payload-less.
+/// Hit arm 4 — the hit knocked its target down, which then lies until its client lets it get
+/// up by itself [F OpenVSRO, e404152d5].
+pub const HIT_ARM_DOWN: u8 = 4;
+
+/// Hit arm 8 — **no hit: the target was already dead**, or an earlier hit of the
+/// blow knocked it down [F OpenVSRO, e404152d5]. Also payload-less.
 ///
 /// `[V]` from the same dump: 28 records, **28 of 28** the second instance of a
 /// two-instance basic attack whose *first* instance carried the `0x80` killing

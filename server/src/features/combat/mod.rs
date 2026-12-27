@@ -9,6 +9,7 @@ mod blow;
 mod credit;
 mod damage;
 mod death;
+mod knockdown;
 mod penalty;
 mod recovery;
 mod stance;
@@ -24,6 +25,7 @@ pub(crate) fn register(r: &mut Registrar) {
     ailment::register(r);
     blow::register(r);
     death::register(r);
+    knockdown::register(r);
     penalty::register(r);
     recovery::register(r);
     stance::register(r);
