@@ -38,6 +38,7 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal};
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::stall::StallOwner;
+use crate::plugins::player::Player;
 use crate::scenes::SceneState;
 
 // --- Selection state --------------------------------------------------------
@@ -49,7 +50,8 @@ pub struct HoveredEntity(pub Option<Entity>);
 
 /// The persistent click-selected target — the entity later interactions
 /// (attack, talk, trade) act on. Set on left-click of a hovered entity, cleared
-/// by clicking empty ground.
+/// by clicking empty ground. The player's own character is one too, taken on its
+/// panel or by key: only a skill that helps does something with it.
 #[derive(Resource, Default)]
 pub struct SelectedEntity(pub Option<Entity>);
 
@@ -474,7 +476,7 @@ fn update_selection(
 /// Drop a selection whose entity has despawned (e.g. a killed monster).
 fn clear_dangling_selection(
     mut selected: ResMut<SelectedEntity>,
-    entities: Query<(), With<RemoteEntity>>,
+    entities: Query<(), Or<(With<RemoteEntity>, With<Player>)>>,
 ) {
     if let Some(entity) = selected.0 {
         if entities.get(entity).is_err() {
@@ -492,6 +494,7 @@ fn clear_dangling_selection(
 fn apply_highlights(
     hovered: Res<HoveredEntity>,
     selected: Res<SelectedEntity>,
+    own: Query<(), With<Player>>,
     colors: Res<HighlightColors>,
     mut active: Local<HashMap<Entity, HighlightKind>>,
     children: Query<&Children>,
@@ -508,7 +511,8 @@ fn apply_highlights(
 ) {
     // Desired highlight per root; a selected entity outranks a hovered one.
     let mut desired: HashMap<Entity, HighlightKind> = HashMap::new();
-    if let Some(entity) = selected.0 {
+    // The player's own character is marked on its panel instead.
+    if let Some(entity) = selected.0.filter(|&entity| !own.contains(entity)) {
         desired.insert(entity, HighlightKind::Selected);
     }
     if let Some(entity) = hovered.0 {

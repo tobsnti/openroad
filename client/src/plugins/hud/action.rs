@@ -590,7 +590,7 @@ fn carry_out(
                 continue;
             }
         };
-        let Some(target) = selected.0 else {
+        let Some(target) = selected.0.filter(|&target| !player.contains(target)) else {
             info!("action window: command {id} needs a selected target");
             continue;
         };

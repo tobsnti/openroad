@@ -111,7 +111,7 @@ pub fn reply_whisper(
 pub fn last_target(
     keys: Res<ButtonInput<KeyCode>>,
     options: Res<GameOptions>,
-    there: Query<(), With<RemoteEntity>>,
+    there: Query<(), Or<(With<RemoteEntity>, With<Player>)>>,
     mut selected: ResMut<SelectedEntity>,
     mut now: Local<Option<Entity>>,
     mut before: Local<Option<Entity>>,
@@ -140,7 +140,7 @@ pub fn see_target(
     time: Res<Time>,
     selected: Res<SelectedEntity>,
     player: Query<&GlobalTransform, With<Player>>,
-    places: Query<&GlobalTransform>,
+    places: Query<&GlobalTransform, Without<Player>>,
     mut rig: ResMut<CameraRig>,
     mut turning: Local<bool>,
 ) {

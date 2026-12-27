@@ -31,8 +31,8 @@ use crate::plugins::textdata::{ClientLevelData, Tables};
 /// The original has **three** distinct quickslot mechanisms and only the
 /// first two live in this tree (`docs/re/ui/ext-quickslot-widget.md`):
 /// ① this bar plus its banked pages, ② `ifunderbar.txt`'s separate
-/// `AdditionalQuickSlot` section (`TMPQS_41..50`) — **not** a fifth page,
-/// still unmodeled — and ③ `GDR_EXT_QUICK_SLOT`, a standalone
+/// `AdditionalQuickSlot` section (`TMPQS_41..50`) — **not** a fifth page, see
+/// [`QuickSlots::space`] — and ③ `GDR_EXT_QUICK_SLOT`, a standalone
 /// position-persisted 10-slot window (IDs 100-109) with its own option
 /// dialog, which we do not implement at all (#358).
 ///
@@ -43,6 +43,9 @@ use crate::plugins::textdata::{ClientLevelData, Tables};
 /// comment used to inherit.
 pub const PAGES: u8 = 4;
 pub const SLOTS_PER_PAGE: u8 = 10;
+
+/// The slots of the pages and, after them, those of the space bar.
+pub const SLOTS: usize = ((PAGES + 1) * SLOTS_PER_PAGE) as usize;
 
 /// What a quickslot triggers.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,17 +62,22 @@ pub enum SlotAction {
     },
 }
 
-/// The quickslot bar: 4 pages x 10 slots plus the special leftmost "M" slot.
+/// The quickslot bar: 4 pages x 10 slots, 10 more for the space bar, plus the
+/// special leftmost "M" slot.
 #[derive(Resource, Debug)]
 pub struct QuickSlots {
     /// Absolute slot index = page * 10 + column.
-    pub slots: [Option<SlotAction>; (PAGES * SLOTS_PER_PAGE) as usize],
+    pub slots: [Option<SlotAction>; SLOTS],
     /// The special slot left of the bar, the mouse's own: `UIIT_STT_MOUSE_RIGHT_BUTTON`
     /// (textuisystem L916) reads "Mouse quickslot". What uses it is in
     /// `super::keys`.
     pub special: Option<SlotAction>,
-    /// Visible page, 0-based.
+    /// The page chosen, 0-based.
     pub page: u8,
+    /// The space bar is held: a digit uses the slots 41 to 50 [F OpenVSRO,
+    /// e404152d5]. That the bar shows them meanwhile is **ours**. The data only
+    /// puts them on the places of the ten that show.
+    pub space: bool,
     /// Absolute index of the armed slot (the arrow indicator), if any.
     ///
     /// Arming expires — see [`QuickSlots::arm`] and `ui::fade_armed_slot`.
@@ -87,9 +95,10 @@ pub struct QuickSlots {
 impl Default for QuickSlots {
     fn default() -> Self {
         Self {
-            slots: [None; (PAGES * SLOTS_PER_PAGE) as usize],
+            slots: [None; SLOTS],
             special: None,
             page: 0,
+            space: false,
             armed: None,
             armed_at: None,
             pending_activate: None,
@@ -98,9 +107,21 @@ impl Default for QuickSlots {
 }
 
 impl QuickSlots {
-    /// The action in the given column of the visible page.
+    /// The slot that shows in the given column.
+    pub fn slot_at(&self, column: u8) -> u8 {
+        let page = if self.space { PAGES } else { self.page };
+        page * SLOTS_PER_PAGE + column
+    }
+
+    /// The column `slot` shows in, if it does.
+    pub fn column_of(&self, slot: u8) -> Option<u8> {
+        slot.checked_sub(self.slot_at(0))
+            .filter(|column| *column < SLOTS_PER_PAGE)
+    }
+
+    /// The action that shows in the given column.
     pub fn visible(&self, column: u8) -> Option<SlotAction> {
-        self.slots[(self.page * SLOTS_PER_PAGE + column) as usize]
+        self.slots[usize::from(self.slot_at(column))]
     }
 
     /// Puts `action` on a slot, `None` being the mouse slot. What lies there moves to
@@ -245,8 +266,8 @@ pub fn seed_quickslots_from_character_info(
 
 /// The bar of a character the server has none of, as the original lays it out:
 /// attack, pick up, exchange and party matching [F OpenVSRO, e404152d5].
-fn first_bar() -> [Option<SlotAction>; (PAGES * SLOTS_PER_PAGE) as usize] {
-    let mut slots = [None; (PAGES * SLOTS_PER_PAGE) as usize];
+fn first_bar() -> [Option<SlotAction>; SLOTS] {
+    let mut slots = [None; SLOTS];
     let commands = [
         ACTION_COMMAND_AUTO_ATTACK,
         ACTION_COMMAND_AUTO_GET,

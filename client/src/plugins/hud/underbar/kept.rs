@@ -10,7 +10,7 @@ use bevy::prelude::*;
 
 use packets::agent::character_data::{ClientSettingsSave, Hotkey, InventoryItem};
 
-use super::model::{QuickSlots, SlotAction, PAGES, SLOTS_PER_PAGE};
+use super::model::{self, QuickSlots, SlotAction};
 use crate::net::out::NetOut;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
@@ -33,8 +33,9 @@ const ACTION: u8 = 74;
 /// e404152d5].
 const COMMAND: u32 = 0xFF_FFFF;
 
-/// The slot of the right mouse button comes first on the wire, then the pages.
-const SLOTS: usize = 1 + (PAGES * SLOTS_PER_PAGE) as usize;
+/// The slot of the right mouse button comes first on the wire, then the pages and
+/// the slots of the space bar.
+const SLOTS: usize = 1 + model::SLOTS;
 
 /// Kind and data of a slot.
 type Held = (u8, u32);
@@ -265,14 +266,14 @@ mod tests {
             on(2, IN_THE_BAG, 20),
             on(3, ACTION, 0x6400_03EA),
             on(4, 37, 1),
-            on(40, SKILL, SMASH),
+            on(50, SKILL, SMASH),
         ];
         let mut app = entered(MARK, kept);
         let bar = app.world().resource::<QuickSlots>();
         assert_eq!(bar.special, Some(SKILL_ON_IT));
         let attack = Some(SlotAction::Action { command: 1002 });
         assert_eq!(bar.slots[..4], [Some(HERB_ON_IT), None, attack, None]);
-        assert_eq!(bar.slots[39], Some(SKILL_ON_IT));
+        assert_eq!(bar.slots[49], Some(SKILL_ON_IT));
         assert_eq!(sent(&mut app), [told(2, 0, 0)]);
         app.update();
         assert!(sent(&mut app).is_empty());

@@ -26,6 +26,7 @@ use crate::plugins::map::objects::{SharedClips, SroAnimationClips};
 use crate::plugins::nav::{NavLocation, NavMeshRaycast, NavStep};
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{NetworkEntities, RemoteEntity, RemoteMovement};
+use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::skills::cast::{PendingHit, PendingHits, SkillSwing, SkillSwingStarted};
 use crate::plugins::skills::status::{Frozen, Stunned};
 use crate::plugins::textdata::Tables;
@@ -37,6 +38,7 @@ use crate::util::mesh::{mirrored, needs_winding_reversal};
 pub mod body_shape;
 pub mod collisions;
 pub mod motion_lock;
+mod steer;
 
 /// A player character's run speed as **characterdata** authors it
 /// (`CHAR_CH_MAN*` Speed2 = 50). Every other row shares this scale —
@@ -360,10 +362,11 @@ impl PlayerCommands {
 }
 
 /// A request to move the player to a render-space point, emitted on click-to-move
-/// (`nav::decal::place_decal_on_click`). It's always applied locally right away
-/// (optimistic prediction); in GameWorld the networked path additionally sends a
-/// movement request and reconciles against the server's response (see
-/// `game_scene::send_movement_request` / `on_movement_response`).
+/// (`nav::decal::place_decal_on_click`) and by the arrow keys ([`steer`]). It's
+/// always applied locally right away (optimistic prediction); in GameWorld the
+/// networked path additionally sends a movement request and reconciles against the
+/// server's response (see `game_scene::send_movement_request` /
+/// `on_movement_response`).
 #[derive(Message)]
 pub struct PlayerMoveOrder(pub Vec3);
 
@@ -422,6 +425,14 @@ impl Plugin for PlayerPlugin {
             // Optimistic: start moving on the click; the server response
             // reconciles (or a rejection stops the player) in game_scene.
             .add_systems(Update, apply_local_move_order.run_if(in_playable_world))
+            .add_systems(
+                Update,
+                text_field_focused
+                    .pipe(steer::steer)
+                    .before(apply_local_move_order)
+                    .run_if(in_playable_world)
+                    .run_if(not(player_is_dead)),
+            )
             // A ground click made mid-cast is parked by the click emitter and
             // written here once the body is free (see `motion_lock`).
             .add_systems(

@@ -32,7 +32,7 @@ use crate::plugins::hud::underbar::carry::{Carry, SlotDrag};
 use crate::plugins::hud::underbar::cast::SlotUse;
 use crate::plugins::hud::underbar::menu_popup;
 use crate::plugins::hud::underbar::model::{
-    PlayerProgress, QuickSlots, SlotAction, PAGES, SKILL_EXP_PER_SP, SLOTS_PER_PAGE,
+    PlayerProgress, QuickSlots, SlotAction, PAGES, SKILL_EXP_PER_SP,
 };
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
@@ -574,7 +574,7 @@ pub fn on_slot_press(
         return;
     }
     if let Ok(cell) = cells.get(press.entity) {
-        let index = quickslots.page * SLOTS_PER_PAGE + cell.0;
+        let index = quickslots.slot_at(cell.0);
         let action = quickslots.visible(cell.0);
         if quickslots.armed == Some(index) {
             // fire on the Click (release-in-place) so a press-and-drag can
@@ -605,7 +605,7 @@ pub fn on_slot_click(
     let Ok(cell) = cells.get(click.entity) else {
         return;
     };
-    let index = quickslots.page * SLOTS_PER_PAGE + cell.0;
+    let index = quickslots.slot_at(cell.0);
     if quickslots.pending_activate.take() != Some(index) {
         return;
     }
@@ -634,7 +634,7 @@ pub fn on_slot_drag(
     let Some(action) = quickslots.visible(cell.0) else {
         return;
     };
-    let index = quickslots.page * SLOTS_PER_PAGE + cell.0;
+    let index = quickslots.slot_at(cell.0);
     quickslots.slots[usize::from(index)] = None;
     quickslots.pending_activate = None;
     carry.lift(action, Some(index), drag.pointer.position);
@@ -693,7 +693,7 @@ fn drop_assign(
     if let Some(action) = slot_drag.action.take() {
         let from = slot_drag.from.take();
         if let Ok(cell) = cells.get(target) {
-            let index = quickslots.page * SLOTS_PER_PAGE + cell.0;
+            let index = quickslots.slot_at(cell.0);
             quickslots.put(Some(index), action, from);
             debug!("underbar: assigned {action:?} to quickslot {index}");
         } else if special.contains(target) {
@@ -717,7 +717,7 @@ fn drop_assign(
             ref_id: item.ref_id,
         });
         if let Ok(cell) = cells.get(target) {
-            let index = quickslots.page * SLOTS_PER_PAGE + cell.0;
+            let index = quickslots.slot_at(cell.0);
             quickslots.slots[index as usize] = action;
             debug!(
                 "underbar: assigned item {} to quickslot {}",
@@ -949,11 +949,10 @@ pub fn refresh_underbar(
         paint(children, quickslots.special);
     }
 
-    // arrow ring: visible only when the armed slot is on the visible page
+    // arrow ring: visible only when the armed slot shows
     let armed_column = quickslots
         .armed
-        .filter(|index| index / SLOTS_PER_PAGE == quickslots.page)
-        .map(|index| index % SLOTS_PER_PAGE);
+        .and_then(|index| quickslots.column_of(index));
     for (mut node, mut visibility, mut image) in arrows.iter_mut() {
         match armed_column {
             Some(column) => {

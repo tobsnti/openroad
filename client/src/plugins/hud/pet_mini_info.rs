@@ -111,6 +111,8 @@ pub fn spawn_pet_mini_info(
                     // hidden until a COS is summoned
                     Visibility::Hidden,
                 ))
+                // A click on the pet is none on the panel of its owner.
+                .observe(|mut click: On<PointerClick>| click.propagate(false))
                 .with_children(|pet| {
                     pet.spawn((
                         abs_node(PICTURE_RECT, s),
