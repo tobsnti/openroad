@@ -260,13 +260,14 @@ fn goods_count_by_their_number_and_the_level_of_the_owner() {
         owner.character.max_level = level;
         let goods = (pieces > 0).then(|| Item::new(0, TRADE_GOOD, pieces));
         load(&mut scene.world, uid, goods.as_slice());
-        scene.world.cargo(uid).unwrap().scale
+        let cargo = scene.world.cargo(uid).unwrap();
+        (cargo.scale, cargo.stage())
     };
-    assert_eq!(counts(10, 0), 0);
-    assert_eq!(counts(10, 1), 3);
-    assert_eq!(counts(10, 200), 696);
-    assert_eq!(counts(20, 200), 442);
-    assert_eq!(counts(20, 1000), 2211);
+    assert_eq!(counts(10, 0), (0, 0));
+    assert_eq!(counts(10, 1), (3, 1));
+    assert_eq!(counts(10, 200), (696, 2));
+    assert_eq!(counts(20, 200), (442, 2));
+    assert_eq!(counts(20, 1000), (2211, 5));
 }
 
 /// The original reckons them so [F OpenVSRO, e404152d5]: for a horse, a cow, which is a

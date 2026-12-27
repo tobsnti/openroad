@@ -8,6 +8,7 @@
 
 mod fight;
 mod life;
+mod raid;
 mod recovery;
 #[cfg(test)]
 mod tests;
@@ -32,6 +33,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.timer(Stage::Ai, think);
     fight::register(r);
     life::register(r);
+    raid::register(r);
     recovery::register(r);
     unique::register(r);
 }
