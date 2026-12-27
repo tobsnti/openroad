@@ -13,6 +13,7 @@ use packets::agent::prelude::{EntityEquip, EntityUnequip};
 use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
+use super::moving::in_slot;
 use super::operation::{NOTHING_THERE, NO_ROOM, NO_SUCH_SLOT};
 use crate::durability::is_broken;
 use crate::features::combat::api as combat;
@@ -323,10 +324,6 @@ fn tell_speeds(world: &mut World, uid: u32, item: Item) {
     if matches!(kind, Some(Kind::Cloth | Kind::Armour)) {
         update_speeds(world, uid);
     }
-}
-
-fn in_slot(items: &[Item], slot: u8) -> Option<Item> {
-    items.iter().find(|item| item.slot == slot).copied()
 }
 
 fn row(item: Item, refdata: &RefData) -> Option<&ItemDataRow> {

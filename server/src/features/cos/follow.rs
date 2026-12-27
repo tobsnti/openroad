@@ -5,6 +5,7 @@
 //! leads there already. So it follows around corners, and clients are told of a way
 //! only when it is a new one.
 
+use super::own;
 use crate::companion::Companion;
 use crate::features::movement::api::{gait, Motion};
 use crate::registrar::Registrar;
@@ -42,8 +43,7 @@ fn look(world: &mut World) {
 
 /// The character `uid` calls its pet `pet` back from where it sent it.
 pub(super) fn call_back(world: &mut World, uid: u32, pet: u32) {
-    let own = world.companion(pet).filter(|pet| pet.owner == uid);
-    if own.is_some_and(|own| away(world, own) > AT_ITS_SIDE) {
+    if own(world, uid, pet).is_some_and(|own| away(world, own) > AT_ITS_SIDE) {
         come(world, pet);
     }
 }

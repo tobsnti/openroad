@@ -183,6 +183,8 @@ all its timers, or the end of one session with what `on_leave` does.
   (`server/src/features/guild/storage.rs`). Its module says who has it open, how many slots it
   has and which item goes in for which fee. Putting in, taking out, moving and the gold come with
   the trait, with the checks and codes of the original.
+- A module whose items lie in something else, such as the bag of a pet, asks `landing`, `in_slot`
+  and `rearrange` of the same file where an item lands and what moves.
 - What passes from one character to another goes into the item log too, a line for each side,
   in the change set of the action. `inventory::api::hand_over` does it for a deal between two
   characters: it moves items and gold and writes the lines under the original's numbers, which

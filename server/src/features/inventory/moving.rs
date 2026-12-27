@@ -1,10 +1,15 @@
 //! Moving an item of the inventory (0x7034 op 0) [F OpenVSRO, e404152d5].
 
+use std::ops::Range;
+
 use packets::agent::inventory::{ChainedMove, InventoryMoveRequest, InventoryOperationResult};
 use packets::SubKind;
 
-use super::operation::{operation, NOTHING_THERE, NOT_POSSIBLE, NO_AMOUNT, NO_SUCH_SLOT, TOO_MANY};
+use super::operation::{
+    operation, NOTHING_THERE, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT, TOO_MANY,
+};
 use super::wearing;
+use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::{Item, BAG_START};
 use crate::world::World;
@@ -52,10 +57,8 @@ fn relocate(
     if source == target || source.max(target) >= character.inventory_size {
         return Err(NO_SUCH_SLOT);
     }
-    let held = character.bag.iter().find(|item| item.slot == source);
-    let ref_id = held.ok_or(NOTHING_THERE)?.ref_id;
-    let most = world.refdata().max_stack(ref_id);
-    let most = u16::try_from(most).unwrap_or(u16::MAX);
+    let held = in_slot(&character.bag, source).ok_or(NOTHING_THERE)?;
+    let most = most_in_slot(world.refdata(), &held);
     let bag = &mut world.player_mut(uid).expect("found above").character.bag;
     let amount = shift(bag, source, target, amount, most)?;
     Ok(InventoryOperationResult::Move {
@@ -66,12 +69,59 @@ fn relocate(
     })
 }
 
+/// Moves `amount` of what lies in `source` to `target` in a container that is not
+/// the character's own bag and has `size` slots, and returns how many went. As
+/// [`shift`], but no stack is split there [F OpenVSRO, e404152d5].
+pub(crate) fn rearrange(
+    refdata: &RefData,
+    items: &mut Vec<Item>,
+    size: u8,
+    (source, target): (u8, u8),
+    amount: u16,
+) -> Result<u16, u16> {
+    if source == target || source.max(target) >= size {
+        return Err(NO_SUCH_SLOT);
+    }
+    let held = in_slot(items, source).ok_or(NOTHING_THERE)?;
+    if in_slot(items, target).is_none() && (1..held.count).contains(&amount) {
+        return Err(NOT_POSSIBLE);
+    }
+    shift(items, source, target, amount, most_in_slot(refdata, &held))
+}
+
+/// Where an item lands that comes from another container: in the slot `asked`
+/// for, or in the first free one of `slots` when something lies there. A slot
+/// that is not one of them is refused with `outside`.
+pub(crate) fn landing(
+    items: &[Item],
+    mut slots: Range<u8>,
+    asked: u8,
+    outside: u16,
+) -> Result<u8, u16> {
+    if !slots.contains(&asked) {
+        return Err(outside);
+    }
+    let is_free = |slot: &u8| in_slot(items, *slot).is_none();
+    let first_free = slots.find(is_free);
+    let slot = Some(asked).filter(is_free).or(first_free);
+    slot.ok_or(NO_ROOM)
+}
+
+pub(crate) fn in_slot(items: &[Item], slot: u8) -> Option<Item> {
+    items.iter().find(|item| item.slot == slot).copied()
+}
+
+/// How many of `item` one slot holds.
+fn most_in_slot(refdata: &RefData, item: &Item) -> u16 {
+    u16::try_from(refdata.max_stack(item.ref_id)).unwrap_or(u16::MAX)
+}
+
 /// Moves `amount` of what lies in `source` to `target`, of which one slot holds
 /// `most`, and returns how many went. An empty slot takes a part of a stack,
 /// too. A stack of the same item takes what it has room for, whatever the
 /// amount. Anything else in `target` changes places with it, and an item that
 /// does not stack always goes whole.
-pub(super) fn shift(
+fn shift(
     items: &mut Vec<Item>,
     source: u8,
     target: u8,

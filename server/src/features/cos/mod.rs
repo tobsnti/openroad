@@ -12,26 +12,31 @@
 //! [`Companion`]: crate::companion::Companion
 //! [`Mount`]: crate::mount::Mount
 
+mod bag;
 mod follow;
 mod name;
 mod pets;
 mod riding;
 mod scroll;
+mod settings;
 mod tables;
 #[cfg(test)]
 mod tests;
 
 use packets::agent::pet::PetActionRequest;
 
+use crate::companion::Companion;
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
+    bag::register(r);
     follow::register(r);
     name::register(r);
     pets::register(r);
     riding::register(r);
     scroll::register(r);
+    settings::register(r);
     r.handle(command, Phases::GAME);
 }
 
@@ -47,6 +52,11 @@ fn command(world: &mut World, session: SessionId, request: PetActionRequest) -> 
         _ => return Err(Reason::NotHandled),
     }
     Ok(())
+}
+
+/// The companion `pet`, if it is one of the character `uid`.
+fn own(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
+    world.companion(pet).filter(|pet| pet.owner == uid)
 }
 
 /// The code of the first of `refusals` that applies.

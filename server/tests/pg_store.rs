@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use postgres::{Client, Config, NoTls};
 use server::grant_exp;
-use server::persist::rows::{Change, Rows, Value};
+use server::persist::rows::{Change, Rows, Table, Value};
 use server::persist::tables::{self, Counters, Passed, CHANGE_SET, ITEM_LOG};
 use server::persist::{Migrations, Order};
 use server::pg_store::PgStore;
@@ -296,8 +296,28 @@ fn it_has_an_item_once_and_one_in_a_slot(store: AnyStore) {
     assert_eq!(store.characters(account).unwrap(), [without, swapped]);
 }
 
-/// An item goes from a character into the bag of a pet.
+/// An item goes from a character into the bag of a pet that is there.
 fn it_keeps_what_a_pet_carries(store: AnyStore) {
+    static PETS: Table = Table {
+        name: "pets",
+        key: 1,
+        columns: &[
+            "serial", "number", "ref_id", "name", "is_out", "ends", "settings",
+        ],
+        unique: &["number"],
+    };
+    let mut pets = Rows::default();
+    let pet = vec![
+        1_u64.into(),
+        7_u64.into(),
+        7493_u64.into(),
+        "".into(),
+        true.into(),
+        0_u64.into(),
+        7_u64.into(),
+    ];
+    pets.add(&PETS, pet);
+    store.write(&Rows::default().changes_to(pets)).unwrap();
     let account = seed(&*store, "Hero", &[hero()]).unwrap();
     let had = store.characters(account).unwrap();
     let mut gave = had.clone();
