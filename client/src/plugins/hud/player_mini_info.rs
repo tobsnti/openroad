@@ -50,7 +50,7 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::character_info::CharacterInfo;
-use crate::plugins::net::entities::NetworkId;
+use crate::plugins::net::entities::{NetworkId, VitalsSet};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_BERSERKER_MODE;
 use crate::plugins::settings::options::GameOptions;
@@ -2151,7 +2151,7 @@ impl Plugin for PlayerMiniInfoPlugin {
                 Update,
                 (
                     seed_vitals_from_character_info,
-                    on_entity_bars_update,
+                    on_entity_bars_update.in_set(VitalsSet::Authoritative),
                     on_points_update,
                     on_stats_update,
                     on_hwan_action_response,
