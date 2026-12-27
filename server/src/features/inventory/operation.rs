@@ -31,7 +31,7 @@ const IN_A_TRADE: [u8; 3] = [
 
 // Codes that several operations refuse with [F OpenVSRO, e404152d5].
 /// Nothing goes that way: from one worn slot to another, into the storage from
-/// a worn slot, or a part of a stack inside the storage.
+/// a worn slot, or a part of a stack inside the storage or the bag of a pet.
 pub(crate) const NOT_POSSIBLE: u16 = 5;
 /// The same slot twice, or one outside its container.
 pub(crate) const NO_SUCH_SLOT: u16 = 0x1806;

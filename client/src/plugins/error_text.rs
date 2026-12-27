@@ -373,6 +373,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Summon item cannot be sold because pet is summoned.",
     },
     ErrorRow {
+        code: 0x18B8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANNOT_BE_USED",
+        fallback: "The selected item is unusable.",
+    },
+    ErrorRow {
         code: 0x18C4,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_STORE_BUY_LIMIT",
@@ -855,11 +861,24 @@ const QUEST_REWARD: &[ErrorRow] = &[ErrorRow {
     fallback: "The reward was not given due to an unknown error.",
 }];
 
-/// Category 12 — a pet that is not put away, by 0xB116, or that gets no name, by
-/// 0xB117 or by the window it is typed in. Our server's other codes (`0x0003`,
-/// `0x0004`, `0x0005`) have no text in the original either
+/// Category 12 — a pet that does not pick something up, by 0xB0C5, that is not put
+/// away, by 0xB116, or that gets no name, by 0xB117 or by the window it is typed in.
+/// Our server's other codes (`0x0003`, `0x0004`, `0x0005`, and with 0xB0C5 `0x1812`,
+/// `0x1839`, `0x1874`, `0x1899` and `0x189C`) have no text in the original either
 /// [F OpenVSRO, e404152d5].
 const PET: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x18B4,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_PICKITEM1",
+        fallback: "The grab setting of the pet has been set OFF because the pet's inventory is full, thus items cannot be grabbed anymore.",
+    },
+    ErrorRow {
+        code: 0x18B5,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_PICKITEM2",
+        fallback: "The grab setting has been set OFF because the character's inventory is full, thus items cannot be grabbed anymore.",
+    },
     ErrorRow {
         code: 0x440D,
         shown: Shown::Both,

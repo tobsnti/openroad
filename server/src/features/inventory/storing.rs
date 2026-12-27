@@ -6,18 +6,14 @@
 //! feature ([`Stored`]). The rest is here once: the checks of 0x7034, their order
 //! and their codes, which are the original's [F OpenVSRO, e404152d5].
 
-use std::ops::Range;
-
 use bytes::Bytes;
 use packets::agent::inventory::{StorageMoveRequest, StoragePutRequest, StorageTakeRequest};
 use packets::agent::storage::write_storage_items;
 use sro_textdata::itemdata::ItemDataRow;
 
 use super::gold::tell_gold;
-use super::moving::shift;
-use super::operation::{
-    NOTHING_THERE, NOT_ENOUGH_GOLD, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
-};
+use super::moving::{in_slot, landing, rearrange};
+use super::operation::{NOTHING_THERE, NOT_ENOUGH_GOLD, NOT_POSSIBLE, NO_AMOUNT};
 use crate::held::{held_item, report_unknown, report_unwritable};
 use crate::store::{Character, Item, Storage, BAG_START};
 use crate::talk::{counter, occupation, MENU};
@@ -62,19 +58,13 @@ pub(crate) trait Stored: Sized {
             amount,
             npc_unique_id: npc,
         } = request;
-        let items = &opened::<Self>(world, uid)?.items;
+        let mut items = opened::<Self>(world, uid)?.items.clone();
         counter(world, uid, npc, Self::OPTION)?;
-        if source == target || source.max(target) >= Self::size(world, uid) {
-            return Err(NO_SUCH_SLOT);
-        }
-        let held = in_slot(items, source).ok_or(NOTHING_THERE)?;
-        if in_slot(items, target).is_none() && (1..held.count).contains(&amount) {
-            return Err(NOT_POSSIBLE);
-        }
-        let most = world.refdata().max_stack(held.ref_id);
-        let most = u16::try_from(most).unwrap_or(u16::MAX);
+        let size = Self::size(world, uid);
+        let moved = rearrange(world.refdata(), &mut items, size, (source, target), amount)?;
         let storage = Self::opened_mut(world, uid).expect("opened above");
-        shift(&mut storage.items, source, target, amount, most)
+        storage.items = items;
+        Ok(moved)
     }
 
     /// An item of the bag goes in, for a fee of 1 to 10,000,000 gold. Returns it
@@ -101,7 +91,7 @@ pub(crate) trait Stored: Sized {
         if world.is_out(&item) {
             return Err(ITS_PET_IS_OUT);
         }
-        let slot = landing(target, stored, 0..Self::size(world, uid))?;
+        let slot = landing(stored, 0..Self::size(world, uid), target, NO_STORAGE)?;
         let item = Item { slot, ..item };
         let c = &mut world.player_mut(uid).expect("found above").character;
         c.bag.retain(|held| held.slot != source);
@@ -127,7 +117,7 @@ pub(crate) trait Stored: Sized {
         counter(world, uid, npc, Self::OPTION)?;
         let item = in_slot(stored, source).ok_or(NOTHING_THERE)?;
         let c = character(world, uid);
-        let slot = landing(target, &c.bag, BAG_START..c.inventory_size)?;
+        let slot = landing(&c.bag, BAG_START..c.inventory_size, target, NO_STORAGE)?;
         let item = Item { slot, ..item };
         let storage = Self::opened_mut(world, uid).expect("opened above");
         storage.items.retain(|held| held.slot != source);
@@ -199,20 +189,4 @@ fn character(world: &World, uid: u32) -> &Character {
     &player
         .expect("a character in the game has a player")
         .character
-}
-
-/// Where an item lands that comes from the other container: in the slot asked
-/// for, or in the first free one when something lies there.
-fn landing(asked: u8, items: &[Item], mut slots: Range<u8>) -> Result<u8, u16> {
-    if !slots.contains(&asked) {
-        return Err(NO_STORAGE);
-    }
-    let is_free = |slot: &u8| in_slot(items, *slot).is_none();
-    let first_free = slots.find(is_free);
-    let slot = Some(asked).filter(is_free).or(first_free);
-    slot.ok_or(NO_ROOM)
-}
-
-fn in_slot(items: &[Item], slot: u8) -> Option<Item> {
-    items.iter().find(|item| item.slot == slot).copied()
 }

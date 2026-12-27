@@ -15,7 +15,7 @@ use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyChar
 use packets::Packet;
 
 use super::travel::api::start_teleport;
-use crate::companion::Companion;
+use crate::companion::{Companion, Task};
 use crate::persist::ask_account;
 use crate::persist::rows::{Row, Value};
 use crate::persist::tables::ITEM_LOG;
@@ -117,6 +117,7 @@ pub(crate) fn pet_is_out(world: &mut World, owner: u32, slot: u8) {
         position,
         walk: None,
         speed: 0.0,
+        task: Task::Follows,
     });
 }
 

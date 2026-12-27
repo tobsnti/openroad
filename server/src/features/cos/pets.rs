@@ -1,7 +1,7 @@
 //! The pets: a growth pet, such as the wolf, fights for its owner, and a grab pet
 //! picks up for it. An item calls one (0x704C) and stays in the bag. The pet behind
 //! it is that item's own, whoever has it: it keeps its model, which is its level as
-//! well, its name, and how long it is rented for.
+//! well, its name, how long it is rented for, what it is set to and what it carries.
 //!
 //! Idea: what is stored is that a pet is out, not where ([`Pet::is_out`]). Its owner
 //! finds it at its side wherever it comes into the world, after a teleport as after
@@ -20,11 +20,12 @@ use packets::agent::pet::{
 };
 use packets::Packet;
 
-use super::first_of;
+use super::{bag, first_of, own, rent, settings};
 use crate::clock::unix_now;
-use crate::companion::Companion;
+use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{motion, Motion};
+use crate::held::{held_item, report_unknown, report_unwritable};
 use crate::persist::Kept;
 use crate::refdata::MonsterRef;
 use crate::registrar::{Phases, Registrar};
@@ -33,7 +34,11 @@ use crate::walk;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
-    r.persist::<Pets>("cos", &[include_str!("migrations/0001_pets.sql")]);
+    const MIGRATIONS: &[&str] = &[
+        include_str!("migrations/0001_pets.sql"),
+        include_str!("migrations/0002_bag_and_settings.sql"),
+    ];
+    r.persist::<Pets>("cos", MIGRATIONS);
     r.item_stays((3, 2, 1, 1), may_call, call);
     r.item_stays((3, 2, 1, 2), may_call, call);
     r.item_look(describe);
@@ -52,6 +57,8 @@ pub(super) struct Pets(pub Kept<Pet, u64>);
 
 #[derive(Clone)]
 pub(super) struct Pet {
+    /// By which the store has what it carries.
+    pub number: u32,
     pub ref_id: u32,
     /// Empty until its owner gives it one.
     pub name: String,
@@ -59,17 +66,33 @@ pub(super) struct Pet {
     pub is_out: bool,
     /// When its rent is over, in Unix seconds; `None` for one that is not rented.
     pub ends: Option<u64>,
+    /// What its owner's client does with it ([`settings`]).
+    pub settings: u32,
+    /// What it carries ([`bag`]).
+    pub bag: Vec<Item>,
+}
+
+/// The pet that the item `summoner` called.
+pub(super) fn stored(world: &World, summoner: u64) -> &Pet {
+    let pet = world.state::<Pets>().0.get(summoner);
+    pet.expect("it was called")
+}
+
+pub(super) fn stored_mut(world: &mut World, summoner: u64) -> &mut Pet {
+    let pet = world.state_mut::<Pets>().0.get_mut(summoner);
+    pet.expect("it was called")
 }
 
 impl Pet {
-    /// How many seconds it is rented for yet.
-    fn rent_left(&self) -> Option<u32> {
-        let left = self.ends?.saturating_sub(unix_now());
-        Some(u32::try_from(left).unwrap_or(u32::MAX))
-    }
-
-    fn rent_is_over(&self) -> bool {
-        self.rent_left() == Some(0)
+    /// What its item shows of it.
+    pub fn state(&self) -> u8 {
+        if self.rent_is_over() {
+            COS_STATE_DEAD
+        } else if self.is_out {
+            COS_STATE_SUMMONED
+        } else {
+            COS_STATE_UNSUMMONED
+        }
     }
 }
 
@@ -127,33 +150,23 @@ fn model(world: &World, item: Item) -> Option<(u32, CosKind, MonsterRef)> {
 
 /// When the rent of a pet is over that `item` calls now for the first time. The items
 /// of those that are rented (TypeID4 2) have the minutes in `Param1`.
-fn rent(world: &World, item: Item) -> Option<u64> {
-    let refdata = world.refdata();
-    let class = refdata.items().item_class(item.ref_id);
+fn rented(world: &World, item: Item) -> Option<u64> {
+    let class = world.refdata().items().item_class(item.ref_id);
     if !matches!(class, ItemClass::Container { tid4: 2, .. }) {
         return None;
     }
-    let minutes = refdata.item(item.ref_id)?.param(1)?;
-    Some(unix_now() + u64::try_from(minutes).unwrap_or(0) * 60)
+    Some(unix_now() + rent::seconds(world, item.ref_id)?)
 }
 
 /// The character `uid` used `item`: its pet comes up, a new one if there is none
 /// yet. The bag shows that it is out, and how long a new one is rented for.
 fn call(world: &mut World, uid: u32, item: Item) {
-    let (ref_id, ..) = model(world, item).expect("it was asked whether the item calls");
-    let ends = rent(world, item);
-    let pets = &mut world.state_mut::<Pets>().0;
-    match pets.get_mut(item.serial) {
+    match world.state_mut::<Pets>().0.get_mut(item.serial) {
         Some(pet) => pet.is_out = true,
         None => {
-            let pet = Pet {
-                ref_id,
-                name: String::new(),
-                is_out: true,
-                ends,
-            };
+            let pet = new(world, item);
             let left = pet.rent_left();
-            pets.insert(item.serial, pet);
+            world.state_mut::<Pets>().0.insert(item.serial, pet);
             if left.is_some() {
                 let rented = InventoryItemUpdate {
                     slot: item.slot,
@@ -169,7 +182,21 @@ fn call(world: &mut World, uid: u32, item: Item) {
     come_up(world, uid, item);
 }
 
-fn tell(world: &mut World, uid: u32, packet: Packet) {
+/// The pet that `item` calls for the first time.
+fn new(world: &mut World, item: Item) -> Pet {
+    let (ref_id, kind, _) = model(world, item).expect("it was asked whether the item calls");
+    Pet {
+        number: world.next_number("pet"),
+        ref_id,
+        name: String::new(),
+        is_out: true,
+        ends: rented(world, item),
+        settings: settings::at_first(kind),
+        bag: Vec::new(),
+    }
+}
+
+pub(super) fn tell(world: &mut World, uid: u32, packet: Packet) {
     if let Some(session) = world.session_of(uid) {
         world.send(session, packet);
     }
@@ -186,14 +213,6 @@ fn tell_state(world: &mut World, uid: u32, slot: u8, state: u8) {
     tell(world, uid, Packet::InventoryItemUpdate(update));
 }
 
-/// What the client of a pet's owner does on its own: a wolf attacks what its owner
-/// hits (1), and a grab pet picks up gold, gear and the rest (1, 2 and 4), but not
-/// until it is told to [F OpenVSRO, 3fd41c714].
-const GROWTH_SETTINGS: u32 = 1;
-const GRAB_SETTINGS: u32 = 7;
-/// How many slots the bag of a grab pet has [F OpenVSRO, 3fd41c714].
-const GRAB_BAG: u8 = 28;
-
 /// The pet behind `item` comes up ahead of the character `uid`, or before the first
 /// wall there. Whoever sees it is shown it (0x3015), and its owner alone is told what
 /// it has (0x30C8). Nothing happens if the user's data lack its model.
@@ -202,8 +221,7 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
     let Some((ref_id, kind, data)) = model(world, item) else {
         return;
     };
-    let pet = world.state::<Pets>().0.get(item.serial);
-    let name = pet.expect("it was called").name.clone();
+    let pet = stored(world, item.serial).clone();
     let player = world.player(uid).expect("a pet has an owner");
     let at = player.character.position;
     let ahead = f32::from(at.heading) / 65_536.0 * TAU;
@@ -214,36 +232,43 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
         ref_id,
         kind,
         data,
-        name: name.clone(),
+        name: pet.name.clone(),
         position: place.unwrap_or_else(|wall| wall),
         walk: None,
         speed: data.run_speed,
+        task: Task::Follows,
     });
-    let (settings, growth, inventory_size) = match kind {
+    let (growth, inventory_size) = match kind {
         CosKind::GrowthPet => {
             let growth = CosGrowth {
                 exp: 0,
                 level: data.level,
                 hgp: COS_HGP_FULL,
             };
-            (GROWTH_SETTINGS, Some(growth), 0)
+            (Some(growth), 0)
         }
-        _ => (GRAB_SETTINGS, None, GRAB_BAG),
+        _ => (None, bag::SIZE),
     };
+    let carried = pet.bag.iter().filter_map(|item| held_item(item, world));
     let body = CosBody {
         hp: data.max_hp,
         unk_b: 0,
         growth,
-        unk_f: Some(settings),
-        name: Some(name),
+        unk_f: Some(pet.settings),
+        name: Some(pet.name),
         inventory_size,
-        items: Vec::new(),
+        items: carried.collect(),
         unk_g: Some(uid),
         unk_h: Some(item.slot),
     };
-    let data = PetData::with_body(companion, ref_id, &body, world.refdata().items());
-    let data = data.expect("it carries no item");
-    tell(world, uid, Packet::PetData(data));
+    let Some(session) = world.session_of(uid) else {
+        return;
+    };
+    report_unknown(world, session, pet.bag.iter().map(|item| item.ref_id));
+    match PetData::with_body(companion, ref_id, &body, world.refdata().items()) {
+        Some(data) => world.send(session, Packet::PetData(data)),
+        None => report_unwritable(world, session, "pet's bag", body.items.iter()),
+    }
 }
 
 /// Fills in the pet behind `item` where a client is sent the item.
@@ -251,15 +276,8 @@ fn describe(world: &World, item: &Item, record: &mut InventoryItem) {
     let Some(pet) = world.state::<Pets>().0.get(item.serial) else {
         return;
     };
-    let state = if pet.rent_is_over() {
-        COS_STATE_DEAD
-    } else if pet.is_out {
-        COS_STATE_SUMMONED
-    } else {
-        COS_STATE_UNSUMMONED
-    };
     record.data = ItemTypeData::CosPet {
-        state,
+        state: pet.state(),
         cos_ref_id: Some(pet.ref_id),
         name: Some(pet.name.clone()),
         rent_seconds: pet.rent_left(),
@@ -289,16 +307,22 @@ fn put_away(
         world.send(session, Packet::PetUnsummonResponse(refused));
         return Ok(());
     }
-    let summoner = world.companion(pet).expect("it was asked for").summoner;
-    let stored = world.state_mut::<Pets>().0.get_mut(summoner);
-    stored.expect("it was called").is_out = false;
-    let player = world.player(uid).expect("the session plays it");
+    go_back(world, uid, pet);
+    Ok(())
+}
+
+/// The pet `pet` of the character `uid` goes back into its item.
+pub(super) fn go_back(world: &mut World, uid: u32, pet: u32) {
+    let summoner = world.companion(pet).expect("it is out").summoner;
+    let stored = stored_mut(world, summoner);
+    stored.is_out = false;
+    let state = stored.state();
+    let player = world.player(uid).expect("it has a pet out");
     let mut bag = player.character.bag.iter();
     if let Some(item) = bag.find(|item| item.serial == summoner) {
-        tell_state(world, uid, item.slot, COS_STATE_UNSUMMONED);
+        tell_state(world, uid, item.slot, state);
     }
     go(world, uid, pet);
-    Ok(())
 }
 
 /// Whether the character `uid` can put the pet `pet` away now. The questions stand in
@@ -306,7 +330,7 @@ fn put_away(
 fn may_put_away(world: &World, uid: u32, pet: u32) -> Result<(), u16> {
     const REACH: f32 = 100.0;
     let player = world.player(uid).expect("the session plays it");
-    let own = world.companion(pet).filter(|pet| pet.owner == uid);
+    let own = own(world, uid, pet);
     let here = player.character.position;
     let far = own.is_some_and(|pet| walk::distance(pet.position, here) >= REACH);
     first_of([

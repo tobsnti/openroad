@@ -2,32 +2,20 @@
 
 use packets::agent::character_data::ItemTypeData;
 
-use super::pets::{call, play, refdata, scene, told, FLUTE, SCROLL};
-use crate::features::testing::scene::Scene;
+use super::pets::{called, play, refdata, scene, told, FLUTE, SCROLL};
 use crate::features::testing::{enter, frames, on_store};
-
-/// Hero called his wolf and his rabbit, and these are they.
-fn called(scene: &mut Scene) -> Vec<u32> {
-    let ((hero, uid), (ada, _)) = (scene.who[0], scene.who[1]);
-    for slot in [FLUTE, SCROLL] {
-        call(&mut scene.world, hero, slot);
-    }
-    frames(&mut scene.world, ada);
-    let pets = scene.world.companions_of(uid);
-    pets.map(|(pet, _)| pet).collect()
-}
 
 /// Whoever sees it is told the name, and it is the pet's in every session.
 #[test]
 fn a_pet_has_the_name_that_its_owner_gives_it() {
     let mut scene = scene();
-    let pets = called(&mut scene);
+    let [wolf, _] = [FLUTE, SCROLL].map(|slot| called(&mut scene, slot));
     let script = "
         A> 7117 {pet} 0400 4E757269
         A< 30C9 {pet} 05 0400 4E757269
         B< 30C9 {pet} 05 0400 4E757269
     ";
-    play(&mut scene, pets[0], script);
+    play(&mut scene, wolf, script);
     scene.world.disconnect(scene.who[0].0);
     let mut world = on_store(scene.world.take_store(), refdata(), |_| {});
     let (hero, uid) = enter(&mut world, "Hero");
@@ -48,7 +36,7 @@ fn a_pet_has_the_name_that_its_owner_gives_it() {
 #[test]
 fn a_pet_that_gets_no_name_says_why() {
     let mut scene = scene();
-    let pets = called(&mut scene);
+    let [wolf, rabbit] = [FLUTE, SCROLL].map(|slot| called(&mut scene, slot));
     let script = "
         A> 7117 {pet} 0000
         A< B117 02 0500
@@ -64,10 +52,10 @@ fn a_pet_that_gets_no_name_says_why() {
         A> 7117 {pet} 0300 426F62
         A< B117 02 0500
     ";
-    play(&mut scene, pets[0], script);
+    play(&mut scene, wolf, script);
     play(
         &mut scene,
-        pets[1],
+        rabbit,
         "A> 7117 {pet} 0400 6E757269\nA< B117 02 0F44",
     );
 }

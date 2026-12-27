@@ -7,7 +7,7 @@ use packets::agent::character_data::{ItemTypeData, COS_STATE_DEAD, COS_STATE_SUM
 use packets::agent::inventory::InventoryItemUpdate;
 use packets::Packet;
 
-use super::super::pets::{may_call, Pet, Pets};
+use super::super::pets::{may_call, stored_mut, Pet, Pets};
 use crate::clock::unix_now;
 use crate::features::combat::api::engage;
 use crate::features::movement::api::sit;
@@ -41,6 +41,16 @@ pub(super) fn refdata() -> RefData {
         row(161, &[&type_ids[..], &rest[..]].concat())
     });
     refdata.add_items(&summoners.join("\n")).unwrap();
+    let extension = [
+        (1, "8985"),
+        (9, "3"),
+        (10, "3"),
+        (11, "13"),
+        (12, "12"),
+        (57, "50"),
+        (118, "40320"),
+    ];
+    refdata.add_items(&row(161, &extension)).unwrap();
     refdata.add_characters(&pet_rows()).unwrap();
     let grown = [
         (1, "6116"),
@@ -58,9 +68,15 @@ pub(super) fn refdata() -> RefData {
 
 /// Hero with what calls a pet, and Ada beside.
 pub(super) fn scene() -> Scene {
+    scene_with(&[])
+}
+
+/// The same, where Hero has `more` in his bag.
+pub(super) fn scene_with(more: &[Item]) -> Scene {
     let bag = [(FLUTE, 7488), (SCROLL, 10365), (OTHER_FLUTE, 7488)];
+    let bag = bag.map(|(slot, ref_id)| Item::one(slot, ref_id));
     let hero = Character {
-        bag: bag.map(|(slot, ref_id)| Item::one(slot, ref_id)).to_vec(),
+        bag: [&bag, more].concat(),
         ..character("Hero", 969.0, 1419.0)
     };
     let cast = vec![hero, character("Ada", 979.0, 1419.0)];
@@ -88,11 +104,21 @@ fn with(world: &World, uid: u32) -> Vec<u32> {
 }
 
 /// What is stored of the pet that the item in `slot` of the character `uid` called.
-fn stored(world: &mut World, uid: u32, slot: u8) -> &mut Pet {
+pub(super) fn stored(world: &mut World, uid: u32, slot: u8) -> &mut Pet {
     let bag = &world.player(uid).unwrap().character.bag;
-    let serial = bag.iter().find(|item| item.slot == slot).unwrap().serial;
-    let pets = &mut world.state_mut::<Pets>().0;
-    pets.get_mut(serial).expect("it was called")
+    let summoner = bag.iter().find(|item| item.slot == slot).unwrap().serial;
+    stored_mut(world, summoner)
+}
+
+/// The unique id of the pet that the item in `slot` calls now for the client of A. It
+/// reads what everyone is sent of it.
+pub(super) fn called(scene: &mut Scene, slot: u8) -> u32 {
+    call(&mut scene.world, scene.who[0].0, slot);
+    for (session, _) in scene.who.clone() {
+        frames(&mut scene.world, session);
+    }
+    let pets = scene.world.companions_of(scene.who[0].1);
+    pets.map(|(pet, _)| pet).max().expect("it was just called")
 }
 
 /// What the record in `sent` says of the item in `slot`.

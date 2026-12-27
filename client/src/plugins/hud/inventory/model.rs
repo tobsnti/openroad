@@ -30,7 +30,7 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
-use crate::plugins::net::inventory::{stack_count, Inventory, AMMO_SLOT};
+use crate::plugins::net::inventory::{came_in, Inventory, AMMO_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_INVENTORY;
 use crate::plugins::settings::options::GameOptions;
@@ -110,15 +110,20 @@ pub fn on_inventory_deltas(
             debug!("inventory: slot {} cos state -> {}", msg.slot, state);
             inventory.set_cos_state(msg.slot, state);
         }
+        if let Some(seconds) = msg.duration_seconds {
+            debug!("inventory: slot {} rented for {} s", msg.slot, seconds);
+            inventory.set_rent(msg.slot, seconds);
+        }
         // The blocks the wire decodes but this component has nowhere to put:
-        // `plus`, `variance`, `magic_options`, `duration_seconds` and the u32
-        // behind bit 0x01, whose semantics are [U]. `warn!`, not `debug!`:
+        // `plus`, `variance`, `magic_options` and the u32 behind bit 0x01,
+        // whose semantics are [U]. `warn!`, not `debug!`:
         // these are the bits no capture has shown us a use for, and ammunition
         // consumption is still suspected to ride one of them.
         let unapplied = msg.mask
             & !(InventoryItemUpdate::QUANTITY
                 | InventoryItemUpdate::DURABILITY
-                | InventoryItemUpdate::COS_STATE);
+                | InventoryItemUpdate::COS_STATE
+                | InventoryItemUpdate::DURATION);
         if unapplied != 0 {
             warn!(
                 "inventory: 0x3040 slot {} carries unapplied blocks {:#04x}                  (mask {:#04x})",
@@ -132,6 +137,14 @@ pub fn on_inventory_deltas(
             debug!("inventory: bag capacity -> {}", msg.new_capacity);
             inventory.set_capacity(msg.new_capacity);
         }
+    }
+}
+
+/// A second goes by for the pets that are rented. The bag does not count as changed by it:
+/// who shows the time asks for it again.
+pub fn run_rents(mut inventories: Query<&mut Inventory, With<Player>>) {
+    for mut inventory in &mut inventories {
+        inventory.bypass_change_detection().run_rents(1);
     }
 }
 
@@ -358,6 +371,7 @@ pub fn on_inventory_operation_response(
             (
                 Some(
                     op @ (InventoryOperationResult::Pickup { .. }
+                    | InventoryOperationResult::GroundToPetToInventory { .. }
                     | InventoryOperationResult::Given { .. }),
                 ),
                 _,
@@ -378,13 +392,7 @@ pub fn on_inventory_operation_response(
                         item.ref_id, item.slot
                     );
                     for mut inventory in inventories.iter_mut() {
-                        // The wire has what the slot holds now, the line tells what came in.
-                        let before = inventory
-                            .get(item.slot)
-                            .filter(|held| held.ref_id == item.ref_id)
-                            .and_then(stack_count)
-                            .unwrap_or(0);
-                        let pieces = stack_count(&item).map(|now| now.saturating_sub(before));
+                        let pieces = came_in(&item, inventory.get(item.slot));
                         let name = item_name(&item_data, &names, item.ref_id);
                         log.push(lines::item_gained(&name, pieces, &ui));
                         inventory.gain_item(item.clone());
@@ -448,8 +456,7 @@ pub fn on_inventory_operation_response(
                     InventoryOperationResult::GroundToPet { .. }
                     | InventoryOperationResult::PetToPet { .. }
                     | InventoryOperationResult::PetToInventory { .. }
-                    | InventoryOperationResult::InventoryToPet { .. }
-                    | InventoryOperationResult::GroundToPetToInventory { .. },
+                    | InventoryOperationResult::InventoryToPet { .. },
                 ),
                 _,
             ) => {}

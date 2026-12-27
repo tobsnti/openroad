@@ -10,7 +10,9 @@
 
 use bevy::prelude::*;
 
-use packets::agent::character_data::{InventoryItem, ItemTypeData, ParsedCharacterInfo};
+use packets::agent::character_data::{
+    InventoryItem, ItemTypeData, ParsedCharacterInfo, COS_STATE_SUMMONED,
+};
 
 /// Wire slots 0..12 are the equipment slots; the bag starts at 13.
 pub const EQUIP_SLOT_COUNT: u8 = 13;
@@ -337,36 +339,10 @@ impl Inventory {
         let (Some(from), Some(into)) = (self.get(source), self.get(target)) else {
             return false;
         };
-        if from.ref_id != into.ref_id {
-            return false;
-        }
-        let Some(max_stack) = item_data
-            .get(&(from.ref_id as i32))
-            .and_then(|row| row.max_stack())
-            .filter(|max| *max > 1)
-        else {
+        let Some((now, left)) = merged(from, into, amount, item_data) else {
             return false;
         };
-        let (Some(from_count), Some(into_count)) = (stack_count(from), stack_count(into)) else {
-            return false;
-        };
-
-        // The server echoes the whole source stack as `amount`; clamp to what
-        // we believe is actually there so a stale model cannot invent items.
-        let offered = amount.min(from_count);
-        let space = (max_stack as u16).saturating_sub(into_count);
-        let moved = offered.min(space);
-        if moved == 0 {
-            return false;
-        }
-        let left = from_count - moved;
-        info!(
-            "inventory: merged {moved} of ref {} from slot {source} into {target} \
-             ({into_count} -> {}, {left} left behind) [S]",
-            from.ref_id,
-            into_count + moved,
-        );
-        set_stack(self.slots[target as usize].as_mut(), into_count + moved);
+        set_stack(self.slots[target as usize].as_mut(), now);
         if left == 0 {
             self.slots[source as usize] = None;
         } else {
@@ -459,6 +435,40 @@ impl Inventory {
         }
     }
 
+    /// Apply 0x3040 block 0x80: the seconds that the pet of this item is rented for yet.
+    pub fn set_rent(&mut self, slot: u8, seconds: u32) {
+        let item = self.slots.get_mut(slot as usize).and_then(Option::as_mut);
+        if let Some(ItemTypeData::CosPet { rent_seconds, .. }) = item.map(|item| &mut item.data) {
+            *rent_seconds = Some(seconds);
+        }
+    }
+
+    /// `seconds` go by for every pet that is rented.
+    pub fn run_rents(&mut self, seconds: u32) {
+        for item in self.slots.iter_mut().flatten() {
+            if let ItemTypeData::CosPet {
+                rent_seconds: Some(left),
+                ..
+            } = &mut item.data
+            {
+                *left = left.saturating_sub(seconds);
+            }
+        }
+    }
+
+    /// For how many seconds the pet that is out is rented yet.
+    pub fn rent_left(&self) -> Option<u32> {
+        let mut items = self.slots.iter().flatten();
+        items.find_map(|item| match item.data {
+            ItemTypeData::CosPet {
+                state: COS_STATE_SUMMONED,
+                rent_seconds,
+                ..
+            } => rent_seconds,
+            _ => None,
+        })
+    }
+
     /// Apply 0x3092: the bag's new slot count. Grow only — SRO has no
     /// bag-shrink operation, and honouring one would silently drop the items
     /// the server still believes we hold.
@@ -495,6 +505,31 @@ impl Inventory {
             .map(|item| item.slot)
             .collect()
     }
+}
+
+/// How many pieces came in where `item` lies now and `held` lay before, as an answer of
+/// the server names what a slot holds then. `None` for an item that does not stack.
+pub fn came_in(item: &InventoryItem, held: Option<&InventoryItem>) -> Option<u16> {
+    let held = held.filter(|held| held.ref_id == item.ref_id);
+    let before = held.and_then(stack_count).unwrap_or(0);
+    stack_count(item).map(|now| now.saturating_sub(before))
+}
+
+/// What `into` and `from` hold once up to `amount` of the stack `from` lie on `into`, or
+/// `None` where nothing does: they are not the same item, not stacks, or `into` is full.
+/// The server echoes the whole stack as `amount`, so what we believe is there counts.
+pub fn merged(
+    from: &InventoryItem,
+    into: &InventoryItem,
+    amount: u16,
+    item_data: &crate::plugins::textdata::ClientItemData,
+) -> Option<(u16, u16)> {
+    let row = item_data.get(&(from.ref_id as i32))?;
+    let most = row.max_stack().filter(|most| *most > 1)? as u16;
+    let (from_count, into_count) = (stack_count(from)?, stack_count(into)?);
+    let moved = amount.min(from_count).min(most.saturating_sub(into_count));
+    let merges = from.ref_id == into.ref_id && moved > 0;
+    merges.then_some((into_count + moved, from_count - moved))
 }
 
 /// The stack size of an item, or `None` for a class that has no stack.
@@ -559,6 +594,39 @@ pub fn max_durability(
 mod test {
     use super::*;
     use packets::agent::character_data::{ItemTypeData, RentInfo};
+
+    /// A flute has no time to run out, and only the pet that is out is asked for.
+    #[test]
+    fn the_rent_of_a_pet_runs_out() {
+        let pet = |slot, state, rent_seconds| InventoryItem {
+            slot,
+            rent: RentInfo::default(),
+            ref_id: 10365,
+            data: ItemTypeData::CosPet {
+                state,
+                cos_ref_id: Some(10369),
+                name: None,
+                rent_seconds,
+                unk: None,
+            },
+        };
+        let mut inventory = Inventory {
+            slots: vec![
+                Some(pet(0, 2, None)),
+                Some(pet(1, 3, Some(10))),
+                Some(pet(2, 3, None)),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(inventory.rent_left(), None);
+        inventory.set_cos_state(2, COS_STATE_SUMMONED);
+        inventory.set_rent(2, 3);
+        assert_eq!(inventory.rent_left(), Some(3));
+        inventory.run_rents(1);
+        assert_eq!(inventory.rent_left(), Some(2));
+        inventory.run_rents(5);
+        assert_eq!(inventory.rent_left(), Some(0));
+    }
 
     fn item(slot: u8, ref_id: u32, stack: Option<u16>) -> InventoryItem {
         InventoryItem {

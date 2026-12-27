@@ -12,7 +12,10 @@ pub mod tooltip;
 pub mod ui;
 pub mod use_on_item;
 
+use std::time::Duration;
+
 use bevy::prelude::*;
+use bevy::time::common_conditions::on_timer;
 
 use crate::plugins::cursor::pointer_over_ui;
 
@@ -87,6 +90,7 @@ impl Plugin for InventoryPlugin {
                     // this has nothing to do with.
                     (
                         model::predict_ammo_consumption,
+                        model::run_rents.run_if(on_timer(Duration::from_secs(1))),
                         paperdoll::turn_paperdoll,
                         split::sync_split_modal,
                         split::watch_split_modal,

@@ -1,6 +1,9 @@
+mod bag;
+mod fetch;
 mod follow;
 mod name;
 mod pets;
+mod rent;
 
 use std::collections::BTreeSet;
 use std::path::Path;

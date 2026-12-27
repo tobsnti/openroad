@@ -5,8 +5,8 @@ use packets::agent::pet::{
 };
 use packets::Packet;
 
-use super::first_of;
-use super::pets::Pets;
+use super::pets::{stored_mut, Pets};
+use super::{first_of, own};
 use crate::names;
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
@@ -37,8 +37,7 @@ fn give(world: &mut World, session: SessionId, request: PetRenameRequest) -> Res
     let pet = world.companion_mut(unique_id).expect("it was asked for");
     pet.name.clone_from(&name);
     let summoner = pet.summoner;
-    let stored = world.state_mut::<Pets>().0.get_mut(summoner);
-    stored.expect("it was called").name.clone_from(&name);
+    stored_mut(world, summoner).name.clone_from(&name);
     let named = PetUpdate {
         unique_id,
         update_type: PET_UPDATE_RENAMED,
@@ -52,7 +51,7 @@ fn give(world: &mut World, session: SessionId, request: PetRenameRequest) -> Res
 /// Whether the character `uid` can call the pet `pet` by `name`. The questions stand
 /// in the original's order. That capitals make no other name is ours [U].
 fn may_give(world: &World, uid: u32, pet: u32, name: &str) -> Result<(), u16> {
-    let own = world.companion(pet).filter(|pet| pet.owner == uid);
+    let own = own(world, uid, pet);
     let has_one = own.is_some_and(|pet| !pet.name.is_empty());
     let mut pets = world.state::<Pets>().0.iter();
     let taken = pets.any(|(_, pet)| pet.name.eq_ignore_ascii_case(name));

@@ -19,24 +19,29 @@
 //! server-filled. Name, **level, EXP and HGP** all come off `0x30C8`'s growth
 //! block (see [`packets::agent::pet::CosGrowth`], whose three fields were `[U]`
 //! by name until the 2026-08-19 Grey Wolf capture); HP is the entity's own
-//! vitals over characterdata `MaxHP`.
+//! vitals over characterdata `MaxHP`. The time that a pet is rented for is on no
+//! COS packet either: it belongs to the item that called it, and comes with the
+//! character's record and with `0x3040`.
 //!
-//! The six combat stats and the rent timer stay empty, and the reason is now
-//! settled rather than assumed: **no COS packet carries them.** `0x30C8`'s body
+//! The six combat stats stay empty, and the reason is now settled rather than
+//! assumed: **no COS packet carries them.** `0x30C8`'s body
 //! is fully accounted for field by field by two independent sources, `0x30C9`'s
 //! seven arms are all decoded, and `0x30CA` is a `u8` mask plus up to two state
 //! bytes (`docs/re/net/inbound/pet-cos.md`). characterdata cannot stand in
 //! either: `_RefObjChar` has PD/MD/PAR/MAR/ER/BR/HR/CHR but **no attack
 //! columns at all**, so four of the six cells would be base defense values and
 //! the other two would have nothing behind them. `GDR_COS_INFO_NONE`
-//! (`UIIT_MSG_COS_NOT_ABILITY`) is shown instead whenever no COS is summoned,
-//! which is the block's own purpose.
+//! (`UIIT_MSG_COS_NOT_ABILITY`) is where the stats are unless a growth pet is
+//! out, and a grab pet shows how long it is rented for where a growth pet has
+//! its gauges ([`CosInfoPart`]).
 //!
 //! Art sizes for the four `w=h=0` controls are measured from the user's PK2
 //! (a `w=h=0` rect means "size to the art"): `pt_messagebox` 200x24,
 //! `pt_time` 280x28, `pt_stat_window` 284x24, `com_mall_button` 76x24.
 
 use bevy::prelude::*;
+
+use packets::agent::pet::CosKind;
 
 use crate::assets::FontAssets;
 use crate::plugins::cos::ActiveCosList;
@@ -45,6 +50,8 @@ use crate::plugins::hud::cos::state::{Cos, CosState};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
+use crate::plugins::net::inventory::Inventory;
+use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientCharacterData, ClientLevelData, ClientUiStrings, Tables};
 
 // --- Colours, straight off each block's FontColor ----------------------------
@@ -252,9 +259,30 @@ pub enum CosInfoField {
     Unused,
 }
 
-/// The `GDR_COS_INFO_NONE` line, shown while nothing is summoned.
-#[derive(Component)]
-pub struct CosInfoNoPet;
+/// What of the page is there for which pet [F OpenVSRO, e404152d5].
+#[derive(Component, Clone, Copy)]
+pub enum CosInfoPart {
+    /// The gauges and the stats.
+    GrowthPet,
+    /// How long it is rented for.
+    GrabPet,
+    /// The `GDR_COS_INFO_NONE` line, where the stats of a growth pet are.
+    NoStats,
+}
+
+impl CosInfoPart {
+    fn is_for(self, pet: Option<CosKind>) -> bool {
+        match self {
+            CosInfoPart::GrowthPet => pet == Some(CosKind::GrowthPet),
+            CosInfoPart::GrabPet => pet == Some(CosKind::GrabPet),
+            CosInfoPart::NoStats => pet != Some(CosKind::GrowthPet),
+        }
+    }
+}
+
+/// `GDR_COS_INFO_TIME`, and the minutes that it shows.
+#[derive(Component, Default)]
+pub struct CosRentTime(Option<u32>);
 
 /// The HGP gauge's fill node (width = HGP fraction).
 #[derive(Component)]
@@ -382,44 +410,55 @@ pub fn build_info_page(
         Justify::Center,
     ));
 
-    // rent timer plate: caption right-aligned, value centred, both empty
-    page.spawn(img(
-        TIME_BOX_RECT,
-        format!("{ART}pet/pt_time.ddj"),
-        NodeImageMode::Stretch,
+    // rent timer plate: caption right-aligned, value centred
+    page.spawn((
+        CosInfoPart::GrabPet,
+        img(
+            TIME_BOX_RECT,
+            format!("{ART}pet/pt_time.ddj"),
+            NodeImageMode::Stretch,
+        ),
     ));
-    page.spawn(label(
-        TIME_CAPTION_RECT,
-        ui("UIIT_STT_COSNEWUI_RENTTIME", "Rent time"),
-        VALUE_WHITE,
-        Justify::Right,
+    page.spawn((
+        CosInfoPart::GrabPet,
+        label(
+            TIME_CAPTION_RECT,
+            ui("UIIT_STT_COSNEWUI_RENTTIME", "Rental period"),
+            VALUE_WHITE,
+            Justify::Right,
+        ),
     ));
-    page.spawn(label(
-        TIME_VALUE_RECT,
-        String::new(),
-        VALUE_WHITE,
-        Justify::Center,
+    page.spawn((
+        CosInfoPart::GrabPet,
+        CosRentTime::default(),
+        label(TIME_VALUE_RECT, String::new(), VALUE_WHITE, Justify::Center),
     ));
 
     // the three gauge rows
     for row in [HP_ROW, HGP_ROW, EXP_ROW] {
-        page.spawn(img(
-            row.plate,
-            format!("{ART}pet/pt_stat_window.ddj"),
-            NodeImageMode::Stretch,
+        page.spawn((
+            CosInfoPart::GrowthPet,
+            img(
+                row.plate,
+                format!("{ART}pet/pt_stat_window.ddj"),
+                NodeImageMode::Stretch,
+            ),
         ));
-        page.spawn(label(
-            row.caption,
-            ui(row.key.0, row.key.1),
-            VALUE_WHITE,
-            Justify::Right,
+        page.spawn((
+            CosInfoPart::GrowthPet,
+            label(
+                row.caption,
+                ui(row.key.0, row.key.1),
+                VALUE_WHITE,
+                Justify::Right,
+            ),
         ));
         // CIFGauge Style=0 draws its art 1:1 and crops along X, so the fill is
         // a clipping wrapper over a full-width image, never a stretched one.
         let mut gauge_node = abs_node(row.gauge, s);
         gauge_node.overflow = Overflow::clip();
         let is_hgp = row.art == HGP_ROW.art;
-        page.spawn((gauge_node, Pickable::IGNORE))
+        page.spawn((CosInfoPart::GrowthPet, gauge_node, Pickable::IGNORE))
             .with_children(|wrap| {
                 let fill = Node {
                     position_type: PositionType::Absolute,
@@ -444,11 +483,9 @@ pub fn build_info_page(
                     ));
                 });
             });
-        let mut percent = page.spawn(label(
-            row.percent,
-            String::new(),
-            VALUE_WHITE,
-            Justify::Center,
+        let mut percent = page.spawn((
+            CosInfoPart::GrowthPet,
+            label(row.percent, String::new(), VALUE_WHITE, Justify::Center),
         ));
         if is_hgp {
             percent.insert(CosInfoField::HgpPercent);
@@ -464,21 +501,25 @@ pub fn build_info_page(
         if cell.field == CosInfoField::Unused {
             continue;
         }
-        page.spawn(label(
-            cell.caption,
-            ui(cell.key.0, cell.key.1),
-            CAPTION_GOLD,
-            Justify::Left,
+        page.spawn((
+            CosInfoPart::GrowthPet,
+            label(
+                cell.caption,
+                ui(cell.key.0, cell.key.1),
+                CAPTION_GOLD,
+                Justify::Left,
+            ),
         ));
         page.spawn((
+            CosInfoPart::GrowthPet,
             cell.field,
             label(cell.value, String::new(), VALUE_WHITE, Justify::Left),
         ));
     }
 
-    // GDR_COS_INFO_NONE, centred (HAlign=1), shown while nothing is summoned
+    // GDR_COS_INFO_NONE, centred (HAlign=1)
     page.spawn((
-        CosInfoNoPet,
+        CosInfoPart::NoStats,
         label(
             NONE_RECT,
             ui("UIIT_MSG_COS_NOT_ABILITY", "This COS has no such ability."),
@@ -502,42 +543,9 @@ pub fn apply_cos_info(
     index: Res<NetworkEntities>,
     vitals: Query<&EntityVitals>,
     mut values: Query<(&CosInfoField, &mut Text)>,
-    mut none_line: Query<
-        &mut Node,
-        (
-            With<CosInfoNoPet>,
-            Without<CosHgpFill>,
-            Without<CosHpFill>,
-            Without<CosExpFill>,
-        ),
-    >,
-    mut hgp_fill: Query<
-        &mut Node,
-        (
-            With<CosHgpFill>,
-            Without<CosInfoNoPet>,
-            Without<CosHpFill>,
-            Without<CosExpFill>,
-        ),
-    >,
-    mut hp_fill: Query<
-        &mut Node,
-        (
-            With<CosHpFill>,
-            Without<CosInfoNoPet>,
-            Without<CosHgpFill>,
-            Without<CosExpFill>,
-        ),
-    >,
-    mut exp_fill: Query<
-        &mut Node,
-        (
-            With<CosExpFill>,
-            Without<CosInfoNoPet>,
-            Without<CosHgpFill>,
-            Without<CosHpFill>,
-        ),
-    >,
+    mut hgp_fill: Query<&mut Node, (With<CosHgpFill>, Without<CosHpFill>, Without<CosExpFill>)>,
+    mut hp_fill: Query<&mut Node, (With<CosHpFill>, Without<CosHgpFill>, Without<CosExpFill>)>,
+    mut exp_fill: Query<&mut Node, (With<CosExpFill>, Without<CosHgpFill>, Without<CosHpFill>)>,
 ) {
     let ui_strings = &tables.ui_strings;
     let char_data = &tables.character_data;
@@ -598,13 +606,6 @@ pub fn apply_cos_info(
             text.0 = value;
         }
     }
-    for mut node in none_line.iter_mut() {
-        node.display = if cos.is_some() {
-            Display::None
-        } else {
-            Display::Flex
-        };
-    }
     for mut node in hgp_fill.iter_mut() {
         let fraction = cos.and_then(|cos| cos.hgp_fraction()).unwrap_or(0.0);
         node.width = Val::Percent(fraction * 100.0);
@@ -612,6 +613,46 @@ pub fn apply_cos_info(
     for mut node in exp_fill.iter_mut() {
         node.width = Val::Percent(exp_fraction.unwrap_or(0.0) * 100.0);
     }
+}
+
+/// Show what is there for the pet that is out.
+pub fn show_parts(state: Res<CosState>, mut parts: Query<(Ref<CosInfoPart>, &mut Visibility)>) {
+    let pet = state.active_pet().map(|pet| pet.kind);
+    for (part, mut visibility) in &mut parts {
+        if state.is_changed() || part.is_added() {
+            visibility.set_if_neq(if part.is_for(pet) {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            });
+        }
+    }
+}
+
+/// Tell how long the pet that is out is rented for yet.
+pub fn show_rent(
+    inventories: Query<&Inventory, With<Player>>,
+    tables: Res<Tables>,
+    mut times: Query<(&mut CosRentTime, &mut Text)>,
+) {
+    let left = inventories.single().ok().and_then(Inventory::rent_left);
+    let minutes = left.map(|seconds| seconds / 60);
+    for (mut shown, mut text) in &mut times {
+        if shown.0 != minutes {
+            shown.0 = minutes;
+            let time = left.map(|seconds| rent_text(seconds, &tables.ui_strings));
+            text.0 = time.unwrap_or_default();
+        }
+    }
+}
+
+/// The time that a pet is rented for, as the original writes it [F OpenVSRO, e404152d5].
+pub fn rent_text(seconds: u32, ui_strings: &ClientUiStrings) -> String {
+    let day = ui_strings.get_or("PARAM_DAY", "Day");
+    let hour = ui_strings.get_or("PARAM_HOUR", "Hour");
+    let minute = ui_strings.get_or("PARAM_MINUTE", "Minute");
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+    format!("{}{day} {}{hour} {minutes}{minute}", hours / 24, hours % 24)
 }
 
 /// The pet's level: the wire's own value, or the growth stage's characterdata
@@ -647,7 +688,7 @@ fn exp_fraction(cos: &Cos, level: Option<u32>, level_data: &ClientLevelData) -> 
 pub(super) mod test {
     use super::*;
     use crate::assets::textdata::leveldata::LevelData;
-    use packets::agent::pet::{CosBody, CosGrowth, CosKind};
+    use packets::agent::pet::{CosBody, CosGrowth};
 
     pub fn wolf(exp: u64, level: Option<u8>, hgp: Option<u16>) -> Cos {
         Cos {
@@ -729,6 +770,26 @@ pub(super) mod test {
         // an empty table -> no row, so no level rather than a made-up one
         assert_eq!(pet_level(&cos, &ClientCharacterData::default()), None);
         assert_eq!(exp_fraction(&cos, None, &leveldata()), None);
+    }
+
+    #[test]
+    fn a_grab_pet_has_its_rent_where_a_wolf_has_its_gauges() {
+        let parts = [
+            CosInfoPart::GrowthPet,
+            CosInfoPart::GrabPet,
+            CosInfoPart::NoStats,
+        ];
+        let shown = |pet| parts.map(|part| part.is_for(pet));
+        assert_eq!(shown(Some(CosKind::GrowthPet)), [true, false, false]);
+        assert_eq!(shown(Some(CosKind::GrabPet)), [false, true, true]);
+        assert_eq!(shown(None), [false, false, true]);
+    }
+
+    #[test]
+    fn a_rent_is_told_in_days_hours_and_minutes() {
+        let seconds = ((2 * 24 + 23) * 60 + 59) * 60 + 59;
+        let text = rent_text(seconds, &ClientUiStrings::default());
+        assert_eq!(text, "2Day 23Hour 59Minute");
     }
 
     /// Every rect this page draws is inside vanilla's page control

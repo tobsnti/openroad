@@ -731,9 +731,11 @@ pub struct PetSettingsChangeRequest {
     pub settings: u32,
 }
 
-/// The `settings_type` of a normal (gold) pet — the cash-shop pet is 2
-/// (`docs/re/net/inbound/pet-cos.md:739-740`).
+/// The `settings_type` of a pet that is sold for gold, which is a growth pet, and
+/// of one from the item mall, a grab pet (`docs/re/net/inbound/pet-cos.md:739-740`)
+/// [F OpenVSRO, e404152d5].
 pub const PET_SETTINGS_TYPE_GOLD: u8 = 1;
+pub const PET_SETTINGS_TYPE_CASH: u8 = 2;
 
 /// 0x7116 — client → server unsummon (4 bytes, [V original builder]).
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]

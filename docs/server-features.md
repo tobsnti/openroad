@@ -183,6 +183,8 @@ all its timers, or the end of one session with what `on_leave` does.
   (`server/src/features/guild/storage.rs`). Its module says who has it open, how many slots it
   has and which item goes in for which fee. Putting in, taking out, moving and the gold come with
   the trait, with the checks and codes of the original.
+- A module whose items lie in something else, such as the bag of a pet, asks `landing`, `in_slot`
+  and `rearrange` of the same file where an item lands and what moves.
 - What passes from one character to another goes into the item log too, a line for each side,
   in the change set of the action. `inventory::api::hand_over` does it for a deal between two
   characters: it moves items and gold and writes the lines under the original's numbers, which
@@ -485,6 +487,13 @@ clients see it as they see a monster.
   the way. `bring_companion` puts it somewhere at once.
 - Who calls it, where it goes and what it does is up to a feature, for the pets
   `server/src/features/cos/`. What outlasts it, such as its name, is that feature's as well.
+- `Companion::task` says what it is about. It follows its owner, goes for an item on the ground,
+  or waits to be sent for the next. A module that moves one looks at this first, and only acts on
+  its own task: `server/src/features/cos/follow.rs` on the first and the last,
+  `server/src/features/loot/fetch.rs` on the second.
+- `r.companion_bag(stow)` says how something gets into the bag of one, and
+  `world.stow_in_companion(uid, item)` puts it there. That is how the loot fills the bag of a
+  pet without knowing the pets. The item needs its serial number before (`world.number(&mut item)`).
 - `Companion::summoner` is the serial number of the item that called it. As long as it is out,
   its owner cannot part with that item. So whoever takes an item from a character for good asks
   `world.is_out(&item)` first, as the exchange, the stall, the storage and the NPC do that buys.
@@ -540,6 +549,9 @@ r.item_use((3, 3, 1, 1), may, used);
 - An item that is not used up is registered with `r.item_stays` instead. Both functions get
   the `Item` then, with its slot and its serial number: what calls a companion stands for that
   one companion.
+- An item that is used on another one is registered with `r.item_on`. Both functions get the
+  slot that the client names, whatever lies there: what makes the rent of a pet longer names
+  the item that calls the pet.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 

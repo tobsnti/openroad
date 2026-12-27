@@ -683,7 +683,12 @@ implemented from the binaries alone — CAPTURE_LIST F5/F8/F9.
 The server's side is `server/src/features/cos/`. So far that is the horse and the two pets.
 A horse is called with a scroll (`0x704C`), ridden (`0x70C5` actions 1 and 4), left (`0x70CB`)
 and sent away (`0x70C6`). A pet is called with its item (`0x704C`), called back (`0x70C5`
-action 9), named (`0x7117`) and put away (`0x7116`). It does not fight or pick up yet.
+action 9), named (`0x7117`) and put away (`0x7116`). A grab pet carries items (`0x7034` ops
+16, 26 and 27) and picks up what it is sent for (`0x70C5` action 8, answered with `0xB034` ops
+17 and 28 or with `0xB0C5`). The server keeps what a pet is set to (`0x7420`); it is the client
+that acts on it. A grab pet goes when its rent is over, and an item used on the one that calls
+it makes the rent longer (`0x704C` with its slot, `0x3040` mask `0xC0`). A pet does not fight
+yet.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
