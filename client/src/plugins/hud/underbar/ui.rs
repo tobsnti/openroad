@@ -875,9 +875,10 @@ pub fn count_stacks(
     };
     let mut write = |children: &Children, action: Option<SlotAction>| {
         let count = StackCount::of(stack(action), &tables.item_data);
-        let mut on_it = counts.iter_many_mut(children);
-        while let Some(mut shown) = on_it.fetch_next() {
-            shown.set_if_neq(count);
+        for child in children {
+            if let Ok(mut shown) = counts.get_mut(*child) {
+                shown.set_if_neq(count);
+            }
         }
     };
     for (cell, children) in &cells {
