@@ -66,7 +66,7 @@ fn buy(
     if u32::from(quantity) > most {
         return Err(TOO_MANY_AT_ONCE);
     }
-    if trade::is_good(refdata, good.item) {
+    if refdata.is_trade_good(good.item) {
         return Err(trade::OTHER_BAG);
     }
     let c = character(world, uid);

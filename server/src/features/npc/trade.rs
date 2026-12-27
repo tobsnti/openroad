@@ -68,11 +68,6 @@ fn name_prices(world: &mut World) {
     }
 }
 
-pub(super) fn is_good(refdata: &RefData, item: u32) -> bool {
-    let class = refdata.items().item_class(item);
-    matches!(class, ItemClass::Expendable { tid3: 8, .. })
-}
-
 /// Whether item `item` is a good that is sold only in a sale.
 fn is_special(refdata: &RefData, item: u32) -> bool {
     let class = refdata.items().item_class(item);
@@ -97,7 +92,7 @@ fn buy(
     }
     let good = good_at(world, uid, npc, tab, slot)?;
     let refdata = world.refdata();
-    if !is_good(refdata, good.item) {
+    if !refdata.is_trade_good(good.item) {
         return Err(OTHER_BAG);
     }
     let c = character(world, uid);
@@ -176,7 +171,7 @@ fn sell(
 pub(super) fn takes(world: &World, uid: u32, trader: u32, item: u32) -> Result<(), u16> {
     let refdata = world.refdata();
     let trades = options(refdata, trader).contains(&TRADE);
-    if !is_good(refdata, item) {
+    if !refdata.is_trade_good(item) {
         return if trades { Err(TAKES_NO_SUCH) } else { Ok(()) };
     }
     let suit = worn_suit(refdata, character(world, uid));

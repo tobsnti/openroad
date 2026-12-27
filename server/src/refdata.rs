@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::path::Path;
 
-use packets::agent::character_data::ItemClassResolver;
+use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
 use sro_textdata::climate::RefClimate;
@@ -593,6 +593,13 @@ impl RefData {
     /// user's itemdata lacks.
     pub fn can_trade(&self, ref_id: u32) -> bool {
         self.item(ref_id).is_some_and(ItemDataRow::can_trade)
+    }
+
+    /// Whether item `ref_id` is of the goods that go from town to town, which only a
+    /// transport carries.
+    pub fn is_trade_good(&self, ref_id: u32) -> bool {
+        let class = self.items.item_class(ref_id);
+        matches!(class, ItemClass::Expendable { tid3: 8, .. })
     }
 
     pub(crate) fn item(&self, ref_id: u32) -> Option<&ItemDataRow> {
