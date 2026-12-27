@@ -1180,9 +1180,6 @@ fn on_entity_state_update(
 /// life→Dead path above still does the same, but only once the local player's
 /// uid resolves through [`NetworkEntities`]; this one carries no uid and needs
 /// no lookup. Both are idempotent, and the revive (life→Alive) clears the flag.
-///
-/// `death_cause` is deliberately not branched on — only `0x04` has ever been
-/// observed and its value space is UNKNOWN (docs/net-entity-events-0x3011.md).
 fn on_character_died(
     mut reader: MessageReader<CharacterDied>,
     mut death: ResMut<PlayerDeath>,
@@ -1191,6 +1188,7 @@ fn on_character_died(
     for msg in reader.read() {
         debug!("character died, cause byte {:#04x}", msg.death_cause);
         death.set_dead();
+        death.cause = msg.death_cause;
         // Drop the engagement: the gap-close chase re-queues a move order
         // every frame while a target is held, and the movement gate alone
         // would leave that queue churning behind a frozen corpse.
