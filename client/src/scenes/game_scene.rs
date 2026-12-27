@@ -8,7 +8,8 @@
 //!     char-select — the same data-driven assembly the char-select previews use;
 //!   * spawns only the third-person follow camera (no fly camera), forced
 //!     active regardless of `AppMode`;
-//!   * shows a loading screen that persists until terrain + player are ready;
+//!   * shows a loading screen until terrain, player and the models around it
+//!     are ready, and again on every teleport;
 //!   * owns the post-join in-game networking (self-spawn foundation): it places
 //!     the player at the server position with its server unique id, drives the
 //!     in-game clock from the server, and completes the load handshake.
@@ -44,7 +45,7 @@ use crate::plugins::camera::{
 use crate::plugins::capes::{wear, CapeCut, OutfitChange};
 use crate::plugins::combat::{ActiveAttack, Dying, EntityDied, Fallen, Slain};
 use crate::plugins::cursor::interactions::GameCursorTarget;
-use crate::plugins::dungeon::spawn::PendingArrivalSnap;
+use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
     AttachmentRareAura, AttachmentShine, MirroredResource, PendingItemAttachment,
@@ -55,7 +56,7 @@ use crate::plugins::environment::TimeOfDay;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::layer;
 use crate::plugins::map::objects::ComingModels;
-use crate::plugins::map::terrain::{Terrain, TerrainLoadState};
+use crate::plugins::map::terrain::{RegionUnloading, Terrain, TerrainLoadState};
 use crate::plugins::nav::NavLocation;
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
@@ -133,11 +134,18 @@ impl Plugin for GameScenePlugin {
                     // before on_speed_update: the CHARACTER_DATA state block
                     // carries BASE speeds — if it and a buffed 0x30D0 land in
                     // the same frame, the base insert must not clobber the
-                    // buffed write
-                    apply_pending_character_data.before(on_speed_update),
+                    // buffed write. Before the dungeons: the one the player
+                    // leaves is gone in the same frame, or its floor would
+                    // count as the ground the player came to
+                    apply_pending_character_data
+                        .before(on_speed_update)
+                        .before(begin_enter_dungeon),
                     on_character_data_end,
                     on_teleport_response,
                     on_game_reset,
+                    spawn_game_loading_overlay
+                        .run_if(on_message::<GameReset>)
+                        .run_if(not(any_with_component::<GameLoadingOverlay>)),
                     on_group_spawn,
                     on_single_spawn,
                     mark_item_drops_no_shadow,
@@ -173,6 +181,8 @@ struct LocalPlayer {
     /// the id needed to pin the spawn position may arrive in `CelestialPosition`
     /// after this packet (see [`apply_pending_character_data`]).
     pending_character_data: Option<Bytes>,
+    /// The region CHARACTER_DATA put the player in.
+    region: Option<u16>,
     /// `CharacterDataEnd` seen: the self-spawn stream is complete.
     stream_complete: bool,
     /// `GameReady` (0x3012) already sent — guards against re-sending.
@@ -187,8 +197,8 @@ fn reset_local_player(mut local: ResMut<LocalPlayer>) {
 /// own per-entry state.
 ///
 /// Idea: the safety-net timer and the gauge's high-water mark live on the
-/// *entity* rather than in `Local`s, because the entity is spawned in
-/// `OnEnter(GameWorld)` and despawned by `cleanup_game_scene` — so a second
+/// *entity* rather than in `Local`s, because every world entry and every
+/// teleport spawns its own, and `cleanup_game_scene` despawns it — so a second
 /// world entry starts at zero by construction instead of by remembering to
 /// reset it. As a `Local`, `elapsed` survived the scene exit sitting at the
 /// 30 s cap and dismissed the *next* entry's overlay on its first frame,
@@ -388,8 +398,9 @@ fn setup_fog(
     }
 }
 
-/// Fullscreen loading overlay drawn on top of the 3d scene by the persistent 2d
-/// UI camera (see `ui::setup_cameras`), reusing the vanilla loading artwork.
+/// Fullscreen loading overlay of a world entry or a teleport, drawn on top of
+/// the 3d scene by the persistent 2d UI camera (see `ui::setup_cameras`),
+/// reusing the vanilla loading artwork.
 /// Torn down by `dismiss_loading_overlay_when_ready` once the world is ready.
 fn spawn_game_loading_overlay(
     mut commands: Commands,
@@ -420,7 +431,7 @@ fn spawn_game_loading_overlay(
             },
             BackgroundColor(Color::BLACK),
             layer::LOADING,
-            Pickable::IGNORE,
+            // no `Pickable::IGNORE`: a click must not reach a world nobody sees
             UiTargetCamera(camera),
         ))
         .with_children(|parent| {
@@ -447,9 +458,10 @@ const SURROUNDINGS: f32 = 600.0;
 /// Drive the loading gauge and remove the overlay once the world is actually
 /// ready to be shown: the server's self-spawn stream has completed (so the
 /// player is at its final position), the player's body wrapper has streamed in
-/// (a child carrying [`SpawnedFromResource`]), no terrain region is still
-/// loading, and the models in the [`SURROUNDINGS`] stand. Those bring most of
-/// the render pipelines with them, whose making would stop the first steps.
+/// (a child carrying [`SpawnedFromResource`]), the region the server named is
+/// there and none is still loading, and the models in the [`SURROUNDINGS`]
+/// stand. Those bring most of the render pipelines with them, whose making
+/// would stop the first steps.
 ///
 /// Idea: readiness is asked of the terrain plugin in the terms *it* maintains.
 /// A region that is still loading is a region that still carries a
@@ -469,7 +481,9 @@ const SURROUNDINGS: f32 = 600.0;
 /// `preload_starting_area` preloads around Jangan, but
 /// [`apply_pending_character_data`] moves the origin onto the server's actual
 /// spawn, after which those regions stream out and the ones around the real
-/// spawn stream in. A captured set would be measuring the wrong area.
+/// spawn stream in. A captured set would be measuring the wrong area. Until the
+/// new ones are spawned only the old ones are resident, all of them done, so
+/// the region the player came to has to be among them.
 #[allow(clippy::too_many_arguments)]
 fn dismiss_loading_overlay_when_ready(
     mut commands: Commands,
@@ -479,7 +493,7 @@ fn dismiss_loading_overlay_when_ready(
     mut overlay: Query<(Entity, &mut GameLoadingOverlay)>,
     player: Query<(&Children, &GlobalTransform), With<Player>>,
     body_wrappers: Query<(), With<SpawnedFromResource>>,
-    terrain: Query<Option<&TerrainLoadState>, With<Terrain>>,
+    terrain: Query<(&Terrain, Option<&TerrainLoadState>), Without<RegionUnloading>>,
     models: ComingModels,
     dungeon: Option<Res<ActiveDungeon>>,
     arriving: Option<Res<PendingArrivalSnap>>,
@@ -496,18 +510,30 @@ fn dismiss_loading_overlay_when_ready(
     let player_ready = player
         .is_some_and(|(children, _)| children.iter().any(|child| body_wrappers.contains(child)));
 
+    // Only wait for the server's self-spawn stream when actually connected;
+    // the standalone `SCENE=game` dev path (no agent) lifts without it.
+    let applied = local.pending_character_data.is_none();
+    let stream_ready = agent.is_empty() || (local.stream_complete && applied);
+
     let (mut total, mut done) = (0usize, 0usize);
-    for load_state in terrain.iter() {
+    // that path has no server to name a region either
+    let mut arrived = local.region.is_none();
+    for (region, load_state) in terrain.iter() {
         total += 1;
         if matches!(load_state, None | Some(TerrainLoadState::Completed)) {
             done += 1;
         }
+        arrived |= local.region == Some(region.0 .0);
+    }
+    // Until then these are the regions the player leaves.
+    if !stream_ready || !arrived {
+        done = 0;
     }
     // `total == 0` is not readiness but its opposite: no region has been spawned
     // yet (or `preload_starting_area` bailed on an unresolved `.mfo`).
     // A dungeon has no regions: there the floor under the player counts.
     let terrain_ready = match dungeon {
-        Some(_) => arriving.is_none(),
+        Some(_) => stream_ready && arriving.is_none(),
         None => total > 0 && done == total,
     };
 
@@ -516,10 +542,7 @@ fn dismiss_loading_overlay_when_ready(
         .filter(|_| terrain_ready)
         .map(|(_, place)| models.near(place.translation(), SURROUNDINGS));
 
-    // Only wait for the server's self-spawn stream when actually connected;
-    // the standalone `SCENE=game` dev path (no agent) lifts without it.
-    let stream_ready = agent.is_empty() || local.stream_complete;
-    let ready = stream_ready && player_ready && coming == Some(0);
+    let ready = player_ready && coming == Some(0);
 
     for (entity, mut state) in overlay.iter_mut() {
         state.elapsed += time.delta_secs();
@@ -528,7 +551,11 @@ fn dismiss_loading_overlay_when_ready(
         // and the models report a fraction because they take real time.
         let progress = (stream_ready as u8 as f32
             + player_ready as u8 as f32
-            + done as f32 / total.max(1) as f32
+            + if terrain_ready {
+                1.0
+            } else {
+                done as f32 / total.max(1) as f32
+            }
             + coming.map_or(0.0, |coming| {
                 1.0 - coming as f32 / state.most_coming.max(1) as f32
             }))
@@ -542,9 +569,10 @@ fn dismiss_loading_overlay_when_ready(
             commands.entity(entity).despawn();
         } else if state.elapsed > MAX_WAIT_SECS {
             warn!(
-                "world-entry overlay dismissed by the {MAX_WAIT_SECS}s safety net: \
-                 stream={stream_ready} player={player_ready} terrain={done}/{total} \
-                 models coming={coming:?}"
+                "loading overlay dismissed by the {MAX_WAIT_SECS}s safety net: \
+                 stream={stream_ready} player={player_ready} region={:04X?} \
+                 terrain={done}/{total} models coming={coming:?}",
+                local.region
             );
             commands.entity(entity).despawn();
         }
@@ -1121,6 +1149,7 @@ fn apply_pending_character_data(
     if local.unique_id.is_none() {
         local.unique_id = Some(spawn.unique_id);
     }
+    local.region = Some(spawn.region);
     local.pending_character_data = None;
 }
 
@@ -1915,6 +1944,10 @@ mod test {
             .world_mut()
             .query_filtered::<Entity, With<GameLoadingOverlay>>();
         let root = overlays.iter(app.world()).next().expect("no overlay");
+        assert!(
+            app.world().get::<Pickable>(root).is_none(),
+            "a click goes through the overlay"
+        );
 
         let mut images = 0usize;
         let mut stack = vec![root];
@@ -2067,6 +2100,32 @@ mod test {
         app.world_mut().despawn(house);
         run_one_frame(&mut app, Duration::from_millis(16));
         assert!(!overlay_is_up(&mut app), "the overlay waits for nothing");
+    }
+
+    /// Right after a teleport the regions left behind are still there, all of
+    /// them done. Only the one the server named lifts the overlay.
+    #[test]
+    fn after_a_teleport_the_overlay_waits_for_the_region_it_leads_to() {
+        let mut app = overlay_app();
+        app.world_mut().spawn(AgentConnection);
+        satisfy_player_and_stream(&mut app);
+        spawn_finished_regions(&mut app, 4);
+        let up = |app: &mut App, region: u16, unread: Option<Bytes>| {
+            let mut local = app.world_mut().resource_mut::<LocalPlayer>();
+            local.region = Some(region);
+            local.pending_character_data = unread;
+            run_one_frame(app, Duration::from_millis(16));
+            overlay_is_up(app)
+        };
+
+        let unread = Bytes::from_static(b"new");
+        assert!(up(&mut app, 0, Some(unread)), "nobody has moved the player");
+        assert!(up(&mut app, 9, None), "only the old regions are there");
+        let leaving = (Terrain(TerrainId(9)), RegionUnloading);
+        app.world_mut().spawn(leaving);
+        assert!(up(&mut app, 9, None), "the region is on its way out");
+        app.world_mut().spawn(Terrain(TerrainId(9)));
+        assert!(!up(&mut app, 9, None), "the overlay waits for nothing");
     }
 
     /// No terrain spawned at all is the *opposite* of ready — it means
