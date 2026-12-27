@@ -14,9 +14,10 @@
 //! `docs/re/systems/gameinvite-0x3080-assembly.md` §8.3), the **exchange arm**
 //! (`type` 1), whose continuation now exists: accepting it makes the server
 //! send 0x3085 and `hud::exchange` takes over from there (#99/#36), the
-//! **resurrection arm** (`type` 4) and the **guild arm** (`type` 5). All answer
-//! yes with `01 01`, and no with `01 00`, both `[V]` (§2), but for the party arms
-//! and the guild arm, which decline with a code of their own.
+//! **resurrection arm** (`type` 4), the **guild arm** (`type` 5) and the **union
+//! arm** (`type` 6). All answer yes with `01 01`, and no with `01 00`, both `[V]`
+//! (§2), but for the party arms, the guild arm and the union arm, which decline
+//! with a code of their own.
 //!
 //! The resurrection arm hosted itself as soon as its *text* was found, which
 //! is also the correction of an earlier reading here ("resurrection belongs to
@@ -28,10 +29,10 @@
 //! asking whether to accept somebody's resurrection — three lines, no `%s`,
 //! named for the box this file builds (`MSGBOX_ASK`). That is this petition.
 //!
-//! Union/academy stay decoded, logged and named to the player as a
-//! system message without a box: their response encodings are [U] and xBot never
-//! builds one, so sending an unverified decline would be the guess this file
-//! is built to avoid (§9.1/9.2).
+//! The academy stays decoded, logged and named to the player as a system message
+//! without a box: its response encoding is [U] and xBot never builds one, so
+//! sending an unverified decline would be the guess this file is built to avoid
+//! (§9.1/9.2).
 //!
 //! Two questions about friends share the slot and the box: whether to become
 //! one (0x7302) and whether to part with one (0x7304). The first carries its own
@@ -119,6 +120,11 @@ const NO_RECT: (f32, f32, f32, f32) = (152.0, 99.0, 76.0, 24.0);
 /// How much wider the box is that asks whether to found a guild
 /// [F OpenVSRO, e404152d5].
 const FOUNDING_WIDER: f32 = 132.0;
+/// And the one that asks a guild into a union.
+const UNION_WIDER: f32 = 154.0;
+/// Nothing says that the question into a union ran out, so its box goes by itself
+/// after this many seconds [F OpenVSRO, e404152d5].
+const UNION_QUESTION_SECS: f32 = 30.0;
 
 /// `UIIT_CTL_YES` / `UIIT_CTL_NO`, textuisystem L434/L435.
 const YES_LABEL: (&str, &str) = ("UIIT_CTL_YES", "Yes");
@@ -168,6 +174,11 @@ const GUILD_WHO: (&str, &str) = (
 const GUILD_ASK: (&str, &str) = (
     "UIIT_MSG_GUILD_QUESTION_JOIN",
     "Do you want to join [%s]guild?",
+);
+/// The question into a union, by the guild of who asks [F OpenVSRO, e404152d5].
+const UNION_ASK: (&str, &str) = (
+    "UIIT_MSG_QUESTION_GUILD_RESPECT_ALLY_JOIN",
+    "The leader of [%s] guild proposed an alliance with you. Do you accept?",
 );
 /// The question to become a friend, L2709/L2710. The original puts the asker's
 /// name in front of the first row, in these quotes `[F OpenVSRO, e404152d5]`.
@@ -226,6 +237,7 @@ impl Question {
     fn wider(&self) -> f32 {
         match self {
             Question::Guild(GuildAction::Found { .. }) => FOUNDING_WIDER,
+            Question::Invite(petition) if petition.petition == PETITION_UNION => UNION_WIDER,
             _ => 0.0,
         }
     }
@@ -237,6 +249,10 @@ pub struct PendingPetition(pub Option<Question>);
 
 #[derive(Component)]
 pub struct PetitionDialog;
+
+/// A box that goes by itself.
+#[derive(Component)]
+pub struct RunsOut(Timer);
 
 /// Which button a row is.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -254,6 +270,7 @@ fn opens_a_box(petition: u8) -> bool {
             | PETITION_EXCHANGE
             | PETITION_RESURRECTION
             | PETITION_GUILD
+            | PETITION_UNION
     )
 }
 
@@ -262,7 +279,6 @@ fn opens_a_box(petition: u8) -> bool {
 /// party arm alone (`UIIT_STT_INVITE_PARTY_SIGN`), none for these.
 fn unhosted_arm_label(petition: u8) -> &'static str {
     match petition {
-        PETITION_UNION => "Alliance invitation",
         PETITION_ACADEMY => "Academy invitation",
         _ => "Invitation",
     }
@@ -317,8 +333,8 @@ fn auto_refused_notice(petition: u8) -> &'static str {
 /// describe whatever the server currently considers pending — and the newest
 /// arrival is the only candidate for that. Never two boxes.
 ///
-/// Who asks into a guild has to be in sight with it: without its name the
-/// original opens no box either [F OpenVSRO, e404152d5].
+/// Who asks into a guild or a union has to be in sight with its guild: without the
+/// name of that the original opens no box either [F OpenVSRO, e404152d5].
 #[allow(clippy::too_many_arguments)]
 pub fn on_petition(
     mut reader: MessageReader<InvitePetition>,
@@ -351,9 +367,9 @@ pub fn on_petition(
             continue;
         }
         let asker = entities.get(petition.unique_id);
-        if petition.petition == PETITION_GUILD && !asker.is_some_and(|asker| guilds.contains(asker))
-        {
-            warn!("petition: who asks into a guild shows none");
+        let names_the_guild = matches!(petition.petition, PETITION_GUILD | PETITION_UNION);
+        if names_the_guild && !asker.is_some_and(|asker| guilds.contains(asker)) {
+            warn!("petition: who asks into a guild or a union shows no guild");
             continue;
         }
         if pending.0.is_some() {
@@ -473,6 +489,10 @@ pub fn sync_petition_dialog(
                     Some((_, Some(guild))) if petition.petition == PETITION_GUILD => {
                         guild_body(inviter, &guild.name, ui_strings)
                     }
+                    Some((_, Some(guild))) if petition.petition == PETITION_UNION => {
+                        let ask = ui_strings.get_or(UNION_ASK.0, UNION_ASK.1);
+                        vec![format_template(ask, &[guild.name.as_str()])]
+                    }
                     _ => party_body(petition, inviter, ui_strings),
                 }
             }
@@ -582,6 +602,10 @@ pub fn sync_petition_dialog(
             .entity(root)
             .insert((HudDialog { confirm_button }, HudWindow { close_button }));
     }
+    if matches!(asked, Question::Invite(petition) if petition.petition == PETITION_UNION) {
+        let timer = Timer::from_seconds(UNION_QUESTION_SECS, TimerMode::Once);
+        commands.entity(root).insert(RunsOut(timer));
+    }
 }
 
 /// Line `index`'s rect: the authored 240-wide box, centred on the plate, one
@@ -669,7 +693,8 @@ fn friend_answer(question: &FriendQuestion, yes: bool) -> FriendAnswerRequest {
 }
 
 /// Accept is `01 01` for every arm; decline branches on the arm, and each
-/// party arm and the guild arm [F OpenVSRO, e404152d5] has its own code.
+/// party arm, the guild arm and the union arm [F OpenVSRO, e404152d5] has its own
+/// code.
 pub fn petition_response(petition: u8, accept: bool) -> InviteResponse {
     match (accept, petition) {
         (true, _) => InviteResponse::ACCEPT,
@@ -679,6 +704,8 @@ pub fn petition_response(petition: u8, accept: bool) -> InviteResponse {
             result: 2,
             code: GUILD_JOIN_REFUSED,
         },
+        // It gives no reason.
+        (false, PETITION_UNION) => InviteResponse::Refusal { result: 2, code: 0 },
         (false, _) => InviteResponse::DECLINE,
     }
 }
@@ -711,6 +738,19 @@ pub fn close_guild_petition(
     let asked = |p: &InvitePetition| p.petition == PETITION_GUILD;
     if ran_out && matches!(&pending.0, Some(Question::Invite(p)) if asked(p)) {
         pending.0 = None;
+    }
+}
+
+/// The question into a union ran out.
+pub fn close_union_petition(
+    time: Res<Time>,
+    mut boxes: Query<&mut RunsOut>,
+    mut pending: ResMut<PendingPetition>,
+) {
+    for mut left in &mut boxes {
+        if left.0.tick(time.delta()).just_finished() {
+            pending.0 = None;
+        }
     }
 }
 
@@ -759,6 +799,7 @@ impl Plugin for PetitionPlugin {
                     on_petition,
                     close_exchange_petition,
                     close_guild_petition,
+                    close_union_petition,
                     close_friend_question,
                     on_friend_question,
                     sync_petition_dialog,
@@ -856,6 +897,10 @@ mod test {
         assert_eq!(
             bytes(petition_response(PETITION_GUILD, false)),
             (0x3080, vec![0x02, 0x16, 0x4C])
+        );
+        assert_eq!(
+            bytes(petition_response(PETITION_UNION, false)),
+            (0x3080, vec![0x02, 0x00, 0x00])
         );
         for arm in [
             PETITION_PARTY_CREATION,
@@ -1002,7 +1047,8 @@ mod test {
             "resurrection has both its text (L2100-L2102) and a [V] encoding"
         );
         assert!(opens_a_box(PETITION_GUILD));
-        for arm in [PETITION_UNION, PETITION_ACADEMY, 0x7F] {
+        assert!(opens_a_box(PETITION_UNION));
+        for arm in [PETITION_ACADEMY, 0x7F] {
             assert!(!opens_a_box(arm), "arm {arm} must not open a box yet");
             assert!(!unhosted_arm_label(arm).is_empty());
         }

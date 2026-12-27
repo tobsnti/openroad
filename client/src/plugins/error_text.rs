@@ -810,6 +810,50 @@ const GUILD: &[ErrorRow] = &[
         fallback: "The title has no entry.",
     },
     ErrorRow {
+        code: 0x4C24,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_TARGET_PERMISSION_DENIED",
+        fallback: "The other player is not authorized.",
+    },
+    ErrorRow {
+        code: 0x4C25,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILDERR_CANT_FIND_TARGET_GUILD",
+        fallback: "The selected guild doesn't exist.",
+    },
+    ErrorRow {
+        code: 0x4C26,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_CANT_ALLY_TO_OWN_GUILD",
+        fallback: "Cannot form an alliance with your own guild.",
+    },
+    ErrorRow {
+        code: 0x4C28,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_TARGET_GUILD_HAS_ALLIANCE_ALREADY",
+        fallback:
+            "Cannot propose an alliance because the selected player belongs to your alliance.",
+    },
+    ErrorRow {
+        code: 0x4C29,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_ALLIANCE_FULL",
+        fallback: "You have already reached the max amount of guilds that can form an alliance.",
+    },
+    ErrorRow {
+        code: 0x4C2A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_TOO_LOW_CREATOR_ALLIANCE",
+        fallback: "Your guild level is below the minimum level required to create an alliance.",
+    },
+    ErrorRow {
+        code: 0x4C2B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_TOO_LOW_JOINER_ALLIANCE",
+        fallback:
+            "Level of invited guild is below the required level to participate in the alliance.",
+    },
+    ErrorRow {
         code: 0x4C31,
         shown: Shown::Line,
         key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_GOLD_DEFICIT",

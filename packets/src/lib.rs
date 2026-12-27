@@ -589,10 +589,9 @@ packets! {
     0x7104 => GuildPermissionUpdateRequest { c2s, rate: Rare },
     0x7258 => GuildDonateRequest { c2s, rate: Rare },
 
-    // Guild union / alliance (see agent/guild_union.rs, docs/net-guild-union.md).
-    // The acks are the same body form as the guild cluster above. 0x3102
-    // (union roster push) stays unwired: its record was never decoded and the
-    // one published reading of it is a handler-VA misattribution.
+    // Guild unions (see agent/guild_union.rs). The acks are the same body form as
+    // the guild cluster above.
+    0x3102 => UnionData { s2c },
     0x70FB => UnionInviteRequest { c2s, rate: Rare },
     0x70FC => UnionLeaveRequest { c2s, rate: Rare },
     0x70FD => UnionExpelRequest { c2s, rate: Rare },

@@ -6,12 +6,13 @@ use packets::agent::guild::{
     EntityGuildRemove, GuildData, GuildMember, GuildPermissions, GuildUpdate, GUILD_CLASS_MASTER,
     GUILD_CLASS_MEMBER,
 };
+use packets::agent::guild_union::{UnionGuildChange, UnionLoss};
 use packets::Packet;
 
 use super::codes::MEMBER_FULL;
 use super::level::Level;
-use super::penalty;
 use super::storage::Holder;
+use super::{penalty, union};
 use crate::persist::tables::Known;
 use crate::persist::Kept;
 use crate::registrar::Registrar;
@@ -24,6 +25,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0002_notice.sql"),
         include_str!("migrations/0003_points.sql"),
         include_str!("migrations/0004_storage.sql"),
+        include_str!("migrations/0005_union.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
 }
@@ -50,6 +52,9 @@ pub(super) struct Guild {
     pub storage: Storage,
     /// Who has the storage open. Not stored.
     pub open_to: Option<Holder>,
+    /// The number of the union's master guild, which has its own number here
+    /// ([`union`]).
+    pub union: Option<u32>,
 }
 
 /// [`GuildMember::fortress_position`] of the master.
@@ -117,6 +122,7 @@ pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
         members: vec![master],
         storage: Storage::default(),
         open_to: None,
+        union: None,
     };
     guilds.open.insert(number, guild);
     number
@@ -133,6 +139,7 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
     tell(world, number, joined);
     world.state_mut::<Guilds>().of.insert(id, number);
     guild_mut(world, number).members.push(member);
+    tell_count(world, number);
 }
 
 /// The member at `place` of the guild `number` goes, for `reason`
@@ -145,11 +152,19 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, reason: u8) {
     let member = guild_mut(world, number).members.remove(place);
     let_go(world, &member, left);
     penalty::impose(world, member_id);
+    tell_count(world, number);
 }
 
-/// The guild `number` is no more, and all its members hear it
-/// [F OpenVSRO, 3fd41c714].
+/// The union of the guild `number` hears how many members it has now.
+fn tell_count(world: &mut World, number: u32) {
+    let count = guild(world, number).members.len() as u8;
+    union::tell_others(world, UnionGuildChange::member_count(number, count));
+}
+
+/// The guild `number` is no more, and all its members hear it, after it has left
+/// its union [F OpenVSRO, 3fd41c714].
 pub(super) fn disband(world: &mut World, number: u32) {
+    union::part(world, number, UnionLoss::Left { guild_id: number });
     tell(world, number, GuildUpdate::Disbanded);
     let guild = world.state_mut::<Guilds>().open.remove(number);
     for member in guild.expect("the guild is open").members {

@@ -10,13 +10,14 @@ mod points;
 mod presence;
 mod storage;
 mod stored;
+mod union;
 
 use bytes::Bytes;
 use packets::agent::guild::{
     GuildCreateRequest, GuildDisbandRequest, GuildKickRequest, GuildMember, GUILD_CLASS_MEMBER,
 };
 use packets::agent::ingame::GuildInviteRequest;
-use packets::agent::prelude::SelectEntityRequest;
+use packets::agent::prelude::{ChatRequest, SelectEntityRequest};
 
 use crate::features::guild::roster;
 use crate::features::testing::{self, character, npc_row, on_store, send, shard};
@@ -85,10 +86,15 @@ fn guild() -> (World, [(SessionId, u32); 3], u32) {
     let (mut world, cast, npc) = town();
     select(&mut world, cast[0].0, npc);
     found(&mut world, cast[0].0, npc, "OpenRoad");
-    for (session, _) in cast {
-        world.take_frames(session);
-    }
+    drop_frames(&mut world, &cast);
     (world, cast, npc)
+}
+
+/// What the clients were sent so far is dropped.
+fn drop_frames(world: &mut World, cast: &[(SessionId, u32)]) {
+    for (session, _) in cast {
+        world.take_frames(*session);
+    }
 }
 
 /// 0x70F3 from `session`: ask `target` into the guild.
@@ -107,14 +113,31 @@ fn expel(world: &mut World, session: SessionId, name: &str) {
     send(world, session, GuildKickRequest { member_name });
 }
 
+/// 0x7025 from `session`: `message` to the channel `chat_type`, the client's third
+/// line.
+fn say(world: &mut World, session: SessionId, chat_type: u8, message: &str) {
+    let line = ChatRequest {
+        chat_type,
+        chat_index: 3,
+        receiver: None,
+        message: message.to_owned(),
+    };
+    send(world, session, line);
+}
+
+/// The chat frames `session` was sent.
+fn chat(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    let mut frames = testing::frames(world, session);
+    frames.retain(|(opcode, _)| [0xB025, 0x3026].contains(opcode));
+    frames
+}
+
 /// [`guild`] with Kiro as the second member.
 fn two() -> (World, [(SessionId, u32); 3], u32) {
     let (mut world, cast, npc) = guild();
     invite(&mut world, cast[0].0, cast[1].1);
     answer(&mut world, cast[1].0, &[1, 1]);
-    for (session, _) in cast {
-        world.take_frames(session);
-    }
+    drop_frames(&mut world, &cast);
     (world, cast, npc)
 }
 
@@ -142,8 +165,9 @@ fn restart(mut world: World) -> World {
 fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [
-        0x304E, 0x3080, 0x30FF, 0x3100, 0x3101, 0x34B3, 0x34B4, 0x38F5, 0xB0F0, 0xB0F1, 0xB0F2,
-        0xB0F3, 0xB0F4, 0xB0F8, 0xB0F9, 0xB0FA, 0xB103, 0xB104, 0xB258,
+        0x304E, 0x3080, 0x30FF, 0x3100, 0x3101, 0x3102, 0x34B3, 0x34B4, 0x38F5, 0xB0F0, 0xB0F1,
+        0xB0F2, 0xB0F3, 0xB0F4, 0xB0F8, 0xB0F9, 0xB0FA, 0xB0FB, 0xB0FC, 0xB0FD, 0xB103, 0xB104,
+        0xB258,
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames

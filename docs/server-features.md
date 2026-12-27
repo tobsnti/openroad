@@ -569,9 +569,9 @@ r.item_use((3, 3, 1, 1), may, used);
 
 ## Asking another player
 
-Every invitation goes through one popup, 0x3080, to a party, a trade or a guild. Its answer
-names neither the asker nor the kind, so `server/src/question.rs` keeps the open questions,
-and a feature asks with
+Every invitation goes through one popup, 0x3080, to a party, a trade, a guild or a union. Its
+answer names neither the asker nor the kind, so `server/src/question.rs` keeps the open
+questions, and a feature asks with
 
 ```rust
 question::ask(world, target, petition, ended)
@@ -588,15 +588,15 @@ question::ask(world, target, petition, ended)
 - Until the end the asker is told nothing. Asker and target may both be gone by then:
   `world.session_of` is `None` for one that logged out or teleported.
 - `question::busy_with(world, uid)` lists what keeps a character busy: the question it is
-  asked, and a founding or a trade it asks for. Who asks into its own party or guild stays
-  free.
+  asked, and a founding or a trade it asks for. Who asks into its own party, guild or union
+  stays free.
 - `question::withdraw(world, target)` takes a question back. `ended` is not called then.
 - `question::within_reach(world, uid, target)` is what a party and a guild check alike before
   they ask: the asker's client was shown the target, it is a player in the game, and it is near.
 
 ## A chat channel
 
-A line of the chat (0x7025) goes into a channel: the local one, a party's, a guild's.
+A line of the chat (0x7025) goes into a channel: the local one, a party's, a guild's, a union's.
 `server/src/features/chat/` handles the request for all of them, and the feature that has
 the channel says who hears it. `server/src/features/party/roster.rs`:
 

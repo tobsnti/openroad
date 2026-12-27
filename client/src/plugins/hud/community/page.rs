@@ -16,10 +16,12 @@ use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition};
 use bevy::ui_widgets::Button;
 
-use crate::assets::resinfo::interface_text::font_index_px;
+use crate::assets::resinfo::interface_text::{font_index_px, Element};
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles};
+use crate::plugins::hud::layout::{art_of, spawn_controls, Art, LayoutEntities};
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// `GDR_FRIEND_FRAME:CIFFrame` (`:83`, Rect `6,6,440,308`) — the `frameg01_wnd_`
@@ -31,6 +33,8 @@ const FRAME_DIR: &str = "media://interface/frame/frameg01_wnd_";
 /// `GDR_FRIEND_BLACKSQUARE:CIFStretchWnd` (`:44`, Rect `14,18,333,282`) — the
 /// list plate: flat black with a 4 px `com_blacksquare_` trim.
 const LIST_PLATE_RECT: (f32, f32, f32, f32) = (14.0, 18.0, 333.0, 282.0);
+/// The art of such a plate in the trees.
+const PLATE_ART: &str = "com_blacksquare_";
 
 /// `GDR_FRIEND_BG_01:CIFNormalTile` (`:64`, Rect `328,22,102,276`) — the
 /// command column's tiled fill, `com_bg_tile_b.ddj`.
@@ -74,6 +78,17 @@ pub(super) fn scroll_by_wheel(
 
 /// The race mark both slot prototypes name, **16x16**.
 pub(super) const RACE_MARK_DDJ: &str = "media://interface/ifcommon/com_kindred_china16.ddj";
+const EUROPE_MARK_DDJ: &str = "media://interface/ifcommon/com_kindred_europe16.ddj";
+
+/// The mark of a character's race, by its row in the reference data
+/// [F OpenVSRO, e404152d5].
+pub(super) fn race_mark(tables: &Tables, model: u32) -> &'static str {
+    let row = tables.character_data.get(&(model as i32));
+    match row.is_some_and(|row| row.code_name().starts_with("CHAR_EU")) {
+        true => EUROPE_MARK_DDJ,
+        false => RACE_MARK_DDJ,
+    }
+}
 
 /// A row's plate: three `com_bar01_` pieces, 4 px caps. The selected row swaps
 /// to `com_bar01select_`, which is how the original marks the selection.
@@ -271,6 +286,58 @@ pub(super) fn bar(rect: (f32, f32, f32, f32)) -> [((f32, f32, f32, f32), &'stati
         ((x + cap, y, w - 2.0 * cap, h), "mid"),
         ((x + w - cap, y, cap, h), "right"),
     ]
+}
+
+/// The font of the pages of the guild and of its union, for [`spawn_tree`], which scales
+/// it. Their trees ask for 12 as the others do, but our font is wider than the original's
+/// and their captions would not fit.
+pub(super) fn small_font(fonts: &FontAssets) -> TextFont {
+    TextFont {
+        font: fonts.two.clone().into(),
+        font_size: FontSize::Px(7.5),
+        ..default()
+    }
+}
+
+/// [`spawn_controls`], with every plate of the tree black: its art is the trim alone.
+pub(super) fn spawn_tree<'a>(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    ui_strings: &ClientUiStrings,
+    font: &TextFont,
+    controls: impl IntoIterator<Item = &'a Element>,
+    parent: Entity,
+    s: f32,
+) -> LayoutEntities {
+    let controls: Vec<_> = controls.into_iter().collect();
+    let all = controls.iter().copied();
+    let parts = spawn_controls(commands, asset_server, ui_strings, font, all, parent, s);
+    for control in controls {
+        if matches!(art_of(control), Art::Frame { prefix } if prefix.ends_with(PLATE_ART)) {
+            let plate = parts.by_name[&control.name];
+            commands.entity(plate).insert(BackgroundColor(Color::BLACK));
+        }
+    }
+    parts
+}
+
+/// Row number `row` of a list that is `width` wide; `picked` lights its plate.
+pub(super) fn spawn_row<'a>(
+    commands: &'a mut Commands,
+    asset_server: &AssetServer,
+    (list, width): (Entity, f32),
+    row: usize,
+    picked: bool,
+    s: f32,
+) -> EntityCommands<'a> {
+    let place = (0.0, row as f32 * ROW_PITCH, width, ROW_HEIGHT);
+    let mut plate = commands.spawn((abs_node(place, s), Pickable::default(), ChildOf(list)));
+    plate.with_children(|plate| {
+        for (rect, piece) in bar((0.0, 0.0, width, ROW_HEIGHT)) {
+            plate.spawn(image(asset_server, rect, s, bar_art(piece, picked)));
+        }
+    });
+    plate
 }
 
 /// The art of one piece of a row's plate.
