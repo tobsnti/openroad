@@ -249,15 +249,23 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
     }
 }
 
-/// Each state of `uid` ends as much sooner as so many points of its strength last as a
-/// pill has against it in `points`, its `Param1..5` [F OpenVSRO, e404152d5].
-pub(super) fn cure(world: &mut World, uid: u32, points: [u32; 5]) {
+/// The states of `uid`, at most so many of them as `most`, end as much sooner as so many
+/// points of their strength last as there are against each in `points`, in the order of
+/// the `Param1..5` of a pill. Chance says which, if it has more [F OpenVSRO, e404152d5].
+pub(super) fn cure(world: &mut World, uid: u32, points: [u32; 5], most: usize) {
     let now = world.steps();
+    let running = world.state::<Ailments>().of.get(&uid);
+    let mut cured: Vec<usize> = (0..running.map_or(0, |s| s.running.len())).collect();
+    if cured.len() > most {
+        world.chance().shuffle(&mut cured);
+        cured.truncate(most);
+    }
     let Ailments { of, still, .. } = world.state_mut();
     let Some(sufferer) = of.get_mut(&uid) else {
         return;
     };
-    for r in &mut sufferer.running {
+    for n in cured {
+        let r = &mut sufferer.running[n];
         let sooner = steps(points[r.kind.pill] * r.kind.point_ms);
         r.ends = r.ends.saturating_sub(sooner).max(now);
         if matches!(r.kind.effect, Effect::Freezes) {

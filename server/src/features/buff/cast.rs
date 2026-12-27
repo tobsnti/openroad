@@ -202,7 +202,7 @@ pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32
 /// the buffs cast here only FRENZYA_DAMAGE has both a casting time, 500 ms, and
 /// one that gives way.
 ///
-/// Whom it was on, for what else it does to them ([`Buff::revives`]).
+/// Whom it was on, for what else it does to them ([`Buff::revives`], [`Buff::cures`]).
 pub(crate) fn finish(
     world: &mut World,
     uid: u32,

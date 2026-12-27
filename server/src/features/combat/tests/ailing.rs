@@ -12,8 +12,9 @@ use super::super::ailment::{bring, still};
 use super::ailment::{FIRE, FROST, FROSTBITE, OUT, SHOCK};
 use super::foes::{crowd, heard, hp, BLUE, OF_17, RED};
 use super::kill::levels;
+use super::skill::cast as cast_on;
 use crate::features::movement::api::mount;
-use crate::features::testing::fight::{attack, cast, learn, over};
+use crate::features::testing::fight::{attack, cast, learn, learn_aid, over};
 use crate::features::testing::{
     horse_row, of, opcodes, record, row, send, steps, teleport, wire, HORSE, REGION,
 };
@@ -22,9 +23,16 @@ use crate::values;
 use crate::world::{SessionId, World};
 
 /// Red and Blue, foes 5 units apart who can use the imbue `line`, which is the skill: the
-/// world, their sessions and uids, and the skill. Blue has two of a pill with 36 points
-/// against a frost and a fire and 1 against else; ITEM_ETC_CURE_ALL_01 has 36 against all.
+/// world, their sessions and uids, and the skill.
 fn foes(line: &str) -> (World, [(SessionId, u32); 2], u32) {
+    let (world, cast, imbue) = camps(line, &[RED, BLUE]);
+    (world, [cast[0], cast[1]], imbue)
+}
+
+/// Who fights in `capes`, as [`foes`], and knows the [`CURES`]. The second has two of a
+/// pill with 36 points against a frost and a fire and 1 against else;
+/// ITEM_ETC_CURE_ALL_01 has 36 against all.
+fn camps(line: &str, capes: &[u8]) -> (World, Vec<(SessionId, u32)>, u32) {
     let mut refdata = levels();
     refdata.add_levels(OF_17).unwrap();
     refdata.add_characters(&horse_row()).unwrap();
@@ -34,11 +42,19 @@ fn foes(line: &str) -> (World, [(SessionId, u32); 2], u32) {
     let pill = row(161, &[&named[..], &kind, &points].concat());
     refdata.add_items(&pill).unwrap();
     let imbue = learn(&mut refdata, line)[0];
-    let (mut world, cast) = crowd(refdata, &[imbue], &[RED, BLUE]);
-    let blue = &mut world.player_mut(cast[1].1).unwrap().character;
-    blue.bag.push(Item::new(13, 55, 2));
-    (world, [cast[0], cast[1]], imbue)
+    let [one, both] = CURES.map(|line| learn_aid(&mut refdata, line, true));
+    let (mut world, cast) = crowd(refdata, &[imbue, one, both], capes);
+    let second = &mut world.player_mut(cast[1].1).unwrap().character;
+    second.bag.push(Item::new(13, 55, 2));
+    (world, cast, imbue)
 }
+
+/// SKILL_CH_WATER_CURE_A_01, which takes 36 points off of up to two states, and the same
+/// for one.
+const CURES: [&str; 2] = [
+    "146 294 1 2 0 1000 2100 0 29 curt 63 36 curl 25145280 100 1 rcur 2",
+    "147 294 1 2 0 1000 2100 0 29 curt 63 36 curl 25145280 100 1 rcur 1",
+];
 
 /// Blue's use of a pill.
 const PILL: ItemUseRequest = ItemUseRequest::Simple {
@@ -226,6 +242,28 @@ fn a_pill_ends_states_sooner() {
     assert!(still(&world, b));
     world.step();
     assert!(!still(&world, b));
+}
+
+/// Blue's friend cures Blue, which takes its points off of as many states as it says;
+/// which, chance decides [F OpenVSRO, e404152d5].
+#[test]
+fn a_cure_ends_as_many_states_as_it_says() {
+    for (cure, left) in [(146, 0), (147, 1)] {
+        let hurts = FIRE.replace("bu 30", "es 30 100 0 bu 30");
+        let (mut world, cast, hurts) = camps(&hurts, &[RED, BLUE, BLUE]);
+        let [(_, a), (blue, b), (friend, _)] = cast[..] else {
+            panic!("three characters")
+        };
+        bring(&mut world, a, b, hurts, 1);
+        send(&mut world, friend, cast_on(cure, b));
+        let boards = over(&mut world, blue, 9).into_iter();
+        let boards = boards.filter_map(|(_, packet)| match packet {
+            Packet::StateBoard(board) => Some(board.slots.len()),
+            _ => None,
+        });
+        let boards: Vec<usize> = boards.collect();
+        assert_eq!((boards[0], boards.last()), (2, Some(&left)));
+    }
 }
 
 /// Who rides gets no state, and neither does what it rides [F OpenVSRO, e404152d5].

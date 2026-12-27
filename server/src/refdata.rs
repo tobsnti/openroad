@@ -245,6 +245,15 @@ pub struct Heal {
     pub minded: bool,
 }
 
+/// What a skill takes off of the states of whom it is on [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cure {
+    /// The points of its strength that each loses (`'curt'`).
+    pub points: u32,
+    /// How many of them lose any (`'rcur'`).
+    pub most: usize,
+}
+
 /// Where the others stand that an attack hits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
@@ -313,6 +322,7 @@ pub struct Buff {
     pub draws: Option<u32>,
     pub heal: Option<Heal>,
     pub revives: Option<Revival>,
+    pub cures: Option<Cure>,
     /// Whether no other of its group takes its place (`'cbuf'`).
     pub kept: bool,
     /// Basic_GroupID and Basic_Level (columns 2 and 7).
@@ -834,9 +844,9 @@ impl RefData {
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
     /// or links (496 rows of a character: 121 ask for a target, 31 go to the party around
     /// the caster and 20 lie on the ground), [`Music`] (61 auras), or one that heals over its
-    /// time (41: 31 and 10, and 12 auras). It is 0 for a heal that works once
-    /// [F OpenVSRO, e404152d5] (181: 84 and 49). Those with `'getv'` (251) would do more, last
-    /// longer or cost less MP by passive skills, which is not built.
+    /// time (41: 31 and 10, and 12 auras). It is 0 for what works once, a heal (181: 84 and
+    /// 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Those with `'getv'` (263) would
+    /// do more, last longer or cost less MP by passive skills, which is not built.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
@@ -845,6 +855,7 @@ impl RefData {
         let read = |key| match key {
             "dura" | "cbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
+            "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
             "onff" | "scls" | "reqc" | "skc" | "ovl2" => true,
             _ => Boosts::reads(key),
@@ -872,10 +883,19 @@ impl RefData {
             }),
             _ => None,
         };
+        // With the states that `'curl'` ends, which the server does not have.
+        let cures = match (row.param("curt"), row.param("curl")) {
+            (Some(&[63, points, ..]), _) => Some(Cure {
+                points: whole(points)?,
+                most: usize::try_from(row.param_after("rcur")?).ok()?,
+            }),
+            (None, None) => None,
+            _ => return None,
+        };
         let dura_ms = match row.column_68() {
             3 if upkeep.is_some() => None,
             3 => Some(row.duration_ms()?),
-            0 if heals => None,
+            0 if heals || cures.is_some() => None,
             _ => return None,
         };
         let music = match (row.param_after("scls"), row.param_after("reqc")) {
@@ -956,6 +976,7 @@ impl RefData {
             draws: row.param_after("lkag").and_then(whole),
             heal,
             revives,
+            cures,
             kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),
             level: row.basic_level(),

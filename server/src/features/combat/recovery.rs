@@ -199,7 +199,7 @@ fn take_pill(world: &mut World, uid: u32, ref_id: u32) {
     let next = world.steps() + reuse_steps(false, false);
     let drunk = world.state_mut::<Potions>().0.entry(uid).or_default();
     drunk.reuse_at[PILL] = next;
-    ailment::cure(world, uid, points);
+    ailment::cure(world, uid, points, points.len());
 }
 
 /// The potions at work on `uid` stop.
