@@ -207,7 +207,8 @@ r.persist::<Guilds>("guild", &[include_str!("migrations/0001_guilds.sql")]);
 - The state says how it is read when the server starts (`Persist::load`) and which rows stand
   for what the running action touched, before and now (`Persist::changed`). `Kept<Guild>`, records
   by their numbers, does the second: its `get_mut`, `insert` and `remove` note what they touch,
-  and `Record::add_rows` names the rows of one guild, those of its members included.
+  and `Record::add_rows` names the rows of one guild, those of its members included. What is
+  kept of an item goes by its serial number: `Kept<Pet, u64>`.
 - That is all. The rows go into the change set of the action, next to those of the characters. So
   a guild is founded exactly if its founder paid for it.
 - The tables, their rows and `Persist` stand in the module's `tables.rs`. It is the only file of a
@@ -276,10 +277,13 @@ A character need not be in the game to be found by its name: `World::character_n
 `id` until it is erased. The lobby goes by it, so that no name is given twice
 (`server/src/features/lobby/creation.rs`).
 
-## When a monster is hurt or killed, or a character dies
+## When a monster comes up, is hurt or killed, or a character dies
 
 A module that has something to do then registers a function.
 
+- `on_appear`: it gets the unique id of the monster. Whoever sees it was shown it. Who brings one up
+  calls `world.appeared(uid)`. That is how everyone hears of a unique monster
+  (`server/src/features/monster/unique.rs`).
 - `on_kill`: it gets the unique ids of the character whose hit killed it and of the monster.
   The monster is still in the world, and its `hurt_by` says who took how much of its HP. That
   is how EXP is given (`server/src/features/progress/kill.rs`), how the monster drops its loot
@@ -336,6 +340,17 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
 - Each module fills in fields of its own; no order is promised between them.
 - It is called for whoever comes near later. A client that sees the character already hears
   of a change from the module's own packets.
+
+An item has such a record too, wherever a client is shown it: in the bag, the storage, an
+exchange, a stall or the hand of who picks it up. `server/src/held.rs` writes what the store
+keeps of every item. A module that keeps more of one, such as the companion behind a summoner,
+fills that in:
+
+```rust
+r.item_look(look); // fn(&World, &Item, &mut InventoryItem)
+```
+
+- The item's `serial` tells it from every other one, also when it changes hands.
 
 ## What a character's own client is told of it
 
@@ -435,6 +450,22 @@ where its rider is.
 - A monster's blow at a rider hits the mount (`server/src/features/combat/blow.rs`). A mount
   without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
 
+## What runs beside a character
+
+`server/src/companion.rs` keeps what belongs to a character and gets about on its own legs, such
+as a pet: the original's COS that nobody rides. It has a unique id, a place and a way, and
+clients see it as they see a monster.
+
+- `world.add_companion(Companion { .. })` puts one into the world, and `remove_companion` takes
+  it out. Whoever sees the place is told.
+- `world.send_companion(uid, goal, speed)` lets it run to a place, or up to the first wall on
+  the way. `bring_companion` puts it somewhere at once.
+- Who calls it, where it goes and what it does is up to a feature, for the pets
+  `server/src/features/cos/`. What outlasts it, such as its name, is that feature's as well.
+- `Companion::summoner` is the serial number of the item that called it. As long as it is out,
+  its owner cannot part with that item. So whoever takes an item from a character for good asks
+  `world.is_out(&item)` first, as the exchange, the stall, the storage and the NPC do that buys.
+
 ## The ground and its walls
 
 `world.refdata().ground` is the land with its walls and the objects on it
@@ -482,6 +513,9 @@ r.item_use((3, 3, 1, 1), may, used);
 - `may` says whether the character can use it now. Otherwise its client is told the code, and
   the item stays.
 - `used` is called after the answers, when the character has one less.
+- An item that is not used up is registered with `r.item_stays` instead. Both functions get
+  the `Item` then, with its slot and its serial number: what calls a companion stands for that
+  one companion.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 
@@ -529,8 +563,47 @@ r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<Sess
   such as 0x200A without a party.
 - The line itself is the chat's: it cuts what is longer than 128 characters.
 
-The local channel and the whisper are the chat's own. Who says too much in the local
-channel is not heard there for 10 s (`server/src/features/chat/flood.rs`).
+The local channel, the whisper and the notice are the chat's own. Who says too much in the
+local channel is not heard there for 10 s (`server/src/features/chat/flood.rs`), unless it is
+a game master. What a game master says there goes out as type 3, and only a game master may
+give a notice (type 7), which everyone in the game hears.
+
+## Game masters
+
+An account has a level: 0 is a player's, 1 to 6 are a game master's. It lies in the table
+`gm_levels`, and whoever has to know it asks `world.gm_level(account)`. The admin command
+`gm <uid> <level>` gives one to the account of a character in the game. It counts at once; the
+client learns of it (0x3013) when the character enters a world the next time.
+
+`server/src/features/gm/` carries out the commands (0x7010). `level.rs` says how high the level
+has to be for each `[F OpenVSRO, e404152d5]`. Every command is answered (0xB010), and each leaves
+a line in the log, a refused one too: `gm: account 1 (level 2) as 17: GoTown: 1 0x0002`.
+
+| Command | Level | What it does |
+|---|---|---|
+| 1 FindUser | 2 | tells the region and the place of a character |
+| 2 GoTown | 1 | takes the game master to its return point |
+| 3 ToTown | 2 | takes a character to its own return point |
+| 4 WorldStatus | 2 | counts the characters, the monsters and NPCs, and the items on the ground |
+| 5 Stat | 2 | tells the level, STR, INT, HP and MP of a character |
+| 6 LoadMonster | 2 | calls up to 250 monsters to the game master, of the rarity asked for |
+| 7 MakeItem | 5 | lays an item at its feet: equipment up to +12, of anything else at most a stack |
+| 8 MoveToUser | 1 | takes the game master to a character |
+| 12 Zoe | 5 | calls monsters and kills them, with their loot and EXP |
+| 13 Ban | 2 | ends the connection of a character; its account may come back at once |
+| 14 Invisible | 1 | makes the game master invisible, or visible again |
+| 15 Invincible | 1 | makes the game master invincible, or vulnerable again |
+| 16 PosTo | 1 | takes the game master to a place in a region of `refregion.txt` |
+| 17 RecallUser | 2 | takes a character to the game master or to a place |
+| 20 MobKill | 2 | kills a monster, for the game master or for nobody |
+
+- An account whose level is too low is told 0x1403, and so is every account for a number that is
+  no command. For a command that this server does not carry out it is 5.
+- A game master comes into every world invisible. Invisible and invincible are states of the body
+  (`world.body_state`), as berserk is: no monster attacks who is in one. The clients are shown an
+  invisible character as ever, and theirs is not to draw it.
+- A command is a function that returns an `Outcome`, with its line in `carry_out`: what it found
+  out and who leaves for another place, or the code of the refusal (`gm_error`).
 
 ## Tests
 

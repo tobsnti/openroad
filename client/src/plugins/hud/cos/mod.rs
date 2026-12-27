@@ -1,6 +1,7 @@
 pub mod info;
 pub mod inventory;
 pub mod model;
+pub mod name;
 pub mod setup;
 pub mod state;
 pub mod ui;
@@ -44,6 +45,7 @@ impl Plugin for CosPlugin {
                     // 0xB034 pick-pet bag ops -> the COS bag + the inventory
                     state::apply_cos_bag_ops,
                     info::apply_cos_info,
+                    name::enable_name_button,
                     // ifcosinventory.txt page: the pick pet's bag grid
                     inventory::refresh_cos_inventory,
                     // ifcossetup.txt page: 0x30C8/0xB420 -> the flag controls

@@ -285,8 +285,8 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7010` | GmCommand | C→S | wired | `{u16 sub_id, …typed args}`; sub-ids from the original's own command registry — `0x06` LoadMonster, `0x07` MakeItem, `0x0C` Zoe, `0x0E`/`0x0F` the toggles. **MakeItem was wrongly `0x06` (= LoadMonster) until 2026-08-18.** Note `/zoe` and `/zoe2` share `0x0C`: Zoe2 is a client-side batching wrapper, not a separate sub-command.  |
-| `0xB010` | GmResponse | S→C | wired | `{u8 result, u16 gm_command_id, …}` — the u16 echoes the request's sub-command on **both** the ok and fail arms, which is what makes it a probe; any other `result` ends after its byte |
+| `0x7010` | GmCommand | C→S | wired | `{u16 sub_id, …typed args}`; sub-ids from the original's own command registry — `0x06` LoadMonster, `0x07` MakeItem, `0x0C` Zoe, `0x0E`/`0x0F` the toggles; `0x01` to `0x05`, `0x08`, `0x0D`, `0x10`, `0x11` and `0x14` are typed too, any other keeps its bytes. What our server does with each: `docs/server-features.md`. **MakeItem was wrongly `0x06` (= LoadMonster) until 2026-08-18.** Note `/zoe` and `/zoe2` share `0x0C`: Zoe2 is a client-side batching wrapper, not a separate sub-command.  |
+| `0xB010` | GmResponse | S→C | wired | `{u8 result, u16 gm_command_id, …}` — on ok the u16 echoes the request's sub-command; on fail it is a code (5 no such command, 0x1402 to 0x1406) or, for some commands (0x06, 0x0C, 0x20), the sub-command here too `[F OpenVSRO, e404152d5]`; any other `result` ends after its byte |
 
 ## Logout
 
@@ -302,8 +302,8 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7025` | ChatRequest | C→S | wired | channel and a running index; a whisper (type 2) names its receiver before the text |
-| `0xB025` | ChatResponse | S→C | wired | the refusals [F OpenVSRO, e404152d5]: 3 no character of that very name is in the game, `0x2007` an empty whisper, 5 no stall, `0x200A` no party, `0x200B` no guild, `0x200D` silenced (`0x302D`) |
+| `0x7025` | ChatRequest | C→S | wired | channel and a running index; a whisper (type 2) names its receiver before the text. Types 1 and 3 are the same request: the account says which of them the answer and the line are, 3 for a game master's [F OpenVSRO, e404152d5] [V capture, peer vSRO: 3 of 3] |
+| `0xB025` | ChatResponse | S→C | wired | the refusals [F OpenVSRO, e404152d5]: 3 no character of that very name is in the game, `0x2007` an empty whisper, `0x2008` a notice (type 7) of who is no game master, 5 no stall, `0x200A` no party, `0x200B` no guild, `0x200D` silenced (`0x302D`) |
 | `0x3026` | ChatUpdate | S→C | wired |  |
 | `0x302D` | ChatRestriction | S→C | wired | `{10}` in place of the `0xB025` for the fourth line within 4 s or the sixth within 10 s in the local channel; nothing more is heard there for these 10 s [F OpenVSRO, e404152d5]. In no capture |
 | `0x730D` | WhisperBlockRequest | C→S | wired | `1` and a name to hear no more whispers from that character, `2` to hear them again. The original client's `{1, "Testmate"}` is captured (2026-09-29) |
@@ -319,7 +319,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes: the last one is the item's enhancement (+N), and the original reads it only when `ref_id` is TypeID 3.1.x. 24 captured frames carry 0, 1, 2, 3 and 5; 13 of them could be checked against an inventory or spawn record, and all 13 agree `[V capture, peer vSRO]` |
 | `0x3039` | EntityUnequip | S→C | wired |  |
 | `0x3052` | InventoryItemDurabilityUpdate | S→C | wired | `{u8 slot, u32 left}`, to the owner alone: between the hits that cost a point (`0xB070`, `0xB071`) and the HP they leave (`0x3057`), and for each item an NPC repairs, before the `0x304E`. A worn item that breaks or is whole again comes with a `0x303D` before it `[V capture, peer vSRO]` |
-| `0x3040` | InventoryItemUpdate | S→C | wired | **byte 1 is a bitmask, not an updateType** — 8 bit-gated blocks, source-verified from ; the shipped struct models 2 of 8 |
+| `0x3040` | InventoryItemUpdate | S→C | wired | **byte 1 is a bitmask, not an updateType** — 8 bit-gated blocks [V]. The server sends `0x40` (what became of the pet of an item) and `0x80` (the seconds it is rented for) |
 | `0x3092` | InventoryCapacityUpdate | S→C | wired | fixed 2 bytes, source-verified from : byte 0 is a **target kind** (1 inventory / 2 storage), not a success flag — there is no failure tail |
 | `0x704C` | ItemUseRequest | C→S | experimental | CLIENT_ITEM_USE; SPEC-derived, capture-pending |
 | `0xB04C` | ItemUseResponse | S→C | wired | the vSRO shape: 18 of 18 successes echo slot and type, refusals are 3 bytes |
@@ -665,9 +665,10 @@ Captures exist for the vehicle half only (`packet_dump/{0x30c8,0x30c9,0xb0cb}.lo
 been captured**, so the growth block, the pick-pet settings word and `0xB0C5` are
 implemented from the binaries alone — CAPTURE_LIST F5/F8/F9.
 
-The server's side is `server/src/features/cos/`. So far that is the horse: it is called with
-a scroll (`0x704C`), ridden (`0x70C5` actions 1 and 4), left (`0x70CB`) and sent away
-(`0x70C6`).
+The server's side is `server/src/features/cos/`. So far that is the horse and the two pets.
+A horse is called with a scroll (`0x704C`), ridden (`0x70C5` actions 1 and 4), left (`0x70CB`)
+and sent away (`0x70C6`). A pet is called with its item (`0x704C`), called back (`0x70C5`
+action 9), named (`0x7117`) and put away (`0x7116`). It does not fight or pick up yet.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
@@ -682,7 +683,7 @@ a scroll (`0x704C`), ridden (`0x70C5` actions 1 and 4), left (`0x70CB`) and sent
 | `0xB116` | PetUnsummonResponse | S→C | wired | success body empty; COS error category `0x0C` |
 | `0xB117` | PetRenameResponse | S→C | wired | success body empty — the new name arrives as `0x30C9` arm 5, so nothing is applied optimistically |
 | `0xB420` | PetSettingsChangeResponse | S→C | experimental | `settings` is present on **both** `settings_type` arms (1 = gold pet, 2 = cash pet), not just type 1 |
-| `0x70C5` | PetActionRequest | C→S | experimental | three builder shapes: `Movement`, `Turn` (`u16` heading), and the 9-byte `Attack`/`ItemPickUp`. Actions 2 and 8 are [V] from the server's own writer; `Follow` (9) is **[S]** from Hyperbot — 0xB0C5 echoes the action byte, which is what will settle it. Unknown codes keep a raw tail |
+| `0x70C5` | PetActionRequest | C→S | experimental | three builder shapes: `Movement`, `Turn` (`u16` heading), and the 9-byte `Attack`/`ItemPickUp`. Actions 2 and 8 are [V] from the server's own writer. `Follow` (9) is what the client sends to call a pet back; like 1 and 4 it gets no `0xB0C5` [F OpenVSRO, e404152d5]. Unknown codes keep a raw tail |
 | `0x70C6` | PetTerminateRequest | C→S | wired | `{u32}`. Dismisses a horse or a transport [F OpenVSRO, e404152d5] |
 | `0x70C7` | PetUnknownRequest | C→S | experimental | `{u32, u8}` from the original builder; purpose [U] |
 | `0x70CB` | PetMountRequest | C→S | wired | `{u8 mount_state, u32 cos_unique_id}` — **byte first**. Previously wired as a `[U]` 4-byte guess, which was wrong in both width and order; `packet_dump/c2s/0x70cb.log` recorded those probes. The vSRO server took their first byte, `6B`, for the state and let the rider off: any state but 1 dismounts |

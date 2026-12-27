@@ -26,8 +26,8 @@ pub(super) fn sharers(world: &World, uid: u32) -> Option<Vec<u32>> {
 }
 
 /// Who is in the party of the character `uid`, whatever it shares
-/// ([`Registrar::companions`](crate::registrar::Registrar::companions)).
-pub(super) fn companions(world: &World, uid: u32) -> Option<Vec<u32>> {
+/// ([`Registrar::comrades`](crate::registrar::Registrar::comrades)).
+pub(super) fn comrades(world: &World, uid: u32) -> Option<Vec<u32>> {
     let (number, _) = party_of(world, uid)?;
     Some(members(world, number))
 }

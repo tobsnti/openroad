@@ -18,15 +18,8 @@
 //! `UIIT_CHATERR_INVALID_COMMAND` — that is the rule that file states for
 //! itself.
 //!
-//! **Not here, and named rather than guessed:** stocking (add / re-price /
-//! remove, `0x70BA` types 2/1/3) and the note/title *edit* buttons. All four
-//! need a text-or-price entry box, and the only candidate in the data is
-//! `MsgBoxStoreMoney` (`docs/re/ui/hud-stall-window.md` §3h), whose binding to
-//! this window is explicitly `[S]` and refuted as a uniqueness argument in
-//! §9-U6/U7. Wiring an invented dialog into the *money* path is the one place
-//! in this window where a guess would cost the player gold. The acks for all
-//! of them are implemented, so a stall stocked from anywhere else still
-//! renders correctly here.
+//! What the owner asks for elsewhere is answered here too: the stock (`stock.rs`),
+//! the title and the greeting (`wording.rs`).
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
@@ -42,6 +35,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::stall::model::{StallRow, StallState, StallTradingState};
 use crate::plugins::hud::stall::net::{report_refusal, rows_to_slots};
 use crate::plugins::hud::stall::ui::STALL_SLOTS;
+use crate::plugins::hud::stall::wording::{StallText, StallWording};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::player::Player;
@@ -51,8 +45,7 @@ use crate::plugins::textdata::{item_name, Tables};
 /// knowing nothing about the stall wire.
 #[derive(Message, Debug, Clone, PartialEq)]
 pub struct OpenStallCommand {
-    /// `None` when the command carried no title — the caller supplies the
-    /// vanilla default.
+    /// Without one the player is asked for it first.
     pub title: Option<String>,
 }
 
@@ -63,13 +56,8 @@ pub struct OpenStallCommand {
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct RequestedStallTitle(pub Option<String>);
 
-/// `UIIT_STT_STALL_DEFAULT_TITLE` is `[%s]'s stall.`
-/// (`docs/re/ui/hud-stall-window.md` §3c) — the `%s` is the owner's name.
-const DEFAULT_TITLE_KEY: &str = "UIIT_STT_STALL_DEFAULT_TITLE";
-const DEFAULT_TITLE_FALLBACK: &str = "[%s]'s stall.";
-
 /// `UIIT_STT_STALL_DEFAULT_OWNERMSG`, the note visitors read when the owner has
-/// not written one; same `%s`.
+/// not written one; `%s` is the owner's name.
 const DEFAULT_NOTE_KEY: &str = "UIIT_STT_STALL_DEFAULT_OWNERMSG";
 const DEFAULT_NOTE_FALLBACK: &str = "Welcome to [%s]'s stall.";
 
@@ -79,29 +67,26 @@ pub fn default_stall_title(template: &str, owner_name: &str) -> String {
     template.replacen("%s", owner_name, 1)
 }
 
-/// `0x70B1` — open a stall under this title.
+/// `0x70B1` — open a stall under this title. Without one, ask for it first; the
+/// answer comes back here (`wording.rs`).
 pub fn on_open_stall_command(
     mut reader: MessageReader<OpenStallCommand>,
     out: NetOut,
-    vitals: Res<PlayerVitals>,
-    tables: Res<Tables>,
     state: Res<StallState>,
     mut requested: ResMut<RequestedStallTitle>,
+    mut wording: ResMut<StallWording>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
-    let ui_strings = &tables.ui_strings;
     for command in reader.read() {
         if state.owner {
             warn!("stall: /Stall while a stall is already open — ignored");
             toasts.write(ShowToast::new(ToastKind::Warning, "Stall: already open"));
             continue;
         }
-        let title = command.title.clone().unwrap_or_else(|| {
-            default_stall_title(
-                ui_strings.get_or(DEFAULT_TITLE_KEY, DEFAULT_TITLE_FALLBACK),
-                &vitals.name,
-            )
-        });
+        let Some(title) = command.title.clone() else {
+            wording.0 = Some(StallText::Opening);
+            continue;
+        };
         info!("stall: opening a stall titled {title:?} (0x70B1)");
         requested.0 = Some(title.clone());
         out.send(StallCreateRequest { title });
@@ -339,7 +324,7 @@ mod test {
     #[test]
     fn the_default_stall_title_fills_the_templates_single_placeholder() {
         assert_eq!(
-            default_stall_title(DEFAULT_TITLE_FALLBACK, "Foo"),
+            default_stall_title("[%s]'s stall.", "Foo"),
             "[Foo]'s stall."
         );
         // a template without the placeholder is used as-is, never appended to

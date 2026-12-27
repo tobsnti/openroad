@@ -18,7 +18,6 @@ impl Plugin for SkillWindowPlugin {
 
         app.init_resource::<model::SkillWindowState>()
             .init_resource::<withdrawal::SkillWithdrawalState>()
-            .init_resource::<model::SlotDrag>()
             .init_resource::<model::SkillTreeRace>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_skill_window)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_skill_window)
@@ -34,7 +33,6 @@ impl Plugin for SkillWindowPlugin {
                     model::sync_quickslots_with_book,
                     ui::apply_skill_window_visibility,
                     practice::sync_practice_box,
-                    ui::cancel_slot_drag,
                     ui::update_skill_tooltip,
                     ui::update_skill_scroll_thumb,
                     // before the refresh, so the frame the layout appears

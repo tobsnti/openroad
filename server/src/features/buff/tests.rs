@@ -718,6 +718,7 @@ fn who_comes_later_is_shown_the_buffs() {
         ActiveBuff {
             ref_skill_id: skill,
             buff_instance_id: instance_of(&frames(&mut world, a)) + 1,
+            holder: None,
         }
     });
     teleport(&mut world, b, 989.0, 1419.0);

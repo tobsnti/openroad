@@ -34,6 +34,7 @@ pub(crate) fn register(r: &mut Registrar) {
     fight::register(r);
     life::register(r);
     recovery::register(r);
+    unique::register(r);
 }
 
 /// How far a monster goes aside when there is a wall in its way.

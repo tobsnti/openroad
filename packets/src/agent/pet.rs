@@ -53,7 +53,7 @@ use std::io::Cursor;
 use crate::Message;
 use bytes::{BufMut, Bytes, BytesMut};
 
-use crate::agent::character_data::{InventoryItem, ItemClassResolver};
+use crate::agent::character_data::{write_item_section, InventoryItem, ItemClassResolver};
 use crate::region::is_dungeon;
 
 use sro_macro::ByteSize;
@@ -166,17 +166,10 @@ pub const PET_UPDATE_RENAMED: u8 = 5;
 pub const PET_UPDATE_UNKNOWN_6: u8 = 6;
 pub const PET_UPDATE_MODEL_CHANGED: u8 = 7;
 
-/// The COS command codes carried by 0x70C5's action byte.
-///
-/// 1 and 8 are the two the original's builders emit
-/// (`docs/re/net/outbound/pet-cos.md` §0x70C5). 2 and 8 are independently
-/// `[V original server]`: the original server branches on both when it writes
-/// the 0xB0C5 error ack. 4 (turn-in-place, a
-/// `u16` heading) comes from builders `009eb470`/`009eb6e0`.
-///
-/// 9 and 11 appear in no binary we have; they are Hyperbot's `CosCommandType`
-/// (`packetEnums.hpp:459-465`) and are therefore [U]. Sending one is a probe —
-/// 0xB0C5 echoes the action byte back, so the server's verdict is legible.
+/// The COS command codes carried by 0x70C5's action byte. The original's client
+/// sends all of them [F OpenVSRO, e404152d5]: 1 and 4 for the mount alone, 2, 8, 9
+/// and 11 for a pet; and 3, a mount's heading while it walks, which is not read
+/// here. An answer (0xB0C5) comes to 2 and 8 only `[V original server]`.
 pub const PET_ACTION_MOVEMENT: u8 = 1;
 pub const PET_ACTION_ATTACK: u8 = 2;
 pub const PET_ACTION_TURN: u8 = 4;
@@ -419,6 +412,47 @@ impl PetData {
             items,
             unk_g,
             unk_h,
+        })
+    }
+}
+
+impl PetData {
+    /// The packet for a COS that has `body`, the other way round from
+    /// [`Self::body`]. An optional part of `body` that is `None` is not written, so
+    /// it has to have those its kind reads. `None` when an item's data does not fit
+    /// its class.
+    pub fn with_body(
+        unique_id: u32,
+        ref_obj_id: u32,
+        body: &CosBody,
+        resolver: &impl ItemClassResolver,
+    ) -> Option<PetData> {
+        let mut tail = BytesMut::new();
+        tail.put_u32_le(body.hp);
+        tail.put_u32_le(body.unk_b);
+        if let Some(growth) = body.growth {
+            growth.serialize_to(&mut tail);
+        }
+        if let Some(settings) = body.unk_f {
+            tail.put_u32_le(settings);
+        }
+        if let Some(name) = body.name.clone() {
+            CosName { name }.serialize_to(&mut tail);
+        }
+        match body.inventory_size {
+            0 => tail.put_u8(0),
+            size => write_item_section(&mut tail, size, &body.items, resolver)?,
+        }
+        if let Some(owner) = body.unk_g {
+            tail.put_u32_le(owner);
+        }
+        if let Some(slot) = body.unk_h {
+            tail.put_u8(slot);
+        }
+        Some(PetData {
+            unique_id,
+            ref_obj_id,
+            tail: tail.freeze(),
         })
     }
 }
@@ -713,8 +747,8 @@ pub struct PetUnsummonRequest {
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PetUnsummonResponse {
     pub result: u8,
-    /// COS error category `0x0C`. The server pushes small ints (3, 4) here, so
-    /// the value space is likely 1-byte-ish despite the `u16` width. [U]
+    /// COS error category `0x0C`: no such pet (3), it is too far away (4), or its
+    /// owner fights (`0x440D`) [F OpenVSRO, 3fd41c714].
     #[sro_packet(when = "result != 1")]
     pub error_code: Option<u16>,
 }
@@ -858,10 +892,8 @@ pub enum PetActionRequest {
         pet_unique_id: u32,
         item_unique_id: u32,
     },
-    /// `action = 9` — resume following the owner. **[U]**: no builder in any
-    /// binary we have, only Hyperbot's `CosCommandType`. Modelled as a bare
-    /// `{uid, action}` because a follow order has nothing else to carry; the
-    /// 0xB0C5 echo is what will confirm or refute it.
+    /// `action = 9`: the pet comes back to its owner. The original's client sends it
+    /// from the pet's command bar, and gets no answer [F OpenVSRO, e404152d5].
     Follow { pet_unique_id: u32 },
     /// Any other action code, or a movement sub-type the original never builds.
     Unknown {
@@ -1193,6 +1225,9 @@ mod tests {
         assert_eq!(body.inventory_size, 0);
         assert_eq!(body.unk_g, Some(0x0002_6c6f)); // the owning player
         assert_eq!(body.unk_h, Some(0x17));
+
+        let written = PetData::with_body(data.unique_id, data.ref_obj_id, &body, &resolver);
+        assert_eq!(written, Some(data));
     }
 
     /// The same bytes read as a vehicle are a *different* record: no growth

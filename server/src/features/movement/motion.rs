@@ -89,7 +89,7 @@ pub(crate) fn motion(world: &World, uid: u32) -> Motion {
 }
 
 /// How the character `uid` goes where it goes: it walks or runs.
-pub(super) fn gait(world: &World, uid: u32) -> Motion {
+pub(crate) fn gait(world: &World, uid: u32) -> Motion {
     match habit(world, uid).walks {
         true => Motion::Walks,
         false => Motion::Runs,

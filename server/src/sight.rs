@@ -18,7 +18,10 @@ use packets::agent::character_data::{EntityMovement, EntityState};
 use packets::agent::entity_spawn::{
     Interaction, PlayerBytes, SingleTail, SpawnKind, SpawnedEntity,
 };
-use packets::agent::ingame::{LIFE_STATE_ALIVE, LIFE_STATE_DEAD};
+use packets::agent::ingame::{
+    BODY_STATE_GM_INVINCIBLE, BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, LIFE_STATE_ALIVE,
+    LIFE_STATE_DEAD,
+};
 use packets::agent::pet::CosKind;
 use packets::agent::prelude::SingleEntitySpawn;
 use packets::agent::spawn_writer::{write_group_spawn, write_single_spawn};
@@ -30,7 +33,7 @@ use crate::mount::Mount;
 use crate::store::Position;
 use crate::walk::{in_region, in_world, Walk};
 use crate::world::{Phase, Player, SessionId, World};
-use crate::{monster, placed};
+use crate::{companion, monster, placed};
 
 /// Brings who sees the character `uid`, and whom it sees, in line with where
 /// everyone is: what came into sight is shown, what left it is taken back,
@@ -114,17 +117,19 @@ pub(crate) fn mount_came(world: &mut World, uid: u32) {
     }
 }
 
-/// Each monster of `crossed` walked from the square beside its id into another:
-/// the clients in the game that now see it are shown it alone ([`alone`]), and
-/// those that no longer see it are told it is gone (0x3016), as the vSRO server
-/// does for a monster that walks into or out of sight.
-pub(crate) fn monsters_crossed(world: &mut World, crossed: Vec<(u32, Square)>) {
+/// Each monster or companion of `crossed` walked from the square beside its id
+/// into another: the clients in the game that now see it are shown it alone
+/// ([`alone`]), and those that no longer see it are told it is gone (0x3016), as
+/// the vSRO server does for a monster that walks into or out of sight.
+pub(crate) fn walkers_crossed(world: &mut World, crossed: Vec<(u32, Square)>) {
     if crossed.is_empty() {
         return;
     }
     let players = in_game(world);
     for (uid, from) in crossed {
-        let Some(to) = world.monster(uid).map(|m| square(m.position)) else {
+        let monster = world.monster(uid).map(|m| m.position);
+        let at = monster.or_else(|| world.companion(uid).map(|c| c.position));
+        let Some(to) = at.map(square) else {
             continue;
         };
         world.move_placed(uid, from, to);
@@ -142,11 +147,21 @@ pub(crate) fn monsters_crossed(world: &mut World, crossed: Vec<(u32, Square)>) {
 /// Monster `uid` came up: the clients in the game that see its square are shown
 /// it alone ([`alone`]).
 pub(crate) fn monster_returned(world: &mut World, uid: u32) {
-    let Some(at) = world.monster(uid).map(|m| square(m.position)) else {
-        return;
-    };
+    if let Some(at) = world.monster(uid).map(|m| m.position) {
+        came_up(world, uid, at);
+    }
+}
+
+/// The same for the companion `uid`, which its owner called.
+pub(crate) fn companion_came(world: &mut World, uid: u32) {
+    if let Some(at) = world.companion(uid).map(|c| c.position) {
+        came_up(world, uid, at);
+    }
+}
+
+fn came_up(world: &mut World, uid: u32, at: Position) {
     let (players, raw) = (in_game(world), alone(world, uid));
-    show_alone(world, &players, uid, at, raw);
+    show_alone(world, &players, uid, square(at), raw);
 }
 
 /// Item `uid` fell to the ground: the clients in the game that see where it
@@ -194,14 +209,19 @@ fn show_alone(
     }
 }
 
-/// Placed monster `uid` alone, as a single spawn (0x3015). Its last byte
-/// follows its movement, 1 standing and 4 walking, as behind every monster the
-/// vSRO server spawned alone (878 of 878 standing, 446 of 446 walking)
+/// The monster or companion `uid` alone, as a single spawn (0x3015). Its last
+/// byte follows its movement, 1 standing and 4 walking, as behind every monster
+/// the vSRO server spawned alone (878 of 878 standing, 446 of 446 walking)
 /// [V capture, peer vSRO]; what the byte means is [U].
 fn alone(world: &World, uid: u32) -> Bytes {
-    let m = world.monster(uid).expect("a placed monster");
-    let entity = monster::entity(uid, m, &world.refdata().ground);
-    let last = if m.walk.is_some() { 4 } else { 1 };
+    let (entity, walks) = if let Some(c) = world.companion(uid) {
+        (companion::entity(uid, c, world), c.walk.is_some())
+    } else {
+        let m = world.monster(uid).expect("a placed monster");
+        let entity = monster::entity(uid, m, &world.refdata().ground);
+        (entity, m.walk.is_some())
+    };
+    let last = if walks { 4 } else { 1 };
     write_single_spawn(
         &entity,
         &SingleTail::Figure(last),
@@ -211,18 +231,20 @@ fn alone(world: &World, uid: u32) -> Bytes {
     .into()
 }
 
-/// The group spawn record of NPC, monster, gate building or item on the
-/// ground `uid`.
+/// The group spawn record of NPC, monster, companion, gate building or item on
+/// the ground `uid`.
 fn placed_record(world: &World, uid: u32) -> Bytes {
     let entity = if let Some(npc) = world.npc(uid) {
         placed::npc_entity(uid, npc, world.refdata())
     } else if let Some(m) = world.monster(uid) {
         monster::entity(uid, m, &world.refdata().ground)
+    } else if let Some(c) = world.companion(uid) {
+        companion::entity(uid, c, world)
     } else if let Some(gate) = world.gate(uid) {
         placed::gate_entity(uid, gate)
     } else {
         let item = world.ground_item(uid);
-        let item = item.expect("only these four kinds are placed");
+        let item = item.expect("only these five kinds are placed");
         placed::item_entity(uid, item, world.refdata())
     };
     let record = write_group_spawn(&[entity], &world.refdata().spawn_tables());
@@ -277,7 +299,7 @@ pub(crate) fn around(at: Position, reach: f32) -> impl Iterator<Item = Square> {
 }
 
 /// Whether who is in square `a` sees who is in square `b`.
-fn in_sight(a: Square, b: Square) -> bool {
+pub(crate) fn in_sight(a: Square, b: Square) -> bool {
     a.z.abs_diff(b.z) <= 1 && a.x.abs_diff(b.x) <= 1
 }
 
@@ -377,12 +399,17 @@ fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
 
 /// The record of the `mount` under a character, out of the `rider`'s own: it is
 /// where that one is and has its way and gait, while the rider stands
-/// [F OpenVSRO, 3fd41c714]. The rest is as in the record of the captured horse:
+/// [F OpenVSRO, 3fd41c714]. With an invincible or invisible game master on it, it
+/// is so too [F OpenVSRO, e404152d5]. The rest is as in the record of the captured horse:
 /// alive, Hwan speed 100, no interaction [V capture, peer vSRO].
 fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntity {
     let model = world.refdata().mount(mount.ref_id);
     let model = model.expect("what is ridden has a mount's model");
     let state = rider.state.as_mut().expect("a character has a state");
+    let body_state = match state.body_state {
+        own @ (BODY_STATE_GM_INVINCIBLE | BODY_STATE_GM_INVISIBLE) => own,
+        _ => BODY_STATE_NONE,
+    };
     let movement = rider.movement.as_mut().expect("a character has a way");
     let stands = EntityMovement {
         move_type: movement.move_type,
@@ -398,7 +425,7 @@ fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntit
         state: Some(EntityState {
             life_state: LIFE_STATE_ALIVE,
             motion_state: std::mem::take(&mut state.motion_state),
-            body_state: 0,
+            body_state,
             walk_speed: model.walk_speed,
             run_speed: model.run_speed,
             buffs: Vec::new(),

@@ -5,9 +5,8 @@
 //! Idea: a key here adds no behaviour of its own. It goes through the entry
 //! point its target already has — the window's `open` flag that the under-bar
 //! menu, the bar's Community button and the System window's Help flip; the
-//! [`SitStandToggle`] the action panel's sit slot raises; the whisper prefill a
-//! click on a sender's name runs; the [`PickupOrder`] of a click on an item —
-//! so a key and its button cannot drift apart.
+//! [`ActionOrder`] a slot of the action window gives; the whisper prefill a
+//! click on a sender's name runs — so a key and its button cannot drift apart.
 //! The three windows share one table rather than a toggle system each.
 
 use bevy::input_focus::InputFocus;
@@ -15,6 +14,7 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 
 use super::academy::AcademyWindowState;
+use super::action::{ActionOrder, ACTION_COMMAND_AUTO_GET, ACTION_COMMAND_SIT_STAND};
 use super::chat::input::prefill_whisper_input;
 use super::chat::model::ChatState;
 use super::chat::ui::ChatInputBox;
@@ -22,11 +22,8 @@ use super::community::model::CommunityState;
 use super::game_guide::GameGuideWindowState;
 use super::system_message::model::SystemMessageLog;
 use super::toast::{ShowToast, ToastKind};
-use crate::plugins::animation_sit::SitStandToggle;
-use crate::plugins::combat::PickupOrder;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::net::entities::RemoteEntity;
-use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::{
     text_field_focused, KEY_ACADEMY, KEY_AUTO_PICKUP, KEY_COMMUNITY, KEY_HELP, KEY_REPLY_WHISPER,
     KEY_SIT_STAND, KEY_TARGET_RECENT,
@@ -66,15 +63,24 @@ pub fn toggle_windows(
     }
 }
 
-/// Raise the toggle the action panel's sit slot raises; `hud::action` sends it.
-pub fn sit_stand(
+/// Order what a slot of the action window does: sit or stand, or pick up the
+/// nearest item.
+pub fn order_actions(
     keys: Res<ButtonInput<KeyCode>>,
     options: Res<GameOptions>,
     chat: Res<ChatState>,
-    mut toggle: MessageWriter<SitStandToggle>,
+    mut orders: MessageWriter<ActionOrder>,
 ) {
-    if pressed(&options, &keys, KEY_SIT_STAND) && !chat.input_open {
-        toggle.write(SitStandToggle);
+    if chat.input_open {
+        return;
+    }
+    for (id, command) in [
+        (KEY_SIT_STAND, ACTION_COMMAND_SIT_STAND),
+        (KEY_AUTO_PICKUP, ACTION_COMMAND_AUTO_GET),
+    ] {
+        if pressed(&options, &keys, id) {
+            orders.write(ActionOrder(command));
+        }
     }
 }
 
@@ -92,39 +98,6 @@ pub fn reply_whisper(
     }
     if let Some(name) = chat.last_whisper_from.clone() {
         prefill_whisper_input(&name, &mut focus, &mut chat, &mut input);
-    }
-}
-
-/// How far from the character [`pick_up`] looks for an item
-/// [F OpenVSRO, e404152d5].
-const PICK_UP_RANGE: f32 = 50.0;
-
-/// Order the nearest item, as a click on it does. Whether it may be taken is
-/// the server's to say.
-pub fn pick_up(
-    keys: Res<ButtonInput<KeyCode>>,
-    options: Res<GameOptions>,
-    chat: Res<ChatState>,
-    player: Query<&Transform, With<Player>>,
-    things: Query<(Entity, &RemoteEntity, &Transform), Without<Player>>,
-    mut pickups: MessageWriter<PickupOrder>,
-) {
-    if !pressed(&options, &keys, KEY_AUTO_PICKUP) || chat.input_open {
-        return;
-    }
-    let Ok(player) = player.single() else {
-        return;
-    };
-    let items = things
-        .iter()
-        .filter(|(_, kind, _)| matches!(kind, RemoteEntity::Item));
-    let far = |at: &Transform| at.translation.distance(player.translation);
-    let near = items
-        .map(|(item, _, at)| (far(at), item))
-        .filter(|(far, _)| *far < PICK_UP_RANGE)
-        .min_by(|(a, _), (b, _)| a.total_cmp(b));
-    if let Some((_, item)) = near {
-        pickups.write(PickupOrder(item));
     }
 }
 
@@ -196,9 +169,8 @@ impl Plugin for ShortcutsPlugin {
             Update,
             (
                 toggle_windows,
-                sit_stand,
+                order_actions,
                 reply_whisper,
-                pick_up,
                 last_target,
                 next_sight,
             )
@@ -216,16 +188,16 @@ mod tests {
     use bevy::ui_widgets::Activate;
 
     use super::*;
-    use crate::plugins::hud::action::{ActionSlot, ACTION_COMMAND_SIT_STAND};
+    use crate::plugins::combat::PickupOrder;
+    use crate::plugins::hud::action::ActionSlot;
     use crate::plugins::hud::underbar::cast::UseItemRequest;
     use crate::plugins::hud::underbar::model::{QuickSlots, SlotAction};
     use crate::plugins::hud::window_smoke::{hud_app, key};
+    use crate::plugins::player::Player;
 
-    fn sit_toggles(app: &mut App) -> usize {
-        app.world_mut()
-            .resource_mut::<Messages<SitStandToggle>>()
-            .drain()
-            .count()
+    fn ordered(app: &mut App) -> Vec<ActionOrder> {
+        let mut orders = app.world_mut().resource_mut::<Messages<ActionOrder>>();
+        orders.drain().collect()
     }
 
     /// The five keys pressed through `InputPlugin`, in the HUD as the game runs
@@ -252,9 +224,10 @@ mod tests {
             key(&mut app, key_code, ButtonState::Released);
         }
 
-        // N raises what the action panel's sit slot raises.
+        // N orders what the action panel's sit slot orders.
+        let sit = [ActionOrder(ACTION_COMMAND_SIT_STAND)];
         key(&mut app, KeyCode::KeyN, ButtonState::Pressed);
-        assert_eq!(sit_toggles(&mut app), 1, "N raised no sit/stand toggle");
+        assert_eq!(ordered(&mut app), sit);
         key(&mut app, KeyCode::KeyN, ButtonState::Released);
         let mut slots = app.world_mut().query_filtered::<Entity, With<ActionSlot>>();
         let slot = slots
@@ -266,7 +239,7 @@ mod tests {
             .expect("a slot is an ActionSlot")
             .command_id = Some(ACTION_COMMAND_SIT_STAND);
         app.world_mut().trigger(Activate { entity: slot });
-        assert_eq!(sit_toggles(&mut app), 1, "the sit slot raised no toggle");
+        assert_eq!(ordered(&mut app), sit);
 
         // R addresses the chat input to the last whisper's sender.
         app.world_mut()

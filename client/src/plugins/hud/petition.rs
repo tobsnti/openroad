@@ -76,6 +76,7 @@ use packets::agent::ingame::{
     PETITION_RESURRECTION, PETITION_UNION,
 };
 use packets::agent::letter::LetterDeleteRequest;
+use packets::agent::pet::PetRenameRequest;
 use packets::agent::spawn_reader::GuildTag;
 
 use crate::assets::FontAssets;
@@ -181,6 +182,14 @@ const UNFRIEND_ASK: (&str, &str) = (
 /// L2749.
 const DELETE_LETTER_ASK: (&str, &str) =
     ("UIIT_MSG_LETTER_LETTERDELETE", "Will you delete the note?");
+/// What the original asks before a pet gets its name [F OpenVSRO, e404152d5].
+const NAME_PET_LINES: [(&str, &str); 2] = [
+    ("UIIT_MSG_COSPET_CHOOSE_NAME", "Confirm pet's name?"),
+    (
+        "UIIT_MSG_COSPET_NOTREVISION_NAME",
+        "Cannot change pet's name any more.",
+    ),
+];
 /// The share-mode pairs the petition's `setup` byte selects, L502-L505.
 const EXP_SHARE: (&str, &str) = ("UIIT_STT_PARTY_EXP_SHARE", "Exp Auto Share");
 const EXP_SELF: (&str, &str) = ("UIIT_STT_PARTY_EXP_SELF", "Exp Free-For-All");
@@ -202,6 +211,8 @@ pub enum Question {
     Unfriend { char_id: u32, name: String },
     /// The player's own wish to delete the picked letter, before 0x730A goes out.
     DeleteLetter,
+    /// The player's own wish to give a pet its name, before 0x7117 goes out.
+    NamePet { unique_id: u32, name: String },
     /// Whether the name for a new guild is right; a yes asks for the founding.
     GuildName { npc: u32, name: String },
     /// The player's own wish about a guild, before it goes out.
@@ -360,10 +371,9 @@ pub fn on_friend_question(
     }
 }
 
-/// The resurrection arm's body: the original's own three lines, in the order
-/// its keys number them (see [`RESURRECTION_LINES`]).
-fn resurrection_body(ui: &ClientUiStrings) -> Vec<String> {
-    RESURRECTION_LINES
+/// The rows of `textuisystem.txt` that a question consists of.
+fn rows(lines: &[(&str, &str)], ui: &ClientUiStrings) -> Vec<String> {
+    lines
         .iter()
         .map(|(key, fallback)| ui.get_or(key, fallback).to_string())
         .collect()
@@ -447,7 +457,7 @@ pub fn sync_petition_dialog(
     let lines = match asked {
         Question::Invite(petition) => match petition.petition {
             PETITION_EXCHANGE => vec![ui_strings.get_or(DEAL_ASK.0, DEAL_ASK.1).to_string()],
-            PETITION_RESURRECTION => resurrection_body(&ui_strings),
+            PETITION_RESURRECTION => rows(&RESURRECTION_LINES, &ui_strings),
             _ => {
                 // The inviter is named by spawn id; the original resolves the
                 // same way (entity lookup on uniqueID). A stranger off-screen
@@ -472,6 +482,7 @@ pub fn sync_petition_dialog(
         Question::DeleteLetter => vec![ui_strings
             .get_or(DELETE_LETTER_ASK.0, DELETE_LETTER_ASK.1)
             .to_string()],
+        Question::NamePet { .. } => rows(&NAME_PET_LINES, ui_strings),
         Question::GuildName { name, .. } => name_question(name, ui_strings),
         Question::Guild(action) => question(action, ui_strings),
     };
@@ -629,6 +640,11 @@ fn on_petition_answer(
                 if let Some(index) = picked.0.take() {
                     out.send(LetterDeleteRequest { index });
                 }
+            }
+        }
+        Question::NamePet { unique_id, name } => {
+            if yes {
+                out.send(PetRenameRequest { unique_id, name });
             }
         }
         Question::GuildName { npc, name } => {
@@ -1018,7 +1034,7 @@ mod test {
             ("UIIT_MSG_MSGBOX_ASK_SELF_REBIRTH_2", "the death flow's own"),
         ]);
         assert_eq!(
-            resurrection_body(&ui),
+            rows(&RESURRECTION_LINES, &ui),
             vec![
                 "line zero".to_string(),
                 "line one".to_string(),
@@ -1161,6 +1177,31 @@ mod test {
             let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
             assert_eq!(connection.queued(), sent);
             assert_eq!(app.world().resource::<PickedLetter>().0, picked);
+        }
+    }
+
+    /// Only a Yes gives the pet its name.
+    #[test]
+    fn a_yes_names_the_pet() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut app = petition_app();
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+        let named = [&[11, 0, 0, 0, 4, 0][..], b"Rolf"].concat();
+
+        for (button, sent) in [
+            (PetitionAnswer::Decline, vec![]),
+            (PetitionAnswer::Accept, vec![(0x7117_u16, named)]),
+        ] {
+            let name = "Rolf".to_string();
+            let question = Question::NamePet {
+                unique_id: 11,
+                name,
+            };
+            app.insert_resource(PendingPetition(Some(question)));
+            app.update();
+            press(&mut app, button);
+            let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+            assert_eq!(connection.queued(), sent);
         }
     }
 

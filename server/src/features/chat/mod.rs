@@ -1,9 +1,12 @@
 //! Chat in the game (0x7025). A line goes into a channel, and the module that
-//! has the channel says who hears it ([`Registrar::channel`]). Two are this
+//! has the channel says who hears it ([`Registrar::channel`]). Three are this
 //! module's own. The local one (type 1, "all") reaches the speaker and every
 //! client it is shown to, as the original's does: it goes to the block the
 //! speaker stands in and those around it, from which the speaker is seen
-//! [F OpenVSRO, e404152d5]. A whisper (type 2) names its one hearer.
+//! [F OpenVSRO, e404152d5]. What a game master says there is of type 3,
+//! whichever of the two its client asked for. A whisper (type 2) names its one
+//! hearer. A notice (type 7) is a game master's and reaches everyone in the game,
+//! naming nobody.
 //!
 //! The speaker gets an acknowledgement (0xB025) and hears its own line (0x3026).
 //! In the local channel the line comes first and names the speaker by its
@@ -44,12 +47,19 @@ const MAX_LINE: usize = 128;
 /// What 0xB025 tells who may not speak [F OpenVSRO, e404152d5].
 const NO_SUCH_HEARER: u16 = 3;
 const NOTHING_SAID: u16 = 0x2007;
+const NO_GAME_MASTER: u16 = 0x2008;
 const SILENCED: u16 = 0x200D;
 
 /// 0x7025. Who may not speak there gets 0xB025 `{2, code}`.
 fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let (kind, message) = (request.chat_type, cut(request.message));
+    let gm = world.is_gm(uid);
+    let message = cut(request.message);
+    let kind = match request.chat_type {
+        chat_type::ALL | chat_type::ALL_GM if gm => chat_type::ALL_GM,
+        chat_type::ALL_GM => chat_type::ALL,
+        kind => kind,
+    };
     let hearers = match kind {
         chat_type::ALL => match flood::count(world, uid) {
             Line::Heard => Ok(world.observers(uid)),
@@ -61,6 +71,12 @@ fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<()
                 return Ok(());
             }
         },
+        chat_type::ALL_GM => Ok(world.observers(uid)),
+        chat_type::NOTICE if gm => {
+            let everyone = world.players().map(|(_, player)| player.session);
+            Ok(everyone.collect())
+        }
+        chat_type::NOTICE => Err(NO_GAME_MASTER),
         chat_type::PM => {
             let name = request.receiver.unwrap_or_default();
             whispered_to(world, uid, &name, &message)
@@ -77,24 +93,33 @@ fn say(world: &mut World, session: SessionId, request: ChatRequest) -> Result<()
         world.send(session, answer);
         return Ok(());
     };
-    if kind == chat_type::ALL {
-        let line = ChatUpdate::All {
+    let line = Packet::ChatUpdate(match kind {
+        chat_type::ALL => ChatUpdate::All {
             sender_id: uid,
             message,
-        };
-        world.broadcast(&hearers, Packet::ChatUpdate(line));
+        },
+        chat_type::ALL_GM => ChatUpdate::AllGm {
+            sender_id: uid,
+            message,
+        },
+        chat_type::NOTICE => ChatUpdate::Notice { message },
+        _ => {
+            let speaker = world.player(uid);
+            let speaker = speaker.expect("a character in the game has a player");
+            // Behind the channel's number every other line is the same two strings.
+            ChatUpdate::Other {
+                kind,
+                sender: speaker.character.name.clone(),
+                message,
+            }
+        }
+    });
+    if matches!(kind, chat_type::ALL | chat_type::ALL_GM) {
+        world.broadcast(&hearers, line);
         world.send(session, answer);
     } else {
-        let speaker = world.player(uid);
-        let speaker = speaker.expect("a character in the game has a player");
-        // Behind the channel's number every other line is the same two strings.
-        let line = ChatUpdate::Other {
-            kind,
-            sender: speaker.character.name.clone(),
-            message,
-        };
         world.send(session, answer);
-        world.broadcast(&hearers, Packet::ChatUpdate(line));
+        world.broadcast(&hearers, line);
     }
     Ok(())
 }

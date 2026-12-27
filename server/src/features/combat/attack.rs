@@ -547,21 +547,24 @@ fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
 /// Why `uid`'s attack may not start, if it may not. The original checks an
 /// attack when it starts, not only when it is asked for: a skill again as at
 /// its request, a swing the same way ([`casting::refusal`]; it costs nothing, so
-/// only a broken weapon bars it), then the target ([`aim`]) [F OpenVSRO,
-/// 3fd41c714]; where the original also wants it near, here the client must know
-/// it. All 38 refusals for the target in the capture came
-/// after the request's `01 01`, or the `02 01` of one that waited; 33 of the
-/// targets were gone before the request [V capture, peer vSRO].
+/// only a broken weapon bars it), then the target ([`aim`]), and for a buff what
+/// runs on it ([`buff::barred`]) [F OpenVSRO, 3fd41c714]; where the original also
+/// wants it near, here the client must know it. All 38 refusals for the target in
+/// the capture came after the request's `01 01`, or the `02 01` of one that waited;
+/// 33 of the targets were gone before the request [V capture, peer vSRO].
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
     let skill = || resolve(world, uid, attack.skill);
-    let refusal = match buff_of(world, uid, attack) {
-        Some(buff) => buff::refusal(world, uid, &buff),
+    let buff = buff_of(world, uid, attack);
+    let refusal = match &buff {
+        Some(buff) => buff::refusal(world, uid, buff),
         None => skill().and_then(|skill| casting::refusal(world, uid, &skill.cast)),
     };
     let known = |target| target == uid || world.knows(session, target);
     let there = |target| known(target) && aim(world, uid, attack).is_some();
     let lost = attack.target.is_some_and(|target| !there(target));
-    refusal.or(lost.then_some(NO_TARGET))
+    let refusal = refusal.or(lost.then_some(NO_TARGET));
+    let barred = || buff::barred(world, &buff?, attack.target?);
+    refusal.or_else(barred)
 }
 
 /// `uid`'s attack ends for `error` (0xB070 `02 <code>`).
@@ -712,7 +715,7 @@ fn reached(
     imbue: Option<Imbue>,
 ) -> Vec<(u32, u32, bool)> {
     let mut reached: Vec<_> = target.into_iter().map(|uid| (uid, 100, false)).collect();
-    let jump = imbue.and_then(|imbue| refdata::area(world.refdata().skill(imbue.skill)?));
+    let jump = imbue.and_then(|imbue| refdata::area(world.refdata().skill(imbue.skill)?, 1));
     for (area, jumped) in [(skill.area, false), (jump, true)] {
         let alone = reached.len() == 1;
         let Some(area) = area.filter(|area| alone || area.shape != Shape::Chain) else {
@@ -921,4 +924,21 @@ pub(super) fn lost(world: &mut World, by: u32, uid: u32, damage: u32, source: u1
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::EntityStateUpdate(dead));
     world.killed(by, uid);
+}
+
+/// Monster `uid` dies at once. With `by` it is of a hit of that character with
+/// the damage of the monster's full HP, so the kill is its own besides whoever
+/// hurt it before. Without, nobody gains by it. Whether it was there and alive.
+pub(crate) fn slay(world: &mut World, by: Option<u32>, uid: u32) -> bool {
+    let monster = world.monster_mut(uid);
+    let Some(monster) = monster.filter(|monster| monster.hp > 0) else {
+        return false;
+    };
+    monster.hp = 0;
+    if by.is_none() {
+        monster.hurt_by.clear();
+    }
+    let damage = monster.data.max_hp;
+    lost(world, by.unwrap_or(0), uid, damage, BARS_SOURCE_DAMAGE);
+    true
 }

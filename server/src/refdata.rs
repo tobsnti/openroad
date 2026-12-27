@@ -12,6 +12,7 @@ use std::path::Path;
 use packets::agent::character_data::ItemClassResolver;
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow};
+use sro_textdata::climate::RefClimate;
 use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::nest::{RefObjChar, RefObjCommon};
@@ -277,6 +278,9 @@ pub struct Buff {
     pub reach: f32,
     /// Where those stand that it is on besides its target, or instead of one.
     pub area: Option<Area>,
+    /// Whether it goes on to the party as far as its area reaches while it runs on its
+    /// caster, and ends for who leaves it (`'efta'` and an `'efr'` of kind 2).
+    pub aura: bool,
     /// The percent of the defenses its receiver has that it adds to them at most, if
     /// that is limited (the third value of `'defp'`) [F OpenVSRO, e404152d5].
     pub most_defense: Option<u32>,
@@ -301,6 +305,8 @@ pub struct RefData {
     monsters: HashMap<u32, MonsterRef>,
     /// The same of the mounts.
     mounts: BTreeMap<u32, MonsterRef>,
+    /// The same of the companions.
+    companions: BTreeMap<u32, MonsterRef>,
     items: ItemData,
     /// The gold a monster of a level drops, from `levelgold.txt`.
     level_gold: HashMap<u8, RangeInclusive<u32>>,
@@ -311,6 +317,9 @@ pub struct RefData {
     /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
     /// e404152d5].
     pub regions: Vec<u16>,
+    /// The climates of the regions, by the regions' ids.
+    region_climates: HashMap<u16, u32>,
+    climates: Table<RefClimate>,
     fortresses: Table<Fortress>,
     skills: SkillData,
     /// Their ids by their code names.
@@ -332,12 +341,15 @@ impl Default for RefData {
             characters: CharacterData(HashMap::new()),
             monsters: HashMap::new(),
             mounts: BTreeMap::new(),
+            companions: BTreeMap::new(),
             items: ItemData(HashMap::new()),
             level_gold: HashMap::new(),
             drops: Drops::default(),
             levels: LevelData::default(),
             nests: Vec::new(),
             regions: Vec::new(),
+            region_climates: HashMap::new(),
+            climates: Table::default(),
             fortresses: Table::default(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
@@ -358,7 +370,8 @@ impl RefData {
     /// stores ([`SHOP_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the eight of the quests ([`QUEST_FILES`]) and, if
     /// the user exported them, those of the nests ([`NEST_FILES`]), of what
-    /// monsters drop ([`Drops`]) and of what they resist ([`RefObjChar`]).
+    /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]) and of the
+    /// weather ([`RefClimate`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
@@ -415,6 +428,8 @@ impl RefData {
             .map_err(std::io::Error::other)?;
         data.add_drops(exported).map_err(std::io::Error::other)?;
         data.add_resists(exported).map_err(std::io::Error::other)?;
+        data.add_climates(exported(RefClimate::FILES[0]))
+            .map_err(std::io::Error::other)?;
         Ok(data)
     }
 
@@ -509,6 +524,10 @@ impl RefData {
         self.monsters.extend(read(CharacterDataRow::is_monster));
         self.mounts
             .extend(read(|row| row.cos_kind() == Some(CosKind::Vehicle)));
+        let pets = |row: &CharacterDataRow| {
+            matches!(row.cos_kind(), Some(CosKind::GrowthPet | CosKind::GrabPet))
+        };
+        self.companions.extend(read(pets));
         self.characters.0.extend(rows);
         Ok(())
     }
@@ -559,12 +578,34 @@ impl RefData {
     }
 
     /// The rows of `refregion.txt`: in front the id of a region, signed as in
-    /// `npcpos.txt`. The client does not read the file, so its column is named
-    /// here (decision 0017).
-    fn add_regions(&mut self, table: &str) {
-        let ids = table.lines().map(|row| row.split('\t').next());
-        let ids = ids.flatten().filter_map(|id| id.trim().parse::<i16>().ok());
-        self.regions.extend(ids.map(i16::cast_unsigned));
+    /// `npcpos.txt`, and in the seventh column its climate. The client does not
+    /// read the file, so its columns are named here (decision 0017).
+    pub(crate) fn add_regions(&mut self, table: &str) {
+        for row in table.lines() {
+            let cells: Vec<&str> = row.split('\t').map(str::trim).collect();
+            let Ok(id) = cells[0].parse().map(i16::cast_unsigned) else {
+                continue;
+            };
+            self.regions.push(id);
+            if let Some(climate) = cells.get(6).and_then(|cell| cell.parse().ok()) {
+                self.region_climates.insert(id, climate);
+            }
+        }
+    }
+
+    /// The climates, from the exported table.
+    pub(crate) fn add_climates(&mut self, table: &str) -> Result<(), LoadError> {
+        self.climates = Table::parse(table)?;
+        Ok(())
+    }
+
+    pub(crate) fn climates(&self) -> &[RefClimate] {
+        self.climates.rows()
+    }
+
+    /// The id of the climate that `region` has.
+    pub(crate) fn climate_of(&self, region: u16) -> Option<u32> {
+        self.region_climates.get(&region).copied()
     }
 
     /// The gold a monster of `level` drops, at least and at most. The vSRO
@@ -706,8 +747,9 @@ impl RefData {
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
     /// (386 rows of a character: 46 ask for a target, 26 go to the party around the
-    /// caster), or one that heals over its time (41: 31 and 10). It is 0 for a heal that
-    /// works once [F OpenVSRO, e404152d5] (181: 84 and 49). Those with `'getv'` (131)
+    /// caster), or one that heals over its time (41: 31 and 10, and 12 auras). It is 0
+    /// for a heal that works once [F OpenVSRO, e404152d5] (181: 84 and 49). Those with
+    /// `'getv'` (143)
     /// would do more, last longer or cost less MP by passive skills, which is not built.
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
@@ -715,11 +757,12 @@ impl RefData {
         let imbue = at_once && row.param("att").is_some();
         let heals = row.param("heal").is_some();
         let read = |key| match key {
-            "dura" | "cbuf" | "reqi" | "getv" | "efr" | "eshp" => true,
+            "dura" | "cbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "heal" | "mwhh" | "mwmh" | "puls" => true,
             _ => Boosts::reads(key),
         };
-        let area = area(row);
+        let aura = row.param("efta").is_some();
+        let area = area(row, if aura { 2 } else { 1 });
         let near = |a: Area| match a.shape {
             Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
             Shape::Chain => matches!(a.whom, 4 | 5 | 7),
@@ -742,7 +785,7 @@ impl RefData {
                 fixed: [whole(hp)?, whole(mp)?],
                 of_weapon: [of_weapon("mwhh")?, of_weapon("mwmh")?],
                 every_ms: row.param_after("puls").and_then(whole),
-                minded: dura_ms.is_none() && row.ai_type() == b'H',
+                minded: (aura || dura_ms.is_none()) && row.ai_type() == b'H',
             }),
             Some(_) => return None,
             None => None,
@@ -759,6 +802,7 @@ impl RefData {
             on_caster: row.targets_self(),
             reach: row.action_range().unwrap_or(0.0),
             area: area.filter(|_| !imbue),
+            aura,
             most_defense: row.param_arg("defp", 2).and_then(whole).filter(|n| *n > 0),
             dura_ms,
             heal,
@@ -824,6 +868,7 @@ impl RefData {
             characters: Some(&self.characters),
             items: Some(&self.items),
             gates: Some(&self.teleports.buildings),
+            skills: Some(&self.skills),
         }
     }
 
@@ -887,6 +932,16 @@ impl RefData {
         self.monsters.get(&ref_id).copied()
     }
 
+    /// The monster model `ref_id` with `rarity` in place of its row's.
+    pub(crate) fn monster_as(&self, ref_id: u32, rarity: u8) -> Option<MonsterRef> {
+        let resists = self.monster(ref_id)?.resists;
+        let ordinary = ordinary(self.row(ref_id)?)?;
+        Some(MonsterRef {
+            resists,
+            ..ordinary.of_rarity(rarity)
+        })
+    }
+
     /// The mount `ref_id` (characterdata type ids 1/2/3/1): a horse or what is
     /// ridden like one. `None` for any other model and for a row without HP.
     pub fn mount(&self, ref_id: u32) -> Option<MonsterRef> {
@@ -896,6 +951,20 @@ impl RefData {
     /// The mount with the code name `name`: a scroll names what it calls.
     pub fn mount_named(&self, name: &str) -> Option<u32> {
         let mut models = self.mounts.keys().copied();
+        models.find(|model| self.code_name(*model) == Some(name))
+    }
+
+    /// The companion `ref_id` and its kind: a growth pet or a grab pet
+    /// (characterdata type ids 1/2/3/3 and 1/2/3/4). `None` for any other model
+    /// and for a row without HP.
+    pub fn companion(&self, ref_id: u32) -> Option<(CosKind, MonsterRef)> {
+        let data = *self.companions.get(&ref_id)?;
+        Some((self.row(ref_id)?.cos_kind()?, data))
+    }
+
+    /// The companion with the code name `name`.
+    pub fn companion_named(&self, name: &str) -> Option<u32> {
+        let mut models = self.companions.keys().copied();
         models.find(|model| self.code_name(*model) == Some(name))
     }
 
@@ -945,9 +1014,14 @@ impl RefData {
     }
 }
 
-/// What the server takes of `row`, a monster's or a mount's.
+/// What the server takes of `row`, a monster's, a mount's or a companion's.
 fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
-    let ordinary = MonsterRef {
+    Some(ordinary(row)?.of_rarity(row.rarity()))
+}
+
+/// [`figure`] without what the row's rarity makes of it.
+fn ordinary(row: &CharacterDataRow) -> Option<MonsterRef> {
+    Some(MonsterRef {
         max_hp: row.max_hp()?,
         rarity: 0,
         level: row.level().and_then(|l| u8::try_from(l).ok()).unwrap_or(0),
@@ -968,8 +1042,7 @@ fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
         hit: row.hit_ratio() as f32,
         critical: i32::try_from(row.critical_ratio()).unwrap_or(0),
         resists: RefObjChar::default(),
-    };
-    Some(ordinary.of_rarity(row.rarity()))
+    })
 }
 
 /// The basic attack of each weapon type (TypeID4; bare hands are type 1,
@@ -1037,17 +1110,20 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         reach,
         weight: row.ai_attack_chance(),
         targeted: row.target_required(),
-        area: area(row),
+        area: area(row, 1),
     })
 }
 
-/// The area of an attack or an imbue: `'efr'` 1 (whom a hit takes in) with its
-/// shape, its radius, how many it hits with the target, 0 for any number, and how
+/// The area of a skill: its `'efr'` of `kind`, 1 (whom a hit or a cast takes in) or 2
+/// (an aura, whose number the original does not read), with its shape, its radius, how many it hits with the target, 0 for any number, and how
 /// much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
-pub(crate) fn area(row: &SkillDataRow) -> Option<Area> {
-    let &[1, shape, radius, most, less, whom] = row.param("efr")? else {
+pub(crate) fn area(row: &SkillDataRow, kind: i64) -> Option<Area> {
+    let &[of, shape, radius, most, less, whom] = row.param("efr")? else {
         return None;
     };
+    if of != kind {
+        return None;
+    }
     let shape = match shape {
         1 => Shape::CircleAroundCaster,
         2 => Shape::Circle,
@@ -1057,7 +1133,11 @@ pub(crate) fn area(row: &SkillDataRow) -> Option<Area> {
         _ => return None,
     };
     let most = usize::try_from(most).ok()?;
-    let most = if most == 0 { usize::MAX } else { most };
+    let most = if most == 0 || kind == 2 {
+        usize::MAX
+    } else {
+        most
+    };
     Some(Area {
         shape,
         radius: radius as f32,
@@ -1389,8 +1469,12 @@ mod tests {
     #[test]
     fn a_region_is_read_by_its_id() {
         let mut data = RefData::default();
-        data.add_regions("-32767\t0\t0\tWest_China\r\n25000\t168\t97\tCHINA\r\n");
+        data.add_regions("-32767\t0\t0\tWest_China\t?\t1\t1005\t-1\r\n25000\t168\t97\tCHINA\r\n");
         assert_eq!(data.regions, [0x8001, 25000]);
+        assert_eq!(
+            (data.climate_of(0x8001), data.climate_of(25000)),
+            (Some(1005), None)
+        );
     }
 
     /// A monster has its row's HP, speed and radius times what its rarity gives:

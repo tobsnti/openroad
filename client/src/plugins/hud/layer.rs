@@ -19,8 +19,10 @@ const fn above(layer: GlobalZIndex) -> GlobalZIndex {
 /// The developers' performance panel, behind everything.
 pub const DEBUG: GlobalZIndex = GlobalZIndex(i32::MIN);
 
+/// The light of a flash in the sky.
+pub const LIGHTNING: GlobalZIndex = GlobalZIndex(0);
 /// The names over the heads.
-pub const NAMEPLATE: GlobalZIndex = GlobalZIndex(1);
+pub const NAMEPLATE: GlobalZIndex = above(LIGHTNING);
 /// What only tells: speech bubbles, system messages, the score of an arena.
 pub const MESSAGE: GlobalZIndex = above(NAMEPLATE);
 /// The numbers that rise from a hit.

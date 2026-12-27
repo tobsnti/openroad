@@ -33,6 +33,7 @@
 //! differ only in x), and neither has any row in `actionwnddata.txt`: their
 //! content is server-supplied, so they render empty here.
 
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
@@ -41,7 +42,6 @@ use crate::assets::FontAssets;
 use packets::agent::prelude::{CharacterActionRequest, EmoteRequest};
 
 use crate::net::out::NetOut;
-use crate::plugins::animation_sit::SitStandToggle;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::exchange::ui::spawn_subframe;
@@ -49,11 +49,13 @@ use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::target_menu::{TargetAction, TargetMenuAction};
 use crate::plugins::hud::unavailable::Unavailable;
+use crate::plugins::hud::underbar::carry::Carry;
 use crate::plugins::hud::underbar::menu_popup::{
     MenuRowTargets, ACADEMY_ROW_ID, ALCHEMY_ROW_ID, AUTO_POTION_ROW_ID, PARTY_MATCH_ROW_ID,
     STALL_ROW_ID,
 };
-use crate::plugins::net::entities::RemoteMovement;
+use crate::plugins::hud::underbar::model::SlotAction;
+use crate::plugins::net::entities::{RemoteEntity, RemoteMovement};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_ACTION_PANEL;
 use crate::plugins::settings::options::GameOptions;
@@ -220,9 +222,6 @@ pub struct ActionSlot {
     pub index: usize,
     /// The action bound to it by `actionwnddata.txt`, if any.
     pub command_id: Option<u32>,
-    /// That action's own text: its `actionwnddata.txt` key through
-    /// `textuisystem.txt`. Empty for an unassigned slot.
-    pub label: String,
 }
 
 pub fn spawn_action_window(
@@ -307,15 +306,13 @@ pub fn spawn_action_window(
                         panel: spec.panel,
                         index,
                         command_id: command.map(|c| c.command_id),
-                        label: command
-                            .map(|c| ui_strings.get_or(&c.text_key, &c.text_key).to_string())
-                            .unwrap_or_default(),
                     },
                     Name::from(format!(
                         "Action slot {}",
                         spec.slot_id_base as usize + index
                     )),
                     Button,
+                    Hovered::default(),
                     abs_node(spec.slot_rect(index), s),
                 ));
                 if let Some(command) = command {
@@ -325,7 +322,7 @@ pub fn spawn_action_window(
                         ..default()
                     });
                 }
-                slot.observe(on_slot_activate);
+                slot.observe(on_slot_activate).observe(on_slot_drag);
             }
         }
 
@@ -373,8 +370,8 @@ pub const ACTION_COMMAND_EXCHANGE: u32 = 1006;
 /// 1007 `UIIT_STT_PARTY` — `0x7060`/`0x7062`, resolved against the roster by
 /// `PartyAction`'s sender.
 pub const ACTION_COMMAND_PARTY: u32 = 1007;
-/// 1008 `UIIT_CTL_AUTOGET_TT` — `0x7074` discriminant 2, through
-/// [`PickupOrder`].
+/// 1008 `UIIT_CTL_AUTOGET_TT` — `0x7074` discriminant 2 for the nearest item,
+/// through [`PickupOrder`] [F OpenVSRO, e404152d5].
 pub const ACTION_COMMAND_AUTO_GET: u32 = 1008;
 
 // The five below open what an under-bar menu row opens, so each runs that row
@@ -410,13 +407,16 @@ pub enum SlotVerb {
     Unwired,
 }
 
-/// The verbs that act on the player's own character — both `0x704F`.
+/// The verbs that need no target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelfVerb {
     /// Toggle sitting/standing: one byte, no state to read.
     SitStand,
     /// Ask for the gait we are *not* in.
     Gait,
+    /// Pick up the nearest item: `combat::PickupOrder` -> `action_slot` ->
+    /// `0x7074` discriminant 2.
+    PickUp,
     /// Play one of the seven authored emotes (`0x3091`), by its wire code.
     Emote(u8),
 }
@@ -429,8 +429,6 @@ pub enum SelfVerb {
 pub enum TargetVerb {
     /// `combat::AttackOrder` -> `action_slot` -> `0x7074` discriminant 1.
     Attack,
-    /// `combat::PickupOrder` -> `action_slot` -> `0x7074` discriminant 2.
-    Pickup,
     /// `target_menu::send_target_menu_trace` -> `0x7074` discriminant 3.
     Trace,
     /// `target_menu::send_target_menu_exchange_invite` -> `0x7081`.
@@ -448,7 +446,7 @@ pub fn verb_for(command_id: u32) -> SlotVerb {
         ACTION_COMMAND_TRACE => SlotVerb::OnTarget(TargetVerb::Trace),
         ACTION_COMMAND_EXCHANGE => SlotVerb::OnTarget(TargetVerb::Exchange),
         ACTION_COMMAND_PARTY => SlotVerb::OnTarget(TargetVerb::Party),
-        ACTION_COMMAND_AUTO_GET => SlotVerb::OnTarget(TargetVerb::Pickup),
+        ACTION_COMMAND_AUTO_GET => SlotVerb::OnSelf(SelfVerb::PickUp),
         ACTION_COMMAND_STALL => SlotVerb::MenuRow(STALL_ROW_ID),
         ACTION_COMMAND_ALCHEMY => SlotVerb::MenuRow(ALCHEMY_ROW_ID),
         ACTION_COMMAND_AUTO_POTION => SlotVerb::MenuRow(AUTO_POTION_ROW_ID),
@@ -463,40 +461,16 @@ pub fn verb_for(command_id: u32) -> SlotVerb {
     }
 }
 
-/// Command 1000 on the wire for both of its entry points, the sit slot and
-/// `KeySitStand`. `0x704F` is a true toggle, so nothing local is read.
-fn send_sit_stand(mut toggles: MessageReader<SitStandToggle>, out: NetOut) {
-    for _ in toggles.read() {
-        out.send(CharacterActionRequest::sit_stand());
-    }
-}
+/// Carry out the action with this command id: a slot of the window was clicked,
+/// or a quickslot or a key that stands for it was used.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActionOrder(pub u32);
 
-/// Run a slot's verb.
-///
-/// Every verb is routed to a sender that already exists, so this window adds
-/// no packet builder at all: the two `0x7074` discriminants go through
-/// `combat`'s order messages (the same seam a click on a monster or a dropped
-/// item uses) and the three social verbs through [`TargetMenuAction`] (the
-/// same seam the target right-click menu uses). One sender per verb, two entry
-/// points each.
-///
-/// All five need the current selection, and a slot with none says so rather
-/// than sending a targetless packet the server would refuse. A slot for a
-/// window the under-bar menu opens runs that menu row
-/// ([`MenuRowTargets::activate`]), so the window has one toggle, not two.
-#[allow(clippy::too_many_arguments)]
+/// A click on a slot orders its action.
 fn on_slot_activate(
     activate: On<Activate>,
     slots: Query<&ActionSlot>,
-    selected: Res<SelectedEntity>,
-    mut actions: MessageWriter<TargetMenuAction>,
-    mut attacks: MessageWriter<AttackOrder>,
-    mut pickups: MessageWriter<PickupOrder>,
-    player: Query<&RemoteMovement, With<Player>>,
-    out: NetOut,
-    mut menu: MenuRowTargets,
-    mut unavailable: MessageWriter<Unavailable>,
-    mut sit_stand: MessageWriter<SitStandToggle>,
+    mut orders: MessageWriter<ActionOrder>,
 ) {
     let Ok(slot) = slots.get(activate.entity) else {
         return;
@@ -510,73 +484,124 @@ fn on_slot_activate(
         );
         return;
     };
-    let verb = match verb_for(id) {
-        SlotVerb::OnSelf(verb) => {
-            // Both are 0x704F on the player's own character, so there is no
-            // selection to resolve — this is the only verb family the window
-            // owns outright.
-            let request = match verb {
-                SelfVerb::Emote(emote) => {
-                    out.send(EmoteRequest { emote });
-                    return;
-                }
-                // `KeySitStand` asks for the same, so both raise one toggle
-                // and `send_sit_stand` is its only sender.
-                SelfVerb::SitStand => {
-                    sit_stand.write(SitStandToggle);
-                    return;
-                }
-                // `walking` is the gait the server last put us in; the button
-                // asks for the other one.
-                SelfVerb::Gait => CharacterActionRequest::gait(
-                    !player.single().is_ok_and(|movement| movement.walking),
-                ),
-            };
-            // Sent here rather than through an order message because nothing
-            // else in the client sends these — the same shape the mini-info's
-            // berserk button uses for its own one-byte request.
-            out.send(request);
-            return;
-        }
-        SlotVerb::OnTarget(verb) => verb,
-        SlotVerb::MenuRow(row) => {
-            menu.activate(row);
-            return;
-        }
-        SlotVerb::Unwired => {
-            unavailable.write(Unavailable(slot.label.clone()));
-            return;
-        }
-    };
-    let Some(target) = selected.0 else {
-        info!("action window: command {id} needs a selected target");
+    orders.write(ActionOrder(id));
+}
+
+/// An action dragged off its slot is carried to a quickslot. It stays while the
+/// pointer is on the slot, so that a click may move a little.
+fn on_slot_drag(
+    mut drag: On<PointerDrag>,
+    slots: Query<(&ActionSlot, &Hovered)>,
+    mut carry: Carry,
+) {
+    drag.propagate(false);
+    let Ok((slot, hovered)) = slots.get(drag.entity) else {
         return;
     };
-    match verb {
-        TargetVerb::Attack => {
-            attacks.write(AttackOrder(target));
-        }
-        TargetVerb::Pickup => {
-            pickups.write(PickupOrder(target));
-        }
-        TargetVerb::Trace => {
-            actions.write(TargetMenuAction {
-                target,
-                action: TargetAction::Trace,
-            });
-        }
-        TargetVerb::Exchange => {
-            actions.write(TargetMenuAction {
-                target,
-                action: TargetAction::Exchange,
-            });
-        }
-        TargetVerb::Party => {
-            actions.write(TargetMenuAction {
-                target,
-                action: TargetAction::InviteParty,
-            });
-        }
+    if drag.button != PointerButton::Primary || hovered.get() || carry.holds_something() {
+        return;
+    }
+    if let Some(command) = slot.command_id {
+        carry.lift(SlotAction::Action { command }, None, drag.pointer.position);
+    }
+}
+
+/// How far from the character [`nearest_item`] looks [F OpenVSRO, e404152d5].
+const PICK_UP_RANGE: f32 = 50.0;
+
+/// The item nearest to `player`. Whether it may be taken is the server's to say.
+fn nearest_item<'a>(
+    player: &Transform,
+    things: impl Iterator<Item = (Entity, &'a RemoteEntity, &'a Transform)>,
+) -> Option<Entity> {
+    let items = things.filter(|(_, kind, _)| matches!(kind, RemoteEntity::Item));
+    let far = |at: &Transform| at.translation.distance(player.translation);
+    let items = items.map(|(item, _, at)| (far(at), item));
+    let near = items.filter(|(far, _)| *far < PICK_UP_RANGE);
+    let nearest = near.min_by(|(a, _), (b, _)| a.total_cmp(b));
+    nearest.map(|(_, item)| item)
+}
+
+/// Carry out what was ordered.
+///
+/// Every verb is routed to a sender that already exists, so this window adds
+/// no packet builder at all: the two `0x7074` discriminants go through
+/// `combat`'s order messages (the same seam a click on a monster or a dropped
+/// item uses) and the three social verbs through [`TargetMenuAction`] (the
+/// same seam the target right-click menu uses). One sender per verb, two entry
+/// points each.
+///
+/// Those with a target need the current selection, and one with none says so
+/// rather than sending a targetless packet the server would refuse. An action
+/// for a window the under-bar menu opens runs that menu row
+/// ([`MenuRowTargets::activate`]), so the window has one toggle, not two.
+#[allow(clippy::too_many_arguments)]
+fn carry_out(
+    mut orders: MessageReader<ActionOrder>,
+    tables: Res<Tables>,
+    selected: Res<SelectedEntity>,
+    player: Query<(&Transform, Option<&RemoteMovement>), With<Player>>,
+    things: Query<(Entity, &RemoteEntity, &Transform), Without<Player>>,
+    mut attacks: MessageWriter<AttackOrder>,
+    mut pickups: MessageWriter<PickupOrder>,
+    mut actions: MessageWriter<TargetMenuAction>,
+    mut menu: MenuRowTargets,
+    mut unavailable: MessageWriter<Unavailable>,
+    out: NetOut,
+) {
+    for ActionOrder(id) in orders.read().copied() {
+        let verb = match verb_for(id) {
+            SlotVerb::OnTarget(verb) => verb,
+            SlotVerb::OnSelf(SelfVerb::Emote(emote)) => {
+                out.send(EmoteRequest { emote });
+                continue;
+            }
+            SlotVerb::OnSelf(SelfVerb::SitStand) => {
+                out.send(CharacterActionRequest::sit_stand());
+                continue;
+            }
+            SlotVerb::OnSelf(SelfVerb::Gait) => {
+                // `walking` is the gait the server last put us in; the action
+                // asks for the other one.
+                let movement = player.single().ok().and_then(|(_, movement)| movement);
+                let walking = movement.is_some_and(|movement| movement.walking);
+                out.send(CharacterActionRequest::gait(!walking));
+                continue;
+            }
+            SlotVerb::OnSelf(SelfVerb::PickUp) => {
+                let player = player.single().ok();
+                let item = player.and_then(|(at, _)| nearest_item(at, things.iter()));
+                pickups.write_batch(item.map(PickupOrder));
+                continue;
+            }
+            SlotVerb::MenuRow(row) => {
+                menu.activate(row);
+                continue;
+            }
+            SlotVerb::Unwired => {
+                let command = tables.action_commands.get(id);
+                let label = command.map(|command| {
+                    let key = &command.text_key;
+                    tables.ui_strings.get_or(key, key).to_string()
+                });
+                unavailable.write(Unavailable(label.unwrap_or_default()));
+                continue;
+            }
+        };
+        let Some(target) = selected.0 else {
+            info!("action window: command {id} needs a selected target");
+            continue;
+        };
+        let action = match verb {
+            TargetVerb::Attack => {
+                attacks.write(AttackOrder(target));
+                continue;
+            }
+            TargetVerb::Trace => TargetAction::Trace,
+            TargetVerb::Exchange => TargetAction::Exchange,
+            TargetVerb::Party => TargetAction::InviteParty,
+        };
+        actions.write(TargetMenuAction { target, action });
     }
 }
 
@@ -707,10 +732,15 @@ pub fn cleanup_action_window(
 
 #[cfg(test)]
 mod test {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::pointer::{Location, PointerId};
+
     use super::*;
     use crate::plugins::hud::alchemy::model::AlchemyState;
     use crate::plugins::hud::chat::model::ChatState;
+    use crate::plugins::hud::underbar::carry::SlotDrag;
     use crate::plugins::hud::underbar::menu_popup::test::init_row_targets;
+    use crate::plugins::hud::window_smoke::hud_app;
 
     /// The panel was built, registered and reachable only from the under-bar
     /// menu: `A` was offered by the Key Map tab and did nothing. It must also
@@ -858,11 +888,13 @@ mod test {
     fn app_with_slot(command_id: u32, select: bool) -> (App, Option<Entity>) {
         let mut app = App::new();
         app.init_resource::<SelectedEntity>()
+            .init_resource::<Tables>()
+            .add_message::<ActionOrder>()
             .add_message::<TargetMenuAction>()
             .add_message::<AttackOrder>()
             .add_message::<PickupOrder>()
             .add_message::<Unavailable>()
-            .add_message::<SitStandToggle>();
+            .add_systems(Update, carry_out);
         init_row_targets(&mut app);
         let target = if select {
             let e = app.world_mut().spawn_empty().id();
@@ -877,11 +909,11 @@ mod test {
                 panel: ActionPanel::CharacterControl,
                 index: 0,
                 command_id: Some(command_id),
-                label: String::new(),
             })
             .observe(on_slot_activate)
             .id();
         app.world_mut().trigger(Activate { entity: slot });
+        app.update();
         (app, target)
     }
 
@@ -908,11 +940,12 @@ mod test {
         }
     }
 
-    /// The two `0x7074` discriminants go to combat's order messages — the same
-    /// seam a click on a monster or on a dropped item uses — so the packet is
-    /// still built in exactly one place (`combat::action_slot`).
+    /// An attack goes to combat's order messages — the same seam a click on a
+    /// monster uses — so the packet is still built in exactly one place
+    /// (`combat::action_slot`). What the pickup orders is tested with its key,
+    /// `G` (`hud::shortcuts`).
     #[test]
-    fn the_two_object_action_slots_go_through_combats_order_messages() {
+    fn the_attack_goes_through_combats_order_messages() {
         let (app, target) = app_with_slot(ACTION_COMMAND_AUTO_ATTACK, true);
         let orders: Vec<_> = app
             .world()
@@ -925,15 +958,6 @@ mod test {
             menu_actions(&app).is_empty(),
             "no menu action for an attack"
         );
-
-        let (app, target) = app_with_slot(ACTION_COMMAND_AUTO_GET, true);
-        let orders: Vec<_> = app
-            .world()
-            .resource::<Messages<PickupOrder>>()
-            .iter_current_update_messages()
-            .map(|order| order.0)
-            .collect();
-        assert_eq!(orders, vec![target.unwrap()]);
     }
 
     /// Without a selection every wired slot must stay silent on the wire — a
@@ -945,7 +969,6 @@ mod test {
             ACTION_COMMAND_TRACE,
             ACTION_COMMAND_EXCHANGE,
             ACTION_COMMAND_PARTY,
-            ACTION_COMMAND_AUTO_GET,
         ] {
             let (app, _) = app_with_slot(command_id, false);
             assert!(
@@ -955,12 +978,6 @@ mod test {
             assert!(app
                 .world()
                 .resource::<Messages<AttackOrder>>()
-                .iter_current_update_messages()
-                .next()
-                .is_none());
-            assert!(app
-                .world()
-                .resource::<Messages<PickupOrder>>()
                 .iter_current_update_messages()
                 .next()
                 .is_none());
@@ -978,7 +995,7 @@ mod test {
             (1003, SlotVerb::OnTarget(TargetVerb::Trace)),
             (1006, SlotVerb::OnTarget(TargetVerb::Exchange)),
             (1007, SlotVerb::OnTarget(TargetVerb::Party)),
-            (1008, SlotVerb::OnTarget(TargetVerb::Pickup)),
+            (1008, SlotVerb::OnSelf(SelfVerb::PickUp)),
             // the menu rows by their authored `nifundermenubar.2dt` button ids
             (1009, SlotVerb::MenuRow(117)),
             (1010, SlotVerb::MenuRow(114)),
@@ -1013,6 +1030,32 @@ mod test {
         }
     }
 
+    #[test]
+    fn an_action_leaves_its_slot_with_the_pointer() {
+        let mut app = hud_app();
+        let mut slots = app.world_mut().query::<(Entity, &mut ActionSlot)>();
+        let mut slots = slots.iter_mut(app.world_mut());
+        let (entity, mut slot) = slots.next().expect("the panel spawned its slots");
+        slot.command_id = Some(ACTION_COMMAND_GAIT);
+        let somewhere = Location {
+            target: NormalizedRenderTarget::None {
+                width: 1,
+                height: 1,
+            },
+            position: Vec2::ZERO,
+        };
+        app.world_mut().trigger(PointerDrag {
+            entity,
+            pointer: Pointer::new(PointerId::Mouse, somewhere),
+            button: PointerButton::Primary,
+            distance: Vec2::X,
+            delta: Vec2::X,
+        });
+        let carried = app.world().resource::<SlotDrag>().action;
+        let command = ACTION_COMMAND_GAIT;
+        assert_eq!(carried, Some(SlotAction::Action { command }));
+    }
+
     /// A slot for a window the under-bar menu opens runs that menu row (the
     /// row's own targets are pinned in `menu_popup`) and says nothing; a slot
     /// with no path still says so.
@@ -1042,7 +1085,7 @@ impl Plugin for ActionPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<ActionWindowState>()
-            .add_message::<SitStandToggle>()
+            .add_message::<ActionOrder>()
             .add_systems(OnEnter(SceneState::GameWorld), spawn_action_window)
             .add_systems(OnExit(SceneState::GameWorld), cleanup_action_window)
             // built on enter, shown on demand
@@ -1055,7 +1098,7 @@ impl Plugin for ActionPlugin {
                     toggle_action_window
                         .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
                     apply_action_window_visibility,
-                    send_sit_stand,
+                    carry_out,
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             );

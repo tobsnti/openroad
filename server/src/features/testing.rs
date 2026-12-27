@@ -15,6 +15,7 @@ use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyChar
 use packets::Packet;
 
 use super::travel::api::start_teleport;
+use crate::companion::Companion;
 use crate::persist::ask_account;
 use crate::persist::rows::Row;
 use crate::persist::tables::ITEM_LOG;
@@ -74,6 +75,49 @@ pub(crate) fn horse_row() -> String {
         (75, "65"),
     ];
     row(105, &[&type_ids[..], &rest[..]].concat())
+}
+
+/// COS_P_WOLF_001 of the user's characterdata, a growth pet: it walks 50 and runs
+/// 75 units a second and has 360 HP.
+pub(crate) const WOLF: u32 = 6106;
+/// COS_P_RABBIT, a grab pet: it walks 50 and runs 120 units a second and has 109
+/// HP.
+pub(crate) const RABBIT: u32 = 10369;
+
+/// The characterdata rows of [`WOLF`] and [`RABBIT`].
+pub(crate) fn pet_rows() -> String {
+    let rows = [
+        ["6106", "COS_P_WOLF_001", "3", "75", "3", "360"],
+        ["10369", "COS_P_RABBIT", "4", "120", "6", "109"],
+    ];
+    let rows = rows.map(|[id, name, kind, run, radius, hp]| {
+        let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, kind)];
+        let speeds = [(46, "50"), (47, run)];
+        let rest = [(1, id), (2, name), (50, radius), (57, "1"), (59, hp)];
+        row(105, &[&type_ids[..], &speeds[..], &rest[..]].concat())
+    });
+    rows.join("\n")
+}
+
+/// Has a wolf be out that the item in `slot` of `owner`'s bag called, in a world that
+/// knows [`pet_rows`]. It stands where nobody sees it, so that nobody is sent anything.
+pub(crate) fn pet_is_out(world: &mut World, owner: u32, slot: u8) {
+    let (kind, data) = world.refdata().companion(WOLF).unwrap();
+    let mut bag = world.player(owner).unwrap().character.bag.iter();
+    let summoner = bag.find(|item| item.slot == slot).unwrap().serial;
+    let mut position = character("", 0.0, 0.0).position;
+    position.region = 1;
+    world.add_companion(Companion {
+        owner,
+        summoner,
+        ref_id: WOLF,
+        kind,
+        data,
+        name: String::new(),
+        position,
+        walk: None,
+        speed: 0.0,
+    });
 }
 
 /// A level 10 character at (`x`, `z`) of [`REGION`]. Its 20 STR and INT make

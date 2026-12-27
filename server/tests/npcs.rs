@@ -456,8 +456,7 @@ fn the_monsters_around_come_in_one_group_as_the_client_reads_it() {
     let characters = CharacterData::parse_shard(&monster_rows()).unwrap();
     let client = SpawnTables {
         characters: Some(&characters),
-        items: None,
-        gates: None,
+        ..SpawnTables::default()
     };
     let parsed = parse_group_spawn(&seen[1].1, true, 2, &client);
     assert_eq!(parsed.end, seen[1].1.len());
@@ -626,8 +625,7 @@ fn a_monster_walking_into_sight_comes_alone_and_walking() {
     let characters = CharacterData::parse_shard(&monster_rows()).unwrap();
     let client = SpawnTables {
         characters: Some(&characters),
-        items: None,
-        gates: None,
+        ..SpawnTables::default()
     };
     let (entity, tail) = parse_single_spawn(&seen[0].1, &client).unwrap();
     let walking = EntityMovement {

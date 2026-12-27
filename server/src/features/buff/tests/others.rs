@@ -1,16 +1,21 @@
 //! Casts for another character: whom they go to, how their caster gets there and
 //! what both are told.
 
+use std::collections::BTreeMap;
+
 use glam::Vec2;
 use packets::agent::ingame::{ActionCommand, ActionTarget, ObjectActionRequest};
 use packets::Packet;
 
 use super::{bars, encoded, instance_of, removals, told};
 use crate::boosts::{Boosts, Value};
+use crate::features::buff::cast::{finish, running};
 use crate::features::testing::fight::{
     self, arena, armed, lair, learn_aid, learn_one, over, MANGNYANG,
 };
-use crate::features::testing::{character, found_party, frames, row, send, shard, steps, REGION};
+use crate::features::testing::{
+    character, found_party, frames, record, row, send, shard, steps, teleport, REGION,
+};
 use crate::ground::Ground;
 use crate::store::{Character, Item};
 use crate::values::maxima;
@@ -45,6 +50,10 @@ const SPEED: &str = "11290 728 1 2 0 2000 10000 1073741830 0 dura 600000 efr 1 1
 const CYCLE: &str = "11729 779 1 2 0 1166 2000 36 0 dura 16000 puls 2000 heal 287 0 0 0 \
     mwhh 105 getv HLRU getv HLMD";
 
+/// SKILL_EU_CLERIC_RECOVERYA_GROUP_A_01, for 0 MP and of 100 HP.
+const AURA: &str = "11784 784 1 2 0 1166 20000 1493172284 0 efta dura 300000 puls 5000 \
+    efr 2 1 250 1 0 5 eshp heal 100 0 0 0 mwhh 105 getv HLRU getv HLMD";
+
 /// Heals for several without a target, each for 0 MP and of 100 HP or MP: in a circle
 /// SKILL_EU_CLERIC_HEALA_GROUP_A_01, SKILL_EU_BARD_RECOVERA_MANATRANS_B_01 and
 /// SKILL_EU_BARD_RECOVERA_MPHEAL_B_01, in a chain SKILL_EU_CLERIC_HEALA_DIVIDE_A_01.
@@ -62,15 +71,16 @@ const FROM_TARGET: [&str; 2] = [
     "11449 750 1 2 0 2000 2000 0 0 efr 1 6 100 3 50 4 heal 0 0 100 0 mwmh 150",
 ];
 
-/// Hero, who learned [`HEAL`], [`GUARDS`], [`CLERIC`], [`CYCLE`] and [`BLESSING`], and
-/// Second, `away` units east of him, with a wall across the region `wall` units east of
+/// Hero, who learned [`HEAL`], [`GUARDS`], [`CLERIC`], [`CYCLE`], [`BLESSING`] and
+/// [`AURA`], and Second, `away` units east of him, with a wall across the region `wall` units east of
 /// him, if any, and the Mangnyang: the world and the sessions and uids of the two.
 fn pair(away: f32, wall: Option<f32>) -> (World, [SessionId; 2], [u32; 2]) {
     let mut refdata = lair(MANGNYANG, "0");
     let guards = GUARDS.map(|guard| learn_aid(&mut refdata, guard, false));
     let others = [HEAL, CLERIC[0], CLERIC[1], CYCLE, BLESSING];
     let others = others.map(|skill| learn_aid(&mut refdata, skill, true));
-    let skills = [&others[..], &guards[..]].concat();
+    let aura = learn_one(&mut refdata, AURA, false);
+    let skills = [&others[..], &guards[..], &[aura]].concat();
     let kind = [(1, "11185"), (9, "3"), (10, "1"), (11, "6"), (12, "15")];
     let attack = [
         (94, "6"),
@@ -133,7 +143,7 @@ fn a_heal_goes_to_whom_it_is_cast_on() {
 
 /// The buff runs on Second: its end (0xB071) names nobody. It adds to the values of
 /// Second alone and goes on without the sword it names. A lower one of its group is
-/// lost on Second, though the hero pays for it [F OpenVSRO, e404152d5].
+/// refused then (0x300C), and costs nothing [F OpenVSRO, e404152d5].
 #[test]
 fn a_buff_for_another_runs_on_them() {
     let (mut world, [a, b], [hero, second]) = pair(20.0, None);
@@ -152,10 +162,33 @@ fn a_buff_for_another_runs_on_them() {
         mp: 239,
         ..c.clone()
     });
+    frames(&mut world, a);
     send(&mut world, a, cast(8575, second));
     steps(&mut world, 3);
+    let refused = [
+        (0xB074, vec![1, 1]),
+        (0xB070, vec![2, 0x0C, 0x30]),
+        (0xB074, vec![2, 0]),
+    ];
+    assert_eq!(frames(&mut world, a), refused);
     assert_eq!(adds(&world, second), 573.0);
-    assert_eq!(of(&mut world, hero).mp, 239 - 154);
+    assert_eq!(of(&mut world, hero).mp, 239);
+}
+
+/// A higher one comes to Second while the hero casts: his is lost, though he pays
+/// for it [F OpenVSRO, e404152d5].
+#[test]
+fn a_buff_is_lost_where_a_higher_one_came_first() {
+    let (mut world, [a, _], [hero, second]) = pair(20.0, None);
+    of(&mut world, hero).mp = 1000;
+    send(&mut world, a, cast(8575, second));
+    steps(&mut world, 1);
+    let higher = world.refdata().buff(8576).unwrap();
+    finish(&mut world, hero, &higher, 0, Some(second));
+    let left = of(&mut world, hero).mp;
+    steps(&mut world, 1);
+    assert_eq!(world.boosts(second).on(Value::PhyDefense, 0.0), 573.0);
+    assert_eq!(of(&mut world, hero).mp, left - 154);
 }
 
 /// Nobody dead, no monster, nobody the client does not know, and with a buff for
@@ -254,6 +287,30 @@ fn a_heal_without_a_casting_time_has_no_end() {
     assert_eq!(frames(&mut world, b), encoded(&[begun, added, healed]));
 }
 
+/// Whom heals give HP over `steps` steps, and how much, as `session` is told, with the
+/// step it came in ([`over`]). `hp` is what they had before, and then what they have.
+fn healed(
+    world: &mut World,
+    session: SessionId,
+    hp: &mut BTreeMap<u32, u32>,
+    steps: u64,
+) -> Vec<(u64, u32, u32)> {
+    let mut given = vec![];
+    for (step, packet) in over(world, session, steps) {
+        let Packet::EntityBarsUpdate(told) = packet else {
+            continue;
+        };
+        let Some(now) = told.hp else {
+            continue;
+        };
+        let before = hp.insert(told.unique_id, now);
+        if told.source == 0x40 {
+            given.push((step, told.unique_id, now - before.unwrap()));
+        }
+    }
+    given
+}
+
 /// A heal over 16 s gives HP at once and then every 2 s, 8 times, always as much as
 /// the staff made it when it was cast [F OpenVSRO, e404152d5].
 #[test]
@@ -261,45 +318,58 @@ fn a_heal_goes_on_over_its_time() {
     let (mut world, [a, b], [hero, second]) = pair(20.0, None);
     let c = of(&mut world, hero);
     (c.intellect, c.equipment) = (68, vec![Item::one(6, STAFF)]);
-    let mut hp = 1;
+    let mut hp = BTreeMap::from([(second, 1)]);
     let c = of(&mut world, second);
-    (c.strength, c.hp) = (300, hp);
+    (c.strength, c.hp) = (300, 1);
     send(&mut world, a, cast(11729, second));
     steps(&mut world, 2);
     of(&mut world, hero).equipment.clear();
-    let mut given = vec![];
-    for (step, packet) in over(&mut world, b, 600) {
-        let Packet::EntityBarsUpdate(told) = packet else {
-            continue;
-        };
-        let Some(now) = told.hp.filter(|_| told.unique_id == second) else {
-            continue;
-        };
-        if told.source == 0x40 {
-            given.push((step, now - hp));
-        }
-        hp = now;
-    }
+    let given = healed(&mut world, b, &mut hp, 600);
     let first = given[0].0;
-    let every = |n| (first + 60 * n, 287 + 33);
+    let every = |n| (first + 60 * n, second, 287 + 33);
     assert_eq!(given, (0..8_u64).map(every).collect::<Vec<_>>());
 }
 
+/// An aura heals its caster, on whom it starts, and then every 5 s who of those it is on
+/// has the least of their HP left, with what the staff makes of it then [F OpenVSRO,
+/// e404152d5].
+#[test]
+fn an_aura_heals_who_has_the_least_left() {
+    let (mut world, [a, b], [hero, second]) = pair(20.0, None);
+    found_party(&mut world, &[(a, hero), (b, second)], 0);
+    let mut hp = BTreeMap::from([(hero, 40), (second, 30)]);
+    let c = of(&mut world, hero);
+    (c.intellect, c.equipment, c.hp) = (68, vec![Item::one(6, STAFF)], 40);
+    of(&mut world, second).hp = 30;
+    send(&mut world, a, fight::cast(11784));
+    let mut given = healed(&mut world, b, &mut hp, 100);
+    of(&mut world, hero).equipment.clear();
+    given.extend(healed(&mut world, b, &mut hp, 150));
+    of(&mut world, hero).hp = 10;
+    hp.insert(hero, 10);
+    given.extend(healed(&mut world, b, &mut hp, 150));
+    let at = given[0].0;
+    let then = [(at + 50, second, 100), (at + 50, hero, 100)];
+    assert_eq!(given, [&[(at, hero, 133)], &then[..]].concat());
+}
+
 /// The monster that hunts Second goes for the hero who heals them, for half of a
-/// Cleric's heal threatens it more than the hit before. It does not mind [`HEAL`]
-/// nor [`CYCLE`] [F OpenVSRO, e404152d5].
+/// Cleric's heal threatens it more than the hit before, that of [`AURA`] too once it
+/// comes to Second. It does not mind [`HEAL`] nor [`CYCLE`] [F OpenVSRO, e404152d5].
 #[test]
 fn a_clerics_heal_draws_the_monster() {
     let [draws, not] = [[true, false], [false, true]];
-    for (skill, struck) in [(11603, draws), (149, not), (11729, not)] {
-        let (mut world, [a, _], uids) = pair(20.0, None);
+    let aids = [(11603, draws), (149, not), (11729, not), (11784, [true; 2])];
+    for (skill, struck) in aids {
+        let (mut world, [a, b], uids) = pair(20.0, None);
+        found_party(&mut world, &[(a, uids[0]), (b, uids[1])], 0);
         let monster = world.monsters().next().unwrap().0;
         world.hurt(uids[1], monster, 10);
         send(&mut world, a, cast(skill, uids[1]));
         steps(&mut world, 32);
         let mut hp = uids.map(|uid| of(&mut world, uid).hp);
         let mut hit = [false; 2];
-        for _ in 0..150 {
+        for _ in 0..300 {
             steps(&mut world, 1);
             for n in [0, 1] {
                 let now = of(&mut world, uids[n]).hp;
@@ -311,12 +381,12 @@ fn a_clerics_heal_draws_the_monster() {
     }
 }
 
-/// Hero, who learned [`AROUND`], [`FROM_TARGET`] and [`SPEED`], Near, Far and Stranger:
-/// the world and their sessions and uids. The first three are in one party if `party`,
+/// Hero, who learned [`AROUND`], [`FROM_TARGET`], [`SPEED`] and [`AURA`], Near, Far and
+/// Stranger: the world and their sessions and uids. The first three are in one party if `party`,
 /// which shares nothing. Near stands 20 units from Hero, Stranger 30 and Far 255.
 fn four(party: bool) -> (World, [(SessionId, u32); 4]) {
     let mut refdata = arena(MANGNYANG);
-    let around = AROUND.iter().chain([&SPEED]);
+    let around = AROUND.iter().chain([&SPEED, &AURA]);
     let around = Vec::from_iter(around.map(|line| learn_one(&mut refdata, line, false)));
     let from = FROM_TARGET.map(|line| learn_aid(&mut refdata, line, true));
     let hero = Character {
@@ -416,4 +486,71 @@ fn a_blessing_adds_no_more_than_the_defense() {
         let boosts = world.boosts(second);
         assert_eq!(boosts.on(Value::PhyDefense, 0.0), defense);
     }
+}
+
+/// What `session` is told of auras over `steps` steps: whom they are on, and the byte
+/// that says how.
+fn auras(world: &mut World, session: SessionId, steps: u64) -> Vec<(u32, Vec<u8>)> {
+    let sent = over(world, session, steps).into_iter();
+    let on = |(_, packet)| match packet {
+        Packet::BuffAdd(on) => Some((on.unique_id, on.skill_fields.to_vec())),
+        _ => None,
+    };
+    sent.filter_map(on).collect()
+}
+
+/// An aura is on its caster, and from the next step on who of the party is in its
+/// radius, for as long as they are; it ends for all when it does for its caster
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn an_aura_is_on_who_is_near() {
+    let (mut world, all) = four(true);
+    let [(a, hero), (_, near), (_, far), _] = all;
+    let on = |world: &World| all.map(|(_, uid)| running(world, uid).len());
+    send(&mut world, a, fight::cast(11784));
+    let mut told = auras(&mut world, a, 4);
+    assert_eq!(on(&world), [1, 1, 0, 0]);
+    of(&mut world, near).position.x = 1224.0;
+    of(&mut world, far).position.x = 1019.0;
+    told.extend(auras(&mut world, a, 4));
+    assert_eq!(on(&world), [1, 0, 1, 0]);
+    assert_eq!(told, [(hero, vec![1]), (near, vec![2]), (far, vec![2])]);
+    let end = ActionCommand::CancelBuff {
+        ref_skill_id: 11784,
+        target: ActionTarget::None,
+    };
+    send(&mut world, a, ObjectActionRequest::Execute(end));
+    steps(&mut world, 1);
+    assert_eq!(on(&world), [0; 4]);
+}
+
+/// Who comes into sight of an aura is shown on whom it runs by itself
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn who_comes_later_is_shown_whose_the_aura_is() {
+    let (mut world, all) = four(true);
+    let [(a, hero), (_, near), _, (stranger, _)] = all;
+    send(&mut world, a, fight::cast(11784));
+    steps(&mut world, 4);
+    let shown = [hero, near].map(|uid| {
+        teleport(&mut world, stranger, 999.0, 1419.0);
+        let buffs = record(&mut world, stranger, uid).state.unwrap().buffs;
+        buffs.iter().map(|b| b.holder).collect::<Vec<_>>()
+    });
+    assert_eq!(shown, [[Some(1)], [Some(2)]]);
+}
+
+/// The aura of who casts it later is on all it reaches, and the one before is over, so the
+/// two do not take turns [F OpenVSRO, e404152d5].
+#[test]
+fn an_aura_gives_way_to_a_later_one() {
+    let (mut world, all) = four(true);
+    let [(a, hero), (b, near), (_, far), _] = all;
+    of(&mut world, near).skills = vec![11784];
+    send(&mut world, a, fight::cast(11784));
+    steps(&mut world, 4);
+    frames(&mut world, a);
+    send(&mut world, b, fight::cast(11784));
+    let told = auras(&mut world, a, 300);
+    assert_eq!(told, [(near, vec![1]), (hero, vec![2]), (far, vec![2])]);
 }

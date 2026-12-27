@@ -267,7 +267,12 @@ fn gm_commands_window(
                             if let Some(ref_id) = state.monster_picked {
                                 send(
                                     &out,
-                                    load_monster_command(ref_id as u32, state.monster_count, 0),
+                                    load_monster_command(
+                                        ref_id as u32,
+                                        state.monster_count,
+                                        None,
+                                        char_data,
+                                    ),
                                 );
                             }
                         }

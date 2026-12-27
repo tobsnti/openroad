@@ -207,28 +207,41 @@ impl MessageBoxes<'_, '_> {
 
     /// A field in a control for a number up to `most`, with `number` to type over.
     pub fn number_field(&mut self, control: Entity, number: u64, most: u64) -> EntityCommands<'_> {
+        // one digit more than `most`, so that a number above it can be typed at all
+        let longest = most.to_string().len() + 1;
+        let mut field = self.field(control, &number.to_string(), longest, Justify::Right);
+        let digits = EditableTextFilter::new(|c: char| c.is_ascii_digit());
+        field.insert((SelectAllOnFocus, digits));
+        field
+    }
+
+    /// A field in a control for one line of up to `longest` characters, with `text` in it. The
+    /// control's own alignment says how high the line lies.
+    pub fn field(
+        &mut self,
+        control: Entity,
+        text: &str,
+        longest: usize,
+        justify: Justify,
+    ) -> EntityCommands<'_> {
         let font = self.font(text_size());
         self.commands.spawn((
             TextInput,
-            SelectAllOnFocus,
             EditableText {
                 visible_lines: Some(1.0),
                 allow_newlines: false,
-                // one digit more than `most`, so that a number above it can be typed at all
-                max_characters: Some(most.to_string().len() + 1),
-                ..EditableText::new(number.to_string())
+                max_characters: Some(longest),
+                ..EditableText::new(text)
             },
-            EditableTextFilter::new(|c: char| c.is_ascii_digit()),
             Node {
                 width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
                 ..default()
             },
             (
                 font,
                 LineHeight::Px(text_size()),
                 TextColor(Color::WHITE),
-                TextLayout::justify(Justify::Right),
+                TextLayout::justify(justify),
             ),
             TextCursorStyle {
                 color: Color::WHITE,

@@ -28,6 +28,7 @@ pub enum Refusal {
     Action(u16),
     Letter(u16),
     QuestReward(u16),
+    Pet(u16),
 }
 
 impl Refusal {
@@ -43,6 +44,7 @@ impl Refusal {
             Refusal::Action(code) => (ACTION, code),
             Refusal::Letter(code) => (LETTER, code),
             Refusal::QuestReward(code) => (QUEST_REWARD, code),
+            Refusal::Pet(code) => (PET, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -74,11 +76,9 @@ pub struct ErrorRow {
 /// Category 1 — an item operation refused, by 0xB034 or, for a buy-back, by
 /// 0xB168, an item that is not used, by 0xB04C, and a trade between two players
 /// refused or called off, by 0xB081 to 0xB084 and 0x3088. The rows are the codes with
-/// a text that our server refuses with what this client can ask for, and the
-/// two that a vSRO server refused a pet's scroll with on 2026-08-18 (`0x18A4`,
-/// `0x18A5`) [V capture, peer vSRO]. The other codes of ours (`0x0002`,
-/// `0x0004`, `0x0005`, `0x1806`, `0x1809`, `0x181B`, `0x181D`, `0x1824`,
-/// `0x182D`, `0x1842`, `0x1869`, `0x1C0D`) have none in the
+/// a text that our server refuses with what this client can ask for. Our server's
+/// other codes (`0x0002`, `0x0004`, `0x0005`, `0x1806`, `0x1809`, `0x181B`,
+/// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1869`, `0x1C0D`) have none in the
 /// original either [F OpenVSRO, e404152d5].
 const ITEM_OPERATION: &[ErrorRow] = &[
     ErrorRow {
@@ -344,6 +344,30 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_COSPETERR_CANT_PETSUM_HIGHLEVEL",
         fallback: "Cannot summon a pet because its lvl is higher than yours.",
+    },
+    ErrorRow {
+        code: 0x18A9,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COS_CANT_SUMMON_DUPLICATE_PETTYPE",
+        fallback: "Same type of summon items cannot be used.",
+    },
+    ErrorRow {
+        code: 0x18B2,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_MOVETO_CHEST2",
+        fallback: "Summon item cannot be stored at storage because pet is summoned.",
+    },
+    ErrorRow {
+        code: 0x18B6,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_TRADE",
+        fallback: "Summon item cannot be traded because pet is summoned.",
+    },
+    ErrorRow {
+        code: 0x18B7,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_SELL_ACTIVATED_COSITEM",
+        fallback: "Summon item cannot be sold because pet is summoned.",
     },
     ErrorRow {
         code: 0x18C4,
@@ -729,6 +753,12 @@ const GUILD: &[ErrorRow] = &[
         fallback: "You are the leader of the guild and you cannot be banned",
     },
     ErrorRow {
+        code: GUILD_HIGHEST_LEVEL,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_FULL",
+        fallback: "Cannot promote the guild anymore",
+    },
+    ErrorRow {
         code: 0x4C22,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT_TITLE",
@@ -739,6 +769,18 @@ const GUILD: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT",
         fallback: "The title has no entry.",
+    },
+    ErrorRow {
+        code: 0x4C31,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_GOLD_DEFICIT",
+        fallback: "Cannot promote the guild due to insufficient gold.",
+    },
+    ErrorRow {
+        code: 0x4C32,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_GP_DEFICIT",
+        fallback: "Cannot promote the guild due to insufficient GP.",
     },
     ErrorRow {
         code: 0x4C36,
@@ -773,6 +815,7 @@ pub const GUILD_JOIN_REFUSED: u16 = 0x4C16;
 pub const GUILD_NAME_LENGTH: u16 = 0x4C18;
 pub const GUILD_NAME_NOT_ALLOWED: u16 = 0x4C19;
 pub const GUILD_NOT_PERMITTED: u16 = 0x4C1E;
+pub const GUILD_HIGHEST_LEVEL: u16 = 0x4C21;
 pub const GUILD_LEVEL_TOO_LOW: u16 = 0x4C4A;
 
 /// Category 25 — an object action refused by a failed 0xB074. The original's
@@ -809,6 +852,35 @@ const QUEST_REWARD: &[ErrorRow] = &[ErrorRow {
     key: "UIIT_STT_QUESTREWARD_ERROR",
     fallback: "The reward was not given due to an unknown error.",
 }];
+
+/// Category 12 — a pet that is not put away, by 0xB116, or that gets no name, by
+/// 0xB117 or by the window it is typed in. Our server's other codes (`0x0003`,
+/// `0x0004`, `0x0005`) have no text in the original either
+/// [F OpenVSRO, e404152d5].
+const PET: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x440D,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_PETRE_BATTLE",
+        fallback: "Cannot restore a pet during battle.",
+    },
+    ErrorRow {
+        code: PET_NAME_NOT_ALLOWED,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_PETNAME_NOTPUT",
+        fallback: "Cannot use that name.",
+    },
+    ErrorRow {
+        code: 0x440F,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_PETNAME_SUMENESS",
+        fallback: "Name already exists.",
+    },
+];
+
+/// The category-12 code that the name window raises: what the server says of a name
+/// with a character that none may have.
+pub const PET_NAME_NOT_ALLOWED: u16 = 0x440E;
 
 /// Category 20 — a letter refused, by a failed 0xB309 or by the write window
 /// itself. The original tells the sender of a full mailbox in words meant for

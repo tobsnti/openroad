@@ -231,7 +231,7 @@ fn stow(world: &mut World, uid: u32, mut found: Item) -> Result<InventoryOperati
     };
     world.items_changed(uid, found.ref_id, found.count.into());
     let refdata = world.refdata();
-    let record = held_item(&held, refdata);
+    let record = held_item(&held, world);
     let told = record.and_then(|item| InventoryOperationResult::pickup(&item, refdata.items()));
     Ok(told.expect("every item of the itemdata has a record"))
 }
