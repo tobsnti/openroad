@@ -65,6 +65,7 @@ use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::alchemy::fits;
+use crate::plugins::hud::alchemy::glow;
 use crate::plugins::hud::alchemy::model::{
     AlchemyPage, AlchemyState, EQUIP_SLOT, STONE_SLOTS, TALLEST_HOST_H,
 };
@@ -122,6 +123,8 @@ const EQUIP_RECT: (f32, f32, f32, f32) = (58.0, PAGE_RECT.1 + 74.0, SLOT, SLOT);
 /// `_SLOT_01..04` `164/212/260/308,74,32,32`, page-local, pitch 48.
 const STONE_XS: [f32; STONE_SLOTS] = [164.0, 212.0, 260.0, 308.0];
 const STONE_Y: f32 = PAGE_RECT.1 + 74.0;
+/// `GDR_AB_REINFORCE_PROCESS_DECO` `13,27,128,128`, the light around the equipment.
+const GLOW_RECT: (f32, f32, f32, f32) = (13.0, PAGE_RECT.1 + 27.0, 128.0, 128.0);
 /// `_BUTTON_PROCESS` `136,178,0,0` page-local, on `alcm_button_01.ddj`. The rect's
 /// `0,0` extent means "take the size from the art", and that art measures
 /// **104x28** — eight units narrower than the one this file used before.
@@ -169,9 +172,6 @@ const SELECTOR_LABEL: (f32, f32, f32) = (4.0, SELECTOR_PITCH - LAMP.0 - 4.0 - 6.
 // Every rect is page-local, as the two neighbour pages are: `PAGE_RECT.1` is the
 // shell's page origin minus the title strip the chrome replaces.
 
-/// `GDR_AB_MANUFACTURING_DECO` `13,27,128,128` (`ifalchemyprocess.txt:6`), the
-/// 128x128 field the equipment slot sits inside.
-const ELEM_DECO: (f32, f32, f32, f32) = (13.0, PAGE_RECT.1 + 27.0, 128.0, 128.0);
 /// `_SLOT_EQUIP` `58,74,32,32` (`:193`) — the same page-local rect the reinforce
 /// page's equipment slot has, which is why [`EQUIP_RECT`] is reused.
 const ELEM_EQUIP: (f32, f32, f32, f32) = EQUIP_RECT;
@@ -454,6 +454,7 @@ pub fn sync_alchemy_window(
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
+    mut glows: ResMut<Assets<glow::GlowMaterial>>,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -631,6 +632,12 @@ pub fn sync_alchemy_window(
             });
         }
 
+        // Over the slots, as in the original `[F OpenVSRO, e404152d5]`.
+        content.spawn((
+            glow::place(&asset_server, &mut glows),
+            abs_node(GLOW_RECT, s),
+        ));
+
         // The success chance the itemdata states for what is in the slots. No
         // line at all when the data does not answer — never a `0 %`.
         if let Some(chance) = chance {
@@ -690,8 +697,6 @@ pub fn sync_alchemy_window(
     });
 }
 
-/// Page-slot rect in content space: index 0 is the equipment slot, 1..=4 the
-/// stones.
 /// The Elementation page's own body: one equipment field, eight material
 /// slots, the count stepper and the two action buttons, all from
 /// `resinfo/ifalchemyprocess.txt` (rect citations on the constants above).
@@ -720,13 +725,6 @@ fn spawn_elementation_page(
             LineHeight::Px(text_px(TEXT_FONT_SIZE, s)),
         )
     };
-
-    // `_DECO`: a plate, not a slot — the equipment field sits on it.
-    content.spawn((
-        abs_node(ELEM_DECO, s),
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.25)),
-        Pickable::IGNORE,
-    ));
 
     // The equipment slot and the eight material slots, in the file's order.
     for rect in std::iter::once(ELEM_EQUIP).chain(
@@ -829,6 +827,8 @@ fn spawn_elementation_page(
     ));
 }
 
+/// Page-slot rect in content space: index 0 is the equipment slot, 1..=4 the
+/// stones.
 fn slot_rect(index: usize) -> (f32, f32, f32, f32) {
     if index == EQUIP_SLOT {
         EQUIP_RECT
@@ -1046,15 +1046,14 @@ pub(super) mod test {
     const ORIGIN_Y: f32 = game_window::CONTENT_TOP;
 
     /// Every rect of the Elementation body is the data's, page-local like the
-    /// two neighbour pages: `ifalchemyprocess.txt` places the deco at `13,27`,
-    /// the equipment field at `58,74`, the eight material slots in two rows of
-    /// four (`x = 164/212/260/308`, pitch 48; `y = 51` and `98`), the count
-    /// plate at `156,183,65,20` and the two action buttons at `x = 20` and
-    /// `253`, `y = 179`.
+    /// two neighbour pages: `ifalchemyprocess.txt` places the equipment field at
+    /// `58,74`, the eight material slots in two rows of four
+    /// (`x = 164/212/260/308`, pitch 48; `y = 51` and `98`), the count plate at
+    /// `156,183,65,20` and the two action buttons at `x = 20` and `253`,
+    /// `y = 179`.
     #[test]
     fn the_elementation_body_is_the_files_own_geometry() {
         let local = |rect: (f32, f32, f32, f32)| (rect.0, rect.1 - PAGE_RECT.1, rect.2, rect.3);
-        assert_eq!(local(ELEM_DECO), (13.0, 27.0, 128.0, 128.0));
         assert_eq!(local(ELEM_EQUIP), (58.0, 74.0, 32.0, 32.0));
         assert_eq!(ELEM_MATERIAL_XS, [164.0, 212.0, 260.0, 308.0]);
         for pair in ELEM_MATERIAL_XS.windows(2) {
@@ -1070,10 +1069,6 @@ pub(super) mod test {
         assert_eq!(ELEM_ARROW_Y - PAGE_RECT.1, 182.0);
         assert_eq!(ELEM_BUTTON_XS, (20.0, 253.0));
         assert_eq!(ELEM_BUTTON_Y - PAGE_RECT.1, 179.0);
-        // the equipment field lies inside its own deco plate
-        assert!(ELEM_EQUIP.0 >= ELEM_DECO.0 && ELEM_EQUIP.1 >= ELEM_DECO.1);
-        assert!(ELEM_EQUIP.0 + ELEM_EQUIP.2 <= ELEM_DECO.0 + ELEM_DECO.2);
-        assert!(ELEM_EQUIP.1 + ELEM_EQUIP.3 <= ELEM_DECO.1 + ELEM_DECO.3);
     }
 
     /// Nine slots, not five: this page's body declares `_SLOT_EQUIP` plus
@@ -1467,8 +1462,8 @@ pub(super) mod test {
         assert!(AlchemyStoneRequest::fuse(ALCHEMY_TYPE_MAGIC_STONE, vec![19]).is_none());
     }
 
-    /// While a fuse is out its button cancels it, on the opcode of its page. So does
-    /// whatever closes the window, once.
+    /// While a fuse is out its light is lit and its button cancels it, on the opcode of
+    /// its page. So does whatever closes the window, once.
     #[test]
     fn a_fuse_that_is_out_can_be_cancelled() {
         let mut app = hud_app();
@@ -1478,11 +1473,19 @@ pub(super) mod test {
             let connection = app.world().get::<SilkroadConnection>(server);
             connection.expect("connected").queued()
         };
+        let mut lights = app
+            .world_mut()
+            .query_filtered::<&Visibility, With<glow::GlowPlace>>();
         let mut state = app.world_mut().resource_mut::<AlchemyState>();
         state.open = true;
         state.page = AlchemyPage::AttGrant;
-        state.pending = true;
         app.update();
+        let light = lights.single(app.world()).expect("one place for it");
+        assert_eq!(light, Visibility::Hidden);
+        app.world_mut().resource_mut::<AlchemyState>().pending = true;
+        app.update();
+        let light = lights.single(app.world()).expect("one place for it");
+        assert_eq!(light, Visibility::Inherited);
         let mut buttons = app
             .world_mut()
             .query_filtered::<Entity, With<AlchemyFuseButton>>();

@@ -1,5 +1,6 @@
 pub mod enchant;
 mod fits;
+mod glow;
 pub mod grant;
 pub mod model;
 pub mod outcome;
@@ -17,7 +18,9 @@ impl Plugin for AlchemyPlugin {
         use crate::scenes::SceneState;
 
         app.add_plugins(enchant::EnchantPlugin)
+            .add_plugins(UiMaterialPlugin::<glow::GlowMaterial>::default())
             .init_resource::<model::AlchemyState>()
+            .init_resource::<glow::AlchemyGlow>()
             .init_resource::<grant::GrantState>()
             .add_systems(
                 OnExit(SceneState::GameWorld),
@@ -39,6 +42,9 @@ impl Plugin for AlchemyPlugin {
                     model::release_what_left,
                     model::cancel_when_closed,
                     ui::sync_alchemy_window,
+                    (glow::light_the_fuse, glow::draw_glow)
+                        .chain()
+                        .after(ui::sync_alchemy_window),
                     ui::place_drop_on_alchemy,
                     grant::sync_grant_window,
                     grant::place_drop_on_grant,
