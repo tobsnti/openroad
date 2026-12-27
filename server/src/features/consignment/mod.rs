@@ -17,12 +17,7 @@ pub(crate) fn register(r: &mut Registrar) {
 /// listings, so the answer is success with none, as the vSRO server answered
 /// both captured requests (`01 00`) [V capture, peer vSRO].
 fn list(world: &mut World, session: SessionId, _: ConsignmentListRequest) -> Result<(), Reason> {
-    let none = ConsignmentListResponse {
-        result: 1,
-        count: Some(0),
-        listings: Vec::new(),
-        error: None,
-    };
+    let none = ConsignmentListResponse::Goods { goods: Vec::new() };
     world.send(session, Packet::ConsignmentListResponse(none));
     Ok(())
 }

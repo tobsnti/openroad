@@ -633,23 +633,34 @@ bag of a transport pet: `0x7034`/`0xB034` sub-op 19 buys into it and 20 sells fr
 |---|---|---|---|---|
 | `0x70EA` | GameGuideFlagRequest | C→S | wired | eight bytes written as one blob (`0081eda0`: `FUN_00508fe0(&stack0x00000004, 8)`), carrying one `u64` flag word (the `0xB0EA` handler `00881690` reads it with a single 8-byte read at `008816c3` and shifts it with `__allshr`; the upper half is zero in all 177 captured frames). **Nine** forms, and in every one the word has **exactly one bit set** — 2^0, 2^1, 2^4, 2^6, 2^8, 2^9, 2^16, 2^21 and 2^24, counted as **independent** observations rather than frames: 13/11/2/33/22/41/3/11/33 = 169 of 177. The four low bits were added 2026-10-29: this row used to say byte 0 is never non-zero, which was a property of the sample (all established characters), not of the field — a freshly created character sends them. **It wants an answer**: unanswered the client repeats the same bit (14x in one session), answered with `0xB0EA` every bit goes exactly once. Which bit means which topic is [U]: the caller supplies the mask and `0081eda0` has no caller in this binary |
 
-## Consignment (wire only — no consumer yet, see EP-17)
+## Consignment (`packets/src/agent/consignment.rs`)
 
-Spec-derived; **no `packet_dump/` sample exists for any of them**, so all are
-`experimental`. Byte layouts, per-field [V]/[S]/[U] tags and the resolving capture
-for each unknown: .
+A character leaves goods with a merchant, others search and buy them, and the seller
+fetches the gold. The empty request `0x750E` and its answer `01 00` are captured
+[V capture, peer vSRO]; all else is `[F OpenVSRO, e404152d5]`, whose name for it is
+"open market". Every answer is 1 and the content, or 2 and a `u16` code. The items in
+`0xB506`, `0xB509` and `0xB50A` need the itemdata to be read.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
-| `0x750E` | ConsignmentListRequest | C→S | wired | empty body |
-| `0xB50E` | ConsignmentListResponse | S→C | experimental | the answer to `0x750E`; 41-byte rows in the original client's reading order, field meanings open; the vSRO server answered both captured requests with `01 00` |
-| `0xB508` | ConsignmentRegisterResponse | S→C | experimental | fixed 30-byte listing rows; `result == 2` carries a u16 error code |
-| `0xB509` | ConsignmentUnregisterResponse | S→C | experimental | records are variable-length and itemdata-dependent, so the list stays raw behind a resolver-taking accessor |
+| `0x750E` | ConsignmentListRequest | C→S | wired | empty; the original client sends it once, after the entry |
+| `0xB50E` | ConsignmentListResponse | S→C | experimental | the goods of the account, 41 bytes each: number, state, item, pieces, price, deposit, selling fee, end |
+| `0x350D` | ConsignmentUpdate | S→C | experimental | what became of goods of the account, unasked and without a result in front |
+| `0x7508` | ConsignmentRegisterRequest | C→S | experimental | goods from the bag: slot, pieces, item, kind, price |
+| `0xB508` | ConsignmentRegisterResponse | S→C | experimental | 30 bytes for each good that left the bag |
+| `0x7509` | ConsignmentUnregisterRequest | C→S | experimental | 1 and a number, or 0 for all that are expired |
+| `0xB509` | ConsignmentUnregisterResponse | S→C | experimental | the goods that are back in the bag, each with its item |
+| `0x750C` | ConsignmentSearchRequest | C→S | experimental | search, or turn the page of the last search |
+| `0xB50C` | ConsignmentSearchResponse | S→C | experimental | a page of goods, with the seller's name |
+| `0x7506` | ConsignmentItemRequest | C→S | experimental | the item of a found good (0) or an own one (1) |
+| `0xB506` | ConsignmentItemResponse | S→C | experimental | that item, without a slot in front |
+| `0x750A` | ConsignmentBuyRequest | C→S | experimental | seller, number, item |
+| `0xB50A` | ConsignmentBuyResponse | S→C | experimental | the good with its item, in the bag |
+| `0x750B` | ConsignmentSettleRequest | C→S | experimental | the numbers of the sold goods whose gold is fetched |
+| `0xB50B` | ConsignmentSettleResponse | S→C | experimental | those numbers |
 
-Deliberately **not** wired — both bodies are entirely unverified, so a layout
-would have to be invented: `0x7508 CLIENT_CONSIGNMENT_REGISTER_REQUEST` and `0x7509
-CLIENT_CONSIGNMENT_UNREGISTER_REQUEST` (enum-only, no builder). They need
-`packet_dump/0x7508.log` and `0x7509.log` respectively.
+The empty `0x7507` tells that the client closed its window. The original server has no reader
+for it, and neither has this one.
 
 ## Friends (`packets/src/agent/friend.rs`)
 
