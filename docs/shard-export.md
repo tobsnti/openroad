@@ -67,11 +67,12 @@ as with the tables. Party monsters come up where a party killed, with these
 tables or without.
 
 With the drop tables, monsters drop items as the original's do
-(`server/src/features/loot/roll.rs`). Without them, there are only gold, whose
-amounts are in the client's `levelgold.txt` too, and the elixirs and return
-scrolls of unique monsters. The server does not read `refdropgold.tsv`: its
-amounts are those of `levelgold.txt`, and its chances are in the code. It does
-not read `refdropoptlvlsel.tsv` and `refaiskill.tsv` yet.
+(`server/src/features/loot/roll.rs`), equipment with white values and a plus
+drawn for each piece, but without blue values yet. Without them, there are only
+gold, whose amounts are in the client's `levelgold.txt` too, and the elixirs and
+return scrolls of unique monsters. The server does not read `refdropgold.tsv`:
+its amounts are those of `levelgold.txt`, and its chances are in the code. It
+does not read `refaiskill.tsv` yet.
 
 With the last two of the first table, a monster keeps its share off of each
 state that a hit brings (`server/src/features/combat/ailment.rs`). Without them
