@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use bevy::pbr::Lightmap;
 use bevy::prelude::*;
+use sro_ui::skin::MISSING;
 
 use super::atmosphere::light_on_thing;
 use super::{
@@ -376,13 +377,21 @@ pub fn snap_arrival_to_floor(
 
 /// Lay the light of a room over its parts as they appear. A thing in the room
 /// may bring its own light as well; for one without see [`light_things`].
+/// A part whose light the data only names (`piety_boss_width.bms`,
+/// `demon_tower_start_ice.bms`) is lit as if it named none: under the
+/// magenta of the stand-in it would be purple.
 pub fn light_rooms(
     parts: Query<(Entity, &RoomLight), Added<RoomLight>>,
     parents: Query<&ChildOf>,
     blocks: Query<(), With<DungeonBlock>>,
+    images: Res<Assets<Image>>,
     mut commands: Commands,
 ) {
     for (part, light) in &parts {
+        let picture = images.get(&light.0);
+        if picture.is_some_and(|it| it.texture_descriptor.label == Some(MISSING)) {
+            continue;
+        }
         if parents.iter_ancestors(part).any(|it| blocks.contains(it)) {
             let image = light.0.clone();
             commands
@@ -528,16 +537,25 @@ mod test {
     fn only_the_parts_of_a_room_get_its_light() {
         let mut app = App::new();
         app.add_systems(Update, light_rooms);
+        let mut images = Assets::<Image>::default();
+        let lights = [None, Some(MISSING), None].map(|label| {
+            let mut picture = Image::default();
+            picture.texture_descriptor.label = label;
+            RoomLight(images.add(picture))
+        });
+        app.insert_resource(images);
         let world = app.world_mut();
-        let light = || RoomLight(Handle::default());
         let room = world.spawn(DungeonBlock { index: 0 }).id();
         let prop = world.spawn(ChildOf(room)).id();
-        let [inside, outside] = [
-            world.spawn((light(), ChildOf(prop))).id(),
-            world.spawn(light()).id(),
+        let [inside, without_a_file, outside] = lights;
+        let [inside, without_a_file, outside] = [
+            world.spawn((inside, ChildOf(prop))).id(),
+            world.spawn((without_a_file, ChildOf(prop))).id(),
+            world.spawn(outside).id(),
         ];
         app.update();
         assert!(app.world().get::<Lightmap>(inside).is_some());
+        assert!(app.world().get::<Lightmap>(without_a_file).is_none());
         assert!(app.world().get::<Lightmap>(outside).is_none());
     }
 
