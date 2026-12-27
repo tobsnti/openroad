@@ -1,7 +1,10 @@
 //! Characters in the suits of the jobs: a thief against who is none.
 
+use packets::agent::entity_spawn::SpawnKind;
+
 use super::foes::{crowd, refused, OF_17};
 use super::kill::levels;
+use crate::companion::entity;
 use crate::features::testing::fight::attack;
 use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
 use crate::features::testing::{frames, send, steps};
@@ -43,6 +46,23 @@ fn who_kills_a_foe_of_its_job_gains_by_it() {
         assert!(frames(&mut world, loser).contains(&(0x3011, vec![1])));
         let exp = |uid| world.player(uid).unwrap().character.exp;
         assert_eq!([exp(a), exp(b)], [10_000 + 3 * 376, 10_000 - 6 * 376]);
+    }
+}
+
+/// The record of a transport names the job of its owner while that one wears the suit, and
+/// else none [F OpenVSRO, e404152d5].
+#[test]
+fn a_transport_shows_the_suit_of_its_owner() {
+    let (mut world, cast) = suited(&SUITS[..1]);
+    let transport = transport_is_out(&mut world, cast[0], Vec::new());
+    for job in [1, 4] {
+        let shown = world.companion(transport).unwrap();
+        let SpawnKind::Cos { owner_bytes, .. } = entity(transport, shown, &world).kind else {
+            panic!("a transport is a COS");
+        };
+        assert_eq!(owner_bytes, Some((job, Some(0), None)));
+        let c = &mut world.player_mut(cast[0].1).unwrap().character;
+        c.equipment.retain(|worn| worn.slot != SUIT_SLOT);
     }
 }
 
