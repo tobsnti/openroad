@@ -3,4 +3,4 @@
 pub(crate) use super::loading::{around, load};
 pub(crate) use super::scroll::start as start_scroll;
 pub use super::teleport::start as start_teleport;
-pub(crate) use super::teleport::{link, return_point, NEWBIE_LEVEL, NO_TARGET};
+pub(crate) use super::teleport::{link, return_point, HAS_TRANSPORT, NEWBIE_LEVEL, NO_TARGET};
