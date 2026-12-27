@@ -3629,21 +3629,23 @@ impl CharacterDied {
 /// slot's u32, u16 and u16 [V original handler]. The vSRO server sent it
 /// empty, `00000000`, 0.02 s before its one captured teleport and 0.05 to
 /// 0.22 s after each of 7 deaths: 11 of 11 frames empty
-/// [V capture, peer vSRO]. What a slot holds is [U]; AegisCore reads the board
-/// as the abnormal-state vector [F aegiscore, 076c63663].
+/// [V capture, peer vSRO]. A slot is an abnormal state the character has, at the
+/// bit of its mask in 0x3057 [F OpenVSRO, e404152d5].
 #[derive(Message, Clone, Debug, Default, PartialEq)]
 pub struct StateBoard {
     /// The filled slots, in slot order.
     pub slots: Vec<StateSlot>,
 }
 
-/// A filled slot of the [`StateBoard`]: its index (0 to 31) and its values.
+/// A filled slot of the [`StateBoard`]: its index (0 to 31), how long the state lasts
+/// and how much of that is over, in tenths of a second, and its strength
+/// [F OpenVSRO, e404152d5].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StateSlot {
     pub index: u8,
-    pub value: u32,
-    pub first: u16,
-    pub second: u16,
+    pub lasts: u32,
+    pub elapsed: u16,
+    pub strength: u16,
 }
 
 impl TryFrom<Bytes> for StateBoard {
@@ -3655,9 +3657,9 @@ impl TryFrom<Bytes> for StateBoard {
         for index in (0..32u8).filter(|i| mask & (1 << i) != 0) {
             let slot = StateSlot {
                 index,
-                value: r.u32()?,
-                first: r.u16()?,
-                second: r.u16()?,
+                lasts: r.u32()?,
+                elapsed: r.u16()?,
+                strength: r.u16()?,
             };
             slots.push(slot);
         }
@@ -3673,9 +3675,9 @@ impl From<StateBoard> for Bytes {
         let mut buf = BytesMut::new();
         buf.put_u32_le(mask);
         for slot in slots {
-            buf.put_u32_le(slot.value);
-            buf.put_u16_le(slot.first);
-            buf.put_u16_le(slot.second);
+            buf.put_u32_le(slot.lasts);
+            buf.put_u16_le(slot.elapsed);
+            buf.put_u16_le(slot.strength);
         }
         buf.freeze()
     }
@@ -5987,11 +5989,11 @@ mod test {
     /// Bits 0 and 5 bring two slots, read lowest first.
     #[test]
     fn a_state_board_reads_its_slots_in_bit_order() {
-        let slot = |index, value, first, second| StateSlot {
+        let slot = |index, lasts, elapsed, strength| StateSlot {
             index,
-            value,
-            first,
-            second,
+            lasts,
+            elapsed,
+            strength,
         };
         let board = StateBoard {
             slots: vec![slot(0, 7, 1, 2), slot(5, 0x0102_0304, 3, 4)],
