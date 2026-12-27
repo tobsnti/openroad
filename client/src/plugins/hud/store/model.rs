@@ -156,7 +156,8 @@ pub fn repair_cost_estimate(
         let Some(row) = item_data.get(&(item.ref_id as i32)) else {
             return 0;
         };
-        let (Some(cost), Some(max)) = (row.cost_repair(), max_durability(row, eq)) else {
+        let max = max_durability(row, eq, magic_options);
+        let (Some(cost), Some(max)) = (row.cost_repair(), max) else {
             return 0;
         };
         if eq.durability >= max {
@@ -319,7 +320,8 @@ pub fn on_store_response(
                     (&mut data, item_data.get(&ref_id))
                 {
                     equipment.opt_level = opt_level;
-                    equipment.durability = max_durability(row, equipment).unwrap_or(0);
+                    let whole = max_durability(row, equipment, &tables.magic_options);
+                    equipment.durability = whole.unwrap_or(0);
                 }
                 debug!("store: bought ref {ref_id} x{quantity} into slots {slots:?}");
                 for slot in slots {
@@ -416,15 +418,20 @@ pub fn on_buyback_refused(
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
+    use packets::agent::character_data::MagicParam;
+
     use super::*;
     use crate::assets::textdata::characterdata::CharacterData;
     use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::magicoption::MagicOptionData;
     use crate::assets::textdata::shops::ShopTable;
     use crate::assets::textdata::test_row;
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::inventory::model::InventoryState;
     use crate::plugins::hud::store::ui::testing::store;
-    use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientShops};
+    use crate::plugins::textdata::{
+        ClientCharacterData, ClientItemIndex, ClientMagicOptions, ClientShops,
+    };
 
     const BLADE: u32 = 107;
     const POTION: u32 = 4;
@@ -567,6 +574,35 @@ mod tests {
         let each = [0, 1, 2].map(|slot| cost(RepairOp::One(slot)));
         assert_eq!(each, [47, 490, 0]);
         assert_eq!(cost(RepairOp::All), 537);
+    }
+
+    /// A blade that lost 40 percent of its 42 points for good is whole with 26, and one
+    /// that lasts 50 percent longer is worn with 42.
+    #[test]
+    fn a_repair_goes_by_what_blue_values_leave_of_the_durability() {
+        let options = [("3", "MATTR_DEC_MAXDUR"), ("80", "MATTR_DUR")];
+        let options = options.map(|(id, name)| {
+            let mut columns = ["0"; 49];
+            (columns[0], columns[1], columns[2]) = ("1", id, name);
+            columns.join("\t")
+        });
+        let options = MagicOptionData::parse(&options.join("\n")).unwrap();
+        let options = ClientMagicOptions::from_data(options);
+        let with = |slot, durability, kind, value| {
+            let mut blade = blade(slot, durability);
+            if let ItemTypeData::Equipment(equipment) = &mut blade.data {
+                equipment.mag_params = vec![MagicParam { kind, value }];
+            }
+            Some(blade)
+        };
+        let inventory = Inventory {
+            slots: vec![with(0, 26, 3, 40), with(1, 42, 80, 50)],
+            ..default()
+        };
+        assert_eq!(inventory.damaged_slots(&item_data(), &options), [1]);
+        let cost = |op| repair_cost_estimate(&inventory, &item_data(), &options, op);
+        assert_eq!(cost(RepairOp::One(0)), 0);
+        assert_eq!(cost(RepairOp::One(1)), 66);
     }
 
     /// 0xB03E after a repair that went through says nothing, and one that was

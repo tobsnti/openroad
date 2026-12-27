@@ -38,7 +38,7 @@ use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::storage::model::StorageHoveredItem;
 use crate::plugins::hud::store::model::StoreHover;
 use crate::plugins::hud::store::ui::priced;
-use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
+use crate::plugins::net::inventory::{max_durability, Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{
     ClientCharacterData, ClientMagicOptions, ClientTextNames, ClientUiStrings, Tables,
@@ -680,13 +680,14 @@ fn has_magic_options(data: &ItemTypeData) -> bool {
     }
 }
 
-/// The white values of a piece of equipment with a variance and a plus, `left` of
-/// its durability, all of it if `None`, and how far a weapon reaches.
+/// The white values of a piece of equipment with a variance and a plus, how much of its
+/// `durability` is left and how much it can have, both that of its kind if `None`, and
+/// how far a weapon reaches.
 fn white_lines(
     lines: &mut Vec<(String, Color)>,
     row: &ItemDataRow,
     (variance, plus): (u64, u8),
-    left: Option<u32>,
+    durability: Option<(u32, u32)>,
     ui_strings: &ClientUiStrings,
 ) {
     for white in white_texts(row, variance, plus, ui_strings) {
@@ -696,8 +697,11 @@ fn white_lines(
             lines.push((line, TEXT_COLOR));
             continue;
         }
-        let left = left.map_or_else(|| white.value.clone(), |left| left.to_string());
-        let line = format!("{} {left}/{} (+{roll:.0}%)", white.label, white.value);
+        let points = durability.map_or_else(
+            || format!("{0}/{0}", white.value),
+            |(left, most)| format!("{left}/{most}"),
+        );
+        let line = format!("{} {points} (+{roll:.0}%)", white.label);
         lines.push((line, TEXT_COLOR));
         if let Some(distance) = row.attack_distance() {
             let label = ui_strings.get_or("PARAM_RANGE", "Attack distance");
@@ -714,7 +718,9 @@ fn equipment_lines(
     ui_strings: &ClientUiStrings,
 ) {
     let rolls = (eq.variance, eq.opt_level);
-    white_lines(lines, row, rolls, Some(eq.durability), ui_strings);
+    let most = max_durability(row, eq, magic_options);
+    let durability = most.map(|most| (eq.durability, most));
+    white_lines(lines, row, rolls, durability, ui_strings);
     // Blue "magic options": one decoded line each, falling back to the raw id
     // so an unmapped option is still visible rather than silently dropped.
     //
@@ -786,11 +792,12 @@ fn sort_of_item(row: &ItemDataRow) -> Option<&'static str> {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::textdata::magicoption::MagicOptionData;
     use crate::assets::textdata::shops::ShopCurrency;
     use crate::plugins::hud::inventory::white_values::test::armour;
     use crate::plugins::hud::underbar::model::PlayerProgress;
     use crate::plugins::textdata::ClientItemData;
-    use packets::agent::character_data::RentInfo;
+    use packets::agent::character_data::{MagicParam, RentInfo};
     use packets::agent::pet::{CosBody, CosGrowth, CosKind};
 
     /// A summoned growth pet at `ref_obj_id`/`level`, shaped like the captured
@@ -1091,6 +1098,29 @@ mod test {
             world.get::<TextColor>(*required.unwrap()).unwrap().0
         };
         assert_eq!([4, 5].map(color_at), [WARN_COLOR, TEXT_COLOR]);
+    }
+
+    /// 10 percent of the 44 points of its kind are 4 more.
+    #[test]
+    fn the_durability_of_an_item_goes_by_its_blue_values() {
+        let (items, mut armour) = armour();
+        armour.mag_params = vec![MagicParam {
+            kind: 80,
+            value: 10,
+        }];
+        let mut longer = ["0"; 49];
+        (longer[0], longer[1], longer[2]) = ("1", "80", "MATTR_DUR");
+        let longer = MagicOptionData::parse(&longer.join("\t")).unwrap();
+        let mut lines = Vec::new();
+        equipment_lines(
+            &mut lines,
+            &items[&1403],
+            &armour,
+            &ClientMagicOptions::from_data(longer),
+            &ClientUiStrings::default(),
+        );
+        let durability = "Durability 44/48 (+6%)";
+        assert!(lines.iter().any(|(line, _)| line == durability));
     }
 
     #[test]
