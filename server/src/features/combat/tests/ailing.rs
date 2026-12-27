@@ -13,8 +13,9 @@ use super::ailment::{FIRE, FROST, FROSTBITE, OUT, SHOCK};
 use super::foes::{crowd, heard, hp, BLUE, OF_17, RED};
 use super::kill::levels;
 use super::skill::cast as cast_on;
+use crate::features::buff::api as buff;
 use crate::features::movement::api::mount;
-use crate::features::testing::fight::{attack, cast, learn, learn_aid, over};
+use crate::features::testing::fight::{attack, cast, learn, learn_aid, learn_one, over};
 use crate::features::testing::{
     horse_row, of, opcodes, record, row, send, steps, teleport, wire, HORSE, REGION,
 };
@@ -43,6 +44,7 @@ fn camps(line: &str, capes: &[u8]) -> (World, Vec<(SessionId, u32)>, u32) {
     refdata.add_items(&pill).unwrap();
     let imbue = learn(&mut refdata, line)[0];
     let [one, both] = CURES.map(|line| learn_aid(&mut refdata, line, true));
+    learn_one(&mut refdata, WARMTH, false);
     let (mut world, cast) = crowd(refdata, &[imbue, one, both], capes);
     let second = &mut world.player_mut(cast[1].1).unwrap().character;
     second.bag.push(Item::new(13, 55, 2));
@@ -55,6 +57,9 @@ const CURES: [&str; 2] = [
     "146 294 1 2 0 1000 2100 0 29 curt 63 36 curl 25145280 100 1 rcur 2",
     "147 294 1 2 0 1000 2100 0 29 curt 63 36 curl 25145280 100 1 rcur 1",
 ];
+
+/// SKILL_CH_FIRE_SHIELD_A_01.
+const WARMTH: &str = "127 274 1 2 0 2000 5000 16 72 cbuf dura 1814400000 bgra 63 18";
 
 /// Blue's use of a pill.
 const PILL: ItemUseRequest = ItemUseRequest::Simple {
@@ -242,6 +247,25 @@ fn a_pill_ends_states_sooner() {
     assert!(still(&world, b));
     world.step();
     assert!(!still(&world, b));
+}
+
+/// What a buff keeps off of the states makes them weaker, and shorter for it
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_shield_of_fire_weakens_the_states() {
+    let (mut world, [(_, a), (blue, b)], fire) = foes(FIRE);
+    let warmth = world.refdata().buff(127).unwrap();
+    buff::finish(&mut world, b, &warmth, 0, Some(b));
+    heard(&mut world, blue);
+    bring(&mut world, a, b, fire, 1);
+    let burns = StateSlot {
+        index: 3,
+        lasts: 180,
+        elapsed: 0,
+        strength: 24,
+    };
+    let board = StateBoard { slots: vec![burns] };
+    assert!(heard(&mut world, blue).contains(&wire(board)));
 }
 
 /// Blue's friend cures Blue, which takes its points off of as many states as it says;

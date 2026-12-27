@@ -190,19 +190,23 @@ struct Running {
 /// `struck` hits of the character `by` landed on `uid`, with the states of `skill`. A
 /// mount gets none.
 pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) {
-    let resists = match world.monster(uid) {
-        Some(monster) => (monster.hp > 0).then_some(monster.data.resists),
-        None => (lives(world, uid) && !world.rides(uid)).then(RefObjChar::default),
+    let (there, resists) = match world.monster(uid) {
+        Some(monster) => (monster.hp > 0, Some(monster.data.resists)),
+        None => (lives(world, uid) && !world.rides(uid), None),
     };
-    let Some(resists) = resists else {
+    if !there {
         return;
-    };
+    }
+    let boosts = world.boosts(uid);
     let row = world.refdata().skill(skill);
     let arguments = |kind: &'static Kind| {
         let arguments = row?.param(kind.key)?;
         let at = |n: usize| arguments.get(n).copied().unwrap_or(0);
-        let comes_through = 100 - (kind.resist)(&resists).min(100);
-        let strength = at(0) as u32 * comes_through / 100;
+        let strength = at(0) as u32;
+        let strength = match &resists {
+            Some(monster) => strength * (100 - (kind.resist)(monster).min(100)) / 100,
+            None => boosts.weakened(strength, kind.ailment as usize),
+        };
         Some((kind, strength, at(1) as i32, at(2) as u32))
     };
     let states: Vec<_> = KINDS.iter().filter_map(arguments).collect();

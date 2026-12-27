@@ -19,6 +19,7 @@ use super::attack::{self, seeing_both, CHARACTER_RADIUS, SWING_WORD};
 use super::damage::{self, Dice};
 use super::wear::{self, Hits};
 use super::{death, penalty, stance, target};
+use crate::casting;
 use crate::companion::Task;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{dismount, rise, tell_mount_hp};
@@ -166,6 +167,8 @@ fn step(world: &mut World) {
 #[derive(Default)]
 pub(super) struct Toll {
     pub dealt: u32,
+    /// The MP they cost it ([`Shares::by_mp`]).
+    mp: u32,
     pub counted: Hits,
     parts: Vec<(u32, Vec<u32>)>,
 }
@@ -175,6 +178,7 @@ impl Toll {
         Toll {
             dealt,
             counted: Hits::from(hits),
+            mp: shares.paid,
             parts: shares.parts(),
         }
     }
@@ -191,6 +195,11 @@ pub(super) struct Shares {
     percent: u32,
     others: Vec<u32>,
     parts: Vec<u32>,
+    /// How many percent of what is left to it cost it MP instead
+    /// ([`crate::boosts::Boosts::by_mp`]), and the MP it has and has paid.
+    by_mp: u32,
+    mp: u32,
+    paid: u32,
 }
 
 impl Shares {
@@ -198,30 +207,40 @@ impl Shares {
         let on_foot = !world.rides(target);
         let taker = buff::taker(world, target, skill.magical).filter(|_| on_foot);
         let percent = buff::divides(world, target).filter(|_| on_foot);
+        let own = world.player(target).filter(|_| on_foot);
         Shares {
             taker,
             taken: Vec::new(),
             percent: percent.unwrap_or(0),
             others: percent.map_or(Vec::new(), |_| others(world, target)),
             parts: Vec::new(),
+            by_mp: own.map_or(0, |_| world.boosts(target).by_mp),
+            mp: own.map_or(0, |own| own.character.mp),
+            paid: 0,
         }
     }
 
-    /// What is left to the target of a hit of `amount`: who holds the link takes its part
-    /// first, then the others theirs of the rest, or nobody if that is less than 1 each
+    /// What a hit of `amount` takes off the HP of the target: who holds the link takes its
+    /// part first, then the others theirs of the rest, or nobody if that is less than 1
+    /// each. Then its own MP take theirs, 3 MP for 2 points, as long as there are any
     /// [F OpenVSRO, e404152d5].
     pub(super) fn kept(&mut self, amount: u32) -> u32 {
         let part = self.taker.map_or(0, |(_, percent)| amount * percent / 100);
         self.taken.extend((part > 0).then_some(part));
         let amount = amount - part;
         let kept = amount * (100 - self.percent) / 100;
-        match (amount - kept).checked_div(self.others.len() as u32) {
+        let kept = match (amount - kept).checked_div(self.others.len() as u32) {
             None | Some(0) => amount,
             Some(part) => {
                 self.parts.push(part);
                 kept
             }
-        }
+        };
+        let on_mp = kept * self.by_mp / 100;
+        let cost = on_mp * 3 / 2;
+        let paid = cost.min(self.mp - self.paid);
+        self.paid += paid;
+        kept - on_mp + (cost - paid) * 2 / 3
     }
 
     fn parts(self) -> Vec<(u32, Vec<u32>)> {
@@ -319,6 +338,7 @@ pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by_foe: 
         wear::armour(world, uid, toll.counted);
         buff::struck(world, uid, toll.counted.struck);
     }
+    casting::spend(world, uid, toll.mp);
     if toll.dealt > 0 {
         lost(world, uid, by_foe);
     }

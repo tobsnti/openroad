@@ -842,7 +842,7 @@ impl RefData {
     /// `'att'`; the user's skilldata has 553 rows), or one whose parameters are all
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
-    /// or links (496 rows of a character: 121 ask for a target, 31 go to the party around
+    /// or links (537 rows of a character: 121 ask for a target, 31 go to the party around
     /// the caster and 20 lie on the ground), [`Music`] (61 auras), or one that heals over its
     /// time (41: 31 and 10, and 12 auras). It is 0 for what works once, a heal (181: 84 and
     /// 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Those with `'getv'` (263) would
