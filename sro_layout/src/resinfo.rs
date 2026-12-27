@@ -70,13 +70,6 @@ pub enum ResinfoError {
     },
 }
 
-/// Unescape the two-character `\n` sequences the corpus stores inside string
-/// values (1160 occurrences across 28 files). Read literally, every
-/// multi-line string collapses into one run-on line.
-fn unescape(value: &str) -> String {
-    value.replace("\\n", "\n")
-}
-
 impl Value {
     /// Parse one `Key=TYPE,"value"` payload. Fallible by design — see
     /// [`ResinfoError`].
@@ -97,7 +90,7 @@ impl Value {
             "INTEGER" => Ok(Value::Integer(
                 value.trim().parse::<i32>().map_err(|_| malformed())?,
             )),
-            "STRING" => Ok(Value::Str(unescape(value))),
+            "STRING" => Ok(Value::Str(value.to_string())),
             "POINT" => {
                 let n = numbers(2).ok_or_else(malformed)?;
                 Ok(Value::Point { x: n[0], y: n[1] })
@@ -523,24 +516,13 @@ mod test {
         assert_eq!(block.entries.get("Weird"), None);
     }
 
-    /// The corpus stores multi-line strings as literal two-character `\n`
-    /// sequences (1160 of them across 28 files); read verbatim every one of
-    /// those collapses into a run-on line.
+    /// A picture whose name begins with an `n`, as five layouts have one. No text of
+    /// a layout breaks its lines with `\n`, as those of the textdata tables do.
     #[test]
-    fn literal_backslash_n_is_unescaped_into_a_newline() {
-        let sections = parse_sections(&lines(
-            r#"
-            Section = Create,"0","0"
-            {
-                GDR_X:CIFStatic
-                {
-                    Text=STRING,"first\nsecond"
-                }
-            }
-            "#,
-        ));
-        let text = sections[0].structs[0].entries.get("Text").cloned();
-        assert_eq!(text, Some(Value::Str("first\nsecond".to_string())));
+    fn a_path_keeps_the_letter_behind_its_backslash() {
+        let path = r"interface\\npc\\npc_mastery_namebox.ddj";
+        let read = Value::parse("STRING", path, 1);
+        assert_eq!(read, Ok(Value::Str(path.to_string())));
     }
 
     /// Data run over the player's Media data, unpacked to a directory named by
