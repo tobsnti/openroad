@@ -10,7 +10,7 @@ mod tables;
 #[cfg(test)]
 mod tests;
 
-use packets::agent::character_data::JobInfo;
+use packets::agent::character_data::{InventoryItem, ItemTypeData, JobInfo};
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
 use packets::agent::job::{job_error, Job, JobProgress};
 
@@ -18,7 +18,7 @@ use super::inventory::api::tell_gold;
 use crate::persist::Kept;
 use crate::placed::options;
 use crate::registrar::Registrar;
-use crate::store::Character;
+use crate::store::{Character, Item};
 use crate::talk;
 use crate::world::World;
 
@@ -29,6 +29,7 @@ pub(super) fn register(r: &mut Registrar) {
     });
     r.record(|record| record.job.as_mut(), info);
     r.look(look);
+    r.item_look(buyer);
     guild::register(r);
     alias::register(r);
     suit::register(r);
@@ -126,6 +127,14 @@ fn info(world: &World, character: &Character) -> JobInfo {
         job_exp: experience,
         job_contribution: 0,
         job_reward: 0,
+    }
+}
+
+/// Who bought a good, by the alias it has now, where the original keeps the one it had
+/// then.
+fn buyer(world: &World, item: &Item, record: &mut InventoryItem) {
+    if let ItemTypeData::TradeGood { buyer, .. } = &mut record.data {
+        *buyer = career(world, item.bought_by).alias;
     }
 }
 

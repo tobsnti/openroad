@@ -35,6 +35,18 @@ fn what_does_not_stack_changes_places() {
     assert_eq!(s.inventory(), swapped);
 }
 
+/// What two characters bought stays two stacks, which change places.
+#[test]
+fn what_two_characters_bought_does_not_stack() {
+    let of = |slot, bought_by| Item {
+        bought_by,
+        ..item(slot, POTION, 10)
+    };
+    let mut s = Scene::new(45, vec![], vec![of(13, 1), of(20, 2)]);
+    assert_eq!(s.moved(13, 20, 10), [1, 0, 13, 20, 10, 0, 0]);
+    assert_eq!(s.inventory(), [of(13, 2), of(20, 1)]);
+}
+
 /// The refusals of a move, in the original's order: a slot outside the bag or
 /// the same twice, an empty one, no amount, more than there is. The dead are
 /// refused before all of them.

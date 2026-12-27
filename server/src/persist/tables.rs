@@ -90,6 +90,7 @@ pub static ITEMS: Table = Table {
         "max_durability_cut",
         "variance",
         "blue",
+        "bought_by",
     ],
     unique: &["place", "owner", "slot"],
 };
@@ -370,6 +371,7 @@ pub fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
             item.max_durability_cut.into(),
             item.variance.into(),
             item.blue.into(),
+            item.bought_by.into(),
         ];
         rows.add(&ITEMS, row);
     }
@@ -423,6 +425,7 @@ pub fn read_items(
             max_durability_cut: row.take()?,
             variance: row.take()?,
             blue: row.take()?,
+            bought_by: row.take()?,
         });
     }
     items.sort_unstable_by_key(|item| item.slot);

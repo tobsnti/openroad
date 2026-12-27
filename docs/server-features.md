@@ -519,6 +519,9 @@ clients see it as they see a monster.
   traders buy and sell goods (`server/src/features/npc/trade.rs`), how goods get up from the ground
   (`server/src/features/loot/goods.rs`), and how a gate or a scroll knows that somebody has a
   transport out, all without knowing the pets.
+- `Item::bought_by` is the character that bought a good. It decides who may pick the good up and
+  who may sell it, and what two characters bought does not become one stack
+  (`Item::stacks_with`). A client reads there the alias that character has now.
 - `placed::lay(world, what, dropper, from, jid)` lets something fall to the ground near a place,
   for the player `jid` first or for anybody. The loot does so with what a monster leaves, and the
   transports with their goods.
