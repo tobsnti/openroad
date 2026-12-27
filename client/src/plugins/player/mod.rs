@@ -3,7 +3,7 @@ use bevy::animation::transition::AnimationTransitions;
 use bevy::animation::ActiveAnimation;
 use bevy::prelude::*;
 
-use packets::agent::prelude::{EmoteUpdate, HitPosition, PlayerPickupAnimation};
+use packets::agent::prelude::{Ailment, EmoteUpdate, HitPosition, PlayerPickupAnimation};
 
 use crate::assets::ban::BanAsset;
 use crate::assets::bsk::BskAsset;
@@ -25,7 +25,9 @@ use crate::plugins::hud::death::player_is_dead;
 use crate::plugins::map::objects::{SharedClips, SroAnimationClips};
 use crate::plugins::nav::{NavLocation, NavMeshRaycast, NavStep};
 use crate::plugins::net::character_info::MovementSpeed;
-use crate::plugins::net::entities::{NetworkEntities, RemoteEntity, RemoteMovement};
+use crate::plugins::net::entities::{
+    EntityAilments, NetworkEntities, RemoteEntity, RemoteMovement,
+};
 use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::skills::cast::{PendingHit, PendingHits, SkillSwing, SkillSwingStarted};
 use crate::plugins::skills::status::{Frozen, Stunned};
@@ -1376,6 +1378,11 @@ fn drive_character_animation(
 /// live.
 const ANIMATION_BUILDS_PER_FRAME: i32 = 4;
 
+/// Whether the server says that a body is stunned ([`EntityAilments`]).
+fn is_stunned(ailments: Option<&EntityAilments>) -> bool {
+    ailments.is_some_and(|ailments| ailments.0.has(Ailment::Stun))
+}
+
 /// Drives stand/run animation for the local player and every remote entity from
 /// the same code path. "Moving" is [`PlayerCommands::is_moving`] for the player
 /// and a live [`RemoteMovement`] target for remotes; both share one
@@ -1397,6 +1404,7 @@ fn update_character_animation(
             Has<crate::plugins::cos::RiderOf>,
             Has<Stunned>,
             Has<Frozen>,
+            Option<&EntityAilments>,
         ),
         With<Player>,
     >,
@@ -1408,6 +1416,7 @@ fn update_character_animation(
             Has<crate::plugins::cos::RiderOf>,
             Has<Stunned>,
             Has<Frozen>,
+            Option<&EntityAilments>,
         ),
         With<RemoteEntity>,
     >,
@@ -1419,7 +1428,7 @@ fn update_character_animation(
     mut animation_clips: SharedClips,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
 ) {
-    if let Ok((children, group, mounted, stunned, frozen)) = player_query.single() {
+    if let Ok((children, group, mounted, stunned, frozen, ailments)) = player_query.single() {
         let mut player_budget = i32::MAX;
         drive_character_animation(
             &mut commands,
@@ -1434,7 +1443,7 @@ fn update_character_animation(
                 Gait::Standing
             },
             mounted,
-            stunned || frozen,
+            stunned || frozen || is_stunned(ailments),
             &mut wrapper_query,
             &knocked,
             &sro_resources,
@@ -1447,14 +1456,14 @@ fn update_character_animation(
     }
 
     let mut budget = ANIMATION_BUILDS_PER_FRAME;
-    for (children, group, movement, mounted, stunned, frozen) in remote_query.iter() {
+    for (children, group, movement, mounted, stunned, frozen, ailments) in remote_query.iter() {
         drive_character_animation(
             &mut commands,
             children,
             group.map(|g| g.0.as_str()),
             remote_gait(movement.target.is_some(), movement.walking),
             mounted,
-            stunned || frozen,
+            stunned || frozen || is_stunned(ailments),
             &mut wrapper_query,
             &knocked,
             &sro_resources,
