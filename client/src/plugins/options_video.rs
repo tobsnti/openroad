@@ -195,12 +195,13 @@ impl Requirement {
 
     /// What the row says instead of a plain step while the condition is
     /// unmet. Names the condition, not the row: the player has to know *what*
-    /// to change.
+    /// to change. The column of the values is 132 px wide, so the step and the
+    /// note together have about 24 letters.
     fn unmet_note(self) -> Option<&'static str> {
         match self {
             Requirement::Always => None,
-            Requirement::PbrLighting => Some("no effect in vanilla lighting"),
-            Requirement::HighWater => Some("no effect on low water"),
+            Requirement::PbrLighting => Some("needs PBR lighting"),
+            Requirement::HighWater => Some("water detail is low"),
         }
     }
 }
@@ -1208,6 +1209,8 @@ fn spawn_detail_row(
         ));
         let mut value = r.spawn((
             Text::new(row_value_text(row, options, GraphicProfileTab::One)),
+            // a second line would lie over the row below
+            TextLayout::no_wrap(),
             TextFont {
                 font: font.clone().into(),
                 font_size: FontSize::Px(font_index_px(TEXT_FONT_INDEX)),
@@ -1891,7 +1894,7 @@ mod tests {
         );
         let text = config_row_text(1, &config).expect("Shadow Detail is config-backed");
         assert!(
-            text.ends_with("(no effect in vanilla lighting)"),
+            text.ends_with("(needs PBR lighting)"),
             "the row has to name the condition: {text:?}"
         );
 

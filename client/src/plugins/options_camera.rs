@@ -66,10 +66,10 @@ const RADIO_SIZE: f32 = 16.0;
 /// in the file), which is 12 px on the ladder ([`font_index_px`]).
 const CAPTION_FONT_INDEX: usize = 0;
 /// The two description lines are **ours** (stated deviation 1): no block in the
-/// tree carries them, so there is no `FontIndex` to read. 10 px is picked below
-/// the caption's data size to keep them visibly secondary, and inside the
-/// [`CAPTION_LINE_H`] pitch they are stacked on.
-const DESC_PX: f32 = 10.0;
+/// tree carries them, so there is no `FontIndex` to read. 9 px is below the
+/// caption's data size, which keeps them visibly secondary, and the longest of
+/// them, `UIIT_STT_SIGHT_FREE_DESC2`, is one line of 258 px in [`CAPTION_W`].
+const DESC_PX: f32 = 9.0;
 
 /// The gold the vanilla captions are written in:
 /// `<font color="255,240,217,165">` inside `UIIT_STT_SIGHT_*_DESC` (AARRGGBB).
@@ -285,8 +285,9 @@ pub(crate) fn spawn_camera_pane(
 
 /// Line pitch inside a caption. Vanilla's `CIFPML` is 282x30 for a single
 /// markup line; we stack three shorter ones in the same column, which is the
-/// deviation the module comment states.
-const CAPTION_LINE_H: f32 = 13.0;
+/// deviation the module comment states. The last of them ends just above the
+/// lower edge of the frame in [`MODE_ART`].
+const CAPTION_LINE_H: f32 = 12.0;
 
 fn caption_node(left: f32, top: f32) -> Node {
     Node {
@@ -392,6 +393,17 @@ mod tests {
             DESC_PX < CAPTION_LINE_H,
             "a stacked line must hold its text"
         );
+    }
+
+    /// The frame in `opt_camera.ddj` is 48 px high, and its lower edge begins
+    /// at 44. A line of text is 1.2 times as high as its font.
+    #[test]
+    fn the_last_line_of_a_caption_ends_inside_the_frame() {
+        let last_line = CAPTION_LINE_H * 2.0 + DESC_PX * 1.2;
+        for index in 0..3 {
+            let frame_edge = ART_XY[index].1 + 44.0;
+            assert!(CAPTION_XY[index].1 + last_line <= frame_edge);
+        }
     }
 
     /// The pane's three rows must be the three modes, in the tree's top-to-
