@@ -20,6 +20,7 @@ use super::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
+use crate::plugins::hud::layout::scroll_bar::wheel_way;
 use crate::plugins::hud::layout::{
     control_by_id, control_rect, lower_edge_node, section_with, spawn_controls, stretched_node,
     HudLayouts,
@@ -314,15 +315,19 @@ pub fn scroll_lines(
     windows: Query<&RelativeCursorPosition, With<SystemMessageWindow>>,
     mut boxes: Query<(&mut ScrollPosition, &ComputedNode), With<TextBox>>,
 ) {
-    let notches: f32 = wheel.read().map(|event| event.y).sum();
-    if notches == 0.0 || !windows.iter().any(|cursor| cursor.cursor_over()) {
-        return;
-    }
     let Ok((mut position, text_box)) = boxes.single_mut() else {
         return;
     };
+    let step = LINE_H * hud_scale();
+    let way: f32 = wheel
+        .read()
+        .map(|turn| wheel_way(turn.unit, turn.y, step, text_box))
+        .sum();
+    if way == 0.0 || !windows.iter().any(|cursor| cursor.cursor_over()) {
+        return;
+    }
     let here = text_box.scroll_position.y * text_box.inverse_scale_factor;
-    position.0.y = (here - notches * LINE_H * hud_scale()).max(0.0);
+    position.0.y = (here + way).max(0.0);
 }
 
 /// The size button: one step higher, and from the highest back to the lowest.

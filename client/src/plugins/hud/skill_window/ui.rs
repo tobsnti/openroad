@@ -41,6 +41,7 @@ use crate::plugins::hud::character_info::model::PlayerStats;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::game_window::spawn_game_window;
 use crate::plugins::hud::layer;
+use crate::plugins::hud::layout::scroll_bar::{turn_wheel, Lists};
 use crate::plugins::hud::layout::{
     control, control_by_id, control_rect, section_with, spawn_controls, HudLayouts,
 };
@@ -1445,19 +1446,8 @@ pub fn refresh_skill_window(
 }
 
 /// The wheel moves what is in a box by `step` for each notch.
-pub(super) fn scroll_by_wheel(
-    step: f32,
-) -> impl Fn(On<PointerScroll>, Query<(&mut ScrollPosition, &ComputedNode)>) {
-    move |mut scroll, mut boxes| {
-        let Ok((mut pos, computed)) = boxes.get_mut(scroll.entity) else {
-            return;
-        };
-        let max = ((computed.content_size().y - computed.size().y)
-            * computed.inverse_scale_factor())
-        .max(0.0);
-        pos.y = (pos.y - scroll.y * step).clamp(0.0, max);
-        scroll.propagate(false);
-    }
+pub(super) fn scroll_by_wheel(step: f32) -> impl Fn(On<PointerScroll>, Lists) {
+    move |mut wheel, mut lists| turn_wheel(&mut wheel, &mut lists, step)
 }
 
 /// Mirror the rows list's scroll fraction onto the scrollbar thumb.

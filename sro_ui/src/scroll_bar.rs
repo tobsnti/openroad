@@ -5,7 +5,7 @@
 //! thumb, and its arrows are above and below that
 //! [F OpenVSRO, e404152d5: `CIFVerticalScroll::DrawPrimaryTexture`, `Initialize`].
 
-use bevy::input::mouse::MouseScrollUnit;
+use bevy::input::mouse::{MouseScrollPixelsPerLine, MouseScrollUnit, MouseWheel};
 use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -51,17 +51,31 @@ fn scroll(lists: &mut Lists, list: Entity, by: f32) {
     }
 }
 
-/// The list under the pointer goes by `step` for each notch of the wheel. A trackpad and the
+/// How far down a list goes when the wheel tells `y`: `step` for each notch. A trackpad and the
 /// Magic Mouse of a Mac tell pixels of the screen instead, and the list goes with the fingers.
+pub fn wheel_way(unit: MouseScrollUnit, y: f32, step: f32, list: &ComputedNode) -> f32 {
+    let one = match unit {
+        MouseScrollUnit::Line => step,
+        MouseScrollUnit::Pixel => list.inverse_scale_factor(),
+    };
+    -y * one
+}
+
+/// The notches the wheel has turned, for what does not move by pixels.
+pub fn notches(wheel: &MouseWheel, pixels_per_line: MouseScrollPixelsPerLine) -> f32 {
+    match wheel.unit {
+        MouseScrollUnit::Line => wheel.y,
+        MouseScrollUnit::Pixel => wheel.y / pixels_per_line,
+    }
+}
+
+/// The wheel moves the list under the pointer, see [`wheel_way`].
 pub fn turn_wheel(wheel: &mut On<PointerScroll>, lists: &mut Lists, step: f32) {
     let Ok((_, list)) = lists.get(wheel.entity) else {
         return;
     };
-    let unit = match wheel.unit {
-        MouseScrollUnit::Line => step,
-        MouseScrollUnit::Pixel => list.inverse_scale_factor(),
-    };
-    scroll(lists, wheel.entity, -wheel.y * unit);
+    let way = wheel_way(wheel.unit, wheel.y, step, list);
+    scroll(lists, wheel.entity, way);
     wheel.propagate(false);
 }
 
