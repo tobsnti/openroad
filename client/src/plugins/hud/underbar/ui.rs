@@ -525,7 +525,7 @@ fn spawn_text<'a>(
 }
 
 /// A game-styled button in the inventory's programmatic idiom: `Button` +
-/// `ImageButtonStyle` (art swap by ui_v2's `update_image_button_visuals`).
+/// `ImageButtonStyle` (art swap by `sro_ui::skin::update_image_button_visuals`).
 fn spawn_image_button<'a>(
     bar: &'a mut ChildSpawnerCommands,
     asset_server: &AssetServer,

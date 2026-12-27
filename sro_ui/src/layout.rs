@@ -23,6 +23,8 @@
 //!   from their own art sizes once loaded, with the same 1-unit join overlap
 //!   as `game_window`'s chrome. A piece missing from the data is left out.
 //! - **Tiles.** `CIFNormalTile` repeats its art instead of stretching it.
+//! - **Buttons.** A `CIFButton` gets its state images, found next to its
+//!   base image by name ending ([`crate::skin`]).
 //! - **Atlas cut-outs.** `UV_LT`/`UV_RB` other than the full `0,0`-`1,1`
 //!   select a sub-rect of the art; it is converted to pixels once the image's
 //!   size is known.
@@ -54,16 +56,24 @@ use sro_layout::tree::{self, CtlKey, LayoutNode};
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, text_px};
 use crate::properties::Properties;
+use crate::skin::{update_image_button_visuals, ImageButtonStyle};
 use crate::strings::UiStrings;
 
-/// Registers the layout cache and the systems that finish art-size-dependent
-/// controls (atlas cut-outs and frames) once their images have loaded.
+/// Registers the layout cache, the systems that finish art-size-dependent
+/// controls (atlas cut-outs and frames) once their images have loaded, and
+/// the one system that shows each button's state image, in every scene.
 pub struct HudLayoutPlugin;
 
 impl Plugin for HudLayoutPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<HudLayouts>()
-            .add_systems(Update, (resolve_layout_art, resolve_layout_frames));
+        app.init_resource::<HudLayouts>().add_systems(
+            Update,
+            (
+                resolve_layout_art,
+                resolve_layout_frames,
+                update_image_button_visuals,
+            ),
+        );
     }
 }
 
@@ -335,12 +345,18 @@ pub fn spawn_node(
             } else {
                 NodeImageMode::Stretch
             };
-            let image = asset_server.load(path);
+            let image = asset_server.load(&path);
             entity.insert(ImageNode {
                 image: image.clone(),
                 image_mode,
                 ..default()
             });
+            if node.class == "CIFButton" {
+                if let Some(style) = ImageButtonStyle::from_base(asset_server, &path, image.clone())
+                {
+                    entity.insert(style);
+                }
+            }
             let cut = node.uv.map(|[lt, rb]| (Vec2::from(lt), Vec2::from(rb)));
             if cut.is_some() || art_sized {
                 entity.insert(LayoutArt {

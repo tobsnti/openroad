@@ -23,7 +23,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::time::Real;
-use bevy::ui::{InteractionDisabled, Pressed, UiTargetCamera};
+use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::prelude::{
@@ -155,7 +155,6 @@ impl Plugin for SystemWindowPlugin {
             Update,
             (
                 toggle_system_window,
-                update_button_visuals,
                 cancel_logout_on_move,
                 on_logout_response,
                 tick_logout_countdown,
@@ -292,7 +291,7 @@ pub(crate) fn spawn_system_window(
 }
 
 /// Spawn one labelled button at the given y offset, wired to `observer`. The
-/// button swaps its texture on hover/press via `update_button_visuals`.
+/// button swaps its texture on hover/press via `sro_ui::skin`.
 fn spawn_button<M: Send + Sync + 'static>(
     parent: &mut RelatedSpawnerCommands<ChildOf>,
     text: &str,
@@ -422,31 +421,6 @@ fn on_close(
     mut commands: Commands,
 ) {
     despawn_window(&mut commands, &window);
-}
-
-/// Swap each button's texture to match its interaction state. Mirrors ui_v2's
-/// `update_image_button_visuals`, which only runs in the intro scenes; the
-/// system window lives in GameWorld and needs its own.
-fn update_button_visuals(
-    mut buttons: Query<(
-        &Hovered,
-        Has<Pressed>,
-        Has<InteractionDisabled>,
-        &ImageButtonStyle,
-        &mut ImageNode,
-    )>,
-) {
-    for (hovered, pressed, disabled, style, mut image) in buttons.iter_mut() {
-        let target = match (disabled, pressed, hovered.get()) {
-            (true, _, _) => &style.normal,
-            (_, true, _) => &style.press,
-            (_, _, true) => &style.hover,
-            _ => &style.normal,
-        };
-        if image.image != *target {
-            image.image = target.clone();
-        }
-    }
 }
 
 // --- Logout flow ------------------------------------------------------------
