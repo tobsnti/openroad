@@ -19,8 +19,9 @@ use sro_ui::skin::MISSING;
 use super::atmosphere::light_on_thing;
 use super::{
     dof_local_to_sro, in_block, mirror_matrix, raw_block_matrix, raw_prop_matrix, ActiveDungeon,
-    DungeonBlock, EnterDungeon, LeaveDungeon, RoomLight, ThingLight,
+    DungeonBlock, EnterDungeon, LeaveDungeon, ThingLight,
 };
+use crate::assets::bms::LightPicture;
 use crate::assets::dof::format::DofBlockLight;
 use crate::assets::dof::DofAsset;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
@@ -381,7 +382,7 @@ pub fn snap_arrival_to_floor(
 /// `demon_tower_start_ice.bms`) is lit as if it named none: under the
 /// magenta of the stand-in it would be purple.
 pub fn light_rooms(
-    parts: Query<(Entity, &RoomLight), Added<RoomLight>>,
+    parts: Query<(Entity, &LightPicture), Added<LightPicture>>,
     parents: Query<&ChildOf>,
     blocks: Query<(), With<DungeonBlock>>,
     images: Res<Assets<Image>>,
@@ -408,7 +409,10 @@ pub fn light_things(
     active: Option<Res<ActiveDungeon>>,
     mut parts: Query<
         (Entity, &mut MeshMaterial3d<StandardMaterial>),
-        (Added<MeshMaterial3d<StandardMaterial>>, Without<RoomLight>),
+        (
+            Added<MeshMaterial3d<StandardMaterial>>,
+            Without<LightPicture>,
+        ),
     >,
     parents: Query<&ChildOf>,
     things: Query<&ThingLight>,
@@ -541,7 +545,7 @@ mod test {
         let lights = [None, Some(MISSING), None].map(|label| {
             let mut picture = Image::default();
             picture.texture_descriptor.label = label;
-            RoomLight(images.add(picture))
+            LightPicture(images.add(picture))
         });
         app.insert_resource(images);
         let world = app.world_mut();

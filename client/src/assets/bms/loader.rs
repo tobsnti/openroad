@@ -8,22 +8,26 @@ use bevy::asset::io::Reader;
 use bevy::asset::{Asset, AssetLoader, AssetPath, Handle, LoadContext, RenderAssetUsages};
 use bevy::image::Image;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
-use bevy::prelude::Mesh;
+use bevy::prelude::{Component, Mesh};
 use bevy::reflect::TypePath;
 
 use crate::assets::bms::mesh::JMXVBMS;
 use crate::assets::bms::{parse_bms, BmsLoaderError};
-use crate::assets::texture_detail::in_folder;
 
 /// A parsed `.bms` as a Bevy asset.
 #[derive(Asset, TypePath)]
 pub struct BmsAsset {
     bms: JMXVBMS,
-    /// The light in a room of a dungeon, a picture that its second texture
-    /// coordinates lay over the mesh.
+    /// The light that the tools of the game baked for this part, a picture that its second
+    /// texture coordinates lay over the mesh.
     #[dependency]
-    pub room_light: Option<Handle<Image>>,
+    pub light_picture: Option<Handle<Image>>,
 }
+
+/// [`BmsAsset::light_picture`] on the mesh part itself. How it shows depends on where the part
+/// stands: `dungeon::spawn::light_rooms`, `environment::daylight`.
+#[derive(Component, Clone, Debug)]
+pub struct LightPicture(pub Handle<Image>);
 
 impl Deref for BmsAsset {
     type Target = JMXVBMS;
@@ -35,17 +39,14 @@ impl Deref for BmsAsset {
 
 impl From<JMXVBMS> for BmsAsset {
     fn from(bms: JMXVBMS) -> Self {
-        let room_light = None;
-        Self { bms, room_light }
+        let light_picture = None;
+        Self { bms, light_picture }
     }
 }
 
-/// Where the light of a dungeon's room is. A building outside brings such a
-/// picture along too, which the client does not show.
-fn room_light(bms: &JMXVBMS) -> Option<AssetPath<'static>> {
+fn light_picture(bms: &JMXVBMS) -> Option<AssetPath<'static>> {
     let path = bms.vertex_data.lightmap_path.as_ref()?;
-    let path = AssetPath::from(format!("data://{}", path.display()));
-    in_folder(&path, "data", "prim/lightmap/dun/").then_some(path)
+    Some(format!("data://{}", path.display()).into())
 }
 
 #[derive(Default, TypePath)]
@@ -64,8 +65,8 @@ impl AssetLoader for BmsLoader {
         let mut buf = Vec::new();
         reader.read_to_end(&mut buf).await?;
         let bms = parse_bms(&buf)?;
-        let room_light = room_light(&bms).map(|path| load_context.load(path));
-        Ok(BmsAsset { bms, room_light })
+        let light_picture = light_picture(&bms).map(|path| load_context.load(path));
+        Ok(BmsAsset { bms, light_picture })
     }
 
     fn extensions(&self) -> &[&str] {
@@ -134,7 +135,7 @@ impl BmsAsset {
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv0);
-        if self.room_light.is_some() {
+        if self.light_picture.is_some() {
             let uv1 = bms.vertex_data.vertices.iter();
             let uv1 = uv1.map(|vertex| vertex.uv_1.unwrap_or_default().to_array());
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv1.collect::<Vec<_>>());
@@ -302,28 +303,22 @@ mod tests {
         assert!(!unskinned.contains_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT));
     }
 
-    /// A room of a dungeon has its light laid over it, a building outside not.
     #[test]
-    fn only_a_room_brings_its_light() {
-        let lit = |folder: &str| {
-            let mut bms = fixture(false);
-            bms.vertex_data.lightmap_path = Some(format!("Prim/LightMap/{folder}/a.ddj").into());
-            for (i, vertex) in bms.vertex_data.vertices.iter_mut().enumerate() {
-                vertex.uv_1 = Some(Vec2::new(0.25 * i as f32, 1.0));
-            }
-            bms
-        };
-        let room = lit("Dun");
-        let path = room_light(&room).unwrap();
-        assert_eq!(path.to_string(), "data://Prim/LightMap/Dun/a.ddj");
-        assert_eq!(room_light(&lit("bldg")), None);
-        assert_eq!(room_light(&fixture(false)), None);
+    fn a_part_brings_its_light_picture() {
+        let mut wall = fixture(false);
+        assert_eq!(light_picture(&wall), None);
+        wall.vertex_data.lightmap_path = Some("Prim/LightMap/bldg/a.ddj".into());
+        for (i, vertex) in wall.vertex_data.vertices.iter_mut().enumerate() {
+            vertex.uv_1 = Some(Vec2::new(0.25 * i as f32, 1.0));
+        }
+        let path = light_picture(&wall).unwrap();
+        assert_eq!(path.to_string(), "data://Prim/LightMap/bldg/a.ddj");
 
         let mesh = |bms: &BmsAsset| bms.to_mesh(false, false, RenderAssetUsages::default());
-        let mut room = BmsAsset::from(room);
-        assert!(!mesh(&room).contains_attribute(Mesh::ATTRIBUTE_UV_1));
-        room.room_light = Some(Handle::default());
-        let mesh = mesh(&room);
+        let mut wall = BmsAsset::from(wall);
+        assert!(!mesh(&wall).contains_attribute(Mesh::ATTRIBUTE_UV_1));
+        wall.light_picture = Some(Handle::default());
+        let mesh = mesh(&wall);
         let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1)
         else {
             panic!("no second texture coordinates")
