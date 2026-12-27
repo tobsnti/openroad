@@ -861,7 +861,7 @@ fn on_object_action_update(
             // kind-None cast starts (and self-buffs): skill presentation
             // only, the damage follows in 0xB071
             ActionKind::None => None,
-            ActionKind::Teleport => continue,
+            ActionKind::Teleport { .. } => continue,
         };
         // Our own attack: say how many instances it delivered, so the ammo
         // prediction can spend one arrow per arrow actually loosed. Taken here,

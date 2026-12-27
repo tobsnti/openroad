@@ -1202,6 +1202,9 @@ pub enum ActionTarget {
     None,
     #[sro_packet(value = 1)]
     Entity { unique_id: u32 },
+    /// A place on the ground [F OpenVSRO, e404152d5]; none was captured.
+    #[sro_packet(value = 2)]
+    Ground { place: HitPosition },
 }
 
 /// Action error codes seen in [`ObjectActionResponse`] / [`ObjectActionUpdate`]
@@ -1743,10 +1746,10 @@ impl DamageValue {
     }
 }
 
-/// Where a hit of arm 4 or 5 throws its target [V original handler]: a region id
-/// and the whole units of the place in it [F OpenVSRO, e404152d5]. No capture has
-/// one yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a hit of arm 4 or 5 throws its target [V original handler], or a skill brings who
+/// casts it: a region id and the whole units of the place in it [F OpenVSRO, e404152d5].
+/// No capture has one yet.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HitPosition {
     pub region: u16,
     pub x: i32,
@@ -1902,7 +1905,10 @@ pub enum ActionKind {
     Attack {
         damage: Option<DamageContent>,
     },
-    Teleport,
+    /// Who casts it is at another place at once [F OpenVSRO, e404152d5].
+    Teleport {
+        to: HitPosition,
+    },
 }
 
 /// 0xB070 — server → client: one action instance executes (a basic-attack
@@ -1961,7 +1967,9 @@ impl ObjectActionUpdate {
                 };
                 ActionKind::Attack { damage }
             }
-            8 => ActionKind::Teleport,
+            8 => ActionKind::Teleport {
+                to: Self::parse_place(&mut r)?,
+            },
             _ => return None,
         };
         (r.pos == value.len()).then_some(ObjectActionUpdate::Success {
@@ -2006,17 +2014,11 @@ impl ObjectActionUpdate {
             4 | 5 => {
                 let value = Self::parse_damage_word(r)?;
                 let unknown = r.u32().ok()?;
-                let pos = HitPosition {
-                    region: r.u16().ok()?,
-                    x: r.i32().ok()?,
-                    y: r.i32().ok()?,
-                    z: r.i32().ok()?,
-                };
                 HitEffect::Displaced {
                     arm,
                     value,
                     unknown,
-                    pos,
+                    pos: Self::parse_place(r)?,
                 }
             }
             7 => HitEffect::Walled {
@@ -2038,6 +2040,15 @@ impl ObjectActionUpdate {
         Some(DamageValue {
             kind: (word & 0xFF) as u8,
             amount: word >> 8,
+        })
+    }
+
+    fn parse_place(r: &mut Reader) -> Option<HitPosition> {
+        Some(HitPosition {
+            region: r.u16().ok()?,
+            x: r.i32().ok()?,
+            y: r.i32().ok()?,
+            z: r.i32().ok()?,
         })
     }
 }
@@ -2064,10 +2075,7 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
         } => {
             buf.put_u32_le(word(value));
             buf.put_u32_le(*unknown);
-            buf.put_u16_le(pos.region);
-            buf.put_i32_le(pos.x);
-            buf.put_i32_le(pos.y);
-            buf.put_i32_le(pos.z);
+            pos.serialize_to(buf);
         }
         HitEffect::Walled { value, left, holds } => {
             buf.put_u32_le(word(value));
@@ -2083,7 +2091,10 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
 fn write_action_kind(buf: &mut BytesMut, kind: &ActionKind) {
     match kind {
         ActionKind::None => buf.put_u8(0),
-        ActionKind::Teleport => buf.put_u8(8),
+        ActionKind::Teleport { to } => {
+            buf.put_u8(8);
+            to.serialize_to(buf);
+        }
         ActionKind::Attack { damage } => {
             buf.put_u8(1);
             if let Some(damage) = damage {
@@ -2207,7 +2218,9 @@ impl TryFrom<Bytes> for SkillEnd {
                     };
                     ActionKind::Attack { damage }
                 }
-                8 => ActionKind::Teleport,
+                8 => ActionKind::Teleport {
+                    to: ObjectActionUpdate::parse_place(&mut r)?,
+                },
                 _ => return None,
             };
             Some(SkillEnd::Success {
