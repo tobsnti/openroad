@@ -89,6 +89,41 @@ pub fn update_image_button_visuals(
     }
 }
 
+/// What the label of a disabled button is written in, whatever color it has otherwise
+/// [F OpenVSRO, e404152d5].
+const DISABLED_LABEL: Color = Color::srgb_u8(230, 230, 230);
+
+/// What the label of a disabled button was written in before.
+#[derive(Component)]
+pub struct EnabledColor(TextColor);
+
+/// Writes the label of a disabled button in [`DISABLED_LABEL`] and gives it its own color back
+/// once the button is enabled.
+pub fn update_button_labels(
+    mut commands: Commands,
+    buttons: Query<(&Children, Has<InteractionDisabled>), With<ImageButtonStyle>>,
+    mut labels: Query<(&mut TextColor, Option<&EnabledColor>)>,
+) {
+    for (children, disabled) in &buttons {
+        for label in children.iter() {
+            let Ok((mut color, before)) = labels.get_mut(label) else {
+                continue;
+            };
+            match (disabled, before) {
+                (true, None) => {
+                    commands.entity(label).try_insert(EnabledColor(*color));
+                    color.0 = DISABLED_LABEL;
+                }
+                (false, Some(before)) => {
+                    *color = before.0;
+                    commands.entity(label).try_remove::<EnabledColor>();
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// The `disable` slot, or `normal` when the call site has no `_disable` art.
 /// The fallback is legitimate (not every button in the archive ships a
 /// disabled frame), but it is reported once so an unset slot on art that
@@ -209,6 +244,24 @@ mod tests {
             .insert((style.clone(), InteractionDisabled));
         app.update();
         assert_eq!(shown(&app, entity), style.normal);
+    }
+
+    #[test]
+    fn the_label_of_a_disabled_button_can_be_read() {
+        let mut app = App::new();
+        app.add_systems(Update, update_button_labels);
+        let own = TextColor(Color::srgb_u8(254, 251, 216));
+        let label = app.world_mut().spawn((Text::new("Repair"), own)).id();
+        let button = (ImageButtonStyle::default(), InteractionDisabled);
+        let button = app.world_mut().spawn(button).add_child(label).id();
+        app.update();
+        let written = |app: &App| *app.world().get::<TextColor>(label).unwrap();
+        assert_eq!(written(&app), TextColor(DISABLED_LABEL));
+
+        let mut button = app.world_mut().entity_mut(button);
+        button.remove::<InteractionDisabled>();
+        app.update();
+        assert_eq!(written(&app), own);
     }
 
     /// The one registration: `HudLayoutPlugin` runs the state system in

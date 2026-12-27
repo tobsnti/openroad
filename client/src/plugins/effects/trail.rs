@@ -4,13 +4,16 @@
 
 use std::collections::VecDeque;
 
-use bevy::asset::{Assets, RenderAssetUsages};
+use bevy::app::{App, PostUpdate};
+use bevy::asset::{AssetEventSystems, Assets, RenderAssetUsages};
 use bevy::camera::primitives::Aabb;
+use bevy::ecs::schedule::IntoScheduleConfigs;
 use bevy::math::{Vec2, Vec3};
 use bevy::mesh::{Indices, Mesh, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::{Component, GlobalTransform, Handle, Query, Res, ResMut, Time, Without};
+use bevy::transform::TransformSystems;
 
-use crate::plugins::effects::components::EffectSimPaused;
+use crate::plugins::effects::components::{EffectSimPaused, PooledParticle};
 
 /// Fallback ribbon sample age for trail nodes with a 0-length timeline. Nodes
 /// with an authored frame window derive their age from it instead (see
@@ -35,10 +38,6 @@ pub struct EffectTrail {
     /// Whether the mesh currently holds no ribbon: empty trails skip the
     /// rebuild (and the GPU reupload a `meshes.get_mut` alone would cause).
     empty: bool,
-    /// Just spawned, or armed again from the pool. Its `GlobalTransform` is that
-    /// of nothing or of its last life until the end of the frame, and a sample
-    /// of it would draw a line from there across the screen.
-    placeless: bool,
 }
 
 impl EffectTrail {
@@ -48,8 +47,12 @@ impl EffectTrail {
             history: VecDeque::new(),
             max_age,
             empty: true,
-            placeless: true,
         }
+    }
+
+    /// The node begins another life, somewhere else.
+    pub fn restart(&mut self) {
+        self.history.clear();
     }
 }
 
@@ -63,39 +66,27 @@ pub fn empty_trail_mesh() -> Mesh {
     mesh
 }
 
-pub fn update_effect_trails(
+pub(super) fn plugin(app: &mut App) {
+    // A ribbon lies in the space of its node, and is drawn with the place and the
+    // size that the node has at the end of the frame.
+    let ribbons = update_effect_trails
+        .run_if(super::effects_enabled)
+        .after(TransformSystems::Propagate)
+        .before(AssetEventSystems);
+    app.add_systems(PostUpdate, ribbons);
+}
+
+fn update_effect_trails(
     time: Res<Time>,
     speed: Res<crate::plugins::effects::EffectPlaybackSpeed>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut trails: Query<
-        (
-            &mut EffectTrail,
-            &GlobalTransform,
-            &mut Aabb,
-            bevy::prelude::Has<crate::plugins::effects::components::PooledParticle>,
-        ),
-        Without<EffectSimPaused>,
+        (&mut EffectTrail, &GlobalTransform, &mut Aabb),
+        (Without<EffectSimPaused>, Without<PooledParticle>),
     >,
 ) {
     let dt = time.delta_secs() * speed.0;
-    for (mut trail, global, mut aabb, pooled) in &mut trails {
-        // Parked (pooled) trail particles drop their ribbon so a re-arm
-        // starts clean instead of flashing the previous life's ghost.
-        if pooled {
-            trail.placeless = true;
-            if !trail.empty {
-                trail.history.clear();
-                trail.empty = true;
-                if let Some(mut mesh) = meshes.get_mut(&trail.mesh) {
-                    clear_ribbon(&mut mesh);
-                }
-                *aabb = Aabb::default();
-            }
-            continue;
-        }
-        if std::mem::take(&mut trail.placeless) {
-            continue;
-        }
+    for (mut trail, global, mut aabb) in &mut trails {
         for sample in trail.history.iter_mut() {
             sample.age += dt;
         }
@@ -122,11 +113,12 @@ pub fn update_effect_trails(
             last.age = 0.0;
         }
 
-        // A ribbon needs 2+ samples. Non-empty trails must rebuild every
-        // frame (the fade alphas age even when the shape is static), but
+        // A ribbon needs 2+ samples, and a node of some size to lie in the
+        // space of. Non-empty trails must rebuild every frame (the fade alphas age even when the shape is static), but
         // an empty one only needs a single clearing rebuild — touching the
         // mesh asset after that would reupload nothing, every frame.
-        if trail.history.len() < 2 {
+        let sizeless = global.affine().matrix3.determinant() == 0.0;
+        if trail.history.len() < 2 || sizeless {
             if !trail.empty {
                 trail.empty = true;
                 if let Some(mut mesh) = meshes.get_mut(&trail.mesh) {
@@ -239,42 +231,52 @@ fn clear_ribbon(mesh: &mut Mesh) {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::plugins::effects::{components::PooledParticle, EffectPlaybackSpeed};
-    use bevy::prelude::{App, Update, World};
+    use crate::plugins::effects::{EffectPlaybackSpeed, EffectsEnabled};
+    use bevy::prelude::{Entity, Transform};
+    use bevy::transform::TransformPlugin;
 
-    /// The monster that died sent its two lights up with a line each from the
-    /// origin of the world.
+    /// Moves `node`, and tells where in the world each point of its ribbon is drawn then.
+    fn drawn(app: &mut App, node: Entity, x: f32, size: f32) -> Vec<f32> {
+        let place = Transform::from_xyz(x, 0.0, 0.0).with_scale(Vec3::splat(size));
+        app.world_mut().entity_mut(node).insert(place);
+        app.update();
+        let mesh = &app.world().get::<EffectTrail>(node).unwrap().mesh;
+        let mesh = app.world().resource::<Assets<Mesh>>().get(mesh).unwrap();
+        let Some(VertexAttributeValues::Float32x3(ribbon)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("a ribbon has float32x3 positions");
+        };
+        let place = app.world().get::<GlobalTransform>(node).unwrap();
+        let points = ribbon.iter().map(|at| place.transform_point((*at).into()));
+        points.map(|at| at.x.round()).collect()
+    }
+
+    /// The lights that fly up from a dead monster end at no size and begin anew in the
+    /// same frame. Drawn with the size of that frame and built with the one before, their
+    /// ribbons covered half of the screen, and lines went to the origin of the world.
     #[test]
-    fn a_ribbon_begins_where_its_node_is() {
+    fn a_ribbon_is_drawn_where_its_node_was() {
         let mut app = App::new();
-        app.init_resource::<Time>()
+        app.add_plugins((TransformPlugin, plugin))
+            .init_resource::<Time>()
+            .init_resource::<EffectsEnabled>()
             .init_resource::<EffectPlaybackSpeed>()
-            .init_resource::<Assets<Mesh>>()
-            .add_systems(Update, update_effect_trails);
-        let trail = EffectTrail::new(Handle::default(), 1.0);
-        let node = (trail, GlobalTransform::IDENTITY, Aabb::default());
-        let node = app.world_mut().spawn(node).id();
-        let start = |world: &World| {
-            let history = &world.get::<EffectTrail>(node).unwrap().history;
-            history.front().map(|sample| sample.a.x)
-        };
-        let go = |app: &mut App, x: f32| {
-            let place = GlobalTransform::from_xyz(x, 0.0, 0.0);
-            app.world_mut().entity_mut(node).insert(place);
-            app.update();
-        };
+            .init_resource::<Assets<Mesh>>();
+        let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+        let trail = EffectTrail::new(meshes.add(empty_trail_mesh()), 1.0);
+        let node = app.world_mut().spawn((trail, Aabb::default())).id();
 
-        app.update();
-        go(&mut app, 50.0);
-        go(&mut app, 51.0);
-        assert_eq!(start(app.world()), Some(50.0));
+        assert_eq!(drawn(&mut app, node, 50.0, 1.0), [50.0; 3]);
+        let two = [50.0, 50.0, 52.0, 52.0];
+        assert_eq!(drawn(&mut app, node, 52.0, 0.001), two);
+        let three = [&two[..], &[54.0, 54.0]].concat();
+        assert_eq!(drawn(&mut app, node, 54.0, 1.0), three);
+        assert_eq!(drawn(&mut app, node, 56.0, 0.0), [56.0; 3]);
 
-        app.world_mut().entity_mut(node).insert(PooledParticle);
-        app.update();
-        app.world_mut().entity_mut(node).remove::<PooledParticle>();
-        app.update();
-        go(&mut app, 90.0);
-        assert_eq!(start(app.world()), Some(90.0));
+        let mut trail = app.world_mut().get_mut::<EffectTrail>(node).unwrap();
+        trail.restart();
+        assert_eq!(drawn(&mut app, node, 90.0, 1.0), [90.0; 3]);
     }
 
     /// `MeshAllocator` warns `Mesh … contains no vertices.` (Bevy 0.20; a

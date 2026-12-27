@@ -30,6 +30,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{
     EntityVitals, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, VitalsSet,
 };
+use crate::plugins::player::sit::player_sits;
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::plugins::skills::cast::{
     resolve_online_swing, CastInstanceInfo, CastInstances, LocalCastEnded, PendingSwing,
@@ -314,8 +315,9 @@ impl Plugin for CombatPlugin {
             .add_systems(
                 Update,
                 (
-                    send_attack_request,
-                    send_pickup_request,
+                    // Who sits gets up first (`player::sit`).
+                    send_attack_request.run_if(not(player_sits)),
+                    send_pickup_request.run_if(not(player_sits)),
                     cancel_attack_on_move,
                     clear_attack_on_target_gone,
                     // A refused skill brings a failed 0xB070 as well, which only

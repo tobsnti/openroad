@@ -24,7 +24,6 @@ use crate::plugins::camera::CinematicCamera2;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::player::body_shape::BodyShape;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
@@ -120,10 +119,6 @@ pub struct PreviewZoomButton;
 #[derive(Component, Default, Clone)]
 pub struct NameInput;
 
-/// Marker on the name-availability feedback text.
-#[derive(Component, Default, Clone)]
-pub struct NameFeedback;
-
 /// Marker on the Create button, used to re-enable it when the server rejects.
 #[derive(Component, Default, Clone)]
 pub struct CreateButton;
@@ -206,6 +201,9 @@ const CHECK_RECT: (f32, f32, f32, f32) = (156.0, 57.0, 75.0, 25.0);
 const SEX_LABEL_RECT: (f32, f32, f32, f32) = (32.0, 100.0, 45.0, 15.0);
 const MALE_RECT: (f32, f32, f32, f32) = (87.0, 95.0, 70.0, 25.0);
 const FEMALE_RECT: (f32, f32, f32, f32) = (166.0, 95.0, 70.0, 25.0);
+/// The `ClientRect` of the two keeps the caption off the jewel, which sits on the
+/// left of "Male" and on the right of "Female".
+const JEWEL_W: f32 = 20.0;
 /// The five `CIFSliderCtrl` rows all share `x=88, h=24` and step by 31:
 /// `GDR_SLI_FIGURE :352-370`, `_HEIGHT :333-351`, `_VOLUME :314-332`, and the
 /// two gear rows (see [`gear_row_tops`]).
@@ -224,13 +222,6 @@ const LABEL_FIGURE_TOP: f32 = 137.0;
 const LABEL_HEIGHT_TOP: f32 = 167.0;
 const LABEL_VOLUME_TOP: f32 = 198.0;
 const LABEL_GEAR_TOPS: (f32, f32) = (229.0, 260.0);
-/// Name-check feedback line. `GDR_TEXT_MESSAGE` (`:196-214`) has rect
-/// `0,0,0,0` — the original places its message sink from code (UNKNOWN).
-/// **openroad choice:** the panel's free strip below the last row (which ends
-/// at 260+15=275), so the answer appears next to the field it is about.
-const FEEDBACK_TOP: f32 = 285.0;
-const FEEDBACK_W: f32 = 200.0;
-
 // --- `Section = Slider` (`:685-744`) — one template, every row ---------------
 //
 // Idea: the tree authors the slider ONCE and each `CIFSliderCtrl` row
@@ -627,7 +618,6 @@ fn create_panel(
     let sex_font = fonts.nine.clone();
     let input_font = fonts.nine.clone();
     let check_font = fonts.nine.clone();
-    let feedback_font = fonts.nine.clone();
     let male_sound = assets.sound_button_sound_a.clone();
     let female_sound = assets.sound_button_sound_a.clone();
     let check_sound = assets.sound_button_sound_a.clone();
@@ -680,7 +670,8 @@ fn create_panel(
             @image_button(check_style, cbw, cbh)
             ButtonSound({check_sound})
             Node { position_type: PositionType::Absolute, left: px(cbx), top: px(cby), width: px(cbw), height: px(cbh) }
-            Children [ @label(check_text, check_font, 11.0) TextColor(Color::WHITE) ]
+            // The frame of the button leaves 65 px for its caption.
+            Children [ @label(check_text, check_font, 10.0) TextColor(Color::WHITE) ]
             on(on_check_name_activate)
         --
             @label(sex_text, sex_font, 12.0) TextColor(Color::WHITE)
@@ -690,7 +681,10 @@ fn create_panel(
             GenderOption(Gender::Male)
             ButtonSound({male_sound})
             Node { position_type: PositionType::Absolute, left: px(mx), top: px(my), width: px(mw), height: px(mh) }
-            Children [ @label(male_text, male_font, 11.0) TextColor(Color::WHITE) ]
+            Children [
+                @label(male_text, male_font, 11.0) TextColor(Color::WHITE)
+                Node { margin: {UiRect::left(px(JEWEL_W))} }
+            ]
             on(|_a: On<Activate>, mut sel: ResMut<CharCreateSelection>| {
                 if sel.gender != Gender::Male {
                     sel.gender = Gender::Male;
@@ -702,7 +696,10 @@ fn create_panel(
             GenderOption(Gender::Female)
             ButtonSound({female_sound})
             Node { position_type: PositionType::Absolute, left: px(fx), top: px(fy), width: px(fw), height: px(fh) }
-            Children [ @label(female_text, female_font, 11.0) TextColor(Color::WHITE) ]
+            Children [
+                @label(female_text, female_font, 11.0) TextColor(Color::WHITE)
+                Node { margin: {UiRect::right(px(JEWEL_W))} }
+            ]
             on(|_a: On<Activate>, mut sel: ResMut<CharCreateSelection>| {
                 if sel.gender != Gender::Female {
                     sel.gender = Gender::Female;
@@ -735,14 +732,7 @@ fn create_panel(
             @label(weapon_text, weapon_caption_font, 12.0) TextColor(Color::WHITE)
             Node { position_type: PositionType::Absolute, left: px(LABEL_X), top: px(weapon_label), width: px(LABEL_W), height: px(LABEL_H) }
         --
-             @slider_row(assets, SliderRow::Weapon, weapon_row) --
-            // Name-check feedback. `GDR_TEXT_MESSAGE` (`:196-214`) is the
-            // original's message sink and its rect is `0,0,0,0` — placed by
-            // client code, so UNKNOWN. **openroad choice:** the line goes in
-            // the panel's free strip below the last row, next to the field it
-            // is about, rather than into an invented floating box.
-            @label("", feedback_font, 11.0) TextColor(Color::WHITE) NameFeedback
-            Node { position_type: PositionType::Absolute, left: px(LABEL_X), top: px(FEEDBACK_TOP), width: px(FEEDBACK_W), height: px(LABEL_H) }
+             @slider_row(assets, SliderRow::Weapon, weapon_row)
     ]
     }
 }
@@ -1261,7 +1251,7 @@ pub fn update_preview(
     asset_server: Res<AssetServer>,
     origin: Res<WorldOrigin>,
     mut existing: Query<(Entity, &CharCreatePreview, &mut BodyShape)>,
-    mut feedback: Query<&mut Text, With<NameFeedback>>,
+    mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut commands: Commands,
 ) {
     let item_index = &tables.item_index;
@@ -1275,9 +1265,9 @@ pub fn update_preview(
             "starter data unavailable for {:?}/{:?}",
             selection.race, selection.gender
         );
-        if let Ok(mut text) = feedback.single_mut() {
-            text.0 = "Starter data unavailable for this selection.".to_string();
-        }
+        info_text_writer.write(InfoTextV2Update(
+            "Starter data unavailable for this selection.".to_string(),
+        ));
         return;
     };
 
@@ -1451,53 +1441,40 @@ pub fn on_check_name_activate(
     name_query: Query<&EditableText, With<NameInput>>,
     out: NetOut,
     tables: Res<Tables>,
-    mut feedback: Query<&mut Text, With<NameFeedback>>,
+    mut info_text_writer: MessageWriter<InfoTextV2Update>,
 ) {
-    let ui_strings = &tables.ui_strings;
     let name = current_name(&name_query);
-    let Ok(mut text) = feedback.single_mut() else {
-        return;
-    };
-    if let Err(msg) = validate_name(&name, &ui_strings) {
-        text.0 = msg;
+    if let Err(msg) = validate_name(&name, &tables.ui_strings) {
+        info_text_writer.write(InfoTextV2Update(msg));
         return;
     }
-    let check = CharacterSelectionActionRequest {
+    out.send(CharacterSelectionActionRequest {
         action: CharacterSelectionAction::CheckName,
         name: Some(name),
         create: None,
-    };
-    if out.send(check) {
-        text.0 = "Checking name...".to_string();
-    }
+    });
 }
 
-/// Shows the `CheckName` availability result (original messages: "Valid ID" /
-/// "This ID already exists.").
+/// Tells whether the name is free, in the original's words and in its place, the
+/// line of notices [F OpenVSRO, e404152d5].
 pub fn on_check_name_response(
     mut reader: MessageReader<CharacterSelectionActionResponse>,
     tables: Res<Tables>,
-    mut feedback: Query<&mut Text, With<NameFeedback>>,
+    mut info_text_writer: MessageWriter<InfoTextV2Update>,
 ) {
     let ui_strings = &tables.ui_strings;
     for res in reader.read() {
         if res.action != CharacterSelectionAction::CheckName {
             continue;
         }
-        let Ok(mut text) = feedback.single_mut() else {
-            continue;
-        };
-        text.0 = if res.result == 1 {
-            ui_strings.get_plain_or("UIO_MSG_ERROR_ADMISSON", "Valid ID")
+        let line = if res.result == 1 {
+            Some(ui_strings.get_plain_or("UIO_MSG_ERROR_ADMISSON", "Valid ID"))
         } else {
-            // "already exists" was printed for every rejection, including the
-            // 0x0410 "not allowed" our captures carry — the one case where the
-            // old wording told the player something untrue.
-            let code = res.error_code.unwrap_or_default();
-            lobby_failure_line(&ui_strings, code).unwrap_or_else(|| {
-                ui_strings.get_plain_or("UIO_MSG_ERROR_ID", "This ID already exists.")
-            })
+            lobby_failure_line(ui_strings, res.error_code.unwrap_or_default())
         };
+        if let Some(line) = line {
+            info_text_writer.write(InfoTextV2Update(line));
+        }
     }
 }
 
@@ -1654,16 +1631,14 @@ pub fn on_create_confirm_activate(
 
 /// Handles the create response: success returns to a refreshed `CharacterList`;
 /// a server rejection (e.g. the same server gap seen on item-use) shows the
-/// info text + error sound and keeps the screen so no panic/disconnect occurs.
+/// notice and keeps the screen so no panic/disconnect occurs.
 pub fn on_character_create_response(
     mut reader: MessageReader<CharacterSelectionActionResponse>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut next_state: ResMut<NextState<IntroV2State>>,
     create_buttons: Query<Entity, (With<CreateButton>, With<InteractionDisabled>)>,
     modal_query: Query<Entity, With<CreateConfirmModal>>,
-    assets: Res<IntroV2Assets>,
     tables: Res<Tables>,
-    options: Res<GameOptions>,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -1692,7 +1667,6 @@ pub fn on_character_create_response(
             for modal in modal_query.iter() {
                 commands.entity(modal).despawn();
             }
-            super::play_error_sound(&mut commands, &assets, &options);
         }
     }
 }
@@ -1740,6 +1714,8 @@ fn validate_name(name: &str, ui_strings: &ClientUiStrings) -> Result<(), String>
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::message::Messages;
+
     use super::*;
 
     /// `Section = Slider` is ONE authored template, transcribed verbatim, and
@@ -2003,5 +1979,34 @@ mod tests {
         // unchanged on purpose — these two are correct against the data
         assert_eq!(Garment::Light.label(Race::European).1, "Light Armor");
         assert_eq!(Garment::Heavy.label(Race::European).1, "Heavy Armor");
+    }
+
+    #[test]
+    fn the_name_check_is_answered_in_the_line_of_notices() {
+        let mut app = App::new();
+        app.add_message::<CharacterSelectionActionResponse>()
+            .add_message::<InfoTextV2Update>()
+            .init_resource::<Tables>()
+            .add_systems(Update, on_check_name_response);
+        let mut told = |error_code: Option<u16>| {
+            app.world_mut()
+                .write_message(CharacterSelectionActionResponse {
+                    action: CharacterSelectionAction::CheckName,
+                    result: if error_code.is_some() { 2 } else { 1 },
+                    characters: None,
+                    action6_string: None,
+                    error_code,
+                });
+            app.update();
+            let notices = app.world().resource::<Messages<InfoTextV2Update>>();
+            let mut lines = notices.iter_current_update_messages();
+            lines.next().map(|line| line.0.clone())
+        };
+
+        assert_eq!(told(None).as_deref(), Some("Valid ID"));
+        let taken = "This ID already exists.";
+        assert_eq!(told(Some(0x0410)).as_deref(), Some(taken));
+        // The original does nothing for this one.
+        assert_eq!(told(Some(0x0401)), None);
     }
 }

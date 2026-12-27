@@ -2977,6 +2977,10 @@ pub const LIFE_STATE_DEAD: u8 = 2;
 /// same byte is the `motion_state` of every spawn/state block.
 pub const MOTION_STATE_WALK: u8 = 2;
 pub const MOTION_STATE_RUN: u8 = 3;
+/// The character stands up, or stands [F OpenVSRO, e404152d5].
+pub const MOTION_STATE_STAND: u8 = 0;
+/// The character sits down, or sits [F OpenVSRO, e404152d5].
+pub const MOTION_STATE_SIT: u8 = 4;
 
 /// A state kind the census found on the wire but no source names: a clean 1/0
 /// toggle that appears **only on the local player's uid** (16 of the 120
@@ -3569,6 +3573,16 @@ impl EntityStateUpdate {
         match self.value {
             MOTION_STATE_WALK => Some(true),
             MOTION_STATE_RUN => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Whether the character sits from now on, `None` if the update leaves that
+    /// open. Another gait does not get up who sits [F OpenVSRO, e404152d5].
+    pub fn motion_sits(&self) -> Option<bool> {
+        match (self.kind, self.value) {
+            (STATE_KIND_MOTION, MOTION_STATE_SIT) => Some(true),
+            (STATE_KIND_MOTION, MOTION_STATE_STAND) => Some(false),
             _ => None,
         }
     }
@@ -5710,6 +5724,23 @@ mod test {
         let unknown = Bytes::from_static(&[0x30, 0x61, 0x01, 0x00, 0x01, 0x09]);
         let decoded: EntityStateUpdate = unknown.try_into().unwrap();
         assert_eq!(decoded.motion_walking(), None);
+    }
+
+    #[test]
+    fn only_0_and_4_say_whether_a_character_sits() {
+        let sits = |kind, value| {
+            let update = EntityStateUpdate {
+                unique_id: 1,
+                kind,
+                value,
+                unk_u8_00: None,
+            };
+            update.motion_sits()
+        };
+        assert_eq!(sits(STATE_KIND_MOTION, MOTION_STATE_SIT), Some(true));
+        assert_eq!(sits(STATE_KIND_MOTION, MOTION_STATE_STAND), Some(false));
+        assert_eq!(sits(STATE_KIND_MOTION, MOTION_STATE_WALK), None);
+        assert_eq!(sits(STATE_KIND_LIFE, 0), None);
     }
 
     #[test]
