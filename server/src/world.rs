@@ -30,7 +30,7 @@ use crate::placed::{Gate, GroundItem, Npc};
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
 use crate::shown::Shown;
-use crate::sight::{self, Square};
+use crate::sight::{self, Region, Square};
 use crate::store::{AccountId, Character, Item, Position, Storage, Store};
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::transport::MAX_BODY;
@@ -185,7 +185,7 @@ pub struct World {
     ground: BTreeMap<u32, GroundItem>,
     /// The NPCs, monsters, companions, gate buildings and items on the ground of
     /// each square, for sight.
-    placed_in: HashMap<Square, Vec<u32>>,
+    placed_in: BTreeMap<Square, Vec<u32>>,
     /// Rows of `npcpos.txt` that name neither an NPC nor a monster model.
     skipped_npc_rows: usize,
     tickets: HashMap<u32, Ticket>,
@@ -228,7 +228,7 @@ impl World {
             monsters: BTreeMap::new(),
             walking: BTreeSet::new(),
             ground: BTreeMap::new(),
-            placed_in: HashMap::new(),
+            placed_in: BTreeMap::new(),
             skipped_npc_rows: 0,
             tickets: HashMap::new(),
             last_session: 0,
@@ -537,6 +537,12 @@ impl World {
         self.placed_in.get(&square).map_or(&[], Vec::as_slice)
     }
 
+    /// Those in all the squares of `region`.
+    pub(crate) fn placed_in_region(&self, region: Region) -> impl Iterator<Item = &u32> {
+        let squares = self.placed_in.range(sight::squares(region));
+        squares.flat_map(|(_, placed)| placed)
+    }
+
     /// Let `account` in after the gateway checked its password: the returned
     /// token is good for one login as `username`. `None` while the account is
     /// in the world ([`World::connected`]).
@@ -826,9 +832,7 @@ impl World {
                 crossed.push(*uid);
             }
         }
-        for uid in crossed {
-            sight::update(self, uid);
-        }
+        sight::update(self, &crossed);
         let mut crossed = Vec::new();
         self.walking.retain(|uid| {
             let Some(monster) = self.monsters.get_mut(uid) else {

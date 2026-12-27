@@ -502,9 +502,10 @@ a frame or before it takes another way.
 A dungeon is a region of its own, 0x8000 and its number, with coordinates from its middle out.
 It has no land, only rooms: objects that one walks on, as on a bridge. A way there leads from
 room to room and stops where none is. In world coordinates (`server/src/walk.rs`) a dungeon lies
-beyond the land, so distances and headings are the same there as anywhere. Who is in one sees
-its square of 320 units and the eight around it, on every floor; on the land it is the region
-and the eight around it (`server/src/sight.rs`).
+beyond the land, so distances and headings are the same there as anywhere.
+
+Everywhere one sees the square of 320 units one is in and the eight around it, in a dungeon on
+every floor. How many squares it is in each direction is `RING` in `server/src/sight.rs`.
 
 Whoever comes into the world is put on the ground nearest to its height (`ground.nearest(at)` in
 `server/src/features/travel/loading.rs`): the places of the user's data are not all on it. Where

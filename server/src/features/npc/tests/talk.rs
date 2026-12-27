@@ -14,11 +14,11 @@ use crate::registrar::Registrar;
 use crate::talk::{partner, say, Entry};
 use crate::world::World;
 
-/// The smith of Jangan by the hero, a warehouse one region east, and an NPC
-/// two regions east, out of its sight (`npcpos.txt`).
+/// The smith of Jangan by the hero, a warehouse one square east, and an NPC
+/// two squares east, out of its sight (`npcpos.txt`).
 const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
-                      2013\t25001\t980.79999\t-32.43\t989.13\r\n\
-                      2028\t25002\t100.0\t0.0\t100.0\r\n";
+                      2013\t25000\t900.0\t-32.43\t1400.0\r\n\
+                      2028\t25000\t1100.0\t0.0\t1400.0\r\n";
 
 /// The three of them, of whom the smith has a store.
 fn refdata() -> RefData {

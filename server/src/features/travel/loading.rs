@@ -139,7 +139,7 @@ fn game_ready(world: &mut World, session: SessionId, _: GameReady) -> Result<(),
     };
     world.enter(session, Phase::Game { account, uid });
     values::tell(world, uid);
-    sight::update(world, uid);
+    sight::update(world, &[uid]);
     world.entered(uid);
     world.report(Event::Joined { session, uid });
     Ok(())

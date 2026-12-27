@@ -1,4 +1,4 @@
-//! Who sees whom, in-process: characters in one region are shown to each
+//! Who sees whom, in-process: characters in one square are shown to each
 //! other, see each other walk, and are taken back when they leave.
 
 use std::sync::Arc;
@@ -20,29 +20,29 @@ use common::{item_row, level_10};
 const REGION: u16 = 25000;
 const DUNGEON: u16 = 0x8001;
 
-fn character(name: &str, region: u16) -> Character {
+/// One in `region`, `east` units east of where the others are.
+fn character(name: &str, region: u16, east: f32) -> Character {
     let new = level_10(name);
     let position = Position {
         region,
+        x: new.position.x + east,
         ..new.position
     };
     Character { position, ..new }
 }
 
 /// Accounts a, b, c, d (each with its name as password): Hero and Kiro in
-/// one region, Next in the region east of it and Far two regions east. Accounts
-/// e and f: Deep in a dungeon and Low 640 units east of it. The store, for the
+/// one square, Next in the one east of it and Far two squares east. Accounts e
+/// and f: Deep in a dungeon and Low two squares east of it. The store, for the
 /// gateway's login.
 fn world() -> (World, Arc<MemoryStore>) {
     let mut store = MemoryStore::default();
-    store.add_account("a", "a", vec![character("Hero", REGION)]);
-    store.add_account("b", "b", vec![character("Kiro", REGION)]);
-    store.add_account("c", "c", vec![character("Far", REGION + 2)]);
-    store.add_account("d", "d", vec![character("Next", REGION + 1)]);
-    let mut low = character("Low", DUNGEON);
-    low.position.x += 640.0;
-    store.add_account("e", "e", vec![character("Deep", DUNGEON)]);
-    store.add_account("f", "f", vec![low]);
+    store.add_account("a", "a", vec![character("Hero", REGION, 0.0)]);
+    store.add_account("b", "b", vec![character("Kiro", REGION, 0.0)]);
+    store.add_account("c", "c", vec![character("Far", REGION, 640.0)]);
+    store.add_account("d", "d", vec![character("Next", REGION, 320.0)]);
+    store.add_account("e", "e", vec![character("Deep", DUNGEON, 0.0)]);
+    store.add_account("f", "f", vec![character("Low", DUNGEON, 640.0)]);
     let store = Arc::new(store);
     (World::new(store.clone(), refdata()), store)
 }
@@ -140,7 +140,7 @@ fn about((opcode, body): &(u16, Bytes)) -> u32 {
 }
 
 #[test]
-fn two_characters_in_one_region_are_shown_to_each_other() {
+fn two_characters_in_one_square_are_shown_to_each_other() {
     let mut shard = world();
     let (a, hero) = enter(&mut shard, "a", "Hero");
     assert!(
@@ -190,8 +190,8 @@ fn a_spawn_reads_back_as_the_character() {
 #[test]
 fn a_spawn_shows_the_items_the_character_wears() {
     let mut store = MemoryStore::default();
-    store.add_account("a", "a", vec![character("Hero", REGION)]);
-    let mut kiro = character("Kiro", REGION);
+    store.add_account("a", "a", vec![character("Hero", REGION, 0.0)]);
+    let mut kiro = character("Kiro", REGION, 0.0);
     kiro.equipment = vec![Item::one(6, 3632), Item::one(1, 3637)];
     kiro.avatar = vec![Item::one(0, 5893)];
     store.add_account("b", "b", vec![kiro]);
@@ -268,7 +268,7 @@ fn a_character_that_enters_is_shown_a_walker_walking() {
 }
 
 #[test]
-fn a_character_in_a_neighbouring_region_is_shown() {
+fn a_character_in_a_neighbouring_square_is_shown() {
     let mut shard = world();
     let (a, hero) = enter(&mut shard, "a", "Hero");
     let (d, next) = enter(&mut shard, "d", "Next");
@@ -276,37 +276,23 @@ fn a_character_in_a_neighbouring_region_is_shown() {
     assert_eq!(spawned(&opcodes(&mut shard.0, d)[0].1), hero);
 }
 
-/// Hero walks one region east, into sight of Far two regions east, and back
-/// out of it. On the way back Far, who knows Hero by then, also sees the walk.
+/// Hero walks one square east, into sight of Far two squares east, and back out
+/// of it. On the way back Far, who knows Hero by then, also sees the walk. In a
+/// dungeon it is the same.
 #[test]
 fn walking_across_a_border_shows_and_takes_back_both_ways() {
-    there_and_back(
-        ("a", "Hero"),
-        ("c", "Far"),
-        [(REGION + 1, 100), (REGION, 969)],
-    );
+    there_and_back(REGION, ("a", "Hero"), ("c", "Far"));
+    there_and_back(DUNGEON, ("e", "Deep"), ("f", "Low"));
 }
 
-/// The same in a dungeon, which is one region, across the 320 units of a square.
-#[test]
-fn walking_across_a_square_of_a_dungeon_does_as_well() {
-    there_and_back(
-        ("e", "Deep"),
-        ("f", "Low"),
-        [(DUNGEON, 1290), (DUNGEON, 969)],
-    );
-}
-
-/// The first, an account and its character, walks into sight of the second and
-/// back out of it: to the region and x of each of `ways`.
-fn there_and_back(first: (&str, &str), second: (&str, &str), ways: [(u16, i32); 2]) {
+fn there_and_back(region: u16, first: (&str, &str), second: (&str, &str)) {
     let mut shard = world();
     let (a, hero) = enter(&mut shard, first.0, first.1);
     let (c, far) = enter(&mut shard, second.0, second.1);
     assert!(opcodes(&mut shard.0, a).is_empty());
-    let there = (ways[0], vec![0xB021, 0x3015], vec![0x3015]);
-    let back = (ways[1], vec![0xB021, 0x3016], vec![0xB021, 0x3016]);
-    for ((region, x), to_hero, to_far) in [there, back] {
+    let there = (1290, vec![0xB021, 0x3015], vec![0x3015]);
+    let back = (969, vec![0xB021, 0x3016], vec![0xB021, 0x3016]);
+    for (x, to_hero, to_far) in [there, back] {
         let walk = MovementRequest::ToLocation {
             region,
             x,
@@ -327,7 +313,7 @@ fn there_and_back(first: (&str, &str), second: (&str, &str), ways: [(u16, i32); 
 }
 
 #[test]
-fn a_character_in_another_region_is_not_shown() {
+fn a_character_two_squares_away_is_not_shown() {
     let mut shard = world();
     let (a, _) = enter(&mut shard, "a", "Hero");
     let (c, _) = enter(&mut shard, "c", "Far");

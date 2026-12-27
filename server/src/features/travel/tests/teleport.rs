@@ -19,7 +19,7 @@ use crate::world::{Event, Phase, Reason, SessionId, World};
 
 /// The smith at the start point and a warehouse two regions east, by the
 /// destination.
-const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n\
+const NPCPOS: &str = "2003\t25000\t1000.0\t0.0\t1406.7\r\n\
                       2013\t25002\t120.0\t0.0\t120.0\r\n";
 
 fn hero() -> Character {
@@ -169,7 +169,7 @@ fn a_bystander_sees_the_old_uid_go_and_the_new_one_come() {
         region: REGION,
         x: 969.0,
         y: 0.0,
-        z: 600.0,
+        z: 1000.0,
         heading: 0,
     };
     assert!(start(&mut world, hero, destination));
