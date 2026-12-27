@@ -134,7 +134,7 @@ fn detour(world: &World, uid: u32, to: Point, goal: Point) -> Point {
         return to;
     };
     let (ground, at) = (&world.refdata().ground, monster.position);
-    if ground.way(at, to).is_ok() {
+    if ground.straight(at, to) {
         return to;
     }
     if let Some(next) = ground.through_rooms(at, goal) {
