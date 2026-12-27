@@ -28,7 +28,7 @@ use packets::agent::prelude::{
     EntitySpeedUpdate, GameReady, GameReset, GameResetComplete, MovementAngleResponse,
     MovementPositionUpdate, MovementRequest, MovementResponse, PetActionRequest,
     SingleEntityDespawn, SingleEntitySpawn, TeleportResponse, BODY_STATE_NONE, LIFE_STATE_DEAD,
-    MOTION_STATE_WALK,
+    MOTION_STATE_SIT, MOTION_STATE_WALK,
 };
 use packets::Packet;
 
@@ -68,6 +68,7 @@ use crate::plugins::net::entities::{
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
+use crate::plugins::player::sit::{player_sits, Posture};
 use crate::plugins::player::{
     ahead, spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
@@ -150,7 +151,7 @@ impl Plugin for GameScenePlugin {
                     on_group_spawn,
                     on_single_spawn,
                     mark_item_drops_no_shadow,
-                    send_movement_request,
+                    send_movement_request.run_if(not(player_sits)),
                     on_movement_response,
                     on_movement_position_update,
                     on_movement_angle,
@@ -1164,7 +1165,8 @@ fn apply_pending_character_data(
         // nothing to do with the new position.
         *nav_location = NavLocation::Unresolved;
         let body_state = parsed.state.as_ref().map(|state| state.body_state);
-        commands.entity(entity).insert((
+        // Who sat when it left arrives standing.
+        commands.entity(entity).remove::<Posture>().insert((
             NetworkId(spawn.unique_id),
             BodyState(body_state.unwrap_or(BODY_STATE_NONE)),
             CharacterInfo::from(&parsed),
@@ -1636,6 +1638,9 @@ fn spawn_remote_entity(
             // one CHARACTER_DATA uses, and has always been parsed.
             if let Some(state) = entity.state.as_ref() {
                 parent_cmd.insert(BodyState(state.body_state));
+                if state.motion_state == MOTION_STATE_SIT {
+                    parent_cmd.insert(Posture::Sits);
+                }
                 // one who died before it came into view
                 if state.life_state == LIFE_STATE_DEAD {
                     parent_cmd.insert(Fallen);

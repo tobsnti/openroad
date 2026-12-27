@@ -46,7 +46,9 @@ use thrown::{slide_thrown, Thrown};
 pub mod body_shape;
 pub mod collisions;
 pub mod motion_lock;
+pub mod sit;
 pub(crate) mod steer;
+use sit::{player_sits, Posture};
 
 /// A player character's run speed as **characterdata** authors it
 /// (`CHAR_CH_MAN*` Speed2 = 50). Every other row shares this scale —
@@ -411,7 +413,9 @@ impl Plugin for PlayerPlugin {
                     // gating it here stops them all — the corpse used to slide
                     // after the mob because the chase kept re-queueing a move
                     // every frame while the die pose was frozen.
-                    handle_player_commands.run_if(not(player_is_dead)),
+                    handle_player_commands
+                        .run_if(not(player_is_dead))
+                        .run_if(not(player_sits)),
                     // Before the movement path: a stance that no longer matches
                     // the character's weapon is dropped here so the rebuild
                     // happens in the same frame rather than the next one.
@@ -421,6 +425,7 @@ impl Plugin for PlayerPlugin {
                     // the swing systems, same as the other pose drivers.
                     play_mounted_pose,
                     reset_pose_after_dismount,
+                    sit::play_postures,
                     play_attack_swings,
                     play_skill_swings,
                     advance_charging_casts,
@@ -443,13 +448,18 @@ impl Plugin for PlayerPlugin {
             )
             // Optimistic: start moving on the click; the server response
             // reconciles (or a rejection stops the player) in game_scene. The
-            // server takes no step of who is dead or at a stall.
+            // server takes no step of who is dead, at a stall or sits.
             .add_systems(
                 Update,
                 apply_local_move_order
                     .run_if(in_playable_world)
                     .run_if(not(player_is_dead))
-                    .run_if(not(is_at_a_stall)),
+                    .run_if(not(is_at_a_stall))
+                    .run_if(not(player_sits)),
+            )
+            .add_systems(
+                Update,
+                (sit::on_motion_update, sit::get_up_to_go).run_if(in_state(SceneState::GameWorld)),
             )
             .add_systems(
                 Update,
@@ -751,6 +761,8 @@ struct MovementAnims {
     /// corpus's groups carry it. Held while the entity is `Stunned`/`Frozen`;
     /// a group without one keeps the stand pose it used before.
     stun: Option<AnimationNodeIndex>,
+    /// What it sits with ([`sit::CLIPS`]), by type. Empty for a body that never does.
+    sit: Vec<(u32, AnimationNodeIndex)>,
     /// Animation type id currently playing (see [`ANIM_TYPE_STAND`]/
     /// [`ANIM_TYPE_RUN`]); [`play_attack_swings`] parks it at `u32::MAX` so
     /// the movement path re-plays stand/run once a one-shot ends.
@@ -1048,7 +1060,7 @@ fn drive_character_animation(
     children: &Children,
     group: Option<&str>,
     gait: Gait,
-    mounted: bool,
+    posed: bool,
     stunned: bool,
     wrapper_query: &mut CharacterWrapperQuery,
     knocked: &Query<(), With<KnockedDown>>,
@@ -1113,12 +1125,13 @@ fn drive_character_animation(
                     continue;
                 }
             }
-            // A rider's pose belongs to `play_mounted_pose` (the `cart` group).
+            // A rider's pose belongs to `play_mounted_pose` (the `cart` group),
+            // that of who sits to `sit::play_postures`.
             // Note this skips only the stand/run *switch* — the graph build
             // below must still run for someone who is already mounted when
             // their body loads (relog in the saddle), or they would animate
             // never at all.
-            if mounted {
+            if posed {
                 continue;
             }
             let desired = gait.anim_type(movement.walk.is_some());
@@ -1170,6 +1183,10 @@ fn drive_character_animation(
         // Optional like WALK — 181 of the corpus's groups carry a stun loop
         // (`docs/re/formats/anim-state-coverage.md` §2); the rest keep standing.
         let stun_idx = resource.find_animation(group, ANIM_TYPE_STUN);
+        let sit_entries: Vec<(u32, usize)> = sit::CLIPS
+            .iter()
+            .filter_map(|&typ| Some((typ, resource.find_animation(group, typ)?)))
+            .collect();
         if attack_entries
             .iter()
             .map(|(_, idx, _)| *idx)
@@ -1177,6 +1194,7 @@ fn drive_character_animation(
             .chain(die_idx)
             .chain(pickup_idx)
             .chain(stun_idx)
+            .chain(sit_entries.iter().map(|(_, idx)| *idx))
             .any(|idx| {
                 resource
                     .animation
@@ -1320,6 +1338,16 @@ fn drive_character_animation(
             library_entries.push(library_entry(ANIM_TYPE_STUN, node, Vec::new()));
             Some(node)
         });
+        let sit: Vec<(u32, AnimationNodeIndex)> = sit_entries
+            .into_iter()
+            .filter_map(|(typ, idx)| {
+                let clip =
+                    build_movement_clip(resource, skeleton, idx, ban_assets, animation_clips)?;
+                let node = graph.add_clip(clip, 1.0, graph.root);
+                library_entries.push(library_entry(typ, node, Vec::new()));
+                Some((typ, node))
+            })
+            .collect();
         let graph = animation_graphs.add(graph);
 
         let desired = gait.anim_type(walk.is_some());
@@ -1366,6 +1394,7 @@ fn drive_character_animation(
                     die,
                     pickup,
                     stun,
+                    sit,
                     current: desired,
                     group: group.map(str::to_owned),
                 },
@@ -1424,6 +1453,7 @@ fn update_character_animation(
             Has<Stunned>,
             Has<Frozen>,
             Option<&EntityAilments>,
+            Has<Posture>,
         ),
         With<Player>,
     >,
@@ -1436,6 +1466,7 @@ fn update_character_animation(
             Has<Stunned>,
             Has<Frozen>,
             Option<&EntityAilments>,
+            Has<Posture>,
         ),
         With<RemoteEntity>,
     >,
@@ -1447,7 +1478,7 @@ fn update_character_animation(
     mut animation_clips: SharedClips,
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
 ) {
-    if let Ok((children, group, mounted, stunned, frozen, ailments)) = player_query.single() {
+    if let Ok((children, group, mounted, stunned, frozen, ailments, sits)) = player_query.single() {
         let mut player_budget = i32::MAX;
         drive_character_animation(
             &mut commands,
@@ -1461,8 +1492,9 @@ fn update_character_animation(
             } else {
                 Gait::Standing
             },
-            mounted,
-            stunned || frozen || is_stunned(ailments),
+            mounted || sits,
+            // It is up before the dizzy loop has its body.
+            !sits && (stunned || frozen || is_stunned(ailments)),
             &mut wrapper_query,
             &knocked,
             &sro_resources,
@@ -1475,14 +1507,16 @@ fn update_character_animation(
     }
 
     let mut budget = ANIMATION_BUILDS_PER_FRAME;
-    for (children, group, movement, mounted, stunned, frozen, ailments) in remote_query.iter() {
+    for (children, group, movement, mounted, stunned, frozen, ailments, sits) in remote_query.iter()
+    {
         drive_character_animation(
             &mut commands,
             children,
             group.map(|g| g.0.as_str()),
             remote_gait(movement.target.is_some(), movement.walking),
-            mounted,
-            stunned || frozen || is_stunned(ailments),
+            mounted || sits,
+            // It is up before the dizzy loop has its body.
+            !sits && (stunned || frozen || is_stunned(ailments)),
             &mut wrapper_query,
             &knocked,
             &sro_resources,
@@ -3251,6 +3285,7 @@ mod test {
             die: Some(die),
             pickup: None,
             stun: None,
+            sit: Vec::new(),
             current: ANIM_TYPE_STAND,
             group: None,
         };
