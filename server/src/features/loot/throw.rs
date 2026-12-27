@@ -5,11 +5,11 @@
 use packets::agent::inventory::{GoldDropRequest, InventoryOperationResult, ItemDropRequest};
 use sro_textdata::itemdata::ItemDataRow;
 
-use super::ground::{lay, log_gold};
+use super::ground::log_gold;
 use crate::features::inventory::api::{
     operation, tell_gold, NOTHING_THERE, NO_AMOUNT, NO_SUCH_SLOT,
 };
-use crate::placed::Dropped;
+use crate::placed::{lay, Dropped};
 use crate::registrar::Registrar;
 use crate::store::BAG_START;
 use crate::world::World;
