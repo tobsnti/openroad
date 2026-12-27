@@ -256,6 +256,26 @@ pub(super) fn hud_app() -> App {
     app
 }
 
+/// Put a tree in the place of the player's own `file`, which a window has asked for. Its
+/// controls have a name and an `ID` and no more.
+pub(crate) fn plant_tree(app: &mut App, file: &str, controls: &[(&str, i32)]) {
+    let controls = controls.iter().map(|(name, id)| {
+        format!("{name}:CIFStatic\n{{\nID=INTEGER,\"{id}\"\nRect=RECT,\"0,0,9,9\"\n}}\n")
+    });
+    let controls: String = controls.collect();
+    let text = format!("Section = Create,\"0\",\"0\"\n{{\n{controls}}}");
+    let text = InterfaceText::from(text.lines().map(str::to_string).collect::<Vec<_>>());
+    let handle = app
+        .world()
+        .resource::<AssetServer>()
+        .get_handle::<InterfaceTextAsset>(format!("media://resinfo/{file}"))
+        .expect("the window asks for its file");
+    app.world_mut()
+        .resource_mut::<Assets<InterfaceTextAsset>>()
+        .insert(&handle, text.into())
+        .expect("the handle is alive");
+}
+
 /// A click of the left button on `entity`, as picking reports it: a frame with
 /// the button down, then one with the click.
 pub(crate) fn click(app: &mut App, entity: Entity) {
