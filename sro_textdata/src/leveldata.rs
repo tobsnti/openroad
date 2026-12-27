@@ -6,7 +6,9 @@
 //! SP cost of raising a mastery to that level (1, 1, 1, 2, 2, 4, ...). Column
 //! 5 is the EXP of a monster of that level (24, 47, 71, ...)
 //! [V Shard, _RefLevel.GUST_Mob_Exp]; the original server divides the SP of a
-//! kill by the killer's row [V original server].
+//! kill by the killer's row [V original server]. Columns 6 to 8 are the
+//! experience to advance from that rank of a job, the same for the three jobs
+//! in every row, and -1 from level 8 on: a job has seven ranks.
 
 use std::collections::HashMap;
 
@@ -22,6 +24,7 @@ pub struct Level {
     pub mastery_sp: u32,
     #[row(skip = 2)]
     pub mob_exp: Option<u32>,
+    pub job_exp: Option<i32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -32,6 +35,8 @@ pub struct LevelData {
     pub mastery_sp: HashMap<u8, u32>,
     /// level → column 5, the EXP of a monster of that level.
     pub mob_exp: HashMap<u8, u32>,
+    /// rank of a job → the experience to advance from it.
+    pub job_exp: HashMap<u8, u32>,
 }
 
 impl LevelData {
@@ -42,6 +47,9 @@ impl LevelData {
             data.mastery_sp.insert(row.level, row.mastery_sp);
             if let Some(exp) = row.mob_exp {
                 data.mob_exp.insert(row.level, exp);
+            }
+            if let Some(exp) = row.job_exp.and_then(|exp| u32::try_from(exp).ok()) {
+                data.job_exp.insert(row.level, exp);
             }
         }
         Ok(data)
@@ -96,15 +104,16 @@ mod test {
         assert!(LevelData::parse("x\t1\t1\r\n").is_err());
     }
 
-    /// Column 5 of the same rows; a row that ends before it has none.
+    /// Columns 5 and 6 of the same rows; a row that ends before them has none.
     #[test]
-    fn reads_the_mob_exp_of_each_level() {
+    fn reads_the_mob_exp_and_the_job_exp_of_each_level() {
         let rows = "1\t118\t1\t0\t0\t24\t70875\t70875\t70875\t\r\n\
-                    6\t5640\t4\t0\t0\t141\t240187500\t240187500\t240187500\t\r\n\
+                    8\t13160\t6\t0\t0\t188\t-1\t-1\t-1\t\r\n\
                     2\t470\t1\r\n";
         let data = LevelData::parse(rows).unwrap();
-        let got = (data.mob_exp(1), data.mob_exp(6), data.mob_exp(2));
-        assert_eq!(got, (Some(24), Some(141), None));
+        let got = (data.mob_exp(1), data.mob_exp(8), data.mob_exp(2));
+        assert_eq!(got, (Some(24), Some(188), None));
+        assert_eq!(data.job_exp, HashMap::from([(1, 70875)]));
     }
 
     /// Captured pairs: the level from `packet_dump/0x3013.log`, the stats and

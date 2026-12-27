@@ -2,9 +2,10 @@
 
 Status: layout decoded from the client parser and its byte-array unit tests
 (`packets/src/agent/entity_spawn.rs`), calibrated against live vSRO 1.188 captures.
-The item, monster, NPC and player records (but a player in a job suit) are read
-as the original client reads them [V original handler], with one named
-exception: the width of a buff entry (see Open questions). The COS owner tail and the gate building's tail rest on xBot and
+The item, monster, NPC and player records are read as the original client reads
+them [V original handler], the end of a player in a job suit after OpenVSRO
+[F OpenVSRO, e404152d5], with one named exception: the width of a buff entry (see
+Open questions). The COS owner tail and the gate building's tail rest on xBot and
 the captures, not on the original's handler; character rows outside player,
 monster, NPC and COS are read as NPCs. Every record is kept whole; fields nothing
 interprets are named by their place in the record and marked [U]. An opt-in
@@ -179,7 +180,7 @@ position (16 B)
 movement (variable)
 character-state (variable)
 name:string
-3 × u8, riding:u8, fighting:u8, [riding == 1: riding_uid:u32], u8, interact_mode:u8, u8   (meanings of the plain u8 [U])
+job:u8, job_level:u8, u8, riding:u8, fighting:u8, [riding == 1: riding_uid:u32], u8, interact_mode:u8, u8   (meanings of the plain u8 [U])
 guild: name:string, guild_id:u32, nick:string, crest:u32, union_id:u32, union_crest:u32, at_peace:u8, fortress_position:u8
 [interact_mode == 4: stall_title:string, u32]
 outfit_seconds:u8, u8
@@ -194,9 +195,12 @@ a byte that is 1 where the guild fights no other, and the player's part in a
 siege. 0x30FF carries the same with the last two the other way round.
 
 The block is **not** conditional on guild membership: a guildless player sends a
-zero-length name plus the same zeroed tail. For a player in a job suit a server
-writes nothing after the guild's name [F OpenVSRO, 3fd41c714], and the original
-client takes another path. The reader reads such a record like any other.
+zero-length name plus the same zeroed tail.
+
+**A player in a job suit** has the alias of its job for a name, and nothing of the
+block but the guild's name. The client tells it by the equipment: an item of the
+types 3/1/7/1 to 3, the suit of a trader, a thief or a hunter
+[F OpenVSRO, e404152d5]. No captured record has one.
 
 The original client reads the mask block, the stall at interact mode 4 and the
 riding uid for a riding byte of 1 exactly as above [V original handler]. The
@@ -321,8 +325,10 @@ but keys the badge off characterdata.
 
 - **Player `pk_flag`** — the trailing `0xFF` byte closing the player record;
   observed constant.
-- **Player `pk_state`** — one of the three bytes after the name; the name is
-  inferred, not decoded (see open questions).
+- **Player `job`, `job_level`** — the guild the player is in, 0 for none and else
+  1 to 3 (`Job`), and how far it came there, 1 without one [F OpenVSRO, e404152d5].
+- **Player `pk_state`** — the byte after them; the name is inferred, not decoded
+  (see open questions).
 - **Player `pvp_cape`** — the cape the player wears in free battle, 0 for none
   (`Cape`), and `outfit_seconds`, how long the change of it still takes, 0 for no
   change [F OpenVSRO, e404152d5].
@@ -330,13 +336,9 @@ but keys the badge off characterdata.
 
 ## Open questions
 
-- **Player fields without a meaning.** The byte between the item lists, the
-  three bytes after the name, the bytes around the interact mode and the last
-  byte are kept by their place in the record (`PlayerBytes`); their meanings are
-  [U].
-- **Players in a job suit.** The original client takes another path for a
-  player wearing a job suit; it is not known [U]. The reader reads such a
-  record like any other.
+- **Player fields without a meaning.** The byte between the item lists, the one
+  after the job, the bytes around the interact mode and the last byte are kept by
+  their place in the record (`PlayerBytes`); their meanings are [U].
 - **Player mount/transport.** `parse_player` now models the conditional: a set
   riding flag inserts `riding_uid:u32` before the scroll byte, mirroring
   CHARACTER_DATA's (0x3013) `transport_flag`/`transport_id` pair. [S] from

@@ -2,70 +2,47 @@
 //! is an enemy of who wears another [F OpenVSRO, e404152d5].
 //!
 //! Idea: a cape goes on, off or makes way for another in ten seconds, in which the
-//! character keeps still; if it stirs, the change is off ([`Registrar::on_stir`]).
-//! What a character wears and changes to is kept by its id in the store, for both
-//! outlast its death and a teleport, which gives it a new unique id. Neither is
-//! stored: who logs out comes back without a cape, and in a fight it may not.
+//! character keeps still ([`outfit`]). What it wears is kept by its id in the store,
+//! for that outlasts its death and a teleport, which gives it a new unique id. It is
+//! not stored: who logs out comes back without a cape, and in a fight it may not.
 
 #[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
 
-use packets::agent::cape::{
-    cape_error, Cape, CapeRequest, CapeResponse, OutfitChangeBegin, OutfitChangeCancel,
-    OUTFIT_CAPE, OUTFIT_KIND_CAPE,
-};
+use packets::agent::cape::{cape_error, Cape, CapeRequest, CapeResponse};
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
 use packets::agent::ingame::LOGOUT_ERROR_IN_BATTLE;
 use packets::Packet;
 
 use crate::features::combat::api::{casts, fights};
+use crate::outfit;
 use crate::registrar::{Phases, Registrar};
-use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Capes>();
     r.handle(request, Phases::GAME);
-    r.on_stir(break_off);
-    r.timer(Stage::Timers, finish);
     r.on_leave(leaves);
     r.look(look);
     r.record(
         |record| Some(&mut record.stats.as_mut()?.free_pvp),
-        |world, c| byte(of(world, c.id).worn),
+        |world, c| byte(worn(world, c.id)),
     );
     r.foes(foes);
     r.bars_logout(|world, uid| {
-        let caped = of(world, id(world, uid)).worn.is_some();
+        let caped = worn(world, id(world, uid)).is_some();
         (caped && fights(world, uid)).then_some(LOGOUT_ERROR_IN_BATTLE)
     });
 }
 
-/// How long a change takes, in seconds.
-const CHANGE: u8 = 10;
-
-/// What the characters wear, by their ids in the store.
+/// The capes the characters wear, by their ids in the store.
 #[derive(Default)]
-struct Capes(BTreeMap<u32, Outfit>);
+struct Capes(BTreeMap<u32, Cape>);
 
-#[derive(Clone, Copy, Default)]
-struct Outfit {
-    worn: Option<Cape>,
-    change: Option<Change>,
-}
-
-#[derive(Clone, Copy)]
-struct Change {
-    to: Option<Cape>,
-    /// The step it is over.
-    ends: u64,
-}
-
-fn of(world: &World, character: u32) -> Outfit {
-    let outfit = world.state::<Capes>().0.get(&character);
-    outfit.copied().unwrap_or_default()
+fn worn(world: &World, character: u32) -> Option<Cape> {
+    world.state::<Capes>().0.get(&character).copied()
 }
 
 fn byte(cape: Option<Cape>) -> u8 {
@@ -83,18 +60,24 @@ fn id(world: &World, uid: u32) -> u32 {
 fn request(world: &mut World, session: SessionId, request: CapeRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let CapeRequest { cape } = request;
-    let Outfit { worn, change } = of(world, id(world, uid));
-    if cape == 0 && change.is_some() {
-        break_off(world, uid);
+    let worn = worn(world, id(world, uid));
+    let changes = outfit::changes(world, uid);
+    if cape == 0 && changes {
+        outfit::break_off(world, uid);
         return Ok(());
     }
     let to = Cape::from_wire(cape);
     let known = cape == byte(to);
-    if known && to != worn && change.is_none() && keeps_still(world, uid) {
-        begin(world, uid, to);
+    let possible = known && to != worn && !changes;
+    let player = world.player(uid);
+    let in_suit = player.is_some_and(|player| outfit::in_suit(&player.character));
+    if possible && !in_suit && keeps_still(world, uid) {
+        let done = move |world: &mut World, uid| put_on(world, uid, to);
+        outfit::begin(world, uid, outfit::CAPE, done);
         return Ok(());
     }
     let code = match (worn, cape) {
+        _ if possible && in_suit => cape_error::JOB_STATE,
         (Some(_), 0) => cape_error::OFF,
         (None, 1..) => cape_error::ON,
         _ => cape_error::CHANGE_TEAM,
@@ -116,67 +99,23 @@ fn keeps_still(world: &World, uid: u32) -> bool {
         && !TRADES.contains(&world.occupation(uid))
 }
 
-/// The character `uid` changes to the cape `to`. Whoever sees it is told how long
-/// that takes, but not to which.
-fn begin(world: &mut World, uid: u32, to: Option<Cape>) {
-    let ends = world.steps() + u64::from(CHANGE) * STEPS_PER_SECOND;
+/// The character `uid` wears `cape` from now on, or none.
+fn put_on(world: &mut World, uid: u32, cape: Option<Cape>) {
     let id = id(world, uid);
-    let outfit = world.state_mut::<Capes>().0.entry(id).or_default();
-    outfit.change = Some(Change { to, ends });
-    let begins = OutfitChangeBegin {
+    let capes = &mut world.state_mut::<Capes>().0;
+    match cape {
+        Some(cape) => capes.insert(id, cape),
+        None => capes.remove(&id),
+    };
+    let worn = CapeResponse::Worn {
         unique_id: uid,
-        kind: OUTFIT_KIND_CAPE,
-        outfit: OUTFIT_CAPE,
-        seconds: CHANGE,
+        cape: byte(cape),
     };
     let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::OutfitChangeBegin(begins));
+    world.broadcast(&observers, Packet::CapeResponse(worn));
 }
 
-/// The change of the character `uid` is off, if it is at one.
-fn break_off(world: &mut World, uid: u32) {
-    let id = id(world, uid);
-    let outfit = world.state_mut::<Capes>().0.get_mut(&id);
-    if outfit.and_then(|outfit| outfit.change.take()).is_none() {
-        return;
-    }
-    let cancel = OutfitChangeCancel {
-        unique_id: uid,
-        kind: OUTFIT_KIND_CAPE,
-    };
-    let observers = world.observers(uid);
-    world.broadcast(&observers, Packet::OutfitChangeCancel(cancel));
-}
-
-/// The changes whose time has come end. Who is on the way to another place by then
-/// has its cape when it is there.
-fn finish(world: &mut World) {
-    let now = world.steps();
-    let over = |outfit: Outfit| outfit.change.filter(|change| change.ends <= now);
-    if !world
-        .state::<Capes>()
-        .0
-        .values()
-        .any(|o| over(*o).is_some())
-    {
-        return;
-    }
-    let players = world.players().map(|(uid, p)| (uid, p.character.id));
-    let ended = players.filter_map(|(uid, id)| Some((uid, id, over(of(world, id))?)));
-    for (unique_id, id, Change { to, .. }) in ended.collect::<Vec<_>>() {
-        let outfit = Outfit {
-            worn: to,
-            change: None,
-        };
-        world.state_mut::<Capes>().0.insert(id, outfit);
-        let cape = byte(to);
-        let observers = world.observers(unique_id);
-        let worn = CapeResponse::Worn { unique_id, cape };
-        world.broadcast(&observers, Packet::CapeResponse(worn));
-    }
-}
-
-/// Who only goes to another place keeps its cape and the change it is at.
+/// Who only goes to another place keeps its cape.
 fn leaves(world: &mut World, uid: u32) {
     if world.session_of(uid).is_none() {
         let id = id(world, uid);
@@ -188,10 +127,7 @@ fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
     let SpawnKind::Player { bytes, .. } = &mut shown.kind else {
         return;
     };
-    let Outfit { worn, change } = of(world, id(world, uid));
-    let left = change.map_or(0, |change| change.ends.saturating_sub(world.steps()));
-    bytes.pvp_cape = byte(worn);
-    bytes.outfit_seconds = (left / STEPS_PER_SECOND) as u8;
+    bytes.pvp_cape = byte(worn(world, id(world, uid)));
 }
 
 /// Whoever wears a cape is an enemy of all in another one, and in yellow also of the
@@ -199,7 +135,7 @@ fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
 fn foes(world: &World, a: u32, b: u32) -> bool {
     let cape = |uid| {
         let player = world.player(uid)?;
-        of(world, player.character.id).worn
+        worn(world, player.character.id)
     };
     match (cape(a), cape(b)) {
         (Some(a), Some(b)) => a != b || a == Cape::Yellow,

@@ -9,11 +9,12 @@
 
 use std::iter;
 
+use packets::agent::inventory::InventoryMoveRequest;
 use packets::agent::prelude::{EntityEquip, EntityUnequip};
 use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
-use super::moving::in_slot;
+use super::moving::{in_slot, landing};
 use super::operation::{NOTHING_THERE, NO_ROOM, NO_SUCH_SLOT};
 use crate::durability::is_broken;
 use crate::features::combat::api as combat;
@@ -42,7 +43,7 @@ const LEVEL_TOO_LOW: u16 = 0x186C;
 /// What lies in these two slots changes places. One slot is worn and one is in
 /// the bag, and one of them may be empty.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Exchange {
+pub(crate) struct Exchange {
     pub from: u8,
     pub to: u8,
 }
@@ -79,7 +80,7 @@ enum Shot {
 }
 
 /// What the item of `row` is, and the slots it is worn in. `None` for what
-/// cannot be worn; that includes job suits, as this server has no jobs.
+/// cannot be worn, or only in the slot of a module ([`exchange`]).
 fn kind(row: &ItemDataRow) -> Option<(Kind, &'static [u8])> {
     let (3, group, family, part) = row.type_ids()? else {
         return None;
@@ -139,6 +140,30 @@ pub(super) fn change(world: &mut World, uid: u32, from: u8, to: u8) -> Result<Ve
     };
     carry_out(world, uid, &exchanges);
     Ok(exchanges)
+}
+
+/// What `request` exchanges, one slot of which is a module's: whether the item
+/// belongs there, only the module knows. What is taken off goes to the slot asked
+/// for if that is free.
+pub(crate) fn exchange(
+    world: &World,
+    uid: u32,
+    request: &InventoryMoveRequest,
+) -> Result<Exchange, u16> {
+    let player = world.player(uid);
+    let c = &player
+        .expect("a character in the game has a player")
+        .character;
+    let (from, to) = (request.source, request.target);
+    if to >= BAG_START {
+        in_slot(&c.equipment, from).ok_or(NOTHING_THERE)?;
+        let to = landing(&c.bag, BAG_START..c.inventory_size, to, NO_SUCH_SLOT)?;
+        return Ok(Exchange { from, to });
+    }
+    let item = in_slot(&c.bag, from).ok_or(NOTHING_THERE)?;
+    let row = row(item, world.refdata()).ok_or(NOT_WORN_THERE)?;
+    may_wear(c, world.refdata(), item, row)?;
+    Ok(Exchange { from, to })
 }
 
 fn put_on(c: &Character, refdata: &RefData, asked: Exchange) -> Result<Vec<Exchange>, u16> {
@@ -271,7 +296,7 @@ fn may_wear(c: &Character, refdata: &RefData, held: Item, item: &ItemDataRow) ->
 /// what it puts on (0x3038), or takes off with nothing in its place (0x3039).
 /// Its client is told the values (0x303D) after each item it takes off, and at
 /// the end. Each piece of armour that goes or comes tells the speeds (0x30D0).
-fn carry_out(world: &mut World, uid: u32, exchanges: &[Exchange]) {
+pub(super) fn carry_out(world: &mut World, uid: u32, exchanges: &[Exchange]) {
     let observers = world.observers(uid);
     let (mut taken_off, mut put_on) = (Vec::new(), Vec::new());
     for exchange in exchanges {

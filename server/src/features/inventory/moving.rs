@@ -6,25 +6,27 @@ use packets::agent::inventory::{ChainedMove, InventoryMoveRequest, InventoryOper
 use packets::SubKind;
 
 use super::operation::{
-    operation, NOTHING_THERE, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT, TOO_MANY,
+    answer, lasting_operation, NOTHING_THERE, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
+    TOO_MANY,
 };
-use super::wearing;
+use super::wearing::{self, Exchange};
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::{Item, BAG_START};
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
-    operation(r, relocate);
+    lasting_operation(r, relocate);
 }
 
 /// Moves an item to another slot of the bag, or puts it on or takes it off
-/// ([`wearing`]): the slots before the bag are worn.
+/// ([`wearing`]): the slots before the bag are worn. `None` when a module has the
+/// worn slot and ends the move itself ([`Registrar::worn_slot`]).
 fn relocate(
     world: &mut World,
     uid: u32,
     request: InventoryMoveRequest,
-) -> Result<InventoryOperationResult, u16> {
+) -> Result<Option<InventoryOperationResult>, u16> {
     let InventoryMoveRequest {
         source,
         target,
@@ -34,20 +36,11 @@ fn relocate(
         (false, false) => {}
         (true, true) => return Err(NOT_POSSIBLE),
         _ => {
+            if let Some(change) = world.worn_slot(source.min(target)) {
+                return change(world, uid, request).map(|()| None);
+            }
             let exchanges = wearing::change(world, uid, source, target)?;
-            let (asked, others) = exchanges.split_first().expect("the one asked for");
-            let chained = others.iter().map(|other| ChainedMove {
-                op: InventoryMoveRequest::KIND,
-                source: other.from,
-                target: other.to,
-                amount: 0,
-            });
-            return Ok(InventoryOperationResult::Move {
-                source: asked.from,
-                target: asked.to,
-                amount,
-                chained: chained.collect(),
-            });
+            return Ok(Some(moved(&exchanges, amount)));
         }
     }
     let player = world.player(uid);
@@ -61,12 +54,43 @@ fn relocate(
     let most = most_in_slot(world.refdata(), &held);
     let bag = &mut world.player_mut(uid).expect("found above").character.bag;
     let amount = shift(bag, source, target, amount, most)?;
-    Ok(InventoryOperationResult::Move {
+    Ok(Some(InventoryOperationResult::Move {
         source,
         target,
         amount,
         chained: Vec::new(),
-    })
+    }))
+}
+
+/// What the client is told of `exchanges`, the one it asked for first.
+fn moved(exchanges: &[Exchange], amount: u16) -> InventoryOperationResult {
+    let (asked, others) = exchanges.split_first().expect("the one asked for");
+    let chained = others.iter().map(|other| ChainedMove {
+        op: InventoryMoveRequest::KIND,
+        source: other.from,
+        target: other.to,
+        amount: 0,
+    });
+    InventoryOperationResult::Move {
+        source: asked.from,
+        target: asked.to,
+        amount,
+        chained: chained.collect(),
+    }
+}
+
+/// Ends the move of the character `uid` into or out of a worn slot that is a
+/// module's ([`Registrar::worn_slot`]), or refuses it with a code, and answers the
+/// client.
+pub(crate) fn finish_move(world: &mut World, uid: u32, request: Result<InventoryMoveRequest, u16>) {
+    let done = request.and_then(|request| {
+        let exchange = wearing::exchange(world, uid, &request)?;
+        wearing::carry_out(world, uid, &[exchange]);
+        Ok(moved(&[exchange], request.amount))
+    });
+    if let Some(session) = world.session_of(uid) {
+        world.send(session, answer(done));
+    }
 }
 
 /// Moves `amount` of what lies in `source` to `target` in a container that is not

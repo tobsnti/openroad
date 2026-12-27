@@ -581,6 +581,12 @@ impl RefResolver for SpawnResolver<'_> {
             Self::Headless(r) => r.item_is_equipment(ref_id),
         }
     }
+    fn item_is_suit(&self, ref_id: u32) -> bool {
+        match self {
+            Self::Data(r) => r.item_is_suit(ref_id),
+            Self::Headless(r) => r.item_is_suit(ref_id),
+        }
+    }
     fn skill_is_aura(&self, skill_id: u32) -> bool {
         match self {
             Self::Data(r) => r.skill_is_aura(skill_id),
@@ -615,6 +621,9 @@ impl RefResolver for HeadlessResolver {
         RefType::Character
     }
     fn item_is_equipment(&self, _ref_id: u32) -> bool {
+        false
+    }
+    fn item_is_suit(&self, _ref_id: u32) -> bool {
         false
     }
     fn skill_is_aura(&self, _skill_id: u32) -> bool {

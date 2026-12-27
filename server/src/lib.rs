@@ -26,6 +26,7 @@ mod names;
 pub mod nest;
 pub mod original;
 pub mod outbox;
+mod outfit;
 pub mod persist;
 pub mod pg_store;
 pub mod placed;

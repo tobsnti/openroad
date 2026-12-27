@@ -33,6 +33,7 @@ use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
+use crate::plugins::hud::npc_dialog::job::{guild_of, JobLine};
 use crate::plugins::hud::npc_dialog::model::{
     end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, GUILD, TALK,
 };
@@ -41,8 +42,10 @@ use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
+use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
 use crate::plugins::net::guild::GuildRoster;
+use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -98,6 +101,7 @@ enum DialogAction {
     /// Takes the character to the teleporter with this id.
     Teleport(u32),
     Guild(GuildLine),
+    Job(JobLine),
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
     EndConversation,
@@ -109,8 +113,8 @@ pub struct DialogLine {
     enabled: bool,
 }
 
-/// Rebuild the dialog window whenever the session state changes, or the guild an NPC's menu is
-/// about.
+/// Rebuild the dialog window whenever the session state changes, or the guild or the job an NPC's
+/// menu is about.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_dialog_window(
     state: Res<NpcDialogState>,
@@ -121,6 +125,7 @@ pub fn sync_dialog_window(
         Option<&NpcTalkOptions>,
     )>,
     roster: Res<GuildRoster>,
+    player: Query<Ref<CharacterInfo>, With<Player>>,
     vitals: Res<PlayerVitals>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
@@ -134,9 +139,16 @@ pub fn sync_dialog_window(
     let shops = &tables.shops;
     let speech = &tables.speech_text;
     let npc_chat = &tables.npc_chat;
-    if !state.is_changed() && !(roster.is_changed() && state.shows_a_guild_line()) {
+    let offers = state.listed_offers();
+    let guild_changed = roster.is_changed() && offers.contains(&GUILD);
+    let own = player.single().ok();
+    let job_guild = guild_of(offers);
+    let job_changed = job_guild.is_some() && own.as_ref().is_some_and(|own| own.is_changed());
+    if !(state.is_changed() || guild_changed || job_changed) {
         return;
     }
+    let own_job = own.as_ref().and_then(|own| own.job.as_ref());
+    let job_lines = job_guild.map_or(Vec::new(), |guild| JobLine::of(guild, own_job));
     // page switches rebuild the window — keep a dragged position
     let mut anchor = None;
     for (entity, node) in existing.iter() {
@@ -329,6 +341,10 @@ pub fn sync_dialog_window(
                         for line in guild_lines {
                             let (key, fallback) = line.label();
                             lines.push((ui(key, fallback), DialogAction::Guild(*line), true));
+                        }
+                        for line in &job_lines {
+                            let (key, fallback) = line.label();
+                            lines.push((ui(&key, &fallback), DialogAction::Job(*line), true));
                         }
                     }
                     DialogPage::Teleport => {
@@ -589,6 +605,7 @@ fn on_dialog_line(
     mut store: MessageWriter<OpenStore>,
     mut storage: MessageWriter<OpenStorage>,
     mut guild: MessageWriter<GuildLine>,
+    mut jobs: MessageWriter<JobLine>,
 ) {
     let Ok((action, DialogLine { enabled: true }, _)) = lines.get(activate.entity) else {
         return;
@@ -626,6 +643,9 @@ fn on_dialog_line(
         }
         DialogAction::Guild(line) => {
             guild.write(line);
+        }
+        DialogAction::Job(line) => {
+            jobs.write(line);
         }
         // The NPC takes one answer to what it says.
         DialogAction::Answer(answer) => {
@@ -769,7 +789,8 @@ mod test {
         let mut app = App::new();
         app.add_message::<OpenStore>()
             .add_message::<OpenStorage>()
-            .add_message::<GuildLine>();
+            .add_message::<GuildLine>()
+            .add_message::<JobLine>();
         let world = app.world_mut();
         let agent = world.spawn((connection, AgentConnection)).id();
         let npc = world.spawn(NetworkId(7)).id();

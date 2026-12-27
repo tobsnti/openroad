@@ -8,6 +8,7 @@ use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest}
 
 use crate::features::testing::{character, frames, send, shard, unnumbered};
 use crate::refdata::RefData;
+use crate::registrar::Registrar;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
@@ -90,11 +91,17 @@ impl Scene {
     /// Hero wears `equipment` and has `bag` in her bag, whose slots end before
     /// `size`.
     fn new(size: u8, equipment: Vec<Item>, bag: Vec<Item>) -> Scene {
-        Scene::within(RefData::default(), size, equipment, bag)
+        Scene::within(RefData::default(), |_| {}, size, equipment, bag)
     }
 
-    /// [`Scene::new`] with what else is in `refdata`.
-    fn within(mut refdata: RefData, size: u8, equipment: Vec<Item>, bag: Vec<Item>) -> Scene {
+    /// [`Scene::new`] with what else is in `refdata`, and what `extra` registers.
+    fn within(
+        mut refdata: RefData,
+        extra: impl FnOnce(&mut Registrar),
+        size: u8,
+        equipment: Vec<Item>,
+        bag: Vec<Item>,
+    ) -> Scene {
         for (id, [group, family, part], columns) in ITEMS {
             let mut row = vec![0; 160];
             (row[1], row[9], row[10]) = (id, 3, group);
@@ -113,7 +120,7 @@ impl Scene {
             ..character("Hero", 969.0, 1369.0)
         };
         let kiro = character("Kiro", 979.0, 1369.0);
-        let (world, entered) = shard(refdata, |_| {}, vec![hero, kiro]);
+        let (world, entered) = shard(refdata, extra, vec![hero, kiro]);
         Scene {
             world,
             hero: entered[0].0,

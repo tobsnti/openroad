@@ -97,6 +97,7 @@ use crate::plugins::hud::system_message::model::{format_template, SystemMessageL
 use crate::plugins::hud::unavailable::Unavailable;
 use crate::plugins::net::entities::{DisplayName, NetworkEntities};
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
+use crate::plugins::net::job::JobAction;
 use crate::plugins::options_game::toggle_on;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -122,6 +123,8 @@ const NO_RECT: (f32, f32, f32, f32) = (152.0, 99.0, 76.0, 24.0);
 const FOUNDING_WIDER: f32 = 132.0;
 /// And the one that asks a guild into a union.
 const UNION_WIDER: f32 = 154.0;
+/// And the one about a job. **Ours**: the original's is as wide as its text.
+const JOB_WIDER: f32 = 100.0;
 /// Nothing says that the question into a union ran out, so its box goes by itself
 /// after this many seconds [F OpenVSRO, e404152d5].
 const UNION_QUESTION_SECS: f32 = 30.0;
@@ -230,6 +233,11 @@ pub enum Question {
     GuildName { npc: u32, name: String },
     /// The player's own wish about a guild, before it goes out.
     Guild(GuildAction),
+    /// The player's own wish about its job, before it goes out, and what the box says of it.
+    Job {
+        action: JobAction,
+        lines: Vec<String>,
+    },
 }
 
 impl Question {
@@ -237,6 +245,7 @@ impl Question {
     fn wider(&self) -> f32 {
         match self {
             Question::Guild(GuildAction::Found { .. }) => FOUNDING_WIDER,
+            Question::Job { .. } => JOB_WIDER,
             Question::Invite(petition) if petition.petition == PETITION_UNION => UNION_WIDER,
             _ => 0.0,
         }
@@ -508,6 +517,7 @@ pub fn sync_petition_dialog(
         Question::NamePet { .. } => rows(&NAME_PET_LINES, ui_strings),
         Question::GuildName { name, .. } => name_question(name, ui_strings),
         Question::Guild(action) => question(action, &roster, ui_strings),
+        Question::Job { lines, .. } => lines.clone(),
     };
     // The death box is still open below the question that raises the player.
     let layer = match asked {
@@ -633,6 +643,7 @@ fn on_petition_answer(
     mut pending: ResMut<PendingPetition>,
     mut picked: ResMut<PickedLetter>,
     mut guild: MessageWriter<GuildAction>,
+    mut jobs: MessageWriter<JobAction>,
 ) {
     let Ok(answer) = answers.get(activate.entity) else {
         return;
@@ -678,6 +689,11 @@ fn on_petition_answer(
         Question::Guild(action) => {
             if yes {
                 guild.write(action);
+            }
+        }
+        Question::Job { action, .. } => {
+            if yes {
+                jobs.write(action);
             }
         }
     }
@@ -1131,6 +1147,7 @@ mod test {
         .add_message::<GuildJoinAck>()
         .add_message::<Unavailable>()
         .add_message::<GuildAction>()
+        .add_message::<JobAction>()
         .add_systems(
             Update,
             (
@@ -1277,6 +1294,27 @@ mod test {
         };
         assert_eq!(sent(&mut app), [found]);
         assert_eq!(open_dialogs(&mut app), 0);
+    }
+
+    #[test]
+    fn a_job_is_left_after_a_yes() {
+        let mut app = petition_app();
+        let leave = JobAction::Leave { npc: 7 };
+        for (answer, sent) in [
+            (PetitionAnswer::Decline, vec![]),
+            (PetitionAnswer::Accept, vec![leave.clone()]),
+        ] {
+            app.insert_resource(PendingPetition(Some(Question::Job {
+                action: leave.clone(),
+                lines: vec!["Leave job league?".into()],
+            })));
+            app.update();
+            assert_eq!(open_dialogs(&mut app), 1);
+            press(&mut app, answer);
+            let mut messages = app.world_mut().resource_mut::<Messages<JobAction>>();
+            assert_eq!(messages.drain().collect::<Vec<_>>(), sent);
+            assert_eq!(open_dialogs(&mut app), 0);
+        }
     }
 
     #[test]

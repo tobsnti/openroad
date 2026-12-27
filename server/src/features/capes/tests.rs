@@ -12,6 +12,7 @@ use super::*;
 use crate::features::combat::api::engage;
 use crate::features::movement::api::mount;
 use crate::refdata::RefData;
+use crate::tick::STEPS_PER_SECOND;
 
 const TEN_SECONDS: u64 = 10 * STEPS_PER_SECOND;
 

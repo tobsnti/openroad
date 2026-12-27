@@ -282,7 +282,7 @@ dies, or its client asks to log out. A trade ends with either, as it does with a
 `on_stir` is for what lasts only while a character keeps still: it sets out, asks for an action
 (0x7074), moves an item (0x7034), or gives or takes a hit. An attack it asks for stirs it at the
 request and again at every hit, so the function has to take that nothing is left to end
-(`server/src/features/capes/mod.rs`).
+(`server/src/outfit.rs`).
 
 `on_erase` is for a character that is gone for good, 7 days after its player deleted it in the
 lobby. The function gets the character as the store had it; its account is not connected. Rows of
@@ -334,7 +334,7 @@ Who is an enemy of whom is asked of the world too: `r.foes(foes)` and `world.foe
 of the regions of both: `world.refdata().is_battlefield(region)`.
 
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
-code its logout is refused with, as the capes do in a fight.
+code its logout is refused with, as the capes and the job suits do in a fight.
 
 ## Items for a quest or an event
 
@@ -567,6 +567,26 @@ r.item_use((3, 3, 1, 1), may, used);
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 
+## A worn slot that is a module's
+
+Slots 0 to 12 of the inventory are worn, and `server/src/features/inventory/wearing.rs` says
+what goes into them. A module that decides over one of them itself has it with
+
+```rust
+r.worn_slot(8, change);
+// change: fn(&mut World, uid: u32, request: InventoryMoveRequest) -> Result<(), u16>
+```
+
+- `change` is given every move into the slot and out of it (0x7034 op 0), after the checks that
+  all operations share. With a code it refuses the move, and the client is told at once.
+- With `Ok(())` the move is in the module's hand, and the client waits for its answer. The module
+  gives it with `inventory::api::finish_move(world, uid, request)`: the move, which is done and
+  told then as any other change, or the code of a refusal.
+- `inventory::api::exchange` says before that whether the character may wear the item: by its sex,
+  its level and its race, and whether it is broken. Whether it belongs into the slot is the
+  module's to say.
+- A slot has one module.
+
 ## Asking another player
 
 Every invitation goes through one popup, 0x3080, to a party, a trade, a guild or a union. Its
@@ -593,6 +613,26 @@ question::ask(world, target, petition, ended)
 - `question::withdraw(world, target)` takes a question back. `ended` is not called then.
 - `question::within_reach(world, uid, target)` is what a party and a guild check alike before
   they ask: the asker's client was shown the target, it is a player in the game, and it is near.
+
+## A change of clothes that takes time
+
+A cape of the free battle or the suit of a job goes on or off in ten seconds, for which its
+character has to keep still. Everybody who sees it gets a bar for them (0x3041), and is told
+when the change is broken off (0x3042). `server/src/outfit.rs` does this, and a feature begins
+a change with
+
+```rust
+outfit::begin(world, uid, outfit::CAPE, done)
+```
+
+- `done` is an `FnOnce(&mut World, u32)` that is called when the time is up, with the unique id
+  the character has by then: a change outlasts a teleport. It is not called when the change is
+  broken off or the character logs out.
+- A character is at one change at a time. `outfit::changes(world, uid)` says whether it is at
+  one, which the feature asks before it begins another.
+- What stirs the character breaks the change off, and so does `outfit::break_off(world, uid)`.
+- `outfit::in_suit(character)` says whether a character wears the suit of its job. A cape and a
+  suit exclude each other, and more is closed to who wears one.
 
 ## A chat channel
 

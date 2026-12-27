@@ -156,6 +156,9 @@ impl RefResolver for TextdataResolver<'_> {
     fn item_is_equipment(&self, ref_id: u32) -> bool {
         self.tables().item_is_equipment(ref_id)
     }
+    fn item_is_suit(&self, ref_id: u32) -> bool {
+        self.tables().item_is_suit(ref_id)
+    }
 
     fn skill_is_aura(&self, skill_id: u32) -> bool {
         self.tables().skill_is_aura(skill_id)
@@ -302,6 +305,11 @@ impl ClientLevelData {
     /// The EXP of a usual monster of `level` (leveldata col 5).
     pub fn mob_exp(&self, level: u8) -> Option<u32> {
         self.0.as_ref().and_then(|data| data.mob_exp(level))
+    }
+
+    /// The experience to advance from this rank of a job (leveldata col 6).
+    pub fn job_exp(&self, rank: u8) -> Option<u32> {
+        self.0.as_ref()?.job_exp.get(&rank).copied()
     }
 
     /// SP cost of raising a mastery from `level` to `level + 1` (leveldata col 2).

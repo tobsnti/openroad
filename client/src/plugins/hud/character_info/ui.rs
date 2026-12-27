@@ -25,6 +25,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::prelude::{IncreaseIntRequest, IncreaseStrRequest};
 
+use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::character_info::model::{balance_text, CharacterInfoState, PlayerStats};
@@ -36,7 +37,7 @@ use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (content space = resinfo window space - (12, 36)) -----
@@ -742,26 +743,6 @@ fn job_row(job_type: u8) -> Option<u8> {
     }
 }
 
-/// The grade name the player's own text table ships for this row and level:
-/// `UIIT_STT_CLASS_{MERCHANT,HUNTER,THIEF}_{1..7}`
-/// (`textuisystem.txt:601-622`).
-///
-/// Only the Chinese list is used. The table also ships
-/// `UIIT_STT_CLASS_EU_*` (`:623-643`), but this archive has **no European
-/// player character at all** — all 26 `CHAR_*` rows of
-/// `characterdata_*.txt` are `CHAR_CH_*` — so there is nothing to select it
-/// with yet. Grade 6 also has a second merchant key (`_6_NEW`, "Elite
-/// Merchant", `:607`); which one the original prefers is `[U]`, so the plain
-/// `_6` is used.
-fn job_grade_name(row: u8, level: u8, ui_strings: &ClientUiStrings) -> Option<String> {
-    if !(1..=7).contains(&level) {
-        return None;
-    }
-    let stem = ["MERCHANT", "HUNTER", "THIEF"].get(row as usize)?;
-    let key = format!("UIIT_STT_CLASS_{stem}_{level}");
-    ui_strings.get(&key).map(str::to_string)
-}
-
 pub fn refresh_character_info(
     stats: Res<PlayerStats>,
     vitals: Res<PlayerVitals>,
@@ -835,7 +816,11 @@ pub fn refresh_character_info(
                 .unwrap_or_else(|| "-".into()),
             CiValue::JobTitle(row) => job
                 .filter(|j| job_row(j.job_type) == Some(*row))
-                .and_then(|j| job_grade_name(*row, j.job_level, &ui_strings))
+                .and_then(|j| {
+                    let job = JobType::from_wire(j.job_type)?;
+                    let key = rank_name_key(job, j.job_level, RankNameSet::Chinese)?;
+                    ui_strings.get(&key).map(str::to_string)
+                })
                 .unwrap_or_else(|| "-".into()),
             CiValue::JobExp(row) => job
                 .filter(|j| job_row(j.job_type) == Some(*row))
@@ -907,30 +892,6 @@ mod test {
         // resolve to nothing rather than printing that level.
         assert_eq!(job_row(0), None);
         assert_eq!(job_row(4), None);
-    }
-
-    /// Grade names straight out of `textuisystem.txt`, through the production
-    /// parser: the captured record (`job_type` 1, level 2) is "Novice Trader",
-    /// and a level the table has no key for stays empty.
-    #[test]
-    fn the_grade_name_comes_from_the_players_own_table() {
-        let strings = ClientUiStrings::from_tsv(
-            "1\tUIIT_STT_CLASS_MERCHANT_2\t\t\t\t\t\t\t\tNovice Trader\r\n\
-             1\tUIIT_STT_CLASS_THIEF_7\t\t\t\t\t\t\t\tMaster Thief\r\n",
-        );
-        assert_eq!(
-            job_grade_name(0, 2, &strings).as_deref(),
-            Some("Novice Trader")
-        );
-        assert_eq!(
-            job_grade_name(2, 7, &strings).as_deref(),
-            Some("Master Thief")
-        );
-        // the table stops at 7; 8 is not asked for at all
-        assert_eq!(job_grade_name(0, 8, &strings), None);
-        assert_eq!(job_grade_name(0, 0, &strings), None);
-        // a row the table has no entry for yields nothing, not a key
-        assert_eq!(job_grade_name(1, 2, &strings), None);
     }
 
     /// The level caption shares the title band with the close button, and the

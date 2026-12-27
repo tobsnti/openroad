@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
+use packets::agent::inventory::InventoryMoveRequest;
 use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
 use packets::{C2s, Packet, S2c, SubKind};
@@ -95,6 +96,8 @@ pub struct Registrar {
     gm_level: Option<GmLevel>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
+    /// The worn slots that are not the inventory's own.
+    worn_slots: BTreeMap<u8, WornSlot>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
@@ -117,6 +120,7 @@ type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
 type Foes = fn(&World, u32, u32) -> bool;
 type GmLevel = fn(&World, AccountId) -> u8;
+type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 
 /// What a module has said of the use of an item.
 #[derive(Clone, Copy)]
@@ -570,6 +574,19 @@ impl Registrar {
         assert!(other.is_none(), "two modules use the items {kind:?}");
     }
 
+    /// What goes into the worn slot `slot` and out of it is the module's: `change`
+    /// is given every such move of the character `uid` (0x7034 op 0) and refuses it
+    /// with a code, or has it in hand from then on. The client waits until the
+    /// module ends the move with `inventory::api::finish_move`.
+    pub fn worn_slot(
+        &mut self,
+        slot: u8,
+        change: fn(&mut World, uid: u32, request: InventoryMoveRequest) -> Result<(), u16>,
+    ) {
+        let other = self.worn_slots.insert(slot, change);
+        assert!(other.is_none(), "two modules have the worn slot {slot}");
+    }
+
     /// Keeps the lobby from deleting a character for as long as `needed` is true
     /// for its id in the store: its guild would have no master. Of several
     /// modules one is enough.
@@ -887,6 +904,12 @@ impl World {
     pub(crate) fn item_use(&self, ref_id: u32) -> Option<ItemUse> {
         let kind = self.refdata().item(ref_id)?.type_ids()?;
         self.registrar().item_uses.get(&kind).copied()
+    }
+
+    /// What is asked before the worn slot `slot` changes, `None` where the inventory
+    /// itself decides ([`Registrar::worn_slot`]). For the inventory.
+    pub(crate) fn worn_slot(&self, slot: u8) -> Option<WornSlot> {
+        self.registrar().worn_slots.get(&slot).copied()
     }
 
     /// Whether a module needs the character with this id in the store, so that it

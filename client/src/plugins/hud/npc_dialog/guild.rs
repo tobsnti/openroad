@@ -125,6 +125,7 @@ pub fn close_guild_questions(
     let asks = match &pending.0 {
         Some(Question::GuildName { .. }) => true,
         Some(Question::Guild(action)) => action.npc().is_some(),
+        Some(Question::Job { .. }) => true,
         _ => false,
     };
     if asks {

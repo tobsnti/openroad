@@ -15,6 +15,7 @@ mod friends;
 pub(crate) mod gm;
 mod guild;
 pub(crate) mod inventory;
+mod jobs;
 mod letters;
 mod lobby;
 mod login;
@@ -40,7 +41,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, companion, mount, question, talk};
+use crate::{casting, companion, mount, outfit, question, talk};
 
 fn register(r: &mut Registrar) {
     alchemy::register(r);
@@ -58,6 +59,7 @@ fn register(r: &mut Registrar) {
     gm::register(r);
     guild::register(r);
     inventory::register(r);
+    jobs::register(r);
     letters::register(r);
     lobby::register(r);
     login::register(r);
@@ -66,6 +68,7 @@ fn register(r: &mut Registrar) {
     mount::register(r);
     movement::register(r);
     npc::register(r);
+    outfit::register(r);
     party::register(r);
     posture::register(r);
     progress::register(r);

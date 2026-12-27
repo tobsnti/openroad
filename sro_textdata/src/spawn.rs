@@ -60,6 +60,11 @@ impl RefResolver for SpawnTables<'_> {
         item.is_some_and(|item| item.is_equipment())
     }
 
+    fn item_is_suit(&self, ref_id: u32) -> bool {
+        let item = self.items.and_then(|items| items.get(&(ref_id as i32)));
+        item.is_some_and(|item| item.suit().is_some())
+    }
+
     fn skill_is_aura(&self, skill_id: u32) -> bool {
         let skill = self
             .skills
