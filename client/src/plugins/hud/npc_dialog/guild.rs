@@ -205,6 +205,7 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
         }
         GuildAction::Invite(_)
         | GuildAction::Ally(_)
+        | GuildAction::Grant(_)
         | GuildAction::EditNotice { .. }
         | GuildAction::Promote { .. }
         | GuildAction::Donate(_) => Vec::new(),

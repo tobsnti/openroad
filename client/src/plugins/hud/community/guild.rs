@@ -4,9 +4,9 @@
 //! `resinfo/ifguild.txt`: §Create (the page chrome, which declares frame #25),
 //! §GuildInfo (the header block, `ifguild.txt:65-353`) and the notice strip
 //! (§NotifySubBox). Every rect const carries the `ifguild.txt:NNN` line it came from,
-//! so no number here was chosen. The members and the buttons beside them are read from
-//! the trees: see `members.rs`. They and the text of the notice have one place: see
-//! [`GuildPane`].
+//! so no number here was chosen. The members, the buttons beside them and the table of
+//! their rights are read from the trees: see `members.rs` and `rights.rs`. Those two and
+//! the text of the notice have one place: see [`GuildPane`].
 //!
 //! Rects are page-local: the six community pages all share
 //! `ifcommunity.txt`'s `13,61,451,320`, and `community/ui.rs` already spawns
@@ -24,6 +24,8 @@
 //!   its native size inside a clipping node, which keeps the bitmap 1:1 (no
 //!   squash) and keeps the page from painting over the Community frame.
 
+use std::collections::BTreeMap;
+
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
@@ -31,6 +33,7 @@ use bevy::ui_widgets::{Activate, Button};
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::members::MembersHost;
 use crate::plugins::hud::community::page::label_static;
+use crate::plugins::hud::community::rights::RightsHost;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -237,8 +240,8 @@ const NOTICE_OK_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 /// `FontColor=255,255,245,218` — the read pane's Confirm caption.
 pub(super) const NOTICE_OK_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 
-/// Which of its panes the lower half of the page shows. The original gives them one
-/// place, and only one of them stands there.
+/// Which of its three panes the lower half of the page shows. The original gives
+/// them one place, and only one of them stands there.
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
 pub enum GuildPane {
     /// The members and the buttons beside them.
@@ -246,6 +249,9 @@ pub enum GuildPane {
     Members,
     /// The text of the notice.
     Notice,
+    /// The rights of the members, with those that the master changed and has not sent
+    /// yet, by the numbers of their members.
+    Rights(BTreeMap<u32, u32>),
 }
 
 /// The read pane's host node.
@@ -282,7 +288,7 @@ fn on_notice_confirm(_: On<Activate>, mut pane: ResMut<GuildPane>) {
 }
 
 /// Mirror [`GuildPane`] onto the read pane, and push the record's notice strings onto
-/// the two texts. Without a guild there is nothing to read.
+/// the two texts. Without a guild there is nothing to read and nobody to give rights.
 pub fn update_guild_notice(
     roster: Res<GuildRoster>,
     mut pane: ResMut<GuildPane>,
@@ -312,7 +318,7 @@ pub fn update_guild_notice(
 }
 
 /// Fill the Guild page container with its head and its notice, and leave a place for the
-/// members.
+/// members and one for their rights.
 pub fn spawn_guild_page(
     page: &mut ChildSpawnerCommands,
     asset_server: &AssetServer,
@@ -512,7 +518,8 @@ pub fn spawn_guild_page(
     }
 
     let whole = abs_node((0.0, 0.0, PAGE_SIZE.0, PAGE_SIZE.1), s);
-    page.spawn((MembersHost, whole, Pickable::IGNORE));
+    page.spawn((MembersHost, whole.clone(), Pickable::IGNORE));
+    page.spawn((RightsHost, whole, Pickable::IGNORE));
 
     // --- §NotifySubBox ------------------------------------------------------
 

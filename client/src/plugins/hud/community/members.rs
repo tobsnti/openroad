@@ -9,8 +9,8 @@
 //! the player may not do what it does [F OpenVSRO, e404152d5].
 //!
 //! **Two stated deviations (ADR 0009).** The list scrolls by the mouse wheel and draws
-//! no scroll bar. And "Give authority", "Grant name" and "Position allocating" stay
-//! locked: nothing answers them yet.
+//! no scroll bar. And "Grant name" and "Position allocating" stay locked, since the
+//! server does not answer them yet.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -115,6 +115,7 @@ enum MemberButton {
     Sort(Order),
     Nicknames,
     Invite,
+    Rights,
     Expel,
     Unanswered,
 }
@@ -127,7 +128,7 @@ const BUTTONS: [(i32, MemberButton); 10] = [
     (124, MemberButton::Sort(Order::Points)),
     (126, MemberButton::Nicknames),
     (101, MemberButton::Invite),
-    (RIGHTS, MemberButton::Unanswered),
+    (RIGHTS, MemberButton::Rights),
     (103, MemberButton::Expel),
     (LEAVE, MemberButton::Unanswered),
     (ALLOCATE, MemberButton::Unanswered),
@@ -233,6 +234,7 @@ pub fn update_guild_members(
         let may = match button {
             MemberButton::Sort(_) | MemberButton::Nicknames => true,
             MemberButton::Invite => rights.can_invite(),
+            MemberButton::Rights => own.is_some(),
             MemberButton::Expel => rights.can_kick(),
             MemberButton::Unanswered => false,
         };
@@ -319,7 +321,7 @@ fn on_member_button(
     buttons: Query<&MemberButton>,
     selected: SelectedPlayer,
     roster: Res<GuildRoster>,
-    mut view: ResMut<MembersView>,
+    (mut view, mut pane): (ResMut<MembersView>, ResMut<GuildPane>),
     mut pending: ResMut<PendingPetition>,
     mut actions: MessageWriter<GuildAction>,
 ) {
@@ -331,6 +333,7 @@ fn on_member_button(
                 actions.write(GuildAction::Invite(id));
             }
         }
+        Ok(MemberButton::Rights) => *pane = GuildPane::Rights(default()),
         Ok(MemberButton::Expel) => {
             let mut members = roster.members().into_iter();
             if let Some(member) = members.find(|member| Some(member.member_id) == view.picked) {
@@ -428,14 +431,19 @@ mod test {
     fn a_button_is_free_to_who_may_do_what_it_does() {
         let locked = |own| {
             let mut app = members_page(own);
-            [MemberButton::Invite, MemberButton::Expel].map(|which| {
+            let buttons = [
+                MemberButton::Invite,
+                MemberButton::Rights,
+                MemberButton::Expel,
+            ];
+            buttons.map(|which| {
                 let button = button(&mut app, which);
                 app.world().get::<InteractionDisabled>(button).is_some()
             })
         };
-        assert_eq!(locked("Master"), [false, false]);
-        assert_eq!(locked("Bear"), [false, true]);
-        assert_eq!(locked("Wolf"), [true, true]);
+        assert_eq!(locked("Master"), [false; 3]);
+        assert_eq!(locked("Bear"), [false, false, true]);
+        assert_eq!(locked("Wolf"), [true, false, true]);
     }
 
     #[test]
@@ -485,5 +493,6 @@ mod test {
         };
         assert!(!seen(GuildPane::Notice));
         assert!(seen(GuildPane::Members));
+        assert!(!seen(GuildPane::Rights(default())));
     }
 }

@@ -31,7 +31,7 @@ use crate::plugins::hud::community::guild::spawn_guild_page;
 use crate::plugins::hud::community::letter::spawn_letter_page;
 use crate::plugins::hud::community::letter_guild;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
-use crate::plugins::hud::community::{members, union};
+use crate::plugins::hud::community::{members, rights, union};
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::layout::HudLayouts;
 use crate::plugins::hud::scale::hud_scale;
@@ -144,6 +144,8 @@ pub fn spawn_community_window(
         letter_guild::ROW_FILE,
         members::PAGE_FILE,
         members::ROW_FILE,
+        rights::TABLE_FILE,
+        rights::ROW_FILE,
         union::PAGE_FILE,
         union::UNION_FILE,
         union::ROW_FILE,

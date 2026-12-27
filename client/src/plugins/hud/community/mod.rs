@@ -10,6 +10,7 @@ pub mod members;
 pub mod model;
 pub mod notice_write;
 pub mod page;
+pub mod rights;
 pub mod ui;
 pub mod union;
 
@@ -101,6 +102,7 @@ impl Plugin for CommunityPlugin {
                     guild::update_guild_notice,
                     letter::update_letter_list,
                     members::update_guild_members,
+                    rights::update_guild_rights,
                     union::update_union_page,
                 )
                     .run_if(
