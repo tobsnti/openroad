@@ -24,6 +24,7 @@
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 
+use packets::agent::prelude::{CharacterDied, LogoutResponse};
 use packets::agent::stall::{
     StallBuyResponse, StallDestroyRequest, StallEntityAction, StallItemRow, StallLeaveRequest,
     StallLeaveResponse, StallTalkResponse,
@@ -250,24 +251,30 @@ fn take_home(inventory: &mut Inventory, row: &StallRow) -> bool {
     true
 }
 
-/// `0xB0B5` — the leave ack. The window closes on the ack, never on the click,
-/// so a refused leave keeps us in the stall the server still has us in (the
-/// same rule as the exchange window's exit).
+/// `0xB0B5` — the leave ack. The window closes on the ack, never on the click, and
+/// on a refusal as well: the only one there is says that the server has us at no
+/// stall [F OpenVSRO, 3fd41c714].
 pub fn on_stall_leave_response(
     mut reader: MessageReader<StallLeaveResponse>,
     mut state: ResMut<StallState>,
-    mut refusals: MessageWriter<Refusal>,
 ) {
     for response in reader.read() {
-        if response.result == 1 {
-            info!("stall: left the stall (0xB0B5)");
-            state.open = false;
-            continue;
-        }
-        match response.error_code {
-            Some(code) => report_refusal("leave", code, &mut refusals),
-            None => warn!("stall: leave refused with no error code (0xB0B5) — window stays open"),
-        }
+        info!("stall: left, result {} (0xB0B5)", response.result);
+        state.open = false;
+    }
+}
+
+/// The server takes who dies or asks to log out off the stall. It does not tell a
+/// visitor so [F OpenVSRO, 3fd41c714]; that the window closes then is **Ours**.
+pub fn on_taken_off(
+    mut deaths: MessageReader<CharacterDied>,
+    mut logouts: MessageReader<LogoutResponse>,
+    mut state: ResMut<StallState>,
+) {
+    let died = deaths.read().count() > 0;
+    let leaves = logouts.read().filter(|answer| answer.result == 1).count() > 0;
+    if died || leaves {
+        *state = StallState::default();
     }
 }
 
@@ -322,9 +329,8 @@ pub fn on_stall_slot_press(
 }
 
 /// The close button is a **protocol act**, not a UI hide: leaving a stall is
-/// `0x70B5` and the window goes away on the `0xB0B5` ack, so a refused leave
-/// cannot desync us from a stall the server still has us in (the exchange
-/// window's exit rule, `hud/exchange/ui.rs::on_exit_button`).
+/// `0x70B5` and the window goes away on the `0xB0B5` ack (the exchange window's
+/// exit rule, `hud/exchange/ui.rs::on_exit_button`).
 ///
 /// With no agent connection there is nobody to ack, so the offline preview
 /// scenes close the window locally instead of hanging it open.
@@ -346,10 +352,11 @@ mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
     use bytes::Bytes;
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
-    use packets::agent::stall::{StallBuyRequest, StallSnapshot};
+    use packets::agent::stall::{EntityStallDestroy, StallBuyRequest, StallSnapshot};
     use packets::Packet;
 
     fn row(stall_slot: u8, ref_id: u32, quantity: u16, price: u64) -> StallItemRow {
@@ -620,6 +627,84 @@ mod test {
             stall_slot,
             buyer_name: "Bela".into(),
             raw_rows: Bytes::from_static(&[0xFF]),
+        }
+    }
+
+    /// The client of who sold the last item closes the stall, so a slow frame gets the
+    /// sale and the end at once.
+    #[test]
+    fn a_sale_counts_although_the_stall_closes_behind_it() {
+        for owner in [false, true] {
+            let mut app = hud_app();
+            let mut bag = Inventory {
+                slots: vec![None; 20],
+                ..default()
+            };
+            if owner {
+                bag.slots[13] = Some(row(13, POTION as u32, 9, 0).item);
+            }
+            let world = app.world_mut();
+            let player = world.spawn((Player, bag)).id();
+            *world.resource_mut::<StallState>() = StallState {
+                open: true,
+                unique_id: Some(7),
+                owner,
+                slots: rows_to_slots(&[row(0, POTION as u32, 9, 120)], |_| "Herb".into()),
+                ..default()
+            };
+            if !owner {
+                world.write_message(StallBuyResponse {
+                    result: 1,
+                    stall_slot: Some(0),
+                    error_code: None,
+                });
+            }
+            world.write_message(sold_out(0));
+            world.write_message(EntityStallDestroy {
+                unique_id: 7,
+                error_code: 0x3C17,
+            });
+
+            app.update();
+
+            let world = app.world();
+            assert!(!world.resource::<StallState>().open);
+            let bag = world.get::<Inventory>(player).unwrap();
+            assert_eq!(bag.slots[13].is_some(), !owner);
+        }
+    }
+
+    /// Whom the server has at no stall any more is not held at the window.
+    #[test]
+    fn a_visitor_taken_off_the_stall_loses_the_window() {
+        let ends: [fn(&mut World); 3] = [
+            |world| {
+                world.write_message(CharacterDied { death_cause: 4 });
+            },
+            |world| {
+                world.write_message(LogoutResponse {
+                    result: 1,
+                    countdown: Some(5),
+                    mode: Some(1),
+                    error: None,
+                });
+            },
+            |world| {
+                world.write_message(StallLeaveResponse {
+                    result: 2,
+                    error_code: Some(0x3C0F),
+                });
+            },
+        ];
+        for end in ends {
+            let mut app = hud_app();
+            app.world_mut().resource_mut::<StallState>().open = true;
+            app.update();
+            end(app.world_mut());
+
+            app.update();
+
+            assert!(!app.world().resource::<StallState>().open);
         }
     }
 
