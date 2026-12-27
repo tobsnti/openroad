@@ -20,12 +20,12 @@ use super::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
-use crate::plugins::hud::layout::scroll_bar::wheel_way;
 use crate::plugins::hud::layout::{
     control_by_id, control_rect, lower_edge_node, section_with, spawn_controls, stretched_node,
     HudLayouts,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scroll_bar::wheel_way;
 use crate::plugins::options_game::toggle_on;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;

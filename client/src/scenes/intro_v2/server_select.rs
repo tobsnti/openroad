@@ -9,7 +9,7 @@ use packets::gateway::Shard;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
-use crate::plugins::hud::layout::scroll_bar::notches;
+use crate::plugins::hud::scroll_bar::notches;
 use crate::plugins::net::gateway::shard_list::ShardList;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
