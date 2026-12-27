@@ -6,6 +6,7 @@
 pub mod avatar;
 pub mod drop_item;
 pub mod model;
+pub mod out_of_reach;
 pub mod paperdoll;
 pub mod split;
 pub mod tooltip;

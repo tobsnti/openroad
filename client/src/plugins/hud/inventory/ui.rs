@@ -38,12 +38,12 @@ use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
 use crate::plugins::hud::cos::carry::CosBag;
 use crate::plugins::hud::exchange::carry::Offer;
-use crate::plugins::hud::exchange::model::ExchangeState;
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::inventory::model::InventoryState;
+use crate::plugins::hud::inventory::out_of_reach::OutOfReach;
 use crate::plugins::hud::inventory::paperdoll::{
     PaperDollTarget, PaperDollView, PaperDollYaw, TurnsPaperDoll,
 };
@@ -76,9 +76,9 @@ const UNEQUIPPABLE_TINT: Color = Color::srgb(1.0, 0.45, 0.45);
 /// is a state wash over the icon.
 const DEAD_PET_TINT: Color = Color::srgb(0.45, 0.6, 0.95);
 
-/// Wash of an item in our side of a trade: the original lays a black shade at
+/// Wash of an item that is out of reach: the original lays a black shade at
 /// half opacity over its slot [F OpenVSRO, e404152d5: `CIFSlotWithHelp::RenderItemOverlays`].
-const OFFERED_TINT: Color = Color::srgb(0.5, 0.5, 0.5);
+const OUT_OF_REACH_TINT: Color = Color::srgb(0.5, 0.5, 0.5);
 
 // --- Animated icon effects --------------------------------------------------
 //
@@ -1248,12 +1248,12 @@ pub fn inventory_needs_refresh(
     state: Res<InventoryState>,
     tables: Res<Tables>,
     progress: Res<PlayerProgress>,
-    exchange: Res<ExchangeState>,
+    out_of_reach: OutOfReach,
     fresh: Query<(), Added<InventoryRoot>>,
 ) -> bool {
     !changed.is_empty()
         || state.is_changed()
-        || exchange.is_changed()
+        || out_of_reach.is_changed()
         || tables.is_changed()
         || progress.is_changed()
         || !fresh.is_empty()
@@ -1267,7 +1267,7 @@ pub fn inventory_needs_refresh(
 pub fn refresh_inventory(
     mut state: ResMut<InventoryState>,
     inventories: Query<&Inventory, With<Player>>,
-    exchange: Res<ExchangeState>,
+    out_of_reach: OutOfReach,
     wearer: Wearer,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
@@ -1308,9 +1308,8 @@ pub fn refresh_inventory(
         // (the server refuses the summon until it is revived). The dead-pet
         // check comes first — it is a property of *this* scroll's pet, where
         // the equip check is about the character.
-        let trade = exchange.session.as_ref();
         let tint = match row {
-            _ if trade.is_some_and(|session| session.offers(slot)) => OFFERED_TINT,
+            _ if out_of_reach.holds(slot) => OUT_OF_REACH_TINT,
             _ if item.is_some_and(|item| item.data.cos_is_dead()) => DEAD_PET_TINT,
             Some(row) if !can_equip(row, player_level, player_gender, &item_data, inventory) => {
                 UNEQUIPPABLE_TINT
@@ -1893,6 +1892,7 @@ pub fn on_slot_press(
     mut modes: ArmedModes,
     offer: Offer,
     mut cos_bag: CosBag,
+    out_of_reach: OutOfReach,
     mut item_uses: MessageWriter<crate::plugins::hud::underbar::cast::UseItemRequest>,
     mut commands: Commands,
 ) {
@@ -1902,10 +1902,9 @@ pub fn on_slot_press(
     let Some(slot) = wire_slot_of(press.entity, &grid, &equip, &state) else {
         return;
     };
-    // What we offered in a trade is out of reach until that ends. And a press that
-    // puts down something else than a bag item lifts none.
+    // A press that puts down something else than a bag item lifts none.
     let was_idle = state.drag.is_none();
-    if was_idle && (offer.holds(slot) || !ghosts.is_empty()) {
+    if was_idle && (out_of_reach.holds(slot) || !ghosts.is_empty()) {
         return;
     }
     if press.button != PointerButton::Primary {

@@ -6,8 +6,8 @@
 //! [`spawn_controls`](crate::layout::spawn_controls)); a `.2dt` child sits
 //! under its parent, as the tree holds it relative to that parent. A size
 //! the data leaves at 0 is the image's, set once the image has loaded
-//! (`LayoutArt`). Everything is in design-space pixels: the scale is the
-//! window's as a whole (§6.2.4), not each number's.
+//! (`LayoutArt`). The tree is in design-space pixels, and one scale is the
+//! window's as a whole (§6.2.4).
 
 use bevy::prelude::*;
 use sro_layout::tree::{LayoutNode, LayoutWindow};
@@ -16,20 +16,21 @@ use crate::layout::{spawn_node, LayoutEntities};
 use crate::node::abs_node;
 use crate::strings::UiStrings;
 
-/// Spawn `window` with all its controls; returns the window's root node and
-/// the controls by key, name and `ID`.
+/// Spawn `window` with all its controls, `s` times as large as in the data;
+/// returns the window's root node and the controls by key, name and `ID`.
 pub fn spawn_window(
     commands: &mut Commands,
     asset_server: &AssetServer,
     strings: &dyn UiStrings,
     font: &TextFont,
     window: &LayoutWindow,
+    s: f32,
 ) -> (Entity, LayoutEntities) {
     let r = window.rect;
     let root = commands
         .spawn((
             Name::new(window.section.clone()),
-            abs_node((r.x as f32, r.y as f32, r.w as f32, r.h as f32), 1.0),
+            abs_node((r.x as f32, r.y as f32, r.w as f32, r.h as f32), s),
             Pickable::IGNORE,
         ))
         .id();
@@ -39,6 +40,7 @@ pub fn spawn_window(
         asset_server,
         strings,
         font,
+        s,
         out: &mut out,
     };
     cx.nodes(&window.root, root);
@@ -50,6 +52,7 @@ struct Spawn<'a, 'w, 's> {
     asset_server: &'a AssetServer,
     strings: &'a dyn UiStrings,
     font: &'a TextFont,
+    s: f32,
     out: &'a mut LayoutEntities,
 }
 
@@ -64,7 +67,7 @@ impl Spawn<'_, '_, '_> {
                 self.font,
                 node,
                 parent,
-                1.0,
+                self.s,
             );
             self.out.by_key.insert(node.key.clone(), entity);
             self.out.by_name.insert(node.name.clone(), entity);
@@ -149,12 +152,12 @@ pub(crate) mod test {
     }
 
     fn build(app: &mut App, window: &LayoutWindow) -> (Entity, LayoutEntities) {
-        let spawned = spawn(app, window);
+        let spawned = spawn(app, window, 1.0);
         app.update();
         spawned
     }
 
-    fn spawn(app: &mut App, window: &LayoutWindow) -> (Entity, LayoutEntities) {
+    fn spawn(app: &mut App, window: &LayoutWindow, s: f32) -> (Entity, LayoutEntities) {
         let world = app.world_mut();
         let server = world.resource::<AssetServer>().clone();
         let mut queue = bevy::ecs::world::CommandQueue::default();
@@ -165,6 +168,7 @@ pub(crate) mod test {
             &strings,
             &TextFont::default(),
             window,
+            s,
         );
         queue.apply(world);
         spawned
@@ -366,6 +370,32 @@ pub(crate) mod test {
         );
     }
 
+    #[test]
+    fn a_window_twice_as_large_has_all_its_rects_twice_as_large() {
+        let window = fixture();
+        let mut app = ui_app();
+        let (root, spawned) = spawn(&mut app, &window, 2.0);
+        app.update();
+        let twice = |r: IRect| IRect {
+            x: 2 * r.x,
+            y: 2 * r.y,
+            w: 2 * r.w,
+            h: 2 * r.h,
+        };
+        let world = app.world();
+        let r = twice(window.rect);
+        assert_eq!(laid_out(world, root, Vec2::ZERO), r);
+        let origin = Vec2::new(r.x as f32, r.y as f32);
+        let mut controls = Vec::new();
+        tree_rects(&window.root, IVec2::ZERO, &mut controls);
+        controls.retain(|(_, rect)| rect.w > 0 && rect.h > 0);
+        assert!(!controls.is_empty());
+        for (node, rect) in controls {
+            let drawn = laid_out(world, spawned.by_key[&node.key], origin);
+            assert_eq!(drawn, twice(rect), "{:?}", node.key);
+        }
+    }
+
     /// `Rect` `40,60,0,0`: once its image has loaded, the icon is as big as
     /// the image (KONZEPT/06 §6.2.3 "Bildgroesse").
     #[test]
@@ -409,7 +439,7 @@ pub(crate) mod test {
         let mut app = ui_app();
         // The art is there before the first frame, in which all loads may have
         // failed already.
-        let (_, spawned) = spawn(&mut app, window);
+        let (_, spawned) = spawn(&mut app, window, 1.0);
         give_art(&mut app, &sizes);
         let frame = spawned.by_name["GDR_FRAME"];
         for _ in 0..200 {
@@ -427,6 +457,48 @@ pub(crate) mod test {
         assert_eq!(pieces, 6);
     }
 
+    /// The data names the left piece of a bar. The caps keep the shape of their art.
+    #[test]
+    fn a_bar_has_two_caps_and_a_middle() {
+        let mut window = fixture();
+        let node = window.root.iter_mut().find(|n| n.name == "GDR_BOX");
+        let node = node.unwrap();
+        node.class = "CNIFBarWnd".into();
+        node.art = Art::Image("interface\\x\\bar_left.ddj".into());
+        let mut app = ui_app();
+        let (_, spawned) = spawn(&mut app, &window, 2.0);
+        let world = app.world_mut();
+        let row = world.get::<Children>(spawned.by_name["GDR_BOX"]).unwrap()[0];
+        let pieces: Vec<Entity> = world.get::<Children>(row).unwrap().iter().collect();
+        let art = |piece: &Entity| world.get::<ImageNode>(*piece).unwrap().image.clone();
+        let art: Vec<_> = pieces.iter().map(art).collect();
+        for (image, name) in art.iter().zip(["left", "mid", "right"]) {
+            let path = image.path().unwrap().path().to_owned();
+            assert_eq!(path, PathBuf::from(format!("interface/x/bar_{name}.ddj")));
+        }
+        let mut images = world.resource_mut::<Assets<Image>>();
+        for image in &art {
+            let size = Extent3d {
+                width: 4,
+                height: 24,
+                ..default()
+            };
+            let (dimension, format) = (TextureDimension::D2, TextureFormat::Rgba8Unorm);
+            let usages = RenderAssetUsages::MAIN_WORLD;
+            let art = Image::new_fill(size, dimension, &[0; 4], format, usages);
+            images.insert(image, art).unwrap();
+        }
+        for _ in 0..3 {
+            app.update();
+        }
+        let width = |piece: &Entity| app.world().get::<ComputedNode>(*piece).unwrap().size.x;
+        // The bar is 300 x 36, and twice as large on the screen.
+        assert_eq!(
+            pieces.iter().map(width).collect::<Vec<_>>(),
+            [12.0, 576.0, 12.0]
+        );
+    }
+
     /// `com_blacksquare_` is no such frame. Its class has no art for the top and the bottom, and
     /// the client shows a placeholder for a file that no archive has.
     #[test]
@@ -439,7 +511,7 @@ pub(crate) mod test {
             Some(UVec2::new(4, if piece.contains("side") { 64 } else { 4 }))
         };
         let mut app = ui_app();
-        let (_, spawned) = spawn(&mut app, &window);
+        let (_, spawned) = spawn(&mut app, &window, 1.0);
         give_art(&mut app, &sizes);
         let world = app.world();
         let pieces = world.get::<Children>(spawned.by_name["GDR_FRAME"]).unwrap();

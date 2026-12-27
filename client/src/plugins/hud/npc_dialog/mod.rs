@@ -21,6 +21,7 @@ impl Plugin for NpcDialogPlugin {
             .add_message::<model::OpenStore>()
             .add_message::<model::OpenStorage>()
             .add_message::<model::OpenGuildStorage>()
+            .add_message::<model::OpenConsignment>()
             .add_message::<guild::GuildLine>()
             .add_message::<job::JobLine>()
             .add_message::<trade_info::OpenTradeInfo>()

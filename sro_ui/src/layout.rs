@@ -214,6 +214,12 @@ pub fn art_of(element: &Element) -> Art {
     node_art(&LayoutNode::from_element(element))
 }
 
+/// Whether the control is of this class of the resinfo files. A `.2dt` has the
+/// class of the later generation in its place, `CNIFButton` for `CIFButton`.
+fn is_a(node: &LayoutNode, class: &str) -> bool {
+    node.class == class || node.class.strip_prefix("CN") == class.strip_prefix('C')
+}
+
 fn node_art(node: &LayoutNode) -> Art {
     match &node.art {
         tree::Art::None => Art::None,
@@ -222,7 +228,7 @@ fn node_art(node: &LayoutNode) -> Art {
         },
         tree::Art::Image(path) => Art::Image {
             path: media_path(path),
-            tiled: matches!(node.class.as_str(), "CIFNormalTile" | "CNIFNormalTile"),
+            tiled: is_a(node, "CIFNormalTile"),
         },
     }
 }
@@ -362,6 +368,12 @@ pub fn spawn_node(
     let is_frame = matches!(art, Art::Frame { .. }) && !is_bar;
     match art {
         Art::None => {}
+        Art::Image { path, .. } if is_a(node, "CIFBarWnd") => {
+            let stem = path.trim_end_matches("left.ddj");
+            let pieces =
+                ["left", "mid", "right"].map(|p| asset_server.load(format!("{stem}{p}.ddj")));
+            entity.with_children(|bar| spawn_bar(bar, pieces));
+        }
         Art::Image { path, tiled } => {
             let image_mode = if tiled {
                 NodeImageMode::Tiled {
@@ -380,7 +392,7 @@ pub fn spawn_node(
                 visual_box: VisualBox::BorderBox,
                 ..default()
             });
-            if node.class == "CIFButton" {
+            if is_a(node, "CIFButton") {
                 if let Some(style) = ImageButtonStyle::from_base(asset_server, &path, image.clone())
                 {
                     entity.insert(style);
@@ -424,7 +436,7 @@ pub fn spawn_node(
             });
         }
         Art::Frame { prefix } => {
-            let turns_sides = node.class == "CIFStretchWnd";
+            let turns_sides = is_a(node, "CIFStretchWnd");
             let pieces = if turns_sides {
                 STRETCH_PIECES
             } else {
@@ -487,6 +499,38 @@ pub fn spawn_node(
         entity.insert(ui);
     }
     (entity.id(), text_entity)
+}
+
+/// A bar over its whole parent: the caps are as wide as their art asks for at that height, and the
+/// middle takes the rest.
+fn spawn_bar(parent: &mut ChildSpawnerCommands, [left, mid, right]: [Handle<Image>; 3]) {
+    let whole = Node {
+        position_type: PositionType::Absolute,
+        width: Val::Percent(100.0),
+        height: Val::Percent(100.0),
+        ..default()
+    };
+    parent
+        .spawn((whole, Pickable::IGNORE))
+        .with_children(|bar| {
+            for (image, image_mode, flex_grow) in [
+                (left, NodeImageMode::Auto, 0.0),
+                (mid, NodeImageMode::Stretch, 1.0),
+                (right, NodeImageMode::Auto, 0.0),
+            ] {
+                let node = Node {
+                    height: Val::Percent(100.0),
+                    flex_grow,
+                    ..default()
+                };
+                let art = ImageNode {
+                    image,
+                    image_mode,
+                    ..default()
+                };
+                bar.spawn((node, art, Pickable::IGNORE));
+            }
+        });
 }
 
 fn scaled_font_size(size: &bevy::text::FontSize, s: f32) -> bevy::text::FontSize {
@@ -789,6 +833,20 @@ mod test {
             art_of(control(section, "GDR_TILE").unwrap()),
             Art::Image { tiled: true, .. }
         ));
+    }
+
+    #[test]
+    fn a_2dt_has_another_name_for_the_same_class() {
+        let text = fixture();
+        let mut tile = LayoutNode::from_element(control(&text.0[0], "GDR_TILE").unwrap());
+        for (class, is_tile) in [
+            ("CIFNormalTile", true),
+            ("CNIFNormalTile", true),
+            ("CNIFStatic", false),
+        ] {
+            tile.class = class.into();
+            assert_eq!(is_a(&tile, "CIFNormalTile"), is_tile, "{class}");
+        }
     }
 
     #[test]

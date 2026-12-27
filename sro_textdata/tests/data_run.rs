@@ -19,6 +19,7 @@ use sro_textdata::drops::*;
 use sro_textdata::effectsound::EffectSoundRow;
 use sro_textdata::gameguide::GuideRow;
 use sro_textdata::itemdata::ItemDataRow;
+use sro_textdata::itemkinds::ItemKindRow;
 use sro_textdata::leveldata::Level;
 use sro_textdata::magicoption::MagicOptionRow;
 use sro_textdata::magicoptionassign::MagicOptionAssignRow;
@@ -94,6 +95,7 @@ fn every_textdata_file_reads() {
         check::<SkillDataRow>,
         check::<CharacterDataRow>,
         check::<ItemDataRow>,
+        check::<ItemKindRow>,
         check::<ShopGroupRow>,
         check::<ShopGroupStoreRow>,
         check::<StoreTabGroupRow>,
