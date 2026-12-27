@@ -31,6 +31,9 @@ pub(crate) fn register(r: &mut Registrar) {
 pub(crate) const NO_TARGET: u16 = 2;
 const SHORT_OF_GOLD: u16 = 0x1C07;
 const OUT_OF_LEVEL: u16 = 0x1C15;
+/// These two are for who has a transport out [F OpenVSRO, e404152d5].
+pub(crate) const HAS_TRANSPORT: u16 = 0x1C10;
+const TRANSPORT_TOO_FAR: u16 = 0x1C13;
 
 /// Up to this level a character is new to the original: a link costs it
 /// nothing, and at a teleporter it may go back to a saved point. Both compare
@@ -102,12 +105,14 @@ pub(crate) fn return_point(table: &TeleportTable, c: &Character) -> Option<Posit
 }
 
 /// Where the link from teleport point `from` to point `to` takes character `c`,
-/// and for how much gold; or the original's refusal.
+/// and for how much gold; or the original's refusal. If the character has a
+/// transport out, `transport` says whether that is in reach.
 pub(crate) fn link(
     table: &TeleportTable,
     from: u32,
     to: u32,
     c: &Character,
+    transport: Option<bool>,
 ) -> Result<(Position, u64), u16> {
     let links = table.links.get(&from);
     let link = links
@@ -122,11 +127,17 @@ pub(crate) fn link(
     if c.gold < fee {
         return Err(SHORT_OF_GOLD);
     }
+    if transport == Some(false) {
+        return Err(TRANSPORT_TOO_FAR);
+    }
     if link
         .min_level
         .is_some_and(|floor| u16::from(c.level) < floor)
     {
         return Err(OUT_OF_LEVEL);
+    }
+    if transport.is_some() && link.refuses_transports {
+        return Err(HAS_TRANSPORT);
     }
     Ok((place, fee))
 }

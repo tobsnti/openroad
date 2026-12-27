@@ -34,6 +34,11 @@ const CANNOT_BE_USED: u16 = 0x183E;
 /// [F OpenVSRO, e404152d5].
 const SITS: u16 = 5;
 
+/// The refusal of a return scroll for who has a transport out. The original lets
+/// a thief go to the thieves' den with one [F OpenVSRO, e404152d5]; that scroll
+/// (2128) is not told apart here.
+const HAS_TRANSPORT: u16 = 0x185E;
+
 /// The dead use no item. The original leaves them one, which raises them
 /// (TypeID 3/3/13/6) [F OpenVSRO, 3fd41c714]; it is missing here.
 const DEAD: u16 = 0x1889;
@@ -103,9 +108,9 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
 
 /// Takes one from the stack in `slot` of `uid`'s bag if its module lets it be
 /// used now, or if it is a return scroll while none works and the character does
-/// not sit: the item's ref, what is left, the slot emptied at 0, and what it
-/// does; or the code of the refusal. An item that stays loses none. A second
-/// return scroll while one works is refused [U].
+/// not sit and has no transport out: the item's ref, what is left, the slot
+/// emptied at 0, and what it does; or the code of the refusal. An item that
+/// stays loses none. A second return scroll while one works is refused [U].
 fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, u16, Use), u16> {
     let player = world.player(uid).ok_or(NOT_IN_BAG)?;
     let character = &player.character;
@@ -125,6 +130,7 @@ fn take(world: &mut World, uid: u32, slot: u8, on: Option<u32>) -> Result<(u32, 
     let usage = match scroll {
         Some(_) if motion(world, uid) == Motion::Sits => return Err(SITS),
         Some(_) if world.scroll_works(uid) => return Err(CANNOT_BE_USED),
+        Some(_) if world.cargo(uid).is_some() => return Err(HAS_TRANSPORT),
         Some(ms) => Use::Scroll(ms),
         None => match world.item_use(ref_id).ok_or(CANNOT_BE_USED)? {
             ItemUse::Up { may, used } => {

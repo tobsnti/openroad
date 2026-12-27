@@ -1,19 +1,28 @@
-//! What a rider does with its horse, how the horse recovers, and what happens to
-//! it when its rider dies or leaves.
+//! What a rider does with its mount, how the mount recovers, and what happens to it
+//! when its rider dies or leaves. A transport is one as long as its owner sits on it;
+//! what is different with it is in `transport`.
 
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::BARS_SOURCE_REGEN;
+use packets::agent::job::Job;
 use packets::agent::pet::{
-    PetActionRequest, PetMountRequest, PetPlayerMounted, PetTerminateRequest, PetTerminateResponse,
+    CosKind, PetActionRequest, PetMountRequest, PetPlayerMounted, PetTerminateRequest,
+    PetTerminateResponse,
 };
 use packets::agent::prelude::MovementRequest;
+use packets::region::is_dungeon;
 use packets::Packet;
 
-use crate::features::movement::api::{dismount, face, go, mount, tell_mount_hp};
+use super::{beside, first_of, transport};
+use crate::features::combat::api as combat;
+use crate::features::movement::api::{dismount, face, go, motion, mount, tell_mount_hp, Motion};
 use crate::mount::Mount;
+use crate::outfit::worn_suit;
 use crate::registrar::{Phases, Registrar};
+use crate::store::Position;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
+use crate::walk::distance;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -56,14 +65,19 @@ pub(super) fn ride(world: &mut World, uid: u32, request: PetActionRequest) {
     }
 }
 
-// Why a rider does not change its seat (0xB0CB) or send its horse away (0xB0C6)
+// Why a character does not change its seat (0xB0CB) or send its mount away (0xB0C6)
 // [F OpenVSRO, 3fd41c714].
+const CASTS: u16 = 2;
 const NONE_NAMED: u16 = 3;
+const TOO_FAR: u16 = 4;
 const NOT_POSSIBLE: u16 = 5;
 const NOT_ITS_OWN: u16 = 7;
+const NO_MOUNT: u16 = 8;
+const NOT_FOR_HUNTERS: u16 = 10;
+const FIGHTS: u16 = 11;
 
-/// 0x70CB: into the saddle or out of it. The vSRO server took any other kind than
-/// 1 for the way out [V capture, peer vSRO]. Who has a horse is on it already.
+/// 0x70CB: into the saddle of a transport, or out of any. The vSRO server took any other
+/// kind than 1 for the way out [V capture, peer vSRO]. Who has a horse is on it already.
 fn change_seat(
     world: &mut World,
     session: SessionId,
@@ -71,34 +85,72 @@ fn change_seat(
 ) -> Result<(), Reason> {
     const GET_ON: u8 = 1;
     let uid = world.uid(session)?;
-    let gets_on = request.mount_state == GET_ON;
-    if !gets_on && dismount(world, uid) {
-        return Ok(());
+    let named = request.cos_unique_id;
+    let changed = if request.mount_state == GET_ON {
+        may_get_on(world, uid, named).map(|()| transport::step_up(world, uid, named))
+    } else if transport::rides(world, uid) {
+        transport::step_down(world, uid);
+        Ok(())
+    } else {
+        dismount(world, uid).then_some(()).ok_or(NOT_POSSIBLE)
+    };
+    if let Err(code) = changed {
+        let answer = PetPlayerMounted {
+            result: 2,
+            player_unique_id: None,
+            is_mounting: None,
+            riding_unique_id: None,
+            error_code: Some(code),
+        };
+        world.send(session, Packet::PetPlayerMounted(answer));
     }
-    let error_code = match request.cos_unique_id {
-        0 if gets_on => NONE_NAMED,
-        named if gets_on && named != world.mover(uid) => NOT_ITS_OWN,
-        _ => NOT_POSSIBLE,
-    };
-    let answer = PetPlayerMounted {
-        result: 2,
-        player_unique_id: None,
-        is_mounting: None,
-        riding_unique_id: None,
-        error_code: Some(error_code),
-    };
-    world.send(session, Packet::PetPlayerMounted(answer));
     Ok(())
 }
 
-/// 0x70C6: the rider sends its horse away, from under itself.
+/// Whether the character `uid` can get on the COS `named`. The questions stand in the
+/// original's order. It has one more, which nobody here can fail: to who is hidden (12)
+/// [F OpenVSRO, e404152d5].
+fn may_get_on(world: &World, uid: u32, named: u32) -> Result<(), u16> {
+    const REACH: f32 = 30.0;
+    let ridden = world.mount(uid).is_some_and(|mount| mount.uid == named);
+    let on_foot = beside(world, uid, named);
+    let is_transport = on_foot.is_some_and(|cos| cos.kind == CosKind::Transport);
+    let character = &world.player(uid).expect("who asks is a player").character;
+    let here = character.position;
+    let is_near = |there: Position| {
+        is_dungeon(here.region) == is_dungeon(there.region) && distance(here, there) <= REACH
+    };
+    first_of([
+        (motion(world, uid) != Motion::Stands, NOT_POSSIBLE),
+        (combat::fights(world, uid), FIGHTS),
+        (named == 0, NONE_NAMED),
+        (!ridden && on_foot.is_none(), NOT_ITS_OWN),
+        (combat::casts(world, uid), CASTS),
+        (world.rides(uid), NOT_POSSIBLE),
+        (!is_transport, NO_MOUNT),
+        (
+            worn_suit(world.refdata(), character) == Some(Job::Hunter),
+            NOT_FOR_HUNTERS,
+        ),
+        (!on_foot.is_some_and(|cos| is_near(cos.position)), TOO_FAR),
+    ])
+}
+
+/// 0x70C6: the character sends its mount away, from under itself, or its transport, which
+/// may stand beside it.
 fn send_away(
     world: &mut World,
     session: SessionId,
     request: PetTerminateRequest,
 ) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let gone = request.unique_id == world.mover(uid) && dismount(world, uid);
+    let transport = transport::out(world, uid).map(|(transport, _)| transport);
+    let gone = if transport == Some(request.unique_id) {
+        transport::send_away(world, uid);
+        true
+    } else {
+        request.unique_id == world.mover(uid) && dismount(world, uid)
+    };
     let answer = PetTerminateResponse {
         result: if gone { 1 } else { 2 },
         error_code: (!gone).then_some(NOT_POSSIBLE),
@@ -128,7 +180,12 @@ fn recover(world: &mut World) {
 
 /// Who dies falls out of the saddle; who asks to log out stays in it.
 fn dies(world: &mut World, uid: u32) {
-    if world.player(uid).is_some_and(|player| player.dead) {
+    if !world.player(uid).is_some_and(|player| player.dead) {
+        return;
+    }
+    if transport::rides(world, uid) {
+        transport::step_down(world, uid);
+    } else {
         dismount(world, uid);
     }
 }
@@ -136,7 +193,8 @@ fn dies(world: &mut World, uid: u32) {
 /// The character `uid` leaves, and its horse with it. If it only goes to another
 /// place, it finds the horse there again.
 fn leaves(world: &mut World, uid: u32) {
-    let Some(player) = world.player(uid) else {
+    let player = world.player(uid);
+    let Some(player) = player.filter(|_| !transport::rides(world, uid)) else {
         return;
     };
     let (character, mount) = (player.character.id, world.mount(uid));

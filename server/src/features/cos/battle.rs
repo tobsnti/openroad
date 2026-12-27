@@ -10,7 +10,7 @@ use packets::agent::pet::{CosKind, PetActionResponse, PET_ACTION_ATTACK};
 use packets::Packet;
 
 use super::follow::{run, LOOK_STEPS};
-use super::{growth, own, pets};
+use super::{growth, own, pets, transport};
 use crate::companion::Task;
 use crate::features::combat::api as combat;
 use crate::registrar::Registrar;
@@ -51,10 +51,12 @@ pub(super) fn send(world: &mut World, uid: u32, pet: u32, target: u32) {
 fn fall(world: &mut World) {
     let now = world.steps();
     let dead = world.companions().filter(|(_, pet)| pet.hp == 0);
-    for (uid, task) in dead.map(|(uid, pet)| (uid, pet.task)).collect::<Vec<_>>() {
+    let dead = dead.map(|(uid, pet)| (uid, pet.task, pet.kind));
+    for (uid, task, kind) in dead.collect::<Vec<_>>() {
         match task {
             Task::Lies(until) if until <= now => pets::vanish(world, uid),
             Task::Lies(_) => {}
+            _ if kind == CosKind::Transport => transport::dies(world, uid),
             _ => {
                 growth::lose(world, uid);
                 pets::dies(world, uid);

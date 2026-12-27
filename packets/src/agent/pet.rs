@@ -2,8 +2,8 @@
 //! command/mount/settings acks (0xB0C5 / 0xB0C6 / 0xB0CB / 0xB116 / 0xB117 /
 //! 0xB420) and the client commands that drive them (0x70C5 action, 0x70C6
 //! terminate, 0x70CB mount, 0x7116 unsummon, 0x7117 rename, 0x7420 settings).
-//! 0x30CA (a state change) and the 0x70C7 / 0xB0C7 pair are typed from the
-//! original's reader and builder alone; their meaning is still `[U]`.
+//! 0x30CA (a state change) is typed from the original's reader alone; its meaning
+//! is still `[U]`.
 //!
 //! **Binary-derived.** Every layout here is read off the original 1.188 client's
 //! own parser/builder functions and, where one exists, cross-checked against the
@@ -1039,23 +1039,25 @@ pub struct PetStateUpdate {
     pub state_bit1: Option<u8>,
 }
 
-/// 0x70C7 — client → server, 4 bytes then 1 `[V original builder]`; what it asks
-/// for is `[U]`. The 4 bytes are read as the COS uid that opens every other COS
-/// request `[U]`. Named after AegisCore's `COSUnknownRequest` [F AegisCore, 076c63663].
+/// 0x70C7 — client → server, 4 bytes then 1 `[V original builder]`: the player sells its
+/// transport to a stable [F OpenVSRO, e404152d5].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
-pub struct PetUnknownRequest {
-    pub unique_id: u32,
-    pub value: u8,
+pub struct TransportSellRequest {
+    pub npc_unique_id: u32,
+    pub kind: u8,
 }
 
+/// The one [`TransportSellRequest::kind`] a stable takes [F OpenVSRO, e404152d5].
+pub const SELLS_TRANSPORT: u8 = 3;
+
 /// 0xB0C7 — the 0x70C7 ack `[V original handler]`, no capture yet: `result` 1
-/// carries a byte, 2 a COS error code (error category `0x0C`), anything else
-/// nothing. Named after AegisCore's `COSUnknownResponse` [F AegisCore, 076c63663].
+/// carries the request's kind [F OpenVSRO, e404152d5], 2 a COS error code (error
+/// category `0x0C`), anything else nothing.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
-pub struct PetUnknownResponse {
+pub struct TransportSellResponse {
     pub result: u8,
     #[sro_packet(when = "result == 1")]
-    pub value: Option<u8>,
+    pub kind: Option<u8>,
     #[sro_packet(when = "result == 2")]
     pub error_code: Option<u16>,
 }

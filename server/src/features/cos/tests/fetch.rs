@@ -9,7 +9,7 @@ use super::pets::{call, called, refdata, stored, SCROLL};
 use super::*;
 use crate::companion::Task;
 use crate::features::testing::gold::{add_piles, drop_pile, fall};
-use crate::features::testing::scene::{item, BLADE, POTION};
+use crate::features::testing::scene::{item, BLADE, POTION, TRADE_GOOD};
 use crate::features::testing::{found_party, send, unnumbered};
 use crate::ground::Ground;
 use crate::placed::{Dropped, Owner};
@@ -30,6 +30,7 @@ fn scene(walls: Vec<(Vec2, Vec2)>) -> (World, [(SessionId, u32); 2], u32) {
     for (id, [b, c, d], can_trade, can_drop) in [
         ("4", ["3", "1", "1"], "1", "3"),
         ("2201", ["3", "9", "0"], "0", "0"),
+        ("2147", ["3", "8", "1"], "0", "0"),
     ] {
         let kind = [(9, "3"), (10, b), (11, c), (12, d)];
         let rest = [
@@ -136,8 +137,8 @@ fn a_grab_pet_brings_its_owner_gold_and_what_is_for_a_quest() {
     assert_eq!(stored(&mut world, uid, SCROLL).bag, []);
 }
 
-/// In turn: nothing lies there, it is kept for Kiro, there is a wall before it, the pet's
-/// bag is full, and so is its owner's.
+/// In turn: nothing lies there, it is kept for Kiro, a transport alone carries it, there
+/// is a wall before it, the pet's bag is full, and so is its owner's.
 #[test]
 fn a_grab_pet_says_why_it_does_not_pick_something_up() {
     let wall = (Vec2::new(1100.0, 0.0), Vec2::new(1100.0, 1920.0));
@@ -156,6 +157,10 @@ fn a_grab_pet_says_why_it_does_not_pick_something_up() {
     world.ground_item_mut(found).unwrap().owner = Some(owner);
     refused(&mut world, found, 0x1812);
 
+    let goods = Dropped::Item(item(0, TRADE_GOOD, 5));
+    let goods = falls(&mut world, pet, goods, 0.0);
+    refused(&mut world, goods, 0x18B1);
+
     let behind = falls(&mut world, pet, potions(5), 200.0);
     refused(&mut world, behind, 0x1899);
 
@@ -171,7 +176,7 @@ fn a_grab_pet_says_why_it_does_not_pick_something_up() {
     let find = Dropped::Item(item(0, FOR_A_QUEST, 5));
     let find = falls(&mut world, pet, find, 0.0);
     refused(&mut world, find, 0x18B5);
-    assert_eq!(world.ground_items().count(), 3);
+    assert_eq!(world.ground_items().count(), 4);
 }
 
 /// Hero leads the party and has the first turn, and Kiro the next. What is Hero's his pet

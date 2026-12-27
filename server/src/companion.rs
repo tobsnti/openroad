@@ -52,7 +52,8 @@ pub(crate) enum Task {
 pub(crate) struct Companion {
     /// The unique id of the character it belongs to.
     pub owner: u32,
-    /// The serial number of the item that called it.
+    /// The serial number of the item that called it, 0 for a transport, whose scroll is
+    /// used up.
     pub summoner: u64,
     pub ref_id: u32,
     pub kind: CosKind,
@@ -106,7 +107,7 @@ impl World {
     /// cannot part with the item.
     pub(crate) fn is_out(&self, item: &Item) -> bool {
         let mut all = self.companions();
-        all.any(|(_, companion)| companion.summoner == item.serial)
+        all.any(|(_, pet)| pet.kind != CosKind::Transport && pet.summoner == item.serial)
     }
 
     /// `companion` comes up where it says it is, and whoever sees that place is
@@ -118,10 +119,24 @@ impl World {
         uid
     }
 
-    /// The companion `uid` is gone for everyone who saw it.
-    pub(crate) fn remove_companion(&mut self, uid: u32) -> Option<Companion> {
+    /// The mount `uid` has lost its rider and gets about on its own legs from here on,
+    /// as `companion`: whoever knows it still does.
+    pub(crate) fn unsaddle(&mut self, uid: u32, companion: Companion) {
+        self.stand_in(sight::square(companion.position), uid);
+        self.state_mut::<Companions>().0.insert(uid, companion);
+    }
+
+    /// The companion `uid` is about to carry its owner, who is where it is: it has no
+    /// place of its own any more, and nobody is told that it is gone.
+    pub(crate) fn saddle(&mut self, uid: u32) -> Option<Companion> {
         let companion = self.state_mut::<Companions>().0.remove(&uid)?;
         self.unplace(uid, sight::square(companion.position));
+        Some(companion)
+    }
+
+    /// The companion `uid` is gone for everyone who saw it.
+    pub(crate) fn remove_companion(&mut self, uid: u32) -> Option<Companion> {
+        let companion = self.saddle(uid)?;
         for session in self.observers(uid) {
             self.hide(session, uid);
         }
@@ -252,21 +267,40 @@ fn walk_on(world: &mut World) {
     }
 }
 
-/// The job of who has none, as a companion's record names it for its owner
-/// [F OpenVSRO, 3fd41c714].
-const NO_JOB: u8 = 4;
+/// What the record of a COS says of its owner, the character `uid`: its name, which is
+/// its alias in the suit of a job, that job, whether it is a murderer, which the record
+/// of a grab pet leaves out, and its unique id [F OpenVSRO, e404152d5].
+pub(crate) fn owned(kind: CosKind, uid: u32, owner: Option<&SpawnedEntity>) -> SpawnKind {
+    /// The job of who has none.
+    const NO_JOB: u8 = 4;
+    let job = owner.and_then(|owner| match &owner.kind {
+        SpawnKind::Player { bytes, .. } => Some(bytes.job).filter(|job| *job != 0),
+        _ => None,
+    });
+    let murderer = (kind != CosKind::GrabPet).then_some(0);
+    SpawnKind::Cos {
+        kind,
+        pet_name: None,
+        owner_name: owner.and_then(|owner| owner.name.clone()),
+        owner_bytes: Some((job.unwrap_or(NO_JOB), murderer, None)),
+        owner_uid: Some(uid),
+    }
+}
 
-/// The record of the companion `uid`: an NPC's without an offer, then its name,
-/// its owner's name, that one's job and unique id, and whether that one is a
-/// murderer, which the record of a grab pet leaves out [F OpenVSRO, 3fd41c714].
+/// The record of the companion `uid`: an NPC's without an offer, then its name, and
+/// its owner ([`owned`]).
 pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedEntity {
     let (motion_state, movement) = match companion.walk {
         Some(walk) => (MOTION_STATE_RUN, sight::walking(walk, 1)),
         None => (0, sight::standing(companion.position.heading)),
     };
-    let murderer = (companion.kind != CosKind::GrabPet).then_some(0);
     let ground = &world.refdata().ground;
     let owner = world.player(companion.owner);
+    let owner = owner.map(|owner| sight::character(world, companion.owner, owner));
+    let mut kind = owned(companion.kind, companion.owner, owner.as_ref());
+    if let SpawnKind::Cos { pet_name, .. } = &mut kind {
+        *pet_name = Some(companion.name.clone());
+    }
     SpawnedEntity {
         ref_id: companion.ref_id,
         unique_id: uid,
@@ -290,13 +324,7 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
         spawn_rarity: None,
         talk_options: Vec::new(),
         interaction: Some(Interaction::default()),
-        kind: SpawnKind::Cos {
-            kind: companion.kind,
-            pet_name: Some(companion.name.clone()),
-            owner_name: owner.map(|owner| owner.character.name.clone()),
-            owner_bytes: Some((NO_JOB, murderer, None)),
-            owner_uid: Some(companion.owner),
-        },
+        kind,
     }
 }
 

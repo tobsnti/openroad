@@ -35,6 +35,8 @@ const WALK_AWAY_DISTANCE: f32 = 80.0;
 /// The option of an NPC that has something to talk about
 /// [F OpenVSRO, e404152d5].
 pub const TALK: u8 = 2;
+/// The option of a stable, which buys transports [F OpenVSRO, e404152d5].
+pub const STABLE: u8 = 0x0B;
 /// The option of an NPC for guilds [F OpenVSRO, e404152d5].
 pub const GUILD: u8 = 0x0F;
 /// The option of a trader for the goods of other towns [F OpenVSRO, e404152d5].

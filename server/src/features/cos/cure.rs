@@ -10,7 +10,7 @@ use packets::agent::prelude::ITEM_USE_ERROR_REUSE_DELAY;
 use super::hunger::WEAK;
 use super::pets::{stored_mut, tell_state, Pets};
 use super::rent::{in_bag, summoner};
-use super::{first_of, own};
+use super::{beside, first_of};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::tell_mount_hp;
 use crate::registrar::Registrar;
@@ -39,17 +39,17 @@ const NOT_IN_BAG: u16 = 0x1806;
 /// Whether the character `uid` can give the COS `target` the potion `ref_id` now.
 fn may_heal(world: &World, uid: u32, ref_id: u32, target: u32) -> Result<(), u16> {
     let ready = world.state::<Potions>().0.get(&uid);
-    let pet = own(world, uid, target);
-    let is_horse = world.mount(uid).is_some_and(|mount| mount.uid == target);
+    let on_foot = beside(world, uid, target);
+    let ridden = world.mount(uid).is_some_and(|mount| mount.uid == target);
     first_of([
         (
             ready.is_some_and(|ready| *ready > world.steps()),
             ITEM_USE_ERROR_REUSE_DELAY,
         ),
         (combat::potion_hp(world, uid, ref_id) == 0, GIVES_NO_HP),
-        (pet.is_none() && !is_horse, NOT_ITS_OWN),
+        (on_foot.is_none() && !ridden, NOT_ITS_OWN),
         (
-            pet.is_some_and(|pet| pet.kind == CosKind::GrabPet),
+            on_foot.is_some_and(|cos| cos.kind == CosKind::GrabPet),
             NOT_THIS_PET,
         ),
     ])

@@ -1,9 +1,10 @@
-//! The table of the pets, and how it is read when the server starts. What they carry is
-//! in the table of all items.
+//! The tables of the pets and the transports, and how they are read when the server
+//! starts. What these carry is in the table of all items.
 
 use super::pets::{Pet, Pets};
+use super::transport::{Transport, Transports};
 use crate::persist::rows::{Reader, Rows, Table};
-use crate::persist::tables::{add_items, read_items, PET_BAG};
+use crate::persist::tables::{add_items, read_items, PET_BAG, TRANSPORT_BAG};
 use crate::persist::{Persist, Record};
 use crate::store::Store;
 
@@ -57,6 +58,42 @@ impl Persist for Pets {
             Ok((serial, pet))
         });
         pets.collect::<Result<_, String>>().map(Pets)
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}
+
+static TRANSPORTS: Table = Table {
+    name: "transports",
+    key: 1,
+    columns: &["character_id", "ref_id", "hp"],
+    unique: &[],
+};
+
+impl Record<u32> for Transport {
+    fn add_rows(&self, owner: u32, rows: &mut Rows) {
+        let row = vec![owner.into(), self.ref_id.into(), self.hp.into()];
+        rows.add(&TRANSPORTS, row);
+        add_items(rows, (TRANSPORT_BAG, owner), &self.bag);
+    }
+}
+
+impl Persist for Transports {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let rows = store.read(&TRANSPORTS, &[])?;
+        let transports = rows.iter().map(|row| {
+            let mut row = Reader::new(&TRANSPORTS, row);
+            let owner: u32 = row.take()?;
+            let transport = Transport {
+                ref_id: row.take()?,
+                hp: row.take()?,
+                bag: read_items(store, (TRANSPORT_BAG, owner))?,
+            };
+            Ok((owner, transport))
+        });
+        transports.collect::<Result<_, String>>().map(Transports)
     }
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {

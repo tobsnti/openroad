@@ -84,8 +84,8 @@ pub struct ErrorRow {
 /// refused or called off, by 0xB081 to 0xB084 and 0x3088. The rows are the codes with
 /// a text that our server refuses with what this client can ask for. Our server's
 /// other codes (`0x0002`, `0x0004`, `0x0005`, `0x1806`, `0x1809`, `0x181B`,
-/// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1869`, `0x1C0D`) have none in the
-/// original either [F OpenVSRO, e404152d5].
+/// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1864`, `0x1869`, `0x1C0D`) have none in
+/// the original either [F OpenVSRO, e404152d5].
 const ITEM_OPERATION: &[ErrorRow] = &[
     ErrorRow {
         code: 0x0003,
@@ -298,6 +298,24 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot summon more than one transport.",
     },
     ErrorRow {
+        code: 0x185E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_TELEPORT_WITH_CART",
+        fallback: "Cannot teleport in the case of having already summoned a transport. (Can use a ferry)",
+    },
+    ErrorRow {
+        code: 0x1861,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_DONT_HAVE_ANY_TRADECART_TO_PICK_SPECIALTY",
+        fallback: "Cannot obtain special products without a summoned transport.",
+    },
+    ErrorRow {
+        code: 0x1863,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_YOU_ARENT_BUYER_OF_THIS_SPECIALTY",
+        fallback: "You cannot obtain another players' special trade items.",
+    },
+    ErrorRow {
         code: 0x186C,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_HIGHER_LEVEL_REQUIRED_TO_USE_THISITEM",
@@ -308,6 +326,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_CANT_DROP_EQUIPED_ITEM_DIRECTLY",
         fallback: "Cannot drop the equipped item.",
+    },
+    ErrorRow {
+        code: 0x186F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ROBBER_CANT_PICK_HIS_ITEM",
+        fallback: "Cannot obtain the items that you bought in the thief status.",
     },
     ErrorRow {
         code: 0x1874,
@@ -479,6 +503,12 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Not enough gold",
     },
     ErrorRow {
+        code: 0x1C10,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_CANT_USE_TELEPORT_WITH_TRADECART",
+        fallback: "Cannot teleport while utilizing a transport.",
+    },
+    ErrorRow {
         code: 0x1C11,
         shown: Shown::Both,
         key: "UIIT_MSG_INTERACTION_FAIL_CANNOT_BE_REPAIRED",
@@ -489,6 +519,12 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_INTERACTION_FAIL_CANNOT_BE_REVIVED",
         fallback: "The selected item is unreproducable.",
+    },
+    ErrorRow {
+        code: 0x1C13,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_TOO_FAR_FROM_TRADECART",
+        fallback: "Cannot use a riverside ferry. Too far from the dock.",
     },
     ErrorRow {
         code: 0x1C14,
@@ -993,10 +1029,11 @@ const QUEST_REWARD: &[ErrorRow] = &[ErrorRow {
 }];
 
 /// Category 12 — a pet that does not pick something up, by 0xB0C5, that is not put
-/// away, by 0xB116, or that gets no name, by 0xB117 or by the window it is typed in.
+/// away, by 0xB116, or that gets no name, by 0xB117 or by the window it is typed in,
+/// and a transport that no stable buys, by 0xB0C7.
 /// Our server's other codes (`0x0003`, `0x0004`, `0x0005`, and with 0xB0C5 `0x1812`,
-/// `0x1839`, `0x1874`, `0x1899` and `0x189C`) have no text in the original either
-/// [F OpenVSRO, e404152d5].
+/// `0x1839`, `0x1874`, `0x1899`, `0x189C` and `0x18B1`) have no text in the original
+/// either [F OpenVSRO, e404152d5].
 const PET: &[ErrorRow] = &[
     ErrorRow {
         code: 0x18B4,
@@ -1009,6 +1046,24 @@ const PET: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_COSPETERR_CANT_PICKITEM2",
         fallback: "The grab setting has been set OFF because the character's inventory is full, thus items cannot be grabbed anymore.",
+    },
+    ErrorRow {
+        code: 0x4409,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSERR_CANT_SELL_RIDING_COS",
+        fallback: "Cannot sell the transport while boarding on it.",
+    },
+    ErrorRow {
+        code: 0x440A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSERR_CANT_SELL_REQUESTED_COS",
+        fallback: "Cannot sell the vehicle.",
+    },
+    ErrorRow {
+        code: 0x440B,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSERR_CANT_SELL_COS_HAVE_ITEMS",
+        fallback: "Cannot sell the transport while possessing special products.",
     },
     ErrorRow {
         code: 0x440D,

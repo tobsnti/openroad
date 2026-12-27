@@ -1,4 +1,5 @@
 pub mod model;
+pub mod stable;
 pub mod ui;
 
 use bevy::prelude::*;

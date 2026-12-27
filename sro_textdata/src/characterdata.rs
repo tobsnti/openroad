@@ -64,18 +64,27 @@ pub struct CharacterDataRow {
     /// RefObjCommon DescStrID: for a growth pet the code name of its next level,
     /// which is a row of its own, and `xxx` for the last.
     desc_str_id: String,
+    /// RefObjCommon CashItem(7): 1 on the 24 transports that a scroll of the silk shop
+    /// calls, 0 on every other of the 13,685 rows.
+    cash_item: u8,
     /// TypeID1..4 (RefObjCommon schema, shared with itemdata): the character
     /// family and its subtype. TID1 == 1 is the bionic/character family.
-    #[row(skip = 2)]
+    #[row(skip = 1)]
     type_ids: [u32; 4],
     /// RefObjCommon: ... DecayTime(13), Country(14), Rarity(15)
     #[row(skip = 1)]
     country: u32,
     rarity: u8,
+    /// RefObjCommon CanSell(17) and SellPrice(31): a stable takes the 39 transports back,
+    /// 15 of them for gold; see [`CharacterDataRow::sell_price`].
+    #[row(skip = 1)]
+    can_sell: u8,
+    #[row(skip = 13)]
+    sell_price: u64,
     /// RefObjCommon MaxContain(40): on a monster the HP it regains every 4 s
     /// (101 of 108 regains, the others filled it up) [V capture, peer vSRO], 3 on
     /// MOB_CH_MANGNYANG; -1 on the players and some NPCs.
-    #[row(skip = 24)]
+    #[row(skip = 8)]
     max_contain: i32,
     /// RefObjChar Speed1/Speed2: walk/run speed in world units per second
     /// (players are 16/50; COS_C mounts run 90-150, COS_T transports 36-50).
@@ -473,6 +482,17 @@ impl CharacterDataRow {
     /// 5×9 player inventory) and two `MOB_SD_*` rows 255; every other row is 0.
     pub fn inventory_size(&self) -> Option<u8> {
         (self.inventory_size > 0).then_some(self.inventory_size)
+    }
+
+    /// Whether a scroll of the silk shop calls it.
+    pub fn is_sold_for_silk(&self) -> bool {
+        self.cash_item == 1
+    }
+
+    /// What a stable pays for it: `None` for what it does not take, 0 for what it takes
+    /// for nothing, as it does the transports of the silk shop.
+    pub fn sell_price(&self) -> Option<u64> {
+        (self.can_sell == 1).then_some(self.sell_price)
     }
 
     /// RefObjChar `CanBeVehicle` — whether players can board this character.
