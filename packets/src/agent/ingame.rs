@@ -5017,7 +5017,7 @@ mod test {
         assert_eq!(ObjectActionRequest::try_from(wire).unwrap(), asks);
 
         let brought = ObjectActionUpdate::Success {
-            unknown: 0x3000,
+            unknown: 0x3002,
             skill_id: 8136,
             source: 1,
             instance: 7,
@@ -5026,7 +5026,7 @@ mod test {
         };
         let wire: Bytes = brought.clone().into();
         let head = [
-            1, 0, 0x30, 0xc8, 0x1f, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 8,
+            1, 2, 0x30, 0xc8, 0x1f, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 8,
         ];
         assert_eq!(wire[..], [&head[..], &place].concat());
         assert_eq!(ObjectActionUpdate::try_from(wire).unwrap(), brought);
