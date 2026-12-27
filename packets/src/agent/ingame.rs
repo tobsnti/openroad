@@ -4992,6 +4992,43 @@ mod test {
         assert_eq!(back, with_trailer);
     }
 
+    /// A skill is asked for with a place on the ground, and the answer says where it brought
+    /// who casts it. Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_skill_brings_who_casts_it_to_a_place() {
+        let there = HitPosition {
+            region: 25000,
+            x: 980,
+            y: -32,
+            z: 1060,
+        };
+        let place = [
+            0xa8, 0x61, 0xd4, 0x03, 0, 0, 0xe0, 0xff, 0xff, 0xff, 0x24, 0x04, 0, 0,
+        ];
+        let asks = ObjectActionRequest::Execute(ActionCommand::CastSkill {
+            ref_skill_id: 8136,
+            target: ActionTarget::Ground { place: there },
+        });
+        let wire: Bytes = asks.clone().into();
+        assert_eq!(wire[..], [&[1, 4, 0xc8, 0x1f, 0, 0, 2][..], &place].concat());
+        assert_eq!(ObjectActionRequest::try_from(wire).unwrap(), asks);
+
+        let brought = ObjectActionUpdate::Success {
+            unknown: 0x3000,
+            skill_id: 8136,
+            source: 1,
+            instance: 7,
+            target: 0,
+            kind: ActionKind::Teleport { to: there },
+        };
+        let wire: Bytes = brought.clone().into();
+        let head = [
+            1, 0, 0x30, 0xc8, 0x1f, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 8,
+        ];
+        assert_eq!(wire[..], [&head[..], &place].concat());
+        assert_eq!(ObjectActionUpdate::try_from(wire).unwrap(), brought);
+    }
+
     /// #547 — arms 4 and 5 are 23-byte records; the old `flag & 0x08` test
     /// read them as 9 and desynchronised everything after them.
     #[test]
