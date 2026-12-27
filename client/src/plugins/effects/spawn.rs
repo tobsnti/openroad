@@ -706,7 +706,9 @@ pub fn reset_pooled_particle(
         Visibility::default(),
         ChildOf(parent),
     ))
-    .remove::<PooledParticle>();
+    .remove::<PooledParticle>()
+    .entry::<EffectTrail>()
+    .and_modify(|mut trail| trail.restart());
     true
 }
 
