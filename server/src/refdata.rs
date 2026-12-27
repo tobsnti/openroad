@@ -17,6 +17,7 @@ use sro_textdata::itemdata::{ItemData, ItemDataRow, StatRange};
 use sro_textdata::leveldata::LevelData;
 use sro_textdata::nest::{RefObjChar, RefObjCommon};
 use sro_textdata::npcpos::NpcPos;
+use sro_textdata::quotation::ItemQuotation;
 use sro_textdata::shops::{ShopCurrency, ShopTab, ShopTable};
 use sro_textdata::siegefortress::Fortress;
 use sro_textdata::skilldata::{SkillData, SkillDataRow};
@@ -361,6 +362,9 @@ pub struct RefData {
     /// The climates of the regions, by the regions' ids.
     region_climates: HashMap<u16, u32>,
     climates: Table<RefClimate>,
+    /// What the special traders pay for the goods of other towns, by the trader and
+    /// the good.
+    quotations: BTreeMap<(u32, u32), ItemQuotation>,
     fortresses: Table<Fortress>,
     skills: SkillData,
     /// Their ids by their code names.
@@ -392,6 +396,7 @@ impl Default for RefData {
             battlefields: HashSet::new(),
             region_climates: HashMap::new(),
             climates: Table::default(),
+            quotations: BTreeMap::new(),
             fortresses: Table::default(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
@@ -412,8 +417,9 @@ impl RefData {
     /// stores ([`SHOP_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the eight of the quests ([`QUEST_FILES`]) and, if
     /// the user exported them, those of the nests ([`NEST_FILES`]), of what
-    /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]) and of the
-    /// weather ([`RefClimate`]).
+    /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]), of the
+    /// weather ([`RefClimate`]) and of what the special traders pay
+    /// ([`ItemQuotation`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
@@ -471,6 +477,8 @@ impl RefData {
         data.add_drops(exported).map_err(std::io::Error::other)?;
         data.add_resists(exported).map_err(std::io::Error::other)?;
         data.add_climates(exported(RefClimate::FILES[0]))
+            .map_err(std::io::Error::other)?;
+        data.add_quotations(exported(ItemQuotation::FILES[0]))
             .map_err(std::io::Error::other)?;
         Ok(data)
     }
@@ -650,6 +658,26 @@ impl RefData {
     pub(crate) fn add_climates(&mut self, table: &str) -> Result<(), LoadError> {
         self.climates = Table::parse(table)?;
         Ok(())
+    }
+
+    /// What the special traders pay, from the exported table: only the rows in use
+    /// [F OpenVSRO, e404152d5].
+    pub(crate) fn add_quotations(&mut self, table: &str) -> Result<(), LoadError> {
+        let rows = Table::<ItemQuotation>::parse(table)?;
+        let in_use = rows.rows().iter().filter(|row| row.service != 0);
+        self.quotations = in_use.map(|row| ((row.npc, row.item), *row)).collect();
+        Ok(())
+    }
+
+    /// By the trader and the good.
+    pub(crate) fn quotations(&self) -> &BTreeMap<(u32, u32), ItemQuotation> {
+        &self.quotations
+    }
+
+    /// What `trader` pays for each good it has a rate for.
+    pub(crate) fn quotations_of(&self, trader: u32) -> impl Iterator<Item = &ItemQuotation> {
+        let its = self.quotations.range((trader, 0)..=(trader, u32::MAX));
+        its.map(|(_, quotation)| quotation)
     }
 
     pub(crate) fn climates(&self) -> &[RefClimate] {

@@ -501,6 +501,10 @@ clients see it as they see a monster.
 - `r.companion_bag(stow)` says how something gets into the bag of one, and
   `world.stow_in_companion(uid, item)` puts it there. That is how the loot fills the bag of a
   pet without knowing the pets. The item needs its serial number before (`world.number(&mut item)`).
+- `r.cargo(of, of_mut)` says what a transport pet carries. `world.cargo(uid)` shows the bag of the
+  one that the character `uid` has in the game, with how much it holds and whether the pet is near
+  enough to its owner. `world.cargo_mut(uid)` gives what lies in it, to change it. That is how the
+  traders buy and sell goods (`server/src/features/npc/trade.rs`) without knowing the pets.
 - `Companion::summoner` is the serial number of the item that called it. As long as it is out,
   its owner cannot part with that item. So whoever takes an item from a character for good asks
   `world.is_out(&item)` first, as the exchange, the stall, the storage and the NPC do that buys.
@@ -631,8 +635,9 @@ outfit::begin(world, uid, outfit::CAPE, done)
 - A character is at one change at a time. `outfit::changes(world, uid)` says whether it is at
   one, which the feature asks before it begins another.
 - What stirs the character breaks the change off, and so does `outfit::break_off(world, uid)`.
-- `outfit::in_suit(character)` says whether a character wears the suit of its job. A cape and a
-  suit exclude each other, and more is closed to who wears one.
+- `outfit::in_suit(character)` says whether a character wears the suit of its job, and
+  `outfit::worn_suit(refdata, character)` of which. A cape and a suit exclude each other, and more
+  is closed to who wears one.
 
 ## A chat channel
 

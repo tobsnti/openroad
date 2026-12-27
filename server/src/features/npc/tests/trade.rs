@@ -1,0 +1,395 @@
+//! The trade between the towns. Hero and Kiro stand by two traders, of whom the
+//! first sells silk for 100 and the second pays 200 for it.
+
+use std::collections::BTreeMap;
+
+use packets::agent::inventory::{
+    CargoBuyRequest, CargoSellRequest, InventoryOperationRequest, InventoryOperationResult,
+    StoreBuyBackRequest, StoreBuyRequest, StoreSellRequest,
+};
+use packets::agent::market::{
+    GoodsPrice, GoodsPricesUpdate, GoodsRate, GoodsRatesRequest, GoodsRatesResponse,
+};
+use packets::agent::prelude::{CharacterPointsUpdate, SelectEntityRequest, TalkRequest};
+use packets::Packet;
+
+use super::{npc, npc_row};
+use crate::features::inventory::api::answer;
+use crate::features::testing::{
+    character, enter, frames, on_store, row, send, shard, steps, unnumbered, wire,
+};
+use crate::outfit::SUIT_SLOT;
+use crate::refdata::RefData;
+use crate::registrar::{Cargo, Registrar};
+use crate::store::{Character, Item};
+use crate::talk::occupation;
+use crate::tick::STEPS_PER_SECOND;
+use crate::world::{SessionId, World};
+
+type Frame = (u16, Vec<u8>);
+
+const SELLER: u32 = 2010;
+const BUYER: u32 = 2059;
+const SMITH: u32 = 2003;
+
+const SILK: u32 = 100;
+const HERB: u32 = 102;
+/// The suits of the traders, the thieves and the hunters.
+const SUITS: [u32; 3] = [201, 202, 203];
+
+/// Where the traders sell the silk, the pearl and the herb.
+const SILKS: u8 = 0;
+const PEARLS: u8 = 1;
+const HERBS: u8 = 2;
+
+/// The second trader pays 200 % of the price of silk with 1000 pieces in stock, one
+/// less for every two more, and from 190 to 210 %. It once paid for pearls.
+const QUOTATIONS: &str = "\
+    1\t1\t2059\t100\t2.0\t1.9\t2.1\t1000\t2\t1000\n\
+    2\t0\t2059\t101\t2.0\t1.9\t2.1\t1000\t2\t1000";
+
+/// `line` for each of `names`, which stands there for every `*`.
+fn lines(line: &str, names: [&str; 3]) -> String {
+    names.map(|name| line.replace('*', name)).join("\n")
+}
+
+fn refdata() -> RefData {
+    let mut refdata = RefData::default();
+    let npcs = ["CH_SPECIAL", "WC_SPECIAL", "CH_SMITH"];
+    for (id, name) in [SELLER, BUYER, SMITH].into_iter().zip(npcs) {
+        let row = npc_row(id, &format!("NPC_{name}"), "xxx");
+        refdata.add_characters(&row).unwrap();
+        let place = format!("{id}\t25000\t980.0\t0.0\t1419.0\r\n");
+        refdata.add_npcs(&place).unwrap();
+    }
+    for (id, name, tid) in [
+        ("100", "SILK", ["3", "8", "1"]),
+        ("101", "PEARL", ["3", "8", "2"]),
+        ("102", "HERB", ["3", "1", "1"]),
+        ("201", "TRADER", ["1", "7", "1"]),
+        ("202", "THIEF", ["1", "7", "2"]),
+        ("203", "HUNTER", ["1", "7", "3"]),
+    ] {
+        let is = [(1, id), (2, name), (9, "3"), (10, tid[0]), (11, tid[1])];
+        let has = [(12, tid[2]), (17, "1"), (26, "100"), (31, "50"), (57, "50")];
+        refdata.add_items(&row(161, &[is, has].concat())).unwrap();
+    }
+    let goods = ["SILK", "PEARL", "HERB"];
+    let stores = [
+        &lines("1\t15\t1\tGROUP_*\tNPC_*", npcs),
+        &lines("1\t15\tGROUP_*\tSTORE", npcs),
+        "1\t15\tSTORE\tPAGE",
+        "1\t15\t1\tTAB\tPAGE\tSN_TAB",
+        "1\t15\tTAB\tOF_SILK\t0\n1\t15\tTAB\tOF_PEARL\t1\n1\t15\tTAB\tOF_HERB\t2",
+        &lines("1\t15\tOF_*\t*\t0\t0\t0", goods),
+        &lines("1\t15\tOF_*\t1\t0\t100", goods),
+    ];
+    refdata.add_shops(stores).unwrap();
+    refdata.add_quotations(QUOTATIONS).unwrap();
+    refdata
+}
+
+/// The transport pets of the tests, by the unique ids of their owners.
+#[derive(Default)]
+struct Pets(BTreeMap<u32, Pet>);
+
+struct Pet {
+    size: u8,
+    items: Vec<Item>,
+    in_reach: bool,
+}
+
+/// The unique id of every pet.
+const PET: u32 = 0x00C0_FFEE;
+
+fn keep_pets(r: &mut Registrar) {
+    r.state::<Pets>();
+    r.cargo(
+        |world, uid| {
+            let pet = world.state::<Pets>().0.get(&uid)?;
+            Some(Cargo {
+                pet: PET,
+                size: pet.size,
+                items: &pet.items,
+                in_reach: pet.in_reach,
+            })
+        },
+        |world, uid| {
+            let pets = &mut world.state_mut::<Pets>().0;
+            pets.get_mut(&uid).map(|pet| &mut pet.items)
+        },
+    );
+}
+
+struct Town {
+    world: World,
+    hero: (SessionId, u32),
+    kiro: (SessionId, u32),
+}
+
+impl Town {
+    /// Hero in the suit of a trader, at level 20 and with 1000 gold, has a pet with
+    /// two slots, and Kiro one with silk.
+    fn new() -> Town {
+        let hero = Character {
+            level: 20,
+            gold: 1000,
+            equipment: vec![Item::one(SUIT_SLOT, SUITS[0])],
+            ..character("Hero", 969.0, 1419.0)
+        };
+        let kiro = character("Kiro", 969.0, 1419.0);
+        let (mut world, cast) = shard(refdata(), keep_pets, vec![hero, kiro]);
+        let (hero, kiro) = (cast[0], cast[1]);
+        for ((_, uid), items) in [(hero, vec![]), (kiro, vec![silk(0, 1)])] {
+            let pet = Pet {
+                size: 2,
+                items,
+                in_reach: true,
+            };
+            world.state_mut::<Pets>().0.insert(uid, pet);
+        }
+        Town { world, hero, kiro }
+    }
+
+    fn ask(&mut self, request: impl Into<Packet>) -> Vec<Frame> {
+        send(&mut self.world, self.hero.0, request);
+        frames(&mut self.world, self.hero.0)
+    }
+
+    /// Hero opens the trade with the NPC of the model `trader`.
+    fn open(&mut self, trader: u32) -> Vec<Frame> {
+        let unique_id = npc(&self.world, trader);
+        self.ask(SelectEntityRequest { unique_id });
+        self.ask(TalkRequest {
+            unique_id,
+            talk_flag: 12,
+        })
+    }
+
+    fn buy(&mut self, trader: u32, slot: u8, quantity: u16) -> Vec<Frame> {
+        let request = CargoBuyRequest {
+            cos_unique_id: PET,
+            tab: 0,
+            slot,
+            quantity,
+            npc_unique_id: npc(&self.world, trader),
+        };
+        self.ask(InventoryOperationRequest::BuyIntoPet(request))
+    }
+
+    fn sell(&mut self, trader: u32, slot: u8, quantity: u16) -> Vec<Frame> {
+        let request = CargoSellRequest {
+            cos_unique_id: PET,
+            slot,
+            quantity,
+            npc_unique_id: npc(&self.world, trader),
+        };
+        self.ask(InventoryOperationRequest::SellFromPet(request))
+    }
+
+    /// What Hero is told when he sold `quantity` of slot 0, and has `gold` then.
+    fn sold(&self, quantity: u16, gold: u64, number: u8) -> [Frame; 2] {
+        let sold = InventoryOperationResult::SellFromPet {
+            cos_unique_id: PET,
+            slot: 0,
+            quantity,
+            npc_unique_id: npc(&self.world, BUYER),
+            number,
+        };
+        [has(gold), wire(answer(Ok(sold)))]
+    }
+
+    fn hero(&mut self) -> &mut Character {
+        &mut self.world.player_mut(self.hero.1).unwrap().character
+    }
+
+    fn pet(&mut self) -> &mut Pet {
+        let pets = &mut self.world.state_mut::<Pets>().0;
+        pets.get_mut(&self.hero.1).unwrap()
+    }
+
+    fn wear(&mut self, suit: u32) {
+        self.hero().equipment = vec![Item::one(SUIT_SLOT, suit)];
+    }
+}
+
+fn silk(slot: u8, count: u16) -> Item {
+    Item::new(slot, SILK, count)
+}
+
+fn has(amount: u64) -> Frame {
+    wire(CharacterPointsUpdate::Gold { amount, display: 0 })
+}
+
+/// What a trader pays for silk now.
+fn pays(price: u32) -> Frame {
+    let prices = vec![GoodsPrice { item: SILK, price }];
+    wire(GoodsPricesUpdate { prices })
+}
+
+fn refused(code: u16) -> [Frame; 1] {
+    [wire(answer(Err(code)))]
+}
+
+/// Silk is bought in one town and sold in the other. What is sold there lowers what
+/// the next piece brings, and whoever has goods and sees the trader hears of it. Who
+/// comes with an empty pet does not hear the prices.
+#[test]
+fn silk_goes_from_one_town_to_the_other() {
+    let mut town = Town::new();
+    let agreed = [(0xB046, vec![1, 12, 0])];
+    assert_eq!(town.open(SELLER), agreed);
+    steps(&mut town.world, 1);
+    let bought = InventoryOperationResult::BuyIntoPet {
+        cos_unique_id: PET,
+        tab: 0,
+        slot: SILKS,
+        destinations: vec![0],
+        quantity: 10,
+    };
+    let bought = [has(0), wire(answer(Ok(bought)))];
+    assert_eq!(town.buy(SELLER, SILKS, 10), bought);
+    assert_eq!(unnumbered(&town.pet().items), [silk(0, 10)]);
+
+    assert_eq!(town.open(BUYER), agreed);
+    steps(&mut town.world, 1);
+    assert_eq!(frames(&mut town.world, town.hero.0), [pays(200)]);
+    let four = town.sold(4, 800, 1);
+    assert_eq!(town.sell(BUYER, 0, 4), [&[pays(198)], &four[..]].concat());
+    let six = town.sold(6, 800 + 6 * 198, 2);
+    assert_eq!(town.sell(BUYER, 0, 6), [&[pays(195)], &six[..]].concat());
+    let kiro = frames(&mut town.world, town.kiro.0);
+    assert_eq!(kiro, [pays(198), pays(195)]);
+    assert!(town.pet().items.is_empty());
+
+    // It comes back into the bag of the character, who can sell it from there.
+    let npc_unique_id = npc(&town.world, BUYER);
+    town.ask(StoreBuyBackRequest {
+        npc_unique_id,
+        index: 0,
+    });
+    assert_eq!(unnumbered(&town.hero().bag), [silk(13, 4)]);
+    town.ask(InventoryOperationRequest::Sell(StoreSellRequest {
+        slot: 13,
+        quantity: 4,
+        npc_unique_id,
+    }));
+    assert_eq!(town.hero().gold, 6 * 198 + 4 * 195);
+}
+
+/// The menu of a trader keeps a character in its place only if the trader has rates.
+#[test]
+fn a_trader_without_rates_opens_no_menu() {
+    let mut town = Town::new();
+    town.open(SELLER);
+    assert_eq!(occupation(&town.world, town.hero.1), 0);
+    town.open(BUYER);
+    assert_eq!(occupation(&town.world, town.hero.1), 6);
+}
+
+/// The first of the reasons counts [F OpenVSRO, e404152d5].
+#[test]
+fn a_buy_of_goods_is_refused_for_the_first_of_its_reasons() {
+    let mut town = Town::new();
+    town.open(SELLER);
+    town.hero().equipment.clear();
+    town.hero().level = 19;
+    town.hero().gold = 99;
+    town.pet().in_reach = false;
+    town.pet().items = vec![silk(0, 1), silk(1, 1)];
+    assert_eq!(town.buy(SELLER, PEARLS, 0), refused(0x1829));
+    assert_eq!(town.buy(SELLER, HERBS, 51), refused(0x180B));
+    assert_eq!(town.buy(SELLER, PEARLS, 51), refused(0x1860));
+    town.wear(SUITS[1]);
+    assert_eq!(town.buy(SELLER, PEARLS, 51), refused(0x1860));
+    town.wear(SUITS[0]);
+    assert_eq!(town.buy(SELLER, PEARLS, 51), refused(0x184E));
+    town.hero().level = 20;
+    assert_eq!(town.buy(SELLER, PEARLS, 51), refused(0x18AF));
+    assert_eq!(town.buy(SELLER, SILKS, 51), refused(0x1865));
+    town.pet().in_reach = true;
+    assert_eq!(town.buy(SELLER, SILKS, 51), refused(0x1815));
+    assert_eq!(town.buy(SELLER, SILKS, 1), refused(0x1807));
+    town.pet().items.pop();
+    assert_eq!(town.buy(SELLER, SILKS, 1), refused(0x180F));
+}
+
+/// The first of the reasons counts [F OpenVSRO, e404152d5].
+#[test]
+fn a_sale_of_goods_is_refused_for_the_first_of_its_reasons() {
+    let mut town = Town::new();
+    town.open(SMITH);
+    town.hero().equipment.clear();
+    town.pet().in_reach = false;
+    assert_eq!(town.sell(SMITH, 0, 0), refused(0x1829));
+    assert_eq!(town.sell(SMITH, 0, 51), refused(0x1809));
+    town.pet().items = vec![silk(0, 10)];
+    assert_eq!(town.sell(SMITH, 0, 51), refused(5));
+    town.wear(SUITS[2]);
+    assert_eq!(town.sell(SMITH, 0, 51), refused(5));
+    town.wear(SUITS[1]);
+    assert_eq!(town.sell(SMITH, 0, 51), refused(0x1845));
+    town.open(BUYER);
+    assert_eq!(town.sell(BUYER, 0, 51), refused(0x1868));
+    town.wear(SUITS[0]);
+    assert_eq!(town.sell(BUYER, 0, 51), refused(0x1865));
+    town.pet().in_reach = true;
+    assert_eq!(town.sell(BUYER, 0, 51), refused(0x1815));
+    assert_eq!(town.sell(BUYER, 0, 11), refused(0x1814));
+}
+
+/// Goods go into no bag of a character, and a trader takes nothing else.
+#[test]
+fn goods_and_other_things_keep_apart() {
+    let mut town = Town::new();
+    town.open(SELLER);
+    let npc_unique_id = npc(&town.world, SELLER);
+    let silk = town.ask(InventoryOperationRequest::Buy(StoreBuyRequest {
+        tab: 0,
+        slot: SILKS,
+        quantity: 1,
+        npc_unique_id,
+    }));
+    assert_eq!(silk, refused(0x180B));
+    town.hero().bag = vec![Item::one(13, HERB)];
+    let herb = town.ask(InventoryOperationRequest::Sell(StoreSellRequest {
+        slot: 13,
+        quantity: 1,
+        npc_unique_id,
+    }));
+    assert_eq!(herb, refused(0x1845));
+}
+
+/// Every ten minutes the stock shrinks by a step, so the rate rises, and who has
+/// goods and sees the trader hears of it. The stock outlasts the server. Anybody may
+/// ask for the rates, wherever it is.
+#[test]
+fn a_stock_shrinks_with_time_and_outlasts_the_server() {
+    let mut town = Town::new();
+    town.pet().items = vec![silk(0, 10)];
+    town.open(BUYER);
+    town.sell(BUYER, 0, 10);
+    frames(&mut town.world, town.kiro.0);
+    let rates = |world: &mut World, session, trader| {
+        send(world, session, GoodsRatesRequest { trader });
+        frames(world, session)
+    };
+    let rate = |percent| {
+        let item = SILK;
+        let rates = vec![GoodsRate { item, percent }];
+        [wire(GoodsRatesResponse { rates })]
+    };
+    let (hero, _) = town.hero;
+    assert_eq!(rates(&mut town.world, hero, BUYER), rate(195));
+    let none = wire(GoodsRatesResponse { rates: vec![] });
+    assert_eq!(rates(&mut town.world, hero, SELLER), [none]);
+
+    steps(&mut town.world, 10 * 60 * STEPS_PER_SECOND);
+    let mut heard = frames(&mut town.world, town.kiro.0);
+    heard.retain(|(opcode, _)| *opcode == 0x30E0);
+    assert_eq!(heard, [pays(196)]);
+    let mut world = on_store(town.world.take_store(), refdata(), keep_pets);
+    let (hero, _) = enter(&mut world, "Hero");
+    frames(&mut world, hero);
+    assert_eq!(rates(&mut world, hero, BUYER), rate(196));
+}

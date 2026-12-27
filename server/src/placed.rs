@@ -116,10 +116,12 @@ const THIEVES_IN_THE_DEN: &str = "NPC_TD_THIEF_SELL";
 /// The guides, 2031 and 19497 in the user's data [V original server].
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 
-/// The options of a store, of a talk, of a warehouse and of a guide.
+/// The options of a store, of a talk, of a warehouse, of the trade between the
+/// towns and of a guide.
 const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
 const WAREHOUSE: u8 = 0x03;
+pub(crate) const TRADE: u8 = 0x0C;
 const GUIDE: u8 = 0x1E;
 
 /// The NPCs a vSRO server's records give a talk [V capture, peer vSRO] while
@@ -132,15 +134,17 @@ const TALKERS: [u32; 7] = [2003, 2004, 2005, 2008, 2009, 2021, 3861];
 /// teleport point it owns ([`services`]) [F OpenVSRO, e404152d5]. All ten NPCs of
 /// the captures have just that [V capture, peer vSRO].
 ///
-/// Who sells trade goods, a `SPECIAL` by name, opens no store here, for there is
-/// no trade yet. What the original adds for that trade, the fortresses and the
-/// arena is left out, too.
+/// Who sells trade goods is a `SPECIAL` by name. What the original adds for the
+/// buyers of robbed goods, the fortresses and the arena is left out.
 pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let name = refdata.code_name(ref_id).unwrap_or_default();
     let mut options = services(refdata.teleports(), ref_id);
     options.extend(by_trade(name));
-    if refdata.has_store(ref_id) && !name.contains("SPECIAL") {
+    if refdata.has_store(ref_id) {
         options.push(STORE);
+    }
+    if name.contains("SPECIAL") {
+        options.push(TRADE);
     }
     if name.contains("WAREHOUSE") {
         options.extend([STORE, WAREHOUSE]);

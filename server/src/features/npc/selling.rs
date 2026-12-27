@@ -3,7 +3,8 @@
 //! tells the new gold (0x304E) before its answer, and gives the item number 1
 //! in the list of what can be bought back [V capture, peer vSRO].
 //!
-//! What a store pays is up to [`price`].
+//! What a store pays is up to [`price`], and a trader for goods to [`market`]. The
+//! sale out of the bag of a transport pet ([`trade`]) comes down to the same.
 
 use std::collections::BTreeMap;
 
@@ -13,12 +14,11 @@ use packets::agent::inventory::{
 };
 use packets::Packet;
 
-use super::character;
-use super::price;
 use super::shop::STORE_OPTION;
+use super::{character, market, price, trade};
 use crate::features::inventory::api::{
-    operation, tell_gold, NOTHING_THERE, NOT_ENOUGH_GOLD, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
-    TOO_MANY,
+    in_slot, operation, tell_gold, NOTHING_THERE, NOT_ENOUGH_GOLD, NO_AMOUNT, NO_ROOM,
+    NO_SUCH_SLOT, TOO_MANY,
 };
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, BAG_START};
@@ -76,28 +76,56 @@ fn sell(
     if slot >= c.inventory_size {
         return Err(NO_SUCH_SLOT);
     }
-    counter(world, uid, npc, STORE_OPTION)?;
-    let held = c.bag.iter().find(|item| item.slot == slot).copied();
-    let held = held.ok_or(NOTHING_THERE)?;
-    if world.is_out(&held) {
+    let store = counter(world, uid, npc, STORE_OPTION)?;
+    let held = in_slot(&c.bag, slot).ok_or(NOTHING_THERE)?;
+    let paid = offer(world, uid, store, &held, quantity)?;
+    market::stock_up(world, npc, held.ref_id, quantity);
+    let c = &mut world.player_mut(uid).expect("found above").character;
+    let item = take(&mut c.bag, slot, quantity);
+    let number = pay(world, uid, item, paid);
+    world.items_changed(uid, item.ref_id, -i32::from(quantity));
+    Ok(InventoryOperationResult::sell(slot, quantity, npc, number))
+}
+
+/// What the model `store` pays the character `uid` for `quantity` of `held`, or the
+/// code of the refusal.
+pub(super) fn offer(
+    world: &World,
+    uid: u32,
+    store: u32,
+    held: &Item,
+    quantity: u16,
+) -> Result<u64, u16> {
+    if world.is_out(held) {
         return Err(ITS_PET_IS_OUT);
     }
+    trade::takes(world, uid, store, held.ref_id)?;
     let refdata = world.refdata();
-    let price = price::paid(refdata, held.ref_id).ok_or(NOT_FOR_SALE)?;
+    let usual = price::paid(refdata, held.ref_id).ok_or(NOT_FOR_SALE)?;
     if u32::from(quantity) > refdata.max_stack(held.ref_id) {
         return Err(MORE_THAN_A_STACK);
     }
     if quantity > held.count {
         return Err(TOO_MANY);
     }
-    let paid = price * u64::from(quantity);
-    let c = &mut world.player_mut(uid).expect("found above").character;
-    let at = c.bag.iter().position(|item| item.slot == slot);
-    let at = at.expect("found above");
-    let item = match quantity < held.count {
-        true => c.bag[at].split(slot, quantity),
-        false => c.bag.remove(at),
-    };
+    let each = market::paid(world, store, held.ref_id).unwrap_or(usual);
+    Ok(each * u64::from(quantity))
+}
+
+/// Takes `quantity` of what lies in `slot`, where there is as much, out of `items`.
+pub(super) fn take(items: &mut Vec<Item>, slot: u8, quantity: u16) -> Item {
+    let at = items.iter().position(|item| item.slot == slot);
+    let at = at.expect("somebody buys what lies there");
+    match quantity < items[at].count {
+        true => items[at].split(slot, quantity),
+        false => items.remove(at),
+    }
+}
+
+/// The character `uid` gets the gold for `item` and can buy it back from now on. Its
+/// number in the list of what it can.
+pub(super) fn pay(world: &mut World, uid: u32, item: Item, paid: u64) -> u8 {
+    let c = &mut world.player_mut(uid).expect("it sells something").character;
     c.gold += paid;
     let id = c.id;
     let sold = world.state_mut::<Sold>().0.entry(id).or_default();
@@ -107,8 +135,7 @@ fn sell(
     sold.push((item, paid));
     let number = sold.len() as u8;
     tell_gold(world, uid, 0);
-    world.items_changed(uid, item.ref_id, -i32::from(quantity));
-    Ok(InventoryOperationResult::sell(slot, quantity, npc, number))
+    number
 }
 
 /// 0x7168. What went through is answered with op 34 of 0xB034, and a refusal

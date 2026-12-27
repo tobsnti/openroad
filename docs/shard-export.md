@@ -81,7 +81,11 @@ more than four times as long.
 With `refclimate.tsv` the weather changes (`server/src/features/sky`). Without it
 the sky is clear everywhere.
 
-The server does not read `itemquotation.tsv` yet.
+With `itemquotation.tsv` a trader pays for the goods of other towns by how far
+they came and how much of them it has in stock
+(`server/src/features/npc/market.rs`). Without it every good brings the
+SellPrice of the itemdata, half of what it costs, so the trade between the towns
+loses gold.
 
 ## What the tool reads
 
