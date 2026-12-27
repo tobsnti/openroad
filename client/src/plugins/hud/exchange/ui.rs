@@ -39,24 +39,31 @@
 //!   original stretches across those spans is [U]. The six that do exist are
 //!   drawn where the data places them unambiguously.
 
+use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 use packets::agent::exchange::{
     ExchangeApproveRequest, ExchangeConfirmRequest, ExchangeExitRequest,
 };
+use packets::agent::spawn_reader::GuildTag;
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::exchange::carry::on_offered_press;
 use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
-use crate::plugins::hud::game_window::{self, abs_node, tiles};
+use crate::plugins::hud::game_window::{self, abs_node, art_piece, tiles};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
+use crate::plugins::net::entities::{DisplayName, NetworkEntities};
+use crate::plugins::net::guild::GuildRoster;
+use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -225,8 +232,51 @@ fn slot_rect(side: ExchangeSide, index: usize) -> (f32, f32, f32, f32) {
 
 /// Rebuild the window whenever the trade state changes.
 #[allow(clippy::too_many_arguments)]
+/// The two who trade.
+#[derive(SystemParam)]
+pub struct Traders<'w, 's> {
+    entities: Res<'w, NetworkEntities>,
+    near: Query<'w, 's, (&'static DisplayName, Option<&'static GuildTag>)>,
+    own: Query<'w, 's, &'static DisplayName, With<Player>>,
+    roster: Res<'w, GuildRoster>,
+}
+
+impl Traders<'_, '_> {
+    /// Whose things lie in a pane. No words for one who is not there.
+    fn line(&self, side: ExchangeSide, partner: u32, ui_strings: &ClientUiStrings) -> String {
+        let (name, guild) = match side {
+            ExchangeSide::Own => {
+                let guild = self.roster.data.as_ref();
+                (self.own.single().ok(), guild.map(|guild| &*guild.name))
+            }
+            ExchangeSide::Partner => {
+                let there = self.entities.get(partner);
+                let there = there.and_then(|entity| self.near.get(entity).ok());
+                let guild = there.and_then(|(_, tag)| tag);
+                (there.map(|(name, _)| name), guild.map(|tag| &*tag.name))
+            }
+        };
+        name.map_or_else(String::new, |name| owner_line(&name.0, guild, ui_strings))
+    }
+}
+
+/// Where the title of a `CIFSubFrame` lies: 10 in from both sides, 7 down, one line high.
+fn title_of((x, y, w, _): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    (x + 10.0, y + 7.0, w - 20.0, font_index_px(0))
+}
+
+/// `[F OpenVSRO, e404152d5: CIFExchange::BuildNameLine]`
+fn owner_line(name: &str, guild: Option<&str>, ui_strings: &ClientUiStrings) -> String {
+    let none = ui_strings.get_or("UIIT_STT_WITH_OUT_GUILD", "Did not join any guild");
+    ui_strings
+        .get_or("UIIT_STT_SOMEONESITEM_GUILD", "[%s - %s]'s item")
+        .replacen("%s", name, 1)
+        .replacen("%s", guild.unwrap_or(none), 1)
+}
+
 pub fn sync_exchange_window(
     state: Res<ExchangeState>,
+    traders: Traders,
     existing: Query<(Entity, &Node), With<ExchangeWindowRoot>>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
@@ -309,6 +359,20 @@ pub fn sync_exchange_window(
                     gold,
                     s,
                 );
+                let subframe = match side {
+                    ExchangeSide::Partner => OTHER_SUBFRAME,
+                    ExchangeSide::Own => MY_SUBFRAME,
+                };
+                let line = font_index_px(0);
+                body.spawn((
+                    Text(traders.line(side, session.partner_unique_id, ui_strings)),
+                    text_font(line),
+                    LineHeight::Px(text_px(line, s)),
+                    TextColor(Color::WHITE),
+                    TextLayout::justify(Justify::Center).with_no_wrap(),
+                    abs_node(title_of(subframe), s),
+                    Pickable::IGNORE,
+                ));
             }
 
             // seam between the two panes (`:1175` id 28)
@@ -542,14 +606,11 @@ fn spawn_pane(
     } else {
         money.insert(Pickable::IGNORE);
     }
-    body.spawn((
-        abs_node((money_box.0, money_box.1, EXC_BOX_W, EXC_BOX_H), s),
-        ImageNode {
-            image: asset_server.load(EXC_BOX_DDJ),
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        },
-        Pickable::IGNORE,
+    body.spawn(art_piece(
+        asset_server.load(EXC_BOX_DDJ),
+        NodeImageMode::Stretch,
+        (money_box.0, money_box.1, EXC_BOX_W, EXC_BOX_H),
+        s,
     ))
     .with_children(|box_node| {
         // HAlign=2 on both amount statics (`:637`, `:656`) — right aligned.
@@ -766,6 +827,14 @@ pub fn cleanup_exchange(
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_pane_names_its_owner_and_the_guild() {
+        let strings = ClientUiStrings::default();
+        let ann = |guild| owner_line("Ann", guild, &strings);
+        assert_eq!(ann(Some("Foxes")), "[Ann - Foxes]'s item");
+        assert_eq!(ann(None), "[Ann - Did not join any guild]'s item");
+    }
 
     /// The window must measure the vanilla `ginterface.txt:525` 254x361. The
     /// content box is derived from the chrome's own margins for exactly this
