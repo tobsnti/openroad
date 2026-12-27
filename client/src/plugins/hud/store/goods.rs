@@ -37,7 +37,7 @@ use crate::plugins::hud::inventory::drop_item::let_go;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::message_box::{change, place, read_number, MessageBoxes};
-use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore, TRADE};
+use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore, ROBBED_GOODS, TRADE};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
@@ -280,7 +280,11 @@ impl Counter<'_, '_> {
     /// The trade of all that lies in one slot of the bag of `pet`.
     fn sale(&self, good: &InventoryItem, pet: u32) -> Option<Deal> {
         let row = self.tables.item_data.get(&(good.ref_id as i32))?;
-        let paid = self.prices.paid(&self.tables.item_data, good.ref_id)?;
+        let paid = match self.dialog.listed_offers().contains(&ROBBED_GOODS) {
+            // Who buys robbed goods names no price [F OpenVSRO, e404152d5].
+            true => row.price() * 3 / 4,
+            false => self.prices.paid(&self.tables.item_data, good.ref_id)?,
+        };
         let stack = stack_count(good)?;
         Some(Deal {
             way: Way::Sell {
@@ -722,6 +726,7 @@ mod tests {
         for (kind, offers, named, paid) in [
             (Transport, &trader[..], Some(150), Some(150)),
             (Transport, &trader, None, Some(90)),
+            (Transport, &[STORE, TRADE, ROBBED_GOODS], None, Some(75)),
             (GrabPet, &trader, Some(150), None),
             (Transport, &[STORE], Some(150), None),
         ] {
