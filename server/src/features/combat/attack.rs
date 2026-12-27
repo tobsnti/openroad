@@ -918,16 +918,20 @@ fn landed(world: &mut World, uid: u32, skill: &AttackSkill, dealt: &[(u32, u32)]
 }
 
 /// Monster `uid` lost `damage` by `source`, which counts for the character `by`,
-/// or whose companion that is [F OpenVSRO, e404152d5]: who has the monster selected
-/// is told its HP ([`tell_hp`]), who sees it its death (0x30BF) if it died of it,
-/// and the modules either way.
+/// or whose companion that is, and its threat for whom [`buff::threats`] says, that of a
+/// burn too, unlike in the original [F OpenVSRO, e404152d5]: who has the monster selected
+/// is told its HP ([`tell_hp`]), who sees it its death (0x30BF) if it died of it, and the
+/// modules either way.
 pub(super) fn lost(world: &mut World, by: u32, uid: u32, damage: u32, source: u16) {
     tell_hp(world, uid, source);
     let master = world.master(by);
     let monster = world.monster_mut(uid).expect("it is there to lose HP");
     monster.hurt(master, damage);
     if monster.hp > 0 {
-        return world.hurt(by, uid, damage);
+        for (by, part) in buff::threats(world, by, damage) {
+            world.hurt(by, uid, part);
+        }
+        return;
     }
     monster.walk = None;
     let dead = EntityStateUpdate {
