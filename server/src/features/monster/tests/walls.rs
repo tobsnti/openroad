@@ -7,6 +7,7 @@ use packets::Packet;
 
 use super::fight::blows;
 use super::hero;
+use crate::features::monster::fight::{fights, open};
 use crate::features::monster::set_out;
 use crate::features::testing::fight::{arena, lair, over};
 use crate::features::testing::{shard, REGION};
@@ -14,7 +15,7 @@ use crate::ground::Ground;
 use crate::monster::entity;
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
-use crate::walk::{in_world, span, Point};
+use crate::walk::{in_world, on_one_floor, span, Point};
 use crate::world::{SessionId, World};
 
 /// A wall north of Hero, across the whole region.
@@ -214,7 +215,7 @@ fn a_monster_finds_the_way_through_the_rooms() {
 }
 
 /// From the next room it strikes him. Lifted to the floor above, 140 units up as in the
-/// Donwhang cave, it does not any more, and one that comes up there does not see him.
+/// Donwhang cave, it lets go of him, and one that comes up there does not see him.
 #[test]
 fn a_monster_lets_be_who_is_on_another_floor() {
     let [here, above, beside] =
@@ -230,7 +231,28 @@ fn a_monster_lets_be_who_is_on_another_floor() {
         world.halt_monster(mob);
         world.monster_mut(mob).unwrap().position.y = 180.0;
         assert_eq!(blows(&mut world, cast[0].0, mob, 10 * 30), []);
+        assert!(!fights(&world, mob), "{rooms:?}");
     }
+}
+
+/// Down a long ramp it goes after him, though he is as far below it as on another floor.
+#[test]
+fn a_monster_goes_after_him_down_a_ramp() {
+    let steps = (0..24u8).map(f32::from);
+    let ramp: Vec<_> = steps
+        .map(|n| (-100.0 - 40.0 * n, 40.0 + 4.5 * n, 1419.0))
+        .collect();
+    let (mut refdata, hero) = dungeon(&ramp);
+    refdata.nests[0].tactics.chase = 2000.0;
+    let foot = hero.position;
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (mob, monster) = world.monsters().next().expect("it came up");
+    assert!(!on_one_floor(monster.position, foot));
+    open(&mut world, mob, cast[0].1);
+    for _ in 0..5 * 30 {
+        world.step();
+    }
+    assert!(fights(&world, mob));
 }
 
 /// A calm one wanders about there, but never to where no room is.

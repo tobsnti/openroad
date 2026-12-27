@@ -553,6 +553,8 @@ a wall, as in the original.
 
 A dungeon may have floors above each other. Nobody goes for, hits or picks up what is on
 another one than its own (`on_one_floor` in `server/src/walk.rs`). Everybody is still shown it.
+A monster lets go of a target that got there, unless its straight way leads after it, as on a
+ramp (`gets_to` in `server/src/features/monster/fight.rs`).
 
 The server reads the ground at its start from the user's `Data.pk2`, for the regions in
 `refregion.txt`: nobody gets into another one. It finds the archive and its key as the client
