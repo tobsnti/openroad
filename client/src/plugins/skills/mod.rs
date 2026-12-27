@@ -17,6 +17,7 @@ use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
+mod berserk;
 pub mod book;
 pub mod cast;
 pub mod ground;
@@ -221,6 +222,7 @@ impl Plugin for SkillsPlugin {
                         status::sync_ailment_effects,
                         status::pace_ailing_bodies,
                         status::tint_ailing_bodies,
+                        berserk::show_berserk,
                     ),
                 )
                     .run_if(in_skill_scenes),

@@ -214,6 +214,11 @@ impl ClientSkillData {
 pub struct ClientSkillEffects(Option<SkillEffectTable>);
 
 impl ClientSkillEffects {
+    #[cfg(test)]
+    pub(crate) fn from_table(table: SkillEffectTable) -> Self {
+        Self(Some(table))
+    }
+
     /// Animation binding + effect emissions for a skill's basic-group
     /// codename (skilldata col 5), e.g. `SKILL_CH_SWORD_SMASH_A`.
     pub fn get(&self, codename: &str) -> Option<&SkillEntry> {
