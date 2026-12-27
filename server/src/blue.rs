@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use sro_textdata::magicoption::{MagicOptionRow, NOT_REPARABLE};
+use sro_textdata::magicoption::MagicOptionRow;
 
 use crate::boosts::Boosts;
 use crate::refdata::RefData;
@@ -98,9 +98,15 @@ pub(crate) fn durability(item: &Item, refdata: &RefData) -> i64 {
         .sum()
 }
 
-/// Whether a blue value of `item` keeps everybody from repairing it.
-pub(crate) fn unrepairable(item: &Item, refdata: &RefData) -> bool {
-    known(item, refdata).any(|(row, _)| row.codename == NOT_REPARABLE)
+/// Whether `item` has the blue value of the code name `option`.
+pub(crate) fn has(item: &Item, option: &str, refdata: &RefData) -> bool {
+    known(item, refdata).any(|(row, _)| row.codename == option)
+}
+
+/// How many of the places for its blue values `item` has filled. What it lost for good
+/// of its durability takes the room of one [F OpenVSRO, e404152d5].
+pub(crate) fn places_taken(item: &Item) -> usize {
+    item.blue.iter().count() + usize::from(item.max_durability_cut > 0)
 }
 
 /// Whether anything comes of the blue value `row` on this server.

@@ -9,7 +9,7 @@
 use packets::agent::inventory::InventoryItemDurabilityUpdate;
 use packets::Packet;
 use sro_textdata::itemdata::{ItemDataRow, StatRange};
-use sro_textdata::magicoption::most_durability;
+use sro_textdata::magicoption::{most_durability, NOT_REPARABLE};
 
 use crate::blue;
 use crate::refdata::RefData;
@@ -56,7 +56,7 @@ pub(crate) fn keep_left(item: &mut Item, refdata: &RefData, change: impl FnOnce(
 /// [F OpenVSRO, e404152d5].
 pub(crate) fn repairable<'a>(item: &Item, refdata: &'a RefData) -> Option<&'a ItemDataRow> {
     let row = refdata.item(item.ref_id)?;
-    let can = row.can_repair() && !blue::unrepairable(item, refdata);
+    let can = row.can_repair() && !blue::has(item, NOT_REPARABLE, refdata);
     can.then_some(row)
 }
 
