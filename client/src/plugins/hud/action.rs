@@ -57,6 +57,8 @@ use crate::plugins::hud::underbar::menu_popup::{
 };
 use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::net::entities::{RemoteEntity, RemoteMovement};
+use crate::plugins::player::motion_lock::MoveOrders;
+use crate::plugins::player::steer::Bound;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_ACTION_PANEL;
 use crate::plugins::settings::options::GameOptions;
@@ -357,6 +359,9 @@ pub const ACTION_COMMAND_AUTO_ATTACK: u32 = 1002;
 /// target menu's Trace row uses (`target_menu.rs`), which is what ties the two
 /// entry points to one verb.
 pub const ACTION_COMMAND_TRACE: u32 = 1003;
+/// 1004 `UIIT_CTL_AUTORUN_TT` — `0x7021` with a direction, through
+/// [`MoveOrders`] ([`Bound::auto_run`]).
+pub const ACTION_COMMAND_AUTO_RUN: u32 = 1004;
 /// 1006 `UIIT_CTL_EXCHANGE_TT` — `0x7081`, through the target menu's sender.
 pub const ACTION_COMMAND_EXCHANGE: u32 = 1006;
 /// 1007 `UIIT_STT_PARTY` — `0x7060`/`0x7062`, resolved against the roster by
@@ -415,6 +420,8 @@ pub enum SelfVerb {
     Emote(u8),
     /// Open or close the panel of the free battle.
     FreePvp,
+    /// Run on ahead, or stop doing so.
+    AutoRun,
 }
 
 /// The four verbs this window can already express, each named by the sender
@@ -444,6 +451,7 @@ pub fn verb_for(command_id: u32) -> SlotVerb {
         ACTION_COMMAND_PARTY => SlotVerb::OnTarget(TargetVerb::Party),
         ACTION_COMMAND_AUTO_GET => SlotVerb::OnSelf(SelfVerb::PickUp),
         ACTION_COMMAND_FREE_PVP => SlotVerb::OnSelf(SelfVerb::FreePvp),
+        ACTION_COMMAND_AUTO_RUN => SlotVerb::OnSelf(SelfVerb::AutoRun),
         ACTION_COMMAND_STALL => SlotVerb::MenuRow(STALL_ROW_ID),
         ACTION_COMMAND_ALCHEMY => SlotVerb::MenuRow(ALCHEMY_ROW_ID),
         ACTION_COMMAND_AUTO_POTION => SlotVerb::MenuRow(AUTO_POTION_ROW_ID),
@@ -545,6 +553,7 @@ fn carry_out(
     mut menu: MenuRowTargets,
     mut free_pvp: ResMut<FreePvpState>,
     mut unavailable: MessageWriter<Unavailable>,
+    (bound, mut move_orders): (Bound, MoveOrders),
     out: NetOut,
 ) {
     for ActionOrder(id) in orders.read().copied() {
@@ -574,6 +583,12 @@ fn carry_out(
             }
             SlotVerb::OnSelf(SelfVerb::FreePvp) => {
                 free_pvp.open = !free_pvp.open;
+                continue;
+            }
+            SlotVerb::OnSelf(SelfVerb::AutoRun) => {
+                if let Ok((place, _)) = player.single() {
+                    move_orders.go_to(bound.auto_run(place));
+                }
                 continue;
             }
             SlotVerb::MenuRow(row) => {
@@ -738,11 +753,14 @@ mod test {
     use bevy::picking::pointer::{Location, PointerId};
 
     use super::*;
+    use crate::plugins::cos::RiderState;
     use crate::plugins::hud::alchemy::model::AlchemyState;
     use crate::plugins::hud::chat::model::ChatState;
     use crate::plugins::hud::underbar::carry::SlotDrag;
     use crate::plugins::hud::underbar::menu_popup::test::init_row_targets;
     use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::net::entities::NetworkEntities;
+    use crate::plugins::player::{ahead, PlayerCommands, PlayerMoveOrder};
 
     /// The panel was built, registered and reachable only from the under-bar
     /// menu: `A` was offered by the Key Map tab and did nothing. It must also
@@ -892,6 +910,11 @@ mod test {
         app.init_resource::<SelectedEntity>()
             .init_resource::<Tables>()
             .init_resource::<FreePvpState>()
+            .init_resource::<Time>()
+            .init_resource::<PlayerCommands>()
+            .init_resource::<RiderState>()
+            .init_resource::<NetworkEntities>()
+            .add_message::<PlayerMoveOrder>()
             .add_message::<ActionOrder>()
             .add_message::<TargetMenuAction>()
             .add_message::<AttackOrder>()
@@ -899,6 +922,7 @@ mod test {
             .add_message::<Unavailable>()
             .add_systems(Update, carry_out);
         init_row_targets(&mut app);
+        app.world_mut().spawn((Player, Transform::default()));
         let target = if select {
             let e = app.world_mut().spawn_empty().id();
             app.world_mut().resource_mut::<SelectedEntity>().0 = Some(e);
@@ -963,6 +987,15 @@ mod test {
         );
     }
 
+    #[test]
+    fn auto_run_sends_the_character_the_way_it_looks() {
+        let (app, _) = app_with_slot(ACTION_COMMAND_AUTO_RUN, false);
+        let orders = app.world().resource::<Messages<PlayerMoveOrder>>();
+        let orders = orders.iter_current_update_messages();
+        let goals: Vec<_> = orders.map(|order| order.0).collect();
+        assert_eq!(goals, [ahead(Vec3::ZERO, Vec3::NEG_Z)]);
+    }
+
     /// Without a selection every wired slot must stay silent on the wire — a
     /// targetless order is a packet the server would refuse.
     #[test]
@@ -996,6 +1029,7 @@ mod test {
         for (id, want) in [
             (1002, SlotVerb::OnTarget(TargetVerb::Attack)),
             (1003, SlotVerb::OnTarget(TargetVerb::Trace)),
+            (1004, SlotVerb::OnSelf(SelfVerb::AutoRun)),
             (1006, SlotVerb::OnTarget(TargetVerb::Exchange)),
             (1007, SlotVerb::OnTarget(TargetVerb::Party)),
             (1008, SlotVerb::OnSelf(SelfVerb::PickUp)),
@@ -1027,7 +1061,7 @@ mod test {
         // Authored rows with no sourced path at all. 5000 sits in the emote
         // panel but is the COS charm, not an emote — it must not pick up a
         // neighbour's code.
-        for id in [1004, 1015, 5000] {
+        for id in [1015, 5000] {
             assert_eq!(verb_for(id), SlotVerb::Unwired, "command {id}");
         }
     }
@@ -1072,8 +1106,7 @@ mod test {
         let (mut app, _) = app_with_slot(ACTION_COMMAND_ALCHEMY, false);
         assert!(app.world().resource::<AlchemyState>().open);
         assert_eq!(said(&mut app), 0);
-        // 1004 "Auto Run"
-        let (mut app, _) = app_with_slot(1004, false);
+        let (mut app, _) = app_with_slot(1015, false);
         assert_eq!(said(&mut app), 1);
     }
 }

@@ -22,6 +22,7 @@ use crate::plugins::dynamic_resource_loader::{
 };
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::hud::death::player_is_dead;
+use crate::plugins::hud::stall::model::is_at_a_stall;
 use crate::plugins::map::objects::{SharedClips, SroAnimationClips};
 use crate::plugins::nav::{NavLocation, NavMeshRaycast, NavStep};
 use crate::plugins::net::character_info::MovementSpeed;
@@ -37,6 +38,7 @@ use crate::scenes::game_scene::server_position_to_sro;
 use crate::scenes::world_scene::SpawnPoints;
 use crate::scenes::{in_playable_world, SceneState};
 use crate::util::mesh::{mirrored, needs_winding_reversal};
+use crate::util::region::REGION_SIZE;
 
 mod thrown;
 use thrown::{slide_thrown, Thrown};
@@ -44,7 +46,7 @@ use thrown::{slide_thrown, Thrown};
 pub mod body_shape;
 pub mod collisions;
 pub mod motion_lock;
-mod steer;
+pub(crate) mod steer;
 
 /// A player character's run speed as **characterdata** authors it
 /// (`CHAR_CH_MAN*` Speed2 = 50). Every other row shares this scale —
@@ -368,13 +370,23 @@ impl PlayerCommands {
 }
 
 /// A request to move the player to a render-space point, emitted on click-to-move
-/// (`nav::decal::place_decal_on_click`) and by the arrow keys ([`steer`]). It's
-/// always applied locally right away (optimistic prediction); in GameWorld the
-/// networked path additionally sends a movement request and reconciles against the
-/// server's response (see `game_scene::send_movement_request` /
-/// `on_movement_response`).
+/// (`nav::decal::place_decal_on_click`), by the arrow keys ([`steer`]) and by Auto
+/// Run (`hud::action`). It's always applied locally right away (optimistic
+/// prediction); in GameWorld the networked path additionally sends a movement
+/// request and reconciles against the server's response (see
+/// `game_scene::send_movement_request` / `on_movement_response`). A point further
+/// off than the server lets anybody go stands for the direction it is in.
 #[derive(Message)]
 pub struct PlayerMoveOrder(pub Vec3);
+
+/// How far off [`ahead`] is.
+const AHEAD: f32 = 256.0 * REGION_SIZE;
+
+/// The goal of one at `here` that goes on in the direction `way` until something else
+/// ends its walk. The world is no wider, so it never gets there.
+pub(crate) fn ahead(here: Vec3, way: Vec3) -> Vec3 {
+    here + way.with_y(0.0).normalize_or_zero() * AHEAD
+}
 
 pub struct PlayerPlugin;
 impl Plugin for PlayerPlugin {
@@ -430,8 +442,15 @@ impl Plugin for PlayerPlugin {
                     .run_if(in_playable_world),
             )
             // Optimistic: start moving on the click; the server response
-            // reconciles (or a rejection stops the player) in game_scene.
-            .add_systems(Update, apply_local_move_order.run_if(in_playable_world))
+            // reconciles (or a rejection stops the player) in game_scene. The
+            // server takes no step of who is dead or at a stall.
+            .add_systems(
+                Update,
+                apply_local_move_order
+                    .run_if(in_playable_world)
+                    .run_if(not(player_is_dead))
+                    .run_if(not(is_at_a_stall)),
+            )
             .add_systems(
                 Update,
                 text_field_focused

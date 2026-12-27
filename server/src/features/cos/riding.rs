@@ -57,6 +57,10 @@ pub(super) fn ride(world: &mut World, uid: u32, request: PetActionRequest) {
         } if rides(pet_unique_id) => {
             go(world, uid, MovementRequest::ToLocation { region, x, y, z });
         }
+        PetActionRequest::MovementToAngle {
+            pet_unique_id,
+            angle,
+        } if rides(pet_unique_id) => go(world, uid, MovementRequest::ToAngle { angle }),
         PetActionRequest::Turn {
             pet_unique_id,
             heading,

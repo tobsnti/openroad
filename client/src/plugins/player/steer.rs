@@ -1,19 +1,20 @@
-//! The arrow keys steer the character [F OpenVSRO, e404152d5].
+//! The arrow keys steer the character [F OpenVSRO, e404152d5], and Auto Run sends it off.
 //!
 //! A held arrow is a walk to a place ahead, ordered again before it ends. So a wall, a
 //! mount and all that a walk breaks off are treated as after a click on the ground. When
 //! the key comes up, the character stops.
 //!
-//! **Ours** are two things. Which way each arrow leads is not in the source: here it is the
-//! way it points on the screen. And the original asks to go on in a heading (0x7021 kind 0),
-//! on which our server only turns.
+//! **Ours** are three things. Which way each arrow leads is not in the source: here it is the
+//! way it points on the screen. The original asks for a heading with an arrow (0x7021 kind 0),
+//! not for a place. And nothing says how its Auto Run ends: here the next press ends it, as
+//! does any other order.
 
 use std::f32::consts::{PI, TAU};
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use super::{is_mid_cast, CastingWrappers, Player, PlayerCommands, PlayerMoveOrder};
+use super::{ahead, is_mid_cast, CastingWrappers, Player, PlayerCommands, PlayerMoveOrder, AHEAD};
 use crate::plugins::camera::{sight_axes, CameraRig};
 use crate::plugins::cos::RiderState;
 use crate::plugins::net::entities::{NetworkEntities, RemoteMovement};
@@ -51,17 +52,32 @@ pub struct Bound<'w, 's> {
 }
 
 impl Bound<'_, '_> {
+    fn goal(&self) -> Option<Vec3> {
+        let Some(mount) = self.rider.0 else {
+            return self.commands.move_destination();
+        };
+        let mount = self.entities.get(mount)?;
+        self.movements.get(mount).ok()?.target
+    }
+
     /// Whether it is on the way to `goal`, and nothing else was ordered since. A mount
     /// counts as long as it moves.
     fn to(&self, goal: Vec3) -> bool {
-        let Some(mount) = self.rider.0 else {
-            let to = self.commands.move_destination();
-            return to.is_some_and(|to| to.xz().distance(goal.xz()) <= SAME_PLACE);
-        };
-        let mount = self.entities.get(mount);
-        mount
-            .and_then(|mount| self.movements.get(mount).ok())
-            .is_some_and(|movement| movement.target.is_some())
+        let same = |to: Vec3| to.xz().distance(goal.xz()) <= SAME_PLACE;
+        let bound_for = self.goal();
+        bound_for.is_some_and(|to| self.rider.0.is_some() || same(to))
+    }
+
+    /// Where Auto Run sends the character, which is at `place`: on and on the way it looks,
+    /// or, if it goes on already, to a stop.
+    pub(crate) fn auto_run(&self, place: &Transform) -> Vec3 {
+        let (here, way) = (place.translation, place.forward());
+        let goal = self.goal();
+        if goal.is_some_and(|goal| goal.distance(here) > AHEAD / 2.0) {
+            here + way * STOP
+        } else {
+            ahead(here, *way)
+        }
     }
 }
 
@@ -135,7 +151,10 @@ mod tests {
     use std::f32::consts::FRAC_PI_2;
     use std::time::Duration;
 
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+    use crate::plugins::net::entities::NetworkId;
     use crate::plugins::player::apply_local_move_order;
     use crate::plugins::settings::options::SightMode;
 
@@ -205,6 +224,33 @@ mod tests {
         app.world_mut().write_message(PlayerMoveOrder(clicked));
         assert_eq!(bound_for(&mut app, 0.0, &[UP]), Some(clicked));
         assert_eq!(bound_for(&mut app, 0.0, &[]), Some(clicked));
+    }
+
+    /// Presses Auto Run: where it sends the character.
+    fn auto_run(app: &mut App) -> Vec3 {
+        let place = |bound: Bound, players: Query<&Transform, With<Player>>| {
+            bound.auto_run(players.single().expect("the player"))
+        };
+        let goal = app.world_mut().run_system_once(place).expect("it runs");
+        app.world_mut().write_message(PlayerMoveOrder(goal));
+        app.update();
+        goal
+    }
+
+    #[test]
+    fn auto_run_goes_on_until_the_next_press() {
+        let mut app = app();
+        let looks = Vec3::NEG_Z;
+        for way in [AHEAD, STOP, AHEAD] {
+            assert_eq!(auto_run(&mut app), looks * way);
+        }
+        app.world_mut().resource_mut::<RiderState>().0 = Some(7);
+        let mount = (NetworkId(7), RemoteMovement::default());
+        let mount = app.world_mut().spawn(mount).id();
+        assert_eq!(auto_run(&mut app), looks * AHEAD, "the mount stands");
+        let mut goes = app.world_mut().get_mut::<RemoteMovement>(mount).unwrap();
+        goes.target = Some(looks * AHEAD);
+        assert_eq!(auto_run(&mut app), looks * STOP);
     }
 
     /// The free view leads the character, the one behind it only follows.

@@ -18,7 +18,7 @@ use crate::features::testing::transport::{
 };
 use crate::features::testing::{
     character, enter, frames, npc_row, on_store, opcodes, record, row, send, shard, steps,
-    teleport, unnumbered,
+    teleport, unnumbered, REGION,
 };
 use crate::outfit::SUIT_SLOT;
 use crate::placed::{Dropped, STABLE};
@@ -166,6 +166,26 @@ fn a_transport_stays_where_its_owner_gets_off() {
     assert_eq!(scene.character(0).position.x, there.x);
     let seen = opcodes(&frames(&mut scene.world, ada));
     assert!(!seen.contains(&0x3015) && !seen.contains(&0x3016));
+}
+
+/// As its owner on foot does: past the first leg, until something else is asked for.
+#[test]
+fn a_transport_goes_on_in_a_direction() {
+    let mut scene = scene();
+    let cow = call_transport(&mut scene.world, scene.who[0]);
+    let ada = scene.who[1].0;
+    frames(&mut scene.world, ada);
+    let north = "
+        A> 70C5 {pet} 01 00 01 0040
+        A< B021 {pet} 00 01 0040 01 A861 DA25 00000000 6E37
+        B< B021 {pet} 00 01 0040 01 A861 DA25 00000000 6E37
+    ";
+    play(&mut scene, cow, north);
+    // At 36 units a second from 1419, a leg would end at 3339, and a region does at 1920.
+    steps(&mut scene.world, 60 * STEPS_PER_SECOND);
+    let at = scene.character(0).position;
+    assert_eq!((at.region, at.x), (REGION + 0x100, 969.0));
+    assert!((at.z - 1659.0).abs() < 0.1, "{at:?}");
 }
 
 #[test]
