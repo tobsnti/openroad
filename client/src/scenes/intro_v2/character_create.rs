@@ -201,6 +201,9 @@ const CHECK_RECT: (f32, f32, f32, f32) = (156.0, 57.0, 75.0, 25.0);
 const SEX_LABEL_RECT: (f32, f32, f32, f32) = (32.0, 100.0, 45.0, 15.0);
 const MALE_RECT: (f32, f32, f32, f32) = (87.0, 95.0, 70.0, 25.0);
 const FEMALE_RECT: (f32, f32, f32, f32) = (166.0, 95.0, 70.0, 25.0);
+/// The `ClientRect` of the two keeps the caption off the jewel, which sits on the
+/// left of "Male" and on the right of "Female".
+const JEWEL_W: f32 = 20.0;
 /// The five `CIFSliderCtrl` rows all share `x=88, h=24` and step by 31:
 /// `GDR_SLI_FIGURE :352-370`, `_HEIGHT :333-351`, `_VOLUME :314-332`, and the
 /// two gear rows (see [`gear_row_tops`]).
@@ -667,7 +670,8 @@ fn create_panel(
             @image_button(check_style, cbw, cbh)
             ButtonSound({check_sound})
             Node { position_type: PositionType::Absolute, left: px(cbx), top: px(cby), width: px(cbw), height: px(cbh) }
-            Children [ @label(check_text, check_font, 11.0) TextColor(Color::WHITE) ]
+            // The frame of the button leaves 65 px for its caption.
+            Children [ @label(check_text, check_font, 10.0) TextColor(Color::WHITE) ]
             on(on_check_name_activate)
         --
             @label(sex_text, sex_font, 12.0) TextColor(Color::WHITE)
@@ -677,7 +681,10 @@ fn create_panel(
             GenderOption(Gender::Male)
             ButtonSound({male_sound})
             Node { position_type: PositionType::Absolute, left: px(mx), top: px(my), width: px(mw), height: px(mh) }
-            Children [ @label(male_text, male_font, 11.0) TextColor(Color::WHITE) ]
+            Children [
+                @label(male_text, male_font, 11.0) TextColor(Color::WHITE)
+                Node { margin: {UiRect::left(px(JEWEL_W))} }
+            ]
             on(|_a: On<Activate>, mut sel: ResMut<CharCreateSelection>| {
                 if sel.gender != Gender::Male {
                     sel.gender = Gender::Male;
@@ -689,7 +696,10 @@ fn create_panel(
             GenderOption(Gender::Female)
             ButtonSound({female_sound})
             Node { position_type: PositionType::Absolute, left: px(fx), top: px(fy), width: px(fw), height: px(fh) }
-            Children [ @label(female_text, female_font, 11.0) TextColor(Color::WHITE) ]
+            Children [
+                @label(female_text, female_font, 11.0) TextColor(Color::WHITE)
+                Node { margin: {UiRect::right(px(JEWEL_W))} }
+            ]
             on(|_a: On<Activate>, mut sel: ResMut<CharCreateSelection>| {
                 if sel.gender != Gender::Female {
                     sel.gender = Gender::Female;
