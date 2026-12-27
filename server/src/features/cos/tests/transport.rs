@@ -1,7 +1,7 @@
 //! The transports: who calls one and gets on it, where it goes, and where its goods fall.
 
 use packets::agent::entity_spawn::SpawnKind;
-use packets::agent::ingame::MovementRequest;
+use packets::agent::ingame::{MovementRequest, BODY_STATE_GM_INVINCIBLE, BODY_STATE_NONE};
 use packets::agent::pet::{CosKind, PetMountRequest, PetTerminateRequest, TransportSellRequest};
 use packets::agent::prelude::{SelectEntityRequest, TalkRequest};
 
@@ -33,13 +33,17 @@ fn refdata() -> RefData {
     refdata
 }
 
-/// Hero, a trader, and Ada beside.
-fn scene() -> Scene {
-    let hero = Character {
+/// Hero, a trader.
+fn hero() -> Character {
+    Character {
         equipment: vec![Item::one(SUIT_SLOT, SUITS[0])],
         ..character("Hero", 969.0, 1419.0)
-    };
-    let cast = vec![hero, character("Ada", 979.0, 1419.0)];
+    }
+}
+
+/// Hero, and Ada beside.
+fn scene() -> Scene {
+    let cast = vec![hero(), character("Ada", 979.0, 1419.0)];
     let (world, who) = shard(refdata(), |_| {}, cast);
     Scene { world, who }
 }
@@ -68,6 +72,28 @@ fn on_ground(world: &World) -> Vec<u16> {
     stacks
 }
 
+/// A Mangnyang that attacks of itself goes for Hero's transport, which stands nearer than
+/// he does, but not while he is invincible.
+#[test]
+fn a_monster_goes_for_a_transport() {
+    type Body = fn(&World, u32) -> u8;
+    let bodies: [(Body, bool); 2] = [
+        (|_, _| BODY_STATE_NONE, true),
+        (|_, _| BODY_STATE_GM_INVINCIBLE, false),
+    ];
+    for (body, struck) in bodies {
+        let mut refdata = lair(MANGNYANG, "0");
+        add_transport(&mut refdata, "99");
+        let tactics = &mut refdata.nests[0].tactics;
+        (tactics.sight, tactics.aggressive) = (100.0, true);
+        let (mut world, who) = shard(refdata, |r| r.dimension("body", body), vec![hero()]);
+        let cow = transport_is_out(&mut world, who[0], Vec::new());
+        world.companion_mut(cow).unwrap().position.x = 975.0;
+        steps(&mut world, 10 * STEPS_PER_SECOND);
+        assert_eq!(world.companion(cow).unwrap().hp < 1000, struck);
+    }
+}
+
 /// A Mangnyang strikes Hero's transport, and he goes 100 units on: it follows him. One
 /// that has an attack, as two of the user's have, strikes back until he is away.
 #[test]
@@ -80,11 +106,7 @@ fn a_struck_transport_goes_on_after_its_owner() {
         let has = [(46, "24"), (47, "36"), (59, "1000"), (61, "99"), (66, "1")];
         let cow = row(105, &[&is[..], &type_ids, &has].concat());
         refdata.add_characters(&cow).unwrap();
-        let hero = Character {
-            equipment: vec![Item::one(SUIT_SLOT, SUITS[0])],
-            ..character("Hero", 969.0, 1419.0)
-        };
-        let (mut world, who) = shard(refdata, |_| {}, vec![hero]);
+        let (mut world, who) = shard(refdata, |_| {}, vec![hero()]);
         let cow = transport_is_out(&mut world, who[0], Vec::new());
         let mob = world.monsters().next().unwrap().0;
         let bite = choose(&mut world, mob, 0.0).unwrap();
