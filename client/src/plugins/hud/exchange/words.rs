@@ -1,13 +1,11 @@
 //! What the player reads of a trade: that it began, whether the partner is a
 //! stranger, and that it is done `[F OpenVSRO, e404152d5: CIFExchange::SetVisible,
 //! CNetProcessIn::OnExchangeCompleted]`.
-//!
-//! The original knows who is in a guild of the same union too. This client does
-//! not keep the names of those guilds, so that partner counts as a stranger.
 
 use bevy::prelude::*;
 
 use packets::agent::exchange::ExchangeCompleted;
+use packets::agent::spawn_reader::GuildTag;
 
 use super::model::ExchangeState;
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
@@ -40,7 +38,10 @@ pub fn tell_trade(
     state: Res<ExchangeState>,
     mut completed: MessageReader<ExchangeCompleted>,
     mut partner: Local<Option<(u32, String)>>,
-    (entities, names): (Res<NetworkEntities>, Query<&DisplayName>),
+    (entities, near): (
+        Res<NetworkEntities>,
+        Query<(&DisplayName, Option<&GuildTag>)>,
+    ),
     (friends, guild): (Res<FriendRoster>, Res<GuildRoster>),
     tables: Res<Tables>,
     (mut log, mut toasts): (ResMut<SystemMessageLog>, MessageWriter<ShowToast>),
@@ -57,28 +58,38 @@ pub fn tell_trade(
     if now == partner.as_ref().map(|(id, _)| *id) {
         return;
     }
-    *partner = now.map(|id| {
-        let there = entities.get(id).and_then(|entity| names.get(entity).ok());
-        (id, there.map_or_else(String::new, |name| name.0.clone()))
-    });
+    let there = now.and_then(|id| entities.get(id));
+    let there = there.and_then(|entity| near.get(entity).ok());
+    let called = || there.map_or_else(String::new, |(name, _)| name.0.clone());
+    *partner = now.map(|id| (id, called()));
     let Some((_, name)) = partner.as_ref() else {
         return;
     };
+    let tag = there.and_then(|(_, tag)| tag);
     log.tell(format_template(&text(BEGAN), &[name.as_str()]));
-    if !is_known(name, &friends, &guild) {
+    if !is_known((name, tag), &friends, &guild) {
         toasts.write(ShowToast::new(ToastKind::Warning, text(STRANGER)));
         log.tell(text(STRANGER));
     }
 }
 
-/// `[F OpenVSRO, e404152d5: CIFExchange::IsTrustedPartner]`
-fn is_known(name: &str, friends: &FriendRoster, guild: &GuildRoster) -> bool {
-    friends.friends.iter().any(|friend| friend.name == name) || guild.member(name).is_some()
+/// Whether the player has somebody of this name and guild for a friend, or in its
+/// guild or union `[F OpenVSRO, e404152d5: CIFExchange::IsTrustedPartner]`.
+fn is_known(
+    (name, tag): (&str, Option<&GuildTag>),
+    friends: &FriendRoster,
+    guild: &GuildRoster,
+) -> bool {
+    let mut union = guild.union.iter().flat_map(|union| &union.guilds);
+    friends.friends.iter().any(|friend| friend.name == name)
+        || guild.member(name).is_some()
+        || tag.is_some_and(|tag| union.any(|guild| guild.name == tag.name))
 }
 
 #[cfg(test)]
 mod test {
     use packets::agent::friend::FriendEntry;
+    use packets::agent::guild_union::{UnionData, UnionGuild};
 
     use super::*;
     use crate::plugins::hud::exchange::model::ExchangeSession;
@@ -96,9 +107,15 @@ mod test {
         toasts.drain().map(|toast| toast.text).collect()
     }
 
+    /// Gilgamesh is of the guild Uruk. The player has one friend, and its union one
+    /// guild.
     #[test]
     fn the_player_reads_that_a_trade_began_and_that_it_is_done() {
-        for friend in ["Gilgamesh", "Humbaba"] {
+        for (friend, ally, warns) in [
+            ("Gilgamesh", "Kish", false),
+            ("Humbaba", "Uruk", false),
+            ("Humbaba", "Kish", true),
+        ] {
             let mut app = App::new();
             app.init_resource::<ExchangeState>()
                 .init_resource::<NetworkEntities>()
@@ -116,8 +133,25 @@ mod test {
                 .add_message::<ExchangeCompleted>()
                 .add_message::<ShowToast>()
                 .add_systems(Update, tell_trade);
-            app.world_mut()
-                .spawn((NetworkId(PARTNER), DisplayName("Gilgamesh".into())));
+            app.world_mut().resource_mut::<GuildRoster>().union = Some(UnionData {
+                union_id: 1,
+                crest: 0,
+                master_guild: 2,
+                guilds: vec![UnionGuild {
+                    guild_id: 2,
+                    name: ally.into(),
+                    level: 1,
+                    master: "Enki".into(),
+                    master_ref_id: 1907,
+                    member_count: 1,
+                }],
+            });
+            let tag = GuildTag {
+                name: "Uruk".into(),
+                granted_nick: String::new(),
+            };
+            let name = DisplayName("Gilgamesh".into());
+            app.world_mut().spawn((NetworkId(PARTNER), name, tag));
 
             let trade = |app: &mut App, session| {
                 app.world_mut().resource_mut::<ExchangeState>().session = session;
@@ -125,7 +159,7 @@ mod test {
                 app.update();
             };
             trade(&mut app, Some(ExchangeSession::new(PARTNER)));
-            let warning = (friend != "Gilgamesh").then_some(STRANGER.1);
+            let warning = warns.then_some(STRANGER.1);
             let mut told = vec!["You started to exchange with [Gilgamesh]."];
             told.extend(warning);
             assert_eq!(lines(&app), told);
