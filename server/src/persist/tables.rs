@@ -92,11 +92,12 @@ pub static ITEMS: Table = Table {
 };
 
 /// The places an item can be in: a character's inventory and avatar slots, an
-/// account's storage, and a guild's.
+/// account's storage, a guild's, and the bag of a pet.
 const INVENTORY: u8 = 0;
 const AVATAR: u8 = 1;
 const STORAGE: u8 = 2;
 pub const GUILD_STORAGE: u8 = 3;
+pub const PET_BAG: u8 = 4;
 
 pub static ITEM_LOG: Table = Table {
     name: "item_log",

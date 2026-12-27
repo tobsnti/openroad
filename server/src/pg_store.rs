@@ -34,6 +34,7 @@ const CORE: Migrations = Migrations {
         include_str!("../migrations/0005_item_max_durability_cut.sql"),
         include_str!("../migrations/0006_items_of_guilds.sql"),
         include_str!("../migrations/0007_item_log_of_guilds.sql"),
+        include_str!("../migrations/0008_items_of_pets.sql"),
     ],
 };
 

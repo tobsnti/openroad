@@ -167,10 +167,11 @@ fn seed(store: &dyn Store, name: &str, characters: &[Character]) -> Option<Accou
 }
 
 /// What every store has to do. Each check gets an empty one.
-const CONTRACT: [fn(AnyStore); 6] = [
+const CONTRACT: [fn(AnyStore); 7] = [
     it_reads_back_what_the_seed_put_in,
     it_writes_a_change_set_whole_or_not_at_all,
     it_has_an_item_once_and_one_in_a_slot,
+    it_keeps_what_a_pet_carries,
     it_adds_to_the_item_log,
     it_has_a_character_as_it_left,
     it_refuses_a_second_world,
@@ -293,6 +294,28 @@ fn it_has_an_item_once_and_one_in_a_slot(store: AnyStore) {
     swapped.bag.reverse();
     becomes(&[&doubled], &[&swapped]).unwrap();
     assert_eq!(store.characters(account).unwrap(), [without, swapped]);
+}
+
+/// An item goes from a character into the bag of a pet.
+fn it_keeps_what_a_pet_carries(store: AnyStore) {
+    let account = seed(&*store, "Hero", &[hero()]).unwrap();
+    let had = store.characters(account).unwrap();
+    let mut gave = had.clone();
+    let potions = Item {
+        slot: 0,
+        ..gave[0].bag.remove(0)
+    };
+    let place = (tables::PET_BAG, 7);
+    let rows = |character: &Character, carried: &[Item]| {
+        let mut rows = Rows::default();
+        tables::add_character(&mut rows, account, character);
+        tables::add_items(&mut rows, place, carried);
+        rows
+    };
+    let given = rows(&had[0], &[]).changes_to(rows(&gave[0], &[potions]));
+    store.write(&given).unwrap();
+    assert_eq!(store.characters(account).unwrap(), gave);
+    assert_eq!(tables::read_items(&*store, place).unwrap(), [potions]);
 }
 
 /// The lines of a change set stand behind those of the one before.
